@@ -24,7 +24,7 @@ RECEIVED → TRIAGE → PLAN → [AWAIT_PLAN_APPROVAL] → IMPLEMENT → VERIFY 
 ```
 
 - Triage asks a question (NEEDS_INFO) when the issue is unclear. The run waits for the issue author's reply.
-- Plans with a risk listed in `plan_approval.required_for_risk` wait for a `/factory approve` comment.
+- Plans with a risk listed in `plan_approval.required_for_risk` (empty by default) wait for a `/factory approve` comment.
 - Implement and verify run on different models (`factory.yaml` → `agents`). The verifier gets the diff, the factory's own test run (`target.test_command`) and deterministic tamper findings; a red test run or any tamper finding fails the verdict.
 - A failing verdict or red CI goes back to IMPLEMENT up to `limits.max_fix_attempts` times, then the run is ESCALATED: a comment on the issue and a Slack notice.
 - The PR body holds the `run_id`, the plan, the verifier verdict and links to the evidence branch `factory/<run>-evidence`.

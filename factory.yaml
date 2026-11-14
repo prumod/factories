@@ -55,8 +55,9 @@ timeouts_minutes:
 
 plan_approval:
   # A plan whose risk is in this list waits in AWAIT_PLAN_APPROVAL for a
-  # "/factory approve" comment from a human.
-  required_for_risk: [high]
+  # "/factory approve" comment from a human. Empty by default: the base runs
+  # unattended and leaves risk review to issue #2; set e.g. [high] to opt in.
+  required_for_risk: []
 
 sandbox:
   image: factory-agent:local
