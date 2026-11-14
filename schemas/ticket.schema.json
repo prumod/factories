@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ticket.schema.json",
+  "title": "ticket.json: an intake item normalised by an IntakeAdapter",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["source", "ref", "repo", "number", "title", "body", "url", "author", "labels", "created_at", "comments"],
+  "properties": {
+    "source": {"enum": ["github"]},
+    "ref": {"type": "string", "pattern": "^[^/]+/[^#]+#[0-9]+$"},
+    "repo": {"type": "string"},
+    "number": {"type": "integer", "minimum": 1},
+    "title": {"type": "string"},
+    "body": {"type": "string"},
+    "url": {"type": "string", "format": "uri"},
+    "author": {"type": "string"},
+    "labels": {"type": "array", "items": {"type": "string"}},
+    "state": {"enum": ["open", "closed"]},
+    "created_at": {"type": "string"},
+    "comments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "author", "body", "created_at", "from_factory"],
+        "properties": {
+          "id": {"type": ["integer", "string"]},
+          "author": {"type": "string"},
+          "body": {"type": "string"},
+          "created_at": {"type": "string"},
+          "from_factory": {"type": "boolean"}
+        }
+      }
+    }
+  }
+}

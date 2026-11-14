@@ -1,0 +1,16 @@
+# Egress allowlist for every agent sandbox (OpenSandbox networkPolicy, bridge mode).
+# Everything not listed is denied.
+kind: egress
+default_action: deny
+allow:
+  # Package registries
+  - registry.npmjs.org
+  - pypi.org
+  - files.pythonhosted.org
+  # Git host
+  - github.com
+  - api.github.com
+  - codeload.github.com
+  - objects.githubusercontent.com
+  # Model endpoint
+  - api.anthropic.com

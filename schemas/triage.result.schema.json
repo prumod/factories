@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "triage.result.schema.json",
+  "title": "TRIAGE step result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["skill", "decision", "summary"],
+  "properties": {
+    "skill": {"const": "triage"},
+    "decision": {"enum": ["accept", "needs_info", "reject"]},
+    "summary": {"type": "string", "minLength": 1},
+    "questions": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "reason": {"type": "string"}
+  },
+  "allOf": [
+    {"if": {"properties": {"decision": {"const": "needs_info"}}}, "then": {"required": ["questions"], "properties": {"questions": {"minItems": 1}}}},
+    {"if": {"properties": {"decision": {"const": "reject"}}}, "then": {"required": ["reason"]}}
+  ]
+}

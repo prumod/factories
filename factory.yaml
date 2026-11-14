@@ -1,0 +1,73 @@
+# Factory as code. Validated by scripts/validate.sh against schemas/factory.schema.json.
+version: 1
+name: prumod-factory
+
+target:
+  # Overridden at runtime by FACTORY_TARGET_REPO when set.
+  repo: prumod/factory-test
+  base_branch: main
+  branch_prefix: factory/
+  # The factory refuses to push a change that touches these paths.
+  protected_paths:
+    - ".github/workflows/**"
+    - ".github/CODEOWNERS"
+
+intake:
+  adapter: github
+  # Overridden at runtime by FACTORY_TRIGGER_LABEL when set.
+  trigger_label: factory
+  poll_interval_seconds: 20
+
+agents:
+  triage:
+    model: claude-sonnet-5-5
+    skill: triage
+  planner:
+    model: claude-sonnet-5-5
+    skill: plan
+  coder:
+    model: claude-sonnet-5-5
+    skill: implement
+  verifier:
+    # Must differ from the coder's model.
+    model: claude-opus-5-5
+    skill: verify
+
+limits:
+  max_fix_attempts: 2
+  # Start at 1 on Pro or 2 on Max: Anthropic publishes no concurrency number.
+  max_concurrent_runs: 1
+  # Retries of a step whose output was invalid or whose sandbox failed.
+  max_step_retries: 1
+
+# Minutes a run may stay in a state before it moves to ESCALATED.
+timeouts_minutes:
+  RECEIVED: 1440
+  TRIAGE: 15
+  PLAN: 20
+  AWAIT_PLAN_APPROVAL: 10080
+  IMPLEMENT: 40
+  VERIFY: 30
+  OPEN_PR: 30
+  NEEDS_INFO: 10080
+
+plan_approval:
+  # A plan whose risk is in this list waits in AWAIT_PLAN_APPROVAL for a
+  # "/factory approve" comment from a human.
+  required_for_risk: [high]
+
+sandbox:
+  image: factory-agent:local
+  uid: 1000
+  gid: 1000
+  cpu: "2"
+  memory: 4Gi
+  egress_policy: policies/egress.yaml
+
+ci:
+  # Wait for the target repo's checks on the PR head before finishing OPEN_PR.
+  wait_for_checks: true
+
+notify:
+  adapter: slack
+  events: [ESCALATED, NEEDS_INFO]

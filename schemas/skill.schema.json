@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "skill.schema.json",
+  "title": "SKILL.md front matter",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "description", "result_schema"],
+  "properties": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+    "description": {"type": "string", "minLength": 10},
+    "result_schema": {"type": "string", "pattern": "^schemas/[a-z-]+\\.result\\.schema\\.json$"}
+  }
+}

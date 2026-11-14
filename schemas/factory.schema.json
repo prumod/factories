@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "factory.schema.json",
+  "title": "factory.yaml",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "name", "target", "intake", "agents", "limits", "timeouts_minutes", "sandbox", "notify"],
+  "properties": {
+    "version": {"type": "integer", "const": 1},
+    "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"},
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repo", "base_branch", "branch_prefix", "protected_paths"],
+      "properties": {
+        "repo": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},
+        "base_branch": {"type": "string", "minLength": 1},
+        "branch_prefix": {"type": "string", "pattern": "^[a-z0-9-]+/$"},
+        "protected_paths": {"type": "array", "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "intake": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["adapter", "trigger_label", "poll_interval_seconds"],
+      "properties": {
+        "adapter": {"enum": ["github"]},
+        "trigger_label": {"type": "string", "minLength": 1},
+        "poll_interval_seconds": {"type": "integer", "minimum": 5, "maximum": 3600}
+      }
+    },
+    "agents": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["triage", "planner", "coder", "verifier"],
+      "properties": {
+        "triage": {"$ref": "#/$defs/agent"},
+        "planner": {"$ref": "#/$defs/agent"},
+        "coder": {"$ref": "#/$defs/agent"},
+        "verifier": {"$ref": "#/$defs/agent"}
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_fix_attempts", "max_concurrent_runs", "max_step_retries"],
+      "properties": {
+        "max_fix_attempts": {"type": "integer", "minimum": 0, "maximum": 10},
+        "max_concurrent_runs": {"type": "integer", "minimum": 1, "maximum": 16},
+        "max_step_retries": {"type": "integer", "minimum": 0, "maximum": 5}
+      }
+    },
+    "timeouts_minutes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "OPEN_PR"],
+      "patternProperties": {
+        "^(RECEIVED|TRIAGE|PLAN|AWAIT_PLAN_APPROVAL|IMPLEMENT|VERIFY|OPEN_PR|NEEDS_INFO)$": {"type": "integer", "minimum": 1}
+      }
+    },
+    "plan_approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "required_for_risk": {"type": "array", "items": {"enum": ["low", "medium", "high"]}, "uniqueItems": true}
+      }
+    },
+    "sandbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image", "uid", "gid", "egress_policy"],
+      "properties": {
+        "image": {"type": "string", "minLength": 1},
+        "uid": {"type": "integer", "minimum": 1},
+        "gid": {"type": "integer", "minimum": 1},
+        "cpu": {"type": "string"},
+        "memory": {"type": "string"},
+        "egress_policy": {"type": "string", "pattern": "^policies/.+\\.ya?ml$"}
+      }
+    },
+    "ci": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"wait_for_checks": {"type": "boolean"}}
+    },
+    "notify": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["adapter", "events"],
+      "properties": {
+        "adapter": {"enum": ["slack"]},
+        "events": {"type": "array", "items": {"enum": ["NEEDS_INFO", "ESCALATED", "REJECTED", "OPEN_PR"]}, "uniqueItems": true}
+      }
+    }
+  },
+  "$defs": {
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "skill"],
+      "properties": {
+        "model": {"type": "string", "pattern": "^claude-[a-z0-9.-]+$"},
+        "skill": {"enum": ["triage", "plan", "implement", "verify"]}
+      }
+    }
+  }
+}
