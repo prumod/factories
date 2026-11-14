@@ -16,6 +16,7 @@
         "repo": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},
         "base_branch": {"type": "string", "minLength": 1},
         "branch_prefix": {"type": "string", "pattern": "^[a-z0-9-]+/$"},
+        "test_command": {"type": "string", "minLength": 1},
         "protected_paths": {"type": "array", "items": {"type": "string", "minLength": 1}}
       }
     },

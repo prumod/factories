@@ -7,6 +7,8 @@ target:
   repo: prumod/factory-test
   base_branch: main
   branch_prefix: factory/
+  # The factory runs this in the verifier sandbox; a non-zero exit fails the verdict.
+  test_command: npm test
   # The factory refuses to push a change that touches these paths.
   protected_paths:
     - ".github/workflows/**"
