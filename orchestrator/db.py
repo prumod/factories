@@ -156,7 +156,7 @@ def run_for_work_order(wo_id: str) -> dict | None:
 
 def open_runs() -> list[dict]:
     return q("""SELECT * FROM runs WHERE state NOT IN ('REJECTED', 'ESCALATED')
-                AND NOT (state = 'OPEN_PR' AND (pr->>'done') = 'true')
+                AND NOT (state = 'OPEN_PR' AND COALESCE(pr->>'done', 'false') = 'true')
                 ORDER BY arrival_at, created_at""")
 
 
