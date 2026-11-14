@@ -41,6 +41,7 @@ def cmd_serve(args) -> int:
     from orchestrator.superplane import SuperPlane
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     log = logging.getLogger("factory")
     if os.environ.get("ANTHROPIC_API_KEY"):
         log.error("ANTHROPIC_API_KEY is set; the factory runs Claude only on the subscription token. Refusing to start.")

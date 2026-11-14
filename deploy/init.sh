@@ -24,6 +24,19 @@ fi
 chmod 755 /oidc && chmod 644 /oidc/*.pem
 
 r() { cat "$S/$1"; }
+# SuperPlane's default blocked private ranges, minus the compose subnet.
+blocked_ranges() {
+  python3 -I - "${FACTORY_SUBNET:-10.213.47.0/24}" <<'PY'
+import ipaddress, sys
+keep = ipaddress.ip_network(sys.argv[1])
+out = []
+for r in ["0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
+          "::1/128", "fc00::/7", "fe80::/10"]:
+    n = ipaddress.ip_network(r)
+    out += [str(x) for x in n.address_exclude(keep)] if n.version == keep.version and keep.subnet_of(n) else [r]
+print(",".join(out))
+PY
+}
 cat >"$S/superplane.env" <<ENV
 APP_ENV=production
 APPLICATION_NAME=superplane
@@ -83,8 +96,8 @@ SUPERPLANE_INSTALLATION_TYPE=single-host
 SUPERPLANE_BILLING_ENABLED=no
 OTEL_ENABLED=no
 # The factory app's http steps call the factory service on the compose network
-# (172.31.255.0/24). Block every other private range, as SuperPlane does by default.
-BLOCKED_PRIVATE_IP_RANGES=0.0.0.0/8,10.0.0.0/8,192.168.0.0/16,127.0.0.0/8,169.254.0.0/16,172.16.0.0/13,172.24.0.0/14,172.28.0.0/15,172.30.0.0/16,172.31.0.0/17,172.31.128.0/18,172.31.192.0/19,172.31.224.0/20,172.31.240.0/21,172.31.248.0/22,172.31.252.0/23,172.31.254.0/24,::1/128,fc00::/7,fe80::/10
+# (FACTORY_SUBNET). Block every other private range, as SuperPlane does by default.
+BLOCKED_PRIVATE_IP_RANGES=$(blocked_ranges)
 ENV
 chmod 644 "$S"/*
 mkdir -p /blobs /logs /data/runs

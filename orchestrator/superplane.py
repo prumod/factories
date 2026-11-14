@@ -103,7 +103,7 @@ class SuperPlane:
         self.http.patch("/api/v1/setup-owner/progress", json={"step": ""})
 
         orgs = self._call("GET", "/admin/api/organizations")
-        orgs = orgs.get("organizations", orgs) if isinstance(orgs, dict) else orgs
+        orgs = (orgs.get("items") or orgs.get("organizations") or []) if isinstance(orgs, dict) else orgs
         if not orgs:
             raise SuperPlaneError("no SuperPlane organization found")
         self.org_id = orgs[0]["id"]
@@ -125,7 +125,8 @@ class SuperPlane:
         with open(os.path.join(self.cfg.root, "workflows", "lines.yaml")) as f:
             lines = yaml.safe_load(f)["lines"]
         for line in lines:
-            canvas_id = self._ensure_app(line, canvases)
+            known = existing_lines.get(line["name"], {}).get("steps") or [{}]
+            canvas_id = self._ensure_app(line, canvases, ((known[0].get("app") or {}).get("app")))
             steps = [{"type": "runApp", "app": {"app": canvas_id, "entrypoint": "on-run"}, "maxParallelism": 10}]
             if line["name"] in existing_lines:
                 self._call("PATCH", f"/api/v1/factories/{self.factory_id}/lines/{existing_lines[line['name']]['id']}",
@@ -137,12 +138,16 @@ class SuperPlane:
                          {"org_id": self.org_id, "factory_id": self.factory_id, "lines": self.lines})
         log.info("SuperPlane factory %s ready with lines %s", self.factory_id, sorted(self.lines.values()))
 
-    def _ensure_app(self, line: dict, canvases: dict) -> str:
+    def _ensure_app(self, line: dict, canvases: dict, known_id: str | None) -> str:
+        """Create or update the line's app. Factory apps are not listed by GET /canvases,
+        so an existing app is found through the line that runs it."""
         with open(os.path.join(self.cfg.root, line["app"])) as f:
             text = f.read()
         text = text.replace("${FACTORY_URL}", self.factory_url).replace("${FACTORY_STEP_TOKEN}", self._secret(self.step_token_file))
         name = yaml.safe_load(text)["metadata"]["name"]
-        if name in canvases:
+        if known_id:
+            cid = known_id
+        elif name in canvases:
             cid = canvases[name]["id"]
         else:
             cid = self._call("POST", "/api/v1/canvases", json={"name": name, "description": f"Factory {line['state']} step",
@@ -159,7 +164,7 @@ class SuperPlane:
         return f"/api/v1/factories/{self.factory_id}/orders"
 
     def create_work_order(self, title: str, description: str) -> str:
-        r = self._call("POST", self._orders(), json={"title": title, "description": description, "unassigned": True})
+        r = self._call("POST", self._orders(), json={"title": title, "description": description})
         return r["order"]["id"]
 
     def dispatch(self, order_id: str, state: str) -> None:
@@ -178,5 +183,5 @@ class SuperPlane:
             "number": str(number), "url": url, "title": title, "state": "STATE_OPEN"}, ok=(200, 201, 409))
 
     def close(self, order_id: str, result: str) -> None:
-        self._call("PATCH", f"{self._orders()}/{order_id}/status",
-                   json={"state": "STATE_CLOSED", "result": f"RESULT_{result.upper()}"}, ok=(200, 400, 409))
+        self._call("PATCH", f"{self._orders()}/{order_id}/close",
+                   json={"result": f"RESULT_{result.upper()}"}, ok=(200, 400, 409))

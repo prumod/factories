@@ -45,6 +45,7 @@ Prerequisites: Docker Engine with Compose v2, `gh`, `jq`.
 
    Optional: `FACTORY_TRIGGER_LABEL` (default `factory`), `SUPERPLANE_PORT` (default 8000),
    `FACTORY_DATA_DIR` (host directory for run data, default `deploy/data`),
+   `FACTORY_SUBNET` (compose network, default `10.213.47.0/24`; change it if it overlaps a network on the host),
    `FACTORY_STEP_DRIVER=direct` (run steps without SuperPlane; for debugging only).
 
 2. Create the trigger label on the target repo once:
@@ -56,7 +57,9 @@ Prerequisites: Docker Engine with Compose v2, `gh`, `jq`.
    docker compose -f deploy/docker-compose.yml up -d --build --wait
    ```
 
-   The first start builds `factory-agent:local` (Node 22, Claude Code, Playwright with Chromium) and pulls the OpenSandbox `execd` and `egress` images on the first sandbox.
+   The first start builds `factory-agent:local` (Node 22, Claude Code, Playwright with Chromium).
+   OpenSandbox pulls its `execd` and `egress` images on the first sandbox; pull them once beforehand so the first step does not time out:
+   `docker pull opensandbox/execd:release-1.2.0 && docker pull opensandbox/egress:release-1.2.0`.
 
 ## Use
 

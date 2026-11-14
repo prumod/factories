@@ -17,6 +17,9 @@ services:
     entrypoint: ["/app/deploy/init.sh"]
     restart: "no"
     logging: *logging
+    environment:
+      FACTORY_SUBNET: ${FACTORY_SUBNET:-10.213.47.0/24}
+      SUPERPLANE_PORT: ${SUPERPLANE_PORT:-8000}
     volumes:
       - secrets:/secrets
       - superplane-oidc:/oidc
@@ -49,6 +52,9 @@ services:
   rabbitmq:
     image: rabbitmq:3.13.7-alpine
     hostname: rabbitmq
+    # Run as the image's rabbitmq user, so the healthcheck CLI never creates
+    # .erlang.cookie as root before the server starts.
+    user: "100:101"
     restart: unless-stopped
     logging: *logging
     depends_on:
@@ -151,7 +157,7 @@ networks:
   factory:
     ipam:
       config:
-        - subnet: 172.31.255.0/24
+        - subnet: ${FACTORY_SUBNET:-10.213.47.0/24}
 
 volumes:
   secrets:
