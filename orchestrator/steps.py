@@ -122,8 +122,10 @@ class AgentSandbox:
                 dirs[f"{skills}/{name}"] = os.path.join(self.agent.skills_dir, name)
         if ws is not None:
             dirs["workspace/repo"] = ws.path
-        self.ctx.sandboxes.upload(self.sid, "/tmp/factory-input.tgz", _tar(entries, dirs))
-        r = self.sh("tar -xzf /tmp/factory-input.tgz -C / --no-same-owner && rm -f /tmp/factory-input.tgz && "
+        # execd writes the upload as root; /workspace belongs to the sandbox user and is not
+        # sticky (unlike /tmp), so that user can remove the archive after extracting it.
+        self.ctx.sandboxes.upload(self.sid, "/workspace/.factory-input.tgz", _tar(entries, dirs))
+        r = self.sh("tar -xzf /workspace/.factory-input.tgz -C / --no-same-owner && rm -f /workspace/.factory-input.tgz && "
                     "mkdir -p /workspace/.factory/evidence && git config --global --add safe.directory '*'")
         if r.exit_code != 0:
             raise StepFailure(f"could not load inputs into sandbox: {r.stderr[-400:]}")
