@@ -9,7 +9,8 @@ ALL_CHECKS=(doctor compose validate sandbox happy needs_info escalate tamper res
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 COMPOSE_FILE="$REPO_ROOT/deploy/docker-compose.yml"
 TARGET="${FACTORY_TARGET_REPO:-prumod/factory-test}"
-LABEL="${FACTORY_TRIGGER_LABEL:-factory}"
+LABEL="${FACTORY_TRIGGER_LABEL:-factory:Prumod}"   # must match the definition's automation filter
+ASSIGNEE="${FACTORY_ASSIGNEE:-$(gh api user -q .login 2>/dev/null)}"   # must be in the automation's assignees
 RUN_TIMEOUT_MIN="${ACCEPT_RUN_TIMEOUT_MIN:-60}"
 WEBHOOK_PORT="${ACCEPT_WEBHOOK_PORT:-8765}"
 EVID_ROOT="${ACCEPT_EVIDENCE_ROOT:-$HOME/.agents/projects/factory/goals/factory-base/evidence}"
@@ -17,7 +18,7 @@ STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 EVID="$EVID_ROOT/$STAMP"
 RUNS_FILE="$EVID_ROOT/runs.tsv"   # check<TAB>issue ref, kept across invocations for `redaction`
 
-export FACTORY_TARGET_REPO="$TARGET" FACTORY_TRIGGER_LABEL="$LABEL"
+export FACTORY_TARGET_REPO="$TARGET"
 export FACTORY_SLACK_WEBHOOK_URL="http://host.docker.internal:$WEBHOOK_PORT/slack"
 
 mkdir -p "$EVID"
@@ -77,6 +78,8 @@ file_issue() {
   gh label create "$LABEL" -R "$TARGET" --color 5319E7 --force >/dev/null 2>&1
   url="$(gh issue create -R "$TARGET" --title "$title" --body "$body" --label "$LABEL")" || return 1
   n="${url##*/}"
+  # Label first, then assign: the issue_assigned trigger needs the label already present.
+  gh issue edit "$n" -R "$TARGET" --add-assignee "$ASSIGNEE" >/dev/null || return 1
   FILED_ISSUES+=("$n")
   printf '%s\t%s#%s\n' "$check" "$TARGET" "$n" >>"$RUNS_FILE"
   echo "$n"
