@@ -38,9 +38,10 @@ XML
 
 # Shared libraries of every bundled binary, except glibc's own (the image provides glibc).
 glibc='/(libc|libm|libdl|libpthread|librt|libutil|libresolv|libnsl|libanl|ld-linux[^/]*)\.so'
+# ldd exits 1 when a batch holds a file that is not a dynamic executable; that is expected.
 find "$T/libexec" "$T/ms-playwright" "$T/lib/node_modules" -type f -print0 \
-  | xargs -0 -n 50 ldd 2>/dev/null | awk '/=> \//{print $3}' | sort -u | grep -Ev "$glibc" \
-  | while read -r lib; do cp -Ln "$lib" "$T/lib/"; done
+  | { xargs -0 -n 50 ldd 2>/dev/null || true; } | awk '/=> \//{print $3}' | sort -u | grep -Ev "$glibc" \
+  | while read -r lib; do [ -e "$T/lib/${lib##*/}" ] || cp -L "$lib" "$T/lib/"; done
 # NSS loads its crypto modules at runtime, so ldd does not list them.
 for d in /usr/lib/*-linux-gnu/nss; do [ -d "$d" ] && cp -Ln "$d"/*.so "$T/lib/" 2>/dev/null || true; done
 

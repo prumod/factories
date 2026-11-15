@@ -116,7 +116,9 @@ class SuperPlane:
         log.info("SuperPlane experimental feature 'factories' enabled for organization %s", self.org_id)
 
         factories = self._call("GET", "/api/v1/factories").get("factories", [])
-        mine = [f for f in factories if f["name"] == self.cfg.name]
+        # One factory per deployment, found by its fixed key. It keeps the definition name it
+        # was created with (SuperPlane CE cannot rename a factory); a reset recreates it.
+        mine = [f for f in factories if f.get("key") == FACTORY_KEY]
         if mine:
             factory = mine[0]
         else:
