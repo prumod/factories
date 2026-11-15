@@ -12,7 +12,7 @@ data_dir="${FACTORY_DATA_DIR:-./data}"
 case "$data_dir" in /*) ;; *) data_dir="$ROOT/deploy/${data_dir#./}" ;; esac
 
 set +e
-out="$("${COMPOSE[@]}" exec -T factory python3 -m orchestrator.cli run-record --issue "$2")"
+out="$("${COMPOSE[@]}" exec -T factory python3 -m orchestrator.cli run-record --issue "$2" </dev/null)"
 rc=$?
 set -e
 [ "$rc" -eq 0 ] || exit "$rc"
