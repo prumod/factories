@@ -1,7 +1,7 @@
 """SuperPlane Community Edition: bootstrap and the calls the factory makes.
 
 Every run is a SuperPlane work order. Each state step is one factory line whose
-single runApp step is a factory app (workflows/<state>.canvas.yaml). The app calls
+single runApp step is a factory app rendered from step-app.canvas.yaml. The app calls
 back into the factory's step API, so the step runs, and is recorded, as a
 SuperPlane execution.
 """
@@ -19,6 +19,11 @@ from orchestrator import db
 from orchestrator.config import Config
 
 log = logging.getLogger("factory.superplane")
+
+# One SuperPlane line per state that has a step; each runs the step app rendered for that state.
+LINES = {"TRIAGE": "triage", "PLAN": "plan", "IMPLEMENT": "implement", "VERIFY": "verify", "OPEN_PR": "open-pr"}
+STEP_APP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "step-app.canvas.yaml")
+WAIT_INTERVAL_S = 120  # the app's status poll interval (see step-app.canvas.yaml)
 
 OWNER_EMAIL = "factory-owner@example.com"
 FACTORY_KEY = "FAC"
@@ -111,20 +116,19 @@ class SuperPlane:
         log.info("SuperPlane experimental feature 'factories' enabled for organization %s", self.org_id)
 
         factories = self._call("GET", "/api/v1/factories").get("factories", [])
-        mine = [f for f in factories if f["name"] == self.cfg.raw["name"]]
+        mine = [f for f in factories if f["name"] == self.cfg.name]
         if mine:
             factory = mine[0]
         else:
             factory = self._call("POST", "/api/v1/factories", json={
-                "name": self.cfg.raw["name"], "description": "Labelled GitHub issues become verified pull requests.",
+                "name": self.cfg.name, "description": self.cfg.description[:500],
                 "key": FACTORY_KEY})["factory"]
         self.factory_id = factory["id"]
         existing_lines = {ln["name"]: ln for ln in self._call("GET", f"/api/v1/factories/{self.factory_id}")["factory"].get("lines", [])}
         canvases = {c["name"]: c for c in self._call("GET", "/api/v1/canvases").get("canvases", [])}
 
-        with open(os.path.join(self.cfg.root, "workflows", "lines.yaml")) as f:
-            lines = yaml.safe_load(f)["lines"]
-        for line in lines:
+        for state, name in LINES.items():
+            line = {"name": name, "state": state}
             known = existing_lines.get(line["name"], {}).get("steps") or [{}]
             canvas_id = self._ensure_app(line, canvases, ((known[0].get("app") or {}).get("app")))
             steps = [{"type": "runApp", "app": {"app": canvas_id, "entrypoint": "on-run"}, "maxParallelism": 10}]
@@ -141,8 +145,7 @@ class SuperPlane:
     def _ensure_app(self, line: dict, canvases: dict, known_id: str | None) -> str:
         """Create or update the line's app. Factory apps are not listed by GET /canvases,
         so an existing app is found through the line that runs it."""
-        with open(os.path.join(self.cfg.root, line["app"])) as f:
-            text = f.read()
+        text = render_step_app(line["state"], line["name"], self.cfg.timeout_s(line["state"]))
         text = text.replace("${FACTORY_URL}", self.factory_url).replace("${FACTORY_STEP_TOKEN}", self._secret(self.step_token_file))
         name = yaml.safe_load(text)["metadata"]["name"]
         if known_id:
@@ -185,3 +188,11 @@ class SuperPlane:
     def close(self, order_id: str, result: str) -> None:
         self._call("PATCH", f"{self._orders()}/{order_id}/close",
                    json={"result": f"RESULT_{result.upper()}"}, ok=(200, 400, 409))
+
+
+def render_step_app(state: str, line: str, timeout_s: int) -> str:
+    """The step app for one state. The wait step polls long enough to outlast the state's timeout."""
+    with open(STEP_APP) as f:
+        text = f.read()
+    attempts = max(20, -(-timeout_s // WAIT_INTERVAL_S) + 10)
+    return text.replace("${STATE}", state).replace("${LINE}", line).replace("${WAIT_ATTEMPTS}", str(attempts))

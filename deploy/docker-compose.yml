@@ -7,11 +7,20 @@ x-logging: &logging
   driver: json-file
   options: {max-size: "20m", max-file: "5"}
 
+# The factory image: the generic core plus the organization's factory definition
+# (factory.yaml, agents/, automations/, runners/, skills/, policies/) from
+# FACTORY_DEFINITION_DIR (absolute path; default: the repo root).
+x-agent-build: &agent-build
+  context: ..
+  dockerfile: Dockerfile
+  additional_contexts:
+    definition: ${FACTORY_DEFINITION_DIR:-..}
+
 services:
   # One-shot: generates internal secrets and SuperPlane's env file into the
   # secrets volume, and fixes volume ownership. Idempotent.
   init:
-    build: {context: .., dockerfile: Dockerfile}
+    build: *agent-build
     image: factory-agent:local
     user: "0:0"
     entrypoint: ["/app/deploy/init.sh"]
@@ -121,7 +130,7 @@ services:
 
   # The orchestrator: intake, state machine, push broker, run records.
   factory:
-    build: {context: .., dockerfile: Dockerfile}
+    build: *agent-build
     image: factory-agent:local
     restart: unless-stopped
     logging: *logging

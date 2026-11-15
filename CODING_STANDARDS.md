@@ -5,7 +5,7 @@ The target repo's agents follow that repo's own AGENTS.md and standards.
 
 - Python 3.11+, standard library first. New dependencies go in `requirements.txt` with an exact version.
 - Configuration lives in `factory.yaml` and `policies/`, never in code. Code reads it through `orchestrator/config.py`.
-- Every file under `schemas/`, `skills/`, `policies/`, `workflows/` and `factory.yaml` must pass `scripts/validate.sh`. Add or change a schema together with the file it checks.
+- Every definition file (`factory.yaml`, `agents/`, `automations/`, `runners/`, `skills/`, `policies/`) and every schema under `schemas/` must pass `scripts/validate.sh`. Core code (`orchestrator/`, `adapters/`, `schemas/`, `scripts/`) holds no organization-specific value and must pass `scripts/check-core.sh`. Add or change a schema together with the file it checks.
 - Secrets:
   - Never log, print, store or post a token. Pass stored text through `orchestrator/redact.py` first.
   - The GitHub token stays in the `factory` service. Sandboxes never receive it.

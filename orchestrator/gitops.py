@@ -12,15 +12,13 @@ import base64
 import fnmatch
 import io
 import os
+import re
 import shutil
 import subprocess
 import tarfile
 import tempfile
 
 from orchestrator.config import DATA_DIR
-
-AUTHOR = ("prumod-factory", "factory@users.noreply.github.com")
-
 
 class PolicyError(RuntimeError):
     pass
@@ -39,8 +37,6 @@ def _env() -> dict:
         "GIT_CONFIG_COUNT": "1",
         "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
         "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}",
-        "GIT_AUTHOR_NAME": AUTHOR[0], "GIT_AUTHOR_EMAIL": AUTHOR[1],
-        "GIT_COMMITTER_NAME": AUTHOR[0], "GIT_COMMITTER_EMAIL": AUTHOR[1],
     })
     return e
 
@@ -53,15 +49,24 @@ def git(repo: str, *args: str, check: bool = True) -> str:
     return p.stdout.strip()
 
 
+BRANCH_PREFIX = "factory/"
+
+
+def issue_branch(number: int, title: str) -> str:
+    """factory/issue-<n>-<slug>: the only branches the push broker writes (plus their -evidence twins)."""
+    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40].rstrip("-") or "change"
+    return f"{BRANCH_PREFIX}issue-{int(number)}-{slug}"
+
+
 class Workspace:
     """The orchestrator's clone of the target repo for one run."""
 
-    def __init__(self, run_id: str, repo: str, base_branch: str, branch_prefix: str, protected: list[str]):
+    def __init__(self, run_id: str, repo: str, base_branch: str, branch: str, protected: list[str]):
         self.run_id, self.repo, self.base = run_id, repo, base_branch
-        self.branch = f"{branch_prefix}{run_id}"
-        if not self.branch.startswith(branch_prefix) or self.branch == base_branch:
+        self.branch = branch
+        if not self.branch.startswith(BRANCH_PREFIX) or self.branch == base_branch:
             raise PolicyError(f"refusing branch {self.branch}")
-        self.prefix = branch_prefix
+        self.prefix = BRANCH_PREFIX
         self.protected = protected
         self.path = os.path.join(DATA_DIR, "runs", run_id, "repo")
 

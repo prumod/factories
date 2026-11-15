@@ -1,0 +1,14 @@
+# Adapted from warpdotdev/warp-factory-examples (MIT License, Copyright (C) 2026 Denver Technologies, Inc.). See LICENSES/warp-factory-examples.txt.
+description: >-
+  The agent runner. Every agent step runs in a fresh OpenSandbox sandbox from
+  this image, as uid 1000, behind the egress allowlist in policies/egress.yaml.
+  The factory-agent image (Dockerfile) holds Node, npm, git, Claude Code and
+  Playwright Chromium, so setup commands don't need to install them.
+instanceShape:
+  vcpus: 2
+  memoryGb: 4
+platform:
+  os: linux
+  arch: x86_64
+  linux:
+    dockerImage: factory-agent:local

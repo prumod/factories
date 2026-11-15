@@ -1,46 +1,38 @@
-# Factory as code. Validated by scripts/validate.sh against schemas/factory.schema.json.
-version: 1
+# Factory as code, in the Warp Factories v1alpha1 layout (factory.yaml, agents/,
+# automations/, runners/, skills/). Our own engine (SuperPlane + OpenSandbox) reads
+# these files; Warp's hosted service is not used. Validated by scripts/validate.sh
+# against schemas/factory.schema.json.
+schemaVersion: v1alpha1
 name: prumod-factory
+description: >-
+  A labelled GitHub issue on the target repository becomes a pull request that
+  a separate verifier agent has checked. A human merges every pull request.
+alias: Prumod
+repositories:
+  # The first repository is the target. FACTORY_TARGET_REPO overrides it at runtime.
+  - owner: prumod
+    name: factory-test
+agentDefaults:
+  model: claude-sonnet-5-5
+  runner: linux-agent
 
-target:
-  # Overridden at runtime by FACTORY_TARGET_REPO when set.
-  repo: prumod/factory-test
-  base_branch: main
-  branch_prefix: factory/
-  # The factory runs this in the verifier sandbox; a non-zero exit fails the verdict.
-  test_command: npm test
-  # The factory refuses to push a change that touches these paths.
-  protected_paths:
-    - ".github/workflows/**"
-    - ".github/CODEOWNERS"
+# ---- Our keys (not part of Warp's v1alpha1) ----
 
-intake:
-  adapter: github
-  # Overridden at runtime by FACTORY_TRIGGER_LABEL when set.
-  trigger_label: factory
-  poll_interval_seconds: 20
+max_fix_attempts: 2
+# Start at 1 on Pro or 2 on Max: Anthropic publishes no concurrency number.
+max_concurrent_runs: 1
+# Retries of a step whose output was invalid or whose sandbox failed.
+max_step_retries: 1
 
-agents:
-  triage:
-    model: claude-sonnet-5-5
-    skill: triage
-  planner:
-    model: claude-sonnet-5-5
-    skill: plan
-  coder:
-    model: claude-sonnet-5-5
-    skill: implement
-  verifier:
-    # Must differ from the coder's model.
-    model: claude-opus-5-5
-    skill: verify
-
-limits:
-  max_fix_attempts: 2
-  # Start at 1 on Pro or 2 on Max: Anthropic publishes no concurrency number.
-  max_concurrent_runs: 1
-  # Retries of a step whose output was invalid or whose sandbox failed.
-  max_step_retries: 1
+base_branch: main
+# The factory refuses to push a change that touches these paths.
+protected_paths:
+  - ".github/workflows/**"
+  - ".github/CODEOWNERS"
+# The factory runs this in the verifier sandbox; a non-zero exit fails the verdict.
+test_command: npm test
+# Seconds between polls of the GitHub automation triggers.
+poll_interval_seconds: 20
 
 # Minutes a run may stay in a state before it moves to ESCALATED.
 timeouts_minutes:
@@ -59,17 +51,18 @@ plan_approval:
   # unattended and leaves risk review to issue #2; set e.g. [high] to opt in.
   required_for_risk: []
 
-sandbox:
-  image: factory-agent:local
+# Wait for the target repo's checks on the PR head before a run finishes.
+wait_for_ci_checks: true
+
+# Name and email on every commit and evidence branch the factory pushes.
+git_author:
+  name: prumod-factory
+  email: factory@users.noreply.github.com
+
+# Every sandbox process runs as this non-root user.
+sandbox_user:
   uid: 1000
   gid: 1000
-  cpu: "2"
-  memory: 4Gi
-  egress_policy: policies/egress.yaml
-
-ci:
-  # Wait for the target repo's checks on the PR head before finishing OPEN_PR.
-  wait_for_checks: true
 
 notify:
   adapter: slack

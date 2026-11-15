@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "automation.schema.json",
+  "title": "automations/<name>/automation.md front matter (Warp Factories v1alpha1, GitHub issue intake)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["triggers"],
+  "properties": {
+    "triggers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["provider", "event", "filter"],
+        "properties": {
+          "provider": {"const": "github"},
+          "event": {"const": "issue_labeled"},
+          "filter": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["repos", "labels"],
+            "properties": {
+              "repos": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"}},
+              "labels": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+            }
+          }
+        }
+      }
+    }
+  }
+}

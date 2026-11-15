@@ -15,16 +15,12 @@ import jsonschema
 from adapters.github import GitHub, GitHubIntake
 from adapters.notify import Notifier
 from orchestrator import db, gitops, tamper
-from orchestrator.config import DATA_DIR, Config
+from orchestrator.config import DATA_DIR, STATE_AGENT, Config
 from orchestrator.redact import Redactor
-from runners import claude
-from runners.opensandbox import OpenSandbox, SandboxError
+from orchestrator import claude
+from orchestrator.opensandbox import OpenSandbox, SandboxError
 
 log = logging.getLogger("factory.steps")
-
-ROLE = {"TRIAGE": "triage", "PLAN": "planner", "IMPLEMENT": "coder", "VERIFY": "verifier"}
-SKILL_STATES = set(ROLE)
-
 
 class StepFailure(RuntimeError):
     """The step could not produce a valid result (infrastructure or invalid output)."""
@@ -58,8 +54,17 @@ def ensure_current(step: dict) -> None:
 
 
 def workspace(ctx: Ctx, run: dict) -> gitops.Workspace:
-    return gitops.Workspace(run["id"], ctx.cfg.target_repo, ctx.cfg.base_branch, ctx.cfg.branch_prefix,
-                            ctx.cfg.protected_paths)
+    t = run["ticket"]
+    return gitops.Workspace(run["id"], ctx.cfg.target_repo, ctx.cfg.base_branch,
+                            gitops.issue_branch(t["number"], t["title"]), ctx.cfg.protected_paths)
+
+
+def deliverable(run: dict) -> dict:
+    """The foreman's restated deliverable: the latest accepted TRIAGE outcome."""
+    for s in reversed(db.steps_for_run(run["id"])):
+        if s["state"] == "TRIAGE" and s["status"] == "succeeded" and (s["outcome"] or {}).get("decision") == "accept":
+            return {"deliverable": s["outcome"]["deliverable"], "verification": s["outcome"]["verification"]}
+    return {}
 
 
 def _tar(entries: dict[str, bytes], dirs: dict[str, str]) -> bytes:
@@ -83,15 +88,16 @@ class AgentSandbox:
     def __init__(self, ctx: Ctx, run: dict, step: dict):
         self.ctx, self.run, self.step = ctx, run, step
         self.sid: str | None = None
-        sb = ctx.cfg.sandbox
-        self.uid, self.gid = int(sb["uid"]), int(sb["gid"])
+        self.agent = ctx.cfg.agent_for_state(step["state"])
+        self.spec = ctx.cfg.runner(self.agent.runner)
+        self.uid, self.gid = ctx.cfg.sandbox_user
 
     def __enter__(self) -> "AgentSandbox":
-        sb = self.ctx.cfg.sandbox
+        sb = self.spec
         self.sid = self.ctx.sandboxes.create(
             image=sb["image"], env={"HOME": "/home/agent"},
             metadata={"factory": "1", "factory-run": self.run["id"], "factory-step": self.step["id"]},
-            egress_allow=self.ctx.cfg.egress_allow, cpu=sb.get("cpu", "2"), memory=sb.get("memory", "4Gi"),
+            egress_allow=self.ctx.cfg.egress_allow, cpu=sb["cpu"], memory=sb["memory"],
             timeout_s=self.ctx.cfg.timeout_s(self.step["state"]) + 600,
         )
         db.update_step(self.step["id"], sandbox_id=self.sid)
@@ -105,10 +111,13 @@ class AgentSandbox:
         return self.ctx.sandboxes.run(self.sid, command, uid=self.uid, gid=self.gid, envs=envs, timeout_s=timeout_s)
 
     def load_inputs(self, ws: gitops.Workspace | None, inputs: dict[str, object]) -> None:
-        root = self.ctx.cfg.root
         entries = {f"workspace/.factory/{k}": json.dumps(v, indent=2).encode() for k, v in inputs.items()}
-        dirs = {"workspace/schemas": os.path.join(root, "schemas"),
-                "home/agent/.claude/skills": os.path.join(root, "skills")}
+        # Repo-wide skills, then the agent's own skills (agents/<name>/skills), as Claude Code skills.
+        dirs = {"workspace/schemas": os.path.join(self.ctx.cfg.core_dir, "schemas"),
+                "home/agent/.claude/skills": self.ctx.cfg.definition_path("skills")}
+        if os.path.isdir(self.agent.skills_dir):
+            for name in sorted(os.listdir(self.agent.skills_dir)):
+                dirs[f"home/agent/.claude/skills/{name}"] = os.path.join(self.agent.skills_dir, name)
         if ws is not None:
             dirs["workspace/repo"] = ws.path
         self.ctx.sandboxes.upload(self.sid, "/tmp/factory-input.tgz", _tar(entries, dirs))
@@ -116,19 +125,24 @@ class AgentSandbox:
                     "mkdir -p /workspace/.factory/evidence && git config --global --add safe.directory '*'")
         if r.exit_code != 0:
             raise StepFailure(f"could not load inputs into sandbox: {r.stderr[-400:]}")
+        for cmd in self.spec["setup"]:  # runners/<name>.yaml setupCommands
+            r = self.sh(f"cd /workspace/repo 2>/dev/null || cd /workspace; {cmd}", timeout_s=900)
+            if r.exit_code != 0:
+                raise StepFailure(f"runner {self.agent.runner} setup command failed ({r.exit_code}): {r.stderr[-400:]}")
 
     def fetch(self, path: str) -> bytes | None:
         r = self.sh(f"test -f {path}")
         return self.ctx.sandboxes.download(self.sid, path) if r.exit_code == 0 else None
 
-    def claude(self, skill: str, role: str, extra: str = "") -> dict:
-        """Run Claude Code with a skill; store the redacted transcript; return the validated result."""
-        model = self.ctx.cfg.agent(role)["model"]
+    def claude(self, extra: str = "") -> dict:
+        """Run the step's agent in Claude Code; store the redacted transcript; return the validated result."""
+        _, role, skill = STATE_AGENT[self.step["state"]]
+        model = self.agent.model
         token = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")
         if not token:
             raise StepFailure("CLAUDE_CODE_OAUTH_TOKEN is not set")
         timeout = self.ctx.cfg.timeout_s(self.step["state"]) - 120
-        r = self.sh(claude.command(claude.prompt(skill, extra), model), envs=claude.env(token), timeout_s=max(300, timeout))
+        r = self.sh(claude.command(claude.prompt(self.agent.prompt, skill, extra), model), envs=claude.env(token), timeout_s=max(300, timeout))
         transcript = self.ctx.redactor.bytes(self.fetch(claude.TRANSCRIPT_FILE) or b"")
         stderr = self.ctx.redactor.bytes(self.fetch(claude.STDERR_FILE) or b"")
         tpath = run_dir(self.run["id"], "transcripts", f"{self.step['id']}-{role}.jsonl")
@@ -151,7 +165,7 @@ class AgentSandbox:
             result = json.loads(raw)
         except json.JSONDecodeError as e:
             raise StepFailure(f"{skill}: result file is not JSON: {e}")
-        with open(os.path.join(self.ctx.cfg.root, "schemas", f"{skill}.result.schema.json")) as f:
+        with open(self.ctx.cfg.schema_path(f"{skill}.result.schema.json")) as f:
             schema = json.load(f)
         errors = sorted(jsonschema.Draft202012Validator(schema).iter_errors(result), key=lambda e: list(e.path))
         if errors:
@@ -173,15 +187,15 @@ def do_triage(ctx: Ctx, run: dict, step: dict) -> dict:
     ws.checkout(_fresh_base(ws))
     with AgentSandbox(ctx, run, step) as sb:
         sb.load_inputs(ws, {"ticket.json": ticket(ctx, run)})
-        return sb.claude("triage", "triage")
+        return sb.claude("## Automation\n\n" + ctx.cfg.foreman_instruction)
 
 
 def do_plan(ctx: Ctx, run: dict, step: dict) -> dict:
     ws = workspace(ctx, run)
     ws.checkout(_fresh_base(ws))
     with AgentSandbox(ctx, run, step) as sb:
-        sb.load_inputs(ws, {"ticket.json": ticket(ctx, run)})
-        return sb.claude("plan", "planner")
+        sb.load_inputs(ws, {"ticket.json": ticket(ctx, run), "deliverable.json": deliverable(run)})
+        return sb.claude()
 
 
 def _fresh_base(ws: gitops.Workspace) -> str:
@@ -191,8 +205,7 @@ def _fresh_base(ws: gitops.Workspace) -> str:
 
 COMMIT_AND_BUNDLE = (
     "cd /workspace/repo && git add -A && "
-    "(git diff --cached --quiet || git -c user.name=prumod-factory -c user.email=factory@users.noreply.github.com "
-    "commit -q -m \"$FACTORY_COMMIT_MESSAGE\") && "
+    "(git diff --cached --quiet || git commit -q -m \"$FACTORY_COMMIT_MESSAGE\") && "
     "if [ \"$(git rev-parse HEAD)\" = \"$FACTORY_START_SHA\" ]; then echo NO_CHANGES; else "
     "git bundle create /workspace/.factory/out.bundle \"$FACTORY_START_SHA..HEAD\" && echo BUNDLED; fi"
 )
@@ -201,16 +214,15 @@ COMMIT_AND_BUNDLE = (
 def do_implement(ctx: Ctx, run: dict, step: dict) -> dict:
     ws = workspace(ctx, run)
     start = ws.checkout_work_branch()
-    inputs = {"ticket.json": ticket(ctx, run), "plan.json": run["plan"] or {}}
+    inputs = {"ticket.json": ticket(ctx, run), "deliverable.json": deliverable(run), "plan.json": run["plan"] or {}}
     if run["feedback"]:
         inputs["feedback.json"] = run["feedback"]
     with AgentSandbox(ctx, run, step) as sb:
         sb.load_inputs(ws, inputs)
-        result = sb.claude("implement", "coder",
-                           "This is fix attempt %d; read /workspace/.factory/feedback.json first." % run["fix_attempts"]
+        result = sb.claude("This is fix attempt %d; read /workspace/.factory/feedback.json first." % run["fix_attempts"]
                            if run["feedback"] else "")
         r = sb.sh(COMMIT_AND_BUNDLE, envs={"FACTORY_COMMIT_MESSAGE": result["commit_message"][:500],
-                                          "FACTORY_START_SHA": start})
+                                          "FACTORY_START_SHA": start, **ctx.cfg.git_author_env})
         if r.exit_code != 0:
             raise StepFailure(f"could not commit the agent's changes: {r.stderr[-400:]}")
         if "NO_CHANGES" in r.stdout:
@@ -240,14 +252,15 @@ def do_verify(ctx: Ctx, run: dict, step: dict) -> dict:
                "factory_tamper_findings": found, "test_command": ctx.cfg.test_command}
     evidence_dir = run_dir(run["id"], "evidence", step["id"])
     with AgentSandbox(ctx, run, step) as sb:
-        sb.load_inputs(ws, {"ticket.json": ticket(ctx, run), "plan.json": run["plan"] or {}, "verify-context.json": context})
+        sb.load_inputs(ws, {"ticket.json": ticket(ctx, run), "deliverable.json": deliverable(run),
+                            "plan.json": run["plan"] or {}, "verify-context.json": context})
         test_exit = None
         if ctx.cfg.test_command:
-            t = sb.sh(f"cd /workspace/repo && ({ctx.cfg.test_command}) > /workspace/.factory/evidence/factory-test-output.txt 2>&1",
+            t = sb.sh(f"cd /workspace/repo && ({ctx.cfg.test_command}) > /workspace/.factory/evidence/test-command-output.txt 2>&1",
                       timeout_s=900)
             test_exit = t.exit_code
-        verdict = sb.claude("verify", "verifier")
-        files = {"factory-test-output.txt": "/workspace/.factory/evidence/factory-test-output.txt"}
+        verdict = sb.claude()
+        files = {"test-command-output.txt": "/workspace/.factory/evidence/test-command-output.txt"}
         for ev in verdict.get("evidence", []):
             files[os.path.basename(ev["path"])] = "/workspace/" + ev["path"]
         stored = []
@@ -280,7 +293,7 @@ def do_verify(ctx: Ctx, run: dict, step: dict) -> dict:
         verdict["commit_sha"] = head
     if verdict["tamper_check"] == "suspicious":
         verdict["verdict"] = "fail"
-    verdict["model"] = ctx.cfg.agent("verifier")["model"]
+    verdict["model"] = ctx.cfg.agent_for_state("VERIFY").model
     verdict["step_id"] = step["id"]
     verdict["evidence_files"] = stored
     return verdict
@@ -303,7 +316,7 @@ def _pr_body(ctx: Ctx, run: dict, evidence_branch: str | None, evidence_names: l
         "## Verifier verdict",
         "",
         f"**{v.get('verdict', '?').upper()}** on `{v.get('commit_sha', '?')}` by `{v.get('model', '?')}` "
-        f"(coder: `{ctx.cfg.agent('coder')['model']}`). Tamper check: **{v.get('tamper_check', '?')}**.",
+        f"(coder: `{ctx.cfg.agent_for_state('IMPLEMENT').model}`). Tamper check: **{v.get('tamper_check', '?')}**.",
         "",
         v.get("summary", ""),
         "",
@@ -320,7 +333,7 @@ def _pr_body(ctx: Ctx, run: dict, evidence_branch: str | None, evidence_names: l
             lines += [f"![{name}]({url}?raw=true)", ""]
         else:
             lines.append(f"- [{name}]({url})")
-    test_out = next((p for p in v.get("evidence_files", []) if p.endswith("factory-test-output.txt")), None)
+    test_out = next((p for p in v.get("evidence_files", []) if p.endswith("test-command-output.txt")), None)
     if test_out and os.path.isfile(test_out):
         tail = open(test_out, encoding="utf-8", errors="replace").read()[-2500:]
         lines += ["", "<details><summary>Test output (tail)</summary>", "", "```", tail, "```", "</details>"]

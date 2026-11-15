@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from orchestrator import db
+from orchestrator.config import Config
 from orchestrator.engine import AGENT_STATES, TERMINAL, WAIT_STATES
 
 
@@ -9,13 +10,17 @@ def _iso(v) -> str | None:
     return v.isoformat() if v is not None else None
 
 
-def build(run: dict) -> dict:
+def build(run: dict, cfg: Config | None = None) -> dict:
     steps = db.steps_for_run(run["id"])
     agents, transcripts, evidence = [], [], []
     for s in steps:
         if s["role"]:
-            agents.append({"role": s["role"], "model": s["model"], "models_used": s["models_used"] or [],
-                           "state": s["state"], "step_id": s["id"], "status": s["status"]})
+            a = {"role": s["role"], "model": s["model"], "models_used": s["models_used"] or [],
+                 "state": s["state"], "step_id": s["id"], "status": s["status"]}
+            agent = cfg.agent_for_role(s["role"]) if cfg else None
+            if agent:
+                a["agent"] = agent.name
+            agents.append(a)
         transcripts += s["transcripts"] or []
         evidence += s["evidence"] or []
     pr = run["pr"] or {}

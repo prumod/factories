@@ -1,6 +1,6 @@
 import json
 
-from runners import claude
+from orchestrator import claude
 
 
 def test_command_runs_headless_with_model_and_no_api_key():
@@ -28,3 +28,11 @@ def test_models_used_and_final_result():
     assert claude.models_used(transcript) == ["claude-haiku-5-5", "claude-opus-5-5"]
     assert claude.final_result(transcript)["is_error"] is False
     assert claude.final_result("") is None
+
+
+def test_prompt_is_the_agent_body_plus_the_step_contract():
+    p = claude.prompt("# Foreman\nScope the issue.", "triage", "## Automation\nA label was added.")
+    assert p.startswith("# Foreman\nScope the issue.")
+    assert "SUPERPLANE_RESULT_FILE" in p
+    assert "/workspace/schemas/triage.result.schema.json" in p
+    assert p.endswith("## Automation\nA label was added.")

@@ -6,23 +6,34 @@
 
 ## Layout
 
+The repo holds a generic core and prumod's factory definition. The core holds nothing that belongs to one organization; `scripts/check-core.sh` fails CI if it does. The core loads the definition from `FACTORY_DEFINITION_DIR` (default: the repo root).
+
+Definition, in the Warp Factories `v1alpha1` layout ([warp-factory-examples](https://github.com/warpdotdev/warp-factory-examples), MIT, notice in `LICENSES/`):
+
 | Path | Holds |
 |---|---|
-| `factory.yaml` | Target repo, protected paths, agent models and skills, limits, timeouts, sandbox, notifications. |
-| `schemas/` | JSON Schemas for every factory file, the ticket, each step result and the run record. |
-| `skills/<name>/SKILL.md` | Agent skills: triage, plan, implement, verify. |
-| `workflows/` | SuperPlane canvases (one per step) and `lines.yaml`, which maps states to lines. |
+| `factory.yaml` | `schemaVersion`, `name`, `description`, `alias`, `repositories` (the first is the target), `agentDefaults`; plus our own settings for fix attempts, concurrency and retries, protected paths, test command, timeouts, git author, sandbox user, notifications. |
+| `agents/<name>/agent.md` | One agent per step, chosen by `agentType`: FOREMAN = TRIAGE, SPEC = PLAN, IMPLEMENT = IMPLEMENT, REVIEW = VERIFY. The body is the prompt. Agent-local skills in `agents/<name>/skills/`. |
+| `automations/<name>/automation.md` | `github`/`issue_labeled` trigger (repos, labels) and the instruction the foreman receives. |
+| `runners/<name>.yaml` | Sandbox image, shape and setup commands; each maps to an OpenSandbox sandbox spec. |
+| `skills/<name>/SKILL.md` | Repo-wide skills for every agent. |
 | `policies/` | Sandbox egress allowlist, redaction patterns, agent permissions. |
-| `orchestrator/` | State machine, step handlers, git push broker, SuperPlane client, run records, CLI. |
+
+Core:
+
+| Path | Holds |
+|---|---|
+| `orchestrator/` | State machine, step handlers, OpenSandbox and Claude Code runners, verifier checks (`tamper.py`), git push broker, SuperPlane client and step-app template, run records, CLI. |
 | `adapters/` | Intake (GitHub Issues) and notifier (Slack). |
-| `runners/` | OpenSandbox client and headless Claude Code command. |
+| `schemas/` | JSON Schemas for every definition file, the ticket, each step result and the run record. |
+| `scripts/` | `validate.sh`, `check-core.sh`, `run-record.sh`, `sandbox-exec.sh`. |
 | `deploy/` | `docker-compose.yml` and its init script and configs. `deploy/.env` holds secrets and is gitignored. |
-| `scripts/` | `validate.sh`, `run-record.sh`, `sandbox-exec.sh`. |
 | `tests/` | Unit tests for pure logic. |
 
 ## Commands
 
-- Validate factory files: `scripts/validate.sh`
+- Validate the definition: `scripts/validate.sh [DIR]`
+- Check the core for organization values: `scripts/check-core.sh`
 - Unit tests: `python3 -m pytest -q tests`
 - Start: `docker compose -f deploy/docker-compose.yml up -d --build --wait`
 - Logs: `docker compose -f deploy/docker-compose.yml logs -f factory`

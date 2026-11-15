@@ -28,15 +28,20 @@ RUN usermod -l agent -d /home/agent -m node && groupmod -n agent node \
  && chown -R agent:agent /workspace /var/lib/factory /home/agent
 
 COPY docker/factory-screenshot /usr/local/bin/factory-screenshot
-COPY factory.yaml /app/factory.yaml
+# The generic core.
 COPY adapters /app/adapters
-COPY runners /app/runners
 COPY orchestrator /app/orchestrator
-COPY skills /app/skills
 COPY schemas /app/schemas
-COPY policies /app/policies
-COPY workflows /app/workflows
 COPY deploy/init.sh /app/deploy/init.sh
+# The organization's factory definition, from the build context named "definition"
+# (deploy/docker-compose.yml: FACTORY_DEFINITION_DIR, default the repo root).
+COPY --from=definition factory.yaml /app/definition/factory.yaml
+COPY --from=definition agents /app/definition/agents
+COPY --from=definition automations /app/definition/automations
+COPY --from=definition runners /app/definition/runners
+COPY --from=definition skills /app/definition/skills
+COPY --from=definition policies /app/definition/policies
+ENV FACTORY_DEFINITION_DIR=/app/definition
 
 USER agent
 WORKDIR /app

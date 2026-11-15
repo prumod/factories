@@ -1,7 +1,9 @@
-"""Schema-check every factory-as-code file in a directory.
+"""Schema-check every file of a factory definition (Warp Factories v1alpha1 layout).
 
-Usage: validate.py DIR. Prints one line per checked file to stdout and every
-problem to stderr. Exit 0 when all files are valid, 1 otherwise.
+Usage: validate.py DIR. DIR holds factory.yaml, agents/, automations/, runners/,
+skills/ and policies/. The JSON Schemas are the core's (schemas/ next to this
+script). Prints one line per checked file to stdout and every problem to stderr.
+Exit 0 when all files are valid, 1 otherwise.
 """
 import glob
 import json
@@ -12,7 +14,11 @@ import sys
 import jsonschema
 import yaml
 
-STATES = {"TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "OPEN_PR"}
+CORE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FRONT_MATTER = re.compile(r"^---\n(.*?)\n---\n?(.*)$", re.S)
+# The engine runs one agent of each of these types: FOREMAN for TRIAGE, SPEC for PLAN,
+# IMPLEMENT for IMPLEMENT and REVIEW for VERIFY.
+STEP_AGENT_TYPES = ("FOREMAN", "SPEC", "IMPLEMENT", "REVIEW")
 
 
 class Checker:
@@ -27,20 +33,39 @@ class Checker:
 
     def schema(self, name):
         if name not in self._schemas:
-            path = os.path.join(self.root, "schemas", name)
-            with open(path) as f:
+            with open(os.path.join(CORE, "schemas", name)) as f:
                 self._schemas[name] = json.load(f)
         return self._schemas[name]
 
     def load_yaml(self, path):
         try:
             with open(path) as f:
-                return yaml.safe_load(f)
+                doc = yaml.safe_load(f)
         except yaml.YAMLError as e:
             self.err(path, f"not valid YAML: {e}")
+            return None
         except OSError as e:
             self.err(path, f"cannot read: {e}")
-        return None
+            return None
+        if doc is None:
+            self.err(path, "empty document")
+        return doc
+
+    def front_matter(self, path):
+        """(front matter, body) of a Markdown definition file, or (None, None) after an error."""
+        text = open(path, encoding="utf-8").read()
+        m = FRONT_MATTER.match(text)
+        if not m:
+            self.err(path, "missing YAML front matter between --- lines")
+            return None, None
+        try:
+            front = yaml.safe_load(m.group(1))
+        except yaml.YAMLError as e:
+            self.err(path, f"front matter is not valid YAML: {e}")
+            return None, None
+        if not m.group(2).strip():
+            self.err(path, "body is empty")
+        return front, m.group(2)
 
     def check(self, path, doc, schema_name):
         self.checked += 1
@@ -58,121 +83,116 @@ class Checker:
             print(f"ok {os.path.relpath(path, self.root)} ({schema_name})")
         return not problems
 
-    def exists(self, rel, ctx_path, what):
-        if not os.path.isfile(os.path.join(self.root, rel)):
-            self.err(ctx_path, f"{what} '{rel}' does not exist")
-            return False
-        return True
-
-    # ---- file groups ----
+    # ---- core ----
 
     def schemas(self):
-        files = sorted(glob.glob(os.path.join(self.root, "schemas", "*.json")))
+        files = sorted(glob.glob(os.path.join(CORE, "schemas", "*.json")))
         if not files:
-            self.err(os.path.join(self.root, "schemas"), "no schemas found")
+            self.errors.append("schemas/: no schemas found")
         for path in files:
             self.checked += 1
             try:
                 with open(path) as f:
-                    doc = json.load(f)
-                jsonschema.Draft202012Validator.check_schema(doc)
-                print(f"ok {os.path.relpath(path, self.root)} (JSON Schema 2020-12)")
+                    jsonschema.Draft202012Validator.check_schema(json.load(f))
+                print(f"ok schemas/{os.path.basename(path)} (JSON Schema 2020-12)")
             except (json.JSONDecodeError, jsonschema.SchemaError) as e:
-                self.err(path, f"not a valid JSON Schema: {e}")
-        for path in sorted(glob.glob(os.path.join(self.root, "schemas", "examples", "*", "*.json"))):
-            name = os.path.basename(os.path.dirname(path)) + ".schema.json"
-            try:
-                with open(path) as f:
-                    doc = json.load(f)
-            except json.JSONDecodeError as e:
-                self.err(path, f"not valid JSON: {e}")
-                continue
-            self.check(path, doc, name)
+                self.errors.append(f"schemas/{os.path.basename(path)}: not a valid JSON Schema: {e}")
+
+    # ---- definition ----
 
     def factory(self):
         path = os.path.join(self.root, "factory.yaml")
         if not os.path.isfile(path):
             self.err(path, "missing")
-            return
+            return None
         doc = self.load_yaml(path)
-        if doc is None and not self.errors:
-            self.err(path, "empty document")
         if doc is None or not self.check(path, doc, "factory.schema.json"):
-            return
-        agents = doc["agents"]
-        if agents["coder"]["model"] == agents["verifier"]["model"]:
-            self.err(path, "agents.coder.model and agents.verifier.model must differ")
-        for role, a in agents.items():
-            self.exists(f"skills/{a['skill']}/SKILL.md", path, f"agents.{role}.skill file")
-        self.exists(doc["sandbox"]["egress_policy"], path, "sandbox.egress_policy")
+            return None
+        return doc
 
-    def policies(self):
-        for path in sorted(glob.glob(os.path.join(self.root, "policies", "*.y*ml"))):
+    def runners(self):
+        names = set()
+        files = sorted(glob.glob(os.path.join(self.root, "runners", "*.yaml")))
+        if not files:
+            self.err(os.path.join(self.root, "runners"), "no runners/<name>.yaml found")
+        for path in files:
             doc = self.load_yaml(path)
-            if doc is not None:
-                self.check(path, doc, "policy.schema.json")
+            if doc is not None and self.check(path, doc, "runner.schema.json"):
+                names.add(os.path.basename(path)[:-len(".yaml")])
+        return names
 
-    def skills(self):
-        dirs = sorted(glob.glob(os.path.join(self.root, "skills", "*")))
-        if not dirs:
-            self.err(os.path.join(self.root, "skills"), "no skills found")
+    def agents(self, factory, runners):
+        by_type = {}
+        files = sorted(glob.glob(os.path.join(self.root, "agents", "*", "agent.md")))
+        if not files:
+            self.err(os.path.join(self.root, "agents"), "no agents/<name>/agent.md found")
+        for path in files:
+            front, _ = self.front_matter(path)
+            if front is None or not self.check(path, front, "agent.schema.json"):
+                continue
+            name = os.path.basename(os.path.dirname(path))
+            defaults = (factory or {}).get("agentDefaults", {})
+            runner = front.get("runner") or defaults.get("runner")
+            if factory and runner not in runners:
+                self.err(path, f"runner '{runner}' has no runners/{runner}.yaml")
+            by_type.setdefault(front["agentType"], []).append((name, front.get("model") or defaults.get("model"), path))
+            self.skills(os.path.join(os.path.dirname(path), "skills"), required=False)
+        for t in STEP_AGENT_TYPES:
+            found = by_type.get(t, [])
+            if len(found) != 1:
+                self.err(os.path.join(self.root, "agents"),
+                         f"need exactly one agent with agentType {t}, found {len(found)} ({', '.join(n for n, _, _ in found)})")
+        impl, review = by_type.get("IMPLEMENT", []), by_type.get("REVIEW", [])
+        if factory and len(impl) == 1 and len(review) == 1 and impl[0][1] == review[0][1]:
+            self.err(review[0][2], f"the REVIEW agent must run on a different model from the IMPLEMENT agent ({impl[0][1]})")
+
+    def automations(self, factory):
+        repos = {f"{r['owner']}/{r['name']}" for r in (factory or {}).get("repositories", [])}
+        files = sorted(glob.glob(os.path.join(self.root, "automations", "*", "automation.md")))
+        if not files:
+            self.err(os.path.join(self.root, "automations"), "no automations/<name>/automation.md found")
+        for path in files:
+            front, _ = self.front_matter(path)
+            if front is None or not self.check(path, front, "automation.schema.json"):
+                continue
+            for t in front["triggers"]:
+                for r in t["filter"]["repos"]:
+                    if factory and r not in repos:
+                        self.err(path, f"filter repo '{r}' is not in factory.yaml repositories")
+
+    def skills(self, base, required=True):
+        dirs = sorted(d for d in glob.glob(os.path.join(base, "*")) if os.path.isdir(d))
+        if required and not dirs:
+            self.err(base, "no skills found")
         for d in dirs:
             path = os.path.join(d, "SKILL.md")
             if not os.path.isfile(path):
                 self.err(d, "missing SKILL.md")
                 continue
-            text = open(path).read()
-            m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
-            if not m:
-                self.err(path, "missing YAML front matter between --- lines")
-                continue
-            try:
-                front = yaml.safe_load(m.group(1))
-            except yaml.YAMLError as e:
-                self.err(path, f"front matter is not valid YAML: {e}")
-                continue
-            if not self.check(path, front, "skill.schema.json"):
+            front, _ = self.front_matter(path)
+            if front is None or not self.check(path, front, "skill.schema.json"):
                 continue
             if front["name"] != os.path.basename(d):
                 self.err(path, f"name '{front['name']}' does not match directory '{os.path.basename(d)}'")
-            self.exists(front["result_schema"], path, "result_schema")
-            if "SUPERPLANE_RESULT_FILE" not in text:
-                self.err(path, "skill must tell the agent to write $SUPERPLANE_RESULT_FILE")
 
-    def workflows(self):
-        for path in sorted(glob.glob(os.path.join(self.root, "workflows", "*.canvas.yaml"))):
+    def policies(self):
+        kinds = set()
+        for path in sorted(glob.glob(os.path.join(self.root, "policies", "*.y*ml"))):
             doc = self.load_yaml(path)
-            if doc is None or not self.check(path, doc, "canvas.schema.json"):
-                continue
-            ids = [n["id"] for n in doc["spec"]["nodes"]]
-            if len(ids) != len(set(ids)):
-                self.err(path, "duplicate node ids")
-            if not any(n["component"] == "onRun" for n in doc["spec"]["nodes"]):
-                self.err(path, "needs an onRun trigger node as the line entrypoint")
-            for e in doc["spec"]["edges"]:
-                for end in ("sourceId", "targetId"):
-                    if e[end] not in ids:
-                        self.err(path, f"edge {end} '{e[end]}' is not a node id")
-        path = os.path.join(self.root, "workflows", "lines.yaml")
-        if not os.path.isfile(path):
-            self.err(path, "missing")
-            return
-        doc = self.load_yaml(path)
-        if doc is None or not self.check(path, doc, "lines.schema.json"):
-            return
-        seen = set()
-        for line in doc["lines"]:
-            self.exists(line["app"], path, f"line {line['name']} app")
-            seen.add(line["state"])
-        if seen != STATES:
-            self.err(path, f"lines must cover exactly {sorted(STATES)}; got {sorted(seen)}")
+            if doc is not None and self.check(path, doc, "policy.schema.json"):
+                kinds.add(doc["kind"])
+        for kind, rel in (("egress", "policies/egress.yaml"), ("redaction", "policies/redaction.yaml")):
+            if not os.path.isfile(os.path.join(self.root, rel)):
+                self.err(os.path.join(self.root, rel), f"missing (the {kind} policy)")
 
     def run(self):
         self.schemas()
-        self.factory()
+        factory = self.factory()
+        runners = self.runners()
+        self.agents(factory, runners)
+        self.automations(factory)
+        self.skills(os.path.join(self.root, "skills"))
         self.policies()
-        self.skills()
-        self.workflows()
         for e in self.errors:
             print(f"INVALID {e}", file=sys.stderr)
         print(f"{self.checked} files checked, {len(self.errors)} problems")

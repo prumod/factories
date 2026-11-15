@@ -1,21 +1,22 @@
-# SuperPlane factory app for the IMPLEMENT step. Bootstrapped by the orchestrator
-# (orchestrator/superplane.py), which replaces ${FACTORY_URL} and ${FACTORY_STEP_TOKEN}.
-# The IMPLEMENT line dispatches a work order here; this app asks the factory to run the
-# step in a fresh OpenSandbox sandbox, then waits until the step has finished.
+# SuperPlane factory app template: one app per run state (TRIAGE, PLAN, IMPLEMENT,
+# VERIFY, OPEN_PR). Engine plumbing, not a factory file: orchestrator/superplane.py
+# renders it per state, replacing ${STATE}, ${LINE}, ${WAIT_ATTEMPTS}, ${FACTORY_URL} and
+# ${FACTORY_STEP_TOKEN}. The state line dispatches a work order here; the app asks the
+# factory to run the step in a fresh OpenSandbox sandbox, then waits until it finishes.
 apiVersion: v1
 kind: Canvas
 metadata:
-  name: factory-implement
-  description: Run the factory IMPLEMENT step for a work order.
+  name: factory-${LINE}
+  description: Run the factory ${STATE} step for a work order.
 spec:
   nodes:
     - id: on-run
-      name: IMPLEMENT
+      name: ${STATE}
       type: TYPE_TRIGGER
       component: onRun
       position: {x: 0, "y": 0}
     - id: start-step
-      name: Start IMPLEMENT step
+      name: Start ${STATE} step
       type: TYPE_ACTION
       component: http
       configuration:
@@ -26,7 +27,7 @@ spec:
             value: "${FACTORY_STEP_TOKEN}"
         contentType: application/json
         json:
-          state: IMPLEMENT
+          state: ${STATE}
           work_order_id: "{{ order().id }}"
         successCodes: "2xx"
         timeoutSeconds: 60
@@ -37,12 +38,12 @@ spec:
           intervalSeconds: 15
       position: {x: 300, "y": 0}
     - id: wait-step
-      name: Wait for IMPLEMENT step
+      name: Wait for ${STATE} step
       type: TYPE_ACTION
       component: http
       configuration:
         method: GET
-        url: "${FACTORY_URL}/api/steps/status?state=IMPLEMENT&work_order_id={{ order().id }}"
+        url: "${FACTORY_URL}/api/steps/status?state=${STATE}&work_order_id={{ order().id }}"
         headers:
           - name: X-Factory-Step-Token
             value: "${FACTORY_STEP_TOKEN}"
@@ -52,8 +53,8 @@ spec:
         retry:
           enabled: true
           strategy: fixed
-          maxAttempts: 30
-          intervalSeconds: 120
+          maxAttempts: ${WAIT_ATTEMPTS}
+          intervalSeconds: 120  # WAIT_INTERVAL_S in orchestrator/superplane.py
       position: {x: 600, "y": 0}
   edges:
     - sourceId: on-run

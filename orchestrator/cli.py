@@ -27,7 +27,7 @@ def _read(path: str) -> str:
 
 
 def sandboxes():
-    from runners.opensandbox import OpenSandbox
+    from orchestrator.opensandbox import OpenSandbox
     return OpenSandbox(config.env("OPENSANDBOX_URL", "http://opensandbox:8090"), _read(_secret_file("opensandbox-api-key")))
 
 
@@ -47,6 +47,7 @@ def cmd_serve(args) -> int:
         log.error("ANTHROPIC_API_KEY is set; the factory runs Claude only on the subscription token. Refusing to start.")
         return 2
     cfg = config.load()
+    os.environ.update(cfg.git_author_env)  # orchestrator-side commits (evidence branch)
     db.migrate()
     gh = GitHub(config.env("FACTORY_GITHUB_TOKEN"))
     hook = os.environ.get("FACTORY_SLACK_WEBHOOK_URL", "")
@@ -73,20 +74,20 @@ def cmd_run_record(args) -> int:
     if not run:
         print(f"no run for {args.issue}", file=sys.stderr)
         return 3
-    print(json.dumps(records.build(run), indent=2, default=str))
+    print(json.dumps(records.build(run, config.load()), indent=2, default=str))
     return 0
 
 
 def cmd_sandbox_exec(args) -> int:
     """Run CMD in a fresh sandbox with the agent image, user and egress policy."""
     cfg = config.load()
-    sb_cfg = cfg.sandbox
+    sb_cfg = cfg.runner(cfg.default_runner)  # the same sandbox spec agent steps get
+    uid, gid = cfg.sandbox_user
     client = sandboxes()
     sid = client.create(image=sb_cfg["image"], env={"HOME": "/home/agent"}, metadata={"factory": "1", "factory-run": "sandbox-exec"},
-                        egress_allow=cfg.egress_allow, cpu=sb_cfg.get("cpu", "2"), memory=sb_cfg.get("memory", "4Gi"),
-                        timeout_s=900)
+                        egress_allow=cfg.egress_allow, cpu=sb_cfg["cpu"], memory=sb_cfg["memory"], timeout_s=900)
     try:
-        r = client.run(sid, shlex.join(args.command), uid=int(sb_cfg["uid"]), gid=int(sb_cfg["gid"]), cwd="/workspace", timeout_s=600)
+        r = client.run(sid, shlex.join(args.command), uid=uid, gid=gid, cwd="/workspace", timeout_s=600)
     finally:
         client.delete(sid)
     sys.stdout.write(r.stdout)

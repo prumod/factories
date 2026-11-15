@@ -6,14 +6,14 @@ import re
 
 import yaml
 
-from orchestrator.config import HOME
+from orchestrator.config import DEFINITION_DIR, REDACTION_POLICY
 
 REDACTED = "[REDACTED]"
 
 
 class Redactor:
     def __init__(self, policy_path: str | None = None):
-        path = policy_path or os.path.join(HOME, "policies", "redaction.yaml")
+        path = policy_path or os.path.join(DEFINITION_DIR, REDACTION_POLICY)
         with open(path) as f:
             policy = yaml.safe_load(f)
         self.env_names = policy["env_values"]

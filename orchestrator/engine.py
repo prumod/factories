@@ -17,7 +17,8 @@ from datetime import timedelta
 import jsonschema
 
 from orchestrator import db
-from orchestrator.steps import ROLE, Ctx, execute
+from orchestrator.config import STATE_AGENT
+from orchestrator.steps import Ctx, execute
 
 log = logging.getLogger("factory.engine")
 
@@ -35,7 +36,7 @@ class Engine:
         self.driver = driver
         self.last_intake = 0.0
         self.threads: dict[str, threading.Thread] = {}
-        with open(f"{ctx.cfg.root}/schemas/ticket.schema.json") as f:
+        with open(ctx.cfg.schema_path("ticket.schema.json")) as f:
             self.ticket_schema = json.load(f)
 
     # ---- lifecycle ----
@@ -68,7 +69,7 @@ class Engine:
             time.sleep(5)
 
     def tick(self) -> None:
-        if time.time() - self.last_intake >= self.ctx.cfg.raw["intake"]["poll_interval_seconds"]:
+        if time.time() - self.last_intake >= self.ctx.cfg.poll_interval_s:
             self.last_intake = time.time()
             self.intake()
         for run in db.open_runs():
@@ -138,8 +139,10 @@ class Engine:
     def drive_step(self, run: dict) -> None:
         step = db.current_step(run)
         if step is None:
-            role = ROLE.get(run["state"])
-            step = db.create_step(run, role, self.ctx.cfg.agent(role)["model"] if role else None, 1)
+            if run["state"] in STATE_AGENT:
+                step = db.create_step(run, STATE_AGENT[run["state"]][1], self.ctx.cfg.agent_for_state(run["state"]).model, 1)
+            else:
+                step = db.create_step(run, None, None, 1)
         st = step["status"]
         if st == "pending":
             self.dispatch(run, step)
@@ -216,6 +219,10 @@ class Engine:
         s = run["state"]
         if s == "TRIAGE":
             if out["decision"] == "accept":
+                # The foreman's restatement goes on the issue before any coding starts.
+                self.ctx.intake.comment(run["issue_ref"], f"{run['id']}:deliverable:{run['state_seq']}",
+                                        f"**Deliverable:** {out['deliverable']}\n\n**Verification:** {out['verification']}\n\n"
+                                        f"The factory is working on this issue (run `{run['id']}`).")
                 self.move(run, "PLAN", out["summary"])
             elif out["decision"] == "needs_info":
                 qs = "\n".join(f"- {q}" for q in out["questions"])

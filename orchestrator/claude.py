@@ -44,14 +44,14 @@ def env(oauth_token_value: str) -> dict:
     }
 
 
-def prompt(skill: str, extra: str = "") -> str:
+def prompt(agent_prompt: str, skill: str, extra: str = "") -> str:
+    """The agent.md body is the prompt; the step contract comes from the factory-step skill."""
     return (
-        f"You are a step in an automated software factory. Use the `{skill}` skill: read "
-        f"/home/agent/.claude/skills/{skill}/SKILL.md and follow it exactly. Your inputs are in "
-        f"/workspace/.factory/. When you finish, the file named by the SUPERPLANE_RESULT_FILE "
-        f"environment variable must hold one JSON object that matches the skill's result schema "
-        f"(/workspace/schemas/{skill}.result.schema.json). Nobody will answer questions; decide "
-        f"and act on your own.\n{extra}"
+        f"{agent_prompt}\n\n---\n\nYou run as the `{skill}` step of an automated software factory. "
+        f"Follow the `factory-step` skill (/home/agent/.claude/skills/factory-step/SKILL.md). Your inputs are in "
+        f"/workspace/.factory/. When you finish, the file named by the SUPERPLANE_RESULT_FILE environment "
+        f"variable must hold one JSON object that matches /workspace/schemas/{skill}.result.schema.json. "
+        f"Nobody will answer questions; decide and act on your own.\n{extra}"
     ).strip()
 
 
