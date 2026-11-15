@@ -1,6 +1,6 @@
 # Verification
 
-How an agent proves the factory works, with no human in the loop. The single entry point is `scripts/acceptance.sh`. It drives the real factory the way a user does: it files labelled issues on the test repo and observes the PRs, comments, run records and notifications that come back.
+How an agent proves the factory works, with no human in the loop. The single entry point is `scripts/acceptance.sh`. It drives the real factory the way a user does: it files issues on the test repo, labels them and assigns them to the factory's login and observes the PRs, comments, run records and notifications that come back.
 
 Each check maps to one acceptance criterion of [issue #1](https://github.com/prumod/factory/issues/1). See [features/README.md](features/README.md).
 
@@ -20,7 +20,8 @@ Environment variables the factory reads:
 | Variable | Meaning |
 |---|---|
 | `FACTORY_TARGET_REPO` | Target repo, `OWNER/NAME`. Acceptance uses `prumod/factory-test`. |
-| `FACTORY_TRIGGER_LABEL` | Issue label that starts a run. Default `factory`. |
+| `FACTORY_TRIGGER_LABEL` | Acceptance only: the routing label it puts on issues. Default `factory:Prumod`. Must match the definition's `automations/*/automation.md` `labels` filter. |
+| `FACTORY_ASSIGNEE` | Acceptance only: the login it assigns issues to. Default: the gh login. Must be in the automation's `assignees` filter. |
 | `FACTORY_GITHUB_TOKEN` | Token the factory uses on the target repo. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Subscription token from `claude setup-token`. Never an API key. |
 | `FACTORY_SLACK_WEBHOOK_URL` | Incoming-webhook URL for the Slack notifier. Acceptance points it at a local capture server. |

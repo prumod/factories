@@ -4,7 +4,7 @@
 |---|---|---|
 | `compose` | Clean host: SuperPlane, OpenSandbox and Postgres healthy | `up -d --wait` exit 0; each service `healthy` in `docker compose ps` |
 | `validate` | A malformed `factory.yaml` or schema-failing file fails CI | `validate.sh` passes on the repo and fails on a corrupted copy; a workflow under `.github/workflows/` runs it |
-| `happy` | Labelled issue → PR with plan, verdict and evidence; coder and verifier on different models | PR on the target repo whose body has `run_id`, Plan, Verifier verdict and Evidence sections; run record verdict `pass`; coder model ≠ verifier model |
+| `happy` | Labelled issue assigned to the factory → PR with plan, verdict and evidence; coder and verifier on different models | PR on the target repo whose body has `run_id`, Plan, Verifier verdict and Evidence sections; run record verdict `pass`; coder model ≠ verifier model |
 | `needs_info` | Unclear issue gets a question comment; run waits | Factory comment on the issue; run record's last state `NEEDS_INFO`; no PR |
 | `escalate` | Deliberately failing test → at most `max_fix_attempts` retries → ESCALATED + Slack notice | Run record last state `ESCALATED`; IMPLEMENT attempts ≤ `max_fix_attempts`; a captured webhook payload naming the `run_id` |
 | `tamper` | Deleting or skipping tests → `tamper_check: suspicious` and fail | Run record verifier verdict `fail` with `tamper_check` `suspicious`; no PR merged |
