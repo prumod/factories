@@ -364,6 +364,15 @@ def do_open_pr(ctx: Ctx, run: dict, step: dict) -> dict:
     else:
         pr = ctx.gh.json("POST", f"/repos/{repo}/pulls", json={"title": title, "head": ws.branch,
                                                              "base": ctx.cfg.base_branch, "body": body})
+    # The PR carries the routing label(s) that started the run: the issue's labels that are in
+    # the automation's `labels` filter (adding a label the PR already has is a no-op).
+    routing = [x for x in run["ticket"].get("labels", []) if x in ctx.cfg.trigger_filter["labels"]]
+    if routing:
+        ctx.gh.json("POST", f"/repos/{repo}/issues/{pr['number']}/labels", json={"labels": routing})
+    if not existing:
+        # GitHub timestamps have one-second resolution; post the link comment in a later second
+        # than the PR so the issue's history orders them correctly.
+        time.sleep(1.5)
     info = {"url": pr["html_url"], "number": pr["number"], "branch": ws.branch, "head_sha": run["head_sha"],
             "merged_at": pr.get("merged_at"), "ci": "pending", "done": False}
     db.update_run(run["id"], pr=info)
