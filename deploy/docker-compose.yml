@@ -67,6 +67,9 @@ services:
     user: "100:101"
     restart: unless-stopped
     logging: *logging
+    # The host default (1024) leaves RabbitMQ about 900 descriptors; its docs ask for far more.
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
     depends_on:
       init: {condition: service_completed_successfully}
     entrypoint: ["sh", "/app-deploy/with-secret-env.sh", "RABBITMQ_DEFAULT_PASS=rabbitmq-password", "--", "docker-entrypoint.sh", "rabbitmq-server"]
@@ -90,7 +93,10 @@ services:
     logging: *logging
     depends_on:
       postgres: {condition: service_healthy}
-      rabbitmq: {condition: service_healthy}
+      # SuperPlane does not reconnect cleanly to a recreated broker: it redeclares its
+      # exclusive queues in a loop until RabbitMQ runs out of file descriptors. Restart it
+      # whenever compose restarts or recreates RabbitMQ.
+      rabbitmq: {condition: service_healthy, restart: true}
     command: ["bash", "-c", "set -a; . /secrets/superplane.env; set +a; exec bash /app/docker-entrypoint.sh"]
     volumes:
       - secrets:/secrets:ro
