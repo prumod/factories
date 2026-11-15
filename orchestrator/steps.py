@@ -351,7 +351,8 @@ def do_open_pr(ctx: Ctx, run: dict, step: dict) -> dict:
     remote = ws.remote_branch_sha()
     v = run["verdict"] or {}
     if v.get("verdict") != "pass" or v.get("commit_sha") != run["head_sha"] or remote != run["head_sha"]:
-        return {"invalidated": True, "reason": f"verdict is for {v.get('commit_sha')}, branch head is {remote}"}
+        return {"invalidated": True, "remote_sha": remote,
+                "reason": f"verdict is for {v.get('commit_sha')}, branch head is {remote}"}
     ensure_current(step)
     evidence = {os.path.basename(p): open(p, "rb").read() for p in v.get("evidence_files", []) if os.path.isfile(p)}
     evidence_branch = ws.push_evidence(evidence)
@@ -414,6 +415,7 @@ def execute(ctx: Ctx, step_id: str) -> None:
     log.info("step %s (%s) started", step_id, step["state"])
     try:
         outcome = HANDLERS[step["state"]](ctx, run, step)
+        outcome = json.loads(ctx.redactor.text(json.dumps(outcome)))  # agent text is stored redacted
         db.update_step(step_id, status="succeeded", outcome=outcome, finished_at=db.now())
         log.info("step %s succeeded", step_id)
     except Superseded as e:

@@ -29,6 +29,8 @@ def serve(engine, step_token_value: str, ready, port: int = 8080) -> ThreadingHT
         def do_GET(self):  # noqa: N802
             u = urlsplit(self.path)
             qs = {k: v[0] for k, v in parse_qs(u.query).items()}
+            if u.path.startswith("/api/") and not ready.is_set():
+                return self._send(503, {"error": "factory is starting"})
             if u.path == "/healthz":
                 try:
                     db.one("SELECT 1 AS ok")
@@ -44,6 +46,10 @@ def serve(engine, step_token_value: str, ready, port: int = 8080) -> ThreadingHT
 
         def do_POST(self):  # noqa: N802
             u = urlsplit(self.path)
+            # Until recovery has finished, a start could claim a step that recover() then
+            # marks interrupted; SuperPlane's app retries the call.
+            if not ready.is_set():
+                return self._send(503, {"error": "factory is starting"})
             if u.path == "/api/steps/start":
                 if not self._authorized():
                     return self._send(401, {"error": "unauthorized"})

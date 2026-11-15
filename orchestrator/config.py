@@ -1,4 +1,4 @@
-"""Factory configuration: the Warp Factories v1alpha1 files plus environment overrides.
+"""Factory configuration: the Warp Factories v1alpha1 definition files.
 
 factory.yaml, agents/<name>/agent.md, automations/<name>/automation.md,
 runners/<name>.yaml and skills/<name>/SKILL.md. The definition is the only input

@@ -66,3 +66,38 @@ def test_failed_work_order_dispatches_nothing(monkeypatch):
 
 def test_engine_has_one_step_driver():
     assert list(inspect.signature(engine.Engine).parameters) == ["ctx"]
+
+
+def test_invalidated_verdict_verifies_the_new_head_within_the_fix_budget(monkeypatch):
+    eng, _, _ = make_engine(monkeypatch)
+    moves, escalations = [], []
+    monkeypatch.setattr(eng, "move", lambda run, state, reason, attempt=None, **f: moves.append((state, f)))
+    monkeypatch.setattr(eng, "escalate", lambda run, reason: escalations.append(reason))
+    limit = eng.ctx.cfg.limit("max_fix_attempts")
+    out = {"invalidated": True, "remote_sha": "new", "reason": "verdict is for old, branch head is new"}
+    eng.reverify_or_escalate({"id": "r1", "fix_attempts": 0}, out)
+    assert moves == [("VERIFY", {"head_sha": "new", "fix_attempts": 1})]
+    eng.reverify_or_escalate({"id": "r1", "fix_attempts": limit}, out)
+    assert len(moves) == 1 and len(escalations) == 1
+
+
+def test_deleted_branch_goes_back_to_implement(monkeypatch):
+    eng, _, _ = make_engine(monkeypatch)
+    fixes = []
+    monkeypatch.setattr(eng, "fix_or_escalate", lambda run, fb, reason: fixes.append(fb["source"]))
+    eng.reverify_or_escalate({"id": "r1", "fix_attempts": 0}, {"invalidated": True, "remote_sha": None, "reason": "gone"})
+    assert fixes == ["open_pr"]
+
+
+def test_comments_and_notices_are_redacted(monkeypatch):
+    eng, _, _ = make_engine(monkeypatch)
+    posted, sent = [], []
+    eng.ctx.redactor = SimpleNamespace(text=lambda s: s.replace("tok-secret", "[REDACTED]"))
+    eng.ctx.intake = SimpleNamespace(comment=lambda ref, key, body: posted.append(body))
+    eng.ctx.notifier = SimpleNamespace(notify=lambda *a: sent.append(a[-1]))
+    monkeypatch.setattr(engine.db, "effect", lambda k: None)
+    monkeypatch.setattr(engine.db, "record_effect", lambda *a: None)
+    run = {"id": "r1", "issue_ref": "acme/api#1", "ticket": {"url": "u"}}
+    eng.comment(run, "k", "question: tok-secret?")
+    eng.notify(run, eng.ctx.cfg.notify_events[0], "found tok-secret")
+    assert posted == ["question: [REDACTED]?"] and sent == ["found [REDACTED]"]

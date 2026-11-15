@@ -35,5 +35,7 @@ mode = "direct"
 
 [egress]
 image = "opensandbox/egress:release-1.2.0"
-mode = "dns"
+# dns+nft: the sidecar allows only the IPs its DNS proxy resolved for allowed hosts, so a
+# request to a raw IP address is blocked too ("dns" alone filters names only).
+mode = "dns+nft"
 readiness_timeout_seconds = 60.0

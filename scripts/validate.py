@@ -187,11 +187,10 @@ class Checker:
                 self.err(path, f"name '{front['name']}' does not match directory '{os.path.basename(d)}'")
 
     def policies(self):
-        kinds = set()
         for path in sorted(glob.glob(os.path.join(self.root, "policies", "*.y*ml"))):
             doc = self.load_yaml(path)
-            if doc is not None and self.check(path, doc, "policy.schema.json"):
-                kinds.add(doc["kind"])
+            if doc is not None:
+                self.check(path, doc, "policy.schema.json")
         for kind, rel in (("egress", "policies/egress.yaml"), ("redaction", "policies/redaction.yaml")):
             if not os.path.isfile(os.path.join(self.root, rel)):
                 self.err(os.path.join(self.root, rel), f"missing (the {kind} policy)")

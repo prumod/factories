@@ -34,7 +34,6 @@ class Engine:
     def __init__(self, ctx: Ctx):
         self.ctx = ctx
         self.last_intake = 0.0
-        self.threads: dict[str, threading.Thread] = {}
         with open(ctx.cfg.schema_path("ticket.schema.json")) as f:
             self.ticket_schema = json.load(f)
 
@@ -42,7 +41,6 @@ class Engine:
 
     def recover(self) -> None:
         """After a restart: steps that were running died with the old process."""
-        live = {s["sandbox_id"] for s in db.running_steps() if s["sandbox_id"]}
         for s in db.running_steps():
             db.update_step(s["id"], status="interrupted", error="orchestrator restarted", finished_at=db.now())
             log.info("step %s interrupted by restart; it will run again", s["id"])
@@ -52,12 +50,10 @@ class Engine:
                     self.ctx.sandboxes.delete(sb["id"])
                     log.info("deleted leftover sandbox %s", sb["id"])
         except Exception as e:  # noqa: BLE001
-            log.warning("could not list leftover sandboxes: %s (%d known)", e, len(live))
+            log.warning("could not list leftover sandboxes: %s", e)
 
     def start_step_thread(self, step_id: str) -> None:
-        t = threading.Thread(target=execute, args=(self.ctx, step_id), name=f"step-{step_id}", daemon=True)
-        self.threads[step_id] = t
-        t.start()
+        threading.Thread(target=execute, args=(self.ctx, step_id), name=f"step-{step_id}", daemon=True).start()
 
     def loop(self) -> None:
         while True:
@@ -216,13 +212,13 @@ class Engine:
         if s == "TRIAGE":
             if out["decision"] == "accept":
                 # The foreman's restatement goes on the issue before any coding starts.
-                self.ctx.intake.comment(run["issue_ref"], f"{run['id']}:deliverable:{run['state_seq']}",
+                self.comment(run, f"{run['id']}:deliverable:{run['state_seq']}",
                                         f"**Deliverable:** {out['deliverable']}\n\n**Verification:** {out['verification']}\n\n"
                                         f"The factory is working on this issue (run `{run['id']}`).")
                 self.move(run, "PLAN", out["summary"])
             elif out["decision"] == "needs_info":
                 qs = "\n".join(f"- {q}" for q in out["questions"])
-                self.ctx.intake.comment(run["issue_ref"], f"{run['id']}:needs_info:{run['state_seq']}",
+                self.comment(run, f"{run['id']}:needs_info:{run['state_seq']}",
                                         f"The factory needs more information before it can work on this issue:\n\n{qs}\n\n"
                                         f"Reply in a comment and the run (`{run['id']}`) continues.")
                 self.notify(run, "NEEDS_INFO", f"needs information: {out['questions'][0]}", key=str(run["state_seq"]))
@@ -233,7 +229,7 @@ class Engine:
             db.update_run(run["id"], plan=out)
             self.mirror_artifact(run, "Plan", plan_markdown(out))
             if out["risk"] in self.ctx.cfg.plan_approval_risks:
-                self.ctx.intake.comment(run["issue_ref"], f"{run['id']}:approval:{run['state_seq']}",
+                self.comment(run, f"{run['id']}:approval:{run['state_seq']}",
                                         f"The factory's plan for this issue is rated **{out['risk']}** risk "
                                         f"({out.get('risk_reason', '')}).\n\n{plan_markdown(out)}\n\n"
                                         "Comment `/factory approve` to let the factory implement it.")
@@ -257,7 +253,7 @@ class Engine:
                                      f"verifier failed (tamper_check {out['tamper_check']}): {out['summary']}")
         elif s == "OPEN_PR":
             if out.get("invalidated"):
-                self.move(run, "VERIFY", out["reason"])
+                self.reverify_or_escalate(run, out)
             elif out["ci"] == "failure":
                 self.fix_or_escalate(run, {"source": "ci", "checks": out["ci_detail"]}, "CI failed on the PR")
             else:
@@ -265,6 +261,18 @@ class Engine:
                 pr.update({"ci": out["ci"], "done": True})
                 db.update_run(run["id"], pr=pr)
                 log.info("run %s finished: PR %s, CI %s", run["id"], pr.get("url"), out["ci"])
+
+    def reverify_or_escalate(self, run: dict, out: dict) -> None:
+        """A new commit on the run branch invalidated the verdict. Verify that commit; each
+        re-verification counts as a fix attempt, so the loop is bounded by max_fix_attempts.
+        A deleted branch goes back to IMPLEMENT through the normal fix loop."""
+        remote, reason = out.get("remote_sha"), f"verdict invalidated: {out['reason']}"
+        if not remote:
+            self.fix_or_escalate(run, {"source": "open_pr", "reason": out["reason"]}, reason)
+        elif run["fix_attempts"] < self.ctx.cfg.limit("max_fix_attempts"):
+            self.move(run, "VERIFY", reason[:500], head_sha=remote, fix_attempts=run["fix_attempts"] + 1)
+        else:
+            self.escalate(run, f"{reason} (after {run['fix_attempts']} fix attempts)")
 
     def fix_or_escalate(self, run: dict, feedback: dict, reason: str) -> None:
         if run["fix_attempts"] < self.ctx.cfg.limit("max_fix_attempts"):
@@ -274,7 +282,7 @@ class Engine:
             self.escalate(run, f"{reason} (after {run['fix_attempts']} fix attempts)")
 
     def escalate(self, run: dict, reason: str) -> None:
-        self.ctx.intake.comment(run["issue_ref"], f"{run['id']}:escalated",
+        self.comment(run, f"{run['id']}:escalated",
                                 f"The factory stopped run `{run['id']}` and needs a person: {reason}")
         self.notify(run, "ESCALATED", reason)
         self.kill_current_sandbox(run)
@@ -283,7 +291,7 @@ class Engine:
 
     def finish(self, run: dict, state: str, reason: str, close_issue: bool) -> None:
         if close_issue:
-            self.ctx.intake.comment(run["issue_ref"], f"{run['id']}:rejected",
+            self.comment(run, f"{run['id']}:rejected",
                                     f"The factory will not work on this issue (run `{run['id']}`): {reason}")
             self.ctx.intake.close(run["issue_ref"], "not_planned")
         self.kill_current_sandbox(run)
@@ -305,6 +313,7 @@ class Engine:
         k = f"{run['id']}:notify:{event}:{key}"
         if db.effect(k):
             return
+        message = self.ctx.redactor.text(message)
         try:
             self.ctx.notifier.notify(event, run["id"], run["issue_ref"], run["ticket"]["url"], message)
             db.record_effect(k, run["id"], "notification", {"event": event, "message": message, "at": db.now().isoformat()})
@@ -325,17 +334,22 @@ class Engine:
         run["work_order_id"] = wo
         return wo
 
+    def comment(self, run: dict, key: str, body: str) -> None:
+        """Post on the issue once per key. Agent text is redacted before it leaves the factory."""
+        self.ctx.intake.comment(run["issue_ref"], key, self.ctx.redactor.text(body))
+
     def mirror_comment(self, run: dict, body: str) -> None:
         if run.get("work_order_id"):
             try:
-                self.ctx.superplane.comment(run["work_order_id"], body)
+                self.ctx.superplane.comment(run["work_order_id"], self.ctx.redactor.text(body))
             except Exception as e:  # noqa: BLE001
                 log.debug("SuperPlane comment failed: %s", e)
 
     def mirror_artifact(self, run: dict, title: str, body: str) -> None:
         if run.get("work_order_id"):
             try:
-                self.ctx.superplane.artifact(run["work_order_id"], "markdown", {"title": title, "body": body})
+                self.ctx.superplane.artifact(run["work_order_id"], "markdown",
+                                             {"title": title, "body": self.ctx.redactor.text(body)})
             except Exception as e:  # noqa: BLE001
                 log.debug("SuperPlane artifact failed: %s", e)
 

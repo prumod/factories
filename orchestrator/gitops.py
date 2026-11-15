@@ -10,12 +10,10 @@ from __future__ import annotations
 
 import base64
 import fnmatch
-import io
 import os
 import re
 import shutil
 import subprocess
-import tarfile
 import tempfile
 
 from orchestrator.config import DATA_DIR
@@ -99,12 +97,6 @@ class Workspace:
         self.sync()
         git(self.path, "checkout", "--quiet", "--force", "--detach", sha)
         git(self.path, "clean", "-fdxq")
-
-    def tarball(self) -> bytes:
-        buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-            tar.add(self.path, arcname=".")
-        return buf.getvalue()
 
     def apply_bundle(self, bundle: bytes, start_sha: str) -> str:
         """Fetch the agent's commits from a bundle; return the new head SHA."""
