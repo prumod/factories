@@ -12,7 +12,7 @@ The acceptance script relies only on these. Everything behind them is free to ch
 |---|---|
 | `deploy/docker-compose.yml` | `docker compose -f deploy/docker-compose.yml up -d --wait` starts every service with a healthcheck and exits 0 only when all are healthy. Reads its settings from the environment variables below (or `deploy/.env`). |
 | `scripts/validate.sh [DIR]` | Schema-checks every factory file under `DIR` (default: repo root). Exit 0 = valid, non-zero = invalid with the reason on stderr. A GitHub Actions workflow runs it on every PR. |
-| `scripts/run-record.sh --issue OWNER/REPO#N` | Prints the latest run record for that issue as JSON that validates against `schemas/run-record.schema.json`. Exit 3 when no run exists yet. Its `transcripts` and `evidence` paths are readable from the host. |
+| `scripts/run-record.sh --issue OWNER/REPO#N` | Prints the latest run record for that issue as JSON that validates against `schemas/run-record.schema.json`. Exit 3 when no run exists yet. A run record carries `superplane_work_order_id`, the run's work item on the SuperPlane board. Its `transcripts` and `evidence` paths are readable from the host. |
 | `scripts/sandbox-exec.sh -- CMD...` | Runs `CMD` in a fresh sandbox with the same image, user and egress policy as agent steps; prints its stdout/stderr and exits with its exit code. Destroys the sandbox afterwards. |
 
 Environment variables the factory reads:
@@ -49,9 +49,9 @@ docs/agents/verification/scripts/acceptance.sh            # every check, in orde
 docs/agents/verification/scripts/acceptance.sh compose validate   # named checks only
 ```
 
-Checks: `doctor`, `compose`, `validate`, `happy`, `needs_info`, `escalate`, `tamper`, `resume`, `sandbox`, `redaction`. `redaction` reads the transcripts of the runs that `happy` and `escalate` produced, so run it after them.
+Checks: `doctor`, `compose`, `validate`, `happy`, `needs_info`, `intake_filter`, `escalate`, `tamper`, `resume`, `sandbox`, `redaction`. `redaction` reads the transcripts of the runs that `happy` and `escalate` produced, so run it after them.
 
-Agent runs take time and subscription usage. Run single checks while iterating; run the full set before claiming completion. Per-check timeouts are set by `ACCEPT_RUN_TIMEOUT_MIN` (default 60).
+Agent runs take time and subscription usage. Run single checks while iterating; run the full set before claiming completion. Per-check timeouts are set by `ACCEPT_RUN_TIMEOUT_MIN` (default 60). `intake_filter` waits `ACCEPT_INTAKE_WAIT_S` (default 180) for a run that must not start.
 
 Each run files real issues on the target repo, titled `[acceptance <stamp>] …`, and closes them at cleanup.
 

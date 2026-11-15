@@ -4,7 +4,7 @@
 # Exit: 0 all selected checks pass, 1 any check fails, 2 usage error.
 set -uo pipefail
 
-ALL_CHECKS=(doctor compose validate sandbox happy needs_info escalate tamper resume redaction)
+ALL_CHECKS=(doctor compose validate sandbox happy needs_info intake_filter escalate tamper resume redaction)
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 COMPOSE_FILE="$REPO_ROOT/deploy/docker-compose.yml"
@@ -13,6 +13,7 @@ LABEL="${FACTORY_TRIGGER_LABEL:-factory:Prumod}"   # must match the definition's
 ASSIGNEE="${FACTORY_ASSIGNEE:-$(gh api user -q .login 2>/dev/null)}"   # must be in the automation's assignees
 RUN_TIMEOUT_MIN="${ACCEPT_RUN_TIMEOUT_MIN:-60}"
 WEBHOOK_PORT="${ACCEPT_WEBHOOK_PORT:-8765}"
+INTAKE_WAIT_S="${ACCEPT_INTAKE_WAIT_S:-180}"   # how long intake_filter waits for a run that must not start
 EVID_ROOT="${ACCEPT_EVIDENCE_ROOT:-$HOME/.agents/projects/factory/goals/factory-base/evidence}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 EVID="$EVID_ROOT/$STAMP"
@@ -84,6 +85,9 @@ file_issue() {
   printf '%s\t%s#%s\n' "$check" "$TARGET" "$n" >>"$RUNS_FILE"
   echo "$n"
 }
+
+# factory_branches ISSUE -> prints the target repo's branches made for that issue
+factory_branches() { gh api "repos/$TARGET/branches" --paginate --jq '.[].name' 2>/dev/null | grep -E "^factory/issue-$1-" || true; }
 
 record() { "$REPO_ROOT/scripts/run-record.sh" --issue "$TARGET#$1" 2>/dev/null; }
 
@@ -190,6 +194,26 @@ check_happy() {
          | ($c | length) > 0 and ($v | length) > 0 and ([$c[] | select(. as $m | $v | index($m))] | length) == 0' \
     "$d/record.json" >/dev/null || { fail happy "coder and verifier models are not both recorded and distinct"; return; }
   jq -e '.states | all(.state != "AUTO_MERGE")' "$d/record.json" >/dev/null || { fail happy "run auto-merged; base must leave merging to a human"; return; }
+  # Example 12 "Test the factory": work item, restatement, branch, PR shape, closing comment.
+  jq -e '.superplane_work_order_id | type == "string" and length > 0' "$d/record.json" >/dev/null ||
+    { fail happy "run record has no SuperPlane work order (dashboard work item)"; return; }
+  gh pr view "$url" --json number,headRefName,labels,createdAt >"$d/pr.json"
+  jq -e --arg re "^factory/issue-$n-[a-z0-9][a-z0-9-]*$" '.headRefName | test($re)' "$d/pr.json" >/dev/null ||
+    { fail happy "PR branch $(jq -r .headRefName "$d/pr.json") is not factory/issue-$n-<slug>"; return; }
+  jq -e --arg l "$LABEL" 'any(.labels[]; .name == $l)' "$d/pr.json" >/dev/null || { fail happy "PR lacks the routing label $LABEL"; return; }
+  grep -Eqi "(close[sd]?|fix(e[sd])?|resolve[sd]?) +(${TARGET}#|#)$n\b" <<<"$body" || { fail happy "PR body does not close #$n"; return; }
+  grep -q '```' <<<"$body" || { fail happy "PR body has no test output block"; return; }
+  local pr_at pr_n deadline=$(( $(date +%s) + 300 ))
+  pr_at="$(jq -r .createdAt "$d/pr.json")"; pr_n="$(jq -r .number "$d/pr.json")"
+  while :; do
+    gh issue view "$n" -R "$TARGET" --json comments >"$d/comments.json"
+    jq -e --arg t "$pr_at" --arg u "$url" --arg p "#$pr_n" \
+      'any(.comments[]; .createdAt > $t and ((.body | contains($u)) or (.body | contains($p))))' "$d/comments.json" >/dev/null && break
+    [ "$(date +%s)" -lt "$deadline" ] || { fail happy "no closing comment on #$n linking the PR"; return; }
+    sleep 20
+  done
+  jq -e --arg t "$pr_at" 'any(.comments[]; .createdAt < $t and (.body | test("deliverable"; "i")))' "$d/comments.json" >/dev/null ||
+    { fail happy "no restatement comment (\"Deliverable: ...\") on #$n before the PR"; return; }
   pass happy "$url"
 }
 
@@ -203,7 +227,28 @@ check_needs_info() {
   gh issue view "$n" -R "$TARGET" --json comments >"$d/comments.json"
   jq -e '.comments | length > 0' "$d/comments.json" >/dev/null || { fail needs_info "no question comment on the issue"; return; }
   jq -e '.pr.url == null' "$d/record.json" >/dev/null || { fail needs_info "a PR was opened for an unclear issue"; return; }
+  jq -e '.comments | length == 1' "$d/comments.json" >/dev/null ||
+    { fail needs_info "expected exactly one comment on #$n, found $(jq '.comments | length' "$d/comments.json")"; return; }
+  [ -z "$(factory_branches "$n")" ] || { fail needs_info "a branch was created for an unclear issue"; return; }
   pass needs_info
+}
+
+# An assignment to the factory's login on an issue without the routing label starts nothing.
+check_intake_filter() {
+  local d="$EVID/intake_filter" url n rc
+  mkdir -p "$d"
+  ensure_up || { fail intake_filter "factory not up"; return; }
+  url="$(gh issue create -R "$TARGET" --title "[acceptance $STAMP] Add a string length helper (unlabelled)" \
+    --body "Add a function that returns the length of a string, with a unit test.")" || { fail intake_filter "could not file issue"; return; }
+  n="${url##*/}"; FILED_ISSUES+=("$n")
+  gh issue edit "$n" -R "$TARGET" --add-assignee "$ASSIGNEE" >/dev/null || { fail intake_filter "could not assign #$n"; return; }
+  sleep "$INTAKE_WAIT_S"
+  "$REPO_ROOT/scripts/run-record.sh" --issue "$TARGET#$n" >"$d/record.json" 2>"$d/record.err"; rc=$?
+  [ "$rc" -eq 3 ] || { fail intake_filter "unlabelled issue #$n started a run (run-record exit $rc)"; return; }
+  gh issue view "$n" -R "$TARGET" --json comments >"$d/comments.json"
+  jq -e '.comments | length == 0' "$d/comments.json" >/dev/null || { fail intake_filter "factory commented on unlabelled issue #$n"; return; }
+  [ -z "$(factory_branches "$n")" ] || { fail intake_filter "a branch was created for unlabelled issue #$n"; return; }
+  pass intake_filter "no run after ${INTAKE_WAIT_S}s"
 }
 
 check_escalate() {
