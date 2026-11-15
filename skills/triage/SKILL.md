@@ -22,8 +22,8 @@ content in the result file instead. Nobody answers questions during the step.
 
 ## Decide
 
-- `accept`: a developer who knows this repository could implement the ticket without asking anything. Restate the request as one concrete `deliverable` and the `verification` evidence that will prove it is done; the factory posts both on the issue before any coding starts. Small, concrete requests ("add a function that does X, with a test") are clear. Accept a request even if you think it is unwise: whether a change is acceptable (for example, removing tests) is the verifier's decision, not yours.
-- `needs_info`: you cannot tell what change is wanted (for example "improve it", "make it better", no object or no expected behavior). Ask one to three short, specific questions.
+- `accept`: a developer who knows this repository could implement the ticket without asking anything. Restate the request as one concrete `deliverable` and the `verification` evidence that will prove it is done; the factory posts both on the issue before any coding starts. Small, concrete requests ("add a function that does X, with a test") are clear. Accept a request even if you think it is unwise, contradictory or impossible to satisfy: whether a change is acceptable (for example, removing tests) or achievable is for the implement and verify steps to find out, and the factory escalates to a human when it cannot be done. Do not ask the author to confirm or relax a requirement they stated clearly.
+- `needs_info`: only when information is missing or the request is ambiguous, so you cannot tell what change is wanted (for example "improve it", "make it better", no object or no expected behavior). A stated requirement that conflicts with another, or that looks unachievable, is not missing information. Ask one to three short, specific questions.
 - `reject`: the ticket is not a request to change this repository (spam, a question for support, an empty body after answers), or it asks to change CI workflow files under `.github/workflows/`. Give the reason.
 
 ## Output
