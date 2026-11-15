@@ -1,9 +1,11 @@
 """Factory configuration: the Warp Factories v1alpha1 files plus environment overrides.
 
 factory.yaml, agents/<name>/agent.md, automations/<name>/automation.md,
-runners/<name>.yaml and skills/<name>/SKILL.md. The engine runs one agent per
-agentType: FOREMAN for TRIAGE, SPEC for PLAN, IMPLEMENT for IMPLEMENT and REVIEW
-for VERIFY. Run records keep the role names triage, planner, coder and verifier.
+runners/<name>.yaml and skills/<name>/SKILL.md. The definition is the only input
+that carries organization or person data; nothing here overrides it. The engine
+runs one agent per agentType: FOREMAN for TRIAGE, SPEC for PLAN (the FOREMAN when
+the definition has no SPEC agent), IMPLEMENT for IMPLEMENT and REVIEW for VERIFY.
+Run records keep the role names triage, planner, coder and verifier.
 """
 from __future__ import annotations
 
@@ -27,13 +29,14 @@ CORE_FILES = ("orchestrator", "adapters", "schemas")
 EGRESS_POLICY = "policies/egress.yaml"
 REDACTION_POLICY = "policies/redaction.yaml"
 
-# state -> (agentType, run-record role, result schema / step skill name)
+# state -> (agentTypes in order of preference, run-record role, step skill / result schema name)
 STATE_AGENT = {
-    "TRIAGE": ("FOREMAN", "triage", "triage"),
-    "PLAN": ("SPEC", "planner", "plan"),
-    "IMPLEMENT": ("IMPLEMENT", "coder", "implement"),
-    "VERIFY": ("REVIEW", "verifier", "verify"),
+    "TRIAGE": (("FOREMAN",), "triage", "triage"),
+    "PLAN": (("SPEC", "FOREMAN"), "planner", "plan"),
+    "IMPLEMENT": (("IMPLEMENT",), "coder", "implement"),
+    "VERIFY": (("REVIEW",), "verifier", "verify"),
 }
+TRIGGER = ("github", "issue_assigned")
 FRONT_MATTER = re.compile(r"^---\n(.*?)\n---\n?(.*)$", re.S)
 HTML_COMMENT = re.compile(r"<!--.*?-->\n?", re.S)
 
@@ -93,27 +96,29 @@ class Config:
     def description(self) -> str:
         return self.raw["description"].strip()
 
-    def _issue_trigger(self) -> dict:
+    def _issue_trigger(self) -> tuple[dict, str]:
+        """The github issue_assigned trigger and its automation's instruction."""
         for a in self.automations.values():
             for t in a["triggers"]:
-                if t["provider"] == "github" and t["event"] == "issue_labeled":
-                    return t
-        raise RuntimeError("no automation has a github issue_labeled trigger")
+                if (t["provider"], t["event"]) == TRIGGER:
+                    return t, a["instruction"]
+        raise RuntimeError("no automation has a github issue_assigned trigger")
 
     @property
     def target_repo(self) -> str:
+        """The repository the factory works on: the first in factory.yaml repositories."""
         r = self.raw["repositories"][0]
-        return os.environ.get("FACTORY_TARGET_REPO") or f"{r['owner']}/{r['name']}"
+        return f"{r['owner']}/{r['name']}"
 
     @property
-    def trigger_label(self) -> str:
-        return os.environ.get("FACTORY_TRIGGER_LABEL") or self._issue_trigger()["filter"]["labels"][0]
+    def trigger_filter(self) -> dict:
+        """repos, assignees and labels; an issue must match all three (AND)."""
+        return self._issue_trigger()[0]["filter"]
 
     @property
     def foreman_instruction(self) -> str:
         """Body of the automation whose trigger starts the run: the instruction the foreman receives."""
-        trig = self._issue_trigger()
-        return next(a["instruction"] for a in self.automations.values() if trig in a["triggers"])
+        return self._issue_trigger()[1]
 
     @property
     def base_branch(self) -> str:
@@ -155,21 +160,26 @@ class Config:
         return bool(self.raw.get("wait_for_ci_checks", True))
 
     def agent_for_state(self, state: str) -> Agent:
-        agent_type = STATE_AGENT[state][0]
-        found = [a for a in self.agents.values() if a.agent_type == agent_type]
-        if len(found) != 1:
-            raise RuntimeError(f"need exactly one {agent_type} agent for {state}, found {len(found)}")
-        return found[0]
+        for agent_type in STATE_AGENT[state][0]:
+            found = [a for a in self.agents.values() if a.agent_type == agent_type]
+            if len(found) > 1:
+                raise RuntimeError(f"need at most one {agent_type} agent, found {len(found)}")
+            if found:
+                return found[0]
+        raise RuntimeError(f"no {' or '.join(STATE_AGENT[state][0])} agent for {state}")
 
     def agent_for_role(self, role: str) -> Agent | None:
         state = next((s for s, v in STATE_AGENT.items() if v[1] == role), None)
         return self.agent_for_state(state) if state else None
 
     def runner(self, name: str) -> dict:
-        """The OpenSandbox sandbox spec for runners/<name>.yaml."""
+        """The OpenSandbox sandbox spec for runners/<name>.yaml. Its egress allowlist is the
+        core hosts every factory needs (policies/egress.yaml) plus the runner's own `egress`."""
         r = self.runners[name]
+        egress = list(dict.fromkeys([*self.egress_allow, *(r.get("egress") or [])]))
         return {"image": r["platform"]["linux"]["dockerImage"], "cpu": str(r["instanceShape"]["vcpus"]),
-                "memory": f"{r['instanceShape']['memoryGb']}Gi", "setup": list(r.get("setupCommands") or [])}
+                "memory": f"{r['instanceShape']['memoryGb']}Gi", "setup": list(r.get("setupCommands") or []),
+                "egress": egress}
 
     @property
     def default_runner(self) -> str:

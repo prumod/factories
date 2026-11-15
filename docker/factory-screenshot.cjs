@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // Usage: factory-screenshot URL OUT.png [--video OUT_DIR]
 // Takes a full-page screenshot inside the sandbox (OpenSandbox has no screenshot call).
 const { chromium } = require('playwright');

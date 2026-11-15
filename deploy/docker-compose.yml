@@ -21,7 +21,7 @@ services:
   # secrets volume, and fixes volume ownership. Idempotent.
   init:
     build: *agent-build
-    image: factory-agent:local
+    image: factory:local
     user: "0:0"
     entrypoint: ["/app/deploy/init.sh"]
     restart: "no"
@@ -35,6 +35,7 @@ services:
       - superplane-blobs:/blobs
       - superplane-logs:/logs
       - ${FACTORY_DATA_DIR:-./data}:/data
+      - agent-tools:/tools
 
   postgres:
     image: postgres:17.5
@@ -131,7 +132,7 @@ services:
   # The orchestrator: intake, state machine, push broker, run records.
   factory:
     build: *agent-build
-    image: factory-agent:local
+    image: factory:local
     restart: unless-stopped
     logging: *logging
     depends_on:
@@ -141,15 +142,13 @@ services:
     environment:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?set CLAUDE_CODE_OAUTH_TOKEN in deploy/.env}
       FACTORY_GITHUB_TOKEN: ${FACTORY_GITHUB_TOKEN:?set FACTORY_GITHUB_TOKEN in deploy/.env}
-      FACTORY_TARGET_REPO: ${FACTORY_TARGET_REPO:-}
-      FACTORY_TRIGGER_LABEL: ${FACTORY_TRIGGER_LABEL:-}
+      # Named volume with the agent tools bundle; every agent sandbox mounts it read-only.
+      FACTORY_TOOLS_VOLUME: factory-agent-tools
       FACTORY_SLACK_WEBHOOK_URL: ${FACTORY_SLACK_WEBHOOK_URL:-}
-      FACTORY_STEP_DRIVER: ${FACTORY_STEP_DRIVER:-superplane}
       FACTORY_SECRETS_DIR: /run/factory-secrets
       FACTORY_DATA_DIR: /var/lib/factory
       SUPERPLANE_URL: http://superplane:8000
       OPENSANDBOX_URL: http://opensandbox:8090
-      FACTORY_INTERNAL_URL: http://factory:8080
     volumes:
       - secrets:/run/factory-secrets:ro
       - ${FACTORY_DATA_DIR:-./data}:/var/lib/factory
@@ -176,3 +175,6 @@ volumes:
   superplane-blobs:
   superplane-logs:
   opensandbox-data:
+  # Fixed name: OpenSandbox mounts it into sandboxes by name (no underscore allowed).
+  agent-tools:
+    name: factory-agent-tools

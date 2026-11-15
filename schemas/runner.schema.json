@@ -8,6 +8,11 @@
   "properties": {
     "description": {"type": "string", "minLength": 1},
     "setupCommands": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "egress": {
+      "description": "Our key: hosts this runner's sandboxes may reach on top of the core allowlist (policies/egress.yaml).",
+      "type": "array", "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[A-Za-z0-9*]([A-Za-z0-9.*-]*[A-Za-z0-9])?$"}
+    },
     "instanceShape": {
       "type": "object",
       "additionalProperties": false,

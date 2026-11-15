@@ -31,9 +31,8 @@ MAX_DISPATCHES = 3
 
 
 class Engine:
-    def __init__(self, ctx: Ctx, driver: str = "superplane"):
+    def __init__(self, ctx: Ctx):
         self.ctx = ctx
-        self.driver = driver
         self.last_intake = 0.0
         self.threads: dict[str, threading.Thread] = {}
         with open(ctx.cfg.schema_path("ticket.schema.json")) as f:
@@ -171,10 +170,7 @@ class Engine:
         self.dispatch(run, new)
 
     def dispatch(self, run: dict, step: dict) -> None:
-        if self.driver == "direct":
-            if db.claim_step(step["id"]):
-                self.start_step_thread(step["id"])
-            return
+        """Every step runs through SuperPlane: the state's line starts it by calling back (api.py)."""
         wo = self.ensure_work_order(run)
         if not wo:
             return
@@ -318,8 +314,6 @@ class Engine:
     def ensure_work_order(self, run: dict) -> str | None:
         if run.get("work_order_id"):
             return run["work_order_id"]
-        if not self.ctx.superplane:
-            return None
         try:
             t = run["ticket"]
             wo = self.ctx.superplane.create_work_order(f"{t['ref']}: {t['title']}"[:200],
@@ -332,21 +326,21 @@ class Engine:
         return wo
 
     def mirror_comment(self, run: dict, body: str) -> None:
-        if self.ctx.superplane and run.get("work_order_id"):
+        if run.get("work_order_id"):
             try:
                 self.ctx.superplane.comment(run["work_order_id"], body)
             except Exception as e:  # noqa: BLE001
                 log.debug("SuperPlane comment failed: %s", e)
 
     def mirror_artifact(self, run: dict, title: str, body: str) -> None:
-        if self.ctx.superplane and run.get("work_order_id"):
+        if run.get("work_order_id"):
             try:
                 self.ctx.superplane.artifact(run["work_order_id"], "markdown", {"title": title, "body": body})
             except Exception as e:  # noqa: BLE001
                 log.debug("SuperPlane artifact failed: %s", e)
 
     def close_work_order(self, run: dict, result: str) -> None:
-        if self.ctx.superplane and run.get("work_order_id"):
+        if run.get("work_order_id"):
             try:
                 self.ctx.superplane.close(run["work_order_id"], result)
             except Exception as e:  # noqa: BLE001

@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import shlex
 
+from orchestrator.opensandbox import SANDBOX_HOME
+
 RESULT_FILE = "/workspace/.factory/result.json"
 TRANSCRIPT_FILE = "/workspace/.factory/transcript.jsonl"
 STDERR_FILE = "/workspace/.factory/claude-stderr.txt"
@@ -35,7 +37,7 @@ def env(oauth_token_value: str) -> dict:
     return {
         "CLAUDE_CODE_OAUTH_TOKEN": oauth_token_value,
         "SUPERPLANE_RESULT_FILE": RESULT_FILE,
-        "HOME": "/home/agent",
+        "HOME": SANDBOX_HOME,
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         "DISABLE_AUTOUPDATER": "1",
         "DISABLE_TELEMETRY": "1",
@@ -45,13 +47,12 @@ def env(oauth_token_value: str) -> dict:
 
 
 def prompt(agent_prompt: str, skill: str, extra: str = "") -> str:
-    """The agent.md body is the prompt; the step contract comes from the factory-step skill."""
+    """The agent's prompt (agent.md body) plus the step protocol: which skill, where inputs and result go."""
     return (
-        f"{agent_prompt}\n\n---\n\nYou run as the `{skill}` step of an automated software factory. "
-        f"Follow the `factory-step` skill (/home/agent/.claude/skills/factory-step/SKILL.md). Your inputs are in "
-        f"/workspace/.factory/. When you finish, the file named by the SUPERPLANE_RESULT_FILE environment "
-        f"variable must hold one JSON object that matches /workspace/schemas/{skill}.result.schema.json. "
-        f"Nobody will answer questions; decide and act on your own.\n{extra}"
+        f"{agent_prompt}\n\n---\n\nThis is the factory's `{skill}` step. Follow the `{skill}` skill "
+        f"({SANDBOX_HOME}/.claude/skills/{skill}/SKILL.md). Your inputs are in /workspace/.factory/. "
+        f"Write one JSON object that matches /workspace/schemas/{skill}.result.schema.json to the file named "
+        f"by the SUPERPLANE_RESULT_FILE environment variable.\n{extra}"
     ).strip()
 
 

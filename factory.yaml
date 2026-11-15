@@ -1,20 +1,21 @@
-# Factory as code, in the Warp Factories v1alpha1 layout (factory.yaml, agents/,
-# automations/, runners/, skills/). Our own engine (SuperPlane + OpenSandbox) reads
-# these files; Warp's hosted service is not used. Validated by scripts/validate.sh
-# against schemas/factory.schema.json.
+# The factory definition: Warp Factories v1alpha1, copied from
+# warpdotdev/warp-factory-examples example 12 (MIT License, Copyright (C) 2026
+# Denver Technologies, Inc.; see LICENSES/warp-factory-examples.txt) with the
+# substitutions its README lists: repository, alias, routing label, assignees,
+# runner image and agentDefaults.model. Our engine (SuperPlane + OpenSandbox)
+# runs it. Validated by scripts/validate.sh against schemas/factory.schema.json.
 schemaVersion: v1alpha1
-name: prumod-factory
+name: github-assigned-issue
 description: >-
-  A labelled GitHub issue on the target repository becomes a pull request that
-  a separate verifier agent has checked. A human merges every pull request.
+  Assigning a labeled GitHub issue to the factory starts one scoped
+  implementation task. The factory delivers a pull request for human review.
 alias: Prumod
 repositories:
-  # The first repository is the target. FACTORY_TARGET_REPO overrides it at runtime.
   - owner: prumod
     name: factory-test
 agentDefaults:
   model: claude-sonnet-5-5
-  runner: linux-agent
+  runner: linux-small
 
 # ---- Our keys (not part of Warp's v1alpha1) ----
 

@@ -13,11 +13,11 @@ Definition, in the Warp Factories `v1alpha1` layout ([warp-factory-examples](htt
 | Path | Holds |
 |---|---|
 | `factory.yaml` | `schemaVersion`, `name`, `description`, `alias`, `repositories` (the first is the target), `agentDefaults`; plus our own settings for fix attempts, concurrency and retries, protected paths, test command, timeouts, git author, sandbox user, notifications. |
-| `agents/<name>/agent.md` | One agent per step, chosen by `agentType`: FOREMAN = TRIAGE, SPEC = PLAN, IMPLEMENT = IMPLEMENT, REVIEW = VERIFY. The body is the prompt. Agent-local skills in `agents/<name>/skills/`. |
-| `automations/<name>/automation.md` | `github`/`issue_labeled` trigger (repos, labels) and the instruction the foreman receives. |
-| `runners/<name>.yaml` | Sandbox image, shape and setup commands; each maps to an OpenSandbox sandbox spec. |
+| `agents/<name>/agent.md` | One agent per step, chosen by `agentType`: FOREMAN = TRIAGE, SPEC = PLAN (optional; the FOREMAN plans without one), IMPLEMENT = IMPLEMENT, REVIEW = VERIFY. The body is the prompt. Agent-local skills in `agents/<name>/skills/`. |
+| `automations/<name>/automation.md` | `github`/`issue_assigned` trigger (filters `repos`, `assignees`, `labels`, combined with AND: a run starts when an issue that has the label is assigned to a listed login) and the instruction the foreman receives. |
+| `runners/<name>.yaml` | Sandbox image, shape, setup commands and extra `egress` hosts (toolchain registries); each maps to an OpenSandbox sandbox spec. |
 | `skills/<name>/SKILL.md` | Repo-wide skills for every agent. |
-| `policies/` | Sandbox egress allowlist, redaction patterns, agent permissions. |
+| `policies/` | Core sandbox egress allowlist (hosts every factory needs), redaction patterns, agent permissions. |
 
 Core:
 

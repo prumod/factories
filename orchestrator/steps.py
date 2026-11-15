@@ -17,8 +17,9 @@ from adapters.notify import Notifier
 from orchestrator import db, gitops, tamper
 from orchestrator.config import DATA_DIR, STATE_AGENT, Config
 from orchestrator.redact import Redactor
+from orchestrator.superplane import SuperPlane
 from orchestrator import claude
-from orchestrator.opensandbox import OpenSandbox, SandboxError
+from orchestrator.opensandbox import SANDBOX_HOME, OpenSandbox, SandboxError
 
 log = logging.getLogger("factory.steps")
 
@@ -38,7 +39,7 @@ class Ctx:
     sandboxes: OpenSandbox
     redactor: Redactor
     notifier: Notifier
-    superplane: object | None
+    superplane: SuperPlane
 
 
 def run_dir(run_id: str, *parts: str) -> str:
@@ -95,9 +96,9 @@ class AgentSandbox:
     def __enter__(self) -> "AgentSandbox":
         sb = self.spec
         self.sid = self.ctx.sandboxes.create(
-            image=sb["image"], env={"HOME": "/home/agent"},
+            image=sb["image"], env={}, uid=self.uid, gid=self.gid, home=SANDBOX_HOME,
             metadata={"factory": "1", "factory-run": self.run["id"], "factory-step": self.step["id"]},
-            egress_allow=self.ctx.cfg.egress_allow, cpu=sb["cpu"], memory=sb["memory"],
+            egress_allow=sb["egress"], cpu=sb["cpu"], memory=sb["memory"],
             timeout_s=self.ctx.cfg.timeout_s(self.step["state"]) + 600,
         )
         db.update_step(self.step["id"], sandbox_id=self.sid)
@@ -113,11 +114,12 @@ class AgentSandbox:
     def load_inputs(self, ws: gitops.Workspace | None, inputs: dict[str, object]) -> None:
         entries = {f"workspace/.factory/{k}": json.dumps(v, indent=2).encode() for k, v in inputs.items()}
         # Repo-wide skills, then the agent's own skills (agents/<name>/skills), as Claude Code skills.
+        skills = SANDBOX_HOME.lstrip("/") + "/.claude/skills"
         dirs = {"workspace/schemas": os.path.join(self.ctx.cfg.core_dir, "schemas"),
-                "home/agent/.claude/skills": self.ctx.cfg.definition_path("skills")}
+                skills: self.ctx.cfg.definition_path("skills")}
         if os.path.isdir(self.agent.skills_dir):
             for name in sorted(os.listdir(self.agent.skills_dir)):
-                dirs[f"home/agent/.claude/skills/{name}"] = os.path.join(self.agent.skills_dir, name)
+                dirs[f"{skills}/{name}"] = os.path.join(self.agent.skills_dir, name)
         if ws is not None:
             dirs["workspace/repo"] = ws.path
         self.ctx.sandboxes.upload(self.sid, "/tmp/factory-input.tgz", _tar(entries, dirs))
@@ -205,9 +207,9 @@ def _fresh_base(ws: gitops.Workspace) -> str:
 
 COMMIT_AND_BUNDLE = (
     "cd /workspace/repo && git add -A && "
-    "(git diff --cached --quiet || git commit -q -m \"$FACTORY_COMMIT_MESSAGE\") && "
-    "if [ \"$(git rev-parse HEAD)\" = \"$FACTORY_START_SHA\" ]; then echo NO_CHANGES; else "
-    "git bundle create /workspace/.factory/out.bundle \"$FACTORY_START_SHA..HEAD\" && echo BUNDLED; fi"
+    "(git diff --cached --quiet || git commit -q -m \"$STEP_COMMIT_MESSAGE\") && "
+    "if [ \"$(git rev-parse HEAD)\" = \"$STEP_START_SHA\" ]; then echo NO_CHANGES; else "
+    "git bundle create /workspace/.factory/out.bundle \"$STEP_START_SHA..HEAD\" && echo BUNDLED; fi"
 )
 
 
@@ -221,8 +223,8 @@ def do_implement(ctx: Ctx, run: dict, step: dict) -> dict:
         sb.load_inputs(ws, inputs)
         result = sb.claude("This is fix attempt %d; read /workspace/.factory/feedback.json first." % run["fix_attempts"]
                            if run["feedback"] else "")
-        r = sb.sh(COMMIT_AND_BUNDLE, envs={"FACTORY_COMMIT_MESSAGE": result["commit_message"][:500],
-                                          "FACTORY_START_SHA": start, **ctx.cfg.git_author_env})
+        r = sb.sh(COMMIT_AND_BUNDLE, envs={"STEP_COMMIT_MESSAGE": result["commit_message"][:500],
+                                          "STEP_START_SHA": start, **ctx.cfg.git_author_env})
         if r.exit_code != 0:
             raise StepFailure(f"could not commit the agent's changes: {r.stderr[-400:]}")
         if "NO_CHANGES" in r.stdout:
@@ -365,7 +367,7 @@ def do_open_pr(ctx: Ctx, run: dict, step: dict) -> dict:
     db.update_run(run["id"], pr=info)
     ctx.intake.comment(run["issue_ref"], f"{run['id']}:pr",
                        f"The factory opened {pr['html_url']} for this issue (run `{run['id']}`). A human reviews and merges it.")
-    if ctx.superplane and run["work_order_id"]:
+    if run["work_order_id"]:
         try:
             ctx.superplane.pull_request(run["work_order_id"], repo, pr["number"], pr["html_url"], title)
         except Exception as e:  # mirroring must not fail the step

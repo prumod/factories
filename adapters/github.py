@@ -66,11 +66,36 @@ def split_ref(ref: str) -> tuple[str, int]:
     return repo, int(num)
 
 
-class GitHubIntake:
-    """IntakeAdapter for GitHub Issues on one repository."""
+def assigned_with_label(events: list[dict], assignees: set[str], labels: set[str]) -> bool:
+    """The issue_assigned trigger: was the issue assigned to a login in `assignees` (by a
+    person, not a bot) at a moment when it already carried a label in `labels`?
 
-    def __init__(self, gh: GitHub, repo: str, label: str):
-        self.gh, self.repo, self.label = gh, repo, label
+    events: the issue's timeline from GET /repos/{repo}/issues/{n}/events, oldest first.
+    """
+    present: set[str] = set()
+    for ev in events:
+        kind = ev.get("event")
+        name = (ev.get("label") or {}).get("name")
+        if kind == "labeled" and name:
+            present.add(name)
+        elif kind == "unlabeled" and name:
+            present.discard(name)
+        elif kind == "assigned":
+            who = (ev.get("assignee") or {}).get("login")
+            by_bot = (ev.get("actor") or {}).get("type") == "Bot"
+            if who in assignees and not by_bot and present & labels:
+                return True
+    return False
+
+
+class GitHubIntake:
+    """IntakeAdapter for GitHub Issues on one repository, driven by an issue_assigned
+    trigger whose filters (repos, assignees, labels) combine with AND."""
+
+    def __init__(self, gh: GitHub, repo: str, assignees: list[str], labels: list[str]):
+        self.gh, self.repo = gh, repo
+        self.assignees, self.labels = set(assignees), set(labels)
+        self._qualified: set[int] = set()
 
     def _ticket(self, issue: dict, comments: list[dict]) -> dict:
         return {
@@ -101,12 +126,24 @@ class GitHubIntake:
         return self.gh.paged(f"/repos/{self.repo}/issues/{number}/comments")
 
     def poll(self) -> list[dict]:
-        issues = self.gh.paged(
-            f"/repos/{self.repo}/issues",
-            {"state": "open", "labels": self.label, "sort": "created", "direction": "asc"},
-        )
-        issues = [i for i in issues if "pull_request" not in i]
-        return [self._ticket(i, []) for i in issues]
+        """Open issues, oldest first, that a login in `assignees` was assigned to while the
+        issue already carried a label in `labels`, and that still carry both."""
+        found: dict[int, dict] = {}
+        for login in sorted(self.assignees):
+            for issue in self.gh.paged(f"/repos/{self.repo}/issues",
+                                       {"state": "open", "assignee": login, "sort": "created", "direction": "asc"}):
+                if "pull_request" in issue or not {lbl["name"] for lbl in issue.get("labels", [])} & self.labels:
+                    continue
+                found[issue["number"]] = issue
+        out = []
+        for number in sorted(found):
+            if number not in self._qualified:
+                events = self.gh.paged(f"/repos/{self.repo}/issues/{number}/events")
+                if not assigned_with_label(events, self.assignees, self.labels):
+                    continue
+                self._qualified.add(number)
+            out.append(self._ticket(found[number], []))
+        return out
 
     def get(self, ref: str) -> dict:
         repo, number = split_ref(ref)

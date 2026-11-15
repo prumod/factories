@@ -16,9 +16,12 @@ import yaml
 
 CORE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FRONT_MATTER = re.compile(r"^---\n(.*?)\n---\n?(.*)$", re.S)
-# The engine runs one agent of each of these types: FOREMAN for TRIAGE, SPEC for PLAN,
-# IMPLEMENT for IMPLEMENT and REVIEW for VERIFY.
-STEP_AGENT_TYPES = ("FOREMAN", "SPEC", "IMPLEMENT", "REVIEW")
+# The engine runs exactly one FOREMAN (TRIAGE, and PLAN when there is no SPEC agent),
+# IMPLEMENT and REVIEW agent, and at most one SPEC agent (PLAN).
+REQUIRED_AGENT_TYPES = ("FOREMAN", "IMPLEMENT", "REVIEW")
+OPTIONAL_AGENT_TYPES = ("SPEC",)
+# Each engine step follows the repo-wide skill of the same name.
+STEP_SKILLS = ("triage", "plan", "implement", "verify")
 
 
 class Checker:
@@ -137,17 +140,20 @@ class Checker:
                 self.err(path, f"runner '{runner}' has no runners/{runner}.yaml")
             by_type.setdefault(front["agentType"], []).append((name, front.get("model") or defaults.get("model"), path))
             self.skills(os.path.join(os.path.dirname(path), "skills"), required=False)
-        for t in STEP_AGENT_TYPES:
+        for t in REQUIRED_AGENT_TYPES + OPTIONAL_AGENT_TYPES:
             found = by_type.get(t, [])
-            if len(found) != 1:
+            if len(found) > 1 or (t in REQUIRED_AGENT_TYPES and not found):
                 self.err(os.path.join(self.root, "agents"),
-                         f"need exactly one agent with agentType {t}, found {len(found)} ({', '.join(n for n, _, _ in found)})")
+                         f"need {'exactly' if t in REQUIRED_AGENT_TYPES else 'at most'} one agent with agentType {t}, "
+                         f"found {len(found)} ({', '.join(n for n, _, _ in found)})")
         impl, review = by_type.get("IMPLEMENT", []), by_type.get("REVIEW", [])
         if factory and len(impl) == 1 and len(review) == 1 and impl[0][1] == review[0][1]:
             self.err(review[0][2], f"the REVIEW agent must run on a different model from the IMPLEMENT agent ({impl[0][1]})")
 
     def automations(self, factory):
         repos = {f"{r['owner']}/{r['name']}" for r in (factory or {}).get("repositories", [])}
+        target = next(iter((factory or {}).get("repositories", [])), None)
+        triggers = 0
         files = sorted(glob.glob(os.path.join(self.root, "automations", "*", "automation.md")))
         if not files:
             self.err(os.path.join(self.root, "automations"), "no automations/<name>/automation.md found")
@@ -156,9 +162,14 @@ class Checker:
             if front is None or not self.check(path, front, "automation.schema.json"):
                 continue
             for t in front["triggers"]:
+                triggers += 1
                 for r in t["filter"]["repos"]:
                     if factory and r not in repos:
                         self.err(path, f"filter repo '{r}' is not in factory.yaml repositories")
+                if target and f"{target['owner']}/{target['name']}" not in t["filter"]["repos"]:
+                    self.err(path, "filter repos must include the target (the first factory.yaml repository)")
+        if files and triggers != 1:
+            self.err(os.path.join(self.root, "automations"), f"need exactly one github issue_assigned trigger, found {triggers}")
 
     def skills(self, base, required=True):
         dirs = sorted(d for d in glob.glob(os.path.join(base, "*")) if os.path.isdir(d))
@@ -192,6 +203,9 @@ class Checker:
         self.agents(factory, runners)
         self.automations(factory)
         self.skills(os.path.join(self.root, "skills"))
+        for name in STEP_SKILLS:
+            if not os.path.isfile(os.path.join(self.root, "skills", name, "SKILL.md")):
+                self.err(os.path.join(self.root, "skills", name), f"missing: every definition needs the '{name}' step skill")
         self.policies()
         for e in self.errors:
             print(f"INVALID {e}", file=sys.stderr)

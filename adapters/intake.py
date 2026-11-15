@@ -22,7 +22,7 @@ class IntakeAdapter(Protocol):
     """A ticket source. Tickets are dicts that validate against schemas/ticket.schema.json."""
 
     def poll(self) -> list[dict]:
-        """Return every open ticket that carries the trigger label, oldest first."""
+        """Return every open ticket that matches the intake trigger, oldest first."""
 
     def get(self, ref: str) -> dict:
         """Return one ticket (open or closed) by its ref, e.g. 'owner/repo#12'."""

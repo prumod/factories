@@ -16,6 +16,9 @@ import threading
 
 from orchestrator import config, db
 
+# Where SuperPlane step apps call the factory back: its compose service (deploy/docker-compose.yml).
+INTERNAL_URL = "http://factory:8080"
+
 
 def _secret_file(name: str) -> str:
     return os.path.join(os.environ.get("FACTORY_SECRETS_DIR", "/run/factory-secrets"), name)
@@ -28,7 +31,8 @@ def _read(path: str) -> str:
 
 def sandboxes():
     from orchestrator.opensandbox import OpenSandbox
-    return OpenSandbox(config.env("OPENSANDBOX_URL", "http://opensandbox:8090"), _read(_secret_file("opensandbox-api-key")))
+    return OpenSandbox(config.env("OPENSANDBOX_URL", "http://opensandbox:8090"), _read(_secret_file("opensandbox-api-key")),
+                       tools_volume=os.environ.get("FACTORY_TOOLS_VOLUME"))
 
 
 def cmd_serve(args) -> int:
@@ -51,16 +55,17 @@ def cmd_serve(args) -> int:
     db.migrate()
     gh = GitHub(config.env("FACTORY_GITHUB_TOKEN"))
     hook = os.environ.get("FACTORY_SLACK_WEBHOOK_URL", "")
-    driver = os.environ.get("FACTORY_STEP_DRIVER", "superplane")
     sp = SuperPlane(cfg, config.env("SUPERPLANE_URL", "http://superplane:8000"), _secret_file("superplane-owner-password"),
-                    config.env("FACTORY_INTERNAL_URL", "http://factory:8080"), _secret_file("factory-step-token"))
-    ctx = Ctx(cfg=cfg, gh=gh, intake=GitHubIntake(gh, cfg.target_repo, cfg.trigger_label), sandboxes=sandboxes(),
+                    INTERNAL_URL, _secret_file("factory-step-token"))
+    trig = cfg.trigger_filter
+    ctx = Ctx(cfg=cfg, gh=gh, intake=GitHubIntake(gh, cfg.target_repo, trig["assignees"], trig["labels"]), sandboxes=sandboxes(),
               redactor=Redactor(), notifier=SlackNotifier(hook) if hook else NullNotifier(), superplane=sp)
-    engine = Engine(ctx, driver=driver)
+    engine = Engine(ctx)
     ready = threading.Event()
     server = api.serve(engine, _read(_secret_file("factory-step-token")), ready)
     threading.Thread(target=server.serve_forever, name="api", daemon=True).start()
-    log.info("factory %s for %s (label '%s', driver %s)", cfg.version, cfg.target_repo, cfg.trigger_label, driver)
+    log.info("factory %s for %s (issue_assigned: %d assignees, labels %s)", cfg.version, cfg.target_repo,
+             len(trig["assignees"]), trig["labels"])
     sp.bootstrap()
     engine.recover()
     ready.set()
@@ -80,12 +85,14 @@ def cmd_run_record(args) -> int:
 
 def cmd_sandbox_exec(args) -> int:
     """Run CMD in a fresh sandbox with the agent image, user and egress policy."""
+    from orchestrator.opensandbox import SANDBOX_HOME
     cfg = config.load()
     sb_cfg = cfg.runner(cfg.default_runner)  # the same sandbox spec agent steps get
     uid, gid = cfg.sandbox_user
     client = sandboxes()
-    sid = client.create(image=sb_cfg["image"], env={"HOME": "/home/agent"}, metadata={"factory": "1", "factory-run": "sandbox-exec"},
-                        egress_allow=cfg.egress_allow, cpu=sb_cfg["cpu"], memory=sb_cfg["memory"], timeout_s=900)
+    sid = client.create(image=sb_cfg["image"], env={}, metadata={"factory": "1", "factory-run": "sandbox-exec"},
+                        egress_allow=sb_cfg["egress"], cpu=sb_cfg["cpu"], memory=sb_cfg["memory"], timeout_s=900,
+                        uid=uid, gid=gid, home=SANDBOX_HOME)
     try:
         r = client.run(sid, shlex.join(args.command), uid=uid, gid=gid, cwd="/workspace", timeout_s=600)
     finally:

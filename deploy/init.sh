@@ -103,4 +103,11 @@ chmod 644 "$S"/*
 mkdir -p /blobs /logs /data/runs
 chown -R 65534:65534 /blobs /logs
 chown 1000:1000 /data /data/runs
+# The agent tools bundle (docker/bundle-tools.sh), which every agent sandbox mounts
+# read-only at /opt/factory-tools. Copied only when the image holds a different bundle.
+if [ -d /tools ] && [ "$(cat /tools/.bundle-id 2>/dev/null)" != "$(cat /opt/factory-tools/.bundle-id)" ]; then
+  find /tools -mindepth 1 -delete
+  cp -a /opt/factory-tools/. /tools/
+  echo "agent tools bundle $(cat /tools/.bundle-id) copied"
+fi
 echo "init done"

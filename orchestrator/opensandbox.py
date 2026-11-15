@@ -16,6 +16,12 @@ import httpx
 
 log = logging.getLogger("factory.sandbox")
 EXECD_PORT = 44772
+# The factory's own agent tools (Claude Code, the screenshot helper, git, curl), mounted
+# read-only into every sandbox on top of whatever image the runner names. Last on PATH,
+# so the runner image's own tools win.
+TOOLS_DIR = "/opt/factory-tools"
+SANDBOX_HOME = "/home/agent"
+SANDBOX_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:" + TOOLS_DIR + "/bin"
 
 
 class SandboxError(RuntimeError):
@@ -30,8 +36,9 @@ class CommandResult:
 
 
 class OpenSandbox:
-    def __init__(self, base_url: str, api_key: str):
+    def __init__(self, base_url: str, api_key: str, tools_volume: str | None = None):
         self.base_url = base_url.rstrip("/")
+        self.tools_volume = tools_volume
         self._api = httpx.Client(
             base_url=self.base_url + "/v1",
             headers={"OPEN-SANDBOX-API-KEY": api_key},
@@ -41,19 +48,26 @@ class OpenSandbox:
     # ---- lifecycle ----
 
     def create(self, *, image: str, env: dict, metadata: dict, egress_allow: list[str],
-               cpu: str, memory: str, timeout_s: int) -> str:
+               cpu: str, memory: str, timeout_s: int, uid: int, gid: int, home: str) -> str:
+        # The container's own user (root in most images) only prepares the directories
+        # the non-root sandbox user writes; every command then runs as uid:gid.
+        prepare = (f"mkdir -p /workspace {home} && chown {int(uid)}:{int(gid)} /workspace {home} || true; "
+                   "exec tail -f /dev/null")
         body = {
             "image": {"uri": image},
-            "entrypoint": ["tail", "-f", "/dev/null"],
+            "entrypoint": ["sh", "-c", prepare],
             "timeout": max(60, int(timeout_s)),
             "resourceLimits": {"cpu": cpu, "memory": memory},
-            "env": env,
+            "env": {"PATH": SANDBOX_PATH, "HOME": home, **env},
             "metadata": metadata,
             "networkPolicy": {
                 "defaultAction": "deny",
                 "egress": [{"action": "allow", "target": host} for host in egress_allow],
             },
         }
+        if self.tools_volume:
+            body["volumes"] = [{"name": "factory-tools", "mountPath": TOOLS_DIR, "readOnly": True,
+                                "pvc": {"claimName": self.tools_volume, "createIfNotExists": False}}]
         r = self._api.post("/sandboxes", json=body)
         if r.status_code not in (200, 201, 202):
             raise SandboxError(f"create sandbox: HTTP {r.status_code}: {r.text[:500]}")

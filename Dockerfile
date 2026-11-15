@@ -1,5 +1,8 @@
-# One image for the orchestrator and for agent sandboxes: Python (orchestrator),
-# Node + Claude Code + Playwright Chromium (agents), git. Runs as non-root uid 1000.
+# The factory image: the orchestrator (Python, git) and the agent tools bundle.
+# Agent steps do not run in this image: each runs in the image its runner names
+# (runners/<name>.yaml), with the tools bundle (Claude Code, the screenshot helper,
+# git, curl) mounted read-only at /opt/factory-tools (docker/bundle-tools.sh).
+# Node here is the factory's own runtime for Claude Code and Playwright.
 FROM node:22-bookworm-slim
 
 ARG CLAUDE_CODE_VERSION=2.1.325
@@ -16,8 +19,11 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "playwright@${PLAYWRIGHT_VERSION}" \
- && npx -y "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium \
+ && npx -y "playwright@${PLAYWRIGHT_VERSION}" install --with-deps --only-shell chromium \
  && npm cache clean --force && rm -rf /var/lib/apt/lists/*
+
+COPY docker/bundle-tools.sh docker/factory-screenshot.cjs /usr/local/share/factory-tools-src/
+RUN /usr/local/share/factory-tools-src/bundle-tools.sh /opt/factory-tools
 
 COPY requirements.txt /app/requirements.txt
 RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir -r /app/requirements.txt
@@ -27,7 +33,6 @@ RUN usermod -l agent -d /home/agent -m node && groupmod -n agent node \
  && mkdir -p /workspace /var/lib/factory /home/agent/.claude \
  && chown -R agent:agent /workspace /var/lib/factory /home/agent
 
-COPY docker/factory-screenshot /usr/local/bin/factory-screenshot
 # The generic core.
 COPY adapters /app/adapters
 COPY orchestrator /app/orchestrator
