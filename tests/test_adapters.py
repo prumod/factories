@@ -104,6 +104,15 @@ def test_intake_polls_only_the_configured_repo_and_qualifying_issues():
          issue(3, ["factory:Acme"], ["acme-bot"])],
         {1: [ev("labeled", label="factory:Acme"), ev("assigned", assignee="acme-bot")],
          3: [ev("assigned", assignee="acme-bot"), ev("labeled", label="factory:Acme")]})
-    tickets = GitHubIntake(gh, "acme/api", ["acme-bot"], ["factory:Acme"]).poll()
-    assert [t["ref"] for t in tickets] == ["acme/api#1"]
+    tickets = GitHubIntake(gh, "acme/api", [("route", ["acme-bot"], ["factory:Acme"])]).poll()
+    assert [(a, t["ref"]) for a, t in tickets] == [("route", "acme/api#1")]
     assert all(path.startswith("/repos/acme/api/") for path, _ in gh.calls)
+
+
+def test_each_issue_goes_to_the_first_trigger_whose_label_it_carries():
+    gh = FakeGitHub(
+        [issue(1, ["bug"], ["acme-bot"]), issue(2, ["feature"], ["acme-bot"]), issue(3, ["bug", "feature"], ["acme-bot"])],
+        {n: [ev("labeled", label=lbl), ev("assigned", assignee="acme-bot")] for n, lbl in ((1, "bug"), (2, "feature"), (3, "bug"))}
+        | {3: [ev("labeled", label="bug"), ev("labeled", label="feature"), ev("assigned", assignee="acme-bot")]})
+    intake = GitHubIntake(gh, "acme/api", [("bug", ["acme-bot"], ["bug"]), ("feature", ["acme-bot"], ["feature"])])
+    assert [(a, t["number"]) for a, t in intake.poll()] == [("bug", 1), ("feature", 2), ("bug", 3)]

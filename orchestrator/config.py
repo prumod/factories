@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 
 import yaml
 
+from orchestrator import messages
+
 # The core (this code, schemas/, scripts/) lives in FACTORY_HOME. The organization's
 # factory definition (factory.yaml, agents/, automations/, runners/, skills/, policies/)
 # lives in FACTORY_DEFINITION_DIR, by default the same directory.
@@ -24,7 +26,7 @@ HOME = os.environ.get("FACTORY_HOME", os.path.dirname(os.path.dirname(os.path.ab
 DEFINITION_DIR = os.environ.get("FACTORY_DEFINITION_DIR") or HOME
 DATA_DIR = os.environ.get("FACTORY_DATA_DIR", "/var/lib/factory")
 
-DEFINITION_FILES = ("factory.yaml", "agents", "automations", "runners", "skills", "policies")
+DEFINITION_FILES = ("factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages")
 CORE_FILES = ("orchestrator", "adapters", "schemas")
 EGRESS_POLICY = "policies/egress.yaml"
 REDACTION_POLICY = "policies/redaction.yaml"
@@ -86,6 +88,7 @@ class Config:
     agents: dict[str, Agent] = field(default_factory=dict)          # by name
     automations: dict[str, dict] = field(default_factory=dict)      # by name: {"triggers", "instruction"}
     runners: dict[str, dict] = field(default_factory=dict)          # by name
+    messages: dict[str, str] = field(default_factory=dict)          # by name: text with {{placeholders}}
     egress_allow: list = field(default_factory=list)
 
     @property
@@ -96,29 +99,32 @@ class Config:
     def description(self) -> str:
         return self.raw["description"].strip()
 
-    def _issue_trigger(self) -> tuple[dict, str]:
-        """The github issue_assigned trigger and its automation's instruction."""
-        for a in self.automations.values():
+    def issue_triggers(self) -> list[dict]:
+        """One entry per automation with a github issue_assigned trigger, ordered by automation
+        name: {"name", "filter", "instruction"}. An issue is handled by the first one it matches."""
+        out = []
+        for name, a in sorted(self.automations.items()):
             for t in a["triggers"]:
                 if (t["provider"], t["event"]) == TRIGGER:
-                    return t, a["instruction"]
-        raise RuntimeError("no automation has a github issue_assigned trigger")
+                    out.append({"name": name, "filter": t["filter"], "instruction": a["instruction"]})
+                    break
+        if not out:
+            raise RuntimeError("no automation has a github issue_assigned trigger")
+        return out
+
+    def message(self, name: str, **values) -> str:
+        """The text of messages/<name>.md with its {{placeholders}} filled in."""
+        return messages.render(name, self.messages[name], values)
+
+    def issue_trigger(self, automation: str) -> dict:
+        """The issue_assigned trigger of one automation: its filter, and its instruction for the foreman."""
+        return next(t for t in self.issue_triggers() if t["name"] == automation)
 
     @property
     def target_repo(self) -> str:
         """The repository the factory works on: the first in factory.yaml repositories."""
         r = self.raw["repositories"][0]
         return f"{r['owner']}/{r['name']}"
-
-    @property
-    def trigger_filter(self) -> dict:
-        """repos, assignees and labels; an issue must match all three (AND)."""
-        return self._issue_trigger()[0]["filter"]
-
-    @property
-    def foreman_instruction(self) -> str:
-        """Body of the automation whose trigger starts the run: the instruction the foreman receives."""
-        return self._issue_trigger()[1]
 
     @property
     def base_branch(self) -> str:
@@ -221,6 +227,11 @@ def load(root: str | None = None, core_dir: str = HOME) -> Config:
         front, body = split_front_matter(_read(path))
         cfg.automations[os.path.basename(os.path.dirname(path))] = {
             "triggers": front["triggers"], "instruction": HTML_COMMENT.sub("", body).strip()}
+    for path in sorted(glob.glob(os.path.join(root, "messages", "*.md"))):
+        cfg.messages[os.path.basename(path)[:-len(".md")]] = HTML_COMMENT.sub("", _read(path)).strip()
+    missing = sorted(set(messages.MESSAGES) - set(cfg.messages))
+    if missing:
+        raise RuntimeError(f"messages/ lacks: {', '.join(missing)}")
     for path in sorted(glob.glob(os.path.join(root, "runners", "*.yaml"))):
         cfg.runners[os.path.basename(path)[:-len(".yaml")]] = yaml.safe_load(_read(path))
     cfg.egress_allow = yaml.safe_load(_read(os.path.join(root, EGRESS_POLICY)))["allow"]

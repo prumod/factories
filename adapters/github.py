@@ -89,13 +89,14 @@ def assigned_with_label(events: list[dict], assignees: set[str], labels: set[str
 
 
 class GitHubIntake:
-    """IntakeAdapter for GitHub Issues on one repository, driven by an issue_assigned
-    trigger whose filters (repos, assignees, labels) combine with AND."""
+    """IntakeAdapter for GitHub Issues on one repository. Each trigger is an automation's
+    issue_assigned trigger, (name, assignees, labels), whose filters combine with AND.
+    An issue is handled by the first trigger, in the order given, that it matches."""
 
-    def __init__(self, gh: GitHub, repo: str, assignees: list[str], labels: list[str]):
+    def __init__(self, gh: GitHub, repo: str, triggers: list[tuple[str, list[str], list[str]]]):
         self.gh, self.repo = gh, repo
-        self.assignees, self.labels = set(assignees), set(labels)
-        self._qualified: set[int] = set()
+        self.triggers = [(name, set(assignees), set(labels)) for name, assignees, labels in triggers]
+        self._qualified: set[tuple[int, str]] = set()
 
     def _ticket(self, issue: dict, comments: list[dict]) -> dict:
         return {
@@ -125,25 +126,29 @@ class GitHubIntake:
     def _comments(self, number: int) -> list[dict]:
         return self.gh.paged(f"/repos/{self.repo}/issues/{number}/comments")
 
-    def poll(self) -> list[dict]:
-        """Open issues, oldest first, that a login in `assignees` was assigned to while the
-        issue already carried a label in `labels`, and that still carry both."""
-        found: dict[int, dict] = {}
-        for login in sorted(self.assignees):
-            for issue in self.gh.paged(f"/repos/{self.repo}/issues",
-                                       {"state": "open", "assignee": login, "sort": "created", "direction": "asc"}):
-                if "pull_request" in issue or not {lbl["name"] for lbl in issue.get("labels", [])} & self.labels:
+    def poll(self) -> list[tuple[str, dict]]:
+        """(automation, ticket) for each open issue, oldest first, that a login in a trigger's
+        `assignees` was assigned to while the issue already carried a label in that trigger's
+        `labels`, and that still carries one of them."""
+        out: dict[int, tuple[str, dict]] = {}
+        for name, assignees, labels in self.triggers:
+            found: dict[int, dict] = {}
+            for login in sorted(assignees):
+                for issue in self.gh.paged(f"/repos/{self.repo}/issues",
+                                           {"state": "open", "assignee": login, "sort": "created", "direction": "asc"}):
+                    if "pull_request" in issue or not {lbl["name"] for lbl in issue.get("labels", [])} & labels:
+                        continue
+                    found[issue["number"]] = issue
+            for number in sorted(found):
+                if number in out:
                     continue
-                found[issue["number"]] = issue
-        out = []
-        for number in sorted(found):
-            if number not in self._qualified:
-                events = self.gh.paged(f"/repos/{self.repo}/issues/{number}/events")
-                if not assigned_with_label(events, self.assignees, self.labels):
-                    continue
-                self._qualified.add(number)
-            out.append(self._ticket(found[number], []))
-        return out
+                if (number, name) not in self._qualified:
+                    events = self.gh.paged(f"/repos/{self.repo}/issues/{number}/events")
+                    if not assigned_with_label(events, assignees, labels):
+                        continue
+                    self._qualified.add((number, name))
+                out[number] = (name, self._ticket(found[number], []))
+        return [out[n] for n in sorted(out)]
 
     def get(self, ref: str) -> dict:
         repo, number = split_ref(ref)

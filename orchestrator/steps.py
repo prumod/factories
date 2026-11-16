@@ -191,7 +191,7 @@ def do_triage(ctx: Ctx, run: dict, step: dict) -> dict:
     ws.checkout(_fresh_base(ws))
     with AgentSandbox(ctx, run, step) as sb:
         sb.load_inputs(ws, {"ticket.json": ticket(ctx, run)})
-        return sb.claude("## Automation\n\n" + ctx.cfg.foreman_instruction)
+        return sb.claude(ctx.cfg.message("triage-task", instruction=ctx.cfg.issue_trigger(run["automation"])["instruction"]))
 
 
 def do_plan(ctx: Ctx, run: dict, step: dict) -> dict:
@@ -367,7 +367,7 @@ def do_open_pr(ctx: Ctx, run: dict, step: dict) -> dict:
                                                              "base": ctx.cfg.base_branch, "body": body})
     # The PR carries the routing label(s) that started the run: the issue's labels that are in
     # the automation's `labels` filter (adding a label the PR already has is a no-op).
-    routing = [x for x in run["ticket"].get("labels", []) if x in ctx.cfg.trigger_filter["labels"]]
+    routing = [x for x in run["ticket"].get("labels", []) if x in ctx.cfg.issue_trigger(run["automation"])["filter"]["labels"]]
     if routing:
         ctx.gh.json("POST", f"/repos/{repo}/issues/{pr['number']}/labels", json={"labels": routing})
     if not existing:
@@ -378,7 +378,7 @@ def do_open_pr(ctx: Ctx, run: dict, step: dict) -> dict:
             "merged_at": pr.get("merged_at"), "ci": "pending", "done": False}
     db.update_run(run["id"], pr=info)
     ctx.intake.comment(run["issue_ref"], f"{run['id']}:pr",
-                       f"The factory opened {pr['html_url']} for this issue (run `{run['id']}`). A human reviews and merges it.")
+                       ctx.cfg.message("pr-opened", run_id=run["id"], pr_url=pr["html_url"]))
     if run["work_order_id"]:
         try:
             ctx.superplane.pull_request(run["work_order_id"], repo, pr["number"], pr["html_url"], title)

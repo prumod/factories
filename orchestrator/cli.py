@@ -57,15 +57,15 @@ def cmd_serve(args) -> int:
     hook = os.environ.get("FACTORY_SLACK_WEBHOOK_URL", "")
     sp = SuperPlane(cfg, config.env("SUPERPLANE_URL", "http://superplane:8000"), _secret_file("superplane-owner-password"),
                     INTERNAL_URL, _secret_file("factory-step-token"))
-    trig = cfg.trigger_filter
-    ctx = Ctx(cfg=cfg, gh=gh, intake=GitHubIntake(gh, cfg.target_repo, trig["assignees"], trig["labels"]), sandboxes=sandboxes(),
+    triggers = [(t["name"], t["filter"]["assignees"], t["filter"]["labels"]) for t in cfg.issue_triggers()]
+    ctx = Ctx(cfg=cfg, gh=gh, intake=GitHubIntake(gh, cfg.target_repo, triggers), sandboxes=sandboxes(),
               redactor=Redactor(), notifier=SlackNotifier(hook) if hook else NullNotifier(), superplane=sp)
     engine = Engine(ctx)
     ready = threading.Event()
     server = api.serve(engine, _read(_secret_file("factory-step-token")), ready)
     threading.Thread(target=server.serve_forever, name="api", daemon=True).start()
-    log.info("factory %s for %s (issue_assigned: %d assignees, labels %s)", cfg.version, cfg.target_repo,
-             len(trig["assignees"]), trig["labels"])
+    log.info("factory %s for %s (issue_assigned automations: %s)", cfg.version, cfg.target_repo,
+             ", ".join(f"{n} labels {l}" for n, _, l in triggers))
     sp.bootstrap()
     engine.recover()
     ready.set()

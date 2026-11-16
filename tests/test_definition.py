@@ -1,11 +1,15 @@
 """The core loads any organization's definition from FACTORY_DEFINITION_DIR, and only from it."""
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
-from orchestrator import config, gitops
+import pytest
+
+from orchestrator import config, gitops, messages
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFINITION = ["factory.yaml", "agents", "automations", "runners", "skills", "policies"]
+DEFINITION = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages"]
 AUTOMATION = "automations/issue-assigned/automation.md"
 
 
@@ -20,7 +24,7 @@ def other_org(tmp_path: Path) -> Path:
     """A copy of this repo's definition rewritten for another organization."""
     d = copy_definition(tmp_path)
     cfg = config.load(str(ROOT))
-    flt = cfg.trigger_filter
+    flt = cfg.issue_triggers()[0]["filter"]
     owner, name = cfg.target_repo.split("/")
     f = d / "factory.yaml"
     f.write_text(f.read_text().replace(f"owner: {owner}\n    name: {name}", "owner: acme\n    name: api"))
@@ -75,15 +79,16 @@ def test_sandbox_egress_is_core_hosts_plus_runner_hosts():
 
 def test_trigger_is_issue_assigned_with_three_filters():
     cfg = config.load(str(ROOT))
-    assert set(cfg.trigger_filter) == {"repos", "assignees", "labels"}
-    assert cfg.target_repo in cfg.trigger_filter["repos"]
-    assert cfg.foreman_instruction.strip()
+    t = cfg.issue_triggers()[0]
+    assert set(t["filter"]) == {"repos", "assignees", "labels"}
+    assert cfg.target_repo in t["filter"]["repos"]
+    assert cfg.issue_trigger(t["name"])["instruction"].strip()
 
 
 def test_another_organization_needs_no_core_change(tmp_path):
     cfg = config.load(str(other_org(tmp_path)))
     assert cfg.target_repo == "acme/api"
-    assert cfg.trigger_filter == {"repos": ["acme/api"], "assignees": ["acme-bot"], "labels": ["factory:Acme"]}
+    assert cfg.issue_triggers()[0]["filter"] == {"repos": ["acme/api"], "assignees": ["acme-bot"], "labels": ["factory:Acme"]}
     assert cfg.runner(cfg.default_runner)["image"] == "acme/agent:1"
     assert cfg.definition_dir == str(tmp_path)
     assert cfg.version != config.load(str(ROOT)).version
@@ -94,10 +99,47 @@ def test_environment_does_not_change_definition_data(monkeypatch):
     monkeypatch.setenv("FACTORY_TARGET_REPO", "acme/other")
     monkeypatch.setenv("FACTORY_TRIGGER_LABEL", "go")
     after = config.load(str(ROOT))
-    assert (after.target_repo, after.trigger_filter) == (before.target_repo, before.trigger_filter)
+    assert (after.target_repo, after.issue_triggers()) == (before.target_repo, before.issue_triggers())
 
 
 def test_issue_branch_name():
     assert gitops.issue_branch(12, "Add a palindrome helper!") == "factory/issue-12-add-a-palindrome-helper"
     assert gitops.issue_branch(3, "???") == "factory/issue-3-change"
     assert len(gitops.issue_branch(4, "x" * 200)) <= len("factory/issue-4-") + 40
+
+
+def test_each_automation_with_an_issue_trigger_is_its_own_route(tmp_path):
+    d = copy_definition(tmp_path)
+    bug = d / "automations" / "bug-assigned"
+    bug.mkdir()
+    text = (d / AUTOMATION).read_text()
+    text = text.replace('labels: ["factory:Prumod"]', 'labels: ["factory:bug"]')
+    text = text.split("---\n", 2)
+    (bug / "automation.md").write_text("---\n" + text[1] + "---\nReproduce the bug first.\n")
+    cfg = config.load(str(d))
+    assert [t["name"] for t in cfg.issue_triggers()] == ["bug-assigned", "issue-assigned"]
+    assert cfg.issue_trigger("bug-assigned")["filter"]["labels"] == ["factory:bug"]
+    assert cfg.issue_trigger("bug-assigned")["instruction"] == "Reproduce the bug first."
+
+
+def test_messages_load_and_fill_placeholders():
+    cfg = config.load(str(ROOT))
+    assert set(cfg.messages) == set(messages.MESSAGES)
+    text = cfg.message("escalated", run_id="run-1", reason="timed out")
+    assert "run-1" in text and "timed out" in text and "{{" not in text
+
+
+def test_validator_rejects_unknown_placeholder_and_missing_message(tmp_path):
+    d = copy_definition(tmp_path)
+    (d / "messages" / "escalated.md").write_text("Stopped {{nope}}\n")
+    (d / "messages" / "rejected.md").unlink()
+    r = subprocess.run([sys.executable, str(ROOT / "scripts" / "validate.py"), str(d)], capture_output=True, text=True)
+    assert r.returncode == 1
+    assert "unknown placeholders ['nope']" in r.stderr and "missing rejected.md" in r.stderr
+
+
+def test_core_cannot_start_without_a_message(tmp_path):
+    d = copy_definition(tmp_path)
+    (d / "messages" / "pr-opened.md").unlink()
+    with pytest.raises(RuntimeError, match="pr-opened"):
+        config.load(str(d))

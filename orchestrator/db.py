@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS runs (
   head_sha TEXT,
   pr JSONB NOT NULL DEFAULT '{}',
   work_order_id TEXT,
+  automation TEXT,
   waiting_since TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -71,6 +72,7 @@ CREATE TABLE IF NOT EXISTS effects (
   value JSONB,
   at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS automation TEXT;
 """
 
 RUN_JSON = ("ticket", "plan", "verdict", "verdict_history", "feedback", "pr")
@@ -128,13 +130,13 @@ def j(v) -> Jsonb:
 
 # ---- runs ----
 
-def create_run(run_id: str, ticket: dict, version: str) -> dict | None:
+def create_run(run_id: str, ticket: dict, version: str, automation: str) -> dict | None:
     """Insert a RECEIVED run for a ticket; None when the issue already has a run."""
     t = now()
     rows = q(
-        """INSERT INTO runs (id, issue_ref, ticket, state, state_seq, state_entered_at, arrival_at, factory_version)
-           VALUES (%s, %s, %s, 'RECEIVED', 1, %s, %s, %s) ON CONFLICT (issue_ref) DO NOTHING RETURNING id""",
-        run_id, ticket["ref"], j(ticket), t, ticket["created_at"], version,
+        """INSERT INTO runs (id, issue_ref, ticket, state, state_seq, state_entered_at, arrival_at, factory_version, automation)
+           VALUES (%s, %s, %s, 'RECEIVED', 1, %s, %s, %s, %s) ON CONFLICT (issue_ref) DO NOTHING RETURNING id""",
+        run_id, ticket["ref"], j(ticket), t, ticket["created_at"], version, automation,
     )
     if not rows:
         return None

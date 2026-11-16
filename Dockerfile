@@ -46,6 +46,7 @@ COPY --from=definition automations /app/definition/automations
 COPY --from=definition runners /app/definition/runners
 COPY --from=definition skills /app/definition/skills
 COPY --from=definition policies /app/definition/policies
+COPY --from=definition messages /app/definition/messages
 ENV FACTORY_DEFINITION_DIR=/app/definition
 
 USER agent

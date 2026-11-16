@@ -3,7 +3,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFINITION = ["factory.yaml", "agents", "automations", "runners", "skills", "policies"]
+DEFINITION = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages"]
 
 
 def copy_definition(tmp_path: Path) -> Path:

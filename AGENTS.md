@@ -18,6 +18,7 @@ Definition, in the Warp Factories `v1alpha1` layout ([warp-factory-examples](htt
 | `runners/<name>.yaml` | Sandbox image, shape, setup commands and extra `egress` hosts (toolchain registries); each maps to an OpenSandbox sandbox spec. |
 | `skills/<name>/SKILL.md` | Repo-wide skills for every agent. |
 | `policies/` | Core sandbox egress allowlist (hosts every factory needs), redaction patterns, agent permissions. |
+| `messages/<name>.md` | The comments the factory posts (deliverable, needs-info, plan-approval, PR opened, escalated, rejected) and the task text the foreman receives. `{{placeholders}}`; the names and their values are in `orchestrator/messages.py`. |
 
 Core:
 

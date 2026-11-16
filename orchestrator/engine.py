@@ -76,14 +76,14 @@ class Engine:
     # ---- intake ----
 
     def intake(self) -> None:
-        tickets = self.ctx.intake.poll()
-        open_refs = {t["ref"] for t in tickets}
-        for t in tickets:
+        matches = self.ctx.intake.poll()
+        open_refs = {t["ref"] for _, t in matches}
+        for automation, t in matches:
             if db.run_for_issue(t["ref"]):
                 continue
             jsonschema.validate(t, self.ticket_schema)
             run_id = f"run-{db.now():%Y%m%d}-{secrets.token_hex(3)}"
-            run = db.create_run(run_id, t, self.ctx.cfg.version)
+            run = db.create_run(run_id, t, self.ctx.cfg.version, automation)
             if run:
                 log.info("new run %s for %s", run_id, t["ref"])
                 self.ensure_work_order(run)
@@ -213,14 +213,13 @@ class Engine:
             if out["decision"] == "accept":
                 # The foreman's restatement goes on the issue before any coding starts.
                 self.comment(run, f"{run['id']}:deliverable:{run['state_seq']}",
-                                        f"**Deliverable:** {out['deliverable']}\n\n**Verification:** {out['verification']}\n\n"
-                                        f"The factory is working on this issue (run `{run['id']}`).")
+                             self.ctx.cfg.message("deliverable", run_id=run["id"], deliverable=out["deliverable"],
+                                                  verification=out["verification"]))
                 self.move(run, "PLAN", out["summary"])
             elif out["decision"] == "needs_info":
                 qs = "\n".join(f"- {q}" for q in out["questions"])
                 self.comment(run, f"{run['id']}:needs_info:{run['state_seq']}",
-                                        f"The factory needs more information before it can work on this issue:\n\n{qs}\n\n"
-                                        f"Reply in a comment and the run (`{run['id']}`) continues.")
+                             self.ctx.cfg.message("needs-info", run_id=run["id"], questions=qs))
                 self.notify(run, "NEEDS_INFO", f"needs information: {out['questions'][0]}", key=str(run["state_seq"]))
                 self.move(run, "NEEDS_INFO", out["summary"], waiting_since=db.now())
             else:
@@ -230,9 +229,8 @@ class Engine:
             self.mirror_artifact(run, "Plan", plan_markdown(out))
             if out["risk"] in self.ctx.cfg.plan_approval_risks:
                 self.comment(run, f"{run['id']}:approval:{run['state_seq']}",
-                                        f"The factory's plan for this issue is rated **{out['risk']}** risk "
-                                        f"({out.get('risk_reason', '')}).\n\n{plan_markdown(out)}\n\n"
-                                        "Comment `/factory approve` to let the factory implement it.")
+                             self.ctx.cfg.message("plan-approval", run_id=run["id"], risk=out["risk"],
+                                                  risk_reason=out.get("risk_reason", ""), plan=plan_markdown(out)))
                 self.move(run, "AWAIT_PLAN_APPROVAL", f"{out['risk']} risk plan", waiting_since=db.now())
             else:
                 self.move(run, "IMPLEMENT", "plan ready", attempt=1, fix_attempts=0, feedback=None)
@@ -283,7 +281,7 @@ class Engine:
 
     def escalate(self, run: dict, reason: str) -> None:
         self.comment(run, f"{run['id']}:escalated",
-                                f"The factory stopped run `{run['id']}` and needs a person: {reason}")
+                     self.ctx.cfg.message("escalated", run_id=run["id"], reason=reason))
         self.notify(run, "ESCALATED", reason)
         self.kill_current_sandbox(run)
         self.move(run, "ESCALATED", reason[:1000])
@@ -292,7 +290,7 @@ class Engine:
     def finish(self, run: dict, state: str, reason: str, close_issue: bool) -> None:
         if close_issue:
             self.comment(run, f"{run['id']}:rejected",
-                                    f"The factory will not work on this issue (run `{run['id']}`): {reason}")
+                         self.ctx.cfg.message("rejected", run_id=run["id"], reason=reason))
             self.ctx.intake.close(run["issue_ref"], "not_planned")
         self.kill_current_sandbox(run)
         self.move(run, state, reason[:1000])

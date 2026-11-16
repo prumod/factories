@@ -14,6 +14,9 @@ import sys
 import jsonschema
 import yaml
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from orchestrator import messages  # noqa: E402
+
 CORE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FRONT_MATTER = re.compile(r"^---\n(.*?)\n---\n?(.*)$", re.S)
 # The engine runs exactly one FOREMAN (TRIAGE, and PLAN when there is no SPEC agent),
@@ -153,7 +156,6 @@ class Checker:
     def automations(self, factory):
         repos = {f"{r['owner']}/{r['name']}" for r in (factory or {}).get("repositories", [])}
         target = next(iter((factory or {}).get("repositories", [])), None)
-        triggers = 0
         files = sorted(glob.glob(os.path.join(self.root, "automations", "*", "automation.md")))
         if not files:
             self.err(os.path.join(self.root, "automations"), "no automations/<name>/automation.md found")
@@ -161,15 +163,14 @@ class Checker:
             front, _ = self.front_matter(path)
             if front is None or not self.check(path, front, "automation.schema.json"):
                 continue
+            if len(front["triggers"]) != 1:
+                self.err(path, f"need exactly one github issue_assigned trigger per automation, found {len(front['triggers'])}")
             for t in front["triggers"]:
-                triggers += 1
                 for r in t["filter"]["repos"]:
                     if factory and r not in repos:
                         self.err(path, f"filter repo '{r}' is not in factory.yaml repositories")
                 if target and f"{target['owner']}/{target['name']}" not in t["filter"]["repos"]:
                     self.err(path, "filter repos must include the target (the first factory.yaml repository)")
-        if files and triggers != 1:
-            self.err(os.path.join(self.root, "automations"), f"need exactly one github issue_assigned trigger, found {triggers}")
 
     def skills(self, base, required=True):
         dirs = sorted(d for d in glob.glob(os.path.join(base, "*")) if os.path.isdir(d))
@@ -195,6 +196,25 @@ class Checker:
             if not os.path.isfile(os.path.join(self.root, rel)):
                 self.err(os.path.join(self.root, rel), f"missing (the {kind} policy)")
 
+    def messages(self):
+        base = os.path.join(self.root, "messages")
+        files = {os.path.basename(p)[:-3]: p for p in glob.glob(os.path.join(base, "*.md"))}
+        for name in sorted(set(messages.MESSAGES) - set(files)):
+            self.err(base, f"missing {name}.md (a message the factory posts)")
+        for name, path in sorted(files.items()):
+            if name not in messages.MESSAGES:
+                self.err(path, f"unknown message (known: {', '.join(messages.MESSAGES)})")
+                continue
+            self.checked += 1
+            text = open(path, encoding="utf-8").read()
+            bad = messages.unknown_placeholders(name, text)
+            if bad:
+                self.err(path, f"unknown placeholders {bad}; allowed: {list(messages.MESSAGES[name])}")
+            elif not text.strip():
+                self.err(path, "empty")
+            else:
+                print(f"ok {os.path.relpath(path, self.root)} (message)")
+
     def run(self):
         self.schemas()
         factory = self.factory()
@@ -206,6 +226,7 @@ class Checker:
             if not os.path.isfile(os.path.join(self.root, "skills", name, "SKILL.md")):
                 self.err(os.path.join(self.root, "skills", name), f"missing: every definition needs the '{name}' step skill")
         self.policies()
+        self.messages()
         for e in self.errors:
             print(f"INVALID {e}", file=sys.stderr)
         print(f"{self.checked} files checked, {len(self.errors)} problems")

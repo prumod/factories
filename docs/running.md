@@ -90,6 +90,9 @@ Prerequisites: Docker Engine with Compose 2.17 or later, `gh`, `jq`.
 - Start a run: open an issue on the target repo, add the `factory:Prumod` label, then assign the issue
   to a login in `automations/issue-assigned/automation.md` `assignees`. Assigning before labelling
   does not start a run; remove and re-add the assignee after labelling.
+- Handle different labels differently: add one `automations/<name>/automation.md` per label, each with its own
+  `labels` filter and its own instruction for the foreman. An issue goes to the first automation (by name) it
+  matches, and that automation's name is stored on the run.
 - Answer a question: reply on the issue.
 - Approve a high-risk plan: comment `/factory approve`.
 - Inspect a run: `scripts/run-record.sh --issue prumod/factory-test#12` prints its record as JSON (`schemas/run-record.schema.json`). Transcripts and evidence are under `deploy/data/runs/<run_id>/`. Stored transcripts are redacted (`policies/redaction.yaml`).
