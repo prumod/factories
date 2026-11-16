@@ -1,0 +1,451 @@
+/**
+ * Fakes of the outside world for the step handler tests: GitHub (REST, in memory), OpenSandbox
+ * (commands run in a local directory that stands in for the sandbox's root), Claude Code (a
+ * callback that writes the result file), SuperPlane, and a git remote on disk.
+ */
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+import type { GitHubApi, Params } from "../src/adapters/github.js";
+import { markerKey } from "../src/adapters/intake.js";
+import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo, StepWorkOrders } from "../src/ctx.js";
+import type { Db, Effect, Run, RunFields, Step, StepFields } from "../src/db.js";
+
+type Dict = Record<string, any>;
+
+export function tmp(prefix = "factory-test-"): string {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+export function sh(cwd: string, cmd: string, env: NodeJS.ProcessEnv = {}): string {
+  return execFileSync("sh", ["-c", cmd], { cwd, env: { ...process.env, ...env }, encoding: "utf-8" }).trim();
+}
+
+export const AUTHOR = { GIT_AUTHOR_NAME: "seed", GIT_AUTHOR_EMAIL: "seed@example.test", GIT_COMMITTER_NAME: "seed", GIT_COMMITTER_EMAIL: "seed@example.test" };
+
+/** A bare git remote with a main branch: a tiny Node project, a test, a CI workflow and a test script. */
+export function makeRemote(): { remote: string; seed: string; base: string } {
+  const root = tmp("factory-remote-");
+  const remote = join(root, "remote.git");
+  const seed = join(root, "seed");
+  sh(root, `git init --quiet --bare -b main ${remote} && git init --quiet -b main ${seed}`);
+  const files: Record<string, string> = {
+    "package.json": '{"name":"demo","scripts":{"test":"sh run-tests.sh"}}\n',
+    "src/index.js": "module.exports = (a, b) => a + b;\n",
+    "test/index.test.js": "test('adds', () => {\n  expect(add(1, 2)).toBe(3);\n});\n",
+    ".github/workflows/ci.yml": "on: push\n",
+    "run-tests.sh": "echo tests ran; grep -q 'a + b' src/index.js\n",
+  };
+  for (const [p, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(seed, p)), { recursive: true });
+    writeFileSync(join(seed, p), text);
+  }
+  sh(seed, `git add -A && git commit --quiet -m seed && git remote add origin ${remote} && git push --quiet origin main`, AUTHOR);
+  return { remote, seed, base: sh(seed, "git rev-parse HEAD") };
+}
+
+export function remoteSha(remote: string, ref: string): string | null {
+  const r = spawnSync("git", ["-C", remote, "rev-parse", "--verify", "--quiet", ref], { encoding: "utf-8" });
+  return r.status === 0 ? r.stdout.trim() : null;
+}
+
+// ---- GitHub ----
+
+export interface FakeIssue {
+  number: number;
+  title: string;
+  body: string;
+  state: string;
+  labels: string[];
+  assignees: string[];
+  created_at: string;
+  events: Dict[];
+}
+
+/** GitHub REST on one repository, in memory. Answers only the routes the factory calls. */
+export class FakeGitHub implements GitHubApi {
+  issues = new Map<number, FakeIssue>();
+  comments: Array<{ id: number; issue: number; body: string; created_at: string; html_url: string; user: { login: string } }> = [];
+  pulls: Dict[] = [];
+  calls: string[] = [];
+  /** check-runs per sha; a function may hang (a process that dies mid-wait). */
+  checkRuns: (sha: string) => Promise<Dict[]> = async () => [{ name: "ci", status: "completed", conclusion: "success", html_url: "https://ci.example.test/1" }];
+  private nextId = 100;
+
+  constructor(readonly repo: string) {}
+
+  issue(n: number, over: Partial<FakeIssue> = {}): FakeIssue {
+    const i: FakeIssue = {
+      number: n,
+      title: `Add a feature ${n}`,
+      body: "Please add it.",
+      state: "open",
+      labels: [],
+      assignees: [],
+      created_at: new Date(Date.now() - 3_600_000).toISOString(),
+      events: [],
+      ...over,
+    };
+    this.issues.set(n, i);
+    return i;
+  }
+
+  private issueJson(i: FakeIssue): Dict {
+    return {
+      number: i.number,
+      title: i.title,
+      body: i.body,
+      state: i.state,
+      html_url: `https://github.example.test/${this.repo}/issues/${i.number}`,
+      user: { login: "alice" },
+      labels: i.labels.map((name) => ({ name })),
+      created_at: i.created_at,
+    };
+  }
+
+  /** Comments the factory posted on an issue, by marker key, with how many times each was posted. */
+  markers(issue: number): Map<string, number> {
+    const m = new Map<string, number>();
+    for (const c of this.comments.filter((c) => c.issue === issue)) {
+      const k = markerKey(c.body);
+      if (k) m.set(k, (m.get(k) ?? 0) + 1);
+    }
+    return m;
+  }
+
+  async paged(path: string, params: Params = {}): Promise<any[]> {
+    return this.json("GET", path, { params });
+  }
+
+  async json(method: string, path: string, opts: { params?: Params; json?: any } = {}): Promise<any> {
+    this.calls.push(`${method} ${path}`);
+    const base = `/repos/${this.repo}`;
+    if (!path.startsWith(base)) throw new Error(`unexpected repo in ${path}`);
+    const rest = path.slice(base.length);
+    const p = opts.params ?? {};
+    let m: RegExpExecArray | null;
+    if (method === "GET" && rest === "/issues") {
+      return [...this.issues.values()]
+        .filter((i) => i.state === p.state && i.assignees.includes(String(p.assignee)))
+        .map((i) => this.issueJson(i));
+    }
+    if ((m = /^\/issues\/(\d+)$/.exec(rest))) {
+      const i = this.issues.get(Number(m[1]))!;
+      if (method === "PATCH") Object.assign(i, { state: opts.json.state });
+      return this.issueJson(i);
+    }
+    if ((m = /^\/issues\/(\d+)\/events$/.exec(rest))) return this.issues.get(Number(m[1]))!.events;
+    if ((m = /^\/issues\/(\d+)\/comments$/.exec(rest))) {
+      const n = Number(m[1]);
+      if (method === "GET") return this.comments.filter((c) => c.issue === n);
+      const c = {
+        id: this.nextId++,
+        issue: n,
+        body: opts.json.body,
+        created_at: new Date().toISOString(),
+        html_url: `https://github.example.test/${this.repo}/issues/${n}#c${this.nextId}`,
+        user: { login: "factory-bot" },
+      };
+      this.comments.push(c);
+      return c;
+    }
+    if ((m = /^\/issues\/(\d+)\/labels$/.exec(rest)) && method === "POST") {
+      const pr = this.pulls.find((x) => x.number === Number(m![1]))!;
+      pr.labels = [...new Set([...pr.labels, ...opts.json.labels])];
+      return pr.labels.map((name: string) => ({ name }));
+    }
+    if (rest === "/pulls" && method === "GET") {
+      const [, branch] = String(p.head).split(":");
+      return this.pulls.filter((x) => x.head === branch);
+    }
+    if (rest === "/pulls" && method === "POST") {
+      const pr = { number: this.nextId++, ...opts.json, labels: [], merged_at: null, html_url: "" };
+      pr.html_url = `https://github.example.test/${this.repo}/pull/${pr.number}`;
+      this.pulls.push(pr);
+      return pr;
+    }
+    if ((m = /^\/pulls\/(\d+)$/.exec(rest)) && method === "PATCH") {
+      const pr = this.pulls.find((x) => x.number === Number(m![1]))!;
+      Object.assign(pr, opts.json);
+      return pr;
+    }
+    if ((m = /^\/commits\/([0-9a-f]+)\/check-runs$/.exec(rest))) return { check_runs: await this.checkRuns(m[1]!) };
+    throw new Error(`FakeGitHub: no route for ${method} ${path}`);
+  }
+}
+
+// ---- OpenSandbox + Claude Code ----
+
+export interface AgentCall {
+  skill: string;
+  root: string;
+  command: string;
+  envs: Record<string, string>;
+  sandbox: string;
+}
+
+/** What the fake Claude Code does in the sandbox: write files under call.root; returns its exit code. */
+export type Agent = (call: AgentCall) => number | void;
+
+export function writeIn(root: string, path: string, text: string): void {
+  const p = join(root, path);
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, text);
+}
+
+/** Every file under dir, recursively (no symlinks followed). */
+export function walkFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) out.push(...walkFiles(p));
+    else if (e.isFile()) out.push(p);
+  }
+  return out;
+}
+
+/**
+ * OpenSandbox with each sandbox a local directory that stands in for its filesystem root.
+ * Commands run in `sh` with every /workspace path moved under that directory; the Claude
+ * command calls the agent callback instead. Records every create, command and upload.
+ */
+export class LocalSandboxes implements SandboxClient {
+  roots = new Map<string, string>();
+  created: CreateSandbox[] = [];
+  deleted: string[] = [];
+  commands: Array<{ id: string; command: string; opts: RunOptions }> = [];
+  uploads: Array<{ id: string; path: string; size: number }> = [];
+  /** Snapshots taken right after the inputs are extracted: every file's path relative to the root. */
+  extracted: string[][] = [];
+  /** Hooks run before a command: return a result to replace it. */
+  before: Array<(id: string, command: string) => CommandResult | void> = [];
+  private n = 0;
+
+  constructor(public agent: Agent) {}
+
+  async create(opts: CreateSandbox): Promise<string> {
+    const id = `sb-${++this.n}`;
+    const root = tmp("factory-sandbox-");
+    mkdirSync(join(root, "workspace"), { recursive: true });
+    mkdirSync(join(root, opts.home), { recursive: true });
+    this.roots.set(id, root);
+    this.created.push(opts);
+    return id;
+  }
+
+  async list(): Promise<SandboxInfo[]> {
+    return [...this.roots.keys()].filter((id) => !this.deleted.includes(id)).map((id) => ({ id, metadata: { factory: "1" } }));
+  }
+
+  async delete(id: string): Promise<void> {
+    this.deleted.push(id);
+  }
+
+  root(id: string): string {
+    const r = this.roots.get(id);
+    if (!r) throw new Error(`no sandbox ${id}`);
+    if (this.deleted.includes(id)) throw new Error(`sandbox ${id} was deleted`);
+    return r;
+  }
+
+  async upload(id: string, path: string, data: Uint8Array): Promise<void> {
+    this.uploads.push({ id, path, size: data.length });
+    writeIn(this.root(id), path, "");
+    writeFileSync(join(this.root(id), path), data);
+  }
+
+  async download(id: string, path: string): Promise<Buffer | null> {
+    const p = join(this.root(id), path);
+    return existsSync(p) && statSync(p).isFile() ? readFileSync(p) : null;
+  }
+
+  async run(id: string, command: string, opts: RunOptions): Promise<CommandResult> {
+    this.commands.push({ id, command, opts });
+    for (const hook of this.before) {
+      const r = hook(id, command);
+      if (r) return r;
+    }
+    const root = this.root(id);
+    const envs = opts.envs ?? {};
+    if (command.startsWith("tar -xzf /workspace/.factory-input.tgz -C / ")) {
+      // The real command also sets git's safe.directory globally: not on this host.
+      const r = spawnSync(
+        "sh",
+        ["-c", `tar -xzf workspace/.factory-input.tgz -C . --no-same-owner && rm -f workspace/.factory-input.tgz && mkdir -p workspace/.factory/evidence`],
+        { cwd: root, encoding: "utf-8" },
+      );
+      this.extracted.push(walkFiles(root).map((f) => f.slice(root.length + 1)).sort());
+      return { exitCode: r.status ?? 1, stdout: r.stdout, stderr: r.stderr };
+    }
+    if (command.startsWith("unset ANTHROPIC_API_KEY;")) {
+      const skill = /`([a-z]+)` step\. Follow the/.exec(command)?.[1] ?? "?";
+      const code = this.agent({ skill, root, command, envs, sandbox: id }) ?? 0;
+      return { exitCode: code, stdout: "", stderr: "" };
+    }
+    const local = command.replaceAll("/workspace", `${root}/workspace`);
+    const r = spawnSync("sh", ["-c", local], {
+      cwd: join(root, "workspace"),
+      env: { PATH: process.env.PATH, HOME: join(root, "home/agent"), ...envs },
+      encoding: "utf-8",
+    });
+    return { exitCode: r.status ?? 1, stdout: r.stdout, stderr: r.stderr };
+  }
+
+  cleanup(): void {
+    for (const r of this.roots.values()) rmSync(r, { recursive: true, force: true });
+  }
+}
+
+/** A Claude Code stand-in: a canned result per skill, plus optional extra work in the sandbox. */
+export function cannedAgent(results: Record<string, (call: AgentCall) => Dict>, transcriptExtra = ""): Agent {
+  return (call) => {
+    const make = results[call.skill];
+    if (!make) throw new Error(`no canned result for ${call.skill}`);
+    const result = make(call);
+    writeIn(
+      call.root,
+      "workspace/.factory/transcript.jsonl",
+      [
+        JSON.stringify({ type: "system", subtype: "init", model: "model-a" }),
+        JSON.stringify({ type: "assistant", message: { model: "model-a", content: [{ type: "text", text: `working ${transcriptExtra}` }] } }),
+        JSON.stringify({ type: "result", is_error: false, modelUsage: { "model-a": {}, "model-b": {} } }),
+      ].join("\n") + "\n",
+    );
+    writeIn(call.root, "workspace/.factory/result.json", JSON.stringify(result));
+    return 0;
+  };
+}
+
+// ---- SuperPlane ----
+
+export class FakeSuperPlane implements StepWorkOrders {
+  orders: string[] = [];
+  dispatched: Array<[string, string]> = [];
+  comments: Array<[string, string]> = [];
+  artifacts: Array<[string, string, Dict]> = [];
+  closed: Array<[string, string]> = [];
+  prs: Array<[string, string, number, string, string]> = [];
+
+  async createWorkOrder(): Promise<string> {
+    this.orders.push(`wo-${this.orders.length + 1}`);
+    return this.orders.at(-1)!;
+  }
+  async dispatch(orderId: string, state: string): Promise<void> {
+    this.dispatched.push([orderId, state]);
+  }
+  async comment(orderId: string, body: string): Promise<void> {
+    this.comments.push([orderId, body]);
+  }
+  async artifact(orderId: string, kind: string, data: Dict): Promise<void> {
+    this.artifacts.push([orderId, kind, data]);
+  }
+  async close(orderId: string, result: string): Promise<void> {
+    this.closed.push([orderId, result]);
+  }
+  async pullRequest(orderId: string, repo: string, number: number, url: string, title: string): Promise<void> {
+    this.prs.push([orderId, repo, number, url, title]);
+  }
+}
+
+// ---- an in-memory store for handler tests ----
+
+/** The Db calls the step handlers make, in memory. Anything else throws. */
+export class MemDb implements Partial<Db> {
+  runs = new Map<string, Run>();
+  steps = new Map<string, Step>();
+  effects = new Map<string, Effect>();
+
+  addRun(over: Partial<Run> & { id: string; ticket: Dict }): Run {
+    const t = new Date();
+    const run: Run = {
+      issue_ref: over.ticket.ref,
+      state: "TRIAGE",
+      state_seq: 2,
+      state_entered_at: t,
+      arrival_at: t,
+      factory_version: "v",
+      fix_attempts: 0,
+      plan: null,
+      verdict: null,
+      verdict_history: [],
+      feedback: null,
+      branch: null,
+      head_sha: null,
+      pr: {},
+      work_order_id: null,
+      automation: "issue-assigned",
+      waiting_since: null,
+      created_at: t,
+      updated_at: t,
+      ...over,
+    };
+    this.runs.set(run.id, run);
+    return run;
+  }
+
+  addStep(run: Run, over: Partial<Step> = {}): Step {
+    const s: Step = {
+      id: `${run.id}-s${run.state_seq}-t1`,
+      run_id: run.id,
+      state: run.state,
+      state_seq: run.state_seq,
+      try: 1,
+      role: null,
+      model: null,
+      status: "running",
+      dispatches: 1,
+      created_at: new Date(Date.now() + this.steps.size),
+      dispatched_at: null,
+      started_at: new Date(),
+      finished_at: null,
+      outcome: null,
+      error: null,
+      sandbox_id: null,
+      models_used: [],
+      transcripts: [],
+      evidence: [],
+      ...over,
+    };
+    this.steps.set(s.id, s);
+    return s;
+  }
+
+  async getRun(id: string): Promise<Run | null> {
+    const r = this.runs.get(id);
+    return r ? structuredClone(r) : null;
+  }
+  async getStep(id: string): Promise<Step | null> {
+    const s = this.steps.get(id);
+    return s ? structuredClone(s) : null;
+  }
+  async updateRun(id: string, fields: RunFields): Promise<void> {
+    Object.assign(this.runs.get(id)!, structuredClone(fields));
+  }
+  async updateStep(id: string, fields: StepFields): Promise<void> {
+    Object.assign(this.steps.get(id)!, structuredClone(fields));
+  }
+  async stepsForRun(runId: string): Promise<Step[]> {
+    return [...this.steps.values()].filter((s) => s.run_id === runId).map((s) => structuredClone(s));
+  }
+  async effect(key: string): Promise<Effect | null> {
+    return this.effects.get(key) ?? null;
+  }
+  async recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void> {
+    if (!this.effects.has(key)) this.effects.set(key, { key, run_id: runId, kind, value, at: new Date() });
+  }
+
+  asDb(): Db {
+    return new Proxy(this as unknown as Db, {
+      get(target, prop) {
+        const v = (target as any)[prop];
+        if (typeof v === "function") return v.bind(target);
+        if (v !== undefined) return v;
+        return () => {
+          throw new Error(`MemDb: unexpected db.${String(prop)}`);
+        };
+      },
+    });
+  }
+}

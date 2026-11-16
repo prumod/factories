@@ -8,3 +8,5 @@
 .venv
 deploy/.env
 deploy/data
+node_modules
+dist

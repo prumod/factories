@@ -1,0 +1,287 @@
+/**
+ * OpenSandbox client: one fresh sandbox per agent step, destroyed afterwards (orchestrator/opensandbox.py).
+ *
+ * Uses the lifecycle API (server) and the execd API (inside the sandbox, reached
+ * through the server proxy). Specs: OpenSandbox specs/sandbox-lifecycle.yml and
+ * specs/execd-api.yaml, release-1.2.0.
+ */
+import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo } from "./ctx.js";
+import { getLogger } from "./log.js";
+
+const log = getLogger("factory.sandbox");
+
+export const EXECD_PORT = 44772;
+// The factory's own agent tools (Claude Code, the screenshot helper, git, curl), mounted
+// read-only into every sandbox on top of whatever image the runner names. Last on PATH,
+// so the runner image's own tools win.
+export const TOOLS_DIR = "/opt/factory-tools";
+export const SANDBOX_HOME = "/home/agent";
+export const SANDBOX_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:" + TOOLS_DIR + "/bin";
+const TIMEOUT_MS = 60_000;
+
+export class SandboxError extends Error {
+  override name = "SandboxError";
+}
+
+/** Python's s[:n] by code points. */
+function head(s: string, n: number): string {
+  return Array.from(s).slice(0, n).join("");
+}
+
+/** The request body of POST /sandboxes: image, sandbox user dirs, limits, env and the egress allowlist. */
+export function sandboxSpec(opts: CreateSandbox, toolsVolume: string | null = null): Record<string, unknown> {
+  const uid = Math.trunc(opts.uid);
+  const gid = Math.trunc(opts.gid);
+  // The container's own user (root in most images) only prepares the directories
+  // the non-root sandbox user writes; every command then runs as uid:gid.
+  const prepare = `mkdir -p /workspace ${opts.home} && chown ${uid}:${gid} /workspace ${opts.home} || true; exec tail -f /dev/null`;
+  const body: Record<string, unknown> = {
+    image: { uri: opts.image },
+    entrypoint: ["sh", "-c", prepare],
+    timeout: Math.max(60, Math.trunc(opts.timeoutS)),
+    resourceLimits: { cpu: opts.cpu, memory: opts.memory },
+    env: { PATH: SANDBOX_PATH, HOME: opts.home, ...opts.env },
+    metadata: opts.metadata,
+    networkPolicy: {
+      defaultAction: "deny",
+      egress: opts.egressAllow.map((host) => ({ action: "allow", target: host })),
+    },
+  };
+  if (toolsVolume) {
+    body.volumes = [
+      { name: "factory-tools", mountPath: TOOLS_DIR, readOnly: true, pvc: { claimName: toolsVolume, createIfNotExists: false } },
+    ];
+  }
+  return body;
+}
+
+export interface OpenSandboxOptions {
+  toolsVolume?: string | null;
+  fetch?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+  /** How long create() waits for Running and for execd (default 300 s). */
+  readyTimeoutS?: number;
+}
+
+interface Execd {
+  base: string;
+  headers: Record<string, string>;
+}
+
+/** Python's json.loads of one event line: an object, else null. */
+function parseEvent(line: string): Record<string, any> | null {
+  try {
+    const v = JSON.parse(line);
+    return v !== null && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export class OpenSandbox implements SandboxClient {
+  readonly baseUrl: string;
+  readonly toolsVolume: string | null;
+  readonly #apiKey: string;
+  readonly #fetch: typeof fetch;
+  readonly #sleep: (ms: number) => Promise<void>;
+  readonly #readyTimeoutS: number;
+
+  constructor(baseUrl: string, apiKey: string, opts: OpenSandboxOptions = {}) {
+    this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.#apiKey = apiKey;
+    this.toolsVolume = opts.toolsVolume ?? null;
+    this.#fetch = opts.fetch ?? fetch;
+    this.#sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.#readyTimeoutS = opts.readyTimeoutS ?? 300;
+  }
+
+  #api(method: string, path: string, opts: { json?: unknown; params?: Record<string, string | number> } = {}): Promise<Response> {
+    const url = new URL(this.baseUrl + "/v1" + path);
+    for (const [k, v] of Object.entries(opts.params ?? {})) url.searchParams.set(k, String(v));
+    const headers: Record<string, string> = { "OPEN-SANDBOX-API-KEY": this.#apiKey };
+    let body: string | undefined;
+    if (opts.json !== undefined) {
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify(opts.json);
+    }
+    return this.#fetch(url, { method, headers, body, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  }
+
+  // ---- lifecycle ----
+
+  async create(opts: CreateSandbox): Promise<string> {
+    const r = await this.#api("POST", "/sandboxes", { json: sandboxSpec(opts, this.toolsVolume) });
+    if (![200, 201, 202].includes(r.status)) {
+      throw new SandboxError(`create sandbox: HTTP ${r.status}: ${head(await r.text(), 500)}`);
+    }
+    const sid: string = (await r.json()).id;
+    await this.waitRunning(sid);
+    return sid;
+  }
+
+  async waitRunning(sid: string, timeoutS = this.#readyTimeoutS): Promise<void> {
+    const deadline = Date.now() + timeoutS * 1000;
+    let state = "?";
+    let running = false;
+    while (Date.now() < deadline) {
+      const r = await this.#api("GET", `/sandboxes/${sid}`);
+      if (r.status === 200) {
+        const status = (await r.json()).status ?? {};
+        state = status.state ?? "?";
+        if (state === "Running") {
+          running = true;
+          break;
+        }
+        if (["Failed", "Terminated", "Stopped"].includes(state)) {
+          throw new SandboxError(`sandbox ${sid} ${state}: ${status.reason ?? "None"} ${status.message ?? "None"}`);
+        }
+      } else {
+        await r.body?.cancel();
+      }
+      await this.#sleep(2000);
+    }
+    if (!running) throw new SandboxError(`sandbox ${sid} not running after ${timeoutS}s (state ${state})`);
+    // execd answers once the sandbox is ready for commands.
+    while (Date.now() < deadline) {
+      try {
+        const ex = await this.#execd(sid);
+        const p = await this.#fetch(ex.base + "/ping", { headers: ex.headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+        await p.body?.cancel();
+        if (p.status === 200) return;
+      } catch (e) {
+        if (e instanceof SandboxError) throw e;
+        // a transport error: execd is not up yet
+      }
+      await this.#sleep(2000);
+    }
+    throw new SandboxError(`sandbox ${sid}: execd did not answer within ${timeoutS}s`);
+  }
+
+  async delete(sid: string): Promise<void> {
+    try {
+      const r = await this.#api("DELETE", `/sandboxes/${sid}`);
+      await r.body?.cancel();
+      if (![200, 202, 204, 404].includes(r.status)) log.warning(`delete sandbox ${sid}: HTTP ${r.status}`);
+    } catch (e) {
+      log.warning(`delete sandbox ${sid}: ${e instanceof Error ? e.name : "Error"}`);
+    }
+  }
+
+  async list(): Promise<SandboxInfo[]> {
+    const out: SandboxInfo[] = [];
+    for (let page = 1; ; page++) {
+      const r = await this.#api("GET", "/sandboxes", { params: { page, pageSize: 100 } });
+      if (r.status !== 200) {
+        await r.body?.cancel();
+        throw new SandboxError(`list sandboxes: HTTP ${r.status}`);
+      }
+      const data = await r.json();
+      out.push(...(data.items ?? []));
+      if (!data.pagination?.hasNextPage) return out;
+    }
+  }
+
+  // ---- execd ----
+
+  async #execd(sid: string): Promise<Execd> {
+    const r = await this.#api("GET", `/sandboxes/${sid}/endpoints/${EXECD_PORT}`, { params: { use_server_proxy: "true" } });
+    if (r.status !== 200) throw new SandboxError(`execd endpoint for ${sid}: HTTP ${r.status}: ${head(await r.text(), 300)}`);
+    const ep = await r.json();
+    // The proxy URL names the server by the host it saw; keep our own base URL
+    // and take only the path, so this works from any container on the network.
+    const endpoint: string = ep.endpoint;
+    const path = new URL(endpoint.includes("://") ? endpoint : "http://" + endpoint).pathname.replace(/\/$/, "");
+    return { base: this.baseUrl + path, headers: ep.headers || {} };
+  }
+
+  async run(sid: string, command: string, opts: RunOptions): Promise<CommandResult> {
+    const timeoutS = opts.timeoutS ?? 600;
+    const body = {
+      command,
+      cwd: opts.cwd ?? "/workspace",
+      background: false,
+      timeout: Math.trunc(timeoutS * 1000),
+      uid: opts.uid,
+      gid: opts.gid,
+      envs: opts.envs || {},
+    };
+    const ex = await this.#execd(sid);
+    const r = await this.#fetch(ex.base + "/command", {
+      method: "POST",
+      headers: { ...ex.headers, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout((timeoutS + 120) * 1000),
+    });
+    if (r.status !== 200) throw new SandboxError(`run command: HTTP ${r.status}: ${head(await r.text(), 300)}`);
+    const out: string[] = [];
+    const err: string[] = [];
+    let code: number | null = null;
+    const onLine = (raw: string): void => {
+      let line = raw.trim();
+      if (line.startsWith("data:")) line = line.slice(5).trim();
+      if (!line || !line.startsWith("{")) return;
+      const ev = parseEvent(line);
+      if (ev === null) return;
+      const t = ev.type;
+      if (t === "stdout") out.push(ev.text ?? "");
+      else if (t === "stderr") err.push(ev.text ?? "");
+      else if (t === "error") {
+        const e = ev.error || {};
+        code = e.exit_code ?? null;
+        if (code === null) {
+          const v = String(e.evalue ?? "").trim();
+          if (/^[+-]?\d+$/.test(v)) code = parseInt(v, 10);
+          else {
+            err.push(`${e.ename ?? "error"}: ${e.evalue ?? ""}\n`);
+            code = 127;
+          }
+        }
+      } else if (t === "execution_complete") {
+        if (code === null) code = ev.exit_code ?? 0;
+      }
+    };
+    const decoder = new TextDecoder();
+    let buf = "";
+    for await (const chunk of r.body ?? []) {
+      buf += decoder.decode(chunk as Uint8Array, { stream: true });
+      let i: number;
+      while ((i = buf.search(/\r\n|\r|\n/)) >= 0) {
+        const sep = buf.startsWith("\r\n", i) ? 2 : 1;
+        onLine(buf.slice(0, i));
+        buf = buf.slice(i + sep);
+      }
+    }
+    buf += decoder.decode();
+    if (buf) onLine(buf);
+    if (code === null) throw new SandboxError("command stream ended without completion event");
+    return { exitCode: Math.trunc(Number(code)), stdout: out.join(""), stderr: err.join("") };
+  }
+
+  async upload(sid: string, path: string, data: Uint8Array, mode = 644): Promise<void> {
+    const form = new FormData();
+    form.append("metadata", new Blob([JSON.stringify({ path, mode })], { type: "application/json" }), "metadata");
+    form.append("file", new Blob([data], { type: "application/octet-stream" }), "file");
+    const ex = await this.#execd(sid);
+    const r = await this.#fetch(ex.base + "/files/upload", {
+      method: "POST",
+      headers: ex.headers,
+      body: form,
+      signal: AbortSignal.timeout(600_000),
+    });
+    if (r.status !== 200) throw new SandboxError(`upload ${path}: HTTP ${r.status}: ${head(await r.text(), 300)}`);
+    await r.body?.cancel();
+  }
+
+  async download(sid: string, path: string): Promise<Buffer | null> {
+    const ex = await this.#execd(sid);
+    const url = new URL(ex.base + "/files/download");
+    url.searchParams.set("path", path);
+    const r = await this.#fetch(url, { headers: ex.headers, signal: AbortSignal.timeout(600_000) });
+    if (r.status === 404) {
+      await r.body?.cancel();
+      return null;
+    }
+    if (r.status !== 200) throw new SandboxError(`download ${path}: HTTP ${r.status}: ${head(await r.text(), 300)}`);
+    return Buffer.from(await r.arrayBuffer());
+  }
+}

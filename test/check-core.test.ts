@@ -1,0 +1,77 @@
+/**
+ * scripts/check-core.sh on a scratch copy: it fails on an organization literal in src/ and on reads of
+ * variables outside the allowed list. test/core-split.test.ts covers the other violation kinds.
+ */
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { beforeEach, describe, expect, test } from "vitest";
+
+import { ROOT, tmpPath } from "./helpers.js";
+
+const COPY = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "src", "schemas", "scripts", "docker", "deploy", "Dockerfile"];
+
+let dir: string;
+
+/** A copy of the repo's core and definition in its own git repository, so a planted file never touches the real checkout. */
+beforeEach(() => {
+  dir = tmpPath();
+  for (const name of COPY) if (existsSync(join(ROOT, name))) cpSync(join(ROOT, name), join(dir, name), { recursive: true, filter: (src) => !src.startsWith(join(ROOT, "deploy", "data")) });
+  symlinkSync(join(ROOT, "node_modules"), join(dir, "node_modules"));
+  spawnSync("git", ["init", "--quiet"], { cwd: dir });
+});
+
+function check(): { status: number | null; stdout: string; stderr: string } {
+  const r = spawnSync("bash", [join(dir, "scripts/check-core.sh")], { cwd: dir, encoding: "utf-8", env: { ...process.env, FACTORY_DEFINITION_DIR: "" } });
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+}
+
+function plant(file: string, text: string): void {
+  mkdirSync(join(dir, "src"), { recursive: true });
+  writeFileSync(join(dir, "src", file), text);
+}
+
+describe("check-core.sh", () => {
+  test("passes on the real core", () => {
+    const r = check();
+    expect(r.stderr).toBe("");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("no organization or person data in code");
+  });
+
+  test("fails on an organization name planted in src/", () => {
+    plant("planted.ts", 'export const owner = "prumod";\n');
+    const r = check();
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("src/planted.ts:1:");
+    expect(r.stderr).toContain("move it to the definition");
+  });
+
+  test.each([
+    ["process.env.FACTORY_LOG_LEVEL", "export const a = process.env.FACTORY_LOG_LEVEL;\n"],
+    ["process.env[...]", 'export const a = process.env["FACTORY_TARGET_OVERRIDE"];\n'],
+    ["env.FACTORY_*", "export const a = (env: NodeJS.ProcessEnv) => env.FACTORY_NOPE;\n"],
+    ["env(...)", 'export const a = env("FACTORY_NOPE");\n'],
+  ])("fails on a read of a variable outside the allowed list: %s", (_name, text) => {
+    plant("env.ts", text);
+    const r = check();
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("src/env.ts:1:");
+  });
+
+  test("allows the deployment variables", () => {
+    plant(
+      "ok.ts",
+      [
+        "export const a = process.env.FACTORY_GITHUB_TOKEN;",
+        'export const b = process.env["FACTORY_SLACK_WEBHOOK_URL"];',
+        "export const c = (env: NodeJS.ProcessEnv) => env.FACTORY_SECRETS_DIR;",
+        'export const d = (env: (n: string) => string) => env("FACTORY_TOOLS_VOLUME");',
+        "",
+      ].join("\n"),
+    );
+    const r = check();
+    expect(r.stderr).toBe("");
+    expect(r.status).toBe(0);
+  });
+});

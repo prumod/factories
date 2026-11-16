@@ -4,19 +4,19 @@ on:
   push:
     branches: [main]
 jobs:
-  validate:
+  typescript:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.12"
-      - run: pip install pyyaml==6.0.2 jsonschema==4.23.0
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm test
       - name: Schema-check every factory definition file
         run: scripts/validate.sh
       - name: Core holds no organization-specific values
         run: scripts/check-core.sh
-      - name: Unit tests
-        run: |
-          pip install -r requirements.txt pytest==8.3.4
-          python -m pytest -q tests

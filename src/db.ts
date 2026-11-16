@@ -1,0 +1,377 @@
+/** Postgres persistence: runs, state transitions, steps and idempotent effects (orchestrator/db.py). */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import pg from "pg";
+
+export const SCHEMA = `
+CREATE TABLE IF NOT EXISTS runs (
+  id TEXT PRIMARY KEY,
+  issue_ref TEXT NOT NULL UNIQUE,
+  ticket JSONB NOT NULL,
+  state TEXT NOT NULL,
+  state_seq INTEGER NOT NULL DEFAULT 0,
+  state_entered_at TIMESTAMPTZ NOT NULL,
+  arrival_at TIMESTAMPTZ NOT NULL,
+  factory_version TEXT NOT NULL,
+  fix_attempts INTEGER NOT NULL DEFAULT 0,
+  plan JSONB,
+  verdict JSONB,
+  verdict_history JSONB NOT NULL DEFAULT '[]',
+  feedback JSONB,
+  branch TEXT,
+  head_sha TEXT,
+  pr JSONB NOT NULL DEFAULT '{}',
+  work_order_id TEXT,
+  automation TEXT,
+  waiting_since TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS run_states (
+  id BIGSERIAL PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  state TEXT NOT NULL,
+  at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  reason TEXT,
+  attempt INTEGER
+);
+CREATE TABLE IF NOT EXISTS steps (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  state TEXT NOT NULL,
+  state_seq INTEGER NOT NULL,
+  try INTEGER NOT NULL,
+  role TEXT,
+  model TEXT,
+  status TEXT NOT NULL,
+  dispatches INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  dispatched_at TIMESTAMPTZ,
+  started_at TIMESTAMPTZ,
+  finished_at TIMESTAMPTZ,
+  outcome JSONB,
+  error TEXT,
+  sandbox_id TEXT,
+  models_used JSONB NOT NULL DEFAULT '[]',
+  transcripts JSONB NOT NULL DEFAULT '[]',
+  evidence JSONB NOT NULL DEFAULT '[]',
+  UNIQUE (run_id, state_seq, try)
+);
+CREATE TABLE IF NOT EXISTS effects (
+  key TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  value JSONB,
+  at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS automation TEXT;
+`;
+
+export const RUN_JSON: readonly string[] = ["ticket", "plan", "verdict", "verdict_history", "feedback", "pr"];
+export const STEP_JSON: readonly string[] = ["outcome", "models_used", "transcripts", "evidence"];
+const MIGRATE_LOCK = 4242;
+
+type Dict = Record<string, any>;
+
+// Rows keep the database column names (snake_case), as db.py returns them. TIMESTAMPTZ
+// columns come back as Date, JSONB columns parsed.
+export interface Run {
+  id: string;
+  issue_ref: string;
+  ticket: Dict;
+  state: string;
+  state_seq: number;
+  state_entered_at: Date;
+  arrival_at: Date;
+  factory_version: string;
+  fix_attempts: number;
+  plan: Dict | null;
+  verdict: Dict | null;
+  verdict_history: Dict[] | null;
+  feedback: Dict | null;
+  branch: string | null;
+  head_sha: string | null;
+  pr: Dict | null;
+  work_order_id: string | null;
+  automation: string | null;
+  waiting_since: Date | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface Step {
+  id: string;
+  run_id: string;
+  state: string;
+  state_seq: number;
+  try: number;
+  role: string | null;
+  model: string | null;
+  status: string;
+  dispatches: number;
+  created_at: Date;
+  dispatched_at: Date | null;
+  started_at: Date | null;
+  finished_at: Date | null;
+  outcome: Dict | null;
+  error: string | null;
+  sandbox_id: string | null;
+  models_used: string[] | null;
+  transcripts: string[] | null;
+  evidence: string[] | null;
+}
+
+export interface RunState {
+  state: string;
+  at: Date;
+  reason: string | null;
+  attempt: number | null;
+}
+
+export interface Effect {
+  key: string;
+  run_id: string;
+  kind: string;
+  value: unknown;
+  at: Date;
+}
+
+/** Columns update_run may set (db.py takes them as keyword arguments). */
+export type RunFields = Partial<Omit<Run, "id" | "created_at" | "updated_at">>;
+export type StepFields = Partial<Omit<Step, "id" | "run_id">>;
+
+/** Every database operation the engine and the step handlers use; one method per db.py function. */
+export interface Db {
+  /** Run one statement ($1, $2... placeholders); its rows, or [] when it returns none. */
+  q<T = Dict>(sql: string, ...args: unknown[]): Promise<T[]>;
+  one<T = Dict>(sql: string, ...args: unknown[]): Promise<T | null>;
+  migrate(): Promise<void>;
+  createRun(runId: string, ticket: Dict, version: string, automation: string): Promise<Run | null>;
+  getRun(runId: string): Promise<Run | null>;
+  runForIssue(ref: string): Promise<Run | null>;
+  runForWorkOrder(woId: string): Promise<Run | null>;
+  openRuns(): Promise<Run[]>;
+  updateRun(runId: string, fields: RunFields): Promise<void>;
+  transition(runId: string, state: string, reason?: string | null, attempt?: number | null, fields?: RunFields): Promise<void>;
+  states(runId: string): Promise<RunState[]>;
+  currentStep(run: Pick<Run, "id" | "state_seq">): Promise<Step | null>;
+  createStep(run: Pick<Run, "id" | "state" | "state_seq">, role: string | null, model: string | null, tryNo: number): Promise<Step>;
+  getStep(stepId: string): Promise<Step | null>;
+  updateStep(stepId: string, fields: StepFields): Promise<void>;
+  claimStep(stepId: string): Promise<boolean>;
+  stepsForRun(runId: string): Promise<Step[]>;
+  runningSteps(): Promise<Step[]>;
+  effect(key: string): Promise<Effect | null>;
+  recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void>;
+  effectsForRun(runId: string, kind?: string | null): Promise<Effect[]>;
+}
+
+/** FACTORY_DATABASE_URL when set; otherwise the compose database with the generated password. */
+export function connectArgs(env: NodeJS.ProcessEnv = process.env): pg.PoolConfig {
+  const url = env.FACTORY_DATABASE_URL;
+  if (url) return { connectionString: url };
+  const secretsDir = env.FACTORY_SECRETS_DIR ?? "/run/factory-secrets";
+  const password = readFileSync(join(secretsDir, "postgres-password"), "utf-8").trim();
+  return { host: "postgres", port: 5432, database: "factory", user: "postgres", password };
+}
+
+export function now(): Date {
+  return new Date();
+}
+
+/** A JSONB parameter (psycopg's Jsonb). Always JSON text, so null is the JSON value null and arrays stay JSON arrays. */
+export function j(v: unknown): string {
+  return JSON.stringify(v ?? null);
+}
+
+/** json.dumps(v, default=str): Dates become strings. */
+export function dumps(v: unknown): string {
+  return JSON.stringify(v);
+}
+
+interface Queryable {
+  query(text: string, values?: unknown[]): Promise<pg.QueryResult>;
+}
+
+/**
+ * The Postgres store. Every statement autocommits on a pooled connection (db.py's autocommit
+ * connection per thread); transition() checks out one connection for its transaction, and
+ * migrate() holds one connection for the session-level advisory lock.
+ */
+export class PgDb implements Db {
+  readonly pool: pg.Pool;
+
+  constructor(config: pg.PoolConfig = connectArgs()) {
+    this.pool = new pg.Pool(config);
+  }
+
+  async close(): Promise<void> {
+    await this.pool.end();
+  }
+
+  private async exec<T>(c: Queryable, sql: string, args: unknown[]): Promise<T[]> {
+    const r = await c.query(sql, args.length ? args : undefined);
+    // A multi-statement simple query returns one result per statement.
+    if (Array.isArray(r)) return [];
+    return r.fields?.length ? (r.rows as T[]) : [];
+  }
+
+  q<T = Dict>(sql: string, ...args: unknown[]): Promise<T[]> {
+    return this.exec<T>(this.pool, sql, args);
+  }
+
+  async one<T = Dict>(sql: string, ...args: unknown[]): Promise<T | null> {
+    const rows = await this.q<T>(sql, ...args);
+    return rows[0] ?? null;
+  }
+
+  async migrate(): Promise<void> {
+    const c = await this.pool.connect();
+    try {
+      await c.query(`SELECT pg_advisory_lock(${MIGRATE_LOCK})`);
+      try {
+        await c.query(SCHEMA);
+      } finally {
+        await c.query(`SELECT pg_advisory_unlock(${MIGRATE_LOCK})`);
+      }
+    } finally {
+      c.release();
+    }
+  }
+
+  // ---- runs ----
+
+  /** Insert a RECEIVED run for a ticket; null when the issue already has a run. */
+  async createRun(runId: string, ticket: Dict, version: string, automation: string): Promise<Run | null> {
+    const t = now();
+    const rows = await this.q(
+      `INSERT INTO runs (id, issue_ref, ticket, state, state_seq, state_entered_at, arrival_at, factory_version, automation)
+       VALUES ($1, $2, $3, 'RECEIVED', 1, $4, $5, $6, $7) ON CONFLICT (issue_ref) DO NOTHING RETURNING id`,
+      runId, ticket.ref, j(ticket), t, ticket.created_at, version, automation,
+    );
+    if (rows.length === 0) return null;
+    await this.q("INSERT INTO run_states (run_id, state, at, reason) VALUES ($1, 'RECEIVED', $2, 'labelled issue')", runId, t);
+    return this.getRun(runId);
+  }
+
+  getRun(runId: string): Promise<Run | null> {
+    return this.one<Run>("SELECT * FROM runs WHERE id = $1", runId);
+  }
+
+  runForIssue(ref: string): Promise<Run | null> {
+    return this.one<Run>("SELECT * FROM runs WHERE issue_ref = $1", ref);
+  }
+
+  runForWorkOrder(woId: string): Promise<Run | null> {
+    return this.one<Run>("SELECT * FROM runs WHERE work_order_id = $1", woId);
+  }
+
+  openRuns(): Promise<Run[]> {
+    return this.q<Run>(`SELECT * FROM runs WHERE state NOT IN ('REJECTED', 'ESCALATED')
+                AND NOT (state = 'OPEN_PR' AND COALESCE(pr->>'done', 'false') = 'true')
+                ORDER BY arrival_at, created_at`);
+  }
+
+  private async updateRunOn(c: Queryable, runId: string, fields: RunFields): Promise<void> {
+    const entries = Object.entries(fields);
+    if (entries.length === 0) return;
+    const cols: string[] = [];
+    const vals: unknown[] = [];
+    for (const [k, v] of entries) {
+      vals.push(RUN_JSON.includes(k) ? j(v) : (v ?? null));
+      cols.push(`${k} = $${vals.length}`);
+    }
+    vals.push(runId);
+    await this.exec(c, `UPDATE runs SET ${cols.join(", ")}, updated_at = now() WHERE id = $${vals.length}`, vals);
+  }
+
+  updateRun(runId: string, fields: RunFields): Promise<void> {
+    return this.updateRunOn(this.pool, runId, fields);
+  }
+
+  /** Move a run to a new state. Every transition bumps state_seq; steps belong to one seq. */
+  async transition(runId: string, state: string, reason: string | null = null, attempt: number | null = null, fields: RunFields = {}): Promise<void> {
+    const t = now();
+    const c = await this.pool.connect();
+    try {
+      await c.query("BEGIN");
+      await this.updateRunOn(c, runId, { state, state_entered_at: t, ...fields });
+      await c.query("UPDATE runs SET state_seq = state_seq + 1 WHERE id = $1", [runId]);
+      await c.query("INSERT INTO run_states (run_id, state, at, reason, attempt) VALUES ($1, $2, $3, $4, $5)", [runId, state, t, reason, attempt]);
+      await c.query("COMMIT");
+    } catch (e) {
+      await c.query("ROLLBACK").catch(() => undefined);
+      throw e;
+    } finally {
+      c.release();
+    }
+  }
+
+  states(runId: string): Promise<RunState[]> {
+    return this.q<RunState>("SELECT state, at, reason, attempt FROM run_states WHERE run_id = $1 ORDER BY id", runId);
+  }
+
+  // ---- steps ----
+
+  currentStep(run: Pick<Run, "id" | "state_seq">): Promise<Step | null> {
+    return this.one<Step>("SELECT * FROM steps WHERE run_id = $1 AND state_seq = $2 ORDER BY try DESC LIMIT 1", run.id, run.state_seq);
+  }
+
+  async createStep(run: Pick<Run, "id" | "state" | "state_seq">, role: string | null, model: string | null, tryNo: number): Promise<Step> {
+    const sid = `${run.id}-s${run.state_seq}-t${tryNo}`;
+    await this.q(
+      `INSERT INTO steps (id, run_id, state, state_seq, try, role, model, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending') ON CONFLICT DO NOTHING`,
+      sid, run.id, run.state, run.state_seq, tryNo, role, model,
+    );
+    return (await this.getStep(sid))!;
+  }
+
+  getStep(stepId: string): Promise<Step | null> {
+    return this.one<Step>("SELECT * FROM steps WHERE id = $1", stepId);
+  }
+
+  async updateStep(stepId: string, fields: StepFields): Promise<void> {
+    const cols: string[] = [];
+    const vals: unknown[] = [];
+    for (const [k, v] of Object.entries(fields)) {
+      vals.push(STEP_JSON.includes(k) ? j(v) : (v ?? null));
+      cols.push(`${k} = $${vals.length}`);
+    }
+    vals.push(stepId);
+    await this.q(`UPDATE steps SET ${cols.join(", ")} WHERE id = $${vals.length}`, ...vals);
+  }
+
+  /** Atomically move a step to running. False when someone else already started it. */
+  async claimStep(stepId: string): Promise<boolean> {
+    const rows = await this.q(
+      `UPDATE steps SET status = 'running', started_at = now()
+                     WHERE id = $1 AND status IN ('pending', 'dispatched') RETURNING id`,
+      stepId,
+    );
+    return rows.length > 0;
+  }
+
+  stepsForRun(runId: string): Promise<Step[]> {
+    return this.q<Step>("SELECT * FROM steps WHERE run_id = $1 ORDER BY created_at, try", runId);
+  }
+
+  runningSteps(): Promise<Step[]> {
+    return this.q<Step>("SELECT * FROM steps WHERE status = 'running'");
+  }
+
+  // ---- effects (idempotency) ----
+
+  effect(key: string): Promise<Effect | null> {
+    return this.one<Effect>("SELECT * FROM effects WHERE key = $1", key);
+  }
+
+  async recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void> {
+    await this.q("INSERT INTO effects (key, run_id, kind, value) VALUES ($1, $2, $3, $4) ON CONFLICT (key) DO NOTHING", key, runId, kind, j(value));
+  }
+
+  effectsForRun(runId: string, kind: string | null = null): Promise<Effect[]> {
+    if (kind) return this.q<Effect>("SELECT * FROM effects WHERE run_id = $1 AND kind = $2 ORDER BY at", runId, kind);
+    return this.q<Effect>("SELECT * FROM effects WHERE run_id = $1 ORDER BY at", runId);
+  }
+}
