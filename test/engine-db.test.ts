@@ -1,0 +1,573 @@
+/**
+ * The store and the engine against a real Postgres. Set FACTORY_TEST_DATABASE_URL to a server
+ * where the user may create databases (test/with-postgres.sh starts a throwaway one); each test
+ * gets its own fresh database. Without the variable every test here is skipped.
+ */
+import { randomBytes } from "node:crypto";
+import pg from "pg";
+import { afterAll, afterEach, describe, expect, test } from "vitest";
+
+import type { Ticket, TicketComment } from "../src/adapters/intake.js";
+import { load } from "../src/config.js";
+import type { EngineCtx, SandboxInfo, StepExecutor } from "../src/ctx.js";
+import { PgDb, SCHEMA, type Run, type Step } from "../src/db.js";
+import { Engine, MAX_DISPATCHES } from "../src/engine.js";
+
+type Dict = Record<string, any>;
+
+const ADMIN_URL = process.env.FACTORY_TEST_DATABASE_URL;
+if (!ADMIN_URL) {
+  console.warn("engine-db.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).");
+}
+const dbTest = ADMIN_URL ? test : test.skip;
+
+const opened: PgDb[] = [];
+const created: string[] = [];
+
+/** A fresh, migrated database for one test. */
+async function freshDb(): Promise<{ db: PgDb; url: string }> {
+  const name = `factory_t_${randomBytes(6).toString("hex")}`;
+  const admin = new pg.Client({ connectionString: ADMIN_URL });
+  await admin.connect();
+  await admin.query(`CREATE DATABASE ${name}`);
+  await admin.end();
+  created.push(name);
+  const u = new URL(ADMIN_URL!);
+  u.pathname = `/${name}`;
+  const db = new PgDb({ connectionString: u.toString() });
+  opened.push(db);
+  await db.migrate();
+  return { db, url: u.toString() };
+}
+
+afterEach(async () => {
+  for (const db of opened.splice(0)) await db.close();
+});
+
+afterAll(async () => {
+  if (!ADMIN_URL || created.length === 0) return;
+  const admin = new pg.Client({ connectionString: ADMIN_URL });
+  await admin.connect();
+  for (const name of created) await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+  await admin.end();
+});
+
+let issueNo = 0;
+function makeTicket(over: Partial<Ticket> = {}): Ticket {
+  const n = ++issueNo;
+  return {
+    source: "github",
+    ref: `acme/api#${n}`,
+    repo: "acme/api",
+    number: n,
+    title: `issue ${n}`,
+    body: "please do it",
+    url: `https://example.test/acme/api/issues/${n}`,
+    author: "alice",
+    labels: ["factory"],
+    state: "open",
+    created_at: new Date(Date.now() - 60_000 + n).toISOString(),
+    comments: [],
+    ...over,
+  };
+}
+
+/** The outside world: GitHub issues, the SuperPlane board, Slack, OpenSandbox and the step handlers. */
+class World {
+  tickets = new Map<string, Ticket>();
+  automation = new Map<string, string>();
+  /** Posted comments by idempotency key, as GitHubIntake finds them by marker. */
+  comments = new Map<string, { ref: string; body: string }>();
+  commentCalls: string[] = [];
+  closed: [string, string][] = [];
+  notices: [string, string, string][] = [];
+  workOrders: string[] = [];
+  /** Dispatches SuperPlane has not yet answered with a start callback. */
+  pendingStarts: [string, string][] = [];
+  dispatches: [string, string][] = [];
+  mirrored: [string, string][] = [];
+  woClosed: [string, string][] = [];
+  sandboxes: SandboxInfo[] = [];
+  deletedSandboxes: string[] = [];
+  /** Scripted step results per state, used in order; a function result may also hang or fail. */
+  script = new Map<string, Array<Dict | ((step: Step) => Promise<Dict>)>>();
+  executed: string[] = [];
+
+  open(t: Ticket, automation = "issue-assigned"): Ticket {
+    this.tickets.set(t.ref, t);
+    this.automation.set(t.ref, automation);
+    return t;
+  }
+
+  say(ref: string, body: string, fromFactory = false): void {
+    const t = this.tickets.get(ref)!;
+    const c: TicketComment = { id: t.comments.length + 1, author: fromFactory ? "factory" : "alice", body, created_at: new Date().toISOString(), from_factory: fromFactory };
+    t.comments.push(c);
+  }
+
+  plan(state: string, ...results: Array<Dict | ((step: Step) => Promise<Dict>)>): void {
+    this.script.set(state, [...(this.script.get(state) ?? []), ...results]);
+  }
+
+  ctx(db: PgDb): EngineCtx {
+    const w = this;
+    const execute: StepExecutor = async (ctx, stepId) => {
+      const step = (await ctx.db.getStep(stepId))!;
+      w.executed.push(`${step.state}#${step.try}`);
+      const queue = w.script.get(step.state) ?? [];
+      const next = queue.shift();
+      if (next === undefined) throw new Error(`no scripted result for ${step.state}`);
+      try {
+        const out = typeof next === "function" ? await next(step) : next;
+        await ctx.db.updateStep(stepId, { status: "succeeded", outcome: out, finished_at: new Date() });
+      } catch (e) {
+        await ctx.db.updateStep(stepId, { status: "failed", error: (e as Error).message, finished_at: new Date() });
+      }
+    };
+    return {
+      cfg: load(),
+      db,
+      execute,
+      redactor: { text: (s) => s.replaceAll("tok-secret", "[REDACTED]") },
+      intake: {
+        poll: async () =>
+          [...w.tickets.values()].filter((t) => t.state === "open").map((t): [string, Ticket] => [w.automation.get(t.ref)!, structuredClone(t)]),
+        get: async (ref) => structuredClone(w.tickets.get(ref)!),
+        comment: async (ref, key, body) => {
+          w.commentCalls.push(key);
+          if (!w.comments.has(key)) w.comments.set(key, { ref, body });
+          return `https://example.test/${ref}#${key}`;
+        },
+        close: async (ref, reason) => {
+          w.closed.push([ref, reason]);
+          w.tickets.get(ref)!.state = "closed";
+        },
+      },
+      notifier: { notify: async (event, runId, _ref, _url, message) => void w.notices.push([event, runId, message]) },
+      superplane: {
+        createWorkOrder: async () => {
+          w.workOrders.push(`wo-${w.workOrders.length + 1}`);
+          return w.workOrders.at(-1)!;
+        },
+        dispatch: async (wo, state) => {
+          w.dispatches.push([wo, state]);
+          w.pendingStarts.push([wo, state]);
+        },
+        comment: async (wo, body) => void w.mirrored.push([wo, body]),
+        artifact: async (wo, _kind, data) => void w.mirrored.push([wo, `artifact: ${data.title}`]),
+        close: async (wo, result) => void w.woClosed.push([wo, result]),
+      },
+      sandboxes: {
+        list: async () => w.sandboxes,
+        delete: async (id) => void w.deletedSandboxes.push(id),
+      },
+    };
+  }
+
+  /** SuperPlane's lines call the factory back for every dispatch; wait for the started steps. */
+  async deliver(eng: Engine): Promise<void> {
+    for (const [wo, state] of this.pendingStarts.splice(0)) await eng.startFromSuperplane(wo, state);
+    await Promise.all([...eng.inflight]);
+  }
+}
+
+/** One scheduler tick with intake due, then SuperPlane's callbacks and the steps they start. */
+async function cycle(eng: Engine, w: World): Promise<void> {
+  eng.lastIntake = 0;
+  await eng.tick();
+  await w.deliver(eng);
+}
+
+async function runUntil(eng: Engine, w: World, db: PgDb, ref: string, state: string, max = 30): Promise<Run> {
+  for (let i = 0; i < max; i++) {
+    const run = await db.runForIssue(ref);
+    if (run?.state === state && !(state === "OPEN_PR" && !run.pr?.done)) return run;
+    await cycle(eng, w);
+  }
+  const run = await db.runForIssue(ref);
+  throw new Error(`run for ${ref} did not reach ${state}; it is in ${run?.state} (${JSON.stringify(await db.states(run!.id))})`);
+}
+
+async function stateNames(db: PgDb, runId: string): Promise<string[]> {
+  return (await db.states(runId)).map((s) => s.state);
+}
+
+describe("store", () => {
+  dbTest("migrate is idempotent and safe to run concurrently under the advisory lock", async () => {
+    const { db, url } = await freshDb();
+    const others = [new PgDb({ connectionString: url }), new PgDb({ connectionString: url })];
+    opened.push(...others);
+    await Promise.all([db.migrate(), ...others.map((o) => o.migrate())]);
+    const cols = await db.q<{ table_name: string; column_name: string }>(
+      "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public' ORDER BY table_name, ordinal_position",
+    );
+    const byTable: Record<string, string[]> = {};
+    for (const c of cols) (byTable[c.table_name] ??= []).push(c.column_name);
+    expect(Object.keys(byTable).sort()).toEqual(["effects", "run_states", "runs", "steps"]);
+    expect(byTable.runs).toContain("automation");
+    // Every column of SCHEMA's CREATE TABLE statements exists.
+    for (const [, table, body] of SCHEMA.matchAll(/CREATE TABLE IF NOT EXISTS (\w+) \(([\s\S]*?)\n\);/g)) {
+      const names = body!.split("\n").map((l) => l.trim().split(" ")[0]!).filter((n) => /^[a-z_]+$/.test(n) && n !== "UNIQUE");
+      expect(byTable[table!]).toEqual(names);
+    }
+  });
+
+  dbTest("an old database without runs.automation gains the column", async () => {
+    const { db } = await freshDb();
+    await db.q("ALTER TABLE runs DROP COLUMN automation");
+    await db.migrate();
+    expect(await db.q("SELECT automation FROM runs")).toEqual([]);
+  });
+
+  dbTest("runs: one per issue, JSONB round trip, transitions bump state_seq and write run_states", async () => {
+    const { db } = await freshDb();
+    const t = makeTicket();
+    const run = (await db.createRun("run-a", t, "v1", "issue-assigned"))!;
+    expect(run).toMatchObject({ id: "run-a", issue_ref: t.ref, state: "RECEIVED", state_seq: 1, automation: "issue-assigned", fix_attempts: 0, verdict_history: [], pr: {} });
+    expect(run.ticket).toEqual(t);
+    expect(run.state_entered_at).toBeInstanceOf(Date);
+    expect(run.arrival_at.toISOString()).toBe(t.created_at);
+    expect(await db.createRun("run-b", t, "v1", "issue-assigned")).toBeNull();
+    expect(await db.runForIssue(t.ref)).toMatchObject({ id: "run-a" });
+
+    await db.updateRun("run-a", { verdict_history: [{ a: 1 }, { b: [2] }], feedback: null, pr: { url: "u" }, branch: "b" });
+    let r = (await db.getRun("run-a"))!;
+    expect(r.verdict_history).toEqual([{ a: 1 }, { b: [2] }]);
+    expect(r.feedback).toBeNull();
+    expect((await db.one<{ t: string }>("SELECT jsonb_typeof(feedback) AS t FROM runs WHERE id = 'run-a'"))!.t).toBe("null"); // psycopg's Jsonb(None)
+    expect(r.branch).toBe("b");
+
+    await db.transition("run-a", "TRIAGE", "go", null, { fix_attempts: 2 });
+    r = (await db.getRun("run-a"))!;
+    expect([r.state, r.state_seq, r.fix_attempts]).toEqual(["TRIAGE", 2, 2]);
+    expect(await db.states("run-a")).toMatchObject([
+      { state: "RECEIVED", reason: "labelled issue", attempt: null },
+      { state: "TRIAGE", reason: "go", attempt: null },
+    ]);
+    // A failing transition changes nothing: the state, the seq and run_states roll back together.
+    await expect(db.transition("run-a", "PLAN", "x", 1, { no_such_column: 1 } as any)).rejects.toThrow();
+    expect(await db.getRun("run-a")).toMatchObject({ state: "TRIAGE", state_seq: 2 });
+    expect(await db.states("run-a")).toHaveLength(2);
+  });
+
+  dbTest("open_runs leaves out terminal runs and finished PRs, oldest arrival first", async () => {
+    const { db } = await freshDb();
+    const t1 = makeTicket({ created_at: "2026-01-02T00:00:00Z" });
+    const t2 = makeTicket({ created_at: "2026-01-01T00:00:00Z" });
+    const t3 = makeTicket();
+    const t4 = makeTicket();
+    for (const [id, t] of [["a", t1], ["b", t2], ["c", t3], ["d", t4]] as const) await db.createRun(id, t, "v", "x");
+    await db.transition("c", "ESCALATED", "x");
+    await db.transition("d", "OPEN_PR", "x", null, { pr: { done: true } });
+    expect((await db.openRuns()).map((r) => r.id)).toEqual(["b", "a"]);
+    await db.updateRun("d", { pr: { done: false } });
+    expect((await db.openRuns()).map((r) => r.id)).toEqual(["b", "a", "d"]);
+  });
+
+  dbTest("steps: one per (seq, try), claimed once, JSONB lists stay lists", async () => {
+    const { db } = await freshDb();
+    const run = (await db.createRun("r", makeTicket(), "v", "x"))!;
+    const s = await db.createStep(run, "triage", "m", 1);
+    expect(s).toMatchObject({ id: "r-s1-t1", state: "RECEIVED", state_seq: 1, try: 1, status: "pending", dispatches: 0, models_used: [] });
+    expect(await db.createStep(run, "other", null, 1)).toMatchObject({ role: "triage" }); // ON CONFLICT DO NOTHING
+    await db.createStep(run, "triage", "m", 2);
+    expect((await db.currentStep(run))!.id).toBe("r-s1-t2");
+    expect(await db.claimStep("r-s1-t2")).toBe(true);
+    expect(await db.claimStep("r-s1-t2")).toBe(false);
+    expect((await db.runningSteps()).map((x) => x.id)).toEqual(["r-s1-t2"]);
+    await db.updateStep("r-s1-t1", { models_used: ["a", "b"], transcripts: ["t"], outcome: { k: [1] }, error: "e" });
+    expect(await db.getStep("r-s1-t1")).toMatchObject({ models_used: ["a", "b"], transcripts: ["t"], outcome: { k: [1] }, error: "e" });
+    expect((await db.stepsForRun("r")).map((x) => x.try)).toEqual([1, 2]);
+  });
+
+  dbTest("effects are recorded once per key", async () => {
+    const { db } = await freshDb();
+    await db.recordEffect("k1", "r", "notification", { n: 1 });
+    await db.recordEffect("k1", "r", "notification", { n: 2 });
+    await db.recordEffect("k2", "r", "push", ["x"]);
+    expect((await db.effect("k1"))!.value).toEqual({ n: 1 });
+    expect(await db.effect("nope")).toBeNull();
+    expect((await db.effectsForRun("r")).map((e) => e.key)).toEqual(["k1", "k2"]);
+    expect((await db.effectsForRun("r", "push")).map((e) => e.value)).toEqual([["x"]]);
+  });
+});
+
+describe("engine on Postgres", () => {
+  dbTest("a run reaches every non-terminal state and opens a PR", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const ctx = w.ctx(db);
+    ctx.cfg.raw.plan_approval = { required_for_risk: ["high"] };
+    const eng = new Engine(ctx);
+    const t = w.open(makeTicket());
+
+    w.plan("TRIAGE", { decision: "needs_info", summary: "unclear", questions: ["Which endpoint? tok-secret"] });
+    w.plan("TRIAGE", { decision: "accept", summary: "clear now", deliverable: "D", verification: "V" });
+    w.plan("PLAN", { summary: "S", steps: ["a"], files: ["f"], risk: "high", risk_reason: "auth" });
+    w.plan("IMPLEMENT", { ok: true, head_sha: "1111111111111111" }, { ok: true, head_sha: "2222222222222222" });
+    w.plan("VERIFY", { verdict: "fail", commit_sha: "1111", tamper_check: "pass", summary: "bug", checks: [] });
+    w.plan("VERIFY", { verdict: "pass", commit_sha: "2222", tamper_check: "pass", summary: "ok", checks: [] });
+    w.plan("OPEN_PR", { ci: "success" });
+
+    let run = await runUntil(eng, w, db, t.ref, "NEEDS_INFO");
+    expect(run.waiting_since).toBeInstanceOf(Date);
+    expect(w.comments.get(`${run.id}:needs_info:2`)!.body).toContain("[REDACTED]");
+    expect(w.notices).toEqual([["NEEDS_INFO", run.id, "needs information: Which endpoint? [REDACTED]"]]);
+    await cycle(eng, w);
+    expect((await db.getRun(run.id))!.state).toBe("NEEDS_INFO"); // nobody answered yet
+
+    w.say(t.ref, "the /users one");
+    run = await runUntil(eng, w, db, t.ref, "AWAIT_PLAN_APPROVAL");
+    expect(run.plan).toMatchObject({ risk: "high" });
+    expect(w.comments.has(`${run.id}:deliverable:4`)).toBe(true);
+    expect(w.comments.has(`${run.id}:approval:5`)).toBe(true);
+    w.say(t.ref, "fine by me");
+    await cycle(eng, w);
+    expect((await db.getRun(run.id))!.state).toBe("AWAIT_PLAN_APPROVAL");
+
+    w.say(t.ref, "/factory approve");
+    run = await runUntil(eng, w, db, t.ref, "OPEN_PR");
+    expect(run.pr).toEqual({ ci: "success", done: true });
+    expect(run.fix_attempts).toBe(1);
+    expect(run.feedback).toMatchObject({ source: "verifier" });
+    expect((run.verdict_history ?? []).map((v) => v.verdict)).toEqual(["fail", "pass"]);
+    expect(await stateNames(db, run.id)).toEqual([
+      "RECEIVED", "TRIAGE", "NEEDS_INFO", "TRIAGE", "PLAN", "AWAIT_PLAN_APPROVAL", "IMPLEMENT", "VERIFY", "IMPLEMENT", "VERIFY", "OPEN_PR",
+    ]);
+    expect((await db.states(run.id)).map((s) => s.attempt)).toEqual([null, null, null, null, null, null, 1, null, 2, null, null]);
+    expect(w.executed).toEqual(["TRIAGE#1", "TRIAGE#1", "PLAN#1", "IMPLEMENT#1", "VERIFY#1", "IMPLEMENT#1", "VERIFY#1", "OPEN_PR#1"]);
+    expect(w.workOrders).toEqual(["wo-1"]);
+    expect(w.mirrored.filter(([, b]) => b.includes("→")).map(([, b]) => b.split(":")[0])).toEqual([
+      "RECEIVED → TRIAGE", "TRIAGE → NEEDS_INFO", "NEEDS_INFO → TRIAGE", "TRIAGE → PLAN", "PLAN → AWAIT_PLAN_APPROVAL",
+      "AWAIT_PLAN_APPROVAL → IMPLEMENT", "IMPLEMENT → VERIFY", "VERIFY → IMPLEMENT", "IMPLEMENT → VERIFY", "VERIFY → OPEN_PR",
+    ]);
+    // A finished run leaves the scheduler.
+    expect(await db.openRuns()).toEqual([]);
+    const [code, body] = await eng.stepStatus("wo-1", "OPEN_PR");
+    expect([code, body.status, body.run_state]).toEqual([200, "succeeded", "OPEN_PR"]);
+  });
+
+  dbTest("triage rejects: REJECTED, the issue closed as not planned, the work order closed", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    w.plan("TRIAGE", { decision: "reject", summary: "s", reason: "out of scope" });
+    const run = await runUntil(eng, w, db, t.ref, "REJECTED");
+    expect(w.closed).toEqual([[t.ref, "not_planned"]]);
+    expect(w.comments.get(`${run.id}:rejected`)!.body).toContain("out of scope");
+    expect(w.woClosed).toEqual([["wo-1", "rejected"]]);
+    expect(await stateNames(db, run.id)).toEqual(["RECEIVED", "TRIAGE", "REJECTED"]);
+  });
+
+  dbTest("an issue closed by a person rejects its run without closing or commenting", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    await cycle(eng, w); // RECEIVED -> TRIAGE; the TRIAGE step is dispatched next tick
+    await eng.tick();
+    const run = (await db.runForIssue(t.ref))!;
+    expect((await db.currentStep(run))!.status).toBe("dispatched");
+    w.tickets.get(t.ref)!.state = "closed";
+    await cycle(eng, w);
+    expect((await db.getRun(run.id))!.state).toBe("REJECTED");
+    expect((await db.states(run.id)).at(-1)!.reason).toBe("issue closed by a person");
+    expect(w.closed).toEqual([]);
+    expect(w.comments.size).toBe(0);
+    expect((await db.currentStep(run))!).toMatchObject({ status: "interrupted", error: "run left the state" });
+  });
+
+  dbTest("max_concurrent_runs queues later runs in RECEIVED", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const a = w.open(makeTicket());
+    const b = w.open(makeTicket());
+    await cycle(eng, w);
+    expect((await db.runForIssue(a.ref))!.state).toBe("TRIAGE");
+    expect((await db.runForIssue(b.ref))!.state).toBe("RECEIVED");
+  });
+
+  dbTest("the fix loop stops at max_fix_attempts and escalates", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const ctx = w.ctx(db);
+    const eng = new Engine(ctx);
+    const limit = ctx.cfg.limit("max_fix_attempts");
+    const t = w.open(makeTicket());
+    w.plan("TRIAGE", { decision: "accept", summary: "ok", deliverable: "D", verification: "V" });
+    w.plan("PLAN", { summary: "S", steps: [], files: [], risk: "low" });
+    for (let i = 0; i <= limit; i++) w.plan("IMPLEMENT", { ok: false, reason: `broken ${i}` });
+    const run = await runUntil(eng, w, db, t.ref, "ESCALATED");
+    expect(run.fix_attempts).toBe(limit);
+    const names = await stateNames(db, run.id);
+    expect(names.filter((s) => s === "IMPLEMENT")).toHaveLength(limit + 1);
+    expect((await db.states(run.id)).at(-1)!.reason).toBe(`implement: broken ${limit} (after ${limit} fix attempts)`);
+    expect(w.notices.map((n) => n[0])).toEqual(["ESCALATED"]);
+    expect(w.woClosed).toEqual([["wo-1", "failed"]]);
+    expect(w.comments.get(`${run.id}:escalated`)!.body).toContain("after 2 fix attempts");
+  });
+
+  dbTest("a failing step is retried max_step_retries times, then the run escalates", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const ctx = w.ctx(db);
+    const eng = new Engine(ctx);
+    const t = w.open(makeTicket());
+    const retries = ctx.cfg.limit("max_step_retries");
+    for (let i = 0; i <= retries; i++) {
+      w.plan("TRIAGE", async () => {
+        throw new Error(`sandbox died ${i}`);
+      });
+    }
+    const run = await runUntil(eng, w, db, t.ref, "ESCALATED");
+    expect(w.executed).toEqual(Array.from({ length: retries + 1 }, (_, i) => `TRIAGE#${i + 1}`));
+    expect((await db.states(run.id)).at(-1)!.reason).toBe(`TRIAGE step failed: sandbox died ${retries}`);
+  });
+
+  dbTest("a state past its timeout escalates and kills the step's sandbox", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    let release!: () => void;
+    w.plan("TRIAGE", async (step) => {
+      await db.updateStep(step.id, { sandbox_id: "sb-1" });
+      await new Promise<void>((r) => (release = r));
+      return { decision: "accept", summary: "late", deliverable: "D", verification: "V" };
+    });
+    await cycle(eng, w); // RECEIVED -> TRIAGE
+    eng.lastIntake = 0;
+    await eng.tick(); // dispatch
+    for (const [wo, state] of w.pendingStarts.splice(0)) await eng.startFromSuperplane(wo, state);
+    await new Promise((r) => setTimeout(r, 50));
+    const run = (await db.runForIssue(t.ref))!;
+    expect((await db.currentStep(run))!.status).toBe("running");
+    await db.q("UPDATE runs SET state_entered_at = now() - interval '16 minutes' WHERE id = $1", run.id);
+    await eng.tick(); // not cycle(): the step is still running
+    expect((await db.getRun(run.id))!.state).toBe("ESCALATED");
+    expect((await db.states(run.id)).at(-1)!.reason).toBe("TRIAGE timed out after 15 minutes");
+    expect(w.deletedSandboxes).toEqual(["sb-1"]);
+    release();
+    await Promise.all([...eng.inflight]);
+    // The late result lands on its own step row only; the run stays ESCALATED.
+    expect((await db.getRun(run.id))!.state).toBe("ESCALATED");
+    expect(await db.openRuns()).toEqual([]);
+  });
+
+  dbTest("SuperPlane that never starts the step: dispatched again after the grace, then the step fails", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    await cycle(eng, w); // RECEIVED -> TRIAGE
+    w.pendingStarts.length = 0;
+    eng.lastIntake = 0;
+    await eng.tick();
+    const run = (await db.runForIssue(t.ref))!;
+    const back = () => db.q("UPDATE steps SET dispatched_at = now() - interval '5 minutes' WHERE run_id = $1", run.id);
+    for (let i = 0; i < 3; i++) {
+      await back();
+      eng.lastIntake = 0;
+      await eng.tick();
+    }
+    const step = (await db.currentStep(run))!;
+    expect(step).toMatchObject({ try: 1, status: "failed", dispatches: 3, error: "SuperPlane did not start the step after 3 dispatches" });
+    expect(w.dispatches).toHaveLength(MAX_DISPATCHES); // the first dispatch and two after the grace
+  });
+
+  dbTest("recover after a restart: running steps are interrupted, run again uncounted, leftover sandboxes deleted", async () => {
+    const { db, url } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    w.plan("TRIAGE", () => new Promise<Dict>(() => undefined)); // the old process dies mid-step
+    await cycle(eng, w); // RECEIVED -> TRIAGE
+    eng.lastIntake = 0;
+    await eng.tick();
+    for (const [wo, state] of w.pendingStarts.splice(0)) await eng.startFromSuperplane(wo, state);
+    const run = (await db.runForIssue(t.ref))!;
+    expect((await db.currentStep(run))!.status).toBe("running");
+
+    // A new process: a new pool and a new engine on the same database.
+    const db2 = new PgDb({ connectionString: url });
+    opened.push(db2);
+    w.sandboxes = [{ id: "sb-old", metadata: { factory: "1" } }, { id: "sb-other", metadata: {} }, { id: "sb-none" }];
+    w.plan("TRIAGE", { decision: "accept", summary: "ok", deliverable: "D", verification: "V" });
+    const eng2 = new Engine(w.ctx(db2));
+    await eng2.recover();
+    expect(await db2.getStep(`${run.id}-s2-t1`)).toMatchObject({ status: "interrupted", error: "orchestrator restarted" });
+    expect(w.deletedSandboxes).toEqual(["sb-old"]);
+    const [code, body] = await eng2.stepStatus(run.work_order_id!, "TRIAGE");
+    expect([code, body.status]).toEqual([202, "interrupted"]); // not done: the run will run it again
+    await runUntil(eng2, w, db2, t.ref, "PLAN");
+    expect(w.executed).toEqual(["TRIAGE#1", "TRIAGE#2"]);
+    expect((await db2.stepsForRun(run.id)).filter((s) => s.state === "TRIAGE").map((s) => s.status)).toEqual(["interrupted", "succeeded"]);
+  });
+
+  dbTest("recover survives a sandbox service that cannot list", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const ctx = w.ctx(db);
+    ctx.sandboxes.list = async () => {
+      throw new Error("OpenSandbox down");
+    };
+    await new Engine(ctx).recover();
+  });
+
+  dbTest("comments and notices are idempotent when a transition fails after them", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    w.plan("TRIAGE", { decision: "needs_info", summary: "?", questions: ["Q"] });
+    await cycle(eng, w); // RECEIVED -> TRIAGE
+    await cycle(eng, w); // dispatch, step succeeds
+    const realMove = eng.move.bind(eng);
+    let fail = true;
+    eng.move = async (...a) => {
+      if (fail) {
+        fail = false;
+        throw new Error("database blip");
+      }
+      return realMove(...a);
+    };
+    await cycle(eng, w); // on_success: comment, notify, move fails
+    const run = (await db.runForIssue(t.ref))!;
+    expect(run.state).toBe("TRIAGE");
+    await cycle(eng, w); // on_success again
+    expect((await db.getRun(run.id))!.state).toBe("NEEDS_INFO");
+    expect(w.commentCalls).toEqual([`${run.id}:needs_info:2`, `${run.id}:needs_info:2`]);
+    expect(w.comments.size).toBe(1);
+    expect(w.notices).toHaveLength(1);
+    expect((await db.effectsForRun(run.id, "notification")).map((e) => e.key)).toEqual([`${run.id}:notify:NEEDS_INFO:2`]);
+  });
+
+  dbTest("start_from_superplane: unknown work order, wrong state, and a second start of the same step", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    w.plan("TRIAGE", () => new Promise<Dict>(() => undefined));
+    expect(await eng.startFromSuperplane("wo-x", "TRIAGE")).toEqual([404, { error: "unknown work order" }]);
+    await cycle(eng, w);
+    eng.lastIntake = 0;
+    await eng.tick();
+    const run = (await db.runForIssue(t.ref))!;
+    expect(await eng.startFromSuperplane("wo-1", "PLAN")).toEqual([409, { error: "run is in TRIAGE, not PLAN" }]);
+    expect(await eng.startFromSuperplane("wo-1", "TRIAGE")).toEqual([202, { step_id: `${run.id}-s2-t1`, status: "running" }]);
+    expect(await eng.startFromSuperplane("wo-1", "TRIAGE")).toEqual([202, { step_id: `${run.id}-s2-t1`, status: "running" }]);
+    expect(w.executed).toEqual(["TRIAGE#1"]);
+    expect(await eng.stepStatus("wo-1", "PLAN")).toEqual([202, { status: "none" }]);
+  });
+
+  dbTest("an invalid ticket stops intake before any run is created", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    w.open({ ...makeTicket(), number: 0 });
+    await expect(eng.intake()).rejects.toThrow(/ticket.schema.json/);
+    expect(await db.openRuns()).toEqual([]);
+  });
+});

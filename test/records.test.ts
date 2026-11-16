@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { AGENT_STATES, TERMINAL, WAIT_STATES } from "../src/engine.js";
 import { build, type EffectRow, type RecordStore, type RunRow, type StepRow } from "../src/records.js";
 
 const T = new Date("2026-01-02T03:04:05.000Z");
@@ -78,6 +79,12 @@ describe("run record", () => {
     ["SOMETHING_ELSE", null, "waiting"],
   ])("state %s with pr %j has status %s", async (state, pr, status) => {
     expect((await build(run({ state, pr }), store([]))).status).toBe(status);
+  });
+
+  test("the status follows the engine's state sets", async () => {
+    for (const [states, status] of [[AGENT_STATES, "active"], [WAIT_STATES, "waiting"], [TERMINAL, "done"]] as const) {
+      for (const state of states) expect((await build(run({ state }), store([]))).status).toBe(status);
+    }
   });
 
   test("steps contribute agents, transcripts, evidence and the agent name from the config", async () => {

@@ -1,0 +1,492 @@
+/**
+ * The run state machine (orchestrator/engine.py).
+ *
+ * RECEIVED -> TRIAGE -> PLAN -> IMPLEMENT -> VERIFY -> OPEN_PR, plus NEEDS_INFO,
+ * REJECTED, AWAIT_PLAN_APPROVAL and ESCALATED. One scheduler loop owns every
+ * transition; step executions only write their own step row. All state is in Postgres,
+ * so a restarted orchestrator resumes each run from its last completed state.
+ */
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
+import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
+
+import type { Ticket } from "./adapters/intake.js";
+import { STATE_AGENT } from "./config.js";
+import type { EngineCtx } from "./ctx.js";
+import { now, type Run, type RunFields, type Step } from "./db.js";
+import { getLogger } from "./log.js";
+
+const log = getLogger("factory.engine");
+
+type Dict = Record<string, any>;
+
+export const STEP_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "OPEN_PR"];
+export const AGENT_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY"];
+export const WAIT_STATES: readonly string[] = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
+export const TERMINAL: readonly string[] = ["REJECTED", "ESCALATED"];
+export const DISPATCH_GRACE_MS = 4 * 60 * 1000;
+export const MAX_DISPATCHES = 3;
+export const TICK_INTERVAL_MS = 5000;
+
+/** Python's s[:n]: the first n code points. */
+function cut(s: string, n: number): string {
+  const cps = Array.from(s);
+  return cps.length <= n ? s : cps.slice(0, n).join("");
+}
+
+/** Python's str() of a value that may be None. */
+function py(v: unknown): string {
+  if (v === null || v === undefined) return "None";
+  if (v === true) return "True";
+  if (v === false) return "False";
+  return String(v);
+}
+
+function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+export class Engine {
+  lastIntake = 0;
+  readonly validateTicket: ValidateFunction;
+  /** Step executions started by this engine and not yet finished. */
+  readonly inflight = new Set<Promise<void>>();
+
+  constructor(readonly ctx: EngineCtx) {
+    const schema = JSON.parse(readFileSync(ctx.cfg.schemaPath("ticket.schema.json"), "utf-8"));
+    // Like jsonschema.validate: strict off, and "format" is an annotation, not an assertion.
+    this.validateTicket = new Ajv2020({ strict: false, validateFormats: false }).compile(schema);
+  }
+
+  private get db() {
+    return this.ctx.db;
+  }
+
+  // ---- lifecycle ----
+
+  /** After a restart: steps that were running died with the old process. */
+  async recover(): Promise<void> {
+    for (const s of await this.db.runningSteps()) {
+      await this.db.updateStep(s.id, { status: "interrupted", error: "orchestrator restarted", finished_at: now() });
+      log.info(`step ${s.id} interrupted by restart; it will run again`);
+    }
+    try {
+      for (const sb of await this.ctx.sandboxes.list()) {
+        if ((sb.metadata || {}).factory === "1") {
+          await this.ctx.sandboxes.delete(sb.id);
+          log.info(`deleted leftover sandbox ${sb.id}`);
+        }
+      }
+    } catch (e) {
+      log.warning(`could not list leftover sandboxes: ${errText(e)}`);
+    }
+  }
+
+  /** Run a claimed step in the background (engine.py start_step_thread). */
+  startStep(stepId: string): void {
+    const p = this.ctx
+      .execute(this.ctx, stepId)
+      .catch((e) => log.exception(`step ${stepId} failed outside its handler`, e))
+      .finally(() => this.inflight.delete(p));
+    this.inflight.add(p);
+  }
+
+  async loop(signal?: AbortSignal): Promise<void> {
+    while (!signal?.aborted) {
+      try {
+        await this.tick();
+      } catch (e) {
+        log.exception("scheduler tick failed", e);
+      }
+      try {
+        await sleep(TICK_INTERVAL_MS, undefined, { signal });
+      } catch {
+        return; // aborted
+      }
+    }
+  }
+
+  async tick(): Promise<void> {
+    if (Date.now() / 1000 - this.lastIntake >= this.ctx.cfg.pollIntervalS) {
+      this.lastIntake = Date.now() / 1000;
+      await this.intake();
+    }
+    for (const run of await this.db.openRuns()) {
+      try {
+        await this.advance(run);
+      } catch (e) {
+        log.exception(`advancing run ${run.id} failed`, e);
+      }
+    }
+  }
+
+  // ---- intake ----
+
+  async intake(): Promise<void> {
+    const matches = await this.ctx.intake.poll();
+    const openRefs = new Set(matches.map(([, t]) => t.ref));
+    for (const [automation, t] of matches) {
+      if (await this.db.runForIssue(t.ref)) continue;
+      if (!(this.validateTicket(t) as boolean)) {
+        throw new Error(`ticket ${t.ref} does not match ticket.schema.json: ${JSON.stringify(this.validateTicket.errors)}`);
+      }
+      const d = now().toISOString();
+      const runId = `run-${d.slice(0, 4)}${d.slice(5, 7)}${d.slice(8, 10)}-${randomBytes(3).toString("hex")}`;
+      const run = await this.db.createRun(runId, t, this.ctx.cfg.version, automation);
+      if (run) {
+        log.info(`new run ${runId} for ${t.ref}`);
+        await this.ensureWorkOrder(run);
+      }
+    }
+    for (const run of await this.db.openRuns()) {
+      if (run.state === "OPEN_PR") continue;
+      if (!openRefs.has(run.issue_ref)) {
+        const t = await this.ctx.intake.get(run.issue_ref);
+        if (t.state === "closed") {
+          await this.finish(run, "REJECTED", "issue closed by a person", false);
+          continue;
+        }
+      }
+      if (WAIT_STATES.includes(run.state)) await this.checkWaiting(run);
+    }
+  }
+
+  async checkWaiting(run: Run): Promise<void> {
+    const t: Ticket = await this.ctx.intake.get(run.issue_ref);
+    const since = run.waiting_since ? run.waiting_since.toISOString() : "";
+    const human = t.comments.filter((c) => !c.from_factory && c.created_at > since.slice(0, 19));
+    if (run.state === "NEEDS_INFO" && human.length > 0) {
+      await this.db.updateRun(run.id, { ticket: t as unknown as Dict });
+      await this.move(run, "TRIAGE", "the author answered");
+    } else if (run.state === "AWAIT_PLAN_APPROVAL" && human.some((c) => c.body.includes("/factory approve"))) {
+      await this.move(run, "IMPLEMENT", "plan approved", 1);
+    }
+  }
+
+  // ---- transitions ----
+
+  /** The only way a run changes state: one transaction that also writes run_states. */
+  async move(run: Run, state: string, reason: string, attempt: number | null = null, fields: RunFields = {}): Promise<void> {
+    log.info(`run ${run.id}: ${run.state} -> ${state} (${reason})`);
+    await this.db.transition(run.id, state, reason, attempt, fields);
+    await this.mirrorComment(run, `${run.state} → ${state}: ${reason}`);
+  }
+
+  async activeRuns(): Promise<number> {
+    return (await this.db.openRuns()).filter((r) => AGENT_STATES.includes(r.state)).length;
+  }
+
+  async advance(run: Run): Promise<void> {
+    const state = run.state;
+    const ageS = (now().getTime() - run.state_entered_at.getTime()) / 1000;
+    const limit = this.ctx.cfg.timeoutS(state);
+    if (state !== "RECEIVED" && ageS > limit) {
+      await this.escalate(run, `${state} timed out after ${Math.floor(limit / 60)} minutes`);
+      return;
+    }
+    if (state === "RECEIVED") {
+      if ((await this.activeRuns()) < this.ctx.cfg.limit("max_concurrent_runs")) {
+        await this.move(run, "TRIAGE", "picked from the queue");
+      }
+    } else if (STEP_STATES.includes(state)) {
+      await this.driveStep(run);
+    }
+  }
+
+  async driveStep(run: Run): Promise<void> {
+    let step = await this.db.currentStep(run);
+    if (step === null) {
+      const agent = STATE_AGENT[run.state];
+      if (agent) {
+        step = await this.db.createStep(run, agent[1], this.ctx.cfg.agentForState(run.state).model, 1);
+      } else {
+        step = await this.db.createStep(run, null, null, 1);
+      }
+    }
+    const st = step.status;
+    if (st === "pending") {
+      await this.dispatch(run, step);
+    } else if (st === "dispatched") {
+      if (now().getTime() - step.dispatched_at!.getTime() > DISPATCH_GRACE_MS) {
+        if (step.dispatches < MAX_DISPATCHES) {
+          log.warning(`step ${step.id} not started by SuperPlane; dispatching again`);
+          await this.dispatch(run, step);
+        } else {
+          await this.db.updateStep(step.id, {
+            status: "failed",
+            finished_at: now(),
+            error: `SuperPlane did not start the step after ${MAX_DISPATCHES} dispatches`,
+          });
+        }
+      }
+    } else if (st === "interrupted") {
+      await this.retry(run, step, false);
+    } else if (st === "failed") {
+      const tries = (await this.db.stepsForRun(run.id)).filter((s) => s.state_seq === run.state_seq && s.status === "failed");
+      if (tries.length <= this.ctx.cfg.limit("max_step_retries")) {
+        await this.retry(run, step, true);
+      } else {
+        await this.escalate(run, `${run.state} step failed: ${py(step.error)}`);
+      }
+    } else if (st === "succeeded") {
+      await this.onSuccess(run, step);
+    }
+  }
+
+  async retry(run: Run, step: Step, count: boolean): Promise<void> {
+    const fresh = await this.db.createStep(run, step.role, step.model, step.try + 1);
+    log.info(`run ${run.id}: ${run.state} step retry ${fresh.id} (${count ? "counted" : "after interruption"})`);
+    await this.dispatch(run, fresh);
+  }
+
+  /** Every step runs through SuperPlane: the state's line starts it by calling back (api). */
+  async dispatch(run: Run, step: Pick<Step, "id">): Promise<void> {
+    const wo = await this.ensureWorkOrder(run);
+    if (!wo) return;
+    try {
+      await this.ctx.superplane.dispatch(wo, run.state);
+    } catch (e) {
+      log.warning(`dispatch of ${step.id} to SuperPlane failed: ${errText(e)}`);
+      return;
+    }
+    await this.db.q(
+      "UPDATE steps SET status = CASE WHEN status = 'pending' THEN 'dispatched' ELSE status END, " +
+        "dispatched_at = now(), dispatches = dispatches + 1 WHERE id = $1",
+      step.id,
+    );
+  }
+
+  /** SuperPlane calls back here (api) when the line's app starts the step. */
+  async startFromSuperplane(workOrderId: string, state: string): Promise<[number, Dict]> {
+    const run = await this.db.runForWorkOrder(workOrderId);
+    if (!run) return [404, { error: "unknown work order" }];
+    const step = await this.db.currentStep(run);
+    if (!step || run.state !== state) return [409, { error: `run is in ${run.state}, not ${state}` }];
+    if (await this.db.claimStep(step.id)) {
+      this.startStep(step.id);
+      return [202, { step_id: step.id, status: "running" }];
+    }
+    return [202, { step_id: step.id, status: step.status }];
+  }
+
+  async stepStatus(workOrderId: string, state: string): Promise<[number, Dict]> {
+    const run = await this.db.runForWorkOrder(workOrderId);
+    if (!run) return [404, { error: "unknown work order" }];
+    const steps = (await this.db.stepsForRun(run.id)).filter((s) => s.state === state);
+    if (steps.length === 0) return [202, { status: "none" }];
+    const s = steps[steps.length - 1]!;
+    const done =
+      ["succeeded", "failed", "interrupted"].includes(s.status) &&
+      !(s.status === "interrupted" && run.state === state && s.state_seq === run.state_seq);
+    const body = { step_id: s.id, status: s.status, run_state: run.state };
+    return [done ? 200 : 202, body];
+  }
+
+  // ---- outcomes ----
+
+  async onSuccess(run: Run, step: Step): Promise<void> {
+    const out = step.outcome as Dict;
+    const s = run.state;
+    if (s === "TRIAGE") {
+      if (out.decision === "accept") {
+        // The foreman's restatement goes on the issue before any coding starts.
+        await this.comment(
+          run,
+          `${run.id}:deliverable:${run.state_seq}`,
+          this.ctx.cfg.message("deliverable", { run_id: run.id, deliverable: out.deliverable, verification: out.verification }),
+        );
+        await this.move(run, "PLAN", out.summary);
+      } else if (out.decision === "needs_info") {
+        const qs = (out.questions as string[]).map((q) => `- ${q}`).join("\n");
+        await this.comment(run, `${run.id}:needs_info:${run.state_seq}`, this.ctx.cfg.message("needs-info", { run_id: run.id, questions: qs }));
+        await this.notify(run, "NEEDS_INFO", `needs information: ${out.questions[0]}`, String(run.state_seq));
+        await this.move(run, "NEEDS_INFO", out.summary, null, { waiting_since: now() });
+      } else {
+        await this.finish(run, "REJECTED", out.reason, true);
+      }
+    } else if (s === "PLAN") {
+      await this.db.updateRun(run.id, { plan: out });
+      await this.mirrorArtifact(run, "Plan", planMarkdown(out));
+      if (this.ctx.cfg.planApprovalRisks.includes(out.risk)) {
+        await this.comment(
+          run,
+          `${run.id}:approval:${run.state_seq}`,
+          this.ctx.cfg.message("plan-approval", {
+            run_id: run.id,
+            risk: out.risk,
+            risk_reason: out.risk_reason ?? "",
+            plan: planMarkdown(out),
+          }),
+        );
+        await this.move(run, "AWAIT_PLAN_APPROVAL", `${out.risk} risk plan`, null, { waiting_since: now() });
+      } else {
+        await this.move(run, "IMPLEMENT", "plan ready", 1, { fix_attempts: 0, feedback: null });
+      }
+    } else if (s === "IMPLEMENT") {
+      if (out.ok) {
+        await this.move(run, "VERIFY", `candidate commit ${cut(out.head_sha, 12)}`);
+      } else {
+        await this.fixOrEscalate(
+          run,
+          { source: "implement", reason: out.reason ?? null, implement: out.implement ?? null },
+          `implement: ${py(out.reason)}`,
+        );
+      }
+    } else if (s === "VERIFY") {
+      const hist = [...(run.verdict_history || []), out];
+      await this.db.updateRun(run.id, { verdict: out, verdict_history: hist });
+      await this.mirrorArtifact(run, `Verdict (${out.verdict})`, verdictMarkdown(out));
+      if (out.verdict === "pass") {
+        await this.move(run, "OPEN_PR", `verifier passed ${cut(out.commit_sha, 12)}`);
+      } else {
+        await this.fixOrEscalate(
+          run,
+          { source: "verifier", verdict: out },
+          `verifier failed (tamper_check ${py(out.tamper_check)}): ${py(out.summary)}`,
+        );
+      }
+    } else if (s === "OPEN_PR") {
+      if (out.invalidated) {
+        await this.reverifyOrEscalate(run, out);
+      } else if (out.ci === "failure") {
+        await this.fixOrEscalate(run, { source: "ci", checks: out.ci_detail }, "CI failed on the PR");
+      } else {
+        const pr: Dict = { ...(run.pr || {}), ci: out.ci, done: true };
+        await this.db.updateRun(run.id, { pr });
+        log.info(`run ${run.id} finished: PR ${py(pr.url)}, CI ${py(out.ci)}`);
+      }
+    }
+  }
+
+  /**
+   * A new commit on the run branch invalidated the verdict. Verify that commit; each
+   * re-verification counts as a fix attempt, so the loop is bounded by max_fix_attempts.
+   * A deleted branch goes back to IMPLEMENT through the normal fix loop.
+   */
+  async reverifyOrEscalate(run: Run, out: Dict): Promise<void> {
+    const remote = out.remote_sha;
+    const reason = `verdict invalidated: ${py(out.reason)}`;
+    if (!remote) {
+      await this.fixOrEscalate(run, { source: "open_pr", reason: out.reason }, reason);
+    } else if (run.fix_attempts < this.ctx.cfg.limit("max_fix_attempts")) {
+      await this.move(run, "VERIFY", cut(reason, 500), null, { head_sha: remote, fix_attempts: run.fix_attempts + 1 });
+    } else {
+      await this.escalate(run, `${reason} (after ${run.fix_attempts} fix attempts)`);
+    }
+  }
+
+  async fixOrEscalate(run: Run, feedback: Dict, reason: string): Promise<void> {
+    if (run.fix_attempts < this.ctx.cfg.limit("max_fix_attempts")) {
+      const n = run.fix_attempts + 1;
+      await this.move(run, "IMPLEMENT", cut(`fix attempt ${n}: ${reason}`, 500), n + 1, { fix_attempts: n, feedback });
+    } else {
+      await this.escalate(run, `${reason} (after ${run.fix_attempts} fix attempts)`);
+    }
+  }
+
+  async escalate(run: Run, reason: string): Promise<void> {
+    await this.comment(run, `${run.id}:escalated`, this.ctx.cfg.message("escalated", { run_id: run.id, reason }));
+    await this.notify(run, "ESCALATED", reason);
+    await this.killCurrentSandbox(run);
+    await this.move(run, "ESCALATED", cut(reason, 1000));
+    await this.closeWorkOrder(run, "failed");
+  }
+
+  async finish(run: Run, state: string, reason: string, closeIssue: boolean): Promise<void> {
+    if (closeIssue) {
+      await this.comment(run, `${run.id}:rejected`, this.ctx.cfg.message("rejected", { run_id: run.id, reason }));
+      await this.ctx.intake.close(run.issue_ref, "not_planned");
+    }
+    await this.killCurrentSandbox(run);
+    await this.move(run, state, cut(reason, 1000));
+    await this.closeWorkOrder(run, "rejected");
+  }
+
+  async killCurrentSandbox(run: Run): Promise<void> {
+    const step = await this.db.currentStep(run);
+    if (step && ["running", "dispatched", "pending"].includes(step.status)) {
+      if (step.sandbox_id) await this.ctx.sandboxes.delete(step.sandbox_id);
+      await this.db.updateStep(step.id, { status: "interrupted", error: "run left the state", finished_at: now() });
+    }
+  }
+
+  // ---- side channels (idempotent) ----
+
+  async notify(run: Run, event: string, message: string, key = ""): Promise<void> {
+    if (!this.ctx.cfg.notifyEvents.includes(event)) return;
+    const k = `${run.id}:notify:${event}:${key}`;
+    if (await this.db.effect(k)) return;
+    message = this.ctx.redactor.text(message);
+    try {
+      await this.ctx.notifier.notify(event, run.id, run.issue_ref, run.ticket.url, message);
+      await this.db.recordEffect(k, run.id, "notification", { event, message, at: now().toISOString() });
+    } catch (e) {
+      // A failed notice must not block the run.
+      log.warning(`notification ${event} for ${run.id} failed: ${errText(e)}`);
+    }
+  }
+
+  async ensureWorkOrder(run: Run): Promise<string | null> {
+    if (run.work_order_id) return run.work_order_id;
+    let wo: string;
+    try {
+      const t = run.ticket;
+      wo = await this.ctx.superplane.createWorkOrder(
+        cut(`${t.ref}: ${t.title}`, 200),
+        cut(`${t.url}\n\nFactory run \`${run.id}\`.\n\n${t.body}`, 8000),
+      );
+    } catch (e) {
+      log.warning(`could not create SuperPlane work order for ${run.id}: ${errText(e)}`);
+      return null;
+    }
+    await this.db.updateRun(run.id, { work_order_id: wo });
+    run.work_order_id = wo;
+    return wo;
+  }
+
+  /** Post on the issue once per key. Agent text is redacted before it leaves the factory. */
+  async comment(run: Pick<Run, "issue_ref">, key: string, body: string): Promise<void> {
+    await this.ctx.intake.comment(run.issue_ref, key, this.ctx.redactor.text(body));
+  }
+
+  async mirrorComment(run: Run, body: string): Promise<void> {
+    if (run.work_order_id) {
+      try {
+        await this.ctx.superplane.comment(run.work_order_id, this.ctx.redactor.text(body));
+      } catch (e) {
+        log.debug(`SuperPlane comment failed: ${errText(e)}`);
+      }
+    }
+  }
+
+  async mirrorArtifact(run: Run, title: string, body: string): Promise<void> {
+    if (run.work_order_id) {
+      try {
+        await this.ctx.superplane.artifact(run.work_order_id, "markdown", { title, body: this.ctx.redactor.text(body) });
+      } catch (e) {
+        log.debug(`SuperPlane artifact failed: ${errText(e)}`);
+      }
+    }
+  }
+
+  async closeWorkOrder(run: Run, result: string): Promise<void> {
+    if (run.work_order_id) {
+      try {
+        await this.ctx.superplane.close(run.work_order_id, result);
+      } catch (e) {
+        log.debug(`SuperPlane close failed: ${errText(e)}`);
+      }
+    }
+  }
+}
+
+export function planMarkdown(p: Dict): string {
+  const steps = ((p.steps ?? []) as unknown[]).map((s, i) => `${i + 1}. ${py(s)}`).join("\n");
+  return `${py(p.summary ?? "")}\n\n${steps}\n\nFiles: ${((p.files ?? []) as unknown[]).map(py).join(", ")}\n\nRisk: ${py(p.risk)}`;
+}
+
+export function verdictMarkdown(v: Dict): string {
+  const checks = ((v.checks ?? []) as Dict[]).map((c) => `- ${py(c.name)}: ${py(c.result)} ${py(c.detail ?? "")}`).join("\n");
+  return `**${py(v.verdict)}** on \`${py(v.commit_sha)}\` (tamper_check: ${py(v.tamper_check)})\n\n${py(v.summary)}\n\n${checks}`;
+}
