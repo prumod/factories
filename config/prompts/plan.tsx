@@ -1,6 +1,4 @@
-/** The PLAN step's prompt: the planning agent's prompt. */
-import type { PromptProps } from "factory";
+/** The PLAN agent's prompt: its agent.md. */
+import type { On } from "factory";
 
-export default function Plan(props: PromptProps["plan"]) {
-  return <>{props.agentPrompt}</>;
-}
+export default (on: On) => on("plan-prompt", ({ agent }) => <>{agent.prompt}</>);

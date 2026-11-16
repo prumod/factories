@@ -3,13 +3,14 @@
  * no leaked JavaScript values, no loose HTML tags, no broken spacing.
  */
 import { describe, expect, it } from "vitest";
-import { load } from "../src/config.js";
+import { load, type Agent, type Config } from "../src/config.js";
+import type { Run } from "../src/db.js";
 import { render } from "../src/template.js";
-import { MESSAGES, PROMPTS, type MessageProps, type PromptProps } from "../src/templates.js";
+import { EVENTS, type EventData, type EventName } from "../src/templates.js";
 import { runWith } from "./fixtures.js";
 import { DEF } from "./helpers.js";
 
-const base = { id: "run-1", ticket: { number: 7 } };
+const base = { id: "run-1", ticket: { number: 7 }, automation: "issue-assigned", pr: { url: "https://github.com/acme/api/pull/9" } };
 const plan = { summary: "Add CSV export.", steps: ["Add toCsv", "Add the button"], files: ["src/csv.ts"], risk: "low" };
 const verdict = {
   verdict: "fail",
@@ -36,17 +37,23 @@ const RUNS: Record<string, Record<string, unknown>> = {
   "verdict without checks": { ...base, plan, verdict: { ...verdict, checks: [] } },
 };
 
-const prData = { repo: "acme/api", evidenceBranch: "factory/issue-7-evidence", evidenceNames: ["log.txt", "s.png"], coderModel: "m-c", testOutput: "1 failed" };
+const prData = { evidenceBranch: "factory/issue-7-evidence", evidenceNames: ["log.txt", "s.png"], testOutput: "1 failed" };
 
 const cfg = load(DEF);
-const agentPrompt = "# Agent\nDo the step.";
+/** The definition with no protected paths and no test command. */
+const bare: Config = new Proxy(cfg, {
+  get: (t, k) => (k === "protectedPaths" ? [] : k === "testCommand" ? null : Reflect.get(t, k, t)),
+});
+const agent = { prompt: "# Agent\nDo the step." } as Agent;
 
-/** Props for each template of this repo's definition: messages/<name>.tsx and prompts/<step>.tsx. */
-const MESSAGE_PROPS: { [N in keyof MessageProps]: MessageProps[N][] } = {
+/** The event data for each message of this repo's definition (messages/<name>.tsx). */
+const PROMPT_EVENTS = ["triage-prompt", "plan-prompt", "implement-prompt", "verify-prompt"] as const;
+type MessageEvent = Exclude<EventName, (typeof PROMPT_EVENTS)[number]>;
+const MESSAGE_EVENTS: { [N in MessageEvent]: EventData[N][] } = {
   deliverable: [{ deliverable: "A CSV button.", verification: "Click it." }],
   "needs-info": [{ questions: ["Include hidden columns?", "Is there a row limit?"] }],
   "plan-approval": [{}],
-  "pr-opened": [{ prUrl: "https://github.com/acme/api/pull/9" }],
+  "pr-opened": [{}],
   escalated: [{ reason: "timed out" }],
   rejected: [{ reason: "out of scope" }],
   "pr-body": [prData, { ...prData, evidenceBranch: null, evidenceNames: [], testOutput: "" }],
@@ -54,21 +61,15 @@ const MESSAGE_PROPS: { [N in keyof MessageProps]: MessageProps[N][] } = {
   plan: [{}],
   verdict: [{}],
 };
-const PROMPT_PROPS: { [S in keyof PromptProps]: PromptProps[S][] } = {
-  triage: [{ agentPrompt, instruction: "A label was added." }],
-  plan: [{ agentPrompt }],
-  implement: [{ agentPrompt, protectedPaths: [".github/workflows/**", ".github/CODEOWNERS"], testCommand: "npm test" }, { agentPrompt, protectedPaths: [], testCommand: null }],
-  verify: [{ agentPrompt }],
-};
 
-/** Every template with every set of props, by the name the test reports. */
-const TEMPLATES: Record<string, () => string> = {};
-for (const [name, list] of Object.entries(MESSAGE_PROPS)) {
-  list.forEach((props, i) => (TEMPLATES[`messages/${name} #${i + 1}`] = () => cfg.messages.get(name)!(props)));
+/** Every template with every set of data, by the name the test reports. */
+const TEMPLATES: Record<string, (run: Run) => string> = {};
+const handler = (event: EventName) => cfg.handlers.get(event)!;
+for (const [event, list] of Object.entries(MESSAGE_EVENTS)) {
+  list.forEach((data, i) => (TEMPLATES[`${event} #${i + 1}`] = (run) => handler(event as EventName)({ run, factory: cfg, ...data })));
 }
-for (const [name, list] of Object.entries(PROMPT_PROPS)) {
-  list.forEach((props, i) => (TEMPLATES[`prompts/${name} #${i + 1}`] = () => cfg.prompts.get(name)!(props)));
-}
+for (const event of PROMPT_EVENTS) TEMPLATES[`${event} #1`] = (run) => handler(event)({ run, factory: cfg, agent });
+TEMPLATES["implement-prompt #2"] = (run) => handler("implement-prompt")({ run, factory: bare, agent });
 
 const PROBLEMS: [string, RegExp][] = [
   ["a leaked JavaScript value", /\b(undefined|null|NaN)\b|\[object Object\]/],
@@ -82,14 +83,14 @@ describe("every template, against every kind of run", () => {
   for (const [template, view] of Object.entries(TEMPLATES)) {
     for (const [kind, fields] of Object.entries(RUNS)) {
       it(`${template}: ${kind}`, () => {
-        const out = render(view, { run: runWith(fields as never), maxFixAttempts: 3 });
+        const out = render(() => view(runWith(fields as never)));
         for (const [problem, pattern] of PROBLEMS) expect(out, `has ${problem}`).not.toMatch(pattern);
       });
     }
   }
 
-  it("covers every template the core renders", () => {
+  it("covers every event the core emits", () => {
     const listed = new Set(Object.keys(TEMPLATES).map((name) => name.split(" ")[0]));
-    expect([...listed].sort()).toEqual([...MESSAGES.map((n) => `messages/${n}`), ...PROMPTS.map((n) => `prompts/${n}`)].sort());
+    expect([...listed].sort()).toEqual([...EVENTS].sort());
   });
 });

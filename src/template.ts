@@ -3,8 +3,6 @@
  * Lowercase tags are HTML tags with a Markdown form; capitalised tags are component functions.
  */
 
-import type { Run } from "./db.js";
-
 /** What a template can put in a child slot. `false`, `true`, `null` and `undefined` render nothing. */
 export type Node = string | number | boolean | null | undefined | Node[];
 
@@ -40,13 +38,6 @@ export function jsx(type: string | Component, props: Props): string {
   throw new Error(`unknown tag: ${type}`);
 }
 
-/** What a template can read: the run being rendered and the limits from factory.yaml. */
-export interface Context {
-  run: Run;
-  maxFixAttempts: number;
-}
-
-let current: Context | undefined;
 /** Per-render state that components may set; `frontmatter` is printed at the top of the output. */
 let state: { frontmatter?: string } | undefined;
 
@@ -57,27 +48,16 @@ export function setFrontmatter(text: string): void {
   state.frontmatter = text;
 }
 
-/** The context of the render in progress. */
-export function context(): Context {
-  if (current === undefined) throw new Error("run data is only available while a template renders");
-  return current;
-}
-
-/** The run of the render in progress; `run.plan` in a template reads the current run. */
-export const run: Run = new Proxy({} as Run, { get: (_t, key) => Reflect.get(context().run, key) });
-
-/** Print a template (a function that returns JSX) for one context. A plain string passes through. */
-export function render(template: string | (() => string), ctx?: Context): string {
+/** Print a template (a function that returns JSX). A plain string passes through. */
+export function render(template: string | (() => string)): string {
   if (typeof template === "string") return template;
-  const outer = { ctx: current, state };
-  current = ctx;
+  const outer = state;
   state = {};
   try {
     const body = template();
     const front = state.frontmatter;
     return front === undefined ? body : body === "" ? front : `${front}\n\n${body}`;
   } finally {
-    current = outer.ctx;
-    state = outer.state;
+    state = outer;
   }
 }

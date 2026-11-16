@@ -1,15 +1,22 @@
 /** This repo's definition templates (messages/, prompts/) against golden Markdown. */
 import { describe, expect, it } from "vitest";
-import { load } from "../src/config.js";
-import { render, type Context } from "../src/template.js";
-import type { MessageName, MessageProps, PrBodyData, PromptName, PromptProps } from "../src/templates.js";
-import { ctxWith, golden, runWith } from "./fixtures.js";
+import { load, type Agent, type Config } from "../src/config.js";
+import type { Run } from "../src/db.js";
+import { render } from "../src/template.js";
+import type { EventData, EventName } from "../src/templates.js";
+import { golden, runWith } from "./fixtures.js";
 import { DEF } from "./helpers.js";
 
 const cfg = load(DEF);
-const prompt = <S extends PromptName>(step: S, props: PromptProps[S], ctx: Context) => render(() => cfg.prompts.get(step)!(props), ctx);
-const message = <N extends MessageName>(name: N, props: MessageProps[N], ctx: Context) => render(() => cfg.messages.get(name)!(props), ctx);
-const implement = { agentPrompt: "", protectedPaths: [".github/workflows/**", ".github/CODEOWNERS"], testCommand: "npm test" };
+/** This repo's definition, with the members a test fixes (e.g. `limit`) replaced. */
+const factory = (over: Record<string, unknown> = {}): Config =>
+  new Proxy(cfg, { get: (t, k) => (Object.hasOwn(over, k) ? over[k as string] : Reflect.get(t, k, t)) });
+const maxThree = { limit: () => 3 };
+/** Run the handler of `event` (as cfg.emit does), with a test run and a test definition. */
+const message = <N extends EventName>(event: N, fields: Partial<Run>, data: EventData[N], over: Record<string, unknown> = maxThree) =>
+  render(() => cfg.handlers.get(event)!({ run: runWith(fields), factory: factory(over), ...data }));
+const prompt = (step: "triage" | "plan" | "implement" | "verify", fields: Partial<Run>, agentPrompt = "", over: Record<string, unknown> = maxThree) =>
+  message(`${step}-prompt`, fields, { agent: { prompt: agentPrompt } as Agent }, over);
 
 const verifierFeedback = {
   source: "verifier",
@@ -24,16 +31,16 @@ const verifierFeedback = {
 
 describe("the implement step's prompt, after the agent's own prompt", () => {
   it("on the first attempt, lists only the protected paths", () => {
-    expect(prompt("implement", implement, ctxWith({ fix_attempts: 0 }))).toBe(golden("implement-first-attempt"));
+    expect(prompt("implement", { fix_attempts: 0 })).toBe(golden("implement-first-attempt"));
   });
 
   it("after a verifier rejection, names the attempt, the commit and the failed checks", () => {
-    expect(prompt("implement", implement, ctxWith({ fix_attempts: 2, feedback: verifierFeedback }, 3))).toBe(golden("implement-fix-verifier"));
+    expect(prompt("implement", { fix_attempts: 2, feedback: verifierFeedback })).toBe(golden("implement-fix-verifier"));
   });
 
   it("after an implementer failure, states the reason", () => {
     const feedback = { source: "implement", reason: "tests fail", implement: {} };
-    expect(prompt("implement", implement, ctxWith({ fix_attempts: 1, feedback }, 3))).toBe(golden("implement-fix-implement"));
+    expect(prompt("implement", { fix_attempts: 1, feedback })).toBe(golden("implement-fix-implement"));
   });
 });
 
@@ -54,15 +61,13 @@ describe("the pull request body", () => {
       ],
     },
   };
-  const view: PrBodyData = {
-    repo: "acme/api",
+  const event: EventData["pr-body"] = {
     evidenceBranch: "factory/issue-7-x-evidence",
     evidenceNames: ["log.txt", "s.PNG"],
-    coderModel: "m-c",
     testOutput: "1 failed",
   };
-  const body = (fields: Parameters<typeof runWith>[0], over: Partial<typeof view> = {}) =>
-    message("pr-body", { ...view, ...over }, { run: runWith(fields), maxFixAttempts: 3 });
+  const acme = { targetRepo: "acme/api", agentForState: () => ({ model: "m-c" }) };
+  const body = (fields: Partial<Run>, over: Partial<typeof event> = {}) => message("pr-body", fields, { ...event, ...over }, acme);
 
   it("shows the plan, the verdict with its checks, the evidence and the test output", () => {
     expect(body(run as never)).toBe(golden("pr-body-full"));
@@ -78,13 +83,13 @@ describe("the SuperPlane work order body", () => {
   const ticket = { url: "https://github.com/o/r/issues/42", body: "Add a CSV button.\n\nKeep filters." };
 
   it("is the issue URL, the run and the issue text", () => {
-    expect(message("work-order", {}, ctxWith({ id: "r-7f3a", ticket } as never))).toBe(
+    expect(message("work-order", { id: "r-7f3a", ticket } as never, {})).toBe(
       "https://github.com/o/r/issues/42\n\nFactory run `r-7f3a`.\n\nAdd a CSV button.\n\nKeep filters.",
     );
   });
 
   it("leaves out an empty issue text", () => {
-    expect(message("work-order", {}, ctxWith({ id: "r-7f3a", ticket: { ...ticket, body: "" } } as never))).toBe(
+    expect(message("work-order", { id: "r-7f3a", ticket: { ...ticket, body: "" } } as never, {})).toBe(
       "https://github.com/o/r/issues/42\n\nFactory run `r-7f3a`.",
     );
   });
@@ -92,27 +97,29 @@ describe("the SuperPlane work order body", () => {
 
 describe("the triage step's prompt", () => {
   it("is the agent's prompt, then the automation's instruction", () => {
-    const out = prompt("triage", { agentPrompt: "# Foreman\nScope the issue.", instruction: "A label was added." }, ctxWith({}));
+    const out = prompt("triage", { automation: "issue-assigned" }, "# Foreman\nScope the issue.", {
+      issueTrigger: (name: string) => ({ name, instruction: "A label was added." }),
+    });
     expect(out).toBe("# Foreman\nScope the issue.\n\n## Automation\n\nA label was added.");
   });
 });
 
 describe("the issue comments", () => {
   it("restate the deliverable with the run", () => {
-    expect(message("deliverable", { deliverable: "A CSV button.", verification: "Click it." }, ctxWith({ id: "r-1" }))).toBe(
+    expect(message("deliverable", { id: "r-1" }, { deliverable: "A CSV button.", verification: "Click it." })).toBe(
       "**Deliverable:** A CSV button.\n\n**Verification:** Click it.\n\nThe factory is working on this issue (run `r-1`).",
     );
   });
 
   it("ask the questions one bullet each", () => {
-    expect(message("needs-info", { questions: ["Which columns?", "Any limit?"] }, ctxWith({ id: "r-1" }))).toBe(
+    expect(message("needs-info", { id: "r-1" }, { questions: ["Which columns?", "Any limit?"] })).toBe(
       "The factory needs more information before it can work on this issue:\n\n- Which columns?\n- Any limit?\n\nReply in a comment and the run (`r-1`) continues.",
     );
   });
 
   it("show the plan for approval with its risk and reason", () => {
     const plan = { summary: "Do it", steps: ["one"], risk: "high", risk_reason: "touches auth" };
-    expect(message("plan-approval", {}, ctxWith({ plan }))).toBe(
+    expect(message("plan-approval", { plan }, {})).toBe(
       "The factory's plan for this issue is rated **high** risk (touches auth).\n\nDo it\n\n1. one\n\nRisk: high\n\nComment `/factory approve` to let the factory implement it.",
     );
   });

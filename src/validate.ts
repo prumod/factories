@@ -15,7 +15,7 @@ import { YAMLParseError } from "yaml";
 
 import { FRONT_MATTER, loadYaml, type Dict } from "./config.js";
 import { findCoreDir, globStar, isDir, isFile } from "./paths.js";
-import { compile, TEMPLATE_DIRS } from "./templates.js";
+import { loadHandlers, TEMPLATE_DIRS } from "./templates.js";
 
 // ajv-formats is CommonJS: under NodeNext its default import is the module object.
 const addFormats = (addFormatsModule as unknown as { default: FormatsPlugin }).default;
@@ -290,34 +290,19 @@ export class Checker {
     }
   }
 
-  /** messages/ and prompts/: every template the core renders, each one compiling to a default export. */
+  /** messages/ and prompts/: every file compiles and registers known events, and every event has exactly one handler. */
   templates(): void {
-    for (const [sub, names] of Object.entries(TEMPLATE_DIRS)) {
+    for (const sub of TEMPLATE_DIRS) {
       const base = join(this.root, sub);
-      const files = listDir(base)
-        .filter((n) => !n.startsWith("."))
-        .sort();
-      for (const name of names.filter((n) => !files.includes(`${n}.tsx`))) {
-        this.err(base, `missing ${name}.tsx (a template the factory renders)`);
+      for (const file of listDir(base).filter((n) => !n.startsWith(".") && !n.endsWith(".tsx"))) {
+        this.err(join(base, file), `not a template: ${sub}/ holds only .tsx files`);
       }
-      for (const file of files) {
-        const path = join(base, file);
-        if (!file.endsWith(".tsx")) {
-          this.err(path, "not a template: messages/ and prompts/ hold only .tsx files");
-          continue;
-        }
-        if (!names.includes(file.slice(0, -".tsx".length))) {
-          this.err(path, `unknown template (known: ${names.join(", ")})`);
-          continue;
-        }
-        this.checked += 1;
-        try {
-          compile(path);
-          this.out(`ok ${relative(this.root, path)} (template)`);
-        } catch (e) {
-          this.err(path, (e as Error).message.replace(`${path}: `, ""));
-        }
-      }
+    }
+    const { errors, files } = loadHandlers(this.root);
+    this.errors.push(...errors); // already "<dir>/<file>: problem" or a definition-wide line
+    for (const rel of files) {
+      this.checked += 1;
+      this.out(`ok ${rel} (template)`);
     }
   }
 

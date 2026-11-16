@@ -248,7 +248,8 @@ describe("TRIAGE", () => {
     expect(call.command).not.toContain("--bare");
     expect(call.command).toContain(`--model ${CFG.agentForState("TRIAGE").model}`);
     const instruction = CFG.issueTrigger(w.run.automation!).instruction;
-    expect(call.command).toContain(claude.shellQuote(claude.prompt(CFG.prompt("triage", w.run, { agentPrompt: CFG.agentForState("TRIAGE").prompt, instruction }), "triage")).slice(0, 200));
+    expect(CFG.emit("triage-prompt", w.run, { agent: CFG.agentForState("TRIAGE") })).toContain(instruction);
+    expect(call.command).toContain(claude.shellQuote(claude.prompt(CFG.emit("triage-prompt", w.run, { agent: CFG.agentForState("TRIAGE") }), "triage")).slice(0, 200));
     expectNoGitHubToken(w);
   });
 
@@ -556,7 +557,7 @@ describe("OPEN_PR", () => {
       done: false,
     });
     expect([...w.gh.markers(7)]).toEqual([["run-1:pr", 1]]);
-    expect(w.gh.comments[0]!.body).toContain(CFG.message("pr-opened", run, { prUrl: pr.html_url }));
+    expect(w.gh.comments[0]!.body).toContain(CFG.emit("pr-opened", { ...run, pr: { url: pr.html_url } }, {}));
     expect(w.sp.prs).toEqual([["wo-1", CFG.targetRepo, pr.number, pr.html_url, "Add subtraction (factory #7)"]]);
     expect(w.clock.slept).toEqual([1500]); // the link comment lands a second after the PR
 

@@ -1,6 +1,4 @@
-/** The SuperPlane artifact for the plan. */
-import { Plan } from "factory";
+/** The SuperPlane artifact for a new plan. */
+import { Plan, type On } from "factory";
 
-export default function PlanArtifact() {
-  return <Plan />;
-}
+export default (on: On) => on("plan", ({ run }) => <Plan plan={run.plan} />);

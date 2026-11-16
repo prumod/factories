@@ -1,12 +1,11 @@
-/** The TRIAGE step's prompt: the foreman's prompt and the automation's instruction. */
-import type { PromptProps } from "factory";
+/** The TRIAGE agent's prompt: its agent.md and the instruction of the automation that started the run. */
+import type { On } from "factory";
 
-export default function Triage(props: PromptProps["triage"]) {
-  return (
+export default (on: On) =>
+  on("triage-prompt", ({ run, factory, agent }) => (
     <>
-      {props.agentPrompt}
+      {agent.prompt}
       <h2>Automation</h2>
-      {props.instruction}
+      {factory.issueTrigger(run.automation!).instruction}
     </>
-  );
-}
+  ));

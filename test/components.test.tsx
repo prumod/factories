@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Callout, ChecksTable, Evidence, FixAttempt, Frontmatter, IssueRef, Plan, ProtectedPaths, Questions, RunRef, StepProtocol, TestCommand, TestOutput, Verdict } from "../src/components.js";
 import { render } from "../src/template.js";
-import { ctxWith } from "./fixtures.js";
 
 describe("Callout", () => {
   it("prints a GitHub alert with a quoted body and an optional bold title", () => {
@@ -24,15 +23,13 @@ describe("Callout", () => {
 });
 
 describe("Frontmatter", () => {
-  const ctx = ctxWith({});
-
   it("prints the data as YAML between fences", () => {
-    const out = render(() => <Frontmatter data={{ description: "Implements: the plan", agentType: "IMPLEMENT" }} />, ctx);
+    const out = render(() => <Frontmatter data={{ description: "Implements: the plan", agentType: "IMPLEMENT" }} />);
     expect(out).toBe('---\ndescription: "Implements: the plan"\nagentType: IMPLEMENT\n---');
   });
 
   it("renders nothing for empty data", () => {
-    expect(render(() => <Frontmatter data={{}} />, ctx)).toBe("");
+    expect(render(() => <Frontmatter data={{}} />)).toBe("");
   });
 
   it("goes before the body", () => {
@@ -41,7 +38,7 @@ describe("Frontmatter", () => {
         <Frontmatter data={{ a: 1 }} />
         <p>Hello</p>
       </>
-    ), ctx);
+    ));
     expect(out).toBe("---\na: 1\n---\n\nHello");
   });
 
@@ -51,7 +48,7 @@ describe("Frontmatter", () => {
         <p>Hello</p>
         <Frontmatter data={{ a: 1 }} />
       </>
-    ), ctx);
+    ));
     expect(out).toBe("---\na: 1\n---\n\nHello");
   });
 
@@ -62,13 +59,13 @@ describe("Frontmatter", () => {
         <Frontmatter data={{ b: 2 }} />
       </>
     );
-    expect(() => render(template, ctx)).toThrow("only one Frontmatter");
+    expect(() => render(template)).toThrow("only one Frontmatter");
   });
 });
 
 describe("FixAttempt", () => {
   it("renders nothing on the first attempt", () => {
-    expect(render(() => <FixAttempt />, ctxWith({ fix_attempts: 0 }))).toBe("");
+    expect(render(() => <FixAttempt attempt={0} of={3} feedback={null} />)).toBe("");
   });
 
   it("names the attempt, the rejected commit and the failed checks", () => {
@@ -82,7 +79,7 @@ describe("FixAttempt", () => {
         ],
       },
     };
-    const out = render(() => <FixAttempt />, ctxWith({ fix_attempts: 2, feedback }, 3));
+    const out = render(() => <FixAttempt attempt={2} of={3} feedback={feedback} />);
     expect(out).toBe(
       [
         "## Fix attempt 2 of 3",
@@ -98,13 +95,13 @@ describe("FixAttempt", () => {
 
   it("prints a failed check without a detail as its name alone", () => {
     const feedback = { source: "verifier", verdict: { commit_sha: "abc", checks: [{ name: "lint", result: "fail", detail: null }] } };
-    const out = render(() => <FixAttempt />, ctxWith({ fix_attempts: 1, feedback }, 2));
+    const out = render(() => <FixAttempt attempt={1} of={2} feedback={feedback} />);
     expect(out).toContain("\n\n- lint\n\n");
   });
 
   it("states the reason when the implementer itself failed", () => {
     const feedback = { source: "implement", reason: "tests fail", implement: { x: 1 } };
-    const out = render(() => <FixAttempt />, ctxWith({ fix_attempts: 1, feedback }, 2));
+    const out = render(() => <FixAttempt attempt={1} of={2} feedback={feedback} />);
     expect(out).toBe(
       "## Fix attempt 1 of 2\n\nThe previous attempt failed: tests fail\n\nFull feedback: /workspace/.factory/feedback.json",
     );
@@ -112,7 +109,7 @@ describe("FixAttempt", () => {
 
   it("says CI failed when the pull request's CI failed", () => {
     const feedback = { source: "ci", checks: [{ name: "build", conclusion: "failure" }] };
-    const out = render(() => <FixAttempt />, ctxWith({ fix_attempts: 1, feedback }, 2));
+    const out = render(() => <FixAttempt attempt={1} of={2} feedback={feedback} />);
     expect(out).toBe("## Fix attempt 1 of 2\n\nCI failed on the pull request.\n\nFull feedback: /workspace/.factory/feedback.json");
   });
 });
@@ -121,17 +118,17 @@ describe("Plan", () => {
   const plan = { summary: "Add CSV export.", steps: ["Add toCsv", "Add the button"], files: ["src/csv.ts", "src/Page.tsx"], risk: "low" };
 
   it("prints the summary, numbered steps, files and risk", () => {
-    expect(render(() => <Plan />, ctxWith({ plan }))).toBe(
+    expect(render(() => <Plan plan={plan} />)).toBe(
       "Add CSV export.\n\n1. Add toCsv\n2. Add the button\n\nFiles: src/csv.ts, src/Page.tsx\n\nRisk: low",
     );
   });
 
   it("leaves out the files line when no file is named", () => {
-    expect(render(() => <Plan />, ctxWith({ plan: { ...plan, files: [] } }))).toBe("Add CSV export.\n\n1. Add toCsv\n2. Add the button\n\nRisk: low");
+    expect(render(() => <Plan plan={{ ...plan, files: [] }} />)).toBe("Add CSV export.\n\n1. Add toCsv\n2. Add the button\n\nRisk: low");
   });
 
   it("renders nothing before there is a plan", () => {
-    expect(render(() => <Plan />, ctxWith({ plan: null }))).toBe("");
+    expect(render(() => <Plan plan={null} />)).toBe("");
   });
 });
 
@@ -148,25 +145,25 @@ describe("Verdict", () => {
   };
 
   it("prints the verdict line, the summary and one line per check", () => {
-    expect(render(() => <Verdict />, ctxWith({ verdict }))).toBe(
+    expect(render(() => <Verdict verdict={verdict} />)).toBe(
       "**fail** on `abc` (tamper_check: pass)\n\nQuoting is wrong.\n\n- csv quoting: fail split on comma\n- tests pass: pass",
     );
   });
 
   it("renders nothing before there is a verdict", () => {
-    expect(render(() => <Verdict />, ctxWith({ verdict: null }))).toBe("");
+    expect(render(() => <Verdict verdict={null} />)).toBe("");
   });
 });
 
 describe("Plan with a risk reason", () => {
   it("adds the reason after the risk when asked", () => {
     const plan = { summary: "S", steps: ["a"], files: [], risk: "high", risk_reason: "touches auth" };
-    expect(render(() => <Plan withRiskReason />, ctxWith({ plan }))).toBe("S\n\n1. a\n\nRisk: high. touches auth");
+    expect(render(() => <Plan plan={plan} withRiskReason />)).toBe("S\n\n1. a\n\nRisk: high. touches auth");
   });
 
   it("prints no reason when there is none", () => {
     const plan = { summary: "S", steps: ["a"], files: [], risk: "low" };
-    expect(render(() => <Plan withRiskReason />, ctxWith({ plan }))).toBe("S\n\n1. a\n\nRisk: low");
+    expect(render(() => <Plan plan={plan} withRiskReason />)).toBe("S\n\n1. a\n\nRisk: low");
   });
 });
 
@@ -177,19 +174,19 @@ describe("ChecksTable", () => {
   ];
 
   it("prints one row per check and keeps a detail's pipes from splitting the cell", () => {
-    expect(render(() => <ChecksTable />, ctxWith({ verdict: { checks } }))).toBe(
+    expect(render(() => <ChecksTable checks={checks} />)).toBe(
       "| Check | Result | Detail |\n|---|---|---|\n| a | pass | x/y |\n| b | fail |  |",
     );
   });
 
   it("cuts a long detail to 200 characters", () => {
-    const out = render(() => <ChecksTable />, ctxWith({ verdict: { checks: [{ name: "a", result: "fail", detail: "z".repeat(300) }] } }));
+    const out = render(() => <ChecksTable checks={[{ name: "a", result: "fail", detail: "z".repeat(300) }]} />);
     expect(out.split("\n")[2]).toBe(`| a | fail | ${"z".repeat(200)} |`);
   });
 
   it("renders nothing when there are no checks or no verdict", () => {
-    expect(render(() => <ChecksTable />, ctxWith({ verdict: { checks: [] } }))).toBe("");
-    expect(render(() => <ChecksTable />, ctxWith({ verdict: null }))).toBe("");
+    expect(render(() => <ChecksTable checks={[]} />)).toBe("");
+    expect(render(() => <ChecksTable checks={undefined} />)).toBe("");
   });
 });
 
@@ -258,9 +255,8 @@ describe("ProtectedPaths", () => {
 
 describe("RunRef and IssueRef", () => {
   it("name the factory run and link the issue by number", () => {
-    const ctx = ctxWith({ id: "r-7f3a", ticket: { number: 42 } } as never);
-    expect(render(() => <RunRef />, ctx)).toBe("Factory run `r-7f3a`");
-    expect(render(() => <IssueRef />, ctx)).toBe("#42");
+    expect(render(() => <RunRef id="r-7f3a" />)).toBe("Factory run `r-7f3a`");
+    expect(render(() => <IssueRef number={42} />)).toBe("#42");
   });
 });
 
