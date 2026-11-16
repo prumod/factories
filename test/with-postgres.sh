@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Start a throwaway Postgres on a random local port, export FACTORY_TEST_DATABASE_URL and run
+# the given command (default: npm test). Uses docker when the daemon is reachable, else the
+# host's Postgres server binaries (/usr/lib/postgresql/*/bin). Removes the server on exit.
+#   test/with-postgres.sh                      # every test, the database tests included
+#   test/with-postgres.sh npx vitest run test/engine-db.test.ts
+set -euo pipefail
+
+[ "$#" -gt 0 ] || set -- npm test
+port=$(node -e "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})")
+password=factory-test
+
+if docker info >/dev/null 2>&1; then
+  name="factory-test-pg-$port"
+  docker run -d --rm --name "$name" -e POSTGRES_PASSWORD="$password" -p "127.0.0.1:$port:5432" postgres:16 >/dev/null
+  trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+  url="postgres://postgres:$password@127.0.0.1:$port/postgres"
+else
+  bin=$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1 || true)
+  if [ -z "$bin" ] || [ ! -x "$bin/initdb" ]; then
+    echo "with-postgres.sh: neither docker nor Postgres server binaries are available" >&2
+    exit 1
+  fi
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/factory-test-pg.XXXXXX")
+  "$bin/initdb" -D "$dir/data" -U postgres --auth=trust >/dev/null
+  # No Unix socket: TCP on 127.0.0.1 only, so the server also runs where sockets in /tmp are not allowed.
+  "$bin/pg_ctl" -D "$dir/data" -l "$dir/log" -w \
+    -o "-p $port -c listen_addresses=127.0.0.1 -c unix_socket_directories=''" start >/dev/null
+  trap '"$bin/pg_ctl" -D "$dir/data" -m immediate stop >/dev/null 2>&1 || true; rm -rf "$dir"' EXIT
+  url="postgres://postgres@127.0.0.1:$port/postgres"
+fi
+
+for _ in $(seq 1 60); do
+  if psql "$url" -qAtc 'SELECT 1' >/dev/null 2>&1; then break; fi
+  sleep 1
+done
+psql "$url" -qAtc 'SELECT 1' >/dev/null
+
+FACTORY_TEST_DATABASE_URL="$url" "$@"

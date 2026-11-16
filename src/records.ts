@@ -1,9 +1,6 @@
 /** Run records: the JSON that scripts/run-record.sh prints (schemas/run-record.schema.json). */
 
-// Stage 3 moves these three state sets to src/engine.ts (orchestrator/engine.py:3); import them from there then.
-export const AGENT_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY"];
-export const WAIT_STATES: readonly string[] = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
-export const TERMINAL: readonly string[] = ["REJECTED", "ESCALATED"];
+import { AGENT_STATES, TERMINAL, WAIT_STATES } from "./engine.js";
 
 type Instant = Date | string | null;
 type Json = unknown;
