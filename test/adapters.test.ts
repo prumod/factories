@@ -1,0 +1,439 @@
+import { createServer, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
+import { describe, expect, test } from "vitest";
+import {
+  assignedWithLabel,
+  GitHub,
+  GitHubError,
+  GitHubIntake,
+  splitRef,
+  type GitHubApi,
+  type Params,
+  type RequestOptions,
+  type TimelineEvent,
+} from "../src/adapters/github.js";
+import { marker, markerKey } from "../src/adapters/intake.js";
+import { NullNotifier, SlackNotifier } from "../src/adapters/notify.js";
+
+test("marker round trip", () => {
+  const body = `Question for you\n\n${marker("needs-info:run-1")}`;
+  expect(markerKey(body)).toBe("needs-info:run-1");
+  expect(markerKey("no marker")).toBeNull();
+});
+
+test("split ref", () => {
+  expect(splitRef("prumod/factory-test#12")).toEqual(["prumod/factory-test", 12]);
+  expect(() => splitRef("not-a-ref")).toThrow();
+});
+
+async function readBody(req: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+test("slack payload names the run", async () => {
+  const received: unknown[] = [];
+  const server = createServer(async (req, res) => {
+    received.push(JSON.parse(await readBody(req)));
+    res.writeHead(200).end();
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const { port } = server.address() as AddressInfo;
+    await new SlackNotifier(`http://127.0.0.1:${port}/slack`).notify("ESCALATED", "run-42", "o/r#1", "https://example.invalid/1", "needs a human");
+  } finally {
+    server.close();
+  }
+  expect(received.length).toBeGreaterThan(0);
+  expect(JSON.stringify(received[0])).toContain("run-42");
+});
+
+const LABELS = new Set(["factory:Acme"]);
+const ASSIGNEES = new Set(["acme-bot"]);
+
+function ev(kind: string, kw: { label?: string; assignee?: string; actor_type?: string } = {}): TimelineEvent {
+  const e: TimelineEvent = { event: kind, actor: { type: kw.actor_type ?? "User" } };
+  if (kw.label !== undefined) e.label = { name: kw.label };
+  if (kw.assignee !== undefined) e.assignee = { login: kw.assignee };
+  return e;
+}
+
+test("label then assign triggers", () => {
+  expect(assignedWithLabel([ev("labeled", { label: "factory:Acme" }), ev("assigned", { assignee: "acme-bot" })], ASSIGNEES, LABELS)).toBe(true);
+});
+
+test("assign before label does not trigger", () => {
+  expect(assignedWithLabel([ev("assigned", { assignee: "acme-bot" }), ev("labeled", { label: "factory:Acme" })], ASSIGNEES, LABELS)).toBe(false);
+});
+
+test("filters combine with AND", () => {
+  expect(assignedWithLabel([ev("labeled", { label: "other" }), ev("assigned", { assignee: "acme-bot" })], ASSIGNEES, LABELS)).toBe(false);
+  expect(assignedWithLabel([ev("labeled", { label: "factory:Acme" }), ev("assigned", { assignee: "someone" })], ASSIGNEES, LABELS)).toBe(false);
+  expect(
+    assignedWithLabel(
+      [ev("labeled", { label: "factory:Acme" }), ev("unlabeled", { label: "factory:Acme" }), ev("assigned", { assignee: "acme-bot" })],
+      ASSIGNEES,
+      LABELS,
+    ),
+  ).toBe(false);
+});
+
+test("assignment by a bot does not trigger", () => {
+  expect(
+    assignedWithLabel([ev("labeled", { label: "factory:Acme" }), ev("assigned", { assignee: "acme-bot", actor_type: "Bot" })], ASSIGNEES, LABELS),
+  ).toBe(false);
+});
+
+type Issue = ReturnType<typeof issue>;
+
+class FakeGitHub implements GitHubApi {
+  calls: Array<[string, Params | undefined]> = [];
+  requests: Array<[string, string, RequestOptions | undefined]> = [];
+  constructor(
+    public issues: Issue[],
+    public events: Record<number, TimelineEvent[]>,
+    public comments: Record<number, any[]> = {},
+    public replies: any[] = [],
+  ) {}
+
+  async paged(path: string, params?: Params): Promise<any[]> {
+    this.calls.push([path, params]);
+    if (path.endsWith("/events")) return this.events[Number(path.split("/").at(-2))]!;
+    if (path.endsWith("/comments")) return this.comments[Number(path.split("/").at(-2))] ?? [];
+    return this.issues.filter((i) => params && i.assignees.includes(params.assignee as string));
+  }
+
+  async json(method: string, path: string, opts?: RequestOptions): Promise<any> {
+    this.requests.push([method, path, opts]);
+    return this.replies.shift();
+  }
+}
+
+function issue(n: number, labels: string[], assignees: string[]) {
+  return {
+    number: n,
+    title: `t${n}`,
+    body: "",
+    html_url: `https://example.test/${n}`,
+    state: "open",
+    created_at: "2026-01-01T00:00:00Z",
+    user: { login: "author" },
+    labels: labels.map((name) => ({ name })),
+    assignees,
+  };
+}
+
+test("intake polls only the configured repo and qualifying issues", async () => {
+  const gh = new FakeGitHub(
+    [issue(1, ["factory:Acme"], ["acme-bot"]), issue(2, ["other"], ["acme-bot"]), issue(3, ["factory:Acme"], ["acme-bot"])],
+    {
+      1: [ev("labeled", { label: "factory:Acme" }), ev("assigned", { assignee: "acme-bot" })],
+      3: [ev("assigned", { assignee: "acme-bot" }), ev("labeled", { label: "factory:Acme" })],
+    },
+  );
+  const tickets = await new GitHubIntake(gh, "acme/api", [["route", ["acme-bot"], ["factory:Acme"]]]).poll();
+  expect(tickets.map(([a, t]) => [a, t.ref])).toEqual([["route", "acme/api#1"]]);
+  expect(gh.calls.every(([path]) => path.startsWith("/repos/acme/api/"))).toBe(true);
+});
+
+test("each issue goes to the first trigger whose label it carries", async () => {
+  const gh = new FakeGitHub(
+    [issue(1, ["bug"], ["acme-bot"]), issue(2, ["feature"], ["acme-bot"]), issue(3, ["bug", "feature"], ["acme-bot"])],
+    {
+      1: [ev("labeled", { label: "bug" }), ev("assigned", { assignee: "acme-bot" })],
+      2: [ev("labeled", { label: "feature" }), ev("assigned", { assignee: "acme-bot" })],
+      3: [ev("labeled", { label: "bug" }), ev("labeled", { label: "feature" }), ev("assigned", { assignee: "acme-bot" })],
+    },
+  );
+  const intake = new GitHubIntake(gh, "acme/api", [
+    ["bug", ["acme-bot"], ["bug"]],
+    ["feature", ["acme-bot"], ["feature"]],
+  ]);
+  expect((await intake.poll()).map(([a, t]) => [a, t.number])).toEqual([["bug", 1], ["feature", 2], ["bug", 3]]);
+});
+
+describe("gaps: intake", () => {
+  const bot = [ev("labeled", { label: "bug" }), ev("assigned", { assignee: "acme-bot" })];
+
+  test("a pull request is skipped even when it qualifies", async () => {
+    const pr = { ...issue(1, ["bug"], ["acme-bot"]), pull_request: {} };
+    const gh = new FakeGitHub([pr], { 1: bot });
+    expect(await new GitHubIntake(gh, "acme/api", [["bug", ["acme-bot"], ["bug"]]]).poll()).toEqual([]);
+  });
+
+  test("an issue that qualified is not asked about again on the next poll", async () => {
+    const gh = new FakeGitHub([issue(1, ["bug"], ["acme-bot"])], { 1: bot });
+    const intake = new GitHubIntake(gh, "acme/api", [["bug", ["acme-bot"], ["bug"]]]);
+    await intake.poll();
+    await intake.poll();
+    expect(gh.calls.filter(([p]) => p.endsWith("/events"))).toHaveLength(1);
+  });
+
+  test("an issue that did not qualify is checked again on the next poll", async () => {
+    const gh = new FakeGitHub([issue(1, ["bug"], ["acme-bot"])], { 1: [ev("assigned", { assignee: "acme-bot" })] });
+    const intake = new GitHubIntake(gh, "acme/api", [["bug", ["acme-bot"], ["bug"]]]);
+    await intake.poll();
+    await intake.poll();
+    expect(gh.calls.filter(([p]) => p.endsWith("/events"))).toHaveLength(2);
+  });
+
+  test("an issue assigned to two listed logins is listed once, with the filters of its trigger", async () => {
+    const gh = new FakeGitHub([issue(1, ["bug"], ["a-bot", "b-bot"])], {
+      1: [ev("labeled", { label: "bug" }), ev("assigned", { assignee: "b-bot" })],
+    });
+    const out = await new GitHubIntake(gh, "acme/api", [["bug", ["b-bot", "a-bot"], ["bug"]]]).poll();
+    expect(out.map(([a, t]) => [a, t.number])).toEqual([["bug", 1]]);
+    expect(gh.calls.filter(([p]) => !p.endsWith("/events")).map(([, params]) => params?.assignee)).toEqual(["a-bot", "b-bot"]);
+  });
+
+  test("poll lists open issues by login, oldest first, and returns tickets without comments", async () => {
+    const gh = new FakeGitHub([issue(1, ["bug"], ["acme-bot"])], { 1: bot });
+    const [[, ticket]] = await new GitHubIntake(gh, "acme/api", [["bug", ["acme-bot"], ["bug"]]]).poll() as [[string, any]];
+    expect(gh.calls[0]).toEqual(["/repos/acme/api/issues", { state: "open", assignee: "acme-bot", sort: "created", direction: "asc" }]);
+    expect(ticket).toEqual({
+      source: "github",
+      ref: "acme/api#1",
+      repo: "acme/api",
+      number: 1,
+      title: "t1",
+      body: "",
+      url: "https://example.test/1",
+      author: "author",
+      labels: ["bug"],
+      state: "open",
+      created_at: "2026-01-01T00:00:00Z",
+      comments: [],
+    });
+  });
+
+  test("get marks factory comments", async () => {
+    const gh = new FakeGitHub([], {}, {
+      7: [
+        { id: 1, user: { login: "h" }, body: "hello", created_at: "t1" },
+        { id: 2, user: null, body: `hi\n\n${marker("k")}`, created_at: "t2" },
+        { id: 3, body: null, created_at: "t3" },
+      ],
+    }, [issue(7, ["bug"], [])]);
+    const t = await new GitHubIntake(gh, "acme/api", []).get("acme/api#7");
+    expect(gh.requests[0]).toEqual(["GET", "/repos/acme/api/issues/7", undefined]);
+    expect(t.comments.map((c) => [c.id, c.author, c.from_factory])).toEqual([[1, "h", false], [2, "", true], [3, "", false]]);
+  });
+
+  test("comment returns the URL of an existing comment with the same key and posts nothing", async () => {
+    const gh = new FakeGitHub([], {}, { 7: [{ id: 1, body: `x ${marker("k1")}`, html_url: "https://c/1" }] });
+    expect(await new GitHubIntake(gh, "acme/api", []).comment("acme/api#7", "k1", "text")).toBe("https://c/1");
+    expect(gh.requests).toEqual([]);
+  });
+
+  test("comment posts the body followed by the marker when the key is new", async () => {
+    const gh = new FakeGitHub([], {}, { 7: [{ id: 1, body: marker("other"), html_url: "https://c/1" }] }, [{ html_url: "https://c/2" }]);
+    expect(await new GitHubIntake(gh, "acme/api", []).comment("acme/api#7", "k1", "text")).toBe("https://c/2");
+    expect(gh.requests).toEqual([["POST", "/repos/acme/api/issues/7/comments", { json: { body: "text\n\n<!-- factory:k1 -->" } }]]);
+  });
+
+  test("close patches state and reason", async () => {
+    const gh = new FakeGitHub([], {});
+    await new GitHubIntake(gh, "acme/api", []).close("acme/api#7", "not_planned");
+    expect(gh.requests).toEqual([["PATCH", "/repos/acme/api/issues/7", { json: { state: "closed", state_reason: "not_planned" } }]]);
+  });
+});
+
+describe("gaps: marker and ref helpers", () => {
+  test("marker_key finds a marker in the middle of a body and ignores a malformed one", () => {
+    expect(markerKey(`a ${marker("run-1:comment_2.x")} b`)).toBe("run-1:comment_2.x");
+    expect(markerKey("<!-- factory: -->")).toBeNull();
+    expect(markerKey("<!-- factory:a b -->")).toBeNull();
+    expect(markerKey("")).toBeNull();
+    expect(markerKey(null)).toBeNull();
+  });
+
+  test("marker format is fixed", () => {
+    expect(marker("needs-info:run-1")).toBe("<!-- factory:needs-info:run-1 -->");
+  });
+
+  test("split ref uses the last #", () => {
+    expect(splitRef("o/r#3#4")).toEqual(["o/r#3", 4]);
+    expect(() => splitRef("o/r#")).toThrow();
+    expect(() => splitRef("o/r#x")).toThrow();
+  });
+
+  test("an assignment with no assignee or label name is ignored", () => {
+    expect(assignedWithLabel([{ event: "labeled" }, { event: "assigned" }, { event: "assigned", assignee: null }], ASSIGNEES, LABELS)).toBe(false);
+  });
+});
+
+describe("gaps: GitHub client", () => {
+  type Call = { url: URL; init: RequestInit };
+
+  function client(responses: Array<Response | Error>, opts: { sleeps?: number[] } = {}) {
+    const calls: Call[] = [];
+    const sleeps = opts.sleeps ?? [];
+    const fetchFake = (async (url: URL, init: RequestInit) => {
+      calls.push({ url, init });
+      const r = responses.shift();
+      if (r === undefined) throw new Error("no more responses");
+      if (r instanceof Error) throw r;
+      return r;
+    }) as unknown as typeof fetch;
+    const gh = new GitHub("tok-SECRET-123", { fetch: fetchFake, sleep: async (ms) => void sleeps.push(ms) });
+    return { gh, calls, sleeps };
+  }
+  const ok = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+  test("a request carries the headers, the base URL and the query", async () => {
+    const { gh, calls } = client([ok({ a: 1 })]);
+    expect(await gh.json("GET", "/repos/o/r/issues", { params: { state: "open", page: 2 } })).toEqual({ a: 1 });
+    const { url, init } = calls[0]!;
+    expect(url.toString()).toBe("https://api.github.com/repos/o/r/issues?state=open&page=2");
+    expect(init.method).toBe("GET");
+    expect(init.headers).toEqual({
+      Authorization: "Bearer tok-SECRET-123",
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "factory-orchestrator",
+    });
+    expect(init.body).toBeUndefined();
+  });
+
+  test("a JSON body is sent with a content type", async () => {
+    const { gh, calls } = client([ok({ html_url: "u" }, 201)]);
+    await gh.json("POST", "/x", { json: { body: "hi" } });
+    expect(calls[0]!.init.body).toBe('{"body":"hi"}');
+    expect((calls[0]!.init.headers as Record<string, string>)["Content-Type"]).toBe("application/json");
+  });
+
+  test("an empty body gives null", async () => {
+    const { gh } = client([new Response(null, { status: 200 })]);
+    expect(await gh.json("PATCH", "/x")).toBeNull();
+  });
+
+  test("an unexpected status raises with the status and the first 300 characters of the body", async () => {
+    const { gh } = client([new Response("n".repeat(400), { status: 404 })]);
+    const err = await gh.json("GET", "/x").catch((e) => e);
+    expect(err).toBeInstanceOf(GitHubError);
+    expect(err.message).toBe(`GET /x: HTTP 404: ${"n".repeat(300)}`);
+  });
+
+  test("ok statuses can be widened", async () => {
+    const { gh } = client([new Response(JSON.stringify({}), { status: 202 })]);
+    expect(await gh.json("DELETE", "/x", { ok: [202] })).toEqual({});
+  });
+
+  test("503 is retried with 5, 10, 20 second waits and the last response is returned", async () => {
+    const { gh, calls, sleeps } = client([1, 2, 3, 4].map(() => new Response("down", { status: 503 })));
+    const r = await gh.request("GET", "/x");
+    expect(r.status).toBe(503);
+    expect(calls).toHaveLength(4);
+    expect(sleeps).toEqual([5000, 10000, 20000, 40000]);
+  });
+
+  test("a rate-limit 403 is retried but another 403 is not", async () => {
+    const a = client([new Response("API Rate Limit exceeded", { status: 403 }), ok({ ok: true })]);
+    expect(await a.gh.json("GET", "/x")).toEqual({ ok: true });
+    expect(a.sleeps).toEqual([5000]);
+    const b = client([new Response("forbidden", { status: 403 })]);
+    await expect(b.gh.json("GET", "/x")).rejects.toThrow("HTTP 403");
+    expect(b.sleeps).toEqual([]);
+  });
+
+  test("a transport error is retried with 1, 2, 4 second waits, then raised without the message or the token", async () => {
+    const boom = () => Object.assign(new TypeError("fetch failed: tok-SECRET-123"), { name: "TypeError" });
+    const { gh, calls, sleeps } = client([boom(), boom(), boom(), boom()]);
+    const err = await gh.json("GET", "/x").catch((e) => e);
+    expect(err).toBeInstanceOf(GitHubError);
+    expect(err.message).toBe("GET /x: TypeError");
+    expect(err.message).not.toContain("SECRET");
+    expect(calls).toHaveLength(4);
+    expect(sleeps).toEqual([1000, 2000, 4000]);
+  });
+
+  test("a transport error followed by success succeeds", async () => {
+    const { gh } = client([new TypeError("x"), ok([1])]);
+    expect(await gh.json("GET", "/x")).toEqual([1]);
+  });
+
+  test("paged follows pages of 100 until a short page", async () => {
+    const page = (n: number) => ok(Array.from({ length: n }, (_, i) => i));
+    const { gh, calls } = client([page(100), page(100), page(7)]);
+    expect(await gh.paged("/x", { state: "open" })).toHaveLength(207);
+    expect(calls.map((c) => c.url.search)).toEqual([
+      "?state=open&per_page=100&page=1",
+      "?state=open&per_page=100&page=2",
+      "?state=open&per_page=100&page=3",
+    ]);
+  });
+
+  test("paged stops once it holds the limit, even on a full page", async () => {
+    const full = () => ok(Array.from({ length: 100 }, (_, i) => i));
+    const { gh, calls } = client([full(), full(), full()]);
+    expect(await gh.paged("/x", undefined, 150)).toHaveLength(200);
+    expect(calls).toHaveLength(2);
+  });
+});
+
+describe("gaps: notifier", () => {
+  function webhook(status: number) {
+    const received: any[] = [];
+    const server = createServer(async (req, res) => {
+      received.push({ method: req.method, type: req.headers["content-type"], body: JSON.parse(await readBody(req)) });
+      res.writeHead(status).end();
+    });
+    return new Promise<{ url: string; received: any[]; close: () => void }>((resolve) =>
+      server.listen(0, "127.0.0.1", () =>
+        resolve({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/hook`, received, close: () => server.close() }),
+      ),
+    );
+  }
+
+  test("the payload has text, one mrkdwn block and metadata", async () => {
+    const w = await webhook(200);
+    try {
+      await new SlackNotifier(w.url).notify("NEEDS_INFO", "run-1", "o/r#1", "https://x/1", "msg");
+    } finally {
+      w.close();
+    }
+    const text = "*NEEDS_INFO* factory run `run-1` for <https://x/1|o/r#1>: msg";
+    expect(w.received).toEqual([
+      {
+        method: "POST",
+        type: "application/json",
+        body: {
+          text,
+          blocks: [{ type: "section", text: { type: "mrkdwn", text } }],
+          metadata: { event_type: "factory_needs_info", event_payload: { run_id: "run-1", ref: "o/r#1" } },
+        },
+      },
+    ]);
+  });
+
+  test("a failing webhook raises with the status", async () => {
+    const w = await webhook(500);
+    try {
+      await expect(new SlackNotifier(w.url).notify("E", "r", "o/r#1", "u", "m")).rejects.toThrow("Slack webhook returned HTTP 500");
+    } finally {
+      w.close();
+    }
+  });
+
+  test("a redirect counts as a failure and is not followed", async () => {
+    const w = await webhook(302);
+    try {
+      await expect(new SlackNotifier(w.url).notify("E", "r", "o/r#1", "u", "m")).rejects.toThrow("HTTP 302");
+    } finally {
+      w.close();
+    }
+  });
+
+  test("a connection failure raises without the webhook URL", async () => {
+    const url = "http://127.0.0.1:1/services/T0/B0/SECRETPART";
+    const err = await new SlackNotifier(url).notify("E", "r", "o/r#1", "u", "m").catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toMatch(/^Slack webhook request failed: /);
+    expect(err.message).not.toContain("SECRETPART");
+  });
+
+  test("the null notifier does nothing", async () => {
+    await expect(new NullNotifier().notify()).resolves.toBeUndefined();
+  });
+});
