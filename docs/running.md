@@ -50,7 +50,7 @@ RECEIVED → TRIAGE → PLAN → [AWAIT_PLAN_APPROVAL] → IMPLEMENT → VERIFY 
 
 ## Set up
 
-Prerequisites: Docker Engine with Compose v2, `gh`, `jq`.
+Prerequisites: Docker Engine with Compose 2.17 or later, `gh`, `jq`.
 
 1. Create `deploy/.env` (it is gitignored; never commit it):
 
@@ -108,6 +108,7 @@ Prerequisites: Docker Engine with Compose v2, `gh`, `jq`.
 - The GitHub token stays in the `factory` service. Sandboxes return their work as a git bundle; the factory checks it, refuses changes to `protected_paths`, and pushes only to `factory/` branches.
 - Claude receives `CLAUDE_CODE_OAUTH_TOKEN` only in the environment of the one command that runs it. `ANTHROPIC_API_KEY` is unset; the factory refuses to start if it is set.
 - Sandboxes run as uid 1000 and reach only the core hosts in `policies/egress.yaml` and their runner's `egress` hosts. Each sandbox is destroyed after its step.
+- Docker publishes each sandbox's ports (its command API among them) only on the Docker host gateway address, never on the host's other interfaces (`deploy/opensandbox-start.sh`). Other containers on the host can still reach that address.
 
 ## Verify
 

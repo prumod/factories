@@ -119,11 +119,12 @@ services:
     logging: *logging
     depends_on:
       init: {condition: service_completed_successfully}
-    entrypoint: ["sh", "/app-deploy/with-secret-env.sh", "OPENSANDBOX_SERVER_API_KEY=opensandbox-api-key", "--", "opensandbox-server", "--config", "/etc/opensandbox/config.toml"]
+    entrypoint: ["sh", "/app-deploy/with-secret-env.sh", "OPENSANDBOX_SERVER_API_KEY=opensandbox-api-key", "--", "sh", "/app-deploy/opensandbox-start.sh"]
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./opensandbox.toml:/etc/opensandbox/config.toml:ro
+      - ./opensandbox-start.sh:/app-deploy/opensandbox-start.sh:ro
       - ./with-secret-env.sh:/app-deploy/with-secret-env.sh:ro
       - opensandbox-data:/var/lib/opensandbox
       - secrets:/secrets:ro
