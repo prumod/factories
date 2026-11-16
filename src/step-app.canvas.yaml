@@ -1,0 +1,65 @@
+# SuperPlane factory app template: one app per run state (TRIAGE, PLAN, IMPLEMENT,
+# VERIFY, OPEN_PR). Engine plumbing, not a factory file: src/superplane.ts
+# renders it per state, replacing ${STATE}, ${LINE}, ${WAIT_ATTEMPTS}, ${FACTORY_URL} and
+# ${FACTORY_STEP_TOKEN}. The state line dispatches a work order here; the app asks the
+# factory to run the step in a fresh OpenSandbox sandbox, then waits until it finishes.
+apiVersion: v1
+kind: Canvas
+metadata:
+  name: factory-${LINE}
+  description: Run the factory ${STATE} step for a work order.
+spec:
+  nodes:
+    - id: on-run
+      name: ${STATE}
+      type: TYPE_TRIGGER
+      component: onRun
+      position: {x: 0, "y": 0}
+    - id: start-step
+      name: Start ${STATE} step
+      type: TYPE_ACTION
+      component: http
+      configuration:
+        method: POST
+        url: "${FACTORY_URL}/api/steps/start"
+        headers:
+          - name: X-Factory-Step-Token
+            value: "${FACTORY_STEP_TOKEN}"
+        contentType: application/json
+        json:
+          state: ${STATE}
+          work_order_id: "{{ order().id }}"
+        successCodes: "2xx"
+        timeoutSeconds: 60
+        retry:
+          enabled: true
+          strategy: fixed
+          maxAttempts: 10
+          intervalSeconds: 15
+      position: {x: 300, "y": 0}
+    - id: wait-step
+      name: Wait for ${STATE} step
+      type: TYPE_ACTION
+      component: http
+      configuration:
+        method: GET
+        url: "${FACTORY_URL}/api/steps/status?state=${STATE}&work_order_id={{ order().id }}"
+        headers:
+          - name: X-Factory-Step-Token
+            value: "${FACTORY_STEP_TOKEN}"
+        # 200 = the step finished; 202 = still running (retried).
+        successCodes: "200"
+        timeoutSeconds: 30
+        retry:
+          enabled: true
+          strategy: fixed
+          maxAttempts: ${WAIT_ATTEMPTS}
+          intervalSeconds: 120  # WAIT_INTERVAL_S in src/superplane.ts
+      position: {x: 600, "y": 0}
+  edges:
+    - sourceId: on-run
+      targetId: start-step
+      channel: default
+    - sourceId: start-step
+      targetId: wait-step
+      channel: success

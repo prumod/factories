@@ -1,0 +1,188 @@
+/** The push broker (src/gitops.ts) against real local git repositories. */
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, test } from "vitest";
+
+import { load } from "../src/config.js";
+import { fnmatch, gitEnv, GitError, issueBranch, PolicyError, Workspace } from "../src/gitops.js";
+import * as tamper from "../src/tamper.js";
+import { AUTHOR, makeRemote, remoteSha, sh, tmp } from "./fakes.js";
+
+const BRANCH = issueBranch(3, "Fix it");
+
+function ws(remote: string, opts: { protected?: string[]; author?: Record<string, string> } = {}): Workspace {
+  return new Workspace("run-x", "acme/app", "main", BRANCH, opts.protected ?? [".github/workflows/**", ".github/CODEOWNERS"], {
+    dataDir: tmp("factory-data-"),
+    remote,
+    authorEnv: opts.author ?? AUTHOR,
+  });
+}
+
+/** Commit files on top of `start` in a scratch clone and return a bundle of start..HEAD. */
+function agentBundle(remote: string, start: string, files: Record<string, string | null>): Buffer {
+  const d = tmp("factory-agent-");
+  sh(d, `git clone --quiet ${remote} repo && cd repo && git checkout --quiet ${start}`);
+  const repo = join(d, "repo");
+  for (const [p, text] of Object.entries(files)) {
+    if (text === null) sh(repo, `git rm -q ${p}`);
+    else {
+      sh(repo, `mkdir -p "$(dirname ${p})"`);
+      writeFileSync(join(repo, p), text);
+    }
+  }
+  sh(repo, `git add -A && git commit -q -m agent && git bundle create ../out.bundle ${start}..HEAD`, AUTHOR);
+  return readFileSync(join(d, "out.bundle"));
+}
+
+const saved = process.env.FACTORY_GITHUB_TOKEN;
+afterEach(() => {
+  if (saved === undefined) delete process.env.FACTORY_GITHUB_TOKEN;
+  else process.env.FACTORY_GITHUB_TOKEN = saved;
+});
+
+describe("branches", () => {
+  test("only factory/ branches other than the base", () => {
+    expect(() => new Workspace("r", "a/b", "main", "main", [])).toThrow(PolicyError);
+    expect(() => new Workspace("r", "a/b", "main", "feature/x", [])).toThrow("refusing branch feature/x");
+    expect(() => new Workspace("r", "a/b", "factory/x", "factory/x", [])).toThrow(PolicyError);
+    expect(new Workspace("r", "a/b", "main", "factory/x", [], { dataDir: "/d" }).path).toBe("/d/runs/r/repo");
+    expect(new Workspace("r", "a/b", "main", "factory/x", []).remote).toBe("https://github.com/a/b.git");
+  });
+});
+
+describe("fnmatch (protected paths)", () => {
+  test.each([
+    [".github/workflows/ci.yml", ".github/workflows/**", true],
+    [".github/workflows/a/b.yml", ".github/workflows/**", true],
+    [".github/workflows", ".github/workflows/**", false],
+    [".github/CODEOWNERS", ".github/CODEOWNERS", true],
+    ["x/.github/CODEOWNERS", ".github/CODEOWNERS", false],
+    ["src/a.js", "*.js", true],
+    ["src/a.ts", "src/?.ts", true],
+    ["src/ab.ts", "src/?.ts", false],
+    ["a.c", "[abc].c", true],
+    ["d.c", "[!abc].c", true],
+    ["a.c", "[!abc].c", false],
+    ["a+b(c).txt", "a+b(c).txt", true],
+    ["[x", "[x", true],
+  ])("%s ~ %s = %s", (name, pat, want) => {
+    expect(fnmatch(name, pat)).toBe(want);
+  });
+});
+
+describe("the git environment", () => {
+  test("the token goes only into an extraheader for github.com, never into a URL", () => {
+    process.env.FACTORY_GITHUB_TOKEN = "tok-123";
+    const e = gitEnv({ GIT_AUTHOR_NAME: "n" });
+    expect(e.GIT_TERMINAL_PROMPT).toBe("0");
+    expect(e.GIT_CONFIG_KEY_0).toBe("http.https://github.com/.extraheader");
+    expect(e.GIT_CONFIG_VALUE_0).toBe(`AUTHORIZATION: basic ${Buffer.from("x-access-token:tok-123").toString("base64")}`);
+    expect(e.GIT_AUTHOR_NAME).toBe("n");
+  });
+});
+
+describe("Workspace", () => {
+  test("sync clones once, checkout_work_branch starts from base, then continues the run branch", async () => {
+    const { remote, base } = makeRemote();
+    const w = ws(remote);
+    expect(await w.checkoutWorkBranch()).toBe(base);
+    expect(sh(w.path, "git rev-parse --abbrev-ref HEAD")).toBe(BRANCH);
+    expect(readFileSync(join(w.path, ".git/config"), "utf-8")).not.toMatch(/token|extraheader/i);
+    writeFileSync(join(w.path, "junk.txt"), "x");
+    const head = await w.applyBundle(agentBundle(remote, base, { "src/new.js": "1\n" }), base);
+    await w.push(head);
+    expect(remoteSha(remote, `refs/heads/${BRANCH}`)).toBe(head);
+    // A later attempt continues from the pushed branch, and clean removes untracked files.
+    expect(await w.checkoutWorkBranch()).toBe(head);
+    expect(existsSync(join(w.path, "junk.txt"))).toBe(false);
+    expect(await w.remoteBranchSha()).toBe(head);
+    expect(await w.baseSha()).toBe(base);
+  });
+
+  test("a broken clone is replaced; a missing remote is a GitError", async () => {
+    const { remote, base } = makeRemote();
+    const w = ws(remote);
+    sh(tmp(), `mkdir -p ${w.path} && echo stale > ${w.path}/x`);
+    await w.checkout(base);
+    expect(existsSync(join(w.path, "x"))).toBe(false);
+    const bad = ws(join(tmp(), "nope.git"));
+    await expect(bad.sync()).rejects.toThrow(GitError);
+    await expect(bad.sync()).rejects.toThrow(/^git clone failed: /);
+  });
+
+  test("checkout detaches at a sha; an unknown sha is a GitError", async () => {
+    const { remote, base } = makeRemote();
+    const w = ws(remote);
+    await w.checkout(base);
+    expect(sh(w.path, "git rev-parse HEAD")).toBe(base);
+    await expect(w.checkout("0".repeat(40))).rejects.toThrow(/^git checkout failed \(\d+\): /);
+  });
+
+  test("a bundle that does not build on the run branch is refused", async () => {
+    const { remote, base, seed } = makeRemote();
+    sh(seed, "git checkout -q --orphan other && git rm -rqf . && echo x > x && git add x && git commit -qm other && git push -q origin other", AUTHOR);
+    const otherSha = sh(seed, "git rev-parse HEAD");
+    const w = ws(remote);
+    await w.checkoutWorkBranch();
+    const bundle = agentBundle(remote, otherSha, { y: "y\n" });
+    await expect(w.applyBundle(bundle, base)).rejects.toThrow("agent commits do not build on the run branch");
+  });
+
+  test("the push broker refuses protected paths, renames and deletes included; the remote keeps its state", async () => {
+    const { remote, base } = makeRemote();
+    const cases: Record<string, string | null>[] = [
+      { ".github/workflows/ci.yml": "on: pull_request\n" },
+      { ".github/workflows/new/deep.yml": "x\n" },
+      { ".github/CODEOWNERS": "* @someone\n" },
+      { ".github/workflows/ci.yml": null },
+    ];
+    for (const files of cases) {
+      const w = ws(remote);
+      await w.checkoutWorkBranch();
+      const head = await w.applyBundle(agentBundle(remote, base, files), base);
+      await expect(w.push(head)).rejects.toThrow(/^change touches protected paths: /);
+      expect(remoteSha(remote, `refs/heads/${BRANCH}`)).toBeNull();
+    }
+    const w = ws(remote);
+    await w.checkoutWorkBranch();
+    sh(w.path, `git mv .github/workflows/ci.yml moved.yml && git commit -qm mv`, AUTHOR);
+    const head = sh(w.path, "git rev-parse HEAD");
+    expect(await w.protectedViolations(head)).toEqual([".github/workflows/ci.yml"]);
+    await expect(w.push(head)).rejects.toThrow("change touches protected paths: .github/workflows/ci.yml");
+  });
+
+  test("name_status lists renames as R plus a delete of the old path; diff feeds the tamper check", async () => {
+    const { remote, base } = makeRemote();
+    const w = ws(remote);
+    await w.checkoutWorkBranch();
+    sh(w.path, "git mv test/index.test.js test/renamed.test.js && echo 'module.exports = 1;' > src/index.js && git commit -qam change", AUTHOR);
+    const head = sh(w.path, "git rev-parse HEAD");
+    const ns = await w.nameStatus(await w.mergeBase(head), head);
+    expect(ns).toEqual([
+      ["M", "src/index.js"],
+      ["R100", "test/renamed.test.js"],
+      ["D100", "test/index.test.js"],
+    ]);
+    expect(tamper.findings(ns, await w.diff(base, head))).toEqual([
+      "renamed or moved test file test/renamed.test.js",
+      "deleted test file test/index.test.js",
+    ]);
+    expect(await w.nameStatus(head, head)).toEqual([]);
+  });
+
+  test("evidence goes to an orphan <branch>-evidence commit by the configured author; none when empty", async () => {
+    const { remote } = makeRemote();
+    const author = load().gitAuthorEnv;
+    const w = ws(remote, { author });
+    expect(await w.pushEvidence(new Map())).toBeNull();
+    const b = await w.pushEvidence(new Map([["a.txt", Buffer.from("A")], ["shot.png", Buffer.from([0x89, 0x50])]]));
+    expect(b).toBe(`${BRANCH}-evidence`);
+    expect(sh(remote, `git log --format='%an <%ae> %cn <%ce>|%P|%s' refs/heads/${b}`)).toBe(
+      `${author.GIT_AUTHOR_NAME} <${author.GIT_AUTHOR_EMAIL}> ${author.GIT_COMMITTER_NAME} <${author.GIT_COMMITTER_EMAIL}>||Evidence for factory run run-x`,
+    );
+    expect(sh(remote, `git show refs/heads/${b}:a.txt`)).toBe("A");
+    // Pushing again replaces the branch (force).
+    await w.pushEvidence(new Map([["b.txt", Buffer.from("B")]]));
+    expect(sh(remote, `git ls-tree --name-only refs/heads/${b}`)).toBe("b.txt");
+  });
+});

@@ -1,0 +1,583 @@
+/**
+ * Step handlers (orchestrator/steps.py). Each run state with work is one step; agent steps
+ * run in a fresh OpenSandbox sandbox that is destroyed when the step ends.
+ */
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { Ajv2020, type ErrorObject, type ValidateFunction } from "ajv/dist/2020.js";
+
+import * as claude from "./claude.js";
+import { DATA_DIR, STATE_AGENT, type Agent, type SandboxSpec } from "./config.js";
+import type { Clock, CommandResult, StepCtx } from "./ctx.js";
+import { now, type Run, type Step } from "./db.js";
+import { GitError, issueBranch, PolicyError, Workspace } from "./gitops.js";
+import { getLogger } from "./log.js";
+import { SANDBOX_HOME, SandboxError } from "./opensandbox.js";
+import { codepointCompare, isDir, isFile } from "./paths.js";
+import * as tamper from "./tamper.js";
+import { TarWriter } from "./tar.js";
+
+const log = getLogger("factory.steps");
+
+type Dict = Record<string, any>;
+
+/** The step could not produce a valid result (infrastructure or invalid output). */
+export class StepFailure extends Error {
+  override name = "StepFailure";
+}
+
+/** The run moved on while this step ran; drop its effects. */
+export class Superseded extends Error {
+  override name = "Superseded";
+}
+
+const REAL_CLOCK: Clock = { now: () => Date.now(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
+
+function clock(ctx: StepCtx): Clock {
+  return ctx.clock ?? REAL_CLOCK;
+}
+
+/** Python's s[:n] by code points. */
+function cut(s: string, n: number): string {
+  const cps = Array.from(s);
+  return cps.length <= n ? s : cps.slice(0, n).join("");
+}
+
+/** Python's s[-n:] by code points. */
+function tail(s: string, n: number): string {
+  const cps = Array.from(s);
+  return cps.length <= n ? s : cps.slice(cps.length - n).join("");
+}
+
+/** Python's str() of a value that may be None. */
+function py(v: unknown): string {
+  if (v === null || v === undefined) return "None";
+  if (v === true) return "True";
+  if (v === false) return "False";
+  return String(v);
+}
+
+/** Python's dict.get(k, default): the default only when the key is missing (a None value stays None). */
+function get(d: Dict, k: string, dflt: unknown): any {
+  return Object.hasOwn(d, k) ? d[k] : dflt;
+}
+
+/** <dataDir>/runs/<run>/<parts...>; creates the directory (the parent when the last part names a file). */
+export function runDir(ctx: StepCtx, runId: string, ...parts: string[]): string {
+  const p = join(ctx.dataDir ?? DATA_DIR, "runs", runId, ...parts);
+  const last = parts[parts.length - 1];
+  mkdirSync(last !== undefined && last.includes(".") ? dirname(p) : p, { recursive: true });
+  return p;
+}
+
+/** Throw Superseded when the run left the step's state (or re-entered it) while the step ran. */
+export async function ensureCurrent(ctx: StepCtx, step: Step): Promise<void> {
+  const run = (await ctx.db.getRun(step.run_id))!;
+  if (run.state_seq !== step.state_seq || run.state !== step.state) {
+    throw new Superseded(`run ${run.id} moved to ${run.state}`);
+  }
+}
+
+export function workspace(ctx: StepCtx, run: Run): Workspace {
+  const t = run.ticket;
+  const repo = ctx.cfg.targetRepo;
+  return new Workspace(run.id, repo, ctx.cfg.baseBranch, issueBranch(t.number, t.title), ctx.cfg.protectedPaths, {
+    dataDir: ctx.dataDir,
+    remote: ctx.gitRemote ? ctx.gitRemote(repo) : undefined,
+    authorEnv: ctx.cfg.gitAuthorEnv,
+  });
+}
+
+/** The foreman's restated deliverable: the latest accepted TRIAGE outcome. */
+export async function deliverable(ctx: StepCtx, run: Run): Promise<Dict> {
+  const steps = await ctx.db.stepsForRun(run.id);
+  for (const s of [...steps].reverse()) {
+    if (s.state === "TRIAGE" && s.status === "succeeded" && (s.outcome || {}).decision === "accept") {
+      return { deliverable: s.outcome!.deliverable, verification: s.outcome!.verification };
+    }
+  }
+  return {};
+}
+
+/** Build the sandbox input tarball. entries: path -> bytes; dirs: arcname -> local dir. */
+export function buildTar(entries: Map<string, Uint8Array>, dirs: Map<string, string>): Buffer {
+  const tar = new TarWriter();
+  for (const [arc, local] of dirs) tar.addPath(arc, local);
+  const mtime = Math.floor(Date.now() / 1000);
+  for (const [arc, data] of entries) tar.addFile(arc, data, 0o644, mtime);
+  return tar.gzip();
+}
+
+/** Python's json.dumps(v, indent=2): non-ASCII escaped as \uXXXX. */
+function jsonIndent(v: unknown): string {
+  return JSON.stringify(v, null, 2).replace(/[\u007f-￿]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+}
+
+const ajv = new Ajv2020({ strict: false, validateFormats: false, allErrors: true });
+const validators = new Map<string, ValidateFunction>();
+
+function validator(path: string): ValidateFunction {
+  let v = validators.get(path);
+  if (!v) {
+    v = ajv.compile(JSON.parse(readFileSync(path, "utf-8")));
+    validators.set(path, v);
+  }
+  return v;
+}
+
+function errorPath(e: ErrorObject): string {
+  return e.instancePath.split("/").slice(1).map((p) => p.replaceAll("~1", "/").replaceAll("~0", "~")).join("/");
+}
+
+/** One fresh sandbox for one agent step. Use with AgentSandbox.use(). */
+export class AgentSandbox {
+  sid: string | null = null;
+  readonly agent: Agent;
+  readonly spec: SandboxSpec;
+  readonly uid: number;
+  readonly gid: number;
+
+  constructor(readonly ctx: StepCtx, readonly run: Run, readonly step: Step) {
+    this.agent = ctx.cfg.agentForState(step.state);
+    this.spec = ctx.cfg.runner(this.agent.runner);
+    [this.uid, this.gid] = ctx.cfg.sandboxUser;
+  }
+
+  /** Create the sandbox, run fn with it, and delete it afterwards (the Python context manager). */
+  static async use<T>(ctx: StepCtx, run: Run, step: Step, fn: (sb: AgentSandbox) => Promise<T>): Promise<T> {
+    const sb = new AgentSandbox(ctx, run, step);
+    await sb.enter();
+    try {
+      return await fn(sb);
+    } finally {
+      await sb.exit();
+    }
+  }
+
+  async enter(): Promise<void> {
+    const sb = this.spec;
+    this.sid = await this.ctx.sandboxes.create({
+      image: sb.image,
+      env: {},
+      uid: this.uid,
+      gid: this.gid,
+      home: SANDBOX_HOME,
+      metadata: { factory: "1", "factory-run": this.run.id, "factory-step": this.step.id },
+      egressAllow: sb.egress,
+      cpu: sb.cpu,
+      memory: sb.memory,
+      timeoutS: this.ctx.cfg.timeoutS(this.step.state) + 600,
+    });
+    try {
+      await this.ctx.db.updateStep(this.step.id, { sandbox_id: this.sid });
+    } catch (e) {
+      await this.exit();
+      throw e;
+    }
+  }
+
+  async exit(): Promise<void> {
+    if (this.sid) await this.ctx.sandboxes.delete(this.sid);
+  }
+
+  sh(command: string, envs: Record<string, string> | null = null, timeoutS = 600): Promise<CommandResult> {
+    return this.ctx.sandboxes.run(this.sid!, command, { uid: this.uid, gid: this.gid, envs, timeoutS });
+  }
+
+  async loadInputs(ws: Workspace | null, inputs: Record<string, unknown>): Promise<void> {
+    const entries = new Map<string, Uint8Array>();
+    for (const [k, v] of Object.entries(inputs)) entries.set(`workspace/.factory/${k}`, Buffer.from(jsonIndent(v)));
+    // Repo-wide skills, then the agent's own skills (agents/<name>/skills), as Claude Code skills.
+    const skills = SANDBOX_HOME.replace(/^\/+/, "") + "/.claude/skills";
+    const dirs = new Map<string, string>([
+      ["workspace/schemas", join(this.ctx.cfg.coreDir, "schemas")],
+      [skills, this.ctx.cfg.definitionPath("skills")],
+    ]);
+    if (isDir(this.agent.skillsDir)) {
+      for (const name of readdirSync(this.agent.skillsDir).sort(codepointCompare)) {
+        dirs.set(`${skills}/${name}`, join(this.agent.skillsDir, name));
+      }
+    }
+    if (ws !== null) dirs.set("workspace/repo", ws.path);
+    // execd writes the upload as root; /workspace belongs to the sandbox user and is not
+    // sticky (unlike /tmp), so that user can remove the archive after extracting it.
+    await this.ctx.sandboxes.upload(this.sid!, "/workspace/.factory-input.tgz", buildTar(entries, dirs));
+    let r = await this.sh(
+      "tar -xzf /workspace/.factory-input.tgz -C / --no-same-owner && rm -f /workspace/.factory-input.tgz && " +
+        "mkdir -p /workspace/.factory/evidence && git config --global --add safe.directory '*'",
+    );
+    if (r.exitCode !== 0) throw new StepFailure(`could not load inputs into sandbox: ${tail(r.stderr, 400)}`);
+    for (const cmd of this.spec.setup) {
+      // runners/<name>.yaml setupCommands
+      r = await this.sh(`cd /workspace/repo 2>/dev/null || cd /workspace; ${cmd}`, null, 900);
+      if (r.exitCode !== 0) {
+        throw new StepFailure(`runner ${this.agent.runner} setup command failed (${r.exitCode}): ${tail(r.stderr, 400)}`);
+      }
+    }
+  }
+
+  async fetch(path: string): Promise<Buffer | null> {
+    const r = await this.sh(`test -f ${path}`);
+    return r.exitCode === 0 ? this.ctx.sandboxes.download(this.sid!, path) : null;
+  }
+
+  /** Run the step's agent in Claude Code; store the redacted transcript; return the validated result. */
+  async claude(extra = ""): Promise<Dict> {
+    const [, role, skill] = STATE_AGENT[this.step.state]!;
+    const model = this.agent.model;
+    const token = process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "";
+    if (!token) throw new StepFailure("CLAUDE_CODE_OAUTH_TOKEN is not set");
+    const timeout = this.ctx.cfg.timeoutS(this.step.state) - 120;
+    const r = await this.sh(claude.command(claude.prompt(this.agent.prompt, skill, extra), model), claude.env(token), Math.max(300, timeout));
+    const transcript = this.ctx.redactor.bytes((await this.fetch(claude.TRANSCRIPT_FILE)) ?? Buffer.alloc(0));
+    const stderr = this.ctx.redactor.bytes((await this.fetch(claude.STDERR_FILE)) ?? Buffer.alloc(0));
+    const tpath = runDir(this.ctx, this.run.id, "transcripts", `${this.step.id}-${role}.jsonl`);
+    writeFileSync(tpath, transcript);
+    const paths = [tpath];
+    if (stderr.toString("latin1").trim()) {
+      const spath = runDir(this.ctx, this.run.id, "transcripts", `${this.step.id}-${role}.stderr.txt`);
+      writeFileSync(spath, stderr);
+      paths.push(spath);
+    }
+    const text = transcript.toString("utf-8");
+    await this.ctx.db.updateStep(this.step.id, { transcripts: paths, models_used: claude.modelsUsed(text) });
+    const raw = await this.fetch(claude.RESULT_FILE);
+    if (raw === null) {
+      const fr = claude.finalResult(text) || {};
+      throw new StepFailure(
+        `${skill}: no result file (claude exit ${r.exitCode}; ${get(fr, "subtype", "")} ${cut(py(get(fr, "result", "")), 200)}; ` +
+          `stderr: ${tail(stderr.toString("utf-8"), 300)})`,
+      );
+    }
+    let result: unknown;
+    try {
+      result = JSON.parse(raw.toString("utf-8"));
+    } catch (e) {
+      throw new StepFailure(`${skill}: result file is not JSON: ${(e as Error).message}`);
+    }
+    const validate = validator(this.ctx.cfg.schemaPath(`${skill}.result.schema.json`));
+    if (!validate(result)) {
+      const errors = [...(validate.errors ?? [])].sort((a, b) => codepointCompare(a.instancePath, b.instancePath));
+      throw new StepFailure(
+        `${skill}: result does not match its schema: ` + errors.slice(0, 5).map((e) => `${errorPath(e) || "(root)"}: ${e.message}`).join("; "),
+      );
+    }
+    return result as Dict;
+  }
+}
+
+export async function ticket(ctx: StepCtx, run: Run): Promise<Dict> {
+  const t = await ctx.intake.get(run.issue_ref);
+  await ctx.db.updateRun(run.id, { ticket: t as unknown as Dict });
+  return t as unknown as Dict;
+}
+
+// ---- handlers: each returns the step outcome (an object) ----
+
+export async function doTriage(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
+  const ws = workspace(ctx, run);
+  await ws.checkout(await freshBase(ws));
+  return AgentSandbox.use(ctx, run, step, async (sb) => {
+    await sb.loadInputs(ws, { "ticket.json": await ticket(ctx, run) });
+    return sb.claude(ctx.cfg.message("triage-task", { instruction: ctx.cfg.issueTrigger(run.automation!).instruction }));
+  });
+}
+
+export async function doPlan(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
+  const ws = workspace(ctx, run);
+  await ws.checkout(await freshBase(ws));
+  return AgentSandbox.use(ctx, run, step, async (sb) => {
+    await sb.loadInputs(ws, { "ticket.json": await ticket(ctx, run), "deliverable.json": await deliverable(ctx, run) });
+    return sb.claude();
+  });
+}
+
+async function freshBase(ws: Workspace): Promise<string> {
+  await ws.sync();
+  return ws.baseSha();
+}
+
+export const COMMIT_AND_BUNDLE =
+  "cd /workspace/repo && git add -A && " +
+  '(git diff --cached --quiet || git commit -q -m "$STEP_COMMIT_MESSAGE") && ' +
+  'if [ "$(git rev-parse HEAD)" = "$STEP_START_SHA" ]; then echo NO_CHANGES; else ' +
+  'git bundle create /workspace/.factory/out.bundle "$STEP_START_SHA..HEAD" && echo BUNDLED; fi';
+
+export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
+  const ws = workspace(ctx, run);
+  const start = await ws.checkoutWorkBranch();
+  const inputs: Dict = {
+    "ticket.json": await ticket(ctx, run),
+    "deliverable.json": await deliverable(ctx, run),
+    "plan.json": run.plan || {},
+  };
+  if (run.feedback) inputs["feedback.json"] = run.feedback;
+  let result: Dict = {};
+  const bundle = await AgentSandbox.use(ctx, run, step, async (sb): Promise<Buffer | null | "NO_CHANGES"> => {
+    await sb.loadInputs(ws, inputs);
+    result = await sb.claude(run.feedback ? `This is fix attempt ${run.fix_attempts}; read /workspace/.factory/feedback.json first.` : "");
+    const r = await sb.sh(COMMIT_AND_BUNDLE, {
+      STEP_COMMIT_MESSAGE: cut(result.commit_message, 500),
+      STEP_START_SHA: start,
+      ...ctx.cfg.gitAuthorEnv,
+    });
+    if (r.exitCode !== 0) throw new StepFailure(`could not commit the agent's changes: ${tail(r.stderr, 400)}`);
+    if (r.stdout.includes("NO_CHANGES")) return "NO_CHANGES";
+    return sb.fetch("/workspace/.factory/out.bundle");
+  });
+  if (bundle === "NO_CHANGES") return { ok: false, reason: "the coder made no changes", implement: result };
+  if (!bundle || bundle.length === 0) throw new StepFailure("bundle missing after commit");
+  await ensureCurrent(ctx, step);
+  let head: string;
+  try {
+    head = await ws.applyBundle(bundle, start);
+    await ws.push(head);
+  } catch (e) {
+    if (e instanceof PolicyError) return { ok: false, reason: `policy: ${e.message}`, implement: result };
+    throw e;
+  }
+  await ctx.db.updateRun(run.id, { head_sha: head, branch: ws.branch });
+  return { ok: result.status === "done", head_sha: head, branch: ws.branch, reason: result.notes || result.summary, implement: result };
+}
+
+const MEDIA = [".png", ".jpg", ".jpeg", ".webm", ".mp4"];
+
+export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
+  const ws = workspace(ctx, run);
+  const head = run.head_sha!;
+  await ws.checkout(head);
+  const base = await ws.mergeBase(head);
+  const nameStatus = await ws.nameStatus(base, head);
+  const found = tamper.findings(nameStatus, await ws.diff(base, head));
+  const context = {
+    base_sha: base,
+    head_sha: head,
+    changed_files: nameStatus.map(([s, p]) => ({ status: s, path: p })),
+    factory_tamper_findings: found,
+    test_command: ctx.cfg.testCommand,
+  };
+  const evidenceDir = runDir(ctx, run.id, "evidence", step.id);
+  let testExit = null as number | null;
+  const stored: string[] = [];
+  const verdict = await AgentSandbox.use(ctx, run, step, async (sb) => {
+    await sb.loadInputs(ws, {
+      "ticket.json": await ticket(ctx, run),
+      "deliverable.json": await deliverable(ctx, run),
+      "plan.json": run.plan || {},
+      "verify-context.json": context,
+    });
+    if (ctx.cfg.testCommand) {
+      const t = await sb.sh(
+        `cd /workspace/repo && (${ctx.cfg.testCommand}) > /workspace/.factory/evidence/test-command-output.txt 2>&1`,
+        null,
+        900,
+      );
+      testExit = t.exitCode;
+    }
+    const verdict = await sb.claude();
+    const files = new Map<string, string>([["test-command-output.txt", "/workspace/.factory/evidence/test-command-output.txt"]]);
+    for (const ev of get(verdict, "evidence", []) as Dict[]) files.set(basename(ev.path), "/workspace/" + ev.path);
+    for (const [name, path] of files) {
+      let data: Buffer | null = await sb.fetch(path);
+      if (data === null) continue;
+      if (!MEDIA.some((ext) => name.toLowerCase().endsWith(ext))) data = ctx.redactor.bytes(data);
+      const local = join(evidenceDir, name);
+      writeFileSync(local, data);
+      stored.push(local);
+    }
+    return verdict;
+  });
+  await ctx.db.updateStep(step.id, { evidence: stored });
+  // The factory's facts override the agent where they disagree.
+  let reasons: string[] = [...(verdict.tamper_reasons || [])];
+  if (found.length > 0) {
+    verdict.tamper_check = "suspicious";
+    reasons = [...reasons, ...found.map((f) => `factory: ${f}`)];
+  }
+  verdict.tamper_reasons = reasons;
+  const checks: Dict[] = verdict.checks;
+  if (testExit !== null) {
+    checks.push({
+      name: "factory test command",
+      result: testExit === 0 ? "pass" : "fail",
+      detail: `\`${ctx.cfg.testCommand}\` exited ${testExit}`,
+    });
+    if (testExit !== 0) verdict.verdict = "fail";
+  }
+  if (verdict.commit_sha !== head) {
+    checks.push({ name: "commit", result: "fail", detail: `verdict names ${verdict.commit_sha}, head is ${head}` });
+    verdict.verdict = "fail";
+    verdict.commit_sha = head;
+  }
+  if (verdict.tamper_check === "suspicious") verdict.verdict = "fail";
+  verdict.model = ctx.cfg.agentForState("VERIFY").model;
+  verdict.step_id = step.id;
+  verdict.evidence_files = stored;
+  return verdict;
+}
+
+/** The PR description: plan, verdict, checks, evidence links and the test output tail; redacted. */
+export function prBody(ctx: StepCtx, run: Run, evidenceBranch: string | null, evidenceNames: string[]): string {
+  const plan: Dict = run.plan || {};
+  const v: Dict = run.verdict || {};
+  const repo = ctx.cfg.targetRepo;
+  const n = run.ticket.number;
+  const lines: string[] = [
+    `Factory run \`${run.id}\` for #${n}. Closes #${n}.`,
+    "",
+    "## Plan",
+    "",
+    py(get(plan, "summary", "")),
+    "",
+    ...(get(plan, "steps", []) as unknown[]).map((s, i) => `${i + 1}. ${py(s)}`),
+    "",
+    `Risk: **${py(get(plan, "risk", "?"))}**. ${py(get(plan, "risk_reason", ""))}`,
+    "",
+    "## Verifier verdict",
+    "",
+    `**${py(get(v, "verdict", "?")).toUpperCase()}** on \`${py(get(v, "commit_sha", "?"))}\` by \`${py(get(v, "model", "?"))}\` ` +
+      `(coder: \`${ctx.cfg.agentForState("IMPLEMENT").model}\`). Tamper check: **${py(get(v, "tamper_check", "?"))}**.`,
+    "",
+    py(get(v, "summary", "")),
+    "",
+    "| Check | Result | Detail |",
+    "|---|---|---|",
+    ...(get(v, "checks", []) as Dict[]).map((c) => `| ${py(c.name)} | ${py(c.result)} | ${cut(String(c.detail || "").replaceAll("|", "/"), 200)} |`),
+    "",
+    "## Evidence",
+    "",
+  ];
+  for (const name of evidenceNames) {
+    const url = `https://github.com/${repo}/blob/${py(evidenceBranch)}/${name}`;
+    if ([".png", ".jpg", ".jpeg"].some((ext) => name.toLowerCase().endsWith(ext))) lines.push(`![${name}](${url}?raw=true)`, "");
+    else lines.push(`- [${name}](${url})`);
+  }
+  const testOut = (get(v, "evidence_files", []) as string[]).find((p) => p.endsWith("test-command-output.txt"));
+  if (testOut && isFile(testOut)) {
+    const t = tail(readFileSync(testOut).toString("utf-8"), 2500);
+    lines.push("", "<details><summary>Test output (tail)</summary>", "", "```", t, "```", "</details>");
+  }
+  lines.push("", "A human reviews and merges this PR. The factory never merges.", "");
+  return ctx.redactor.text(lines.join("\n"));
+}
+
+export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
+  const ws = workspace(ctx, run);
+  await ws.sync();
+  const remote = await ws.remoteBranchSha();
+  const v: Dict = run.verdict || {};
+  if (v.verdict !== "pass" || v.commit_sha !== run.head_sha || remote !== run.head_sha) {
+    return { invalidated: true, remote_sha: remote, reason: `verdict is for ${py(v.commit_sha)}, branch head is ${py(remote)}` };
+  }
+  await ensureCurrent(ctx, step);
+  const evidence = new Map<string, Buffer>();
+  for (const p of (get(v, "evidence_files", []) as string[])) if (isFile(p)) evidence.set(basename(p), readFileSync(p));
+  const evidenceBranch = await ws.pushEvidence(evidence);
+  const body = prBody(ctx, run, evidenceBranch, [...evidence.keys()].sort(codepointCompare));
+  const repo = ctx.cfg.targetRepo;
+  const owner = repo.split("/")[0]!;
+  const title = ctx.redactor.text(`${run.ticket.title} (factory #${run.ticket.number})`);
+  const existing: Dict[] = await ctx.gh.json("GET", `/repos/${repo}/pulls`, { params: { head: `${owner}:${ws.branch}`, state: "all" } });
+  let pr: Dict;
+  if (existing && existing.length > 0) {
+    pr = await ctx.gh.json("PATCH", `/repos/${repo}/pulls/${existing[0]!.number}`, { json: { body, title } });
+  } else {
+    pr = await ctx.gh.json("POST", `/repos/${repo}/pulls`, { json: { title, head: ws.branch, base: ctx.cfg.baseBranch, body } });
+  }
+  // The PR carries the routing label(s) that started the run: the issue's labels that are in
+  // the automation's `labels` filter (adding a label the PR already has is a no-op).
+  const filterLabels: string[] = ctx.cfg.issueTrigger(run.automation!).filter.labels;
+  const routing = ((run.ticket.labels ?? []) as string[]).filter((x) => filterLabels.includes(x));
+  if (routing.length > 0) await ctx.gh.json("POST", `/repos/${repo}/issues/${pr.number}/labels`, { json: { labels: routing } });
+  if (!(existing && existing.length > 0)) {
+    // GitHub timestamps have one-second resolution; post the link comment in a later second
+    // than the PR so the issue's history orders them correctly.
+    await clock(ctx).sleep(1500);
+  }
+  const info = {
+    url: pr.html_url,
+    number: pr.number,
+    branch: ws.branch,
+    head_sha: run.head_sha,
+    merged_at: pr.merged_at ?? null,
+    ci: "pending",
+    done: false,
+  };
+  await ctx.db.updateRun(run.id, { pr: info });
+  await ctx.intake.comment(run.issue_ref, `${run.id}:pr`, ctx.redactor.text(ctx.cfg.message("pr-opened", { run_id: run.id, pr_url: pr.html_url })));
+  if (run.work_order_id) {
+    try {
+      await ctx.superplane.pullRequest(run.work_order_id, repo, pr.number, pr.html_url, title);
+    } catch (e) {
+      // mirroring must not fail the step
+      log.warning(`SuperPlane PR mirror failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  const [ci, detail] = ctx.cfg.waitForChecks ? await waitForChecks(ctx, run.head_sha!) : (["none", []] as [string, Dict[]]);
+  return { pr_url: pr.html_url, pr_number: pr.number, ci, ci_detail: detail };
+}
+
+export async function waitForChecks(ctx: StepCtx, sha: string): Promise<[string, Dict[]]> {
+  const repo = ctx.cfg.targetRepo;
+  const c = clock(ctx);
+  const deadline = c.now() + Math.max(300, ctx.cfg.timeoutS("OPEN_PR") - 300) * 1000;
+  const firstSeen = c.now() + 180_000;
+  while (c.now() < deadline) {
+    const runs: Dict[] = (await ctx.gh.json("GET", `/repos/${repo}/commits/${sha}/check-runs`, { params: { per_page: 100 } })).check_runs;
+    if (runs.length === 0 && c.now() > firstSeen) return ["none", []];
+    if (runs.length > 0 && runs.every((r) => r.status === "completed")) {
+      const bad = runs.filter((r) => !["success", "neutral", "skipped"].includes(r.conclusion));
+      const detail = bad.map((r) => ({
+        name: r.name,
+        conclusion: r.conclusion,
+        url: r.html_url,
+        summary: cut((r.output || {}).summary || "", 1000),
+      }));
+      return [bad.length > 0 ? "failure" : "success", detail];
+    }
+    await c.sleep(20_000);
+  }
+  return ["timeout", []];
+}
+
+export type Handler = (ctx: StepCtx, run: Run, step: Step) => Promise<Dict>;
+
+export const HANDLERS: Readonly<Record<string, Handler>> = {
+  TRIAGE: doTriage,
+  PLAN: doPlan,
+  IMPLEMENT: doImplement,
+  VERIFY: doVerify,
+  OPEN_PR: doOpenPr,
+};
+
+/** Run one claimed step to completion and record its outcome. Never throws. */
+export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
+  const step = (await ctx.db.getStep(stepId))!;
+  const run = (await ctx.db.getRun(step.run_id))!;
+  log.info(`step ${stepId} (${step.state}) started`);
+  try {
+    const handler = Object.hasOwn(HANDLERS, step.state) ? HANDLERS[step.state]! : null;
+    if (!handler) throw new Error(`no handler for state ${step.state}`);
+    let outcome = await handler(ctx, run, step);
+    outcome = JSON.parse(ctx.redactor.text(JSON.stringify(outcome))); // agent text is stored redacted
+    await ctx.db.updateStep(stepId, { status: "succeeded", outcome, finished_at: now() });
+    log.info(`step ${stepId} succeeded`);
+  } catch (e) {
+    try {
+      if (e instanceof Superseded) {
+        await ctx.db.updateStep(stepId, { status: "interrupted", error: e.message, finished_at: now() });
+      } else if (e instanceof StepFailure || e instanceof SandboxError || e instanceof GitError) {
+        await ctx.db.updateStep(stepId, { status: "failed", error: cut(ctx.redactor.text(e.message), 2000), finished_at: now() });
+        log.warning(`step ${stepId} failed: ${cut(ctx.redactor.text(e.message), 500)}`);
+      } else {
+        const name = e instanceof Error ? e.name : "Error";
+        const msg = e instanceof Error ? e.message : String(e);
+        log.warning(`step ${stepId} crashed: ${cut(ctx.redactor.text(`${name}: ${msg}`), 500)}`);
+        await ctx.db.updateStep(stepId, { status: "failed", error: cut(ctx.redactor.text(`${name}: ${msg}`), 2000), finished_at: now() });
+      }
+    } catch (e2) {
+      log.exception(`step ${stepId}: could not record its failure`, e2);
+    }
+  }
+}
+
