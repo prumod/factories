@@ -7,4 +7,4 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [ "${1:-}" = "--" ] && shift
 [ "$#" -gt 0 ] || { echo "usage: $0 -- CMD [ARGS...]" >&2; exit 2; }
 exec docker compose -f "$ROOT/deploy/docker-compose.yml" exec -T factory \
-  python3 -m orchestrator.cli sandbox-exec -- "$@"
+  node dist/src/cli.js sandbox-exec -- "$@"

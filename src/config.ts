@@ -26,8 +26,8 @@ export const DEFINITION_DIR: string = process.env.FACTORY_DEFINITION_DIR || HOME
 export const DATA_DIR: string = process.env.FACTORY_DATA_DIR ?? "/var/lib/factory";
 
 export const DEFINITION_FILES = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages"];
-// "src" is the TypeScript core; orchestrator and adapters are the Python core it replaces (removed at the end of the port).
-export const CORE_FILES = ["src", "orchestrator", "adapters", "schemas"];
+// The TypeScript core (dist/ is built from src/) and what it runs on: the schemas and the locked dependencies.
+export const CORE_FILES = ["src", "schemas", "package.json", "package-lock.json"];
 export const EGRESS_POLICY = "policies/egress.yaml";
 export const REDACTION_POLICY = "policies/redaction.yaml";
 
@@ -55,11 +55,10 @@ export function splitFrontMatter(text: string): [Dict | null, string] {
 }
 
 function walk(dir: string, out: string[]): void {
-  if (dir.includes("__pycache__")) return;
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
     if (e.isDirectory()) walk(p, out);
-    else if (!e.name.endsWith(".pyc") && !dir.includes("__pycache__")) out.push(p);
+    else out.push(p);
   }
 }
 

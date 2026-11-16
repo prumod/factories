@@ -12,6 +12,7 @@ export interface Logger {
   debug(msg: string): void;
   info(msg: string): void;
   warning(msg: string): void;
+  error(msg: string): void;
   /** log.exception: the message and the error's stack. */
   exception(msg: string, err: unknown): void;
 }
@@ -25,6 +26,7 @@ export function getLogger(name: string): Logger {
     debug: (m) => emit("DEBUG", m),
     info: (m) => emit("INFO", m),
     warning: (m) => emit("WARNING", m),
+    error: (m) => emit("ERROR", m),
     exception: (m, e) => emit("ERROR", `${m}\n${e instanceof Error ? (e.stack ?? e.message) : String(e)}`),
   };
 }
