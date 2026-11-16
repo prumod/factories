@@ -3,10 +3,9 @@
 const LEVELS = { DEBUG: 10, INFO: 20, WARNING: 30, ERROR: 40 } as const;
 type Level = keyof typeof LEVELS;
 
-/** FACTORY_LOG_LEVEL (DEBUG, INFO, WARNING, ERROR); default INFO, as cli.py sets it. */
+/** Always INFO, as cli.py sets it. No environment variable: code reads only deployment secrets and paths. */
 function threshold(): number {
-  const v = (process.env.FACTORY_LOG_LEVEL ?? "INFO").toUpperCase();
-  return v in LEVELS ? LEVELS[v as Level] : LEVELS.INFO;
+  return LEVELS.INFO;
 }
 
 export interface Logger {
