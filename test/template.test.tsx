@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { render, run } from "../src/template.js";
-import { ctxWith } from "./fixtures.js";
+import { render } from "../src/template.js";
 
 describe("render", () => {
   it("prints an unordered list, one item per line", () => {
@@ -70,9 +69,4 @@ describe("render", () => {
     expect(out).toBe("# Title\n\n## Rules\n\n- Write tests first\n\n### Notes");
   });
 
-  it("reads the run of the render it belongs to", () => {
-    const template = () => <p>Risk: {String((run.plan as { risk: string }).risk)}</p>;
-    expect(render(template, ctxWith({ plan: { risk: "high" } }))).toBe("Risk: high");
-    expect(render(template, ctxWith({ plan: { risk: "low" } }))).toBe("Risk: low");
-  });
 });

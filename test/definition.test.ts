@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import * as config from "../src/config.js";
 import { issueBranch } from "../src/gitops.js";
-import { MESSAGES, PROMPTS } from "../src/templates.js";
+import { EVENTS } from "../src/templates.js";
 import { runWith } from "./fixtures.js";
 import { AUTOMATION, DEF, copyDefinition, read, tmpPath, validate, write } from "./helpers.js";
 
@@ -122,32 +122,48 @@ describe("definition", () => {
     expect(cfg.issueTrigger("bug-assigned").instruction).toBe("Reproduce the bug first.");
   });
 
-  test("messages and prompts load as templates and render for a run", () => {
+  test("messages/ and prompts/ register one handler per event, and emitting renders it for a run", () => {
     const cfg = config.load(DEF);
-    expect([...cfg.messages.keys()].sort()).toEqual([...MESSAGES].sort());
-    expect([...cfg.prompts.keys()].sort()).toEqual([...PROMPTS].sort());
-    const text = cfg.message("escalated", runWith({ id: "run-1" }), { reason: "timed out" });
+    expect([...cfg.handlers.keys()].sort()).toEqual([...EVENTS].sort());
+    const text = cfg.emit("escalated", runWith({ id: "run-1" }), { reason: "timed out" });
     expect(text).toContain("run-1");
     expect(text).toContain("timed out");
   });
 
-  test("the validator rejects a template that does not compile and a missing template", () => {
+  test("the validator rejects a file that does not compile and an event without a handler", () => {
     const d = copyDefinition();
     write(join(d, "messages", "escalated.tsx"), "export default () => <p>Stopped\n");
     rmSync(join(d, "messages", "rejected.tsx"));
     const r = validate(d);
     expect(r.returncode).toBe(1);
     expect(r.stderr).toMatch(/INVALID messages\/escalated\.tsx: \d+:\d+: /);
-    expect(r.stderr).toContain("missing rejected.tsx");
+    expect(r.stderr).toContain('INVALID no handler for event "rejected"');
   });
 
-  test("the core cannot start without a message or a prompt", () => {
+  test("the core cannot start when an event has no handler", () => {
     const d = copyDefinition();
     rmSync(join(d, "messages", "pr-opened.tsx"));
-    expect(() => config.load(d)).toThrow(/messages\/ lacks: pr-opened.tsx/);
+    expect(() => config.load(d)).toThrow(/no handler for event "pr-opened"/);
     const e = copyDefinition();
     rmSync(join(e, "prompts", "verify.tsx"));
-    expect(() => config.load(e)).toThrow(/prompts\/ lacks: verify.tsx/);
+    expect(() => config.load(e)).toThrow(/no handler for event "verify-prompt"/);
+  });
+
+  test("an event registered twice or an unknown event stops the load", () => {
+    const d = copyDefinition();
+    write(join(d, "messages", "extra.tsx"), 'export default (on) => { on("escalated", () => "again"); on("nope", () => "x"); };\n');
+    expect(() => config.load(d)).toThrow(/messages\/extra\.tsx: event "escalated" already has a handler in messages\/escalated\.tsx/);
+    expect(() => config.load(d)).toThrow(/messages\/extra\.tsx: unknown event "nope"/);
+  });
+
+  test("one file may register several events, under any name", () => {
+    const d = copyDefinition();
+    rmSync(join(d, "messages", "escalated.tsx"));
+    rmSync(join(d, "messages", "rejected.tsx"));
+    write(join(d, "messages", "stops.tsx"), 'export default (on) => { on("escalated", ({ reason }) => `E ${reason}`); on("rejected", ({ reason }) => `R ${reason}`); };\n');
+    const cfg = config.load(d);
+    expect(cfg.emit("escalated", runWith({}), { reason: "x" })).toBe("E x");
+    expect(cfg.emit("rejected", runWith({}), { reason: "y" })).toBe("R y");
   });
 });
 
@@ -157,7 +173,7 @@ describe("definition: gaps the Python tests do not cover", () => {
     const v = config.load(d).version;
     expect(v).toMatch(/^sha256:[0-9a-f]{16}$/);
     expect(config.load(d).version).toBe(v);
-    write(join(d, "messages", "escalated.tsx"), "export default () => <p>Stopped</p>;\n");
+    write(join(d, "messages", "escalated.tsx"), 'export default (on) => on("escalated", () => "Stopped");\n');
     expect(config.load(d).version).not.toBe(v);
   });
 
@@ -211,9 +227,9 @@ describe("definition: gaps the Python tests do not cover", () => {
     expect(() => cfg.issueTrigger("nope")).toThrow();
   });
 
-  test("an unknown message name is an error", () => {
+  test("emitting an unknown event is an error", () => {
     const cfg = config.load(DEF);
-    expect(() => cfg.message("nope" as never, runWith({}), {} as never)).toThrow(/no template messages\/nope.tsx/);
+    expect(() => cfg.emit("nope" as never, runWith({}), {} as never)).toThrow(/no handler for event "nope"/);
   });
 
   test("a template may import only the core's \"factory\" module", () => {
@@ -259,10 +275,12 @@ describe("definition: gaps the Python tests do not cover", () => {
 });
 
 describe("templates", () => {
-  test("the template tables list the messages the factory posts and the prompts of its steps", () => {
-    expect([...MESSAGES].sort()).toEqual(
-      ["deliverable", "escalated", "needs-info", "plan", "plan-approval", "pr-body", "pr-opened", "rejected", "verdict", "work-order"].sort(),
+  test("the event table lists every text the factory needs: its comments, the PR body, SuperPlane texts and step prompts", () => {
+    expect([...EVENTS].sort()).toEqual(
+      [
+        "deliverable", "escalated", "needs-info", "plan", "plan-approval", "pr-body", "pr-opened", "rejected", "verdict", "work-order",
+        "triage-prompt", "plan-prompt", "implement-prompt", "verify-prompt",
+      ].sort(),
     );
-    expect([...PROMPTS]).toEqual(["triage", "plan", "implement", "verify"]);
   });
 });

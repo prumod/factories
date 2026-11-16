@@ -2,7 +2,7 @@
 
 import { stringify } from "yaml";
 import { SANDBOX_HOME } from "./opensandbox.js";
-import { context, setFrontmatter, type Node } from "./template.js";
+import { setFrontmatter, type Node } from "./template.js";
 
 const flat = (children: Node): string =>
   [children]
@@ -26,7 +26,7 @@ export function Frontmatter(props: { data: Record<string, unknown> }): string {
 interface Check {
   name: string;
   result: string;
-  detail?: string;
+  detail?: string | null;
 }
 
 /** What the previous attempt got wrong, in one block. `feedback.source` says who rejected it. */
@@ -43,21 +43,20 @@ function why(feedback: Record<string, any>): string {
   return `The previous attempt failed: ${feedback.reason}`;
 }
 
-/** On a fix attempt: which attempt, and what the last one got wrong. Nothing on the first attempt. */
-export function FixAttempt(): string {
-  const { run, maxFixAttempts } = context();
-  if (run.fix_attempts < 1) return "";
+/** On a fix attempt: which attempt of how many, and what the last one got wrong. Nothing on the first attempt. */
+export function FixAttempt(props: { attempt: number; of: number; feedback: Record<string, any> | null }): string {
+  if (props.attempt < 1) return "";
   return [
-    `## Fix attempt ${run.fix_attempts} of ${maxFixAttempts}`,
-    ...(run.feedback ? [why(run.feedback)] : []),
+    `## Fix attempt ${props.attempt} of ${props.of}`,
+    ...(props.feedback ? [why(props.feedback)] : []),
     "Full feedback: /workspace/.factory/feedback.json",
   ].join("\n\n");
 }
 
 /** The approved plan: summary, numbered steps, the files it touches and its risk. */
-export function Plan(props: { withRiskReason?: boolean }) {
-  const plan = context().run.plan;
-  if (plan === null) return "";
+export function Plan(props: { plan: Record<string, any> | null; withRiskReason?: boolean }) {
+  const plan = props.plan;
+  if (!plan) return "";
   const files: string[] = plan.files ?? [];
   return (
     <>
@@ -77,9 +76,9 @@ export function Plan(props: { withRiskReason?: boolean }) {
 }
 
 /** The verifier's verdict: the verdict line, its summary and one line per check. */
-export function Verdict() {
-  const verdict = context().run.verdict;
-  if (verdict === null) return "";
+export function Verdict(props: { verdict: Record<string, any> | null }) {
+  const verdict = props.verdict;
+  if (!verdict) return "";
   return (
     <>
       <p>
@@ -102,9 +101,9 @@ export function Verdict() {
 const head = (text: string, n: number): string => Array.from(text).slice(0, n).join("");
 const last = (text: string, n: number): string => Array.from(text).slice(-n).join("");
 
-/** The verdict's checks as a Markdown table. A detail's pipes become slashes and long details are cut. */
-export function ChecksTable(): string {
-  const checks = (context().run.verdict?.checks ?? []) as Check[];
+/** A verdict's checks as a Markdown table. A detail's pipes become slashes and long details are cut. */
+export function ChecksTable(props: { checks: Check[] | null | undefined }): string {
+  const checks = props.checks ?? [];
   if (checks.length === 0) return "";
   const rows = checks.map((c) => `| ${c.name} | ${c.result} | ${head(String(c.detail ?? "").replaceAll("|", "/"), 200)} |`);
   return ["| Check | Result | Detail |", "|---|---|---|", ...rows].join("\n");
@@ -169,14 +168,14 @@ export function ProtectedPaths(props: { paths: string[] }) {
   );
 }
 
-/** "Factory run `id`": names this run. */
-export function RunRef(): string {
-  return `Factory run \`${context().run.id}\``;
+/** "Factory run `id`": names a run. */
+export function RunRef(props: { id: string }): string {
+  return `Factory run \`${props.id}\``;
 }
 
-/** "#42": the run's issue, which GitHub turns into a link. */
-export function IssueRef(): string {
-  return `#${context().run.ticket.number}`;
+/** "#42": an issue of the target repo, which GitHub turns into a link. */
+export function IssueRef(props: { number: number }): string {
+  return `#${props.number}`;
 }
 
 /** The command the verifier runs; the agent can run it first. */

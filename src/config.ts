@@ -2,8 +2,8 @@
  * Factory configuration: the Warp Factories v1alpha1 definition files.
  *
  * factory.yaml, agents/<name>/agent.md, automations/<name>/automation.md,
- * runners/<name>.yaml and skills/<name>/SKILL.md, plus our messages/<name>.tsx and
- * prompts/<step>.tsx templates (src/templates.ts). The definition is the only input
+ * runners/<name>.yaml and skills/<name>/SKILL.md, plus our messages/ and prompts/ templates,
+ * which register a handler per event (src/templates.ts). The definition is the only input
  * that carries organization or person data; nothing here overrides it. The engine
  * runs one agent per agentType: FOREMAN for TRIAGE, SPEC for PLAN (the FOREMAN when
  * the definition has no SPEC agent), IMPLEMENT for IMPLEMENT and REVIEW for VERIFY.
@@ -17,7 +17,7 @@ import { parse as parseYaml } from "yaml";
 import type { Run } from "./db.js";
 import { codepointCompare, findCoreDir, globStar, isDir, isFile } from "./paths.js";
 import { render } from "./template.js";
-import { loadTemplates, MESSAGES, PROMPTS, type MessageName, type MessageProps, type PromptName, type PromptProps, type Template } from "./templates.js";
+import { loadHandlers, type EventData, type EventName, type Handler } from "./templates.js";
 
 export type Dict = Record<string, any>;
 
@@ -146,10 +146,8 @@ export class Config {
   automations = new Map<string, Automation>();
   /** by name */
   runners = new Map<string, Dict>();
-  /** by name: messages/<name>.tsx */
-  messages = new Map<string, Template>();
-  /** by step skill: prompts/<step>.tsx */
-  prompts = new Map<string, Template>();
+  /** event -> the handler a messages/ or prompts/ file registered for it */
+  handlers = new Map<EventName, Handler<any>>();
   egressAllow: string[] = [];
 
   constructor(
@@ -187,20 +185,11 @@ export class Config {
     return out;
   }
 
-  /** messages/<name>.tsx rendered for `run`. */
-  message<N extends MessageName>(name: N, run: Run, props: MessageProps[N]): string {
-    return this.renderTemplate(this.messages, `messages/${name}.tsx`, name, run, props);
-  }
-
-  /** prompts/<step>.tsx rendered for `run`: the step's prompt without the core's step protocol. */
-  prompt<S extends PromptName>(step: S, run: Run, props: PromptProps[S]): string {
-    return this.renderTemplate(this.prompts, `prompts/${step}.tsx`, step, run, props);
-  }
-
-  private renderTemplate(from: Map<string, Template>, file: string, name: string, run: Run, props: unknown): string {
-    const template = from.get(name);
-    if (template === undefined) throw new Error(`no template ${file}`);
-    return render(() => template(props), { run, maxFixAttempts: this.limit("max_fix_attempts") });
+  /** Emit `event` for `run` with its data; returns the text its handler renders. */
+  emit<N extends EventName>(event: N, run: Run, data: EventData[N]): string {
+    const handler = this.handlers.get(event);
+    if (handler === undefined) throw new Error(`no handler for event "${event}"`);
+    return render(() => handler({ run, factory: this, ...data }));
   }
 
   /** The issue_assigned trigger of one automation: its filter, and its instruction for the foreman. */
@@ -355,8 +344,9 @@ export function load(root: string | null = null, coreDir: string = HOME): Config
     cfg.automations.set(basename(dirname(path)), { triggers: front.triggers, instruction: body.replace(HTML_COMMENT, "").trim() });
   }
 
-  cfg.messages = loadTemplates(root, "messages", MESSAGES);
-  cfg.prompts = loadTemplates(root, "prompts", PROMPTS);
+  const loaded = loadHandlers(root);
+  if (loaded.errors.length > 0) throw new Error(`templates: ${loaded.errors.join("; ")}`);
+  cfg.handlers = loaded.handlers;
 
   const runnersDir = join(root, "runners");
   for (const path of globStar(runnersDir, dirNames(runnersDir), (n) => n.endsWith(".yaml"))) {

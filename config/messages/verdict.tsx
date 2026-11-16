@@ -1,6 +1,4 @@
-/** The SuperPlane artifact for the verifier's verdict. */
-import { Verdict } from "factory";
+/** The SuperPlane artifact for a new verdict. */
+import { Verdict, type On } from "factory";
 
-export default function VerdictArtifact() {
-  return <Verdict />;
-}
+export default (on: On) => on("verdict", ({ run }) => <Verdict verdict={run.verdict} />);

@@ -16,7 +16,7 @@ import { STATE_AGENT } from "./config.js";
 import type { Ctx, EngineCtx } from "./ctx.js";
 import { now, type Run, type RunFields, type Step } from "./db.js";
 import { getLogger } from "./log.js";
-import type { MessageName, MessageProps } from "./templates.js";
+import type { EventData, EventName } from "./templates.js";
 
 const log = getLogger("factory.engine");
 
@@ -309,11 +309,11 @@ export class Engine<C extends Ctx = Ctx> {
         await this.comment(
           run,
           `${run.id}:deliverable:${run.state_seq}`,
-          this.ctx.cfg.message("deliverable", run, { deliverable: out.deliverable, verification: out.verification }),
+          this.ctx.cfg.emit("deliverable", run, { deliverable: out.deliverable, verification: out.verification }),
         );
         await this.move(run, "PLAN", out.summary);
       } else if (out.decision === "needs_info") {
-        const body = this.ctx.cfg.message("needs-info", run, { questions: out.questions as string[] });
+        const body = this.ctx.cfg.emit("needs-info", run, { questions: out.questions as string[] });
         await this.comment(run, `${run.id}:needs_info:${run.state_seq}`, body);
         await this.notify(run, "NEEDS_INFO", `needs information: ${out.questions[0]}`, String(run.state_seq));
         await this.move(run, "NEEDS_INFO", out.summary, null, { waiting_since: now() });
@@ -396,7 +396,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   async escalate(run: Run, reason: string): Promise<void> {
-    await this.comment(run, `${run.id}:escalated`, this.ctx.cfg.message("escalated", run, { reason }));
+    await this.comment(run, `${run.id}:escalated`, this.ctx.cfg.emit("escalated", run, { reason }));
     await this.notify(run, "ESCALATED", reason);
     await this.killCurrentSandbox(run);
     await this.move(run, "ESCALATED", cut(reason, 1000));
@@ -405,7 +405,7 @@ export class Engine<C extends Ctx = Ctx> {
 
   async finish(run: Run, state: string, reason: string, closeIssue: boolean): Promise<void> {
     if (closeIssue) {
-      await this.comment(run, `${run.id}:rejected`, this.ctx.cfg.message("rejected", run, { reason }));
+      await this.comment(run, `${run.id}:rejected`, this.ctx.cfg.emit("rejected", run, { reason }));
       await this.ctx.intake.close(run.issue_ref, "not_planned");
     }
     await this.killCurrentSandbox(run);
@@ -470,9 +470,9 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  /** Render messages/<name>.tsx for this run, with the fields the step just produced (they are not on `run` yet). */
-  markdown<N extends MessageName>(name: N, run: Run, fields: Partial<Run>, props: MessageProps[N]): string {
-    return this.ctx.cfg.message(name, { ...run, ...fields }, props);
+  /** Emit `event` for this run, with the fields the step just produced (they are not on `run` yet). */
+  markdown<N extends EventName>(event: N, run: Run, fields: Partial<Run>, data: EventData[N]): string {
+    return this.ctx.cfg.emit(event, { ...run, ...fields }, data);
   }
 
   async mirrorArtifact(run: Run, title: string, body: string): Promise<void> {

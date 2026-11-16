@@ -1,6 +1,4 @@
-/** The VERIFY step's prompt: the reviewer's prompt. */
-import type { PromptProps } from "factory";
+/** The VERIFY agent's prompt: its agent.md. */
+import type { On } from "factory";
 
-export default function Verify(props: PromptProps["verify"]) {
-  return <>{props.agentPrompt}</>;
-}
+export default (on: On) => on("verify-prompt", ({ agent }) => <>{agent.prompt}</>);

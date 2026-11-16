@@ -153,7 +153,11 @@ const EXTRA_INVALID: Case[] = [
   { name: "missing egress policy", mutate: (d) => rmSync(join(d, "policies/egress.yaml")), stderr: "missing (the egress policy)" },
   { name: "missing redaction policy", mutate: (d) => rmSync(join(d, "policies/redaction.yaml")), stderr: "missing (the redaction policy)" },
   { name: "policy is not YAML", mutate: (d) => write(join(d, "policies/egress.yaml"), "allow: [unclosed\n"), stderr: "not valid YAML" },
-  { name: "unknown template file", mutate: (d) => write(join(d, "messages/surprise.tsx"), "export default () => 'x';\n"), stderr: "unknown template" },
+  {
+    name: "a file that registers an unknown event",
+    mutate: (d) => write(join(d, "messages/surprise.tsx"), 'export default (on) => on("surprise", () => "x");\n'),
+    stderr: 'INVALID messages/surprise.tsx: unknown event "surprise"',
+  },
   { name: "a Markdown message file", mutate: (d) => write(join(d, "messages/escalated.md"), "Stopped\n"), stderr: "escalated.md: not a template" },
   { name: "a prompt that does not compile", mutate: (d) => write(join(d, "prompts/plan.tsx"), "export default () => <p>\n"), stderr: "INVALID prompts/plan.tsx" },
   {
@@ -246,7 +250,7 @@ describe("validate: further invalid and edge cases", () => {
     rmSync(join(d, "messages/rejected.tsx"));
     const bad = validate(d);
     expect(bad.stdout).toMatch(/\n38 files checked, 1 problems\n$/);
-    expect(bad.stderr).toContain("INVALID messages: missing rejected.tsx");
+    expect(bad.stderr).toContain('INVALID no handler for event "rejected"');
   });
 
 });

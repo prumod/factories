@@ -280,8 +280,7 @@ export async function doTriage(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   await ws.checkout(await freshBase(ws));
   return AgentSandbox.use(ctx, run, step, async (sb) => {
     await sb.loadInputs(ws, { "ticket.json": await ticket(ctx, run) });
-    const instruction = ctx.cfg.issueTrigger(run.automation!).instruction;
-    return sb.claude(ctx.cfg.prompt("triage", run, { agentPrompt: sb.agent.prompt, instruction }));
+    return sb.claude(ctx.cfg.emit("triage-prompt", run, { agent: sb.agent }));
   });
 }
 
@@ -290,7 +289,7 @@ export async function doPlan(ctx: StepCtx, run: Run, step: Step): Promise<Dict> 
   await ws.checkout(await freshBase(ws));
   return AgentSandbox.use(ctx, run, step, async (sb) => {
     await sb.loadInputs(ws, { "ticket.json": await ticket(ctx, run), "deliverable.json": await deliverable(ctx, run) });
-    return sb.claude(ctx.cfg.prompt("plan", run, { agentPrompt: sb.agent.prompt }));
+    return sb.claude(ctx.cfg.emit("plan-prompt", run, { agent: sb.agent }));
   });
 }
 
@@ -317,9 +316,7 @@ export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<D
   let result: Dict = {};
   const bundle = await AgentSandbox.use(ctx, run, step, async (sb): Promise<Buffer | null | "NO_CHANGES"> => {
     await sb.loadInputs(ws, inputs);
-    result = await sb.claude(
-      ctx.cfg.prompt("implement", run, { agentPrompt: sb.agent.prompt, protectedPaths: ctx.cfg.protectedPaths, testCommand: ctx.cfg.testCommand }),
-    );
+    result = await sb.claude(ctx.cfg.emit("implement-prompt", run, { agent: sb.agent }));
     const r = await sb.sh(COMMIT_AND_BUNDLE, {
       STEP_COMMIT_MESSAGE: cut(result.commit_message, 500),
       STEP_START_SHA: start,
@@ -378,7 +375,7 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
       );
       testExit = t.exitCode;
     }
-    const verdict = await sb.claude(ctx.cfg.prompt("verify", run, { agentPrompt: sb.agent.prompt }));
+    const verdict = await sb.claude(ctx.cfg.emit("verify-prompt", run, { agent: sb.agent }));
     const files = new Map<string, string>([["test-command-output.txt", "/workspace/.factory/evidence/test-command-output.txt"]]);
     for (const ev of get(verdict, "evidence", []) as Dict[]) files.set(basename(ev.path), "/workspace/" + ev.path);
     for (const [name, path] of files) {
@@ -423,11 +420,9 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
 /** The PR description: plan, verdict, checks, evidence links and the test output tail; redacted. */
 export function prBody(ctx: StepCtx, run: Run, evidenceBranch: string | null, evidenceNames: string[]): string {
   const testOut = ((run.verdict?.evidence_files ?? []) as string[]).find((p) => p.endsWith("test-command-output.txt"));
-  const body = ctx.cfg.message("pr-body", run, {
-    repo: ctx.cfg.targetRepo,
+  const body = ctx.cfg.emit("pr-body", run, {
     evidenceBranch,
     evidenceNames,
-    coderModel: ctx.cfg.agentForState("IMPLEMENT").model,
     testOutput: testOut && isFile(testOut) ? readFileSync(testOut).toString("utf-8") : "",
   });
   return ctx.redactor.text(body);
@@ -476,7 +471,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     done: false,
   };
   await ctx.db.updateRun(run.id, { pr: info });
-  await ctx.intake.comment(run.issue_ref, `${run.id}:pr`, ctx.redactor.text(ctx.cfg.message("pr-opened", run, { prUrl: pr.html_url })));
+  await ctx.intake.comment(run.issue_ref, `${run.id}:pr`, ctx.redactor.text(ctx.cfg.emit("pr-opened", { ...run, pr: info }, {})));
   if (run.work_order_id) {
     try {
       await ctx.superplane.pullRequest(run.work_order_id, repo, pr.number, pr.html_url, title);
