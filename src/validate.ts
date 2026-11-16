@@ -1,0 +1,364 @@
+/**
+ * Schema-check every file of a factory definition (Warp Factories v1alpha1 layout).
+ *
+ * Usage: node dist/src/validate.js DIR. DIR holds factory.yaml, agents/, automations/,
+ * runners/, skills/ and policies/. The JSON Schemas are the core's (schemas/ in the
+ * core directory). Prints one line per checked file to stdout and every problem to
+ * stderr. Exit 0 when all files are valid, 1 otherwise, 2 on bad usage.
+ */
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Ajv2020, type ErrorObject, type ValidateFunction } from "ajv/dist/2020.js";
+import addFormatsModule, { type FormatsPlugin } from "ajv-formats";
+import { YAMLParseError } from "yaml";
+
+import { FRONT_MATTER, loadYaml, type Dict } from "./config.js";
+import * as messages from "./messages.js";
+import { findCoreDir, globStar, isDir, isFile } from "./paths.js";
+
+// ajv-formats is CommonJS: under NodeNext its default import is the module object.
+const addFormats = (addFormatsModule as unknown as { default: FormatsPlugin }).default;
+const CORE = findCoreDir();
+// The engine runs exactly one FOREMAN (TRIAGE, and PLAN when there is no SPEC agent),
+// IMPLEMENT and REVIEW agent, and at most one SPEC agent (PLAN).
+const REQUIRED_AGENT_TYPES = ["FOREMAN", "IMPLEMENT", "REVIEW"];
+const OPTIONAL_AGENT_TYPES = ["SPEC"];
+// Each engine step follows the repo-wide skill of the same name.
+const STEP_SKILLS = ["triage", "plan", "implement", "verify"];
+
+/** Python's str() of a value that may be None. */
+function py(v: unknown): string {
+  return v === null || v === undefined ? "None" : String(v);
+}
+
+function listDir(base: string): string[] {
+  return isDir(base) ? readdirSync(base) : [];
+}
+
+function newAjv(): Ajv2020 {
+  // strict off: like jsonschema, tolerate keywords the validator does not know.
+  const ajv = new Ajv2020({ allErrors: true, strict: false });
+  addFormats(ajv);
+  return ajv;
+}
+
+function pathSegments(e: ErrorObject): string[] {
+  return e.instancePath
+    .split("/")
+    .slice(1)
+    .map((s) => s.replace(/~1/g, "/").replace(/~0/g, "~"));
+}
+
+function compareSegments(a: string[], b: string[]): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    const nx = /^\d+$/.test(x);
+    const ny = /^\d+$/.test(y);
+    const d = nx && ny ? Number(x) - Number(y) : x < y ? -1 : x > y ? 1 : 0;
+    if (d !== 0) return d;
+  }
+  return a.length - b.length;
+}
+
+function describe(e: ErrorObject): string {
+  const p = e.params as Record<string, unknown>;
+  if (e.keyword === "required") return `'${p.missingProperty}' is a required property`;
+  if (e.keyword === "additionalProperties") return `additional property '${p.additionalProperty}' is not allowed`;
+  return e.message ?? e.keyword;
+}
+
+export type Sink = (line: string) => void;
+
+export class Checker {
+  errors: string[] = [];
+  checked = 0;
+  private schemaCache = new Map<string, Dict>();
+  private validators = new Map<string, ValidateFunction>();
+
+  constructor(
+    readonly root: string,
+    private readonly out: Sink = (l) => void process.stdout.write(l + "\n"),
+    private readonly errOut: Sink = (l) => void process.stderr.write(l + "\n"),
+  ) {}
+
+  err(path: string, msg: string): void {
+    this.errors.push(`${relative(this.root, path)}: ${msg}`);
+  }
+
+  schema(name: string): Dict {
+    let s = this.schemaCache.get(name);
+    if (s === undefined) {
+      s = JSON.parse(readFileSync(join(CORE, "schemas", name), "utf-8")) as Dict;
+      this.schemaCache.set(name, s);
+    }
+    return s;
+  }
+
+  loadYamlFile(path: string): unknown {
+    let text: string;
+    try {
+      text = readFileSync(path, "utf-8");
+    } catch (e) {
+      this.err(path, `cannot read: ${(e as Error).message}`);
+      return null;
+    }
+    let doc: unknown;
+    try {
+      doc = loadYaml(text);
+    } catch (e) {
+      if (!(e instanceof YAMLParseError)) throw e;
+      this.err(path, `not valid YAML: ${e.message}`);
+      return null;
+    }
+    if (doc === null || doc === undefined) this.err(path, "empty document");
+    return doc ?? null;
+  }
+
+  /** [front matter, body] of a Markdown definition file, or [null, null] after an error. */
+  frontMatter(path: string): [Dict | null, string | null] {
+    const text = readFileSync(path, "utf-8");
+    const m = FRONT_MATTER.exec(text);
+    if (!m) {
+      this.err(path, "missing YAML front matter between --- lines");
+      return [null, null];
+    }
+    let front: unknown;
+    try {
+      front = loadYaml(m[1]!);
+    } catch (e) {
+      if (!(e instanceof YAMLParseError)) throw e;
+      this.err(path, `front matter is not valid YAML: ${e.message}`);
+      return [null, null];
+    }
+    if (!m[2]!.trim()) this.err(path, "body is empty");
+    return [(front ?? null) as Dict | null, m[2]!];
+  }
+
+  check(path: string, doc: unknown, schemaName: string): boolean {
+    this.checked += 1;
+    let validate = this.validators.get(schemaName);
+    if (validate === undefined) {
+      try {
+        validate = newAjv().compile(this.schema(schemaName));
+      } catch (e) {
+        this.err(path, `cannot load schema ${schemaName}: ${(e as Error).message}`);
+        return false;
+      }
+      this.validators.set(schemaName, validate);
+    }
+    validate(doc);
+    const problems = [...(validate.errors ?? [])].sort((a, b) => compareSegments(pathSegments(a), pathSegments(b)));
+    for (const p of problems) {
+      const where = pathSegments(p).join("/") || "(root)";
+      this.err(path, `${where}: ${describe(p)} [schema ${schemaName}]`);
+    }
+    if (problems.length === 0) this.out(`ok ${relative(this.root, path)} (${schemaName})`);
+    return problems.length === 0;
+  }
+
+  // ---- core ----
+
+  schemas(): void {
+    const dir = join(CORE, "schemas");
+    const files = globStar(dir, listDir(dir), (n) => n.endsWith(".json"));
+    if (files.length === 0) this.errors.push("schemas/: no schemas found");
+    for (const path of files) {
+      this.checked += 1;
+      try {
+        const ajv = newAjv();
+        const schema = JSON.parse(readFileSync(path, "utf-8")) as Dict;
+        if (!ajv.validateSchema(schema)) throw new Error(ajv.errorsText(ajv.errors));
+        this.out(`ok schemas/${basename(path)} (JSON Schema 2020-12)`);
+      } catch (e) {
+        this.errors.push(`schemas/${basename(path)}: not a valid JSON Schema: ${(e as Error).message}`);
+      }
+    }
+  }
+
+  // ---- definition ----
+
+  factory(): Dict | null {
+    const path = join(this.root, "factory.yaml");
+    if (!isFile(path)) {
+      this.err(path, "missing");
+      return null;
+    }
+    const doc = this.loadYamlFile(path);
+    if (doc === null || !this.check(path, doc, "factory.schema.json")) return null;
+    return doc as Dict;
+  }
+
+  runners(): Set<string> {
+    const names = new Set<string>();
+    const dir = join(this.root, "runners");
+    const files = globStar(dir, listDir(dir), (n) => n.endsWith(".yaml"));
+    if (files.length === 0) this.err(dir, "no runners/<name>.yaml found");
+    for (const path of files) {
+      const doc = this.loadYamlFile(path);
+      if (doc !== null && this.check(path, doc, "runner.schema.json")) names.add(basename(path).slice(0, -".yaml".length));
+    }
+    return names;
+  }
+
+  agents(factory: Dict | null, runners: Set<string>): void {
+    const byType = new Map<string, [string, string | undefined, string][]>();
+    const dir = join(this.root, "agents");
+    const files = globStar(dir, listDir(dir), (n) => isDir(join(dir, n)), "agent.md").filter(isFile);
+    if (files.length === 0) this.err(dir, "no agents/<name>/agent.md found");
+    for (const path of files) {
+      const [front] = this.frontMatter(path);
+      if (front === null || !this.check(path, front, "agent.schema.json")) continue;
+      const name = basename(dirname(path));
+      const defaults: Dict = factory?.agentDefaults ?? {};
+      const runner = front.runner || defaults.runner;
+      if (factory && !runners.has(runner)) this.err(path, `runner '${py(runner)}' has no runners/${py(runner)}.yaml`);
+      const list = byType.get(front.agentType) ?? [];
+      list.push([name, front.model || defaults.model, path]);
+      byType.set(front.agentType, list);
+      this.skills(join(dirname(path), "skills"), false);
+    }
+    for (const t of [...REQUIRED_AGENT_TYPES, ...OPTIONAL_AGENT_TYPES]) {
+      const found = byType.get(t) ?? [];
+      const required = REQUIRED_AGENT_TYPES.includes(t);
+      if (found.length > 1 || (required && found.length === 0)) {
+        this.err(
+          dir,
+          `need ${required ? "exactly" : "at most"} one agent with agentType ${t}, found ${found.length} (${found.map((f) => f[0]).join(", ")})`,
+        );
+      }
+    }
+    const impl = byType.get("IMPLEMENT") ?? [];
+    const review = byType.get("REVIEW") ?? [];
+    if (factory && impl.length === 1 && review.length === 1 && impl[0]![1] === review[0]![1]) {
+      this.err(review[0]![2], `the REVIEW agent must run on a different model from the IMPLEMENT agent (${py(impl[0]![1])})`);
+    }
+  }
+
+  automations(factory: Dict | null): void {
+    const repositories: Dict[] = factory?.repositories ?? [];
+    const repos = new Set(repositories.map((r) => `${r.owner}/${r.name}`));
+    const target = repositories[0] ?? null;
+    const dir = join(this.root, "automations");
+    const files = globStar(dir, listDir(dir), (n) => isDir(join(dir, n)), "automation.md").filter(isFile);
+    if (files.length === 0) this.err(dir, "no automations/<name>/automation.md found");
+    for (const path of files) {
+      const [front] = this.frontMatter(path);
+      if (front === null || !this.check(path, front, "automation.schema.json")) continue;
+      if (front.triggers.length !== 1) {
+        this.err(path, `need exactly one github issue_assigned trigger per automation, found ${front.triggers.length}`);
+      }
+      for (const t of front.triggers) {
+        for (const r of t.filter.repos) {
+          if (factory && !repos.has(r)) this.err(path, `filter repo '${r}' is not in factory.yaml repositories`);
+        }
+        if (target && !t.filter.repos.includes(`${target.owner}/${target.name}`)) {
+          this.err(path, "filter repos must include the target (the first factory.yaml repository)");
+        }
+      }
+    }
+  }
+
+  skills(base: string, required = true): void {
+    const dirs = globStar(base, listDir(base), (n) => isDir(join(base, n)));
+    if (required && dirs.length === 0) this.err(base, "no skills found");
+    for (const d of dirs) {
+      const path = join(d, "SKILL.md");
+      if (!isFile(path)) {
+        this.err(d, "missing SKILL.md");
+        continue;
+      }
+      const [front] = this.frontMatter(path);
+      if (front === null || !this.check(path, front, "skill.schema.json")) continue;
+      if (front.name !== basename(d)) this.err(path, `name '${front.name}' does not match directory '${basename(d)}'`);
+    }
+  }
+
+  policies(): void {
+    const dir = join(this.root, "policies");
+    // shell pattern *.y*ml
+    for (const path of globStar(dir, listDir(dir), (n) => /^.*\.y.*ml$/.test(n))) {
+      const doc = this.loadYamlFile(path);
+      if (doc !== null) this.check(path, doc, "policy.schema.json");
+    }
+    for (const [kind, rel] of [
+      ["egress", "policies/egress.yaml"],
+      ["redaction", "policies/redaction.yaml"],
+    ] as const) {
+      if (!isFile(join(this.root, rel))) this.err(join(this.root, rel), `missing (the ${kind} policy)`);
+    }
+  }
+
+  messages(): void {
+    const base = join(this.root, "messages");
+    const files = new Map<string, string>();
+    for (const p of globStar(base, listDir(base), (n) => n.endsWith(".md"))) files.set(basename(p).slice(0, -3), p);
+    const known = Object.keys(messages.MESSAGES);
+    for (const name of known.filter((n) => !files.has(n)).sort()) {
+      this.err(base, `missing ${name}.md (a message the factory posts)`);
+    }
+    for (const [name, path] of [...files.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
+      if (!Object.hasOwn(messages.MESSAGES, name)) {
+        this.err(path, `unknown message (known: ${known.join(", ")})`);
+        continue;
+      }
+      this.checked += 1;
+      const text = readFileSync(path, "utf-8");
+      const bad = messages.unknownPlaceholders(name, text);
+      if (bad.length > 0) {
+        const allowed = messages.MESSAGES[name]!.map((a) => `'${a}'`).join(", ");
+        this.err(path, `unknown placeholders [${bad.map((b) => `'${b}'`).join(", ")}]; allowed: [${allowed}]`);
+      } else if (!text.trim()) {
+        this.err(path, "empty");
+      } else {
+        this.out(`ok ${relative(this.root, path)} (message)`);
+      }
+    }
+  }
+
+  run(): number {
+    this.schemas();
+    const factory = this.factory();
+    const runners = this.runners();
+    this.agents(factory, runners);
+    this.automations(factory);
+    this.skills(join(this.root, "skills"));
+    for (const name of STEP_SKILLS) {
+      if (!isFile(join(this.root, "skills", name, "SKILL.md"))) {
+        this.err(join(this.root, "skills", name), `missing: every definition needs the '${name}' step skill`);
+      }
+    }
+    this.policies();
+    this.messages();
+    for (const e of this.errors) this.errOut(`INVALID ${e}`);
+    this.out(`${this.checked} files checked, ${this.errors.length} problems`);
+    return this.errors.length > 0 ? 1 : 0;
+  }
+}
+
+export interface Io {
+  out: Sink;
+  err: Sink;
+}
+
+/** The validator's command line: `validate DIR`. Returns the exit code. */
+export function main(argv: string[], io: Io = { out: (l) => void process.stdout.write(l + "\n"), err: (l) => void process.stderr.write(l + "\n") }): number {
+  if (argv.length !== 1 || !isDir(argv[0]!)) {
+    io.err("usage: validate DIR");
+    return 2;
+  }
+  return new Checker(resolve(argv[0]!), io.out, io.err).run();
+}
+
+function isMain(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isMain()) process.exitCode = main(process.argv.slice(2));
