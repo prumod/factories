@@ -1,6 +1,6 @@
 # Port the core from Python to TypeScript
 
-Status: plan, not started. Read it, change it, then approve it before any porting begins.
+Status: done. Stages 0 to 6 are complete; acceptance passed on the TypeScript core and the Python code is deleted.
 
 ## Goal and rules
 

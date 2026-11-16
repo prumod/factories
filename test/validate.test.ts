@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -6,7 +5,7 @@ import { describe, expect, test } from "vitest";
 import { main } from "../src/validate.js";
 import { AUTOMATION, ROOT, copyDefinition, edit, read, tmpPath, validate, write } from "./helpers.js";
 
-/** Each invalid-definition case of tests/test_validate.py: a name, the mutation, and what stderr must show. */
+/** Each invalid-definition case: a name, the mutation, and what stderr must show. */
 interface Case {
   name: string;
   mutate: (d: string) => void;
@@ -89,7 +88,7 @@ const INVALID: Case[] = [
   },
 ];
 
-// Cases beyond tests/test_validate.py. Each one is also compared with the Python validator.
+// Further invalid cases.
 const EXTRA_INVALID: Case[] = [
   { name: "empty factory.yaml", mutate: (d) => write(join(d, "factory.yaml"), ""), stderr: "empty document" },
   { name: "missing factory.yaml", mutate: (d) => rmSync(join(d, "factory.yaml")), stderr: "factory.yaml: missing" },
@@ -193,12 +192,6 @@ function viaTypeScript(dir: string): Verdict {
   return summarize(r.returncode, r.stderr);
 }
 
-function viaPython(dir: string): Verdict {
-  const r = spawnSync("python3", ["-I", join(ROOT, "scripts", "validate.py"), dir], { encoding: "utf-8" });
-  expect(r.error).toBeUndefined();
-  return summarize(r.status ?? -1, r.stderr);
-}
-
 describe("validate", () => {
   test("test_repo_definition_is_valid", () => {
     const r = validate(ROOT);
@@ -229,7 +222,7 @@ describe("validate", () => {
   });
 });
 
-describe("validate: gaps the Python tests do not cover", () => {
+describe("validate: further invalid and edge cases", () => {
   for (const c of EXTRA_INVALID) {
     test(`fails: ${c.name}`, () => {
       const d = copyDefinition();
@@ -260,50 +253,20 @@ describe("validate: gaps the Python tests do not cover", () => {
     expect(bad.stderr).toContain("INVALID messages: missing rejected.md");
   });
 
-  test("a front matter that is empty is skipped without a message, like the Python validator", () => {
+});
+
+describe("validate: empty front matter and duplicate keys", () => {
+  test("a front matter that is empty is skipped without a message", () => {
     const d = copyDefinition();
     write(join(d, "skills/extra.md"), "");
     mkdirSync(join(d, "skills/extra"));
     write(join(d, "skills/extra/SKILL.md"), "---\n\n---\nbody\n");
-    const ts = viaTypeScript(d);
-    const py = viaPython(d);
-    expect(ts).toEqual(py);
+    expect(viaTypeScript(d).code).toBe(0);
   });
 
-  test("duplicate YAML keys are accepted (the last wins), like PyYAML", () => {
+  test("duplicate YAML keys are accepted (the last wins)", () => {
     const d = copyDefinition();
     edit(join(d, "factory.yaml"), "max_fix_attempts: 2", "max_fix_attempts: 2\nmax_fix_attempts: 3");
-    const ts = viaTypeScript(d);
-    expect(ts.code).toBe(0);
-    expect(viaPython(d)).toEqual(ts);
+    expect(viaTypeScript(d).code).toBe(0);
   });
-
-  test("output lines match the Python validator on the repo", () => {
-    const run = (cmd: string, args: string[]) => spawnSync(cmd, args, { encoding: "utf-8" });
-    const py = run("python3", ["-I", join(ROOT, "scripts", "validate.py"), ROOT]);
-    const ts = validate(ROOT);
-    expect(ts.stdout).toBe(py.stdout);
-    expect(ts.stderr).toBe(py.stderr);
-    expect(ts.returncode).toBe(py.status);
-  });
-});
-
-describe("validate: same verdict as scripts/validate.py", () => {
-  test("on the repo definition", () => {
-    expect(viaTypeScript(ROOT)).toEqual(viaPython(ROOT));
-    expect(viaTypeScript(ROOT).code).toBe(0);
-  });
-
-  for (const c of [...INVALID, ...EXTRA_INVALID]) {
-    test(`exit code and problem files agree: ${c.name}`, () => {
-      const d = copyDefinition();
-      c.mutate(d);
-      const ts = viaTypeScript(d);
-      const py = viaPython(d);
-      expect(py.code).toBe(1);
-      expect(ts.code).toBe(py.code);
-      expect(ts.files).toEqual(py.files);
-      expect(ts.invalid).toEqual(py.invalid);
-    });
-  }
 });

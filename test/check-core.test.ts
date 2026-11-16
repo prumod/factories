@@ -16,7 +16,7 @@ let dir: string;
 /** A copy of the repo's core and definition in its own git repository, so a planted file never touches the real checkout. */
 beforeEach(() => {
   dir = tmpPath();
-  for (const name of COPY) if (existsSync(join(ROOT, name))) cpSync(join(ROOT, name), join(dir, name), { recursive: true });
+  for (const name of COPY) if (existsSync(join(ROOT, name))) cpSync(join(ROOT, name), join(dir, name), { recursive: true, filter: (src) => !src.startsWith(join(ROOT, "deploy", "data")) });
   symlinkSync(join(ROOT, "node_modules"), join(dir, "node_modules"));
   spawnSync("git", ["init", "--quiet"], { cwd: dir });
 });
