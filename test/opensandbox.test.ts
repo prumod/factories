@@ -1,0 +1,182 @@
+/** The OpenSandbox client (src/opensandbox.ts) against a local fake of the lifecycle and execd APIs. */
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+
+import { load } from "../src/config.js";
+import type { CreateSandbox } from "../src/ctx.js";
+import { OpenSandbox, SANDBOX_HOME, SANDBOX_PATH, SandboxError, sandboxSpec, TOOLS_DIR } from "../src/opensandbox.js";
+import { HttpFake, json } from "./httpfake.js";
+
+const KEY = "os-key-1";
+const PROXY = "/proxy/sb-1/44772";
+
+function opts(over: Partial<CreateSandbox> = {}): CreateSandbox {
+  return {
+    image: "img:1",
+    env: { A: "1" },
+    metadata: { factory: "1", "factory-run": "r" },
+    egressAllow: ["github.com", "registry.example"],
+    cpu: "2",
+    memory: "4Gi",
+    timeoutS: 30.7,
+    uid: 1000,
+    gid: 1001,
+    home: SANDBOX_HOME,
+    ...over,
+  };
+}
+
+let fake: HttpFake;
+let client: OpenSandbox;
+const slept: number[] = [];
+
+function sse(events: Array<Record<string, unknown> | string>): string {
+  return events.map((e) => (typeof e === "string" ? e : `data: ${JSON.stringify(e)}`)).join("\n\n") + "\n";
+}
+
+beforeEach(async () => {
+  slept.length = 0;
+  fake = await new HttpFake().start();
+  // The endpoint names a host only the server knows; the client must keep its own base URL.
+  fake.on("GET", /^\/v1\/sandboxes\/sb-1\/endpoints\/44772$/, (_r, res) => json(res, 200, { endpoint: `opensandbox-internal:8090${PROXY}`, headers: { "X-Execd": "e" } }));
+  client = new OpenSandbox(fake.url + "/", KEY, { sleep: async (ms) => void slept.push(ms), readyTimeoutS: 5 });
+});
+
+afterEach(async () => {
+  await fake.stop();
+});
+
+describe("the sandbox spec", () => {
+  test("deny by default; egress is the runner's allowlist (core policy + runner hosts); the sandbox user owns its dirs", () => {
+    const cfg = load();
+    const spec = cfg.runner(cfg.defaultRunner);
+    const body = sandboxSpec(opts({ egressAllow: spec.egress, image: spec.image, cpu: spec.cpu, memory: spec.memory }));
+    expect(body.networkPolicy).toEqual({ defaultAction: "deny", egress: spec.egress.map((h) => ({ action: "allow", target: h })) });
+    for (const h of cfg.egressAllow) expect(spec.egress).toContain(h);
+    for (const h of cfg.runners.get(cfg.defaultRunner)!.egress ?? []) expect(spec.egress).toContain(h);
+    expect(new Set(spec.egress).size).toBe(spec.egress.length);
+    expect(body.entrypoint).toEqual(["sh", "-c", `mkdir -p /workspace ${SANDBOX_HOME} && chown 1000:1001 /workspace ${SANDBOX_HOME} || true; exec tail -f /dev/null`]);
+    expect(body.timeout).toBe(60); // at least a minute
+    expect(body.env).toEqual({ PATH: SANDBOX_PATH, HOME: SANDBOX_HOME, A: "1" });
+    expect(body).not.toHaveProperty("volumes");
+    expect(JSON.stringify(body)).not.toMatch(/GITHUB|ANTHROPIC/);
+  });
+
+  test("the tools volume is mounted read-only", () => {
+    expect(sandboxSpec(opts({ timeoutS: 900 }), "tools-pvc")).toMatchObject({
+      timeout: 900,
+      volumes: [{ name: "factory-tools", mountPath: TOOLS_DIR, readOnly: true, pvc: { claimName: "tools-pvc", createIfNotExists: false } }],
+    });
+  });
+});
+
+describe("lifecycle", () => {
+  test("create posts the spec with the API key, waits for Running and for execd", async () => {
+    let polls = 0;
+    let pings = 0;
+    fake.on("POST", /^\/v1\/sandboxes$/, (_r, res) => json(res, 202, { id: "sb-1" }));
+    fake.on("GET", /^\/v1\/sandboxes\/sb-1$/, (_r, res) => json(res, 200, { status: { state: ++polls < 3 ? "Pending" : "Running" } }));
+    fake.on("GET", new RegExp(`^${PROXY}/ping$`), (_r, res) => void res.writeHead(++pings < 2 ? 503 : 200).end());
+    expect(await client.create(opts())).toBe("sb-1");
+    const post = fake.seen.find((s) => s.method === "POST")!;
+    expect(post.headers["open-sandbox-api-key"]).toBe(KEY);
+    expect(JSON.parse(post.body.toString())).toEqual(sandboxSpec(opts()));
+    expect(polls).toBe(3);
+    expect(pings).toBe(2);
+    expect(slept).toEqual([2000, 2000, 2000]);
+    const ep = fake.seen.find((s) => s.path.includes("/endpoints/"))!;
+    expect(ep.query.get("use_server_proxy")).toBe("true");
+    expect(fake.seen.find((s) => s.path.endsWith("/ping"))!.headers["x-execd"]).toBe("e");
+  });
+
+  test("create fails on an HTTP error or a failed sandbox", async () => {
+    fake.on("POST", /^\/v1\/sandboxes$/, (_r, res) => void res.writeHead(500).end("x".repeat(600)));
+    await expect(client.create(opts())).rejects.toThrow(`create sandbox: HTTP 500: ${"x".repeat(500)}`);
+    fake.on("POST", /^\/v1\/sandboxes$/, (_r, res) => json(res, 201, { id: "sb-1" }));
+    fake.on("GET", /^\/v1\/sandboxes\/sb-1$/, (_r, res) => json(res, 200, { status: { state: "Failed", reason: "ImagePull", message: "no such image" } }));
+    await expect(client.create(opts())).rejects.toThrow("sandbox sb-1 Failed: ImagePull no such image");
+  });
+
+  test("a sandbox that never runs times out", async () => {
+    fake.on("GET", /^\/v1\/sandboxes\/sb-1$/, (_r, res) => json(res, 200, { status: { state: "Pending" } }));
+    const quick = new OpenSandbox(fake.url, KEY, { sleep: () => new Promise((r) => setTimeout(r, 5)), readyTimeoutS: 0.05 });
+    await expect(quick.waitRunning("sb-1")).rejects.toThrow(/^sandbox sb-1 not running after 0.05s \(state Pending\)$/);
+  });
+
+  test("list follows pagination; delete tolerates 404 and errors", async () => {
+    fake.on("GET", /^\/v1\/sandboxes$/, (r, res) =>
+      json(res, 200, r.query.get("page") === "1" ? { items: [{ id: "a" }], pagination: { hasNextPage: true } } : { items: [{ id: "b", metadata: { factory: "1" } }] }),
+    );
+    expect(await client.list()).toEqual([{ id: "a" }, { id: "b", metadata: { factory: "1" } }]);
+    expect(fake.seen.map((s) => s.query.get("pageSize"))).toEqual(["100", "100"]);
+    fake.on("DELETE", /^\/v1\/sandboxes\/.+$/, (r, res) => void res.writeHead(r.path.endsWith("gone") ? 404 : 500).end());
+    await client.delete("gone");
+    await client.delete("boom"); // logged, not thrown
+    await new OpenSandbox("http://127.0.0.1:1", KEY).delete("x"); // connection refused: logged, not thrown
+    fake.on("GET", /^\/v1\/sandboxes$/, (_r, res) => void res.writeHead(503).end());
+    await expect(client.list()).rejects.toThrow("list sandboxes: HTTP 503");
+  });
+});
+
+describe("execd", () => {
+  test("run streams stdout and stderr and takes the exit code from the error or completion event", async () => {
+    const bodies: any[] = [];
+    let n = 0;
+    const streams = [
+      sse([{ type: "init" }, { type: "stdout", text: "hel" }, { type: "stdout", text: "lo\n" }, "data: ping", "", { type: "stderr", text: "warn\n" }, { type: "error", error: { ename: "CommandExecError", evalue: "3" } }, { type: "execution_complete", exit_code: 0 }]),
+      sse([{ type: "stdout", text: "ok" }, { type: "execution_complete" }]),
+      sse([{ type: "error", error: { exit_code: 7 } }]),
+      sse([{ type: "error", error: { ename: "Timeout", evalue: "took too long" } }]),
+      sse([{ type: "stdout", text: "x" }]),
+    ];
+    fake.on("POST", new RegExp(`^${PROXY}/command$`), (r, res) => {
+      bodies.push({ ...JSON.parse(r.body.toString()), execd: r.headers["x-execd"] });
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      // Split the stream at awkward places: a line arrives in pieces.
+      const s = streams[n++]!;
+      res.write(s.slice(0, 7));
+      setTimeout(() => res.end(s.slice(7)), 5);
+    });
+    expect(await client.run("sb-1", "echo hi", { uid: 1000, gid: 1000, envs: { K: "v" }, timeoutS: 9 })).toEqual({ exitCode: 3, stdout: "hello\n", stderr: "warn\n" });
+    expect(bodies[0]).toEqual({ command: "echo hi", cwd: "/workspace", background: false, timeout: 9000, uid: 1000, gid: 1000, envs: { K: "v" }, execd: "e" });
+    expect(await client.run("sb-1", "x", { uid: 1, gid: 1 })).toEqual({ exitCode: 0, stdout: "ok", stderr: "" });
+    expect(bodies[1]).toMatchObject({ timeout: 600000, envs: {} });
+    expect((await client.run("sb-1", "x", { uid: 1, gid: 1 })).exitCode).toBe(7);
+    expect(await client.run("sb-1", "x", { uid: 1, gid: 1 })).toEqual({ exitCode: 127, stdout: "", stderr: "Timeout: took too long\n" });
+    await expect(client.run("sb-1", "x", { uid: 1, gid: 1 })).rejects.toThrow("command stream ended without completion event");
+  });
+
+  test("run and the execd endpoint report HTTP errors", async () => {
+    fake.on("POST", new RegExp(`^${PROXY}/command$`), (_r, res) => void res.writeHead(400).end("bad"));
+    await expect(client.run("sb-1", "x", { uid: 1, gid: 1 })).rejects.toThrow("run command: HTTP 400: bad");
+    fake.on("GET", /^\/v1\/sandboxes\/sb-1\/endpoints\/44772$/, (_r, res) => void res.writeHead(404).end("no sandbox"));
+    await expect(client.run("sb-1", "x", { uid: 1, gid: 1 })).rejects.toThrow("execd endpoint for sb-1: HTTP 404: no sandbox");
+  });
+
+  test("upload sends metadata and file as multipart; download returns bytes or null", async () => {
+    let form: FormData | null = null;
+    fake.on("POST", new RegExp(`^${PROXY}/files/upload$`), async (r, res) => {
+      form = await new Response(r.body, { headers: { "content-type": String(r.headers["content-type"]) } }).formData();
+      res.writeHead(200).end();
+    });
+    const data = Buffer.from([0, 1, 2, 255]);
+    await client.upload("sb-1", "/workspace/in.tgz", data);
+    const meta = form!.get("metadata") as File;
+    expect(meta.name).toBe("metadata");
+    expect(meta.type).toBe("application/json");
+    expect(JSON.parse(await meta.text())).toEqual({ path: "/workspace/in.tgz", mode: 644 });
+    const file = form!.get("file") as File;
+    expect(Buffer.from(await file.arrayBuffer())).toEqual(data);
+    fake.on("POST", new RegExp(`^${PROXY}/files/upload$`), (_r, res) => void res.writeHead(500).end("disk full"));
+    await expect(client.upload("sb-1", "/p", data)).rejects.toThrow("upload /p: HTTP 500: disk full");
+
+    fake.on("GET", new RegExp(`^${PROXY}/files/download$`), (r, res) => {
+      const p = r.query.get("path");
+      if (p === "/there") res.writeHead(200).end(data);
+      else if (p === "/missing") res.writeHead(404).end();
+      else res.writeHead(500).end("oops");
+    });
+    expect(await client.download("sb-1", "/there")).toEqual(data);
+    expect(await client.download("sb-1", "/missing")).toBeNull();
+    await expect(client.download("sb-1", "/err")).rejects.toThrow("download /err: HTTP 500: oops");
+  });
+});

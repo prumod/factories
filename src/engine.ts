@@ -13,7 +13,7 @@ import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
 
 import type { Ticket } from "./adapters/intake.js";
 import { STATE_AGENT } from "./config.js";
-import type { EngineCtx } from "./ctx.js";
+import type { Ctx, EngineCtx } from "./ctx.js";
 import { now, type Run, type RunFields, type Step } from "./db.js";
 import { getLogger } from "./log.js";
 
@@ -47,13 +47,13 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-export class Engine {
+export class Engine<C extends Ctx = Ctx> {
   lastIntake = 0;
   readonly validateTicket: ValidateFunction;
   /** Step executions started by this engine and not yet finished. */
   readonly inflight = new Set<Promise<void>>();
 
-  constructor(readonly ctx: EngineCtx) {
+  constructor(readonly ctx: EngineCtx<C>) {
     const schema = JSON.parse(readFileSync(ctx.cfg.schemaPath("ticket.schema.json"), "utf-8"));
     // Like jsonschema.validate: strict off, and "format" is an annotation, not an assertion.
     this.validateTicket = new Ajv2020({ strict: false, validateFormats: false }).compile(schema);
