@@ -5,13 +5,14 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import * as config from "../src/config.js";
 import { issueBranch } from "../src/gitops.js";
-import * as messages from "../src/messages.js";
-import { AUTOMATION, ROOT, copyDefinition, read, tmpPath, validate, write } from "./helpers.js";
+import { MESSAGES, PROMPTS } from "../src/templates.js";
+import { runWith } from "./fixtures.js";
+import { AUTOMATION, DEF, copyDefinition, read, tmpPath, validate, write } from "./helpers.js";
 
 /** A copy of this repo's definition rewritten for another organization. */
 function otherOrg(tmp: string): string {
   const d = copyDefinition(tmp);
-  const cfg = config.load(ROOT);
+  const cfg = config.load(DEF);
   const flt = cfg.issueTriggers()[0]!.filter;
   const [owner, name] = cfg.targetRepo.split("/");
   const f = join(d, "factory.yaml");
@@ -29,7 +30,7 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe("definition", () => {
   test("test_states_map_to_agents_by_agent_type", () => {
-    const cfg = config.load(ROOT);
+    const cfg = config.load(DEF);
     const byState: Record<string, string> = {};
     for (const s of Object.keys(config.STATE_AGENT)) byState[s] = cfg.agentForState(s).agentType;
     expect(byState).toEqual({ TRIAGE: "FOREMAN", PLAN: "FOREMAN", IMPLEMENT: "IMPLEMENT", VERIFY: "REVIEW" });
@@ -51,7 +52,7 @@ describe("definition", () => {
   });
 
   test("test_agent_prompt_is_the_body_without_license_comments", () => {
-    const cfg = config.load(ROOT);
+    const cfg = config.load(DEF);
     const p = cfg.agentForState("TRIAGE").prompt;
     expect(p.startsWith("# Foreman")).toBe(true);
     expect(p).not.toContain("<!--");
@@ -59,14 +60,14 @@ describe("definition", () => {
   });
 
   test("test_runner_maps_to_a_sandbox_spec", () => {
-    const cfg = config.load(ROOT);
+    const cfg = config.load(DEF);
     const spec = cfg.runner(cfg.agentForState("IMPLEMENT").runner);
     expect(new Set(Object.keys(spec))).toEqual(new Set(["image", "cpu", "memory", "setup", "egress"]));
     expect(spec.memory.endsWith("Gi")).toBe(true);
   });
 
   test("test_sandbox_egress_is_core_hosts_plus_runner_hosts", () => {
-    const cfg = config.load(ROOT);
+    const cfg = config.load(DEF);
     const egress = cfg.runner(cfg.defaultRunner).egress;
     expect(egress.slice(0, cfg.egressAllow.length)).toEqual(cfg.egressAllow);
     const extra = new Set(egress.filter((h) => !cfg.egressAllow.includes(h)));
@@ -75,7 +76,7 @@ describe("definition", () => {
   });
 
   test("test_trigger_is_issue_assigned_with_three_filters", () => {
-    const cfg = config.load(ROOT);
+    const cfg = config.load(DEF);
     const t = cfg.issueTriggers()[0]!;
     expect(new Set(Object.keys(t.filter))).toEqual(new Set(["repos", "assignees", "labels"]));
     expect(t.filter.repos).toContain(cfg.targetRepo);
@@ -89,14 +90,14 @@ describe("definition", () => {
     expect(cfg.issueTriggers()[0]!.filter).toEqual({ repos: ["acme/api"], assignees: ["acme-bot"], labels: ["factory:Acme"] });
     expect(cfg.runner(cfg.defaultRunner).image).toBe("acme/agent:1");
     expect(cfg.definitionDir).toBe(tmp);
-    expect(cfg.version).not.toBe(config.load(ROOT).version);
+    expect(cfg.version).not.toBe(config.load(DEF).version);
   });
 
   test("test_environment_does_not_change_definition_data", () => {
-    const before = config.load(ROOT);
+    const before = config.load(DEF);
     vi.stubEnv("FACTORY_TARGET_REPO", "acme/other");
     vi.stubEnv("FACTORY_TRIGGER_LABEL", "go");
-    const after = config.load(ROOT);
+    const after = config.load(DEF);
     expect([after.targetRepo, after.issueTriggers()]).toEqual([before.targetRepo, before.issueTriggers()]);
   });
 
@@ -121,29 +122,32 @@ describe("definition", () => {
     expect(cfg.issueTrigger("bug-assigned").instruction).toBe("Reproduce the bug first.");
   });
 
-  test("test_messages_load_and_fill_placeholders", () => {
-    const cfg = config.load(ROOT);
-    expect(new Set(cfg.messages.keys())).toEqual(new Set(Object.keys(messages.MESSAGES)));
-    const text = cfg.message("escalated", { run_id: "run-1", reason: "timed out" });
+  test("messages and prompts load as templates and render for a run", () => {
+    const cfg = config.load(DEF);
+    expect([...cfg.messages.keys()].sort()).toEqual([...MESSAGES].sort());
+    expect([...cfg.prompts.keys()].sort()).toEqual([...PROMPTS].sort());
+    const text = cfg.message("escalated", runWith({ id: "run-1" }), { reason: "timed out" });
     expect(text).toContain("run-1");
     expect(text).toContain("timed out");
-    expect(text).not.toContain("{{");
   });
 
-  test("test_validator_rejects_unknown_placeholder_and_missing_message", () => {
+  test("the validator rejects a template that does not compile and a missing template", () => {
     const d = copyDefinition();
-    write(join(d, "messages", "escalated.md"), "Stopped {{nope}}\n");
-    rmSync(join(d, "messages", "rejected.md"));
+    write(join(d, "messages", "escalated.tsx"), "export default () => <p>Stopped\n");
+    rmSync(join(d, "messages", "rejected.tsx"));
     const r = validate(d);
     expect(r.returncode).toBe(1);
-    expect(r.stderr).toContain("unknown placeholders ['nope']");
-    expect(r.stderr).toContain("missing rejected.md");
+    expect(r.stderr).toMatch(/INVALID messages\/escalated\.tsx: \d+:\d+: /);
+    expect(r.stderr).toContain("missing rejected.tsx");
   });
 
-  test("test_core_cannot_start_without_a_message", () => {
+  test("the core cannot start without a message or a prompt", () => {
     const d = copyDefinition();
-    rmSync(join(d, "messages", "pr-opened.md"));
-    expect(() => config.load(d)).toThrow(/pr-opened/);
+    rmSync(join(d, "messages", "pr-opened.tsx"));
+    expect(() => config.load(d)).toThrow(/messages\/ lacks: pr-opened.tsx/);
+    const e = copyDefinition();
+    rmSync(join(e, "prompts", "verify.tsx"));
+    expect(() => config.load(e)).toThrow(/prompts\/ lacks: verify.tsx/);
   });
 });
 
@@ -153,12 +157,12 @@ describe("definition: gaps the Python tests do not cover", () => {
     const v = config.load(d).version;
     expect(v).toMatch(/^sha256:[0-9a-f]{16}$/);
     expect(config.load(d).version).toBe(v);
-    write(join(d, "messages", "escalated.md"), "Stopped {{reason}}\n");
+    write(join(d, "messages", "escalated.tsx"), "export default () => <p>Stopped</p>;\n");
     expect(config.load(d).version).not.toBe(v);
   });
 
   test("scalar settings come from factory.yaml", () => {
-    const cfg = config.load(ROOT);
+    const cfg = config.load(DEF);
     expect(cfg.name).toBe("github-assigned-issue");
     expect(cfg.description).toBe(cfg.description.trim());
     expect(cfg.baseBranch).toBe("main");
@@ -174,9 +178,9 @@ describe("definition: gaps the Python tests do not cover", () => {
   });
 
   test("path helpers join the core and definition directories", () => {
-    const cfg = config.load(ROOT);
+    const cfg = config.load(DEF);
     expect(cfg.schemaPath("factory.schema.json")).toBe(join(cfg.coreDir, "schemas", "factory.schema.json"));
-    expect(cfg.definitionPath("factory.yaml")).toBe(join(ROOT, "factory.yaml"));
+    expect(cfg.definitionPath("factory.yaml")).toBe(join(DEF, "factory.yaml"));
   });
 
   test("two agents of one type make the agent lookup fail", () => {
@@ -203,26 +207,25 @@ describe("definition: gaps the Python tests do not cover", () => {
   });
 
   test("an unknown automation has no issue trigger", () => {
-    const cfg = config.load(ROOT);
+    const cfg = config.load(DEF);
     expect(() => cfg.issueTrigger("nope")).toThrow();
   });
 
   test("an unknown message name is an error", () => {
-    const cfg = config.load(ROOT);
-    expect(() => cfg.message("nope")).toThrow();
+    const cfg = config.load(DEF);
+    expect(() => cfg.message("nope" as never, runWith({}), {} as never)).toThrow(/no template messages\/nope.tsx/);
   });
 
-  test("a message that uses an unknown placeholder cannot be rendered", () => {
+  test("a template may import only the core's \"factory\" module", () => {
     const d = copyDefinition();
-    write(join(d, "messages", "escalated.md"), "Stopped {{nope}}\n");
-    expect(() => config.load(d).message("escalated", { run_id: "r", reason: "x" })).toThrow(/unknown placeholders: nope/);
+    write(join(d, "messages", "escalated.tsx"), 'import { readFileSync } from "node:fs";\nexport default () => String(readFileSync);\n');
+    expect(() => config.load(d)).toThrow(/escalated\.tsx/);
   });
 
-  test("HTML comments in messages and automations are stripped", () => {
+  test("a template needs a default export function", () => {
     const d = copyDefinition();
-    write(join(d, "messages", "escalated.md"), "<!-- license -->\nStopped {{run_id}}\n");
-    const cfg = config.load(d);
-    expect(cfg.messages.get("escalated")).toBe("Stopped {{run_id}}");
+    write(join(d, "prompts", "plan.tsx"), "export const Plan = () => <p>x</p>;\n");
+    expect(() => config.load(d)).toThrow(/plan\.tsx: has no default export function/);
   });
 
   test("env reads the environment and fails when a variable has no value", () => {
@@ -243,7 +246,7 @@ describe("definition: gaps the Python tests do not cover", () => {
     mkdirSync(join(d, "agents", ".hidden"));
     write(join(d, "agents", ".hidden", "agent.md"), "---\nagentType: SPEC\n---\nx\n");
     const cfg = config.load(d);
-    expect([...cfg.agents.keys()].sort()).toEqual(readdirSync(join(ROOT, "agents")).sort());
+    expect([...cfg.agents.keys()].sort()).toEqual(readdirSync(join(DEF, "agents")).sort());
   });
 
   test("renaming the runner file removes the runner from the loaded definition", () => {
@@ -255,26 +258,11 @@ describe("definition: gaps the Python tests do not cover", () => {
   });
 });
 
-describe("messages", () => {
-  test("every message offers its own placeholders and renders them with spaces inside the braces", () => {
-    expect(messages.unknownPlaceholders("rejected", "{{ run_id }} {{reason}}")).toEqual([]);
-    expect(messages.render("rejected", " {{ run_id }}: {{reason}} \n", { run_id: "r1", reason: "no" })).toBe("r1: no");
-  });
-
-  test("unknownPlaceholders lists each unknown name once, sorted", () => {
-    expect(messages.unknownPlaceholders("rejected", "{{b}} {{a}} {{b}} {{run_id}}")).toEqual(["a", "b"]);
-  });
-
-  test("render stringifies values and fails on a missing value or an unknown message", () => {
-    expect(messages.render("pr-opened", "{{run_id}} {{pr_url}}", { run_id: 7, pr_url: "u" })).toBe("7 u");
-    expect(() => messages.render("pr-opened", "{{run_id}} {{pr_url}}", { run_id: 7 })).toThrow(/pr_url/);
-    expect(() => messages.render("nope", "x", {})).toThrow(/unknown message/);
-    expect(() => messages.unknownPlaceholders("constructor", "x")).toThrow(/unknown message/);
-  });
-
-  test("the message table is the list of messages the factory posts", () => {
-    expect(Object.keys(messages.MESSAGES).sort()).toEqual(
-      ["deliverable", "escalated", "needs-info", "plan-approval", "pr-opened", "rejected", "triage-task"].sort(),
+describe("templates", () => {
+  test("the template tables list the messages the factory posts and the prompts of its steps", () => {
+    expect([...MESSAGES].sort()).toEqual(
+      ["deliverable", "escalated", "needs-info", "plan", "plan-approval", "pr-body", "pr-opened", "rejected", "verdict", "work-order"].sort(),
     );
+    expect([...PROMPTS]).toEqual(["triage", "plan", "implement", "verify"]);
   });
 });

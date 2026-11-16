@@ -287,7 +287,7 @@ describe("advance", () => {
   const ago = (ms: number) => new Date(Date.now() - ms);
 
   test("a state older than its timeout escalates; RECEIVED never times out", async () => {
-    const { eng, calls } = spyEngine({ openRuns: async () => [] });
+    const { eng, calls } = spyEngine({ openRuns: async () => [], downtimeS: async () => 0 });
     const limit = eng.ctx.cfg.timeoutS("TRIAGE");
     await eng.advance(runRow({ state: "TRIAGE", state_entered_at: ago(limit * 1000 + 1000) }));
     expect(calls.escalations).toEqual([`TRIAGE timed out after ${limit / 60} minutes`]);
@@ -296,6 +296,34 @@ describe("advance", () => {
     await eng.advance(runRow({ state: "RECEIVED", state_entered_at: ago(eng.ctx.cfg.timeoutS("RECEIVED") * 1000 + 1000) }));
     expect(calls.escalations).toHaveLength(2);
     expect(calls.moves.map((m) => m[0])).toEqual(["TRIAGE"]);
+  });
+
+  test("time the factory was not running does not count toward the run's age in its state", async () => {
+    const limit = 15 * 60;
+    const entered = ago((10 * 60 + 14 * 3600) * 1000); // 10 minutes of work, then 14 hours suspended
+    const asked: Date[] = [];
+    const { eng } = spyEngine({
+      downtimeS: async (from: Date) => {
+        asked.push(from);
+        return 14 * 3600;
+      },
+    });
+    const age = await eng.runningAgeS(runRow({ state: "TRIAGE", state_entered_at: entered }));
+    expect(age).toBeGreaterThan(10 * 60 - 5);
+    expect(age).toBeLessThan(limit);
+    expect(asked).toEqual([entered]);
+  });
+
+  test("downtime shorter than the overrun still lets the state time out", async () => {
+    const limit = 15 * 60;
+    const { eng, calls } = spyEngine({ openRuns: async () => [], downtimeS: async () => 60 });
+    await eng.advance(runRow({ state: "TRIAGE", state_entered_at: ago((limit + 120) * 1000) }));
+    expect(calls.escalations).toEqual([`TRIAGE timed out after 15 minutes`]);
+  });
+
+  test("a state within its timeout does not ask for downtime", async () => {
+    const { eng } = spyEngine(); // db.downtimeS would throw
+    expect(await eng.runningAgeS(runRow({ state: "TRIAGE", state_entered_at: ago(1000) }))).toBeLessThan(5);
   });
 
   test("RECEIVED waits while max_concurrent_runs agent runs are active", async () => {

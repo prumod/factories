@@ -9,8 +9,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 
 import { ROOT, tmpPath } from "./helpers.js";
 
-const TREE = ["src", "schemas", "scripts", "docker", "deploy", "Dockerfile",
-  "factory.yaml", "agents", "automations", "runners", "skills", "policies"];
+const TREE = ["src", "schemas", "scripts", "docker", "deploy", "Dockerfile", "config"];
 
 function run(cwd: string): SpawnSyncReturns<string> {
   return spawnSync(join(cwd, "scripts", "check-core.sh"), [], { cwd, encoding: "utf-8", env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` } });
@@ -91,7 +90,7 @@ test("literal list follows the definition", () => {
   writeFileSync(join(dir, "src", "adapters", "leak.ts"), 'export const ASSIGNEE = "acme-bot";\n');
   gitAddAll(dir);
   expect(run(dir).status).toBe(0);
-  const a = join(dir, "automations/issue-assigned/automation.md");
+  const a = join(dir, "config/automations/issue-assigned/automation.md");
   writeFileSync(a, readFileSync(a, "utf-8").replace("assignees: [", "assignees: [acme-bot, "));
   gitAddAll(dir);
   const r = run(dir);

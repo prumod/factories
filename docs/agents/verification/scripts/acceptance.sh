@@ -69,7 +69,7 @@ ensure_up() {
 
 max_fix_attempts() {
   local v
-  v="$(grep -E '^[[:space:]]*max_fix_attempts:' "$REPO_ROOT/factory.yaml" 2>/dev/null | head -1 | awk '{print $2}')"
+  v="$(grep -E '^[[:space:]]*max_fix_attempts:' "$REPO_ROOT/config/factory.yaml" 2>/dev/null | head -1 | awk '{print $2}')"
   echo "${v:-3}"
 }
 

@@ -19,9 +19,9 @@ function coreHome(): string {
   return dir;
 }
 
-/** The definition directory: FACTORY_DEFINITION_DIR, else the core's home. */
+/** The definition directory: FACTORY_DEFINITION_DIR, else config/ in the core's home. */
 function definitionDir(): string {
-  return process.env.FACTORY_DEFINITION_DIR || coreHome();
+  return process.env.FACTORY_DEFINITION_DIR || join(coreHome(), "config");
 }
 
 // Python's str.isspace() characters, as the content of a regex character class.

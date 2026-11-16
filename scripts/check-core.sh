@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fail when code holds data that belongs to one organization or person, or reads it
-# from the environment. The definition (factory.yaml, agents/, automations/, runners/,
-# skills/, policies/) is the only place for such data; deployment secrets are the
+# from the environment. The definition (config/: factory.yaml, agents/, automations/, runners/,
+# skills/, policies/, messages/, prompts/) is the only place for such data; deployment secrets are the
 # only other input.
 # Code: src/ (the TypeScript core), schemas/, scripts/, docker/, deploy/, Dockerfile.
 # Deployment secrets and paths are the only environment variables code may read (see 3).
@@ -18,7 +18,7 @@ static='The factory (is working|needs more|stopped|will not|opened)|prumod|facto
 #    repositories (owner, name, owner/name), alias, routing labels, assignees,
 #    agent models and runner images.
 # (Needs Node >= 22 and `npm ci`: it reads the definition with the same YAML parser as the core.)
-literals="$(node - "${FACTORY_DEFINITION_DIR:-$root}" <<'JS'
+literals="$(node - "${FACTORY_DEFINITION_DIR:-$root/config}" <<'JS'
 const fs = require("node:fs");
 const path = require("node:path");
 const yaml = require("yaml");

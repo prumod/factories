@@ -7,7 +7,9 @@ import { expect } from "vitest";
 import { main } from "../src/validate.js";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-export const DEFINITION = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages"];
+/** This repo's factory definition. */
+export const DEF = join(ROOT, "config");
+export const DEFINITION = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "prompts"];
 export const AUTOMATION = "automations/issue-assigned/automation.md";
 
 /** A fresh empty directory (the equivalent of pytest's tmp_path). */
@@ -16,7 +18,7 @@ export function tmpPath(): string {
 }
 
 export function copyDefinition(dest: string = tmpPath()): string {
-  for (const name of DEFINITION) cpSync(join(ROOT, name), join(dest, name), { recursive: true });
+  for (const name of DEFINITION) cpSync(join(DEF, name), join(dest, name), { recursive: true });
   return dest;
 }
 

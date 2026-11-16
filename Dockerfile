@@ -37,7 +37,7 @@ RUN npm run build && npm prune --omit=dev
 COPY schemas /app/schemas
 COPY deploy/init.sh /app/deploy/init.sh
 # The organization's factory definition, from the build context named "definition"
-# (deploy/docker-compose.yml: FACTORY_DEFINITION_DIR, default the repo root).
+# (deploy/docker-compose.yml: FACTORY_DEFINITION_DIR, default the repo's config/).
 COPY --from=definition factory.yaml /app/definition/factory.yaml
 COPY --from=definition agents /app/definition/agents
 COPY --from=definition automations /app/definition/automations
@@ -45,6 +45,7 @@ COPY --from=definition runners /app/definition/runners
 COPY --from=definition skills /app/definition/skills
 COPY --from=definition policies /app/definition/policies
 COPY --from=definition messages /app/definition/messages
+COPY --from=definition prompts /app/definition/prompts
 ENV FACTORY_DEFINITION_DIR=/app/definition
 
 USER agent

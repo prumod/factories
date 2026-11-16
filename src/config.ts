@@ -2,7 +2,8 @@
  * Factory configuration: the Warp Factories v1alpha1 definition files.
  *
  * factory.yaml, agents/<name>/agent.md, automations/<name>/automation.md,
- * runners/<name>.yaml and skills/<name>/SKILL.md. The definition is the only input
+ * runners/<name>.yaml and skills/<name>/SKILL.md, plus our messages/<name>.tsx and
+ * prompts/<step>.tsx templates (src/templates.ts). The definition is the only input
  * that carries organization or person data; nothing here overrides it. The engine
  * runs one agent per agentType: FOREMAN for TRIAGE, SPEC for PLAN (the FOREMAN when
  * the definition has no SPEC agent), IMPLEMENT for IMPLEMENT and REVIEW for VERIFY.
@@ -13,19 +14,21 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
 
-import * as msg from "./messages.js";
+import type { Run } from "./db.js";
 import { codepointCompare, findCoreDir, globStar, isDir, isFile } from "./paths.js";
+import { render } from "./template.js";
+import { loadTemplates, MESSAGES, PROMPTS, type MessageName, type MessageProps, type PromptName, type PromptProps, type Template } from "./templates.js";
 
 export type Dict = Record<string, any>;
 
 // The core (this code, schemas/, scripts/) lives in FACTORY_HOME. The organization's
-// factory definition (factory.yaml, agents/, automations/, runners/, skills/, policies/)
-// lives in FACTORY_DEFINITION_DIR, by default the same directory.
+// factory definition (factory.yaml, agents/, automations/, runners/, skills/, policies/, messages/, prompts/)
+// lives in FACTORY_DEFINITION_DIR, by default config/ in the core directory.
 export const HOME: string = process.env.FACTORY_HOME ?? findCoreDir();
-export const DEFINITION_DIR: string = process.env.FACTORY_DEFINITION_DIR || HOME;
+export const DEFINITION_DIR: string = process.env.FACTORY_DEFINITION_DIR || join(HOME, "config");
 export const DATA_DIR: string = process.env.FACTORY_DATA_DIR ?? "/var/lib/factory";
 
-export const DEFINITION_FILES = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages"];
+export const DEFINITION_FILES = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "prompts"];
 // The TypeScript core (dist/ is built from src/) and what it runs on: the schemas and the locked dependencies.
 export const CORE_FILES = ["src", "schemas", "package.json", "package-lock.json"];
 export const EGRESS_POLICY = "policies/egress.yaml";
@@ -143,8 +146,10 @@ export class Config {
   automations = new Map<string, Automation>();
   /** by name */
   runners = new Map<string, Dict>();
-  /** by name: text with {{placeholders}} */
-  messages = new Map<string, string>();
+  /** by name: messages/<name>.tsx */
+  messages = new Map<string, Template>();
+  /** by step skill: prompts/<step>.tsx */
+  prompts = new Map<string, Template>();
   egressAllow: string[] = [];
 
   constructor(
@@ -182,11 +187,20 @@ export class Config {
     return out;
   }
 
-  /** The text of messages/<name>.md with its {{placeholders}} filled in. */
-  message(name: string, values: Record<string, unknown> = {}): string {
-    const text = this.messages.get(name);
-    if (text === undefined) throw new Error(`no message ${name}`);
-    return msg.render(name, text, values);
+  /** messages/<name>.tsx rendered for `run`. */
+  message<N extends MessageName>(name: N, run: Run, props: MessageProps[N]): string {
+    return this.renderTemplate(this.messages, `messages/${name}.tsx`, name, run, props);
+  }
+
+  /** prompts/<step>.tsx rendered for `run`: the step's prompt without the core's step protocol. */
+  prompt<S extends PromptName>(step: S, run: Run, props: PromptProps[S]): string {
+    return this.renderTemplate(this.prompts, `prompts/${step}.tsx`, step, run, props);
+  }
+
+  private renderTemplate(from: Map<string, Template>, file: string, name: string, run: Run, props: unknown): string {
+    const template = from.get(name);
+    if (template === undefined) throw new Error(`no template ${file}`);
+    return render(() => template(props), { run, maxFixAttempts: this.limit("max_fix_attempts") });
   }
 
   /** The issue_assigned trigger of one automation: its filter, and its instruction for the foreman. */
@@ -341,14 +355,8 @@ export function load(root: string | null = null, coreDir: string = HOME): Config
     cfg.automations.set(basename(dirname(path)), { triggers: front.triggers, instruction: body.replace(HTML_COMMENT, "").trim() });
   }
 
-  const messagesDir = join(root, "messages");
-  for (const path of globStar(messagesDir, dirNames(messagesDir), (n) => n.endsWith(".md"))) {
-    cfg.messages.set(basename(path).slice(0, -".md".length), read(path).replace(HTML_COMMENT, "").trim());
-  }
-  const missing = Object.keys(msg.MESSAGES)
-    .filter((n) => !cfg.messages.has(n))
-    .sort();
-  if (missing.length > 0) throw new Error(`messages/ lacks: ${missing.join(", ")}`);
+  cfg.messages = loadTemplates(root, "messages", MESSAGES);
+  cfg.prompts = loadTemplates(root, "prompts", PROMPTS);
 
   const runnersDir = join(root, "runners");
   for (const path of globStar(runnersDir, dirNames(runnersDir), (n) => n.endsWith(".yaml"))) {

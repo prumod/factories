@@ -3,9 +3,11 @@
  * no leaked JavaScript values, no loose HTML tags, no broken spacing.
  */
 import { describe, expect, it } from "vitest";
-import * as prompts from "../src/prompts.js";
+import { load } from "../src/config.js";
 import { render } from "../src/template.js";
+import { MESSAGES, PROMPTS, type MessageProps, type PromptProps } from "../src/templates.js";
 import { runWith } from "./fixtures.js";
+import { DEF } from "./helpers.js";
 
 const base = { id: "run-1", ticket: { number: 7 } };
 const plan = { summary: "Add CSV export.", steps: ["Add toCsv", "Add the button"], files: ["src/csv.ts"], risk: "low" };
@@ -36,18 +38,37 @@ const RUNS: Record<string, Record<string, unknown>> = {
 
 const prData = { repo: "acme/api", evidenceBranch: "factory/issue-7-evidence", evidenceNames: ["log.txt", "s.png"], coderModel: "m-c", testOutput: "1 failed" };
 
-/** Every template the core ships, by the name the test reports. */
-const TEMPLATES: Record<string, () => string> = {
-  implementExtra: prompts.implementExtra([".github/workflows/**", ".github/CODEOWNERS"], "npm test"),
-  planView: prompts.planView,
-  verdictView: prompts.verdictView,
-  workOrderView: prompts.workOrderView,
-  "questionsView": prompts.questionsView(["Include hidden columns?", "Is there a row limit?"]),
-  "stepPrompt with extra": prompts.stepPrompt({ agentPrompt: "# Foreman\nScope the issue.", skill: "triage", extra: "## Automation\nA label was added." }),
-  "stepPrompt without extra": prompts.stepPrompt({ agentPrompt: "  body  ", skill: "plan", extra: "" }),
-  "prBodyView with evidence": prompts.prBodyView(prData),
-  "prBodyView without evidence": prompts.prBodyView({ ...prData, evidenceBranch: null, evidenceNames: [], testOutput: "" }),
+const cfg = load(DEF);
+const agentPrompt = "# Agent\nDo the step.";
+
+/** Props for each template of this repo's definition: messages/<name>.tsx and prompts/<step>.tsx. */
+const MESSAGE_PROPS: { [N in keyof MessageProps]: MessageProps[N][] } = {
+  deliverable: [{ deliverable: "A CSV button.", verification: "Click it." }],
+  "needs-info": [{ questions: ["Include hidden columns?", "Is there a row limit?"] }],
+  "plan-approval": [{}],
+  "pr-opened": [{ prUrl: "https://github.com/acme/api/pull/9" }],
+  escalated: [{ reason: "timed out" }],
+  rejected: [{ reason: "out of scope" }],
+  "pr-body": [prData, { ...prData, evidenceBranch: null, evidenceNames: [], testOutput: "" }],
+  "work-order": [{}],
+  plan: [{}],
+  verdict: [{}],
 };
+const PROMPT_PROPS: { [S in keyof PromptProps]: PromptProps[S][] } = {
+  triage: [{ agentPrompt, instruction: "A label was added." }],
+  plan: [{ agentPrompt }],
+  implement: [{ agentPrompt, protectedPaths: [".github/workflows/**", ".github/CODEOWNERS"], testCommand: "npm test" }, { agentPrompt, protectedPaths: [], testCommand: null }],
+  verify: [{ agentPrompt }],
+};
+
+/** Every template with every set of props, by the name the test reports. */
+const TEMPLATES: Record<string, () => string> = {};
+for (const [name, list] of Object.entries(MESSAGE_PROPS)) {
+  list.forEach((props, i) => (TEMPLATES[`messages/${name} #${i + 1}`] = () => cfg.messages.get(name)!(props)));
+}
+for (const [name, list] of Object.entries(PROMPT_PROPS)) {
+  list.forEach((props, i) => (TEMPLATES[`prompts/${name} #${i + 1}`] = () => cfg.prompts.get(name)!(props)));
+}
 
 const PROBLEMS: [string, RegExp][] = [
   ["a leaked JavaScript value", /\b(undefined|null|NaN)\b|\[object Object\]/],
@@ -67,8 +88,8 @@ describe("every template, against every kind of run", () => {
     }
   }
 
-  it("covers every template that src/prompts.tsx exports", () => {
+  it("covers every template the core renders", () => {
     const listed = new Set(Object.keys(TEMPLATES).map((name) => name.split(" ")[0]));
-    expect([...listed].sort()).toEqual(Object.keys(prompts).sort());
+    expect([...listed].sort()).toEqual([...MESSAGES.map((n) => `messages/${n}`), ...PROMPTS.map((n) => `prompts/${n}`)].sort());
   });
 });

@@ -9,12 +9,12 @@ x-logging: &logging
 
 # The factory image: the generic core plus the organization's factory definition
 # (factory.yaml, agents/, automations/, runners/, skills/, policies/) from
-# FACTORY_DEFINITION_DIR (absolute path; default: the repo root).
+# FACTORY_DEFINITION_DIR (absolute path; default: the repo's config/).
 x-agent-build: &agent-build
   context: ..
   dockerfile: Dockerfile
   additional_contexts:
-    definition: ${FACTORY_DEFINITION_DIR:-..}
+    definition: ${FACTORY_DEFINITION_DIR:-../config}
 
 services:
   # One-shot: generates internal secrets and SuperPlane's env file into the

@@ -436,6 +436,19 @@ export class MemDb implements Partial<Db> {
     if (!this.effects.has(key)) this.effects.set(key, { key, run_id: runId, kind, value, at: new Date() });
   }
 
+  lastHeartbeat: Date | null = null;
+  downtime: [Date, Date][] = [];
+  async heartbeat(at: Date, gapS: number): Promise<void> {
+    const prev = this.lastHeartbeat;
+    if (prev && (at.getTime() - prev.getTime()) / 1000 > gapS) this.downtime.push([prev, at]);
+    if (!prev || at > prev) this.lastHeartbeat = at;
+  }
+  async downtimeS(from: Date, to: Date): Promise<number> {
+    let ms = 0;
+    for (const [s, e] of this.downtime) ms += Math.max(0, Math.min(e.getTime(), to.getTime()) - Math.max(s.getTime(), from.getTime()));
+    return ms / 1000;
+  }
+
   asDb(): Db {
     return new Proxy(this as unknown as Db, {
       get(target, prop) {

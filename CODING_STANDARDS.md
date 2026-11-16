@@ -1,11 +1,11 @@
 # Coding standards
 
-These rules apply to the factory's own code (`src/`, `runners/`, `scripts/`).
+These rules apply to the factory's own code (`src/`, `scripts/`) and its definition (`config/`).
 The target repo's agents follow that repo's own AGENTS.md and standards.
 
 - TypeScript (strict) on Node 22, Node's standard library first. New dependencies go in `package.json` with an exact version.
-- Configuration lives in `factory.yaml` and `policies/`, never in code. Code reads it through `src/config.ts`.
-- Every definition file (`factory.yaml`, `agents/`, `automations/`, `runners/`, `skills/`, `policies/`) and every schema under `schemas/` must pass `scripts/validate.sh`. Core code (`src/`, `schemas/`, `scripts/`) holds no organization-specific value and must pass `scripts/check-core.sh`. Add or change a schema together with the file it checks.
+- Configuration lives in the definition (`config/`), never in code. Text the factory posts or sends to an agent is configuration: it goes in a `messages/` or `prompts/` template, and the core only ships components for it. Code reads the definition through `src/config.ts`.
+- Every definition file (everything under `config/`) and every schema under `schemas/` must pass `scripts/validate.sh`. Core code (`src/`, `schemas/`, `scripts/`) holds no organization-specific value and must pass `scripts/check-core.sh`. Add or change a schema together with the file it checks.
 - Secrets:
   - Never log, print, store or post a token. Pass stored text through `src/redact.ts` first.
   - The GitHub token stays in the `factory` service. Sandboxes never receive it.

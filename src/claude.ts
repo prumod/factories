@@ -5,10 +5,9 @@
  * environment of the one command that runs Claude. ANTHROPIC_API_KEY is never set,
  * and --bare is not used because it ignores the token.
  */
+import { StepProtocol } from "./components.js";
 import { SANDBOX_HOME } from "./opensandbox.js";
 import { codepointCompare } from "./paths.js";
-import { stepPrompt } from "./prompts.js";
-import { render } from "./template.js";
 
 export const RESULT_FILE = "/workspace/.factory/result.json";
 export const TRANSCRIPT_FILE = "/workspace/.factory/transcript.jsonl";
@@ -47,9 +46,9 @@ export function env(oauthTokenValue: string): Record<string, string> {
   };
 }
 
-/** The agent's prompt (agent.md body) plus the step protocol: which skill, where inputs and result go. */
-export function prompt(agentPrompt: string, skill: string, extra = ""): string {
-  return render(stepPrompt({ agentPrompt, skill, extra }));
+/** The step's prompt (prompts/<step>.tsx) followed by the step protocol: which skill, where inputs and the result go. */
+export function prompt(body: string, skill: string): string {
+  return [body.trim(), StepProtocol({ skill })].filter((part) => part !== "").join("\n\n");
 }
 
 /** Python's str.splitlines(). */

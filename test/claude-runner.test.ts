@@ -35,12 +35,11 @@ describe("tests/test_claude_runner.py", () => {
     expect(claude.finalResult("")).toBeNull();
   });
 
-  test("prompt is the agent body plus the step contract", () => {
-    const p = claude.prompt("# Foreman\nScope the issue.", "triage", "## Automation\nA label was added.");
-    expect(p.startsWith("# Foreman\nScope the issue.")).toBe(true);
-    expect(p).toContain("SUPERPLANE_RESULT_FILE");
+  test("prompt is the step's rendered prompt, then the step contract", () => {
+    const p = claude.prompt("# Foreman\nScope the issue.\n\n## Automation\nA label was added.", "triage");
+    expect(p.startsWith("# Foreman\nScope the issue.\n\n## Automation\nA label was added.\n\n---")).toBe(true);
     expect(p).toContain("/workspace/schemas/triage.result.schema.json");
-    expect(p.endsWith("## Automation\nA label was added.")).toBe(true);
+    expect(p.endsWith("by the SUPERPLANE_RESULT_FILE environment variable.")).toBe(true);
   });
 });
 
@@ -63,7 +62,7 @@ describe("command", () => {
     expect(r.stdout).toBe(tricky);
   });
 
-  test("the prompt has no trailing whitespace and no extra when none is given", () => {
+  test("the prompt has no surrounding whitespace", () => {
     const p = claude.prompt("  body  ", "plan");
     expect(p.startsWith("body")).toBe(true);
     expect(p.endsWith("by the SUPERPLANE_RESULT_FILE environment variable.")).toBe(true);

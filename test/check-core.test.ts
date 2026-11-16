@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 
 import { ROOT, tmpPath } from "./helpers.js";
 
-const COPY = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "src", "schemas", "scripts", "docker", "deploy", "Dockerfile"];
+const COPY = ["config", "src", "schemas", "scripts", "docker", "deploy", "Dockerfile"];
 
 let dir: string;
 
