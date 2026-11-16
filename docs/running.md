@@ -6,7 +6,7 @@ It runs on one host under Docker Compose. One deployment serves one organization
 
 ## Core and definition
 
-The core (`orchestrator/`, `adapters/`, `schemas/`, `scripts/`) is the same for every organization.
+The core (`src/`, `schemas/`, `scripts/`) is the same for every organization.
 The factory definition holds everything that belongs to one organization, in the Warp Factories
 `v1alpha1` layout: `factory.yaml`, `agents/`, `automations/`, `runners/`, `skills/` and `policies/`
 (see `AGENTS.md`). This repo's definition is prumod's, for prumod/factory-test.

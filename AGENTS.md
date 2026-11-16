@@ -18,24 +18,24 @@ Definition, in the Warp Factories `v1alpha1` layout ([warp-factory-examples](htt
 | `runners/<name>.yaml` | Sandbox image, shape, setup commands and extra `egress` hosts (toolchain registries); each maps to an OpenSandbox sandbox spec. |
 | `skills/<name>/SKILL.md` | Repo-wide skills for every agent. |
 | `policies/` | Core sandbox egress allowlist (hosts every factory needs), redaction patterns, agent permissions. |
-| `messages/<name>.md` | The comments the factory posts (deliverable, needs-info, plan-approval, PR opened, escalated, rejected) and the task text the foreman receives. `{{placeholders}}`; the names and their values are in `orchestrator/messages.py`. |
+| `messages/<name>.md` | The comments the factory posts (deliverable, needs-info, plan-approval, PR opened, escalated, rejected) and the task text the foreman receives. `{{placeholders}}`; the names and their values are in `src/messages.ts`. |
 
 Core:
 
 | Path | Holds |
 |---|---|
-| `orchestrator/` | State machine, step handlers, OpenSandbox and Claude Code runners, verifier checks (`tamper.py`), git push broker, SuperPlane client and step-app template, run records, CLI. |
-| `adapters/` | Intake (GitHub Issues) and notifier (Slack). |
+| `src/` | The TypeScript core (Node 22): state machine, step handlers, OpenSandbox and Claude Code runners, verifier checks (`tamper.ts`), git push broker, SuperPlane client and step-app template, run records, step API, CLI (`cli.ts`), definition validator (`validate.ts`). `src/adapters/`: intake (GitHub Issues) and notifier (Slack). `npm run build` compiles it to `dist/`. |
 | `schemas/` | JSON Schemas for every definition file, the ticket, each step result and the run record. |
 | `scripts/` | `validate.sh`, `check-core.sh`, `run-record.sh`, `sandbox-exec.sh`. |
 | `deploy/` | `docker-compose.yml` and its init script and configs. `deploy/.env` holds secrets and is gitignored. |
-| `tests/` | Unit tests for pure logic. |
+| `test/` | Unit tests (vitest). |
 
 ## Commands
 
-- Validate the definition: `scripts/validate.sh [DIR]`
+- Build: `npm run build` (typecheck only: `npm run typecheck`)
+- Validate the definition: `scripts/validate.sh [DIR]` (runs `node dist/src/validate.js`; builds `dist/` when it is missing or stale)
 - Check the core for organization values: `scripts/check-core.sh`
-- Unit tests: `python3 -m pytest -q tests`
+- Unit tests: `npm test` (with a throwaway Postgres for the database tests: `test/with-postgres.sh npm test`)
 - Start: `docker compose -f deploy/docker-compose.yml up -d --build --wait`
 - Logs: `docker compose -f deploy/docker-compose.yml logs -f factory`
 - One acceptance check: `set -a; . deploy/.env; set +a; docs/agents/verification/scripts/acceptance.sh <check>`
