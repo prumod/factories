@@ -65,6 +65,16 @@ CREATE TABLE IF NOT EXISTS effects (
   at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS automation TEXT;
+-- The last moment the engine was running (one row), and the stretches it was not
+-- (host suspended or off, factory stopped). State timeouts do not count downtime.
+CREATE TABLE IF NOT EXISTS heartbeat (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  at TIMESTAMPTZ NOT NULL
+);
+CREATE TABLE IF NOT EXISTS downtime (
+  started_at TIMESTAMPTZ NOT NULL,
+  ended_at TIMESTAMPTZ NOT NULL
+);
 `;
 
 export const RUN_JSON: readonly string[] = ["ticket", "plan", "verdict", "verdict_history", "feedback", "pr"];
@@ -164,6 +174,10 @@ export interface Db {
   effect(key: string): Promise<Effect | null>;
   recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void>;
   effectsForRun(runId: string, kind?: string | null): Promise<Effect[]>;
+  /** The engine is running at `at`. A gap of more than `gapS` seconds since the last heartbeat is stored as downtime. */
+  heartbeat(at: Date, gapS: number): Promise<void>;
+  /** Seconds of stored downtime between `from` and `to`. */
+  downtimeS(from: Date, to: Date): Promise<number>;
 }
 
 /** FACTORY_DATABASE_URL when set; otherwise the compose database with the generated password. */
@@ -373,5 +387,32 @@ export class PgDb implements Db {
   effectsForRun(runId: string, kind: string | null = null): Promise<Effect[]> {
     if (kind) return this.q<Effect>("SELECT * FROM effects WHERE run_id = $1 AND kind = $2 ORDER BY at", runId, kind);
     return this.q<Effect>("SELECT * FROM effects WHERE run_id = $1 ORDER BY at", runId);
+  }
+
+  // ---- downtime ----
+
+  async heartbeat(at: Date, gapS: number): Promise<void> {
+    await this.q(
+      `WITH prev AS (SELECT at FROM heartbeat WHERE id = 1),
+       gap AS (
+         INSERT INTO downtime (started_at, ended_at)
+         SELECT at, $1::timestamptz FROM prev WHERE $1::timestamptz - at > make_interval(secs => $2::float8)
+         RETURNING 1
+       )
+       INSERT INTO heartbeat (id, at) VALUES (1, $1::timestamptz)
+       ON CONFLICT (id) DO UPDATE SET at = GREATEST(heartbeat.at, EXCLUDED.at)`,
+      at,
+      gapS,
+    );
+  }
+
+  async downtimeS(from: Date, to: Date): Promise<number> {
+    const r = await this.one<{ s: number }>(
+      `SELECT COALESCE(EXTRACT(EPOCH FROM SUM(LEAST(ended_at, $2::timestamptz) - GREATEST(started_at, $1::timestamptz))), 0)::float8 AS s
+       FROM downtime WHERE ended_at > $1::timestamptz AND started_at < $2::timestamptz`,
+      from,
+      to,
+    );
+    return Number(r?.s ?? 0);
   }
 }

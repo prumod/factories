@@ -16,8 +16,7 @@ import { STATE_AGENT } from "./config.js";
 import type { Ctx, EngineCtx } from "./ctx.js";
 import { now, type Run, type RunFields, type Step } from "./db.js";
 import { getLogger } from "./log.js";
-import { planView, questionsView, workOrderView, verdictView } from "./prompts.js";
-import { render } from "./template.js";
+import type { MessageName, MessageProps } from "./templates.js";
 
 const log = getLogger("factory.engine");
 
@@ -30,6 +29,12 @@ export const TERMINAL: readonly string[] = ["REJECTED", "ESCALATED"];
 export const DISPATCH_GRACE_MS = 4 * 60 * 1000;
 export const MAX_DISPATCHES = 3;
 export const TICK_INTERVAL_MS = 5000;
+/**
+ * A gap between two ticks longer than this means the engine was not running (host suspended
+ * or off, factory stopped). Ticks normally run every TICK_INTERVAL_MS; the margin covers slow
+ * GitHub polls. State timeouts do not count the gap.
+ */
+export const DOWNTIME_GAP_S = 120;
 
 /** Python's s[:n]: the first n code points. */
 function cut(s: string, n: number): string {
@@ -110,6 +115,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   async tick(): Promise<void> {
+    await this.db.heartbeat(now(), DOWNTIME_GAP_S);
     if (Date.now() / 1000 - this.lastIntake >= this.ctx.cfg.pollIntervalS) {
       this.lastIntake = Date.now() / 1000;
       await this.intake();
@@ -175,15 +181,22 @@ export class Engine<C extends Ctx = Ctx> {
     await this.mirrorComment(run, `${run.state} → ${state}: ${reason}`);
   }
 
+  /** Seconds the factory has been running since the run entered its state: wall time minus downtime. */
+  async runningAgeS(run: Run): Promise<number> {
+    const at = now();
+    const wallS = (at.getTime() - run.state_entered_at.getTime()) / 1000;
+    if (wallS <= this.ctx.cfg.timeoutS(run.state)) return wallS; // within the limit either way: skip the query
+    return wallS - (await this.db.downtimeS(run.state_entered_at, at));
+  }
+
   async activeRuns(): Promise<number> {
     return (await this.db.openRuns()).filter((r) => AGENT_STATES.includes(r.state)).length;
   }
 
   async advance(run: Run): Promise<void> {
     const state = run.state;
-    const ageS = (now().getTime() - run.state_entered_at.getTime()) / 1000;
     const limit = this.ctx.cfg.timeoutS(state);
-    if (state !== "RECEIVED" && ageS > limit) {
+    if (state !== "RECEIVED" && (await this.runningAgeS(run)) > limit) {
       await this.escalate(run, `${state} timed out after ${Math.floor(limit / 60)} minutes`);
       return;
     }
@@ -296,12 +309,12 @@ export class Engine<C extends Ctx = Ctx> {
         await this.comment(
           run,
           `${run.id}:deliverable:${run.state_seq}`,
-          this.ctx.cfg.message("deliverable", { run_id: run.id, deliverable: out.deliverable, verification: out.verification }),
+          this.ctx.cfg.message("deliverable", run, { deliverable: out.deliverable, verification: out.verification }),
         );
         await this.move(run, "PLAN", out.summary);
       } else if (out.decision === "needs_info") {
-        const qs = render(questionsView(out.questions as string[]));
-        await this.comment(run, `${run.id}:needs_info:${run.state_seq}`, this.ctx.cfg.message("needs-info", { run_id: run.id, questions: qs }));
+        const body = this.ctx.cfg.message("needs-info", run, { questions: out.questions as string[] });
+        await this.comment(run, `${run.id}:needs_info:${run.state_seq}`, body);
         await this.notify(run, "NEEDS_INFO", `needs information: ${out.questions[0]}`, String(run.state_seq));
         await this.move(run, "NEEDS_INFO", out.summary, null, { waiting_since: now() });
       } else {
@@ -309,17 +322,12 @@ export class Engine<C extends Ctx = Ctx> {
       }
     } else if (s === "PLAN") {
       await this.db.updateRun(run.id, { plan: out });
-      await this.mirrorArtifact(run, "Plan", this.markdown(planView, run, { plan: out }));
+      await this.mirrorArtifact(run, "Plan", this.markdown("plan", run, { plan: out }, {}));
       if (this.ctx.cfg.planApprovalRisks.includes(out.risk)) {
         await this.comment(
           run,
           `${run.id}:approval:${run.state_seq}`,
-          this.ctx.cfg.message("plan-approval", {
-            run_id: run.id,
-            risk: out.risk,
-            risk_reason: out.risk_reason ?? "",
-            plan: this.markdown(planView, run, { plan: out }),
-          }),
+          this.markdown("plan-approval", run, { plan: out }, {}),
         );
         await this.move(run, "AWAIT_PLAN_APPROVAL", `${out.risk} risk plan`, null, { waiting_since: now() });
       } else {
@@ -338,7 +346,7 @@ export class Engine<C extends Ctx = Ctx> {
     } else if (s === "VERIFY") {
       const hist = [...(run.verdict_history || []), out];
       await this.db.updateRun(run.id, { verdict: out, verdict_history: hist });
-      await this.mirrorArtifact(run, `Verdict (${out.verdict})`, this.markdown(verdictView, run, { verdict: out }));
+      await this.mirrorArtifact(run, `Verdict (${out.verdict})`, this.markdown("verdict", run, { verdict: out }, {}));
       if (out.verdict === "pass") {
         await this.move(run, "OPEN_PR", `verifier passed ${cut(out.commit_sha, 12)}`);
       } else {
@@ -388,7 +396,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   async escalate(run: Run, reason: string): Promise<void> {
-    await this.comment(run, `${run.id}:escalated`, this.ctx.cfg.message("escalated", { run_id: run.id, reason }));
+    await this.comment(run, `${run.id}:escalated`, this.ctx.cfg.message("escalated", run, { reason }));
     await this.notify(run, "ESCALATED", reason);
     await this.killCurrentSandbox(run);
     await this.move(run, "ESCALATED", cut(reason, 1000));
@@ -397,7 +405,7 @@ export class Engine<C extends Ctx = Ctx> {
 
   async finish(run: Run, state: string, reason: string, closeIssue: boolean): Promise<void> {
     if (closeIssue) {
-      await this.comment(run, `${run.id}:rejected`, this.ctx.cfg.message("rejected", { run_id: run.id, reason }));
+      await this.comment(run, `${run.id}:rejected`, this.ctx.cfg.message("rejected", run, { reason }));
       await this.ctx.intake.close(run.issue_ref, "not_planned");
     }
     await this.killCurrentSandbox(run);
@@ -436,7 +444,7 @@ export class Engine<C extends Ctx = Ctx> {
       const t = run.ticket;
       wo = await this.ctx.superplane.createWorkOrder(
         cut(`${t.ref}: ${t.title}`, 200),
-        cut(this.markdown(workOrderView, run, {}), 8000),
+        cut(this.markdown("work-order", run, {}, {}), 8000),
       );
     } catch (e) {
       log.warning(`could not create SuperPlane work order for ${run.id}: ${errText(e)}`);
@@ -462,9 +470,9 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  /** Print a view for this run, with the fields the step just produced (they are not on `run` yet). */
-  markdown(view: () => string, run: Run, fields: Partial<Run>): string {
-    return render(view, { run: { ...run, ...fields }, maxFixAttempts: this.ctx.cfg.limit("max_fix_attempts") });
+  /** Render messages/<name>.tsx for this run, with the fields the step just produced (they are not on `run` yet). */
+  markdown<N extends MessageName>(name: N, run: Run, fields: Partial<Run>, props: MessageProps[N]): string {
+    return this.ctx.cfg.message(name, { ...run, ...fields }, props);
   }
 
   async mirrorArtifact(run: Run, title: string, body: string): Promise<void> {

@@ -11,7 +11,7 @@ The acceptance script relies only on these. Everything behind them is free to ch
 | Interface | Contract |
 |---|---|
 | `deploy/docker-compose.yml` | `docker compose -f deploy/docker-compose.yml up -d --wait` starts every service with a healthcheck and exits 0 only when all are healthy. Reads its settings from the environment variables below (or `deploy/.env`). |
-| `scripts/validate.sh [DIR]` | Schema-checks every factory file under `DIR` (default: repo root). Exit 0 = valid, non-zero = invalid with the reason on stderr. A GitHub Actions workflow runs it on every PR. |
+| `scripts/validate.sh [DIR]` | Schema-checks every factory file under `DIR` (default: `config/`; a `DIR` without `factory.yaml` means `DIR/config`). Exit 0 = valid, non-zero = invalid with the reason on stderr. A GitHub Actions workflow runs it on every PR. |
 | `scripts/run-record.sh --issue OWNER/REPO#N` | Prints the latest run record for that issue as JSON that validates against `schemas/run-record.schema.json`. Exit 3 when no run exists yet. A run record carries `superplane_work_order_id`, the run's work item on the SuperPlane board. Its `transcripts` and `evidence` paths are readable from the host. |
 | `scripts/sandbox-exec.sh -- CMD...` | Runs `CMD` in a fresh sandbox with the same image, user and egress policy as agent steps; prints its stdout/stderr and exits with its exit code. Destroys the sandbox afterwards. |
 
@@ -20,7 +20,7 @@ Environment variables the factory reads:
 | Variable | Meaning |
 |---|---|
 | `FACTORY_TARGET_REPO` | Target repo, `OWNER/NAME`. Acceptance uses `prumod/factory-test`. |
-| `FACTORY_TRIGGER_LABEL` | Acceptance only: the routing label it puts on issues. Default `factory:Prumod`. Must match the definition's `automations/*/automation.md` `labels` filter. |
+| `FACTORY_TRIGGER_LABEL` | Acceptance only: the routing label it puts on issues. Default `factory:Prumod`. Must match the definition's `config/automations/*/automation.md` `labels` filter. |
 | `FACTORY_ASSIGNEE` | Acceptance only: the login it assigns issues to. Default: the gh login. Must be in the automation's `assignees` filter. |
 | `FACTORY_GITHUB_TOKEN` | Token the factory uses on the target repo. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Subscription token from `claude setup-token`. Never an API key. |

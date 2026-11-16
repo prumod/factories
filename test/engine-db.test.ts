@@ -203,13 +203,27 @@ describe("store", () => {
     );
     const byTable: Record<string, string[]> = {};
     for (const c of cols) (byTable[c.table_name] ??= []).push(c.column_name);
-    expect(Object.keys(byTable).sort()).toEqual(["effects", "run_states", "runs", "steps"]);
+    expect(Object.keys(byTable).sort()).toEqual(["downtime", "effects", "heartbeat", "run_states", "runs", "steps"]);
     expect(byTable.runs).toContain("automation");
     // Every column of SCHEMA's CREATE TABLE statements exists.
     for (const [, table, body] of SCHEMA.matchAll(/CREATE TABLE IF NOT EXISTS (\w+) \(([\s\S]*?)\n\);/g)) {
       const names = body!.split("\n").map((l) => l.trim().split(" ")[0]!).filter((n) => /^[a-z_]+$/.test(n) && n !== "UNIQUE");
       expect(byTable[table!]).toEqual(names);
     }
+  });
+
+  dbTest("a heartbeat gap longer than the limit is stored as downtime; shorter gaps are not", async () => {
+    const { db } = await freshDb();
+    const t = (h: number, m = 0) => new Date(Date.UTC(2026, 10, 16, h, m));
+    await db.heartbeat(t(8, 55), 120); // first heartbeat: nothing to compare with
+    await db.heartbeat(t(8, 56), 120); // 60 s: running
+    await db.heartbeat(t(23, 0), 120); // suspended 08:56-23:00
+    await db.heartbeat(t(22, 0), 120); // a clock that went back does not move the heartbeat back
+    await db.heartbeat(t(23, 1), 120);
+    expect(await db.downtimeS(t(8, 50), t(23, 5))).toBe((14 * 60 + 4) * 60);
+    // Only the part of the downtime inside the window counts.
+    expect(await db.downtimeS(t(12, 0), t(13, 0))).toBe(3600);
+    expect(await db.downtimeS(t(23, 0), t(23, 5))).toBe(0);
   });
 
   dbTest("an old database without runs.automation gains the column", async () => {

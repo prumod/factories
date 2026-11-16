@@ -35,7 +35,8 @@ test_command: npm test
 # Seconds between polls of the GitHub automation triggers.
 poll_interval_seconds: 20
 
-# Minutes a run may stay in a state before it moves to ESCALATED.
+# Minutes a run may stay in a state before it moves to ESCALATED. Only time the
+# factory is running counts: a suspended or stopped host does not use up the limit.
 timeouts_minutes:
   RECEIVED: 1440
   TRIAGE: 15

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
 import { main } from "../src/validate.js";
-import { AUTOMATION, ROOT, copyDefinition, edit, read, tmpPath, validate, write } from "./helpers.js";
+import { AUTOMATION, DEF, copyDefinition, edit, read, tmpPath, validate, write } from "./helpers.js";
 
 /** Each invalid-definition case: a name, the mutation, and what stderr must show. */
 interface Case {
@@ -153,17 +153,13 @@ const EXTRA_INVALID: Case[] = [
   { name: "missing egress policy", mutate: (d) => rmSync(join(d, "policies/egress.yaml")), stderr: "missing (the egress policy)" },
   { name: "missing redaction policy", mutate: (d) => rmSync(join(d, "policies/redaction.yaml")), stderr: "missing (the redaction policy)" },
   { name: "policy is not YAML", mutate: (d) => write(join(d, "policies/egress.yaml"), "allow: [unclosed\n"), stderr: "not valid YAML" },
-  { name: "unknown message file", mutate: (d) => write(join(d, "messages/surprise.md"), "hello\n"), stderr: "unknown message" },
-  { name: "empty message file", mutate: (d) => write(join(d, "messages/escalated.md"), "  \n"), stderr: "escalated.md: empty" },
+  { name: "unknown template file", mutate: (d) => write(join(d, "messages/surprise.tsx"), "export default () => 'x';\n"), stderr: "unknown template" },
+  { name: "a Markdown message file", mutate: (d) => write(join(d, "messages/escalated.md"), "Stopped\n"), stderr: "escalated.md: not a template" },
+  { name: "a prompt that does not compile", mutate: (d) => write(join(d, "prompts/plan.tsx"), "export default () => <p>\n"), stderr: "INVALID prompts/plan.tsx" },
   {
-    name: "unknown placeholder in an HTML comment",
-    mutate: (d) => write(join(d, "messages/escalated.md"), "<!-- {{nope}} -->\nStopped\n"),
-    stderr: "unknown placeholders ['nope']",
-  },
-  {
-    name: "a placeholder another message offers",
-    mutate: (d) => write(join(d, "messages/escalated.md"), "Stopped {{pr_url}}\n"),
-    stderr: "allowed: ['run_id', 'reason']",
+    name: "a template without a default export",
+    mutate: (d) => write(join(d, "messages/escalated.tsx"), "export const x = 1;\n"),
+    stderr: "escalated.tsx: has no default export function",
   },
 ];
 
@@ -194,7 +190,7 @@ function viaTypeScript(dir: string): Verdict {
 
 describe("validate", () => {
   test("test_repo_definition_is_valid", () => {
-    const r = validate(ROOT);
+    const r = validate(DEF);
     expect(r.returncode, r.stderr).toBe(0);
   });
 
@@ -244,13 +240,13 @@ describe("validate: further invalid and edge cases", () => {
   });
 
   test("the summary line counts checked files and problems", () => {
-    const ok = validate(ROOT);
-    expect(ok.stdout).toMatch(/\n32 files checked, 0 problems\n$/);
+    const ok = validate(DEF);
+    expect(ok.stdout).toMatch(/\n39 files checked, 0 problems\n$/);
     const d = copyDefinition();
-    rmSync(join(d, "messages/rejected.md"));
+    rmSync(join(d, "messages/rejected.tsx"));
     const bad = validate(d);
-    expect(bad.stdout).toMatch(/\n31 files checked, 1 problems\n$/);
-    expect(bad.stderr).toContain("INVALID messages: missing rejected.md");
+    expect(bad.stdout).toMatch(/\n38 files checked, 1 problems\n$/);
+    expect(bad.stderr).toContain("INVALID messages: missing rejected.tsx");
   });
 
 });

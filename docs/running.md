@@ -7,13 +7,13 @@ It runs on one host under Docker Compose. One deployment serves one organization
 ## Core and definition
 
 The core (`src/`, `schemas/`, `scripts/`) is the same for every organization.
-The factory definition holds everything that belongs to one organization, in the Warp Factories
-`v1alpha1` layout: `factory.yaml`, `agents/`, `automations/`, `runners/`, `skills/` and `policies/`
-(see `AGENTS.md`). This repo's definition is prumod's, for prumod/factory-test.
+The factory definition, in `config/`, holds everything that belongs to one organization and everything plugged into the factory, in the Warp Factories
+`v1alpha1` layout: `factory.yaml`, `agents/`, `automations/`, `runners/`, `skills/` and `policies/`,
+plus our `messages/` and `prompts/` JSX templates (see `AGENTS.md`). This repo's definition is prumod's, for prumod/factory-test.
 The definition is the only input that names an organization, repo, person, model or runner image;
 `scripts/check-core.sh` fails CI if the core does. Secrets come from `deploy/.env`.
 
-`FACTORY_DEFINITION_DIR` names the definition directory. The default is the repo root.
+`FACTORY_DEFINITION_DIR` names the definition directory. The default is `config/`.
 To run the factory for another organization, write a definition directory and set
 `FACTORY_DEFINITION_DIR` to its absolute path in `deploy/.env` before you build. Do not change the core.
 
@@ -28,7 +28,7 @@ To run the factory for another organization, write a definition directory and se
 | `postgres` | Databases `superplane` (SuperPlane) and `factory` (runs, states, steps, effects). |
 | `rabbitmq` | SuperPlane's message broker. |
 | `superplane` | SuperPlane Community Edition v1.0.0. Holds the factory, its lines (one per step), one work order per run, comments, artifacts and the PR link. UI: http://localhost:8000. |
-| `opensandbox` | OpenSandbox server. Starts one fresh sandbox per agent step from the image of the agent's runner (`runners/linux-small.yaml`: `dockerImage`, the target repo's toolchain), as `sandbox_user` (uid 1000), with deny-by-default egress: the core hosts in `policies/egress.yaml` plus the runner's `egress` list, enforced by name and by IP (`deploy/opensandbox.toml`: `mode = "dns+nft"`). The factory mounts its agent tools read-only at `/opt/factory-tools` (see below). |
+| `opensandbox` | OpenSandbox server. Starts one fresh sandbox per agent step from the image of the agent's runner (`config/runners/linux-small.yaml`: `dockerImage`, the target repo's toolchain), as `sandbox_user` (uid 1000), with deny-by-default egress: the core hosts in `config/policies/egress.yaml` plus the runner's `egress` list, enforced by name and by IP (`deploy/opensandbox.toml`: `mode = "dns+nft"`). The factory mounts its agent tools read-only at `/opt/factory-tools` (see below). |
 | `factory` | The orchestrator: polls issues, owns the state machine, dispatches each step through SuperPlane, runs Claude Code in sandboxes, pushes branches, opens the PR, writes run records. |
 
 ## Flow
@@ -60,7 +60,7 @@ Prerequisites: Docker Engine with Compose 2.17 or later, `gh`, `jq`.
    FACTORY_SLACK_WEBHOOK_URL=...    # optional; Slack incoming webhook
    ```
 
-   Optional: `FACTORY_DEFINITION_DIR` (absolute path of the factory definition; default the repo root),
+   Optional: `FACTORY_DEFINITION_DIR` (absolute path of the factory definition; default the repo's `config/`),
    `SUPERPLANE_PORT` (default 8000),
    `FACTORY_DATA_DIR` (host directory for run data, default `deploy/data`),
    `FACTORY_SUBNET` (compose network, default `10.213.47.0/24`; change it if it overlaps a network on the host).
@@ -95,7 +95,7 @@ Prerequisites: Docker Engine with Compose 2.17 or later, `gh`, `jq`.
   matches, and that automation's name is stored on the run.
 - Answer a question: reply on the issue.
 - Approve a high-risk plan: comment `/factory approve`.
-- Inspect a run: `scripts/run-record.sh --issue prumod/factory-test#12` prints its record as JSON (`schemas/run-record.schema.json`). Transcripts and evidence are under `deploy/data/runs/<run_id>/`. Stored transcripts are redacted (`policies/redaction.yaml`).
+- Inspect a run: `scripts/run-record.sh --issue prumod/factory-test#12` prints its record as JSON (`schemas/run-record.schema.json`). Transcripts and evidence are under `deploy/data/runs/<run_id>/`. Stored transcripts are redacted (`config/policies/redaction.yaml`).
 - Try the sandbox: `scripts/sandbox-exec.sh -- id -u`.
 - SuperPlane UI: http://localhost:8000. User `factory-owner@example.com`; password:
   `docker compose -f deploy/docker-compose.yml exec factory cat /run/factory-secrets/superplane-owner-password`.
@@ -110,7 +110,7 @@ Prerequisites: Docker Engine with Compose 2.17 or later, `gh`, `jq`.
 
 - The GitHub token stays in the `factory` service. Sandboxes return their work as a git bundle; the factory checks it, refuses changes to `protected_paths`, and pushes only to `factory/` branches.
 - Claude receives `CLAUDE_CODE_OAUTH_TOKEN` only in the environment of the one command that runs it. `ANTHROPIC_API_KEY` is unset; the factory refuses to start if it is set.
-- Sandboxes run as uid 1000 and reach only the core hosts in `policies/egress.yaml` and their runner's `egress` hosts. Each sandbox is destroyed after its step.
+- Sandboxes run as uid 1000 and reach only the core hosts in `config/policies/egress.yaml` and their runner's `egress` hosts. Each sandbox is destroyed after its step.
 - Docker publishes each sandbox's ports (its command API among them) only on the Docker host gateway address, never on the host's other interfaces (`deploy/opensandbox-start.sh`). Other containers on the host can still reach that address.
 
 ## Verify

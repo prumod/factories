@@ -2,7 +2,7 @@
  * Schema-check every file of a factory definition (Warp Factories v1alpha1 layout).
  *
  * Usage: node dist/src/validate.js DIR. DIR holds factory.yaml, agents/, automations/,
- * runners/, skills/ and policies/. The JSON Schemas are the core's (schemas/ in the
+ * runners/, skills/, policies/, messages/ and prompts/. The JSON Schemas are the core's (schemas/ in the
  * core directory). Prints one line per checked file to stdout and every problem to
  * stderr. Exit 0 when all files are valid, 1 otherwise, 2 on bad usage.
  */
@@ -14,8 +14,8 @@ import addFormatsModule, { type FormatsPlugin } from "ajv-formats";
 import { YAMLParseError } from "yaml";
 
 import { FRONT_MATTER, loadYaml, type Dict } from "./config.js";
-import * as messages from "./messages.js";
 import { findCoreDir, globStar, isDir, isFile } from "./paths.js";
+import { compile, TEMPLATE_DIRS } from "./templates.js";
 
 // ajv-formats is CommonJS: under NodeNext its default import is the module object.
 const addFormats = (addFormatsModule as unknown as { default: FormatsPlugin }).default;
@@ -290,29 +290,33 @@ export class Checker {
     }
   }
 
-  messages(): void {
-    const base = join(this.root, "messages");
-    const files = new Map<string, string>();
-    for (const p of globStar(base, listDir(base), (n) => n.endsWith(".md"))) files.set(basename(p).slice(0, -3), p);
-    const known = Object.keys(messages.MESSAGES);
-    for (const name of known.filter((n) => !files.has(n)).sort()) {
-      this.err(base, `missing ${name}.md (a message the factory posts)`);
-    }
-    for (const [name, path] of [...files.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
-      if (!Object.hasOwn(messages.MESSAGES, name)) {
-        this.err(path, `unknown message (known: ${known.join(", ")})`);
-        continue;
+  /** messages/ and prompts/: every template the core renders, each one compiling to a default export. */
+  templates(): void {
+    for (const [sub, names] of Object.entries(TEMPLATE_DIRS)) {
+      const base = join(this.root, sub);
+      const files = listDir(base)
+        .filter((n) => !n.startsWith("."))
+        .sort();
+      for (const name of names.filter((n) => !files.includes(`${n}.tsx`))) {
+        this.err(base, `missing ${name}.tsx (a template the factory renders)`);
       }
-      this.checked += 1;
-      const text = readFileSync(path, "utf-8");
-      const bad = messages.unknownPlaceholders(name, text);
-      if (bad.length > 0) {
-        const allowed = messages.MESSAGES[name]!.map((a) => `'${a}'`).join(", ");
-        this.err(path, `unknown placeholders [${bad.map((b) => `'${b}'`).join(", ")}]; allowed: [${allowed}]`);
-      } else if (!text.trim()) {
-        this.err(path, "empty");
-      } else {
-        this.out(`ok ${relative(this.root, path)} (message)`);
+      for (const file of files) {
+        const path = join(base, file);
+        if (!file.endsWith(".tsx")) {
+          this.err(path, "not a template: messages/ and prompts/ hold only .tsx files");
+          continue;
+        }
+        if (!names.includes(file.slice(0, -".tsx".length))) {
+          this.err(path, `unknown template (known: ${names.join(", ")})`);
+          continue;
+        }
+        this.checked += 1;
+        try {
+          compile(path);
+          this.out(`ok ${relative(this.root, path)} (template)`);
+        } catch (e) {
+          this.err(path, (e as Error).message.replace(`${path}: `, ""));
+        }
       }
     }
   }
@@ -330,7 +334,7 @@ export class Checker {
       }
     }
     this.policies();
-    this.messages();
+    this.templates();
     for (const e of this.errors) this.errOut(`INVALID ${e}`);
     this.out(`${this.checked} files checked, ${this.errors.length} problems`);
     return this.errors.length > 0 ? 1 : 0;

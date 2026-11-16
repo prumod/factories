@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Schema-check every file of the factory definition in DIR
-# (default: $FACTORY_DEFINITION_DIR, else the repo root) against the core schemas.
+# (default: $FACTORY_DEFINITION_DIR, else config/ in the repo) against the core schemas.
+# DIR is the definition when it holds factory.yaml; otherwise its config/ subdirectory is.
 # Exit 0 = valid; non-zero = invalid, with the reasons on stderr.
 # Needs Node >= 22 and the npm dependencies (npm ci). Builds dist/ when it is missing or older
 # than the TypeScript sources.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
-dir="${1:-${FACTORY_DEFINITION_DIR:-$root}}"
+dir="${1:-${FACTORY_DEFINITION_DIR:-$root/config}}"
+if [ ! -e "$dir/factory.yaml" ] && [ -d "$dir/config" ]; then dir="$dir/config"; fi
 if ! command -v node >/dev/null 2>&1 || [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -lt 22 ]; then
   echo "validate.sh: needs Node >= 22" >&2
   exit 2
