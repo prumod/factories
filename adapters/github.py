@@ -1,0 +1,163 @@
+"""GitHub REST client and the GitHub IntakeAdapter."""
+from __future__ import annotations
+
+import time
+
+import httpx
+
+from adapters.intake import marker, marker_key
+
+API = "https://api.github.com"
+
+
+class GitHub:
+    """Minimal GitHub REST client. The token never appears in logs or errors."""
+
+    def __init__(self, token: str, timeout: float = 30.0):
+        self._client = httpx.Client(
+            base_url=API,
+            timeout=timeout,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "User-Agent": "factory-orchestrator",
+            },
+        )
+
+    def request(self, method: str, path: str, **kw) -> httpx.Response:
+        for attempt in range(4):
+            try:
+                r = self._client.request(method, path, **kw)
+            except httpx.TransportError as e:
+                if attempt == 3:
+                    raise GitHubError(f"{method} {path}: {type(e).__name__}") from None
+                time.sleep(2 ** attempt)
+                continue
+            if r.status_code in (502, 503, 504) or (r.status_code == 403 and "rate limit" in r.text.lower()):
+                time.sleep(2 ** attempt * 5)
+                continue
+            return r
+        return r
+
+    def json(self, method: str, path: str, ok=(200, 201), **kw):
+        r = self.request(method, path, **kw)
+        if r.status_code not in ok:
+            raise GitHubError(f"{method} {path}: HTTP {r.status_code}: {r.text[:300]}")
+        return r.json() if r.content else None
+
+    def paged(self, path: str, params: dict | None = None, limit: int = 1000) -> list:
+        out, page = [], 1
+        while len(out) < limit:
+            items = self.json("GET", path, params={**(params or {}), "per_page": 100, "page": page})
+            out.extend(items)
+            if len(items) < 100:
+                break
+            page += 1
+        return out
+
+
+class GitHubError(RuntimeError):
+    pass
+
+
+def split_ref(ref: str) -> tuple[str, int]:
+    repo, num = ref.rsplit("#", 1)
+    return repo, int(num)
+
+
+def assigned_with_label(events: list[dict], assignees: set[str], labels: set[str]) -> bool:
+    """The issue_assigned trigger: was the issue assigned to a login in `assignees` (by a
+    person, not a bot) at a moment when it already carried a label in `labels`?
+
+    events: the issue's timeline from GET /repos/{repo}/issues/{n}/events, oldest first.
+    """
+    present: set[str] = set()
+    for ev in events:
+        kind = ev.get("event")
+        name = (ev.get("label") or {}).get("name")
+        if kind == "labeled" and name:
+            present.add(name)
+        elif kind == "unlabeled" and name:
+            present.discard(name)
+        elif kind == "assigned":
+            who = (ev.get("assignee") or {}).get("login")
+            by_bot = (ev.get("actor") or {}).get("type") == "Bot"
+            if who in assignees and not by_bot and present & labels:
+                return True
+    return False
+
+
+class GitHubIntake:
+    """IntakeAdapter for GitHub Issues on one repository, driven by an issue_assigned
+    trigger whose filters (repos, assignees, labels) combine with AND."""
+
+    def __init__(self, gh: GitHub, repo: str, assignees: list[str], labels: list[str]):
+        self.gh, self.repo = gh, repo
+        self.assignees, self.labels = set(assignees), set(labels)
+        self._qualified: set[int] = set()
+
+    def _ticket(self, issue: dict, comments: list[dict]) -> dict:
+        return {
+            "source": "github",
+            "ref": f"{self.repo}#{issue['number']}",
+            "repo": self.repo,
+            "number": issue["number"],
+            "title": issue["title"],
+            "body": issue.get("body") or "",
+            "url": issue["html_url"],
+            "author": (issue.get("user") or {}).get("login", ""),
+            "labels": [lbl["name"] for lbl in issue.get("labels", [])],
+            "state": issue["state"],
+            "created_at": issue["created_at"],
+            "comments": [
+                {
+                    "id": c["id"],
+                    "author": (c.get("user") or {}).get("login", ""),
+                    "body": c.get("body") or "",
+                    "created_at": c["created_at"],
+                    "from_factory": marker_key(c.get("body") or "") is not None,
+                }
+                for c in comments
+            ],
+        }
+
+    def _comments(self, number: int) -> list[dict]:
+        return self.gh.paged(f"/repos/{self.repo}/issues/{number}/comments")
+
+    def poll(self) -> list[dict]:
+        """Open issues, oldest first, that a login in `assignees` was assigned to while the
+        issue already carried a label in `labels`, and that still carry both."""
+        found: dict[int, dict] = {}
+        for login in sorted(self.assignees):
+            for issue in self.gh.paged(f"/repos/{self.repo}/issues",
+                                       {"state": "open", "assignee": login, "sort": "created", "direction": "asc"}):
+                if "pull_request" in issue or not {lbl["name"] for lbl in issue.get("labels", [])} & self.labels:
+                    continue
+                found[issue["number"]] = issue
+        out = []
+        for number in sorted(found):
+            if number not in self._qualified:
+                events = self.gh.paged(f"/repos/{self.repo}/issues/{number}/events")
+                if not assigned_with_label(events, self.assignees, self.labels):
+                    continue
+                self._qualified.add(number)
+            out.append(self._ticket(found[number], []))
+        return out
+
+    def get(self, ref: str) -> dict:
+        repo, number = split_ref(ref)
+        issue = self.gh.json("GET", f"/repos/{repo}/issues/{number}")
+        return self._ticket(issue, self._comments(number))
+
+    def comment(self, ref: str, key: str, body: str) -> str:
+        repo, number = split_ref(ref)
+        for c in self._comments(number):
+            if marker_key(c.get("body") or "") == key:
+                return c["html_url"]
+        c = self.gh.json("POST", f"/repos/{repo}/issues/{number}/comments", json={"body": f"{body}\n\n{marker(key)}"})
+        return c["html_url"]
+
+    def close(self, ref: str, reason: str) -> None:
+        repo, number = split_ref(ref)
+        self.gh.json("PATCH", f"/repos/{repo}/issues/{number}", json={"state": "closed", "state_reason": reason})

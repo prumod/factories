@@ -1,0 +1,22 @@
+name: validate
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyyaml==6.0.2 jsonschema==4.23.0
+      - name: Schema-check every factory definition file
+        run: scripts/validate.sh
+      - name: Core holds no organization-specific values
+        run: scripts/check-core.sh
+      - name: Unit tests
+        run: |
+          pip install -r requirements.txt pytest==8.3.4
+          python -m pytest -q tests

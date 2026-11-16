@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "policy.schema.json",
+  "title": "policies/*.yaml",
+  "type": "object",
+  "required": ["kind"],
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "required": ["kind", "default_action", "allow"],
+      "properties": {
+        "kind": {"const": "egress"},
+        "default_action": {"const": "deny"},
+        "allow": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^(\\*\\.)?[a-z0-9-]+(\\.[a-z0-9-]+)+$"}}
+      }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["kind", "env_values", "patterns"],
+      "properties": {
+        "kind": {"const": "redaction"},
+        "env_values": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}},
+        "patterns": {"type": "array", "items": {"type": "string", "minLength": 3}}
+      }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["kind", "github_token_in_sandbox", "push", "deny_operations", "secrets"],
+      "properties": {
+        "kind": {"const": "agent-permissions"},
+        "github_token_in_sandbox": {"const": false},
+        "push": {"type": "object"},
+        "deny_operations": {"type": "array", "items": {"type": "string"}},
+        "secrets": {"type": "object", "required": ["allowed_in_sandbox"], "properties": {"allowed_in_sandbox": {"type": "array", "items": {"type": "string"}}}}
+      }
+    }
+  ]
+}

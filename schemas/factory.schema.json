@@ -1,0 +1,225 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "factory.schema.json",
+  "title": "factory.yaml (Warp Factories v1alpha1 plus the factory's own keys)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "name",
+    "description",
+    "alias",
+    "repositories",
+    "agentDefaults",
+    "max_fix_attempts",
+    "max_concurrent_runs",
+    "max_step_retries",
+    "base_branch",
+    "protected_paths",
+    "poll_interval_seconds",
+    "timeouts_minutes",
+    "sandbox_user",
+    "notify",
+    "git_author"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "v1alpha1"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "alias": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9-]{0,31}$"
+    },
+    "repositories": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "owner",
+          "name"
+        ],
+        "properties": {
+          "owner": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]+$"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]+$"
+          }
+        }
+      }
+    },
+    "agentDefaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "runner"
+      ],
+      "properties": {
+        "model": {
+          "$ref": "#/$defs/model"
+        },
+        "runner": {
+          "$ref": "#/$defs/runnerName"
+        }
+      }
+    },
+    "max_fix_attempts": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10
+    },
+    "max_concurrent_runs": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 16
+    },
+    "max_step_retries": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 5
+    },
+    "base_branch": {
+      "type": "string",
+      "minLength": 1
+    },
+    "protected_paths": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "test_command": {
+      "type": "string",
+      "minLength": 1
+    },
+    "poll_interval_seconds": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 3600
+    },
+    "timeouts_minutes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "TRIAGE",
+        "PLAN",
+        "IMPLEMENT",
+        "VERIFY",
+        "OPEN_PR"
+      ],
+      "patternProperties": {
+        "^(RECEIVED|TRIAGE|PLAN|AWAIT_PLAN_APPROVAL|IMPLEMENT|VERIFY|OPEN_PR|NEEDS_INFO)$": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "plan_approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "required_for_risk": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "wait_for_ci_checks": {
+      "type": "boolean"
+    },
+    "sandbox_user": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "uid",
+        "gid"
+      ],
+      "properties": {
+        "uid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "gid": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "notify": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "adapter",
+        "events"
+      ],
+      "properties": {
+        "adapter": {
+          "enum": [
+            "slack"
+          ]
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "NEEDS_INFO",
+              "ESCALATED",
+              "REJECTED",
+              "OPEN_PR"
+            ]
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "git_author": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "email"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "email": {
+          "type": "string",
+          "pattern": "^[^@\\s]+@[^@\\s]+$"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "model": {
+      "type": "string",
+      "pattern": "^claude-[a-z0-9.-]+$"
+    },
+    "runnerName": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    }
+  }
+}

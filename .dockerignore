@@ -1,0 +1,10 @@
+# Keep the build context to what the Dockerfile copies: no secrets, run data,
+# git metadata or agent-harness artifacts.
+.git
+**/.claude
+**/.local
+**/__pycache__
+**/*.pyc
+.venv
+deploy/.env
+deploy/data

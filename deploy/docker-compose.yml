@@ -1,0 +1,187 @@
+# The factory on one host: SuperPlane CE, OpenSandbox and Postgres, plus the
+# factory orchestrator. Start: docker compose -f deploy/docker-compose.yml up -d --wait
+# Settings come from the environment or deploy/.env (see docs/running.md).
+name: factory
+
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "20m", max-file: "5"}
+
+# The factory image: the generic core plus the organization's factory definition
+# (factory.yaml, agents/, automations/, runners/, skills/, policies/) from
+# FACTORY_DEFINITION_DIR (absolute path; default: the repo root).
+x-agent-build: &agent-build
+  context: ..
+  dockerfile: Dockerfile
+  additional_contexts:
+    definition: ${FACTORY_DEFINITION_DIR:-..}
+
+services:
+  # One-shot: generates internal secrets and SuperPlane's env file into the
+  # secrets volume, and fixes volume ownership. Idempotent.
+  init:
+    build: *agent-build
+    image: factory:local
+    user: "0:0"
+    entrypoint: ["/app/deploy/init.sh"]
+    restart: "no"
+    logging: *logging
+    environment:
+      FACTORY_SUBNET: ${FACTORY_SUBNET:-10.213.47.0/24}
+      SUPERPLANE_PORT: ${SUPERPLANE_PORT:-8000}
+    volumes:
+      - secrets:/secrets
+      - superplane-oidc:/oidc
+      - superplane-blobs:/blobs
+      - superplane-logs:/logs
+      - ${FACTORY_DATA_DIR:-./data}:/data
+      - agent-tools:/tools
+
+  postgres:
+    image: postgres:17.5
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      init: {condition: service_completed_successfully}
+    environment:
+      POSTGRES_DB: superplane
+      POSTGRES_PASSWORD_FILE: /secrets/postgres-password
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - secrets:/secrets:ro
+      - ./postgres-init.sql:/docker-entrypoint-initdb.d/10-factory.sql:ro
+    networks: [factory]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d superplane"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # SuperPlane's message broker.
+  rabbitmq:
+    image: rabbitmq:3.13.7-alpine
+    hostname: rabbitmq
+    # Run as the image's rabbitmq user, so the healthcheck CLI never creates
+    # .erlang.cookie as root before the server starts.
+    user: "100:101"
+    restart: unless-stopped
+    logging: *logging
+    # The host default (1024) leaves RabbitMQ about 900 descriptors; its docs ask for far more.
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
+    depends_on:
+      init: {condition: service_completed_successfully}
+    entrypoint: ["sh", "/app-deploy/with-secret-env.sh", "RABBITMQ_DEFAULT_PASS=rabbitmq-password", "--", "docker-entrypoint.sh", "rabbitmq-server"]
+    environment:
+      RABBITMQ_DEFAULT_USER: superplane
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+      - secrets:/secrets:ro
+      - ./with-secret-env.sh:/app-deploy/with-secret-env.sh:ro
+    networks: [factory]
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+
+  superplane:
+    # SuperPlane Community Edition (Apache-2.0). No ee/ features are enabled.
+    image: ghcr.io/superplanehq/superplane:v1.0.0
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      postgres: {condition: service_healthy}
+      # SuperPlane does not reconnect cleanly to a recreated broker: it redeclares its
+      # exclusive queues in a loop until RabbitMQ runs out of file descriptors. Restart it
+      # whenever compose restarts or recreates RabbitMQ.
+      rabbitmq: {condition: service_healthy, restart: true}
+    command: ["bash", "-c", "set -a; . /secrets/superplane.env; set +a; exec bash /app/docker-entrypoint.sh"]
+    volumes:
+      - secrets:/secrets:ro
+      - superplane-oidc:/var/lib/superplane/oidc:ro
+      - superplane-blobs:/var/lib/superplane/blobs
+      - superplane-logs:/var/lib/superplane/runner-active-logs
+    ports:
+      - "127.0.0.1:${SUPERPLANE_PORT:-8000}:8000"
+    networks: [factory]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+
+  opensandbox:
+    image: opensandbox/server:release-1.2.0
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      init: {condition: service_completed_successfully}
+    entrypoint: ["sh", "/app-deploy/with-secret-env.sh", "OPENSANDBOX_SERVER_API_KEY=opensandbox-api-key", "--", "sh", "/app-deploy/opensandbox-start.sh"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./opensandbox.toml:/etc/opensandbox/config.toml:ro
+      - ./opensandbox-start.sh:/app-deploy/opensandbox-start.sh:ro
+      - ./with-secret-env.sh:/app-deploy/with-secret-env.sh:ro
+      - opensandbox-data:/var/lib/opensandbox
+      - secrets:/secrets:ro
+    networks: [factory]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=4).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  # The orchestrator: intake, state machine, push broker, run records.
+  factory:
+    build: *agent-build
+    image: factory:local
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      postgres: {condition: service_healthy}
+      superplane: {condition: service_healthy}
+      opensandbox: {condition: service_healthy}
+    environment:
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?set CLAUDE_CODE_OAUTH_TOKEN in deploy/.env}
+      FACTORY_GITHUB_TOKEN: ${FACTORY_GITHUB_TOKEN:?set FACTORY_GITHUB_TOKEN in deploy/.env}
+      # Named volume with the agent tools bundle; every agent sandbox mounts it read-only.
+      FACTORY_TOOLS_VOLUME: factory-agent-tools
+      FACTORY_SLACK_WEBHOOK_URL: ${FACTORY_SLACK_WEBHOOK_URL:-}
+      FACTORY_SECRETS_DIR: /run/factory-secrets
+      FACTORY_DATA_DIR: /var/lib/factory
+      SUPERPLANE_URL: http://superplane:8000
+      OPENSANDBOX_URL: http://opensandbox:8090
+    volumes:
+      - secrets:/run/factory-secrets:ro
+      - ${FACTORY_DATA_DIR:-./data}:/var/lib/factory
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    networks: [factory]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 300s
+
+networks:
+  factory:
+    ipam:
+      config:
+        - subnet: ${FACTORY_SUBNET:-10.213.47.0/24}
+
+volumes:
+  secrets:
+  postgres-data:
+  rabbitmq-data:
+  superplane-oidc:
+  superplane-blobs:
+  superplane-logs:
+  opensandbox-data:
+  # Fixed name: OpenSandbox mounts it into sandboxes by name (no underscore allowed).
+  agent-tools:
+    name: factory-agent-tools

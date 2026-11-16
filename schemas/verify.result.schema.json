@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "verify.result.schema.json",
+  "title": "VERIFY step result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["skill", "verdict", "tamper_check", "commit_sha", "summary", "checks", "evidence"],
+  "properties": {
+    "skill": {"const": "verify"},
+    "verdict": {"enum": ["pass", "fail"]},
+    "tamper_check": {"enum": ["clean", "suspicious"]},
+    "tamper_reasons": {"type": "array", "items": {"type": "string"}},
+    "commit_sha": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "summary": {"type": "string", "minLength": 1},
+    "checks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "result"],
+        "properties": {
+          "name": {"type": "string"},
+          "result": {"enum": ["pass", "fail", "skipped"]},
+          "detail": {"type": "string"}
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "path"],
+        "properties": {
+          "kind": {"enum": ["test-output", "screenshot", "video", "log", "other"]},
+          "path": {"type": "string", "pattern": "^\\.factory/evidence/[^/].*$"},
+          "description": {"type": "string"}
+        }
+      }
+    }
+  },
+  "allOf": [
+    {"if": {"properties": {"tamper_check": {"const": "suspicious"}}}, "then": {"properties": {"verdict": {"const": "fail"}}}}
+  ]
+}

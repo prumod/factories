@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "implement.result.schema.json",
+  "title": "IMPLEMENT step result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["skill", "status", "summary", "commit_message"],
+  "properties": {
+    "skill": {"const": "implement"},
+    "status": {"enum": ["done", "blocked"]},
+    "summary": {"type": "string", "minLength": 1},
+    "commit_message": {"type": "string", "minLength": 1},
+    "tests_run": {"type": "string"},
+    "tests_passed": {"type": "boolean"},
+    "notes": {"type": "string"}
+  }
+}

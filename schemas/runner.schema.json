@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "runner.schema.json",
+  "title": "runners/<name>.yaml (Warp Factories v1alpha1); maps to an OpenSandbox sandbox spec",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["description", "instanceShape", "platform"],
+  "properties": {
+    "description": {"type": "string", "minLength": 1},
+    "setupCommands": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "egress": {
+      "description": "Our key: hosts this runner's sandboxes may reach on top of the core allowlist (policies/egress.yaml).",
+      "type": "array", "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[A-Za-z0-9*]([A-Za-z0-9.*-]*[A-Za-z0-9])?$"}
+    },
+    "instanceShape": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["vcpus", "memoryGb"],
+      "properties": {
+        "vcpus": {"type": "integer", "minimum": 1, "maximum": 8},
+        "memoryGb": {"type": "integer", "minimum": 1, "maximum": 16}
+      }
+    },
+    "platform": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["os", "linux"],
+      "properties": {
+        "os": {"const": "linux"},
+        "arch": {"enum": ["x86_64", "arm64"]},
+        "linux": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["dockerImage"],
+          "properties": {"dockerImage": {"type": "string", "minLength": 1}}
+        }
+      }
+    }
+  }
+}
