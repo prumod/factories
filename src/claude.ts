@@ -7,6 +7,8 @@
  */
 import { SANDBOX_HOME } from "./opensandbox.js";
 import { codepointCompare } from "./paths.js";
+import { stepPrompt } from "./prompts.js";
+import { render } from "./template.js";
 
 export const RESULT_FILE = "/workspace/.factory/result.json";
 export const TRANSCRIPT_FILE = "/workspace/.factory/transcript.jsonl";
@@ -47,12 +49,7 @@ export function env(oauthTokenValue: string): Record<string, string> {
 
 /** The agent's prompt (agent.md body) plus the step protocol: which skill, where inputs and result go. */
 export function prompt(agentPrompt: string, skill: string, extra = ""): string {
-  return (
-    `${agentPrompt}\n\n---\n\nThis is the factory's \`${skill}\` step. Follow the \`${skill}\` skill ` +
-    `(${SANDBOX_HOME}/.claude/skills/${skill}/SKILL.md). Your inputs are in /workspace/.factory/. ` +
-    `Write one JSON object that matches /workspace/schemas/${skill}.result.schema.json to the file named ` +
-    `by the SUPERPLANE_RESULT_FILE environment variable.\n${extra}`
-  ).trim();
+  return render(stepPrompt({ agentPrompt, skill, extra }));
 }
 
 /** Python's str.splitlines(). */

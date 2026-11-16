@@ -14,7 +14,9 @@ import { GitError, issueBranch, PolicyError, Workspace } from "./gitops.js";
 import { getLogger } from "./log.js";
 import { SANDBOX_HOME, SandboxError } from "./opensandbox.js";
 import { codepointCompare, isDir, isFile } from "./paths.js";
+import { implementExtra, prBodyView } from "./prompts.js";
 import * as tamper from "./tamper.js";
+import { render } from "./template.js";
 import { TarWriter } from "./tar.js";
 
 const log = getLogger("factory.steps");
@@ -315,7 +317,7 @@ export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<D
   let result: Dict = {};
   const bundle = await AgentSandbox.use(ctx, run, step, async (sb): Promise<Buffer | null | "NO_CHANGES"> => {
     await sb.loadInputs(ws, inputs);
-    result = await sb.claude(run.feedback ? `This is fix attempt ${run.fix_attempts}; read /workspace/.factory/feedback.json first.` : "");
+    result = await sb.claude(render(implementExtra(ctx.cfg.protectedPaths, ctx.cfg.testCommand), { run, maxFixAttempts: ctx.cfg.limit("max_fix_attempts") }));
     const r = await sb.sh(COMMIT_AND_BUNDLE, {
       STEP_COMMIT_MESSAGE: cut(result.commit_message, 500),
       STEP_START_SHA: start,
@@ -418,47 +420,15 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
 
 /** The PR description: plan, verdict, checks, evidence links and the test output tail; redacted. */
 export function prBody(ctx: StepCtx, run: Run, evidenceBranch: string | null, evidenceNames: string[]): string {
-  const plan: Dict = run.plan || {};
-  const v: Dict = run.verdict || {};
-  const repo = ctx.cfg.targetRepo;
-  const n = run.ticket.number;
-  const lines: string[] = [
-    `Factory run \`${run.id}\` for #${n}. Closes #${n}.`,
-    "",
-    "## Plan",
-    "",
-    py(get(plan, "summary", "")),
-    "",
-    ...(get(plan, "steps", []) as unknown[]).map((s, i) => `${i + 1}. ${py(s)}`),
-    "",
-    `Risk: **${py(get(plan, "risk", "?"))}**. ${py(get(plan, "risk_reason", ""))}`,
-    "",
-    "## Verifier verdict",
-    "",
-    `**${py(get(v, "verdict", "?")).toUpperCase()}** on \`${py(get(v, "commit_sha", "?"))}\` by \`${py(get(v, "model", "?"))}\` ` +
-      `(coder: \`${ctx.cfg.agentForState("IMPLEMENT").model}\`). Tamper check: **${py(get(v, "tamper_check", "?"))}**.`,
-    "",
-    py(get(v, "summary", "")),
-    "",
-    "| Check | Result | Detail |",
-    "|---|---|---|",
-    ...(get(v, "checks", []) as Dict[]).map((c) => `| ${py(c.name)} | ${py(c.result)} | ${cut(String(c.detail || "").replaceAll("|", "/"), 200)} |`),
-    "",
-    "## Evidence",
-    "",
-  ];
-  for (const name of evidenceNames) {
-    const url = `https://github.com/${repo}/blob/${py(evidenceBranch)}/${name}`;
-    if ([".png", ".jpg", ".jpeg"].some((ext) => name.toLowerCase().endsWith(ext))) lines.push(`![${name}](${url}?raw=true)`, "");
-    else lines.push(`- [${name}](${url})`);
-  }
-  const testOut = (get(v, "evidence_files", []) as string[]).find((p) => p.endsWith("test-command-output.txt"));
-  if (testOut && isFile(testOut)) {
-    const t = tail(readFileSync(testOut).toString("utf-8"), 2500);
-    lines.push("", "<details><summary>Test output (tail)</summary>", "", "```", t, "```", "</details>");
-  }
-  lines.push("", "A human reviews and merges this PR. The factory never merges.", "");
-  return ctx.redactor.text(lines.join("\n"));
+  const testOut = ((run.verdict?.evidence_files ?? []) as string[]).find((p) => p.endsWith("test-command-output.txt"));
+  const view = prBodyView({
+    repo: ctx.cfg.targetRepo,
+    evidenceBranch,
+    evidenceNames,
+    coderModel: ctx.cfg.agentForState("IMPLEMENT").model,
+    testOutput: testOut && isFile(testOut) ? readFileSync(testOut).toString("utf-8") : "",
+  });
+  return ctx.redactor.text(render(view, { run, maxFixAttempts: ctx.cfg.limit("max_fix_attempts") }));
 }
 
 export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {

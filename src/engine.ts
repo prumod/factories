@@ -16,6 +16,8 @@ import { STATE_AGENT } from "./config.js";
 import type { Ctx, EngineCtx } from "./ctx.js";
 import { now, type Run, type RunFields, type Step } from "./db.js";
 import { getLogger } from "./log.js";
+import { planView, questionsView, workOrderView, verdictView } from "./prompts.js";
+import { render } from "./template.js";
 
 const log = getLogger("factory.engine");
 
@@ -298,7 +300,7 @@ export class Engine<C extends Ctx = Ctx> {
         );
         await this.move(run, "PLAN", out.summary);
       } else if (out.decision === "needs_info") {
-        const qs = (out.questions as string[]).map((q) => `- ${q}`).join("\n");
+        const qs = render(questionsView(out.questions as string[]));
         await this.comment(run, `${run.id}:needs_info:${run.state_seq}`, this.ctx.cfg.message("needs-info", { run_id: run.id, questions: qs }));
         await this.notify(run, "NEEDS_INFO", `needs information: ${out.questions[0]}`, String(run.state_seq));
         await this.move(run, "NEEDS_INFO", out.summary, null, { waiting_since: now() });
@@ -307,7 +309,7 @@ export class Engine<C extends Ctx = Ctx> {
       }
     } else if (s === "PLAN") {
       await this.db.updateRun(run.id, { plan: out });
-      await this.mirrorArtifact(run, "Plan", planMarkdown(out));
+      await this.mirrorArtifact(run, "Plan", this.markdown(planView, run, { plan: out }));
       if (this.ctx.cfg.planApprovalRisks.includes(out.risk)) {
         await this.comment(
           run,
@@ -316,7 +318,7 @@ export class Engine<C extends Ctx = Ctx> {
             run_id: run.id,
             risk: out.risk,
             risk_reason: out.risk_reason ?? "",
-            plan: planMarkdown(out),
+            plan: this.markdown(planView, run, { plan: out }),
           }),
         );
         await this.move(run, "AWAIT_PLAN_APPROVAL", `${out.risk} risk plan`, null, { waiting_since: now() });
@@ -336,7 +338,7 @@ export class Engine<C extends Ctx = Ctx> {
     } else if (s === "VERIFY") {
       const hist = [...(run.verdict_history || []), out];
       await this.db.updateRun(run.id, { verdict: out, verdict_history: hist });
-      await this.mirrorArtifact(run, `Verdict (${out.verdict})`, verdictMarkdown(out));
+      await this.mirrorArtifact(run, `Verdict (${out.verdict})`, this.markdown(verdictView, run, { verdict: out }));
       if (out.verdict === "pass") {
         await this.move(run, "OPEN_PR", `verifier passed ${cut(out.commit_sha, 12)}`);
       } else {
@@ -434,7 +436,7 @@ export class Engine<C extends Ctx = Ctx> {
       const t = run.ticket;
       wo = await this.ctx.superplane.createWorkOrder(
         cut(`${t.ref}: ${t.title}`, 200),
-        cut(`${t.url}\n\nFactory run \`${run.id}\`.\n\n${t.body}`, 8000),
+        cut(this.markdown(workOrderView, run, {}), 8000),
       );
     } catch (e) {
       log.warning(`could not create SuperPlane work order for ${run.id}: ${errText(e)}`);
@@ -460,6 +462,11 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
+  /** Print a view for this run, with the fields the step just produced (they are not on `run` yet). */
+  markdown(view: () => string, run: Run, fields: Partial<Run>): string {
+    return render(view, { run: { ...run, ...fields }, maxFixAttempts: this.ctx.cfg.limit("max_fix_attempts") });
+  }
+
   async mirrorArtifact(run: Run, title: string, body: string): Promise<void> {
     if (run.work_order_id) {
       try {
@@ -479,14 +486,4 @@ export class Engine<C extends Ctx = Ctx> {
       }
     }
   }
-}
-
-export function planMarkdown(p: Dict): string {
-  const steps = ((p.steps ?? []) as unknown[]).map((s, i) => `${i + 1}. ${py(s)}`).join("\n");
-  return `${py(p.summary ?? "")}\n\n${steps}\n\nFiles: ${((p.files ?? []) as unknown[]).map(py).join(", ")}\n\nRisk: ${py(p.risk)}`;
-}
-
-export function verdictMarkdown(v: Dict): string {
-  const checks = ((v.checks ?? []) as Dict[]).map((c) => `- ${py(c.name)}: ${py(c.result)} ${py(c.detail ?? "")}`).join("\n");
-  return `**${py(v.verdict)}** on \`${py(v.commit_sha)}\` (tamper_check: ${py(v.tamper_check)})\n\n${py(v.summary)}\n\n${checks}`;
 }
