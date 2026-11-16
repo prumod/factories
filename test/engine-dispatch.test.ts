@@ -9,7 +9,7 @@ import type { Ticket } from "../src/adapters/intake.js";
 import { load } from "../src/config.js";
 import type { EngineCtx } from "../src/ctx.js";
 import type { Db, Run, Step } from "../src/db.js";
-import { DISPATCH_GRACE_MS, Engine, MAX_DISPATCHES, planMarkdown, verdictMarkdown } from "../src/engine.js";
+import { DISPATCH_GRACE_MS, Engine, MAX_DISPATCHES } from "../src/engine.js";
 
 type Dict = Record<string, any>;
 type Write = [kind: string, ...rest: unknown[]];
@@ -467,14 +467,22 @@ describe("side channels", () => {
   });
 });
 
-describe("markdown", () => {
-  test("plan_markdown numbers the steps and prints a missing risk as None", () => {
-    expect(planMarkdown({ summary: "S", steps: ["a", "b"], files: ["x", "y"], risk: "low" })).toBe("S\n\n1. a\n2. b\n\nFiles: x, y\n\nRisk: low");
-    expect(planMarkdown({})).toBe("\n\n\n\nFiles: \n\nRisk: None");
+describe("the plan and verdict text the engine posts", () => {
+  const run = (state: string) => runRow({ state, state_seq: 3, fix_attempts: 0, issue_ref: "acme/api#1" });
+
+  test("the plan-approval comment carries the numbered plan", async () => {
+    const { eng, calls } = spyEngine({}, { plan_approval: { required_for_risk: ["high"] } });
+    const plan = { summary: "Add CSV export.", steps: ["Add toCsv", "Add the button"], files: ["src/csv.ts"], risk: "high", risk_reason: "touches auth" };
+    await eng.onSuccess(run("PLAN"), stepRow(plan));
+    expect(calls.comments[0]![1]).toContain("Add CSV export.\n\n1. Add toCsv\n2. Add the button\n\nFiles: src/csv.ts\n\nRisk: high");
   });
 
-  test("verdict_markdown lists the checks", () => {
-    const v = { verdict: "fail", commit_sha: "abc", tamper_check: "pass", summary: "S", checks: [{ name: "n", result: "fail", detail: "d" }, { name: "m", result: "pass" }] };
-    expect(verdictMarkdown(v)).toBe("**fail** on `abc` (tamper_check: pass)\n\nS\n\n- n: fail d\n- m: pass ");
+  test("the verdict artifact lists the checks", async () => {
+    const { eng } = spyEngine();
+    const mirrored: [string, string][] = [];
+    eng.mirrorArtifact = async (_run, title, body) => void mirrored.push([title, body]);
+    const verdict = { verdict: "fail", commit_sha: "abc", tamper_check: "pass", summary: "S", checks: [{ name: "n", result: "fail", detail: "d" }, { name: "m", result: "pass" }] };
+    await eng.onSuccess(run("VERIFY"), stepRow(verdict));
+    expect(mirrored).toEqual([["Verdict (fail)", "**fail** on `abc` (tamper_check: pass)\n\nS\n\n- n: fail d\n- m: pass"]]);
   });
 });

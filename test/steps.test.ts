@@ -387,7 +387,9 @@ describe("IMPLEMENT and the push broker", () => {
     expect(out.head_sha).toBe(head);
     expect(sh(w.remote, `git rev-parse ${head}^`)).toBe(first);
     expect(w.sb.extracted[1]).toContain("workspace/.factory/feedback.json");
-    expect(w.agentCalls[1]!.command).toContain("This is fix attempt 1; read /workspace/.factory/feedback.json first.");
+    expect(w.agentCalls[1]!.command).toContain("## Fix attempt 1 of 2");
+    expect(w.agentCalls[1]!.command).toContain("Full feedback: /workspace/.factory/feedback.json");
+    expect(w.agentCalls[0]!.command).not.toContain("Fix attempt");
   });
 
   test("no changes: not ok, nothing pushed", async () => {
@@ -680,7 +682,7 @@ describe("the PR body", () => {
         "1. one",
         "2. two",
         "",
-        "Risk: **low**. ",
+        "Risk: low",
         "",
         "## Verifier verdict",
         "",
@@ -696,8 +698,8 @@ describe("the PR body", () => {
         "## Evidence",
         "",
         `- [log.txt](https://github.com/${repo}/blob/factory/issue-7-x-evidence/log.txt)`,
-        `![s.PNG](https://github.com/${repo}/blob/factory/issue-7-x-evidence/s.PNG?raw=true)`,
         "",
+        `![s.PNG](https://github.com/${repo}/blob/factory/issue-7-x-evidence/s.PNG?raw=true)`,
         "",
         "<details><summary>Test output (tail)</summary>",
         "",
@@ -707,17 +709,14 @@ describe("the PR body", () => {
         "</details>",
         "",
         "A human reviews and merges this PR. The factory never merges.",
-        "",
       ].join("\n"),
     );
   });
 
-  test("an empty plan and verdict render placeholders", async () => {
+  test("without a plan, a verdict or evidence, it is the header and the footer", async () => {
     const w = await world("OPEN_PR");
     const body = prBody(w.ctx, { ...w.run, plan: null, verdict: null } as Run, null, []);
-    expect(body).toContain("Risk: **?**. ");
-    expect(body).toContain("**?** on `?` by `?`");
-    expect(body.endsWith("## Evidence\n\n\nA human reviews and merges this PR. The factory never merges.\n")).toBe(true);
+    expect(body).toBe("Factory run `run-1` for #7. Closes #7.\n\nA human reviews and merges this PR. The factory never merges.");
   });
 });
 
