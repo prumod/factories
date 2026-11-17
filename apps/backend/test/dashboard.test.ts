@@ -44,7 +44,7 @@ beforeEach(async () => {
     githubApiUrl: github.url,
     staticDir,
   };
-  server = await serveDashboard(settings, port, "127.0.0.1");
+  server = await serveDashboard(settings, { listRuns: async () => [] }, port, "127.0.0.1");
   stderr = [];
   const write = process.stderr.write.bind(process.stderr);
   vi.spyOn(process.stderr, "write").mockImplementation((chunk: any, ...rest: any[]) => {

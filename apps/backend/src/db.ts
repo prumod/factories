@@ -164,6 +164,8 @@ export interface Db {
   runForIssue(ref: string): Promise<Run | null>;
   runForWorkOrder(woId: string): Promise<Run | null>;
   openRuns(): Promise<Run[]>;
+  /** Every run, newest first (the dashboard's Runs list). */
+  listRuns(): Promise<Run[]>;
   updateRun(runId: string, fields: RunFields): Promise<void>;
   transition(runId: string, state: string, reason?: string | null, attempt?: number | null, fields?: RunFields): Promise<void>;
   states(runId: string): Promise<RunState[]>;
@@ -288,6 +290,10 @@ export class PgDb implements Db {
     return this.q<Run>(`SELECT * FROM runs WHERE state NOT IN ('REJECTED', 'ESCALATED')
                 AND NOT (state = 'OPEN_PR' AND COALESCE(pr->>'done', 'false') = 'true')
                 ORDER BY arrival_at, created_at`);
+  }
+
+  listRuns(): Promise<Run[]> {
+    return this.q<Run>("SELECT * FROM runs ORDER BY created_at DESC, arrival_at DESC, id");
   }
 
   private async updateRunOn(c: Queryable, runId: string, fields: RunFields): Promise<void> {

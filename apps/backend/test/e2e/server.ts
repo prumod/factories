@@ -33,6 +33,13 @@ function user(name: string): { login: string; name: string } {
   return { login: login!, name: display.join(":") };
 }
 
+/** The engine sees no open runs: the suite writes runs into the database (seed.ts) and owns their state. */
+class SeededDb extends PgDb {
+  override async openRuns(): Promise<[]> {
+    return [];
+  }
+}
+
 const port = Number(need("E2E_PORT"));
 /** Who may sign in, and another GitHub user. */
 const ALLOWED = user("E2E_ALLOWED");
@@ -78,7 +85,7 @@ const cfg = load(definition);
 const superplane = Object.assign(new FakeSuperPlane(), { bootstrap: async () => undefined });
 const svc: Services = {
   config: () => cfg,
-  db: () => new PgDb({ connectionString: databaseUrl }),
+  db: () => new SeededDb({ connectionString: databaseUrl }),
   githubTokens: () => async () => "ghs_e2e_installation_token",
   github: () => new FakeGitHub(cfg.targetRepo),
   sandboxes: () => new LocalSandboxes(() => undefined),
@@ -87,7 +94,7 @@ const svc: Services = {
   dashboard: (c) => dashboardFromDeployment(c, { env: process.env, appDir }),
   // The step API on any free port: the suite reaches only the dashboard, as a browser through a tunnel would.
   api: (engine, token, ready) => serve(engine, token, ready, 0, "127.0.0.1"),
-  dashboardServer: (settings) => serveDashboard(settings, port, "127.0.0.1"),
+  dashboardServer: (settings, db) => serveDashboard(settings, db, port, "127.0.0.1"),
 };
 
 const stop = new AbortController();

@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { CurrentUser, FactorySummary } from "@factory/api";
+import type { CurrentUser, FactorySummary, RunList, RunStateClass, RunSummary } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -18,6 +18,8 @@ import type { CookieOptions } from "hono/utils/cookie";
 
 import { listen } from "./api.js";
 import type { Config } from "./config.js";
+import type { Db, Run } from "./db.js";
+import { TERMINAL, WAIT_STATES } from "./engine.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
 import { getLogger } from "./log.js";
 import { repoRoot } from "./paths.js";
@@ -182,11 +184,39 @@ export const DASHBOARD_PORT = 8081;
  * nothing else. The step API and the health check stay on the internal listener (api.ts), so a
  * tunnel to this port exposes only the dashboard.
  */
-export function serveDashboard(settings: DashboardSettings, port = DASHBOARD_PORT, host = "0.0.0.0"): Promise<Server> {
-  return listen(createDashboardApp(settings), port, host);
+export function serveDashboard(settings: DashboardSettings, db: DashboardDb, port = DASHBOARD_PORT, host = "0.0.0.0"): Promise<Server> {
+  return listen(createDashboardApp(settings, db), port, host);
 }
 
-function createDashboardApp(settings: DashboardSettings): Hono {
+/** What the dashboard reads from the database. */
+export type DashboardDb = Pick<Db, "listRuns">;
+
+/** The group of states a run's state belongs to. */
+export function stateClass(run: Pick<Run, "state" | "pr">): RunStateClass {
+  if (run.state === "REJECTED") return "rejected";
+  if (run.state === "ESCALATED") return "escalated";
+  if (WAIT_STATES.includes(run.state)) return "waiting";
+  if (run.state === "OPEN_PR" && run.pr?.done) return "succeeded";
+  return "running";
+}
+
+function summary(run: Run): RunSummary {
+  const ticket = run.ticket as { number: number; title: string; url: string };
+  const cls = stateClass(run);
+  const ended = cls === "succeeded" || TERMINAL.includes(run.state);
+  return {
+    id: run.id,
+    issue: { ref: run.issue_ref, number: ticket.number, title: ticket.title, url: ticket.url },
+    state: run.state,
+    stateClass: cls,
+    startedAt: run.created_at.toISOString(),
+    endedAt: ended ? run.updated_at.toISOString() : null,
+    fixAttempts: run.fix_attempts,
+    prUrl: typeof run.pr?.url === "string" ? run.pr.url : null,
+  };
+}
+
+function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono {
   const app = new Hono({ strict: true });
   app.use("*", async (c, next) => {
     await next();
@@ -269,6 +299,11 @@ function createDashboardApp(settings: DashboardSettings): Hono {
   app.get(`${DASHBOARD_API}/factory`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
     return c.json({ name: settings.factoryName } satisfies FactorySummary);
+  });
+
+  app.get(`${DASHBOARD_API}/runs`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    return c.json({ runs: (await db.listRuns()).map(summary) } satisfies RunList);
   });
 
   app.all(`${DASHBOARD_API}/*`, async (c) => ((await session(c)) ? c.json({ error: "not found" }, 404) : unauthorized(c)));
