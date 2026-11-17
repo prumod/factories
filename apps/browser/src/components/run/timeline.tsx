@@ -96,7 +96,26 @@ function LaneLabel({ title, code, className }: { title: string; code: string; cl
  * A stretch of time on a lane, from `from` to `to` (ISO 8601; null: still going, so up to now),
  * labelled with its duration: inside the bar when the label fits, right beside it when not.
  */
-function Bar({ name, from, to, look, wait, tooltip }: { name: string; from: string; to: string | null; look: Pick<PhaseLook, "bar">; wait: boolean; tooltip: ReactNode }) {
+function Bar({
+  name,
+  from,
+  to,
+  look,
+  wait,
+  tooltip,
+  pressed,
+  onClick,
+}: {
+  name: string;
+  from: string;
+  to: string | null;
+  look: Pick<PhaseLook, "bar">;
+  wait: boolean;
+  tooltip: ReactNode;
+  /** For a bar that selects something: whether it is the selected one. */
+  pressed?: boolean;
+  onClick?: () => void;
+}) {
   const { axis, now } = useTimeline();
   const start = Date.parse(from);
   const end = to ? Date.parse(to) : now;
@@ -122,7 +141,15 @@ function Bar({ name, from, to, look, wait, tooltip }: { name: string; from: stri
           aria-label={`${name}, ${wait ? "waiting on a human, " : ""}${text}`}
           data-start={from}
           data-end={to ?? undefined}
-          className={cn("absolute inset-y-0 min-w-0.5 rounded-md border text-xs tabular-nums", look.bar, wait && "bg-wait border-dashed", !to && "border-r-2")}
+          aria-pressed={pressed}
+          onClick={onClick}
+          className={cn(
+            "absolute inset-y-0 min-w-0.5 rounded-md border text-xs tabular-nums",
+            look.bar,
+            wait && "bg-wait border-dashed",
+            !to && "border-r-2",
+            pressed && "ring-2 ring-foreground/70",
+          )}
           style={{ left: `${left}%`, width: `${width}%` }}
         >
           <span className={cn("absolute inset-y-0 flex items-center whitespace-nowrap", inside ? "left-0 px-1" : "left-full pl-1.5 text-muted-foreground")}>
@@ -146,7 +173,7 @@ function Bar({ name, from, to, look, wait, tooltip }: { name: string; from: stri
 }
 
 /** An agent's sub-lane under its phase: one bar per try of its steps there. */
-function AgentLaneRow({ lane, look }: { lane: AgentLane; look: PhaseLook }) {
+function AgentLaneRow({ lane, look, selected, onSelect }: { lane: AgentLane; look: PhaseLook } & TrySelection) {
   return (
     <div role="group" aria-label={`${lane.agent}, ${lane.model ?? "model unknown"}`}>
       <Lane label={<LaneLabel title={lane.agent} code={lane.model ?? "model unknown"} className="font-normal" />}>
@@ -160,6 +187,8 @@ function AgentLaneRow({ lane, look }: { lane: AgentLane; look: PhaseLook }) {
               to={t.endedAt}
               look={tryLook(look, t.result)}
               wait={false}
+              pressed={t.id === selected}
+              onClick={() => onSelect(t.id)}
               tooltip={
                 <>
                   <div className="mt-1 text-muted-foreground">{lane.model}</div>
@@ -175,9 +204,10 @@ function AgentLaneRow({ lane, look }: { lane: AgentLane; look: PhaseLook }) {
 }
 
 /** A phase's group row: the phase's own lane, which expands to one sub-lane per agent that worked in it. */
-function PhaseGroup({ phase }: { phase: TimelinePhase }) {
+function PhaseGroup({ phase, selected, onSelect }: { phase: TimelinePhase } & TrySelection) {
   const look = phaseLook(phase);
-  const [open, setOpen] = useState(false);
+  // Open from the start when it holds the selected try (a link or a reload names one).
+  const [open, setOpen] = useState(() => phase.agents.some((lane) => lane.tries.some((t) => t.id === selected)));
   const title = <LaneLabel title={look.label} code={phase.state} />;
   return (
     <li aria-label={look.label}>
@@ -216,7 +246,7 @@ function PhaseGroup({ phase }: { phase: TimelinePhase }) {
         </Lane>
         <CollapsibleContent>
           {phase.agents.map((lane) => (
-            <AgentLaneRow key={`${lane.agent} ${lane.model}`} lane={lane} look={look} />
+            <AgentLaneRow key={`${lane.agent} ${lane.model}`} lane={lane} look={look} selected={selected} onSelect={onSelect} />
           ))}
         </CollapsibleContent>
       </Collapsible>
@@ -321,7 +351,13 @@ function AxisRow() {
   );
 }
 
-export function Timeline({ run, now }: { run: RunDetail; now: number }) {
+/** Which try the page shows (a step id), and how to show another. */
+interface TrySelection {
+  selected: string | undefined;
+  onSelect: (id: string) => void;
+}
+
+export function Timeline({ run, now, selected, onSelect }: { run: RunDetail; now: number } & TrySelection) {
   const axis = timeAxis(run.startedAt, run.endedAt ? Date.parse(run.endedAt) : now);
   return (
     <section aria-label="Timeline" className="px-6 py-5">
@@ -334,7 +370,7 @@ export function Timeline({ run, now }: { run: RunDetail; now: number }) {
               <AxisRow />
               <ol aria-label="Phases">
                 {run.phases.map((phase) => (
-                  <PhaseGroup key={phase.state} phase={phase} />
+                  <PhaseGroup key={phase.state} phase={phase} selected={selected} onSelect={onSelect} />
                 ))}
               </ol>
               <WorkspaceRow events={run.workspace} />

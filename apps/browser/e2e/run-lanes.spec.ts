@@ -200,3 +200,90 @@ test("a run with no push and no PR has an empty workspace lane", async ({ page }
   await expect(workspace.getByRole("img")).toHaveCount(0);
   await expect(workspace.getByRole("link")).toHaveCount(0);
 });
+
+const panel = (page: Page) => page.getByRole("region", { name: "Try" });
+
+test("clicking a try shows its Summary, and reloading the URL keeps the same try open", async ({ page }) => {
+  const id = await seed.add(fixLoopRun(ago(2 * HOUR)));
+  await openRun(page, id);
+  await expect(panel(page)).toHaveCount(0);
+
+  await expand(page, "Verify").click();
+  const reviewer = agentLane(page, "Verify", "reviewer");
+  await tries(reviewer, "reviewer").nth(0).click();
+
+  await expect(page).toHaveURL(/[?&]try=/);
+  const summary = panel(page);
+  await expect(summary.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
+  await expect(summary).toContainText("reviewer try 1");
+  await expect(summary.getByRole("term")).toHaveText(["Status", "Duration", "Agent", "Model", "Outcome"]);
+  await expect(summary).toContainText("Rejected");
+  await expect(summary).toContainText("8m 0s");
+  await expect(summary).toContainText("reviewer");
+  await expect(summary).toContainText("claude-opus-5-5");
+  await expect(summary).toContainText("the upload test fails");
+  await expect(tries(reviewer, "reviewer").nth(0)).toHaveAttribute("aria-pressed", "true");
+
+  // The URL names the try: a reload opens it again, its phase expanded.
+  const url = page.url();
+  await page.reload();
+  await expect(page).toHaveURL(url);
+  await expect(panel(page)).toContainText("reviewer try 1");
+  await expect(panel(page)).toContainText("the upload test fails");
+  await expect(tries(agentLane(page, "Verify", "reviewer"), "reviewer").nth(0)).toHaveAttribute("aria-pressed", "true");
+
+  // Another try replaces it.
+  await tries(agentLane(page, "Verify", "reviewer"), "reviewer").nth(1).click();
+  await expect(panel(page)).toContainText("reviewer try 2");
+  await expect(panel(page)).toContainText("all checks pass");
+  await expect(panel(page)).not.toContainText("the upload test fails");
+  expect(page.url()).not.toBe(url);
+});
+
+test("a failed try's Summary shows its error", async ({ page }) => {
+  const id = await seed.add(fixLoopRun(ago(2 * HOUR)));
+  await openRun(page, id);
+  await expand(page, "Triage").click();
+  await tries(agentLane(page, "Triage", "foreman"), "foreman").nth(0).click();
+  await expect(panel(page).getByRole("term")).toHaveText(["Status", "Duration", "Agent", "Model", "Error"]);
+  await expect(panel(page)).toContainText("Failed");
+  await expect(panel(page)).toContainText("sandbox did not start");
+  await expect(panel(page)).toContainText("1m 0s");
+});
+
+test("a secret in a try's outcome or error never reaches the browser", async ({ page }) => {
+  // Shaped like a GitHub token: the definition's redaction policy matches it (config/policies/redaction.yaml).
+  const token = `ghp_${"Z9y8X7w6V5".repeat(4)}`;
+  const start = ago(1 * HOUR);
+  const id = await seed.add({
+    number: 203,
+    title: "Rotate the deploy key",
+    startedAt: start,
+    history: [
+      {
+        state: "PLAN",
+        at: after(start, 1 * MIN),
+        tries: [
+          { status: "failed", startedAt: after(start, 1 * MIN), finishedAt: after(start, 2 * MIN), error: `push refused for ${token}` },
+          { status: "succeeded", startedAt: after(start, 2 * MIN), finishedAt: after(start, 4 * MIN), outcome: { summary: `rotate ${token} first`, risk: "low" } },
+        ],
+      },
+    ],
+  });
+  const bodies: string[] = [];
+  page.on("response", async (r) => {
+    if (r.url().includes(`/api/dashboard/runs/${id}`)) bodies.push(await r.text());
+  });
+  await openRun(page, id);
+  await expand(page, "Plan").click();
+  const planner = tries(agentLane(page, "Plan", "foreman"), "foreman");
+
+  await planner.nth(0).click();
+  await expect(panel(page)).toContainText("push refused for [REDACTED]");
+  await planner.nth(1).click();
+  await expect(panel(page)).toContainText("rotate [REDACTED] first");
+
+  expect(bodies.length).toBeGreaterThan(0);
+  for (const body of bodies) expect(body).not.toContain(token);
+  expect(await page.content()).not.toContain(token);
+});
