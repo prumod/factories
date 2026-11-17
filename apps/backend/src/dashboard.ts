@@ -144,6 +144,9 @@ function sameText(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
+/** GitHub logins are case-insensitive. */
+const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
 const encode = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
 function decode<T>(v: string): T | null {
   try {
@@ -176,7 +179,7 @@ export function mountDashboard(app: Hono, settings: DashboardSettings | null): v
     const raw = await getSignedCookie(c, settings.sessionSecret, SESSION, "host");
     if (!raw) return null;
     const s = decode<Session>(raw);
-    if (!s || typeof s.exp !== "number" || s.exp <= nowS()) return null;
+    if (!s || typeof s.exp !== "number" || s.exp <= nowS() || !sameLogin(s.login, settings.allowedLogin)) return null;
     return s;
   }
 
@@ -211,6 +214,10 @@ export function mountDashboard(app: Hono, settings: DashboardSettings | null): v
     } catch (e) {
       log.warning(`sign-in: GitHub refused: ${e instanceof Error ? e.message : "error"}`);
       return c.text("sign-in failed: GitHub did not confirm who you are. Start again from the dashboard.", 502);
+    }
+    if (!sameLogin(user.login, settings.allowedLogin)) {
+      log.warning(`sign-in refused: ${user.login} is not the allowed login`);
+      return c.redirect("/not-allowed", 302);
     }
     const value: Session = { ...user, exp: nowS() + SESSION_TTL_S };
     await setSignedCookie(c, SESSION, encode(value), settings.sessionSecret, cookie(SESSION_TTL_S, "Strict"));

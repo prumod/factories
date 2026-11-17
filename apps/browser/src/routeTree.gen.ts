@@ -10,11 +10,17 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
+import { Route as NotAllowedRouteImport } from './routes/not-allowed'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppRunsRouteImport } from './routes/_app/runs'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const NotAllowedRoute = NotAllowedRouteImport.update({
+  id: '/not-allowed',
+  path: '/not-allowed',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppIndexRoute = AppIndexRouteImport.update({
@@ -30,28 +36,32 @@ const AppRunsRoute = AppRunsRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
+  '/not-allowed': typeof NotAllowedRoute
   '/runs': typeof AppRunsRoute
 }
 export interface FileRoutesByTo {
+  '/not-allowed': typeof NotAllowedRoute
   '/runs': typeof AppRunsRoute
   '/': typeof AppIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
+  '/not-allowed': typeof NotAllowedRoute
   '/_app/runs': typeof AppRunsRoute
   '/_app/': typeof AppIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/runs'
+  fullPaths: '/' | '/not-allowed' | '/runs'
   fileRoutesByTo: FileRoutesByTo
-  to: '/runs' | '/'
-  id: '__root__' | '/_app' | '/_app/runs' | '/_app/'
+  to: '/not-allowed' | '/runs' | '/'
+  id: '__root__' | '/_app' | '/not-allowed' | '/_app/runs' | '/_app/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
+  NotAllowedRoute: typeof NotAllowedRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -61,6 +71,13 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof AppRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/not-allowed': {
+      id: '/not-allowed'
+      path: '/not-allowed'
+      fullPath: '/not-allowed'
+      preLoaderRoute: typeof NotAllowedRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_app/': {
@@ -94,6 +111,7 @@ const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
+  NotAllowedRoute: NotAllowedRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
