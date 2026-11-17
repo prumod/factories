@@ -20,7 +20,8 @@ export default defineConfig({
   webServer: {
     command: "node dist/test/e2e/server.js",
     cwd: backend,
-    url: `${BASE_URL}/healthz`,
+    // The dashboard's listener (the step API's port is internal and random here).
+    url: `${BASE_URL}/signed-out`,
     reuseExistingServer: false,
     stdout: "pipe",
     stderr: "pipe",

@@ -34,7 +34,7 @@ beforeEach(async () => {
   calls = [];
   dbUp = true;
   ready = new Ready();
-  server = await serve(engine, TOKEN, ready, null, 0, "127.0.0.1");
+  server = await serve(engine, TOKEN, ready, 0, "127.0.0.1");
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 });
 
@@ -99,6 +99,12 @@ describe("ready", () => {
     expect(await call("POST", "/nope", { token: TOKEN })).toEqual([404, { error: "not found" }]);
   });
 
+  test("the step API's listener serves no dashboard route", async () => {
+    for (const path of ["/auth/signin", "/api/dashboard/me", "/runs", "/assets/index.js"]) {
+      expect((await call("GET", path))[0], path).toBe(404);
+    }
+  });
+
   test("unsupported methods are 501", async () => {
     for (const method of ["PUT", "DELETE", "PATCH"]) {
       expect(await call(method, "/healthz", { token: TOKEN })).toEqual([501, { error: "unsupported method" }]);
@@ -122,7 +128,7 @@ describe("ready", () => {
 
   test("an engine error is a 500, not a dropped connection", async () => {
     const bad: StepApi = { ...engine, stepStatus: async () => Promise.reject(new Error("db gone")) };
-    const s = await serve(bad, TOKEN, ready, null, 0, "127.0.0.1");
+    const s = await serve(bad, TOKEN, ready, 0, "127.0.0.1");
     try {
       const r = await fetch(`http://127.0.0.1:${(s.address() as { port: number }).port}/api/steps/status`, { headers: { "X-Factory-Step-Token": TOKEN } });
       expect([r.status, await r.json()]).toEqual([500, { error: "internal error" }]);

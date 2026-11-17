@@ -123,8 +123,11 @@ The App's permissions reach only the repos it is installed on. The key stays in 
 
 ### Dashboard (optional)
 
-The `factory` service also serves a read-only web dashboard (`apps/browser`, built into the image) on
-`127.0.0.1:8780` (`FACTORY_DASHBOARD_PORT`). Sign-in uses the factory's GitHub App (its user authorization)
+The `factory` service also serves a read-only web dashboard (`apps/browser`, built into the image) on its
+own listener (port 8081 in the container), published on the host at `127.0.0.1:8780` (`FACTORY_DASHBOARD_PORT`).
+That port serves only the dashboard: the step API that SuperPlane calls and the health check stay on port
+8080, which is reachable only on the compose network, so a tunnel to the dashboard's port exposes nothing else.
+Sign-in uses the factory's GitHub App (its user authorization)
 and lets in exactly one GitHub login. Until every setting below is present the dashboard stays off and the
 `factory` log says which settings are missing; the rest of the factory runs as before.
 

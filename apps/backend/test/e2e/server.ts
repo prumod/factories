@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { serve } from "../../src/api.js";
 import { cmdServe, type Services } from "../../src/cli.js";
 import { load } from "../../src/config.js";
-import { dashboardFromDeployment } from "../../src/dashboard.js";
+import { dashboardFromDeployment, serveDashboard } from "../../src/dashboard.js";
 import { PgDb } from "../../src/db.js";
 import { repoRoot } from "../../src/paths.js";
 import { FakeGitHub, FakeSuperPlane, LocalSandboxes } from "../fakes.js";
@@ -85,7 +85,9 @@ const svc: Services = {
   notifier: () => ({ notify: async () => undefined }),
   superplane: () => superplane,
   dashboard: (c) => dashboardFromDeployment(c, { env: process.env, appDir }),
-  api: (engine, token, ready, dashboard) => serve(engine, token, ready, dashboard, port, "127.0.0.1"),
+  // The step API on any free port: the suite reaches only the dashboard, as a browser through a tunnel would.
+  api: (engine, token, ready) => serve(engine, token, ready, 0, "127.0.0.1"),
+  dashboardServer: (settings) => serveDashboard(settings, port, "127.0.0.1"),
 };
 
 const stop = new AbortController();

@@ -8,11 +8,15 @@ import { join } from "node:path";
 
 import type { CurrentUser, FactorySummary } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
-import type { Context, Hono } from "hono";
+import type { Server } from "node:http";
+
+import { Hono, type Context } from "hono";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
 import { csrf } from "hono/csrf";
+import { HTTPException } from "hono/http-exception";
 import type { CookieOptions } from "hono/utils/cookie";
 
+import { listen } from "./api.js";
 import type { Config } from "./config.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
 import { getLogger } from "./log.js";
@@ -170,14 +174,28 @@ interface SignIn {
   exp: number;
 }
 
-/** Mount the dashboard's routes on the factory's HTTP server. Without settings, sign-in answers 503 and the API 401. */
-export function mountDashboard(app: Hono, settings: DashboardSettings | null): void {
+/** The dashboard's own port in the container; compose publishes it (FACTORY_DASHBOARD_PORT). The step API keeps 8080. */
+export const DASHBOARD_PORT = 8081;
+
+/**
+ * The dashboard's server, on its own listener: the browser app, sign-in and the JSON API, and
+ * nothing else. The step API and the health check stay on the internal listener (api.ts), so a
+ * tunnel to this port exposes only the dashboard.
+ */
+export function serveDashboard(settings: DashboardSettings, port = DASHBOARD_PORT, host = "0.0.0.0"): Promise<Server> {
+  return listen(createDashboardApp(settings), port, host);
+}
+
+function createDashboardApp(settings: DashboardSettings): Hono {
+  const app = new Hono({ strict: true });
+  app.use("*", async (c, next) => {
+    await next();
+    log.debug(`dashboard: ${c.req.method} ${c.req.path} ${c.res.status}`);
+  });
   const cookie = (maxAge: number, sameSite: "Strict" | "Lax"): CookieOptions => ({ ...HOST_COOKIE, httpOnly: true, sameSite, maxAge });
-  const notConfigured = (c: Context) => c.text("dashboard sign-in is not configured", 503);
 
   /** The signed-in user, or null: a valid signature, not expired, and still the allowed login. */
   async function session(c: Context): Promise<Session | null> {
-    if (!settings) return null;
     const raw = await getSignedCookie(c, settings.sessionSecret, SESSION, "host");
     if (!raw) return null;
     const s = decode<Session>(raw);
@@ -191,7 +209,6 @@ export function mountDashboard(app: Hono, settings: DashboardSettings | null): v
   // No other site may frame the dashboard (its sign-out button) or learn its URLs (the OAuth code).
   app.use("*", async (c, next) => {
     await next();
-    if (c.req.path.startsWith("/api/steps/") || c.req.path === "/healthz") return;
     c.header("X-Frame-Options", "DENY");
     c.header("Content-Security-Policy", "frame-ancestors 'none'");
     c.header("Referrer-Policy", "no-referrer");
@@ -199,7 +216,6 @@ export function mountDashboard(app: Hono, settings: DashboardSettings | null): v
   });
 
   app.get("/auth/signin", async (c) => {
-    if (!settings) return notConfigured(c);
     const state = randomBytes(24).toString("base64url");
     const next = safeNext(c.req.query("next"), settings.publicUrl);
     await setSignedCookie(c, SIGN_IN, encode({ state, next, exp: nowS() + SIGN_IN_TTL_S } satisfies SignIn), settings.sessionSecret, cookie(SIGN_IN_TTL_S, "Lax"));
@@ -212,7 +228,6 @@ export function mountDashboard(app: Hono, settings: DashboardSettings | null): v
   });
 
   app.get("/auth/callback", async (c) => {
-    if (!settings) return notConfigured(c);
     const raw = await getSignedCookie(c, settings.sessionSecret, SIGN_IN, "host");
     deleteCookie(c, SIGN_IN, HOST_COOKIE);
     const pending = raw ? decode<SignIn>(raw) : null;
@@ -240,7 +255,7 @@ export function mountDashboard(app: Hono, settings: DashboardSettings | null): v
   });
 
   // A form POST from the dashboard itself: csrf() refuses one whose Origin is another site.
-  app.post("/auth/signout", csrf({ origin: settings?.publicUrl ?? "null" }), (c) => {
+  app.post("/auth/signout", csrf({ origin: settings.publicUrl }), (c) => {
     deleteCookie(c, SESSION, HOST_COOKIE);
     return c.redirect("/signed-out", 303);
   });
@@ -253,25 +268,35 @@ export function mountDashboard(app: Hono, settings: DashboardSettings | null): v
 
   app.get(`${DASHBOARD_API}/factory`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    return c.json({ name: settings!.factoryName } satisfies FactorySummary);
+    return c.json({ name: settings.factoryName } satisfies FactorySummary);
   });
 
   app.all(`${DASHBOARD_API}/*`, async (c) => ((await session(c)) ? c.json({ error: "not found" }, 404) : unauthorized(c)));
 
+  const notFound = (c: Context) => c.json({ error: "not found" }, 404);
+  app.notFound(notFound);
+  app.onError((e, c) => {
+    // A middleware's refusal (csrf() on sign-out) keeps its own status.
+    if (e instanceof HTTPException) return c.json({ error: e.message || "refused" }, e.status);
+    log.exception(`dashboard: ${c.req.method} ${c.req.path} failed`, e);
+    return c.json({ error: "internal error" }, 500);
+  });
+  // Paths that are never pages: the shell must not answer them.
+  for (const prefix of ["/api", "/auth", "/healthz"]) app.all(`${prefix}/*`, notFound).all(prefix, notFound);
+
   // The browser app: its files, and the shell for every other page (the SPA routes it).
-  const staticDir = settings?.staticDir;
-  if (!staticDir || !existsSync(join(staticDir, SHELL))) {
-    if (settings) log.warning(`dashboard: no built browser app in ${staticDir} (bun run build)`);
-    return;
+  const { staticDir } = settings;
+  if (!existsSync(join(staticDir, SHELL))) {
+    log.warning(`dashboard: no built browser app in ${staticDir} (bun run build)`);
+    return app;
   }
-  app.get("/assets/*", serveStatic({ root: staticDir, onFound: (_p, c) => void c.header("Cache-Control", "public, max-age=31536000, immutable") }));
+  app.get("/assets/*", serveStatic({ root: staticDir, onFound: (_p, c) => void c.header("Cache-Control", "public, max-age=31536000, immutable") }), notFound);
   const shell = readFileSync(join(staticDir, SHELL), "utf-8");
-  app.get("*", (c, next) => {
-    const p = c.req.path;
-    if (p.startsWith("/api/") || p.startsWith("/auth/") || p.startsWith("/assets/") || p === "/healthz") return next();
+  app.get("*", (c) => {
     c.header("Cache-Control", "no-store");
     return c.html(shell);
   });
+  return app;
 }
 
 /** Where GitHub sends the browser back: the GitHub App's Callback URL (docs/running.md, "Dashboard"). */

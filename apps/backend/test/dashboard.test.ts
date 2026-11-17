@@ -5,12 +5,12 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { Ready, serve } from "../src/api.js";
 import { load } from "../src/config.js";
-import { dashboardFromDeployment, safeNext, SESSION_TTL_S, type DashboardSettings } from "../src/dashboard.js";
+import { dashboardFromDeployment, safeNext, serveDashboard, SESSION_TTL_S, type DashboardSettings } from "../src/dashboard.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
 import { tmpPath } from "./helpers.js";
 import type { HttpFake } from "./httpfake.js";
@@ -26,7 +26,8 @@ let stderr: string[];
 beforeEach(async () => {
   github = await startGitHubFake(APP, [{ login: "ada", name: "Ada" }]);
   // The public URL must be known before the port is: listen once to learn a free port, then serve on it.
-  const probe = await serve({ ctx: { db: { one: async () => ({}) } } } as never, "t", new Ready(), null, 0, "127.0.0.1");
+  const probe = createServer();
+  await new Promise<void>((r) => probe.listen(0, "127.0.0.1", r));
   const port = (probe.address() as { port: number }).port;
   await new Promise((r) => probe.close(r));
   base = `http://127.0.0.1:${port}`;
@@ -43,9 +44,7 @@ beforeEach(async () => {
     githubApiUrl: github.url,
     staticDir,
   };
-  const ready = new Ready();
-  ready.set();
-  server = await serve({ ctx: { db: { one: async () => ({}) } } } as never, "t", ready, settings, port, "127.0.0.1");
+  server = await serveDashboard(settings, port, "127.0.0.1");
   stderr = [];
   const write = process.stderr.write.bind(process.stderr);
   vi.spyOn(process.stderr, "write").mockImplementation((chunk: any, ...rest: any[]) => {
@@ -203,6 +202,21 @@ describe("sign-out", () => {
     const { callback } = await signIn("ada");
     const session = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
     expect((await post("https://evil.example", session)).status).toBe(403);
+  });
+});
+
+describe("the dashboard's listener", () => {
+  test("serves neither the step API nor the health check", async () => {
+    for (const path of ["/api/steps/status?work_order_id=x&state=TRIAGE", "/healthz"]) {
+      const r = await get(path);
+      expect(r.status, path).toBe(404);
+    }
+    expect((await fetch(`${base}/api/steps/start`, { method: "POST", body: "{}" })).status).toBe(404);
+  });
+
+  test("answers any other page with the app's shell, and a missing asset with 404", async () => {
+    expect(await (await get("/runs/42")).text()).toContain("<title>shell</title>");
+    expect((await get("/assets/missing.js")).status).toBe(404);
   });
 });
 

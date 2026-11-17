@@ -19,7 +19,7 @@ import { Ready, serve as serveApi } from "./api.js";
 import * as config from "./config.js";
 import type { Config } from "./config.js";
 import type { EngineCtx, SandboxClient, StepCtx, StepWorkOrders } from "./ctx.js";
-import { dashboardFromDeployment, type DashboardSettings } from "./dashboard.js";
+import { dashboardFromDeployment, serveDashboard, type DashboardSettings } from "./dashboard.js";
 import { PgDb, type Db } from "./db.js";
 import { Engine } from "./engine.js";
 import { appCredentialsFromDir, appTokens, type TokenSource } from "./github-app.js";
@@ -112,8 +112,10 @@ export interface Services {
   superplane(cfg: Config, db: Db): StepWorkOrders & { bootstrap(): Promise<void> };
   /** The dashboard's settings from the deployment (dashboard.ts), or the names of the missing ones. */
   dashboard(cfg: Config): DashboardSettings | { missing: string[] };
-  /** Start the step API and the dashboard (port 8080); resolves when it listens. */
-  api(engine: Engine<StepCtx>, stepToken: string, ready: Ready, dashboard: DashboardSettings | null): Promise<Pick<Server, "close">>;
+  /** Start the step API and the health check (port 8080, internal); resolves when it listens. */
+  api(engine: Engine<StepCtx>, stepToken: string, ready: Ready): Promise<Pick<Server, "close">>;
+  /** Start the dashboard on its own listener (port 8081, published); resolves when it listens. */
+  dashboardServer(settings: DashboardSettings): Promise<Pick<Server, "close">>;
 }
 
 export const realServices: Services = {
@@ -129,7 +131,8 @@ export const realServices: Services = {
   superplane: (cfg, db) =>
     new SuperPlane(cfg, db, config.env("SUPERPLANE_URL", "http://superplane:8000"), secretFile("superplane-owner-password"), INTERNAL_URL, secretFile("factory-step-token")),
   dashboard: (cfg) => dashboardFromDeployment(cfg, { env: process.env }),
-  api: (engine, token, ready, dashboard) => serveApi(engine, token, ready, dashboard),
+  api: (engine, token, ready) => serveApi(engine, token, ready),
+  dashboardServer: (settings) => serveDashboard(settings),
 };
 
 export interface Io {
@@ -172,18 +175,19 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     };
     const engine = new Engine<StepCtx>(ctx);
     const ready = new Ready();
-    let dashboard: DashboardSettings | null = null;
-    const settings = svc.dashboard(cfg);
-    if ("missing" in settings) log.warning(`dashboard off: missing ${settings.missing.join(", ")}`);
-    else dashboard = settings;
-    const server = await svc.api(engine, readSecret(secretFile("factory-step-token")), ready, dashboard);
+    const server = await svc.api(engine, readSecret(secretFile("factory-step-token")), ready);
+    const dashboard = svc.dashboard(cfg);
+    let dashboardServer: Pick<Server, "close"> | null = null;
     try {
+      if ("missing" in dashboard) log.warning(`dashboard off: missing ${dashboard.missing.join(", ")}`);
+      else dashboardServer = await svc.dashboardServer(dashboard);
       log.info(`factory ${cfg.version} for ${cfg.targetRepo} (issue_assigned automations: ${triggers.map(([n, , l]) => `${n} labels [${l.join(", ")}]`).join(", ")})`);
       await sp.bootstrap();
       await engine.recover();
       ready.set();
       await engine.loop(signal);
     } finally {
+      dashboardServer?.close();
       server.close();
     }
     return 0;

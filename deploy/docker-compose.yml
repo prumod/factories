@@ -161,9 +161,10 @@ services:
       FACTORY_DASHBOARD_LOGIN: ${FACTORY_DASHBOARD_LOGIN:-}
       FACTORY_GITHUB_WEB_URL: ${FACTORY_GITHUB_WEB_URL:-}
       FACTORY_GITHUB_API_URL: ${FACTORY_GITHUB_API_URL:-}
-    # The dashboard and the step API, on the host's loopback only: put a tunnel or proxy in front.
+    # The dashboard's own listener (8081), on the host's loopback only: put a tunnel or proxy in front.
+    # The step API and /healthz listen on 8080, which stays on the compose network and is not published.
     ports:
-      - "127.0.0.1:${FACTORY_DASHBOARD_PORT:-8780}:8080"
+      - "127.0.0.1:${FACTORY_DASHBOARD_PORT:-8780}:8081"
     volumes:
       - secrets:/run/factory-secrets:ro
       # The GitHub App's settings (apps/backend/src/github-app.ts): app-id, installation-id, private-key.pem,

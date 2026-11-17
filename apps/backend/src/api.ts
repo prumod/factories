@@ -1,12 +1,13 @@
-/** HTTP API: health for compose, the step endpoints SuperPlane's factory apps call (orchestrator/api.py), and the dashboard (dashboard.ts). */
+/**
+ * HTTP API: health for compose and the step endpoints SuperPlane's factory apps call (orchestrator/api.py).
+ * It listens on the compose network only; the dashboard has its own listener (dashboard.ts).
+ */
 import type { Server } from "node:http";
 
 import { serve as honoServe } from "@hono/node-server";
 import { Hono, type Context } from "hono";
-import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
-import { mountDashboard, type DashboardSettings } from "./dashboard.js";
 import type { Db } from "./db.js";
 import { getLogger } from "./log.js";
 import { sameSecret } from "./secrets-compare.js";
@@ -43,7 +44,7 @@ function send(c: Context, code: number, body: unknown): Response {
 }
 
 /** The routes and their guards; serve() mounts them on a port. */
-function createApp(engine: StepApi, stepToken: string, ready: Ready, dashboard: DashboardSettings | null): Hono {
+function createApp(engine: StepApi, stepToken: string, ready: Ready): Hono {
   const authorized = (c: Context): boolean => sameSecret(c.req.header("x-factory-step-token") ?? "", stepToken);
   const app = new Hono({ strict: true });
 
@@ -89,28 +90,21 @@ function createApp(engine: StepApi, stepToken: string, ready: Ready, dashboard: 
     return send(c, code, out);
   });
 
-  mountDashboard(app, dashboard);
-
   app.notFound((c) => send(c, 404, { error: "not found" }));
   app.onError((e, c) => {
-    // A middleware's refusal (e.g. csrf() on the dashboard's sign-out) keeps its own status.
-    if (e instanceof HTTPException) return send(c, e.status, { error: e.message || "refused" });
     log.exception(`api: ${c.req.method} ${c.req.path} failed`, e);
     return send(c, 500, { error: "internal error" });
   });
   return app;
 }
 
-/** The API server, listening on host:port (port 0 picks a free one). Without dashboard settings the dashboard is off. */
-export function serve(
-  engine: StepApi,
-  stepTokenValue: string,
-  ready: Ready,
-  dashboard: DashboardSettings | null = null,
-  port = 8080,
-  host = "0.0.0.0",
-): Promise<Server> {
-  const app = createApp(engine, stepTokenValue, ready, dashboard);
+/** The API server, listening on host:port (port 0 picks a free one). */
+export function serve(engine: StepApi, stepTokenValue: string, ready: Ready, port = 8080, host = "0.0.0.0"): Promise<Server> {
+  return listen(createApp(engine, stepTokenValue, ready), port, host);
+}
+
+/** Serve a Hono app on host:port; resolves once it listens. */
+export function listen(app: Hono, port: number, host: string): Promise<Server> {
   return new Promise((resolve, reject) => {
     const server = honoServe({ fetch: app.fetch, port, hostname: host }, () => {
       server.off("error", reject);
