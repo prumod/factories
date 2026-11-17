@@ -118,7 +118,7 @@ Use the pull request pattern. The dashboard edits a branch, runs `scripts/valida
   2. The owner edits in a form (rjsf) or a code editor.
   3. The server writes to a branch such as `dashboard/<slug>-<timestamp>` and runs `scripts/validate.sh`. It stops if validation fails.
   4. The server opens a PR with the GitHub API, and puts the validation output in the PR body.
-  5. A GitHub Actions workflow runs `scripts/validate.sh` and `npm run typecheck` on the PR. Make it a required check in branch protection.
+  5. A GitHub Actions workflow runs `scripts/validate.sh` and `bun run typecheck` on the PR. Make it a required check in branch protection.
   6. The owner merges. The factory then picks up the change (see Gaps).
 - Keep one validator. The app and CI both call `scripts/validate.sh`. Do not write a second schema check.
 - Token: a fine-grained GitHub token limited to this repo, with contents and pull-requests write access. Keep it in `deploy/.env`, which is gitignored (per the project AGENTS.md).
