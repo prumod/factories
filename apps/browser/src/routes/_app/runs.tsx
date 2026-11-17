@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import { Zap } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { PageHeader } from "@/components/page-header";
 import { RUN_STATE_CLASSES, RunStateBadge } from "@/components/run-state";
@@ -80,7 +80,8 @@ function Runs() {
   const { data } = useQuery({ queryKey: ["runs"], queryFn: api.runs, refetchInterval: POLL_MS });
   const { state: filter } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
-  const runs = (data?.runs ?? []).filter((r) => !filter || r.stateClass === filter);
+  // useReactTable needs `data` to keep its identity between renders.
+  const runs = useMemo(() => (data?.runs ?? []).filter((r) => !filter || r.stateClass === filter), [data, filter]);
   const table = useReactTable({ data: runs, columns, getCoreRowModel: getCoreRowModel() });
 
   return (

@@ -5,7 +5,9 @@
  */
 import { PgDb } from "../../src/db.js";
 
-export const REPO = "prumod/factory-test";
+export const REPO = "example-org/example-repo";
+export const issueUrl = (n: number) => `https://github.com/${REPO}/issues/${n}`;
+export const prUrl = (n: number) => `https://github.com/${REPO}/pull/${n}`;
 
 export interface SeedRun {
   /** The issue's number in REPO. */
@@ -27,7 +29,9 @@ export interface SeedRun {
 export class Seed {
   private readonly db: PgDb;
 
-  constructor(databaseUrl: string) {
+  /** Connects to the suite's database: FACTORY_TEST_DATABASE_URL, set by test/with-postgres.sh. */
+  constructor(databaseUrl = process.env.FACTORY_TEST_DATABASE_URL) {
+    if (!databaseUrl) throw new Error("FACTORY_TEST_DATABASE_URL is not set: run under apps/backend/test/with-postgres.sh");
     this.db = new PgDb({ connectionString: databaseUrl });
   }
 
@@ -48,7 +52,7 @@ export class Seed {
       number: run.number,
       title: run.title,
       body: "",
-      url: `https://github.com/${REPO}/issues/${run.number}`,
+      url: issueUrl(run.number),
       author: "alice",
       labels: [],
       created_at: run.startedAt.toISOString(),

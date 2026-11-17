@@ -1,13 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { Seed } from "../../backend/dist/test/e2e/seed.js";
+import { issueUrl, prUrl, Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED } from "./world";
 
 // The runs share one database: this file's tests take turns.
 test.describe.configure({ mode: "serial" });
 
-const seed = new Seed(process.env.FACTORY_TEST_DATABASE_URL!);
+const seed = new Seed();
 test.beforeEach(() => seed.reset());
 test.afterAll(() => seed.close());
 
@@ -25,7 +25,7 @@ const row = (page: Page, title: string) => page.getByRole("row").filter({ hasTex
 
 test("runs appear newest first with issue, state, start time and duration", async ({ page }) => {
   const started = ago(3 * HOUR);
-  await seed.add({ number: 11, title: "Oldest run", state: "OPEN_PR", done: true, prUrl: "https://github.com/prumod/factory-test/pull/21", startedAt: started, enteredAt: new Date(started.getTime() + 12 * MIN + 5000) });
+  await seed.add({ number: 11, title: "Oldest run", state: "OPEN_PR", done: true, prUrl: prUrl(21), startedAt: started, enteredAt: new Date(started.getTime() + 12 * MIN + 5000) });
   await seed.add({ number: 12, title: "Middle run", state: "REJECTED", startedAt: ago(2 * HOUR), enteredAt: ago(2 * HOUR - 90_000) });
   await seed.add({ number: 13, title: "Newest run", state: "IMPLEMENT", startedAt: ago(10 * MIN) });
 
@@ -57,7 +57,7 @@ test("each state class is visually distinct and labelled", async ({ page }) => {
     { title: "A rejected run", state: "REJECTED", label: "Rejected" },
     { title: "An escalated run", state: "ESCALATED", label: "Escalated" },
   ];
-  for (const [i, c] of classes.entries()) await seed.add({ number: 30 + i, title: c.title, state: c.state, done: c.done, prUrl: c.done ? "https://github.com/prumod/factory-test/pull/40" : undefined, startedAt: ago((i + 1) * HOUR) });
+  for (const [i, c] of classes.entries()) await seed.add({ number: 30 + i, title: c.title, state: c.state, done: c.done, prUrl: c.done ? prUrl(40) : undefined, startedAt: ago((i + 1) * HOUR) });
 
   await openRuns(page);
 
@@ -99,16 +99,16 @@ test("filtering by state shows only matching runs, and the filter is in the URL"
 });
 
 test("issue and PR links point at GitHub", async ({ page }) => {
-  await seed.add({ number: 61, title: "Run with a PR", state: "OPEN_PR", prUrl: "https://github.com/prumod/factory-test/pull/72", startedAt: ago(1 * HOUR) });
+  await seed.add({ number: 61, title: "Run with a PR", state: "OPEN_PR", prUrl: prUrl(72), startedAt: ago(1 * HOUR) });
   await seed.add({ number: 62, title: "Run without a PR", state: "PLAN", startedAt: ago(2 * HOUR) });
   await openRuns(page);
 
   const withPr = row(page, "Run with a PR");
-  await expect(withPr.getByRole("link", { name: "Issue #61" })).toHaveAttribute("href", "https://github.com/prumod/factory-test/issues/61");
-  await expect(withPr.getByRole("link", { name: "PR #72" })).toHaveAttribute("href", "https://github.com/prumod/factory-test/pull/72");
+  await expect(withPr.getByRole("link", { name: "Issue #61" })).toHaveAttribute("href", issueUrl(61));
+  await expect(withPr.getByRole("link", { name: "PR #72" })).toHaveAttribute("href", prUrl(72));
 
   const without = row(page, "Run without a PR");
-  await expect(without.getByRole("link", { name: "Issue #62" })).toHaveAttribute("href", "https://github.com/prumod/factory-test/issues/62");
+  await expect(without.getByRole("link", { name: "Issue #62" })).toHaveAttribute("href", issueUrl(62));
   await expect(without.getByRole("link", { name: /^PR/ })).toHaveCount(0);
 });
 
