@@ -1,11 +1,12 @@
 /** The top of a run's page, like a GitHub Actions run or a Vercel deployment: what the run is about, where it stands, how long it took and where its work lives. */
 import type { RunDetail } from "@factory/api";
-import { CircleDot, GitBranch, GitPullRequest, OctagonAlert, XCircle } from "lucide-react";
+import { CircleDot, GitBranch, GitPullRequest } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { RunStateBadge } from "@/components/run-state";
+import { RUN_STATE_CLASSES, RunStateBadge } from "@/components/run-state";
 import { duration, startTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
+import { cn } from "@/lib/utils";
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -30,7 +31,7 @@ const fixAttempts = (n: number) => (n === 0 ? "No fix attempts" : n === 1 ? "1 f
 export function RunSummary({ run }: { run: RunDetail }) {
   const now = useNow();
   const total = (run.endedAt ? Date.parse(run.endedAt) : now) - Date.parse(run.startedAt);
-  const ReasonIcon = run.stateClass === "rejected" ? XCircle : OctagonAlert;
+  const { icon: ReasonIcon, tone } = RUN_STATE_CLASSES[run.stateClass];
   return (
     <section aria-label="Run summary" className="border-b px-6 py-5">
       <h2 className="text-lg font-semibold">
@@ -70,7 +71,7 @@ export function RunSummary({ run }: { run: RunDetail }) {
         </Fact>
       </dl>
       {run.end?.reason && (
-        <p className={`mt-4 flex items-start gap-2 rounded-md border px-3 py-2 text-sm ${run.stateClass === "escalated" ? "border-red-400/30 bg-red-400/5 text-red-300" : "border-zinc-400/30 bg-zinc-400/5 text-zinc-300"}`}>
+        <p className={cn("mt-4 flex items-start gap-2 rounded-md border border-current/30 px-3 py-2 text-sm", tone)}>
           <ReasonIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
           <span>{run.end.reason}</span>
         </p>

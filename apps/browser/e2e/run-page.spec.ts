@@ -184,16 +184,17 @@ test("waits on a human are drawn as waits, unlike agent work", async ({ page }) 
   await openFromRunsList(page, "Migrate the scheduler", id);
 
   const bar = (phase: string) => page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: phase, exact: true }).getByRole("button").first();
-  // Background: a hatched fill for waits, a plain one for work.
+  // Background: a hatched fill for waits, a plain one for work (bar colours differ per phase, so compare the pattern).
   const fill = (phase: string) => bar(phase).evaluate((el) => getComputedStyle(el).backgroundImage);
-  for (const wait of ["Plan approval", "Needs info"]) {
-    await expect(bar(wait)).toHaveAccessibleName(/waiting on a human/);
-    expect(await fill(wait), wait).toContain("repeating-linear-gradient");
-  }
-  for (const work of ["Triage", "Plan", "Implement"]) {
-    await expect(bar(work)).not.toHaveAccessibleName(/waiting/);
-    expect(await fill(work), work).toBe("none");
-  }
+  const waits = ["Plan approval", "Needs info"];
+  const work = ["Triage", "Plan", "Implement"];
+  for (const phase of waits) await expect(bar(phase)).toHaveAccessibleName(/waiting on a human/);
+  for (const phase of work) await expect(bar(phase)).not.toHaveAccessibleName(/waiting/);
+  // Waits share one fill that no work bar has.
+  const waitFills = new Set(await Promise.all(waits.map(fill)));
+  const workFills = new Set(await Promise.all(work.map(fill)));
+  expect(waitFills.size).toBe(1);
+  expect(workFills.has([...waitFills][0]!)).toBe(false);
 });
 
 test("an escalated run ends its timeline with a marker carrying the reason", async ({ page }) => {
@@ -296,4 +297,24 @@ test("on a narrow screen the timeline scrolls sideways on its own, not the page"
   expect((await marker.boundingBox())!.x).toBeLessThan(420);
   // Only the timeline moved: the rest of the page stays where it was.
   expect((await heading.boundingBox())!.x).toBe(headingX);
+});
+
+test("the time axis has readable ticks at round offsets from the start", async ({ page }) => {
+  const start = ago(3 * HOUR);
+  const id = await seed.add({
+    number: 171,
+    title: "Cache the avatars",
+    startedAt: start,
+    history: [
+      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "ESCALATED", at: after(start, 90 * MIN), reason: "no plan fits" },
+    ],
+  });
+  await openFromRunsList(page, "Cache the avatars", id);
+
+  // A 90-minute run: a tick every quarter hour, from the start to the end.
+  const ticks = page.getByRole("group", { name: "Time axis" }).getByRole("listitem");
+  await expect(ticks).toHaveText(["0", "15m", "30m", "45m", "1h", "1h 15m", "1h 30m"]);
+  const xs = await Promise.all((await ticks.all()).map(async (t) => (await t.boundingBox())!.x));
+  for (let i = 1; i < xs.length; i++) expect(xs[i]!).toBeGreaterThan(xs[i - 1]!);
 });

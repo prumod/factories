@@ -1,4 +1,4 @@
-/** How the timeline names and colours each state of the machine. */
+/** How the timeline names and colours each state of the machine. Waits on a human are amber, as in the state badge. */
 
 export interface PhaseLook {
   label: string;
@@ -8,7 +8,7 @@ export interface PhaseLook {
 
 const LOOKS: Record<string, PhaseLook> = {
   RECEIVED: { label: "Queued", bar: "bg-zinc-400/10 border-zinc-400/30 text-zinc-300" },
-  TRIAGE: { label: "Triage", bar: "bg-amber-400/15 border-amber-400/40 text-amber-200" },
+  TRIAGE: { label: "Triage", bar: "bg-sky-400/15 border-sky-400/40 text-sky-200" },
   NEEDS_INFO: { label: "Needs info", bar: "bg-amber-400/15 border-amber-400/40 text-amber-200" },
   PLAN: { label: "Plan", bar: "bg-violet-400/15 border-violet-400/40 text-violet-200" },
   AWAIT_PLAN_APPROVAL: { label: "Plan approval", bar: "bg-amber-400/15 border-amber-400/40 text-amber-200" },

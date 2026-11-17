@@ -5,7 +5,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { PageHeader } from "@/components/page-header";
 import { RunSummary } from "@/components/run/run-summary";
 import { Timeline } from "@/components/run/timeline";
-import { api } from "@/lib/api";
+import { api, NotFound } from "@/lib/api";
 import { useNow } from "@/lib/use-now";
 
 export const Route = createFileRoute("/_app/runs_/$runId")({
@@ -22,7 +22,7 @@ function RunPage() {
   return (
     <>
       <PageHeader parent={{ label: "Runs", to: "/runs" }} title={run ? `#${run.issue.number}` : "Run"} />
-      {error && !run && <div className="px-6 py-10 text-sm text-muted-foreground">There is no run with this id.</div>}
+      {error && !run && <div className="px-6 py-10 text-sm text-muted-foreground">{error instanceof NotFound ? "There is no run with this id." : "The run could not be loaded. Retrying…"}</div>}
       {run && (
         <>
           <RunSummary run={run} />

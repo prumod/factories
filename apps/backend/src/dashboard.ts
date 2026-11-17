@@ -19,7 +19,7 @@ import type { CookieOptions } from "hono/utils/cookie";
 import { listen } from "./api.js";
 import type { Config } from "./config.js";
 import type { Db, Run, RunState } from "./db.js";
-import { PIPELINE, runPhase, TERMINAL, WAIT_STATES } from "./engine.js";
+import { PIPELINE, runPhase, TERMINAL, type RunPhase } from "./engine.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
 import { getLogger } from "./log.js";
 import { repoRoot } from "./paths.js";
@@ -199,8 +199,11 @@ export function stateClass(run: Pick<Run, "state" | "pr">): RunStateClass {
   return run.state === "REJECTED" ? "rejected" : run.state === "ESCALATED" ? "escalated" : "succeeded";
 }
 
+/** The ticket fields the dashboard shows (intake.ts Ticket, stored as JSON on the run). */
+const ticketOf = (run: Run) => run.ticket as { repo: string; number: number; title: string; url: string };
+
 function summary(run: Run): RunSummary {
-  const ticket = run.ticket as { number: number; title: string; url: string };
+  const ticket = ticketOf(run);
   const klass = stateClass(run);
   // A rejected or escalated run ended when it entered that state; a succeeded one when its PR was last updated.
   const endedAt = TERMINAL.includes(run.state) ? run.state_entered_at : klass === "succeeded" ? run.updated_at : null;
@@ -217,36 +220,40 @@ function summary(run: Run): RunSummary {
   };
 }
 
+/** How the timeline draws a phase, by what a run in it is doing. Terminal states are no phase, so `done` never shows. */
+const PHASE_KIND: Record<RunPhase, PhaseKind> = { queued: "queued", active: "work", waiting: "wait", done: "work" };
+
 /**
  * The timeline's phases from the run's run_states rows: each row starts a stay that lasts until the
  * next row, or until `endedAt` (null: still there) for the last. A terminal state is no stay.
  */
 function timelinePhases(states: RunState[], endedAt: string | null): TimelinePhase[] {
   const stays = new Map<string, PhaseStay[]>();
-  states.forEach((s, i) => {
-    if (TERMINAL.includes(s.state)) return;
+  states.forEach((move, i) => {
+    if (TERMINAL.includes(move.state)) return;
     const next = states[i + 1];
-    const stay = { startedAt: s.at.toISOString(), endedAt: next ? next.at.toISOString() : endedAt, reason: s.reason, attempt: s.attempt };
-    stays.set(s.state, [...(stays.get(s.state) ?? []), stay]);
+    const stay = { startedAt: move.at.toISOString(), endedAt: next ? next.at.toISOString() : endedAt, reason: move.reason, attempt: move.attempt };
+    stays.set(move.state, [...(stays.get(move.state) ?? []), stay]);
   });
   // A state the pipeline does not know goes last.
   const order = (state: string) => (PIPELINE.includes(state) ? PIPELINE.indexOf(state) : PIPELINE.length);
-  const kind = (state: string): PhaseKind => (state === "RECEIVED" ? "queued" : WAIT_STATES.includes(state) ? "wait" : "work");
-  return [...stays].sort(([a], [b]) => order(a) - order(b)).map(([state, s]) => ({ state, kind: kind(state), stays: s }));
+  // The engine's own classifier: a run in this state is queued, active (an agent works) or waiting on a human.
+  const kind = (state: string) => PHASE_KIND[runPhase({ state, pr: null })];
+  return [...stays].sort(([a], [b]) => order(a) - order(b)).map(([state, list]) => ({ state, kind: kind(state), stays: list }));
 }
 
 /** A run's page: its summary, where its work lives on GitHub, and why it ended. */
 function detail(run: Run, states: RunState[]): RunDetail {
-  const ticket = run.ticket as { repo: string; url: string };
+  const ticket = ticketOf(run);
   const last = states.at(-1);
-  const s = summary(run);
+  const base = summary(run);
   return {
-    ...s,
+    ...base,
     repo: ticket.repo,
     // On the GitHub the issue lives on.
     branch: run.branch ? { name: run.branch, url: `${new URL(ticket.url).origin}/${ticket.repo}/tree/${run.branch}` } : null,
     end: TERMINAL.includes(run.state) && last?.state === run.state ? { state: last.state, at: last.at.toISOString(), reason: last.reason } : null,
-    phases: timelinePhases(states, s.endedAt),
+    phases: timelinePhases(states, base.endedAt),
   };
 }
 
