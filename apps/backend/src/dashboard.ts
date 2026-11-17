@@ -6,7 +6,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { CurrentUser } from "@factory/api";
+import type { CurrentUser, FactorySummary } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Context, Hono } from "hono";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
@@ -229,6 +229,11 @@ export function mountDashboard(app: Hono, settings: DashboardSettings | null): v
     const s = await session(c);
     if (!s) return unauthorized(c);
     return c.json({ login: s.login, name: s.name, avatarUrl: s.avatarUrl } satisfies CurrentUser);
+  });
+
+  app.get(`${DASHBOARD_API}/factory`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    return c.json({ name: settings!.factoryName } satisfies FactorySummary);
   });
 
   app.all(`${DASHBOARD_API}/*`, async (c) => ((await session(c)) ? c.json({ error: "not found" }, 404) : unauthorized(c)));

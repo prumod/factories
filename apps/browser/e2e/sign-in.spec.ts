@@ -1,13 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
+import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, FACTORY_NAME, OTHER } from "./world";
-
-/** On the GitHub fake's sign-in page: sign in as `login` and authorize the factory. */
-async function signInOnGitHub(page: Page, login: string): Promise<void> {
-  await expect(page.getByRole("heading", { name: "Sign in to GitHub" })).toBeVisible();
-  await page.getByLabel("Username").fill(login);
-  await page.getByRole("button", { name: "Authorize" }).click();
-}
 
 test("visiting a page signed out leads to GitHub sign-in, and signing in as the allowed login returns to it", async ({ page }) => {
   await page.goto("/runs?state=open");
