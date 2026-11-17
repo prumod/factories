@@ -33,3 +33,21 @@ test("the sidebar shows every item, only built ones are clickable, and the user'
   expect(user.y).toBeGreaterThan(lastItem.y + lastItem.height);
   expect(user.x + user.width).toBeLessThanOrEqual(content.x);
 });
+
+test("the factory is a collapsible group of its screens, as in Warp", async ({ page }) => {
+  await page.goto("/runs");
+  await signInOnGitHub(page, ALLOWED.login);
+
+  const nav = page.getByRole("complementary").getByRole("navigation");
+  const factory = nav.getByRole("button", { name: FACTORY_NAME });
+  await expect(factory).toHaveAttribute("aria-expanded", "true");
+  await expect(nav.getByText("Agents", { exact: true })).toBeVisible();
+
+  await factory.click();
+  await expect(factory).toHaveAttribute("aria-expanded", "false");
+  await expect(nav.getByText("Agents", { exact: true })).toBeHidden();
+  await expect(nav.getByRole("link", { name: "Runs", exact: true })).toBeVisible();
+
+  await factory.click();
+  await expect(nav.getByText("Settings", { exact: true })).toBeVisible();
+});
