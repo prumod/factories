@@ -46,7 +46,16 @@ function Runs() {
       cell: ({ row: { original: r } }) => (
         <div className="min-w-0">
           <div className="truncate font-medium">{r.issue.title}</div>
-          <div className="text-xs text-muted-foreground">#{r.issue.number}</div>
+          <div className="flex gap-3 text-xs text-muted-foreground">
+            <a href={r.issue.url} target="_blank" rel="noreferrer" aria-label={`Issue #${r.issue.number}`} className="hover:text-foreground hover:underline">
+              #{r.issue.number}
+            </a>
+            {r.prUrl && (
+              <a href={r.prUrl} target="_blank" rel="noreferrer" aria-label={`PR #${r.prNumber}`} className="hover:text-foreground hover:underline">
+                PR #{r.prNumber}
+              </a>
+            )}
+          </div>
         </div>
       ),
     }),

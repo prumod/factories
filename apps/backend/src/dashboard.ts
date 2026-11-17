@@ -213,6 +213,7 @@ function summary(run: Run): RunSummary {
     endedAt: ended ? run.updated_at.toISOString() : null,
     fixAttempts: run.fix_attempts,
     prUrl: typeof run.pr?.url === "string" ? run.pr.url : null,
+    prNumber: typeof run.pr?.number === "number" ? run.pr.number : null,
   };
 }
 

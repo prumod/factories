@@ -42,6 +42,8 @@ export interface RunSummary {
   fixAttempts: number;
   /** The PR on GitHub, once one is open. */
   prUrl: string | null;
+  /** The PR's number in the target repository. */
+  prNumber: number | null;
 }
 
 /** GET /api/dashboard/runs: every run, newest first. */

@@ -97,3 +97,17 @@ test("filtering by state shows only matching runs, and the filter is in the URL"
   await page.getByLabel("Filter by state").selectOption({ label: "All states" });
   await expect(page.getByRole("row").filter({ has: page.getByRole("cell") })).toHaveCount(4);
 });
+
+test("issue and PR links point at GitHub", async ({ page }) => {
+  await seed.add({ number: 61, title: "Run with a PR", state: "OPEN_PR", prUrl: "https://github.com/prumod/factory-test/pull/72", startedAt: ago(1 * HOUR) });
+  await seed.add({ number: 62, title: "Run without a PR", state: "PLAN", startedAt: ago(2 * HOUR) });
+  await openRuns(page);
+
+  const withPr = row(page, "Run with a PR");
+  await expect(withPr.getByRole("link", { name: "Issue #61" })).toHaveAttribute("href", "https://github.com/prumod/factory-test/issues/61");
+  await expect(withPr.getByRole("link", { name: "PR #72" })).toHaveAttribute("href", "https://github.com/prumod/factory-test/pull/72");
+
+  const without = row(page, "Run without a PR");
+  await expect(without.getByRole("link", { name: "Issue #62" })).toHaveAttribute("href", "https://github.com/prumod/factory-test/issues/62");
+  await expect(without.getByRole("link", { name: /^PR/ })).toHaveCount(0);
+});
