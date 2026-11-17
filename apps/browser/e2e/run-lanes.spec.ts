@@ -1,7 +1,7 @@
 /** The run page's agent sub-lanes, workspace lane and try panel (issue #24). */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { prUrl, Seed } from "../../backend/dist/test/e2e/seed.js";
+import { prUrl, REPO, Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED } from "./world";
 
@@ -139,6 +139,33 @@ test("expanding and collapsing a phase shows and hides its agent sub-lanes", asy
   await expect(page.getByRole("button", { name: /^implementer try/ })).toHaveCount(0);
 });
 
+test("every phase toggle opens and closes with Enter and with Space", async ({ page }) => {
+  const id = await seed.add(fixLoopRun(ago(2 * HOUR)));
+  await openRun(page, id);
+  const lanes: [string, string][] = [
+    ["Triage", "foreman"],
+    ["Plan", "foreman"],
+    ["Implement", "implementer"],
+    ["Verify", "reviewer"],
+  ];
+  for (const [label, agent] of lanes) {
+    const toggle = expand(page, label);
+    // Its name is the page's own: the phase it opens.
+    await expect(toggle).toHaveAccessibleName(`${label} agents`);
+    await expect(toggle).not.toHaveAttribute("aria-disabled");
+    await expect(toggle).not.toHaveAttribute("aria-pressed");
+    for (const key of ["Enter", "Space"]) {
+      await toggle.focus();
+      await page.keyboard.press(key);
+      await expect(toggle, `${key} opens ${label}`).toHaveAttribute("aria-expanded", "true");
+      await expect(agentLane(page, label, agent)).toBeVisible();
+      await page.keyboard.press(key);
+      await expect(toggle, `${key} closes ${label}`).toHaveAttribute("aria-expanded", "false");
+      await expect(agentLane(page, label, agent)).toBeHidden();
+    }
+  }
+});
+
 test("a phase without agent work has nothing to expand", async ({ page }) => {
   const id = await seed.add(fixLoopRun(ago(2 * HOUR)));
   await openRun(page, id);
@@ -164,13 +191,14 @@ test("branch pushes and the PR opening are markers on the workspace lane, at the
   await openRun(page, id);
 
   const workspace = page.getByRole("region", { name: "Timeline" }).getByRole("group", { name: "Workspace" });
-  const first = workspace.getByRole("img", { name: "Push 0123456789ab to factory/201-empty-uploads" });
-  const second = workspace.getByRole("img", { name: "Push fedcba987654 to factory/201-empty-uploads" });
+  const first = workspace.getByRole("link", { name: "Push 0123456789ab to factory/201-empty-uploads" });
+  const second = workspace.getByRole("link", { name: "Push fedcba987654 to factory/201-empty-uploads" });
   const pr = workspace.getByRole("link", { name: "PR #250 opened" });
   await expect(first).toHaveAttribute("data-at", firstPush.toISOString());
   await expect(second).toHaveAttribute("data-at", secondPush.toISOString());
   await expect(pr).toHaveAttribute("data-at", opened.toISOString());
   await expect(pr).toHaveAttribute("href", prUrl(250));
+  await expect(first).toHaveAttribute("href", `https://github.com/${REPO}/commit/0123456789abcdef0123456789abcdef01234567`);
   await second.hover();
   await expect(page.getByRole("tooltip")).toContainText("Push fedcba987654 to factory/201-empty-uploads");
 
@@ -197,7 +225,6 @@ test("a run with no push and no PR has an empty workspace lane", async ({ page }
   await openRun(page, id);
   const workspace = page.getByRole("group", { name: "Workspace" });
   await expect(workspace).toContainText("No pushes yet");
-  await expect(workspace.getByRole("img")).toHaveCount(0);
   await expect(workspace.getByRole("link")).toHaveCount(0);
 });
 
@@ -222,7 +249,16 @@ test("clicking a try shows its Summary, and reloading the URL keeps the same try
   await expect(summary).toContainText("reviewer");
   await expect(summary).toContainText("claude-opus-5-5");
   await expect(summary).toContainText("the upload test fails");
-  await expect(tries(reviewer, "reviewer").nth(0)).toHaveAttribute("aria-pressed", "true");
+  await expect(tries(reviewer, "reviewer").nth(0)).toHaveAttribute("aria-current", "true");
+  await expect(tries(reviewer, "reviewer").nth(1)).not.toHaveAttribute("aria-current");
+  await expect(tries(reviewer, "reviewer").nth(0)).not.toHaveAttribute("aria-pressed");
+  // A phase's own bars select nothing.
+  for (const bar of await phase(page, "Verify").getByTestId("lane").first().getByRole("button").all()) await expect(bar).not.toHaveAttribute("aria-current");
+  // Its tabs, named in the page's markup.
+  await expect(summary.getByRole("tablist")).toHaveAccessibleName("Try views");
+  await expect(summary.getByRole("tab")).toHaveText(["Summary"]);
+  await expect(summary.getByRole("tab", { name: "Summary" })).not.toHaveAttribute("aria-disabled");
+  await expect(summary.getByRole("tabpanel")).toContainText("the upload test fails");
 
   // The URL names the try: a reload opens it again, its phase expanded.
   const url = page.url();
@@ -230,10 +266,12 @@ test("clicking a try shows its Summary, and reloading the URL keeps the same try
   await expect(page).toHaveURL(url);
   await expect(panel(page)).toContainText("reviewer try 1");
   await expect(panel(page)).toContainText("the upload test fails");
-  await expect(tries(agentLane(page, "Verify", "reviewer"), "reviewer").nth(0)).toHaveAttribute("aria-pressed", "true");
+  await expect(tries(agentLane(page, "Verify", "reviewer"), "reviewer").nth(0)).toHaveAttribute("aria-current", "true");
 
   // Another try replaces it.
-  await tries(agentLane(page, "Verify", "reviewer"), "reviewer").nth(1).click();
+  await tries(agentLane(page, "Verify", "reviewer"), "reviewer")
+    .nth(1)
+    .click();
   await expect(panel(page)).toContainText("reviewer try 2");
   await expect(panel(page)).toContainText("all checks pass");
   await expect(panel(page)).not.toContainText("the upload test fails");
@@ -244,7 +282,9 @@ test("a failed try's Summary shows its error", async ({ page }) => {
   const id = await seed.add(fixLoopRun(ago(2 * HOUR)));
   await openRun(page, id);
   await expand(page, "Triage").click();
-  await tries(agentLane(page, "Triage", "foreman"), "foreman").nth(0).click();
+  await tries(agentLane(page, "Triage", "foreman"), "foreman")
+    .nth(0)
+    .click();
   await expect(panel(page).getByRole("term")).toHaveText(["Status", "Duration", "Agent", "Model", "Error"]);
   await expect(panel(page)).toContainText("Failed");
   await expect(panel(page)).toContainText("sandbox did not start");
@@ -286,4 +326,51 @@ test("a secret in a try's outcome or error never reaches the browser", async ({ 
   expect(bodies.length).toBeGreaterThan(0);
   for (const body of bodies) expect(body).not.toContain(token);
   expect(await page.content()).not.toContain(token);
+});
+
+/** Press Tab until `target` has focus, as a keyboard user reaches it. */
+async function tabTo(page: Page, target: Locator) {
+  for (let i = 0; i < 80; i++) {
+    if (await target.evaluate((el) => el === document.activeElement)) return;
+    await page.keyboard.press("Tab");
+  }
+  throw new Error("Tab never reached the target");
+}
+
+test("each try is reachable by keyboard and opens its Summary; focus stays on the try, and closing returns it there", async ({ page }) => {
+  const id = await seed.add(fixLoopRun(ago(2 * HOUR)));
+  await openRun(page, id);
+  const lanes: [string, string, number][] = [
+    ["Triage", "foreman", 2],
+    ["Plan", "foreman", 1],
+    ["Implement", "implementer", 2],
+    ["Verify", "reviewer", 2],
+  ];
+  let presses = 0;
+  for (const [label, agent, count] of lanes) {
+    await tabTo(page, expand(page, label));
+    await page.keyboard.press("Enter");
+    const lane = tries(agentLane(page, label, agent), agent);
+    await expect(lane).toHaveCount(count);
+    for (let n = 1; n <= count; n++) {
+      const bar = lane.nth(n - 1);
+      await tabTo(page, bar);
+      await page.keyboard.press(presses++ % 2 === 0 ? "Enter" : "Space");
+      await expect(panel(page).getByRole("heading")).toContainText(`${agent} try ${n}`);
+      await expect(panel(page).getByRole("heading")).toContainText(label);
+      await expect(bar).toHaveAttribute("aria-current", "true");
+      // Opening the panel leaves focus on the try, so the next one is a Tab away.
+      await expect(bar).toBeFocused();
+    }
+  }
+
+  const last = tries(agentLane(page, "Verify", "reviewer"), "reviewer").nth(1);
+  const close = panel(page).getByRole("button", { name: "Close try" });
+  await expect(close).toHaveAccessibleName("Close try");
+  await tabTo(page, close);
+  await page.keyboard.press("Enter");
+  await expect(panel(page)).toHaveCount(0);
+  await expect(page).not.toHaveURL(/[?&]try=/);
+  await expect(last).not.toHaveAttribute("aria-current");
+  await expect(last).toBeFocused();
 });

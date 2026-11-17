@@ -314,13 +314,13 @@ function timelinePhases(states: RunState[], steps: Step[], endedAt: string | nul
  * The workspace lane's markers: the run branch's pushes, and the PR's opening, from the effects the
  * step handlers record (workspace-effects.ts). The PR marker links the run's PR.
  */
-function workspaceEvents(effects: Effect[], pr: RunSummary["pr"], redact: (text: string) => string): WorkspaceEvent[] {
+function workspaceEvents(effects: Effect[], repoUrl: string, pr: RunSummary["pr"], redact: (text: string) => string): WorkspaceEvent[] {
   const events: WorkspaceEvent[] = [];
   for (const e of effects) {
     const at = e.at.toISOString();
     if (e.kind === PUSH) {
       const { branch, sha } = e.value as PushValue;
-      events.push({ kind: "push", at, branch: redact(branch), sha });
+      events.push({ kind: "push", at, branch: redact(branch), sha, url: `${repoUrl}/commit/${sha}` });
     } else if (e.kind === PULL_REQUEST && pr && (e.value as PullRequestValue).number === pr.number) {
       events.push({ kind: "pull_request", at, number: pr.number, url: pr.url });
     }
@@ -332,16 +332,17 @@ function workspaceEvents(effects: Effect[], pr: RunSummary["pr"], redact: (text:
 function detail(run: Run, states: RunState[], steps: Step[], effects: Effect[], shown: Shown): RunDetail {
   const { redact } = shown;
   const ticket = ticketOf(run);
+  // On the GitHub the issue lives on.
+  const repoUrl = `${new URL(ticket.url).origin}/${ticket.repo}`;
   const last = states.at(-1);
   const base = summary(run);
   return {
     ...base,
     repo: ticket.repo,
-    // On the GitHub the issue lives on.
-    branch: run.branch ? { name: run.branch, url: `${new URL(ticket.url).origin}/${ticket.repo}/tree/${run.branch}` } : null,
+    branch: run.branch ? { name: run.branch, url: `${repoUrl}/tree/${run.branch}` } : null,
     end: TERMINAL.includes(run.state) && last?.state === run.state ? { state: last.state, at: last.at.toISOString(), reason: last.reason && redact(last.reason) } : null,
     phases: timelinePhases(states, steps, base.endedAt, shown),
-    workspace: workspaceEvents(effects, base.pr, redact),
+    workspace: workspaceEvents(effects, repoUrl, base.pr, redact),
   };
 }
 

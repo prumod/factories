@@ -1,9 +1,11 @@
 /** The selected try's panel under the timeline. Summary only for now; Transcript and Raw come later. */
 import type { AgentLane, AgentTry, RunDetail, TryResult } from "@factory/api";
+import { Button } from "@ui-sdk/react/button";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import { X } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { phaseLook } from "@/components/run/phases";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { duration } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -76,19 +78,24 @@ function Summary({ selected, now }: { selected: SelectedTry; now: number }) {
   );
 }
 
-export function TryPanel({ selected, now }: { selected: SelectedTry; now: number }) {
+export function TryPanel({ selected, now, onClose }: { selected: SelectedTry; now: number; onClose: () => void }) {
   return (
     <section aria-label="Try" className="px-6 pb-8">
-      <h2 className="mb-3 text-sm font-semibold">
-        {selected.lane.agent} try {selected.number} <span className="font-normal text-muted-foreground">· {selected.phase}</span>
-      </h2>
+      <div className="mb-3 flex items-center justify-between gap-4">
+        <h2 className="text-sm font-semibold">
+          {selected.lane.agent} try {selected.number} <span className="font-normal text-muted-foreground">· {selected.phase}</span>
+        </h2>
+        <Button aria-label="Close try" onClick={onClose} className="rounded-md border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground">
+          <X aria-hidden />
+        </Button>
+      </div>
       <Tabs defaultValue="summary" className="rounded-lg border bg-card p-4">
-        <TabsList>
-          <TabsTrigger value="summary">Summary</TabsTrigger>
+        <TabsList aria-label="Try views" className="mb-4">
+          <TabsTab value="summary">Summary</TabsTab>
         </TabsList>
-        <TabsContent value="summary">
+        <TabsPanel value="summary">
           <Summary selected={selected} now={now} />
-        </TabsContent>
+        </TabsPanel>
       </Tabs>
     </section>
   );

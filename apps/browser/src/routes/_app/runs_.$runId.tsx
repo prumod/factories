@@ -4,7 +4,7 @@ import { createFileRoute } from "@tanstack/react-router";
 
 import { PageHeader } from "@/components/page-header";
 import { RunSummary } from "@/components/run/run-summary";
-import { Timeline } from "@/components/run/timeline";
+import { Timeline, tryBarId } from "@/components/run/timeline";
 import { findTry, TryPanel } from "@/components/run/try-panel";
 import { api, NotFound } from "@/lib/api";
 import { useNow } from "@/lib/use-now";
@@ -28,6 +28,7 @@ function RunPage() {
   const navigate = Route.useNavigate();
   const now = useNow();
   const { data: run, error } = useQuery({ queryKey: ["run", runId], queryFn: () => api.run(runId), refetchInterval: POLL_MS });
+  const selected = run ? findTry(run, tryId) : null;
   return (
     <>
       <PageHeader parent={{ label: "Runs", to: "/runs" }} title={run ? `#${run.issue.number}` : "Run"} />
@@ -36,7 +37,17 @@ function RunPage() {
         <>
           <RunSummary run={run} />
           <Timeline run={run} now={now} selected={tryId} onSelect={(id) => navigate({ search: { try: id } })} />
-          {findTry(run, tryId) && <TryPanel selected={findTry(run, tryId)!} now={now} />}
+          {selected && (
+            <TryPanel
+              selected={selected}
+              now={now}
+              onClose={() => {
+                // The panel unmounts with its Close button: focus goes back to the try's bar.
+                document.getElementById(tryBarId(selected.try.id))?.focus();
+                void navigate({ search: {} });
+              }}
+            />
+          )}
         </>
       )}
     </>

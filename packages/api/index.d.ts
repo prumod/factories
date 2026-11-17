@@ -78,6 +78,8 @@ export type WorkspaceEvent =
       at: string;
       branch: string;
       sha: string;
+      /** The pushed commit on GitHub. */
+      url: string;
     }
   | {
       kind: "pull_request";
