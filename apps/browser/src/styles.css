@@ -1,4 +1,6 @@
+@layer ui-sdk;
 @import "tailwindcss";
+@import "@ui-sdk/core/web.css" layer(components);
 
 /*
  * Dark only. shadcn/ui's CSS variables, tuned by eye to Warp Factories' published screens:

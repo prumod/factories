@@ -37,6 +37,10 @@ Workspaces and the rest of the core (paths relative to the repo root):
 | `apps/browser/` | The dashboard: Vite + React + TanStack Start in SPA mode (TanStack Router and Query), shadcn/ui components on Radix with Tailwind (`src/components/ui/`), `lucide-react` icons, dark only. `bun run build` writes static files to `apps/browser/dist/client/`; the backend serves them (`apps/backend/src/dashboard.ts`, with sign-in and the JSON API under `/api/dashboard`). `e2e/`: the Playwright suite, the dashboard's only tests. |
 | `packages/` | Code more than one app uses. `packages/api`: the dashboard API's response types (types only, `index.d.ts`). |
 
+## Dashboard UI: ui-sdk
+
+`apps/browser` builds its components with ui-sdk (`@ui-sdk/react`, `@ui-sdk/core`). Before using ui-sdk, follow the `ui-sdk` skill if it is installed, and read `node_modules/@ui-sdk/react/docs/llms.txt`. To build a new component, also search `node_modules/@ui-sdk/react/docs/core.md` by heading, and read `rendering.md` next to it.
+
 ## Commands
 
 - Install: `bun install` (Bun is the package manager and script runner; Node 22 runs the core, `tsc` and vitest)
