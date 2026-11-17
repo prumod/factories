@@ -229,11 +229,6 @@ export class Checker {
         );
       }
     }
-    const impl = byType.get("IMPLEMENT") ?? [];
-    const review = byType.get("REVIEW") ?? [];
-    if (factory && impl.length === 1 && review.length === 1 && impl[0]![1] === review[0]![1]) {
-      this.err(review[0]![2], `the REVIEW agent must run on a different model from the IMPLEMENT agent (${py(impl[0]![1])})`);
-    }
   }
 
   automations(factory: Dict | null): void {

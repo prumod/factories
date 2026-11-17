@@ -1,7 +1,7 @@
 /** The push broker (src/gitops.ts) against real local git repositories. */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 
 import { load } from "../src/config.js";
 import { fnmatch, gitEnv, GitError, issueBranch, PolicyError, Workspace } from "../src/gitops.js";
@@ -9,9 +9,11 @@ import * as tamper from "../src/tamper.js";
 import { AUTHOR, makeRemote, remoteSha, sh, tmp } from "./fakes.js";
 
 const BRANCH = issueBranch(3, "Fix it");
+const TOKENS = async () => "tok-123";
 
 function ws(remote: string, opts: { protected?: string[]; author?: Record<string, string> } = {}): Workspace {
   return new Workspace("run-x", "acme/app", "main", BRANCH, opts.protected ?? [".github/workflows/**", ".github/CODEOWNERS"], {
+    tokens: TOKENS,
     dataDir: tmp("factory-data-"),
     remote,
     authorEnv: opts.author ?? AUTHOR,
@@ -34,19 +36,14 @@ function agentBundle(remote: string, start: string, files: Record<string, string
   return readFileSync(join(d, "out.bundle"));
 }
 
-const saved = process.env.FACTORY_GITHUB_TOKEN;
-afterEach(() => {
-  if (saved === undefined) delete process.env.FACTORY_GITHUB_TOKEN;
-  else process.env.FACTORY_GITHUB_TOKEN = saved;
-});
-
 describe("branches", () => {
   test("only factory/ branches other than the base", () => {
-    expect(() => new Workspace("r", "a/b", "main", "main", [])).toThrow(PolicyError);
-    expect(() => new Workspace("r", "a/b", "main", "feature/x", [])).toThrow("refusing branch feature/x");
-    expect(() => new Workspace("r", "a/b", "factory/x", "factory/x", [])).toThrow(PolicyError);
-    expect(new Workspace("r", "a/b", "main", "factory/x", [], { dataDir: "/d" }).path).toBe("/d/runs/r/repo");
-    expect(new Workspace("r", "a/b", "main", "factory/x", []).remote).toBe("https://github.com/a/b.git");
+    const opts = { tokens: TOKENS };
+    expect(() => new Workspace("r", "a/b", "main", "main", [], opts)).toThrow(PolicyError);
+    expect(() => new Workspace("r", "a/b", "main", "feature/x", [], opts)).toThrow("refusing branch feature/x");
+    expect(() => new Workspace("r", "a/b", "factory/x", "factory/x", [], opts)).toThrow(PolicyError);
+    expect(new Workspace("r", "a/b", "main", "factory/x", [], { tokens: TOKENS, dataDir: "/d" }).path).toBe("/d/runs/r/repo");
+    expect(new Workspace("r", "a/b", "main", "factory/x", [], opts).remote).toBe("https://github.com/a/b.git");
   });
 });
 
@@ -72,12 +69,30 @@ describe("fnmatch (protected paths)", () => {
 
 describe("the git environment", () => {
   test("the token goes only into an extraheader for github.com, never into a URL", () => {
-    process.env.FACTORY_GITHUB_TOKEN = "tok-123";
-    const e = gitEnv({ GIT_AUTHOR_NAME: "n" });
+    const e = gitEnv("tok-123", { GIT_AUTHOR_NAME: "n" });
     expect(e.GIT_TERMINAL_PROMPT).toBe("0");
     expect(e.GIT_CONFIG_KEY_0).toBe("http.https://github.com/.extraheader");
     expect(e.GIT_CONFIG_VALUE_0).toBe(`AUTHORIZATION: basic ${Buffer.from("x-access-token:tok-123").toString("base64")}`);
     expect(e.GIT_AUTHOR_NAME).toBe("n");
+  });
+});
+
+describe("the token source", () => {
+  test("every git command asks for a token, so an expired one is replaced before it is used", async () => {
+    const { remote, base } = makeRemote();
+    let asked = 0;
+    const w = new Workspace("run-y", "acme/app", "main", BRANCH, [], {
+      tokens: async () => {
+        asked += 1;
+        return "tok-123";
+      },
+      dataDir: tmp("factory-data-"),
+      remote,
+      authorEnv: AUTHOR,
+    });
+    expect(await w.checkoutWorkBranch()).toBe(base);
+    // clone, fetch, rev-parse (remote branch), rev-parse (base), checkout, clean: each asks for a token.
+    expect(asked).toBeGreaterThanOrEqual(6);
   });
 });
 

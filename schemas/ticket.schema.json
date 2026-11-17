@@ -17,6 +17,7 @@
     "labels": {"type": "array", "items": {"type": "string"}},
     "state": {"enum": ["open", "closed"]},
     "created_at": {"type": "string"},
+    "assigned_at": {"type": "string"},
     "comments": {
       "type": "array",
       "items": {

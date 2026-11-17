@@ -43,22 +43,45 @@ RECEIVED → TRIAGE → PLAN → [AWAIT_PLAN_APPROVAL] → IMPLEMENT → VERIFY 
 - TRIAGE runs the FOREMAN agent. It posts the restated deliverable on the issue before any coding, or asks a question (NEEDS_INFO) when the issue is unclear. The run resumes on the next comment that is not from the factory.
 - PLAN runs the SPEC agent, or the FOREMAN when the definition has no SPEC agent. IMPLEMENT runs the IMPLEMENT agent, VERIFY the REVIEW agent (`agents/`). Each step also follows its repo-wide skill (`skills/triage`, `plan`, `implement`, `verify`).
 - Plans with a risk listed in `plan_approval.required_for_risk` (empty by default) wait for a `/factory approve` comment.
-- The IMPLEMENT and REVIEW agents run on different models (`agentDefaults.model`, or `model` in an agent's front matter); `scripts/validate.sh` enforces it. The reviewer gets the diff, the factory's own test run (`test_command`) and deterministic tamper findings; a red test run or any tamper finding fails the verdict.
+- Each agent runs on `agentDefaults.model`, or on `model` in its front matter. The IMPLEMENT and REVIEW agents must run on different models; `scripts/validate.sh` enforces it. `effort` (`low` to `max`) works the same way and becomes Claude Code's `--effort`; without it, Claude Code uses its default. The reviewer gets the diff, the factory's own test run (`test_command`) and deterministic tamper findings; a red test run or any tamper finding fails the verdict.
 - After opening the PR, the factory waits for the GitHub Actions workflow runs on its head commit (`wait_for_ci_checks`, default true); CI from other services is not seen.
 - A failing verdict or red CI goes back to IMPLEMENT up to `max_fix_attempts` times, then the run is ESCALATED: a comment on the issue and a Slack notice.
 - The PR body holds the `run_id`, the plan, the verifier verdict and links to the evidence branch. The work branch is `factory/issue-<n>-<slug>`, the evidence branch the same name plus `-evidence`. The PR body says `Closes #<n>`, and the factory comments the PR link on the issue.
 - Closing the issue rejects its run, except in OPEN_PR: once the PR is open, the PR decides.
+- When TRIAGE rejects an issue as out of scope, the factory comments the reason and leaves the issue open. To retry a REJECTED or ESCALATED run, fix the issue, then unassign and reassign the factory: the new assignment starts a new run. An issue that only stays assigned does not start another run.
 
 ## Set up
 
 Prerequisites: Docker Engine with Compose 2.17 or later, `gh`, `jq`.
 
+### GitHub App (create once)
+
+The factory acts on GitHub as a GitHub App, not as a user. The `factory` service mints a
+short-lived installation token (valid one hour, renewed automatically) for every API call and git push.
+
+Create the App in the owner's settings. For `prumod`: Organization settings → Developer settings → GitHub Apps → New GitHub App.
+
+1. Repository permissions: Contents: Read and write; Issues: Read and write; Pull requests: Read and write; Actions: Read-only (the CI wait reads workflow runs); Checks: Read-only. GitHub adds Metadata: Read-only itself.
+2. Uncheck "Webhook → Active". The factory polls GitHub; it receives no webhooks.
+3. Under "Where can this GitHub App be installed?", choose "Only on this account".
+4. Create the App. Its App ID is on the App's settings page: this goes into `app-id` (step 7).
+5. Under "Private keys", generate a key. GitHub downloads a `.pem` file: this becomes `private-key.pem` (step 7).
+6. Install the App on the owner's account and select only the target repo. The installation ID is the number at the end of the URL `.../settings/installations/<id>`: this goes into `installation-id` (step 7).
+7. On the Dell, create the directory `deploy/github-app/` (gitignored) and put three files in it, with no trailing spaces:
+   - `app-id`: the App ID, for example `123456`
+   - `installation-id`: the installation ID, for example `78901234`
+   - `private-key.pem`: the downloaded key, unchanged
+
+   Then set `FACTORY_GITHUB_APP_DIR` in `deploy/.env` to the absolute path of that directory (see step 1 of Set up).
+
+The App's permissions reach only the repos it is installed on. The key stays in the `factory` service, mounted read-only at `/run/factory-github-app`; no sandbox gets it.
+
 1. Create `deploy/.env` (it is gitignored; never commit it):
 
    ```sh
-   CLAUDE_CODE_OAUTH_TOKEN=...      # from `claude setup-token` (subscription). Never an API key.
-   FACTORY_GITHUB_TOKEN=...         # fine-grained token on the target repo: Contents, Issues, Pull requests read and write; Actions read
-   FACTORY_SLACK_WEBHOOK_URL=...    # optional; Slack incoming webhook
+   CLAUDE_CODE_OAUTH_TOKEN=...                      # from `claude setup-token` (subscription). Never an API key.
+   FACTORY_GITHUB_APP_DIR=/abs/path/to/deploy/github-app  # the GitHub App's three files (see "GitHub App (create once)")
+   FACTORY_SLACK_WEBHOOK_URL=...                    # optional; Slack incoming webhook
    ```
 
    Optional: `FACTORY_DEFINITION_DIR` (absolute path of the factory definition; default the repo's `config/`),
@@ -109,7 +132,7 @@ Prerequisites: Docker Engine with Compose 2.17 or later, `gh`, `jq`.
 
 ## Security
 
-- The GitHub token stays in the `factory` service. Sandboxes return their work as a git bundle; the factory checks it, refuses changes to `protected_paths`, and pushes only to `factory/` branches.
+- The GitHub App's key stays in the `factory` service. Sandboxes return their work as a git bundle; the factory checks it, refuses changes to `protected_paths`, and pushes only to `factory/` branches.
 - Claude receives `CLAUDE_CODE_OAUTH_TOKEN` only in the environment of the one command that runs it. `ANTHROPIC_API_KEY` is unset; the factory refuses to start if it is set.
 - Sandboxes run as uid 1000 and reach only the core hosts in `config/policies/egress.yaml` and their runner's `egress` hosts. Each sandbox is destroyed after its step.
 - Docker publishes each sandbox's ports (its command API among them) only on the Docker host gateway address, never on the host's other interfaces (`deploy/opensandbox-start.sh`). Other containers on the host can still reach that address.

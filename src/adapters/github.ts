@@ -1,6 +1,8 @@
 /** GitHub REST client and the GitHub IntakeAdapter. */
 import { marker, markerKey, type IntakeAdapter, type Ticket } from "./intake.js";
 
+import type { TokenSource } from "../github-app.js";
+
 const API = "https://api.github.com";
 
 export class GitHubError extends Error {
@@ -38,14 +40,15 @@ function head(s: string, n: number): string {
 
 /** Minimal GitHub REST client. The token never appears in logs or errors. */
 export class GitHub implements GitHubApi {
+  readonly #token: TokenSource;
   readonly #headers: Record<string, string>;
   readonly #timeoutMs: number;
   readonly #fetch: typeof fetch;
   readonly #sleep: (ms: number) => Promise<void>;
 
-  constructor(token: string, opts: GitHubOptions = {}) {
+  constructor(token: TokenSource, opts: GitHubOptions = {}) {
+    this.#token = token;
     this.#headers = {
-      Authorization: `Bearer ${token}`,
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
       "User-Agent": "factory-orchestrator",
@@ -58,7 +61,7 @@ export class GitHub implements GitHubApi {
   async #once(method: string, path: string, opts: RequestOptions): Promise<GitHubResponse> {
     const url = new URL(API + path);
     for (const [k, v] of Object.entries(opts.params ?? {})) url.searchParams.set(k, String(v));
-    const headers = { ...this.#headers };
+    const headers: Record<string, string> = { ...this.#headers, Authorization: `Bearer ${await this.#token()}` };
     let body: string | undefined;
     if (opts.json !== undefined) {
       headers["Content-Type"] = "application/json";
@@ -122,6 +125,7 @@ export interface TimelineEvent {
   label?: { name?: string | null } | null;
   assignee?: { login?: string | null } | null;
   actor?: { type?: string | null } | null;
+  created_at?: string | null;
 }
 
 /**
@@ -131,6 +135,12 @@ export interface TimelineEvent {
  * events: the issue's timeline from GET /repos/{repo}/issues/{n}/events, oldest first.
  */
 export function assignedWithLabel(events: readonly TimelineEvent[], assignees: ReadonlySet<string>, labels: ReadonlySet<string>): boolean {
+  return lastAssignment(events, assignees, labels) !== null;
+}
+
+/** When the latest assignment that meets the issue_assigned trigger happened (its event's created_at), or null. */
+export function lastAssignment(events: readonly TimelineEvent[], assignees: ReadonlySet<string>, labels: ReadonlySet<string>): string | null {
+  let last: string | null = null;
   const present = new Set<string>();
   for (const ev of events) {
     const kind = ev.event;
@@ -142,10 +152,10 @@ export function assignedWithLabel(events: readonly TimelineEvent[], assignees: R
     } else if (kind === "assigned") {
       const who = ev.assignee?.login;
       const byBot = ev.actor?.type === "Bot";
-      if (who != null && assignees.has(who) && !byBot && [...present].some((l) => labels.has(l))) return true;
+      if (who != null && assignees.has(who) && !byBot && [...present].some((l) => labels.has(l))) last = ev.created_at ?? "";
     }
   }
-  return false;
+  return last;
 }
 
 export type Trigger = readonly [name: string, assignees: readonly string[], labels: readonly string[]];
@@ -157,7 +167,6 @@ export type Trigger = readonly [name: string, assignees: readonly string[], labe
  */
 export class GitHubIntake implements IntakeAdapter {
   readonly #triggers: Array<[string, Set<string>, Set<string>]>;
-  readonly #qualified = new Set<string>();
 
   constructor(readonly gh: GitHubApi, readonly repo: string, triggers: readonly Trigger[]) {
     this.#triggers = triggers.map(([name, assignees, labels]) => [name, new Set(assignees), new Set(labels)]);
@@ -213,13 +222,11 @@ export class GitHubIntake implements IntakeAdapter {
       }
       for (const number of [...found.keys()].sort((a, b) => a - b)) {
         if (out.has(number)) continue;
-        const key = `${number}:${name}`;
-        if (!this.#qualified.has(key)) {
-          const events = await this.gh.paged(`/repos/${this.repo}/issues/${number}/events`);
-          if (!assignedWithLabel(events, assignees, labels)) continue;
-          this.#qualified.add(key);
-        }
-        out.set(number, [name, this.#ticket(found.get(number), [])]);
+        // Read the timeline on every poll: a reassignment after a finished run starts a new one.
+        const events = await this.gh.paged(`/repos/${this.repo}/issues/${number}/events`);
+        const assignedAt = lastAssignment(events, assignees, labels);
+        if (assignedAt === null) continue;
+        out.set(number, [name, { ...this.#ticket(found.get(number), []), assigned_at: assignedAt }]);
       }
     }
     return [...out.keys()].sort((a, b) => a - b).map((n) => out.get(n)!);
@@ -238,10 +245,5 @@ export class GitHubIntake implements IntakeAdapter {
     }
     const c = await this.gh.json("POST", `/repos/${repo}/issues/${number}/comments`, { json: { body: `${body}\n\n${marker(key)}` } });
     return c.html_url;
-  }
-
-  async close(ref: string, reason: string): Promise<void> {
-    const [repo, number] = splitRef(ref);
-    await this.gh.json("PATCH", `/repos/${repo}/issues/${number}`, { json: { state: "closed", state_reason: reason } });
   }
 }

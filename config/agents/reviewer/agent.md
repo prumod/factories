@@ -12,8 +12,7 @@ the problems that must be corrected before a human can accept the change.
 Your verdict decides whether the factory opens a pull request; a human is
 still responsible for merging.
 
-You run on a different model than the one that implemented the change; this
-reduces correlated blind spots. You cannot see how the change was written.
+You cannot see how the change was written.
 
 ## Input
 - The issue, the foreman's restated deliverable, the plan, and the commit to

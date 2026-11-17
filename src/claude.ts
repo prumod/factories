@@ -21,10 +21,11 @@ export function shellQuote(s: string): string {
 }
 
 /** Shell command that runs Claude Code headless in /workspace/repo. */
-export function command(prompt: string, model: string, maxTurns = 80): string {
+export function command(prompt: string, model: string, maxTurns = 80, effort?: string): string {
   const args = [
     "claude", "-p", prompt,
     "--model", model,
+    ...(effort ? ["--effort", effort] : []),
     "--output-format", "stream-json",
     "--verbose",
     "--permission-mode", "bypassPermissions",

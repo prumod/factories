@@ -49,13 +49,12 @@ function captureIo(): Io & { out_: string[]; err_: string[] } {
 }
 
 const saved: Dict = {};
-const KEYS = ["ANTHROPIC_API_KEY", "FACTORY_GITHUB_TOKEN", "FACTORY_SLACK_WEBHOOK_URL", "FACTORY_SECRETS_DIR", "GIT_AUTHOR_NAME", "GIT_COMMITTER_EMAIL"];
+const KEYS = ["ANTHROPIC_API_KEY", "FACTORY_SLACK_WEBHOOK_URL", "FACTORY_SECRETS_DIR", "GIT_AUTHOR_NAME", "GIT_COMMITTER_EMAIL"];
 let secrets: string;
 beforeEach(() => {
   for (const k of KEYS) saved[k] = process.env[k];
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.FACTORY_SLACK_WEBHOOK_URL;
-  process.env.FACTORY_GITHUB_TOKEN = "ghp_unit_test_token";
   secrets = tmp("factory-secrets-");
   process.env.FACTORY_SECRETS_DIR = secrets;
   writeFileSync(join(secrets, "factory-step-token"), "step-token\n");
@@ -112,6 +111,7 @@ describe("serve", () => {
   function services(over: { order: string[]; db: CliDb; abort: AbortController }) {
     const gh = new FakeGitHub(load().targetRepo);
     const calls: Dict = { notifier: [], github: [], intake: null, apis: [] };
+    const appToken = async () => "ghs_app_installation_token";
     const sp = new FakeSuperPlane() as FakeSuperPlane & { bootstrap(): Promise<void> };
     sp.bootstrap = async () => {
       over.order.push("bootstrap");
@@ -125,8 +125,9 @@ describe("serve", () => {
     const svc: Services = {
       config: () => load(),
       db: () => over.db as unknown as ReturnType<Services["db"]>,
-      github: (token) => {
-        calls.github.push(token);
+      githubTokens: () => appToken,
+      github: (tokens) => {
+        calls.github.push(tokens);
         return gh;
       },
       sandboxes: () => sandboxes,
@@ -163,7 +164,9 @@ describe("serve", () => {
     expect(await cmdServe(svc, abort.signal)).toBe(0);
     // The first tick polls the intake (which lists open runs) and then advances the open runs.
     expect(order).toEqual(["migrate", "api", "bootstrap", "recover", "tick", "tick", "api closed"]);
-    expect(calls.github).toEqual(["ghp_unit_test_token"]);
+    // The GitHub client gets the App's token source, not a token string.
+    expect(calls.github).toHaveLength(1);
+    expect(typeof calls.github[0]).toBe("function");
     expect(calls.apis[0].token).toBe("step-token");
     expect(calls.apis[0].ready.isSet()).toBe(true);
     expect(db.events).toContain("close");

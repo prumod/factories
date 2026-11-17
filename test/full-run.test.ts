@@ -40,8 +40,7 @@ const CI_OK = [{ name: "ci", status: "completed", conclusion: "success", html_ur
 
 const saved: Dict = {};
 beforeAll(() => {
-  for (const k of ["FACTORY_GITHUB_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]) saved[k] = process.env[k];
-  process.env.FACTORY_GITHUB_TOKEN = GH_TOKEN;
+  for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]) saved[k] = process.env[k];
   process.env.CLAUDE_CODE_OAUTH_TOKEN = OAUTH;
   process.env.ANTHROPIC_API_KEY = "must-never-reach-a-sandbox";
 });
@@ -199,6 +198,7 @@ function factory(db: PgDb, o: Outside): Engine<StepCtx> {
     superplane: o.sp,
     sandboxes: o.sb,
     gh: o.gh,
+    githubToken: async () => GH_TOKEN,
     dataDir: o.dataDir,
     gitRemote: () => o.remote,
     clock: o.clock,

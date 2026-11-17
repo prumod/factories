@@ -21,6 +21,7 @@ import type { Config } from "./config.js";
 import type { EngineCtx, SandboxClient, StepCtx, StepWorkOrders } from "./ctx.js";
 import { PgDb, type Db } from "./db.js";
 import { Engine } from "./engine.js";
+import { appCredentialsFromDir, appTokens, type TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
 import { OpenSandbox, SANDBOX_HOME } from "./opensandbox.js";
 import { Redactor } from "./redact.js";
@@ -102,7 +103,9 @@ function readSecret(path: string): string {
 export interface Services {
   config(): Config;
   db(): Db & { close(): Promise<void> };
-  github(token: string): GitHubApi;
+  /** The factory's GitHub App installation tokens (github-app.ts). */
+  githubTokens(): TokenSource;
+  github(tokens: TokenSource): GitHubApi;
   sandboxes(): SandboxClient;
   notifier(webhookUrl: string): Notifier;
   superplane(cfg: Config, db: Db): StepWorkOrders & { bootstrap(): Promise<void> };
@@ -113,7 +116,8 @@ export interface Services {
 export const realServices: Services = {
   config: () => config.load(),
   db: () => new PgDb(),
-  github: (token) => new GitHub(token),
+  githubTokens: () => appTokens(appCredentialsFromDir()),
+  github: (tokens) => new GitHub(tokens),
   sandboxes: () =>
     new OpenSandbox(config.env("OPENSANDBOX_URL", "http://opensandbox:8090"), readSecret(secretFile("opensandbox-api-key")), {
       toolsVolume: process.env.FACTORY_TOOLS_VOLUME || null,
@@ -145,7 +149,8 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
   const db = svc.db();
   try {
     await db.migrate();
-    const gh = svc.github(config.env("FACTORY_GITHUB_TOKEN"));
+    const githubToken = svc.githubTokens();
+    const gh = svc.github(githubToken);
     const hook = process.env.FACTORY_SLACK_WEBHOOK_URL ?? "";
     const sp = svc.superplane(cfg, db);
     const triggers: Trigger[] = cfg.issueTriggers().map((t) => [t.name, t.filter.assignees, t.filter.labels]);
@@ -153,6 +158,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       cfg,
       db,
       gh,
+      githubToken,
       intake: new GitHubIntake(gh, cfg.targetRepo, triggers),
       sandboxes: svc.sandboxes(),
       redactor: new Redactor(),
