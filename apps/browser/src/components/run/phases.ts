@@ -1,4 +1,5 @@
 /** How the timeline names and colours each state of the machine. Waits on a human are amber, as in the state badge. */
+import type { PhaseKind, TimelinePhase } from "@factory/api";
 
 export interface PhaseLook {
   label: string;
@@ -17,5 +18,11 @@ const LOOKS: Record<string, PhaseLook> = {
   OPEN_PR: { label: "Open PR", bar: "bg-emerald-400/15 border-emerald-400/40 text-emerald-200" },
 };
 
-/** A state the dashboard does not know yet shows under its own name. */
-export const phaseLook = (state: string): PhaseLook => LOOKS[state] ?? { label: state, bar: "bg-sky-400/15 border-sky-400/40 text-sky-200" };
+/** A state the dashboard does not know yet: coloured by its kind, which the backend gives it. */
+const BY_KIND: Record<PhaseKind, string> = {
+  queued: LOOKS.RECEIVED!.bar,
+  work: "bg-sky-400/15 border-sky-400/40 text-sky-200",
+  wait: LOOKS.NEEDS_INFO!.bar,
+};
+
+export const phaseLook = ({ state, kind }: Pick<TimelinePhase, "state" | "kind">): PhaseLook => LOOKS[state] ?? { label: state, bar: BY_KIND[kind] };

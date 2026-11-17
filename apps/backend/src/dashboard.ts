@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { CurrentUser, FactorySummary, PhaseKind, PhaseStay, RunDetail, RunList, RunStateClass, RunSummary, TimelinePhase } from "@factory/api";
+import type { CurrentUser, FactorySummary, PhaseKind, RunDetail, RunList, RunStateClass, RunSummary, TimelinePhase } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -224,29 +224,30 @@ function summary(run: Run): RunSummary {
   };
 }
 
-/** How the timeline draws a phase, by what a run in it is doing. Terminal states are no phase, so `done` never shows. */
-const PHASE_KIND: Record<RunPhase, PhaseKind> = { queued: "queued", active: "work", waiting: "wait", done: "work" };
+/** How the timeline draws a phase, by what a run in its state is doing (the engine's runPhase). */
+const PHASE_KIND: Record<Exclude<RunPhase, "done">, PhaseKind> = { queued: "queued", active: "work", waiting: "wait" };
 
 /**
  * The timeline's phases from the run's run_states rows: each row starts a stay that lasts until the
  * next row, or until `endedAt` (null: still there) for the last. A terminal state is no stay.
+ * A state the engine does not know counts as a wait, as runPhase classifies it.
  */
 function timelinePhases(states: RunState[], endedAt: string | null, redact: (text: string) => string): TimelinePhase[] {
-  const stays = new Map<string, PhaseStay[]>();
+  const phases = new Map<string, TimelinePhase>();
   states.forEach((move, i) => {
-    if (TERMINAL.includes(move.state)) return;
+    const phase = runPhase({ state: move.state, pr: null });
+    if (phase === "done") return;
     const next = states[i + 1];
     const stay = { startedAt: move.at.toISOString(), endedAt: next ? next.at.toISOString() : endedAt, reason: move.reason && redact(move.reason), attempt: move.attempt };
-    stays.set(move.state, [...(stays.get(move.state) ?? []), stay]);
+    const entry = phases.get(move.state) ?? { state: move.state, kind: PHASE_KIND[phase], stays: [] };
+    entry.stays.push(stay);
+    phases.set(move.state, entry);
   });
   // A state the pipeline does not know goes last.
   const order = (state: string) => (PIPELINE.includes(state) ? PIPELINE.indexOf(state) : PIPELINE.length);
-  // The engine's own classifier: a run in this state is queued, active (an agent works) or waiting on a human.
-  const kind = (state: string) => PHASE_KIND[runPhase({ state, pr: null })];
-  return [...stays].sort(([a], [b]) => order(a) - order(b)).map(([state, list]) => ({ state, kind: kind(state), stays: list }));
+  return [...phases.values()].sort((a, b) => order(a.state) - order(b.state));
 }
 
-/** A run's page: its summary, where its work lives on GitHub, and why it ended. */
 /** Recorded reasons can hold agent text: they are redacted like everything else the factory shows. */
 function detail(run: Run, states: RunState[], redact: (text: string) => string): RunDetail {
   const ticket = ticketOf(run);

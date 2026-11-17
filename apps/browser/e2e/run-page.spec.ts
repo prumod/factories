@@ -6,6 +6,8 @@ import { ALLOWED } from "./world";
 
 // The runs share one database: this file's tests take turns.
 test.describe.configure({ mode: "serial" });
+// Times on screen are the viewer's: pin the viewer's zone and locale so the expected text is known.
+test.use({ timezoneId: "UTC", locale: "en-US" });
 
 const seed = new Seed();
 test.beforeEach(() => seed.reset());
@@ -28,7 +30,7 @@ async function openFromRunsList(page: Page, title: string, id: string) {
 const summary = (page: Page) => page.getByRole("region", { name: "Run summary" });
 
 test("opening a run from the Runs list shows its header with state, timing and links", async ({ page }) => {
-  const start = ago(3 * HOUR);
+  const start = new Date("2026-03-04T09:07:00Z");
   const id = await seed.add({
     number: 101,
     title: "Add a health check",
@@ -47,13 +49,13 @@ test("opening a run from the Runs list shows its header with state, timing and l
 
   await openFromRunsList(page, "Add a health check", id);
 
-  await expect(page.getByRole("heading", { name: "Add a health check" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Add a health check #101", exact: true })).toBeVisible();
   const header = summary(page);
   await expect(header).toContainText(REPO);
   await expect(header).toContainText("Escalated");
   await expect(header).toContainText("ESCALATED");
   await expect(header.locator("time")).toHaveAttribute("datetime", start.toISOString());
-  await expect(header.locator("time")).not.toBeEmpty();
+  await expect(header.locator("time")).toHaveText("Mar 4, 09:07");
   // Ended when it escalated: the duration no longer grows.
   await expect(header).toContainText("47m 30s");
   await expect(header).toContainText("2 fix attempts");
@@ -79,6 +81,44 @@ test("a run still going has a growing duration, no reason and no PR link yet", a
   await expect(header.getByRole("link", { name: /^Branch/ })).toHaveCount(0);
   const before = await header.getByLabel("Total duration").textContent();
   await expect(header.getByLabel("Total duration")).not.toHaveText(before!, { timeout: 5_000 });
+});
+
+test("a rejected run shows why in its header", async ({ page }) => {
+  const start = ago(1 * HOUR);
+  const id = await seed.add({
+    number: 103,
+    title: "Rewrite everything in Rust",
+    startedAt: start,
+    history: [
+      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "REJECTED", at: after(start, 3 * MIN), reason: "out of scope for this repository" },
+    ],
+  });
+  await openFromRunsList(page, "Rewrite everything in Rust", id);
+  await expect(summary(page)).toContainText("Rejected");
+  await expect(summary(page)).toContainText("out of scope for this repository");
+  await expect(summary(page).getByLabel("Total duration")).toHaveText("3m 0s");
+});
+
+test("a run's page follows the run without a reload", async ({ page }) => {
+  const start = ago(30 * MIN);
+  const id = await seed.add({ number: 104, title: "Bump the linter", startedAt: start, history: [{ state: "TRIAGE", at: after(start, 1 * MIN) }] });
+  await openFromRunsList(page, "Bump the linter", id);
+  await expect(phases(page)).toHaveText([/^Queued/, /^Triage/]);
+  await page.evaluate(() => ((window as any).loadedOnce = true));
+
+  await seed.move(id, "PLAN", "triage accepted");
+
+  await expect(phases(page)).toHaveText([/^Queued/, /^Triage/, /^Plan/], { timeout: 15_000 });
+  await expect(summary(page)).toContainText("PLAN");
+  expect(await page.evaluate(() => (window as any).loadedOnce)).toBe(true);
+});
+
+test("an unknown run says so", async ({ page }) => {
+  await page.goto("/runs/run-that-never-existed");
+  await signInOnGitHub(page, ALLOWED.login);
+  await expect(page.getByText("There is no run with this id.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Timeline" })).toHaveCount(0);
 });
 
 const phases = (page: Page) => page.getByRole("list", { name: "Phases" }).getByRole("listitem");
@@ -345,4 +385,70 @@ test("a secret in a recorded reason never reaches the browser", async ({ page })
   expect(bodies.length).toBeGreaterThan(0);
   for (const body of bodies) expect(body).not.toContain(token);
   expect(await page.content()).not.toContain(token);
+});
+
+test("phases follow the pipeline's order, not the order the run first entered them", async ({ page }) => {
+  const start = ago(2 * HOUR);
+  const id = await seed.add({
+    number: 191,
+    title: "Split the settings page",
+    startedAt: start,
+    history: [
+      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "PLAN", at: after(start, 3 * MIN) },
+      // The planner asked a question: NEEDS_INFO comes before PLAN in the pipeline, though entered after it.
+      { state: "NEEDS_INFO", at: after(start, 9 * MIN), reason: "which tabs stay?" },
+      { state: "PLAN", at: after(start, 30 * MIN), reason: "the author answered" },
+      { state: "IMPLEMENT", at: after(start, 40 * MIN), attempt: 1 },
+    ],
+  });
+  await openFromRunsList(page, "Split the settings page", id);
+  await expect(phases(page)).toHaveText([/^Queued/, /^Triage/, /^Needs info/, /^Plan/, /^Implement/]);
+});
+
+test("each duration label sits on its bar: inside when it fits, right beside it when not", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const start = ago(5 * HOUR);
+  const at = (m: number) => after(start, m * MIN);
+  const id = await seed.add({
+    number: 201,
+    title: "Retry webhook deliveries",
+    startedAt: start,
+    history: [
+      { state: "TRIAGE", at: at(2) },
+      { state: "NEEDS_INFO", at: at(6) },
+      { state: "TRIAGE", at: at(34) },
+      { state: "PLAN", at: at(39) },
+      { state: "AWAIT_PLAN_APPROVAL", at: at(52) },
+      { state: "IMPLEMENT", at: at(84) },
+      { state: "VERIFY", at: at(122) },
+      { state: "IMPLEMENT", at: at(134) },
+      { state: "VERIFY", at: at(160) },
+      { state: "ESCALATED", at: at(203), reason: "still failing" },
+    ],
+  });
+  await openFromRunsList(page, "Retry webhook deliveries", id);
+
+  const expected = ["2m 0s", "4m 0s", "5m 0s", "28m 0s", "13m 0s", "32m 0s", "38m 0s", "26m 0s", "12m 0s", "43m 0s"];
+  await expect(bars(page)).toHaveCount(expected.length);
+  let inside = 0;
+  for (const [i, text] of expected.entries()) {
+    const bar = bars(page).nth(i);
+    const label = bar.getByText(text, { exact: true });
+    const b = (await bar.boundingBox())!;
+    const l = (await label.boundingBox())!;
+    // Level with its bar.
+    expect(l.y + l.height / 2, text).toBeGreaterThan(b.y);
+    expect(l.y + l.height / 2, text).toBeLessThan(b.y + b.height);
+    if (l.x >= b.x && l.x + l.width <= b.x + b.width) {
+      inside++;
+      continue;
+    }
+    // Beside: starts right where the bar ends, because the bar is too narrow to hold it.
+    expect(l.x - (b.x + b.width), `${text} sits right after its bar`).toBeGreaterThanOrEqual(0);
+    expect(l.x - (b.x + b.width), `${text} sits right after its bar`).toBeLessThan(10);
+    expect(b.width, `${text} would not fit in its bar`).toBeLessThan(l.width + 16);
+  }
+  // The 12m and 13m bars hold their labels at this width; only the shortest stays put them beside.
+  expect(inside).toBeGreaterThanOrEqual(7);
 });
