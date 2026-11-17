@@ -114,3 +114,35 @@ test("a run where VERIFY rejected IMPLEMENT once shows both tries of each, in or
   expect(await fill(rejected)).toBe(failure);
   for (const ok of [order[0]!, order[2]!, order[3]!, tries(agentLane(page, "Triage", "foreman"), "foreman").nth(1)]) expect(await fill(ok)).not.toBe(failure);
 });
+
+test("expanding and collapsing a phase shows and hides its agent sub-lanes", async ({ page }) => {
+  const id = await seed.add(fixLoopRun(ago(2 * HOUR)));
+  await openRun(page, id);
+
+  const toggle = expand(page, "Implement");
+  const implementer = agentLane(page, "Implement", "implementer");
+  // Collapsed at first: the phase row only.
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(implementer).toBeHidden();
+  await expect(page.getByRole("button", { name: /^implementer try/ })).toHaveCount(0);
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(implementer).toBeVisible();
+  await expect(tries(implementer, "implementer")).toHaveCount(2);
+  // Only that phase opened.
+  await expect(agentLane(page, "Verify", "reviewer")).toBeHidden();
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(implementer).toBeHidden();
+  await expect(page.getByRole("button", { name: /^implementer try/ })).toHaveCount(0);
+});
+
+test("a phase without agent work has nothing to expand", async ({ page }) => {
+  const id = await seed.add(fixLoopRun(ago(2 * HOUR)));
+  await openRun(page, id);
+  // OPEN_PR has no agent, RECEIVED no step.
+  await expect(expand(page, "Open PR")).toHaveCount(0);
+  await expect(expand(page, "Queued")).toHaveCount(0);
+});
