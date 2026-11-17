@@ -155,9 +155,19 @@ services:
       FACTORY_DATA_DIR: /var/lib/factory
       SUPERPLANE_URL: http://superplane:8000
       OPENSANDBOX_URL: http://opensandbox:8090
+      # The dashboard (apps/backend/src/dashboard.ts; docs/running.md "Dashboard"). Without the public
+      # URL, the allowed login and the App's client-id and client-secret, the dashboard stays off.
+      FACTORY_PUBLIC_URL: ${FACTORY_PUBLIC_URL:-}
+      FACTORY_DASHBOARD_LOGIN: ${FACTORY_DASHBOARD_LOGIN:-}
+      FACTORY_GITHUB_WEB_URL: ${FACTORY_GITHUB_WEB_URL:-}
+      FACTORY_GITHUB_API_URL: ${FACTORY_GITHUB_API_URL:-}
+    # The dashboard and the step API, on the host's loopback only: put a tunnel or proxy in front.
+    ports:
+      - "127.0.0.1:${FACTORY_DASHBOARD_PORT:-8780}:8080"
     volumes:
       - secrets:/run/factory-secrets:ro
-      # The GitHub App's settings (apps/backend/src/github-app.ts): app-id, installation-id, private-key.pem.
+      # The GitHub App's settings (apps/backend/src/github-app.ts): app-id, installation-id, private-key.pem,
+      # and for dashboard sign-in client-id and client-secret.
       - ${FACTORY_GITHUB_APP_DIR:?set FACTORY_GITHUB_APP_DIR in deploy/.env (a host directory with the App's files)}:/run/factory-github-app:ro
       - ${FACTORY_DATA_DIR:-./data}:/var/lib/factory
     extra_hosts: ["host.docker.internal:host-gateway"]

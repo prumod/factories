@@ -37,15 +37,24 @@ RUN usermod -l agent -d /home/agent -m node && groupmod -n agent node \
  && mkdir -p /workspace /var/lib/factory /home/agent/.claude \
  && chown -R agent:agent /workspace /var/lib/factory /home/agent
 
-# The generic core (apps/backend), in the repo's bun workspace layout under /app: install the
-# locked dependencies, build apps/backend/dist/ from apps/backend/src/, then drop the development
-# dependencies. src/ stays: it holds the SuperPlane step app (apps/backend/src/step-app.canvas.yaml).
+# The generic core (apps/backend) and the dashboard (apps/browser), in the repo's bun workspace
+# layout under /app: install the locked dependencies of every workspace, build apps/backend/dist/
+# and the dashboard's static files (apps/browser/dist/client/, which the backend serves), then
+# drop the development dependencies and the browser app's sources and server bundle. Every
+# dependency of apps/browser and packages/api is a development one, so the production install
+# holds only the backend's. src/ stays: it holds the SuperPlane step app (apps/backend/src/step-app.canvas.yaml).
 WORKDIR /app
 COPY package.json bun.lock /app/
 COPY apps/backend/package.json apps/backend/tsconfig.json /app/apps/backend/
+COPY apps/browser/package.json /app/apps/browser/
+COPY packages/api/package.json /app/packages/api/
 RUN bun install --frozen-lockfile
+COPY packages/api /app/packages/api
 COPY apps/backend/src /app/apps/backend/src
-RUN bun run build && rm -rf node_modules apps/*/node_modules \
+COPY apps/browser/tsconfig.json apps/browser/vite.config.ts /app/apps/browser/
+COPY apps/browser/src /app/apps/browser/src
+RUN bun run build && rm -rf node_modules apps/*/node_modules packages/*/node_modules \
+    apps/browser/src apps/browser/dist/server \
  && bun install --frozen-lockfile --production && bun pm cache rm
 COPY apps/backend/schemas /app/apps/backend/schemas
 COPY deploy/init.sh /app/deploy/init.sh

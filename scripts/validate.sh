@@ -22,6 +22,6 @@ if [ ! -e "$bin" ] || [ -n "$(find "$core/src" "$core/package.json" "$core/tscon
     exit 2
   fi
   # The build output goes to stderr: stdout stays the validator's own.
-  (cd "$root" && bun run --silent build) >&2 || { echo "validate.sh: bun run build failed" >&2; exit 2; }
+  (cd "$root" && bun run --silent --cwd apps/backend build) >&2 || { echo "validate.sh: bun run build failed" >&2; exit 2; }
 fi
 exec node "$bin" "$dir"

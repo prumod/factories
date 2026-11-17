@@ -15,6 +15,8 @@ gen superplane-fleet-token 32
 gen superplane-owner-password 24
 gen opensandbox-api-key 24
 gen factory-step-token 24
+# Signs the dashboard's session cookie (apps/backend/src/dashboard.ts).
+gen dashboard-session-secret 32
 [ -s "$S/superplane-master-key" ] || { openssl rand -base64 32 | tr -d '\n' >"$S/superplane-master-key"; echo "generated superplane-master-key"; }
 mkdir -p /oidc
 if ! ls /oidc/*.pem >/dev/null 2>&1; then

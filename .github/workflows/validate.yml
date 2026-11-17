@@ -9,7 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Node runs the core, tsc and vitest; bun installs the workspaces' dependencies and runs the scripts
-      # (the root build, typecheck and test scripts run apps/backend's).
+      # (the root build, typecheck and test scripts run every workspace's; e2e builds both apps and runs Playwright).
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -24,3 +24,7 @@ jobs:
         run: scripts/validate.sh
       - name: Core holds no organization-specific values
         run: scripts/check-core.sh
+      - name: Dashboard end-to-end tests (Playwright, against a throwaway Postgres in Docker)
+        run: |
+          bunx --cwd apps/browser playwright install --with-deps --only-shell chromium
+          bun run e2e
