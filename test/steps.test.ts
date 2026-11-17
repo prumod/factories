@@ -604,20 +604,21 @@ describe("OPEN_PR", () => {
     expect(remoteSha(w.remote, `refs/heads/${w.branch}-evidence`)).toBeNull();
   });
 
-  test("CI failure is reported with each failing check; SuperPlane mirror failure does not fail the step", async () => {
+  test("CI failure is reported with each failing workflow run; SuperPlane mirror failure does not fail the step", async () => {
     const w = await verified();
     const run = structuredClone(w.mem.runs.get("run-1")!);
     w.sp.pullRequest = async () => {
       throw new Error("SuperPlane down");
     };
-    w.gh.checkRuns = async () => [
+    w.gh.workflowRuns = async () => [
       { name: "lint", status: "completed", conclusion: "success", html_url: "u1" },
-      { name: "test", status: "completed", conclusion: "failure", html_url: "u2", output: { summary: "x".repeat(1200) } },
+      { name: "test", status: "completed", conclusion: "failure", html_url: "u2" },
       { name: "skip", status: "completed", conclusion: "skipped", html_url: "u3" },
     ];
     const out = await doOpenPr(w.ctx, run, stepFor(w));
     expect(out.ci).toBe("failure");
-    expect(out.ci_detail).toEqual([{ name: "test", conclusion: "failure", url: "u2", summary: "x".repeat(1000) }]);
+    expect(out.ci_detail).toEqual([{ name: "test", conclusion: "failure", url: "u2" }]);
+    expect(w.gh.calls).toContain(`GET /repos/${CFG.targetRepo}/actions/runs`);
   });
 
   test("wait_for_ci_checks false skips the wait", async () => {
@@ -628,7 +629,7 @@ describe("OPEN_PR", () => {
     try {
       const out = await doOpenPr(w.ctx, run, stepFor(w));
       expect([out.ci, out.ci_detail]).toEqual(["none", []]);
-      expect(w.gh.calls.some((c) => c.includes("check-runs"))).toBe(false);
+      expect(w.gh.calls.some((c) => c.includes("/actions/runs"))).toBe(false);
     } finally {
       w.ctx.cfg.raw.wait_for_ci_checks = before;
     }
@@ -638,12 +639,12 @@ describe("OPEN_PR", () => {
 describe("wait_for_checks timing", () => {
   test("no checks for three minutes: none; pending checks until the deadline: timeout; 20 s between polls", async () => {
     const w = await world("OPEN_PR");
-    w.gh.checkRuns = async () => [];
+    w.gh.workflowRuns = async () => [];
     expect(await waitForChecks(w.ctx, "abc")).toEqual(["none", []]);
     expect(w.clock.slept.every((ms) => ms === 20_000)).toBe(true);
     expect(w.clock.slept).toHaveLength(10); // 180 s / 20 s, then the first poll past 180 s answers
     const w2 = await world("OPEN_PR");
-    w2.gh.checkRuns = async () => [{ name: "ci", status: "in_progress" }];
+    w2.gh.workflowRuns = async () => [{ name: "ci", status: "in_progress" }];
     expect(await waitForChecks(w2.ctx, "abc")).toEqual(["timeout", []]);
     const budget = Math.max(300, CFG.timeoutS("OPEN_PR") - 300) * 1000;
     expect(w2.clock.slept.reduce((a, b) => a + b, 0)).toBe(Math.ceil(budget / 20_000) * 20_000);

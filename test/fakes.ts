@@ -70,8 +70,8 @@ export class FakeGitHub implements GitHubApi {
   comments: Array<{ id: number; issue: number; body: string; created_at: string; html_url: string; user: { login: string } }> = [];
   pulls: Dict[] = [];
   calls: string[] = [];
-  /** check-runs per sha; a function may hang (a process that dies mid-wait). */
-  checkRuns: (sha: string) => Promise<Dict[]> = async () => [{ name: "ci", status: "completed", conclusion: "success", html_url: "https://ci.example.test/1" }];
+  /** Actions workflow runs per head sha; a function may hang (a process that dies mid-wait). */
+  workflowRuns: (sha: string) => Promise<Dict[]> = async () => [{ name: "ci", status: "completed", conclusion: "success", html_url: "https://ci.example.test/1" }];
   private nextId = 100;
 
   constructor(readonly repo: string) {}
@@ -171,7 +171,7 @@ export class FakeGitHub implements GitHubApi {
       Object.assign(pr, opts.json);
       return pr;
     }
-    if ((m = /^\/commits\/([0-9a-f]+)\/check-runs$/.exec(rest))) return { check_runs: await this.checkRuns(m[1]!) };
+    if (rest === "/actions/runs" && method === "GET") return { workflow_runs: await this.workflowRuns(String(p.head_sha)) };
     throw new Error(`FakeGitHub: no route for ${method} ${path}`);
   }
 }

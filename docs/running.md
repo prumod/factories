@@ -43,7 +43,8 @@ RECEIVED → TRIAGE → PLAN → [AWAIT_PLAN_APPROVAL] → IMPLEMENT → VERIFY 
 - TRIAGE runs the FOREMAN agent. It posts the restated deliverable on the issue before any coding, or asks a question (NEEDS_INFO) when the issue is unclear. The run resumes on the next comment that is not from the factory.
 - PLAN runs the SPEC agent, or the FOREMAN when the definition has no SPEC agent. IMPLEMENT runs the IMPLEMENT agent, VERIFY the REVIEW agent (`agents/`). Each step also follows its repo-wide skill (`skills/triage`, `plan`, `implement`, `verify`).
 - Plans with a risk listed in `plan_approval.required_for_risk` (empty by default) wait for a `/factory approve` comment.
-- Each agent runs on `agentDefaults.model`, or on `model` in its front matter. `effort` (`low` to `max`) works the same way and becomes Claude Code's `--effort`; without it, Claude Code uses its default. The reviewer gets the diff, the factory's own test run (`test_command`) and deterministic tamper findings; a red test run or any tamper finding fails the verdict.
+- Each agent runs on `agentDefaults.model`, or on `model` in its front matter. The IMPLEMENT and REVIEW agents must run on different models; `scripts/validate.sh` enforces it. `effort` (`low` to `max`) works the same way and becomes Claude Code's `--effort`; without it, Claude Code uses its default. The reviewer gets the diff, the factory's own test run (`test_command`) and deterministic tamper findings; a red test run or any tamper finding fails the verdict.
+- After opening the PR, the factory waits for the GitHub Actions workflow runs on its head commit (`wait_for_ci_checks`, default true); CI from other services is not seen.
 - A failing verdict or red CI goes back to IMPLEMENT up to `max_fix_attempts` times, then the run is ESCALATED: a comment on the issue and a Slack notice.
 - The PR body holds the `run_id`, the plan, the verifier verdict and links to the evidence branch. The work branch is `factory/issue-<n>-<slug>`, the evidence branch the same name plus `-evidence`. The PR body says `Closes #<n>`, and the factory comments the PR link on the issue.
 - Closing the issue rejects its run, except in OPEN_PR: once the PR is open, the PR decides.
@@ -60,7 +61,7 @@ short-lived installation token (valid one hour, renewed automatically) for every
 
 Create the App in the owner's settings. For `prumod`: Organization settings → Developer settings → GitHub Apps → New GitHub App.
 
-1. Repository permissions: Contents: Read and write; Issues: Read and write; Pull requests: Read and write; Checks: Read-only. GitHub adds Metadata: Read-only itself.
+1. Repository permissions: Contents: Read and write; Issues: Read and write; Pull requests: Read and write; Actions: Read-only (the CI wait reads workflow runs); Checks: Read-only. GitHub adds Metadata: Read-only itself.
 2. Uncheck "Webhook → Active". The factory polls GitHub; it receives no webhooks.
 3. Under "Where can this GitHub App be installed?", choose "Only on this account".
 4. Create the App. Its App ID is on the App's settings page: this goes into `app-id` (step 7).
