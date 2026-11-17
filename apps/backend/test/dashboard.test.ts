@@ -137,6 +137,18 @@ describe("sign-in", () => {
     expect(callback.headers.get("location")).toBe("/");
   });
 
+  test("a sign-in cookie's value in the session cookie is no session", async () => {
+    const start = await get("/auth/signin?next=/runs");
+    const value = cookies(start)[0]!.slice(cookies(start)[0]!.indexOf("=") + 1);
+    expect((await get("/api/dashboard/me", `__Host-factory_session=${value}`)).status).toBe(401);
+  });
+
+  test("dashboard responses may not be framed by another site", async () => {
+    const r = await get("/auth/signin?next=/runs");
+    expect(r.headers.get("x-frame-options")).toBe("DENY");
+    expect(r.headers.get("content-security-policy")).toBe("frame-ancestors 'none'");
+  });
+
   test("a tampered or expired session is no session", async () => {
     const { callback } = await signIn("ada");
     const session = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;

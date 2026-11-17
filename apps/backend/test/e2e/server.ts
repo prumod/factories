@@ -64,7 +64,7 @@ const appDir = dir("github-app");
 writeFileSync(join(appDir, "client-id"), `${app.clientId}\n`);
 writeFileSync(join(appDir, "client-secret"), `${app.clientSecret}\n`);
 
-const github = await startGitHubFake(app, [ALLOWED, OTHER]);
+const github = await startGitHubFake({ ...app, callbackUrl: `http://127.0.0.1:${port}/auth/callback` }, [ALLOWED, OTHER]);
 const env = {
   FACTORY_SECRETS_DIR: secrets,
   FACTORY_PUBLIC_URL: `http://127.0.0.1:${port}`,

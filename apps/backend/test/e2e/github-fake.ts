@@ -17,7 +17,14 @@ const AVATAR = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlE
 
 const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export async function startGitHubFake(app: { clientId: string; clientSecret: string }, users: FakeUser[]): Promise<HttpFake> {
+/** The GitHub App as GitHub knows it: its OAuth client and, when given, its registered Callback URL. */
+export interface FakeApp {
+  clientId: string;
+  clientSecret: string;
+  callbackUrl?: string;
+}
+
+export async function startGitHubFake(app: FakeApp, users: FakeUser[]): Promise<HttpFake> {
   const fake = new HttpFake();
   const codes = new Map<string, { login: string; redirectUri: string }>();
   const tokens = new Map<string, string>();
@@ -25,6 +32,8 @@ export async function startGitHubFake(app: { clientId: string; clientSecret: str
 
   fake.on("GET", /^\/login\/oauth\/authorize$/, (req, res) => {
     if (req.query.get("client_id") !== app.clientId) return void res.writeHead(404).end("unknown client");
+    // GitHub refuses a redirect_uri that is not the App's Callback URL.
+    if (app.callbackUrl && req.query.get("redirect_uri") !== app.callbackUrl) return void res.writeHead(400).end("redirect_uri mismatch");
     const hidden = ["client_id", "redirect_uri", "state"]
       .map((k) => `<input type="hidden" name="${k}" value="${escape(req.query.get(k) ?? "")}">`)
       .join("");

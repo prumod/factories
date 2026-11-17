@@ -172,9 +172,11 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     };
     const engine = new Engine<StepCtx>(ctx);
     const ready = new Ready();
-    const dashboard = svc.dashboard(cfg);
-    if ("missing" in dashboard) log.warning(`dashboard off: missing ${dashboard.missing.join(", ")}`);
-    const server = await svc.api(engine, readSecret(secretFile("factory-step-token")), ready, "missing" in dashboard ? null : dashboard);
+    let dashboard: DashboardSettings | null = null;
+    const settings = svc.dashboard(cfg);
+    if ("missing" in settings) log.warning(`dashboard off: missing ${settings.missing.join(", ")}`);
+    else dashboard = settings;
+    const server = await svc.api(engine, readSecret(secretFile("factory-step-token")), ready, dashboard);
     try {
       log.info(`factory ${cfg.version} for ${cfg.targetRepo} (issue_assigned automations: ${triggers.map(([n, , l]) => `${n} labels [${l.join(", ")}]`).join(", ")})`);
       await sp.bootstrap();

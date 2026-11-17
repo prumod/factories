@@ -121,7 +121,9 @@ const SIGN_IN_TTL_S = 10 * 60;
 // __Host-: Secure, Path=/ and no Domain, so no other host can set or read them.
 const SESSION = "factory_session";
 const SIGN_IN = "factory_signin";
-const PREFIX = { prefix: "host" } as const;
+const HOST_PREFIX = { prefix: "host" } as const;
+/** Options that address (and so delete) a __Host- cookie. */
+const HOST_COOKIE = { path: "/", secure: true, ...HOST_PREFIX } as const;
 
 /**
  * The path to send the browser to after sign-in: `next` when it is a path on this site, else "/".
@@ -172,7 +174,8 @@ interface SignIn {
 
 /** Mount the dashboard's routes on the factory's HTTP server. Without settings, sign-in answers 503 and the API 401. */
 export function mountDashboard(app: Hono, settings: DashboardSettings | null): void {
-  const cookie = (maxAge: number, sameSite: "Strict" | "Lax"): CookieOptions => ({ path: "/", secure: true, httpOnly: true, sameSite, maxAge, ...PREFIX });
+  const cookie = (maxAge: number, sameSite: "Strict" | "Lax"): CookieOptions => ({ ...HOST_COOKIE, httpOnly: true, sameSite, maxAge });
+  const notConfigured = (c: Context) => c.text("dashboard sign-in is not configured", 503);
 
   /** The signed-in user, or null: a valid signature, not expired, and still the allowed login. */
   async function session(c: Context): Promise<Session | null> {
@@ -180,29 +183,40 @@ export function mountDashboard(app: Hono, settings: DashboardSettings | null): v
     const raw = await getSignedCookie(c, settings.sessionSecret, SESSION, "host");
     if (!raw) return null;
     const s = decode<Session>(raw);
-    if (!s || typeof s.exp !== "number" || s.exp <= nowS() || !sameLogin(s.login, settings.allowedLogin)) return null;
+    // Both cookies share the secret: a sign-in cookie's value moved into the session cookie has no login.
+    if (!s || typeof s.login !== "string" || typeof s.exp !== "number" || s.exp <= nowS() || !sameLogin(s.login, settings.allowedLogin)) return null;
     return s;
   }
 
   const unauthorized = (c: Context) => c.json({ error: "sign in required" }, 401);
 
+  // No other site may frame the dashboard (its sign-out button) or learn its URLs (the OAuth code).
+  app.use("*", async (c, next) => {
+    await next();
+    if (c.req.path.startsWith("/api/steps/") || c.req.path === "/healthz") return;
+    c.header("X-Frame-Options", "DENY");
+    c.header("Content-Security-Policy", "frame-ancestors 'none'");
+    c.header("Referrer-Policy", "no-referrer");
+    c.header("X-Content-Type-Options", "nosniff");
+  });
+
   app.get("/auth/signin", async (c) => {
-    if (!settings) return c.text("dashboard sign-in is not configured", 503);
+    if (!settings) return notConfigured(c);
     const state = randomBytes(24).toString("base64url");
     const next = safeNext(c.req.query("next"), settings.publicUrl);
     await setSignedCookie(c, SIGN_IN, encode({ state, next, exp: nowS() + SIGN_IN_TTL_S } satisfies SignIn), settings.sessionSecret, cookie(SIGN_IN_TTL_S, "Lax"));
     const to = new URL(`${settings.githubWebUrl}/login/oauth/authorize`);
     to.searchParams.set("client_id", settings.clientId);
-    to.searchParams.set("redirect_uri", `${settings.publicUrl}/auth/callback`);
+    to.searchParams.set("redirect_uri", callbackUrl(settings));
     to.searchParams.set("state", state);
     to.searchParams.set("allow_signup", "false");
     return c.redirect(to.toString(), 302);
   });
 
   app.get("/auth/callback", async (c) => {
-    if (!settings) return c.text("dashboard sign-in is not configured", 503);
+    if (!settings) return notConfigured(c);
     const raw = await getSignedCookie(c, settings.sessionSecret, SIGN_IN, "host");
-    deleteCookie(c, SIGN_IN, { path: "/", secure: true, ...PREFIX });
+    deleteCookie(c, SIGN_IN, HOST_COOKIE);
     const pending = raw ? decode<SignIn>(raw) : null;
     const state = c.req.query("state") ?? "";
     const code = c.req.query("code") ?? "";
@@ -228,7 +242,7 @@ export function mountDashboard(app: Hono, settings: DashboardSettings | null): v
 
   // A form POST from the dashboard itself: csrf() refuses one whose Origin is another site.
   app.post("/auth/signout", csrf({ origin: settings?.publicUrl ?? "null" }), (c) => {
-    deleteCookie(c, SESSION, { path: "/", secure: true, ...PREFIX });
+    deleteCookie(c, SESSION, HOST_COOKIE);
     return c.redirect("/signed-out", 303);
   });
 
@@ -255,11 +269,14 @@ export function mountDashboard(app: Hono, settings: DashboardSettings | null): v
   const shell = readFileSync(join(staticDir, SHELL), "utf-8");
   app.get("*", (c, next) => {
     const p = c.req.path;
-    if (p.startsWith("/api/") || p.startsWith("/auth/") || p === "/healthz") return next();
+    if (p.startsWith("/api/") || p.startsWith("/auth/") || p.startsWith("/assets/") || p === "/healthz") return next();
     c.header("Cache-Control", "no-store");
     return c.html(shell);
   });
 }
+
+/** Where GitHub sends the browser back: the GitHub App's Callback URL (docs/running.md, "Dashboard"). */
+const callbackUrl = (settings: DashboardSettings) => `${settings.publicUrl}/auth/callback`;
 
 /** Exchange the OAuth code for a user token and read who it belongs to. The token is dropped afterwards. */
 async function githubUser(settings: DashboardSettings, code: string): Promise<CurrentUser> {
@@ -267,7 +284,7 @@ async function githubUser(settings: DashboardSettings, code: string): Promise<Cu
   const r = await fetch(`${settings.githubWebUrl}/login/oauth/access_token`, {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
-    body: JSON.stringify({ client_id: settings.clientId, client_secret: settings.clientSecret, code, redirect_uri: `${settings.publicUrl}/auth/callback` }),
+    body: JSON.stringify({ client_id: settings.clientId, client_secret: settings.clientSecret, code, redirect_uri: callbackUrl(settings) }),
     signal,
   });
   const token = (await r.json().catch(() => ({}))) as { access_token?: string; error?: string };
