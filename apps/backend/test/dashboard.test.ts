@@ -160,6 +160,26 @@ describe("sign-in", () => {
   });
 });
 
+describe("sign-out", () => {
+  const post = (origin: string, cookie: string) =>
+    fetch(`${base}/auth/signout`, { method: "POST", redirect: "manual", headers: { Origin: origin, Cookie: cookie, "Content-Type": "application/x-www-form-urlencoded" } });
+
+  test("clears the session cookie and shows the signed-out page", async () => {
+    const { callback } = await signIn("ada");
+    const session = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
+    const r = await post(base, session);
+    expect(r.status).toBe(303);
+    expect(r.headers.get("location")).toBe("/signed-out");
+    expect(r.headers.getSetCookie().find((c) => c.startsWith("__Host-factory_session="))).toMatch(/Max-Age=0/);
+  });
+
+  test("refuses a form posted from another site", async () => {
+    const { callback } = await signIn("ada");
+    const session = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
+    expect((await post("https://evil.example", session)).status).toBe(403);
+  });
+});
+
 describe("safeNext", () => {
   const origin = "https://factory.example.test";
   test.each([

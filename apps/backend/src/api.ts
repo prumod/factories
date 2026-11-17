@@ -4,6 +4,7 @@ import type { Server } from "node:http";
 
 import { serve as honoServe } from "@hono/node-server";
 import { Hono, type Context } from "hono";
+import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 import { mountDashboard, type DashboardSettings } from "./dashboard.js";
@@ -103,6 +104,8 @@ function createApp(engine: StepApi, stepToken: string, ready: Ready, dashboard: 
 
   app.notFound((c) => send(c, 404, { error: "not found" }));
   app.onError((e, c) => {
+    // A middleware's refusal (e.g. csrf() on the dashboard's sign-out) keeps its own status.
+    if (e instanceof HTTPException) return send(c, e.status, { error: e.message || "refused" });
     log.exception(`api: ${c.req.method} ${c.req.path} failed`, e);
     return send(c, 500, { error: "internal error" });
   });

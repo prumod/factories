@@ -10,6 +10,7 @@ import type { CurrentUser, FactorySummary } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Context, Hono } from "hono";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
+import { csrf } from "hono/csrf";
 import type { CookieOptions } from "hono/utils/cookie";
 
 import type { Config } from "./config.js";
@@ -223,6 +224,12 @@ export function mountDashboard(app: Hono, settings: DashboardSettings | null): v
     await setSignedCookie(c, SESSION, encode(value), settings.sessionSecret, cookie(SESSION_TTL_S, "Strict"));
     log.info(`sign-in: ${user.login}`);
     return c.redirect(safeNext(pending.next, settings.publicUrl), 302);
+  });
+
+  // A form POST from the dashboard itself: csrf() refuses one whose Origin is another site.
+  app.post("/auth/signout", csrf({ origin: settings?.publicUrl ?? "null" }), (c) => {
+    deleteCookie(c, SESSION, { path: "/", secure: true, ...PREFIX });
+    return c.redirect("/signed-out", 303);
   });
 
   app.get(`${DASHBOARD_API}/me`, async (c) => {
