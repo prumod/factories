@@ -47,3 +47,29 @@ test("runs appear newest first with issue, state, start time and duration", asyn
   // A run still going has been going since it started.
   await expect(row(page, "Newest run")).toContainText(/1\dm \d+s|\d+m/);
 });
+
+test("each state class is visually distinct and labelled", async ({ page }) => {
+  const classes = [
+    { title: "A running run", state: "IMPLEMENT", label: "Running" },
+    { title: "A run awaiting an answer", state: "NEEDS_INFO", label: "Waiting on a human" },
+    { title: "A run awaiting approval", state: "AWAIT_PLAN_APPROVAL", label: "Waiting on a human" },
+    { title: "A succeeded run", state: "OPEN_PR", label: "Succeeded", done: true },
+    { title: "A rejected run", state: "REJECTED", label: "Rejected" },
+    { title: "An escalated run", state: "ESCALATED", label: "Escalated" },
+  ];
+  for (const [i, c] of classes.entries()) await seed.add({ number: 30 + i, title: c.title, state: c.state, done: c.done, prUrl: c.done ? "https://github.com/prumod/factory-test/pull/40" : undefined, startedAt: ago((i + 1) * HOUR) });
+
+  await openRuns(page);
+
+  // What the eye tells apart: the badge's icon and its colour.
+  const looks = new Map<string, string>();
+  for (const c of classes) {
+    const badge = row(page, c.title).getByText(c.label, { exact: true });
+    await expect(badge).toBeVisible();
+    const look = await badge.evaluate((el) => `${el.querySelector("svg")!.getAttribute("class")!.match(/lucide-[a-z0-9-]+/)![0]} ${getComputedStyle(el).color}`);
+    if (looks.has(c.label)) expect(look, c.title).toBe(looks.get(c.label));
+    looks.set(c.label, look);
+  }
+  expect(new Set(looks.values()).size).toBe(5);
+  expect(new Set([...looks.values()].map((l) => l.split(" ")[0])).size).toBe(5);
+});
