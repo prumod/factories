@@ -238,3 +238,37 @@ test("a run still going has no end marker", async ({ page }) => {
   await expect(phases(page)).toHaveCount(2);
   await expect(page.getByRole("region", { name: "Timeline" }).getByRole("group", { name: "End" })).toHaveCount(0);
 });
+
+test("hovering a bar shows its phase, duration, reason and attempt", async ({ page }) => {
+  const start = ago(2 * HOUR);
+  const id = await seed.add({
+    number: 151,
+    title: "Handle empty uploads",
+    startedAt: start,
+    history: [
+      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "PLAN", at: after(start, 3 * MIN) },
+      { state: "IMPLEMENT", at: after(start, 10 * MIN), reason: "plan ready", attempt: 1 },
+      { state: "VERIFY", at: after(start, 30 * MIN), reason: "candidate commit 0123456789ab" },
+      { state: "IMPLEMENT", at: after(start, 40 * MIN), reason: "fix attempt 1: the upload test fails", attempt: 2 },
+      { state: "VERIFY", at: after(start, 52 * MIN + 15 * SEC), reason: "candidate commit ba9876543210" },
+    ],
+  });
+
+  await openFromRunsList(page, "Handle empty uploads", id);
+
+  const implement = page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Implement" }).getByRole("button");
+  await implement.nth(1).hover();
+  const tip = page.getByRole("tooltip");
+  await expect(tip).toContainText("Implement");
+  await expect(tip).toContainText("12m 15s");
+  await expect(tip).toContainText("fix attempt 1: the upload test fails");
+  await expect(tip).toContainText("Attempt 2");
+
+  // Another bar shows its own: VERIFY records no attempt.
+  await page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Verify" }).getByRole("button").first().hover();
+  await expect(tip).toContainText("Verify");
+  await expect(tip).toContainText("10m 0s");
+  await expect(tip).toContainText("candidate commit 0123456789ab");
+  await expect(tip).not.toContainText("Attempt");
+});
