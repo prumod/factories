@@ -195,3 +195,46 @@ test("waits on a human are drawn as waits, unlike agent work", async ({ page }) 
     expect(await fill(work), work).toBe("none");
   }
 });
+
+test("an escalated run ends its timeline with a marker carrying the reason", async ({ page }) => {
+  const start = ago(4 * HOUR);
+  const escalatedAt = after(start, 90 * MIN);
+  const reason = "verification keeps failing (after 3 fix attempts)";
+  const id = await seed.add({
+    number: 141,
+    title: "Port the CLI to Node 22",
+    startedAt: start,
+    fixAttempts: 3,
+    history: [
+      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "PLAN", at: after(start, 5 * MIN) },
+      { state: "IMPLEMENT", at: after(start, 15 * MIN), attempt: 1 },
+      { state: "VERIFY", at: after(start, 60 * MIN) },
+      { state: "ESCALATED", at: escalatedAt, reason },
+    ],
+  });
+
+  await openFromRunsList(page, "Port the CLI to Node 22", id);
+
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  const end = timeline.getByRole("group", { name: "End" });
+  await expect(end).toContainText("Escalated");
+  await expect(end).toContainText(reason);
+  // A terminal state is an end, not a phase.
+  await expect(phases(page)).toHaveText([/^Queued/, /^Triage/, /^Plan/, /^Implement/, /^Verify/]);
+
+  // The marker stands where the last bar ends: the moment the run escalated.
+  const marker = end.getByRole("img", { name: "Escalated" });
+  await expect(marker).toHaveAttribute("data-at", escalatedAt.toISOString());
+  const last = (await bars(page).last().boundingBox())!;
+  const at = (await marker.boundingBox())!;
+  expect(at.x + at.width / 2).toBeCloseTo(last.x + last.width, 0);
+});
+
+test("a run still going has no end marker", async ({ page }) => {
+  const start = ago(10 * MIN);
+  const id = await seed.add({ number: 142, title: "Tidy the README", startedAt: start, history: [{ state: "PLAN", at: after(start, 2 * MIN) }] });
+  await openFromRunsList(page, "Tidy the README", id);
+  await expect(phases(page)).toHaveCount(2);
+  await expect(page.getByRole("region", { name: "Timeline" }).getByRole("group", { name: "End" })).toHaveCount(0);
+});

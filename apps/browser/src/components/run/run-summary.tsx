@@ -69,10 +69,10 @@ export function RunSummary({ run }: { run: RunDetail }) {
           </span>
         </Fact>
       </dl>
-      {run.reason && (
+      {run.end?.reason && (
         <p className={`mt-4 flex items-start gap-2 rounded-md border px-3 py-2 text-sm ${run.stateClass === "escalated" ? "border-red-400/30 bg-red-400/5 text-red-300" : "border-zinc-400/30 bg-zinc-400/5 text-zinc-300"}`}>
           <ReasonIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-          <span>{run.reason}</span>
+          <span>{run.end.reason}</span>
         </p>
       )}
     </section>

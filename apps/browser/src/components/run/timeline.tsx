@@ -3,9 +3,9 @@
  * with one bar per stay placed as a percentage of the run's length. A phase still going ends at now.
  * Each group row is a header plus its lanes; today it has one lane, the phase's own.
  */
-import type { RunDetail, TimelinePhase } from "@factory/api";
+import type { RunDetail, RunEnd, TimelinePhase } from "@factory/api";
 import { scaleUtc } from "d3-scale";
-import { Hourglass } from "lucide-react";
+import { Hourglass, OctagonAlert, XCircle } from "lucide-react";
 
 import { phaseLook } from "@/components/run/phases";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -102,6 +102,40 @@ function PhaseGroup({ phase, ax, now }: { phase: TimelinePhase; ax: Axis; now: n
   );
 }
 
+/** The terminal state as the timeline's last row: a marker at the moment the run ended, its reason beside it. */
+function EndRow({ end, ax }: { end: RunEnd; ax: Axis }) {
+  const escalated = end.state === "ESCALATED";
+  const label = escalated ? "Escalated" : "Rejected";
+  const Icon = escalated ? OctagonAlert : XCircle;
+  const tone = escalated ? "text-red-400" : "text-zinc-400";
+  const x = ax.x(Date.parse(end.at));
+  return (
+    <div role="group" aria-label="End" className="flex border-t">
+      <div className={cn(LABELS, "px-4 py-2.5")}>
+        <div className={cn("text-sm font-medium", tone)}>{label}</div>
+        <div className="font-mono text-[11px] text-muted-foreground">{end.state}</div>
+      </div>
+      <div className="relative my-2 mr-24 h-10 flex-1">
+        <GridLines ax={ax} />
+        {end.reason && (
+          <p className="absolute inset-y-0 flex max-w-[70%] items-center justify-end pr-4 text-right text-xs text-muted-foreground" style={{ right: `${100 - x}%` }}>
+            <span className="line-clamp-2">{end.reason}</span>
+          </p>
+        )}
+        <span
+          role="img"
+          aria-label={label}
+          data-at={end.at}
+          className={cn("absolute top-1/2 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border bg-card", tone, escalated ? "border-red-400/50" : "border-zinc-400/50")}
+          style={{ left: `${x}%` }}
+        >
+          <Icon aria-hidden className="size-3.5" />
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function Timeline({ run, now }: { run: RunDetail; now: number }) {
   const ax = axis(run.startedAt, run.endedAt ? Date.parse(run.endedAt) : now);
   return (
@@ -124,6 +158,7 @@ export function Timeline({ run, now }: { run: RunDetail; now: number }) {
               <PhaseGroup key={phase.state} phase={phase} ax={ax} now={now} />
             ))}
           </ol>
+          {run.end && <EndRow end={run.end} ax={ax} />}
         </div>
       </ScrollArea>
     </section>

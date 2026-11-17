@@ -62,8 +62,8 @@ export interface RunDetail extends RunSummary {
     name: string;
     url: string;
   } | null;
-  /** Why a REJECTED or ESCALATED run ended; null for any other state. */
-  reason: string | null;
+  /** The REJECTED or ESCALATED state the run ended in; null for any other state. */
+  end: RunEnd | null;
   /** One entry per phase (state of the machine) the run entered, in pipeline order. */
   phases: TimelinePhase[];
 }
@@ -76,6 +76,16 @@ export interface TimelinePhase {
   kind: PhaseKind;
   /** Oldest first. */
   stays: PhaseStay[];
+}
+
+/** The terminal move that ended a run. */
+export interface RunEnd {
+  /** REJECTED or ESCALATED. */
+  state: string;
+  /** ISO 8601. */
+  at: string;
+  /** Why the run ended. */
+  reason: string | null;
 }
 
 export type PhaseKind = "queued" | "work" | "wait";

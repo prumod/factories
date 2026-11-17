@@ -245,7 +245,7 @@ function detail(run: Run, states: RunState[]): RunDetail {
     repo: ticket.repo,
     // On the GitHub the issue lives on.
     branch: run.branch ? { name: run.branch, url: `${new URL(ticket.url).origin}/${ticket.repo}/tree/${run.branch}` } : null,
-    reason: TERMINAL.includes(run.state) && last?.state === run.state ? last.reason : null,
+    end: TERMINAL.includes(run.state) && last?.state === run.state ? { state: last.state, at: last.at.toISOString(), reason: last.reason } : null,
     phases: timelinePhases(states, s.endedAt),
   };
 }
