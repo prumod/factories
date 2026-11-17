@@ -1,4 +1,4 @@
-/** HTTP API: health for compose, and the step endpoints SuperPlane's factory apps call (orchestrator/api.py). */
+/** HTTP API: health for compose, the step endpoints SuperPlane's factory apps call (orchestrator/api.py), and the dashboard (dashboard.ts). */
 import { timingSafeEqual } from "node:crypto";
 import type { Server } from "node:http";
 
@@ -6,6 +6,7 @@ import { serve as honoServe } from "@hono/node-server";
 import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
+import { mountDashboard, type DashboardSettings } from "./dashboard.js";
 import type { Db } from "./db.js";
 import { getLogger } from "./log.js";
 
@@ -52,7 +53,7 @@ function sameToken(given: string, expected: string): boolean {
 }
 
 /** The routes and their guards; serve() mounts them on a port. */
-function createApp(engine: StepApi, stepToken: string, ready: Ready): Hono {
+function createApp(engine: StepApi, stepToken: string, ready: Ready, dashboard: DashboardSettings | null): Hono {
   const authorized = (c: Context): boolean => sameToken(c.req.header("x-factory-step-token") ?? "", stepToken);
   const app = new Hono({ strict: true });
 
@@ -98,6 +99,8 @@ function createApp(engine: StepApi, stepToken: string, ready: Ready): Hono {
     return send(c, code, out);
   });
 
+  mountDashboard(app, dashboard);
+
   app.notFound((c) => send(c, 404, { error: "not found" }));
   app.onError((e, c) => {
     log.exception(`api: ${c.req.method} ${c.req.path} failed`, e);
@@ -106,9 +109,16 @@ function createApp(engine: StepApi, stepToken: string, ready: Ready): Hono {
   return app;
 }
 
-/** The API server, listening on host:port (port 0 picks a free one). */
-export function serve(engine: StepApi, stepTokenValue: string, ready: Ready, port = 8080, host = "0.0.0.0"): Promise<Server> {
-  const app = createApp(engine, stepTokenValue, ready);
+/** The API server, listening on host:port (port 0 picks a free one). Without dashboard settings the dashboard is off. */
+export function serve(
+  engine: StepApi,
+  stepTokenValue: string,
+  ready: Ready,
+  dashboard: DashboardSettings | null = null,
+  port = 8080,
+  host = "0.0.0.0",
+): Promise<Server> {
+  const app = createApp(engine, stepTokenValue, ready, dashboard);
   return new Promise((resolve, reject) => {
     const server = honoServe({ fetch: app.fetch, port, hostname: host }, () => {
       server.off("error", reject);

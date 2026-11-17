@@ -136,6 +136,7 @@ describe("serve", () => {
         return { notify: async () => undefined };
       },
       superplane: () => sp,
+      dashboard: () => ({ missing: ["FACTORY_PUBLIC_URL"] }),
       api: async (_engine, token, ready) => {
         over.order.push("api");
         calls.apis.push({ token, ready });

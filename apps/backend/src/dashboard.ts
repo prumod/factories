@@ -1,0 +1,268 @@
+/**
+ * The dashboard: the browser app's static files (apps/browser) and its JSON API, behind sign-in
+ * with the factory's GitHub App (OAuth web flow) and one allowed GitHub login.
+ */
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import type { CurrentUser } from "@factory/api";
+import { serveStatic } from "@hono/node-server/serve-static";
+import type { Context, Hono } from "hono";
+import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
+import type { CookieOptions } from "hono/utils/cookie";
+
+import type { Config } from "./config.js";
+import { GITHUB_APP_DIR } from "./github-app.js";
+import { getLogger } from "./log.js";
+import { repoRoot } from "./paths.js";
+
+const log = getLogger("factory.dashboard");
+
+/** Everything the dashboard needs from the deployment. Built by dashboardFromDeployment. */
+export interface DashboardSettings {
+  /** `name` in factory.yaml. */
+  factoryName: string;
+  /** The dashboard's public origin, e.g. https://factory.example.com: GitHub sends the browser back to it. */
+  publicUrl: string;
+  /** The one GitHub login that may sign in. */
+  allowedLogin: string;
+  /** The GitHub App's OAuth client. */
+  clientId: string;
+  clientSecret: string;
+  /** Signs the session cookie. */
+  sessionSecret: string;
+  /** github.com, or a fake in tests. */
+  githubWebUrl: string;
+  /** api.github.com, or a fake in tests. */
+  githubApiUrl: string;
+  /** The built browser app (apps/browser/dist/client). */
+  staticDir: string;
+}
+
+export interface Deployment {
+  env: NodeJS.ProcessEnv;
+  /** The GitHub App's settings directory (github-app.ts): client-id and client-secret sit next to app-id. */
+  appDir?: string;
+}
+
+/** The session cookie's signing secret: the deployment secret deploy/init.sh generates. */
+export const SESSION_SECRET_FILE = "dashboard-session-secret";
+
+function readTrimmed(path: string): string | null {
+  try {
+    const v = readFileSync(path, "utf-8").trim();
+    return v === "" ? null : v;
+  } catch {
+    return null;
+  }
+}
+
+/** A URL setting as an origin-like base without a trailing slash; throws on anything but http(s). */
+function baseUrl(name: string, value: string): string {
+  let u: URL;
+  try {
+    u = new URL(value);
+  } catch {
+    throw new Error(`${name} is not a URL`);
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error(`${name} must be an http(s) URL`);
+  return u.toString().replace(/\/+$/, "");
+}
+
+/**
+ * The dashboard's settings from the deployment, or the names of the missing ones. Values never
+ * appear in the result's errors.
+ *   FACTORY_PUBLIC_URL        the dashboard's public origin
+ *   FACTORY_DASHBOARD_LOGIN   the one GitHub login allowed to sign in
+ *   FACTORY_GITHUB_WEB_URL    default https://github.com
+ *   FACTORY_GITHUB_API_URL    default https://api.github.com
+ *   <app dir>/client-id, <app dir>/client-secret: the GitHub App's OAuth client
+ *   <FACTORY_SECRETS_DIR>/dashboard-session-secret: at least 32 characters
+ */
+export function dashboardFromDeployment(cfg: Config, dep: Deployment): DashboardSettings | { missing: string[] } {
+  const { env } = dep;
+  const appDir = dep.appDir ?? GITHUB_APP_DIR;
+  const secretsDir = env.FACTORY_SECRETS_DIR ?? "/run/factory-secrets";
+  const publicUrl = env.FACTORY_PUBLIC_URL || null;
+  const allowedLogin = env.FACTORY_DASHBOARD_LOGIN?.trim() || null;
+  const clientId = readTrimmed(join(appDir, "client-id"));
+  const clientSecret = readTrimmed(join(appDir, "client-secret"));
+  const sessionSecret = readTrimmed(join(secretsDir, SESSION_SECRET_FILE));
+  const missing: string[] = [];
+  if (!publicUrl) missing.push("FACTORY_PUBLIC_URL");
+  if (!allowedLogin) missing.push("FACTORY_DASHBOARD_LOGIN");
+  if (!clientId) missing.push(join(appDir, "client-id"));
+  if (!clientSecret) missing.push(join(appDir, "client-secret"));
+  if (!sessionSecret || sessionSecret.length < 32) missing.push(`${join(secretsDir, SESSION_SECRET_FILE)} (at least 32 characters)`);
+  if (missing.length > 0) return { missing };
+  return {
+    factoryName: cfg.name,
+    publicUrl: new URL(baseUrl("FACTORY_PUBLIC_URL", publicUrl!)).origin,
+    allowedLogin: allowedLogin!,
+    clientId: clientId!,
+    clientSecret: clientSecret!,
+    sessionSecret: sessionSecret!,
+    githubWebUrl: baseUrl("FACTORY_GITHUB_WEB_URL", env.FACTORY_GITHUB_WEB_URL || "https://github.com"),
+    githubApiUrl: baseUrl("FACTORY_GITHUB_API_URL", env.FACTORY_GITHUB_API_URL || "https://api.github.com"),
+    staticDir: join(repoRoot(), "apps", "browser", "dist", "client"),
+  };
+}
+
+/** Where the dashboard's JSON API lives. */
+export const DASHBOARD_API = "/api/dashboard";
+/** The SPA's shell: TanStack Start's SPA build writes it next to the assets. */
+const SHELL = "_shell.html";
+/** How long a session lasts. */
+export const SESSION_TTL_S = 7 * 24 * 3600;
+/** How long the browser may take on GitHub's sign-in page. */
+const SIGN_IN_TTL_S = 10 * 60;
+// __Host-: Secure, Path=/ and no Domain, so no other host can set or read them.
+const SESSION = "factory_session";
+const SIGN_IN = "factory_signin";
+const PREFIX = { prefix: "host" } as const;
+
+/**
+ * The path to send the browser to after sign-in: `next` when it is a path on this site, else "/".
+ * Rejects absolute and scheme-relative URLs, backslashes and control characters (open redirects).
+ */
+export function safeNext(next: string | undefined | null, origin: string): string {
+  if (!next || !next.startsWith("/") || next.startsWith("//") || /[\\\u0000-\u001f\u007f]/.test(next)) return "/";
+  let u: URL;
+  try {
+    u = new URL(next, origin);
+  } catch {
+    return "/";
+  }
+  if (u.origin !== origin || u.pathname.startsWith("/auth/")) return "/";
+  return u.pathname + u.search + u.hash;
+}
+
+function sameText(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+const encode = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+function decode<T>(v: string): T | null {
+  try {
+    return JSON.parse(Buffer.from(v, "base64url").toString("utf-8")) as T;
+  } catch {
+    return null;
+  }
+}
+
+const nowS = () => Math.floor(Date.now() / 1000);
+
+interface Session extends CurrentUser {
+  /** Expiry, seconds since the epoch. */
+  exp: number;
+}
+
+interface SignIn {
+  state: string;
+  next: string;
+  exp: number;
+}
+
+/** Mount the dashboard's routes on the factory's HTTP server. Without settings, sign-in answers 503 and the API 401. */
+export function mountDashboard(app: Hono, settings: DashboardSettings | null): void {
+  const cookie = (maxAge: number, sameSite: "Strict" | "Lax"): CookieOptions => ({ path: "/", secure: true, httpOnly: true, sameSite, maxAge, ...PREFIX });
+
+  /** The signed-in user, or null: a valid signature, not expired, and still the allowed login. */
+  async function session(c: Context): Promise<Session | null> {
+    if (!settings) return null;
+    const raw = await getSignedCookie(c, settings.sessionSecret, SESSION, "host");
+    if (!raw) return null;
+    const s = decode<Session>(raw);
+    if (!s || typeof s.exp !== "number" || s.exp <= nowS()) return null;
+    return s;
+  }
+
+  const unauthorized = (c: Context) => c.json({ error: "sign in required" }, 401);
+
+  app.get("/auth/signin", async (c) => {
+    if (!settings) return c.text("dashboard sign-in is not configured", 503);
+    const state = randomBytes(24).toString("base64url");
+    const next = safeNext(c.req.query("next"), settings.publicUrl);
+    await setSignedCookie(c, SIGN_IN, encode({ state, next, exp: nowS() + SIGN_IN_TTL_S } satisfies SignIn), settings.sessionSecret, cookie(SIGN_IN_TTL_S, "Lax"));
+    const to = new URL(`${settings.githubWebUrl}/login/oauth/authorize`);
+    to.searchParams.set("client_id", settings.clientId);
+    to.searchParams.set("redirect_uri", `${settings.publicUrl}/auth/callback`);
+    to.searchParams.set("state", state);
+    to.searchParams.set("allow_signup", "false");
+    return c.redirect(to.toString(), 302);
+  });
+
+  app.get("/auth/callback", async (c) => {
+    if (!settings) return c.text("dashboard sign-in is not configured", 503);
+    const raw = await getSignedCookie(c, settings.sessionSecret, SIGN_IN, "host");
+    deleteCookie(c, SIGN_IN, { path: "/", secure: true, ...PREFIX });
+    const pending = raw ? decode<SignIn>(raw) : null;
+    const state = c.req.query("state") ?? "";
+    const code = c.req.query("code") ?? "";
+    if (!pending || pending.exp <= nowS() || !sameText(state, pending.state) || code === "") {
+      return c.text("sign-in failed: the request expired or did not come from this dashboard. Start again from the dashboard.", 400);
+    }
+    let user: CurrentUser;
+    try {
+      user = await githubUser(settings, code);
+    } catch (e) {
+      log.warning(`sign-in: GitHub refused: ${e instanceof Error ? e.message : "error"}`);
+      return c.text("sign-in failed: GitHub did not confirm who you are. Start again from the dashboard.", 502);
+    }
+    const value: Session = { ...user, exp: nowS() + SESSION_TTL_S };
+    await setSignedCookie(c, SESSION, encode(value), settings.sessionSecret, cookie(SESSION_TTL_S, "Strict"));
+    log.info(`sign-in: ${user.login}`);
+    return c.redirect(safeNext(pending.next, settings.publicUrl), 302);
+  });
+
+  app.get(`${DASHBOARD_API}/me`, async (c) => {
+    const s = await session(c);
+    if (!s) return unauthorized(c);
+    return c.json({ login: s.login, name: s.name, avatarUrl: s.avatarUrl } satisfies CurrentUser);
+  });
+
+  app.all(`${DASHBOARD_API}/*`, async (c) => ((await session(c)) ? c.json({ error: "not found" }, 404) : unauthorized(c)));
+
+  // The browser app: its files, and the shell for every other page (the SPA routes it).
+  const staticDir = settings?.staticDir;
+  if (!staticDir || !existsSync(join(staticDir, SHELL))) {
+    if (settings) log.warning(`dashboard: no built browser app in ${staticDir} (bun run build)`);
+    return;
+  }
+  app.get("/assets/*", serveStatic({ root: staticDir, onFound: (_p, c) => void c.header("Cache-Control", "public, max-age=31536000, immutable") }));
+  const shell = readFileSync(join(staticDir, SHELL), "utf-8");
+  app.get("*", (c, next) => {
+    const p = c.req.path;
+    if (p.startsWith("/api/") || p.startsWith("/auth/") || p === "/healthz") return next();
+    c.header("Cache-Control", "no-store");
+    return c.html(shell);
+  });
+}
+
+/** Exchange the OAuth code for a user token and read who it belongs to. The token is dropped afterwards. */
+async function githubUser(settings: DashboardSettings, code: string): Promise<CurrentUser> {
+  const signal = AbortSignal.timeout(15_000);
+  const r = await fetch(`${settings.githubWebUrl}/login/oauth/access_token`, {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({ client_id: settings.clientId, client_secret: settings.clientSecret, code, redirect_uri: `${settings.publicUrl}/auth/callback` }),
+    signal,
+  });
+  const token = (await r.json().catch(() => ({}))) as { access_token?: string; error?: string };
+  if (!r.ok || !token.access_token) throw new Error(`token exchange: HTTP ${r.status}${token.error ? ` ${token.error}` : ""}`);
+  const u = await fetch(`${settings.githubApiUrl}/user`, {
+    headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token.access_token}`, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "factory-dashboard" },
+    signal,
+  });
+  if (!u.ok) throw new Error(`GET /user: HTTP ${u.status}`);
+  const body = (await u.json()) as { login?: unknown; name?: unknown; avatar_url?: unknown };
+  if (typeof body.login !== "string" || body.login === "") throw new Error("GET /user: no login");
+  return {
+    login: body.login,
+    name: typeof body.name === "string" && body.name.trim() !== "" ? body.name : body.login,
+    avatarUrl: typeof body.avatar_url === "string" ? body.avatar_url : "",
+  };
+}

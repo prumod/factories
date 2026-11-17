@@ -1,0 +1,94 @@
+/**
+ * The backend the Playwright suite (apps/browser/e2e) drives: `cmdServe`, the factory's real `serve`
+ * command, with the real step and dashboard server, a real Postgres (FACTORY_TEST_DATABASE_URL, from
+ * test/with-postgres.sh) and a fixture definition directory. GitHub is replaced by an HTTP fake
+ * (OAuth and API); the services the engine loop talks to are in-memory fakes.
+ *
+ * apps/browser/playwright.config.ts starts it and sets the E2E_* variables (apps/browser/e2e/world.ts).
+ *
+ *   E2E_PORT=4173 E2E_FACTORY_NAME=... E2E_ALLOWED=login:Name E2E_OTHER=login:Name \
+ *     FACTORY_TEST_DATABASE_URL=postgres://... node dist/test/e2e/server.js
+ */
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { serve } from "../../src/api.js";
+import { cmdServe, type Services } from "../../src/cli.js";
+import { load } from "../../src/config.js";
+import { dashboardFromDeployment } from "../../src/dashboard.js";
+import { PgDb } from "../../src/db.js";
+import { repoRoot } from "../../src/paths.js";
+import { FakeGitHub, FakeSuperPlane, LocalSandboxes } from "../fakes.js";
+import { startGitHubFake } from "./github-fake.js";
+
+function need(name: string): string {
+  const v = process.env[name];
+  if (!v) throw new Error(`${name} is not set (apps/browser/playwright.config.ts sets it)`);
+  return v;
+}
+/** "login:Display Name" */
+function user(name: string): { login: string; name: string } {
+  const [login, ...display] = need(name).split(":");
+  return { login: login!, name: display.join(":") };
+}
+
+const port = Number(need("E2E_PORT"));
+/** Who may sign in, and another GitHub user. */
+const ALLOWED = user("E2E_ALLOWED");
+const OTHER = user("E2E_OTHER");
+/** factory.yaml `name` of the fixture definition. */
+const FACTORY_NAME = need("E2E_FACTORY_NAME");
+const databaseUrl = process.env.FACTORY_TEST_DATABASE_URL;
+if (!databaseUrl) throw new Error("FACTORY_TEST_DATABASE_URL is not set: run under apps/backend/test/with-postgres.sh");
+
+const scratch = mkdtempSync(join(tmpdir(), "factory-e2e-"));
+const dir = (name: string) => {
+  const d = join(scratch, name);
+  mkdirSync(d);
+  return d;
+};
+
+// The fixture definition: this repo's, renamed.
+const definition = dir("definition");
+cpSync(join(repoRoot(), "config"), definition, { recursive: true });
+const factoryYaml = join(definition, "factory.yaml");
+writeFileSync(factoryYaml, readFileSync(factoryYaml, "utf-8").replace(/^name: .*$/m, `name: ${FACTORY_NAME}`));
+
+// Deployment secrets and the GitHub App's sign-in settings, as deploy/init.sh and scripts/setup.sh write them.
+const secrets = dir("secrets");
+writeFileSync(join(secrets, "factory-step-token"), "e2e-step-token\n");
+writeFileSync(join(secrets, "dashboard-session-secret"), "e2e-session-secret-0123456789abcdef0123456789abcdef\n");
+const app = { clientId: "Iv23e2eclient", clientSecret: "e2e-client-secret" };
+const appDir = dir("github-app");
+writeFileSync(join(appDir, "client-id"), `${app.clientId}\n`);
+writeFileSync(join(appDir, "client-secret"), `${app.clientSecret}\n`);
+
+const github = await startGitHubFake(app, [ALLOWED, OTHER]);
+const env = {
+  FACTORY_SECRETS_DIR: secrets,
+  FACTORY_PUBLIC_URL: `http://127.0.0.1:${port}`,
+  FACTORY_DASHBOARD_LOGIN: ALLOWED.login,
+  FACTORY_GITHUB_WEB_URL: github.url,
+  FACTORY_GITHUB_API_URL: github.url,
+};
+Object.assign(process.env, env);
+
+const cfg = load(definition);
+const superplane = Object.assign(new FakeSuperPlane(), { bootstrap: async () => undefined });
+const svc: Services = {
+  config: () => cfg,
+  db: () => new PgDb({ connectionString: databaseUrl }),
+  githubTokens: () => async () => "ghs_e2e_installation_token",
+  github: () => new FakeGitHub(cfg.targetRepo),
+  sandboxes: () => new LocalSandboxes(() => undefined),
+  notifier: () => ({ notify: async () => undefined }),
+  superplane: () => superplane,
+  dashboard: (c) => dashboardFromDeployment(c, { env: process.env, appDir }),
+  api: (engine, token, ready, dashboard) => serve(engine, token, ready, dashboard, port, "127.0.0.1"),
+};
+
+const stop = new AbortController();
+for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => stop.abort());
+process.exitCode = await cmdServe(svc, stop.signal);
+await github.stop();

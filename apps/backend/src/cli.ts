@@ -19,6 +19,7 @@ import { Ready, serve as serveApi } from "./api.js";
 import * as config from "./config.js";
 import type { Config } from "./config.js";
 import type { EngineCtx, SandboxClient, StepCtx, StepWorkOrders } from "./ctx.js";
+import { dashboardFromDeployment, type DashboardSettings } from "./dashboard.js";
 import { PgDb, type Db } from "./db.js";
 import { Engine } from "./engine.js";
 import { appCredentialsFromDir, appTokens, type TokenSource } from "./github-app.js";
@@ -109,8 +110,10 @@ export interface Services {
   sandboxes(): SandboxClient;
   notifier(webhookUrl: string): Notifier;
   superplane(cfg: Config, db: Db): StepWorkOrders & { bootstrap(): Promise<void> };
-  /** Start the step API (port 8080); resolves when it listens. */
-  api(engine: Engine<StepCtx>, stepToken: string, ready: Ready): Promise<Pick<Server, "close">>;
+  /** The dashboard's settings from the deployment (dashboard.ts), or the names of the missing ones. */
+  dashboard(cfg: Config): DashboardSettings | { missing: string[] };
+  /** Start the step API and the dashboard (port 8080); resolves when it listens. */
+  api(engine: Engine<StepCtx>, stepToken: string, ready: Ready, dashboard: DashboardSettings | null): Promise<Pick<Server, "close">>;
 }
 
 export const realServices: Services = {
@@ -125,7 +128,8 @@ export const realServices: Services = {
   notifier: (url) => new SlackNotifier(url),
   superplane: (cfg, db) =>
     new SuperPlane(cfg, db, config.env("SUPERPLANE_URL", "http://superplane:8000"), secretFile("superplane-owner-password"), INTERNAL_URL, secretFile("factory-step-token")),
-  api: (engine, token, ready) => serveApi(engine, token, ready),
+  dashboard: (cfg) => dashboardFromDeployment(cfg, { env: process.env }),
+  api: (engine, token, ready, dashboard) => serveApi(engine, token, ready, dashboard),
 };
 
 export interface Io {
@@ -168,7 +172,9 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     };
     const engine = new Engine<StepCtx>(ctx);
     const ready = new Ready();
-    const server = await svc.api(engine, readSecret(secretFile("factory-step-token")), ready);
+    const dashboard = svc.dashboard(cfg);
+    if ("missing" in dashboard) log.warning(`dashboard off: missing ${dashboard.missing.join(", ")}`);
+    const server = await svc.api(engine, readSecret(secretFile("factory-step-token")), ready, "missing" in dashboard ? null : dashboard);
     try {
       log.info(`factory ${cfg.version} for ${cfg.targetRepo} (issue_assigned automations: ${triggers.map(([n, , l]) => `${n} labels [${l.join(", ")}]`).join(", ")})`);
       await sp.bootstrap();
