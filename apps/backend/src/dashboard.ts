@@ -203,14 +203,15 @@ export function stateClass(run: Pick<Run, "state" | "pr">): RunStateClass {
 function summary(run: Run): RunSummary {
   const ticket = run.ticket as { number: number; title: string; url: string };
   const cls = stateClass(run);
-  const ended = cls === "succeeded" || TERMINAL.includes(run.state);
+  // A rejected or escalated run ended when it entered that state; a succeeded one when its PR was last updated.
+  const endedAt = TERMINAL.includes(run.state) ? run.state_entered_at : cls === "succeeded" ? run.updated_at : null;
   return {
     id: run.id,
     issue: { ref: run.issue_ref, number: ticket.number, title: ticket.title, url: ticket.url },
     state: run.state,
     stateClass: cls,
     startedAt: run.created_at.toISOString(),
-    endedAt: ended ? run.updated_at.toISOString() : null,
+    endedAt: endedAt?.toISOString() ?? null,
     fixAttempts: run.fix_attempts,
     prUrl: typeof run.pr?.url === "string" ? run.pr.url : null,
     prNumber: typeof run.pr?.number === "number" ? run.pr.number : null,

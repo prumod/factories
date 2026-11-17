@@ -40,7 +40,9 @@ const columns = [
     header: "Issue",
     cell: ({ row: { original: r } }) => (
       <div className="min-w-0">
-        <div className="truncate font-medium">{r.issue.title}</div>
+        <a href={`/runs/${r.id}`} className="block truncate font-medium hover:underline">
+          {r.issue.title}
+        </a>
         <div className="flex gap-3 text-xs text-muted-foreground">
           <a href={r.issue.url} target="_blank" rel="noreferrer" aria-label={`Issue #${r.issue.number}`} className="hover:text-foreground hover:underline">
             #{r.issue.number}
