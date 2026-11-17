@@ -490,16 +490,13 @@ export async function waitForChecks(ctx: StepCtx, sha: string): Promise<[string,
   const deadline = c.now() + Math.max(300, ctx.cfg.timeoutS("OPEN_PR") - 300) * 1000;
   const firstSeen = c.now() + 180_000;
   while (c.now() < deadline) {
-    const runs: Dict[] = (await ctx.gh.json("GET", `/repos/${repo}/commits/${sha}/check-runs`, { params: { per_page: 100 } })).check_runs;
+    // GitHub Actions workflow runs, not check runs: fine-grained tokens can read them (Actions: Read).
+    const runs: Dict[] = (await ctx.gh.json("GET", `/repos/${repo}/actions/runs`, { params: { head_sha: sha, per_page: 100 } }))
+      .workflow_runs;
     if (runs.length === 0 && c.now() > firstSeen) return ["none", []];
     if (runs.length > 0 && runs.every((r) => r.status === "completed")) {
       const bad = runs.filter((r) => !["success", "neutral", "skipped"].includes(r.conclusion));
-      const detail = bad.map((r) => ({
-        name: r.name,
-        conclusion: r.conclusion,
-        url: r.html_url,
-        summary: cut((r.output || {}).summary || "", 1000),
-      }));
+      const detail = bad.map((r) => ({ name: r.name, conclusion: r.conclusion, url: r.html_url }));
       return [bad.length > 0 ? "failure" : "success", detail];
     }
     await c.sleep(20_000);
