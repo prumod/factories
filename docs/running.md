@@ -44,6 +44,7 @@ RECEIVED → TRIAGE → PLAN → [AWAIT_PLAN_APPROVAL] → IMPLEMENT → VERIFY 
 - PLAN runs the SPEC agent, or the FOREMAN when the definition has no SPEC agent. IMPLEMENT runs the IMPLEMENT agent, VERIFY the REVIEW agent (`agents/`). Each step also follows its repo-wide skill (`skills/triage`, `plan`, `implement`, `verify`).
 - Plans with a risk listed in `plan_approval.required_for_risk` (empty by default) wait for a `/factory approve` comment.
 - The IMPLEMENT and REVIEW agents run on different models (`agentDefaults.model`, or `model` in an agent's front matter); `scripts/validate.sh` enforces it. The reviewer gets the diff, the factory's own test run (`test_command`) and deterministic tamper findings; a red test run or any tamper finding fails the verdict.
+- After opening the PR, the factory waits for the GitHub Actions workflow runs on its head commit (`wait_for_ci_checks`, default true); CI from other services is not seen.
 - A failing verdict or red CI goes back to IMPLEMENT up to `max_fix_attempts` times, then the run is ESCALATED: a comment on the issue and a Slack notice.
 - The PR body holds the `run_id`, the plan, the verifier verdict and links to the evidence branch. The work branch is `factory/issue-<n>-<slug>`, the evidence branch the same name plus `-evidence`. The PR body says `Closes #<n>`, and the factory comments the PR link on the issue.
 - Closing the issue rejects its run, except in OPEN_PR: once the PR is open, the PR decides.
@@ -56,7 +57,7 @@ Prerequisites: Docker Engine with Compose 2.17 or later, `gh`, `jq`.
 
    ```sh
    CLAUDE_CODE_OAUTH_TOKEN=...      # from `claude setup-token` (subscription). Never an API key.
-   FACTORY_GITHUB_TOKEN=...         # token with contents, issues, pull requests and checks access to the target repo
+   FACTORY_GITHUB_TOKEN=...         # fine-grained token on the target repo: Contents, Issues, Pull requests read and write; Actions read
    FACTORY_SLACK_WEBHOOK_URL=...    # optional; Slack incoming webhook
    ```
 

@@ -243,7 +243,7 @@ describe("the whole run", () => {
 
         // ---- phase A: the factory runs until OPEN_PR's first CI check, where the process dies ----
         let crashed = false;
-        o.gh.checkRuns = async () => {
+        o.gh.workflowRuns = async () => {
           if (!crashed) {
             crashed = true;
             // The PR exists and its link is posted. From here the old process can record nothing.
