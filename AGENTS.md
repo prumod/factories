@@ -39,6 +39,7 @@ Core:
 - Validate the definition: `scripts/validate.sh [DIR]` (DIR defaults to `config/`; a DIR without `factory.yaml` means `DIR/config`; runs `node dist/src/validate.js`; builds `dist/` when it is missing or stale)
 - Check the core for organization values: `scripts/check-core.sh`
 - Unit tests: `npm test` (with a throwaway Postgres for the database tests: `test/with-postgres.sh npm test`)
+- Set up a machine: `scripts/setup.sh doctor` (what is missing and what to do next), `github-app --key PATH`, `env`, `prepare`. Code: `src/setup.ts`.
 - Start: `docker compose -f deploy/docker-compose.yml up -d --build --wait`
 - Logs: `docker compose -f deploy/docker-compose.yml logs -f factory`
 - One acceptance check: `set -a; . deploy/.env; set +a; docs/agents/verification/scripts/acceptance.sh <check>`
