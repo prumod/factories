@@ -6,3 +6,6 @@ __pycache__/
 node_modules/
 dist/
 deploy/github-app/
+
+# Screenshots of other products used as dashboard references; not ours to redistribute.
+reports/Factory dashboard references/
