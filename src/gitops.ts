@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { DATA_DIR } from "./config.js";
+import type { TokenSource } from "./github-app.js";
 
 export class PolicyError extends Error {
   override name = "PolicyError";
@@ -42,8 +43,7 @@ export function issueBranch(number: number, title: string): string {
  * The environment of every factory-side git process: the token goes in an HTTP header for
  * github.com only (never in a URL or a config file), and git never prompts.
  */
-export function gitEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
-  const token = process.env.FACTORY_GITHUB_TOKEN ?? "";
+export function gitEnv(token: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
   return {
     ...process.env,
@@ -62,7 +62,7 @@ export interface GitResult {
 }
 
 /** Run git with args; never throws for a non-zero exit. */
-export function gitRun(args: string[], env: NodeJS.ProcessEnv = gitEnv()): Promise<GitResult> {
+export function gitRun(args: string[], env: NodeJS.ProcessEnv): Promise<GitResult> {
   return new Promise((resolve, reject) => {
     execFile("git", args, { env, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_OUTPUT, encoding: "utf-8" }, (err, stdout, stderr) => {
       if (err && typeof err.code !== "number") {
@@ -76,7 +76,7 @@ export function gitRun(args: string[], env: NodeJS.ProcessEnv = gitEnv()): Promi
 }
 
 /** git -C repo args; its stdout, stripped. Throws GitError on a non-zero exit. */
-export async function git(repo: string, args: string[], opts: { check?: boolean; env?: NodeJS.ProcessEnv } = {}): Promise<string> {
+export async function git(repo: string, args: string[], opts: { env: NodeJS.ProcessEnv; check?: boolean }): Promise<string> {
   const r = await gitRun(["-C", repo, ...args], opts.env);
   if ((opts.check ?? true) && r.code !== 0) {
     // git never echoes the extraheader; keep stderr short anyway.
@@ -121,6 +121,8 @@ export function fnmatch(name: string, pat: string): boolean {
 }
 
 export interface WorkspaceOptions {
+  /** The GitHub token for every fetch and push; asked for at each git command, so it can be refreshed. */
+  tokens: TokenSource;
   /** Run data root (default config.DATA_DIR); the clone lives in <dataDir>/runs/<run>/repo. */
   dataDir?: string;
   /** The repository's git URL (default https://github.com/<repo>.git). */
@@ -135,6 +137,7 @@ export class Workspace {
   readonly path: string;
   readonly remote: string;
   readonly authorEnv: Record<string, string>;
+  private readonly tokens: TokenSource;
 
   constructor(
     readonly runId: string,
@@ -142,23 +145,29 @@ export class Workspace {
     readonly base: string,
     readonly branch: string,
     readonly protectedPaths: string[],
-    opts: WorkspaceOptions = {},
+    opts: WorkspaceOptions,
   ) {
     if (!branch.startsWith(BRANCH_PREFIX) || branch === base) throw new PolicyError(`refusing branch ${branch}`);
     this.path = join(opts.dataDir ?? DATA_DIR, "runs", runId, "repo");
     this.remote = opts.remote ?? `https://github.com/${repo}.git`;
     this.authorEnv = opts.authorEnv ?? {};
+    this.tokens = opts.tokens;
   }
 
-  private git(args: string[], check = true): Promise<string> {
-    return git(this.path, args, { check });
+  /** The git environment for one command, with a token that is valid now. */
+  private async env(extra: Record<string, string> = {}): Promise<NodeJS.ProcessEnv> {
+    return gitEnv(await this.tokens(), extra);
+  }
+
+  private async git(args: string[], check = true): Promise<string> {
+    return git(this.path, args, { check, env: await this.env() });
   }
 
   async sync(): Promise<void> {
     if (!existsSync(join(this.path, ".git"))) {
       rmSync(this.path, { recursive: true, force: true });
       mkdirSync(dirname(this.path), { recursive: true });
-      const r = await gitRun(["clone", "--quiet", "--no-tags", this.remote, this.path]);
+      const r = await gitRun(["clone", "--quiet", "--no-tags", this.remote, this.path], await this.env());
       if (r.code !== 0) throw new GitError(`git clone failed: ${r.stderr.trim().slice(-400)}`);
     }
     await this.git(["fetch", "--quiet", "--prune", "origin"]);
@@ -201,7 +210,7 @@ export class Workspace {
       unlinkSync(path);
       rmSync(dir, { recursive: true, force: true });
     }
-    const anc = await gitRun(["-C", this.path, "merge-base", "--is-ancestor", startSha, head]);
+    const anc = await gitRun(["-C", this.path, "merge-base", "--is-ancestor", startSha, head], await this.env());
     if (anc.code !== 0) throw new PolicyError("agent commits do not build on the run branch");
     await this.git(["checkout", "--quiet", "--force", "-B", this.branch, head]);
     return head;
@@ -249,14 +258,14 @@ export class Workspace {
     if (!branch.startsWith(this.prefix)) throw new PolicyError("evidence branch outside prefix");
     const d = mkdtempSync(join(tmpdir(), "factory-evidence-"));
     try {
-      const init = await gitRun(["init", "--quiet", "-b", "evidence", d]);
+      const init = await gitRun(["init", "--quiet", "-b", "evidence", d], await this.env());
       if (init.code !== 0) throw new GitError(`git init failed (${init.code}): ${init.stderr.trim().slice(-400)}`);
       for (const [name, data] of files) {
         const p = join(d, name);
         mkdirSync(dirname(p), { recursive: true });
         writeFileSync(p, data);
       }
-      const env = gitEnv(this.authorEnv);
+      const env = await this.env(this.authorEnv);
       await git(d, ["add", "-A"], { env });
       await git(d, ["commit", "--quiet", "-m", `Evidence for factory run ${this.runId}`], { env });
       await git(d, ["push", "--quiet", "--force", this.remote, `HEAD:refs/heads/${branch}`], { env });

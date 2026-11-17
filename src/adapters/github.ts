@@ -1,6 +1,8 @@
 /** GitHub REST client and the GitHub IntakeAdapter. */
 import { marker, markerKey, type IntakeAdapter, type Ticket } from "./intake.js";
 
+import type { TokenSource } from "../github-app.js";
+
 const API = "https://api.github.com";
 
 export class GitHubError extends Error {
@@ -38,14 +40,15 @@ function head(s: string, n: number): string {
 
 /** Minimal GitHub REST client. The token never appears in logs or errors. */
 export class GitHub implements GitHubApi {
+  readonly #token: TokenSource;
   readonly #headers: Record<string, string>;
   readonly #timeoutMs: number;
   readonly #fetch: typeof fetch;
   readonly #sleep: (ms: number) => Promise<void>;
 
-  constructor(token: string, opts: GitHubOptions = {}) {
+  constructor(token: TokenSource, opts: GitHubOptions = {}) {
+    this.#token = token;
     this.#headers = {
-      Authorization: `Bearer ${token}`,
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
       "User-Agent": "factory-orchestrator",
@@ -58,7 +61,7 @@ export class GitHub implements GitHubApi {
   async #once(method: string, path: string, opts: RequestOptions): Promise<GitHubResponse> {
     const url = new URL(API + path);
     for (const [k, v] of Object.entries(opts.params ?? {})) url.searchParams.set(k, String(v));
-    const headers = { ...this.#headers };
+    const headers: Record<string, string> = { ...this.#headers, Authorization: `Bearer ${await this.#token()}` };
     let body: string | undefined;
     if (opts.json !== undefined) {
       headers["Content-Type"] = "application/json";

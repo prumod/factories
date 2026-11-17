@@ -8,6 +8,7 @@ import type { IntakeAdapter } from "./adapters/intake.js";
 import type { Notifier } from "./adapters/notify.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
+import type { TokenSource } from "./github-app.js";
 
 /** The SuperPlane work-order client, as the engine uses it (superplane.SuperPlane). */
 export interface WorkOrders {
@@ -110,6 +111,8 @@ export interface ByteRedactor extends TextRedactor {
 /** The context of the step handlers (steps.Ctx): the engine's context plus GitHub and the full clients. */
 export interface StepCtx extends Ctx {
   gh: GitHubApi;
+  /** A GitHub token that is valid now: the App's installation token (github-app.ts). */
+  githubToken: TokenSource;
   sandboxes: SandboxClient;
   superplane: StepWorkOrders;
   redactor: ByteRedactor;

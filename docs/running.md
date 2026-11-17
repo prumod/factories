@@ -53,12 +53,34 @@ RECEIVED → TRIAGE → PLAN → [AWAIT_PLAN_APPROVAL] → IMPLEMENT → VERIFY 
 
 Prerequisites: Docker Engine with Compose 2.17 or later, `gh`, `jq`.
 
+### GitHub App (create once)
+
+The factory acts on GitHub as a GitHub App, not as a user. The `factory` service mints a
+short-lived installation token (valid one hour, renewed automatically) for every API call and git push.
+
+Create the App in the owner's settings. For `prumod`: Organization settings → Developer settings → GitHub Apps → New GitHub App.
+
+1. Repository permissions: Contents: Read and write; Issues: Read and write; Pull requests: Read and write; Checks: Read-only. GitHub adds Metadata: Read-only itself.
+2. Uncheck "Webhook → Active". The factory polls GitHub; it receives no webhooks.
+3. Under "Where can this GitHub App be installed?", choose "Only on this account".
+4. Create the App. Its App ID is on the App's settings page: this goes into `app-id` (step 7).
+5. Under "Private keys", generate a key. GitHub downloads a `.pem` file: this becomes `private-key.pem` (step 7).
+6. Install the App on the owner's account and select only the target repo. The installation ID is the number at the end of the URL `.../settings/installations/<id>`: this goes into `installation-id` (step 7).
+7. On the Dell, create the directory `deploy/github-app/` (gitignored) and put three files in it, with no trailing spaces:
+   - `app-id`: the App ID, for example `123456`
+   - `installation-id`: the installation ID, for example `78901234`
+   - `private-key.pem`: the downloaded key, unchanged
+
+   Then set `FACTORY_GITHUB_APP_DIR` in `deploy/.env` to the absolute path of that directory (see step 1 of Set up).
+
+The App's permissions reach only the repos it is installed on. The key stays in the `factory` service, mounted read-only at `/run/factory-github-app`; no sandbox gets it.
+
 1. Create `deploy/.env` (it is gitignored; never commit it):
 
    ```sh
-   CLAUDE_CODE_OAUTH_TOKEN=...      # from `claude setup-token` (subscription). Never an API key.
-   FACTORY_GITHUB_TOKEN=...         # token with contents, issues, pull requests and checks access to the target repo
-   FACTORY_SLACK_WEBHOOK_URL=...    # optional; Slack incoming webhook
+   CLAUDE_CODE_OAUTH_TOKEN=...                      # from `claude setup-token` (subscription). Never an API key.
+   FACTORY_GITHUB_APP_DIR=/abs/path/to/deploy/github-app  # the GitHub App's three files (see "GitHub App (create once)")
+   FACTORY_SLACK_WEBHOOK_URL=...                    # optional; Slack incoming webhook
    ```
 
    Optional: `FACTORY_DEFINITION_DIR` (absolute path of the factory definition; default the repo's `config/`),
@@ -109,7 +131,7 @@ Prerequisites: Docker Engine with Compose 2.17 or later, `gh`, `jq`.
 
 ## Security
 
-- The GitHub token stays in the `factory` service. Sandboxes return their work as a git bundle; the factory checks it, refuses changes to `protected_paths`, and pushes only to `factory/` branches.
+- The GitHub App's key stays in the `factory` service. Sandboxes return their work as a git bundle; the factory checks it, refuses changes to `protected_paths`, and pushes only to `factory/` branches.
 - Claude receives `CLAUDE_CODE_OAUTH_TOKEN` only in the environment of the one command that runs it. `ANTHROPIC_API_KEY` is unset; the factory refuses to start if it is set.
 - Sandboxes run as uid 1000 and reach only the core hosts in `config/policies/egress.yaml` and their runner's `egress` hosts. Each sandbox is destroyed after its step.
 - Docker publishes each sandbox's ports (its command API among them) only on the Docker host gateway address, never on the host's other interfaces (`deploy/opensandbox-start.sh`). Other containers on the host can still reach that address.

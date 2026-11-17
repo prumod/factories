@@ -148,7 +148,6 @@ services:
       opensandbox: {condition: service_healthy}
     environment:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?set CLAUDE_CODE_OAUTH_TOKEN in deploy/.env}
-      FACTORY_GITHUB_TOKEN: ${FACTORY_GITHUB_TOKEN:?set FACTORY_GITHUB_TOKEN in deploy/.env}
       # Named volume with the agent tools bundle; every agent sandbox mounts it read-only.
       FACTORY_TOOLS_VOLUME: factory-agent-tools
       FACTORY_SLACK_WEBHOOK_URL: ${FACTORY_SLACK_WEBHOOK_URL:-}
@@ -158,6 +157,8 @@ services:
       OPENSANDBOX_URL: http://opensandbox:8090
     volumes:
       - secrets:/run/factory-secrets:ro
+      # The GitHub App's settings (src/github-app.ts): app-id, installation-id, private-key.pem.
+      - ${FACTORY_GITHUB_APP_DIR:?set FACTORY_GITHUB_APP_DIR in deploy/.env (a host directory with the App's files)}:/run/factory-github-app:ro
       - ${FACTORY_DATA_DIR:-./data}:/var/lib/factory
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [factory]

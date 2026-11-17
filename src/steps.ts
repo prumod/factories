@@ -82,6 +82,7 @@ export function workspace(ctx: StepCtx, run: Run): Workspace {
   const t = run.ticket;
   const repo = ctx.cfg.targetRepo;
   return new Workspace(run.id, repo, ctx.cfg.baseBranch, issueBranch(t.number, t.title), ctx.cfg.protectedPaths, {
+    tokens: ctx.githubToken,
     dataDir: ctx.dataDir,
     remote: ctx.gitRemote ? ctx.gitRemote(repo) : undefined,
     authorEnv: ctx.cfg.gitAuthorEnv,

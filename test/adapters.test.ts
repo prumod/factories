@@ -272,7 +272,7 @@ describe("gaps: GitHub client", () => {
       if (r instanceof Error) throw r;
       return r;
     }) as unknown as typeof fetch;
-    const gh = new GitHub("tok-SECRET-123", { fetch: fetchFake, sleep: async (ms) => void sleeps.push(ms) });
+    const gh = new GitHub(async () => "tok-SECRET-123", { fetch: fetchFake, sleep: async (ms) => void sleeps.push(ms) });
     return { gh, calls, sleeps };
   }
   const ok = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
