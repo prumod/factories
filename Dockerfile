@@ -2,22 +2,31 @@
 # Agent steps do not run in this image: each runs in the image its runner names
 # (runners/<name>.yaml), with the tools bundle (Claude Code, the screenshot helper,
 # git, curl) mounted read-only at /opt/factory-tools (docker/bundle-tools.sh).
-# Node here is the factory's own runtime: the core, Claude Code and Playwright.
+# Node here is the factory's own runtime: the core, Claude Code and Playwright. Bun is the
+# package manager only: it installs the dependencies and runs the build script.
+ARG BUN_VERSION=1.4.4
+FROM oven/bun:${BUN_VERSION}-slim AS bun
+
 FROM node:22-bookworm-slim
 
 ARG CLAUDE_CODE_VERSION=2.1.325
 ARG PLAYWRIGHT_VERSION=1.56.1
+# Global packages land in /usr/local/lib/node_modules and their commands in /usr/local/bin.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     NODE_PATH=/usr/local/lib/node_modules \
+    BUN_INSTALL_GLOBAL_DIR=/usr/local/lib \
+    BUN_INSTALL_BIN=/usr/local/bin \
     FACTORY_HOME=/app
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates curl openssl tini procps \
  && rm -rf /var/lib/apt/lists/*
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 
-RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "playwright@${PLAYWRIGHT_VERSION}" \
- && npx -y "playwright@${PLAYWRIGHT_VERSION}" install --with-deps --only-shell chromium \
- && npm cache clean --force && rm -rf /var/lib/apt/lists/*
+# --trust runs Claude Code's postinstall, which links its native binary.
+RUN bun add -g --trust "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "playwright@${PLAYWRIGHT_VERSION}" \
+ && playwright install --with-deps --only-shell chromium \
+ && bun pm cache rm && rm -rf /var/lib/apt/lists/*
 
 COPY docker/bundle-tools.sh docker/factory-screenshot.cjs /usr/local/share/factory-tools-src/
 RUN /usr/local/share/factory-tools-src/bundle-tools.sh /opt/factory-tools
@@ -30,10 +39,11 @@ RUN usermod -l agent -d /home/agent -m node && groupmod -n agent node \
 # The generic core: install the locked dependencies, build dist/ from src/, then drop the
 # development dependencies. src/ stays: it holds the SuperPlane step app (src/step-app.canvas.yaml).
 WORKDIR /app
-COPY package.json package-lock.json tsconfig.json /app/
-RUN npm ci && npm cache clean --force
+COPY package.json bun.lock tsconfig.json /app/
+RUN bun install --frozen-lockfile
 COPY src /app/src
-RUN npm run build && npm prune --omit=dev
+RUN bun run build && rm -rf node_modules \
+ && bun install --frozen-lockfile --production && bun pm cache rm
 COPY schemas /app/schemas
 COPY deploy/init.sh /app/deploy/init.sh
 # The organization's factory definition, from the build context named "definition"
