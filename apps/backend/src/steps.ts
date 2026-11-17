@@ -13,6 +13,7 @@ import { now, type Run, type Step } from "./db.js";
 import { GitError, issueBranch, PolicyError, Workspace } from "./gitops.js";
 import { getLogger } from "./log.js";
 import { SANDBOX_HOME, SandboxError } from "./opensandbox.js";
+import { redactJson } from "./redact.js";
 import { codepointCompare, isDir, isFile } from "./paths.js";
 import * as tamper from "./tamper.js";
 import { TarWriter } from "./tar.js";
@@ -527,7 +528,7 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
     const handler = Object.hasOwn(HANDLERS, step.state) ? HANDLERS[step.state]! : null;
     if (!handler) throw new Error(`no handler for state ${step.state}`);
     let outcome = await handler(ctx, run, step);
-    outcome = JSON.parse(ctx.redactor.text(JSON.stringify(outcome))); // agent text is stored redacted
+    outcome = redactJson(outcome, (text) => ctx.redactor.text(text)) as Dict; // agent text is stored redacted
     await ctx.db.updateStep(stepId, { status: "succeeded", outcome, finished_at: now() });
     log.info(`step ${stepId} succeeded`);
   } catch (e) {

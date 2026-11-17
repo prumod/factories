@@ -105,8 +105,8 @@ export interface TimelinePhase {
 export interface AgentLane {
   /** The agent's name in the loaded definition; the step's role when the definition has no agent for it. */
   agent: string;
-  /** The model the steps ran on. */
-  model: string | null;
+  /** Every model its tries ran on, in the order first used. */
+  models: string[];
   /** Oldest first. */
   tries: AgentTry[];
 }
@@ -121,8 +121,12 @@ export type TryResult = "queued" | "running" | "succeeded" | "rejected" | "faile
 export interface AgentTry {
   /** The step's id: the run page's `try` search parameter. */
   id: string;
+  /** Where it stands in its lane: 1 for the agent's first try in the phase, across every stay. */
+  position: number;
   /** The try's number within its step (1 for the first, more after retries). */
   try: number;
+  /** The model the step ran on. */
+  model: string | null;
   /** The step's status: pending, dispatched, running, succeeded, failed or interrupted. */
   status: string;
   result: TryResult;

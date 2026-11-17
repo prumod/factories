@@ -1,43 +1,48 @@
-/** The selected try's panel under the timeline. Summary only for now; Transcript and Raw come later. */
-import type { AgentLane, AgentTry, RunDetail, TryResult } from "@factory/api";
+import type { AgentLane, AgentTry, RunDetail } from "@factory/api";
 import { Button } from "@ui-sdk/react/button";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { phaseLook } from "@/components/run/phases";
+import { phaseLook, TRY_RESULTS } from "@/components/run/phases";
 import { duration } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-/** A try with the lane it sits in: its agent, its model and its number in the lane. */
 export interface SelectedTry {
-  phase: string;
+  phase: { state: string; label: string };
   lane: AgentLane;
-  /** 1 for the lane's first try. */
-  number: number;
   try: AgentTry;
 }
 
-/** The try with step id `id` among the run's agent lanes; null when the run has none (any more). */
 export function findTry(run: RunDetail, id: string | undefined): SelectedTry | null {
-  if (!id) return null;
   for (const phase of run.phases) {
     for (const lane of phase.agents) {
-      const i = lane.tries.findIndex((t) => t.id === id);
-      if (i >= 0) return { phase: phaseLook(phase).label, lane, number: i + 1, try: lane.tries[i]! };
+      const found = lane.tries.find((t) => t.id === id);
+      if (found) return { phase: { state: phase.state, label: phaseLook(phase).label }, lane, try: found };
     }
   }
   return null;
 }
 
-const RESULT: Record<TryResult, { label: string; tone: string }> = {
-  queued: { label: "Not started", tone: "text-muted-foreground" },
-  running: { label: "Running", tone: "text-sky-300" },
-  succeeded: { label: "Succeeded", tone: "text-emerald-300" },
-  rejected: { label: "Rejected", tone: "text-red-300" },
-  failed: { label: "Failed", tone: "text-red-300" },
-  interrupted: { label: "Interrupted", tone: "text-zinc-400" },
-};
+const OUTCOME_KIND: Record<string, string> = { PLAN: "Plan", VERIFY: "Verdict" };
+
+const text = (v: unknown) => (typeof v === "string" && v.trim() !== "" ? v : null);
+
+function Outcome({ state, outcome }: { state: string; outcome: Record<string, unknown> }) {
+  const verdict = state === "VERIFY" ? text(outcome.verdict) : null;
+  const headline = text(outcome.summary) ?? text(outcome.reason);
+  return (
+    <div className="space-y-2">
+      {verdict && (
+        <p className={cn("text-sm font-medium", verdict === "pass" ? "text-emerald-300" : "text-red-300")}>
+          {verdict === "pass" ? "Passed" : "Did not pass"} <span className="font-mono text-xs text-muted-foreground">verdict: {verdict}</span>
+        </p>
+      )}
+      {headline && <p className="text-sm">{headline}</p>}
+      <pre className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap">{JSON.stringify(outcome, null, 2)}</pre>
+    </div>
+  );
+}
 
 function Field({ term, wide, children }: { term: string; wide?: boolean; children: ReactNode }) {
   return (
@@ -49,8 +54,8 @@ function Field({ term, wide, children }: { term: string; wide?: boolean; childre
 }
 
 function Summary({ selected, now }: { selected: SelectedTry; now: number }) {
-  const { lane, try: t } = selected;
-  const result = RESULT[t.result];
+  const { lane, phase, try: t } = selected;
+  const result = TRY_RESULTS[t.result];
   const ms = (t.endedAt ? Date.parse(t.endedAt) : now) - Date.parse(t.startedAt);
   return (
     <dl className="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-4">
@@ -62,11 +67,11 @@ function Summary({ selected, now }: { selected: SelectedTry; now: number }) {
       </Field>
       <Field term="Agent">{lane.agent}</Field>
       <Field term="Model">
-        <span className="font-mono text-xs">{lane.model ?? "unknown"}</span>
+        <span className="font-mono text-xs">{t.model ?? "unknown"}</span>
       </Field>
-      {t.outcome !== null && (
-        <Field term="Outcome" wide>
-          <pre className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap">{JSON.stringify(t.outcome, null, 2)}</pre>
+      {t.outcome !== null && typeof t.outcome === "object" && (
+        <Field term={OUTCOME_KIND[phase.state] ?? "Result"} wide>
+          <Outcome state={phase.state} outcome={t.outcome as Record<string, unknown>} />
         </Field>
       )}
       {t.error && (
@@ -83,7 +88,7 @@ export function TryPanel({ selected, now, onClose }: { selected: SelectedTry; no
     <section aria-label="Try" className="px-6 pb-8">
       <div className="mb-3 flex items-center justify-between gap-4">
         <h2 className="text-sm font-semibold">
-          {selected.lane.agent} try {selected.number} <span className="font-normal text-muted-foreground">· {selected.phase}</span>
+          {selected.lane.agent} try {selected.try.position} <span className="font-normal text-muted-foreground">· {selected.phase.label}</span>
         </h2>
         <Button aria-label="Close try" onClick={onClose} className="rounded-md border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground">
           <X aria-hidden />

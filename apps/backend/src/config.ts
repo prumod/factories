@@ -44,6 +44,11 @@ export const STATE_AGENT: Readonly<Record<string, readonly [readonly string[], s
   VERIFY: [["REVIEW"], "verifier", "verify"],
 };
 export const TRIGGER = ["github", "issue_assigned"] as const;
+
+/** The definition has no agent for a state: agentForState and agentForRole throw it. */
+export class NoAgentError extends Error {
+  override name = "NoAgentError";
+}
 export const FRONT_MATTER = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
 const HTML_COMMENT = /<!--[\s\S]*?-->\n?/g;
 
@@ -70,11 +75,7 @@ function walk(dir: string, out: string[]): void {
 /** Content hash of the definition and the core code: the factory_version of a run. */
 function computeVersion(definitionDir: string, coreDir: string): string {
   const h = createHash("sha256");
-  const parts: [string, string][] = [
-    ...DEFINITION_FILES.map((t): [string, string] => [definitionDir, t]),
-    ...CORE_FILES.map((t): [string, string] => [coreDir, t]),
-    [repoRoot(coreDir), LOCK_FILE],
-  ];
+  const parts: [string, string][] = [...DEFINITION_FILES.map((t): [string, string] => [definitionDir, t]), ...CORE_FILES.map((t): [string, string] => [coreDir, t]), [repoRoot(coreDir), LOCK_FILE]];
   for (const [root, top] of parts) {
     const path = join(root, top);
     if (!existsSync(path)) continue;
@@ -261,7 +262,7 @@ export class Config {
       if (found.length > 1) throw new Error(`need at most one ${agentType} agent, found ${found.length}`);
       if (found.length === 1) return found[0]!;
     }
-    throw new Error(`no ${entry[0].join(" or ")} agent for ${state}`);
+    throw new NoAgentError(`no ${entry[0].join(" or ")} agent for ${state}`);
   }
 
   agentForRole(role: string): Agent | null {
@@ -367,4 +368,3 @@ export function env(name: string, defaultValue: string | null = null): string {
   if (v === null) throw new Error(`environment variable ${name} is not set`);
   return v;
 }
-

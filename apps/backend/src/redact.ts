@@ -120,3 +120,14 @@ export class Redactor {
     return Buffer.from(this.text(decoded), "utf8");
   }
 }
+
+/**
+ * A stored JSON value with every string in it (keys too) passed through `redact`. It walks the parsed
+ * value, so a pattern that removes a quote or a backslash cannot break the JSON.
+ */
+export function redactJson(value: unknown, redact: (text: string) => string): unknown {
+  if (typeof value === "string") return redact(value);
+  if (Array.isArray(value)) return value.map((v) => redactJson(v, redact));
+  if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [redact(k), redactJson(v, redact)]));
+  return value;
+}

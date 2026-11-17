@@ -9,7 +9,6 @@ import { findTry, TryPanel } from "@/components/run/try-panel";
 import { api, NotFound } from "@/lib/api";
 import { useNow } from "@/lib/use-now";
 
-/** The page's search: the try its panel shows. */
 interface RunSearch {
   try?: string;
 }

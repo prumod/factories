@@ -12,7 +12,7 @@ import { scaleUtc } from "d3-scale";
 import { ChevronRight, CircleX, GitCommitHorizontal, GitPullRequest, Hourglass } from "lucide-react";
 import { createContext, useContext, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 
-import { phaseLook, TRY_RESULT_WORDS, tryLook, type PhaseLook } from "@/components/run/phases";
+import { phaseLook, TRY_RESULTS, type PhaseLook } from "@/components/run/phases";
 import { RUN_STATE_CLASSES } from "@/components/run-state";
 import { duration, startTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -113,11 +113,9 @@ function Bar({
   to: string | null;
   look: Pick<PhaseLook, "bar">;
   wait: boolean;
-  /** A failed try or a rejecting verdict: marked by an icon as well as its colour. */
   failed?: boolean;
   tooltip: ReactNode;
   id?: string;
-  /** For a bar that selects something: whether it is the selected one. */
   current?: boolean;
   onClick?: () => void;
 }) {
@@ -152,7 +150,7 @@ function Bar({
           look.bar,
           wait && "bg-wait border-dashed",
           !to && "border-r-2",
-          current && "ring-2 ring-foreground/70",
+          "aria-[current=true]:ring-2 aria-[current=true]:ring-foreground/70",
         )}
         style={{ left: `${left}%`, width: `${width}%` }}
       >
@@ -160,7 +158,7 @@ function Bar({
           <span ref={content} className="flex items-center gap-1">
             {wait && <Hourglass aria-hidden className="size-3 shrink-0" />}
             {failed && <CircleX aria-hidden className="size-3 shrink-0" />}
-            <span>{text}</span>{" "}
+            <span>{text}</span>
           </span>
         </span>
       </TooltipTrigger>
@@ -176,31 +174,26 @@ function Bar({
   );
 }
 
-/** An agent's sub-lane under its phase: one bar per try of its steps there. */
 function AgentLaneRow({ lane, look, selected, onSelect }: { lane: AgentLane; look: PhaseLook } & TrySelection) {
+  const models = lane.models.length > 0 ? lane.models.join(", ") : "model unknown";
   return (
-    <div role="group" aria-label={`${lane.agent}, ${lane.model ?? "model unknown"}`}>
-      <Lane label={<LaneLabel title={lane.agent} code={lane.model ?? "model unknown"} className="font-normal" />}>
-        {lane.tries.map((t, i) => {
-          const word = TRY_RESULT_WORDS[t.result];
+    <div role="group" aria-label={`${lane.agent}, ${models}`}>
+      <Lane label={<LaneLabel title={lane.agent} code={models} className="font-normal" />}>
+        {lane.tries.map((t) => {
+          const result = TRY_RESULTS[t.result];
           return (
             <Bar
               key={t.id}
-              name={`${lane.agent} try ${i + 1}${word ? `, ${word}` : ""}`}
+              name={`${lane.agent} try ${t.position}${result.word ? `, ${result.word}` : ""}`}
               from={t.startedAt}
               to={t.endedAt}
-              look={tryLook(look, t.result)}
-              failed={t.result === "failed" || t.result === "rejected"}
+              look={result.bar ? { bar: result.bar } : look}
+              failed={result.failed}
               wait={false}
               id={tryBarId(t.id)}
               current={t.id === selected}
               onClick={() => onSelect(t.id)}
-              tooltip={
-                <>
-                  <div className="mt-1 text-muted-foreground">{lane.model}</div>
-                  <div className="mt-1 text-muted-foreground">Status: {t.status}</div>
-                </>
-              }
+              tooltip={<div className={cn("mt-1", result.tone)}>{result.label}</div>}
             />
           );
         })}
@@ -209,10 +202,8 @@ function AgentLaneRow({ lane, look, selected, onSelect }: { lane: AgentLane; loo
   );
 }
 
-/** A phase's group row: the phase's own lane, which expands to one sub-lane per agent that worked in it. */
 function PhaseGroup({ phase, selected, onSelect }: { phase: TimelinePhase } & TrySelection) {
   const look = phaseLook(phase);
-  // Open from the start when it holds the selected try (a link or a reload names one).
   const [open, setOpen] = useState(() => phase.agents.some((lane) => lane.tries.some((t) => t.id === selected)));
   const title = <LaneLabel title={look.label} code={phase.state} />;
   return (
@@ -252,7 +243,7 @@ function PhaseGroup({ phase, selected, onSelect }: { phase: TimelinePhase } & Tr
         </Lane>
         <CollapsiblePanel>
           {phase.agents.map((lane) => (
-            <AgentLaneRow key={`${lane.agent} ${lane.model}`} lane={lane} look={look} selected={selected} onSelect={onSelect} />
+            <AgentLaneRow key={lane.agent} lane={lane} look={look} selected={selected} onSelect={onSelect} />
           ))}
         </CollapsiblePanel>
       </Collapsible>
@@ -260,10 +251,6 @@ function PhaseGroup({ phase, selected, onSelect }: { phase: TimelinePhase } & Tr
   );
 }
 
-/**
- * A moment on a lane: a round marker centred on `at` (ISO 8601). With `href` it is a link (it opens
- * in a new tab), else an image; either way its accessible name is `label`.
- */
 function Marker({ at, label, href, className, children, ...trigger }: { at: string; label: string; href?: string; className?: string; children: ReactNode } & HTMLAttributes<HTMLElement>) {
   const { axis } = useTimeline();
   // A tooltip trigger rendering a Marker hands its handlers and ref down through `trigger`.
@@ -306,7 +293,6 @@ function EndRow({ end, stateClass }: { end: RunEnd; stateClass: RunStateClass })
   );
 }
 
-/** One workspace marker, with its time on hover. */
 function WorkspaceMarker({ event }: { event: WorkspaceEvent }) {
   const push = event.kind === "push";
   const label = push ? `Push ${event.sha.slice(0, 12)} to ${event.branch}` : `PR #${event.number} opened`;
@@ -328,14 +314,13 @@ function WorkspaceMarker({ event }: { event: WorkspaceEvent }) {
   );
 }
 
-/** The workspace lane: when code left the sandbox (pushes of the run branch) and when the PR was opened. */
 function WorkspaceRow({ events }: { events: WorkspaceEvent[] }) {
   return (
     <div role="group" aria-label="Workspace">
       <Lane label={<LaneLabel title="Workspace" code="pushes, PR" />}>
         {events.length === 0 && <p className="absolute inset-y-0 flex items-center text-xs text-muted-foreground">No pushes yet</p>}
         {events.map((e) => (
-          <WorkspaceMarker key={`${e.kind} ${e.at}`} event={e} />
+          <WorkspaceMarker key={e.kind === "push" ? e.sha : `pr ${e.number}`} event={e} />
         ))}
       </Lane>
     </div>
@@ -359,10 +344,8 @@ function AxisRow() {
   );
 }
 
-/** The element id of a try's bar, so the page can return focus to it. */
 export const tryBarId = (stepId: string) => `try-bar-${stepId}`;
 
-/** Which try the page shows (a step id), and how to show another. */
 interface TrySelection {
   selected: string | undefined;
   onSelect: (id: string) => void;

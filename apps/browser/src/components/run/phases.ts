@@ -27,24 +27,21 @@ const BY_KIND: Record<PhaseKind, string> = {
 
 export const phaseLook = ({ state, kind }: Pick<TimelinePhase, "state" | "kind">): PhaseLook => LOOKS[state] ?? { label: state, bar: BY_KIND[kind] };
 
-/** A failed try and a rejecting verdict look alike: both are where the run went wrong. */
 const FAILURE = "bg-red-600/50 border-red-400 text-red-50";
-/** A try the engine stopped: neither work done nor a failure. */
-const INTERRUPTED = "bg-zinc-400/10 border-zinc-400/30 border-dashed text-zinc-400";
 
-/** How a try's bar looks: its phase's colours unless it failed, was rejected or was interrupted. */
-export function tryLook(phase: PhaseLook, result: TryResult): Pick<PhaseLook, "bar"> {
-  if (result === "failed" || result === "rejected") return { bar: FAILURE };
-  if (result === "interrupted") return { bar: INTERRUPTED };
-  return phase;
+export interface TryResultLook {
+  label: string;
+  word: string | null;
+  tone: string;
+  bar: string | null;
+  failed: boolean;
 }
 
-/** What a try's name adds for the way it ended; nothing for a success or a try still going. */
-export const TRY_RESULT_WORDS: Record<TryResult, string | null> = {
-  queued: "not started",
-  running: null,
-  succeeded: null,
-  rejected: "rejected",
-  failed: "failed",
-  interrupted: "interrupted",
+export const TRY_RESULTS: Record<TryResult, TryResultLook> = {
+  queued: { label: "Not started", word: "not started", tone: "text-muted-foreground", bar: "bg-zinc-400/5 border-zinc-400/30 border-dotted text-zinc-400", failed: false },
+  running: { label: "Running", word: null, tone: "text-sky-300", bar: null, failed: false },
+  succeeded: { label: "Succeeded", word: null, tone: "text-emerald-300", bar: null, failed: false },
+  rejected: { label: "Rejected", word: "rejected", tone: "text-red-300", bar: FAILURE, failed: true },
+  failed: { label: "Failed", word: "failed", tone: "text-red-300", bar: FAILURE, failed: true },
+  interrupted: { label: "Interrupted", word: "interrupted", tone: "text-zinc-400", bar: "bg-zinc-400/10 border-zinc-400/30 border-dashed text-zinc-400", failed: false },
 };
