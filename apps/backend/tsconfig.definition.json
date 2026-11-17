@@ -2,6 +2,7 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": true,
+    "rootDir": "../..",
     "jsxImportSource": "factory",
     "paths": {
       "factory": ["./src/factory.ts"],
@@ -9,5 +10,5 @@
       "factory/jsx-dev-runtime": ["./src/jsx-dev-runtime.ts"]
     }
   },
-  "include": ["config/messages/**/*.tsx", "config/prompts/**/*.tsx"]
+  "include": ["../../config/messages/**/*.tsx", "../../config/prompts/**/*.tsx"]
 }

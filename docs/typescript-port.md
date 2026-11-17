@@ -5,7 +5,7 @@ Status: done. Stages 0 to 6 are complete; acceptance passed on the TypeScript co
 ## Goal and rules
 
 - The whole core moves to TypeScript: `orchestrator/`, `adapters/`, `scripts/validate.py`, the unit tests, the Dockerfile and CI.
-- The definition files (`factory.yaml`, `agents/`, `automations/`, `runners/`, `skills/`, `policies/`, `messages/`) and `schemas/*.json` do not change. They are the contract between the core and any organization.
+- The definition files (`factory.yaml`, `agents/`, `automations/`, `runners/`, `skills/`, `policies/`, `messages/`) and `apps/backend/schemas/*.json` do not change. They are the contract between the core and any organization.
 - Do not keep a compatibility layer. When the TypeScript core passes acceptance, delete the Python code (`AGENTS.md`, backward-compatibility rule).
 - Do not weaken or edit `docs/agents/verification/scripts/acceptance.sh` or its checks to make the port pass.
 
@@ -16,7 +16,7 @@ These are the observable contracts. Acceptance and the host scripts depend on th
 | Contract | Detail |
 |---|---|
 | Host interfaces | `deploy/docker-compose.yml` (`up -d --wait` healthy), `scripts/validate.sh [DIR]`, `scripts/run-record.sh --issue`, `scripts/sandbox-exec.sh -- CMD`. |
-| Run record | Validates against `schemas/run-record.schema.json`; carries `superplane_work_order_id`; `transcripts` and `evidence` paths readable from the host. |
+| Run record | Validates against `apps/backend/schemas/run-record.schema.json`; carries `superplane_work_order_id`; `transcripts` and `evidence` paths readable from the host. |
 | Postgres schema | Same tables (`runs`, `run_states`, `steps`, `effects`) and columns, including `runs.automation`. A deployed database keeps working. |
 | Idempotent effects | Same comment marker keys and `effects` keys, so a restarted TypeScript factory does not repeat a comment, push or PR. |
 | State machine | Same states and transitions (`orchestrator/engine.py:3`), every change through one `move` that writes `run_states`. |
@@ -28,16 +28,16 @@ The image is already `node`-based and installs its global tools with bun, so Nod
 
 | Python | TypeScript | Notes |
 |---|---|---|
-| `config.py`, `messages.py` | `src/config.ts`, `src/messages.ts` | `yaml` package. Same `factory_version` idea (content hash); the value changes because the code changes. |
-| `scripts/validate.py` | `src/validate.ts` | `ajv` (draft 2020-12) replaces `jsonschema`. `validate.sh` calls `node`. |
-| `redact.py`, `tamper.py`, `records.py` | `src/redact.ts`, `src/tamper.ts`, `src/records.ts` | Pure logic. |
-| `adapters/github.py`, `intake.py`, `notify.py` | `src/adapters/*` | Built-in `fetch` replaces `httpx`. |
-| `db.py` | `src/db.ts` | `postgres` (or `pg`); keep the advisory lock and the same SQL. |
-| `engine.py` | `src/engine.ts` | One scheduler loop owns every transition. |
-| `steps.py`, `gitops.py`, `claude.py` | `src/steps.ts`, `src/gitops.ts`, `src/claude.ts` | `child_process` for `git` and the `claude` CLI. |
-| `opensandbox.py`, `superplane.py` | `src/opensandbox.ts`, `src/superplane.ts` | HTTP clients. |
-| `api.py`, `cli.py` | `src/api.ts`, `src/cli.ts` | Node `http`; same CLI verbs (`serve`, `run-record`, `sandbox-exec`). |
-| `tests/*.py` | `test/*.test.ts` | `vitest`. Each Python test case is ported 1:1 first, then extended. |
+| `config.py`, `messages.py` | `apps/backend/src/config.ts`, `apps/backend/src/messages.ts` | `yaml` package. Same `factory_version` idea (content hash); the value changes because the code changes. |
+| `scripts/validate.py` | `apps/backend/src/validate.ts` | `ajv` (draft 2020-12) replaces `jsonschema`. `validate.sh` calls `node`. |
+| `redact.py`, `tamper.py`, `records.py` | `apps/backend/src/redact.ts`, `apps/backend/src/tamper.ts`, `apps/backend/src/records.ts` | Pure logic. |
+| `adapters/github.py`, `intake.py`, `notify.py` | `apps/backend/src/adapters/*` | Built-in `fetch` replaces `httpx`. |
+| `db.py` | `apps/backend/src/db.ts` | `postgres` (or `pg`); keep the advisory lock and the same SQL. |
+| `engine.py` | `apps/backend/src/engine.ts` | One scheduler loop owns every transition. |
+| `steps.py`, `gitops.py`, `claude.py` | `apps/backend/src/steps.ts`, `apps/backend/src/gitops.ts`, `apps/backend/src/claude.ts` | `child_process` for `git` and the `claude` CLI. |
+| `opensandbox.py`, `superplane.py` | `apps/backend/src/opensandbox.ts`, `apps/backend/src/superplane.ts` | HTTP clients. |
+| `api.py`, `cli.py` | `apps/backend/src/api.ts`, `apps/backend/src/cli.ts` | Node `http`; same CLI verbs (`serve`, `run-record`, `sandbox-exec`). |
+| `tests/*.py` | `apps/backend/test/*.test.ts` | `vitest`. Each Python test case is ported 1:1 first, then extended. |
 
 Also changed at the end: `Dockerfile` (drop venv and pip), `.github/workflows/validate.yml`, `scripts/run-record.sh`, `scripts/sandbox-exec.sh`, `scripts/validate.sh`, `scripts/check-core.sh` (its inline Python), `deploy/init.sh` (inline Python), `requirements.txt` (deleted), `CODING_STANDARDS.md` (it says Python 3.11+), `AGENTS.md`.
 
@@ -47,7 +47,7 @@ Each stage ends with its ported tests passing, a diff review against the Python 
 
 | # | Stage | Exit check |
 |---|---|---|
-| 0 | Scaffold: `package.json`, `tsconfig.json` (strict), `vitest`, one CI job for `tsc` and tests. TypeScript lives in `src/` and `test/` while Python still runs. | `bun run test` runs and passes an empty suite in CI. |
+| 0 | Scaffold: `package.json`, `tsconfig.json` (strict), `vitest`, one CI job for `tsc` and tests. TypeScript lives in `apps/backend/src/` and `apps/backend/test/` while Python still runs. | `bun run test` runs and passes an empty suite in CI. |
 | 1 | Definition loading, messages, validator. | `validate.ts` and `validate.py` give the same verdict on the repo and on every invalid-definition test case. |
 | 2 | Pure logic: redaction, tamper check, records, GitHub intake and notifier. | Ported `test_redact`, `test_tamper`, `test_adapters` pass. |
 | 3 | Database and the engine state machine. | Ported `test_engine_dispatch` passes; a run reaches every state against a real Postgres in a test. |

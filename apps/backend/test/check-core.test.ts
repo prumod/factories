@@ -1,23 +1,25 @@
 /**
- * scripts/check-core.sh on a scratch copy: it fails on an organization literal in src/ and on reads of
+ * scripts/check-core.sh on a scratch copy: it fails on an organization literal in apps/ or packages/ and on reads of
  * variables outside the allowed list. test/core-split.test.ts covers the other violation kinds.
  */
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, test } from "vitest";
 
-import { ROOT, tmpPath } from "./helpers.js";
+import { REPO, tmpPath } from "./helpers.js";
 
-const COPY = ["config", "src", "schemas", "scripts", "docker", "deploy", "Dockerfile"];
+const COPY = ["config", "apps", "packages", "scripts", "docker", "deploy", "Dockerfile"];
+// Build output, installed dependencies and run data are not code.
+const SKIP = [join(REPO, "deploy", "data"), join(REPO, "apps", "backend", "dist"), join(REPO, "apps", "backend", "node_modules")];
 
 let dir: string;
 
 /** A copy of the repo's core and definition in its own git repository, so a planted file never touches the real checkout. */
 beforeEach(() => {
   dir = tmpPath();
-  for (const name of COPY) if (existsSync(join(ROOT, name))) cpSync(join(ROOT, name), join(dir, name), { recursive: true, filter: (src) => !src.startsWith(join(ROOT, "deploy", "data")) });
-  symlinkSync(join(ROOT, "node_modules"), join(dir, "node_modules"));
+  for (const name of COPY) if (existsSync(join(REPO, name))) cpSync(join(REPO, name), join(dir, name), { recursive: true, filter: (src) => !SKIP.some((s) => src.startsWith(s)) });
+  symlinkSync(join(REPO, "node_modules"), join(dir, "node_modules"));
   spawnSync("git", ["init", "--quiet"], { cwd: dir });
 });
 
@@ -26,9 +28,11 @@ function check(): { status: number | null; stdout: string; stderr: string } {
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
+/** Write `text` to `file`, a path below apps/backend/src unless it names its own place in the repo. */
 function plant(file: string, text: string): void {
-  mkdirSync(join(dir, "src"), { recursive: true });
-  writeFileSync(join(dir, "src", file), text);
+  const path = file.includes("/") ? join(dir, file) : join(dir, "apps", "backend", "src", file);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
 }
 
 describe("check-core.sh", () => {
@@ -43,8 +47,22 @@ describe("check-core.sh", () => {
     plant("planted.ts", 'export const owner = "prumod";\n');
     const r = check();
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain("src/planted.ts:1:");
+    expect(r.stderr).toContain("apps/backend/src/planted.ts:1:");
     expect(r.stderr).toContain("move it to the definition");
+  });
+
+  test.each(["apps/browser/src/planted.ts", "packages/api/src/planted.ts"])("fails on an organization name planted in %s", (file) => {
+    plant(file, 'export const owner = "prumod";\n');
+    const r = check();
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(`${file}:1:`);
+  });
+
+  test.each(["apps/browser/src/env.ts", "packages/api/src/env.ts"])("fails on a read of a variable outside the allowed list in %s", (file) => {
+    plant(file, "export const a = process.env.FACTORY_LOG_LEVEL;\n");
+    const r = check();
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(`${file}:1:`);
   });
 
   test.each([
@@ -56,7 +74,7 @@ describe("check-core.sh", () => {
     plant("env.ts", text);
     const r = check();
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain("src/env.ts:1:");
+    expect(r.stderr).toContain("apps/backend/src/env.ts:1:");
   });
 
   test("allows the deployment variables", () => {

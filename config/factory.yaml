@@ -3,7 +3,7 @@
 # Denver Technologies, Inc.; see LICENSES/warp-factory-examples.txt) with the
 # substitutions its README lists: repository, alias, routing label, assignees,
 # runner image and agentDefaults.model. Our engine (SuperPlane + OpenSandbox)
-# runs it. Validated by scripts/validate.sh against schemas/factory.schema.json.
+# runs it. Validated by scripts/validate.sh against apps/backend/schemas/factory.schema.json.
 schemaVersion: v1alpha1
 name: github-assigned-issue
 description: >-

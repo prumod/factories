@@ -1,8 +1,8 @@
 import { existsSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** The core directory: the closest parent of this module that holds package.json (src/ or dist/src/ below it). */
+/** The core directory (apps/backend): the closest parent of this module that holds package.json (src/ or dist/src/ below it). */
 export function findCoreDir(): string {
   let dir = dirname(fileURLToPath(import.meta.url));
   for (;;) {
@@ -11,6 +11,11 @@ export function findCoreDir(): string {
     if (parent === dir) throw new Error("cannot find the core directory (no package.json above this module)");
     dir = parent;
   }
+}
+
+/** The repo root (the bun workspace root) of a core directory: the core is apps/backend below it. */
+export function repoRoot(coreDir: string = findCoreDir()): string {
+  return resolve(coreDir, "..", "..");
 }
 
 export function isDir(path: string): boolean {

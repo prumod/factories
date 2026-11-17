@@ -1,27 +1,17 @@
 /** Redaction of secret values from everything the factory stores or posts. */
-import { readFileSync, existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
+
+import { repoRoot } from "./paths.js";
 
 export const REDACTED = "[REDACTED]";
 
 const REDACTION_POLICY = "policies/redaction.yaml";
 
-/** The core's home: FACTORY_HOME, else the nearest ancestor of this file that holds package.json. */
-function coreHome(): string {
-  if (process.env.FACTORY_HOME) return process.env.FACTORY_HOME;
-  let dir = import.meta.dirname;
-  while (!existsSync(join(dir, "package.json"))) {
-    const parent = dirname(dir);
-    if (parent === dir) throw new Error("cannot find the factory home (no package.json above src/)");
-    dir = parent;
-  }
-  return dir;
-}
-
-/** The definition directory: FACTORY_DEFINITION_DIR, else config/ in the core's home. */
+/** The definition directory: FACTORY_DEFINITION_DIR, else config/ in the repo root. */
 function definitionDir(): string {
-  return process.env.FACTORY_DEFINITION_DIR || join(coreHome(), "config");
+  return process.env.FACTORY_DEFINITION_DIR || join(repoRoot(), "config");
 }
 
 // Python's str.isspace() characters, as the content of a regex character class.

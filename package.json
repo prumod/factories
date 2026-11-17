@@ -2,33 +2,19 @@
   "name": "factory",
   "private": true,
   "type": "module",
-  "description": "The generic factory core: state machine, step handlers, runners and intake.",
+  "description": "The factory: bun workspaces. apps/ holds the deployable apps (apps/backend: the generic core); packages/ holds code more than one app uses.",
   "packageManager": "bun@1.4.4",
   "engines": {
     "node": ">=22",
     "bun": ">=1.4"
   },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.definition.json",
-    "test": "vitest run"
-  },
-  "devDependencies": {
-    "@types/node": "22.10.2",
-    "@types/pg": "8.11.10",
-    "typescript": "5.6.3",
-    "vitest": "2.1.8"
-  },
-  "dependencies": {
-    "@octokit/auth-app": "8.3.1",
-    "ajv": "8.17.1",
-    "ajv-formats": "3.0.1",
-    "esbuild": "0.21.5",
-    "pg": "8.13.1",
-    "yaml": "2.6.1"
-  },
-  "imports": {
-    "#jsx/jsx-runtime": "./dist/src/jsx-runtime.js",
-    "#jsx/jsx-dev-runtime": "./dist/src/jsx-dev-runtime.js"
+    "build": "bun run --cwd apps/backend build",
+    "typecheck": "bun run --cwd apps/backend typecheck",
+    "test": "bun run --cwd apps/backend test"
   }
 }
