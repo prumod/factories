@@ -4,6 +4,7 @@
 # git, curl) mounted read-only at /opt/factory-tools (docker/bundle-tools.sh).
 # Node here is the factory's own runtime: the core, Claude Code and Playwright. Bun is the
 # package manager only: it installs the dependencies and runs the build script.
+# Keep in step with "packageManager" in package.json (CI reads the version from there).
 ARG BUN_VERSION=1.4.4
 FROM oven/bun:${BUN_VERSION}-slim AS bun
 
