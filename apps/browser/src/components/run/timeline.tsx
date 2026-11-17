@@ -9,7 +9,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react
 import { ScrollArea, ScrollAreaContent, ScrollAreaScrollbar, ScrollAreaThumb, ScrollAreaViewport } from "@ui-sdk/react/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { scaleUtc } from "d3-scale";
-import { ChevronRight, GitCommitHorizontal, GitPullRequest, Hourglass } from "lucide-react";
+import { ChevronRight, CircleX, GitCommitHorizontal, GitPullRequest, Hourglass } from "lucide-react";
 import { createContext, useContext, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 
 import { phaseLook, TRY_RESULT_WORDS, tryLook, type PhaseLook } from "@/components/run/phases";
@@ -102,6 +102,7 @@ function Bar({
   to,
   look,
   wait,
+  failed,
   tooltip,
   id,
   current,
@@ -112,6 +113,8 @@ function Bar({
   to: string | null;
   look: Pick<PhaseLook, "bar">;
   wait: boolean;
+  /** A failed try or a rejecting verdict: marked by an icon as well as its colour. */
+  failed?: boolean;
   tooltip: ReactNode;
   id?: string;
   /** For a bar that selects something: whether it is the selected one. */
@@ -156,6 +159,7 @@ function Bar({
         <span className={cn("absolute inset-y-0 flex items-center whitespace-nowrap", inside ? "left-0 px-1" : "left-full pl-1.5 text-muted-foreground")}>
           <span ref={content} className="flex items-center gap-1">
             {wait && <Hourglass aria-hidden className="size-3 shrink-0" />}
+            {failed && <CircleX aria-hidden className="size-3 shrink-0" />}
             <span>{text}</span>{" "}
           </span>
         </span>
@@ -186,6 +190,7 @@ function AgentLaneRow({ lane, look, selected, onSelect }: { lane: AgentLane; loo
               from={t.startedAt}
               to={t.endedAt}
               look={tryLook(look, t.result)}
+              failed={t.result === "failed" || t.result === "rejected"}
               wait={false}
               id={tryBarId(t.id)}
               current={t.id === selected}

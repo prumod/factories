@@ -14,7 +14,7 @@ const LOOKS: Record<string, PhaseLook> = {
   PLAN: { label: "Plan", bar: "bg-violet-400/15 border-violet-400/40 text-violet-200" },
   AWAIT_PLAN_APPROVAL: { label: "Plan approval", bar: "bg-amber-400/15 border-amber-400/40 text-amber-200" },
   IMPLEMENT: { label: "Implement", bar: "bg-teal-400/15 border-teal-400/40 text-teal-200" },
-  VERIFY: { label: "Verify", bar: "bg-rose-400/15 border-rose-400/40 text-rose-200" },
+  VERIFY: { label: "Verify", bar: "bg-indigo-400/15 border-indigo-400/40 text-indigo-200" },
   OPEN_PR: { label: "Open PR", bar: "bg-emerald-400/15 border-emerald-400/40 text-emerald-200" },
 };
 
@@ -28,7 +28,7 @@ const BY_KIND: Record<PhaseKind, string> = {
 export const phaseLook = ({ state, kind }: Pick<TimelinePhase, "state" | "kind">): PhaseLook => LOOKS[state] ?? { label: state, bar: BY_KIND[kind] };
 
 /** A failed try and a rejecting verdict look alike: both are where the run went wrong. */
-const FAILURE = "bg-red-500/25 border-red-400/60 text-red-100";
+const FAILURE = "bg-red-600/50 border-red-400 text-red-50";
 /** A try the engine stopped: neither work done nor a failure. */
 const INTERRUPTED = "bg-zinc-400/10 border-zinc-400/30 border-dashed text-zinc-400";
 
