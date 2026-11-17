@@ -15,7 +15,7 @@ import { basename, dirname, join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
 
 import type { Run } from "./db.js";
-import { codepointCompare, findCoreDir, globStar, isDir, isFile, repoRoot } from "./paths.js";
+import { codepointCompare, defaultDefinitionDir, findCoreDir, globStar, isDir, isFile, repoRoot } from "./paths.js";
 import { render } from "./template.js";
 import { loadHandlers, type EventData, type EventName, type Handler } from "./templates.js";
 
@@ -25,7 +25,7 @@ export type Dict = Record<string, any>;
 // factory definition (factory.yaml, agents/, automations/, runners/, skills/, policies/, messages/, prompts/)
 // lives in FACTORY_DEFINITION_DIR, by default config/ in the repo root.
 export const HOME: string = process.env.FACTORY_HOME ?? findCoreDir();
-export const DEFINITION_DIR: string = process.env.FACTORY_DEFINITION_DIR || join(repoRoot(), "config");
+export const DEFINITION_DIR: string = defaultDefinitionDir();
 export const DATA_DIR: string = process.env.FACTORY_DATA_DIR ?? "/var/lib/factory";
 
 export const DEFINITION_FILES = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "prompts"];

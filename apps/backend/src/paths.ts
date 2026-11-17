@@ -13,9 +13,20 @@ export function findCoreDir(): string {
   }
 }
 
-/** The repo root (the bun workspace root) of a core directory: the core is apps/backend below it. */
-export function repoRoot(coreDir: string = findCoreDir()): string {
-  return resolve(coreDir, "..", "..");
+/** The repo root: the closest parent of the core directory (FACTORY_HOME, else findCoreDir()) that holds the workspace's bun.lock. */
+export function repoRoot(coreDir: string = process.env.FACTORY_HOME ?? findCoreDir()): string {
+  let dir = resolve(coreDir);
+  for (;;) {
+    if (existsSync(join(dir, "bun.lock"))) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) throw new Error(`cannot find the repo root (no bun.lock above ${coreDir})`);
+    dir = parent;
+  }
+}
+
+/** The definition directory: FACTORY_DEFINITION_DIR, else config/ in the repo root. */
+export function defaultDefinitionDir(): string {
+  return process.env.FACTORY_DEFINITION_DIR || join(repoRoot(), "config");
 }
 
 export function isDir(path: string): boolean {

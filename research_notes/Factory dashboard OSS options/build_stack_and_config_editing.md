@@ -60,8 +60,8 @@ Notes on the matrix:
 #### Repo facts (observed)
 
 - Postgres is already in the stack: `postgres:17.5` at [deploy/docker-compose.yml:41](../../deploy/docker-compose.yml). A dashboard can reuse it with a read-only role.
-- Validator: [scripts/validate.sh:26](../../scripts/validate.sh) runs `dist/src/validate.js` on the definition directory. It needs Node 22.
-- 12 JSON Schemas are in `schemas/` (agent, automation, factory, policy, runner, skill, ticket, run-record, and the triage, plan, implement and verify results).
+- Validator: [scripts/validate.sh:26](../../scripts/validate.sh) runs `apps/backend/dist/src/validate.js` on the definition directory. It needs Node 22.
+- 12 JSON Schemas are in `apps/backend/schemas/` (agent, automation, factory, policy, runner, skill, ticket, run-record, and the triage, plan, implement and verify results).
 - `config/` holds `agents/` (foreman, implementer, reviewer), `automations/issue-assigned`, 9 files in `messages/`, 4 in `prompts/`, 3 in `policies/`, 1 runner, and 4 skill folders.
 - A recent commit mentions a fine-grained GitHub token (commit `1735638`, "Read CI from Actions workflow runs so a fine-grained token works"). This shows the factory already uses one.
 
@@ -126,7 +126,7 @@ Use the pull request pattern. The dashboard edits a branch, runs `scripts/valida
 
 ### Gaps
 - Does the factory reload its definition after a merge, or does it need a restart? Check `docs/running.md` before designing the merge step.
-- Not checked: rjsf JSON Schema draft support. Test it by reading the `$schema` line in `schemas/*.json`.
+- Not checked: rjsf JSON Schema draft support. Test it by reading the `$schema` line in `apps/backend/schemas/*.json`.
 - Not checked: licences and features of monaco-yaml, CodeMirror, JSON Forms, uniforms, and TinaCMS. Octokit licence also not checked.
 - Decap's validation depth was not checked. It is probably widget-level, not JSON Schema (inference).
 

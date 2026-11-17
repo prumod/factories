@@ -44,7 +44,7 @@ COPY package.json bun.lock /app/
 COPY apps/backend/package.json apps/backend/tsconfig.json /app/apps/backend/
 RUN bun install --frozen-lockfile
 COPY apps/backend/src /app/apps/backend/src
-RUN bun run build && rm -rf node_modules apps/backend/node_modules \
+RUN bun run build && rm -rf node_modules apps/*/node_modules \
  && bun install --frozen-lockfile --production && bun pm cache rm
 COPY apps/backend/schemas /app/apps/backend/schemas
 COPY deploy/init.sh /app/deploy/init.sh
