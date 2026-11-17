@@ -138,3 +138,29 @@ test("a phase still going grows up to now", async ({ page }) => {
   const bar = (await triage.boundingBox())!;
   expect(bar.x + bar.width).toBeCloseTo(lane.x + lane.width, 0);
 });
+
+test("phases the run never entered have no row, and a phase entered twice keeps one row", async ({ page }) => {
+  const start = ago(3 * HOUR);
+  const id = await seed.add({
+    number: 121,
+    title: "Clarify the export format",
+    startedAt: start,
+    history: [
+      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "NEEDS_INFO", at: after(start, 2 * MIN), reason: "which format?" },
+      { state: "TRIAGE", at: after(start, 30 * MIN), reason: "the author answered" },
+      { state: "PLAN", at: after(start, 32 * MIN) },
+      { state: "IMPLEMENT", at: after(start, 40 * MIN), attempt: 1 },
+      { state: "VERIFY", at: after(start, 60 * MIN) },
+      { state: "IMPLEMENT", at: after(start, 70 * MIN), reason: "fix attempt 1: tests fail", attempt: 2 },
+    ],
+  });
+
+  await openFromRunsList(page, "Clarify the export format", id);
+
+  await expect(phases(page)).toHaveText([/^Queued/, /^Triage/, /^Needs info/, /^Plan/, /^Implement/, /^Verify/]);
+  await expect(page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Plan approval" })).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Open PR" })).toHaveCount(0);
+  await expect(phases(page).nth(1).getByRole("button")).toHaveCount(2);
+  await expect(phases(page).nth(4).getByRole("button")).toHaveCount(2);
+});
