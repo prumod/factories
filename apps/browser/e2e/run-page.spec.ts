@@ -80,3 +80,61 @@ test("a run still going has a growing duration, no reason and no PR link yet", a
   const before = await header.getByLabel("Total duration").textContent();
   await expect(header.getByLabel("Total duration")).not.toHaveText(before!, { timeout: 5_000 });
 });
+
+const phases = (page: Page) => page.getByRole("list", { name: "Phases" }).getByRole("listitem");
+const bars = (page: Page) => page.getByRole("list", { name: "Phases" }).getByRole("button");
+
+test("a run's phases show in pipeline order, each bar starting where the previous ended, labelled with its duration", async ({ page }) => {
+  const start = ago(2 * HOUR);
+  const moves = [
+    { state: "TRIAGE", at: after(start, 1 * MIN), reason: "labelled issue" },
+    { state: "PLAN", at: after(start, 3 * MIN), reason: "triage accepted" },
+    { state: "AWAIT_PLAN_APPROVAL", at: after(start, 10 * MIN), reason: "high risk plan" },
+    { state: "IMPLEMENT", at: after(start, 40 * MIN), reason: "plan approved", attempt: 1 },
+  ];
+  const id = await seed.add({ number: 111, title: "Rework the cache", startedAt: start, history: moves });
+
+  await openFromRunsList(page, "Rework the cache", id);
+
+  // Queued is the time between the issue's arrival (RECEIVED) and triage.
+  await expect(phases(page)).toHaveText([/^Queued/, /^Triage/, /^Plan(?! approval)/, /^Plan approval/, /^Implement/]);
+  await expect(phases(page).nth(0)).toContainText("1m 0s");
+  await expect(phases(page).nth(1)).toContainText("2m 0s");
+  await expect(phases(page).nth(2)).toContainText("7m 0s");
+  await expect(phases(page).nth(3)).toContainText("30m 0s");
+  await expect(phases(page).nth(4)).toContainText(/1h 2\dm/);
+
+  // Each bar spans its stay: from the run_states row that entered it to the next one.
+  await expect(bars(page)).toHaveCount(5);
+  const starts = [start, ...moves.map((m) => m.at)];
+  for (const [i, at] of starts.entries()) {
+    await expect(bars(page).nth(i)).toHaveAttribute("data-start", at.toISOString());
+    if (i + 1 < starts.length) await expect(bars(page).nth(i)).toHaveAttribute("data-end", starts[i + 1]!.toISOString());
+  }
+  await expect(bars(page).nth(4)).not.toHaveAttribute("data-end");
+
+  // On screen, each bar starts where the previous one ended.
+  const boxes = await Promise.all([0, 1, 2, 3, 4].map(async (i) => (await bars(page).nth(i).boundingBox())!));
+  for (let i = 1; i < boxes.length; i++) {
+    expect(boxes[i]!.x, `bar ${i} starts where bar ${i - 1} ends`).toBeCloseTo(boxes[i - 1]!.x + boxes[i - 1]!.width, 0);
+    expect(boxes[i]!.x).toBeGreaterThan(boxes[i - 1]!.x);
+  }
+  // The longest stay is the widest bar: lengths follow durations.
+  expect(boxes[3]!.width).toBeGreaterThan(boxes[2]!.width * 3);
+});
+
+test("a phase still going grows up to now", async ({ page }) => {
+  const start = ago(10 * MIN);
+  const id = await seed.add({ number: 112, title: "Speed up the build", startedAt: start, history: [{ state: "TRIAGE", at: after(start, 5 * MIN) }] });
+  await openFromRunsList(page, "Speed up the build", id);
+
+  const triage = bars(page).nth(1);
+  const label = phases(page).nth(1);
+  await expect(label).toContainText(/5m \d+s/);
+  const text = await label.textContent();
+  await expect(label).not.toHaveText(text!, { timeout: 5_000 });
+  // The axis ends at now, and the running bar reaches it.
+  const lane = (await page.getByRole("list", { name: "Phases" }).getByTestId("lane").nth(1).boundingBox())!;
+  const bar = (await triage.boundingBox())!;
+  expect(bar.x + bar.width).toBeCloseTo(lane.x + lane.width, 0);
+});

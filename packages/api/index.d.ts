@@ -64,6 +64,28 @@ export interface RunDetail extends RunSummary {
   } | null;
   /** Why a REJECTED or ESCALATED run ended; null for any other state. */
   reason: string | null;
+  /** One entry per phase (state of the machine) the run entered, in pipeline order. */
+  phases: TimelinePhase[];
+}
+
+/** A phase of the run's timeline: a state the run entered, and each time it stayed there. */
+export interface TimelinePhase {
+  /** The state of the machine, e.g. PLAN. */
+  state: string;
+  /** Oldest first. */
+  stays: PhaseStay[];
+}
+
+/** One stay in a phase: from the move into it to the next move (consecutive run_states rows). */
+export interface PhaseStay {
+  /** ISO 8601. */
+  startedAt: string;
+  /** ISO 8601; null while the run is still there. */
+  endedAt: string | null;
+  /** Why the run moved into the phase, as the engine recorded it. */
+  reason: string | null;
+  /** The step's try this move started, when the engine recorded one. */
+  attempt: number | null;
 }
 
 /** The body of every error response. */

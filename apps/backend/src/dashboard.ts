@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { CurrentUser, FactorySummary, RunDetail, RunList, RunStateClass, RunSummary } from "@factory/api";
+import type { CurrentUser, FactorySummary, PhaseStay, RunDetail, RunList, RunStateClass, RunSummary, TimelinePhase } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -19,7 +19,7 @@ import type { CookieOptions } from "hono/utils/cookie";
 import { listen } from "./api.js";
 import type { Config } from "./config.js";
 import type { Db, Run, RunState } from "./db.js";
-import { runPhase, TERMINAL } from "./engine.js";
+import { PIPELINE, runPhase, TERMINAL } from "./engine.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
 import { getLogger } from "./log.js";
 import { repoRoot } from "./paths.js";
@@ -217,16 +217,35 @@ function summary(run: Run): RunSummary {
   };
 }
 
+/**
+ * The timeline's phases from the run's run_states rows: each row starts a stay that lasts until the
+ * next row, or until `endedAt` (null: still there) for the last. A terminal state is no stay.
+ */
+function timelinePhases(states: RunState[], endedAt: string | null): TimelinePhase[] {
+  const stays = new Map<string, PhaseStay[]>();
+  states.forEach((s, i) => {
+    if (TERMINAL.includes(s.state)) return;
+    const next = states[i + 1];
+    const stay = { startedAt: s.at.toISOString(), endedAt: next ? next.at.toISOString() : endedAt, reason: s.reason, attempt: s.attempt };
+    stays.set(s.state, [...(stays.get(s.state) ?? []), stay]);
+  });
+  // A state the pipeline does not know goes last.
+  const order = (state: string) => (PIPELINE.includes(state) ? PIPELINE.indexOf(state) : PIPELINE.length);
+  return [...stays].sort(([a], [b]) => order(a) - order(b)).map(([state, s]) => ({ state, stays: s }));
+}
+
 /** A run's page: its summary, where its work lives on GitHub, and why it ended. */
 function detail(run: Run, states: RunState[]): RunDetail {
   const ticket = run.ticket as { repo: string; url: string };
   const last = states.at(-1);
+  const s = summary(run);
   return {
-    ...summary(run),
+    ...s,
     repo: ticket.repo,
     // On the GitHub the issue lives on.
     branch: run.branch ? { name: run.branch, url: `${new URL(ticket.url).origin}/${ticket.repo}/tree/${run.branch}` } : null,
     reason: TERMINAL.includes(run.state) && last?.state === run.state ? last.reason : null,
+    phases: timelinePhases(states, s.endedAt),
   };
 }
 
