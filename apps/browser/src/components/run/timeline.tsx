@@ -4,13 +4,14 @@
  * Every row is a Lane (label column + time lane) and every stay a Bar, so later lanes (agents, the
  * workspace) can sit under a phase's group row with the same frame and bars.
  */
-import type { RunDetail, RunEnd, RunStateClass, TimelinePhase } from "@factory/api";
+import type { AgentLane, RunDetail, RunEnd, RunStateClass, TimelinePhase } from "@factory/api";
 import { scaleUtc } from "d3-scale";
-import { Hourglass } from "lucide-react";
+import { ChevronRight, Hourglass } from "lucide-react";
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
-import { phaseLook, type PhaseLook } from "@/components/run/phases";
+import { phaseLook, TRY_RESULT_WORDS, tryLook, type PhaseLook } from "@/components/run/phases";
 import { RUN_STATE_CLASSES } from "@/components/run-state";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { duration } from "@/lib/format";
@@ -84,10 +85,10 @@ function Lane({ label, children }: { label: ReactNode; children: ReactNode }) {
 
 function LaneLabel({ title, code, className }: { title: string; code: string; className?: string }) {
   return (
-    <>
-      <div className={cn("text-sm font-medium", className)}>{title}</div>
-      <div className="font-mono text-[11px] text-muted-foreground">{code}</div>
-    </>
+    <span className="block min-w-0">
+      <span className={cn("block truncate text-sm font-medium", className)}>{title}</span>
+      <span className="block truncate font-mono text-[11px] text-muted-foreground">{code}</span>
+    </span>
   );
 }
 
@@ -95,7 +96,7 @@ function LaneLabel({ title, code, className }: { title: string; code: string; cl
  * A stretch of time on a lane, from `from` to `to` (ISO 8601; null: still going, so up to now),
  * labelled with its duration: inside the bar when the label fits, right beside it when not.
  */
-function Bar({ name, from, to, look, wait, tooltip }: { name: string; from: string; to: string | null; look: PhaseLook; wait: boolean; tooltip: ReactNode }) {
+function Bar({ name, from, to, look, wait, tooltip }: { name: string; from: string; to: string | null; look: Pick<PhaseLook, "bar">; wait: boolean; tooltip: ReactNode }) {
   const { axis, now } = useTimeline();
   const start = Date.parse(from);
   const end = to ? Date.parse(to) : now;
@@ -144,29 +145,81 @@ function Bar({ name, from, to, look, wait, tooltip }: { name: string; from: stri
   );
 }
 
-/** A phase's group row. Today it holds the phase's own lane; the agents that worked in it will go under it. */
+/** An agent's sub-lane under its phase: one bar per try of its steps there. */
+function AgentLaneRow({ lane, look }: { lane: AgentLane; look: PhaseLook }) {
+  return (
+    <div role="group" aria-label={`${lane.agent}, ${lane.model ?? "model unknown"}`}>
+      <Lane label={<LaneLabel title={lane.agent} code={lane.model ?? "model unknown"} className="font-normal" />}>
+        {lane.tries.map((t, i) => {
+          const word = TRY_RESULT_WORDS[t.result];
+          return (
+            <Bar
+              key={t.id}
+              name={`${lane.agent} try ${i + 1}${word ? `, ${word}` : ""}`}
+              from={t.startedAt}
+              to={t.endedAt}
+              look={tryLook(look, t.result)}
+              wait={false}
+              tooltip={
+                <>
+                  <div className="mt-1 text-muted-foreground">{lane.model}</div>
+                  <div className="mt-1 text-muted-foreground">Status: {t.status}</div>
+                </>
+              }
+            />
+          );
+        })}
+      </Lane>
+    </div>
+  );
+}
+
+/** A phase's group row: the phase's own lane, which expands to one sub-lane per agent that worked in it. */
 function PhaseGroup({ phase }: { phase: TimelinePhase }) {
   const look = phaseLook(phase);
+  const [open, setOpen] = useState(false);
+  const title = <LaneLabel title={look.label} code={phase.state} />;
   return (
     <li aria-label={look.label}>
-      <Lane label={<LaneLabel title={look.label} code={phase.state} />}>
-        {phase.stays.map((stay) => (
-          <Bar
-            key={stay.startedAt}
-            name={look.label}
-            from={stay.startedAt}
-            to={stay.endedAt}
-            look={look}
-            wait={phase.kind === "wait"}
-            tooltip={
-              <>
-                {stay.reason && <div className="mt-1 text-muted-foreground">{stay.reason}</div>}
-                {stay.attempt !== null && <div className="mt-1 text-muted-foreground">Attempt {stay.attempt}</div>}
-              </>
-            }
-          />
-        ))}
-      </Lane>
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <Lane
+          label={
+            phase.agents.length > 0 ? (
+              <CollapsibleTrigger aria-label={`${look.label} agents`} className="-ml-1 flex w-full items-start gap-1 rounded text-left hover:bg-accent/50">
+                <ChevronRight aria-hidden className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
+                {title}
+              </CollapsibleTrigger>
+            ) : (
+              <span className="flex gap-1">
+                <span aria-hidden className="size-4 shrink-0" />
+                {title}
+              </span>
+            )
+          }
+        >
+          {phase.stays.map((stay) => (
+            <Bar
+              key={stay.startedAt}
+              name={look.label}
+              from={stay.startedAt}
+              to={stay.endedAt}
+              look={look}
+              wait={phase.kind === "wait"}
+              tooltip={
+                <>
+                  {stay.reason && <div className="mt-1 text-muted-foreground">{stay.reason}</div>}
+                  {stay.attempt !== null && <div className="mt-1 text-muted-foreground">Attempt {stay.attempt}</div>}
+                </>
+              }
+            />
+          ))}
+        </Lane>
+        <CollapsibleContent>
+          {phase.agents.map((lane) => (
+            <AgentLaneRow key={`${lane.agent} ${lane.model}`} lane={lane} look={look} />
+          ))}
+        </CollapsibleContent>
+      </Collapsible>
     </li>
   );
 }

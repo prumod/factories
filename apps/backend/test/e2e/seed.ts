@@ -3,6 +3,7 @@
  * backend's own PgDb, the way the engine writes them, with the timestamps the screen should show.
  * The suite's server never advances them (test/e2e/server.ts), so a test owns the state of its runs.
  */
+import { STATE_AGENT } from "../../src/config.js";
 import { PgDb } from "../../src/db.js";
 
 export const REPO = "example-org/example-repo";
@@ -16,6 +17,23 @@ export interface SeedMove {
   reason?: string;
   /** The step's try the move starts (the engine's `attempt`), when it records one. */
   attempt?: number;
+  /** The tries of the stay's step, in order (steps rows, try 1, 2...). */
+  tries?: SeedTry[];
+}
+
+/** One try of a step: a steps row, as the engine and the step handlers leave it. */
+export interface SeedTry {
+  /** pending, dispatched, running, succeeded, failed or interrupted. */
+  status: string;
+  startedAt: Date;
+  /** Unset while the try runs. */
+  finishedAt?: Date;
+  /** The step's result (plan, verdict, implement result), as stored. */
+  outcome?: Record<string, unknown>;
+  error?: string;
+  /** Defaults to the state's agent role (config.ts STATE_AGENT). */
+  role?: string;
+  model?: string;
 }
 
 export interface SeedRun {
@@ -79,6 +97,7 @@ export class Seed {
       if (move.state === "RECEIVED") continue;
       await this.db.transition(id, move.state, move.reason ?? null, move.attempt ?? null);
       await this.stampLatestState(id, move.at);
+      for (const [i, t] of (move.tries ?? []).entries()) await this.addTry(id, i + 1, t);
     }
     const pr = run.prUrl ? { url: run.prUrl, number: Number(run.prUrl.split("/").pop()), done: run.done ?? false } : {};
     await this.db.updateRun(id, { fix_attempts: run.fixAttempts ?? 0, pr, branch: run.branch ?? null });
@@ -94,6 +113,21 @@ export class Seed {
 
   async close(): Promise<void> {
     await this.db.close();
+  }
+
+  /** A try of the run's current step (the stay it just entered). */
+  private async addTry(id: string, tryNo: number, t: SeedTry): Promise<void> {
+    const run = (await this.db.getRun(id))!;
+    const role = t.role ?? STATE_AGENT[run.state]?.[1] ?? null;
+    const step = await this.db.createStep(run, role, t.model ?? "claude-sonnet-4-5", tryNo);
+    await this.db.updateStep(step.id, {
+      status: t.status,
+      created_at: t.startedAt,
+      started_at: t.startedAt,
+      finished_at: t.finishedAt ?? null,
+      outcome: t.outcome ?? null,
+      error: t.error ?? null,
+    });
   }
 
   /** Date the run's latest run_states row. */

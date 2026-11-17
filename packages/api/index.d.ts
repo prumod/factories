@@ -76,6 +76,42 @@ export interface TimelinePhase {
   kind: PhaseKind;
   /** Oldest first. */
   stays: PhaseStay[];
+  /** One sub-lane per agent (and model) that worked in the phase, by its first try. */
+  agents: AgentLane[];
+}
+
+/** An agent's sub-lane under a phase: every try of its steps there, from the steps table. */
+export interface AgentLane {
+  /** The agent's name in the loaded definition; the step's role when the definition has no agent for it. */
+  agent: string;
+  /** The model the steps ran on. */
+  model: string | null;
+  /** Oldest first. */
+  tries: AgentTry[];
+}
+
+/**
+ * How a try ended, as the timeline colours it: rejected is a VERIFY try whose verdict did not pass;
+ * interrupted is a try the engine stopped (restart, the run moved on).
+ */
+export type TryResult = "queued" | "running" | "succeeded" | "rejected" | "failed" | "interrupted";
+
+/** One try of a step (a steps row). Its stored text arrives redacted. */
+export interface AgentTry {
+  /** The step's id: the run page's `try` search parameter. */
+  id: string;
+  /** The try's number within its step (1 for the first, more after retries). */
+  try: number;
+  /** The step's status: pending, dispatched, running, succeeded, failed or interrupted. */
+  status: string;
+  result: TryResult;
+  /** ISO 8601: when it started, or when it was created if it has not started yet. */
+  startedAt: string;
+  /** ISO 8601; null while it runs. */
+  endedAt: string | null;
+  /** The step's result as stored: the plan, the verdict or the implement result. */
+  outcome: unknown;
+  error: string | null;
 }
 
 /** The terminal move that ended a run. */

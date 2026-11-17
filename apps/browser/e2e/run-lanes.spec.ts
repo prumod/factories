@@ -1,0 +1,116 @@
+/** The run page's agent sub-lanes, workspace lane and try panel (issue #24). */
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+import { Seed } from "../../backend/dist/test/e2e/seed.js";
+import { signInOnGitHub } from "./sign-in-helper";
+import { ALLOWED } from "./world";
+
+// The runs share one database: this file's tests take turns.
+test.describe.configure({ mode: "serial" });
+test.use({ timezoneId: "UTC", locale: "en-US" });
+
+const seed = new Seed();
+test.beforeEach(() => seed.reset());
+test.afterAll(() => seed.close());
+
+const MIN = 60 * 1000;
+const HOUR = 60 * MIN;
+const ago = (ms: number) => new Date(Date.now() - ms);
+const after = (from: Date, ms: number) => new Date(from.getTime() + ms);
+
+async function openRun(page: Page, id: string) {
+  await page.goto(`/runs/${id}`);
+  await signInOnGitHub(page, ALLOWED.login);
+  await expect(page.getByRole("region", { name: "Timeline" })).toBeVisible();
+}
+
+const phase = (page: Page, label: string) => page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: label, exact: true });
+const expand = (page: Page, label: string) => phase(page, label).getByRole("button", { name: `${label} agents` });
+const agentLane = (page: Page, label: string, agent: string) => phase(page, label).getByRole("group", { name: new RegExp(`^${agent}\\b`) });
+const tries = (lane: Locator, agent: string) => lane.getByRole("button", { name: new RegExp(`^${agent} try \\d`) });
+const fill = (bar: Locator) => bar.evaluate((el) => getComputedStyle(el).backgroundColor);
+
+/** A run where VERIFY rejected IMPLEMENT's first candidate, IMPLEMENT fixed it and VERIFY passed it. */
+function fixLoopRun(start: Date) {
+  return {
+    number: 201,
+    title: "Handle empty uploads",
+    startedAt: start,
+    branch: "factory/201-empty-uploads",
+    history: [
+      {
+        state: "TRIAGE",
+        at: after(start, 1 * MIN),
+        tries: [
+          // The first try crashed: a failed try.
+          { status: "failed", startedAt: after(start, 1 * MIN), finishedAt: after(start, 2 * MIN), error: "sandbox did not start" },
+          { status: "succeeded", startedAt: after(start, 2 * MIN), finishedAt: after(start, 3 * MIN), outcome: { decision: "accept", summary: "clear ask" } },
+        ],
+      },
+      {
+        state: "PLAN",
+        at: after(start, 3 * MIN),
+        tries: [{ status: "succeeded", startedAt: after(start, 3 * MIN), finishedAt: after(start, 9 * MIN), outcome: { summary: "guard the upload handler", risk: "low" } }],
+      },
+      {
+        state: "IMPLEMENT",
+        at: after(start, 10 * MIN),
+        attempt: 1,
+        tries: [{ status: "succeeded", startedAt: after(start, 10 * MIN), finishedAt: after(start, 28 * MIN), outcome: { ok: true, head_sha: "0123456789abcdef", reason: "guarded" } }],
+      },
+      {
+        state: "VERIFY",
+        at: after(start, 30 * MIN),
+        tries: [
+          { status: "succeeded", startedAt: after(start, 30 * MIN), finishedAt: after(start, 38 * MIN), model: "claude-opus-5-5", outcome: { verdict: "fail", summary: "the upload test fails" } },
+        ],
+      },
+      {
+        state: "IMPLEMENT",
+        at: after(start, 40 * MIN),
+        reason: "fix attempt 1: the upload test fails",
+        attempt: 2,
+        tries: [{ status: "succeeded", startedAt: after(start, 40 * MIN), finishedAt: after(start, 50 * MIN), outcome: { ok: true, head_sha: "fedcba9876543210", reason: "fixed the test" } }],
+      },
+      {
+        state: "VERIFY",
+        at: after(start, 52 * MIN),
+        tries: [{ status: "succeeded", startedAt: after(start, 52 * MIN), finishedAt: after(start, 58 * MIN), model: "claude-opus-5-5", outcome: { verdict: "pass", summary: "all checks pass" } }],
+      },
+      { state: "OPEN_PR", at: after(start, 60 * MIN) },
+    ],
+  };
+}
+
+test("a run where VERIFY rejected IMPLEMENT once shows both tries of each, in order, the rejection coloured as a failure", async ({ page }) => {
+  const id = await seed.add(fixLoopRun(ago(2 * HOUR)));
+  await openRun(page, id);
+
+  await expand(page, "Implement").click();
+  await expand(page, "Verify").click();
+  await expand(page, "Triage").click();
+
+  // Each sub-lane names its agent (from the definition) and the model the step ran on.
+  const implementer = agentLane(page, "Implement", "implementer");
+  const reviewer = agentLane(page, "Verify", "reviewer");
+  await expect(implementer).toContainText("claude-sonnet-4-5");
+  await expect(reviewer).toContainText("claude-opus-5-5");
+  await expect(tries(implementer, "implementer")).toHaveCount(2);
+  await expect(tries(reviewer, "reviewer")).toHaveCount(2);
+
+  // IMPLEMENT, VERIFY (rejected), IMPLEMENT, VERIFY: each try ends before the next one starts.
+  const order = [tries(implementer, "implementer").nth(0), tries(reviewer, "reviewer").nth(0), tries(implementer, "implementer").nth(1), tries(reviewer, "reviewer").nth(1)];
+  const boxes = await Promise.all(order.map(async (b) => (await b.boundingBox())!));
+  for (let i = 1; i < boxes.length; i++) expect(boxes[i]!.x, `try ${i} starts after try ${i - 1} ends`).toBeGreaterThanOrEqual(boxes[i - 1]!.x + boxes[i - 1]!.width - 1);
+
+  const rejected = tries(reviewer, "reviewer").nth(0);
+  await expect(rejected).toHaveAccessibleName(/rejected/);
+  await expect(tries(reviewer, "reviewer").nth(1)).not.toHaveAccessibleName(/rejected|failed/);
+
+  // The rejection has the colour of a failed try, which no successful try has.
+  const failed = tries(agentLane(page, "Triage", "foreman"), "foreman").nth(0);
+  await expect(failed).toHaveAccessibleName(/failed/);
+  const failure = await fill(failed);
+  expect(await fill(rejected)).toBe(failure);
+  for (const ok of [order[0]!, order[2]!, order[3]!, tries(agentLane(page, "Triage", "foreman"), "foreman").nth(1)]) expect(await fill(ok)).not.toBe(failure);
+});
