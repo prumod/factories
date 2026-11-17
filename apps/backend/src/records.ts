@@ -1,6 +1,6 @@
 /** Run records: the JSON that scripts/run-record.sh prints (schemas/run-record.schema.json). */
 
-import { AGENT_STATES, TERMINAL, WAIT_STATES } from "./engine.js";
+import { runPhase } from "./engine.js";
 
 type Instant = Date | string | null;
 type Json = unknown;
@@ -88,16 +88,7 @@ export async function build(run: RunRow, store: RecordStore, cfg?: AgentLookup |
     evidence.push(...(s.evidence || []));
   }
   const pr = run.pr || {};
-  let status: string;
-  if (TERMINAL.includes(run.state) || (run.state === "OPEN_PR" && pr.done)) {
-    status = "done";
-  } else if (WAIT_STATES.includes(run.state)) {
-    status = "waiting";
-  } else if (run.state === "RECEIVED") {
-    status = "queued";
-  } else {
-    status = AGENT_STATES.includes(run.state) || run.state === "OPEN_PR" ? "active" : "waiting";
-  }
+  const status = runPhase(run);
   const states = await store.states(run.id);
   const notifications = await store.effectsForRun(run.id, "notification");
   return {

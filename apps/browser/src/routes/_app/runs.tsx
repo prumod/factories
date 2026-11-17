@@ -1,7 +1,7 @@
 /** The Runs list, laid out like Warp's Activity page: one row per run, newest first, refreshed by polling. */
 import type { RunStateClass, RunSummary } from "@factory/api";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import { Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/page-header";
 import { RUN_STATE_CLASSES, RunStateBadge } from "@/components/run-state";
 import { api } from "@/lib/api";
 import { duration, startTime } from "@/lib/format";
+import { runPage } from "@/lib/paths";
 
 /** ?state= : show only runs of one class of state. Anything else shows every run. */
 const isClass = (v: unknown): v is RunStateClass => typeof v === "string" && v in RUN_STATE_CLASSES;
@@ -22,7 +23,7 @@ export const Route = createFileRoute("/_app/runs")({
 /** How often the screen asks for the runs again. */
 const POLL_MS = 3_000;
 
-const col = createColumnHelper<RunSummary>();
+const column = createColumnHelper<RunSummary>();
 
 /** The current time, refreshed each second, so the duration of a run that goes on keeps growing. */
 function useNow(): number {
@@ -35,38 +36,38 @@ function useNow(): number {
 }
 
 const columns = [
-  col.display({
+  column.display({
     id: "issue",
     header: "Issue",
     cell: ({ row: { original: r } }) => (
       <div className="min-w-0">
-        <a href={`/runs/${r.id}`} className="block truncate font-medium hover:underline">
+        <Link {...runPage(r.id)} className="block truncate font-medium hover:underline">
           {r.issue.title}
-        </a>
+        </Link>
         <div className="flex gap-3 text-xs text-muted-foreground">
           <a href={r.issue.url} target="_blank" rel="noreferrer" aria-label={`Issue #${r.issue.number}`} className="hover:text-foreground hover:underline">
             #{r.issue.number}
           </a>
           {r.fixAttempts > 0 && <span>{r.fixAttempts === 1 ? "1 fix attempt" : `${r.fixAttempts} fix attempts`}</span>}
-          {r.prUrl && (
-            <a href={r.prUrl} target="_blank" rel="noreferrer" aria-label={`PR #${r.prNumber}`} className="hover:text-foreground hover:underline">
-              PR #{r.prNumber}
+          {r.pr && (
+            <a href={r.pr.url} target="_blank" rel="noreferrer" aria-label={`PR #${r.pr.number}`} className="hover:text-foreground hover:underline">
+              PR #{r.pr.number}
             </a>
           )}
         </div>
       </div>
     ),
   }),
-  col.accessor("state", { header: "State", cell: ({ row: { original: r } }) => <RunStateBadge stateClass={r.stateClass} state={r.state} /> }),
-  col.accessor("startedAt", {
+  column.accessor("state", { header: "State", cell: ({ row: { original: r } }) => <RunStateBadge stateClass={r.stateClass} state={r.state} /> }),
+  column.accessor("startedAt", {
     header: "Started",
-    cell: (c) => (
-      <time dateTime={c.getValue()} className="text-muted-foreground">
-        {startTime(c.getValue())}
+    cell: (cell) => (
+      <time dateTime={cell.getValue()} className="text-muted-foreground">
+        {startTime(cell.getValue())}
       </time>
     ),
   }),
-  col.display({
+  column.display({
     id: "duration",
     header: "Duration",
     cell: ({ row: { original: r } }) => <Duration run={r} />,
@@ -97,9 +98,9 @@ function Runs() {
           className="mb-3 h-8 rounded-md border bg-card px-2 text-sm"
         >
           <option value="">All states</option>
-          {(Object.keys(RUN_STATE_CLASSES) as RunStateClass[]).map((c) => (
-            <option key={c} value={c}>
-              {RUN_STATE_CLASSES[c].label}
+          {(Object.keys(RUN_STATE_CLASSES) as RunStateClass[]).map((stateClass) => (
+            <option key={stateClass} value={stateClass}>
+              {RUN_STATE_CLASSES[stateClass].label}
             </option>
           ))}
         </select>
@@ -131,7 +132,7 @@ function Runs() {
                 className="cursor-pointer border-t hover:bg-accent/40"
                 // The run page is the next screen; until it exists the splat route answers. Links inside the row keep their own target.
                 onClick={(e) => {
-                  if (!(e.target as HTMLElement).closest("a")) window.location.assign(`/runs/${row.original.id}`);
+                  if (!(e.target as HTMLElement).closest("a")) void navigate(runPage(row.original.id));
                 }}
               >
                 {row.getVisibleCells().map((cell) => (

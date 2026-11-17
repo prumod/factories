@@ -26,6 +26,19 @@ export const STEP_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "V
 export const AGENT_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY"];
 export const WAIT_STATES: readonly string[] = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
 export const TERMINAL: readonly string[] = ["REJECTED", "ESCALATED"];
+
+/**
+ * Where a run is in its life: not started (queued), being worked on (active), waiting on a human,
+ * or over (done: REJECTED, ESCALATED, or OPEN_PR with its PR finished).
+ */
+export type RunPhase = "queued" | "active" | "waiting" | "done";
+
+export function runPhase(run: { state: string; pr: { done?: boolean } | null }): RunPhase {
+  if (TERMINAL.includes(run.state) || (run.state === "OPEN_PR" && run.pr?.done)) return "done";
+  if (WAIT_STATES.includes(run.state)) return "waiting";
+  if (run.state === "RECEIVED") return "queued";
+  return AGENT_STATES.includes(run.state) || run.state === "OPEN_PR" ? "active" : "waiting";
+}
 export const DISPATCH_GRACE_MS = 4 * 60 * 1000;
 export const MAX_DISPATCHES = 3;
 export const TICK_INTERVAL_MS = 5000;

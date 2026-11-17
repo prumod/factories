@@ -19,7 +19,7 @@ import type { CookieOptions } from "hono/utils/cookie";
 import { listen } from "./api.js";
 import type { Config } from "./config.js";
 import type { Db, Run } from "./db.js";
-import { TERMINAL, WAIT_STATES } from "./engine.js";
+import { runPhase, TERMINAL } from "./engine.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
 import { getLogger } from "./log.js";
 import { repoRoot } from "./paths.js";
@@ -191,30 +191,29 @@ export function serveDashboard(settings: DashboardSettings, db: DashboardDb, por
 /** What the dashboard reads from the database. */
 export type DashboardDb = Pick<Db, "listRuns">;
 
-/** The group of states a run's state belongs to. */
+/** The group of states a run's state belongs to, in the words the Runs list shows. */
 export function stateClass(run: Pick<Run, "state" | "pr">): RunStateClass {
-  if (run.state === "REJECTED") return "rejected";
-  if (run.state === "ESCALATED") return "escalated";
-  if (WAIT_STATES.includes(run.state)) return "waiting";
-  if (run.state === "OPEN_PR" && run.pr?.done) return "succeeded";
-  return "running";
+  const phase = runPhase(run);
+  if (phase === "waiting") return "waiting";
+  if (phase !== "done") return "running";
+  return run.state === "REJECTED" ? "rejected" : run.state === "ESCALATED" ? "escalated" : "succeeded";
 }
 
 function summary(run: Run): RunSummary {
   const ticket = run.ticket as { number: number; title: string; url: string };
-  const cls = stateClass(run);
+  const klass = stateClass(run);
   // A rejected or escalated run ended when it entered that state; a succeeded one when its PR was last updated.
-  const endedAt = TERMINAL.includes(run.state) ? run.state_entered_at : cls === "succeeded" ? run.updated_at : null;
+  const endedAt = TERMINAL.includes(run.state) ? run.state_entered_at : klass === "succeeded" ? run.updated_at : null;
+  const pr = run.pr && typeof run.pr.url === "string" && typeof run.pr.number === "number" ? { url: run.pr.url, number: run.pr.number } : null;
   return {
     id: run.id,
     issue: { ref: run.issue_ref, number: ticket.number, title: ticket.title, url: ticket.url },
     state: run.state,
-    stateClass: cls,
+    stateClass: klass,
     startedAt: run.created_at.toISOString(),
     endedAt: endedAt?.toISOString() ?? null,
     fixAttempts: run.fix_attempts,
-    prUrl: typeof run.pr?.url === "string" ? run.pr.url : null,
-    prNumber: typeof run.pr?.number === "number" ? run.pr.number : null,
+    pr,
   };
 }
 

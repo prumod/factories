@@ -41,9 +41,11 @@ export interface RunSummary {
   /** How many times VERIFY sent the run back to IMPLEMENT. */
   fixAttempts: number;
   /** The PR on GitHub, once one is open. */
-  prUrl: string | null;
-  /** The PR's number in the target repository. */
-  prNumber: number | null;
+  pr: {
+    url: string;
+    /** The PR's number in the target repository. */
+    number: number;
+  } | null;
 }
 
 /** GET /api/dashboard/runs: every run, newest first. */

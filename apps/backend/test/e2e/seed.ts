@@ -22,7 +22,7 @@ export interface SeedRun {
   fixAttempts?: number;
   /** The PR's URL, once one is open. */
   prUrl?: string;
-  /** For OPEN_PR: the PR is merged or closed, so the run is done. */
+  /** For OPEN_PR: the PR's CI has finished (`pr.done`), so the run succeeded. */
   done?: boolean;
 }
 
