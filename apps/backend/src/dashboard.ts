@@ -137,8 +137,11 @@ export function safeNext(next: string | undefined | null, origin: string): strin
   } catch {
     return "/";
   }
-  if (u.origin !== origin || u.pathname.startsWith("/auth/")) return "/";
-  return u.pathname + u.search + u.hash;
+  // Check what is returned, not only what came in: URL() collapses dot segments, so
+  // "/a/..//evil.com" becomes the scheme-relative "//evil.com".
+  const path = u.pathname + u.search + u.hash;
+  if (u.origin !== origin || u.pathname.startsWith("/auth/") || path.startsWith("//") || path.startsWith("/\\")) return "/";
+  return path;
 }
 
 function sameText(a: string, b: string): boolean {

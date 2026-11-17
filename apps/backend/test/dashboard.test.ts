@@ -137,6 +137,12 @@ describe("sign-in", () => {
     expect(callback.headers.get("location")).toBe("/");
   });
 
+  test("a `next` whose dot segments collapse to another host lands on this site", async () => {
+    const { callback } = await signIn("ada", "/a/..//evil.com");
+    const to = new URL(callback.headers.get("location")!, base);
+    expect(to.origin).toBe(base);
+  });
+
   test("a sign-in cookie's value in the session cookie is no session", async () => {
     const start = await get("/auth/signin?next=/runs");
     const value = cookies(start)[0]!.slice(cookies(start)[0]!.indexOf("=") + 1);
@@ -206,6 +212,11 @@ describe("safeNext", () => {
     ["/\t/evil.example/", "/"],
     ["/auth/signout", "/"],
     ["/auth/signin?next=//evil.example", "/"],
+    ["/.//evil.com", "/"],
+    ["/..//evil.com", "/"],
+    ["/a/..//evil.com", "/"],
+    ["/%2e%2e//evil.com", "/"],
+    ["/./\\evil.com", "/"],
   ])("%s -> %s", (next, expected) => {
     expect(safeNext(next, origin)).toBe(expected);
   });
