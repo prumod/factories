@@ -272,3 +272,28 @@ test("hovering a bar shows its phase, duration, reason and attempt", async ({ pa
   await expect(tip).toContainText("candidate commit 0123456789ab");
   await expect(tip).not.toContainText("Attempt");
 });
+
+test("on a narrow screen the timeline scrolls sideways on its own, not the page", async ({ page }) => {
+  const start = ago(2 * HOUR);
+  const id = await seed.add({
+    number: 161,
+    title: "Trim the logs",
+    startedAt: start,
+    history: [
+      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "REJECTED", at: after(start, 4 * MIN), reason: "out of scope" },
+    ],
+  });
+  await page.setViewportSize({ width: 420, height: 900 });
+  await openFromRunsList(page, "Trim the logs", id);
+
+  const marker = page.getByRole("group", { name: "End" }).getByRole("img", { name: "Rejected" });
+  await expect(marker).toBeAttached();
+  const heading = page.getByRole("heading", { name: "Trim the logs" });
+  const headingX = (await heading.boundingBox())!.x;
+  expect((await marker.boundingBox())!.x).toBeGreaterThan(420);
+  await marker.scrollIntoViewIfNeeded();
+  expect((await marker.boundingBox())!.x).toBeLessThan(420);
+  // Only the timeline moved: the rest of the page stays where it was.
+  expect((await heading.boundingBox())!.x).toBe(headingX);
+});
