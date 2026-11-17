@@ -1,0 +1,283 @@
+/** The host setup commands (src/setup.ts), with fakes for the shell, GitHub and the terminal. */
+import { generateKeyPairSync } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { beforeEach, describe, expect, test } from "vitest";
+
+import * as config from "../src/config.js";
+import { main, missingPermissions, parseArgs, parseEnvFile, requiredImages, upsertEnv, UsageError, type ExecResult, type Host } from "../src/setup.js";
+import { tmp } from "./fakes.js";
+import { DEF } from "./helpers.js";
+
+const KEY = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+const GRANTED = { actions: "read", checks: "read", contents: "write", issues: "write", pull_requests: "write", metadata: "read" };
+
+interface World {
+  host: Host;
+  out: string[];
+  err: string[];
+  root: string;
+  calls: string[];
+  /** command line ("docker version ...") -> result; unlisted commands succeed with no output. */
+  exec: Map<string, ExecResult>;
+  secretAnswer: { value: string };
+  github: { permissions: Record<string, string>; repos: string[]; appKeys: Map<string, string> };
+}
+
+function world(): World {
+  const root = tmp("setup-");
+  mkdirSync(join(root, "deploy"), { recursive: true });
+  writeFileSync(join(root, "deploy", "opensandbox.toml"), 'execd_image = "exec:1"\n[egress]\nimage = "egress:1"\n');
+  const w = {
+    out: [] as string[],
+    err: [] as string[],
+    root,
+    calls: [] as string[],
+    exec: new Map<string, ExecResult>(),
+    secretAnswer: { value: "" },
+    github: { permissions: { ...GRANTED }, repos: [] as string[], appKeys: new Map<string, string>() },
+  } as unknown as World;
+  const cfg = config.load(DEF);
+  w.github.repos = [cfg.targetRepo];
+  w.host = {
+    root,
+    cfg: () => cfg,
+    exec: async (cmd, args) => {
+      const line = [cmd, ...args].join(" ");
+      w.calls.push(line);
+      for (const [prefix, r] of w.exec) if (line.startsWith(prefix)) return r;
+      return { code: 0, stdout: cmd === "docker" && args[0] === "compose" ? "2.30.0\n" : cmd === "docker" && args[0] === "version" ? "27.0.0\n" : cmd === "gh" && args[0] === "label" ? "[]" : "", stderr: "" };
+    },
+    // A GitHub that accepts a JWT only when its App's key signed it (the signature is not checked: the
+    // JWT's `iss` is matched to the App id the key was registered for).
+    fetch: (async (url: string, init: RequestInit) => {
+      const path = new URL(url).pathname;
+      const auth = String((init.headers as Record<string, string>).Authorization);
+      const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+      if (path === "/app") {
+        const iss = JSON.parse(Buffer.from(auth.split(".")[1]!, "base64url").toString()).iss as string;
+        return w.github.appKeys.has(iss) ? reply(200, {}) : reply(401, { message: "bad credentials" });
+      }
+      if (path.endsWith("/access_tokens")) return reply(201, { token: "ghs_installation", permissions: w.github.permissions });
+      if (path === "/installation/repositories") return reply(200, { repositories: w.github.repos.map((full_name) => ({ full_name })) });
+      return reply(404, { message: "not found" });
+    }) as unknown as typeof fetch,
+    out: (t) => w.out.push(t),
+    err: (t) => w.err.push(t),
+    secret: async () => w.secretAnswer.value,
+    stdin: async () => "from-stdin\n",
+    env: {},
+  };
+  return w;
+}
+
+let w: World;
+beforeEach(() => {
+  w = world();
+});
+const text = (a: string[]) => a.join("");
+
+describe("argument parsing", () => {
+  test("accepts each command", () => {
+    expect(parseArgs(["doctor"])).toEqual({ cmd: "doctor" });
+    expect(parseArgs(["env", "--claude-token-file", "t"])).toEqual({ cmd: "env", tokenFile: "t", tokenStdin: false });
+    expect(parseArgs(["github-app", "--key=k", "--app-id", "1", "--installation-id", "2", "--move"])).toEqual({ cmd: "github-app", key: "k", appId: "1", installationId: 2, move: true });
+  });
+  test("rejects a missing key, one id without the other, and unknown arguments", () => {
+    expect(() => parseArgs(["github-app"])).toThrow(UsageError);
+    expect(() => parseArgs(["github-app", "--key", "k", "--app-id", "1"])).toThrow(/together/);
+    expect(() => parseArgs(["doctor", "--now"])).toThrow(/unrecognized/);
+    expect(() => parseArgs(["env", "--claude-token-file", "a", "--claude-token-stdin"])).toThrow(/not both/);
+    expect(() => parseArgs(["nope"])).toThrow(/invalid choice/);
+  });
+});
+
+describe("pure helpers", () => {
+  test("missingPermissions names what is absent or too low", () => {
+    expect(missingPermissions(GRANTED)).toEqual([]);
+    expect(missingPermissions({ checks: "read", contents: "write", issues: "write", pull_requests: "write" })).toEqual(["actions: read"]);
+    expect(missingPermissions({ ...GRANTED, issues: "read" })).toEqual(["issues: write"]);
+  });
+  test("upsertEnv replaces one key, keeps the other lines and ends with a newline", () => {
+    expect(upsertEnv("# c\nA=1\nB=2\n", "A", "9")).toBe("# c\nA=9\nB=2\n");
+    expect(upsertEnv("A=1", "B", "2")).toBe("A=1\nB=2\n");
+    expect(upsertEnv("", "A", "1")).toBe("A=1\n");
+    expect(parseEnvFile("# c\nA=1\nB = 2\nC=3\n")).toEqual(new Map([["A", "1"], ["C", "3"]]));
+  });
+  test("requiredImages: the runner image and the ones the sandbox config names", () => {
+    const images = requiredImages(w.host);
+    expect(images).toContain(w.host.cfg().runner(w.host.cfg().defaultRunner).image);
+    expect(images).toEqual(expect.arrayContaining(["exec:1", "egress:1"]));
+  });
+});
+
+describe("env", () => {
+  test("writes the token with mode 600 and keeps other keys", async () => {
+    writeFileSync(join(w.root, "deploy", ".env"), "FACTORY_SUBNET=10.1.0.0/24\n");
+    w.secretAnswer.value = "sk-secret";
+    expect(await main(["env"], w.host)).toBe(0);
+    const file = join(w.root, "deploy", ".env");
+    expect(readFileSync(file, "utf-8")).toBe("FACTORY_SUBNET=10.1.0.0/24\nCLAUDE_CODE_OAUTH_TOKEN=sk-secret\n");
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(text(w.out)).not.toContain("sk-secret");
+  });
+  test("reads the token from a file or stdin; refuses an empty one", async () => {
+    const f = join(w.root, "token");
+    writeFileSync(f, "tok-file\n");
+    expect(await main(["env", "--claude-token-file", f], w.host)).toBe(0);
+    expect(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).toContain("CLAUDE_CODE_OAUTH_TOKEN=tok-file\n");
+    expect(await main(["env", "--claude-token-stdin"], w.host)).toBe(0);
+    expect(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).toContain("CLAUDE_CODE_OAUTH_TOKEN=from-stdin\n");
+    w.secretAnswer.value = "";
+    writeFileSync(join(w.root, "deploy", ".env"), "");
+    expect(await main(["env"], w.host)).toBe(1);
+  });
+  test("keeps an existing token unless told to replace it", async () => {
+    writeFileSync(join(w.root, "deploy", ".env"), "CLAUDE_CODE_OAUTH_TOKEN=old\n");
+    w.secretAnswer.value = "new";
+    expect(await main(["env"], w.host)).toBe(0);
+    expect(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).toBe("CLAUDE_CODE_OAUTH_TOKEN=old\n");
+  });
+});
+
+describe("github-app", () => {
+  const keyFile = () => {
+    const f = join(w.root, "downloaded.pem");
+    writeFileSync(f, KEY);
+    return f;
+  };
+
+  test("stores explicit ids and the key, sets FACTORY_GITHUB_APP_DIR and verifies the App", async () => {
+    w.github.appKeys.set("42", KEY);
+    expect(await main(["github-app", "--key", keyFile(), "--app-id", "42", "--installation-id", "7"], w.host)).toBe(0);
+    const dir = join(w.root, "deploy", "github-app");
+    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("42\n");
+    expect(readFileSync(join(dir, "installation-id"), "utf-8")).toBe("7\n");
+    expect(readFileSync(join(dir, "private-key.pem"), "utf-8")).toBe(KEY);
+    expect(statSync(join(dir, "private-key.pem")).mode & 0o777).toBe(0o600);
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    expect(parseEnvFile(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).get("FACTORY_GITHUB_APP_DIR")).toBe(dir);
+    expect(text(w.out)).toContain("✓ GitHub App permissions");
+    expect(text(w.out)).not.toContain("BEGIN");
+    expect(existsSync(join(w.root, "downloaded.pem"))).toBe(true);
+  });
+
+  test("--move removes the downloaded key", async () => {
+    expect(await main(["github-app", "--key", keyFile(), "--app-id", "42", "--installation-id", "7", "--move"], w.host)).toBe(0);
+    expect(existsSync(join(w.root, "downloaded.pem"))).toBe(false);
+    expect(existsSync(join(w.root, "deploy", "github-app", "private-key.pem"))).toBe(true);
+  });
+
+  test("finds the App and installation from the key", async () => {
+    w.github.appKeys.set("200", KEY);
+    w.exec.set("gh api /orgs/", { code: 0, stdout: '{"id":11,"app_id":100}\n{"id":22,"app_id":200}\n', stderr: "" });
+    expect(await main(["github-app", "--key", keyFile()], w.host)).toBe(0);
+    const dir = join(w.root, "deploy", "github-app");
+    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("200\n");
+    expect(readFileSync(join(dir, "installation-id"), "utf-8")).toBe("22\n");
+  });
+
+  test("reports a key that matches no installed App and writes nothing", async () => {
+    w.exec.set("gh api /orgs/", { code: 0, stdout: '{"id":22,"app_id":200}\n', stderr: "" });
+    expect(await main(["github-app", "--key", keyFile()], w.host)).toBe(1);
+    expect(text(w.err)).toContain("matches none");
+    expect(existsSync(join(w.root, "deploy", "github-app"))).toBe(false);
+  });
+
+  test("reports a network failure instead of claiming the key matches no App", async () => {
+    w.exec.set("gh api /orgs/", { code: 0, stdout: '{"id":22,"app_id":200}\n', stderr: "" });
+    w.host.fetch = (async () => {
+      throw Object.assign(new TypeError("fetch failed"), { cause: { code: "EAI_AGAIN" } });
+    }) as unknown as typeof fetch;
+    expect(await main(["github-app", "--key", keyFile()], w.host)).toBe(1);
+    expect(text(w.err)).toContain("cannot check the key against GitHub");
+    expect(text(w.err)).toContain("EAI_AGAIN");
+  });
+
+  test("refuses a file that is not a private key", async () => {
+    const f = join(w.root, "junk.pem");
+    writeFileSync(f, "not a key");
+    expect(await main(["github-app", "--key", f, "--app-id", "1", "--installation-id", "2"], w.host)).toBe(1);
+    expect(text(w.err)).toContain("not an RSA private key");
+  });
+
+  test("fails when the App lacks a permission", async () => {
+    w.github.appKeys.set("42", KEY);
+    delete (w.github.permissions as Record<string, string>).actions;
+    expect(await main(["github-app", "--key", keyFile(), "--app-id", "42", "--installation-id", "7"], w.host)).toBe(1);
+    expect(text(w.out)).toContain("missing actions: read");
+  });
+});
+
+describe("doctor", () => {
+  function ready(): void {
+    w.github.appKeys.set("42", KEY);
+    const dir = join(w.root, "deploy", "github-app");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "app-id"), "42\n");
+    writeFileSync(join(dir, "installation-id"), "7\n");
+    writeFileSync(join(dir, "private-key.pem"), KEY);
+    writeFileSync(join(w.root, "deploy", ".env"), `CLAUDE_CODE_OAUTH_TOKEN=t\nFACTORY_GITHUB_APP_DIR=${dir}\n`);
+    const labels = JSON.stringify(w.host.cfg().issueTriggers().flatMap((t) => t.filter.labels).map((name: string) => ({ name })));
+    w.exec.set("gh label list", { code: 0, stdout: labels, stderr: "" });
+  }
+
+  test("passes on a prepared machine and prints the start command", async () => {
+    ready();
+    expect(await main(["doctor"], w.host)).toBe(0);
+    expect(text(w.out)).toContain("docker compose -f deploy/docker-compose.yml up -d --build --wait");
+    expect(text(w.out)).not.toContain("✗");
+  });
+
+  test("on a bare machine, fails and names the first thing to do", async () => {
+    expect(await main(["doctor"], w.host)).toBe(1);
+    const out = text(w.out);
+    expect(out).toContain("✗ Claude token in deploy/.env");
+    expect(out).toContain("✗ GitHub App files");
+    expect(out).toMatch(/to fix\. Next: Claude token in deploy\/\.env → /);
+  });
+
+  test("flags a missing Actions permission, an unreachable repo and missing images", async () => {
+    ready();
+    delete (w.github.permissions as Record<string, string>).actions;
+    w.github.repos = ["elsewhere/other"];
+    w.exec.set("docker image inspect", { code: 1, stdout: "", stderr: "no such image" });
+    expect(await main(["doctor"], w.host)).toBe(1);
+    const out = text(w.out);
+    expect(out).toContain("missing actions: read");
+    expect(out).toContain(`✗ GitHub App reaches ${w.host.cfg().targetRepo}`);
+    expect(out).toContain("not pulled");
+  });
+
+  test("flags ANTHROPIC_API_KEY", async () => {
+    ready();
+    w.host.env = { ANTHROPIC_API_KEY: "x" };
+    expect(await main(["doctor"], w.host)).toBe(1);
+    expect(text(w.out)).toContain("✗ ANTHROPIC_API_KEY not set");
+  });
+});
+
+describe("prepare", () => {
+  test("creates each routing label and pulls only the missing images", async () => {
+    w.exec.set("docker image inspect exec:1", { code: 1, stdout: "", stderr: "" });
+    w.exec.set("docker image inspect egress:1", { code: 1, stdout: "", stderr: "" });
+    expect(await main(["prepare"], w.host)).toBe(0);
+    const label = w.host.cfg().issueTriggers()[0]!.filter.labels[0];
+    expect(w.calls).toContain(`gh label create ${label} -R ${w.host.cfg().targetRepo} --description Factory picks this up --force`);
+    expect(w.calls).toContain("docker pull exec:1");
+    expect(w.calls).toContain("docker pull egress:1");
+    expect(w.calls.filter((c) => c.startsWith("docker pull")).length).toBe(2);
+  });
+  test("exits 1 when a step fails", async () => {
+    w.exec.set("gh label create", { code: 1, stdout: "", stderr: "HTTP 403" });
+    expect(await main(["prepare"], w.host)).toBe(1);
+    expect(text(w.out)).toContain("✗ label");
+  });
+});
+
+describe("main", () => {
+  test("a bad command line prints the usage and exits 2", async () => {
+    expect(await main(["bogus"], w.host)).toBe(2);
+    expect(text(w.err)).toContain("usage: setup");
+  });
+});

@@ -1,0 +1,491 @@
+/**
+ * Host setup commands: get a machine ready to run the factory (see docs/running.md).
+ *
+ *   node dist/src/setup.js doctor
+ *   node dist/src/setup.js github-app --key PATH [--app-id N --installation-id N] [--move]
+ *   node dist/src/setup.js env [--claude-token-file PATH | --claude-token-stdin]
+ *   node dist/src/setup.js prepare
+ *
+ * They run on the host, not in the factory container; scripts/setup.sh starts them. The target
+ * repo, routing labels and runner image come from the definition. No command prints a secret.
+ * Exit codes: 0 ok; 1 a check failed or a step failed; 2 bad arguments.
+ */
+import { createPrivateKey } from "node:crypto";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
+import { fileURLToPath } from "node:url";
+import { createAppAuth } from "@octokit/auth-app";
+
+import * as config from "./config.js";
+import type { Config } from "./config.js";
+import { appCredentialsFromDir, type AppCredentials } from "./github-app.js";
+import { findCoreDir } from "./paths.js";
+
+export const USAGE = `usage: setup <command>
+  doctor                                   check this machine; print what to fix next
+  github-app --key PATH [--app-id N --installation-id N] [--move]
+                                           store the GitHub App's key and ids in deploy/github-app/
+  env [--claude-token-file PATH | --claude-token-stdin]
+                                           write deploy/.env (asks for the Claude token when none is given)
+  prepare                                  create the routing labels and pull the container images`;
+
+export type SetupCommand =
+  | { cmd: "doctor" }
+  | { cmd: "prepare" }
+  | { cmd: "env"; tokenFile: string | null; tokenStdin: boolean }
+  | { cmd: "github-app"; key: string; appId: string | null; installationId: number | null; move: boolean };
+
+export class UsageError extends Error {}
+
+/** Flags `--name value`, `--name=value` and bare `--name`; anything else is an error. */
+function flags(rest: readonly string[], valued: readonly string[], bare: readonly string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]!;
+    const [name, inline] = a.startsWith("--") ? a.slice(2).split(/=(.*)/s, 2) : [a, undefined];
+    if (bare.includes(name!) && inline === undefined) out.set(name!, "");
+    else if (valued.includes(name!)) {
+      const v = inline ?? rest[++i];
+      if (v === undefined) throw new UsageError(`argument --${name}: expected one argument`);
+      out.set(name!, v);
+    } else throw new UsageError(`unrecognized arguments: ${a}`);
+  }
+  return out;
+}
+
+export function parseArgs(argv: readonly string[]): SetupCommand {
+  const [cmd, ...rest] = argv;
+  switch (cmd) {
+    case undefined:
+      throw new UsageError("a command is required");
+    case "doctor":
+    case "prepare":
+      flags(rest, [], []);
+      return { cmd };
+    case "env": {
+      const f = flags(rest, ["claude-token-file"], ["claude-token-stdin"]);
+      if (f.has("claude-token-file") && f.has("claude-token-stdin")) throw new UsageError("use --claude-token-file or --claude-token-stdin, not both");
+      return { cmd, tokenFile: f.get("claude-token-file") ?? null, tokenStdin: f.has("claude-token-stdin") };
+    }
+    case "github-app": {
+      const f = flags(rest, ["key", "app-id", "installation-id"], ["move"]);
+      const key = f.get("key");
+      if (!key) throw new UsageError("the following arguments are required: --key");
+      const appId = f.get("app-id") ?? null;
+      if (appId !== null && !/^\d+$/.test(appId)) throw new UsageError("--app-id must be a number");
+      const inst = f.get("installation-id");
+      if (inst !== undefined && !/^\d+$/.test(inst)) throw new UsageError("--installation-id must be a number");
+      if ((appId === null) !== (inst === undefined)) throw new UsageError("give --app-id and --installation-id together, or neither");
+      return { cmd, key, appId, installationId: inst === undefined ? null : Number(inst), move: f.has("move") };
+    }
+    default:
+      throw new UsageError(`invalid choice: '${cmd}' (choose from doctor, github-app, env, prepare)`);
+  }
+}
+
+/** What the factory's GitHub App needs (docs/running.md, GitHub App). Metadata: read is implicit. */
+export const REQUIRED_PERMISSIONS: Readonly<Record<string, "read" | "write">> = {
+  actions: "read",
+  checks: "read",
+  contents: "write",
+  issues: "write",
+  pull_requests: "write",
+};
+
+const LEVEL: Record<string, number> = { read: 1, write: 2, admin: 3 };
+
+/** The required permissions that `granted` lacks or holds at a lower level, as "name: level". */
+export function missingPermissions(granted: Readonly<Record<string, string>>): string[] {
+  return Object.entries(REQUIRED_PERMISSIONS)
+    .filter(([name, need]) => (LEVEL[granted[name] ?? ""] ?? 0) < LEVEL[need]!)
+    .map(([name, need]) => `${name}: ${need}`);
+}
+
+export interface ExecResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+export interface Host {
+  /** Absolute path of the core checkout (deploy/ lives in it). */
+  root: string;
+  cfg(): Config;
+  exec(cmd: string, args: readonly string[]): Promise<ExecResult>;
+  fetch: typeof fetch;
+  out(text: string): void;
+  err(text: string): void;
+  /** Read one line without echoing it. */
+  secret(prompt: string): Promise<string>;
+  stdin(): Promise<string>;
+  /** Process environment variables the commands look at. */
+  env: Readonly<Record<string, string | undefined>>;
+}
+
+const paths = (h: Host) => ({
+  env: join(h.root, "deploy", ".env"),
+  appDir: join(h.root, "deploy", "github-app"),
+  compose: join(h.root, "deploy", "docker-compose.yml"),
+  sandboxToml: join(h.root, "deploy", "opensandbox.toml"),
+});
+
+/** KEY=value lines of a dotenv file; later lines win; comments and blanks are skipped. */
+export function parseEnvFile(text: string): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const line of text.split("\n")) {
+    const mt = /^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
+    if (mt) m.set(mt[1]!, mt[2]!.trim());
+  }
+  return m;
+}
+
+/** Set `key` to `value` in a dotenv file's text: replace the line, or append one. Other lines are kept. */
+export function upsertEnv(text: string, key: string, value: string): string {
+  const lines = text === "" ? [] : text.replace(/\n$/, "").split("\n");
+  const at = lines.findIndex((l) => new RegExp(`^\\s*${key}=`).test(l));
+  if (at >= 0) lines[at] = `${key}=${value}`;
+  else lines.push(`${key}=${value}`);
+  return lines.join("\n") + "\n";
+}
+
+function readEnvFile(h: Host): string {
+  const p = paths(h).env;
+  return existsSync(p) ? readFileSync(p, "utf-8") : "";
+}
+
+function writeEnvKey(h: Host, key: string, value: string): void {
+  const p = paths(h).env;
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, upsertEnv(readEnvFile(h), key, value), { mode: 0o600 });
+  chmodSync(p, 0o600);
+}
+
+// --- GitHub App ---------------------------------------------------------------------------
+
+type Json = Record<string, any>;
+
+async function github(h: Host, token: string, path: string, method = "GET"): Promise<Json> {
+  const res = await h.fetch(`https://api.github.com${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
+  });
+  const body = (await res.json().catch(() => ({}))) as Json;
+  if (!res.ok) throw new Error(`GitHub ${method} ${path}: ${res.status} ${body.message ?? ""}`.trim());
+  return body;
+}
+
+/** A short-lived JWT that proves we hold the App's key. */
+async function appJwt(appId: string, privateKey: string): Promise<string> {
+  return (await createAppAuth({ appId, privateKey })({ type: "app" })).token;
+}
+
+export interface AppCheck {
+  permissions: Record<string, string>;
+  repositories: string[];
+}
+
+/** Use the credentials as the factory does: mint an installation token, then list what it reaches. */
+export async function verifyApp(h: Host, c: AppCredentials): Promise<AppCheck> {
+  const jwt = await appJwt(c.appId, c.privateKey);
+  const minted = await github(h, jwt, `/app/installations/${c.installationId}/access_tokens`, "POST");
+  const repos = await github(h, String(minted.token), "/installation/repositories");
+  return {
+    permissions: minted.permissions ?? {},
+    repositories: (repos.repositories ?? []).map((r: Json) => String(r.full_name)),
+  };
+}
+
+function isPrivateKey(pem: string): boolean {
+  try {
+    return createPrivateKey(pem).asymmetricKeyType === "rsa";
+  } catch {
+    return false;
+  }
+}
+
+// --- doctor ---------------------------------------------------------------------------------
+
+interface Check {
+  name: string;
+  ok: boolean;
+  detail: string;
+  /** What to do when the check fails: the exact command or action. */
+  fix?: string;
+}
+
+function versionAtLeast(v: string, min: readonly number[]): boolean {
+  const parts = v.replace(/^v/, "").split(".").map((x) => Number.parseInt(x, 10) || 0);
+  for (let i = 0; i < min.length; i++) {
+    if ((parts[i] ?? 0) !== min[i]) return (parts[i] ?? 0) > min[i]!;
+  }
+  return true;
+}
+
+/** Container images the stack needs: the runner's and the ones deploy/opensandbox.toml names. */
+export function requiredImages(h: Host): string[] {
+  const cfg = h.cfg();
+  const images = [cfg.runner(cfg.defaultRunner).image];
+  const toml = existsSync(paths(h).sandboxToml) ? readFileSync(paths(h).sandboxToml, "utf-8") : "";
+  for (const m of toml.matchAll(/^\s*(?:execd_)?image\s*=\s*"([^"]+)"/gm)) images.push(m[1]!);
+  return [...new Set(images)];
+}
+
+function routingLabels(cfg: Config): string[] {
+  return [...new Set(cfg.issueTriggers().flatMap((t) => t.filter.labels as string[]))];
+}
+
+export async function runChecks(h: Host): Promise<Check[]> {
+  const out: Check[] = [];
+  const add = (name: string, ok: boolean, detail: string, fix?: string) => out.push({ name, ok, detail, ...(fix && { fix }) });
+  const cfg = h.cfg();
+  const repo = cfg.targetRepo;
+  const p = paths(h);
+
+  const node = process.versions.node;
+  add("Node 22 or later", versionAtLeast(node, [22]), node, "install Node 22 or later");
+
+  const docker = await h.exec("docker", ["version", "--format", "{{.Server.Version}}"]);
+  add("Docker Engine reachable", docker.code === 0, docker.code === 0 ? docker.stdout.trim() : docker.stderr.trim().split("\n")[0] ?? "", "install Docker Engine and add your user to the docker group, then log in again");
+  const compose = await h.exec("docker", ["compose", "version", "--short"]);
+  add("Docker Compose 2.17 or later", compose.code === 0 && versionAtLeast(compose.stdout.trim(), [2, 17]), compose.code === 0 ? compose.stdout.trim() : "not found", "install the Docker Compose plugin (2.17 or later)");
+  const jq = await h.exec("jq", ["--version"]);
+  add("jq installed", jq.code === 0, jq.stdout.trim(), "install jq (sudo apt install jq)");
+  const gh = await h.exec("gh", ["auth", "status"]);
+  add("gh signed in", gh.code === 0, gh.code === 0 ? "ok" : "not signed in", "gh auth login");
+
+  const env = parseEnvFile(readEnvFile(h));
+  add("ANTHROPIC_API_KEY not set", !h.env.ANTHROPIC_API_KEY && !env.get("ANTHROPIC_API_KEY"), "the factory runs Claude on the subscription token only", "unset ANTHROPIC_API_KEY and remove it from deploy/.env");
+  add("Claude token in deploy/.env", (env.get("CLAUDE_CODE_OAUTH_TOKEN") ?? "") !== "", existsSync(p.env) ? "deploy/.env" : "deploy/.env is missing", "run `claude setup-token`, then scripts/setup.sh env");
+  add("FACTORY_GITHUB_APP_DIR in deploy/.env", (env.get("FACTORY_GITHUB_APP_DIR") ?? "") !== "", env.get("FACTORY_GITHUB_APP_DIR") ?? "not set", "scripts/setup.sh github-app --key PATH");
+
+  const appDir = env.get("FACTORY_GITHUB_APP_DIR") || p.appDir;
+  let creds: AppCredentials | null = null;
+  try {
+    creds = appCredentialsFromDir(appDir);
+    if (!isPrivateKey(creds.privateKey)) throw new Error("private-key.pem is not an RSA private key");
+    add("GitHub App files", true, appDir);
+  } catch (e) {
+    creds = null;
+    const missing = (e as NodeJS.ErrnoException).code === "ENOENT";
+    add("GitHub App files", false, missing ? `not set up (nothing in ${appDir})` : (e as Error).message, "scripts/setup.sh github-app --key PATH (the key is generated on the App's settings page, under Private keys)");
+  }
+  if (creds) {
+    try {
+      const v = await verifyApp(h, creds);
+      add("GitHub App token works", true, `installation ${creds.installationId}`);
+      add(`GitHub App reaches ${repo}`, v.repositories.includes(repo), v.repositories.join(", ") || "no repositories", `add ${repo} to the installation's repository access`);
+      const missing = missingPermissions(v.permissions);
+      add("GitHub App permissions", missing.length === 0, missing.length === 0 ? "complete" : `missing ${missing.join(", ")}`, "App settings → Permissions & events, then accept the change on the installation page");
+    } catch (e) {
+      add("GitHub App token works", false, (e as Error).message, "check the key belongs to this App and the ids are right: scripts/setup.sh github-app --key PATH");
+    }
+  }
+
+  const labels = routingLabels(cfg);
+  const found = await h.exec("gh", ["label", "list", "-R", repo, "--json", "name", "--limit", "200"]);
+  const have = found.code === 0 ? (JSON.parse(found.stdout || "[]") as { name: string }[]).map((l) => l.name) : [];
+  const lacking = labels.filter((l) => !have.includes(l));
+  add(`Routing label on ${repo}`, found.code === 0 && lacking.length === 0, found.code === 0 ? labels.join(", ") : "cannot list labels", "scripts/setup.sh prepare");
+
+  for (const image of requiredImages(h)) {
+    if (docker.code !== 0) {
+      add(`Image ${image}`, false, "cannot tell: Docker is not reachable", "fix Docker first");
+      continue;
+    }
+    const r = await h.exec("docker", ["image", "inspect", image]);
+    add(`Image ${image}`, r.code === 0, r.code === 0 ? "present" : "not pulled", "scripts/setup.sh prepare");
+  }
+  return out;
+}
+
+export async function cmdDoctor(h: Host): Promise<number> {
+  const checks = await runChecks(h);
+  for (const c of checks) h.out(`${c.ok ? "✓" : "✗"} ${c.name}${c.detail ? ` — ${c.detail}` : ""}\n`);
+  const bad = checks.filter((c) => !c.ok);
+  if (bad.length === 0) {
+    h.out(`\nReady. Start the factory:\n  docker compose -f deploy/docker-compose.yml up -d --build --wait\n`);
+    return 0;
+  }
+  h.out(`\n${bad.length} to fix. Next: ${bad[0]!.name} → ${bad[0]!.fix ?? "see docs/running.md"}\n`);
+  return 1;
+}
+
+// --- github-app -----------------------------------------------------------------------------
+
+/** Which installation the key belongs to: the owner's installation whose App the key signs for. */
+async function discover(h: Host, key: string): Promise<{ appId: string; installationId: number }> {
+  const owner = h.cfg().targetRepo.split("/")[0]!;
+  const r = await h.exec("gh", ["api", `/orgs/${owner}/installations`, "--paginate", "--jq", ".installations[] | {id, app_id}"]);
+  if (r.code !== 0) throw new Error(`cannot list ${owner}'s App installations (${r.stderr.trim().split("\n")[0]}); pass --app-id and --installation-id`);
+  const candidates = r.stdout.split("\n").filter(Boolean).map((l) => JSON.parse(l) as { id: number; app_id: number });
+  const errors = new Set<string>();
+  for (const c of candidates) {
+    try {
+      await github(h, await appJwt(String(c.app_id), key), "/app");
+      return { appId: String(c.app_id), installationId: c.id };
+    } catch (e) {
+      // GitHub answers 401 when this App is not the key's; any other error is a real failure.
+      const cause = (e as { cause?: { code?: string } }).cause?.code;
+      errors.add(cause ? `${(e as Error).message} (${cause})` : (e as Error).message);
+    }
+  }
+  const real = [...errors].filter((m) => !/: 401\b/.test(m));
+  if (real.length > 0) throw new Error(`cannot check the key against GitHub: ${real[0]}`);
+  throw new Error(`the key matches none of the ${candidates.length} App(s) installed on ${owner}; check it is the key of the factory's App`);
+}
+
+export async function cmdGithubApp(h: Host, a: Extract<SetupCommand, { cmd: "github-app" }>): Promise<number> {
+  const src = resolve(a.key);
+  if (!existsSync(src)) {
+    h.err(`setup: ${src} does not exist\n`);
+    return 1;
+  }
+  const pem = readFileSync(src, "utf-8");
+  if (!isPrivateKey(pem)) {
+    h.err(`setup: ${src} is not an RSA private key in PEM form\n`);
+    return 1;
+  }
+  const ids = a.appId !== null && a.installationId !== null ? { appId: a.appId, installationId: a.installationId } : await discover(h, pem);
+  const dir = paths(h).appDir;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  writeFileSync(join(dir, "app-id"), `${ids.appId}\n`, { mode: 0o600 });
+  writeFileSync(join(dir, "installation-id"), `${ids.installationId}\n`, { mode: 0o600 });
+  copyFileSync(src, join(dir, "private-key.pem"));
+  chmodSync(join(dir, "private-key.pem"), 0o600);
+  if (a.move && realpathSync(src) !== realpathSync(join(dir, "private-key.pem"))) unlinkSync(src);
+  writeEnvKey(h, "FACTORY_GITHUB_APP_DIR", dir);
+  h.out(`Stored app ${ids.appId}, installation ${ids.installationId} and the key in ${dir}; FACTORY_GITHUB_APP_DIR is set in deploy/.env.\n`);
+  if (!a.move) h.out(`The key is still at ${src}. Delete it, or run again with --move.\n`);
+
+  const checks = (await runChecks(h)).filter((c) => c.name.startsWith("GitHub App"));
+  for (const c of checks) h.out(`${c.ok ? "✓" : "✗"} ${c.name}${c.detail ? ` — ${c.detail}` : ""}\n`);
+  return checks.every((c) => c.ok) ? 0 : 1;
+}
+
+// --- env ------------------------------------------------------------------------------------
+
+export async function cmdEnv(h: Host, a: Extract<SetupCommand, { cmd: "env" }>): Promise<number> {
+  const existing = parseEnvFile(readEnvFile(h)).get("CLAUDE_CODE_OAUTH_TOKEN") ?? "";
+  let token: string;
+  if (a.tokenFile !== null) token = readFileSync(resolve(a.tokenFile), "utf-8").trim();
+  else if (a.tokenStdin) token = (await h.stdin()).trim();
+  else if (existing !== "") {
+    h.out("deploy/.env already holds a Claude token; pass --claude-token-file or --claude-token-stdin to replace it.\n");
+    token = existing;
+  } else token = await h.secret("Claude token (from `claude setup-token`)");
+  if (token === "" || /\s/.test(token)) {
+    h.err("setup: the Claude token is empty or contains whitespace\n");
+    return 1;
+  }
+  writeEnvKey(h, "CLAUDE_CODE_OAUTH_TOKEN", token);
+  h.out("Wrote CLAUDE_CODE_OAUTH_TOKEN to deploy/.env (mode 600).\n");
+  return 0;
+}
+
+// --- prepare --------------------------------------------------------------------------------
+
+export async function cmdPrepare(h: Host): Promise<number> {
+  const cfg = h.cfg();
+  let ok = true;
+  const step = async (name: string, cmd: string, args: string[]) => {
+    const r = await h.exec(cmd, args);
+    h.out(`${r.code === 0 ? "✓" : "✗"} ${name}${r.code === 0 ? "" : ` — ${r.stderr.trim().split("\n")[0]}`}\n`);
+    ok &&= r.code === 0;
+  };
+  for (const label of routingLabels(cfg)) {
+    // --force updates the label when it exists, so a second run changes nothing.
+    await step(`label ${label} on ${cfg.targetRepo}`, "gh", ["label", "create", label, "-R", cfg.targetRepo, "--description", "Factory picks this up", "--force"]);
+  }
+  for (const image of requiredImages(h)) {
+    if ((await h.exec("docker", ["image", "inspect", image])).code === 0) h.out(`✓ image ${image} already present\n`);
+    else await step(`pull ${image}`, "docker", ["pull", image]);
+  }
+  return ok ? 0 : 1;
+}
+
+// --- main -----------------------------------------------------------------------------------
+
+function run(cmd: string, args: readonly string[]): Promise<ExecResult> {
+  return new Promise((done) => {
+    const child = spawn(cmd, [...args], { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => (stdout += d));
+    child.stderr.on("data", (d) => (stderr += d));
+    child.on("error", (e) => done({ code: 127, stdout, stderr: e.message }));
+    child.on("close", (code) => done({ code: code ?? 1, stdout, stderr }));
+  });
+}
+
+export const realHost = (): Host => ({
+  root: findCoreDir(),
+  cfg: () => config.load(),
+  exec: run,
+  fetch: globalThis.fetch,
+  out: (t) => void process.stdout.write(t),
+  err: (t) => void process.stderr.write(t),
+  secret: async (prompt) => {
+    const rl = createInterface({ input: process.stdin, output: new Writable({ write: (_c, _e, cb) => cb() }), terminal: true });
+    process.stderr.write(`${prompt}: `);
+    const v = await new Promise<string>((r) => rl.question("", r));
+    rl.close();
+    process.stderr.write("\n");
+    return v.trim();
+  },
+  stdin: async () => {
+    let s = "";
+    for await (const chunk of process.stdin) s += chunk;
+    return s;
+  },
+  env: process.env,
+});
+
+export async function main(argv: readonly string[], host: Host = realHost()): Promise<number> {
+  let c: SetupCommand;
+  try {
+    c = parseArgs(argv);
+  } catch (e) {
+    if (!(e instanceof UsageError)) throw e;
+    host.err(`${USAGE}\nsetup: error: ${e.message}\n`);
+    return 2;
+  }
+  try {
+    switch (c.cmd) {
+      case "doctor":
+        return await cmdDoctor(host);
+      case "github-app":
+        return await cmdGithubApp(host, c);
+      case "env":
+        return await cmdEnv(host, c);
+      case "prepare":
+        return await cmdPrepare(host);
+    }
+  } catch (e) {
+    host.err(`setup: ${(e as Error).message}\n`);
+    return 1;
+  }
+}
+
+function isMain(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isMain()) {
+  main(process.argv.slice(2)).then(
+    (code) => void (process.exitCode = code),
+    (e) => {
+      process.stderr.write(`setup failed: ${(e as Error).message}\n`);
+      process.exitCode = 1;
+    },
+  );
+}

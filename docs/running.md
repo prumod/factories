@@ -52,7 +52,19 @@ RECEIVED → TRIAGE → PLAN → [AWAIT_PLAN_APPROVAL] → IMPLEMENT → VERIFY 
 
 ## Set up
 
-Prerequisites: Docker Engine with Compose 2.17 or later, `gh`, `jq`.
+Prerequisites: Docker Engine with Compose 2.17 or later, `gh`, `jq`, Node 22 or later (`npm ci` once).
+
+### Quick path
+
+`scripts/setup.sh` does the host steps below and checks each one. Run `scripts/setup.sh doctor` at any point: it prints what is done, what is not, and the next action.
+
+1. Create the GitHub App and install it (next section), and generate its private key on the App's settings page (Private keys).
+2. `scripts/setup.sh github-app --key ~/Downloads/<key>.pem --move` finds the App and installation from the key, writes `deploy/github-app/`, sets `FACTORY_GITHUB_APP_DIR` and checks that the App can mint a token, reaches the target repo and has every permission it needs.
+3. `claude setup-token`, then `scripts/setup.sh env` (it asks for the token without echoing it; or `--claude-token-file PATH`) writes `deploy/.env`.
+4. `scripts/setup.sh prepare` creates the routing labels and pulls the container images.
+5. `scripts/setup.sh doctor`, then start the stack (step 3 of the manual path below).
+
+The manual path follows.
 
 ### GitHub App (create once)
 
