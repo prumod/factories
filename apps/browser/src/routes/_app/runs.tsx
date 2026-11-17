@@ -1,16 +1,20 @@
 /** The Runs list, laid out like Warp's Activity page: one row per run, newest first, refreshed by polling. */
-import type { RunSummary } from "@factory/api";
+import type { RunStateClass, RunSummary } from "@factory/api";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import { useEffect, useState } from "react";
 
 import { PageHeader } from "@/components/page-header";
-import { RunStateBadge } from "@/components/run-state";
+import { RUN_STATE_CLASSES, RunStateBadge } from "@/components/run-state";
 import { api } from "@/lib/api";
 import { duration, startTime } from "@/lib/format";
 
+/** ?state= : show only runs of one class of state. Anything else shows every run. */
+const isClass = (v: unknown): v is RunStateClass => typeof v === "string" && v in RUN_STATE_CLASSES;
+
 export const Route = createFileRoute("/_app/runs")({
+  validateSearch: (search: Record<string, unknown>): { state?: RunStateClass } => (isClass(search.state) ? { state: search.state } : {}),
   component: Runs,
 });
 
@@ -32,6 +36,9 @@ function useNow(): number {
 function Runs() {
   const { data } = useQuery({ queryKey: ["runs"], queryFn: api.runs, refetchInterval: POLL_MS });
   const now = useNow();
+  const { state: filter } = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
+  const runs = (data?.runs ?? []).filter((r) => !filter || r.stateClass === filter);
   const columns = [
     col.display({
       id: "issue",
@@ -58,12 +65,25 @@ function Runs() {
       cell: ({ row: { original: r } }) => <span className="tabular-nums text-muted-foreground">{duration((r.endedAt ? Date.parse(r.endedAt) : now) - Date.parse(r.startedAt))}</span>,
     }),
   ];
-  const table = useReactTable({ data: data?.runs ?? [], columns, getCoreRowModel: getCoreRowModel() });
+  const table = useReactTable({ data: runs, columns, getCoreRowModel: getCoreRowModel() });
 
   return (
     <>
       <PageHeader title="Runs" />
       <div className="px-6 py-4">
+        <select
+          aria-label="Filter by state"
+          value={filter ?? ""}
+          onChange={(e) => void navigate({ search: isClass(e.target.value) ? { state: e.target.value } : {} })}
+          className="mb-3 h-8 rounded-md border bg-card px-2 text-sm"
+        >
+          <option value="">All states</option>
+          {(Object.keys(RUN_STATE_CLASSES) as RunStateClass[]).map((c) => (
+            <option key={c} value={c}>
+              {RUN_STATE_CLASSES[c].label}
+            </option>
+          ))}
+        </select>
         <table className="w-full table-fixed text-sm">
           <thead>
             {table.getHeaderGroups().map((g) => (

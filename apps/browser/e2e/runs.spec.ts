@@ -73,3 +73,27 @@ test("each state class is visually distinct and labelled", async ({ page }) => {
   expect(new Set(looks.values()).size).toBe(5);
   expect(new Set([...looks.values()].map((l) => l.split(" ")[0])).size).toBe(5);
 });
+
+test("filtering by state shows only matching runs, and the filter is in the URL", async ({ page }) => {
+  await seed.add({ number: 51, title: "Busy run", state: "VERIFY", startedAt: ago(1 * HOUR) });
+  await seed.add({ number: 52, title: "Asking run", state: "NEEDS_INFO", startedAt: ago(2 * HOUR) });
+  await seed.add({ number: 53, title: "Approval run", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(3 * HOUR) });
+  await seed.add({ number: 54, title: "Failed run", state: "ESCALATED", startedAt: ago(4 * HOUR) });
+  await openRuns(page);
+  await expect(page.getByRole("row").filter({ has: page.getByRole("cell") })).toHaveCount(4);
+
+  await page.getByLabel("Filter by state").selectOption({ label: "Waiting on a human" });
+  await expect(page.getByRole("row").filter({ has: page.getByRole("cell") })).toHaveCount(2);
+  await expect(row(page, "Asking run")).toBeVisible();
+  await expect(row(page, "Approval run")).toBeVisible();
+  await expect(row(page, "Busy run")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/runs\?state=waiting$/);
+
+  // The URL is the filter: a reload keeps it.
+  await page.reload();
+  await expect(row(page, "Asking run")).toBeVisible();
+  await expect(row(page, "Failed run")).toHaveCount(0);
+
+  await page.getByLabel("Filter by state").selectOption({ label: "All states" });
+  await expect(page.getByRole("row").filter({ has: page.getByRole("cell") })).toHaveCount(4);
+});
