@@ -62,7 +62,7 @@ function fixLoopRun(start: Date) {
         state: "VERIFY",
         at: after(start, 30 * MIN),
         tries: [
-          { status: "succeeded", startedAt: after(start, 30 * MIN), finishedAt: after(start, 38 * MIN), model: "claude-opus-5-5", outcome: { verdict: "fail", summary: "the upload test fails" } },
+          { status: "succeeded", startedAt: after(start, 30 * MIN), finishedAt: after(start, 38 * MIN), model: "e2e-model-large", outcome: { verdict: "fail", summary: "the upload test fails" } },
         ],
       },
       {
@@ -75,7 +75,7 @@ function fixLoopRun(start: Date) {
       {
         state: "VERIFY",
         at: after(start, 52 * MIN),
-        tries: [{ status: "succeeded", startedAt: after(start, 52 * MIN), finishedAt: after(start, 58 * MIN), model: "claude-opus-5-5", outcome: { verdict: "pass", summary: "all checks pass" } }],
+        tries: [{ status: "succeeded", startedAt: after(start, 52 * MIN), finishedAt: after(start, 58 * MIN), model: "e2e-model-large", outcome: { verdict: "pass", summary: "all checks pass" } }],
       },
       { state: "OPEN_PR", at: after(start, 60 * MIN) },
     ],
@@ -93,8 +93,8 @@ test("a run where VERIFY rejected IMPLEMENT once shows both tries of each, in or
   // Each sub-lane names its agent (from the definition) and the model the step ran on.
   const implementer = agentLane(page, "Implement", "implementer");
   const reviewer = agentLane(page, "Verify", "reviewer");
-  await expect(implementer).toContainText("claude-sonnet-4-5");
-  await expect(reviewer).toContainText("claude-opus-5-5");
+  await expect(implementer).toContainText("e2e-model-small");
+  await expect(reviewer).toContainText("e2e-model-large");
   await expect(tries(implementer, "implementer")).toHaveCount(2);
   await expect(tries(reviewer, "reviewer")).toHaveCount(2);
 
@@ -247,7 +247,7 @@ test("clicking a try shows its Summary, and reloading the URL keeps the same try
   await expect(summary).toContainText("Rejected");
   await expect(summary).toContainText("8m 0s");
   await expect(summary).toContainText("reviewer");
-  await expect(summary).toContainText("claude-opus-5-5");
+  await expect(summary).toContainText("e2e-model-large");
   await expect(summary).toContainText("the upload test fails");
   await expect(tries(reviewer, "reviewer").nth(0)).toHaveAttribute("aria-current", "true");
   await expect(tries(reviewer, "reviewer").nth(1)).not.toHaveAttribute("aria-current");
