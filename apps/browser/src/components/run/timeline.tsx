@@ -5,14 +5,14 @@
  * workspace) can sit under a phase's group row with the same frame and bars.
  */
 import type { RunDetail, RunEnd, RunStateClass, TimelinePhase } from "@factory/api";
+import { ScrollArea, ScrollAreaContent, ScrollAreaScrollbar, ScrollAreaThumb, ScrollAreaViewport } from "@ui-sdk/react/scroll-area";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { scaleUtc } from "d3-scale";
 import { Hourglass } from "lucide-react";
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { phaseLook, type PhaseLook } from "@/components/run/phases";
 import { RUN_STATE_CLASSES } from "@/components/run-state";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { duration } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -113,26 +113,23 @@ function Bar({ name, from, to, look, wait, tooltip }: { name: string; from: stri
     return () => observer.disconnect();
   }, [text]);
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          ref={bar}
-          type="button"
-          aria-label={`${name}, ${wait ? "waiting on a human, " : ""}${text}`}
-          data-start={from}
-          data-end={to ?? undefined}
-          className={cn("absolute inset-y-0 min-w-0.5 rounded-md border text-xs tabular-nums", look.bar, wait && "bg-wait border-dashed", !to && "border-r-2")}
-          style={{ left: `${left}%`, width: `${width}%` }}
-        >
-          <span className={cn("absolute inset-y-0 flex items-center whitespace-nowrap", inside ? "left-0 px-1" : "left-full pl-1.5 text-muted-foreground")}>
-            <span ref={content} className="flex items-center gap-1">
-              {wait && <Hourglass aria-hidden className="size-3 shrink-0" />}
-              <span>{text}</span>
-            </span>
+    <Tooltip delay={0}>
+      <TooltipTrigger
+        ref={bar}
+        aria-label={`${name}, ${wait ? "waiting on a human, " : ""}${text}`}
+        data-start={from}
+        data-end={to ?? undefined}
+        className={cn("absolute inset-y-0 h-auto min-w-0.5 rounded-md border p-0 text-xs font-normal tabular-nums", look.bar, wait && "bg-wait border-dashed", !to && "border-r-2")}
+        style={{ left: `${left}%`, width: `${width}%` }}
+      >
+        <span className={cn("absolute inset-y-0 flex items-center whitespace-nowrap", inside ? "left-0 px-1" : "left-full pl-1.5 text-muted-foreground")}>
+          <span ref={content} className="flex items-center gap-1">
+            {wait && <Hourglass aria-hidden className="size-3 shrink-0" />}
+            <span>{text}</span>
           </span>
-        </button>
+        </span>
       </TooltipTrigger>
-      <TooltipContent side="top">
+      <TooltipContent side="top" sideOffset={6} className="max-w-xs rounded-md border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
         <div className="flex items-center justify-between gap-4">
           <span className="font-medium">{name}</span>
           <span className="text-muted-foreground tabular-nums">{text}</span>
@@ -221,10 +218,9 @@ export function Timeline({ run, now }: { run: RunDetail; now: number }) {
     <section aria-label="Timeline" className="px-6 py-5">
       <h2 className="mb-3 text-sm font-semibold">Timeline</h2>
       <TimelineContext.Provider value={{ axis, now }}>
-        {/* Tooltips hold no controls: moving to another bar switches at once instead of keeping a path to the open one. */}
-        <TooltipProvider disableHoverableContent>
-          <ScrollArea className="rounded-lg border bg-card">
-            <div className="min-w-[720px]">
+        <ScrollArea className="rounded-lg border bg-card text-base">
+          <ScrollAreaViewport>
+            <ScrollAreaContent className="min-w-[720px] p-0">
               <AxisRow />
               <ol aria-label="Phases">
                 {run.phases.map((phase) => (
@@ -232,9 +228,12 @@ export function Timeline({ run, now }: { run: RunDetail; now: number }) {
                 ))}
               </ol>
               {run.end && <EndRow end={run.end} stateClass={run.stateClass} />}
-            </div>
-          </ScrollArea>
-        </TooltipProvider>
+            </ScrollAreaContent>
+          </ScrollAreaViewport>
+          <ScrollAreaScrollbar orientation="horizontal" className="p-px">
+            <ScrollAreaThumb className="bg-border" />
+          </ScrollAreaScrollbar>
+        </ScrollArea>
       </TimelineContext.Provider>
     </section>
   );

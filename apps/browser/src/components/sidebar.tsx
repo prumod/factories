@@ -6,10 +6,10 @@
 import type { CurrentUser } from "@factory/api";
 import { Link } from "@tanstack/react-router";
 import { Blocks, ChevronDown, Inbox, KeyRound, LogOut, SquarePen, Zap, type LucideIcon } from "lucide-react";
-import { Collapsible } from "radix-ui";
+import { Avatar, AvatarFallback, AvatarImage } from "@ui-sdk/react/avatar";
+import { Button } from "@ui-sdk/react/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 interface Item {
@@ -86,31 +86,31 @@ export function Sidebar({ factoryName, user }: { factoryName: string; user: Curr
           ))}
         </ul>
         <p className="mt-6 mb-1 px-2 text-xs font-medium text-sidebar-muted-foreground">Factory</p>
-        <Collapsible.Root defaultOpen>
-          <Collapsible.Trigger className={cn(row, "group w-full font-medium text-sidebar-foreground hover:bg-sidebar-accent")}>
+        <Collapsible defaultOpen>
+          <CollapsibleTrigger className={cn(row, "group w-full font-medium text-sidebar-foreground hover:bg-sidebar-accent")}>
             <span aria-hidden className="flex size-5 items-center justify-center rounded bg-primary/25 text-[11px] font-semibold text-primary">
               {factoryName.slice(0, 1).toUpperCase()}
             </span>
             <span className="truncate">{factoryName}</span>
-            <ChevronDown aria-hidden className="ml-auto text-sidebar-muted-foreground transition-transform group-data-[state=closed]:-rotate-90" />
-          </Collapsible.Trigger>
-          <Collapsible.Content>
+            <ChevronDown aria-hidden className="ml-auto text-sidebar-muted-foreground transition-transform group-data-closed:-rotate-90" />
+          </CollapsibleTrigger>
+          <CollapsiblePanel>
             <ul className="mt-0.5 space-y-0.5">
               {FACTORY.map((i) => (
                 <NavItem key={i.label} item={i} nested />
               ))}
             </ul>
-          </Collapsible.Content>
-        </Collapsible.Root>
+          </CollapsiblePanel>
+        </Collapsible>
       </nav>
       <div className="flex items-center gap-2.5 border-t border-sidebar-border px-3 py-3" aria-label="Signed in as">
-        <Avatar>
+        <Avatar className="size-7 rounded-full bg-muted text-xs font-normal text-sidebar-foreground">
           <AvatarImage src={user.avatarUrl} alt={user.name} />
           <AvatarFallback>{initials(user.name)}</AvatarFallback>
         </Avatar>
         <span className="min-w-0 flex-1 truncate text-sm">{user.name}</span>
         <form method="post" action="/auth/signout">
-          <Button type="submit" variant="ghost" size="icon" aria-label="Sign out" title="Sign out">
+          <Button type="submit" aria-label="Sign out" title="Sign out" className="rounded-md border-transparent bg-transparent text-sidebar-foreground hover:bg-accent hover:text-accent-foreground">
             <LogOut />
           </Button>
         </form>

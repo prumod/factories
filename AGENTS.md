@@ -34,7 +34,7 @@ Workspaces and the rest of the core (paths relative to the repo root):
 | `scripts/` | `validate.sh`, `check-core.sh`, `run-record.sh`, `sandbox-exec.sh`. |
 | `deploy/` | `docker-compose.yml` and its init script and configs. `deploy/.env` holds secrets and is gitignored. |
 | `apps/backend/test/` | Unit tests (vitest). `test/e2e/`: the backend the Playwright suite drives (`server.ts`: the real `serve` command with a fixture definition and fakes) and the GitHub OAuth fake. |
-| `apps/browser/` | The dashboard: Vite + React + TanStack Start in SPA mode (TanStack Router and Query), shadcn/ui components on Radix with Tailwind (`src/components/ui/`), `lucide-react` icons, dark only. `bun run build` writes static files to `apps/browser/dist/client/`; the backend serves them (`apps/backend/src/dashboard.ts`, with sign-in and the JSON API under `/api/dashboard`). `e2e/`: the Playwright suite, the dashboard's only tests. |
+| `apps/browser/` | The dashboard: Vite + React + TanStack Start in SPA mode (TanStack Router and Query), ui-sdk components (`@ui-sdk/react`, themed in `src/styles.css`) with Tailwind, `lucide-react` icons, dark only. `bun run build` writes static files to `apps/browser/dist/client/`; the backend serves them (`apps/backend/src/dashboard.ts`, with sign-in and the JSON API under `/api/dashboard`). `e2e/`: the Playwright suite, the dashboard's only tests. |
 | `packages/` | Code more than one app uses. `packages/api`: the dashboard API's response types (types only, `index.d.ts`). |
 
 ## Dashboard UI: ui-sdk

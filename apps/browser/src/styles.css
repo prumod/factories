@@ -3,7 +3,7 @@
 @import "@ui-sdk/core/web.css" layer(components);
 
 /*
- * Dark only. shadcn/ui's CSS variables, tuned by eye to Warp Factories' published screens:
+ * Dark only. The theme's colours, tuned by eye to Warp Factories' published screens:
  * a near-black canvas, a slightly lifted sidebar, hairline borders and one blue accent.
  * No Warp CSS is copied.
  */
@@ -34,6 +34,21 @@
   --sidebar-accent: oklch(0.255 0 0);
   --sidebar-accent-foreground: oklch(0.97 0 0);
   --sidebar-border: oklch(0.255 0 0);
+
+  /* web.css themed from the colours above, so ui-sdk's parts start from the same look. */
+  --ui-background: var(--background);
+  --ui-foreground: var(--foreground);
+  --ui-muted: var(--accent);
+  --ui-muted-foreground: var(--muted-foreground);
+  --ui-border: var(--border);
+  --ui-input: var(--input);
+  --ui-primary: var(--primary);
+  --ui-primary-foreground: var(--primary-foreground);
+  --ui-destructive: var(--destructive);
+  --ui-ring: var(--ring);
+  --ui-ring-border: var(--ring);
+  --ui-radius: calc(var(--radius) - 2px);
+  --ui-font-size: 0.875rem;
 }
 
 @theme inline {
@@ -65,6 +80,16 @@
   --color-sidebar-accent: var(--sidebar-accent);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
+}
+
+/* web.css colours and underlines every link; here a link takes its look from its own classes. */
+@layer components {
+  a {
+    text-decoration: inherit;
+  }
+  a:not([data-slot]) {
+    color: inherit;
+  }
 }
 
 @layer base {
