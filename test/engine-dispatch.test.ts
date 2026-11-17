@@ -137,7 +137,7 @@ describe("ported from tests/test_engine_dispatch.py", () => {
 interface Calls {
   moves: [state: string, reason: string, attempt: number | null, fields: Dict][];
   escalations: string[];
-  finishes: [state: string, reason: string, closeIssue: boolean][];
+  finishes: [state: string, reason: string, explain: boolean][];
   fixes: [feedback: Dict, reason: string][];
   comments: [key: string, body: string][];
   notices: [event: string, message: string, key: string][];
@@ -152,7 +152,7 @@ function spyEngine(over: Partial<Db> = {}, cfgRaw: Dict = {}) {
   const calls: Calls = { moves: [], escalations: [], finishes: [], fixes: [], comments: [], notices: [], reverifies: [] };
   eng.move = async (_run, state, reason, attempt = null, fields = {}) => void calls.moves.push([state, reason, attempt, fields]);
   eng.escalate = async (_run, reason) => void calls.escalations.push(reason);
-  eng.finish = async (_run, state, reason, closeIssue) => void calls.finishes.push([state, reason, closeIssue]);
+  eng.finish = async (_run, state, reason, explain) => void calls.finishes.push([state, reason, explain]);
   eng.comment = async (_run, key, body) => void calls.comments.push([key, body]);
   eng.notify = async (_run, event, message, key = "") => void calls.notices.push([event, message, key]);
   eng.mirrorArtifact = async () => undefined;
@@ -186,7 +186,7 @@ describe("on_success", () => {
     expect(fields.waiting_since).toBeInstanceOf(Date);
   });
 
-  test("TRIAGE reject finishes the run as REJECTED and closes the issue", async () => {
+  test("TRIAGE reject finishes the run as REJECTED and explains why on the issue", async () => {
     const { eng, calls } = spyEngine();
     await eng.onSuccess(run("TRIAGE"), stepRow({ decision: "reject", summary: "s", reason: "out of scope" }));
     expect(calls.finishes).toEqual([["REJECTED", "out of scope", true]]);

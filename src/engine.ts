@@ -37,6 +37,11 @@ export const TICK_INTERVAL_MS = 5000;
 export const DOWNTIME_GAP_S = 120;
 
 /** Python's s[:n]: the first n code points. */
+/** Was the ticket assigned to the factory again after this run ended? */
+function reassignedAfter(t: Ticket, run: Run): boolean {
+  return !!t.assigned_at && new Date(t.assigned_at).getTime() > run.state_entered_at.getTime();
+}
+
 function cut(s: string, n: number): string {
   const cps = Array.from(s);
   return cps.length <= n ? s : cps.slice(0, n).join("");
@@ -135,7 +140,8 @@ export class Engine<C extends Ctx = Ctx> {
     const matches = await this.ctx.intake.poll();
     const openRefs = new Set(matches.map(([, t]) => t.ref));
     for (const [automation, t] of matches) {
-      if (await this.db.runForIssue(t.ref)) continue;
+      const last = await this.db.runForIssue(t.ref);
+      if (last && !(TERMINAL.includes(last.state) && reassignedAfter(t, last))) continue;
       if (!(this.validateTicket(t) as boolean)) {
         throw new Error(`ticket ${t.ref} does not match ticket.schema.json: ${JSON.stringify(this.validateTicket.errors)}`);
       }
@@ -403,11 +409,9 @@ export class Engine<C extends Ctx = Ctx> {
     await this.closeWorkOrder(run, "failed");
   }
 
-  async finish(run: Run, state: string, reason: string, closeIssue: boolean): Promise<void> {
-    if (closeIssue) {
-      await this.comment(run, `${run.id}:rejected`, this.ctx.cfg.emit("rejected", run, { reason }));
-      await this.ctx.intake.close(run.issue_ref, "not_planned");
-    }
+  /** End the run. With `explain`, post the reason on the issue; the issue stays open for the maintainer. */
+  async finish(run: Run, state: string, reason: string, explain: boolean): Promise<void> {
+    if (explain) await this.comment(run, `${run.id}:rejected`, this.ctx.cfg.emit("rejected", run, { reason }));
     await this.killCurrentSandbox(run);
     await this.move(run, state, cut(reason, 1000));
     await this.closeWorkOrder(run, "rejected");

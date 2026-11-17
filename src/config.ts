@@ -94,6 +94,8 @@ export interface Agent {
   name: string;
   agentType: string;
   model: string;
+  /** Claude Code --effort; unset means Claude Code's default */
+  effort?: string;
   runner: string;
   /** the agent.md body, without HTML comments (license notices) */
   prompt: string;
@@ -330,6 +332,7 @@ export function load(root: string | null = null, coreDir: string = HOME): Config
       name,
       agentType: front.agentType,
       model: front.model || defaults.model,
+      effort: front.effort || defaults.effort,
       runner: front.runner || defaults.runner,
       prompt: body.replace(HTML_COMMENT, "").trim(),
       skillsDir: join(dirname(path), "skills"),

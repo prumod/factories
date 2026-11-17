@@ -52,8 +52,8 @@ test("slack payload names the run", async () => {
 const LABELS = new Set(["factory:Acme"]);
 const ASSIGNEES = new Set(["acme-bot"]);
 
-function ev(kind: string, kw: { label?: string; assignee?: string; actor_type?: string } = {}): TimelineEvent {
-  const e: TimelineEvent = { event: kind, actor: { type: kw.actor_type ?? "User" } };
+function ev(kind: string, kw: { label?: string; assignee?: string; actor_type?: string; at?: string } = {}): TimelineEvent {
+  const e: TimelineEvent = { event: kind, actor: { type: kw.actor_type ?? "User" }, created_at: kw.at ?? "2026-01-02T00:00:00Z" };
   if (kw.label !== undefined) e.label = { name: kw.label };
   if (kw.assignee !== undefined) e.assignee = { login: kw.assignee };
   return e;
@@ -162,12 +162,13 @@ describe("gaps: intake", () => {
     expect(await new GitHubIntake(gh, "acme/api", [["bug", ["acme-bot"], ["bug"]]]).poll()).toEqual([]);
   });
 
-  test("an issue that qualified is not asked about again on the next poll", async () => {
-    const gh = new FakeGitHub([issue(1, ["bug"], ["acme-bot"])], { 1: bot });
+  test("a ticket carries the time of the latest qualifying assignment, so a reassignment shows on the next poll", async () => {
+    const events = [ev("labeled", { label: "bug" }), ev("assigned", { assignee: "acme-bot", at: "2026-01-02T00:00:00Z" })];
+    const gh = new FakeGitHub([issue(1, ["bug"], ["acme-bot"])], { 1: events });
     const intake = new GitHubIntake(gh, "acme/api", [["bug", ["acme-bot"], ["bug"]]]);
-    await intake.poll();
-    await intake.poll();
-    expect(gh.calls.filter(([p]) => p.endsWith("/events"))).toHaveLength(1);
+    expect((await intake.poll())[0]![1].assigned_at).toBe("2026-01-02T00:00:00Z");
+    events.push(ev("unassigned", { assignee: "acme-bot" }), ev("assigned", { assignee: "acme-bot", at: "2026-01-03T00:00:00Z" }));
+    expect((await intake.poll())[0]![1].assigned_at).toBe("2026-01-03T00:00:00Z");
   });
 
   test("an issue that did not qualify is checked again on the next poll", async () => {
@@ -203,6 +204,7 @@ describe("gaps: intake", () => {
       labels: ["bug"],
       state: "open",
       created_at: "2026-01-01T00:00:00Z",
+      assigned_at: "2026-01-02T00:00:00Z",
       comments: [],
     });
   });
@@ -230,12 +232,6 @@ describe("gaps: intake", () => {
     const gh = new FakeGitHub([], {}, { 7: [{ id: 1, body: marker("other"), html_url: "https://c/1" }] }, [{ html_url: "https://c/2" }]);
     expect(await new GitHubIntake(gh, "acme/api", []).comment("acme/api#7", "k1", "text")).toBe("https://c/2");
     expect(gh.requests).toEqual([["POST", "/repos/acme/api/issues/7/comments", { json: { body: "text\n\n<!-- factory:k1 -->" } }]]);
-  });
-
-  test("close patches state and reason", async () => {
-    const gh = new FakeGitHub([], {});
-    await new GitHubIntake(gh, "acme/api", []).close("acme/api#7", "not_planned");
-    expect(gh.requests).toEqual([["PATCH", "/repos/acme/api/issues/7", { json: { state: "closed", state_reason: "not_planned" } }]]);
   });
 });
 

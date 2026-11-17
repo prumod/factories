@@ -79,7 +79,6 @@ class World {
   /** Posted comments by idempotency key, as GitHubIntake finds them by marker. */
   comments = new Map<string, { ref: string; body: string }>();
   commentCalls: string[] = [];
-  closed: [string, string][] = [];
   notices: [string, string, string][] = [];
   workOrders: string[] = [];
   /** Dispatches SuperPlane has not yet answered with a start callback. */
@@ -137,10 +136,6 @@ class World {
           w.commentCalls.push(key);
           if (!w.comments.has(key)) w.comments.set(key, { ref, body });
           return `https://example.test/${ref}#${key}`;
-        },
-        close: async (ref, reason) => {
-          w.closed.push([ref, reason]);
-          w.tickets.get(ref)!.state = "closed";
         },
       },
       notifier: { notify: async (event, runId, _ref, _url, message) => void w.notices.push([event, runId, message]) },
@@ -233,7 +228,7 @@ describe("store", () => {
     expect(await db.q("SELECT automation FROM runs")).toEqual([]);
   });
 
-  dbTest("runs: one per issue, JSONB round trip, transitions bump state_seq and write run_states", async () => {
+  dbTest("runs: the latest per issue, JSONB round trip, transitions bump state_seq and write run_states", async () => {
     const { db } = await freshDb();
     const t = makeTicket();
     const run = (await db.createRun("run-a", t, "v1", "issue-assigned"))!;
@@ -241,8 +236,9 @@ describe("store", () => {
     expect(run.ticket).toEqual(t);
     expect(run.state_entered_at).toBeInstanceOf(Date);
     expect(run.arrival_at.toISOString()).toBe(t.created_at);
-    expect(await db.createRun("run-b", t, "v1", "issue-assigned")).toBeNull();
     expect(await db.runForIssue(t.ref)).toMatchObject({ id: "run-a" });
+    expect(await db.createRun("run-b", t, "v1", "issue-assigned")).toMatchObject({ id: "run-b", issue_ref: t.ref });
+    expect(await db.runForIssue(t.ref)).toMatchObject({ id: "run-b" });
 
     await db.updateRun("run-a", { verdict_history: [{ a: 1 }, { b: [2] }], feedback: null, pr: { url: "u" }, branch: "b" });
     let r = (await db.getRun("run-a"))!;
@@ -361,20 +357,20 @@ describe("engine on Postgres", () => {
     expect([code, body.status, body.run_state]).toEqual([200, "succeeded", "OPEN_PR"]);
   });
 
-  dbTest("triage rejects: REJECTED, the issue closed as not planned, the work order closed", async () => {
+  dbTest("triage rejects: REJECTED, the reason posted, the issue left open, the work order closed", async () => {
     const { db } = await freshDb();
     const w = new World();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     w.plan("TRIAGE", { decision: "reject", summary: "s", reason: "out of scope" });
     const run = await runUntil(eng, w, db, t.ref, "REJECTED");
-    expect(w.closed).toEqual([[t.ref, "not_planned"]]);
+    expect(w.tickets.get(t.ref)!.state).toBe("open");
     expect(w.comments.get(`${run.id}:rejected`)!.body).toContain("out of scope");
     expect(w.woClosed).toEqual([["wo-1", "rejected"]]);
     expect(await stateNames(db, run.id)).toEqual(["RECEIVED", "TRIAGE", "REJECTED"]);
   });
 
-  dbTest("an issue closed by a person rejects its run without closing or commenting", async () => {
+  dbTest("an issue closed by a person rejects its run without commenting", async () => {
     const { db } = await freshDb();
     const w = new World();
     const eng = new Engine(w.ctx(db));
@@ -387,7 +383,6 @@ describe("engine on Postgres", () => {
     await cycle(eng, w);
     expect((await db.getRun(run.id))!.state).toBe("REJECTED");
     expect((await db.states(run.id)).at(-1)!.reason).toBe("issue closed by a person");
-    expect(w.closed).toEqual([]);
     expect(w.comments.size).toBe(0);
     expect((await db.currentStep(run))!).toMatchObject({ status: "interrupted", error: "run left the state" });
   });

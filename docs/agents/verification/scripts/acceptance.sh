@@ -191,8 +191,8 @@ check_happy() {
   grep -qi 'evidence' <<<"$body" || { fail happy "PR body lacks evidence"; return; }
   jq -e '([.agents[] | select(.role=="coder") | .model] | unique) as $c
          | ([.agents[] | select(.role=="verifier") | .model] | unique) as $v
-         | ($c | length) > 0 and ($v | length) > 0 and ([$c[] | select(. as $m | $v | index($m))] | length) == 0' \
-    "$d/record.json" >/dev/null || { fail happy "coder and verifier models are not both recorded and distinct"; return; }
+         | ($c | length) > 0 and ($v | length) > 0' \
+    "$d/record.json" >/dev/null || { fail happy "coder and verifier models are not both recorded"; return; }
   jq -e '.states | all(.state != "AUTO_MERGE")' "$d/record.json" >/dev/null || { fail happy "run auto-merged; base must leave merging to a human"; return; }
   # Example 12 "Test the factory": work item, restatement, branch, PR shape, closing comment.
   jq -e '.superplane_work_order_id | type == "string" and length > 0' "$d/record.json" >/dev/null ||

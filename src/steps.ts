@@ -229,7 +229,7 @@ export class AgentSandbox {
     const token = process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "";
     if (!token) throw new StepFailure("CLAUDE_CODE_OAUTH_TOKEN is not set");
     const timeout = this.ctx.cfg.timeoutS(this.step.state) - 120;
-    const r = await this.sh(claude.command(claude.prompt(prompt, skill), model), claude.env(token), Math.max(300, timeout));
+    const r = await this.sh(claude.command(claude.prompt(prompt, skill), model, undefined, this.agent.effort), claude.env(token), Math.max(300, timeout));
     const transcript = this.ctx.redactor.bytes((await this.fetch(claude.TRANSCRIPT_FILE)) ?? Buffer.alloc(0));
     const stderr = this.ctx.redactor.bytes((await this.fetch(claude.STDERR_FILE)) ?? Buffer.alloc(0));
     const tpath = runDir(this.ctx, this.run.id, "transcripts", `${this.step.id}-${role}.jsonl`);

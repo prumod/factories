@@ -6,7 +6,7 @@ import pg from "pg";
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY,
-  issue_ref TEXT NOT NULL UNIQUE,
+  issue_ref TEXT NOT NULL,
   ticket JSONB NOT NULL,
   state TEXT NOT NULL,
   state_seq INTEGER NOT NULL DEFAULT 0,
@@ -65,6 +65,9 @@ CREATE TABLE IF NOT EXISTS effects (
   at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS automation TEXT;
+-- An issue may have several runs: reassigning it after a run ended starts a new one.
+ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_issue_ref_key;
+CREATE INDEX IF NOT EXISTS runs_issue_ref ON runs (issue_ref, created_at);
 -- The last moment the engine was running (one row), and the stretches it was not
 -- (host suspended or off, factory stopped). State timeouts do not count downtime.
 CREATE TABLE IF NOT EXISTS heartbeat (
@@ -260,7 +263,7 @@ export class PgDb implements Db {
     const t = now();
     const rows = await this.q(
       `INSERT INTO runs (id, issue_ref, ticket, state, state_seq, state_entered_at, arrival_at, factory_version, automation)
-       VALUES ($1, $2, $3, 'RECEIVED', 1, $4, $5, $6, $7) ON CONFLICT (issue_ref) DO NOTHING RETURNING id`,
+       VALUES ($1, $2, $3, 'RECEIVED', 1, $4, $5, $6, $7) RETURNING id`,
       runId, ticket.ref, j(ticket), t, ticket.created_at, version, automation,
     );
     if (rows.length === 0) return null;
@@ -272,8 +275,9 @@ export class PgDb implements Db {
     return this.one<Run>("SELECT * FROM runs WHERE id = $1", runId);
   }
 
+  /** The issue's latest run. */
   runForIssue(ref: string): Promise<Run | null> {
-    return this.one<Run>("SELECT * FROM runs WHERE issue_ref = $1", ref);
+    return this.one<Run>("SELECT * FROM runs WHERE issue_ref = $1 ORDER BY created_at DESC, arrival_at DESC LIMIT 1", ref);
   }
 
   runForWorkOrder(woId: string): Promise<Run | null> {

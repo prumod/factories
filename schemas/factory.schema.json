@@ -71,6 +71,9 @@
         "model": {
           "$ref": "#/$defs/model"
         },
+        "effort": {
+          "enum": ["low", "medium", "high", "xhigh", "max"]
+        },
         "runner": {
           "$ref": "#/$defs/runnerName"
         }

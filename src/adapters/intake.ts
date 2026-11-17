@@ -34,6 +34,8 @@ export interface Ticket {
   labels: string[];
   state: string;
   created_at: string;
+  /** When the issue was last assigned to the factory in a way that meets the trigger (from poll only). */
+  assigned_at?: string;
   comments: TicketComment[];
 }
 
@@ -45,6 +47,4 @@ export interface IntakeAdapter {
   get(ref: string): Promise<Ticket>;
   /** Post a comment once per key. Return the comment's URL (existing or new). */
   comment(ref: string, key: string, body: string): Promise<string>;
-  /** Close the ticket. reason is 'completed' or 'not_planned'. */
-  close(ref: string, reason: string): Promise<void>;
 }

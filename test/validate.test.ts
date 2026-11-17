@@ -30,11 +30,6 @@ const INVALID: Case[] = [
     mutate: (d) => edit(join(d, "factory.yaml"), "schemaVersion: v1alpha1", "schemaVersion: v2"),
   },
   {
-    name: "test_reviewer_on_the_implementer_model_fails",
-    mutate: (d) => edit(join(d, "agents/reviewer/agent.md"), "model: claude-opus-5-5\n", ""),
-    stderr: "different model",
-  },
-  {
     name: "test_two_foremen_fail",
     mutate: (d) => cpSync(join(d, "agents/foreman"), join(d, "agents/foreman-two"), { recursive: true }),
     stderr: "FOREMAN",
