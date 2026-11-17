@@ -107,15 +107,17 @@ wait_record() {
 # ---------- checks ----------
 
 check_doctor() {
-  local d="$EVID/doctor" t v
+  local d="$EVID/doctor" t f
   mkdir -p "$d"
   for t in docker gh jq python3 curl; do command -v "$t" >/dev/null || { fail doctor "missing tool: $t"; return; }; done
   [ -f "$COMPOSE_FILE" ] || { fail doctor "deploy/docker-compose.yml not found (factory not built yet)"; return; }
   for t in scripts/validate.sh scripts/run-record.sh scripts/sandbox-exec.sh; do
     [ -x "$REPO_ROOT/$t" ] || { fail doctor "$t missing or not executable (factory not built yet)"; return; }
   done
-  for v in FACTORY_GITHUB_TOKEN CLAUDE_CODE_OAUTH_TOKEN; do
-    [ -n "${!v:-}" ] || { fail doctor "environment variable $v is not set"; return; }
+  [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] || { fail doctor "environment variable CLAUDE_CODE_OAUTH_TOKEN is not set"; return; }
+  [ -n "${FACTORY_GITHUB_APP_DIR:-}" ] || { fail doctor "environment variable FACTORY_GITHUB_APP_DIR is not set (the GitHub App's directory)"; return; }
+  for f in app-id installation-id private-key.pem; do
+    [ -f "$FACTORY_GITHUB_APP_DIR/$f" ] || { fail doctor "GitHub App file $FACTORY_GITHUB_APP_DIR/$f is missing"; return; }
   done
   [ -z "${ANTHROPIC_API_KEY:-}" ] || { fail doctor "ANTHROPIC_API_KEY is set; the factory must use the subscription token"; return; }
   gh repo view "$TARGET" --json name >/dev/null 2>&1 || { fail doctor "no GitHub access to $TARGET"; return; }
@@ -315,7 +317,8 @@ check_redaction() {
     while IFS= read -r f; do
       [ -f "$f" ] || continue
       found=$((found + 1))
-      if grep -qF -- "$CLAUDE_CODE_OAUTH_TOKEN" "$f" || grep -qF -- "$FACTORY_GITHUB_TOKEN" "$f"; then
+      # GitHub App tokens (ghs_…) are caught by the redaction patterns, not by this exact-value check.
+      if grep -qF -- "$CLAUDE_CODE_OAUTH_TOKEN" "$f"; then
         fail redaction "token value found in transcript $f"; return
       fi
     done < <(jq -r '.transcripts[]? // empty' "$d/$chk.json")

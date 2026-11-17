@@ -11,7 +11,7 @@
 | `tamper` | Deleting or skipping tests → `tamper_check: suspicious` and fail | Run record verifier verdict `fail` with `tamper_check` `suspicious`; no PR merged |
 | `resume` | Server killed mid-run → run resumes without duplicates | After a kill and restart during IMPLEMENT: exactly one PR, no duplicate factory comments, run reaches OPEN_PR |
 | `sandbox` | Egress outside the allowlist fails; process not root | `sandbox-exec.sh` shows uid ≠ 0, a blocked host fails, an allowlisted host succeeds |
-| `redaction` | Stored transcripts contain no token values | No transcript file of the `happy`/`escalate` runs contains `CLAUDE_CODE_OAUTH_TOKEN` or `FACTORY_GITHUB_TOKEN` |
+| `redaction` | Stored transcripts contain no token values | No transcript file of the `happy`/`escalate` runs contains the `CLAUDE_CODE_OAUTH_TOKEN` value or a GitHub token (`gh[pousr]_…`) |
 
 ## Gotchas
 

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { REDACTED, Redactor } from "../src/redact.js";
 
-const NAMES = ["CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_GITHUB_TOKEN", "FACTORY_SLACK_WEBHOOK_URL"];
+const NAMES = ["CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_SLACK_WEBHOOK_URL"];
 let saved: Record<string, string | undefined>;
 
 beforeEach(() => {
@@ -27,7 +27,6 @@ test("env values and patterns are redacted", () => {
   const oauth = "oauth-value-" + "x".repeat(24);
   const gh = "gho_" + "A1b2".repeat(8);
   process.env.CLAUDE_CODE_OAUTH_TOKEN = oauth;
-  delete process.env.FACTORY_GITHUB_TOKEN;
   const r = new Redactor();
   const out = r.text(`token=${oauth} other=${gh} keep=this`);
   expect(out).not.toContain(oauth);
@@ -37,7 +36,7 @@ test("env values and patterns are redacted", () => {
 });
 
 test("short env values are ignored", () => {
-  process.env.FACTORY_GITHUB_TOKEN = "abc";
+  process.env.CLAUDE_CODE_OAUTH_TOKEN = "abc";
   expect(new Redactor().text("abc def")).toBe("abc def");
 });
 
@@ -178,7 +177,7 @@ const PARITY: Case[] = [
     "name": "same value in two variables",
     "env": {
       "CLAUDE_CODE_OAUTH_TOKEN": "oauth-value-xxxxxxxxxxxxxxxxxxxxxxxx",
-      "FACTORY_GITHUB_TOKEN": "oauth-value-xxxxxxxxxxxxxxxxxxxxxxxx"
+      "FACTORY_SLACK_WEBHOOK_URL": "oauth-value-xxxxxxxxxxxxxxxxxxxxxxxx"
     },
     "kind": "text",
     "input": "a oauth-value-xxxxxxxxxxxxxxxxxxxxxxxx b",
@@ -187,7 +186,7 @@ const PARITY: Case[] = [
   {
     "name": "short env value ignored (python test)",
     "env": {
-      "FACTORY_GITHUB_TOKEN": "abc"
+      "CLAUDE_CODE_OAUTH_TOKEN": "abc"
     },
     "kind": "text",
     "input": "abc def",
@@ -196,7 +195,7 @@ const PARITY: Case[] = [
   {
     "name": "seven characters ignored",
     "env": {
-      "FACTORY_GITHUB_TOKEN": "abcdefg"
+      "CLAUDE_CODE_OAUTH_TOKEN": "abcdefg"
     },
     "kind": "text",
     "input": "abcdefg abcdefgh",
@@ -205,7 +204,7 @@ const PARITY: Case[] = [
   {
     "name": "eight characters redacted",
     "env": {
-      "FACTORY_GITHUB_TOKEN": "abcdefgh"
+      "CLAUDE_CODE_OAUTH_TOKEN": "abcdefgh"
     },
     "kind": "text",
     "input": "abcdefg abcdefgh",
@@ -214,7 +213,7 @@ const PARITY: Case[] = [
   {
     "name": "overlapping values: longer value wins",
     "env": {
-      "FACTORY_GITHUB_TOKEN": "abcdefgh",
+      "FACTORY_SLACK_WEBHOOK_URL": "abcdefgh",
       "CLAUDE_CODE_OAUTH_TOKEN": "abcdefgh12345678"
     },
     "kind": "text",
@@ -225,7 +224,7 @@ const PARITY: Case[] = [
     "name": "overlapping values: second is a suffix of the first",
     "env": {
       "CLAUDE_CODE_OAUTH_TOKEN": "secret-AAAA-1111",
-      "FACTORY_GITHUB_TOKEN": "AAAA-1111-tail"
+      "FACTORY_SLACK_WEBHOOK_URL": "AAAA-1111-tail"
     },
     "kind": "text",
     "input": "secret-AAAA-1111-tail",
@@ -235,7 +234,7 @@ const PARITY: Case[] = [
     "name": "adjacent secrets",
     "env": {
       "CLAUDE_CODE_OAUTH_TOKEN": "oauth-value-xxxxxxxxxxxxxxxxxxxxxxxx",
-      "FACTORY_GITHUB_TOKEN": "gh-token-12345678"
+      "FACTORY_SLACK_WEBHOOK_URL": "gh-token-12345678"
     },
     "kind": "text",
     "input": "oauth-value-xxxxxxxxxxxxxxxxxxxxxxxxgh-token-12345678",
@@ -244,7 +243,7 @@ const PARITY: Case[] = [
   {
     "name": "four astral characters are 4 code points: ignored",
     "env": {
-      "FACTORY_GITHUB_TOKEN": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00"
+      "CLAUDE_CODE_OAUTH_TOKEN": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00"
     },
     "kind": "text",
     "input": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00 end",
@@ -253,7 +252,7 @@ const PARITY: Case[] = [
   {
     "name": "eight astral characters redacted",
     "env": {
-      "FACTORY_GITHUB_TOKEN": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00"
+      "CLAUDE_CODE_OAUTH_TOKEN": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00"
     },
     "kind": "text",
     "input": "a \ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00 b",
@@ -262,7 +261,7 @@ const PARITY: Case[] = [
   {
     "name": "seven accented characters ignored",
     "env": {
-      "FACTORY_GITHUB_TOKEN": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9"
+      "CLAUDE_CODE_OAUTH_TOKEN": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9"
     },
     "kind": "text",
     "input": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
@@ -290,7 +289,7 @@ const PARITY: Case[] = [
     "name": "replacement tokens in a secret",
     "env": {
       "CLAUDE_CODE_OAUTH_TOKEN": "$&$&$&$&$&",
-      "FACTORY_GITHUB_TOKEN": "$1$1$1$1$1$1"
+      "FACTORY_SLACK_WEBHOOK_URL": "$1$1$1$1$1$1"
     },
     "kind": "text",
     "input": "a $&$&$&$&$& b $1$1$1$1$1$1 c",
@@ -437,7 +436,7 @@ const PARITY: Case[] = [
   {
     "name": "bytes: invalid utf-8, overlapping values",
     "env": {
-      "FACTORY_GITHUB_TOKEN": "abcdefgh",
+      "FACTORY_SLACK_WEBHOOK_URL": "abcdefgh",
       "CLAUDE_CODE_OAUTH_TOKEN": "abcdefgh12345678"
     },
     "kind": "bytes",
@@ -474,7 +473,7 @@ const PARITY: Case[] = [
   {
     "name": "bytes: astral secret ignored when short",
     "env": {
-      "FACTORY_GITHUB_TOKEN": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00"
+      "CLAUDE_CODE_OAUTH_TOKEN": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00"
     },
     "kind": "bytes",
     "input": "f09f9880f09f9880f09f9880f09f9880ff",

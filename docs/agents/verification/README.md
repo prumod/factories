@@ -22,7 +22,7 @@ Environment variables the factory reads:
 | `FACTORY_TARGET_REPO` | Target repo, `OWNER/NAME`. Acceptance uses `prumod/factory-test`. |
 | `FACTORY_TRIGGER_LABEL` | Acceptance only: the routing label it puts on issues. Default `factory:Prumod`. Must match the definition's `config/automations/*/automation.md` `labels` filter. |
 | `FACTORY_ASSIGNEE` | Acceptance only: the login it assigns issues to. Default: the gh login. Must be in the automation's `assignees` filter. |
-| `FACTORY_GITHUB_TOKEN` | Token the factory uses on the target repo. |
+| `FACTORY_GITHUB_APP_DIR` | Host directory with the GitHub App's `app-id`, `installation-id` and `private-key.pem`. The factory mints its own installation tokens from them. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Subscription token from `claude setup-token`. Never an API key. |
 | `FACTORY_SLACK_WEBHOOK_URL` | Incoming-webhook URL for the Slack notifier. Acceptance points it at a local capture server. |
 
