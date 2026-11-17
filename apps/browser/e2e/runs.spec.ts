@@ -111,3 +111,33 @@ test("issue and PR links point at GitHub", async ({ page }) => {
   await expect(without.getByRole("link", { name: "Issue #62" })).toHaveAttribute("href", "https://github.com/prumod/factory-test/issues/62");
   await expect(without.getByRole("link", { name: /^PR/ })).toHaveCount(0);
 });
+
+test("a run that changes state in the database updates on screen without a reload", async ({ page }) => {
+  const id = await seed.add({ number: 71, title: "Moving run", state: "NEEDS_INFO", startedAt: ago(1 * HOUR) });
+  await openRuns(page);
+  await expect(row(page, "Moving run")).toContainText("Waiting on a human");
+  // Anything set on the page is gone after a reload.
+  await page.evaluate(() => ((window as any).loadedOnce = true));
+
+  await seed.move(id, "TRIAGE", "the author answered");
+  await expect(row(page, "Moving run")).toContainText("Running", { timeout: 15_000 });
+  await expect(row(page, "Moving run")).not.toContainText("Waiting on a human");
+
+  await seed.add({ number: 72, title: "Arriving run", state: "RECEIVED", startedAt: ago(1000) });
+  await expect(row(page, "Arriving run")).toBeVisible({ timeout: 15_000 });
+  expect(await page.evaluate(() => (window as any).loadedOnce)).toBe(true);
+});
+
+test("fix attempts show on runs that looped between IMPLEMENT and VERIFY", async ({ page }) => {
+  await seed.add({ number: 81, title: "Struggling run", state: "IMPLEMENT", fixAttempts: 2, startedAt: ago(1 * HOUR) });
+  await seed.add({ number: 82, title: "Smooth run", state: "IMPLEMENT", startedAt: ago(2 * HOUR) });
+  await openRuns(page);
+  await expect(row(page, "Struggling run")).toContainText("2 fix attempts");
+  await expect(row(page, "Smooth run")).not.toContainText("fix attempt");
+});
+
+test("no runs shows the empty state", async ({ page }) => {
+  await openRuns(page);
+  await expect(page.getByText("No runs yet")).toBeVisible();
+  await expect(page.getByRole("row").filter({ has: page.getByRole("cell") })).toHaveCount(0);
+});

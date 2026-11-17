@@ -3,6 +3,7 @@ import type { RunStateClass, RunSummary } from "@factory/api";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
+import { Zap } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { PageHeader } from "@/components/page-header";
@@ -50,6 +51,7 @@ function Runs() {
             <a href={r.issue.url} target="_blank" rel="noreferrer" aria-label={`Issue #${r.issue.number}`} className="hover:text-foreground hover:underline">
               #{r.issue.number}
             </a>
+            {r.fixAttempts > 0 && <span>{r.fixAttempts === 1 ? "1 fix attempt" : `${r.fixAttempts} fix attempts`}</span>}
             {r.prUrl && (
               <a href={r.prUrl} target="_blank" rel="noreferrer" aria-label={`PR #${r.prNumber}`} className="hover:text-foreground hover:underline">
                 PR #{r.prNumber}
@@ -93,7 +95,16 @@ function Runs() {
             </option>
           ))}
         </select>
-        <table className="w-full table-fixed text-sm">
+        {data && runs.length === 0 && (
+          <div className="flex flex-col items-center gap-2 py-24 text-center">
+            <Zap aria-hidden className="size-6 text-muted-foreground" />
+            <p className="text-sm font-medium">{data.runs.length === 0 ? "No runs yet" : "No runs in this state"}</p>
+            <p className="text-sm text-muted-foreground">
+              {data.runs.length === 0 ? "A run starts when a labelled issue is assigned to the factory." : "Pick another state to see more runs."}
+            </p>
+          </div>
+        )}
+        <table hidden={runs.length === 0} className="w-full table-fixed text-sm">
           <thead>
             {table.getHeaderGroups().map((g) => (
               <tr key={g.id} className="text-left text-xs text-muted-foreground">
