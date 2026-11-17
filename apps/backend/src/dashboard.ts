@@ -2,7 +2,7 @@
  * The dashboard: the browser app's static files (apps/browser) and its JSON API, behind sign-in
  * with the factory's GitHub App (OAuth web flow) and one allowed GitHub login.
  */
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -17,6 +17,7 @@ import type { Config } from "./config.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
 import { getLogger } from "./log.js";
 import { repoRoot } from "./paths.js";
+import { sameSecret } from "./secrets-compare.js";
 
 const log = getLogger("factory.dashboard");
 
@@ -144,12 +145,6 @@ export function safeNext(next: string | undefined | null, origin: string): strin
   return path;
 }
 
-function sameText(a: string, b: string): boolean {
-  const x = Buffer.from(a);
-  const y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
-}
-
 /** GitHub logins are case-insensitive. */
 const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -223,7 +218,8 @@ export function mountDashboard(app: Hono, settings: DashboardSettings | null): v
     const pending = raw ? decode<SignIn>(raw) : null;
     const state = c.req.query("state") ?? "";
     const code = c.req.query("code") ?? "";
-    if (!pending || pending.exp <= nowS() || !sameText(state, pending.state) || code === "") {
+    // A cookie of another kind (a session moved into this one) has no string state.
+    if (!pending || typeof pending.state !== "string" || typeof pending.exp !== "number" || pending.exp <= nowS() || !sameSecret(state, pending.state) || code === "") {
       return c.text("sign-in failed: the request expired or did not come from this dashboard. Start again from the dashboard.", 400);
     }
     let user: CurrentUser;

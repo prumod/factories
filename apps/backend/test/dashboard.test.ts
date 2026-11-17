@@ -126,6 +126,14 @@ describe("sign-in", () => {
     expect(r.headers.getSetCookie().some((c) => c.startsWith("__Host-factory_session="))).toBe(false);
   });
 
+  test("a session cookie's value in the sign-in cookie is refused", async () => {
+    const { callback, callbackUrl } = await signIn("ada");
+    const session = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
+    const value = session.slice(session.indexOf("=") + 1);
+    const r = await get(callbackUrl.pathname + callbackUrl.search, `__Host-factory_signin=${value}`);
+    expect(r.status).toBe(400);
+  });
+
   test("a callback without the sign-in cookie is refused", async () => {
     const { callbackUrl } = await signIn("ada");
     const replay = await get(callbackUrl.pathname + callbackUrl.search);

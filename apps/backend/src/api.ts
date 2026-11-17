@@ -1,5 +1,4 @@
 /** HTTP API: health for compose, the step endpoints SuperPlane's factory apps call (orchestrator/api.py), and the dashboard (dashboard.ts). */
-import { timingSafeEqual } from "node:crypto";
 import type { Server } from "node:http";
 
 import { serve as honoServe } from "@hono/node-server";
@@ -10,6 +9,7 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { mountDashboard, type DashboardSettings } from "./dashboard.js";
 import type { Db } from "./db.js";
 import { getLogger } from "./log.js";
+import { sameSecret } from "./secrets-compare.js";
 
 const log = getLogger("factory.api");
 
@@ -42,20 +42,9 @@ function send(c: Context, code: number, body: unknown): Response {
   return c.body(dumps(body), code as ContentfulStatusCode, { "Content-Type": "application/json" });
 }
 
-/** hmac.compare_digest: constant time for equal lengths; different lengths are unequal. */
-function sameToken(given: string, expected: string): boolean {
-  const a = Buffer.from(given);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length) {
-    timingSafeEqual(b, b);
-    return false;
-  }
-  return timingSafeEqual(a, b);
-}
-
 /** The routes and their guards; serve() mounts them on a port. */
 function createApp(engine: StepApi, stepToken: string, ready: Ready, dashboard: DashboardSettings | null): Hono {
-  const authorized = (c: Context): boolean => sameToken(c.req.header("x-factory-step-token") ?? "", stepToken);
+  const authorized = (c: Context): boolean => sameSecret(c.req.header("x-factory-step-token") ?? "", stepToken);
   const app = new Hono({ strict: true });
 
   app.use("*", async (c, next) => {
