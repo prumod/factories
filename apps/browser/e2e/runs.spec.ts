@@ -141,3 +141,10 @@ test("no runs shows the empty state", async ({ page }) => {
   await expect(page.getByText("No runs yet")).toBeVisible();
   await expect(page.getByRole("row").filter({ has: page.getByRole("cell") })).toHaveCount(0);
 });
+
+test("clicking a row opens the run's page", async ({ page }) => {
+  const id = await seed.add({ number: 91, title: "Clickable run", state: "PLAN", startedAt: ago(1 * HOUR) });
+  await openRuns(page);
+  await row(page, "Clickable run").getByText("Clickable run").click();
+  await expect(page).toHaveURL(`/runs/${id}`);
+});

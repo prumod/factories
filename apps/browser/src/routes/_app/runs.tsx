@@ -34,48 +34,53 @@ function useNow(): number {
   return now;
 }
 
+const columns = [
+  col.display({
+    id: "issue",
+    header: "Issue",
+    cell: ({ row: { original: r } }) => (
+      <div className="min-w-0">
+        <div className="truncate font-medium">{r.issue.title}</div>
+        <div className="flex gap-3 text-xs text-muted-foreground">
+          <a href={r.issue.url} target="_blank" rel="noreferrer" aria-label={`Issue #${r.issue.number}`} className="hover:text-foreground hover:underline">
+            #{r.issue.number}
+          </a>
+          {r.fixAttempts > 0 && <span>{r.fixAttempts === 1 ? "1 fix attempt" : `${r.fixAttempts} fix attempts`}</span>}
+          {r.prUrl && (
+            <a href={r.prUrl} target="_blank" rel="noreferrer" aria-label={`PR #${r.prNumber}`} className="hover:text-foreground hover:underline">
+              PR #{r.prNumber}
+            </a>
+          )}
+        </div>
+      </div>
+    ),
+  }),
+  col.accessor("state", { header: "State", cell: ({ row: { original: r } }) => <RunStateBadge stateClass={r.stateClass} state={r.state} /> }),
+  col.accessor("startedAt", {
+    header: "Started",
+    cell: (c) => (
+      <time dateTime={c.getValue()} className="text-muted-foreground">
+        {startTime(c.getValue())}
+      </time>
+    ),
+  }),
+  col.display({
+    id: "duration",
+    header: "Duration",
+    cell: ({ row: { original: r } }) => <Duration run={r} />,
+  }),
+];
+
+function Duration({ run }: { run: RunSummary }) {
+  const now = useNow();
+  return <span className="tabular-nums text-muted-foreground">{duration((run.endedAt ? Date.parse(run.endedAt) : now) - Date.parse(run.startedAt))}</span>;
+}
+
 function Runs() {
   const { data } = useQuery({ queryKey: ["runs"], queryFn: api.runs, refetchInterval: POLL_MS });
-  const now = useNow();
   const { state: filter } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const runs = (data?.runs ?? []).filter((r) => !filter || r.stateClass === filter);
-  const columns = [
-    col.display({
-      id: "issue",
-      header: "Issue",
-      cell: ({ row: { original: r } }) => (
-        <div className="min-w-0">
-          <div className="truncate font-medium">{r.issue.title}</div>
-          <div className="flex gap-3 text-xs text-muted-foreground">
-            <a href={r.issue.url} target="_blank" rel="noreferrer" aria-label={`Issue #${r.issue.number}`} className="hover:text-foreground hover:underline">
-              #{r.issue.number}
-            </a>
-            {r.fixAttempts > 0 && <span>{r.fixAttempts === 1 ? "1 fix attempt" : `${r.fixAttempts} fix attempts`}</span>}
-            {r.prUrl && (
-              <a href={r.prUrl} target="_blank" rel="noreferrer" aria-label={`PR #${r.prNumber}`} className="hover:text-foreground hover:underline">
-                PR #{r.prNumber}
-              </a>
-            )}
-          </div>
-        </div>
-      ),
-    }),
-    col.accessor("state", { header: "State", cell: ({ row: { original: r } }) => <RunStateBadge stateClass={r.stateClass} state={r.state} /> }),
-    col.accessor("startedAt", {
-      header: "Started",
-      cell: (c) => (
-        <time dateTime={c.getValue()} className="text-muted-foreground">
-          {startTime(c.getValue())}
-        </time>
-      ),
-    }),
-    col.display({
-      id: "duration",
-      header: "Duration",
-      cell: ({ row: { original: r } }) => <span className="tabular-nums text-muted-foreground">{duration((r.endedAt ? Date.parse(r.endedAt) : now) - Date.parse(r.startedAt))}</span>,
-    }),
-  ];
   const table = useReactTable({ data: runs, columns, getCoreRowModel: getCoreRowModel() });
 
   return (
@@ -118,7 +123,14 @@ function Runs() {
           </thead>
           <tbody>
             {table.getRowModel().rows.map((row) => (
-              <tr key={row.id} className="border-t hover:bg-accent/40">
+              <tr
+                key={row.id}
+                className="cursor-pointer border-t hover:bg-accent/40"
+                // The run page is the next screen; until it exists the splat route answers. Links inside the row keep their own target.
+                onClick={(e) => {
+                  if (!(e.target as HTMLElement).closest("a")) window.location.assign(`/runs/${row.original.id}`);
+                }}
+              >
                 {row.getVisibleCells().map((cell) => (
                   <td key={cell.id} className="px-3 py-3 align-middle">
                     {flexRender(cell.column.columnDef.cell, cell.getContext())}
