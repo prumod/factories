@@ -18,10 +18,12 @@
     "vitest": "2.1.8"
   },
   "dependencies": {
+    "@hono/node-server": "2.1.9",
     "@octokit/auth-app": "8.3.1",
     "ajv": "8.17.1",
     "ajv-formats": "3.0.1",
     "esbuild": "0.21.5",
+    "hono": "4.13.19",
     "pg": "8.13.1",
     "yaml": "2.6.1"
   },
