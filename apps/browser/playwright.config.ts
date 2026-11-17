@@ -12,7 +12,8 @@ const backend = fileURLToPath(new URL("../backend", import.meta.url));
 
 export default defineConfig({
   testDir: "e2e",
-  fullyParallel: true,
+  // The files that seed runs share one database and each starts from an empty one: they take turns.
+  workers: 1,
   forbidOnly: !!process.env.CI,
   reporter: "list",
   use: { baseURL: BASE_URL, trace: "retain-on-failure" },

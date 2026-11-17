@@ -53,6 +53,19 @@ export interface RunList {
   runs: RunSummary[];
 }
 
+/** GET /api/dashboard/runs/:id: one run, for its page. 404 when there is no such run. */
+export interface RunDetail extends RunSummary {
+  /** The repository the run works on, `owner/repo`. */
+  repo: string;
+  /** The run's branch on GitHub, once it has one. */
+  branch: {
+    name: string;
+    url: string;
+  } | null;
+  /** Why a REJECTED or ESCALATED run ended; null for any other state. */
+  reason: string | null;
+}
+
 /** The body of every error response. */
 export interface ApiError {
   error: string;

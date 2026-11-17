@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { CurrentUser, FactorySummary, RunList, RunStateClass, RunSummary } from "@factory/api";
+import type { CurrentUser, FactorySummary, RunDetail, RunList, RunStateClass, RunSummary } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -18,7 +18,7 @@ import type { CookieOptions } from "hono/utils/cookie";
 
 import { listen } from "./api.js";
 import type { Config } from "./config.js";
-import type { Db, Run } from "./db.js";
+import type { Db, Run, RunState } from "./db.js";
 import { runPhase, TERMINAL } from "./engine.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
 import { getLogger } from "./log.js";
@@ -189,7 +189,7 @@ export function serveDashboard(settings: DashboardSettings, db: DashboardDb, por
 }
 
 /** What the dashboard reads from the database. */
-export type DashboardDb = Pick<Db, "listRuns">;
+export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states">;
 
 /** The group of states a run's state belongs to, in the words the Runs list shows. */
 export function stateClass(run: Pick<Run, "state" | "pr">): RunStateClass {
@@ -214,6 +214,19 @@ function summary(run: Run): RunSummary {
     endedAt: endedAt?.toISOString() ?? null,
     fixAttempts: run.fix_attempts,
     pr,
+  };
+}
+
+/** A run's page: its summary, where its work lives on GitHub, and why it ended. */
+function detail(run: Run, states: RunState[]): RunDetail {
+  const ticket = run.ticket as { repo: string; url: string };
+  const last = states.at(-1);
+  return {
+    ...summary(run),
+    repo: ticket.repo,
+    // On the GitHub the issue lives on.
+    branch: run.branch ? { name: run.branch, url: `${new URL(ticket.url).origin}/${ticket.repo}/tree/${run.branch}` } : null,
+    reason: TERMINAL.includes(run.state) && last?.state === run.state ? last.reason : null,
   };
 }
 
@@ -305,6 +318,13 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
   app.get(`${DASHBOARD_API}/runs`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
     return c.json({ runs: (await db.listRuns()).map(summary) } satisfies RunList);
+  });
+
+  app.get(`${DASHBOARD_API}/runs/:id`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const run = await db.getRun(c.req.param("id"));
+    if (!run) return c.json({ error: "no such run" }, 404);
+    return c.json(detail(run, await db.states(run.id)) satisfies RunDetail);
   });
 
   app.all(`${DASHBOARD_API}/*`, async (c) => ((await session(c)) ? c.json({ error: "not found" }, 404) : unauthorized(c)));

@@ -15,6 +15,7 @@ import { Route as SignedOutRouteImport } from './routes/signed-out'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppSplatRouteImport } from './routes/_app/$'
 import { Route as AppRunsRouteImport } from './routes/_app/runs'
+import { Route as AppRunsRunIdRouteImport } from './routes/_app/runs_.$runId'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -45,6 +46,11 @@ const AppRunsRoute = AppRunsRouteImport.update({
   path: '/runs',
   getParentRoute: () => AppRoute,
 } as any)
+const AppRunsRunIdRoute = AppRunsRunIdRouteImport.update({
+  id: '/runs_/$runId',
+  path: '/runs/$runId',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -52,6 +58,7 @@ export interface FileRoutesByFullPath {
   '/signed-out': typeof SignedOutRoute
   '/$': typeof AppSplatRoute
   '/runs': typeof AppRunsRoute
+  '/runs/$runId': typeof AppRunsRunIdRoute
 }
 export interface FileRoutesByTo {
   '/not-allowed': typeof NotAllowedRoute
@@ -59,6 +66,7 @@ export interface FileRoutesByTo {
   '/$': typeof AppSplatRoute
   '/runs': typeof AppRunsRoute
   '/': typeof AppIndexRoute
+  '/runs/$runId': typeof AppRunsRunIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -68,12 +76,14 @@ export interface FileRoutesById {
   '/_app/$': typeof AppSplatRoute
   '/_app/runs': typeof AppRunsRoute
   '/_app/': typeof AppIndexRoute
+  '/_app/runs_/$runId': typeof AppRunsRunIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/not-allowed' | '/signed-out' | '/$' | '/runs'
+  fullPaths:
+    '/' | '/not-allowed' | '/signed-out' | '/$' | '/runs' | '/runs/$runId'
   fileRoutesByTo: FileRoutesByTo
-  to: '/not-allowed' | '/signed-out' | '/$' | '/runs' | '/'
+  to: '/not-allowed' | '/signed-out' | '/$' | '/runs' | '/' | '/runs/$runId'
   id:
     | '__root__'
     | '/_app'
@@ -82,6 +92,7 @@ export interface FileRouteTypes {
     | '/_app/$'
     | '/_app/runs'
     | '/_app/'
+    | '/_app/runs_/$runId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -134,6 +145,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppRunsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/runs_/$runId': {
+      id: '/_app/runs_/$runId'
+      path: '/runs/$runId'
+      fullPath: '/runs/$runId'
+      preLoaderRoute: typeof AppRunsRunIdRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
@@ -141,12 +159,14 @@ interface AppRouteChildren {
   AppSplatRoute: typeof AppSplatRoute
   AppRunsRoute: typeof AppRunsRoute
   AppIndexRoute: typeof AppIndexRoute
+  AppRunsRunIdRoute: typeof AppRunsRunIdRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppSplatRoute: AppSplatRoute,
   AppRunsRoute: AppRunsRoute,
   AppIndexRoute: AppIndexRoute,
+  AppRunsRunIdRoute: AppRunsRunIdRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

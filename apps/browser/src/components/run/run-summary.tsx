@@ -1,0 +1,80 @@
+/** The top of a run's page, like a GitHub Actions run or a Vercel deployment: what the run is about, where it stands, how long it took and where its work lives. */
+import type { RunDetail } from "@factory/api";
+import { CircleDot, GitBranch, GitPullRequest, OctagonAlert, XCircle } from "lucide-react";
+import type { ReactNode } from "react";
+
+import { RunStateBadge } from "@/components/run-state";
+import { duration, startTime } from "@/lib/format";
+import { useNow } from "@/lib/use-now";
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-1 flex min-w-0 items-center gap-2 text-sm">{children}</dd>
+    </div>
+  );
+}
+
+function ExternalLink({ href, label, icon: Icon, children }: { href: string; label: string; icon: typeof GitBranch; children: ReactNode }) {
+  return (
+    <a href={href} target="_blank" rel="noreferrer" aria-label={label} className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground hover:text-foreground hover:underline">
+      <Icon aria-hidden className="size-3.5 shrink-0" />
+      <span className="truncate">{children}</span>
+    </a>
+  );
+}
+
+const fixAttempts = (n: number) => (n === 0 ? "No fix attempts" : n === 1 ? "1 fix attempt" : `${n} fix attempts`);
+
+export function RunSummary({ run }: { run: RunDetail }) {
+  const now = useNow();
+  const total = (run.endedAt ? Date.parse(run.endedAt) : now) - Date.parse(run.startedAt);
+  const ReasonIcon = run.stateClass === "rejected" ? XCircle : OctagonAlert;
+  return (
+    <section aria-label="Run summary" className="border-b px-6 py-5">
+      <h2 className="text-lg font-semibold">
+        {run.issue.title} <span className="font-normal text-muted-foreground">#{run.issue.number}</span>
+      </h2>
+      <p className="mt-0.5 font-mono text-xs text-muted-foreground">{run.repo}</p>
+      <dl className="mt-4 grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-3 lg:grid-cols-5">
+        <Fact label="State">
+          <RunStateBadge stateClass={run.stateClass} state={run.state} />
+          <span className="font-mono text-xs text-muted-foreground">{run.state}</span>
+        </Fact>
+        <Fact label="Started">
+          <time dateTime={run.startedAt}>{startTime(run.startedAt)}</time>
+        </Fact>
+        <Fact label="Duration">
+          <span aria-label="Total duration" className="tabular-nums">
+            {duration(total)}
+          </span>
+        </Fact>
+        <Fact label="Fix attempts">{fixAttempts(run.fixAttempts)}</Fact>
+        <Fact label="Links">
+          <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            <ExternalLink href={run.issue.url} label={`Issue #${run.issue.number}`} icon={CircleDot}>
+              #{run.issue.number}
+            </ExternalLink>
+            {run.branch && (
+              <ExternalLink href={run.branch.url} label={`Branch ${run.branch.name}`} icon={GitBranch}>
+                {run.branch.name}
+              </ExternalLink>
+            )}
+            {run.pr && (
+              <ExternalLink href={run.pr.url} label={`PR #${run.pr.number}`} icon={GitPullRequest}>
+                #{run.pr.number}
+              </ExternalLink>
+            )}
+          </span>
+        </Fact>
+      </dl>
+      {run.reason && (
+        <p className={`mt-4 flex items-start gap-2 rounded-md border px-3 py-2 text-sm ${run.stateClass === "escalated" ? "border-red-400/30 bg-red-400/5 text-red-300" : "border-zinc-400/30 bg-zinc-400/5 text-zinc-300"}`}>
+          <ReasonIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span>{run.reason}</span>
+        </p>
+      )}
+    </section>
+  );
+}
