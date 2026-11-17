@@ -18,9 +18,10 @@ test("the sidebar shows every item, only built ones are clickable, and the user'
     await expect(nav.getByRole("link", { name: item, exact: true })).toHaveCount(BUILT.includes(item) ? 1 : 0);
   }
 
-  // Greyed-out items go nowhere when clicked.
-  await nav.getByText("Agents", { exact: true }).click({ force: true });
-  await expect(page).toHaveURL(/\/runs$/);
+  // Greyed-out items are marked disabled for assistive technology too.
+  for (const item of ITEMS.filter((i) => !BUILT.includes(i))) {
+    await expect(nav.getByText(item, { exact: true })).toHaveAttribute("aria-disabled", "true");
+  }
 
   const avatar = sidebar.getByRole("img", { name: ALLOWED.name });
   await expect(avatar).toBeVisible();

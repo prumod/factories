@@ -22,3 +22,10 @@ test("signing in as another login shows 'not allowed' and no data", async ({ pag
   await expect(page.getByRole("heading", { name: "Runs" })).toHaveCount(0);
   expect((await page.request.get("/api/dashboard/me")).status()).toBe(401);
 });
+
+for (const path of ["/", "/no/such/page"]) {
+  test(`visiting ${path} signed out leads to GitHub sign-in`, async ({ page }) => {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { name: "Sign in to GitHub" })).toBeVisible();
+  });
+}

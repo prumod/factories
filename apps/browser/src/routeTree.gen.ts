@@ -13,6 +13,7 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as NotAllowedRouteImport } from './routes/not-allowed'
 import { Route as SignedOutRouteImport } from './routes/signed-out'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppSplatRouteImport } from './routes/_app/$'
 import { Route as AppRunsRouteImport } from './routes/_app/runs'
 
 const AppRoute = AppRouteImport.update({
@@ -34,6 +35,11 @@ const AppIndexRoute = AppIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppSplatRoute = AppSplatRouteImport.update({
+  id: '/$',
+  path: '/$',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppRunsRoute = AppRunsRouteImport.update({
   id: '/runs',
   path: '/runs',
@@ -44,11 +50,13 @@ export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/not-allowed': typeof NotAllowedRoute
   '/signed-out': typeof SignedOutRoute
+  '/$': typeof AppSplatRoute
   '/runs': typeof AppRunsRoute
 }
 export interface FileRoutesByTo {
   '/not-allowed': typeof NotAllowedRoute
   '/signed-out': typeof SignedOutRoute
+  '/$': typeof AppSplatRoute
   '/runs': typeof AppRunsRoute
   '/': typeof AppIndexRoute
 }
@@ -57,19 +65,21 @@ export interface FileRoutesById {
   '/_app': typeof AppRouteWithChildren
   '/not-allowed': typeof NotAllowedRoute
   '/signed-out': typeof SignedOutRoute
+  '/_app/$': typeof AppSplatRoute
   '/_app/runs': typeof AppRunsRoute
   '/_app/': typeof AppIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/not-allowed' | '/signed-out' | '/runs'
+  fullPaths: '/' | '/not-allowed' | '/signed-out' | '/$' | '/runs'
   fileRoutesByTo: FileRoutesByTo
-  to: '/not-allowed' | '/signed-out' | '/runs' | '/'
+  to: '/not-allowed' | '/signed-out' | '/$' | '/runs' | '/'
   id:
     | '__root__'
     | '/_app'
     | '/not-allowed'
     | '/signed-out'
+    | '/_app/$'
     | '/_app/runs'
     | '/_app/'
   fileRoutesById: FileRoutesById
@@ -110,6 +120,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/$': {
+      id: '/_app/$'
+      path: '/$'
+      fullPath: '/$'
+      preLoaderRoute: typeof AppSplatRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/runs': {
       id: '/_app/runs'
       path: '/runs'
@@ -121,11 +138,13 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppRouteChildren {
+  AppSplatRoute: typeof AppSplatRoute
   AppRunsRoute: typeof AppRunsRoute
   AppIndexRoute: typeof AppIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppSplatRoute: AppSplatRoute,
   AppRunsRoute: AppRunsRoute,
   AppIndexRoute: AppIndexRoute,
 }
