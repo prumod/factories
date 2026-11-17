@@ -35,7 +35,6 @@
   --sidebar-accent-foreground: oklch(0.97 0 0);
   --sidebar-border: oklch(0.255 0 0);
 
-  /* web.css themed from the colours above, so ui-sdk's parts start from the same look. */
   --ui-background: var(--background);
   --ui-foreground: var(--foreground);
   --ui-muted: var(--accent);
