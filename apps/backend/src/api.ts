@@ -51,11 +51,15 @@ function sameToken(given: string, expected: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-/** The app, separate from the server so tests can mount it on any port. */
-export function createApp(engine: StepApi, stepToken: string, ready: Ready): Hono {
+/** The routes and their guards; serve() mounts them on a port. */
+function createApp(engine: StepApi, stepToken: string, ready: Ready): Hono {
   const authorized = (c: Context): boolean => sameToken(c.req.header("x-factory-step-token") ?? "", stepToken);
   const app = new Hono({ strict: true });
 
+  app.use("*", async (c, next) => {
+    await next();
+    log.debug(`api: ${c.req.method} ${c.req.path} ${c.res.status}`);
+  });
   app.use("*", async (c, next) => {
     const { method } = c.req;
     if (method !== "GET" && method !== "POST") return send(c, 501, { error: "unsupported method" });
@@ -63,7 +67,6 @@ export function createApp(engine: StepApi, stepToken: string, ready: Ready): Hon
     // marks interrupted; SuperPlane's app retries the call.
     if (!ready.isSet() && (method === "POST" || c.req.path.startsWith("/api/"))) return send(c, 503, { error: "factory is starting" });
     await next();
-    log.debug(`api: ${method} ${c.req.path} ${c.res.status}`);
   });
 
   app.get("/healthz", async (c) => {

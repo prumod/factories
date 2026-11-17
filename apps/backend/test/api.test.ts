@@ -58,9 +58,7 @@ describe("before recovery has finished", () => {
     expect(await call("POST", "/api/steps/start", { token: TOKEN, body: "{}" })).toEqual([503, { error: "factory is starting" }]);
     expect(calls).toEqual([]);
   });
-});
 
-describe("before recovery has finished, edge cases", () => {
   test("unknown API paths are 503 for GET and POST; non-API paths are 404; the token is not checked first", async () => {
     expect(await call("GET", "/api/nope")).toEqual([503, { error: "factory is starting" }]);
     expect(await call("POST", "/nope")).toEqual([503, { error: "factory is starting" }]);
