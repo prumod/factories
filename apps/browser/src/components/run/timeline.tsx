@@ -4,17 +4,17 @@
  * Every row is a Lane (label column + time lane) and every stay a Bar, so later lanes (agents, the
  * workspace) can sit under a phase's group row with the same frame and bars.
  */
-import type { AgentLane, RunDetail, RunEnd, RunStateClass, TimelinePhase } from "@factory/api";
+import type { AgentLane, RunDetail, RunEnd, RunStateClass, TimelinePhase, WorkspaceEvent } from "@factory/api";
 import { scaleUtc } from "d3-scale";
-import { ChevronRight, Hourglass } from "lucide-react";
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronRight, GitCommitHorizontal, GitPullRequest, Hourglass } from "lucide-react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 
 import { phaseLook, TRY_RESULT_WORDS, tryLook, type PhaseLook } from "@/components/run/phases";
 import { RUN_STATE_CLASSES } from "@/components/run-state";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { duration } from "@/lib/format";
+import { duration, startTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** Width of the label column. */
@@ -224,6 +224,31 @@ function PhaseGroup({ phase }: { phase: TimelinePhase }) {
   );
 }
 
+/**
+ * A moment on a lane: a round marker centred on `at` (ISO 8601). With `href` it is a link (it opens
+ * in a new tab), else an image; either way its accessible name is `label`.
+ */
+function Marker({ at, label, href, className, children, ...trigger }: { at: string; label: string; href?: string; className?: string; children: ReactNode } & HTMLAttributes<HTMLElement>) {
+  const { axis } = useTimeline();
+  // A tooltip's trigger (asChild) hands its handlers and ref down through `trigger`.
+  const props = {
+    ...trigger,
+    "aria-label": label,
+    "data-at": at,
+    className: cn("absolute top-1/2 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-current/40 bg-card", className),
+    style: { left: `${axis.x(Date.parse(at))}%` },
+  };
+  return href ? (
+    <a href={href} target="_blank" rel="noreferrer" {...props}>
+      {children}
+    </a>
+  ) : (
+    <span role="img" {...props}>
+      {children}
+    </span>
+  );
+}
+
 /** The terminal state as the timeline's last row: a marker at the moment the run ended, its reason beside it. */
 function EndRow({ end, stateClass }: { end: RunEnd; stateClass: RunStateClass }) {
   const { axis } = useTimeline();
@@ -237,15 +262,43 @@ function EndRow({ end, stateClass }: { end: RunEnd; stateClass: RunStateClass })
             <span className="line-clamp-2">{end.reason}</span>
           </p>
         )}
-        <span
-          role="img"
-          aria-label={label}
-          data-at={end.at}
-          className={cn("absolute top-1/2 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-current/40", tone)}
-          style={{ left: `${x}%` }}
-        >
+        <Marker at={end.at} label={label} className={tone}>
           <Icon aria-hidden className="size-3.5" />
-        </span>
+        </Marker>
+      </Lane>
+    </div>
+  );
+}
+
+/** One workspace marker, with its time on hover. */
+function WorkspaceMarker({ event }: { event: WorkspaceEvent }) {
+  const push = event.kind === "push";
+  const label = push ? `Push ${event.sha.slice(0, 12)} to ${event.branch}` : `PR #${event.number} opened`;
+  const Icon = push ? GitCommitHorizontal : GitPullRequest;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Marker at={event.at} label={label} href={push ? undefined : event.url} className={push ? "text-sky-300" : "text-emerald-300"}>
+          <Icon aria-hidden className="size-3.5" />
+        </Marker>
+      </TooltipTrigger>
+      <TooltipContent side="top">
+        <div className="font-medium">{label}</div>
+        <div className="mt-1 text-muted-foreground">{startTime(event.at)}</div>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** The workspace lane: when code left the sandbox (pushes of the run branch) and when the PR was opened. */
+function WorkspaceRow({ events }: { events: WorkspaceEvent[] }) {
+  return (
+    <div role="group" aria-label="Workspace">
+      <Lane label={<LaneLabel title="Workspace" code="pushes, PR" />}>
+        {events.length === 0 && <p className="absolute inset-y-0 flex items-center text-xs text-muted-foreground">No pushes yet</p>}
+        {events.map((e) => (
+          <WorkspaceMarker key={`${e.kind} ${e.at}`} event={e} />
+        ))}
       </Lane>
     </div>
   );
@@ -284,6 +337,7 @@ export function Timeline({ run, now }: { run: RunDetail; now: number }) {
                   <PhaseGroup key={phase.state} phase={phase} />
                 ))}
               </ol>
+              <WorkspaceRow events={run.workspace} />
               {run.end && <EndRow end={run.end} stateClass={run.stateClass} />}
             </div>
           </ScrollArea>

@@ -368,6 +368,8 @@ describe("IMPLEMENT and the push broker", () => {
     expect(head).toMatch(/^[0-9a-f]{40}$/);
     expect(out).toEqual({ ok: true, head_sha: head, branch: w.branch, reason: "added subtract", implement: { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "" } });
     expect(w.mem.runs.get("run-1")).toMatchObject({ head_sha: head, branch: w.branch });
+    // The push is recorded for the dashboard's workspace lane.
+    expect([...w.mem.effects.values()].filter((e) => e.kind === "push").map((e) => e.value)).toEqual([{ branch: w.branch, sha: head }]);
     const a = CFG.raw.git_author;
     expect(sh(w.remote, `git log -1 --format='%an <%ae>|%cn <%ce>|%s|%P' ${head}`)).toBe(`${a.name} <${a.email}>|${a.name} <${a.email}>|Add subtract|${w.base}`);
     expect(remoteSha(w.remote, "refs/heads/main")).toBe(w.base); // never the base branch
@@ -557,6 +559,8 @@ describe("OPEN_PR", () => {
       done: false,
     });
     expect([...w.gh.markers(7)]).toEqual([["run-1:pr", 1]]);
+    const opened = () => [...w.mem.effects.values()].filter((e) => e.kind === "pull_request");
+    expect(opened().map((e) => e.value)).toEqual([{ number: pr.number, url: pr.html_url }]);
     expect(w.gh.comments[0]!.body).toContain(CFG.emit("pr-opened", { ...run, pr: { url: pr.html_url } }, {}));
     expect(w.sp.prs).toEqual([["wo-1", CFG.targetRepo, pr.number, pr.html_url, "Add subtraction (factory #7)"]]);
     expect(w.clock.slept).toEqual([1500]); // the link comment lands a second after the PR
@@ -576,6 +580,7 @@ describe("OPEN_PR", () => {
     expect(w.gh.pulls).toHaveLength(1);
     expect(w.gh.calls.filter((c) => c.startsWith("POST") && c.endsWith("/pulls")).length).toBe(posts);
     expect(w.gh.calls.filter((c) => c === `PATCH /repos/${CFG.targetRepo}/pulls/${pr.number}`)).toHaveLength(1);
+    expect(opened()).toHaveLength(1); // the opening keeps its first time
     expect([...w.gh.markers(7)]).toEqual([["run-1:pr", 1]]);
     expect(w.clock.slept).toEqual([1500]);
     expectNoGitHubToken(w);

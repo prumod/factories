@@ -1,7 +1,7 @@
 /** The run page's agent sub-lanes, workspace lane and try panel (issue #24). */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { Seed } from "../../backend/dist/test/e2e/seed.js";
+import { prUrl, Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED } from "./world";
 
@@ -145,4 +145,58 @@ test("a phase without agent work has nothing to expand", async ({ page }) => {
   // OPEN_PR has no agent, RECEIVED no step.
   await expect(expand(page, "Open PR")).toHaveCount(0);
   await expect(expand(page, "Queued")).toHaveCount(0);
+});
+
+test("branch pushes and the PR opening are markers on the workspace lane, at their times", async ({ page }) => {
+  const start = ago(2 * HOUR);
+  const firstPush = after(start, 28 * MIN);
+  const secondPush = after(start, 50 * MIN);
+  const opened = after(start, 60 * MIN);
+  const id = await seed.add({
+    ...fixLoopRun(start),
+    prUrl: prUrl(250),
+    pushes: [
+      { sha: "0123456789abcdef0123456789abcdef01234567", at: firstPush },
+      { sha: "fedcba9876543210fedcba9876543210fedcba98", at: secondPush },
+    ],
+    prOpenedAt: opened,
+  });
+  await openRun(page, id);
+
+  const workspace = page.getByRole("region", { name: "Timeline" }).getByRole("group", { name: "Workspace" });
+  const first = workspace.getByRole("img", { name: "Push 0123456789ab to factory/201-empty-uploads" });
+  const second = workspace.getByRole("img", { name: "Push fedcba987654 to factory/201-empty-uploads" });
+  const pr = workspace.getByRole("link", { name: "PR #250 opened" });
+  await expect(first).toHaveAttribute("data-at", firstPush.toISOString());
+  await expect(second).toHaveAttribute("data-at", secondPush.toISOString());
+  await expect(pr).toHaveAttribute("data-at", opened.toISOString());
+  await expect(pr).toHaveAttribute("href", prUrl(250));
+  await second.hover();
+  await expect(page.getByRole("tooltip")).toContainText("Push fedcba987654 to factory/201-empty-uploads");
+
+  // On screen: each push where the IMPLEMENT try that made it ended, the PR where OPEN_PR began.
+  await expand(page, "Implement").click();
+  const implementTries = tries(agentLane(page, "Implement", "implementer"), "implementer");
+  const centre = async (l: Locator) => {
+    const b = (await l.boundingBox())!;
+    return b.x + b.width / 2;
+  };
+  const end = async (l: Locator) => {
+    const b = (await l.boundingBox())!;
+    return b.x + b.width;
+  };
+  expect(await centre(first)).toBeCloseTo(await end(implementTries.nth(0)), 0);
+  expect(await centre(second)).toBeCloseTo(await end(implementTries.nth(1)), 0);
+  const openPr = phase(page, "Open PR").getByTestId("lane").getByRole("button");
+  expect(await centre(pr)).toBeCloseTo((await openPr.boundingBox())!.x, 0);
+});
+
+test("a run with no push and no PR has an empty workspace lane", async ({ page }) => {
+  const start = ago(1 * HOUR);
+  const id = await seed.add({ number: 202, title: "Explain the cache", startedAt: start, history: [{ state: "TRIAGE", at: after(start, 1 * MIN) }] });
+  await openRun(page, id);
+  const workspace = page.getByRole("group", { name: "Workspace" });
+  await expect(workspace).toContainText("No pushes yet");
+  await expect(workspace.getByRole("img")).toHaveCount(0);
+  await expect(workspace.getByRole("link")).toHaveCount(0);
 });

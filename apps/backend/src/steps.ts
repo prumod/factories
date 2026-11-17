@@ -16,6 +16,7 @@ import { SANDBOX_HOME, SandboxError } from "./opensandbox.js";
 import { codepointCompare, isDir, isFile } from "./paths.js";
 import * as tamper from "./tamper.js";
 import { TarWriter } from "./tar.js";
+import { recordPullRequest, recordPush } from "./workspace-effects.js";
 
 const log = getLogger("factory.steps");
 
@@ -334,6 +335,7 @@ export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<D
   try {
     head = await ws.applyBundle(bundle, start);
     await ws.push(head);
+    await recordPush(ctx.db, run.id, ws.branch, head);
   } catch (e) {
     if (e instanceof PolicyError) return { ok: false, reason: `policy: ${e.message}`, implement: result };
     throw e;
@@ -452,6 +454,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   } else {
     pr = await ctx.gh.json("POST", `/repos/${repo}/pulls`, { json: { title, head: ws.branch, base: ctx.cfg.baseBranch, body } });
   }
+  await recordPullRequest(ctx.db, run.id, pr.number, pr.html_url);
   // The PR carries the routing label(s) that started the run: the issue's labels that are in
   // the automation's `labels` filter (adding a label the PR already has is a no-op).
   const filterLabels: string[] = ctx.cfg.issueTrigger(run.automation!).filter.labels;

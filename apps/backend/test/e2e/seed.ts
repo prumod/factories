@@ -5,6 +5,7 @@
  */
 import { STATE_AGENT } from "../../src/config.js";
 import { PgDb } from "../../src/db.js";
+import { recordPullRequest, recordPush } from "../../src/workspace-effects.js";
 
 export const REPO = "example-org/example-repo";
 export const issueUrl = (n: number) => `https://github.com/${REPO}/issues/${n}`;
@@ -55,6 +56,10 @@ export interface SeedRun {
   prUrl?: string;
   /** For OPEN_PR: the PR's CI has finished (`pr.done`), so the run succeeded. */
   done?: boolean;
+  /** Pushes of the run's branch (`branch`), as the IMPLEMENT step records them. */
+  pushes?: { sha: string; at: Date }[];
+  /** When the factory opened the PR (`prUrl`), as the OPEN_PR step records it. */
+  prOpenedAt?: Date;
 }
 
 export class Seed {
@@ -99,9 +104,17 @@ export class Seed {
       await this.stampLatestState(id, move.at);
       for (const [i, t] of (move.tries ?? []).entries()) await this.addTry(id, i + 1, t);
     }
-    const pr = run.prUrl ? { url: run.prUrl, number: Number(run.prUrl.split("/").pop()), done: run.done ?? false } : {};
+    const pr: { url?: string; number?: number; done?: boolean } = run.prUrl ? { url: run.prUrl, number: Number(run.prUrl.split("/").pop()), done: run.done ?? false } : {};
     await this.db.updateRun(id, { fix_attempts: run.fixAttempts ?? 0, pr, branch: run.branch ?? null });
     const enteredAt = history.at(-1)!.state === "RECEIVED" ? run.startedAt : history.at(-1)!.at;
+    for (const push of run.pushes ?? []) {
+      if (!run.branch) throw new Error("seed: a push needs the run's branch");
+      await this.stampEffect(await recordPush(this.db, id, run.branch, push.sha), push.at);
+    }
+    if (run.prOpenedAt) {
+      if (!run.prUrl) throw new Error("seed: an opened PR needs its prUrl");
+      await this.stampEffect(await recordPullRequest(this.db, id, pr.number!, run.prUrl), run.prOpenedAt);
+    }
     await this.db.q("UPDATE runs SET created_at = $2, arrival_at = $2, state_entered_at = $3, updated_at = $3 WHERE id = $1", id, run.startedAt, enteredAt);
     return id;
   }
@@ -128,6 +141,11 @@ export class Seed {
       outcome: t.outcome ?? null,
       error: t.error ?? null,
     });
+  }
+
+  /** Date a recorded effect (by its key). */
+  private async stampEffect(key: string, at: Date): Promise<void> {
+    await this.db.q("UPDATE effects SET at = $2 WHERE key = $1", key, at);
   }
 
   /** Date the run's latest run_states row. */

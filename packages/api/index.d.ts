@@ -66,7 +66,26 @@ export interface RunDetail extends RunSummary {
   end: RunEnd | null;
   /** One entry per phase (state of the machine) the run entered, in pipeline order. */
   phases: TimelinePhase[];
+  /** What left the sandbox for GitHub, oldest first: the run branch's pushes and the PR's opening. */
+  workspace: WorkspaceEvent[];
 }
+
+/** A marker on the timeline's workspace lane. */
+export type WorkspaceEvent =
+  | {
+      kind: "push";
+      /** ISO 8601. */
+      at: string;
+      branch: string;
+      sha: string;
+    }
+  | {
+      kind: "pull_request";
+      /** ISO 8601: when the factory opened the PR. */
+      at: string;
+      number: number;
+      url: string;
+    };
 
 /** A phase of the run's timeline: a state the run entered, and each time it stayed there. */
 export interface TimelinePhase {

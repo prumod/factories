@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { AgentLane, AgentTry, CurrentUser, FactorySummary, PhaseKind, RunDetail, RunList, RunStateClass, RunSummary, TimelinePhase, TryResult } from "@factory/api";
+import type { AgentLane, AgentTry, CurrentUser, FactorySummary, PhaseKind, RunDetail, RunList, RunStateClass, RunSummary, TimelinePhase, TryResult, WorkspaceEvent } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -18,13 +18,14 @@ import type { CookieOptions } from "hono/utils/cookie";
 
 import { listen } from "./api.js";
 import { REDACTION_POLICY, type Config } from "./config.js";
-import type { Db, Run, RunState, Step } from "./db.js";
+import type { Db, Effect, Run, RunState, Step } from "./db.js";
 import { PIPELINE, runPhase, TERMINAL, type RunPhase } from "./engine.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
 import { getLogger } from "./log.js";
 import { repoRoot } from "./paths.js";
 import { Redactor } from "./redact.js";
 import { sameSecret } from "./secrets-compare.js";
+import { PULL_REQUEST, PUSH, type PullRequestValue, type PushValue } from "./workspace-effects.js";
 
 const log = getLogger("factory.dashboard");
 
@@ -196,7 +197,7 @@ export function serveDashboard(settings: DashboardSettings, db: DashboardDb, por
 }
 
 /** What the dashboard reads from the database. */
-export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun">;
+export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun">;
 
 /** The group of states a run's state belongs to, in the words the Runs list shows. */
 export function stateClass(run: Pick<Run, "state" | "pr">): RunStateClass {
@@ -309,8 +310,26 @@ function timelinePhases(states: RunState[], steps: Step[], endedAt: string | nul
   return [...phases.values()].sort((a, b) => order(a.state) - order(b.state));
 }
 
+/**
+ * The workspace lane's markers: the run branch's pushes, and the PR's opening, from the effects the
+ * step handlers record (workspace-effects.ts). The PR marker links the run's PR.
+ */
+function workspaceEvents(effects: Effect[], pr: RunSummary["pr"], redact: (text: string) => string): WorkspaceEvent[] {
+  const events: WorkspaceEvent[] = [];
+  for (const e of effects) {
+    const at = e.at.toISOString();
+    if (e.kind === PUSH) {
+      const { branch, sha } = e.value as PushValue;
+      events.push({ kind: "push", at, branch: redact(branch), sha });
+    } else if (e.kind === PULL_REQUEST && pr && (e.value as PullRequestValue).number === pr.number) {
+      events.push({ kind: "pull_request", at, number: pr.number, url: pr.url });
+    }
+  }
+  return events;
+}
+
 /** Recorded reasons, outcomes and errors can hold agent text: they are redacted like everything else the factory shows. */
-function detail(run: Run, states: RunState[], steps: Step[], shown: Shown): RunDetail {
+function detail(run: Run, states: RunState[], steps: Step[], effects: Effect[], shown: Shown): RunDetail {
   const { redact } = shown;
   const ticket = ticketOf(run);
   const last = states.at(-1);
@@ -322,6 +341,7 @@ function detail(run: Run, states: RunState[], steps: Step[], shown: Shown): RunD
     branch: run.branch ? { name: run.branch, url: `${new URL(ticket.url).origin}/${ticket.repo}/tree/${run.branch}` } : null,
     end: TERMINAL.includes(run.state) && last?.state === run.state ? { state: last.state, at: last.at.toISOString(), reason: last.reason && redact(last.reason) } : null,
     phases: timelinePhases(states, steps, base.endedAt, shown),
+    workspace: workspaceEvents(effects, base.pr, redact),
   };
 }
 
@@ -431,7 +451,7 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
     if (!(await session(c))) return unauthorized(c);
     const run = await db.getRun(c.req.param("id"));
     if (!run) return c.json({ error: "no such run" }, 404);
-    return c.json(detail(run, await db.states(run.id), await db.stepsForRun(run.id), shown) satisfies RunDetail);
+    return c.json(detail(run, await db.states(run.id), await db.stepsForRun(run.id), await db.effectsForRun(run.id), shown) satisfies RunDetail);
   });
 
   app.all(`${DASHBOARD_API}/*`, async (c) => ((await session(c)) ? c.json({ error: "not found" }, 404) : unauthorized(c)));
