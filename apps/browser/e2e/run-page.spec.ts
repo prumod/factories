@@ -164,3 +164,34 @@ test("phases the run never entered have no row, and a phase entered twice keeps 
   await expect(phases(page).nth(1).getByRole("button")).toHaveCount(2);
   await expect(phases(page).nth(4).getByRole("button")).toHaveCount(2);
 });
+
+test("waits on a human are drawn as waits, unlike agent work", async ({ page }) => {
+  const start = ago(2 * HOUR);
+  const id = await seed.add({
+    number: 131,
+    title: "Migrate the scheduler",
+    startedAt: start,
+    history: [
+      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "NEEDS_INFO", at: after(start, 2 * MIN), reason: "which queue?" },
+      { state: "TRIAGE", at: after(start, 20 * MIN), reason: "the author answered" },
+      { state: "PLAN", at: after(start, 22 * MIN) },
+      { state: "AWAIT_PLAN_APPROVAL", at: after(start, 30 * MIN), reason: "high risk plan" },
+      { state: "IMPLEMENT", at: after(start, 60 * MIN), reason: "plan approved", attempt: 1 },
+    ],
+  });
+
+  await openFromRunsList(page, "Migrate the scheduler", id);
+
+  const bar = (phase: string) => page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: phase, exact: true }).getByRole("button").first();
+  // Background: a hatched fill for waits, a plain one for work.
+  const fill = (phase: string) => bar(phase).evaluate((el) => getComputedStyle(el).backgroundImage);
+  for (const wait of ["Plan approval", "Needs info"]) {
+    await expect(bar(wait)).toHaveAccessibleName(/waiting on a human/);
+    expect(await fill(wait), wait).toContain("repeating-linear-gradient");
+  }
+  for (const work of ["Triage", "Plan", "Implement"]) {
+    await expect(bar(work)).not.toHaveAccessibleName(/waiting/);
+    expect(await fill(work), work).toBe("none");
+  }
+});

@@ -5,6 +5,7 @@
  */
 import type { RunDetail, TimelinePhase } from "@factory/api";
 import { scaleUtc } from "d3-scale";
+import { Hourglass } from "lucide-react";
 
 import { phaseLook } from "@/components/run/phases";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -70,17 +71,23 @@ function PhaseGroup({ phase, ax, now }: { phase: TimelinePhase; ax: Axis; now: n
           const width = ax.x(to) - left;
           const text = duration(to - from);
           const inside = width >= LABEL_INSIDE_MIN;
+          const wait = phase.kind === "wait";
           return (
             <div key={stay.startedAt}>
               <button
                 type="button"
-                aria-label={`${look.label}, ${text}`}
+                aria-label={`${look.label}, ${wait ? "waiting on a human, " : ""}${text}`}
                 data-start={stay.startedAt}
                 data-end={stay.endedAt ?? undefined}
-                className={cn("absolute inset-y-0 min-w-0.5 overflow-hidden rounded-md border text-left text-xs tabular-nums", inside && "px-2", look.bar, !stay.endedAt && "border-r-2")}
+                className={cn("absolute inset-y-0 min-w-0.5 overflow-hidden rounded-md border text-left text-xs tabular-nums", inside && "px-2", look.bar, wait && "bg-wait border-dashed", !stay.endedAt && "border-r-2")}
                 style={{ left: `${left}%`, width: `${width}%` }}
               >
-                {inside && text}
+                {inside && (
+                  <span className="flex items-center gap-1.5">
+                    {wait && <Hourglass aria-hidden className="size-3 shrink-0" />}
+                    {text}
+                  </span>
+                )}
               </button>
               {!inside && (
                 <span className="absolute inset-y-0 flex items-center pl-1.5 text-xs whitespace-nowrap text-muted-foreground tabular-nums" style={{ left: `${left + width}%` }}>

@@ -72,9 +72,13 @@ export interface RunDetail extends RunSummary {
 export interface TimelinePhase {
   /** The state of the machine, e.g. PLAN. */
   state: string;
+  /** Who the run waits for there: the queue (RECEIVED), an agent (work) or a human (NEEDS_INFO, AWAIT_PLAN_APPROVAL). */
+  kind: PhaseKind;
   /** Oldest first. */
   stays: PhaseStay[];
 }
+
+export type PhaseKind = "queued" | "work" | "wait";
 
 /** One stay in a phase: from the move into it to the next move (consecutive run_states rows). */
 export interface PhaseStay {
