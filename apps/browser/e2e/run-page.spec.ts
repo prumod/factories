@@ -318,3 +318,31 @@ test("the time axis has readable ticks at round offsets from the start", async (
   const xs = await Promise.all((await ticks.all()).map(async (t) => (await t.boundingBox())!.x));
   for (let i = 1; i < xs.length; i++) expect(xs[i]!).toBeGreaterThan(xs[i - 1]!);
 });
+
+test("a secret in a recorded reason never reaches the browser", async ({ page }) => {
+  // Shaped like a GitHub token: the definition's redaction policy matches it (config/policies/redaction.yaml).
+  const token = `ghp_${"A1b2C3d4E5".repeat(4)}`;
+  const start = ago(1 * HOUR);
+  const id = await seed.add({
+    number: 181,
+    title: "Rotate the deploy key",
+    startedAt: start,
+    history: [
+      { state: "TRIAGE", at: after(start, 1 * MIN), reason: `labelled issue, see ${token}` },
+      { state: "ESCALATED", at: after(start, 5 * MIN), reason: `push refused for ${token}` },
+    ],
+  });
+  const bodies: string[] = [];
+  page.on("response", async (r) => {
+    if (r.url().includes(`/api/dashboard/runs/${id}`)) bodies.push(await r.text());
+  });
+
+  await openFromRunsList(page, "Rotate the deploy key", id);
+
+  await expect(summary(page)).toContainText("push refused for [REDACTED]");
+  await bars(page).nth(1).hover();
+  await expect(page.getByRole("tooltip")).toContainText("labelled issue, see [REDACTED]");
+  expect(bodies.length).toBeGreaterThan(0);
+  for (const body of bodies) expect(body).not.toContain(token);
+  expect(await page.content()).not.toContain(token);
+});

@@ -8,16 +8,22 @@ import { defineConfig, devices } from "@playwright/test";
 
 import { ALLOWED, BASE_URL, FACTORY_NAME, OTHER, PORT } from "./e2e/world";
 
+/** The specs that write runs into the suite's database (apps/backend/test/e2e/seed.ts). */
+const SEEDING = ["runs.spec.ts", "run-page.spec.ts"];
+
 const backend = fileURLToPath(new URL("../backend", import.meta.url));
 
 export default defineConfig({
   testDir: "e2e",
-  // The files that seed runs share one database and each starts from an empty one: they take turns.
-  workers: 1,
+  fullyParallel: true,
   forbidOnly: !!process.env.CI,
   reporter: "list",
   use: { baseURL: BASE_URL, trace: "retain-on-failure" },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    { name: "chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: SEEDING },
+    // These files seed runs into the one database and each test starts from an empty one: one test at a time.
+    { name: "seeded", use: { ...devices["Desktop Chrome"] }, testMatch: SEEDING, fullyParallel: false, workers: 1 },
+  ],
   webServer: {
     command: "node dist/test/e2e/server.js",
     cwd: backend,

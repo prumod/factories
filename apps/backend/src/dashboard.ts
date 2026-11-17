@@ -17,12 +17,13 @@ import { HTTPException } from "hono/http-exception";
 import type { CookieOptions } from "hono/utils/cookie";
 
 import { listen } from "./api.js";
-import type { Config } from "./config.js";
+import { REDACTION_POLICY, type Config } from "./config.js";
 import type { Db, Run, RunState } from "./db.js";
 import { PIPELINE, runPhase, TERMINAL, type RunPhase } from "./engine.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
 import { getLogger } from "./log.js";
 import { repoRoot } from "./paths.js";
+import { Redactor } from "./redact.js";
 import { sameSecret } from "./secrets-compare.js";
 
 const log = getLogger("factory.dashboard");
@@ -46,6 +47,8 @@ export interface DashboardSettings {
   githubApiUrl: string;
   /** The built browser app (apps/browser/dist/client). */
   staticDir: string;
+  /** The definition's redaction policy: recorded text (state reasons) passes through it before it leaves the factory. */
+  redactor: Pick<Redactor, "text">;
 }
 
 export interface Deployment {
@@ -114,6 +117,7 @@ export function dashboardFromDeployment(cfg: Config, dep: Deployment): Dashboard
     githubWebUrl: baseUrl("FACTORY_GITHUB_WEB_URL", env.FACTORY_GITHUB_WEB_URL || "https://github.com"),
     githubApiUrl: baseUrl("FACTORY_GITHUB_API_URL", env.FACTORY_GITHUB_API_URL || "https://api.github.com"),
     staticDir: join(repoRoot(), "apps", "browser", "dist", "client"),
+    redactor: new Redactor(cfg.definitionPath(REDACTION_POLICY)),
   };
 }
 
@@ -227,12 +231,12 @@ const PHASE_KIND: Record<RunPhase, PhaseKind> = { queued: "queued", active: "wor
  * The timeline's phases from the run's run_states rows: each row starts a stay that lasts until the
  * next row, or until `endedAt` (null: still there) for the last. A terminal state is no stay.
  */
-function timelinePhases(states: RunState[], endedAt: string | null): TimelinePhase[] {
+function timelinePhases(states: RunState[], endedAt: string | null, redact: (text: string) => string): TimelinePhase[] {
   const stays = new Map<string, PhaseStay[]>();
   states.forEach((move, i) => {
     if (TERMINAL.includes(move.state)) return;
     const next = states[i + 1];
-    const stay = { startedAt: move.at.toISOString(), endedAt: next ? next.at.toISOString() : endedAt, reason: move.reason, attempt: move.attempt };
+    const stay = { startedAt: move.at.toISOString(), endedAt: next ? next.at.toISOString() : endedAt, reason: move.reason && redact(move.reason), attempt: move.attempt };
     stays.set(move.state, [...(stays.get(move.state) ?? []), stay]);
   });
   // A state the pipeline does not know goes last.
@@ -243,7 +247,8 @@ function timelinePhases(states: RunState[], endedAt: string | null): TimelinePha
 }
 
 /** A run's page: its summary, where its work lives on GitHub, and why it ended. */
-function detail(run: Run, states: RunState[]): RunDetail {
+/** Recorded reasons can hold agent text: they are redacted like everything else the factory shows. */
+function detail(run: Run, states: RunState[], redact: (text: string) => string): RunDetail {
   const ticket = ticketOf(run);
   const last = states.at(-1);
   const base = summary(run);
@@ -252,8 +257,8 @@ function detail(run: Run, states: RunState[]): RunDetail {
     repo: ticket.repo,
     // On the GitHub the issue lives on.
     branch: run.branch ? { name: run.branch, url: `${new URL(ticket.url).origin}/${ticket.repo}/tree/${run.branch}` } : null,
-    end: TERMINAL.includes(run.state) && last?.state === run.state ? { state: last.state, at: last.at.toISOString(), reason: last.reason } : null,
-    phases: timelinePhases(states, base.endedAt),
+    end: TERMINAL.includes(run.state) && last?.state === run.state ? { state: last.state, at: last.at.toISOString(), reason: last.reason && redact(last.reason) } : null,
+    phases: timelinePhases(states, base.endedAt, redact),
   };
 }
 
@@ -351,7 +356,7 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
     if (!(await session(c))) return unauthorized(c);
     const run = await db.getRun(c.req.param("id"));
     if (!run) return c.json({ error: "no such run" }, 404);
-    return c.json(detail(run, await db.states(run.id)) satisfies RunDetail);
+    return c.json(detail(run, await db.states(run.id), (text) => settings.redactor.text(text)) satisfies RunDetail);
   });
 
   app.all(`${DASHBOARD_API}/*`, async (c) => ((await session(c)) ? c.json({ error: "not found" }, 404) : unauthorized(c)));
