@@ -252,3 +252,26 @@ test("a subagent appears as a sub-lane under the agent that started it, and as a
   await expect(group.getByRole("button", { name: /^Read\b.*src\/api\.ts/ })).toBeVisible();
   await expect(tab.getByText("Two callers: src/api.ts and src/cli.ts.")).toBeVisible();
 });
+
+test("an opened Read or Write row shows the file's content", async ({ page }) => {
+  const transcript = new Transcript()
+    .call("toolu_read_1", "Read", { file_path: "/workspace/repo/src/api.ts" })
+    .result("toolu_read_1", "     1\timport { upload } from './upload';\n     2\texport const routes = [upload];", {
+      output: { type: "text", file: { filePath: "/workspace/repo/src/api.ts", content: "import { upload } from './upload';\nexport const routes = [upload];", numLines: 2, startLine: 1, totalLines: 2 } },
+    })
+    .call("toolu_write_1", "Write", { file_path: "/workspace/repo/docs/uploads.md", content: "# Uploads\n\nEmpty files are refused.\n" })
+    .result("toolu_write_1", "File created successfully at: /workspace/repo/docs/uploads.md")
+    .done("Done.");
+  const id = await implementRun({ transcript: transcript.toString() });
+  const panel = await openTry(page, id, "Transcript");
+  const tab = panel.getByRole("tabpanel", { name: "Transcript" });
+
+  await tab.getByRole("button", { name: /^Read\b.*src\/api\.ts/ }).click();
+  const read = tab.getByRole("region", { name: "Contents of src/api.ts" });
+  await expect(read).toContainText("export const routes = [upload];");
+  // The file as it is, not the line numbers Claude Code added for the model.
+  await expect(read).not.toContainText("1\timport");
+
+  await tab.getByRole("button", { name: /^Write\b.*docs\/uploads\.md/ }).click();
+  await expect(tab.getByRole("region", { name: "Contents of docs/uploads.md" })).toContainText("Empty files are refused.");
+});

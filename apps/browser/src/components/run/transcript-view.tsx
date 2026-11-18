@@ -3,7 +3,8 @@ import { parseDiffFromFile } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { ChevronRight, CircleX } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { bundledLanguages, codeToHtml, type BundledLanguage } from "shiki";
 import { Streamdown, type Components } from "streamdown";
 
 import { duration } from "@/lib/format";
@@ -100,10 +101,53 @@ function SubagentActivity({ call }: { call: ToolCall }) {
   );
 }
 
+/** Read prefixes each line with its number for the model ("     1\t"); the file itself has none. */
+const withoutLineNumbers = (text: string) => text.replace(/^ *\d+(\t|→)/gm, "");
+
+/** The file a Read returned or a Write wrote. */
+function fileContents(call: ToolCall): string {
+  if (call.name === "Write") return str(call.input.content);
+  const file = call.result?.output?.file;
+  if (file && typeof file === "object" && typeof (file as { content?: unknown }).content === "string") return (file as { content: string }).content;
+  return withoutLineNumbers(call.result?.text ?? "");
+}
+
+function language(path: string): BundledLanguage | null {
+  const ext = path.split(".").pop()?.toLowerCase() ?? "";
+  return ext in bundledLanguages ? (ext as BundledLanguage) : null;
+}
+
+/** Code highlighted with Shiki once its grammar has loaded; plain text until then, and for unknown languages. */
+function Code({ path, code }: { path: string; code: string }) {
+  const [html, setHtml] = useState<string | null>(null);
+  useEffect(() => {
+    const lang = language(path);
+    if (!lang) return;
+    let live = true;
+    // Shiki escapes the code: its output holds no markup from the file.
+    void codeToHtml(code, { lang, theme: "github-dark-default" }).then((h) => live && setHtml(h));
+    return () => {
+      live = false;
+    };
+  }, [path, code]);
+  const box = "max-h-96 overflow-auto rounded-md border p-3 font-mono text-xs [&_pre]:bg-transparent!";
+  return html ? <div className={box} dangerouslySetInnerHTML={{ __html: html }} /> : <pre className={cn(box, "bg-muted/40 whitespace-pre-wrap")}>{code}</pre>;
+}
+
+function FileView({ call }: { call: ToolCall }) {
+  const path = repoPath(str(call.input.file_path));
+  return (
+    <section aria-label={`Contents of ${path}`}>
+      {call.result?.isError ? <Pre>{call.result.text}</Pre> : <Code path={path} code={fileContents(call)} />}
+    </section>
+  );
+}
+
 function ToolBody({ call }: { call: ToolCall }) {
   if (startsSubagent(call)) return <SubagentActivity call={call} />;
   if (call.name === "Bash") return <BashOutput call={call} />;
   if (call.name === "Edit") return <EditDiff call={call} />;
+  if (call.name === "Read" || call.name === "Write") return <FileView call={call} />;
   return (
     <div className="space-y-2">
       <Pre>{JSON.stringify(call.input, null, 2)}</Pre>
