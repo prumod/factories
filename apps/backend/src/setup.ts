@@ -12,7 +12,7 @@
  * Exit codes: 0 ok; 1 a check failed or a step failed; 2 bad arguments.
  */
 import { createPrivateKey, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -461,6 +461,38 @@ function githubUrls(h: Host): { web: string; api: string } {
 /** The files of the App settings directory (github-app.ts; client-id and client-secret are the dashboard's). */
 const APP_FILES = ["app-id", "installation-id", "private-key.pem", "client-id", "client-secret"] as const;
 
+/** Why the App files cannot go into `dir`, or null: a symbolic link is never followed, and an App is replaced only with --force. */
+function appDirRefusal(dir: string, force: boolean): string | null {
+  if (existsSync(dir) && lstatSync(dir).isSymbolicLink()) return `${dir} is a symbolic link; point FACTORY_GITHUB_APP_DIR in deploy/.env at the real directory`;
+  const existing = APP_FILES.filter((f) => existsSync(join(dir, f)));
+  if (existing.length > 0 && !force) return `${dir} already holds a GitHub App (${existing.join(", ")}); run again with --force to replace it`;
+  return null;
+}
+
+/**
+ * Replace the App's files all together: each is staged as `.<name>.new` (mode 600) and renamed into place
+ * only once every one is written, so a failed write leaves the old files as they were. The old
+ * installation-id goes too: it does not belong to the new App.
+ */
+function storeAppFiles(dir: string, files: Readonly<Record<string, string>>): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  const staged: [string, string][] = [];
+  try {
+    for (const [name, value] of Object.entries(files)) {
+      const tmp = join(dir, `.${name}.new`);
+      // wx: never write through a file or link that is already there.
+      writeFileSync(tmp, value, { mode: 0o600, flag: "wx" });
+      staged.push([tmp, join(dir, name)]);
+    }
+  } catch (e) {
+    for (const [tmp] of staged) rmSync(tmp, { force: true });
+    throw e;
+  }
+  for (const [tmp, final] of staged) renameSync(tmp, final);
+  rmSync(join(dir, "installation-id"), { force: true });
+}
+
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** Answer with a small HTML page; `body` is HTML, so escape what goes into it. */
@@ -477,9 +509,9 @@ function sendPage(res: ServerResponse, status: number, title: string, body: stri
  */
 export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd: "github-app create" }>): Promise<number> {
   const dir = appDirOf(h);
-  const existing = APP_FILES.filter((f) => existsSync(join(dir, f)));
-  if (existing.length > 0 && !a.force) {
-    h.err(`setup: ${dir} already holds a GitHub App (${existing.join(", ")}); run again with --force to replace it\n`);
+  const refusal = appDirRefusal(dir, a.force);
+  if (refusal) {
+    h.err(`setup: ${refusal}\n`);
     return 1;
   }
   const cfg = h.cfg();
@@ -554,19 +586,10 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
           if (!r.ok) throw new Error(`GitHub POST /app-manifests/{code}/conversions: ${r.status} ${app.message ?? ""}`.trim());
           const lacking = ["id", "pem", "client_id", "client_secret"].filter((k) => typeof app[k] !== "string" && typeof app[k] !== "number");
           if (lacking.length > 0) throw new Error(`GitHub's answer lacks ${lacking.join(", ")}; nothing was stored`);
-          mkdirSync(dir, { recursive: true, mode: 0o700 });
-          chmodSync(dir, 0o700);
-          // The old App's installation does not belong to the new App.
-          rmSync(join(dir, "installation-id"), { force: true });
-          const write = (name: string, value: string) => {
-            // Removed first: writeFileSync's mode applies only to a new file.
-            rmSync(join(dir, name), { force: true });
-            writeFileSync(join(dir, name), value, { mode: 0o600 });
-          };
-          write("app-id", `${app.id}\n`);
-          write("private-key.pem", String(app.pem));
-          write("client-id", `${app.client_id}\n`);
-          write("client-secret", `${app.client_secret}\n`);
+          // Files may have appeared while the page was open.
+          const late = appDirRefusal(dir, a.force);
+          if (late) throw new Error(late);
+          storeAppFiles(dir, { "app-id": `${app.id}\n`, "private-key.pem": String(app.pem), "client-id": `${app.client_id}\n`, "client-secret": `${app.client_secret}\n` });
           writeEnvKey(h, "FACTORY_GITHUB_APP_DIR", dir);
           finish(res, 0);
           const install = `${app.html_url}/installations/new`;

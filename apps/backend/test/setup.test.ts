@@ -1,6 +1,6 @@
 /** The host setup commands (src/setup.ts), with fakes for the shell, GitHub and the terminal. */
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -330,6 +330,45 @@ describe("github-app create", () => {
     expect(await exit).toBe(0);
     expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("314\n");
     expect(existsSync(join(dir, "installation-id"))).toBe(false);
+  });
+
+  test("with --force, a failed write leaves the old App's files as they were", async () => {
+    const dir = join(w.root, "deploy", "github-app");
+    mkdirSync(dir, { recursive: true });
+    for (const [f, v] of [["app-id", "1\n"], ["installation-id", "9\n"], ["private-key.pem", "old key"], ["client-id", "old id\n"], ["client-secret", "old secret\n"]]) writeFileSync(join(dir, f!), v!);
+    // The new client secret is staged at .client-secret.new before anything is replaced; a directory there makes that write fail.
+    mkdirSync(join(dir, ".client-secret.new"));
+    const { exit, page } = await start("--force");
+    expect((await clickCreate(page)).status).toBe(502);
+    expect(await exit).toBe(1);
+    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("1\n");
+    expect(readFileSync(join(dir, "installation-id"), "utf-8")).toBe("9\n");
+    expect(readFileSync(join(dir, "private-key.pem"), "utf-8")).toBe("old key");
+    expect(readFileSync(join(dir, "client-id"), "utf-8")).toBe("old id\n");
+    expect(readFileSync(join(dir, "client-secret"), "utf-8")).toBe("old secret\n");
+    expect(existsSync(join(dir, ".app-id.new"))).toBe(false);
+    expect(existsSync(join(dir, ".private-key.pem.new"))).toBe(false);
+  });
+
+  test("refuses an App directory that is a symbolic link, even with --force", async () => {
+    const target = join(w.root, "real-app-dir");
+    mkdirSync(target);
+    symlinkSync(target, join(w.root, "deploy", "github-app"));
+    expect(await main(["github-app", "create", "--force"], w.host)).toBe(1);
+    expect(text(w.err)).toContain("symbolic link");
+    expect(text(w.out)).not.toMatch(/127\.0\.0\.1/);
+  });
+
+  test("refuses to replace App files that appeared while the page was open", async () => {
+    const { exit, page } = await start();
+    const dir = join(w.root, "deploy", "github-app");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "app-id"), "1\n");
+    expect((await clickCreate(page)).status).toBe(502);
+    expect(await exit).toBe(1);
+    expect(text(w.err)).toContain("--force");
+    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("1\n");
+    expect(existsSync(join(dir, "client-secret"))).toBe(false);
   });
 
   test("listens on 127.0.0.1 only", async () => {
