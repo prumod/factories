@@ -405,20 +405,55 @@ describe("github-app create", () => {
     expect(await exit).toBe(0);
   });
 
-  test("answers only requests addressed to 127.0.0.1, so a rebound DNS name cannot read the page's state", async () => {
+  test("answers only requests addressed to 127.0.0.1, so a rebound DNS name cannot read the page's state or finish the flow", async () => {
     const { exit, page } = await start();
     const port = Number(new URL(page).port);
-    const body = await new Promise<{ status: number; text: string }>((done, fail) => {
-      const req = httpRequest({ host: "127.0.0.1", port, path: "/", headers: { Host: `evil.example:${port}` } }, (res) => {
-        let text = "";
-        res.on("data", (c) => (text += c));
-        res.on("end", () => done({ status: res.statusCode!, text }));
+    const state = /state=([0-9a-f]+)/.exec(await (await fetch(page)).text())![1]!;
+    for (const path of ["/", `/created?state=${state}&code=c0de`, "/elsewhere"]) {
+      const body = await new Promise<{ status: number; text: string }>((done, fail) => {
+        const req = httpRequest({ host: "127.0.0.1", port, path, headers: { Host: `evil.example:${port}` } }, (res) => {
+          let text = "";
+          res.on("data", (c) => (text += c));
+          res.on("end", () => done({ status: res.statusCode!, text }));
+        });
+        req.on("error", fail);
+        req.end();
       });
-      req.on("error", fail);
-      req.end();
+      expect(body.status, path).toBe(421);
+      expect(body.text, path).toBe(`open ${page}\n`);
+      expect(body.text, path).not.toContain("state=");
+    }
+    expect(gh.seen.some((r) => r.path.startsWith("/app-manifests/"))).toBe(false);
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+  });
+
+  test("answers any other path with 404 and keeps waiting", async () => {
+    const { exit, page } = await start();
+    expect((await fetch(`${page}elsewhere`)).status).toBe(404);
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+  });
+
+  test("a second redirect while the code is being exchanged gets 409, and the code is exchanged once", async () => {
+    gh.on("POST", /^\/app-manifests\/c0de\/conversions$/, async (_r, res) => {
+      await new Promise((r) => setTimeout(r, 300));
+      json(res, 201, CONVERSION);
     });
-    expect(body.status).toBe(421);
-    expect(body.text).not.toContain("state=");
+    const { exit, page } = await start();
+    const state = /state=([0-9a-f]+)/.exec(await (await fetch(page)).text())![1]!;
+    const first = fetch(`${page}created?code=c0de&state=${state}`);
+    await new Promise((r) => setTimeout(r, 100));
+    const second = await fetch(`${page}created?code=c0de&state=${state}`);
+    expect(second.status).toBe(409);
+    expect((await first).status).toBe(200);
+    expect(await exit).toBe(0);
+    expect(gh.seen.filter((r) => r.path.startsWith("/app-manifests/"))).toHaveLength(1);
+  });
+
+  test("serves the form page as UTF-8 HTML", async () => {
+    const { exit, page } = await start();
+    expect((await fetch(page)).headers.get("content-type")).toBe("text/html; charset=utf-8");
     await clickCreate(page);
     expect(await exit).toBe(0);
   });
