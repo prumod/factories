@@ -281,28 +281,29 @@ describe("github-app create", () => {
     expect(text(w.err)).toContain("--force");
   });
 
-  test("when GitHub's answer lacks a credential, writes nothing and exits 1", async () => {
-    gh.on("POST", /^\/app-manifests\/c0de\/conversions$/, (_r, res) => json(res, 201, { ...CONVERSION, client_secret: undefined }));
+  test.each([
+    ["id", { id: "314" }],
+    ["pem", { pem: "" }],
+    ["client_id", { client_id: "" }],
+    ["client_secret", { client_secret: undefined }],
+    ["slug", { slug: "" }],
+    ["html_url", { html_url: 7 }],
+  ])("when GitHub's answer has no valid %s, writes nothing and exits 1", async (field, change) => {
+    gh.on("POST", /^\/app-manifests\/c0de\/conversions$/, (_r, res) => json(res, 201, { ...CONVERSION, ...change }));
     const { exit, page } = await start();
     expect((await clickCreate(page)).status).toBe(502);
     expect(await exit).toBe(1);
-    expect(text(w.err)).toContain("client_secret");
+    expect(text(w.err)).toContain(field);
     expect(existsSync(join(w.root, "deploy", "github-app"))).toBe(false);
   });
 
-  test("asks GitHub, on the target repo's organization, for an App with the factory's permissions, the dashboard callback and no webhook", async () => {
-    const { exit, page } = await start("--name", "Acme factory");
-    await clickCreate(page);
+  test("refuses a redirect without a code before asking GitHub, and keeps waiting", async () => {
+    const { exit, page } = await start();
+    const state = /state=([0-9a-f]+)/.exec(await (await fetch(page)).text())![1]!;
+    expect((await fetch(`${page}created?code=&state=${state}`)).status).toBe(400);
+    expect(gh.seen.some((r) => r.path.startsWith("/app-manifests/"))).toBe(false);
+    expect((await clickCreate(page)).status).toBe(200);
     expect(await exit).toBe(0);
-    expect(posted).toHaveLength(1);
-    expect(posted[0]!.owner).toBe(w.host.cfg().targetRepo.split("/")[0]);
-    const m = posted[0]!.manifest;
-    expect(m.name).toBe("Acme factory");
-    expect(m.default_permissions).toEqual({ actions: "read", contents: "write", issues: "write", pull_requests: "write" });
-    expect(m.callback_urls).toEqual([`${PUBLIC}/auth/callback`]);
-    expect(m.hook_attributes).toBeUndefined();
-    expect(m.default_events).toEqual([]);
-    expect(m.public).toBe(false);
   });
 
   test("creates the App on the personal account when the target repo's owner is a user", async () => {

@@ -571,6 +571,11 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
           sendPage(res, 400, "Wrong state", "<p>This redirect does not belong to this page. Start again from the page's button.</p>");
           return;
         }
+        const code = url.searchParams.get("code") ?? "";
+        if (code === "") {
+          sendPage(res, 400, "No code", "<p>GitHub's redirect carries a code; this one has none. Start again from the page's button.</p>");
+          return;
+        }
         if (exchanging) {
           sendPage(res, 409, "Already in progress", "<p>The App is being created; see the terminal.</p>");
           return;
@@ -578,14 +583,17 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
         exchanging = true;
         void (async () => {
           // The code is good for one exchange, within the hour (docs: "complete all three steps within one hour").
-          const r = await h.fetch(`${gh.api}/app-manifests/${encodeURIComponent(url.searchParams.get("code") ?? "")}/conversions`, {
+          const r = await h.fetch(`${gh.api}/app-manifests/${encodeURIComponent(code)}/conversions`, {
             method: "POST",
             headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
           });
           const app = (await r.json().catch(() => ({}))) as Json;
           if (!r.ok) throw new Error(`GitHub POST /app-manifests/{code}/conversions: ${r.status} ${app.message ?? ""}`.trim());
-          const lacking = ["id", "pem", "client_id", "client_secret"].filter((k) => typeof app[k] !== "string" && typeof app[k] !== "number");
-          if (lacking.length > 0) throw new Error(`GitHub's answer lacks ${lacking.join(", ")}; nothing was stored`);
+          const invalid = [
+            ...(Number.isInteger(app.id) && app.id > 0 ? [] : ["id"]),
+            ...["pem", "client_id", "client_secret", "slug", "html_url"].filter((k) => typeof app[k] !== "string" || app[k] === ""),
+          ];
+          if (invalid.length > 0) throw new Error(`GitHub's answer has no valid ${invalid.join(", ")}; nothing was stored`);
           // Files may have appeared while the page was open.
           const late = appDirRefusal(dir, a.force);
           if (late) throw new Error(late);
