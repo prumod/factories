@@ -19,7 +19,7 @@ const field = (page: Page, section: string, term: string) =>
 test("Settings shows the factory's own settings from the definition", async ({ page }) => {
   await open(page);
 
-  await expect(field(page, "Repository", "Target repository")).toHaveText("prumod/factory-test");
+  await expect(field(page, "Repository", "Target repository")).toHaveText("example-org/example-repo");
   await expect(field(page, "Repository", "Base branch")).toHaveText("main");
 
   await expect(field(page, "Runs", "Concurrent runs")).toHaveText("1");
@@ -41,8 +41,8 @@ test("Settings shows the factory's own settings from the definition", async ({ p
 
   await expect(field(page, "Verification", "Test command")).toContainText("npm test");
 
-  await expect(field(page, "Git author", "Name")).toHaveText("prumod-factory");
-  await expect(field(page, "Git author", "Email")).toHaveText("factory@users.noreply.github.com");
+  await expect(field(page, "Git author", "Name")).toHaveText("e2e-author");
+  await expect(field(page, "Git author", "Email")).toHaveText("e2e-author@example.com");
 
   await expect(field(page, "Notifications", "Adapter")).toHaveText("slack");
   await expect(field(page, "Notifications", "Events")).toHaveText("ESCALATED, NEEDS_INFO");

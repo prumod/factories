@@ -75,6 +75,14 @@ writeFileSync(
 // Text in the definition that holds a secret: the dashboard shows it redacted.
 const LEAKED = need("E2E_LEAKED_TOKEN");
 const leak = (file: string, edit: (text: string) => string) => writeFileSync(file, edit(readFileSync(file, "utf-8")));
+writeFileSync(
+  factoryYaml,
+  readFileSync(factoryYaml, "utf-8")
+    .replace(/^(\s+)- owner: .*$/m, "$1- owner: example-org")
+    .replace(/^(\s+)name: factory-test$/m, "$1name: example-repo")
+    .replace(/^(git_author:\n\s+name): .*$/m, "$1: e2e-author")
+    .replace(/^(\s+email): factory@.*$/m, "$1: e2e-author@example.com"),
+);
 leak(factoryYaml, (t) => t.replace(/^test_command: .*$/m, `test_command: "npm test --token ${LEAKED}"`));
 const withDescription = (text: string) => text.replace(/^description: (.*)$/m, (_, d: string) => `description: ${d} See ${LEAKED}`);
 for (const name of readdirSync(join(definition, "agents"))) {
