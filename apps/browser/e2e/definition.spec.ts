@@ -1,9 +1,10 @@
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
 import { signInOnGitHub } from "./sign-in-helper";
-import { ALLOWED, VERSION_FILE } from "./world";
+import { ALLOWED, DEFINITION_DIR_FILE, VERSION_FILE } from "./world";
 
 const KINDS = ["Factory", "Agents", "Automations", "Runners", "Skills", "Policies", "Messages", "Prompts"];
 
@@ -27,7 +28,7 @@ test("the Definition screen lists every file of the definition, grouped by kind"
   await expect(files("Automations")).toHaveText(["issue-assigned/automation.md", "label-bug/automation.md"]);
   await expect(files("Runners")).toHaveText(["linux-small.yaml"]);
   await expect(files("Skills")).toHaveText(["implement/SKILL.md", "plan/SKILL.md", "triage/SKILL.md", "verify/SKILL.md"]);
-  await expect(files("Policies")).toHaveText(["agent-permissions.yaml", "egress.yaml", "redaction.yaml", "stray-link.yaml"]);
+  await expect(files("Policies")).toHaveText(["agent-permissions.yaml", "egress.yaml", "large-notes.txt", "redaction.yaml", "stray-link.yaml"]);
   await expect(files("Messages")).toHaveCount(10);
   await expect(files("Prompts")).toHaveText(["implement.tsx", "plan.tsx", "triage.tsx", "verify.tsx"]);
 });
@@ -77,4 +78,27 @@ test("the loaded factory version is shown", async ({ page }) => {
 test("a file that is not in the definition has no content", async ({ page }) => {
   await open(page, "/definition?file=agents%2Fnobody%2Fagent.md");
   await expect(page.getByText("There is no such file in the definition.")).toBeVisible();
+});
+
+test("a file over the size limit shows why it is not shown, not its content", async ({ page }) => {
+  await open(page, "/definition?file=policies%2Flarge-notes.txt");
+  const r = await page.request.get("/api/dashboard/definition/file?path=policies%2Flarge-notes.txt");
+  expect(r.status()).toBe(413);
+  await expect(page.getByText(/policies\/large-notes\.txt is \d+ KB, too large to show here/)).toBeVisible();
+  await expect(page.getByRole("region", { name: "Contents of policies/large-notes.txt" })).toHaveCount(0);
+});
+
+test("a file shows the content the definition loaded with, even when it changes on disk afterwards", async ({ page }) => {
+  const runner = join(readFileSync(DEFINITION_DIR_FILE, "utf-8"), "runners", "linux-small.yaml");
+  const original = readFileSync(runner, "utf-8");
+  try {
+    appendFileSync(runner, "# edited after the factory loaded\n");
+    await open(page, "/definition?file=runners%2Flinux-small.yaml");
+    const file = page.getByRole("region", { name: "Contents of runners/linux-small.yaml" });
+    await expect(file).toContainText("instanceShape");
+    await expect(file).not.toContainText("edited after the factory loaded");
+    expect(await (await page.request.get("/api/dashboard/definition/file?path=runners%2Flinux-small.yaml")).text()).not.toContain("edited after the factory loaded");
+  } finally {
+    writeFileSync(runner, original);
+  }
 });

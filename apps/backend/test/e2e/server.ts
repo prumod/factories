@@ -83,6 +83,7 @@ writeFileSync(
     .replace(/^(git_author:\n\s+name): .*$/m, "$1: e2e-author")
     .replace(/^(\s+email): factory@.*$/m, "$1: e2e-author@example.com"),
 );
+leak(factoryYaml, (t) => t.replace(/^(\s+- "\.github\/CODEOWNERS")$/m, "$1\n  - \".github/CODEOWNERS\""));
 leak(factoryYaml, (t) => t.replace(/^test_command: .*$/m, `test_command: "npm test --token ${LEAKED}"`));
 const withDescription = (text: string) => text.replace(/^description: (.*)$/m, (_, d: string) => `description: ${d} See ${LEAKED}`);
 for (const name of readdirSync(join(definition, "agents"))) {
@@ -119,6 +120,13 @@ writeFileSync(join(appDir, "client-secret"), `${app.clientSecret}\n`);
 writeFileSync(join(appDir, "app-id"), `${need("E2E_GITHUB_APP_ID")}\n`);
 writeFileSync(join(appDir, "private-key.pem"), `-----BEGIN RSA PRIVATE KEY-----\n${need("E2E_GITHUB_APP_PRIVATE_KEY")}\n-----END RSA PRIVATE KEY-----\n`);
 
+// The dashboard's own secrets in a definition text, and a file over the size limit.
+const PRIVATE_KEY_PEM = readFileSync(join(appDir, "private-key.pem"), "utf-8");
+leak(join(definition, "skills", "implement", "SKILL.md"), (t) =>
+  `${t.trimEnd()}\n\nsession: ${readFileSync(join(secrets, "dashboard-session-secret"), "utf-8").trim()}\nclient: ${app.clientSecret}\nhook: ${process.env.FACTORY_SLACK_WEBHOOK_URL}\nkey:\n${PRIVATE_KEY_PEM}\n`,
+);
+writeFileSync(join(definition, "policies", "large-notes.txt"), `${"a line of notes\n".repeat(80_000)}`);
+
 // A file that links out of the definition to a deployment secret: the dashboard must not follow it.
 symlinkSync(join(secrets, "dashboard-session-secret"), join(definition, "policies", "stray-link.yaml"));
 
@@ -134,6 +142,7 @@ Object.assign(process.env, env);
 
 const cfg = load(definition);
 mkdirSync(need("FACTORY_DATA_DIR"), { recursive: true });
+writeFileSync(join(need("FACTORY_DATA_DIR"), "definition-dir"), definition);
 writeFileSync(join(need("FACTORY_DATA_DIR"), "factory-version"), cfg.version);
 const superplane = Object.assign(new FakeSuperPlane(), { bootstrap: async () => undefined });
 const svc: Services = {

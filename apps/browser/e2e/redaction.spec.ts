@@ -84,6 +84,9 @@ async function signInOn(page: Page, path: string, heading: string) {
   await expect(page.getByRole("heading", { name: heading, exact: true, level: 1 })).toBeVisible();
 }
 
+// The fixture's symlink out of the definition and its file over the size limit: the dashboard shows neither.
+const REFUSED = ["policies/stray-link.yaml", "policies/large-notes.txt"];
+
 const fileUrl = (path: string) => `/api/dashboard/definition/file?path=${encodeURIComponent(path)}`;
 
 test("the Definition endpoints serve every listed file redacted and no secret", async ({ page }) => {
@@ -94,7 +97,7 @@ test("the Definition endpoints serve every listed file redacted and no secret", 
   const files = (JSON.parse(list) as { files: { path: string }[] }).files.map((f) => f.path);
   expect(files.length).toBeGreaterThan(30);
 
-  for (const path of files.filter((p) => p !== "policies/stray-link.yaml")) {
+  for (const path of files.filter((p) => !REFUSED.includes(p))) {
     expectNoSecrets(await body(page, fileUrl(path)), path);
   }
 
@@ -136,6 +139,7 @@ test("the Definition screen shows every file redacted and no secret", async ({ p
   for (const path of files) {
     await page.goto(`/definition?file=${encodeURIComponent(path)}`);
     if (path === "policies/stray-link.yaml") await expect(page.getByText("There is no such file in the definition.")).toBeVisible();
+    else if (path === "policies/large-notes.txt") await expect(page.getByText(/too large to show here/)).toBeVisible();
     else await expect(page.getByRole("region", { name: `Contents of ${path}` })).toBeVisible();
     expectNoSecrets(await page.content(), `the screen of ${path}`);
   }
@@ -158,4 +162,16 @@ test("Settings shows the planted setting redacted and no secret, on the screen a
   const settings = await body(page, "/api/dashboard/settings");
   expectNoSecrets(settings, "the settings endpoint");
   expect(JSON.parse(settings).notifications).toEqual({ adapter: "slack", events: ["ESCALATED", "NEEDS_INFO"], configured: true });
+});
+
+test("the dashboard's own secrets planted in a definition text are redacted", async ({ page }) => {
+  await signInOn(page, "/definition?file=skills%2Fimplement%2FSKILL.md", "Definition");
+  const file = page.getByRole("region", { name: "Contents of skills/implement/SKILL.md" });
+  for (const line of ["session: [REDACTED]", "client: [REDACTED]", "hook: [REDACTED]"]) await expect(file).toContainText(line);
+  await expect(file).toContainText("key:");
+  await expect(file).not.toContainText("PRIVATE KEY");
+  expectNoSecrets(await page.content(), "the screen");
+  const api = await body(page, fileUrl("skills/implement/SKILL.md"));
+  expectNoSecrets(api, "the endpoint");
+  expect(api).not.toContain("PRIVATE KEY");
 });

@@ -1,4 +1,4 @@
-import { readFile, realpath, stat } from "node:fs/promises";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { resolve, sep } from "node:path";
 
 import type { DefinitionFile, DefinitionFileContent, DefinitionKind, DefinitionList, FactorySettings } from "@factory/api";
@@ -27,20 +27,28 @@ export function definitionList(definition: DefinitionSource): DefinitionList {
 
 export type FileResult = { file: DefinitionFileContent } | { status: 404 | 413; error: string };
 
+export type DefinitionSnapshot = ReadonlyMap<string, FileResult>;
+
 /**
- * One file of the loaded definition. The request names a path from the definition's own list, never
- * a place on disk; the file is read only when its real path (symlinks resolved) stays in the definition directory.
+ * The definition's files as the factory loaded them, read and redacted once: the screens show what
+ * the version hashes, not what is on disk later. A file whose real path (symlinks resolved) leaves
+ * the definition directory, or that is over the limit, is kept as a refusal instead of content.
  */
-export async function definitionFile(definition: DefinitionSource, path: string, redact: (text: string) => string, limit = DEFINITION_FILE_LIMIT_BYTES): Promise<FileResult> {
-  const missing: FileResult = { status: 404, error: "no such file" };
-  if (!definition.files.includes(path)) return missing;
-  const root = await realpath(definition.definitionDir).catch(() => null);
-  const real = root && (await realpath(resolve(definition.definitionDir, path)).catch(() => null));
-  if (!root || !real || !real.startsWith(root + sep)) return missing;
-  const { size, isFile } = await stat(real).then((s) => ({ size: s.size, isFile: s.isFile() }));
-  if (!isFile) return missing;
-  if (size > limit) return { status: 413, error: `${path} is ${(size / 1024).toFixed(0)} KB, too large to show here.` };
-  return { file: { path, content: redact(await readFile(real, "utf-8")) } };
+export function snapshotDefinition(definition: Pick<Config, "files" | "definitionDir">, redact: (text: string) => string, limit = DEFINITION_FILE_LIMIT_BYTES): DefinitionSnapshot {
+  const root = realpathSync(definition.definitionDir);
+  const snapshot = new Map<string, FileResult>();
+  for (const path of definition.files) {
+    const real = realpathSync(resolve(definition.definitionDir, path));
+    const { size } = statSync(real);
+    if (!real.startsWith(root + sep)) snapshot.set(path, { status: 404, error: "no such file" });
+    else if (size > limit) snapshot.set(path, { status: 413, error: `${path} is ${(size / 1024).toFixed(0)} KB, too large to show here.` });
+    else snapshot.set(path, { file: { path, content: redact(readFileSync(real, "utf-8")) } });
+  }
+  return snapshot;
+}
+
+export function definitionFile(snapshot: DefinitionSnapshot, path: string): FileResult {
+  return snapshot.get(path) ?? { status: 404, error: "no such file" };
 }
 
 export interface SettingsSources {
@@ -48,9 +56,10 @@ export interface SettingsSources {
   githubAppId: string | null;
   notifierConfigured: boolean;
   allowedLogin: string;
+  githubWebUrl: string;
 }
 
-export function factorySettings({ definition: d, githubAppId, notifierConfigured, allowedLogin }: SettingsSources, redact: (text: string) => string): FactorySettings {
+export function factorySettings({ definition: d, githubAppId, notifierConfigured, allowedLogin, githubWebUrl }: SettingsSources, redact: (text: string) => string): FactorySettings {
   const author = d.gitAuthor;
   return {
     targetRepository: redact(d.targetRepo),
@@ -67,6 +76,7 @@ export function factorySettings({ definition: d, githubAppId, notifierConfigured
     gitAuthor: { name: redact(author.name), email: redact(author.email) },
     notifications: { adapter: redact(d.notifyAdapter), events: d.notifyEvents.map(redact), configured: notifierConfigured },
     githubAppId,
+    githubAppsUrl: `${githubWebUrl}/settings/apps`,
     allowedLogin,
   };
 }

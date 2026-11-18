@@ -355,6 +355,8 @@ export interface FactorySettings {
   };
   /** The GitHub App the factory acts as; its id only, never its private key or client secret. null when the deployment has none. */
   githubAppId: string | null;
+  /** Where the operator finds the App's page: the GitHub account's GitHub Apps settings. */
+  githubAppsUrl: string;
   /** The one GitHub login that may sign in. */
   allowedLogin: string;
 }

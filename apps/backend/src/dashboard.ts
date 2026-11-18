@@ -21,7 +21,7 @@ import { listen } from "./api.js";
 import { DATA_DIR, NoAgentError, REDACTION_POLICY, STATE_AGENT, type Agent, type Config } from "./config.js";
 import type { Db, Effect, Run, RunState, Step, StepOfRun } from "./db.js";
 import { PIPELINE, runPhase, TERMINAL, type RunPhase } from "./engine.js";
-import { definitionFile, definitionList, factorySettings, type DefinitionSource, type SettingsSources } from "./dashboard-definition.js";
+import { definitionFile, definitionList, factorySettings, snapshotDefinition, type DefinitionSnapshot, type DefinitionSource, type SettingsSources } from "./dashboard-definition.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
 import { getLogger } from "./log.js";
 import { repoRoot } from "./paths.js";
@@ -55,6 +55,8 @@ export interface DashboardSettings {
   redactor: Pick<Redactor, "text">;
   /** The loaded definition: an agent sub-lane is named after the agent that has the step's role; the Agents and Automations screens show the rest. */
   definition: Pick<Config, "agentForRole" | "agentForState" | "agents" | "automations" | "skills" | "sandboxSecrets"> & DefinitionSource & SettingsSources["definition"];
+  /** The definition's files, read and redacted when it loaded (snapshotDefinition). */
+  definitionFiles: DefinitionSnapshot;
   /** The GitHub App's id (app-id in the App's settings directory); null when there is none. */
   githubAppId: string | null;
   /** Whether the deployment sets the notifier's webhook URL. Only this, never the URL, reaches the screens. */
@@ -128,6 +130,10 @@ export function dashboardFromDeployment(cfg: Config, dep: Deployment): Dashboard
   if (!clientSecret) missing.push(join(appDir, "client-secret"));
   if (!sessionSecret || sessionSecret.length < 32) missing.push(`${join(secretsDir, SESSION_SECRET_FILE)} (at least 32 characters)`);
   if (missing.length > 0) return { missing };
+  // The dashboard's own secrets are redacted wherever the definition's text is shown, even though no policy lists them.
+  const privateKey = readTrimmed(join(appDir, "private-key.pem"));
+  const keyLines = privateKey?.split("\n").filter((line) => line.length >= 16 && !line.startsWith("-----")) ?? [];
+  const redactor = new Redactor(cfg.definitionPath(REDACTION_POLICY), [...(privateKey ? [privateKey] : []), ...keyLines, clientSecret!, sessionSecret!]);
   return {
     factoryName: cfg.name,
     publicUrl: new URL(baseUrl("FACTORY_PUBLIC_URL", publicUrl!)).origin,
@@ -138,8 +144,9 @@ export function dashboardFromDeployment(cfg: Config, dep: Deployment): Dashboard
     githubWebUrl: baseUrl("FACTORY_GITHUB_WEB_URL", env.FACTORY_GITHUB_WEB_URL || "https://github.com"),
     githubApiUrl: baseUrl("FACTORY_GITHUB_API_URL", env.FACTORY_GITHUB_API_URL || "https://api.github.com"),
     staticDir: join(repoRoot(), "apps", "browser", "dist", "client"),
-    redactor: new Redactor(cfg.definitionPath(REDACTION_POLICY)),
+    redactor,
     definition: cfg,
+    definitionFiles: snapshotDefinition(cfg, (text) => redactor.text(text)),
     githubAppId: readTrimmed(join(appDir, "app-id")),
     notifierConfigured: !!env.FACTORY_SLACK_WEBHOOK_URL,
     dataDir: env.FACTORY_DATA_DIR ?? DATA_DIR,
@@ -567,13 +574,13 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
 
   app.get(`${DASHBOARD_API}/definition/file`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    const result = await definitionFile(settings.definition, c.req.query("path") ?? "", disclosure.redact);
+    const result = definitionFile(settings.definitionFiles, c.req.query("path") ?? "");
     return "file" in result ? c.json(result.file) : c.json({ error: result.error }, result.status);
   });
 
   app.get(`${DASHBOARD_API}/settings`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    return c.json(factorySettings({ definition: settings.definition, githubAppId: settings.githubAppId, notifierConfigured: settings.notifierConfigured, allowedLogin: settings.allowedLogin }, disclosure.redact));
+    return c.json(factorySettings({ definition: settings.definition, githubAppId: settings.githubAppId, notifierConfigured: settings.notifierConfigured, allowedLogin: settings.allowedLogin, githubWebUrl: settings.githubWebUrl }, disclosure.redact));
   });
 
   app.get(`${DASHBOARD_API}/runs`, async (c) => {

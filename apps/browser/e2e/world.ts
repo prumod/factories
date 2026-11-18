@@ -23,3 +23,5 @@ export const SESSION_SECRET = "e2e-session-secret-0123456789abcdef0123456789abcd
 export const SLACK_WEBHOOK = "https://hooks.slack.example/services/T0E2E/B0E2E/e2eWebhookSecret0123";
 /** Where the server writes the factory_version it loaded (apps/backend/test/e2e/server.ts). */
 export const VERSION_FILE = join(DATA_DIR, "factory-version");
+/** Where the server writes the path of its fixture definition directory, so a test can change a file there after the definition loaded. */
+export const DEFINITION_DIR_FILE = join(DATA_DIR, "definition-dir");

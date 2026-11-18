@@ -84,7 +84,8 @@ export class Redactor {
   readonly envNames: string[];
   readonly patterns: RegExp[];
 
-  constructor(policyPath?: string) {
+  /** `extra`: secret values that are not in the environment, like files the deployment mounts. */
+  constructor(policyPath?: string, private readonly extra: string[] = []) {
     const path = policyPath || resolve(defaultDefinitionDir(), REDACTION_POLICY);
     const policy = parseYaml(readFileSync(path, "utf8")) as { env_values?: string[]; patterns?: string[] };
     if (!Array.isArray(policy?.env_values) || !Array.isArray(policy?.patterns)) {
@@ -94,9 +95,9 @@ export class Redactor {
     this.patterns = policy.patterns.map((p) => pythonRegex(p, "g"));
   }
 
-  /** The secret values currently in the environment (8+ characters), longest first. */
+  /** The secret values currently in the environment and the extra ones (8+ characters), longest first. */
   values(): string[] {
-    const vals = this.envNames.map((n) => process.env[n] ?? "");
+    const vals = [...this.envNames.map((n) => process.env[n] ?? ""), ...this.extra];
     return [...new Set(vals.filter((v) => codePoints(v) >= 8))].sort((a, b) => codePoints(b) - codePoints(a));
   }
 

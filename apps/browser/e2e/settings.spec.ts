@@ -38,6 +38,7 @@ test("Settings shows the factory's own settings from the definition", async ({ p
 
   await expect(field(page, "Repository", "Protected paths")).toContainText(".github/workflows/**");
   await expect(field(page, "Repository", "Protected paths")).toContainText(".github/CODEOWNERS");
+  await expect(field(page, "Repository", "Protected paths").getByText(".github/CODEOWNERS")).toHaveCount(1);
 
   await expect(field(page, "Verification", "Test command")).toContainText("npm test");
 
@@ -52,6 +53,7 @@ test("Settings shows the GitHub App's id and the allowed login", async ({ page }
   await open(page);
 
   await expect(field(page, "GitHub App", "App id")).toHaveText(GITHUB_APP.id);
+  await expect(page.getByRole("region", { name: "GitHub App" }).getByRole("link", { name: "GitHub App settings" })).toHaveAttribute("href", /\/settings\/apps$/);
   await expect(field(page, "Sign-in", "Allowed login")).toHaveText(ALLOWED.login);
 });
 

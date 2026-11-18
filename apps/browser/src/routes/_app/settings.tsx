@@ -37,7 +37,7 @@ const list = (items: string[]) =>
     "None"
   ) : (
     <span className="flex flex-wrap gap-2">
-      {items.map((item) => (
+      {[...new Set(items)].map((item) => (
         <Mono key={item}>{item}</Mono>
       ))}
     </span>
@@ -92,6 +92,11 @@ function Settings() {
           </Section>
           <Section title="GitHub App">
             <Field term="App id">{data.githubAppId ?? "Not configured"}</Field>
+            <Field term="Settings page">
+              <a href={data.githubAppsUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">
+                GitHub App settings
+              </a>
+            </Field>
           </Section>
           <Section title="Sign-in">
             <Field term="Allowed login">{data.allowedLogin}</Field>
