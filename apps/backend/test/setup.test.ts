@@ -400,6 +400,19 @@ describe("github-app create", () => {
     await expect(fetch(page)).rejects.toThrow();
   });
 
+  test.each(["localhost:8780", "ftp://factory.example.test", "http://factory.example.test"])("refuses the public URL %s: the session cookie needs https (or http on loopback)", async (bad) => {
+    expect(await main(["github-app", "create", "--public-url", bad], w.host)).toBe(1);
+    expect(text(w.err)).toContain("https");
+    expect(text(w.out)).not.toMatch(/127\.0\.0\.1/);
+  });
+
+  test("accepts http on loopback as the public URL, for local use", async () => {
+    const { exit, page } = await start("--public-url", "http://localhost:8780");
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+    expect(posted[0]!.manifest.callback_urls).toEqual(["http://localhost:8780/auth/callback"]);
+  });
+
   test("without a public URL, says how to give one and serves nothing", async () => {
     writeFileSync(join(w.root, "deploy", ".env"), "");
     expect(await main(["github-app", "create"], w.host)).toBe(1);
@@ -476,6 +489,13 @@ describe("doctor", () => {
     unlinkSync(join(dir, "installation-id"));
     expect(await main(["doctor"], w.host)).toBe(1);
     expect(text(w.out)).toContain(`Next: GitHub App files → install the App on ${w.host.cfg().targetRepo}, then scripts/setup.sh github-app --key ${join(dir, "private-key.pem")}`);
+  });
+
+  test.each(["localhost:8780", "http://factory.example.test"])("flags the public URL %s, which is not https", async (bad) => {
+    ready();
+    writeFileSync(join(w.root, "deploy", ".env"), `FACTORY_PUBLIC_URL=${bad}\n`, { flag: "a" });
+    await main(["doctor"], w.host);
+    expect(text(w.out)).toMatch(/✗ Dashboard public URL — .*https/);
   });
 
   test("tells a missing session secret from a Docker failure", async () => {

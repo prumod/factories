@@ -332,6 +332,18 @@ export async function runChecks(h: Host): Promise<Check[]> {
   return out;
 }
 
+/**
+ * The dashboard's public origin, or why the value cannot be one. The session cookie is `Secure`, which
+ * browsers send only over https or to a loopback host, so http is allowed only on loopback (local use).
+ */
+export function publicOrigin(value: string): { origin: string } | { problem: string } {
+  if (!URL.canParse(value)) return { problem: `not a URL: ${value}; give an https URL` };
+  const u = new URL(value);
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  if (u.protocol === "https:" || (u.protocol === "http:" && loopback)) return { origin: u.origin };
+  return { problem: `${value} is not https (http is only for localhost); give an https URL` };
+}
+
 /** The compose project's secrets volume (deploy/docker-compose.yml: project `factory`, volume `secrets`). */
 const SECRETS_VOLUME = "factory_secrets";
 
@@ -353,7 +365,8 @@ export async function dashboardChecks(h: Host): Promise<Check[]> {
   appFile("client-id", "Dashboard client id", "write the App's Client ID into");
   appFile("client-secret", "Dashboard client secret", "generate a client secret on the App's settings page and write it into");
   const publicUrl = setting("FACTORY_PUBLIC_URL");
-  add("Dashboard public URL", URL.canParse(publicUrl), publicUrl || "not set", "set FACTORY_PUBLIC_URL=https://<dashboard hostname> in deploy/.env (docs/running.md, Dashboard)");
+  const origin = publicUrl ? publicOrigin(publicUrl) : { problem: "not set" };
+  add("Dashboard public URL", "origin" in origin, "origin" in origin ? origin.origin : origin.problem, "set FACTORY_PUBLIC_URL=https://<dashboard hostname> in deploy/.env (docs/running.md, Dashboard)");
   const login = setting("FACTORY_DASHBOARD_LOGIN");
   add("Dashboard allowed login", login !== "", login || "not set", "set FACTORY_DASHBOARD_LOGIN=<your GitHub login> in deploy/.env");
   // The init service generates the secret into the secrets volume on start. Inspect first: `docker run -v`
@@ -473,11 +486,12 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
   const gh = githubUrls(h);
   const env = parseEnvFile(readEnvFile(h));
   const given = a.publicUrl ?? (h.env.FACTORY_PUBLIC_URL || env.get("FACTORY_PUBLIC_URL") || "");
-  const publicUrl = URL.canParse(given) ? new URL(given).origin : null;
-  if (!publicUrl) {
-    h.err(`setup: the App's callback URL needs the dashboard's public address (${given ? `not a URL: ${given}` : "none set"}); pass --public-url https://factory.example.com or set FACTORY_PUBLIC_URL in deploy/.env\n`);
+  const origin = given ? publicOrigin(given) : { problem: "none set" };
+  if (!("origin" in origin)) {
+    h.err(`setup: the App's callback URL needs the dashboard's public address (${origin.problem}); pass --public-url https://factory.example.com or set FACTORY_PUBLIC_URL in deploy/.env\n`);
     return 1;
   }
+  const publicUrl = origin.origin;
   const owner = cfg.targetRepo.split("/")[0]!;
   const ownerRes = await h.fetch(`${gh.api}/users/${owner}`, { headers: { Accept: "application/vnd.github+json" } });
   const ownerType = (await ownerRes.json().catch(() => ({}))) as Json;
