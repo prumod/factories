@@ -239,7 +239,7 @@ export interface AgentList {
 export interface AgentSkill {
   name: string;
   description: string;
-  /** "factory": skills/ (every agent has it); "agent": agents/<name>/skills (this agent only). */
+  /** "factory": skills/ (every agent has it); "agent": agents/<name>/skills (this agent only; it replaces the factory skill of the same name). */
   scope: "factory" | "agent";
 }
 
@@ -263,9 +263,13 @@ export interface AgentRecentTry {
 /** GET /api/dashboard/agents/:name: one agent's configuration. 404 when the definition has no such agent. */
 export interface AgentDetail extends AgentSummary {
   model: string;
+  /** The agent does not set its model: it comes from agentDefaults in factory.yaml. */
+  modelIsDefault: boolean;
   /** Claude Code's --effort; null: Claude Code's default. */
   effort: string | null;
+  effortIsDefault: boolean;
   runner: string;
+  runnerIsDefault: boolean;
   skills: AgentSkill[];
   /** The MCP servers the agent has; the factory configures none today. */
   mcpServers: string[];

@@ -114,6 +114,8 @@ export interface Agent {
   skillsDir: string;
   /** The skills in skillsDir, by name. */
   skills: SkillInfo[];
+  /** Which settings the agent takes from agentDefaults in factory.yaml (agent.md does not set them). */
+  inherits: { model: boolean; effort: boolean; runner: boolean };
 }
 
 export interface Trigger {
@@ -368,6 +370,7 @@ export function load(root: string | null = null, coreDir: string = HOME): Config
       prompt: body.replace(HTML_COMMENT, "").trim(),
       skillsDir,
       skills: loadSkills(skillsDir),
+      inherits: { model: !front.model, effort: !front.effort, runner: !front.runner },
     });
   }
 

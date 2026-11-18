@@ -2,7 +2,6 @@ import type { AgentDetail, AgentRecentTry } from "@factory/api";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
-import { Bot } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { PageHeader } from "@/components/page-header";
@@ -15,26 +14,38 @@ export const Route = createFileRoute("/_app/agents_/$name")({ component: AgentPa
 
 function Field({ term, children }: { term: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[10rem_1fr] gap-4 border-t py-4 first:border-t-0">
-      <dt className="text-sm text-muted-foreground">{term}</dt>
-      <dd className="min-w-0 text-sm">{children}</dd>
-    </div>
+    <li className="border-t py-4 first:border-t-0">
+      <dl className="grid grid-cols-[10rem_1fr] gap-4">
+        <dt className="text-sm text-muted-foreground">{term}</dt>
+        <dd className="min-w-0 text-sm">{children}</dd>
+      </dl>
+    </li>
   );
+}
+
+function DefaultBadge() {
+  return <span className="ml-2 rounded-full bg-violet-400/15 px-2 py-0.5 text-xs text-violet-300">Default</span>;
 }
 
 function Settings({ agent }: { agent: AgentDetail }) {
   return (
-    <dl>
-      <Field term="Description">{agent.description}</Field>
+    <ul aria-label="Settings">
       <Field term="Agent type">{agent.agentType}</Field>
       <Field term="Steps">{agent.steps.join(", ") || "None"}</Field>
       <Field term="MCP servers">{agent.mcpServers.length === 0 ? "None" : agent.mcpServers.join(", ")}</Field>
       <Field term="Secrets">{agent.secrets.length === 0 ? "None" : agent.secrets.map((s) => <code key={s} className="mr-2 rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{s}</code>)}</Field>
       <Field term="Model">
         <span className="font-mono">{agent.model}</span>
+        {agent.modelIsDefault && <DefaultBadge />}
       </Field>
-      <Field term="Effort">{agent.effort ?? "Default"}</Field>
-      <Field term="Runner">{agent.runner}</Field>
+      <Field term="Effort">
+        {agent.effort ?? "Claude Code's default"}
+        {agent.effort && agent.effortIsDefault && <DefaultBadge />}
+      </Field>
+      <Field term="Runner">
+        {agent.runner}
+        {agent.runnerIsDefault && <DefaultBadge />}
+      </Field>
       <Field term="Skills">
         <ul className="space-y-2">
           {agent.skills.map((skill) => (
@@ -46,7 +57,7 @@ function Settings({ agent }: { agent: AgentDetail }) {
           ))}
         </ul>
       </Field>
-    </dl>
+    </ul>
   );
 }
 
@@ -108,11 +119,10 @@ function AgentPage() {
   }
   return (
     <>
-      <PageHeader parent={{ label: "Agents", to: "/agents" }} title={agent.name} />
+      <PageHeader parent={{ label: "Agents", to: "/agents" }} title={agent.name} heading={false} />
       <div className="mx-auto max-w-4xl px-6 py-8">
-        <span aria-hidden className="mb-4 flex size-12 items-center justify-center rounded-lg bg-sky-400/15 text-sky-300">
-          <Bot className="size-6" />
-        </span>
+        <h1 className="text-3xl font-semibold">{agent.name}</h1>
+        <p className="mt-2 mb-8 text-muted-foreground">{agent.description}</p>
         <Tabs defaultValue="settings">
           <TabsList aria-label="Agent views" className="mb-6">
             <TabsTab value="settings">Settings</TabsTab>

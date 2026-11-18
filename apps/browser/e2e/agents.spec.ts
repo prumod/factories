@@ -31,6 +31,8 @@ test("the Agents list shows the foreman first, then the step agents, each with i
   await expect(items.nth(0)).toContainText("PLAN");
   await expect(items.nth(1)).toContainText("implementer");
   await expect(items.nth(1)).toContainText("IMPLEMENT");
+  // A step named like the type is not shown twice.
+  await expect(items.nth(1).getByText("IMPLEMENT", { exact: true })).toHaveCount(1);
   await expect(items.nth(2)).toContainText("reviewer");
   await expect(items.nth(2)).toContainText("REVIEW");
   await expect(items.nth(2)).toContainText("VERIFY");
@@ -48,6 +50,8 @@ test("an agent opens from the list with the keyboard and its page has Settings, 
   await expect(page).toHaveURL(/\/agents\/implementer$/);
   await expect(page.getByRole("heading", { name: "implementer", level: 1 })).toBeVisible();
   await expect(page.getByRole("link", { name: "Agents", exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+  await expect(page.getByText("Implements an assigned, in-scope issue and delivers a reviewable pull request.")).toBeVisible();
 
   const tabs = page.getByRole("tablist", { name: "Agent views" }).getByRole("tab");
   await expect(tabs).toHaveText(["Settings", "Prompt", "Tries"]);
@@ -72,22 +76,34 @@ test("an agent page shows model, effort, runner, skills, MCP servers and secret 
   await open(page, "/agents/implementer", "implementer");
 
   const settings = page.getByRole("tabpanel");
-  const field = (name: string) => settings.getByRole("term").filter({ hasText: new RegExp(`^${name}$`) }).locator("xpath=following-sibling::*[1]");
-  await expect(field("Description")).toHaveText("Implements an assigned, in-scope issue and delivers a reviewable pull request.");
+  const field = (name: string) => settings.getByRole("listitem").filter({ has: page.getByRole("term").filter({ hasText: new RegExp(`^${name}$`) }) }).getByRole("definition");
   await expect(field("Agent type")).toHaveText("IMPLEMENT");
-  await expect(field("Model")).toHaveText("claude-e2e-default");
-  await expect(field("Runner")).toHaveText("linux-small");
+  await expect(field("Model")).toContainText("claude-e2e-default");
+  await expect(field("Runner")).toContainText("linux-small");
   await expect(field("Effort")).toHaveText(/default/i);
   await expect(field("MCP servers")).toHaveText("None");
   await expect(field("Secrets")).toHaveText("CLAUDE_CODE_OAUTH_TOKEN");
-  await expect(field("Skills")).toContainText("local-check");
-  for (const skill of ["triage", "plan", "implement", "verify"]) await expect(field("Skills")).toContainText(skill);
-  await expect(field("Skills")).toContainText("Only the implementer has this skill.");
+  // Values the agent takes from agentDefaults say so.
+  await expect(field("Model").getByText("Default", { exact: true })).toBeVisible();
+  await expect(field("Runner").getByText("Default", { exact: true })).toBeVisible();
 
-  // The reviewer sets its own model.
+  // The agent's own skill replaces the repo-wide skill of its name.
+  const skills = field("Skills").getByRole("listitem");
+  await expect(skills).toHaveCount(5);
+  await expect(skills.filter({ hasText: "local-check" })).toContainText("Only the implementer has this skill.");
+  await expect(skills.filter({ has: page.getByText("plan", { exact: true }) })).toHaveCount(1);
+  await expect(skills.filter({ has: page.getByText("plan", { exact: true }) })).toContainText("The implementer's own plan skill.");
+  await expect(skills.filter({ has: page.getByText("plan", { exact: true }) })).toContainText("this agent only");
+  await expect(field("Skills")).not.toContainText("Turn an accepted ticket into a short implementation plan");
+  for (const skill of ["triage", "implement", "verify"]) await expect(skills.filter({ has: page.getByText(skill, { exact: true }) })).toHaveCount(1);
+
+  // The reviewer sets its own model, and uses the repo-wide plan skill.
   await page.goto("/agents/reviewer");
-  await expect(field("Model")).toHaveText("claude-e2e-review");
+  await expect(field("Model")).toContainText("claude-e2e-review");
+  await expect(field("Model").getByText("Default", { exact: true })).toHaveCount(0);
+  await expect(field("Runner").getByText("Default", { exact: true })).toBeVisible();
   await expect(field("Skills")).not.toContainText("local-check");
+  await expect(field("Skills")).toContainText("Turn an accepted ticket into a short implementation plan");
 
   expect(bodies.length).toBeGreaterThan(0);
   for (const body of bodies) expect(body).not.toContain(SECRET_VALUE);

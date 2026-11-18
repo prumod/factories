@@ -599,10 +599,14 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
     return c.json({
       ...base,
       model: agent.model,
+      modelIsDefault: agent.inherits.model,
       effort: agent.effort ?? null,
+      effortIsDefault: agent.inherits.effort,
       runner: agent.runner,
+      runnerIsDefault: agent.inherits.runner,
+      // An agent's own skill replaces the factory skill of its name in the sandbox (steps.ts loadInputs).
       skills: [
-        ...settings.definition.skills.map((s) => ({ ...s, scope: "factory" as const })),
+        ...settings.definition.skills.filter((s) => !agent.skills.some((own) => own.name === s.name)).map((s) => ({ ...s, scope: "factory" as const })),
         ...agent.skills.map((s) => ({ ...s, scope: "agent" as const })),
       ].map((s) => ({ ...s, description: redact(s.description) })),
       mcpServers: [],

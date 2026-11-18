@@ -14,3 +14,5 @@ export const OTHER = { login: "mallory", name: "Mallory Example" };
 export const DATA_DIR = join(tmpdir(), "factory-e2e-data");
 /** The value of CLAUDE_CODE_OAUTH_TOKEN in the server's environment: no screen and no API response may carry it. */
 export const SECRET_VALUE = "sk-ant-oat01-e2e-environment-secret-value-0123456789";
+/** Shaped like a GitHub token, so the definition's redaction policy matches it: the fixture definition's agents, skills and automations all carry it. */
+export const LEAKED_TOKEN = `ghp_${"Zq9Xw3Lm5N".repeat(4)}`;

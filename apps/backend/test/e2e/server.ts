@@ -9,7 +9,7 @@
  *   E2E_PORT=4173 E2E_FACTORY_NAME=... E2E_ALLOWED=login:Name E2E_OTHER=login:Name \
  *     FACTORY_TEST_DATABASE_URL=postgres://... node dist/test/e2e/server.js
  */
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -72,16 +72,32 @@ writeFileSync(
     .replace(/labels: .*/, "labels: [e2e-label]"),
 );
 
-// An agent-local skill and a second automation, which the repo's own definition has none of.
-const localSkill = join(definition, "agents", "implementer", "skills", "local-check");
-mkdirSync(localSkill, { recursive: true });
-writeFileSync(join(localSkill, "SKILL.md"), "---\nname: local-check\ndescription: Only the implementer has this skill.\n---\n\n# Local check\n");
+// Text in the definition that holds a secret: the dashboard shows it redacted.
+const LEAKED = need("E2E_LEAKED_TOKEN");
+const leak = (file: string, edit: (text: string) => string) => writeFileSync(file, edit(readFileSync(file, "utf-8")));
+const withDescription = (text: string) => text.replace(/^description: (.*)$/m, (_, d: string) => `description: ${d} See ${LEAKED}`);
+for (const name of readdirSync(join(definition, "agents"))) {
+  leak(join(definition, "agents", name, "agent.md"), (t) => `${withDescription(t).trimEnd()}\n\nThe deploy key is ${LEAKED}.\n`);
+}
+leak(join(definition, "skills", "plan", "SKILL.md"), withDescription);
+
+// Agent-local skills: one only this agent has, and one that replaces the repo-wide skill of its name.
+const localSkill = (name: string, description: string) => {
+  const dir = join(definition, "agents", "implementer", "skills", name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${description} See ${LEAKED}\n---\n\n# ${name}\n`);
+};
+localSkill("local-check", "Only the implementer has this skill.");
+localSkill("plan", "The implementer's own plan skill.");
+
+// A second automation; the first one's filter holds generic values.
 const second = join(definition, "automations", "label-bug");
 mkdirSync(second, { recursive: true });
 writeFileSync(
   join(second, "automation.md"),
-  "---\ntriggers:\n  - provider: github\n    event: issue_assigned\n    filter:\n      repos: [example-org/example-repo, example-org/other-repo]\n      assignees: [alice, bob]\n      labels: [bug, urgent]\n---\nFix the bug the issue describes.\n",
+  `---\ntriggers:\n  - provider: github\n    event: issue_assigned\n    filter:\n      repos: [example-org/example-repo, example-org/other-repo]\n      assignees: [alice, bob]\n      labels: [bug, urgent]\n---\nFix the bug the issue describes.\nThe deploy key is ${LEAKED}.\n`,
 );
+leak(join(definition, "automations", "issue-assigned", "automation.md"), (t) => `${t.trimEnd()}\nThe deploy key is ${LEAKED}.\n`);
 
 // Deployment secrets and the GitHub App's sign-in settings, as deploy/init.sh and scripts/setup.sh write them.
 const secrets = dir("secrets");

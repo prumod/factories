@@ -1,7 +1,6 @@
 import type { AutomationSummary } from "@factory/api";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Zap } from "lucide-react";
 
 import { PageHeader } from "@/components/page-header";
 import { RunStateBadge } from "@/components/run-state";
@@ -17,10 +16,12 @@ const EVENTS: Record<string, string> = { issue_assigned: "Issue assigned" };
 
 function Filter({ term, values }: { term: string; values: string[] }) {
   return (
-    <div>
-      <dt className="text-xs text-muted-foreground">{term}</dt>
-      <dd className="mt-1 text-sm">{values.length === 0 ? "Any" : values.join(", ")}</dd>
-    </div>
+    <li>
+      <dl>
+        <dt className="text-xs text-muted-foreground">{term}</dt>
+        <dd className="mt-1 text-sm">{values.length === 0 ? "Any" : values.join(", ")}</dd>
+      </dl>
+    </li>
   );
 }
 
@@ -63,20 +64,23 @@ function Automation({ automation, now }: { automation: AutomationSummary; now: n
   const heading = `automation-${automation.name}`;
   return (
     <section aria-labelledby={heading} className="rounded-lg border bg-card p-5">
-      <h2 id={heading} className="flex items-center gap-2 text-base font-semibold">
-        <Zap aria-hidden className="size-4 text-muted-foreground" />
+      <h2 id={heading} className="text-base font-semibold">
         {automation.name}
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
         {PROVIDERS[automation.provider] ?? automation.provider} · {EVENTS[automation.event] ?? automation.event}
       </p>
-      <dl className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <ul aria-label="Filters" className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Filter term="Repositories" values={automation.filter.repositories} />
         <Filter term="Assignees" values={automation.filter.assignees} />
         <Filter term="Labels" values={automation.filter.labels} />
-      </dl>
+      </ul>
       <h3 className="mt-6 mb-2 text-xs font-medium text-muted-foreground">Instruction</h3>
-      <pre className="rounded-md border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap">{automation.instruction}</pre>
+      <div className="space-y-2 rounded-md border bg-muted/40 p-3 text-sm">
+        {automation.instruction.split(/\n\s*\n/).map((paragraph, i) => (
+          <p key={i}>{paragraph}</p>
+        ))}
+      </div>
       <h3 className="mt-6 mb-1 text-xs font-medium text-muted-foreground">Runs it started</h3>
       <Runs runs={automation.runs} now={now} />
     </section>
