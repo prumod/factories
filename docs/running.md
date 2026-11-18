@@ -231,16 +231,20 @@ never reachable without it.
    (it shows the rule that matches: `http://127.0.0.1:8780`).
 5. Point the hostname at the tunnel: `cloudflared tunnel route dns factory-dashboard factory.example.com`.
 6. In the [Cloudflare dashboard](https://dash.cloudflare.com/), protect the hostname with Access:
-   1. If your Zero Trust organization has no login method yet: Zero Trust → Integrations → Identity
-      providers → add **One-time PIN** ([Cloudflare: One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/)).
-   2. Zero Trust → Access controls → Applications → **Create new application** → **Self-hosted and private**
-      ([Cloudflare: self-hosted application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)).
-   3. **Add public hostname**: subdomain `factory`, domain `example.com`, no path, so the whole hostname is covered.
-   4. Under **Access policies**, create a policy: action **Allow**, one **Include** rule with the selector
-      **Emails** and the value `you@example.com`, and nothing else
-      ([Cloudflare: Access policies](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/#selectors)).
-      Access denies everyone a policy does not allow.
-   5. Choose the login method (for example One-time PIN), set **Session Duration**, and click **Create**.
+   1. If your Zero Trust organization has no identity provider for you yet: Zero Trust → Integrations →
+      Identity providers → add **One-time PIN** ([Cloudflare: One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/)).
+   2. Create the policy: Zero Trust → Access controls → Policies → **Add a policy**
+      ([Cloudflare: manage policies](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/policy-management/)).
+      **Policy name** `factory operator`, **Action** Allow, one **Include** rule with the selector **Emails**
+      and the value `you@example.com`, and no other rule
+      ([Cloudflare: Access policies, selectors](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/#selectors)).
+      Select **Save**. Access denies everyone that no Allow policy matches.
+   3. Create the application: Zero Trust → Access controls → Applications → **Create new application** →
+      **Self-hosted and private** ([Cloudflare: self-hosted application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)).
+   4. Select **Add public hostname**, choose `example.com` in the **Domain** dropdown and enter `factory` as
+      the subdomain, with no path, so the whole hostname `factory.example.com` is covered.
+   5. Under **Access policies**, add the `factory operator` policy.
+   6. Select the identity provider you use (for example One-time PIN), set **Session Duration**, and select **Create**.
 7. Run the tunnel as a service ([Cloudflare: run as a Linux service](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/as-a-service/linux/)):
 
    ```sh
@@ -259,7 +263,9 @@ never reachable without it.
    - A visitor without Access: in a private browser window, open `https://factory.example.com/`. Cloudflare's
      Access login page appears; signing in with an email other than `you@example.com` is refused. From a shell,
      `curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' https://factory.example.com/` prints `302` and
-     a `cloudflareaccess.com` address, never the dashboard.
+     a `cloudflareaccess.com` login address, never `200`. It prints `401` instead when
+     [Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/)
+     is on for the application; either answer means Access stopped the request.
    - The step API is not behind the tunnel. The tunnel's only origin is the dashboard's listener, which does
      not serve the step API: `curl -sS http://127.0.0.1:8780/healthz` and
      `curl -sS http://127.0.0.1:8780/api/steps/status` both print `{"error":"not found"}`. The step API's port
