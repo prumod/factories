@@ -85,14 +85,33 @@ function Summary({ selected, now }: { selected: SelectedTry; now: number }) {
   );
 }
 
+/** What a tab shows while the transcript loads, failed to load, or does not exist. */
+function TranscriptState({ query, ended }: { query: ReturnType<typeof useTranscript>; ended: boolean }) {
+  const say = (text: string) => <p className="py-6 text-center text-sm text-muted-foreground">{text}</p>;
+  if (query.error && !query.data) return say("The transcript could not be loaded. Retrying…");
+  if (!query.data) return say("Loading the transcript…");
+  return say(ended ? "No transcript: this try stored none, so it stopped before Claude Code ran." : "No transcript yet: a try's transcript is stored when the try ends.");
+}
+
 function TranscriptTab({ runId, selected }: { runId: string; selected: SelectedTry }) {
-  const { normalised } = useTranscript(runId, selected.try);
-  return normalised && <TranscriptEvents events={normalised.events} />;
+  const query = useTranscript(runId, selected.try);
+  const stderr = query.data?.stderr;
+  return (
+    <div className="space-y-4">
+      {query.normalised ? <TranscriptEvents events={query.normalised.events} /> : <TranscriptState query={query} ended={selected.try.endedAt !== null} />}
+      {stderr && (
+        <section aria-label="stderr">
+          <h3 className="mb-2 text-xs font-medium text-muted-foreground">stderr</h3>
+          <pre className="max-h-96 overflow-auto rounded-md border border-amber-400/30 bg-amber-500/10 p-3 font-mono text-xs whitespace-pre-wrap text-amber-100">{stderr}</pre>
+        </section>
+      )}
+    </div>
+  );
 }
 
 function RawTab({ runId, selected }: { runId: string; selected: SelectedTry }) {
-  const { data } = useTranscript(runId, selected.try);
-  return data?.transcript != null && <RawLines text={data.transcript} />;
+  const query = useTranscript(runId, selected.try);
+  return query.data?.transcript != null ? <RawLines text={query.data.transcript} /> : <TranscriptState query={query} ended={selected.try.endedAt !== null} />;
 }
 
 export function TryPanel({ runId, selected, now, onClose }: { runId: string; selected: SelectedTry; now: number; onClose: () => void }) {

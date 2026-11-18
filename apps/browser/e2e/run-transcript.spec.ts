@@ -149,3 +149,28 @@ test("the Raw tab shows the stored lines exactly, the ones the Transcript tab sk
   await expect(stored).toHaveCount(lines.length);
   expect(await stored.allTextContents()).toEqual(lines);
 });
+
+test("a try with stderr shows it after its transcript", async ({ page }) => {
+  const transcript = new Transcript().say("Starting on the upload handler.").done("Stopped.");
+  const id = await implementRun({ transcript: transcript.toString(), stderr: "Error: connect ETIMEDOUT 10.0.0.7:443\n    at TLSSocket.onTimeout\n" });
+  const panel = await openTry(page, id, "Transcript");
+  const tab = panel.getByRole("tabpanel", { name: "Transcript" });
+
+  const message = tab.getByText("Starting on the upload handler.");
+  const stderr = tab.getByRole("region", { name: "stderr" });
+  await expect(stderr).toContainText("Error: connect ETIMEDOUT 10.0.0.7:443");
+  const [m, s] = [(await message.boundingBox())!, (await stderr.boundingBox())!];
+  expect(s.y, "stderr comes after the transcript").toBeGreaterThanOrEqual(m.y + m.height);
+});
+
+test("a try without a transcript shows an empty state, and no stderr", async ({ page }) => {
+  const id = await implementRun({});
+  const panel = await openTry(page, id, "Transcript");
+  const tab = panel.getByRole("tabpanel", { name: "Transcript" });
+  await expect(tab).toContainText("No transcript");
+  await expect(tab.getByRole("region", { name: "stderr" })).toHaveCount(0);
+  await expect(tab.getByRole("button")).toHaveCount(0);
+
+  await panel.getByRole("tab", { name: "Raw" }).click();
+  await expect(panel.getByRole("tabpanel", { name: "Raw" })).toContainText("No transcript");
+});
