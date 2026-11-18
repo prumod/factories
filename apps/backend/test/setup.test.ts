@@ -305,6 +305,14 @@ describe("github-app create", () => {
     expect(m.public).toBe(false);
   });
 
+  test("creates the App on the personal account when the target repo's owner is a user", async () => {
+    gh.on("GET", /^\/users\/[^/]+$/, (_r, res) => json(res, 200, { type: "User" }));
+    const { exit, page } = await start();
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+    expect(gh.seen.filter((r) => r.method === "POST" && r.path.endsWith("/apps/new")).map((r) => r.path)).toEqual(["/settings/apps/new"]);
+  });
+
   test("refuses a redirect whose state is not the one it sent, and keeps waiting for the real one", async () => {
     const { exit, page } = await start();
     const forged = await fetch(`${page}created?code=c0de&state=${"0".repeat(64)}`);
