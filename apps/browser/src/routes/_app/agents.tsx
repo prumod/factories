@@ -1,4 +1,3 @@
-/** The Agents list, laid out like Warp's: the foreman on top, the step agents under it. */
 import type { AgentSummary } from "@factory/api";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";

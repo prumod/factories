@@ -222,7 +222,7 @@ export function stateClass(run: Pick<Run, "state" | "pr">): RunStateClass {
 }
 
 /** The ticket fields the dashboard shows (intake.ts Ticket, stored as JSON on the run). */
-const ticketOf = (run: Run) => run.ticket as { repo: string; number: number; title: string; url: string };
+const ticketOf = (run: Pick<Run, "ticket">) => run.ticket as { repo: string; number: number; title: string; url: string };
 
 function summary(run: Run): RunSummary {
   const ticket = ticketOf(run);
@@ -427,17 +427,17 @@ function agentSteps(definition: DashboardSettings["definition"], agent: Agent): 
 }
 
 /** The foreman first, then the step agents in pipeline order (an agent that runs no step goes last). */
-function agentSummaries(definition: DashboardSettings["definition"]): { agent: Agent; summary: AgentSummary }[] {
+function agentSummaries(definition: DashboardSettings["definition"], redact: (text: string) => string): { agent: Agent; summary: AgentSummary }[] {
   const order = (steps: string[]) => (steps.length === 0 ? Infinity : Object.keys(STATE_AGENT).indexOf(steps[0]!));
   return [...definition.agents.values()]
-    .map((agent) => ({ agent, summary: { name: agent.name, description: agent.description, agentType: agent.agentType, steps: agentSteps(definition, agent) } }))
+    .map((agent) => ({ agent, summary: { name: agent.name, description: redact(agent.description), agentType: agent.agentType, steps: agentSteps(definition, agent) } }))
     .sort((a, b) => Number(b.agent.agentType === "FOREMAN") - Number(a.agent.agentType === "FOREMAN") || order(a.summary.steps) - order(b.summary.steps) || a.agent.name.localeCompare(b.agent.name));
 }
 
 const RECENT_TRIES = 25;
 
 function recentTry(step: StepOfRun, redact: (text: string) => string): AgentRecentTry {
-  const ticket = ticketOf(step as unknown as Run);
+  const ticket = ticketOf(step);
   return {
     id: step.id,
     runId: step.run_id,
@@ -586,19 +586,18 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
 
   app.get(`${DASHBOARD_API}/agents`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    return c.json({ agents: agentSummaries(settings.definition).map((a) => a.summary) } satisfies AgentList);
+    return c.json({ agents: agentSummaries(settings.definition, disclosure.redact).map((a) => a.summary) } satisfies AgentList);
   });
 
   app.get(`${DASHBOARD_API}/agents/:name`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    const found = agentSummaries(settings.definition).find((a) => a.agent.name === c.req.param("name"));
+    const found = agentSummaries(settings.definition, disclosure.redact).find((a) => a.agent.name === c.req.param("name"));
     if (!found) return c.json({ error: "no such agent" }, 404);
     const { agent, summary: base } = found;
     const roles = base.steps.map((state) => STATE_AGENT[state]![1]);
     const redact = disclosure.redact;
     return c.json({
       ...base,
-      description: redact(base.description),
       model: agent.model,
       effort: agent.effort ?? null,
       runner: agent.runner,

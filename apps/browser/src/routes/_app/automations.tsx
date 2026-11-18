@@ -1,4 +1,3 @@
-/** The Automations screen: each automation's trigger and filters, the foreman's instruction and the runs it started. */
 import type { AutomationSummary } from "@factory/api";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";

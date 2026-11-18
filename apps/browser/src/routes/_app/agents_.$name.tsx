@@ -1,4 +1,3 @@
-/** An agent's page, in Warp's agent-settings layout: its settings, its prompt and its recent tries. */
 import type { AgentDetail, AgentRecentTry } from "@factory/api";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -11,7 +10,6 @@ import { TRY_RESULTS } from "@/components/run/phases";
 import { api, NotFound } from "@/lib/api";
 import { duration, startTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
-import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_app/agents_/$name")({ component: AgentPage });
 
@@ -87,7 +85,7 @@ function Tries({ tries, now }: { tries: AgentRecentTry[]; now: number }) {
               <td className="px-3 py-3 text-muted-foreground">
                 <time dateTime={t.startedAt}>{startTime(t.startedAt)}</time>
               </td>
-              <td className={cn("px-3 py-3 tabular-nums text-muted-foreground")}>{duration((t.endedAt ? Date.parse(t.endedAt) : now) - Date.parse(t.startedAt))}</td>
+              <td className="px-3 py-3 tabular-nums text-muted-foreground">{duration((t.endedAt ? Date.parse(t.endedAt) : now) - Date.parse(t.startedAt))}</td>
             </tr>
           );
         })}
