@@ -7,7 +7,7 @@ import { useMemo } from "react";
 import { Streamdown, type Components } from "streamdown";
 
 import { duration } from "@/lib/format";
-import type { Message, ToolCall, TranscriptEvent } from "@/lib/transcript";
+import { storedLines, type Message, type ToolCall, type TranscriptEvent } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
 
 /** Where the agent's repository sits in its sandbox: paths are shown relative to it. */
@@ -131,6 +131,20 @@ export function TranscriptEvents({ events }: { events: TranscriptEvent[] }) {
           <li key={`${e.kind} ${e.id}`}>{e.kind === "message" ? <MessageItem message={e} /> : <ToolRow call={e} />}</li>
         ),
       )}
+    </ol>
+  );
+}
+
+/** The Raw tab: every stored line as Claude Code wrote it (after redaction), numbered. */
+export function RawLines({ text }: { text: string }) {
+  return (
+    <ol aria-label="Stored lines" className="max-h-[36rem] list-decimal overflow-auto rounded-md border bg-muted/40 py-2 pr-3 pl-12 font-mono text-xs marker:text-muted-foreground">
+      {storedLines(text).map((line, i) => (
+        // Lines can repeat: their position is their identity.
+        <li key={i} className="break-all whitespace-pre-wrap">
+          {line}
+        </li>
+      ))}
     </ol>
   );
 }

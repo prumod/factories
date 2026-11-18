@@ -130,3 +130,22 @@ test("a tool call that failed is marked as failed, and opens on its error", asyn
   await failed.click();
   await expect(tab.getByRole("region", { name: "Output of npm run lint" })).toContainText("unused variable 'size'");
 });
+
+test("the Raw tab shows the stored lines exactly, the ones the Transcript tab skips too", async ({ page }) => {
+  const lines = [
+    ...new Transcript()
+      .call("toolu_bash_1", "Bash", { command: "printenv TOKEN" })
+      .result("toolu_bash_1", "[REDACTED]  (two spaces, a tab:\t, unicode: café →)")
+      .done("Done.").jsonl,
+    "not json: Claude Code printed a warning here",
+  ];
+  const id = await implementRun({ transcript: lines.join("\n") + "\n" });
+  const panel = await openTry(page, id, "Raw");
+  await expect(panel.getByRole("tablist", { name: "Try views" }).getByRole("tab")).toHaveText(["Summary", "Transcript", "Raw"]);
+  await expect(panel.getByRole("tab", { name: "Raw" })).toHaveAttribute("aria-selected", "true");
+  await expect(panel.getByRole("tab", { name: "Raw" })).toBeFocused();
+
+  const stored = panel.getByRole("tabpanel", { name: "Raw" }).getByRole("list", { name: "Stored lines" }).getByRole("listitem");
+  await expect(stored).toHaveCount(lines.length);
+  expect(await stored.allTextContents()).toEqual(lines);
+});
