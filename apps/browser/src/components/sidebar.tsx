@@ -5,11 +5,12 @@
  */
 import type { CurrentUser } from "@factory/api";
 import { Link } from "@tanstack/react-router";
-import { Blocks, ChevronDown, Inbox, KeyRound, LogOut, SquarePen, Zap, type LucideIcon } from "lucide-react";
+import { Blocks, Inbox, KeyRound, LogOut, SquarePen, Zap, type LucideIcon } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@ui-sdk/react/avatar";
 import { Button } from "@ui-sdk/react/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 
+import { Chevron } from "@/components/chevron";
 import { cn } from "@/lib/utils";
 
 interface Item {
@@ -58,7 +59,7 @@ function NavItem({ item, nested = false }: { item: Item; nested?: boolean }) {
       <Link
         to={item.to}
         className={cn(row, place, "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground")}
-        activeProps={{ className: "bg-sidebar-accent text-sidebar-accent-foreground", "aria-current": "page" }}
+        activeProps={{ className: "bg-sidebar-accent font-medium text-sidebar-accent-foreground", "aria-current": "page" }}
       >
         {Icon && <Icon />}
         {item.label}
@@ -87,12 +88,12 @@ export function Sidebar({ factoryName, user }: { factoryName: string; user: Curr
         </ul>
         <p className="mt-6 mb-1 px-2 text-xs font-medium text-sidebar-muted-foreground">Factory</p>
         <Collapsible defaultOpen>
-          <CollapsibleTrigger className={cn(row, "group w-full font-medium text-sidebar-foreground hover:bg-sidebar-accent")}>
-            <span aria-hidden className="flex size-5 items-center justify-center rounded bg-primary/25 text-[11px] font-semibold text-primary">
+          <CollapsibleTrigger className={cn(row, "font-medium text-sidebar-foreground hover:bg-sidebar-accent")}>
+            <span aria-hidden className="flex size-5 items-center justify-center rounded bg-primary/25 text-[11px] font-semibold text-blue-300">
               {factoryName.slice(0, 1).toUpperCase()}
             </span>
             <span className="truncate">{factoryName}</span>
-            <ChevronDown aria-hidden className="ml-auto text-sidebar-muted-foreground transition-transform group-data-closed:-rotate-90" />
+            <Chevron className="ml-auto text-sidebar-muted-foreground" />
           </CollapsibleTrigger>
           <CollapsiblePanel>
             <ul className="mt-0.5 space-y-0.5">
@@ -104,13 +105,13 @@ export function Sidebar({ factoryName, user }: { factoryName: string; user: Curr
         </Collapsible>
       </nav>
       <div className="flex items-center gap-2.5 border-t border-sidebar-border px-3 py-3" aria-label="Signed in as">
-        <Avatar className="size-7 rounded-full bg-muted text-xs font-normal text-sidebar-foreground">
+        <Avatar className="size-7 rounded-full bg-muted text-xs text-sidebar-foreground">
           <AvatarImage src={user.avatarUrl} alt={user.name} />
           <AvatarFallback>{initials(user.name)}</AvatarFallback>
         </Avatar>
         <span className="min-w-0 flex-1 truncate text-sm">{user.name}</span>
         <form method="post" action="/auth/signout">
-          <Button type="submit" aria-label="Sign out" title="Sign out" className="rounded-md border-transparent bg-transparent text-sidebar-foreground hover:bg-accent hover:text-accent-foreground">
+          <Button type="submit" data-variant="ghost" aria-label="Sign out" title="Sign out" className="text-sidebar-foreground hover:text-accent-foreground">
             <LogOut />
           </Button>
         </form>

@@ -60,6 +60,16 @@ function Runs({ runs, now }: { runs: AutomationSummary["runs"]; now: number }) {
   );
 }
 
+/** Blank-line separated paragraphs, each with where it starts in the text: paragraphs can repeat, their offsets cannot. */
+function paragraphs(text: string): { at: number; text: string }[] {
+  let from = 0;
+  return text.split(/\n\s*\n/).map((part) => {
+    const at = text.indexOf(part, from);
+    from = at + part.length;
+    return { at, text: part };
+  });
+}
+
 function Automation({ automation, now }: { automation: AutomationSummary; now: number }) {
   const heading = `automation-${automation.name}`;
   return (
@@ -77,8 +87,8 @@ function Automation({ automation, now }: { automation: AutomationSummary; now: n
       </ul>
       <h3 className="mt-6 mb-2 text-xs font-medium text-muted-foreground">Instruction</h3>
       <div className="space-y-2 rounded-md border bg-muted/40 p-3 text-sm">
-        {automation.instruction.split(/\n\s*\n/).map((paragraph, i) => (
-          <p key={i}>{paragraph}</p>
+        {paragraphs(automation.instruction).map((paragraph) => (
+          <p key={paragraph.at}>{paragraph.text}</p>
         ))}
       </div>
       <h3 className="mt-6 mb-1 text-xs font-medium text-muted-foreground">Runs it started</h3>

@@ -1,0 +1,64 @@
+/**
+ * Colour contrast on every built screen (issue #40), measured in the browser: text 4.5:1 (large text
+ * 3:1), and control edges, state fills, icons and focus rings 3:1. Translucent colours are blended over
+ * what is really behind them. Inactive (disabled) components are exempt, as in WCAG.
+ */
+import { expect, test, type Page } from "@playwright/test";
+
+import { Seed } from "../../backend/dist/test/e2e/seed.js";
+import { measureFocus, measureStatic, type Finding } from "./contrast-page";
+import { seedFixture, signIn, signedInScreens, signedOutScreens, type Fixture } from "./screens";
+import { DATA_DIR } from "./world";
+
+test.use({ timezoneId: "UTC", locale: "en-US" });
+
+const seed = new Seed({ dataDir: DATA_DIR });
+test.afterAll(() => seed.close());
+
+const FOCUSABLE = 'a[href], button, select, input, textarea, [role="tab"], [data-slot="tree-label"]';
+
+const report = (findings: Finding[]) => findings.map((f) => `${f.kind} ${f.ratio.toFixed(2)}:1 (needs ${f.need}) ${f.what} ${f.fg} on ${f.bg}`).join("\n");
+
+async function measure(page: Page): Promise<Finding[]> {
+  await page.mouse.move(0, 0);
+  const findings = await page.evaluate(measureStatic);
+  await page.keyboard.press("Tab");
+  const controls = page.locator(FOCUSABLE);
+  const seen = new Set<string>();
+  for (let i = 0, n = await controls.count(); i < n; i++) {
+    const control = controls.nth(i);
+    if (!(await control.isVisible())) continue;
+    await control.focus();
+    const f = await page.evaluate(measureFocus);
+    if (f && !seen.has(f.what)) {
+      seen.add(f.what);
+      findings.push(f);
+    }
+  }
+  return findings;
+}
+
+for (const screen of signedOutScreens) {
+  test(`${screen.name}: text, edges and focus rings have enough contrast`, async ({ browser }) => {
+    const page = await screen.open(browser);
+    expect(report(await measure(page))).toBe("");
+  });
+}
+
+test.describe("signed in", () => {
+  let fixture: Fixture;
+  let page: Page;
+  test.beforeAll(async ({ browser }) => {
+    fixture = await seedFixture(seed);
+    page = await (await browser.newContext({ timezoneId: "UTC", locale: "en-US", baseURL: "http://127.0.0.1:4173" })).newPage();
+    await signIn(page);
+  });
+  test.afterAll(() => page.context().close());
+
+  for (const name of ["runs", "run", "run-try-summary", "run-try-transcript", "run-try-raw", "run-tooltip", "agents", "agent-settings", "agent-prompt", "agent-tries", "automations", "definition", "definition-file", "settings"]) {
+    test(`${name}: text, edges and focus rings have enough contrast`, async () => {
+      await signedInScreens(fixture).find((s) => s.name === name)!.open(page);
+      expect(report(await measure(page))).toBe("");
+    });
+  }
+});

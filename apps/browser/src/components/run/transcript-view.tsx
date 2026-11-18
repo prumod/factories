@@ -1,10 +1,11 @@
 import { parseDiffFromFile } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
-import { ChevronRight, CircleX } from "lucide-react";
+import { CircleX } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { defaultRemarkPlugins, Streamdown, type Components } from "streamdown";
 
+import { Chevron } from "@/components/chevron";
 import { Code } from "@/components/code";
 import { duration } from "@/lib/format";
 import { isObject, repoPath, startsSubagent, subagentName, text as str, toolSummary, type Finish, type Message, type ToolCall, type TranscriptEvent } from "@/lib/transcript";
@@ -153,8 +154,8 @@ function ToolRow({ call }: { call: ToolCall }) {
   const failed = call.result?.isError === true;
   return (
     <Collapsible className={cn("rounded-md border", failed && "border-red-400/50 bg-red-500/10")}>
-      <CollapsibleTrigger className="group flex w-full items-center gap-2 rounded-md border-0 bg-transparent px-3 py-2 text-left text-sm font-normal hover:bg-accent/50">
-        <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-90" />
+      <CollapsibleTrigger className="flex items-center gap-2 px-3 py-2 text-sm">
+        <Chevron className="text-muted-foreground" />
         {failed && <CircleX aria-hidden className="size-4 shrink-0 text-red-300" />}
         <span className="shrink-0 font-medium">{call.name}</span>
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{summary}</span>

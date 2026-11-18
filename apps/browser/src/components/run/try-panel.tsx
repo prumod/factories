@@ -131,7 +131,7 @@ export function TryPanel({ runId, selected, now, onClose }: { runId: string; sel
         <h2 className="text-sm font-semibold">
           {selected.lane.agent} try {selected.try.position} <span className="font-normal text-muted-foreground">· {selected.phase.label}</span>
         </h2>
-        <Button aria-label="Close try" onClick={onClose} className="rounded-md border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground">
+        <Button data-variant="ghost" aria-label="Close try" onClick={onClose} className="text-muted-foreground hover:text-accent-foreground">
           <X aria-hidden />
         </Button>
       </div>

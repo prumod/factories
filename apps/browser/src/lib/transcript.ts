@@ -53,6 +53,11 @@ export function storedLines(text: string): string[] {
   return lines;
 }
 
+/** The stored lines with their line numbers in the file: lines can repeat, their numbers cannot. */
+export function numberedLines(text: string): { number: number; text: string }[] {
+  return storedLines(text).map((line, i) => ({ number: i + 1, text: line }));
+}
+
 function resultText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
