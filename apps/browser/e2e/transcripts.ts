@@ -12,17 +12,36 @@ type Block = Record<string, unknown>;
 export class Transcript {
   private readonly lines: Record<string, unknown>[] = [];
   private turn = 0;
+  private time: string | null = null;
 
   constructor(model = "e2e-model-small") {
     this.lines.push({ type: "system", subtype: "init", cwd: "/workspace/repo", session_id: SESSION, model, tools: ["Bash", "Edit", "Read", "Write", "Task"] });
   }
 
+  /**
+   * Stamp the next line written with `time` (ISO), as Claude Code does on every assistant and user line.
+   * Lines written without `at` carry no `timestamp`.
+   */
+  at(time: string): this {
+    this.time = time;
+    return this;
+  }
+
+  /** The `timestamp` field of the line being written, taking the pending `at` once. */
+  private stamp(): { timestamp?: string } {
+    const time = this.time;
+    this.time = null;
+    return time === null ? {} : { timestamp: time };
+  }
+
   /** One assistant turn: each block on its own line, all with the turn's message id. */
   assistant(blocks: Block[], parent: string | null = null): this {
     const id = `msg_e2e_${++this.turn}`;
+    const stamp = this.stamp();
     for (const block of blocks) {
       this.lines.push({
         type: "assistant",
+        ...stamp,
         message: { id, type: "message", role: "assistant", model: "e2e-model-small", content: [block], stop_reason: null, usage: { input_tokens: 10, output_tokens: 5 } },
         parent_tool_use_id: parent,
         session_id: SESSION,
@@ -44,6 +63,7 @@ export class Transcript {
   result(id: string, content: string, { isError = false, parent = null, output }: { isError?: boolean; parent?: string | null; output?: unknown } = {}): this {
     this.lines.push({
       type: "user",
+      ...this.stamp(),
       message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, is_error: isError }] },
       parent_tool_use_id: parent,
       session_id: SESSION,
