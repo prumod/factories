@@ -550,7 +550,7 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
       server.close(() => done(code));
       c.env.outgoing.on("finish", () => server.closeAllConnections());
     };
-    const router = new Hono<{ Bindings: HttpBindings }>();
+    const router = new Hono<{ Bindings: HttpBindings }>({ strict: true });
     // A web page whose DNS name is rebound to 127.0.0.1 reaches this port too, but with its own Host.
     router.use(async (c, next) => {
       const local = `http://127.0.0.1:${c.env.incoming.socket.localPort}`;
