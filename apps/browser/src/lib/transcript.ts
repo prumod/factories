@@ -139,9 +139,6 @@ export function toolSummary(call: Pick<ToolCall, "input">): string {
   return firstLine(summary || text(Object.values(input).find((v) => typeof v === "string")));
 }
 
-// Assistant lines carry no time, so the timeline places a call by its line.
-export const position = (n: Normalised, line: number) => line / Math.max(n.lineCount - 1, 1);
-
 const SUBAGENT_TOOLS = new Set(["Task", "Agent"]);
 
 export const startsSubagent = (call: ToolCall) => SUBAGENT_TOOLS.has(call.name) || call.activity.length > 0;

@@ -3,7 +3,7 @@
  * signature, expiry, the redirect after sign-in and the settings it reads from the deployment.
  * The browser-level behaviour is covered by the Playwright suite (apps/browser/e2e).
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -19,6 +19,7 @@ import type { HttpFake } from "./httpfake.js";
 
 const APP = { clientId: "Iv23client", clientSecret: "client-secret-value" };
 const SESSION_SECRET = "session-secret-0123456789abcdef0123456789";
+const TRANSCRIPT_LIMIT = 1024;
 
 let github: HttpFake;
 let server: Server;
@@ -51,6 +52,7 @@ beforeEach(async () => {
     redactor: new Redactor(),
     agents: { agentForRole: () => null },
     dataDir: (dataDir = tmpPath()),
+    transcriptLimitBytes: TRANSCRIPT_LIMIT,
   };
   stored = { run: null, steps: [] };
   const db = {
@@ -246,6 +248,33 @@ describe("a try's transcript", () => {
     expect(await r.json()).toEqual({ transcript: lines, stderr: "boom\n" });
     expect((await get("/api/dashboard/runs/run-1/tries/step-2/transcript", session)).status).toBe(404);
     expect((await get("/api/dashboard/runs/run-2/tries/step-1/transcript", session)).status).toBe(404);
+  });
+
+  test("refuses a transcript over the size limit, with a message that says so", async () => {
+    mkdirSync(dir(), { recursive: true });
+    writeFileSync(join(dir(), "step-1-implementer.jsonl"), "x".repeat(TRANSCRIPT_LIMIT + 1));
+    const session = await runWithStep([join(dir(), "step-1-implementer.jsonl")]);
+    const r = await get("/api/dashboard/runs/run-1/tries/step-1/transcript", session);
+    expect(r.status).toBe(413);
+    expect(((await r.json()) as { error: string }).error).toMatch(/too large to show/);
+  });
+
+  test("a try of another run is not served through this run", async () => {
+    mkdirSync(dir(), { recursive: true });
+    writeFileSync(join(dir(), "step-1-implementer.jsonl"), "{}\n");
+    const session = await runWithStep([join(dir(), "step-1-implementer.jsonl")]);
+    stored.steps.push({ id: "step-9", run_id: "run-2", transcripts: [join(dir(), "step-1-implementer.jsonl")] } as Step);
+    expect((await get("/api/dashboard/runs/run-1/tries/step-9/transcript", session)).status).toBe(404);
+  });
+
+  test("serves no recorded path that leads out of the run's transcripts directory through a symlink", async () => {
+    const outside = join(dataDir, "secret.jsonl");
+    writeFileSync(outside, "secret\n");
+    mkdirSync(dir(), { recursive: true });
+    symlinkSync(outside, join(dir(), "step-1-implementer.jsonl"));
+    const session = await runWithStep([join(dir(), "step-1-implementer.jsonl")]);
+    const r = await get("/api/dashboard/runs/run-1/tries/step-1/transcript", session);
+    expect(await r.json()).toEqual({ transcript: null, stderr: null });
   });
 
   test("serves no recorded path outside the run's transcripts directory", async () => {

@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { phaseLook, TRY_RESULTS } from "@/components/run/phases";
 import { RawLines, TranscriptEvents } from "@/components/run/transcript-view";
 import { useTranscript } from "@/components/run/use-transcript";
+import { TooLarge } from "@/lib/api";
 import { duration } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -87,6 +88,7 @@ function Summary({ selected, now }: { selected: SelectedTry; now: number }) {
 
 function TranscriptState({ query, ended }: { query: ReturnType<typeof useTranscript>; ended: boolean }) {
   const say = (text: string) => <p className="py-6 text-center text-sm text-muted-foreground">{text}</p>;
+  if (query.error instanceof TooLarge) return say(query.error.message);
   if (query.error && !query.data) return say("The transcript could not be loaded. Retrying…");
   if (!query.data) return say("Loading the transcript…");
   return say(ended ? "No transcript: this try stored none, so it stopped before Claude Code ran." : "No transcript yet: a try's transcript is stored when the try ends.");

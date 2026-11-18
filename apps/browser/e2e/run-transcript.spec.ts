@@ -180,8 +180,12 @@ for (const [what, transcript] of [
   await expect(panel.getByRole("tabpanel", { name: "Raw" })).toContainText("No transcript");
 });
 
-test("an agent bar shows one tick per tool call, inside the bar", async ({ page }) => {
+test("an agent bar shows one tick per tool call, inside the bar, without the page fetching the transcript", async ({ page }) => {
   const id = await implementRun({ transcript: implementTranscript().toString() });
+  const fetched: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/transcript")) fetched.push(r.url());
+  });
   await page.goto(`/runs/${id}`);
   await signInOnGitHub(page, ALLOWED.login);
   await page.getByRole("list", { name: "Phases" }).getByRole("button", { name: "Implement agents" }).click();
@@ -203,7 +207,13 @@ test("an agent bar shows one tick per tool call, inside the bar", async ({ page 
 
   // The ticks leave the bar clickable.
   await bar.click({ position: { x: xs[0]! - b.x + 1, y: b.height / 2 } });
-  await expect(page.getByRole("region", { name: "Try" })).toBeVisible();
+  const panel = page.getByRole("region", { name: "Try" });
+  await expect(panel.getByRole("tabpanel", { name: "Summary" })).toBeVisible();
+  // The whole transcript is fetched only for the tab that shows it.
+  expect(fetched, "transcripts fetched for the timeline and the Summary tab").toEqual([]);
+  await panel.getByRole("tab", { name: "Transcript" }).click();
+  await expect(panel.getByRole("tabpanel", { name: "Transcript" }).getByRole("button", { name: /^Bash\b/ })).toBeVisible();
+  expect(fetched).toHaveLength(1);
 });
 
 /** An implementer that hands a search to an Explore subagent, then reports. */
