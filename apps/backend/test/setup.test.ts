@@ -1,6 +1,6 @@
 /** The host setup commands (src/setup.ts), with fakes for the shell, GitHub and the terminal. */
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
@@ -427,6 +427,14 @@ describe("doctor", () => {
     expect(line("Dashboard public URL")).toContain("FACTORY_PUBLIC_URL=");
     expect(line("Dashboard session secret")).toContain("docker compose -f deploy/docker-compose.yml up -d --build --wait");
     expect(line("Dashboard allowed login")).toContain("FACTORY_DASHBOARD_LOGIN=");
+  });
+
+  test("after github-app create, the App files' next step is to install the App and record the installation", async () => {
+    ready();
+    const dir = join(w.root, "deploy", "github-app");
+    unlinkSync(join(dir, "installation-id"));
+    expect(await main(["doctor"], w.host)).toBe(1);
+    expect(text(w.out)).toContain(`Next: GitHub App files → install the App on ${w.host.cfg().targetRepo}, then scripts/setup.sh github-app --key ${join(dir, "private-key.pem")}`);
   });
 
   test("flags ANTHROPIC_API_KEY", async () => {

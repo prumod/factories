@@ -286,7 +286,17 @@ export async function runChecks(h: Host): Promise<Check[]> {
   } catch (e) {
     creds = null;
     const missing = (e as NodeJS.ErrnoException).code === "ENOENT";
-    add("GitHub App files", false, missing ? `not set up (nothing in ${appDir})` : (e as Error).message, "scripts/setup.sh github-app --key PATH (the key is generated on the App's settings page, under Private keys)");
+    const key = join(appDir, "private-key.pem");
+    // github-app create stores the App but not its installation, which is made by hand afterwards.
+    const created = existsSync(join(appDir, "app-id")) && existsSync(key) && !existsSync(join(appDir, "installation-id"));
+    add(
+      "GitHub App files",
+      false,
+      created ? "no installation-id yet" : missing ? `not set up (nothing in ${appDir})` : (e as Error).message,
+      created
+        ? `install the App on ${repo}, then scripts/setup.sh github-app --key ${key}`
+        : "scripts/setup.sh github-app create, or for an existing App scripts/setup.sh github-app --key PATH (the key is generated on the App's settings page, under Private keys)",
+    );
   }
   if (creds) {
     try {
