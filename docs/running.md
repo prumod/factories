@@ -81,14 +81,16 @@ so you fill in no forms:
    on the target repo's owner (the organization's settings when the owner is an organization).
 3. On GitHub, check the name and click **Create GitHub App**. GitHub sends the browser back to the local page.
    The command exchanges GitHub's code for the App's settings, writes `app-id`, `private-key.pem`,
-   `client-id` and `client-secret` into `deploy/github-app/` (directory mode 700, files mode 600), sets
-   `FACTORY_GITHUB_APP_DIR` in `deploy/.env`, and exits. It prints no secret.
+   `client-id` and `client-secret` into the App settings directory (`FACTORY_GITHUB_APP_DIR` when set,
+   otherwise `deploy/github-app/`; directory mode 700, files mode 600), sets `FACTORY_GITHUB_APP_DIR` in
+   `deploy/.env`, and exits. It prints no secret.
 4. Follow the page's **install the App** link, install it on the target repo only, then run the command it
    prints: `scripts/setup.sh github-app --key <dir>/private-key.pem`. It records `installation-id`.
 
 The local server listens on `127.0.0.1` only, accepts only GitHub's redirect that carries the random `state`
-it sent, and stops after one App is created. It refuses to replace an existing App's files in
-`deploy/github-app/`; `--force` replaces them (and removes the old `installation-id`).
+it sent, answers only requests addressed to `127.0.0.1`, and stops after one App is created or one failed
+exchange. It refuses to replace an existing App's files; `--force` replaces them (and removes the old
+`installation-id`).
 
 ### GitHub App (create once)
 
@@ -263,8 +265,10 @@ never reachable without it.
      `curl -sS http://127.0.0.1:8780/api/steps/status` both print `{"error":"not found"}`. The step API's port
      is not published on the host: `curl -sS --max-time 5 http://127.0.0.1:8080/healthz` fails to connect, and
      `docker compose -f deploy/docker-compose.yml port factory 8080` prints no address.
-   - Signed in through Access as `you@example.com`, open `https://factory.example.com/healthz`: it shows
-     `{"error":"not found"}`. Then sign in with GitHub as `FACTORY_DASHBOARD_LOGIN`: the dashboard opens.
+   - Through the tunnel: signed in through Access as `you@example.com`, open
+     `https://factory.example.com/healthz` and `https://factory.example.com/api/steps/status`. Each shows
+     `{"error":"not found"}` (the dashboard's answer), never the step API's. Then sign in with GitHub as
+     `FACTORY_DASHBOARD_LOGIN`: the dashboard opens.
 
 ## Use
 
