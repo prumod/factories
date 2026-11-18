@@ -66,7 +66,8 @@ export function normalise(stored: string): Normalised {
   const lines = storedLines(stored);
   const top: TranscriptEvent[] = [];
   const calls = new Map<string, ToolCall>();
-  const messages = new Map<string, Message>();
+  // The turn each message belongs to: a turn's next text block joins its message only while nothing came between them.
+  const turnOf = new WeakMap<Message, string>();
   const container = (line: Json) => {
     const parent = str(line.parent_tool_use_id);
     return (parent && calls.get(parent)?.activity) || top;
@@ -88,12 +89,13 @@ export function normalise(stored: string): Normalised {
       const id = str(message.id) ?? `line-${i}`;
       for (const block of message.content.filter(isObject)) {
         if (block.type === "text" && str(block.text)) {
-          const known = messages.get(id);
-          if (known) known.text += `\n\n${block.text as string}`;
+          const events = container(line);
+          const last = events.at(-1);
+          if (last?.kind === "message" && turnOf.get(last) === id) last.text += `\n\n${block.text as string}`;
           else {
-            const m: Message = { kind: "message", id, text: block.text as string, line: i };
-            messages.set(id, m);
-            container(line).push(m);
+            const m: Message = { kind: "message", id: `${id}@${i}`, text: block.text as string, line: i };
+            turnOf.set(m, id);
+            events.push(m);
           }
         } else if (block.type === "tool_use" && str(block.id)) {
           const call: ToolCall = { kind: "tool", id: block.id as string, name: str(block.name) ?? "tool", input: isObject(block.input) ? block.input : {}, result: null, durationMs: null, line: i, activity: [] };

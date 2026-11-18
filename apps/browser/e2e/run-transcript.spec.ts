@@ -324,3 +324,37 @@ test("Markdown in a message cannot run script", async ({ page }) => {
   await tab.getByText("open me").click();
   expect(await page.evaluate(() => (window as { __pwned?: string }).__pwned)).toBeUndefined();
 });
+
+test("an Edit whose new text holds $$ and $& shows that text in its diff, as written", async ({ page }) => {
+  const transcript = new Transcript()
+    .call("toolu_edit_dollar", "Edit", { file_path: "/workspace/repo/scripts/pid.sh", old_string: "echo start", new_string: "echo pid $$ and match $& and $' end" })
+    .result("toolu_edit_dollar", "The file /workspace/repo/scripts/pid.sh has been updated.", { output: { filePath: "/workspace/repo/scripts/pid.sh", originalFile: "#!/bin/sh\necho start\n" } })
+    .done("Done.");
+  const id = await implementRun({ transcript: transcript.toString() });
+  const panel = await openTry(page, id, "Transcript");
+  const tab = panel.getByRole("tabpanel", { name: "Transcript" });
+  await tab.getByRole("button", { name: /^Edit\b.*scripts\/pid\.sh/ }).click();
+  const diff = tab.getByRole("region", { name: "Changes to scripts/pid.sh" });
+  await expect(diff).toContainText("echo pid $$ and match $& and $' end");
+  await expect(diff).toContainText("1 addition");
+  await expect(diff).toContainText("1 deletion");
+});
+
+test("text, a tool call and more text in one assistant turn show in that order", async ({ page }) => {
+  const transcript = new Transcript()
+    .assistant([
+      { type: "text", text: "First I look at the tree." },
+      { type: "tool_use", id: "toolu_ls", name: "Bash", input: { command: "ls src" } },
+      { type: "text", text: "Then I decide what to change." },
+    ])
+    .result("toolu_ls", "upload.ts")
+    .done("Done.");
+  const id = await implementRun({ transcript: transcript.toString() });
+  const panel = await openTry(page, id, "Transcript");
+  const tab = panel.getByRole("tabpanel", { name: "Transcript" });
+  const boxes = await Promise.all(
+    [tab.getByText("First I look at the tree."), tab.getByRole("button", { name: /^Bash\b.*ls src/ }), tab.getByText("Then I decide what to change.")].map(async (l) => (await l.boundingBox())!),
+  );
+  expect(boxes[1]!.y, "the call comes after the first text").toBeGreaterThan(boxes[0]!.y);
+  expect(boxes[2]!.y, "the second text comes after the call").toBeGreaterThan(boxes[1]!.y);
+});
