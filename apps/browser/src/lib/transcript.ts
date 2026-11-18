@@ -62,8 +62,10 @@ export interface Normalised {
   lineCount: number;
 }
 
-const isObject = (v: unknown): v is Json => v !== null && typeof v === "object" && !Array.isArray(v);
+export const isObject = (v: unknown): v is Json => v !== null && typeof v === "object" && !Array.isArray(v);
 const str = (v: unknown) => (typeof v === "string" ? v : null);
+/** A string field of a tool's input or output, or "". */
+export const text = (v: unknown) => (typeof v === "string" ? v : "");
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
 export function storedLines(text: string): string[] {
@@ -81,8 +83,8 @@ function resultText(content: unknown): string {
     .join("\n");
 }
 
-export function normalise(text: string): Normalised {
-  const lines = storedLines(text);
+export function normalise(stored: string): Normalised {
+  const lines = storedLines(stored);
   const top: TranscriptEvent[] = [];
   const calls = new Map<string, ToolCall>();
   const messages = new Map<string, Message>();
@@ -146,6 +148,25 @@ export function normalise(text: string): Normalised {
   return { events: top, lineCount: lines.length };
 }
 
+/** Where the agent's repository sits in its sandbox (claude.ts runs Claude Code there): paths are shown relative to it. */
+const REPO = "/workspace/repo/";
+export const repoPath = (p: string) => (p.startsWith(REPO) ? p.slice(REPO.length) : p);
+const firstLine = (s: string) => s.split("\n", 1)[0]!;
+
+/** What a call did, in one line: its command, file, pattern or description. */
+export function toolSummary(call: Pick<ToolCall, "input">): string {
+  const { input } = call;
+  const path = text(input.file_path) || text(input.notebook_path) || text(input.path);
+  const summary = text(input.command) || (path && repoPath(path)) || text(input.pattern) || text(input.description) || text(input.url) || text(input.query);
+  return firstLine(summary || text(Object.values(input).find((v) => typeof v === "string")));
+}
+
+/**
+ * Where line `line` stands in the transcript, from 0 (first line) to 1 (last). Assistant lines carry
+ * no time, so the timeline places a call by its line.
+ */
+export const position = (n: Normalised, line: number) => line / Math.max(n.lineCount - 1, 1);
+
 /** Tools that start a subagent. */
 const SUBAGENT_TOOLS = new Set(["Task", "Agent"]);
 
@@ -153,10 +174,10 @@ const SUBAGENT_TOOLS = new Set(["Task", "Agent"]);
 export const startsSubagent = (call: ToolCall) => SUBAGENT_TOOLS.has(call.name) || call.activity.length > 0;
 
 /** The subagent's kind, as the call named it (Explore, general-purpose...). */
-export const subagentType = (call: ToolCall) => (typeof call.input.subagent_type === "string" && call.input.subagent_type) || "subagent";
+export const subagentType = (call: ToolCall) => text(call.input.subagent_type) || "subagent";
 
 /** "Explore subagent: Find upload callers" */
 export function subagentName(call: ToolCall): string {
-  const description = typeof call.input.description === "string" ? call.input.description : "";
+  const description = text(call.input.description);
   return `${subagentType(call)} subagent${description ? `: ${description}` : ""}`;
 }

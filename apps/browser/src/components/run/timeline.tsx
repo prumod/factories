@@ -14,9 +14,8 @@ import { ChevronRight, CircleX, GitCommitHorizontal, GitPullRequest, Hourglass }
 import { createContext, Fragment, useContext, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 
 import { phaseLook, TRY_RESULTS, type PhaseLook } from "@/components/run/phases";
-import { toolSummary } from "@/components/run/transcript-view";
-import { transcriptQuery, useTranscript, type LoadedTranscript } from "@/components/run/use-transcript";
-import { startsSubagent, subagentName, subagentType, type ToolCall } from "@/lib/transcript";
+import { transcriptQuery, useTranscript } from "@/components/run/use-transcript";
+import { position, startsSubagent, subagentName, subagentType, text, toolSummary, type Normalised, type ToolCall } from "@/lib/transcript";
 import { RUN_STATE_CLASSES } from "@/components/run-state";
 import { duration, startTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -105,18 +104,10 @@ function useSpan(from: string, to: string | null) {
   return { start, end, left, width: axis.x(end) - left };
 }
 
-/**
- * One tick per tool call the try's agent made, over its bar, in the order of the transcript: the
- * transcript records no time for a call, so a tick stands where the call's line is in it.
- */
-function ToolTicks({ name, t }: { name: string; t: AgentTry }) {
-  const { runId } = useTimeline();
-  const { left, width } = useSpan(t.startedAt, t.endedAt);
-  const { normalised } = useTranscript(runId, t);
-  if (!normalised) return null;
-  const calls = normalised.events.filter((e) => e.kind === "tool");
+/** One tick per tool call over a bar from `from` to `to`, at `at(call)` (0 to 1) along it. */
+function Ticks({ name, from, to, calls, at }: { name: string; from: string; to: string | null; calls: ToolCall[]; at: (call: ToolCall) => number }) {
+  const { left, width } = useSpan(from, to);
   if (calls.length === 0) return null;
-  const last = Math.max(normalised.lineCount - 1, 1);
   return (
     <ol aria-label={`${name} tool calls`} className="pointer-events-none absolute inset-y-1" style={{ left: `${left}%`, width: `${width}%` }}>
       {calls.map((call) => (
@@ -124,11 +115,20 @@ function ToolTicks({ name, t }: { name: string; t: AgentTry }) {
           key={call.id}
           aria-label={`${call.name}: ${toolSummary(call)}`}
           className={cn("absolute bottom-0 h-2 w-px", call.result?.isError ? "bg-red-300" : "bg-foreground/60")}
-          style={{ left: `calc(${(call.line / last) * 100}% - ${(call.line / last) * 1}px)` }}
+          style={{ left: `calc(${at(call) * 100}% - ${at(call)}px)` }}
         />
       ))}
     </ol>
   );
+}
+
+/** The ticks of the calls a try's agent made itself; its subagents' calls tick on their own lanes. */
+function ToolTicks({ name, t }: { name: string; t: AgentTry }) {
+  const { runId } = useTimeline();
+  const { normalised: n } = useTranscript(runId, t);
+  if (!n) return null;
+  const calls = n.events.filter((e): e is ToolCall => e.kind === "tool");
+  return <Ticks name={name} from={t.startedAt} to={t.endedAt} calls={calls} at={(call) => position(n, call.line)} />;
 }
 
 /**
@@ -209,57 +209,56 @@ function Bar({
   );
 }
 
-/** A subagent's run inside a try: where its call and its answer stand in the try's transcript, or the length Claude Code recorded. */
+/** A subagent's run inside a try: from where its call stands in the try's transcript, for the length Claude Code recorded, else up to its answer. */
 interface SubagentRun {
   call: ToolCall;
   tryId: string;
   from: string;
   to: string;
+  /** Where line `line` of the transcript stands along the subagent's bar, from 0 to 1. */
+  at: (line: number) => number;
 }
 
-function subagentRuns(t: AgentTry, transcript: LoadedTranscript | undefined, now: number): SubagentRun[] {
-  const n = transcript?.normalised;
+function subagentRuns(t: AgentTry, n: Normalised | null | undefined, now: number): SubagentRun[] {
   if (!n) return [];
   const start = Date.parse(t.startedAt);
   const end = t.endedAt ? Date.parse(t.endedAt) : now;
-  const last = Math.max(n.lineCount - 1, 1);
-  const at = (line: number) => start + ((end - start) * line) / last;
+  const time = (line: number) => start + (end - start) * position(n, line);
   return n.events
     .filter((e): e is ToolCall => e.kind === "tool" && startsSubagent(e))
     .map((call) => {
-      const from = at(call.line);
-      const to = call.durationMs !== null ? Math.min(from + call.durationMs, end) : call.result ? at(call.result.line) : end;
-      return { call, tryId: t.id, from: new Date(from).toISOString(), to: new Date(to).toISOString() };
+      const from = time(call.line);
+      const to = call.durationMs !== null ? Math.min(from + call.durationMs, end) : call.result ? time(call.result.line) : end;
+      const last = call.result?.line ?? n.lineCount - 1;
+      return { call, tryId: t.id, from: new Date(from).toISOString(), to: new Date(to).toISOString(), at: (line) => (line - call.line) / Math.max(last - call.line, 1) };
     });
 }
 
-/** One sub-lane per kind of subagent the agent started, under the agent's own lane. */
-function SubagentLanes({ lane, look, onSelect }: { lane: AgentLane; look: PhaseLook; onSelect: (id: string) => void }) {
+/** One sub-lane per subagent the agent started, under the agent's own lane, oldest first. */
+function SubagentLanes({ lane, onSelect }: { lane: AgentLane; onSelect: (id: string) => void }) {
   const { runId, now } = useTimeline();
   const transcripts = useQueries({ queries: lane.tries.map((t) => transcriptQuery(runId, t)) });
-  const byType = new Map<string, SubagentRun[]>();
-  lane.tries.forEach((t, i) => {
-    for (const run of subagentRuns(t, transcripts[i]?.data, now)) byType.set(subagentType(run.call), [...(byType.get(subagentType(run.call)) ?? []), run]);
-  });
-  return [...byType].map(([type, runs]) => (
-    <div key={type} role="group" aria-label={`${type}, subagent of ${lane.agent}`}>
-      <Lane label={<LaneLabel title={type} code={`subagent of ${lane.agent}`} className="pl-4 font-normal text-violet-200" />}>
-        {runs.map((run) => (
+  const runs = lane.tries.flatMap((t, i) => subagentRuns(t, transcripts[i]?.data?.normalised, now));
+  return runs.map((run) => {
+    const name = subagentName(run.call);
+    return (
+      <div key={run.call.id} role="group" aria-label={`${name}, subagent of ${lane.agent}`}>
+        <Lane label={<LaneLabel title={subagentType(run.call)} code={text(run.call.input.description) || `subagent of ${lane.agent}`} className="pl-4 font-normal text-violet-200" />}>
           <Bar
-            key={run.call.id}
-            name={subagentName(run.call)}
+            name={name}
             from={run.from}
             to={run.to}
-            look={run.call.result?.isError ? { bar: TRY_RESULTS.failed.bar ?? look.bar } : { bar: "border-violet-400/50 bg-violet-500/25 text-violet-100" }}
+            look={{ bar: run.call.result?.isError ? (TRY_RESULTS.failed.bar ?? "") : "border-violet-400/50 bg-violet-500/25 text-violet-100" }}
             failed={run.call.result?.isError}
             wait={false}
             onClick={() => onSelect(run.tryId)}
             tooltip={<div className="mt-1 text-muted-foreground">Started by {lane.agent}</div>}
           />
-        ))}
-      </Lane>
-    </div>
-  ));
+          <Ticks name={name} from={run.from} to={run.to} calls={run.call.activity.filter((e): e is ToolCall => e.kind === "tool")} at={(call) => run.at(call.line)} />
+        </Lane>
+      </div>
+    );
+  });
 }
 
 function AgentLaneRow({ lane, look, selected, onSelect }: { lane: AgentLane; look: PhaseLook } & TrySelection) {
@@ -290,7 +289,7 @@ function AgentLaneRow({ lane, look, selected, onSelect }: { lane: AgentLane; loo
         })}
       </Lane>
     </div>
-    <SubagentLanes lane={lane} look={look} onSelect={onSelect} />
+    <SubagentLanes lane={lane} onSelect={onSelect} />
     </>
   );
 }

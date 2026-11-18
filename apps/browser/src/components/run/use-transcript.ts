@@ -7,10 +7,14 @@ import { normalise, type Normalised } from "@/lib/transcript";
 /** How often a try that is still going is asked for its transcript: it is stored when the try ends. */
 const POLL_MS = 3_000;
 
+/** `normalised` is null when the try stored no transcript, or an empty one (Claude Code wrote nothing). */
 export type LoadedTranscript = TryTranscript & { normalised: Normalised | null };
 
 // One function for every query: TanStack Query then normalises each fetched transcript once.
-const withEvents = (d: TryTranscript): LoadedTranscript => ({ ...d, normalised: d.transcript === null ? null : normalise(d.transcript) });
+const withEvents = (d: TryTranscript): LoadedTranscript => {
+  const n = d.transcript === null ? null : normalise(d.transcript);
+  return { ...d, normalised: n && n.lineCount > 0 ? n : null };
+};
 
 /** A try's stored transcript and stderr, with the transcript's events. */
 export function transcriptQuery(runId: string, t: Pick<AgentTry, "id" | "endedAt">) {

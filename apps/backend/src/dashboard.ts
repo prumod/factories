@@ -125,7 +125,7 @@ export function dashboardFromDeployment(cfg: Config, dep: Deployment): Dashboard
     staticDir: join(repoRoot(), "apps", "browser", "dist", "client"),
     redactor: new Redactor(cfg.definitionPath(REDACTION_POLICY)),
     agents: cfg,
-    dataDir: env.FACTORY_DATA_DIR || DATA_DIR,
+    dataDir: env.FACTORY_DATA_DIR ?? DATA_DIR,
   };
 }
 

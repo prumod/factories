@@ -74,6 +74,8 @@ test("the Transcript tab shows the agent's messages and one row per tool call; a
   await expect(transcript.getByText("I will guard the upload handler against empty files.")).toBeVisible();
   await expect(transcript.getByRole("strong")).toHaveText("guard");
   await expect(transcript.getByText("The handler now rejects empty uploads.")).toBeVisible();
+  // The closing result line: how the run ended, its turns and its length.
+  await expect(transcript.getByRole("region", { name: "Result" })).toHaveText("Finished: success · 4 turns · 1m 35s · $0.12");
 
   // One closed row per tool call, named by its tool and what it did.
   const rows = transcript.getByRole("button", { expanded: false });
@@ -163,8 +165,11 @@ test("a try with stderr shows it after its transcript", async ({ page }) => {
   expect(s.y, "stderr comes after the transcript").toBeGreaterThanOrEqual(m.y + m.height);
 });
 
-test("a try without a transcript shows an empty state, and no stderr", async ({ page }) => {
-  const id = await implementRun({});
+for (const [what, transcript] of [
+  ["no transcript", undefined],
+  ["an empty transcript, as a step stores when Claude Code wrote nothing", ""],
+] as const) test(`a try with ${what} shows an empty state, and no stderr`, async ({ page }) => {
+  const id = await implementRun({ transcript });
   const panel = await openTry(page, id, "Transcript");
   const tab = panel.getByRole("tabpanel", { name: "Transcript" });
   await expect(tab).toContainText("No transcript");
@@ -212,6 +217,10 @@ function delegatingTranscript() {
     .call("toolu_read_1", "Read", { file_path: "/workspace/repo/src/api.ts" }, task)
     .result("toolu_read_1", "     1\timport { upload } from './upload';", { parent: task })
     .result(task, "Two callers: src/api.ts and src/cli.ts.", { output: { status: "completed", totalDurationMs: 42_000 } })
+    .call("toolu_task_2", "Task", { description: "Check the tests", subagent_type: "Explore", prompt: "Which tests cover upload()?" })
+    .call("toolu_glob_1", "Glob", { pattern: "test/**/upload*.ts" }, "toolu_task_2")
+    .result("toolu_glob_1", "test/upload.test.ts", { parent: "toolu_task_2" })
+    .result("toolu_task_2", "One: test/upload.test.ts.", { output: { status: "completed", totalDurationMs: 20_000 } })
     .say("Both callers pass the file through.")
     .done("Both callers pass the file through.");
 }
@@ -224,11 +233,22 @@ test("a subagent appears as a sub-lane under the agent that started it, and as a
   await implement.getByRole("button", { name: "Implement agents" }).click();
 
   // The agent's own bar ticks only its own call; the subagent's calls are the subagent's.
-  await expect(page.getByRole("list", { name: "implementer try 1 tool calls" }).getByRole("listitem")).toHaveCount(1);
-  const lane = implement.getByRole("group", { name: "Explore, subagent of implementer" });
+  await expect(page.getByRole("list", { name: "implementer try 1 tool calls" }).getByRole("listitem")).toHaveCount(2);
+  // One sub-lane per subagent, each with a tick per call it made.
+  const lanes = implement.getByRole("group", { name: /subagent of implementer$/ });
+  await expect(lanes).toHaveCount(2);
+  await expect(lanes.nth(0)).toHaveAccessibleName("Explore subagent: Find upload callers, subagent of implementer");
+  await expect(lanes.nth(1)).toHaveAccessibleName("Explore subagent: Check the tests, subagent of implementer");
+  const lane = lanes.nth(0);
   await expect(lane).toContainText("Explore");
+  await expect(lane).toContainText("Find upload callers");
   const bar = lane.getByRole("button", { name: /^Explore subagent: Find upload callers, 42s$/ });
   await expect(bar).toBeVisible();
+  const subTicks = page.getByRole("list", { name: "Explore subagent: Find upload callers tool calls" }).getByRole("listitem");
+  await expect(subTicks).toHaveCount(2);
+  await expect(subTicks.nth(0)).toHaveAccessibleName("Grep: upload\\(");
+  await expect(subTicks.nth(1)).toHaveAccessibleName("Read: src/api.ts");
+  await expect(page.getByRole("list", { name: "Explore subagent: Check the tests tool calls" }).getByRole("listitem")).toHaveCount(1);
   // It sits inside the agent's try.
   const [s, t] = [(await bar.boundingBox())!, (await page.getByRole("button", { name: /^implementer try 1\b/ }).boundingBox())!];
   expect(s.x).toBeGreaterThanOrEqual(t.x);
@@ -242,7 +262,7 @@ test("a subagent appears as a sub-lane under the agent that started it, and as a
   const tab = panel.getByRole("tabpanel", { name: "Transcript" });
 
   // One row at the top level, the Task call; the subagent's calls are under it.
-  await expect(tab.getByRole("button", { expanded: false })).toHaveCount(1);
+  await expect(tab.getByRole("button", { expanded: false })).toHaveCount(2);
   const call = tab.getByRole("button", { name: /^Task\b.*Find upload callers/ });
   await expect(tab.getByRole("group", { name: "Explore subagent: Find upload callers" })).toHaveCount(0);
   await call.press("Enter");
@@ -253,7 +273,7 @@ test("a subagent appears as a sub-lane under the agent that started it, and as a
   await expect(tab.getByText("Two callers: src/api.ts and src/cli.ts.")).toBeVisible();
 });
 
-test("an opened Read or Write row shows the file's content", async ({ page }) => {
+test("an opened Read or Write row shows the file's content, a MultiEdit row its diff", async ({ page }) => {
   const transcript = new Transcript()
     .call("toolu_read_1", "Read", { file_path: "/workspace/repo/src/api.ts" })
     .result("toolu_read_1", "     1\timport { upload } from './upload';\n     2\texport const routes = [upload];", {
@@ -261,6 +281,14 @@ test("an opened Read or Write row shows the file's content", async ({ page }) =>
     })
     .call("toolu_write_1", "Write", { file_path: "/workspace/repo/docs/uploads.md", content: "# Uploads\n\nEmpty files are refused.\n" })
     .result("toolu_write_1", "File created successfully at: /workspace/repo/docs/uploads.md")
+    .call("toolu_multi_1", "MultiEdit", {
+      file_path: "/workspace/repo/src/upload.ts",
+      edits: [
+        { old_string: "store.put(file)", new_string: "store.put(file, { checksum: true })" },
+        { old_string: "export function upload", new_string: "export async function upload" },
+      ],
+    })
+    .result("toolu_multi_1", "Applied 2 edits to /workspace/repo/src/upload.ts", { output: { filePath: "/workspace/repo/src/upload.ts", originalFile: UPLOAD_OLD } })
     .done("Done.");
   const id = await implementRun({ transcript: transcript.toString() });
   const panel = await openTry(page, id, "Transcript");
@@ -274,6 +302,13 @@ test("an opened Read or Write row shows the file's content", async ({ page }) =>
 
   await tab.getByRole("button", { name: /^Write\b.*docs\/uploads\.md/ }).click();
   await expect(tab.getByRole("region", { name: "Contents of docs/uploads.md" })).toContainText("Empty files are refused.");
+
+  await tab.getByRole("button", { name: /^MultiEdit\b.*src\/upload\.ts/ }).click();
+  const diff = tab.getByRole("region", { name: "Changes to src/upload.ts" });
+  await expect(diff).toContainText("export async function upload(file: File) {");
+  await expect(diff).toContainText("return store.put(file, { checksum: true });");
+  await expect(diff).toContainText("2 additions");
+  await expect(diff).toContainText("2 deletions");
 });
 
 test("Markdown in a message cannot run script", async ({ page }) => {

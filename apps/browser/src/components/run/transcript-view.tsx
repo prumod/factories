@@ -8,25 +8,10 @@ import { bundledLanguages, codeToHtml, type BundledLanguage } from "shiki";
 import { Streamdown, type Components } from "streamdown";
 
 import { duration } from "@/lib/format";
-import { startsSubagent, storedLines, subagentName, type Message, type ToolCall, type TranscriptEvent } from "@/lib/transcript";
+import { isObject, repoPath, startsSubagent, storedLines, subagentName, text as str, toolSummary, type Finish, type Message, type ToolCall, type TranscriptEvent } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
 
-/** Where the agent's repository sits in its sandbox: paths are shown relative to it. */
-const REPO = "/workspace/repo/";
-
-const str = (v: unknown) => (typeof v === "string" ? v : "");
-const repoPath = (p: string) => (p.startsWith(REPO) ? p.slice(REPO.length) : p);
 const firstLine = (s: string) => s.split("\n", 1)[0]!;
-
-/** What a call did, in one line: its command, file, pattern or description. */
-export function toolSummary(call: Pick<ToolCall, "name" | "input">): string {
-  const { input } = call;
-  const path = str(input.file_path) || str(input.notebook_path) || str(input.path);
-  const text = str(input.command) || (path && repoPath(path)) || str(input.pattern) || str(input.description) || str(input.url) || str(input.query);
-  if (text) return firstLine(text);
-  const any = Object.values(input).find((v) => typeof v === "string");
-  return any ? firstLine(any as string) : "";
-}
 
 /** Streamdown draws bold as a styled span; screen readers should hear it as strong text. */
 const MARKDOWN_COMPONENTS: Components = { strong: ({ children }) => <strong className="font-semibold">{children}</strong> };
@@ -53,16 +38,31 @@ function BashOutput({ call }: { call: ToolCall }) {
   );
 }
 
-/** The file before and after an Edit: the whole file when Claude Code recorded it, else the replaced text alone. */
+interface Replacement {
+  old_string: string;
+  new_string: string;
+  replace_all: boolean;
+}
+
+/** An Edit's one replacement, or a MultiEdit's replacements in order. */
+function replacements(call: ToolCall): Replacement[] {
+  const one = (r: Record<string, unknown>): Replacement => ({ old_string: str(r.old_string), new_string: str(r.new_string), replace_all: r.replace_all === true });
+  return Array.isArray(call.input.edits) ? call.input.edits.filter(isObject).map(one) : [one(call.input)];
+}
+
+/** The file before and after: the whole file when Claude Code recorded it, else the replaced text alone. */
 function editedFile(call: ToolCall): { before: string; after: string } {
-  const oldString = str(call.input.old_string);
-  const newString = str(call.input.new_string);
+  const edits = replacements(call);
   const original = call.result?.output?.originalFile;
-  if (typeof original === "string" && original.includes(oldString)) {
-    const after = call.input.replace_all === true ? original.replaceAll(oldString, newString) : original.replace(oldString, newString);
+  if (typeof original === "string") {
+    let after = original;
+    for (const e of edits) {
+      if (!after.includes(e.old_string)) return { before: edits.map((x) => x.old_string).join("\n"), after: edits.map((x) => x.new_string).join("\n") };
+      after = e.replace_all ? after.replaceAll(e.old_string, e.new_string) : after.replace(e.old_string, e.new_string);
+    }
     return { before: original, after };
   }
-  return { before: oldString, after: newString };
+  return { before: edits.map((e) => e.old_string).join("\n"), after: edits.map((e) => e.new_string).join("\n") };
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -108,7 +108,7 @@ const withoutLineNumbers = (text: string) => text.replace(/^ *\d+(\t|→)/gm, ""
 function fileContents(call: ToolCall): string {
   if (call.name === "Write") return str(call.input.content);
   const file = call.result?.output?.file;
-  if (file && typeof file === "object" && typeof (file as { content?: unknown }).content === "string") return (file as { content: string }).content;
+  if (isObject(file) && typeof file.content === "string") return file.content;
   return withoutLineNumbers(call.result?.text ?? "");
 }
 
@@ -146,7 +146,7 @@ function FileView({ call }: { call: ToolCall }) {
 function ToolBody({ call }: { call: ToolCall }) {
   if (startsSubagent(call)) return <SubagentActivity call={call} />;
   if (call.name === "Bash") return <BashOutput call={call} />;
-  if (call.name === "Edit") return <EditDiff call={call} />;
+  if (call.name === "Edit" || call.name === "MultiEdit") return <EditDiff call={call} />;
   if (call.name === "Read" || call.name === "Write") return <FileView call={call} />;
   return (
     <div className="space-y-2">
@@ -184,14 +184,29 @@ function MessageItem({ message }: { message: Message }) {
   );
 }
 
+/** The closing result line: how Claude Code's run ended. */
+function FinishItem({ finish }: { finish: Finish }) {
+  const parts = [
+    `${finish.isError ? "Ended with an error" : "Finished"}: ${finish.subtype}`,
+    finish.turns !== null && `${finish.turns} turn${finish.turns === 1 ? "" : "s"}`,
+    finish.durationMs !== null && duration(finish.durationMs),
+    finish.costUsd !== null && `$${finish.costUsd.toFixed(2)}`,
+  ].filter(Boolean);
+  return (
+    <section aria-label="Result" className={cn("border-t pt-3 text-xs", finish.isError ? "text-red-300" : "text-muted-foreground")}>
+      {parts.join(" · ")}
+    </section>
+  );
+}
+
 export function TranscriptEvents({ events }: { events: TranscriptEvent[] }) {
   return (
     <ol className="space-y-3">
-      {events.map((e) =>
-        e.kind === "finish" ? null : (
-          <li key={`${e.kind} ${e.id}`}>{e.kind === "message" ? <MessageItem message={e} /> : <ToolRow call={e} />}</li>
-        ),
-      )}
+      {events.map((e) => (
+        <li key={e.kind === "finish" ? `finish ${e.line}` : `${e.kind} ${e.id}`}>
+          {e.kind === "finish" ? <FinishItem finish={e} /> : e.kind === "message" ? <MessageItem message={e} /> : <ToolRow call={e} />}
+        </li>
+      ))}
     </ol>
   );
 }

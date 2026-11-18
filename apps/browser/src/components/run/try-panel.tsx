@@ -111,7 +111,7 @@ function TranscriptTab({ runId, selected }: { runId: string; selected: SelectedT
 
 function RawTab({ runId, selected }: { runId: string; selected: SelectedTry }) {
   const query = useTranscript(runId, selected.try);
-  return query.data?.transcript != null ? <RawLines text={query.data.transcript} /> : <TranscriptState query={query} ended={selected.try.endedAt !== null} />;
+  return query.data?.transcript && query.normalised ? <RawLines text={query.data.transcript} /> : <TranscriptState query={query} ended={selected.try.endedAt !== null} />;
 }
 
 export function TryPanel({ runId, selected, now, onClose }: { runId: string; selected: SelectedTry; now: number; onClose: () => void }) {
