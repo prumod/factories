@@ -35,6 +35,7 @@ export const CORE_FILES = ["src", "schemas", "package.json"];
 export const LOCK_FILE = "bun.lock";
 export const EGRESS_POLICY = "policies/egress.yaml";
 export const REDACTION_POLICY = "policies/redaction.yaml";
+export const PERMISSIONS_POLICY = "policies/agent-permissions.yaml";
 
 /** state -> [agentTypes in order of preference, run-record role, step skill / result schema name] */
 export const STATE_AGENT: Readonly<Record<string, readonly [readonly string[], string, string]>> = {
@@ -94,8 +95,14 @@ function computeVersion(definitionDir: string, coreDir: string): string {
   return "sha256:" + h.digest("hex").slice(0, 16);
 }
 
+export interface SkillInfo {
+  name: string;
+  description: string;
+}
+
 export interface Agent {
   name: string;
+  description: string;
   agentType: string;
   model: string;
   /** Claude Code --effort; unset means Claude Code's default */
@@ -105,6 +112,8 @@ export interface Agent {
   prompt: string;
   /** agents/<name>/skills (may not exist) */
   skillsDir: string;
+  /** The skills in skillsDir, by name. */
+  skills: SkillInfo[];
 }
 
 export interface Trigger {
@@ -155,6 +164,10 @@ export class Config {
   /** event -> the handler a messages/ or prompts/ file registered for it */
   handlers = new Map<EventName, Handler<any>>();
   egressAllow: string[] = [];
+  /** skills/<name>: every agent has them */
+  skills: SkillInfo[] = [];
+  /** Names of the environment variables that may enter a sandbox (policies/agent-permissions.yaml). */
+  sandboxSecrets: string[] = [];
 
   constructor(
     readonly raw: Dict,
@@ -315,6 +328,18 @@ function read(path: string): string {
   return readFileSync(path, "utf-8");
 }
 
+/** The skills under `dir` (<name>/SKILL.md), ordered by name. */
+function loadSkills(dir: string): SkillInfo[] {
+  const out: SkillInfo[] = [];
+  for (const name of dirNames(dir).sort(codepointCompare)) {
+    const file = join(dir, name, "SKILL.md");
+    if (!existsSync(file)) continue;
+    const [front] = splitFrontMatter(read(file));
+    out.push({ name, description: String(front?.description ?? "").trim() });
+  }
+  return out;
+}
+
 function dirNames(base: string): string[] {
   return isDir(base) ? readdirSync(base) : [];
 }
@@ -332,14 +357,17 @@ export function load(root: string | null = null, coreDir: string = HOME): Config
     const name = basename(dirname(path));
     const [front, body] = splitFrontMatter(read(path));
     if (front === null) throw new Error(`${path}: no front matter`);
+    const skillsDir = join(dirname(path), "skills");
     cfg.agents.set(name, {
       name,
+      description: String(front.description ?? "").trim(),
       agentType: front.agentType,
       model: front.model || defaults.model,
       effort: front.effort || defaults.effort,
       runner: front.runner || defaults.runner,
       prompt: body.replace(HTML_COMMENT, "").trim(),
-      skillsDir: join(dirname(path), "skills"),
+      skillsDir,
+      skills: loadSkills(skillsDir),
     });
   }
 
@@ -359,6 +387,9 @@ export function load(root: string | null = null, coreDir: string = HOME): Config
   for (const path of globStar(runnersDir, dirNames(runnersDir), (n) => n.endsWith(".yaml"))) {
     cfg.runners.set(basename(path).slice(0, -".yaml".length), loadYaml(read(path)) as Dict);
   }
+  cfg.skills = loadSkills(join(root, "skills"));
+  const permissions = existsSync(join(root, PERMISSIONS_POLICY)) ? (loadYaml(read(join(root, PERMISSIONS_POLICY))) as Dict | null) : null;
+  cfg.sandboxSecrets = [...(permissions?.secrets?.allowed_in_sandbox ?? [])];
   cfg.egressAllow = (loadYaml(read(join(root, EGRESS_POLICY))) as Dict).allow;
   return cfg;
 }

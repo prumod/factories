@@ -219,3 +219,85 @@ export interface PhaseStay {
 export interface ApiError {
   error: string;
 }
+
+/** One agent of the definition, for the Agents list. */
+export interface AgentSummary {
+  /** The directory name under agents/. */
+  name: string;
+  description: string;
+  /** FOREMAN, SPEC, IMPLEMENT, REVIEW... */
+  agentType: string;
+  /** The states whose step this agent runs (TRIAGE, PLAN, IMPLEMENT, VERIFY), in pipeline order. */
+  steps: string[];
+}
+
+/** GET /api/dashboard/agents: the foreman first, then the step agents in pipeline order. */
+export interface AgentList {
+  agents: AgentSummary[];
+}
+
+export interface AgentSkill {
+  name: string;
+  description: string;
+  /** "factory": skills/ (every agent has it); "agent": agents/<name>/skills (this agent only). */
+  scope: "factory" | "agent";
+}
+
+/** A try of an agent in some run. */
+export interface AgentRecentTry {
+  id: string;
+  runId: string;
+  issue: { number: number; title: string };
+  /** The state of the step: TRIAGE, PLAN, IMPLEMENT or VERIFY. */
+  state: string;
+  try: number;
+  model: string | null;
+  result: TryResult;
+  /** ISO 8601. */
+  startedAt: string;
+  /** ISO 8601; null while it runs. */
+  endedAt: string | null;
+  error: string | null;
+}
+
+/** GET /api/dashboard/agents/:name: one agent's configuration. 404 when the definition has no such agent. */
+export interface AgentDetail extends AgentSummary {
+  model: string;
+  /** Claude Code's --effort; null: Claude Code's default. */
+  effort: string | null;
+  runner: string;
+  skills: AgentSkill[];
+  /** The MCP servers the agent has; the factory configures none today. */
+  mcpServers: string[];
+  /** The names of the secrets that enter the agent's sandbox. Never their values. */
+  secrets: string[];
+  prompt: string;
+  /** Its latest tries across runs, newest first. */
+  tries: AgentRecentTry[];
+}
+
+/** One trigger filter of an automation (repositories, assignees, labels). */
+export interface AutomationFilter {
+  repositories: string[];
+  assignees: string[];
+  labels: string[];
+}
+
+export interface AutomationSummary {
+  /** The directory name under automations/. */
+  name: string;
+  /** e.g. "github". */
+  provider: string;
+  /** e.g. "issue_assigned". */
+  event: string;
+  filter: AutomationFilter;
+  /** What the foreman receives. */
+  instruction: string;
+  /** The runs that recorded this automation as the one that started them (runs.automation), newest first. */
+  runs: RunSummary[];
+}
+
+/** GET /api/dashboard/automations */
+export interface AutomationList {
+  automations: AutomationSummary[];
+}

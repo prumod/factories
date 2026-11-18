@@ -12,3 +12,5 @@ export const ALLOWED = { login: "ada-operator", name: "Ada Operator" };
 export const OTHER = { login: "mallory", name: "Mallory Example" };
 /** The server's run data directory (FACTORY_DATA_DIR): seeded tries store their transcripts there. */
 export const DATA_DIR = join(tmpdir(), "factory-e2e-data");
+/** The value of CLAUDE_CODE_OAUTH_TOKEN in the server's environment: no screen and no API response may carry it. */
+export const SECRET_VALUE = "sk-ant-oat01-e2e-environment-secret-value-0123456789";

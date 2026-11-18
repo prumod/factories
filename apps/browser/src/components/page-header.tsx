@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 
 /** The bar on top of every screen, like Warp's breadcrumb header: the parent screen, then this one. */
-export function PageHeader({ title, parent }: { title: string; parent?: { label: string; to: "/runs" } }) {
+export function PageHeader({ title, parent }: { title: string; parent?: { label: string; to: "/runs" | "/agents" } }) {
   return (
     <header className="flex h-14 items-center gap-1.5 border-b px-6 text-sm">
       {parent && (

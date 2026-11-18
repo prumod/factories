@@ -62,6 +62,17 @@ cpSync(join(repoRoot(), "config"), definition, { recursive: true });
 const factoryYaml = join(definition, "factory.yaml");
 writeFileSync(factoryYaml, readFileSync(factoryYaml, "utf-8").replace(/^name: .*$/m, `name: ${FACTORY_NAME}`));
 
+// An agent-local skill and a second automation, which the repo's own definition has none of.
+const localSkill = join(definition, "agents", "implementer", "skills", "local-check");
+mkdirSync(localSkill, { recursive: true });
+writeFileSync(join(localSkill, "SKILL.md"), "---\nname: local-check\ndescription: Only the implementer has this skill.\n---\n\n# Local check\n");
+const second = join(definition, "automations", "label-bug");
+mkdirSync(second, { recursive: true });
+writeFileSync(
+  join(second, "automation.md"),
+  "---\ntriggers:\n  - provider: github\n    event: issue_assigned\n    filter:\n      repos: [example-org/example-repo, example-org/other-repo]\n      assignees: [alice, bob]\n      labels: [bug, urgent]\n---\nFix the bug the issue describes.\n",
+);
+
 // Deployment secrets and the GitHub App's sign-in settings, as deploy/init.sh and scripts/setup.sh write them.
 const secrets = dir("secrets");
 writeFileSync(join(secrets, "factory-step-token"), "e2e-step-token\n");
