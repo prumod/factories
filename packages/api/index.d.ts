@@ -139,6 +139,18 @@ export interface AgentTry {
   error: string | null;
 }
 
+/**
+ * GET /api/dashboard/runs/:id/tries/:tryId/transcript: what Claude Code wrote during one try, as the
+ * factory stored it (already redacted). The files are written when the try ends, so a running try has none yet.
+ * 404 when the run has no such try.
+ */
+export interface TryTranscript {
+  /** The stream-json lines (one JSON message per line), unchanged; null when the try stored no transcript. */
+  transcript: string | null;
+  /** Claude Code's stderr, unchanged; null when it wrote none. */
+  stderr: string | null;
+}
+
 /** The terminal move that ended a run. */
 export interface RunEnd {
   /** REJECTED or ESCALATED. */

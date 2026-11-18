@@ -1,0 +1,112 @@
+/** A try's transcript: the try panel's Transcript and Raw tabs, and the timeline's tool ticks and subagent lanes (issue #25). */
+import { expect, test, type Page } from "@playwright/test";
+
+import { Seed } from "../../backend/dist/test/e2e/seed.js";
+import { signInOnGitHub } from "./sign-in-helper";
+import { Transcript } from "./transcripts";
+import { ALLOWED, DATA_DIR } from "./world";
+
+// The runs share one database: this file's tests take turns.
+test.describe.configure({ mode: "serial" });
+test.use({ timezoneId: "UTC", locale: "en-US" });
+
+const seed = new Seed({ dataDir: DATA_DIR });
+test.beforeEach(() => seed.reset());
+test.afterAll(() => seed.close());
+
+const MIN = 60 * 1000;
+const ago = (ms: number) => new Date(Date.now() - ms);
+const after = (from: Date, ms: number) => new Date(from.getTime() + ms);
+
+/** A run whose IMPLEMENT step ran one try, with `transcript` and `stderr` stored for it. */
+async function implementRun({ transcript, stderr }: { transcript?: string; stderr?: string }) {
+  const start = ago(30 * MIN);
+  return seed.add({
+    number: 301,
+    title: "Guard empty uploads",
+    startedAt: start,
+    history: [
+      {
+        state: "IMPLEMENT",
+        at: after(start, 1 * MIN),
+        tries: [{ status: "succeeded", startedAt: after(start, 1 * MIN), finishedAt: after(start, 11 * MIN), outcome: { ok: true, reason: "guarded" }, transcript, stderr }],
+      },
+      { state: "VERIFY", at: after(start, 12 * MIN) },
+    ],
+  });
+}
+
+/** Open the run and its implementer's first try, on the `tab` tab of the try panel. */
+async function openTry(page: Page, id: string, tab: string) {
+  await page.goto(`/runs/${id}`);
+  await signInOnGitHub(page, ALLOWED.login);
+  await page.getByRole("list", { name: "Phases" }).getByRole("button", { name: "Implement agents" }).click();
+  await page.getByRole("button", { name: /^implementer try 1\b/ }).click();
+  const panel = page.getByRole("region", { name: "Try" });
+  await panel.getByRole("tab", { name: tab }).click();
+  return panel;
+}
+
+const UPLOAD_OLD = "export function upload(file: File) {\n  return store.put(file);\n}\n";
+const UPLOAD_NEW = "export function upload(file: File) {\n  if (file.size === 0) throw new EmptyUpload();\n  return store.put(file);\n}\n";
+
+/** An implementer that reads the plan, runs the tests, edits a file and reports. */
+function implementTranscript() {
+  return new Transcript()
+    .say("## Approach\n\nI will **guard** the upload handler against empty files.")
+    .call("toolu_bash_1", "Bash", { command: "npm test -- upload", description: "Run the upload tests" })
+    .result("toolu_bash_1", "FAIL test/upload.test.ts\n  1 failing: rejects an empty upload", { output: { stdout: "FAIL test/upload.test.ts\n  1 failing: rejects an empty upload", stderr: "", interrupted: false } })
+    .call("toolu_edit_1", "Edit", { file_path: "/workspace/repo/src/upload.ts", old_string: "  return store.put(file);", new_string: "  if (file.size === 0) throw new EmptyUpload();\n  return store.put(file);" })
+    .result("toolu_edit_1", "The file /workspace/repo/src/upload.ts has been updated.", {
+      output: { filePath: "/workspace/repo/src/upload.ts", oldString: "  return store.put(file);", newString: "  if (file.size === 0) throw new EmptyUpload();\n  return store.put(file);", originalFile: UPLOAD_OLD },
+    })
+    .say("The handler now rejects empty uploads.")
+    .done("The handler now rejects empty uploads.");
+}
+
+test("the Transcript tab shows the agent's messages and one row per tool call; a Bash row opens on its output, an Edit row on its diff", async ({ page }) => {
+  const id = await implementRun({ transcript: implementTranscript().toString() });
+  const panel = await openTry(page, id, "Transcript");
+
+  const transcript = panel.getByRole("tabpanel", { name: "Transcript" });
+  // Messages are Markdown: the heading is a heading, the bold word is bold.
+  await expect(transcript.getByRole("heading", { name: "Approach" })).toBeVisible();
+  await expect(transcript.getByText("I will guard the upload handler against empty files.")).toBeVisible();
+  await expect(transcript.getByRole("strong")).toHaveText("guard");
+  await expect(transcript.getByText("The handler now rejects empty uploads.")).toBeVisible();
+
+  // One closed row per tool call, named by its tool and what it did.
+  const rows = transcript.getByRole("button", { expanded: false });
+  await expect(rows).toHaveCount(2);
+  const bash = transcript.getByRole("button", { name: /^Bash\b.*npm test -- upload/ });
+  const edit = transcript.getByRole("button", { name: /^Edit\b.*src\/upload\.ts/ });
+  for (const row of [bash, edit]) {
+    await expect(row).toHaveAttribute("aria-expanded", "false");
+    await expect(row).not.toHaveAttribute("aria-disabled");
+    await expect(row).not.toHaveAttribute("aria-pressed");
+  }
+  await expect(transcript.getByText("1 failing: rejects an empty upload")).toBeHidden();
+
+  // Enter opens the Bash row on the command's output, and focus stays on the row.
+  await bash.focus();
+  await page.keyboard.press("Enter");
+  await expect(bash).toHaveAttribute("aria-expanded", "true");
+  await expect(bash).toBeFocused();
+  await expect(transcript.getByRole("region", { name: "Output of npm test -- upload" })).toContainText("1 failing: rejects an empty upload");
+
+  // Space opens the Edit row on a diff of the change.
+  await edit.focus();
+  await page.keyboard.press(" ");
+  await expect(edit).toHaveAttribute("aria-expanded", "true");
+  await expect(edit).toBeFocused();
+  const diff = transcript.getByRole("region", { name: "Changes to src/upload.ts" });
+  await expect(diff).toContainText("if (file.size === 0) throw new EmptyUpload();");
+  await expect(diff).toContainText("1 addition");
+  await expect(diff).toContainText("0 deletions");
+
+  // Enter closes the Bash row again.
+  await bash.focus();
+  await page.keyboard.press("Enter");
+  await expect(bash).toHaveAttribute("aria-expanded", "false");
+  await expect(transcript.getByText("1 failing: rejects an empty upload")).toBeHidden();
+});

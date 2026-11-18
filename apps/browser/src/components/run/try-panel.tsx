@@ -5,6 +5,8 @@ import { X } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { phaseLook, TRY_RESULTS } from "@/components/run/phases";
+import { TranscriptEvents } from "@/components/run/transcript-view";
+import { useTranscript } from "@/components/run/use-transcript";
 import { duration } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -83,7 +85,12 @@ function Summary({ selected, now }: { selected: SelectedTry; now: number }) {
   );
 }
 
-export function TryPanel({ selected, now, onClose }: { selected: SelectedTry; now: number; onClose: () => void }) {
+function TranscriptTab({ runId, selected }: { runId: string; selected: SelectedTry }) {
+  const { normalised } = useTranscript(runId, selected.try);
+  return normalised && <TranscriptEvents events={normalised.events} />;
+}
+
+export function TryPanel({ runId, selected, now, onClose }: { runId: string; selected: SelectedTry; now: number; onClose: () => void }) {
   return (
     <section aria-label="Try" className="px-6 pb-8">
       <div className="mb-3 flex items-center justify-between gap-4">
@@ -97,9 +104,13 @@ export function TryPanel({ selected, now, onClose }: { selected: SelectedTry; no
       <Tabs defaultValue="summary" className="rounded-lg border bg-card p-4">
         <TabsList aria-label="Try views" className="mb-4">
           <TabsTab value="summary">Summary</TabsTab>
+          <TabsTab value="transcript">Transcript</TabsTab>
         </TabsList>
         <TabsPanel value="summary">
           <Summary selected={selected} now={now} />
+        </TabsPanel>
+        <TabsPanel value="transcript">
+          <TranscriptTab runId={runId} selected={selected} />
         </TabsPanel>
       </Tabs>
     </section>

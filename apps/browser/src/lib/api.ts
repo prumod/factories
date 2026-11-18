@@ -1,5 +1,5 @@
 /** The dashboard API client. Every call sends the session cookie; a 401 means "no session". */
-import type { ApiError, CurrentUser, FactorySummary, RunDetail, RunList } from "@factory/api";
+import type { ApiError, CurrentUser, FactorySummary, RunDetail, RunList, TryTranscript } from "@factory/api";
 
 export const DASHBOARD_API = "/api/dashboard";
 
@@ -29,6 +29,7 @@ export const api = {
   factory: () => get<FactorySummary>("/factory"),
   runs: () => get<RunList>("/runs"),
   run: (id: string) => get<RunDetail>(`/runs/${encodeURIComponent(id)}`),
+  transcript: (runId: string, tryId: string) => get<TryTranscript>(`/runs/${encodeURIComponent(runId)}/tries/${encodeURIComponent(tryId)}/transcript`),
 };
 
 /** Start the GitHub sign-in; afterwards the backend returns the browser to `next` (a path on this site). */

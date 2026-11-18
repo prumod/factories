@@ -46,6 +46,7 @@ beforeEach(async () => {
     staticDir,
     redactor: new Redactor(),
     agents: { agentForRole: () => null },
+    dataDir: tmpPath(),
   };
   server = await serveDashboard(settings, { listRuns: async () => [], getRun: async () => null, states: async () => [], stepsForRun: async () => [], effectsForRun: async () => [] }, port, "127.0.0.1");
   stderr = [];

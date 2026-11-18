@@ -38,6 +38,7 @@ function RunPage() {
           <Timeline run={run} now={now} selected={tryId} onSelect={(id) => navigate({ search: { try: id } })} />
           {selected && (
             <TryPanel
+              runId={runId}
               selected={selected}
               now={now}
               onClose={() => {

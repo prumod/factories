@@ -1,6 +1,7 @@
 @layer ui-sdk;
 @import "tailwindcss";
 @import "@ui-sdk/core/web.css" layer(components);
+@source "../../../node_modules/streamdown/dist/*.js";
 
 /*
  * Dark only. The theme's colours, tuned by eye to Warp Factories' published screens:

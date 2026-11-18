@@ -4,9 +4,10 @@
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
 
-import type { AgentLane, AgentTry, CurrentUser, FactorySummary, PhaseKind, RunDetail, RunList, RunStateClass, RunSummary, TimelinePhase, TryResult, WorkspaceEvent } from "@factory/api";
+import type { AgentLane, AgentTry, CurrentUser, FactorySummary, PhaseKind, RunDetail, RunList, RunStateClass, RunSummary, TimelinePhase, TryResult, TryTranscript, WorkspaceEvent } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -17,7 +18,7 @@ import { HTTPException } from "hono/http-exception";
 import type { CookieOptions } from "hono/utils/cookie";
 
 import { listen } from "./api.js";
-import { NoAgentError, REDACTION_POLICY, type Config } from "./config.js";
+import { DATA_DIR, NoAgentError, REDACTION_POLICY, type Config } from "./config.js";
 import type { Db, Effect, Run, RunState, Step } from "./db.js";
 import { PIPELINE, runPhase, TERMINAL, type RunPhase } from "./engine.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
@@ -52,6 +53,8 @@ export interface DashboardSettings {
   redactor: Pick<Redactor, "text">;
   /** The loaded definition's agents: an agent sub-lane is named after the agent that has the step's role. */
   agents: Pick<Config, "agentForRole">;
+  /** The run data root (FACTORY_DATA_DIR): a try's transcripts live in <dataDir>/runs/<run>/transcripts. */
+  dataDir: string;
 }
 
 export interface Deployment {
@@ -122,6 +125,7 @@ export function dashboardFromDeployment(cfg: Config, dep: Deployment): Dashboard
     staticDir: join(repoRoot(), "apps", "browser", "dist", "client"),
     redactor: new Redactor(cfg.definitionPath(REDACTION_POLICY)),
     agents: cfg,
+    dataDir: env.FACTORY_DATA_DIR || DATA_DIR,
   };
 }
 
@@ -327,6 +331,30 @@ function workspaceEvents(effects: Effect[], states: RunState[], repoUrl: string,
   return events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
+/**
+ * A try's transcript and stderr: the files its step recorded in `steps.transcripts`, read unchanged
+ * (the step redacted them before writing). Only a recorded path inside the run's own transcripts
+ * directory is read; the request names the try, never a path.
+ */
+async function tryTranscript(dataDir: string, runId: string, step: Step): Promise<TryTranscript> {
+  const dir = resolve(dataDir, "runs", runId, "transcripts") + sep;
+  const out: TryTranscript = { transcript: null, stderr: null };
+  for (const recorded of step.transcripts ?? []) {
+    const path = resolve(recorded);
+    if (!path.startsWith(dir)) {
+      log.warning(`dashboard: step ${step.id} records a transcript outside its run's directory; not served`);
+      continue;
+    }
+    const kind = path.endsWith(".stderr.txt") ? "stderr" : path.endsWith(".jsonl") ? "transcript" : null;
+    if (!kind) continue;
+    out[kind] = await readFile(path, "utf-8").catch((e: NodeJS.ErrnoException) => {
+      if (e.code === "ENOENT") return null;
+      throw e;
+    });
+  }
+  return out;
+}
+
 /** Recorded reasons, outcomes and errors can hold agent text: they are redacted like everything else the factory shows. */
 function detail(run: Run, states: RunState[], steps: Step[], effects: Effect[], disclosure: Disclosure): RunDetail {
   const { redact } = disclosure;
@@ -453,6 +481,14 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
     const run = await db.getRun(c.req.param("id"));
     if (!run) return c.json({ error: "no such run" }, 404);
     return c.json(detail(run, await db.states(run.id), await db.stepsForRun(run.id), await db.effectsForRun(run.id), disclosure) satisfies RunDetail);
+  });
+
+  app.get(`${DASHBOARD_API}/runs/:id/tries/:tryId/transcript`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const run = await db.getRun(c.req.param("id"));
+    const step = run && (await db.stepsForRun(run.id)).find((s) => s.id === c.req.param("tryId"));
+    if (!run || !step) return c.json({ error: "no such try" }, 404);
+    return c.json((await tryTranscript(settings.dataDir, run.id, step)) satisfies TryTranscript);
   });
 
   app.all(`${DASHBOARD_API}/*`, async (c) => ((await session(c)) ? c.json({ error: "not found" }, 404) : unauthorized(c)));

@@ -3,6 +3,9 @@
  * backend's own PgDb, the way the engine writes them, with the timestamps the screen should show.
  * The suite's server never advances them (test/e2e/server.ts), so a test owns the state of its runs.
  */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { STATE_AGENT } from "../../src/config.js";
 import { PgDb } from "../../src/db.js";
 import { recordPullRequest, recordPush } from "../../src/workspace-effects.js";
@@ -35,6 +38,10 @@ export interface SeedTry {
   /** Defaults to the state's agent role (config.ts STATE_AGENT). */
   role?: string;
   model?: string;
+  /** The try's stored transcript (Claude Code stream-json lines), as the IMPLEMENT/VERIFY/... step writes it into the run's data directory. */
+  transcript?: string;
+  /** Claude Code's stderr, stored next to the transcript when there was any. */
+  stderr?: string;
 }
 
 export interface SeedRun {
@@ -64,11 +71,16 @@ export interface SeedRun {
 
 export class Seed {
   private readonly db: PgDb;
+  private readonly dataDir: string | undefined;
 
-  /** Connects to the suite's database: FACTORY_TEST_DATABASE_URL, set by test/with-postgres.sh. */
-  constructor(databaseUrl = process.env.FACTORY_TEST_DATABASE_URL) {
+  /**
+   * Connects to the suite's database: FACTORY_TEST_DATABASE_URL, set by test/with-postgres.sh.
+   * `dataDir` is the server's FACTORY_DATA_DIR: tries with a transcript store it there.
+   */
+  constructor({ databaseUrl = process.env.FACTORY_TEST_DATABASE_URL, dataDir }: { databaseUrl?: string; dataDir?: string } = {}) {
     if (!databaseUrl) throw new Error("FACTORY_TEST_DATABASE_URL is not set: run under apps/backend/test/with-postgres.sh");
     this.db = new PgDb({ connectionString: databaseUrl });
+    this.dataDir = dataDir;
   }
 
   /** Remove every run, as a fresh factory has none. */
@@ -141,6 +153,18 @@ export class Seed {
       outcome: t.outcome ?? null,
       error: t.error ?? null,
     });
+    if (t.transcript === undefined) return;
+    // Where and how AgentSandbox.claude (steps.ts) stores them.
+    if (!this.dataDir) throw new Error("seed: a try with a transcript needs the Seed's dataDir");
+    const dir = join(this.dataDir, "runs", id, "transcripts");
+    mkdirSync(dir, { recursive: true });
+    const paths = [join(dir, `${step.id}-${role}.jsonl`)];
+    writeFileSync(paths[0]!, t.transcript);
+    if (t.stderr !== undefined) {
+      paths.push(join(dir, `${step.id}-${role}.stderr.txt`));
+      writeFileSync(paths[1]!, t.stderr);
+    }
+    await this.db.updateStep(step.id, { transcripts: paths });
   }
 
   /** Date a recorded effect (by its key). */

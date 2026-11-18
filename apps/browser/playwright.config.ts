@@ -6,10 +6,10 @@ import { fileURLToPath } from "node:url";
 
 import { defineConfig, devices } from "@playwright/test";
 
-import { ALLOWED, BASE_URL, FACTORY_NAME, OTHER, PORT } from "./e2e/world";
+import { ALLOWED, BASE_URL, DATA_DIR, FACTORY_NAME, OTHER, PORT } from "./e2e/world";
 
 /** The specs that write runs into the suite's database (apps/backend/test/e2e/seed.ts). */
-const SEEDING = ["runs.spec.ts", "run-page.spec.ts", "run-lanes.spec.ts"];
+const SEEDING = ["runs.spec.ts", "run-page.spec.ts", "run-lanes.spec.ts", "run-transcript.spec.ts"];
 
 const backend = fileURLToPath(new URL("../backend", import.meta.url));
 
@@ -38,6 +38,7 @@ export default defineConfig({
       E2E_FACTORY_NAME: FACTORY_NAME,
       E2E_ALLOWED: `${ALLOWED.login}:${ALLOWED.name}`,
       E2E_OTHER: `${OTHER.login}:${OTHER.name}`,
+      FACTORY_DATA_DIR: DATA_DIR,
     },
   },
 });

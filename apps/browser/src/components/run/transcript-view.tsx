@@ -1,0 +1,132 @@
+/** The try panel's Transcript tab: the agent's messages as Markdown and one collapsible row per tool call. */
+import { parseDiffFromFile } from "@pierre/diffs";
+import { FileDiff } from "@pierre/diffs/react";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
+import { ChevronRight } from "lucide-react";
+import { useMemo } from "react";
+import { Streamdown, type Components } from "streamdown";
+
+import { duration } from "@/lib/format";
+import type { Message, ToolCall, TranscriptEvent } from "@/lib/transcript";
+
+/** Where the agent's repository sits in its sandbox: paths are shown relative to it. */
+const REPO = "/workspace/repo/";
+
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+const repoPath = (p: string) => (p.startsWith(REPO) ? p.slice(REPO.length) : p);
+const firstLine = (s: string) => s.split("\n", 1)[0]!;
+
+/** What a call did, in one line: its command, file, pattern or description. */
+export function toolSummary(call: Pick<ToolCall, "name" | "input">): string {
+  const { input } = call;
+  const path = str(input.file_path) || str(input.notebook_path) || str(input.path);
+  const text = str(input.command) || (path && repoPath(path)) || str(input.pattern) || str(input.description) || str(input.url) || str(input.query);
+  if (text) return firstLine(text);
+  const any = Object.values(input).find((v) => typeof v === "string");
+  return any ? firstLine(any as string) : "";
+}
+
+/** Streamdown draws bold as a styled span; screen readers should hear it as strong text. */
+const MARKDOWN_COMPONENTS: Components = { strong: ({ children }) => <strong className="font-semibold">{children}</strong> };
+
+function Markdown({ text }: { text: string }) {
+  return (
+    <Streamdown mode="static" parseIncompleteMarkdown={false} components={MARKDOWN_COMPONENTS} className="space-y-3 text-sm leading-relaxed">
+      {text}
+    </Streamdown>
+  );
+}
+
+function Pre({ children }: { children: string }) {
+  return <pre className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap">{children}</pre>;
+}
+
+function BashOutput({ call }: { call: ToolCall }) {
+  const out = call.result?.output;
+  const text = out && (typeof out.stdout === "string" || typeof out.stderr === "string") ? [str(out.stdout), str(out.stderr)].filter(Boolean).join("\n") : (call.result?.text ?? "");
+  return (
+    <section aria-label={`Output of ${firstLine(str(call.input.command))}`}>
+      <Pre>{text || "(no output)"}</Pre>
+    </section>
+  );
+}
+
+/** The file before and after an Edit: the whole file when Claude Code recorded it, else the replaced text alone. */
+function editedFile(call: ToolCall): { before: string; after: string } {
+  const oldString = str(call.input.old_string);
+  const newString = str(call.input.new_string);
+  const original = call.result?.output?.originalFile;
+  if (typeof original === "string" && original.includes(oldString)) {
+    const after = call.input.replace_all === true ? original.replaceAll(oldString, newString) : original.replace(oldString, newString);
+    return { before: original, after };
+  }
+  return { before: oldString, after: newString };
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+function EditDiff({ call }: { call: ToolCall }) {
+  const path = repoPath(str(call.input.file_path));
+  const { before, after } = editedFile(call);
+  const diff = useMemo(() => parseDiffFromFile({ name: path, contents: before }, { name: path, contents: after }), [path, before, after]);
+  const added = diff.hunks.reduce((n, h) => n + h.additionLines, 0);
+  const removed = diff.hunks.reduce((n, h) => n + h.deletionLines, 0);
+  return (
+    <section aria-label={`Changes to ${path}`} className="overflow-hidden rounded-md border">
+      <header className="flex items-center gap-3 border-b bg-muted/40 px-3 py-1.5 font-mono text-xs">
+        <span className="truncate">{path}</span>
+        <span className="text-emerald-300">{plural(added, "addition")}</span>
+        <span className="text-red-300">{plural(removed, "deletion")}</span>
+      </header>
+      <FileDiff fileDiff={diff} disableWorkerPool options={{ theme: "pierre-dark", themeType: "dark", diffStyle: "unified", disableFileHeader: true }} />
+    </section>
+  );
+}
+
+function ToolBody({ call }: { call: ToolCall }) {
+  if (call.name === "Bash") return <BashOutput call={call} />;
+  if (call.name === "Edit") return <EditDiff call={call} />;
+  return (
+    <div className="space-y-2">
+      <Pre>{JSON.stringify(call.input, null, 2)}</Pre>
+      {call.result && <Pre>{call.result.text}</Pre>}
+    </div>
+  );
+}
+
+function ToolRow({ call }: { call: ToolCall }) {
+  const summary = toolSummary(call);
+  return (
+    <Collapsible className="rounded-md border">
+      <CollapsibleTrigger className="group flex w-full items-center gap-2 rounded-md border-0 bg-transparent px-3 py-2 text-left text-sm font-normal hover:bg-accent/50">
+        <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-90" />
+        <span className="shrink-0 font-medium">{call.name}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{summary}</span>
+        {call.durationMs !== null && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{duration(call.durationMs)}</span>}
+      </CollapsibleTrigger>
+      <CollapsiblePanel className="border-t px-3 py-3">
+        <ToolBody call={call} />
+      </CollapsiblePanel>
+    </Collapsible>
+  );
+}
+
+function MessageItem({ message }: { message: Message }) {
+  return (
+    <div className="px-1">
+      <Markdown text={message.text} />
+    </div>
+  );
+}
+
+export function TranscriptEvents({ events }: { events: TranscriptEvent[] }) {
+  return (
+    <ol className="space-y-3">
+      {events.map((e) =>
+        e.kind === "finish" ? null : (
+          <li key={`${e.kind} ${e.id}`}>{e.kind === "message" ? <MessageItem message={e} /> : <ToolRow call={e} />}</li>
+        ),
+      )}
+    </ol>
+  );
+}
