@@ -4,7 +4,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react
 import { ChevronRight, CircleX } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { bundledLanguages, codeToHtml, type BundledLanguage } from "shiki";
-import { Streamdown, type Components } from "streamdown";
+import { defaultRemarkPlugins, Streamdown, type Components } from "streamdown";
 
 import { duration } from "@/lib/format";
 import { isObject, repoPath, startsSubagent, storedLines, subagentName, text as str, toolSummary, type Finish, type Message, type ToolCall, type TranscriptEvent } from "@/lib/transcript";
@@ -15,9 +15,27 @@ const firstLine = (s: string) => s.split("\n", 1)[0]!;
 
 const MARKDOWN_COMPONENTS: Components = { strong: ({ children }) => <strong className="font-semibold">{children}</strong> };
 
+interface MdNode {
+  type: string;
+  value?: string;
+  children?: MdNode[];
+}
+
+// An agent's message is Markdown, never HTML: raw HTML stays text the operator reads, so no tag of it
+// reaches the page. Streamdown's sanitizer still runs behind this.
+const htmlAsText = () => (tree: MdNode) => {
+  const visit = (node: MdNode) => {
+    if (node.type === "html") node.type = "text";
+    node.children?.forEach(visit);
+  };
+  visit(tree);
+};
+
+const REMARK_PLUGINS = [...Object.values(defaultRemarkPlugins), htmlAsText];
+
 function Markdown({ text }: { text: string }) {
   return (
-    <Streamdown mode="static" parseIncompleteMarkdown={false} components={MARKDOWN_COMPONENTS} className="space-y-3 text-sm leading-relaxed">
+    <Streamdown mode="static" parseIncompleteMarkdown={false} components={MARKDOWN_COMPONENTS} remarkPlugins={REMARK_PLUGINS} className="space-y-3 text-sm leading-relaxed">
       {text}
     </Streamdown>
   );

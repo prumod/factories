@@ -1,5 +1,5 @@
 /** A try's transcript: the try panel's Transcript and Raw tabs, and the timeline's tool ticks and subagent lanes (issue #25). */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
@@ -311,16 +311,64 @@ test("an opened Read or Write row shows the file's content, a MultiEdit row its 
   await expect(diff).toContainText("2 deletions");
 });
 
-test("Markdown in a message cannot run script", async ({ page }) => {
+// Markup under `root`, shadow roots included, that could run script: script-bearing elements,
+// `on*` handler attributes and `javascript:` URLs.
+async function unsafeMarkup(root: Locator): Promise<string[]> {
+  return root.evaluate((el) => {
+    const found: string[] = [];
+    const visit = (node: Element) => {
+      const tag = node.tagName.toLowerCase();
+      if (["script", "iframe", "img", "object", "embed"].includes(tag)) found.push(`<${tag}>`);
+      for (const a of node.attributes) {
+        if (a.name.toLowerCase().startsWith("on")) found.push(`${tag} ${a.name}`);
+        if (/^\s*javascript:/i.test(a.value) && ["href", "src", "xlink:href", "action", "formaction"].includes(a.name.toLowerCase())) found.push(`${tag} ${a.name}=${a.value}`);
+      }
+      for (const child of node.children) visit(child);
+      if (node.shadowRoot) for (const child of node.shadowRoot.children) visit(child);
+    };
+    visit(el);
+    return found;
+  });
+}
+
+test("HTML in a message, a file or a diff shows as text and cannot run script", async ({ page }) => {
+  const payload = '<img src="x" onerror="window.__pwned = \'img\'">';
   const transcript = new Transcript()
-    .say('Plain <b>words</b>.\n\n<img src="x" onerror="window.__pwned = \'img\'">\n\n<script>window.__pwned = "script"</script>\n\n[open me](javascript:window.__pwned=\'link\')')
+    .say(
+      [
+        "Plain <b>words</b>.",
+        payload,
+        '<iframe src="javascript:window.__pwned=\'iframe\'"></iframe>',
+        '<script>window.__pwned = "script"</script>',
+        "[open me](javascript:window.__pwned='link')",
+        "```html\n<script>window.__pwned = 'fence'</script>\n```",
+      ].join("\n\n"),
+    )
+    .call("toolu_read_html", "Read", { file_path: "/workspace/repo/public/page.html" })
+    .result("toolu_read_html", "", { output: { type: "text", file: { filePath: "/workspace/repo/public/page.html", content: `<script>window.__pwned = 'read'</script>\n${payload}\n` } } })
+    .call("toolu_edit_html", "Edit", { file_path: "/workspace/repo/public/page.html", old_string: "<p>hi</p>", new_string: `<p>hi</p>${payload}<script>window.__pwned = 'diff'</script>` })
+    .result("toolu_edit_html", "The file /workspace/repo/public/page.html has been updated.", { output: { originalFile: "<p>hi</p>\n" } })
     .done("Done.");
   const id = await implementRun({ transcript: transcript.toString() });
   const panel = await openTry(page, id, "Transcript");
   const tab = panel.getByRole("tabpanel", { name: "Transcript" });
-  await expect(tab).toContainText("Plain");
+
   await expect(tab.getByText("open me")).toBeVisible();
+  expect(await unsafeMarkup(tab), "markup from the message").toEqual([]);
+  // The message's HTML is text the operator can read.
+  await expect(tab).toContainText("Plain <b>words</b>.");
+  await expect(tab).toContainText(payload);
+  await expect(tab).toContainText("<iframe src=");
+  await expect(tab).toContainText("window.__pwned = 'fence'");
   await expect(tab.getByRole("link", { name: "open me" })).toHaveCount(0);
+
+  // A highlighted file and a diff show the same payload as text.
+  await tab.getByRole("button", { name: /^Read\b.*page\.html/ }).click();
+  await expect(tab.getByRole("region", { name: "Contents of public/page.html" })).toContainText(payload);
+  await tab.getByRole("button", { name: /^Edit\b.*page\.html/ }).click();
+  await expect(tab.getByRole("region", { name: "Changes to public/page.html" })).toContainText(payload);
+
+  expect(await unsafeMarkup(tab), "markup from the file and the diff").toEqual([]);
   await tab.getByText("open me").click();
   expect(await page.evaluate(() => (window as { __pwned?: string }).__pwned)).toBeUndefined();
 });
