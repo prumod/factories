@@ -561,6 +561,20 @@ describe("doctor", () => {
     expect(text(w.out)).toMatch(/✗ Dashboard public URL — .*https/);
   });
 
+  test("without FACTORY_GITHUB_APP_DIR, the next step offers github-app create", async () => {
+    writeFileSync(join(w.root, "deploy", ".env"), "CLAUDE_CODE_OAUTH_TOKEN=t\n");
+    expect(await main(["doctor"], w.host)).toBe(1);
+    expect(text(w.out)).toMatch(/Next: FACTORY_GITHUB_APP_DIR in deploy\/\.env → .*scripts\/setup\.sh github-app create/);
+  });
+
+  test("reports an unreadable client file with its path instead of failing", async () => {
+    ready();
+    const path = join(w.root, "deploy", "github-app", "client-id");
+    mkdirSync(path);
+    await main(["doctor"], w.host);
+    expect(text(w.out)).toContain(`✗ Dashboard client id — unreadable: ${path}`);
+  });
+
   test("tells a missing session secret from a Docker failure", async () => {
     ready();
     w.exec.set("docker run --rm --network none -v factory_secrets", { code: 1, stdout: "", stderr: "" });

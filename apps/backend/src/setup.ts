@@ -280,7 +280,7 @@ export async function runChecks(h: Host): Promise<Check[]> {
   const env = parseEnvFile(readEnvFile(h));
   add("ANTHROPIC_API_KEY not set", !h.env.ANTHROPIC_API_KEY && !env.get("ANTHROPIC_API_KEY"), "the factory runs Claude on the subscription token only", "unset ANTHROPIC_API_KEY and remove it from deploy/.env");
   add("Claude token in deploy/.env", (env.get("CLAUDE_CODE_OAUTH_TOKEN") ?? "") !== "", existsSync(p.env) ? "deploy/.env" : "deploy/.env is missing", "run `claude setup-token`, then scripts/setup.sh env");
-  add("FACTORY_GITHUB_APP_DIR in deploy/.env", (env.get("FACTORY_GITHUB_APP_DIR") ?? "") !== "", env.get("FACTORY_GITHUB_APP_DIR") ?? "not set", "scripts/setup.sh github-app --key PATH");
+  add("FACTORY_GITHUB_APP_DIR in deploy/.env", (env.get("FACTORY_GITHUB_APP_DIR") ?? "") !== "", env.get("FACTORY_GITHUB_APP_DIR") ?? "not set", "scripts/setup.sh github-app create (a new App), or scripts/setup.sh github-app --key PATH (an existing App)");
 
   const appDir = appDirOf(h);
   let creds: AppCredentials | null = null;
@@ -359,8 +359,14 @@ export async function dashboardChecks(h: Host): Promise<Check[]> {
   const appDir = appDirOf(h);
   const appFile = (name: string, label: string, how: string) => {
     const path = join(appDir, name);
-    const ok = existsSync(path) && readFileSync(path, "utf-8").trim() !== "";
-    add(label, ok, ok ? path : "not set", `scripts/setup.sh github-app create (a new App), or ${how} ${path}`);
+    let detail: string;
+    try {
+      detail = readFileSync(path, "utf-8").trim() !== "" ? "" : "empty";
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      detail = code === "ENOENT" ? "not set" : `unreadable: ${path} (${code ?? (e as Error).message})`;
+    }
+    add(label, detail === "", detail || path, `scripts/setup.sh github-app create (a new App), or ${how} ${path}`);
   };
   appFile("client-id", "Dashboard client id", "write the App's Client ID into");
   appFile("client-secret", "Dashboard client secret", "generate a client secret on the App's settings page and write it into");
