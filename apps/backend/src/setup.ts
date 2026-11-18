@@ -462,8 +462,10 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
           writeFileSync(join(dir, "client-id"), `${app.client_id}\n`);
           writeFileSync(join(dir, "client-secret"), `${app.client_secret}\n`);
           writeEnvKey(h, "FACTORY_GITHUB_APP_DIR", dir);
-          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page("GitHub App created", `<p>Created.</p>`));
+          // One success is all: stop listening, and drop the browser's keep-alive socket once the page is sent.
           server.close(() => done(0));
+          res.on("finish", () => server.closeAllConnections());
+          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page("GitHub App created", `<p>Created.</p>`));
         })().catch(fail);
         return;
       }

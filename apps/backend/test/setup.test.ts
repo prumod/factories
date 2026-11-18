@@ -318,6 +318,14 @@ describe("github-app create", () => {
     await clickCreate(page);
     expect(await exit).toBe(0);
   });
+
+  test("stops serving after one success", async () => {
+    const { exit, page } = await start();
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+    await expect(fetch(page)).rejects.toThrow();
+    await expect(fetch(`${page}created?code=c0de&state=x`)).rejects.toThrow();
+  });
 });
 
 describe("doctor", () => {
