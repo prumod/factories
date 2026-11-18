@@ -60,14 +60,16 @@ function Runs({ runs, now }: { runs: AutomationSummary["runs"]; now: number }) {
   );
 }
 
-/** Blank-line separated paragraphs, each with where it starts in the text: paragraphs can repeat, their offsets cannot. */
 function paragraphs(text: string): { at: number; text: string }[] {
   let from = 0;
-  return text.split(/\n\s*\n/).map((part) => {
-    const at = text.indexOf(part, from);
-    from = at + part.length;
-    return { at, text: part };
-  });
+  return text
+    .split(/\n\s*\n/)
+    .filter((part) => part !== "")
+    .map((part) => {
+      const at = text.indexOf(part, from);
+      from = at + part.length;
+      return { at, text: part };
+    });
 }
 
 function Automation({ automation, now }: { automation: AutomationSummary; now: number }) {

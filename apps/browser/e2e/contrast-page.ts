@@ -11,7 +11,7 @@ export interface Finding {
   bg: string;
 }
 
-export function measureStatic(): Finding[] {
+export function measureStatic(mode = "rest"): Finding[] {
   // WCAG 1.4.3 and 1.4.11 limits.
   const TEXT = 4.5;
   const LARGE_TEXT = 3;
@@ -53,11 +53,17 @@ export function measureStatic(): Finding[] {
   };
   const hex = (c: Rgb) => "#" + c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
 
+  // Parents and roots cross open shadow roots, so a component's shadow DOM is measured like the page.
+  const parentOf = (e: Element): Element | null => e.parentElement ?? (e.getRootNode() as ShadowRoot).host ?? null;
   const chainOf = (el: Element) => {
     const chain: Element[] = [];
-    for (let e: Element | null = el; e; e = e.parentElement) chain.unshift(e);
+    for (let e: Element | null = el; e; e = parentOf(e)) chain.unshift(e);
     return chain;
   };
+  const roots: (Document | ShadowRoot)[] = [document];
+  for (let i = 0; i < roots.length; i++) for (const el of roots[i]!.querySelectorAll("*")) if (el.shadowRoot) roots.push(el.shadowRoot);
+  const all = (selector: string) => roots.flatMap((r) => [...r.querySelectorAll(selector)]);
+  const closest = (el: Element, selector: string) => chainOf(el).reverse().find((e) => e.matches(selector)) ?? null;
   const opacityAt = (chain: Element[]) => {
     const out: number[] = [];
     let cum = 1;
@@ -92,7 +98,7 @@ export function measureStatic(): Finding[] {
     return r.width >= 2 && r.height >= 2 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
   };
   // Inactive components are exempt from WCAG 1.4.3 and 1.4.11.
-  const inactive = (el: Element) => !!el.closest('[aria-disabled="true"], :disabled');
+  const inactive = (el: Element) => !!closest(el, '[aria-disabled="true"], :disabled');
   const describe = (el: Element) => {
     const name = el.getAttribute("aria-label") ?? el.textContent?.trim().replace(/\s+/g, " ").slice(0, 40) ?? "";
     const slot = el.getAttribute("data-slot");
@@ -108,8 +114,13 @@ export function measureStatic(): Finding[] {
     findings.push(f);
   };
 
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+  const texts = roots.flatMap((r) => {
+    const walker = document.createTreeWalker(r === document ? document.body : r, NodeFilter.SHOW_TEXT);
+    const found: Text[] = [];
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) found.push(n as Text);
+    return found;
+  });
+  for (const n of texts) {
     const el = n.parentElement;
     if (!el || !n.textContent!.trim() || ["SCRIPT", "STYLE", "OPTION"].includes(el.tagName) || !visible(el) || inactive(el)) continue;
     const cs = getComputedStyle(el);
@@ -123,19 +134,19 @@ export function measureStatic(): Finding[] {
     if (bad.r < need) push({ kind: "text", need, ratio: bad.r, what: describe(el), fg: hex(mix(bad.bg, color, cum)), bg: hex(bad.bg) });
   }
 
-  for (const svg of document.querySelectorAll("svg")) {
+  for (const svg of all("svg")) {
     if (!visible(svg) || inactive(svg)) continue;
     const cs = getComputedStyle(svg);
     const cum = opacityAt(chainOf(svg)).at(-1)!;
     const color = parse(cs.color);
     const bgs = backdrop(svg, false);
     const r = bgs.map((bg) => ({ r: ratio(mix(bg, color, cum), bg), bg })).sort((a, b) => a.r - b.r)[0]!;
-    if (r.r < NON_TEXT) push({ kind: "icon", need: NON_TEXT, ratio: r.r, what: describe(svg.parentElement!), fg: hex(mix(r.bg, color, cum)), bg: hex(r.bg) });
+    if (r.r < NON_TEXT) push({ kind: "icon", need: NON_TEXT, ratio: r.r, what: describe(parentOf(svg)!), fg: hex(mix(r.bg, color, cum)), bg: hex(r.bg) });
   }
 
   // A control's edge or fill must stand out from what surrounds it; one that has neither is known by its label.
-  for (const el of document.querySelectorAll('button, select, input, textarea, [role="tab"], [data-slot="tree-label"]')) {
-    if (!visible(el) || inactive(el) || el.closest("[aria-hidden=true]")) continue;
+  for (const el of all('button, select, input, textarea, [role="tab"], [data-slot="button"], [data-slot="tree-label"], a[aria-current]')) {
+    if (!visible(el) || inactive(el) || closest(el, "[aria-hidden=true]")) continue;
     const cs = getComputedStyle(el);
     const surround = backdrop(el, false);
     const cum = opacityAt(chainOf(el)).at(-1)!;
@@ -145,7 +156,8 @@ export function measureStatic(): Finding[] {
         edges.push({ c: parse(cs.getPropertyValue(`border-${side.toLowerCase()}-color`)), kind: "border" });
       }
     }
-    edges.push({ c: parse(cs.backgroundColor), kind: "fill" });
+    // A pointer's hover fill only helps; it is no state a person needs in order to tell controls apart.
+    if (mode === "rest") edges.push({ c: parse(cs.backgroundColor), kind: "fill" });
     const drawn = edges.filter((e) => e.c.a * cum > 0.02);
     if (drawn.length === 0) continue;
     const best = Math.max(...drawn.map((e) => worst(mix(surround[0]!, e.c, cum), surround).r));

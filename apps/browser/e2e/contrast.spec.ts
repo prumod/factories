@@ -8,20 +8,35 @@ import { expect, test, type Page } from "@playwright/test";
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { measureFocus, measureStatic, type Finding } from "./contrast-page";
 import { seedFixture, signIn, signedInScreens, signedOutScreens, type Fixture } from "./screens";
-import { DATA_DIR } from "./world";
+import { BASE_URL, DATA_DIR } from "./world";
 
 test.use({ timezoneId: "UTC", locale: "en-US" });
 
 const seed = new Seed({ dataDir: DATA_DIR });
 test.afterAll(() => seed.close());
 
+/** A row of each kind that lights up under the pointer. */
+const HOVERABLE = ['[data-slot="collapsible-trigger"]', '[data-slot="tree-label"]', "tbody tr", '[data-slot="button"]'];
+
+/** Screens whose subject opens under the pointer: it stays where it is. */
+const KEEP_POINTER = new Set(["run-tooltip"]);
+
 const FOCUSABLE = 'a[href], button, select, input, textarea, [role="tab"], [data-slot="tree-label"]';
 
 const report = (findings: Finding[]) => findings.map((f) => `${f.kind} ${f.ratio.toFixed(2)}:1 (needs ${f.need}) ${f.what} ${f.fg} on ${f.bg}`).join("\n");
 
-async function measure(page: Page): Promise<Finding[]> {
+async function measure(page: Page, keepPointer = false): Promise<Finding[]> {
+  if (!keepPointer) await page.mouse.move(0, 0);
+  else await expect(page.getByRole("tooltip")).toBeVisible();
+  const findings = await page.evaluate(measureStatic, "rest");
+  const known = new Set(findings.map((f) => `${f.kind} ${f.what}`));
+  for (const selector of HOVERABLE) {
+    const row = page.locator(selector).first();
+    if (!(await row.isVisible())) continue;
+    await row.hover();
+    for (const f of await page.evaluate(measureStatic, "hover")) if (!known.has(`${f.kind} ${f.what}`)) findings.push({ ...f, what: `${f.what} (hovered)` });
+  }
   await page.mouse.move(0, 0);
-  const findings = await page.evaluate(measureStatic);
   await page.keyboard.press("Tab");
   const controls = page.locator(FOCUSABLE);
   const seen = new Set<string>();
@@ -50,7 +65,7 @@ test.describe("signed in", () => {
   let page: Page;
   test.beforeAll(async ({ browser }) => {
     fixture = await seedFixture(seed);
-    page = await (await browser.newContext({ timezoneId: "UTC", locale: "en-US", baseURL: "http://127.0.0.1:4173" })).newPage();
+    page = await (await browser.newContext({ timezoneId: "UTC", locale: "en-US", baseURL: BASE_URL })).newPage();
     await signIn(page);
   });
   test.afterAll(() => page.context().close());
@@ -58,7 +73,7 @@ test.describe("signed in", () => {
   for (const name of ["runs", "run", "run-try-summary", "run-try-transcript", "run-try-raw", "run-tooltip", "agents", "agent-settings", "agent-prompt", "agent-tries", "automations", "definition", "definition-file", "settings"]) {
     test(`${name}: text, edges and focus rings have enough contrast`, async () => {
       await signedInScreens(fixture).find((s) => s.name === name)!.open(page);
-      expect(report(await measure(page))).toBe("");
+      expect(report(await measure(page, KEEP_POINTER.has(name)))).toBe("");
     });
   }
 });

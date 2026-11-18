@@ -36,7 +36,7 @@ const REMARK_PLUGINS = [...Object.values(defaultRemarkPlugins), htmlAsText];
 
 function Markdown({ text }: { text: string }) {
   return (
-    <Streamdown mode="static" parseIncompleteMarkdown={false} components={MARKDOWN_COMPONENTS} remarkPlugins={REMARK_PLUGINS} className="space-y-3 text-sm leading-relaxed">
+    <Streamdown mode="static" parseIncompleteMarkdown={false} components={MARKDOWN_COMPONENTS} remarkPlugins={REMARK_PLUGINS} className="space-y-3 text-sm leading-relaxed [&_[data-streamdown=link]]:text-primary-text">
       {text}
     </Streamdown>
   );
@@ -97,7 +97,7 @@ function EditDiff({ call }: { call: ToolCall }) {
         <span className="text-emerald-300">{plural(added, "addition")}</span>
         <span className="text-red-300">{plural(removed, "deletion")}</span>
       </header>
-      <FileDiff fileDiff={diff} disableWorkerPool options={{ theme: "pierre-dark", themeType: "dark", diffStyle: "unified", disableFileHeader: true }} />
+      <FileDiff fileDiff={diff} disableWorkerPool options={{ theme: "github-dark-default", themeType: "dark", diffStyle: "unified", disableFileHeader: true }} />
     </section>
   );
 }
