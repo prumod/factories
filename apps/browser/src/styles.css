@@ -82,11 +82,7 @@
   --color-sidebar-border: var(--sidebar-border);
 }
 
-/*
- * web.css's defaults, set once to this theme. They sit in `components`, above web.css's own layer
- * and below Tailwind's utilities, so a class on a part still wins. Parts take their look from
- * data-slot, data-variant and the state attributes ui-sdk sets, never from aria-*.
- */
+/* web.css's defaults set once for this theme. `components` sits above web.css and below Tailwind's utilities, so a class on a part still wins. */
 @layer components {
   /* web.css colours and underlines every link; here a link takes its look from its own classes. */
   a {
