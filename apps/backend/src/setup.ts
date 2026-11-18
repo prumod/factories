@@ -552,6 +552,9 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
           url: publicUrl,
           redirect_url: `${local}/created`,
           callback_urls: [`${publicUrl}/auth/callback`],
+          // No webhook: the factory polls. GitHub's manifest parameters: hook_attributes needs `url`, and
+          // `active` defaults to true (docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest#github-app-manifest-parameters).
+          hook_attributes: { url: publicUrl, active: false },
           public: false,
           default_permissions: REQUIRED_PERMISSIONS,
           default_events: [],
