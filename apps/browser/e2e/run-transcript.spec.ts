@@ -174,3 +174,29 @@ test("a try without a transcript shows an empty state, and no stderr", async ({ 
   await panel.getByRole("tab", { name: "Raw" }).click();
   await expect(panel.getByRole("tabpanel", { name: "Raw" })).toContainText("No transcript");
 });
+
+test("an agent bar shows one tick per tool call, inside the bar", async ({ page }) => {
+  const id = await implementRun({ transcript: implementTranscript().toString() });
+  await page.goto(`/runs/${id}`);
+  await signInOnGitHub(page, ALLOWED.login);
+  await page.getByRole("list", { name: "Phases" }).getByRole("button", { name: "Implement agents" }).click();
+
+  const bar = page.getByRole("button", { name: /^implementer try 1\b/ });
+  const ticks = page.getByRole("list", { name: "implementer try 1 tool calls" }).getByRole("listitem");
+  await expect(ticks).toHaveCount(2);
+  await expect(ticks.nth(0)).toHaveAccessibleName("Bash: npm test -- upload");
+  await expect(ticks.nth(1)).toHaveAccessibleName("Edit: src/upload.ts");
+  const b = (await bar.boundingBox())!;
+  const xs: number[] = [];
+  for (const tick of await ticks.all()) {
+    const t = (await tick.boundingBox())!;
+    expect(t.x, "the tick starts inside the bar").toBeGreaterThanOrEqual(b.x);
+    expect(t.x + t.width, "the tick ends inside the bar").toBeLessThanOrEqual(b.x + b.width);
+    xs.push(t.x);
+  }
+  expect(xs[0]!, "ticks follow the order of the calls").toBeLessThan(xs[1]!);
+
+  // The ticks leave the bar clickable.
+  await bar.click({ position: { x: xs[0]! - b.x + 1, y: b.height / 2 } });
+  await expect(page.getByRole("region", { name: "Try" })).toBeVisible();
+});

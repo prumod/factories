@@ -4,15 +4,17 @@
  * Every row is a Lane (label column + time lane) and every stay a Bar, so later lanes (agents, the
  * workspace) can sit under a phase's group row with the same frame and bars.
  */
-import type { AgentLane, RunDetail, RunEnd, RunStateClass, TimelinePhase, WorkspaceEvent } from "@factory/api";
+import type { AgentLane, AgentTry, RunDetail, RunEnd, RunStateClass, TimelinePhase, WorkspaceEvent } from "@factory/api";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { ScrollArea, ScrollAreaContent, ScrollAreaScrollbar, ScrollAreaThumb, ScrollAreaViewport } from "@ui-sdk/react/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { scaleUtc } from "d3-scale";
 import { ChevronRight, CircleX, GitCommitHorizontal, GitPullRequest, Hourglass } from "lucide-react";
-import { createContext, useContext, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 
 import { phaseLook, TRY_RESULTS, type PhaseLook } from "@/components/run/phases";
+import { toolSummary } from "@/components/run/transcript-view";
+import { useTranscript } from "@/components/run/use-transcript";
 import { RUN_STATE_CLASSES } from "@/components/run-state";
 import { duration, startTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -58,7 +60,7 @@ function timeAxis(startedAt: string, end: number): Axis {
 }
 
 /** What every lane and bar of one timeline shares: the axis and the current time. */
-const TimelineContext = createContext<{ axis: Axis; now: number } | null>(null);
+const TimelineContext = createContext<{ axis: Axis; now: number; runId: string } | null>(null);
 function useTimeline() {
   const t = useContext(TimelineContext);
   if (!t) throw new Error("a Lane or Bar outside a Timeline");
@@ -92,6 +94,41 @@ function LaneLabel({ title, code, className }: { title: string; code: string; cl
   );
 }
 
+/** Where a stretch of time from `from` to `to` (null: up to now) sits on the axis, in percent. */
+function useSpan(from: string, to: string | null) {
+  const { axis, now } = useTimeline();
+  const start = Date.parse(from);
+  const end = to ? Date.parse(to) : now;
+  const left = axis.x(start);
+  return { start, end, left, width: axis.x(end) - left };
+}
+
+/**
+ * One tick per tool call the try's agent made, over its bar, in the order of the transcript: the
+ * transcript records no time for a call, so a tick stands where the call's line is in it.
+ */
+function ToolTicks({ name, t }: { name: string; t: AgentTry }) {
+  const { runId } = useTimeline();
+  const { left, width } = useSpan(t.startedAt, t.endedAt);
+  const { normalised } = useTranscript(runId, t);
+  if (!normalised) return null;
+  const calls = normalised.events.filter((e) => e.kind === "tool");
+  if (calls.length === 0) return null;
+  const last = Math.max(normalised.lineCount - 1, 1);
+  return (
+    <ol aria-label={`${name} tool calls`} className="pointer-events-none absolute inset-y-1" style={{ left: `${left}%`, width: `${width}%` }}>
+      {calls.map((call) => (
+        <li
+          key={call.id}
+          aria-label={`${call.name}: ${toolSummary(call)}`}
+          className={cn("absolute bottom-0 h-2 w-px", call.result?.isError ? "bg-red-300" : "bg-foreground/60")}
+          style={{ left: `calc(${(call.line / last) * 100}% - ${(call.line / last) * 1}px)` }}
+        />
+      ))}
+    </ol>
+  );
+}
+
 /**
  * A stretch of time on a lane, from `from` to `to` (ISO 8601; null: still going, so up to now),
  * labelled with its duration: inside the bar when the label fits, right beside it when not.
@@ -119,11 +156,7 @@ function Bar({
   current?: boolean;
   onClick?: () => void;
 }) {
-  const { axis, now } = useTimeline();
-  const start = Date.parse(from);
-  const end = to ? Date.parse(to) : now;
-  const left = axis.x(start);
-  const width = axis.x(end) - left;
+  const { start, end, left, width } = useSpan(from, to);
   const text = duration(end - start);
   const bar = useRef<HTMLButtonElement>(null);
   const content = useRef<HTMLSpanElement>(null);
@@ -182,8 +215,8 @@ function AgentLaneRow({ lane, look, selected, onSelect }: { lane: AgentLane; loo
         {lane.tries.map((t) => {
           const result = TRY_RESULTS[t.result];
           return (
+            <Fragment key={t.id}>
             <Bar
-              key={t.id}
               name={`${lane.agent} try ${t.position}${result.word ? `, ${result.word}` : ""}`}
               from={t.startedAt}
               to={t.endedAt}
@@ -195,6 +228,8 @@ function AgentLaneRow({ lane, look, selected, onSelect }: { lane: AgentLane; loo
               onClick={() => onSelect(t.id)}
               tooltip={<div className={cn("mt-1", result.tone)}>{result.label}</div>}
             />
+            <ToolTicks name={`${lane.agent} try ${t.position}`} t={t} />
+            </Fragment>
           );
         })}
       </Lane>
@@ -356,7 +391,7 @@ export function Timeline({ run, now, selected, onSelect }: { run: RunDetail; now
   return (
     <section aria-label="Timeline" className="px-6 py-5">
       <h2 className="mb-3 text-sm font-semibold">Timeline</h2>
-      <TimelineContext.Provider value={{ axis, now }}>
+      <TimelineContext.Provider value={{ axis, now, runId: run.id }}>
         <ScrollArea className="rounded-lg border bg-card text-base">
           <ScrollAreaViewport>
             <ScrollAreaContent className="min-w-[720px] p-0">
