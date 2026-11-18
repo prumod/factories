@@ -291,6 +291,23 @@ describe("github-app create", () => {
     expect((await clickCreate(page)).status).toBe(200);
     expect(await exit).toBe(0);
   });
+
+  test("keeps an existing App's files unless --force is given; --force replaces them and drops the old installation id", async () => {
+    const dir = join(w.root, "deploy", "github-app");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "app-id"), "1\n");
+    writeFileSync(join(dir, "installation-id"), "9\n");
+    expect(await main(["github-app", "create"], w.host)).toBe(1);
+    expect(text(w.err)).toContain("--force");
+    expect(text(w.out)).not.toMatch(/http:\/\/127\.0\.0\.1/);
+    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("1\n");
+
+    const { exit, page } = await start("--force");
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("314\n");
+    expect(existsSync(join(dir, "installation-id"))).toBe(false);
+  });
 });
 
 describe("doctor", () => {

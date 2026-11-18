@@ -12,7 +12,7 @@
  * Exit codes: 0 ok; 1 a check failed or a step failed; 2 bad arguments.
  */
 import { createPrivateKey, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -390,6 +390,9 @@ function githubUrls(h: Host): { web: string; api: string } {
   return { web: trim(h.env.FACTORY_GITHUB_WEB_URL || "https://github.com"), api: trim(h.env.FACTORY_GITHUB_API_URL || "https://api.github.com") };
 }
 
+/** The files of the App settings directory (github-app.ts; client-id and client-secret are the dashboard's). */
+const APP_FILES = ["app-id", "installation-id", "private-key.pem", "client-id", "client-secret"] as const;
+
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 const page = (title: string, body: string) =>
@@ -401,6 +404,12 @@ const page = (title: string, body: string) =>
  * id, key and OAuth client.
  */
 export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd: "github-app create" }>): Promise<number> {
+  const dir = paths(h).appDir;
+  const existing = APP_FILES.filter((f) => existsSync(join(dir, f)));
+  if (existing.length > 0 && !a.force) {
+    h.err(`setup: ${dir} already holds a GitHub App (${existing.join(", ")}); run again with --force to replace it\n`);
+    return 1;
+  }
   const cfg = h.cfg();
   const gh = githubUrls(h);
   const env = parseEnvFile(readEnvFile(h));
@@ -445,8 +454,9 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
             headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
           });
           const app = (await r.json()) as Json;
-          const dir = paths(h).appDir;
           mkdirSync(dir, { recursive: true, mode: 0o700 });
+          // The old App's installation does not belong to the new App.
+          rmSync(join(dir, "installation-id"), { force: true });
           writeFileSync(join(dir, "app-id"), `${app.id}\n`);
           writeFileSync(join(dir, "private-key.pem"), String(app.pem));
           writeFileSync(join(dir, "client-id"), `${app.client_id}\n`);
