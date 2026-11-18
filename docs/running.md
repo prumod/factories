@@ -81,7 +81,7 @@ so you fill in no forms:
    on the target repo's owner (the organization's settings when the owner is an organization).
 3. On GitHub, check the name and click **Create GitHub App**. GitHub sends the browser back to the local page.
    The command exchanges GitHub's code for the App's settings, writes `app-id`, `private-key.pem`,
-   `client-id` and `client-secret` into the App settings directory (`FACTORY_GITHUB_APP_DIR` when set,
+   `client-id` and `client-secret` into the App settings directory (`FACTORY_GITHUB_APP_DIR` in `deploy/.env` when set,
    otherwise `deploy/github-app/`; directory mode 700, files mode 600), sets `FACTORY_GITHUB_APP_DIR` in
    `deploy/.env`, and exits. It prints no secret.
 4. Follow the page's **install the App** link, install it on the target repo only, then run the command it

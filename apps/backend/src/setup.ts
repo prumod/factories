@@ -172,12 +172,9 @@ function readEnvFile(h: Host): string {
   return existsSync(p) ? readFileSync(p, "utf-8") : "";
 }
 
-/**
- * The GitHub App settings directory: FACTORY_GITHUB_APP_DIR from the environment or deploy/.env (compose
- * reads both, the environment first), else deploy/github-app/.
- */
+/** The GitHub App settings directory: FACTORY_GITHUB_APP_DIR from deploy/.env, else deploy/github-app/. */
 function appDirOf(h: Host): string {
-  return h.env.FACTORY_GITHUB_APP_DIR || parseEnvFile(readEnvFile(h)).get("FACTORY_GITHUB_APP_DIR") || paths(h).appDir;
+  return parseEnvFile(readEnvFile(h)).get("FACTORY_GITHUB_APP_DIR") || paths(h).appDir;
 }
 
 function writeEnvKey(h: Host, key: string, value: string): void {
