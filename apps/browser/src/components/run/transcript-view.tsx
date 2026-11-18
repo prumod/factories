@@ -55,7 +55,8 @@ function editedFile(call: ToolCall): { before: string; after: string } {
     let after = original;
     for (const e of edits) {
       if (!after.includes(e.old_string)) return { before: edits.map((x) => x.old_string).join("\n"), after: edits.map((x) => x.new_string).join("\n") };
-      after = e.replace_all ? after.replaceAll(e.old_string, e.new_string) : after.replace(e.old_string, e.new_string);
+      // A function keeps `$$`, `$&` and the like in the new text literal; a string would read them as patterns.
+      after = e.replace_all ? after.replaceAll(e.old_string, () => e.new_string) : after.replace(e.old_string, () => e.new_string);
     }
     return { before: original, after };
   }
