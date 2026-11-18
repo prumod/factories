@@ -17,7 +17,7 @@ interface Item {
   /** Workspace screens have one; the factory's screens do not (as in Warp). */
   icon?: LucideIcon;
   /** The route of a built screen. Items without one are shown greyed out and are not links. */
-  to?: "/runs" | "/agents" | "/automations";
+  to?: "/runs" | "/agents" | "/automations" | "/definition" | "/settings";
 }
 
 const WORKSPACE: Item[] = [
@@ -34,8 +34,8 @@ const FACTORY: Item[] = [
   { label: "Scorers" },
   { label: "Self-improvement" },
   { label: "Benchmarks" },
-  { label: "Definition" },
-  { label: "Settings" },
+  { label: "Definition", to: "/definition" },
+  { label: "Settings", to: "/settings" },
 ];
 
 const row = "flex h-8 items-center gap-2.5 rounded-md px-2 text-sm [&_svg]:size-4 [&_svg]:shrink-0";

@@ -4,7 +4,7 @@ import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, FACTORY_NAME } from "./world";
 
 const ITEMS = ["New Chat", "Inbox", "Runs", "MCPs", "Secrets", "Agents", "Automations", "Scorers", "Self-improvement", "Benchmarks", "Definition", "Settings"];
-const BUILT = ["Runs", "Agents", "Automations"];
+const BUILT = ["Runs", "Agents", "Automations", "Definition", "Settings"];
 
 test("the sidebar shows every item, only built ones are clickable, and the user's name and avatar are bottom-left", async ({ page }) => {
   await page.goto("/runs");

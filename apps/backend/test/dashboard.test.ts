@@ -50,7 +50,9 @@ beforeEach(async () => {
     githubApiUrl: github.url,
     staticDir,
     redactor: new Redactor(),
-    definition: { agentForRole: () => null, agentForState: () => { throw new Error("none") }, agents: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] },
+    definition: Object.assign(load(), { agentForRole: () => null, agentForState: () => { throw new Error("none") }, agents: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] }),
+    githubAppId: null,
+    notifierConfigured: false,
     dataDir: (dataDir = tmpPath()),
     transcriptLimitBytes: TRANSCRIPT_LIMIT,
   };

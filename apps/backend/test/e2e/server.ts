@@ -9,7 +9,7 @@
  *   E2E_PORT=4173 E2E_FACTORY_NAME=... E2E_ALLOWED=login:Name E2E_OTHER=login:Name \
  *     FACTORY_TEST_DATABASE_URL=postgres://... node dist/test/e2e/server.js
  */
-import { cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -75,6 +75,7 @@ writeFileSync(
 // Text in the definition that holds a secret: the dashboard shows it redacted.
 const LEAKED = need("E2E_LEAKED_TOKEN");
 const leak = (file: string, edit: (text: string) => string) => writeFileSync(file, edit(readFileSync(file, "utf-8")));
+leak(factoryYaml, (t) => t.replace(/^test_command: .*$/m, `test_command: "npm test --token ${LEAKED}"`));
 const withDescription = (text: string) => text.replace(/^description: (.*)$/m, (_, d: string) => `description: ${d} See ${LEAKED}`);
 for (const name of readdirSync(join(definition, "agents"))) {
   leak(join(definition, "agents", name, "agent.md"), (t) => `${withDescription(t).trimEnd()}\n\nThe deploy key is ${LEAKED}.\n`);
@@ -102,11 +103,16 @@ leak(join(definition, "automations", "issue-assigned", "automation.md"), (t) => 
 // Deployment secrets and the GitHub App's sign-in settings, as deploy/init.sh and scripts/setup.sh write them.
 const secrets = dir("secrets");
 writeFileSync(join(secrets, "factory-step-token"), "e2e-step-token\n");
-writeFileSync(join(secrets, "dashboard-session-secret"), "e2e-session-secret-0123456789abcdef0123456789abcdef\n");
-const app = { clientId: "Iv23e2eclient", clientSecret: "e2e-client-secret" };
+writeFileSync(join(secrets, "dashboard-session-secret"), `${need("E2E_SESSION_SECRET")}\n`);
+const app = { clientId: "Iv23e2eclient", clientSecret: need("E2E_CLIENT_SECRET") };
 const appDir = dir("github-app");
 writeFileSync(join(appDir, "client-id"), `${app.clientId}\n`);
 writeFileSync(join(appDir, "client-secret"), `${app.clientSecret}\n`);
+writeFileSync(join(appDir, "app-id"), `${need("E2E_GITHUB_APP_ID")}\n`);
+writeFileSync(join(appDir, "private-key.pem"), `-----BEGIN RSA PRIVATE KEY-----\n${need("E2E_GITHUB_APP_PRIVATE_KEY")}\n-----END RSA PRIVATE KEY-----\n`);
+
+// A file that links out of the definition to a deployment secret: the dashboard must not follow it.
+symlinkSync(join(secrets, "dashboard-session-secret"), join(definition, "policies", "stray-link.yaml"));
 
 const github = await startGitHubFake({ ...app, callbackUrl: `http://127.0.0.1:${port}/auth/callback` }, [ALLOWED, OTHER]);
 const env = {
@@ -119,6 +125,8 @@ const env = {
 Object.assign(process.env, env);
 
 const cfg = load(definition);
+mkdirSync(need("FACTORY_DATA_DIR"), { recursive: true });
+writeFileSync(join(need("FACTORY_DATA_DIR"), "factory-version"), cfg.version);
 const superplane = Object.assign(new FakeSuperPlane(), { bootstrap: async () => undefined });
 const svc: Services = {
   config: () => cfg,

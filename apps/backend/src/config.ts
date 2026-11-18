@@ -11,7 +11,7 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 
 import type { Run } from "./db.js";
@@ -71,6 +71,22 @@ function walk(dir: string, out: string[]): void {
     if (e.isDirectory()) walk(p, out);
     else out.push(p);
   }
+}
+
+/** The definition's files, as the version hashes them: factory.yaml and everything under the definition's directories. Paths are relative, with `/`, in code point order. */
+export function definitionFiles(definitionDir: string): string[] {
+  const out: string[] = [];
+  for (const top of DEFINITION_FILES) {
+    const path = join(definitionDir, top);
+    if (!existsSync(path)) continue;
+    if (isFile(path)) out.push(top);
+    else {
+      const files: string[] = [];
+      walk(path, files);
+      out.push(...files.map((f) => relative(definitionDir, f).split(sep).join("/")).sort(codepointCompare));
+    }
+  }
+  return out;
 }
 
 /** Content hash of the definition and the core code: the factory_version of a run. */
@@ -168,6 +184,8 @@ export class Config {
   egressAllow: string[] = [];
   /** skills/<name>: every agent has them */
   skills: SkillInfo[] = [];
+  /** The files of the loaded definition (definitionFiles), relative to its directory. */
+  files: string[] = [];
   /** Names of the environment variables that may enter a sandbox (policies/agent-permissions.yaml). */
   sandboxSecrets: string[] = [];
 
@@ -263,6 +281,20 @@ export class Config {
 
   get notifyEvents(): string[] {
     return req(req(this.raw, "notify"), "events");
+  }
+
+  get notifyAdapter(): string {
+    return String(req(req(this.raw, "notify"), "adapter"));
+  }
+
+  get gitAuthor(): { name: string; email: string } {
+    const a = req(this.raw, "git_author");
+    return { name: String(a.name), email: String(a.email) };
+  }
+
+  /** Minutes a run may stay in a state, by state; a state not listed gets 60 (timeoutS). */
+  get timeoutsMinutes(): Record<string, number> {
+    return Object.fromEntries(Object.entries(req(this.raw, "timeouts_minutes") as Dict).map(([state, minutes]) => [state, toInt(minutes)]));
   }
 
   get waitForChecks(): boolean {
@@ -385,6 +417,7 @@ export function load(root: string | null = null, coreDir: string = HOME): Config
   const loaded = loadHandlers(root);
   if (loaded.errors.length > 0) throw new Error(`templates: ${loaded.errors.join("; ")}`);
   cfg.handlers = loaded.handlers;
+  cfg.files = definitionFiles(root);
 
   const runnersDir = join(root, "runners");
   for (const path of globStar(runnersDir, dirNames(runnersDir), (n) => n.endsWith(".yaml"))) {

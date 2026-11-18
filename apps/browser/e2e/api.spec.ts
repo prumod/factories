@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test("dashboard API requests without a session are rejected", async ({ page }) => {
-  for (const path of ["/api/dashboard/me", "/api/dashboard/factory", "/api/dashboard/runs", "/api/dashboard/runs/run-1/tries/step-1/transcript"]) {
+  for (const path of ["/api/dashboard/me", "/api/dashboard/factory", "/api/dashboard/runs", "/api/dashboard/definition", "/api/dashboard/definition/file?path=factory.yaml", "/api/dashboard/settings", "/api/dashboard/runs/run-1/tries/step-1/transcript"]) {
     const r = await page.request.get(path);
     expect(r.status(), path).toBe(401);
     expect(await r.json(), path).toEqual({ error: "sign in required" });

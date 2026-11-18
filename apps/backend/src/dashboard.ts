@@ -21,6 +21,7 @@ import { listen } from "./api.js";
 import { DATA_DIR, NoAgentError, REDACTION_POLICY, STATE_AGENT, type Agent, type Config } from "./config.js";
 import type { Db, Effect, Run, RunState, Step, StepOfRun } from "./db.js";
 import { PIPELINE, runPhase, TERMINAL, type RunPhase } from "./engine.js";
+import { definitionFile, definitionList, factorySettings, type DefinitionSource, type SettingsSources } from "./dashboard-definition.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
 import { getLogger } from "./log.js";
 import { repoRoot } from "./paths.js";
@@ -53,7 +54,11 @@ export interface DashboardSettings {
   /** The definition's redaction policy: recorded text (state reasons, step outcomes and errors) passes through it before it leaves the factory. */
   redactor: Pick<Redactor, "text">;
   /** The loaded definition: an agent sub-lane is named after the agent that has the step's role; the Agents and Automations screens show the rest. */
-  definition: Pick<Config, "agentForRole" | "agentForState" | "agents" | "automations" | "skills" | "sandboxSecrets">;
+  definition: Pick<Config, "agentForRole" | "agentForState" | "agents" | "automations" | "skills" | "sandboxSecrets"> & DefinitionSource & SettingsSources["definition"];
+  /** The GitHub App's id (app-id in the App's settings directory); null when there is none. */
+  githubAppId: string | null;
+  /** Whether the deployment sets the notifier's webhook URL. Only this, never the URL, reaches the screens. */
+  notifierConfigured: boolean;
   /** The run data root (FACTORY_DATA_DIR): a try's transcripts live in <dataDir>/runs/<run>/transcripts. */
   dataDir: string;
   /** The largest transcript or stderr file the dashboard reads (TRANSCRIPT_LIMIT_BYTES unless a test sets it). */
@@ -135,6 +140,8 @@ export function dashboardFromDeployment(cfg: Config, dep: Deployment): Dashboard
     staticDir: join(repoRoot(), "apps", "browser", "dist", "client"),
     redactor: new Redactor(cfg.definitionPath(REDACTION_POLICY)),
     definition: cfg,
+    githubAppId: readTrimmed(join(appDir, "app-id")),
+    notifierConfigured: !!env.FACTORY_SLACK_WEBHOOK_URL,
     dataDir: env.FACTORY_DATA_DIR ?? DATA_DIR,
   };
 }
@@ -551,6 +558,22 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
   app.get(`${DASHBOARD_API}/factory`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
     return c.json({ name: settings.factoryName } satisfies FactorySummary);
+  });
+
+  app.get(`${DASHBOARD_API}/definition`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    return c.json(definitionList(settings.definition));
+  });
+
+  app.get(`${DASHBOARD_API}/definition/file`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const result = await definitionFile(settings.definition, c.req.query("path") ?? "", disclosure.redact);
+    return "file" in result ? c.json(result.file) : c.json({ error: result.error }, result.status);
+  });
+
+  app.get(`${DASHBOARD_API}/settings`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    return c.json(factorySettings({ definition: settings.definition, githubAppId: settings.githubAppId, notifierConfigured: settings.notifierConfigured, allowedLogin: settings.allowedLogin }, disclosure.redact));
   });
 
   app.get(`${DASHBOARD_API}/runs`, async (c) => {

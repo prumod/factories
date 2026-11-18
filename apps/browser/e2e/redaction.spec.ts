@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { signInOnGitHub } from "./sign-in-helper";
-import { ALLOWED, LEAKED_TOKEN } from "./world";
+import { ALLOWED, CLIENT_SECRET, GITHUB_APP, LEAKED_TOKEN, SECRET_VALUE, SESSION_SECRET, SLACK_WEBHOOK } from "./world";
 
 // The fixture definition's agents, a repo-wide skill, an agent-local skill and both automations carry a token (apps/backend/test/e2e/server.ts).
 const AGENTS = ["foreman", "implementer", "reviewer"];
@@ -69,4 +69,93 @@ test("the definition's text is redacted on every screen and tab", async ({ page 
   await expect(page.getByRole("heading", { name: "Automations", level: 1 })).toBeVisible();
   for (const name of ["issue-assigned", "label-bug"]) await expect(page.getByRole("region", { name })).toContainText("The deploy key is [REDACTED].");
   expect(await page.content()).not.toContain(LEAKED_TOKEN);
+});
+
+// Nothing the dashboard sends may hold these: the token planted in the definition, and the deployment's secrets.
+const SECRETS = { "the planted token": LEAKED_TOKEN, "the GitHub App's private key": GITHUB_APP.privateKey, "the client secret": CLIENT_SECRET, "the session secret": SESSION_SECRET, "the Slack webhook": SLACK_WEBHOOK, "the Claude token": SECRET_VALUE };
+
+function expectNoSecrets(text: string, where: string) {
+  for (const [name, value] of Object.entries(SECRETS)) expect(text, `${where} shows ${name}`).not.toContain(value);
+}
+
+async function signInOn(page: Page, path: string, heading: string) {
+  await page.goto(path);
+  await signInOnGitHub(page, ALLOWED.login);
+  await expect(page.getByRole("heading", { name: heading, exact: true, level: 1 })).toBeVisible();
+}
+
+const fileUrl = (path: string) => `/api/dashboard/definition/file?path=${encodeURIComponent(path)}`;
+
+test("the Definition endpoints serve every listed file redacted and no secret", async ({ page }) => {
+  await signInOn(page, "/definition", "Definition");
+
+  const list = await body(page, "/api/dashboard/definition");
+  expectNoSecrets(list, "the file list");
+  const files = (JSON.parse(list) as { files: { path: string }[] }).files.map((f) => f.path);
+  expect(files.length).toBeGreaterThan(30);
+
+  for (const path of files.filter((p) => p !== "policies/stray-link.yaml")) {
+    expectNoSecrets(await body(page, fileUrl(path)), path);
+  }
+
+  const factory = JSON.parse(await body(page, fileUrl("factory.yaml"))) as { content: string };
+  expect(factory.content).toContain("npm test --token [REDACTED]");
+  const agent = JSON.parse(await body(page, fileUrl("agents/implementer/agent.md"))) as { content: string };
+  expect(agent.content).toContain("The deploy key is [REDACTED].");
+
+  // The redaction patterns are the policy's own text: showing them is fine.
+  const policy = JSON.parse(await body(page, fileUrl("policies/redaction.yaml"))) as { content: string };
+  expect(policy.content).toContain("gh[pousr]_[A-Za-z0-9]{20,}");
+  expect(policy.content).toContain("env_values:");
+});
+
+test("the Definition file endpoint serves only files the definition lists, and nothing that links out of it", async ({ page }) => {
+  await signInOn(page, "/definition", "Definition");
+
+  const refused = [
+    "../secrets/dashboard-session-secret",
+    "../github-app/private-key.pem",
+    "/etc/passwd",
+    "agents/../factory.yaml",
+    "agents",
+    "",
+    "policies/stray-link.yaml",
+  ];
+  for (const path of refused) {
+    const r = await page.request.get(fileUrl(path));
+    expect(r.status(), path).toBe(404);
+    expectNoSecrets(await r.text(), path);
+  }
+  expect((await page.request.get("/api/dashboard/definition/file")).status()).toBe(404);
+});
+
+test("the Definition screen shows every file redacted and no secret", async ({ page }) => {
+  await signInOn(page, "/definition", "Definition");
+
+  const files = (JSON.parse(await body(page, "/api/dashboard/definition")) as { files: { path: string }[] }).files.map((f) => f.path);
+  for (const path of files) {
+    await page.goto(`/definition?file=${encodeURIComponent(path)}`);
+    if (path === "policies/stray-link.yaml") await expect(page.getByText("There is no such file in the definition.")).toBeVisible();
+    else await expect(page.getByRole("region", { name: `Contents of ${path}` })).toBeVisible();
+    expectNoSecrets(await page.content(), `the screen of ${path}`);
+  }
+
+  await page.goto("/definition?file=factory.yaml");
+  await expect(page.getByRole("region", { name: "Contents of factory.yaml" })).toContainText("npm test --token [REDACTED]");
+});
+
+test("Settings shows the planted setting redacted and no secret, on the screen and in the endpoint", async ({ page }) => {
+  const bodies: string[] = [];
+  page.on("response", async (r) => {
+    if (r.url().includes("/api/dashboard/settings")) bodies.push(await r.text());
+  });
+  await signInOn(page, "/settings", "Settings");
+  await expect(page.getByRole("region", { name: "Verification" })).toContainText("npm test --token [REDACTED]");
+
+  expect(bodies.length).toBeGreaterThan(0);
+  for (const b of bodies) expectNoSecrets(b, "the settings response");
+  expectNoSecrets(await page.content(), "the Settings screen");
+  const settings = await body(page, "/api/dashboard/settings");
+  expectNoSecrets(settings, "the settings endpoint");
+  expect(JSON.parse(settings).notifications).toEqual({ adapter: "slack", events: ["ESCALATED", "NEEDS_INFO"], configured: true });
 });

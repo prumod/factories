@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { defineConfig, devices } from "@playwright/test";
 
-import { ALLOWED, BASE_URL, DATA_DIR, FACTORY_NAME, LEAKED_TOKEN, OTHER, PORT, SECRET_VALUE } from "./e2e/world";
+import { ALLOWED, BASE_URL, CLIENT_SECRET, DATA_DIR, FACTORY_NAME, GITHUB_APP, LEAKED_TOKEN, OTHER, PORT, SECRET_VALUE, SESSION_SECRET, SLACK_WEBHOOK } from "./e2e/world";
 
 /** The specs that write runs into the suite's database (apps/backend/test/e2e/seed.ts). */
 const SEEDING = ["runs.spec.ts", "run-page.spec.ts", "run-lanes.spec.ts", "run-transcript.spec.ts", "agents.spec.ts", "automations.spec.ts"];
@@ -41,6 +41,11 @@ export default defineConfig({
       FACTORY_DATA_DIR: DATA_DIR,
       CLAUDE_CODE_OAUTH_TOKEN: SECRET_VALUE,
       E2E_LEAKED_TOKEN: LEAKED_TOKEN,
+      E2E_GITHUB_APP_ID: GITHUB_APP.id,
+      E2E_GITHUB_APP_PRIVATE_KEY: GITHUB_APP.privateKey,
+      E2E_CLIENT_SECRET: CLIENT_SECRET,
+      E2E_SESSION_SECRET: SESSION_SECRET,
+      FACTORY_SLACK_WEBHOOK_URL: SLACK_WEBHOOK,
     },
   },
 });
