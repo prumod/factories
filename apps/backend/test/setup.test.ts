@@ -326,6 +326,16 @@ describe("github-app create", () => {
     await expect(fetch(page)).rejects.toThrow();
     await expect(fetch(`${page}created?code=c0de&state=x`)).rejects.toThrow();
   });
+
+  test("only the owner can read the App's files", async () => {
+    const dir = join(w.root, "deploy", "github-app");
+    mkdirSync(dir, { recursive: true, mode: 0o755 });
+    const { exit, page } = await start();
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    for (const f of ["app-id", "private-key.pem", "client-id", "client-secret"]) expect([f, statSync(join(dir, f)).mode & 0o777]).toEqual([f, 0o600]);
+  });
 });
 
 describe("doctor", () => {

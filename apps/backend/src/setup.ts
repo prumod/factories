@@ -455,12 +455,18 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
           });
           const app = (await r.json()) as Json;
           mkdirSync(dir, { recursive: true, mode: 0o700 });
+          chmodSync(dir, 0o700);
           // The old App's installation does not belong to the new App.
           rmSync(join(dir, "installation-id"), { force: true });
-          writeFileSync(join(dir, "app-id"), `${app.id}\n`);
-          writeFileSync(join(dir, "private-key.pem"), String(app.pem));
-          writeFileSync(join(dir, "client-id"), `${app.client_id}\n`);
-          writeFileSync(join(dir, "client-secret"), `${app.client_secret}\n`);
+          const write = (name: string, value: string) => {
+            // Removed first: writeFileSync's mode applies only to a new file.
+            rmSync(join(dir, name), { force: true });
+            writeFileSync(join(dir, name), value, { mode: 0o600 });
+          };
+          write("app-id", `${app.id}\n`);
+          write("private-key.pem", String(app.pem));
+          write("client-id", `${app.client_id}\n`);
+          write("client-secret", `${app.client_secret}\n`);
           writeEnvKey(h, "FACTORY_GITHUB_APP_DIR", dir);
           // One success is all: stop listening, and drop the browser's keep-alive socket once the page is sent.
           server.close(() => done(0));
