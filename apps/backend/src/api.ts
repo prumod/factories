@@ -104,7 +104,7 @@ export function serve(engine: StepApi, stepTokenValue: string, ready: Ready, por
 }
 
 /** Serve a Hono app on host:port; resolves once it listens. */
-export function listen(app: Hono, port: number, host: string): Promise<Server> {
+export function listen(app: Hono<any>, port: number, host: string): Promise<Server> {
   return new Promise((resolve, reject) => {
     const server = honoServe({ fetch: app.fetch, port, hostname: host }, () => {
       server.off("error", reject);

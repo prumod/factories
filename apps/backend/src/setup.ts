@@ -14,14 +14,17 @@
 import { createPrivateKey, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import type { HttpBindings } from "@hono/node-server";
 import { createAppAuth } from "@octokit/auth-app";
+import { Hono, type Context } from "hono";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
 
+import { listen } from "./api.js";
 import * as config from "./config.js";
 import type { Config } from "./config.js";
 import { appCredentialsFromDir, type AppCredentials } from "./github-app.js";
@@ -501,11 +504,13 @@ function storeAppFiles(dir: string, files: Readonly<Record<string, string>>): vo
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+type Ctx = Context<{ Bindings: HttpBindings }>;
+
 /** Answer with a small HTML page; `body` is HTML, so escape what goes into it. */
-function sendPage(res: ServerResponse, status: number, title: string, body: string): void {
-  res
-    .writeHead(status, { "Content-Type": "text/html; charset=utf-8" })
-    .end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head><body style="font-family:system-ui;max-width:40rem;margin:4rem auto">${body}</body></html>`);
+function sendPage(c: Ctx, status: ContentfulStatusCode, title: string, body: string): Response {
+  return c.body(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head><body style="font-family:system-ui;max-width:40rem;margin:4rem auto">${body}</body></html>`, status, {
+    "Content-Type": "text/html; charset=utf-8",
+  });
 }
 
 /**
@@ -539,106 +544,107 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
 
   let exchanging = false;
   return new Promise<number>((done) => {
+    let server: Awaited<ReturnType<typeof listen>>;
     /** End the command after this response: stop listening, and drop the browser's keep-alive socket once it is sent. */
-    const finish = (res: ServerResponse, code: number) => {
+    const finish = (c: Ctx, code: number) => {
       server.close(() => done(code));
-      res.on("finish", () => server.closeAllConnections());
+      c.env.outgoing.on("finish", () => server.closeAllConnections());
     };
-    const server = createServer((req, res) => {
-      const local = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-      // A web page whose DNS name is rebound to 127.0.0.1 reaches this port too, but with its own Host.
-      if (req.headers.host !== new URL(local).host) {
-        res.writeHead(421, { "Content-Type": "text/plain" }).end(`open ${local}/\n`);
-        return;
+    const router = new Hono<{ Bindings: HttpBindings }>();
+    // A web page whose DNS name is rebound to 127.0.0.1 reaches this port too, but with its own Host.
+    router.use(async (c, next) => {
+      const local = `http://127.0.0.1:${c.env.incoming.socket.localPort}`;
+      if (c.req.header("host") !== new URL(local).host) return c.body(`open ${local}/\n`, 421, { "Content-Type": "text/plain" });
+      await next();
+    });
+    router.notFound((c) => c.body(null, 404));
+    router.all("/", (c) => {
+      const local = `http://127.0.0.1:${c.env.incoming.socket.localPort}`;
+      const manifest = {
+        name: a.name ?? cfg.name,
+        url: publicUrl,
+        redirect_url: `${local}/created`,
+        callback_urls: [`${publicUrl}/auth/callback`],
+        // No webhook: the factory polls. GitHub's manifest parameters: hook_attributes needs `url`, and
+        // `active` defaults to true (docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest#github-app-manifest-parameters).
+        hook_attributes: { url: publicUrl, active: false },
+        public: false,
+        default_permissions: REQUIRED_PERMISSIONS,
+        default_events: [],
+      };
+      return sendPage(
+        c,
+        200,
+        "Create GitHub App",
+        `<form method="post" action="${escapeHtml(`${newAppUrl}?state=${state}`)}"><input type="hidden" name="manifest" value="${escapeHtml(JSON.stringify(manifest))}"><button type="submit">Create GitHub App</button></form>`,
+      );
+    });
+    router.all("/created", async (c) => {
+      // Only GitHub's redirect for the form this page sent carries our state (CSRF, docs: "state").
+      const got = Buffer.from(c.req.query("state") ?? "");
+      if (got.length !== state.length || !timingSafeEqual(got, Buffer.from(state))) {
+        return sendPage(c, 400, "Wrong state", "<p>This redirect does not belong to this page. Start again from the page's button.</p>");
       }
-      const url = new URL(req.url ?? "/", local);
-      if (url.pathname === "/") {
-        const manifest = {
-          name: a.name ?? cfg.name,
-          url: publicUrl,
-          redirect_url: `${local}/created`,
-          callback_urls: [`${publicUrl}/auth/callback`],
-          // No webhook: the factory polls. GitHub's manifest parameters: hook_attributes needs `url`, and
-          // `active` defaults to true (docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest#github-app-manifest-parameters).
-          hook_attributes: { url: publicUrl, active: false },
-          public: false,
-          default_permissions: REQUIRED_PERMISSIONS,
-          default_events: [],
-        };
-        sendPage(
-          res,
-          200,
-          "Create GitHub App",
-          `<form method="post" action="${escapeHtml(`${newAppUrl}?state=${state}`)}"><input type="hidden" name="manifest" value="${escapeHtml(JSON.stringify(manifest))}"><button type="submit">Create GitHub App</button></form>`,
-        );
-        return;
+      const code = c.req.query("code") ?? "";
+      if (code === "") {
+        return sendPage(c, 400, "No code", "<p>GitHub's redirect carries a code; this one has none. Start again from the page's button.</p>");
       }
-      if (url.pathname === "/created") {
-        // Only GitHub's redirect for the form this page sent carries our state (CSRF, docs: "state").
-        const got = Buffer.from(url.searchParams.get("state") ?? "");
-        if (got.length !== state.length || !timingSafeEqual(got, Buffer.from(state))) {
-          sendPage(res, 400, "Wrong state", "<p>This redirect does not belong to this page. Start again from the page's button.</p>");
-          return;
-        }
-        const code = url.searchParams.get("code") ?? "";
-        if (code === "") {
-          sendPage(res, 400, "No code", "<p>GitHub's redirect carries a code; this one has none. Start again from the page's button.</p>");
-          return;
-        }
-        if (exchanging) {
-          sendPage(res, 409, "Already in progress", "<p>The App is being created; see the terminal.</p>");
-          return;
-        }
-        exchanging = true;
-        void (async () => {
-          // The code is good for one exchange, within the hour (docs: "complete all three steps within one hour").
-          const r = await h.fetch(`${gh.api}/app-manifests/${encodeURIComponent(code)}/conversions`, {
-            method: "POST",
-            headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
-          });
-          const app = (await r.json().catch(() => ({}))) as Json;
-          if (!r.ok) throw new Error(`GitHub POST /app-manifests/{code}/conversions: ${r.status} ${app.message ?? ""}`.trim());
-          const invalid = [
-            ...(Number.isInteger(app.id) && app.id > 0 ? [] : ["id"]),
-            ...["pem", "client_id", "client_secret", "slug", "html_url"].filter((k) => typeof app[k] !== "string" || app[k] === ""),
-          ];
-          if (invalid.length > 0) throw new Error(`GitHub's answer has no valid ${invalid.join(", ")}; nothing was stored`);
-          // Files may have appeared while the page was open.
-          const late = appDirRefusal(dir, a.force);
-          if (late) throw new Error(late);
-          storeAppFiles(dir, { "app-id": `${app.id}\n`, "private-key.pem": String(app.pem), "client-id": `${app.client_id}\n`, "client-secret": `${app.client_secret}\n` });
-          writeEnvKey(h, "FACTORY_GITHUB_APP_DIR", dir);
-          finish(res, 0);
-          const install = `${app.html_url}/installations/new`;
-          const record = `scripts/setup.sh github-app --key ${join(dir, "private-key.pem")}`;
-          h.out(
-            `Created the GitHub App ${app.slug} (id ${app.id}) and stored its id, key, client id and client secret in ${dir}; FACTORY_GITHUB_APP_DIR is set in deploy/.env.\n` +
-              `Next: install it on ${cfg.targetRepo} only: ${install}\nThen record the installation: ${record}\n`,
-          );
-          sendPage(
-            res,
-            200,
-            "GitHub App created",
-            `<h1>GitHub App created</h1><p>The App's id, key, client id and client secret are stored in <code>${escapeHtml(dir)}</code>.</p>` +
-              `<p>Next: <a href="${escapeHtml(install)}">install the App</a> on <code>${escapeHtml(cfg.targetRepo)}</code> only, then run <code>${escapeHtml(record)}</code>.</p>`,
-          );
-        })().catch((e: Error) => {
-          // One try: a code cannot be exchanged twice, so a failure ends the command.
-          h.err(`setup: ${e.message}\n`);
-          finish(res, 1);
-          sendPage(res, 502, "GitHub App not created", `<p>${escapeHtml(e.message)}</p><p>See the terminal, then run the command again.</p>`);
+      if (exchanging) return sendPage(c, 409, "Already in progress", "<p>The App is being created; see the terminal.</p>");
+      exchanging = true;
+      try {
+        // The code is good for one exchange, within the hour (docs: "complete all three steps within one hour").
+        const r = await h.fetch(`${gh.api}/app-manifests/${encodeURIComponent(code)}/conversions`, {
+          method: "POST",
+          headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
         });
-        return;
+        const app = (await r.json().catch(() => ({}))) as Json;
+        if (!r.ok) throw new Error(`GitHub POST /app-manifests/{code}/conversions: ${r.status} ${app.message ?? ""}`.trim());
+        const invalid = [
+          ...(Number.isInteger(app.id) && app.id > 0 ? [] : ["id"]),
+          ...["pem", "client_id", "client_secret", "slug", "html_url"].filter((k) => typeof app[k] !== "string" || app[k] === ""),
+        ];
+        if (invalid.length > 0) throw new Error(`GitHub's answer has no valid ${invalid.join(", ")}; nothing was stored`);
+        // Files may have appeared while the page was open.
+        const late = appDirRefusal(dir, a.force);
+        if (late) throw new Error(late);
+        storeAppFiles(dir, { "app-id": `${app.id}\n`, "private-key.pem": String(app.pem), "client-id": `${app.client_id}\n`, "client-secret": `${app.client_secret}\n` });
+        writeEnvKey(h, "FACTORY_GITHUB_APP_DIR", dir);
+        finish(c, 0);
+        const install = `${app.html_url}/installations/new`;
+        const record = `scripts/setup.sh github-app --key ${join(dir, "private-key.pem")}`;
+        h.out(
+          `Created the GitHub App ${app.slug} (id ${app.id}) and stored its id, key, client id and client secret in ${dir}; FACTORY_GITHUB_APP_DIR is set in deploy/.env.\n` +
+            `Next: install it on ${cfg.targetRepo} only: ${install}\nThen record the installation: ${record}\n`,
+        );
+        return sendPage(
+          c,
+          200,
+          "GitHub App created",
+          `<h1>GitHub App created</h1><p>The App's id, key, client id and client secret are stored in <code>${escapeHtml(dir)}</code>.</p>` +
+            `<p>Next: <a href="${escapeHtml(install)}">install the App</a> on <code>${escapeHtml(cfg.targetRepo)}</code> only, then run <code>${escapeHtml(record)}</code>.</p>`,
+        );
+      } catch (e) {
+        // One try: a code cannot be exchanged twice, so a failure ends the command.
+        const message = (e as Error).message;
+        h.err(`setup: ${message}\n`);
+        finish(c, 1);
+        return sendPage(c, 502, "GitHub App not created", `<p>${escapeHtml(message)}</p><p>See the terminal, then run the command again.</p>`);
       }
-      res.writeHead(404).end();
     });
-    server.on("error", (e) => {
-      h.err(`setup: cannot serve the local page: ${e.message}\n`);
-      done(1);
-    });
-    server.listen(0, "127.0.0.1", () => {
-      h.out(`Open http://127.0.0.1:${(server.address() as AddressInfo).port}/ in your browser and click "Create GitHub App".\n`);
-    });
+    listen(router, 0, "127.0.0.1").then(
+      (s) => {
+        server = s;
+        s.on("error", (e) => {
+          h.err(`setup: cannot serve the local page: ${e.message}\n`);
+          done(1);
+        });
+        h.out(`Open http://127.0.0.1:${(s.address() as AddressInfo).port}/ in your browser and click "Create GitHub App".\n`);
+      },
+      (e: Error) => {
+        h.err(`setup: cannot serve the local page: ${e.message}\n`);
+        done(1);
+      },
+    );
   });
 }
 
