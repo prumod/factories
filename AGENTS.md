@@ -38,9 +38,8 @@ Workspaces and the rest of the core (paths relative to the repo root):
 | `.agents/skills/` | Skills for agents working on this repo (installed with `npx skills add`, pinned in `skills-lock.json`). Not the factory's own agent skills, which live in `config/skills/` and `config/agents/<name>/skills/`. |
 | `packages/` | Code more than one app uses. `packages/api`: the dashboard API's response types (types only, `index.d.ts`). |
 
-## Dashboard UI: ui-sdk
-
-`apps/browser` builds its components with ui-sdk (`@ui-sdk/react`, `@ui-sdk/core`). Before using ui-sdk, read the `ui-sdk` skill at `.agents/skills/ui-sdk/SKILL.md` (vendored; `skills-lock.json` pins it) and `node_modules/@ui-sdk/react/docs/llms.txt`. To build a new component, also search `node_modules/@ui-sdk/react/docs/core.md` by heading, and read `rendering.md` next to it.
+# ui-sdk
+Before using ui-sdk, follow the ui-sdk skill if it is installed, and read node_modules/@ui-sdk/react/docs/llms.txt. To build a new component, also search node_modules/@ui-sdk/react/docs/core.md by heading, and read rendering.md next to it.
 
 ## Commands
 
