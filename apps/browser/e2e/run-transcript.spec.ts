@@ -275,3 +275,17 @@ test("an opened Read or Write row shows the file's content", async ({ page }) =>
   await tab.getByRole("button", { name: /^Write\b.*docs\/uploads\.md/ }).click();
   await expect(tab.getByRole("region", { name: "Contents of docs/uploads.md" })).toContainText("Empty files are refused.");
 });
+
+test("Markdown in a message cannot run script", async ({ page }) => {
+  const transcript = new Transcript()
+    .say('Plain <b>words</b>.\n\n<img src="x" onerror="window.__pwned = \'img\'">\n\n<script>window.__pwned = "script"</script>\n\n[open me](javascript:window.__pwned=\'link\')')
+    .done("Done.");
+  const id = await implementRun({ transcript: transcript.toString() });
+  const panel = await openTry(page, id, "Transcript");
+  const tab = panel.getByRole("tabpanel", { name: "Transcript" });
+  await expect(tab).toContainText("Plain");
+  await expect(tab.getByText("open me")).toBeVisible();
+  await expect(tab.getByRole("link", { name: "open me" })).toHaveCount(0);
+  await tab.getByText("open me").click();
+  expect(await page.evaluate(() => (window as { __pwned?: string }).__pwned)).toBeUndefined();
+});
