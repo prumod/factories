@@ -380,8 +380,17 @@ describe("doctor", () => {
     w.exec.set("gh label list", { code: 0, stdout: labels, stderr: "" });
   }
 
+  /** Every dashboard setting present (the session secret check runs in Docker; the fake exec succeeds). */
+  function dashboardReady(): void {
+    const dir = join(w.root, "deploy", "github-app");
+    writeFileSync(join(dir, "client-id"), "Iv1.x\n");
+    writeFileSync(join(dir, "client-secret"), "cs\n");
+    writeFileSync(join(w.root, "deploy", ".env"), `FACTORY_PUBLIC_URL=https://factory.example.test\nFACTORY_DASHBOARD_LOGIN=octocat\n`, { flag: "a" });
+  }
+
   test("passes on a prepared machine and prints the start command", async () => {
     ready();
+    dashboardReady();
     expect(await main(["doctor"], w.host)).toBe(0);
     expect(text(w.out)).toContain("docker compose -f deploy/docker-compose.yml up -d --build --wait");
     expect(text(w.out)).not.toContain("✗");
@@ -405,6 +414,19 @@ describe("doctor", () => {
     expect(out).toContain("missing actions: read");
     expect(out).toContain(`✗ GitHub App reaches ${w.host.cfg().targetRepo}`);
     expect(out).toContain("not pulled");
+  });
+
+  test("reports each missing dashboard setting with its next step, without failing the factory's checks", async () => {
+    ready();
+    w.exec.set("docker volume inspect factory_secrets", { code: 1, stdout: "", stderr: "no such volume" });
+    expect(await main(["doctor"], w.host)).toBe(0);
+    const lines = text(w.out).split("\n");
+    const line = (name: string) => lines.find((l) => l.startsWith(`✗ ${name}`)) ?? `no ✗ line for ${name}`;
+    expect(line("Dashboard client id")).toContain("scripts/setup.sh github-app create");
+    expect(line("Dashboard client secret")).toContain("client-secret");
+    expect(line("Dashboard public URL")).toContain("FACTORY_PUBLIC_URL=");
+    expect(line("Dashboard session secret")).toContain("docker compose -f deploy/docker-compose.yml up -d --build --wait");
+    expect(line("Dashboard allowed login")).toContain("FACTORY_DASHBOARD_LOGIN=");
   });
 
   test("flags ANTHROPIC_API_KEY", async () => {

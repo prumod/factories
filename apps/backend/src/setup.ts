@@ -317,9 +317,44 @@ export async function runChecks(h: Host): Promise<Check[]> {
   return out;
 }
 
+/** The compose project's secrets volume (deploy/docker-compose.yml: project `factory`, volume `secrets`). */
+const SECRETS_VOLUME = "factory_secrets";
+
+/**
+ * The dashboard's settings (dashboard.ts, dashboardFromDeployment). The dashboard is optional: these never
+ * fail doctor, and each missing one names its own next step.
+ */
+export async function dashboardChecks(h: Host): Promise<Check[]> {
+  const out: Check[] = [];
+  const add = (name: string, ok: boolean, detail: string, fix: string) => out.push({ name, ok, detail, fix });
+  const env = parseEnvFile(readEnvFile(h));
+  const setting = (key: string) => (h.env[key] || env.get(key) || "").trim();
+  const appDir = env.get("FACTORY_GITHUB_APP_DIR") || paths(h).appDir;
+  const file = (name: string) => existsSync(join(appDir, name)) && readFileSync(join(appDir, name), "utf-8").trim() !== "";
+
+  add("Dashboard client id", file("client-id"), file("client-id") ? join(appDir, "client-id") : "not set", `scripts/setup.sh github-app create (a new App), or write the App's Client ID into ${join(appDir, "client-id")}`);
+  add("Dashboard client secret", file("client-secret"), file("client-secret") ? join(appDir, "client-secret") : "not set", `scripts/setup.sh github-app create (a new App), or generate a client secret on the App's settings page and write it into ${join(appDir, "client-secret")}`);
+  const publicUrl = setting("FACTORY_PUBLIC_URL");
+  add("Dashboard public URL", URL.canParse(publicUrl), publicUrl || "not set", "set FACTORY_PUBLIC_URL=https://<dashboard hostname> in deploy/.env (docs/running.md, Dashboard)");
+  const login = setting("FACTORY_DASHBOARD_LOGIN");
+  add("Dashboard allowed login", login !== "", login || "not set", "set FACTORY_DASHBOARD_LOGIN=<your GitHub login> in deploy/.env");
+  // The init service generates the secret into the secrets volume on start. Inspect first: `docker run -v`
+  // would create a missing volume.
+  const start = "start the stack, whose init service generates it: docker compose -f deploy/docker-compose.yml up -d --build --wait";
+  if ((await h.exec("docker", ["volume", "inspect", SECRETS_VOLUME])).code !== 0) add("Dashboard session secret", false, `no ${SECRETS_VOLUME} volume yet`, start);
+  else {
+    const r = await h.exec("docker", ["run", "--rm", "--network", "none", "-v", `${SECRETS_VOLUME}:/s:ro`, "--entrypoint", "sh", "factory:local", "-c", '[ "$(tr -d "[:space:]" < /s/dashboard-session-secret | wc -c)" -ge 32 ]']);
+    add("Dashboard session secret", r.code === 0, r.code === 0 ? `${SECRETS_VOLUME}/dashboard-session-secret` : "missing or shorter than 32 characters", start);
+  }
+  return out;
+}
+
 export async function cmdDoctor(h: Host): Promise<number> {
+  const line = (c: Check) => `${c.ok ? "✓" : "✗"} ${c.name}${c.detail ? ` — ${c.detail}` : ""}`;
   const checks = await runChecks(h);
-  for (const c of checks) h.out(`${c.ok ? "✓" : "✗"} ${c.name}${c.detail ? ` — ${c.detail}` : ""}\n`);
+  for (const c of checks) h.out(`${line(c)}\n`);
+  h.out("\nDashboard (optional; it stays off until every setting is present):\n");
+  for (const c of await dashboardChecks(h)) h.out(`${line(c)}${c.ok ? "" : ` → ${c.fix}`}\n`);
   const bad = checks.filter((c) => !c.ok);
   if (bad.length === 0) {
     h.out(`\nReady. Start the factory:\n  docker compose -f deploy/docker-compose.yml up -d --build --wait\n`);
