@@ -1,6 +1,7 @@
 /** The host setup commands (src/setup.ts), with fakes for the shell, GitHub and the terminal. */
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
@@ -267,6 +268,28 @@ describe("github-app create", () => {
     expect(parseEnvFile(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).get("FACTORY_GITHUB_APP_DIR")).toBe(dir);
   });
 
+  test("uses the App directory deploy/.env names, and refuses to replace an App there", async () => {
+    const custom = join(w.root, "elsewhere", "app");
+    writeFileSync(join(w.root, "deploy", ".env"), `FACTORY_PUBLIC_URL=${PUBLIC}\nFACTORY_GITHUB_APP_DIR=${custom}\n`);
+    const { exit, page } = await start();
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+    expect(readFileSync(join(custom, "client-id"), "utf-8")).toBe("Iv1.clientid\n");
+    expect(existsSync(join(w.root, "deploy", "github-app"))).toBe(false);
+    expect(parseEnvFile(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).get("FACTORY_GITHUB_APP_DIR")).toBe(custom);
+    expect(await main(["github-app", "create"], w.host)).toBe(1);
+    expect(text(w.err)).toContain("--force");
+  });
+
+  test("when GitHub's answer lacks a credential, writes nothing and exits 1", async () => {
+    gh.on("POST", /^\/app-manifests\/c0de\/conversions$/, (_r, res) => json(res, 201, { ...CONVERSION, client_secret: undefined }));
+    const { exit, page } = await start();
+    expect((await clickCreate(page)).status).toBe(502);
+    expect(await exit).toBe(1);
+    expect(text(w.err)).toContain("client_secret");
+    expect(existsSync(join(w.root, "deploy", "github-app"))).toBe(false);
+  });
+
   test("asks GitHub, on the target repo's organization, for an App with the factory's permissions, the dashboard callback and no webhook", async () => {
     const { exit, page } = await start("--name", "Acme factory");
     await clickCreate(page);
@@ -315,6 +338,24 @@ describe("github-app create", () => {
     // 127.0.0.2 too, one bound to 127.0.0.1 does not.
     const elsewhere = page.replace("127.0.0.1", "127.0.0.2");
     await expect(fetch(elsewhere)).rejects.toMatchObject({ cause: { code: "ECONNREFUSED" } });
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+  });
+
+  test("answers only requests addressed to 127.0.0.1, so a rebound DNS name cannot read the page's state", async () => {
+    const { exit, page } = await start();
+    const port = Number(new URL(page).port);
+    const body = await new Promise<{ status: number; text: string }>((done, fail) => {
+      const req = httpRequest({ host: "127.0.0.1", port, path: "/", headers: { Host: `evil.example:${port}` } }, (res) => {
+        let text = "";
+        res.on("data", (c) => (text += c));
+        res.on("end", () => done({ status: res.statusCode!, text }));
+      });
+      req.on("error", fail);
+      req.end();
+    });
+    expect(body.status).toBe(421);
+    expect(body.text).not.toContain("state=");
     await clickCreate(page);
     expect(await exit).toBe(0);
   });
@@ -435,6 +476,17 @@ describe("doctor", () => {
     unlinkSync(join(dir, "installation-id"));
     expect(await main(["doctor"], w.host)).toBe(1);
     expect(text(w.out)).toContain(`Next: GitHub App files → install the App on ${w.host.cfg().targetRepo}, then scripts/setup.sh github-app --key ${join(dir, "private-key.pem")}`);
+  });
+
+  test("tells a missing session secret from a Docker failure", async () => {
+    ready();
+    w.exec.set("docker run --rm --network none -v factory_secrets", { code: 1, stdout: "", stderr: "" });
+    await main(["doctor"], w.host);
+    expect(text(w.out)).toContain("✗ Dashboard session secret — missing or shorter than 32 characters");
+    w.out.length = 0;
+    w.exec.set("docker run --rm --network none -v factory_secrets", { code: 125, stdout: "", stderr: "Unable to find image 'factory:local' locally\n" });
+    await main(["doctor"], w.host);
+    expect(text(w.out)).toContain("✗ Dashboard session secret — cannot tell: Unable to find image 'factory:local' locally");
   });
 
   test("flags ANTHROPIC_API_KEY", async () => {

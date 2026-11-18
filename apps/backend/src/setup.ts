@@ -14,7 +14,7 @@
 import { createPrivateKey, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -172,6 +172,14 @@ function readEnvFile(h: Host): string {
   return existsSync(p) ? readFileSync(p, "utf-8") : "";
 }
 
+/**
+ * The GitHub App settings directory: FACTORY_GITHUB_APP_DIR from the environment or deploy/.env (compose
+ * reads both, the environment first), else deploy/github-app/.
+ */
+function appDirOf(h: Host): string {
+  return h.env.FACTORY_GITHUB_APP_DIR || parseEnvFile(readEnvFile(h)).get("FACTORY_GITHUB_APP_DIR") || paths(h).appDir;
+}
+
 function writeEnvKey(h: Host, key: string, value: string): void {
   const p = paths(h).env;
   mkdirSync(dirname(p), { recursive: true });
@@ -277,7 +285,7 @@ export async function runChecks(h: Host): Promise<Check[]> {
   add("Claude token in deploy/.env", (env.get("CLAUDE_CODE_OAUTH_TOKEN") ?? "") !== "", existsSync(p.env) ? "deploy/.env" : "deploy/.env is missing", "run `claude setup-token`, then scripts/setup.sh env");
   add("FACTORY_GITHUB_APP_DIR in deploy/.env", (env.get("FACTORY_GITHUB_APP_DIR") ?? "") !== "", env.get("FACTORY_GITHUB_APP_DIR") ?? "not set", "scripts/setup.sh github-app --key PATH");
 
-  const appDir = env.get("FACTORY_GITHUB_APP_DIR") || p.appDir;
+  const appDir = appDirOf(h);
   let creds: AppCredentials | null = null;
   try {
     creds = appCredentialsFromDir(appDir);
@@ -339,11 +347,14 @@ export async function dashboardChecks(h: Host): Promise<Check[]> {
   const add = (name: string, ok: boolean, detail: string, fix: string) => out.push({ name, ok, detail, fix });
   const env = parseEnvFile(readEnvFile(h));
   const setting = (key: string) => (h.env[key] || env.get(key) || "").trim();
-  const appDir = env.get("FACTORY_GITHUB_APP_DIR") || paths(h).appDir;
-  const file = (name: string) => existsSync(join(appDir, name)) && readFileSync(join(appDir, name), "utf-8").trim() !== "";
-
-  add("Dashboard client id", file("client-id"), file("client-id") ? join(appDir, "client-id") : "not set", `scripts/setup.sh github-app create (a new App), or write the App's Client ID into ${join(appDir, "client-id")}`);
-  add("Dashboard client secret", file("client-secret"), file("client-secret") ? join(appDir, "client-secret") : "not set", `scripts/setup.sh github-app create (a new App), or generate a client secret on the App's settings page and write it into ${join(appDir, "client-secret")}`);
+  const appDir = appDirOf(h);
+  const appFile = (name: string, label: string, how: string) => {
+    const path = join(appDir, name);
+    const ok = existsSync(path) && readFileSync(path, "utf-8").trim() !== "";
+    add(label, ok, ok ? path : "not set", `scripts/setup.sh github-app create (a new App), or ${how} ${path}`);
+  };
+  appFile("client-id", "Dashboard client id", "write the App's Client ID into");
+  appFile("client-secret", "Dashboard client secret", "generate a client secret on the App's settings page and write it into");
   const publicUrl = setting("FACTORY_PUBLIC_URL");
   add("Dashboard public URL", URL.canParse(publicUrl), publicUrl || "not set", "set FACTORY_PUBLIC_URL=https://<dashboard hostname> in deploy/.env (docs/running.md, Dashboard)");
   const login = setting("FACTORY_DASHBOARD_LOGIN");
@@ -354,7 +365,9 @@ export async function dashboardChecks(h: Host): Promise<Check[]> {
   if ((await h.exec("docker", ["volume", "inspect", SECRETS_VOLUME])).code !== 0) add("Dashboard session secret", false, `no ${SECRETS_VOLUME} volume yet`, start);
   else {
     const r = await h.exec("docker", ["run", "--rm", "--network", "none", "-v", `${SECRETS_VOLUME}:/s:ro`, "--entrypoint", "sh", "factory:local", "-c", '[ "$(tr -d "[:space:]" < /s/dashboard-session-secret | wc -c)" -ge 32 ]']);
-    add("Dashboard session secret", r.code === 0, r.code === 0 ? `${SECRETS_VOLUME}/dashboard-session-secret` : "missing or shorter than 32 characters", start);
+    // Exit 1 is the test's answer; any other failure is Docker's (125: no factory:local image, for one).
+    const detail = r.code === 0 ? `${SECRETS_VOLUME}/dashboard-session-secret` : r.code === 1 ? "missing or shorter than 32 characters" : `cannot tell: ${r.stderr.trim().split("\n")[0] ?? ""}`;
+    add("Dashboard session secret", r.code === 0, detail, start);
   }
   return out;
 }
@@ -410,7 +423,7 @@ export async function cmdGithubApp(h: Host, a: Extract<SetupCommand, { cmd: "git
     return 1;
   }
   const ids = a.appId !== null && a.installationId !== null ? { appId: a.appId, installationId: a.installationId } : await discover(h, pem);
-  const dir = paths(h).appDir;
+  const dir = appDirOf(h);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   writeFileSync(join(dir, "app-id"), `${ids.appId}\n`, { mode: 0o600 });
@@ -440,8 +453,12 @@ const APP_FILES = ["app-id", "installation-id", "private-key.pem", "client-id", 
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-const page = (title: string, body: string) =>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head><body style="font-family:system-ui;max-width:40rem;margin:4rem auto">${body}</body></html>`;
+/** Answer with a small HTML page; `body` is HTML, so escape what goes into it. */
+function sendPage(res: ServerResponse, status: number, title: string, body: string): void {
+  res
+    .writeHead(status, { "Content-Type": "text/html; charset=utf-8" })
+    .end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head><body style="font-family:system-ui;max-width:40rem;margin:4rem auto">${body}</body></html>`);
+}
 
 /**
  * GitHub's App manifest flow (docs.github.com, "Registering a GitHub App from a manifest"): a local page posts
@@ -449,7 +466,7 @@ const page = (title: string, body: string) =>
  * id, key and OAuth client.
  */
 export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd: "github-app create" }>): Promise<number> {
-  const dir = paths(h).appDir;
+  const dir = appDirOf(h);
   const existing = APP_FILES.filter((f) => existsSync(join(dir, f)));
   if (existing.length > 0 && !a.force) {
     h.err(`setup: ${dir} already holds a GitHub App (${existing.join(", ")}); run again with --force to replace it\n`);
@@ -473,9 +490,19 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
 
   let exchanging = false;
   return new Promise<number>((done) => {
+    /** End the command after this response: stop listening, and drop the browser's keep-alive socket once it is sent. */
+    const finish = (res: ServerResponse, code: number) => {
+      server.close(() => done(code));
+      res.on("finish", () => server.closeAllConnections());
+    };
     const server = createServer((req, res) => {
-      const url = new URL(req.url ?? "/", "http://127.0.0.1");
       const local = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      // A web page whose DNS name is rebound to 127.0.0.1 reaches this port too, but with its own Host.
+      if (req.headers.host !== new URL(local).host) {
+        res.writeHead(421, { "Content-Type": "text/plain" }).end(`open ${local}/\n`);
+        return;
+      }
+      const url = new URL(req.url ?? "/", local);
       if (url.pathname === "/") {
         const manifest = {
           name: a.name ?? cfg.name,
@@ -486,11 +513,11 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
           default_permissions: REQUIRED_PERMISSIONS,
           default_events: [],
         };
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(
-          page(
-            "Create GitHub App",
-            `<form method="post" action="${escapeHtml(`${newAppUrl}?state=${state}`)}"><input type="hidden" name="manifest" value="${escapeHtml(JSON.stringify(manifest))}"><button type="submit">Create GitHub App</button></form>`,
-          ),
+        sendPage(
+          res,
+          200,
+          "Create GitHub App",
+          `<form method="post" action="${escapeHtml(`${newAppUrl}?state=${state}`)}"><input type="hidden" name="manifest" value="${escapeHtml(JSON.stringify(manifest))}"><button type="submit">Create GitHub App</button></form>`,
         );
         return;
       }
@@ -498,11 +525,11 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
         // Only GitHub's redirect for the form this page sent carries our state (CSRF, docs: "state").
         const got = Buffer.from(url.searchParams.get("state") ?? "");
         if (got.length !== state.length || !timingSafeEqual(got, Buffer.from(state))) {
-          res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" }).end(page("Wrong state", "<p>This redirect does not belong to this page. Start again from the page's button.</p>"));
+          sendPage(res, 400, "Wrong state", "<p>This redirect does not belong to this page. Start again from the page's button.</p>");
           return;
         }
         if (exchanging) {
-          res.writeHead(409, { "Content-Type": "text/html; charset=utf-8" }).end(page("Already in progress", "<p>The App is being created; see the terminal.</p>"));
+          sendPage(res, 409, "Already in progress", "<p>The App is being created; see the terminal.</p>");
           return;
         }
         exchanging = true;
@@ -514,6 +541,8 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
           });
           const app = (await r.json().catch(() => ({}))) as Json;
           if (!r.ok) throw new Error(`GitHub POST /app-manifests/{code}/conversions: ${r.status} ${app.message ?? ""}`.trim());
+          const lacking = ["id", "pem", "client_id", "client_secret"].filter((k) => typeof app[k] !== "string" && typeof app[k] !== "number");
+          if (lacking.length > 0) throw new Error(`GitHub's answer lacks ${lacking.join(", ")}; nothing was stored`);
           mkdirSync(dir, { recursive: true, mode: 0o700 });
           chmodSync(dir, 0o700);
           // The old App's installation does not belong to the new App.
@@ -528,34 +557,33 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
           write("client-id", `${app.client_id}\n`);
           write("client-secret", `${app.client_secret}\n`);
           writeEnvKey(h, "FACTORY_GITHUB_APP_DIR", dir);
-          // One success is all: stop listening, and drop the browser's keep-alive socket once the page is sent.
-          server.close(() => done(0));
-          res.on("finish", () => server.closeAllConnections());
+          finish(res, 0);
           const install = `${app.html_url}/installations/new`;
           const record = `scripts/setup.sh github-app --key ${join(dir, "private-key.pem")}`;
           h.out(
             `Created the GitHub App ${app.slug} (id ${app.id}) and stored its id, key, client id and client secret in ${dir}; FACTORY_GITHUB_APP_DIR is set in deploy/.env.\n` +
               `Next: install it on ${cfg.targetRepo} only: ${install}\nThen record the installation: ${record}\n`,
           );
-          res
-            .writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
-            .end(
-              page(
-                "GitHub App created",
-                `<h1>GitHub App created</h1><p>The App's id, key, client id and client secret are stored in <code>${escapeHtml(dir)}</code>.</p>` +
-                  `<p>Next: <a href="${escapeHtml(install)}">install the App</a> on <code>${escapeHtml(cfg.targetRepo)}</code> only, then run <code>${escapeHtml(record)}</code>.</p>`,
-              ),
-            );
+          sendPage(
+            res,
+            200,
+            "GitHub App created",
+            `<h1>GitHub App created</h1><p>The App's id, key, client id and client secret are stored in <code>${escapeHtml(dir)}</code>.</p>` +
+              `<p>Next: <a href="${escapeHtml(install)}">install the App</a> on <code>${escapeHtml(cfg.targetRepo)}</code> only, then run <code>${escapeHtml(record)}</code>.</p>`,
+          );
         })().catch((e: Error) => {
           // One try: a code cannot be exchanged twice, so a failure ends the command.
           h.err(`setup: ${e.message}\n`);
-          server.close(() => done(1));
-          res.on("finish", () => server.closeAllConnections());
-          res.writeHead(502, { "Content-Type": "text/html; charset=utf-8" }).end(page("GitHub App not created", `<p>${escapeHtml(e.message)}</p><p>See the terminal, then run the command again.</p>`));
+          finish(res, 1);
+          sendPage(res, 502, "GitHub App not created", `<p>${escapeHtml(e.message)}</p><p>See the terminal, then run the command again.</p>`);
         });
         return;
       }
       res.writeHead(404).end();
+    });
+    server.on("error", (e) => {
+      h.err(`setup: cannot serve the local page: ${e.message}\n`);
+      done(1);
     });
     server.listen(0, "127.0.0.1", () => {
       h.out(`Open http://127.0.0.1:${(server.address() as AddressInfo).port}/ in your browser and click "Create GitHub App".\n`);
