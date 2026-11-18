@@ -1,4 +1,3 @@
-/** The try panel's Transcript tab: the agent's messages as Markdown and one collapsible row per tool call. */
 import { parseDiffFromFile } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
@@ -12,8 +11,8 @@ import { isObject, repoPath, startsSubagent, storedLines, subagentName, text as 
 import { cn } from "@/lib/utils";
 
 const firstLine = (s: string) => s.split("\n", 1)[0]!;
+// Streamdown draws bold as a styled span; screen readers should hear it as strong text.
 
-/** Streamdown draws bold as a styled span; screen readers should hear it as strong text. */
 const MARKDOWN_COMPONENTS: Components = { strong: ({ children }) => <strong className="font-semibold">{children}</strong> };
 
 function Markdown({ text }: { text: string }) {
@@ -44,13 +43,11 @@ interface Replacement {
   replace_all: boolean;
 }
 
-/** An Edit's one replacement, or a MultiEdit's replacements in order. */
 function replacements(call: ToolCall): Replacement[] {
   const one = (r: Record<string, unknown>): Replacement => ({ old_string: str(r.old_string), new_string: str(r.new_string), replace_all: r.replace_all === true });
   return Array.isArray(call.input.edits) ? call.input.edits.filter(isObject).map(one) : [one(call.input)];
 }
 
-/** The file before and after: the whole file when Claude Code recorded it, else the replaced text alone. */
 function editedFile(call: ToolCall): { before: string; after: string } {
   const edits = replacements(call);
   const original = call.result?.output?.originalFile;
@@ -85,7 +82,6 @@ function EditDiff({ call }: { call: ToolCall }) {
   );
 }
 
-/** What the subagent did, in order, then the report it gave back. */
 function SubagentActivity({ call }: { call: ToolCall }) {
   return (
     <div className="space-y-3">
@@ -101,10 +97,9 @@ function SubagentActivity({ call }: { call: ToolCall }) {
   );
 }
 
-/** Read prefixes each line with its number for the model ("     1\t"); the file itself has none. */
+// Read prefixes each line with its number for the model; the file itself has none.
 const withoutLineNumbers = (text: string) => text.replace(/^ *\d+(\t|→)/gm, "");
 
-/** The file a Read returned or a Write wrote. */
 function fileContents(call: ToolCall): string {
   if (call.name === "Write") return str(call.input.content);
   const file = call.result?.output?.file;
@@ -117,7 +112,6 @@ function language(path: string): BundledLanguage | null {
   return ext in bundledLanguages ? (ext as BundledLanguage) : null;
 }
 
-/** Code highlighted with Shiki once its grammar has loaded; plain text until then, and for unknown languages. */
 function Code({ path, code }: { path: string; code: string }) {
   const [html, setHtml] = useState<string | null>(null);
   useEffect(() => {
@@ -184,7 +178,6 @@ function MessageItem({ message }: { message: Message }) {
   );
 }
 
-/** The closing result line: how Claude Code's run ended. */
 function FinishItem({ finish }: { finish: Finish }) {
   const parts = [
     `${finish.isError ? "Ended with an error" : "Finished"}: ${finish.subtype}`,
@@ -211,7 +204,6 @@ export function TranscriptEvents({ events }: { events: TranscriptEvent[] }) {
   );
 }
 
-/** The Raw tab: every stored line as Claude Code wrote it (after redaction), numbered. */
 export function RawLines({ text }: { text: string }) {
   return (
     <ol aria-label="Stored lines" className="max-h-[36rem] list-decimal overflow-auto rounded-md border bg-muted/40 py-2 pr-3 pl-12 font-mono text-xs marker:text-muted-foreground">

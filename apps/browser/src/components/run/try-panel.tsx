@@ -85,7 +85,6 @@ function Summary({ selected, now }: { selected: SelectedTry; now: number }) {
   );
 }
 
-/** What a tab shows while the transcript loads, failed to load, or does not exist. */
 function TranscriptState({ query, ended }: { query: ReturnType<typeof useTranscript>; ended: boolean }) {
   const say = (text: string) => <p className="py-6 text-center text-sm text-muted-foreground">{text}</p>;
   if (query.error && !query.data) return say("The transcript could not be loaded. Retrying…");

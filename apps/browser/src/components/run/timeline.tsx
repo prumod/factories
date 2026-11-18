@@ -95,7 +95,6 @@ function LaneLabel({ title, code, className }: { title: string; code: string; cl
   );
 }
 
-/** Where a stretch of time from `from` to `to` (null: up to now) sits on the axis, in percent. */
 function useSpan(from: string, to: string | null) {
   const { axis, now } = useTimeline();
   const start = Date.parse(from);
@@ -104,7 +103,6 @@ function useSpan(from: string, to: string | null) {
   return { start, end, left, width: axis.x(end) - left };
 }
 
-/** One tick per tool call over a bar from `from` to `to`, at `at(call)` (0 to 1) along it. */
 function Ticks({ name, from, to, calls, at }: { name: string; from: string; to: string | null; calls: ToolCall[]; at: (call: ToolCall) => number }) {
   const { left, width } = useSpan(from, to);
   if (calls.length === 0) return null;
@@ -122,7 +120,6 @@ function Ticks({ name, from, to, calls, at }: { name: string; from: string; to: 
   );
 }
 
-/** The ticks of the calls a try's agent made itself; its subagents' calls tick on their own lanes. */
 function ToolTicks({ name, t }: { name: string; t: AgentTry }) {
   const { runId } = useTimeline();
   const { normalised: n } = useTranscript(runId, t);
@@ -209,13 +206,11 @@ function Bar({
   );
 }
 
-/** A subagent's run inside a try: from where its call stands in the try's transcript, for the length Claude Code recorded, else up to its answer. */
 interface SubagentRun {
   call: ToolCall;
   tryId: string;
   from: string;
   to: string;
-  /** Where line `line` of the transcript stands along the subagent's bar, from 0 to 1. */
   at: (line: number) => number;
 }
 
@@ -234,7 +229,6 @@ function subagentRuns(t: AgentTry, n: Normalised | null | undefined, now: number
     });
 }
 
-/** One sub-lane per subagent the agent started, under the agent's own lane, oldest first. */
 function SubagentLanes({ lane, onSelect }: { lane: AgentLane; onSelect: (id: string) => void }) {
   const { runId, now } = useTimeline();
   const transcripts = useQueries({ queries: lane.tries.map((t) => transcriptQuery(runId, t)) });

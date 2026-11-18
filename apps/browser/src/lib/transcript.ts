@@ -1,29 +1,15 @@
-/**
- * The transcript normaliser: Claude Code `stream-json` lines (as a try stored them) to the ordered
- * events the Transcript tab, the timeline's tool ticks and the subagent lanes read.
- *
- * - An assistant turn arrives as one line per content block; blocks of one turn share `message.id`.
- * - A tool's result arrives in a user line, paired with its call by `tool_use_id`.
- * - What a subagent did carries `parent_tool_use_id`: the call (Task, Agent) that started it.
- * - A `result` line closes the run.
- * Lines that are not JSON, or of a kind not listed here, are skipped; the Raw tab still shows them.
- */
 type Json = Record<string, unknown>;
 
 export interface Message {
   kind: "message";
   id: string;
-  /** Markdown. */
   text: string;
-  /** Index of the line it starts on. */
   line: number;
 }
 
 export interface ToolResult {
-  /** What the tool told the model. */
   text: string;
   isError: boolean;
-  /** Claude Code's structured output (`tool_use_result`), shaped per tool; absent from older transcripts. */
   output: Json | null;
   line: number;
 }
@@ -33,19 +19,14 @@ export interface ToolCall {
   id: string;
   name: string;
   input: Json;
-  /** Null when the transcript ends before the tool answered. */
   result: ToolResult | null;
-  /** How long the call took, when the transcript records it. */
   durationMs: number | null;
   line: number;
-  /** What a subagent started by this call did, in order. Empty for every other tool. */
   activity: TranscriptEvent[];
 }
 
-/** The closing `result` line. */
 export interface Finish {
   kind: "finish";
-  /** success, error_max_turns, error_during_execution... */
   subtype: string;
   isError: boolean;
   turns: number | null;
@@ -58,13 +39,11 @@ export type TranscriptEvent = Message | ToolCall | Finish;
 
 export interface Normalised {
   events: TranscriptEvent[];
-  /** Every stored line, parsed or not: positions on the timeline are fractions of it. */
   lineCount: number;
 }
 
 export const isObject = (v: unknown): v is Json => v !== null && typeof v === "object" && !Array.isArray(v);
 const str = (v: unknown) => (typeof v === "string" ? v : null);
-/** A string field of a tool's input or output, or "". */
 export const text = (v: unknown) => (typeof v === "string" ? v : "");
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
@@ -88,12 +67,10 @@ export function normalise(stored: string): Normalised {
   const top: TranscriptEvent[] = [];
   const calls = new Map<string, ToolCall>();
   const messages = new Map<string, Message>();
-  /** Where a line's events go: under the subagent call it names, else the top level. */
   const container = (line: Json) => {
     const parent = str(line.parent_tool_use_id);
     return (parent && calls.get(parent)?.activity) || top;
   };
-  /** When each line happened, for lines that record it. */
   const times = new Map<number, number>();
 
   lines.forEach((raw, i) => {
@@ -148,12 +125,11 @@ export function normalise(stored: string): Normalised {
   return { events: top, lineCount: lines.length };
 }
 
-/** Where the agent's repository sits in its sandbox (claude.ts runs Claude Code there): paths are shown relative to it. */
+// Where claude.ts runs Claude Code: paths are shown relative to the repository there.
 const REPO = "/workspace/repo/";
 export const repoPath = (p: string) => (p.startsWith(REPO) ? p.slice(REPO.length) : p);
 const firstLine = (s: string) => s.split("\n", 1)[0]!;
 
-/** What a call did, in one line: its command, file, pattern or description. */
 export function toolSummary(call: Pick<ToolCall, "input">): string {
   const { input } = call;
   const path = text(input.file_path) || text(input.notebook_path) || text(input.path);
@@ -161,22 +137,15 @@ export function toolSummary(call: Pick<ToolCall, "input">): string {
   return firstLine(summary || text(Object.values(input).find((v) => typeof v === "string")));
 }
 
-/**
- * Where line `line` stands in the transcript, from 0 (first line) to 1 (last). Assistant lines carry
- * no time, so the timeline places a call by its line.
- */
+// Assistant lines carry no time, so the timeline places a call by its line.
 export const position = (n: Normalised, line: number) => line / Math.max(n.lineCount - 1, 1);
 
-/** Tools that start a subagent. */
 const SUBAGENT_TOOLS = new Set(["Task", "Agent"]);
 
-/** A call that started a subagent: what the subagent did is its `activity`. */
 export const startsSubagent = (call: ToolCall) => SUBAGENT_TOOLS.has(call.name) || call.activity.length > 0;
 
-/** The subagent's kind, as the call named it (Explore, general-purpose...). */
 export const subagentType = (call: ToolCall) => text(call.input.subagent_type) || "subagent";
 
-/** "Explore subagent: Find upload callers" */
 export function subagentName(call: ToolCall): string {
   const description = text(call.input.description);
   return `${subagentType(call)} subagent${description ? `: ${description}` : ""}`;
