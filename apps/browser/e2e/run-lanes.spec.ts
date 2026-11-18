@@ -178,6 +178,8 @@ test("a phase without agent work has nothing to expand", async ({ page }) => {
   const id = await seed.add(fixLoopRun(ago(2 * HOUR)));
   await openRun(page, id);
   // OPEN_PR has no agent, RECEIVED no step.
+  await expect(phase(page, "Open PR")).toBeVisible();
+  await expect(phase(page, "Queued")).toBeVisible();
   await expect(expand(page, "Open PR")).toHaveCount(0);
   await expect(expand(page, "Queued")).toHaveCount(0);
 });
