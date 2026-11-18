@@ -132,8 +132,7 @@ export function dashboardFromDeployment(cfg: Config, dep: Deployment): Dashboard
   if (missing.length > 0) return { missing };
   // The dashboard's own secrets are redacted wherever the definition's text is shown, even though no policy lists them.
   const privateKey = readTrimmed(join(appDir, "private-key.pem"));
-  const keyLines = privateKey?.split("\n").filter((line) => line.length >= 16 && !line.startsWith("-----")) ?? [];
-  const redactor = new Redactor(cfg.definitionPath(REDACTION_POLICY), [...(privateKey ? [privateKey] : []), ...keyLines, clientSecret!, sessionSecret!]);
+  const redactor = new Redactor(cfg.definitionPath(REDACTION_POLICY), [...(privateKey ? [privateKey] : []), clientSecret!, sessionSecret!]);
   return {
     factoryName: cfg.name,
     publicUrl: new URL(baseUrl("FACTORY_PUBLIC_URL", publicUrl!)).origin,
