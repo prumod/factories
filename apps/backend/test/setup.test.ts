@@ -2,12 +2,13 @@
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import * as config from "../src/config.js";
 import { main, missingPermissions, parseArgs, parseEnvFile, requiredImages, upsertEnv, UsageError, type ExecResult, type Host } from "../src/setup.js";
 import { tmp } from "./fakes.js";
 import { DEF } from "./helpers.js";
+import { HttpFake, json } from "./httpfake.js";
 
 const KEY = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }).toString();
 const GRANTED = { actions: "read", checks: "read", contents: "write", issues: "write", pull_requests: "write", metadata: "read" };
@@ -206,6 +207,64 @@ describe("github-app", () => {
     delete (w.github.permissions as Record<string, string>).actions;
     expect(await main(["github-app", "--key", keyFile(), "--app-id", "42", "--installation-id", "7"], w.host)).toBe(1);
     expect(text(w.out)).toContain("missing actions: read");
+  });
+});
+
+describe("github-app create", () => {
+  const PUBLIC = "https://factory.example.test";
+  const CONVERSION = { id: 314, slug: "my-factory", html_url: "https://github.example/apps/my-factory", client_id: "Iv1.clientid", client_secret: "cs_very_secret", webhook_secret: null, pem: KEY };
+  let gh: HttpFake;
+  /** The manifests GitHub received, and the owner each was posted for. */
+  let posted: { owner: string | null; manifest: Json }[];
+  type Json = Record<string, any>;
+
+  beforeEach(async () => {
+    posted = [];
+    // GitHub's side of the manifest flow: the "new App" form and the code conversion.
+    gh = await new HttpFake()
+      .on("GET", /^\/users\/[^/]+$/, (_r, res) => json(res, 200, { type: "Organization" }))
+      .on("POST", /\/settings\/apps\/new$/, (r, res) => {
+        const manifest = JSON.parse(new URLSearchParams(r.body.toString()).get("manifest")!) as Json;
+        posted.push({ owner: /^\/organizations\/([^/]+)\//.exec(r.path)?.[1] ?? null, manifest });
+        res.writeHead(302, { Location: `${manifest.redirect_url}?code=c0de&state=${r.query.get("state")}` }).end();
+      })
+      .on("POST", /^\/app-manifests\/c0de\/conversions$/, (_r, res) => json(res, 201, CONVERSION))
+      .start();
+    w.host.fetch = globalThis.fetch;
+    w.host.env = { FACTORY_GITHUB_WEB_URL: gh.url, FACTORY_GITHUB_API_URL: gh.url };
+    writeFileSync(join(w.root, "deploy", ".env"), `FACTORY_PUBLIC_URL=${PUBLIC}\n`);
+  });
+  afterEach(() => gh.stop());
+
+  /** Start the command; resolve with its exit promise and the local page's address once it listens. */
+  async function start(...args: string[]): Promise<{ exit: Promise<number>; page: string }> {
+    const exit = main(["github-app", "create", ...args], w.host);
+    for (let i = 0; i < 200; i++) {
+      const m = /http:\/\/127\.0\.0\.1:\d+\//.exec(text(w.out));
+      if (m) return { exit, page: m[0] };
+      if (await Promise.race([exit.then(() => true), new Promise((r) => setTimeout(() => r(false), 10))])) break;
+    }
+    throw new Error(`the command did not serve its page: ${text(w.out)}${text(w.err)}`);
+  }
+
+  /** What a browser does: open the page, then submit its one form to GitHub, following redirects. */
+  async function clickCreate(page: string): Promise<Response> {
+    const html = await (await fetch(page)).text();
+    const action = /<form[^>]*action="([^"]+)"/.exec(html)![1]!.replace(/&amp;/g, "&");
+    const manifest = /name="manifest" value="([^"]*)"/.exec(html)![1]!.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+    return fetch(action, { method: "POST", body: new URLSearchParams({ manifest }) });
+  }
+
+  test("writes the App id, private key, client id and client secret into the App settings directory", async () => {
+    const { exit, page } = await start();
+    expect((await clickCreate(page)).status).toBe(200);
+    expect(await exit).toBe(0);
+    const dir = join(w.root, "deploy", "github-app");
+    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("314\n");
+    expect(readFileSync(join(dir, "private-key.pem"), "utf-8")).toBe(KEY);
+    expect(readFileSync(join(dir, "client-id"), "utf-8")).toBe("Iv1.clientid\n");
+    expect(readFileSync(join(dir, "client-secret"), "utf-8")).toBe("cs_very_secret\n");
+    expect(parseEnvFile(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).get("FACTORY_GITHUB_APP_DIR")).toBe(dir);
   });
 });
 

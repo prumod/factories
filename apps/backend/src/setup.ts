@@ -3,6 +3,7 @@
  *
  *   node dist/src/setup.js doctor
  *   node dist/src/setup.js github-app --key PATH [--app-id N --installation-id N] [--move]
+ *   node dist/src/setup.js github-app create [--name NAME] [--public-url URL] [--force]
  *   node dist/src/setup.js env [--claude-token-file PATH | --claude-token-stdin]
  *   node dist/src/setup.js prepare
  *
@@ -10,9 +11,11 @@
  * repo, routing labels and runner image come from the definition. No command prints a secret.
  * Exit codes: 0 ok; 1 a check failed or a step failed; 2 bad arguments.
  */
-import { createPrivateKey } from "node:crypto";
+import { createPrivateKey, randomBytes } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
@@ -28,6 +31,8 @@ export const USAGE = `usage: setup <command>
   doctor                                   check this machine; print what to fix next
   github-app --key PATH [--app-id N --installation-id N] [--move]
                                            store the GitHub App's key and ids in deploy/github-app/
+  github-app create [--name NAME] [--public-url URL] [--force]
+                                           create the GitHub App from a local page; store its id, key and client
   env [--claude-token-file PATH | --claude-token-stdin]
                                            write deploy/.env (asks for the Claude token when none is given)
   prepare                                  create the routing labels and pull the container images`;
@@ -36,7 +41,8 @@ export type SetupCommand =
   | { cmd: "doctor" }
   | { cmd: "prepare" }
   | { cmd: "env"; tokenFile: string | null; tokenStdin: boolean }
-  | { cmd: "github-app"; key: string; appId: string | null; installationId: number | null; move: boolean };
+  | { cmd: "github-app"; key: string; appId: string | null; installationId: number | null; move: boolean }
+  | { cmd: "github-app create"; name: string | null; publicUrl: string | null; force: boolean };
 
 export class UsageError extends Error {}
 
@@ -71,6 +77,10 @@ export function parseArgs(argv: readonly string[]): SetupCommand {
       return { cmd, tokenFile: f.get("claude-token-file") ?? null, tokenStdin: f.has("claude-token-stdin") };
     }
     case "github-app": {
+      if (rest[0] === "create") {
+        const f = flags(rest.slice(1), ["name", "public-url"], ["force"]);
+        return { cmd: "github-app create", name: f.get("name") ?? null, publicUrl: f.get("public-url") ?? null, force: f.has("force") };
+      }
       const f = flags(rest, ["key", "app-id", "installation-id"], ["move"]);
       const key = f.get("key");
       if (!key) throw new UsageError("the following arguments are required: --key");
@@ -366,6 +376,83 @@ export async function cmdGithubApp(h: Host, a: Extract<SetupCommand, { cmd: "git
   return checks.every((c) => c.ok) ? 0 : 1;
 }
 
+// --- github-app create ----------------------------------------------------------------------
+
+/** GitHub's addresses; tests point them at a fake (the dashboard reads the same variables). */
+function githubUrls(h: Host): { web: string; api: string } {
+  const trim = (u: string) => u.replace(/\/+$/, "");
+  return { web: trim(h.env.FACTORY_GITHUB_WEB_URL || "https://github.com"), api: trim(h.env.FACTORY_GITHUB_API_URL || "https://api.github.com") };
+}
+
+const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+const page = (title: string, body: string) =>
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head><body style="font-family:system-ui;max-width:40rem;margin:4rem auto">${body}</body></html>`;
+
+/**
+ * GitHub's App manifest flow (docs.github.com, "Registering a GitHub App from a manifest"): a local page posts
+ * the manifest to GitHub, GitHub sends the browser back with a code, and the code is exchanged for the App's
+ * id, key and OAuth client.
+ */
+export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd: "github-app create" }>): Promise<number> {
+  const cfg = h.cfg();
+  const gh = githubUrls(h);
+  const env = parseEnvFile(readEnvFile(h));
+  const publicUrl = new URL(a.publicUrl ?? h.env.FACTORY_PUBLIC_URL ?? env.get("FACTORY_PUBLIC_URL") ?? "").origin;
+  const owner = cfg.targetRepo.split("/")[0]!;
+  const ownerType = (await (await h.fetch(`${gh.api}/users/${owner}`, { headers: { Accept: "application/vnd.github+json" } })).json()) as Json;
+  const newAppUrl = ownerType.type === "Organization" ? `${gh.web}/organizations/${owner}/settings/apps/new` : `${gh.web}/settings/apps/new`;
+  const state = randomBytes(32).toString("hex");
+
+  return new Promise<number>((done, fail) => {
+    const server = createServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const local = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      if (url.pathname === "/") {
+        const manifest = {
+          name: a.name ?? cfg.name,
+          url: publicUrl,
+          redirect_url: `${local}/created`,
+          callback_urls: [`${publicUrl}/auth/callback`],
+          public: false,
+          default_permissions: REQUIRED_PERMISSIONS,
+          default_events: [],
+        };
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(
+          page(
+            "Create GitHub App",
+            `<form method="post" action="${escapeHtml(`${newAppUrl}?state=${state}`)}"><input type="hidden" name="manifest" value="${escapeHtml(JSON.stringify(manifest))}"><button type="submit">Create GitHub App</button></form>`,
+          ),
+        );
+        return;
+      }
+      if (url.pathname === "/created") {
+        void (async () => {
+          const r = await h.fetch(`${gh.api}/app-manifests/${encodeURIComponent(url.searchParams.get("code") ?? "")}/conversions`, {
+            method: "POST",
+            headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
+          });
+          const app = (await r.json()) as Json;
+          const dir = paths(h).appDir;
+          mkdirSync(dir, { recursive: true, mode: 0o700 });
+          writeFileSync(join(dir, "app-id"), `${app.id}\n`);
+          writeFileSync(join(dir, "private-key.pem"), String(app.pem));
+          writeFileSync(join(dir, "client-id"), `${app.client_id}\n`);
+          writeFileSync(join(dir, "client-secret"), `${app.client_secret}\n`);
+          writeEnvKey(h, "FACTORY_GITHUB_APP_DIR", dir);
+          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page("GitHub App created", `<p>Created.</p>`));
+          server.close(() => done(0));
+        })().catch(fail);
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    server.listen(0, "127.0.0.1", () => {
+      h.out(`Open http://127.0.0.1:${(server.address() as AddressInfo).port}/ in your browser and click "Create GitHub App".\n`);
+    });
+  });
+}
+
 // --- env ------------------------------------------------------------------------------------
 
 export async function cmdEnv(h: Host, a: Extract<SetupCommand, { cmd: "env" }>): Promise<number> {
@@ -459,6 +546,8 @@ export async function main(argv: readonly string[], host: Host = realHost()): Pr
         return await cmdDoctor(host);
       case "github-app":
         return await cmdGithubApp(host, c);
+      case "github-app create":
+        return await cmdCreateGithubApp(host, c);
       case "env":
         return await cmdEnv(host, c);
       case "prepare":
