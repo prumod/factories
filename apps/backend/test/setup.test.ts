@@ -266,6 +266,21 @@ describe("github-app create", () => {
     expect(readFileSync(join(dir, "client-secret"), "utf-8")).toBe("cs_very_secret\n");
     expect(parseEnvFile(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).get("FACTORY_GITHUB_APP_DIR")).toBe(dir);
   });
+
+  test("asks GitHub, on the target repo's organization, for an App with the factory's permissions, the dashboard callback and no webhook", async () => {
+    const { exit, page } = await start("--name", "Acme factory");
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+    expect(posted).toHaveLength(1);
+    expect(posted[0]!.owner).toBe(w.host.cfg().targetRepo.split("/")[0]);
+    const m = posted[0]!.manifest;
+    expect(m.name).toBe("Acme factory");
+    expect(m.default_permissions).toEqual({ actions: "read", contents: "write", issues: "write", pull_requests: "write" });
+    expect(m.callback_urls).toEqual([`${PUBLIC}/auth/callback`]);
+    expect(m.hook_attributes).toBeUndefined();
+    expect(m.default_events).toEqual([]);
+    expect(m.public).toBe(false);
+  });
 });
 
 describe("doctor", () => {

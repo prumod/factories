@@ -96,12 +96,18 @@ export function parseArgs(argv: readonly string[]): SetupCommand {
   }
 }
 
-/** What the factory's GitHub App needs (docs/running.md, GitHub App). Metadata: read is implicit. */
+/**
+ * What the factory's GitHub App needs (docs/running.md, GitHub App), from the calls the core makes.
+ * Metadata: read is implicit. Dashboard sign-in (GET /user with a user token) needs no permission.
+ */
 export const REQUIRED_PERMISSIONS: Readonly<Record<string, "read" | "write">> = {
+  // GET /repos/{repo}/actions/runs: the wait for CI on the PR's head commit (steps.ts).
   actions: "read",
-  checks: "read",
+  // git fetch and push of factory/ branches over HTTPS with the installation token (gitops.ts).
   contents: "write",
+  // Issue intake (list issues, events, comments), comments on the issue, labels on the PR (adapters/github.ts, steps.ts).
   issues: "write",
+  // GET/POST/PATCH /repos/{repo}/pulls: find, open and update the PR (steps.ts).
   pull_requests: "write",
 };
 
