@@ -60,7 +60,17 @@ const dir = (name: string) => {
 const definition = dir("definition");
 cpSync(join(repoRoot(), "config"), definition, { recursive: true });
 const factoryYaml = join(definition, "factory.yaml");
-writeFileSync(factoryYaml, readFileSync(factoryYaml, "utf-8").replace(/^name: .*$/m, `name: ${FACTORY_NAME}`));
+writeFileSync(factoryYaml, readFileSync(factoryYaml, "utf-8").replace(/^name: .*$/m, `name: ${FACTORY_NAME}`).replace(/^(\s+model): .*$/m, "$1: claude-e2e-default"));
+const reviewer = join(definition, "agents", "reviewer", "agent.md");
+writeFileSync(reviewer, readFileSync(reviewer, "utf-8").replace(/^model: .*$/m, "model: claude-e2e-review"));
+const first = join(definition, "automations", "issue-assigned", "automation.md");
+writeFileSync(
+  first,
+  readFileSync(first, "utf-8")
+    .replace(/repos: .*/, "repos: [example-org/example-repo]")
+    .replace(/assignees: .*/, "assignees: [e2e-assignee]")
+    .replace(/labels: .*/, "labels: [e2e-label]"),
+);
 
 // An agent-local skill and a second automation, which the repo's own definition has none of.
 const localSkill = join(definition, "agents", "implementer", "skills", "local-check");

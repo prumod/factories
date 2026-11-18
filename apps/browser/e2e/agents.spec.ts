@@ -75,7 +75,7 @@ test("an agent page shows model, effort, runner, skills, MCP servers and secret 
   const field = (name: string) => settings.getByRole("term").filter({ hasText: new RegExp(`^${name}$`) }).locator("xpath=following-sibling::*[1]");
   await expect(field("Description")).toHaveText("Implements an assigned, in-scope issue and delivers a reviewable pull request.");
   await expect(field("Agent type")).toHaveText("IMPLEMENT");
-  await expect(field("Model")).toHaveText("claude-sonnet-5-5");
+  await expect(field("Model")).toHaveText("claude-e2e-default");
   await expect(field("Runner")).toHaveText("linux-small");
   await expect(field("Effort")).toHaveText(/default/i);
   await expect(field("MCP servers")).toHaveText("None");
@@ -86,7 +86,7 @@ test("an agent page shows model, effort, runner, skills, MCP servers and secret 
 
   // The reviewer sets its own model.
   await page.goto("/agents/reviewer");
-  await expect(field("Model")).toHaveText("claude-opus-5-5");
+  await expect(field("Model")).toHaveText("claude-e2e-review");
   await expect(field("Skills")).not.toContainText("local-check");
 
   expect(bodies.length).toBeGreaterThan(0);

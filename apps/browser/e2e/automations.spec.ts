@@ -34,9 +34,9 @@ test("each automation shows its trigger, its filters and the instruction the for
   await expect(main).toContainText("GitHub");
   await expect(main).toContainText("Issue assigned");
   const filter = (region: ReturnType<typeof automation>, term: string) => region.getByRole("term").filter({ hasText: new RegExp(`^${term}$`) }).locator("xpath=following-sibling::*[1]");
-  await expect(filter(main, "Repositories")).toHaveText("prumod/factory-test");
-  await expect(filter(main, "Assignees")).toHaveText("TiagoJacinto");
-  await expect(filter(main, "Labels")).toHaveText("factory:Prumod");
+  await expect(filter(main, "Repositories")).toHaveText("example-org/example-repo");
+  await expect(filter(main, "Assignees")).toHaveText("e2e-assignee");
+  await expect(filter(main, "Labels")).toHaveText("e2e-label");
   await expect(main).toContainText("A maintainer assigned an issue carrying this factory's routing label");
   await expect(main).not.toContainText("MIT License");
 
