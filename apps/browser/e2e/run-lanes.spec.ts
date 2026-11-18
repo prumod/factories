@@ -502,6 +502,12 @@ test("an agent that ran on two models keeps one sub-lane that names both, and ea
   await expect(phase(page, "Implement").getByRole("group")).toHaveCount(1);
   const lane = agentLane(page, "Implement", "implementer");
   await expect(lane).toHaveAccessibleName("implementer, e2e-model-small, e2e-model-large");
+  await tries(lane, "implementer").nth(0).hover();
+  await expect(tooltip(page)).toContainText("e2e-model-small");
+  await expect(tooltip(page)).not.toContainText("e2e-model-large");
+  await tries(lane, "implementer").nth(1).hover();
+  await expect(tooltip(page)).toContainText("e2e-model-large");
+  await expect(tooltip(page)).not.toContainText("e2e-model-small");
   await tries(lane, "implementer").nth(1).click();
   await expect(panel(page)).toContainText("implementer try 2");
   await expect(panel(page)).toContainText("e2e-model-large");
