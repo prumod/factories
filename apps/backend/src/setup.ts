@@ -471,7 +471,21 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
           // One success is all: stop listening, and drop the browser's keep-alive socket once the page is sent.
           server.close(() => done(0));
           res.on("finish", () => server.closeAllConnections());
-          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page("GitHub App created", `<p>Created.</p>`));
+          const install = `${app.html_url}/installations/new`;
+          const record = `scripts/setup.sh github-app --key ${join(dir, "private-key.pem")}`;
+          h.out(
+            `Created the GitHub App ${app.slug} (id ${app.id}) and stored its id, key, client id and client secret in ${dir}; FACTORY_GITHUB_APP_DIR is set in deploy/.env.\n` +
+              `Next: install it on ${cfg.targetRepo} only: ${install}\nThen record the installation: ${record}\n`,
+          );
+          res
+            .writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
+            .end(
+              page(
+                "GitHub App created",
+                `<h1>GitHub App created</h1><p>The App's id, key, client id and client secret are stored in <code>${escapeHtml(dir)}</code>.</p>` +
+                  `<p>Next: <a href="${escapeHtml(install)}">install the App</a> on <code>${escapeHtml(cfg.targetRepo)}</code> only, then run <code>${escapeHtml(record)}</code>.</p>`,
+              ),
+            );
         })().catch(fail);
         return;
       }

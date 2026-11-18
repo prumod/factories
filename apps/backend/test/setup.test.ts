@@ -336,6 +336,18 @@ describe("github-app create", () => {
     expect(statSync(dir).mode & 0o777).toBe(0o700);
     for (const f of ["app-id", "private-key.pem", "client-id", "client-secret"]) expect([f, statSync(join(dir, f)).mode & 0o777]).toEqual([f, 0o600]);
   });
+
+  test("links the App's installation page and prints no secret", async () => {
+    const { exit, page } = await start();
+    const state = /state=([0-9a-f]+)/.exec(await (await fetch(page)).text())![1]!;
+    const done = await (await clickCreate(page)).text();
+    expect(await exit).toBe(0);
+    const install = `${CONVERSION.html_url}/installations/new`;
+    expect(done).toContain(`href="${install}"`);
+    const printed = text(w.out) + text(w.err);
+    expect(printed).toContain(install);
+    for (const secret of [CONVERSION.client_secret, "PRIVATE KEY", "c0de", state]) expect(printed).not.toContain(secret);
+  });
 });
 
 describe("doctor", () => {
