@@ -32,7 +32,16 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 const Mono = ({ children }: { children: ReactNode }) => <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{children}</code>;
 
-const list = (items: string[]) => (items.length === 0 ? "None" : items.map((item) => <Mono key={item}>{item}</Mono>).flatMap((m, i) => (i === 0 ? [m] : [" ", m])));
+const list = (items: string[]) =>
+  items.length === 0 ? (
+    "None"
+  ) : (
+    <span className="flex flex-wrap gap-2">
+      {items.map((item) => (
+        <Mono key={item}>{item}</Mono>
+      ))}
+    </span>
+  );
 
 function minutes(n: number): string {
   if (n % 1440 === 0) return `${n / 1440} d`;
