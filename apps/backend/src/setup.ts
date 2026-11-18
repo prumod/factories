@@ -413,13 +413,21 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
   const cfg = h.cfg();
   const gh = githubUrls(h);
   const env = parseEnvFile(readEnvFile(h));
-  const publicUrl = new URL(a.publicUrl ?? h.env.FACTORY_PUBLIC_URL ?? env.get("FACTORY_PUBLIC_URL") ?? "").origin;
+  const given = a.publicUrl ?? (h.env.FACTORY_PUBLIC_URL || env.get("FACTORY_PUBLIC_URL") || "");
+  const publicUrl = URL.canParse(given) ? new URL(given).origin : null;
+  if (!publicUrl) {
+    h.err(`setup: the App's callback URL needs the dashboard's public address (${given ? `not a URL: ${given}` : "none set"}); pass --public-url https://factory.example.com or set FACTORY_PUBLIC_URL in deploy/.env\n`);
+    return 1;
+  }
   const owner = cfg.targetRepo.split("/")[0]!;
-  const ownerType = (await (await h.fetch(`${gh.api}/users/${owner}`, { headers: { Accept: "application/vnd.github+json" } })).json()) as Json;
+  const ownerRes = await h.fetch(`${gh.api}/users/${owner}`, { headers: { Accept: "application/vnd.github+json" } });
+  const ownerType = (await ownerRes.json().catch(() => ({}))) as Json;
+  if (!ownerRes.ok) throw new Error(`GitHub GET /users/${owner}: ${ownerRes.status} ${ownerType.message ?? ""}`.trim());
   const newAppUrl = ownerType.type === "Organization" ? `${gh.web}/organizations/${owner}/settings/apps/new` : `${gh.web}/settings/apps/new`;
   const state = randomBytes(32).toString("hex");
 
-  return new Promise<number>((done, fail) => {
+  let exchanging = false;
+  return new Promise<number>((done) => {
     const server = createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       const local = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -448,12 +456,19 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
           res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" }).end(page("Wrong state", "<p>This redirect does not belong to this page. Start again from the page's button.</p>"));
           return;
         }
+        if (exchanging) {
+          res.writeHead(409, { "Content-Type": "text/html; charset=utf-8" }).end(page("Already in progress", "<p>The App is being created; see the terminal.</p>"));
+          return;
+        }
+        exchanging = true;
         void (async () => {
+          // The code is good for one exchange, within the hour (docs: "complete all three steps within one hour").
           const r = await h.fetch(`${gh.api}/app-manifests/${encodeURIComponent(url.searchParams.get("code") ?? "")}/conversions`, {
             method: "POST",
             headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
           });
-          const app = (await r.json()) as Json;
+          const app = (await r.json().catch(() => ({}))) as Json;
+          if (!r.ok) throw new Error(`GitHub POST /app-manifests/{code}/conversions: ${r.status} ${app.message ?? ""}`.trim());
           mkdirSync(dir, { recursive: true, mode: 0o700 });
           chmodSync(dir, 0o700);
           // The old App's installation does not belong to the new App.
@@ -486,7 +501,13 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
                   `<p>Next: <a href="${escapeHtml(install)}">install the App</a> on <code>${escapeHtml(cfg.targetRepo)}</code> only, then run <code>${escapeHtml(record)}</code>.</p>`,
               ),
             );
-        })().catch(fail);
+        })().catch((e: Error) => {
+          // One try: a code cannot be exchanged twice, so a failure ends the command.
+          h.err(`setup: ${e.message}\n`);
+          server.close(() => done(1));
+          res.on("finish", () => server.closeAllConnections());
+          res.writeHead(502, { "Content-Type": "text/html; charset=utf-8" }).end(page("GitHub App not created", `<p>${escapeHtml(e.message)}</p><p>See the terminal, then run the command again.</p>`));
+        });
         return;
       }
       res.writeHead(404).end();

@@ -348,6 +348,23 @@ describe("github-app create", () => {
     expect(printed).toContain(install);
     for (const secret of [CONVERSION.client_secret, "PRIVATE KEY", "c0de", state]) expect(printed).not.toContain(secret);
   });
+
+  test("when GitHub refuses the code, writes nothing, says why and exits 1", async () => {
+    gh.on("POST", /^\/app-manifests\/c0de\/conversions$/, (_r, res) => json(res, 404, { message: "Not Found" }));
+    const { exit, page } = await start();
+    expect((await clickCreate(page)).status).toBe(502);
+    expect(await exit).toBe(1);
+    expect(text(w.err)).toContain("404 Not Found");
+    expect(existsSync(join(w.root, "deploy", "github-app"))).toBe(false);
+    await expect(fetch(page)).rejects.toThrow();
+  });
+
+  test("without a public URL, says how to give one and serves nothing", async () => {
+    writeFileSync(join(w.root, "deploy", ".env"), "");
+    expect(await main(["github-app", "create"], w.host)).toBe(1);
+    expect(text(w.err)).toContain("--public-url");
+    expect(text(w.out)).not.toMatch(/127\.0\.0\.1/);
+  });
 });
 
 describe("doctor", () => {
