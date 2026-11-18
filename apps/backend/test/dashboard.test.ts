@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { load } from "../src/config.js";
 import { dashboardFromDeployment, safeNext, serveDashboard, SESSION_TTL_S, type DashboardSettings } from "../src/dashboard.js";
+import type { Run, Step } from "../src/db.js";
 import { Redactor } from "../src/redact.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
 import { tmpPath } from "./helpers.js";
@@ -23,6 +24,9 @@ let github: HttpFake;
 let server: Server;
 let base: string;
 let stderr: string[];
+let dataDir: string;
+/** What the dashboard's database holds: one run and its steps, or none. */
+let stored: { run: Run | null; steps: Step[] };
 
 beforeEach(async () => {
   github = await startGitHubFake(APP, [{ login: "ada", name: "Ada" }]);
@@ -46,9 +50,17 @@ beforeEach(async () => {
     staticDir,
     redactor: new Redactor(),
     agents: { agentForRole: () => null },
-    dataDir: tmpPath(),
+    dataDir: (dataDir = tmpPath()),
   };
-  server = await serveDashboard(settings, { listRuns: async () => [], getRun: async () => null, states: async () => [], stepsForRun: async () => [], effectsForRun: async () => [] }, port, "127.0.0.1");
+  stored = { run: null, steps: [] };
+  const db = {
+    listRuns: async () => [],
+    getRun: async (id: string) => (stored.run?.id === id ? stored.run : null),
+    states: async () => [],
+    stepsForRun: async (id: string) => stored.steps.filter((s) => s.run_id === id),
+    effectsForRun: async () => [],
+  };
+  server = await serveDashboard(settings, db, port, "127.0.0.1");
   stderr = [];
   const write = process.stderr.write.bind(process.stderr);
   vi.spyOn(process.stderr, "write").mockImplementation((chunk: any, ...rest: any[]) => {
@@ -206,6 +218,45 @@ describe("sign-out", () => {
     const { callback } = await signIn("ada");
     const session = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
     expect((await post("https://evil.example", session)).status).toBe(403);
+  });
+});
+
+describe("a try's transcript", () => {
+  /** A run with one step that recorded `transcripts`; returns the signed-in session cookie. */
+  async function runWithStep(transcripts: string[]): Promise<string> {
+    stored = { run: { id: "run-1" } as Run, steps: [{ id: "step-1", run_id: "run-1", transcripts } as Step] };
+    const { callback } = await signIn("ada");
+    return cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
+  }
+  const dir = () => join(dataDir, "runs", "run-1", "transcripts");
+
+  test("needs a session", async () => {
+    await runWithStep([]);
+    expect((await get("/api/dashboard/runs/run-1/tries/step-1/transcript")).status).toBe(401);
+  });
+
+  test("returns the recorded transcript and stderr byte for byte, and 404 for a try the run does not have", async () => {
+    mkdirSync(dir(), { recursive: true });
+    const lines = '{"type":"assistant","message":{"content":[{"type":"text","text":"tok [REDACTED]  é\\t"}]}}\nnot json\n';
+    writeFileSync(join(dir(), "step-1-implementer.jsonl"), lines);
+    writeFileSync(join(dir(), "step-1-implementer.stderr.txt"), "boom\n");
+    const session = await runWithStep([join(dir(), "step-1-implementer.jsonl"), join(dir(), "step-1-implementer.stderr.txt")]);
+    const r = await get("/api/dashboard/runs/run-1/tries/step-1/transcript", session);
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ transcript: lines, stderr: "boom\n" });
+    expect((await get("/api/dashboard/runs/run-1/tries/step-2/transcript", session)).status).toBe(404);
+    expect((await get("/api/dashboard/runs/run-2/tries/step-1/transcript", session)).status).toBe(404);
+  });
+
+  test("serves no recorded path outside the run's transcripts directory", async () => {
+    const outside = join(dataDir, "secret.jsonl");
+    writeFileSync(outside, "secret\n");
+    mkdirSync(join(dataDir, "runs", "run-2", "transcripts"), { recursive: true });
+    const otherRun = join(dataDir, "runs", "run-2", "transcripts", "step-9-implementer.jsonl");
+    writeFileSync(otherRun, "other run\n");
+    const session = await runWithStep([outside, otherRun, join(dir(), "..", "..", "..", "secret.jsonl")]);
+    const r = await get("/api/dashboard/runs/run-1/tries/step-1/transcript", session);
+    expect(await r.json()).toEqual({ transcript: null, stderr: null });
   });
 });
 
