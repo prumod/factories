@@ -145,3 +145,18 @@ export function normalise(text: string): Normalised {
   });
   return { events: top, lineCount: lines.length };
 }
+
+/** Tools that start a subagent. */
+const SUBAGENT_TOOLS = new Set(["Task", "Agent"]);
+
+/** A call that started a subagent: what the subagent did is its `activity`. */
+export const startsSubagent = (call: ToolCall) => SUBAGENT_TOOLS.has(call.name) || call.activity.length > 0;
+
+/** The subagent's kind, as the call named it (Explore, general-purpose...). */
+export const subagentType = (call: ToolCall) => (typeof call.input.subagent_type === "string" && call.input.subagent_type) || "subagent";
+
+/** "Explore subagent: Find upload callers" */
+export function subagentName(call: ToolCall): string {
+  const description = typeof call.input.description === "string" ? call.input.description : "";
+  return `${subagentType(call)} subagent${description ? `: ${description}` : ""}`;
+}

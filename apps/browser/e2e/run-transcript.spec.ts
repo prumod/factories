@@ -200,3 +200,55 @@ test("an agent bar shows one tick per tool call, inside the bar", async ({ page 
   await bar.click({ position: { x: xs[0]! - b.x + 1, y: b.height / 2 } });
   await expect(page.getByRole("region", { name: "Try" })).toBeVisible();
 });
+
+/** An implementer that hands a search to an Explore subagent, then reports. */
+function delegatingTranscript() {
+  const task = "toolu_task_1";
+  return new Transcript()
+    .say("I will have a subagent find the callers.")
+    .call(task, "Task", { description: "Find upload callers", subagent_type: "Explore", prompt: "List every caller of upload()." })
+    .call("toolu_grep_1", "Grep", { pattern: "upload\\(" }, task)
+    .result("toolu_grep_1", "src/api.ts\nsrc/cli.ts", { parent: task })
+    .call("toolu_read_1", "Read", { file_path: "/workspace/repo/src/api.ts" }, task)
+    .result("toolu_read_1", "     1\timport { upload } from './upload';", { parent: task })
+    .result(task, "Two callers: src/api.ts and src/cli.ts.", { output: { status: "completed", totalDurationMs: 42_000 } })
+    .say("Both callers pass the file through.")
+    .done("Both callers pass the file through.");
+}
+
+test("a subagent appears as a sub-lane under the agent that started it, and as a group under its call in the transcript", async ({ page }) => {
+  const id = await implementRun({ transcript: delegatingTranscript().toString() });
+  await page.goto(`/runs/${id}`);
+  await signInOnGitHub(page, ALLOWED.login);
+  const implement = page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Implement", exact: true });
+  await implement.getByRole("button", { name: "Implement agents" }).click();
+
+  // The agent's own bar ticks only its own call; the subagent's calls are the subagent's.
+  await expect(page.getByRole("list", { name: "implementer try 1 tool calls" }).getByRole("listitem")).toHaveCount(1);
+  const lane = implement.getByRole("group", { name: "Explore, subagent of implementer" });
+  await expect(lane).toContainText("Explore");
+  const bar = lane.getByRole("button", { name: /^Explore subagent: Find upload callers, 42s$/ });
+  await expect(bar).toBeVisible();
+  // It sits inside the agent's try.
+  const [s, t] = [(await bar.boundingBox())!, (await page.getByRole("button", { name: /^implementer try 1\b/ }).boundingBox())!];
+  expect(s.x).toBeGreaterThanOrEqual(t.x);
+  expect(s.x + s.width).toBeLessThanOrEqual(t.x + t.width + 1);
+
+  // The subagent's bar opens the try that started it, on its transcript.
+  await bar.click();
+  const panel = page.getByRole("region", { name: "Try" });
+  await expect(panel.getByRole("heading", { level: 2 })).toContainText("implementer try 1");
+  await panel.getByRole("tab", { name: "Transcript" }).click();
+  const tab = panel.getByRole("tabpanel", { name: "Transcript" });
+
+  // One row at the top level, the Task call; the subagent's calls are under it.
+  await expect(tab.getByRole("button", { expanded: false })).toHaveCount(1);
+  const call = tab.getByRole("button", { name: /^Task\b.*Find upload callers/ });
+  await expect(tab.getByRole("group", { name: "Explore subagent: Find upload callers" })).toHaveCount(0);
+  await call.press("Enter");
+  await expect(call).toHaveAttribute("aria-expanded", "true");
+  const group = tab.getByRole("group", { name: "Explore subagent: Find upload callers" });
+  await expect(group.getByRole("button", { name: /^Grep\b/ })).toBeVisible();
+  await expect(group.getByRole("button", { name: /^Read\b.*src\/api\.ts/ })).toBeVisible();
+  await expect(tab.getByText("Two callers: src/api.ts and src/cli.ts.")).toBeVisible();
+});

@@ -7,7 +7,7 @@ import { useMemo } from "react";
 import { Streamdown, type Components } from "streamdown";
 
 import { duration } from "@/lib/format";
-import { storedLines, type Message, type ToolCall, type TranscriptEvent } from "@/lib/transcript";
+import { startsSubagent, storedLines, subagentName, type Message, type ToolCall, type TranscriptEvent } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
 
 /** Where the agent's repository sits in its sandbox: paths are shown relative to it. */
@@ -84,7 +84,24 @@ function EditDiff({ call }: { call: ToolCall }) {
   );
 }
 
+/** What the subagent did, in order, then the report it gave back. */
+function SubagentActivity({ call }: { call: ToolCall }) {
+  return (
+    <div className="space-y-3">
+      <div role="group" aria-label={subagentName(call)} className="border-l-2 border-violet-400/40 pl-3">
+        {call.activity.length > 0 ? <TranscriptEvents events={call.activity} /> : <p className="text-xs text-muted-foreground">The transcript records nothing the subagent did.</p>}
+      </div>
+      {call.result && (
+        <section aria-label="Report" className="rounded-md border bg-muted/40 p-3">
+          <Markdown text={call.result.text} />
+        </section>
+      )}
+    </div>
+  );
+}
+
 function ToolBody({ call }: { call: ToolCall }) {
+  if (startsSubagent(call)) return <SubagentActivity call={call} />;
   if (call.name === "Bash") return <BashOutput call={call} />;
   if (call.name === "Edit") return <EditDiff call={call} />;
   return (

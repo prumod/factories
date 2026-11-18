@@ -8,13 +8,15 @@ import type { AgentLane, AgentTry, RunDetail, RunEnd, RunStateClass, TimelinePha
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { ScrollArea, ScrollAreaContent, ScrollAreaScrollbar, ScrollAreaThumb, ScrollAreaViewport } from "@ui-sdk/react/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
+import { useQueries } from "@tanstack/react-query";
 import { scaleUtc } from "d3-scale";
 import { ChevronRight, CircleX, GitCommitHorizontal, GitPullRequest, Hourglass } from "lucide-react";
 import { createContext, Fragment, useContext, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 
 import { phaseLook, TRY_RESULTS, type PhaseLook } from "@/components/run/phases";
 import { toolSummary } from "@/components/run/transcript-view";
-import { useTranscript } from "@/components/run/use-transcript";
+import { transcriptQuery, useTranscript, type LoadedTranscript } from "@/components/run/use-transcript";
+import { startsSubagent, subagentName, subagentType, type ToolCall } from "@/lib/transcript";
 import { RUN_STATE_CLASSES } from "@/components/run-state";
 import { duration, startTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -207,9 +209,63 @@ function Bar({
   );
 }
 
+/** A subagent's run inside a try: where its call and its answer stand in the try's transcript, or the length Claude Code recorded. */
+interface SubagentRun {
+  call: ToolCall;
+  tryId: string;
+  from: string;
+  to: string;
+}
+
+function subagentRuns(t: AgentTry, transcript: LoadedTranscript | undefined, now: number): SubagentRun[] {
+  const n = transcript?.normalised;
+  if (!n) return [];
+  const start = Date.parse(t.startedAt);
+  const end = t.endedAt ? Date.parse(t.endedAt) : now;
+  const last = Math.max(n.lineCount - 1, 1);
+  const at = (line: number) => start + ((end - start) * line) / last;
+  return n.events
+    .filter((e): e is ToolCall => e.kind === "tool" && startsSubagent(e))
+    .map((call) => {
+      const from = at(call.line);
+      const to = call.durationMs !== null ? Math.min(from + call.durationMs, end) : call.result ? at(call.result.line) : end;
+      return { call, tryId: t.id, from: new Date(from).toISOString(), to: new Date(to).toISOString() };
+    });
+}
+
+/** One sub-lane per kind of subagent the agent started, under the agent's own lane. */
+function SubagentLanes({ lane, look, onSelect }: { lane: AgentLane; look: PhaseLook; onSelect: (id: string) => void }) {
+  const { runId, now } = useTimeline();
+  const transcripts = useQueries({ queries: lane.tries.map((t) => transcriptQuery(runId, t)) });
+  const byType = new Map<string, SubagentRun[]>();
+  lane.tries.forEach((t, i) => {
+    for (const run of subagentRuns(t, transcripts[i]?.data, now)) byType.set(subagentType(run.call), [...(byType.get(subagentType(run.call)) ?? []), run]);
+  });
+  return [...byType].map(([type, runs]) => (
+    <div key={type} role="group" aria-label={`${type}, subagent of ${lane.agent}`}>
+      <Lane label={<LaneLabel title={type} code={`subagent of ${lane.agent}`} className="pl-4 font-normal text-violet-200" />}>
+        {runs.map((run) => (
+          <Bar
+            key={run.call.id}
+            name={subagentName(run.call)}
+            from={run.from}
+            to={run.to}
+            look={run.call.result?.isError ? { bar: TRY_RESULTS.failed.bar ?? look.bar } : { bar: "border-violet-400/50 bg-violet-500/25 text-violet-100" }}
+            failed={run.call.result?.isError}
+            wait={false}
+            onClick={() => onSelect(run.tryId)}
+            tooltip={<div className="mt-1 text-muted-foreground">Started by {lane.agent}</div>}
+          />
+        ))}
+      </Lane>
+    </div>
+  ));
+}
+
 function AgentLaneRow({ lane, look, selected, onSelect }: { lane: AgentLane; look: PhaseLook } & TrySelection) {
   const models = lane.models.length > 0 ? lane.models.join(", ") : "model unknown";
   return (
+    <>
     <div role="group" aria-label={`${lane.agent}, ${models}`}>
       <Lane label={<LaneLabel title={lane.agent} code={models} className="font-normal" />}>
         {lane.tries.map((t) => {
@@ -234,6 +290,8 @@ function AgentLaneRow({ lane, look, selected, onSelect }: { lane: AgentLane; loo
         })}
       </Lane>
     </div>
+    <SubagentLanes lane={lane} look={look} onSelect={onSelect} />
+    </>
   );
 }
 
