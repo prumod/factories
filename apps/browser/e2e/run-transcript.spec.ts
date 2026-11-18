@@ -113,6 +113,23 @@ test("the Transcript tab shows the agent's messages and one row per tool call; a
   await expect(transcript.getByText("1 failing: rejects an empty upload")).toBeHidden();
 });
 
+test("a tool row shows how long the call took, from the times of its call and result lines; a row with no timing shows none", async ({ page }) => {
+  const transcript = new Transcript()
+    .at("2026-11-17T14:03:00.000Z")
+    .call("toolu_bash_slow", "Bash", { command: "npm test -- upload" })
+    .at("2026-11-17T14:03:12.000Z")
+    .result("toolu_bash_slow", "ok", { output: { stdout: "ok", stderr: "", interrupted: false } })
+    .call("toolu_bash_untimed", "Bash", { command: "git status" })
+    .result("toolu_bash_untimed", "nothing to commit", { output: { stdout: "nothing to commit", stderr: "", interrupted: false } })
+    .done("Done.");
+  const id = await implementRun({ transcript: transcript.toString() });
+  const panel = await openTry(page, id, "Transcript");
+  const tab = panel.getByRole("tabpanel", { name: "Transcript" });
+
+  await expect(tab.getByRole("button", { name: /^Bash\b.*npm test -- upload/ })).toContainText("12s");
+  await expect(tab.getByRole("button", { name: /^Bash\b.*git status/ })).not.toContainText(/\d+s$/);
+});
+
 test("a tool call that failed is marked as failed, and opens on its error", async ({ page }) => {
   const transcript = new Transcript()
     .call("toolu_bash_ok", "Bash", { command: "git status" })
