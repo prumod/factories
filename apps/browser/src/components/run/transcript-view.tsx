@@ -3,11 +3,13 @@ import { FileDiff } from "@pierre/diffs/react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { ChevronRight, CircleX } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { bundledLanguages, codeToHtml, type BundledLanguage } from "shiki";
+import { createHighlighterCore, type HighlighterCore } from "shiki/core";
+import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
+import { bundledLanguages, type BundledLanguage } from "shiki/langs";
 import { defaultRemarkPlugins, Streamdown, type Components } from "streamdown";
 
 import { duration } from "@/lib/format";
-import { isObject, repoPath, startsSubagent, storedLines, subagentName, text as str, toolSummary, type Finish, type Message, type ToolCall, type TranscriptEvent } from "@/lib/transcript";
+import { isObject, repoPath, startsSubagent, subagentName, text as str, toolSummary, type Finish, type Message, type ToolCall, type TranscriptEvent } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
 
 const firstLine = (s: string) => s.split("\n", 1)[0]!;
@@ -128,7 +130,18 @@ function fileContents(call: ToolCall): string {
 
 function language(path: string): BundledLanguage | null {
   const ext = path.split(".").pop()?.toLowerCase() ?? "";
-  return ext in bundledLanguages ? (ext as BundledLanguage) : null;
+  return Object.hasOwn(bundledLanguages, ext) ? (ext as BundledLanguage) : null;
+}
+
+const THEME = "github-dark-default";
+// One highlighter on the JavaScript regex engine (no WebAssembly); each grammar loads when a file first needs it.
+let highlighter: Promise<HighlighterCore> | null = null;
+
+async function highlight(code: string, lang: BundledLanguage): Promise<string> {
+  highlighter ??= createHighlighterCore({ themes: [import("shiki/themes/github-dark-default.mjs")], langs: [], engine: createJavaScriptRegexEngine() });
+  const h = await highlighter;
+  if (!h.getLoadedLanguages().includes(lang)) await h.loadLanguage(bundledLanguages[lang]);
+  return h.codeToHtml(code, { lang, theme: THEME });
 }
 
 function Code({ path, code }: { path: string; code: string }) {
@@ -138,7 +151,10 @@ function Code({ path, code }: { path: string; code: string }) {
     if (!lang) return;
     let live = true;
     // Shiki escapes the code: its output holds no markup from the file.
-    void codeToHtml(code, { lang, theme: "github-dark-default" }).then((h) => live && setHtml(h));
+    highlight(code, lang)
+      .then((h) => live && setHtml(h))
+      // The file stays readable as plain text when its grammar does not load.
+      .catch(() => undefined);
     return () => {
       live = false;
     };
@@ -217,19 +233,6 @@ export function TranscriptEvents({ events }: { events: TranscriptEvent[] }) {
       {events.map((e) => (
         <li key={e.kind === "finish" ? `finish ${e.line}` : `${e.kind} ${e.id}`}>
           {e.kind === "finish" ? <FinishItem finish={e} /> : e.kind === "message" ? <MessageItem message={e} /> : <ToolRow call={e} />}
-        </li>
-      ))}
-    </ol>
-  );
-}
-
-export function RawLines({ text }: { text: string }) {
-  return (
-    <ol aria-label="Stored lines" className="max-h-[36rem] list-decimal overflow-auto rounded-md border bg-muted/40 py-2 pr-3 pl-12 font-mono text-xs marker:text-muted-foreground">
-      {storedLines(text).map((line, i) => (
-        // Lines can repeat: their position is their identity.
-        <li key={i} className="break-all whitespace-pre-wrap">
-          {line}
         </li>
       ))}
     </ol>

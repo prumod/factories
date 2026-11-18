@@ -2,10 +2,10 @@ import type { AgentLane, AgentTry, RunDetail } from "@factory/api";
 import { Button } from "@ui-sdk/react/button";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { X } from "lucide-react";
-import type { ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 
 import { phaseLook, TRY_RESULTS } from "@/components/run/phases";
-import { RawLines, TranscriptEvents } from "@/components/run/transcript-view";
+import { RawLines } from "@/components/run/raw-lines";
 import { useTranscript } from "@/components/run/use-transcript";
 import { TooLarge } from "@/lib/api";
 import { duration } from "@/lib/format";
@@ -86,6 +86,9 @@ function Summary({ selected, now }: { selected: SelectedTry; now: number }) {
   );
 }
 
+// Markdown, diffs and highlighting load with the Transcript tab, not with the run page.
+const TranscriptEvents = lazy(() => import("@/components/run/transcript-view").then((m) => ({ default: m.TranscriptEvents })));
+
 function TranscriptState({ query, ended }: { query: ReturnType<typeof useTranscript>; ended: boolean }) {
   const say = (text: string) => <p className="py-6 text-center text-sm text-muted-foreground">{text}</p>;
   if (query.error instanceof TooLarge) return say(query.error.message);
@@ -99,7 +102,13 @@ function TranscriptTab({ runId, selected }: { runId: string; selected: SelectedT
   const stderr = query.data?.stderr;
   return (
     <div className="space-y-4">
-      {query.normalised ? <TranscriptEvents events={query.normalised.events} /> : <TranscriptState query={query} ended={selected.try.endedAt !== null} />}
+      {query.normalised ? (
+        <Suspense fallback={<p className="py-6 text-center text-sm text-muted-foreground">Loading the transcript…</p>}>
+          <TranscriptEvents events={query.normalised.events} />
+        </Suspense>
+      ) : (
+        <TranscriptState query={query} ended={selected.try.endedAt !== null} />
+      )}
       {stderr && (
         <section aria-label="stderr">
           <h3 className="mb-2 text-xs font-medium text-muted-foreground">stderr</h3>
