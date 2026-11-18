@@ -110,3 +110,23 @@ test("the Transcript tab shows the agent's messages and one row per tool call; a
   await expect(bash).toHaveAttribute("aria-expanded", "false");
   await expect(transcript.getByText("1 failing: rejects an empty upload")).toBeHidden();
 });
+
+test("a tool call that failed is marked as failed, and opens on its error", async ({ page }) => {
+  const transcript = new Transcript()
+    .call("toolu_bash_ok", "Bash", { command: "git status" })
+    .result("toolu_bash_ok", "nothing to commit", { output: { stdout: "nothing to commit", stderr: "", interrupted: false } })
+    .call("toolu_bash_bad", "Bash", { command: "npm run lint" })
+    .result("toolu_bash_bad", "Exit code 2\nsrc/upload.ts:3:7 unused variable 'size'", { isError: true })
+    .done("Lint fails.");
+  const id = await implementRun({ transcript: transcript.toString() });
+  const panel = await openTry(page, id, "Transcript");
+  const tab = panel.getByRole("tabpanel", { name: "Transcript" });
+
+  const failed = tab.getByRole("button", { name: /^Bash\b.*npm run lint/ });
+  const ok = tab.getByRole("button", { name: /^Bash\b.*git status/ });
+  await expect(failed).toHaveAccessibleName(/failed/);
+  await expect(ok).not.toHaveAccessibleName(/failed/);
+
+  await failed.click();
+  await expect(tab.getByRole("region", { name: "Output of npm run lint" })).toContainText("unused variable 'size'");
+});

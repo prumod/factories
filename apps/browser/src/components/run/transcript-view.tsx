@@ -2,12 +2,13 @@
 import { parseDiffFromFile } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, CircleX } from "lucide-react";
 import { useMemo } from "react";
 import { Streamdown, type Components } from "streamdown";
 
 import { duration } from "@/lib/format";
 import type { Message, ToolCall, TranscriptEvent } from "@/lib/transcript";
+import { cn } from "@/lib/utils";
 
 /** Where the agent's repository sits in its sandbox: paths are shown relative to it. */
 const REPO = "/workspace/repo/";
@@ -96,12 +97,15 @@ function ToolBody({ call }: { call: ToolCall }) {
 
 function ToolRow({ call }: { call: ToolCall }) {
   const summary = toolSummary(call);
+  const failed = call.result?.isError === true;
   return (
-    <Collapsible className="rounded-md border">
+    <Collapsible className={cn("rounded-md border", failed && "border-red-400/50 bg-red-500/10")}>
       <CollapsibleTrigger className="group flex w-full items-center gap-2 rounded-md border-0 bg-transparent px-3 py-2 text-left text-sm font-normal hover:bg-accent/50">
         <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-90" />
+        {failed && <CircleX aria-hidden className="size-4 shrink-0 text-red-300" />}
         <span className="shrink-0 font-medium">{call.name}</span>
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{summary}</span>
+        {failed && <span className="shrink-0 rounded bg-red-500/20 px-1.5 py-0.5 text-xs font-medium text-red-200">failed</span>}
         {call.durationMs !== null && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{duration(call.durationMs)}</span>}
       </CollapsibleTrigger>
       <CollapsiblePanel className="border-t px-3 py-3">
