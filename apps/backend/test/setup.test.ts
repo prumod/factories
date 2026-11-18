@@ -281,6 +281,16 @@ describe("github-app create", () => {
     expect(m.default_events).toEqual([]);
     expect(m.public).toBe(false);
   });
+
+  test("refuses a redirect whose state is not the one it sent, and keeps waiting for the real one", async () => {
+    const { exit, page } = await start();
+    const forged = await fetch(`${page}created?code=c0de&state=${"0".repeat(64)}`);
+    expect(forged.status).toBe(400);
+    expect(gh.seen.some((r) => r.path.startsWith("/app-manifests/"))).toBe(false);
+    expect(existsSync(join(w.root, "deploy", "github-app"))).toBe(false);
+    expect((await clickCreate(page)).status).toBe(200);
+    expect(await exit).toBe(0);
+  });
 });
 
 describe("doctor", () => {

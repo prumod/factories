@@ -11,7 +11,7 @@
  * repo, routing labels and runner image come from the definition. No command prints a secret.
  * Exit codes: 0 ok; 1 a check failed or a step failed; 2 bad arguments.
  */
-import { createPrivateKey, randomBytes } from "node:crypto";
+import { createPrivateKey, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -433,6 +433,12 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
         return;
       }
       if (url.pathname === "/created") {
+        // Only GitHub's redirect for the form this page sent carries our state (CSRF, docs: "state").
+        const got = Buffer.from(url.searchParams.get("state") ?? "");
+        if (got.length !== state.length || !timingSafeEqual(got, Buffer.from(state))) {
+          res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" }).end(page("Wrong state", "<p>This redirect does not belong to this page. Start again from the page's button.</p>"));
+          return;
+        }
         void (async () => {
           const r = await h.fetch(`${gh.api}/app-manifests/${encodeURIComponent(url.searchParams.get("code") ?? "")}/conversions`, {
             method: "POST",
