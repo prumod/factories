@@ -268,7 +268,12 @@ function AgentLaneRow({ lane, look, selected, onSelect }: { lane: AgentLane; loo
               id={tryBarId(t.id)}
               current={t.id === selected}
               onClick={() => onSelect(t.id)}
-              tooltip={<div className={cn("mt-1", result.tone)}>{result.label}</div>}
+              tooltip={
+                <>
+                  <div className="mt-1 text-muted-foreground">{t.model ?? "model unknown"}</div>
+                  <div className={cn("mt-1", result.tone)}>{result.label}</div>
+                </>
+              }
             />
             {t.toolCalls && <Ticks name={`${lane.agent} try ${t.position}`} from={t.startedAt} to={t.endedAt} calls={t.toolCalls.calls} first={0} last={t.toolCalls.lines - 1} />}
             </Fragment>
