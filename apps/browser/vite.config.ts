@@ -13,4 +13,7 @@ export default defineConfig({
     // `bun run dev` against a backend on :8080 (the factory's port).
     proxy: { "/api": "http://127.0.0.1:8080", "/auth": "http://127.0.0.1:8080" },
   },
+  // The build prerenders the shell through `vite preview` and fetches it at 127.0.0.1. Bind there:
+  // in a docker build, `localhost` may resolve to ::1 only, and the fetch is refused.
+  preview: { host: "127.0.0.1" },
 });
