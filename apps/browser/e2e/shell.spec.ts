@@ -51,3 +51,20 @@ test("the factory is a collapsible group of its screens, as in Warp", async ({ p
   await factory.click();
   await expect(nav.getByText("Settings", { exact: true })).toBeVisible();
 });
+
+test("the factory group opens and closes from the keyboard", async ({ page }) => {
+  await page.goto("/runs");
+  await signInOnGitHub(page, ALLOWED.login);
+
+  const nav = page.getByRole("complementary").getByRole("navigation");
+  const factory = nav.getByRole("button", { name: FACTORY_NAME });
+  await factory.focus();
+  await page.keyboard.press("Enter");
+  await expect(factory).toHaveAttribute("aria-expanded", "false");
+  await expect(nav.getByText("Agents", { exact: true })).toBeHidden();
+  await expect(factory).toBeFocused();
+
+  await page.keyboard.press("Space");
+  await expect(factory).toHaveAttribute("aria-expanded", "true");
+  await expect(nav.getByText("Agents", { exact: true })).toBeVisible();
+});

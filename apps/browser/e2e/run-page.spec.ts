@@ -314,6 +314,37 @@ test("hovering a bar shows its phase, duration, reason and attempt", async ({ pa
   await expect(tip).not.toContainText("Attempt");
 });
 
+test("a bar reached with the keyboard shows its tooltip, and Escape hides it", async ({ page }) => {
+  const start = ago(1 * HOUR);
+  const id = await seed.add({
+    number: 155,
+    title: "Retry the webhook",
+    startedAt: start,
+    history: [
+      { state: "TRIAGE", at: after(start, 1 * MIN), reason: "labelled issue" },
+      { state: "PLAN", at: after(start, 4 * MIN) },
+    ],
+  });
+
+  await openFromRunsList(page, "Retry the webhook", id);
+
+  const triage = page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Triage" }).getByRole("button");
+  // From the Queued bar, the one before it, by Tab.
+  await bars(page).first().focus();
+  await page.keyboard.press("Tab");
+  await expect(triage).toBeFocused();
+  const tip = page.getByRole("tooltip");
+  await expect(tip).toContainText("Triage");
+  await expect(tip).toContainText("3m 0s");
+  await expect(tip).toContainText("labelled issue");
+  // The tooltip describes the bar it belongs to.
+  await expect(triage).toHaveAccessibleDescription(/labelled issue/);
+
+  await page.keyboard.press("Escape");
+  await expect(tip).toBeHidden();
+  await expect(triage).toBeFocused();
+});
+
 test("on a narrow screen the timeline scrolls sideways on its own, not the page", async ({ page }) => {
   const start = ago(2 * HOUR);
   const id = await seed.add({
