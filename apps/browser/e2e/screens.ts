@@ -1,0 +1,263 @@
+/**
+ * Every built screen of the dashboard, reachable the way a person reaches it. The contrast spec
+ * measures each one; a screenshot run can walk the same list.
+ */
+import { expect, type Browser, type Page } from "@playwright/test";
+
+import { prUrl, type Seed } from "../../backend/dist/test/e2e/seed.js";
+import { signInOnGitHub } from "./sign-in-helper";
+import { Transcript } from "./transcripts";
+import { ALLOWED, BASE_URL, OTHER } from "./world";
+
+const MIN = 60_000;
+/** Fixed, so a screenshot taken twice shows the same times. */
+const START = new Date("2026-03-04T09:00:00Z");
+const after = (ms: number) => new Date(START.getTime() + ms);
+
+const UPLOAD_OLD = "export function upload(file: File) {\n  return store.put(file);\n}\n";
+const UPLOAD_NEW = "export function upload(file: File) {\n  if (file.size === 0) throw new EmptyUpload();\n  return store.put(file);\n}\n";
+
+/** An implementer that runs the tests (they fail), edits a file, hands a search to a subagent and reports. */
+function transcript() {
+  return new Transcript()
+    .say("## Approach\n\nI will **guard** the upload handler against empty files, see [the plan](https://example.com/plan) and `store.put`.")
+    .call("toolu_bash_1", "Bash", { command: "npm test -- upload", description: "Run the upload tests" })
+    .result("toolu_bash_1", "FAIL test/upload.test.ts\n  1 failing: rejects an empty upload", { isError: true, output: { stdout: "FAIL test/upload.test.ts\n  1 failing: rejects an empty upload", stderr: "", interrupted: false } })
+    .call("toolu_edit_1", "Edit", { file_path: "/workspace/repo/src/upload.ts", old_string: "  return store.put(file);", new_string: "  if (file.size === 0) throw new EmptyUpload();\n  return store.put(file);" })
+    .result("toolu_edit_1", "The file /workspace/repo/src/upload.ts has been updated.", {
+      output: { filePath: "/workspace/repo/src/upload.ts", oldString: "  return store.put(file);", newString: "  if (file.size === 0) throw new EmptyUpload();\n  return store.put(file);", originalFile: UPLOAD_OLD },
+    })
+    .call("toolu_task_1", "Task", { description: "Find upload callers", subagent_type: "Explore", prompt: "List every caller of upload()." })
+    .call("toolu_sub_1", "Grep", { pattern: "upload\\(" }, "toolu_task_1")
+    .result("toolu_sub_1", "src/routes.ts:12: upload(file)", { parent: "toolu_task_1" })
+    .result("toolu_task_1", "One caller: src/routes.ts.")
+    .say("The handler now rejects empty uploads.")
+    .done("The handler now rejects empty uploads.");
+}
+
+export interface Fixture {
+  /** The run the run-page screens open. */
+  runId: string;
+}
+
+/** Runs of every state class, and one whose implementer left a transcript. */
+export async function seedFixture(seed: Seed): Promise<Fixture> {
+  await seed.reset();
+  const runId = await seed.add({
+    number: 301,
+    title: "Guard empty uploads",
+    startedAt: START,
+    branch: "factory/301-guard-uploads",
+    prUrl: prUrl(340),
+    fixAttempts: 1,
+    pushes: [{ sha: "0123456789abcdef0123456789abcdef01234567", at: after(14 * MIN) }],
+    prOpenedAt: after(20 * MIN),
+    done: true,
+    history: [
+      { state: "TRIAGE", at: after(1 * MIN), reason: "labelled issue" },
+      { state: "NEEDS_INFO", at: after(2 * MIN), reason: "asked for the file size limit" },
+      { state: "PLAN", at: after(5 * MIN), reason: "answered" },
+      { state: "AWAIT_PLAN_APPROVAL", at: after(7 * MIN), reason: "risky plan" },
+      {
+        state: "IMPLEMENT",
+        at: after(10 * MIN),
+        reason: "plan approved",
+        attempt: 1,
+        tries: [{ status: "failed", startedAt: after(10 * MIN), finishedAt: after(13 * MIN), error: "tests still fail", transcript: transcript().toString(), stderr: "warning: npm WARN config global" }],
+      },
+      { state: "VERIFY", at: after(15 * MIN), reason: "candidate commit 0123456789ab", tries: [{ status: "succeeded", startedAt: after(15 * MIN), finishedAt: after(18 * MIN), outcome: { verdict: "pass" } }] },
+      { state: "OPEN_PR", at: after(20 * MIN), reason: "verified" },
+    ],
+  });
+  await seed.add({ number: 302, title: "Retry flaky uploads", startedAt: after(1 * MIN), state: "IMPLEMENT", enteredAt: after(2 * MIN) });
+  await seed.add({
+    number: 303,
+    title: "Drop the legacy exporter",
+    startedAt: after(2 * MIN),
+    history: [
+      { state: "TRIAGE", at: after(3 * MIN) },
+      { state: "ESCALATED", at: after(9 * MIN), reason: "tests still fail (after 2 fix attempts)" },
+    ],
+  });
+  await seed.add({
+    number: 304,
+    title: "Rewrite the whole backend",
+    startedAt: after(3 * MIN),
+    history: [
+      { state: "TRIAGE", at: after(4 * MIN) },
+      { state: "REJECTED", at: after(6 * MIN), reason: "out of scope" },
+    ],
+  });
+  await seed.add({
+    number: 305,
+    title: "Which size limit applies?",
+    startedAt: after(4 * MIN),
+    history: [
+      { state: "TRIAGE", at: after(5 * MIN) },
+      { state: "NEEDS_INFO", at: after(6 * MIN), reason: "asked a question" },
+    ],
+  });
+  return { runId };
+}
+
+export interface Screen {
+  name: string;
+  open: (page: Page) => Promise<void>;
+}
+
+const heading = (page: Page, name: string, level = 1) => expect(page.getByRole("heading", { name, exact: true, level })).toBeVisible();
+
+const tab = (page: Page, name: string) => page.getByRole("tab", { name }).click();
+
+async function openTry(page: Page, runId: string, view: "Summary" | "Transcript" | "Raw") {
+  await page.goto(`/runs/${runId}`);
+  await page.getByRole("list", { name: "Phases" }).getByRole("button", { name: "Implement agents" }).click();
+  await page.getByRole("button", { name: /^implementer try 1\b/ }).click();
+  const panel = page.getByRole("region", { name: "Try" });
+  await tab(page, view);
+  return panel;
+}
+
+/** The screens a signed-in person sees, in the order the contrast spec visits them. */
+export function signedInScreens({ runId }: Fixture): Screen[] {
+  return [
+    {
+      name: "runs",
+      open: async (page) => {
+        await page.goto("/runs");
+        await heading(page, "Runs");
+        await expect(page.getByRole("link", { name: "Guard empty uploads" })).toBeVisible();
+      },
+    },
+    {
+      name: "run",
+      open: async (page) => {
+        await page.goto(`/runs/${runId}`);
+        await heading(page, "#301");
+        await expect(page.getByRole("list", { name: "Phases" })).toBeVisible();
+      },
+    },
+    {
+      name: "run-try-summary",
+      open: async (page) => {
+        await openTry(page, runId, "Summary");
+      },
+    },
+    {
+      name: "run-try-transcript",
+      open: async (page) => {
+        const panel = await openTry(page, runId, "Transcript");
+        await panel.getByRole("button", { name: /^Bash/ }).click();
+        await panel.getByRole("button", { name: /^Edit/ }).click();
+        await expect(panel.getByRole("button", { name: /^Bash/ })).toHaveAttribute("aria-expanded", "true");
+      },
+    },
+    {
+      name: "run-try-raw",
+      open: async (page) => {
+        const panel = await openTry(page, runId, "Raw");
+        await expect(panel.getByRole("list", { name: "Stored lines" })).toBeVisible();
+      },
+    },
+    {
+      name: "run-tooltip",
+      open: async (page) => {
+        await page.goto(`/runs/${runId}`);
+        await page.getByRole("list", { name: "Phases" }).getByRole("button", { name: /^Implement, / }).first().hover();
+        await expect(page.getByRole("tooltip")).toBeVisible();
+      },
+    },
+    {
+      name: "agents",
+      open: async (page) => {
+        await page.goto("/agents");
+        await heading(page, "Agents");
+        await expect(page.getByRole("link", { name: /implementer/ })).toBeVisible();
+      },
+    },
+    {
+      name: "agent-settings",
+      open: async (page) => {
+        await page.goto("/agents/implementer");
+        await heading(page, "implementer");
+      },
+    },
+    {
+      name: "agent-prompt",
+      open: async (page) => {
+        await page.goto("/agents/implementer");
+        await tab(page, "Prompt");
+        await expect(page.getByRole("tabpanel")).toBeVisible();
+      },
+    },
+    {
+      name: "agent-tries",
+      open: async (page) => {
+        await page.goto("/agents/implementer");
+        await tab(page, "Tries");
+        await expect(page.getByRole("tabpanel").getByRole("table")).toBeVisible();
+      },
+    },
+    {
+      name: "automations",
+      open: async (page) => {
+        await page.goto("/automations");
+        await heading(page, "Automations");
+        await expect(page.getByRole("region").first()).toBeVisible();
+      },
+    },
+    {
+      name: "definition",
+      open: async (page) => {
+        await page.goto("/definition");
+        await heading(page, "Definition");
+        await expect(page.getByRole("tree", { name: "Definition files" })).toBeVisible();
+      },
+    },
+    {
+      name: "definition-file",
+      open: async (page) => {
+        await page.goto("/definition?file=factory.yaml");
+        await expect(page.getByRole("region", { name: "Contents of factory.yaml" })).toBeVisible();
+      },
+    },
+    {
+      name: "settings",
+      open: async (page) => {
+        await page.goto("/settings");
+        await heading(page, "Settings");
+        await expect(page.getByRole("region", { name: "Sign-in" })).toBeVisible();
+      },
+    },
+  ];
+}
+
+/** Sign in as the allowed login and land on /runs. */
+export async function signIn(page: Page): Promise<void> {
+  await page.goto("/runs");
+  await signInOnGitHub(page, ALLOWED.login);
+  await heading(page, "Runs");
+}
+
+/** The screens a person sees without being allowed in: each opens in a fresh browser context. */
+export const signedOutScreens: { name: string; open: (browser: Browser) => Promise<Page> }[] = [
+  {
+    name: "signed-out",
+    open: async (browser) => {
+      const page = await (await browser.newContext({ baseURL: BASE_URL })).newPage();
+      await page.goto("/signed-out");
+      await heading(page, "Signed out");
+      return page;
+    },
+  },
+  {
+    name: "not-allowed",
+    open: async (browser) => {
+      const page = await (await browser.newContext({ baseURL: BASE_URL })).newPage();
+      await page.goto("/runs");
+      await signInOnGitHub(page, OTHER.login);
+      await heading(page, "Not allowed");
+      return page;
+    },
+  },
+];

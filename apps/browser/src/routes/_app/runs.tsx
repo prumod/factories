@@ -86,7 +86,7 @@ function Runs() {
           aria-label="Filter by state"
           value={filter ?? ""}
           onChange={(e) => void navigate({ search: isClass(e.target.value) ? { state: e.target.value } : {} })}
-          className="mb-3 h-8 rounded-md border bg-card px-2 text-sm"
+          className="mb-3 h-8 rounded-md border border-input bg-card px-2 text-sm"
         >
           <option value="">All states</option>
           {(Object.keys(RUN_STATE_CLASSES) as RunStateClass[]).map((stateClass) => (

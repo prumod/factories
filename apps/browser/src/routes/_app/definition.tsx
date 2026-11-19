@@ -37,7 +37,7 @@ function tree(files: DefinitionFile[]): TreeItemData[] {
 function Items({ items }: { items: TreeItemData[] }) {
   return items.map((item) => (
     <TreeItem key={item.value} value={item.value}>
-      <TreeItemLabel className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-sm hover:bg-accent/50 data-selected:bg-accent">
+      <TreeItemLabel className="flex items-center gap-1.5 rounded-md border border-transparent px-[5px] py-[3px] text-sm hover:bg-accent/50 data-selected:border-ring data-selected:bg-accent">
         {item.children ? (
           <>
             <TreeItemIndicator className="transition-transform data-expanded:rotate-90">

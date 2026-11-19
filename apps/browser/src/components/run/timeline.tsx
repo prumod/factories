@@ -9,9 +9,10 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react
 import { ScrollArea, ScrollAreaContent, ScrollAreaScrollbar, ScrollAreaThumb, ScrollAreaViewport } from "@ui-sdk/react/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { scaleUtc } from "d3-scale";
-import { ChevronRight, CircleX, GitCommitHorizontal, GitPullRequest, Hourglass } from "lucide-react";
+import { CircleX, GitCommitHorizontal, GitPullRequest, Hourglass } from "lucide-react";
 import { createContext, Fragment, useContext, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 
+import { Chevron } from "@/components/chevron";
 import { phaseLook, TRY_RESULTS, type PhaseLook } from "@/components/run/phases";
 import { RUN_STATE_CLASSES } from "@/components/run-state";
 import { duration, startTime } from "@/lib/format";
@@ -166,10 +167,11 @@ function Bar({
         aria-label={`${name}, ${wait ? "waiting on a human, " : ""}${text}`}
         data-start={from}
         data-end={to ?? undefined}
+        data-variant="bar"
         aria-current={current ? "true" : undefined}
         onClick={onClick}
         className={cn(
-          "absolute inset-y-0 h-auto min-w-0.5 rounded-md border p-0 text-xs font-normal tabular-nums",
+          "absolute inset-y-0 min-w-0.5 rounded-md border text-xs tabular-nums",
           look.bar,
           wait && "bg-wait border-dashed",
           !to && "border-r-2",
@@ -185,7 +187,7 @@ function Bar({
           </span>
         </span>
       </TooltipTrigger>
-      <TooltipContent side="top" sideOffset={6} className="max-w-xs rounded-md border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
+      <TooltipContent side="top" sideOffset={6}>
         <div className="flex items-center justify-between gap-4">
           <span className="font-medium">{name}</span>
           <span className="text-muted-foreground tabular-nums">{text}</span>
@@ -235,7 +237,7 @@ function SubagentLanes({ lane, onSelect }: { lane: AgentLane; onSelect: (id: str
               name={name}
               from={from}
               to={to}
-              look={{ bar: run.failed ? (TRY_RESULTS.failed.bar ?? "") : "border-violet-400/50 bg-violet-500/25 text-violet-100" }}
+              look={{ bar: run.failed ? (TRY_RESULTS.failed.bar ?? "") : "border-violet-400/70 bg-violet-500/25 text-violet-100" }}
               failed={run.failed}
               wait={false}
               onClick={() => onSelect(tryId)}
@@ -296,8 +298,8 @@ function PhaseGroup({ phase, selected, onSelect }: { phase: TimelinePhase } & Tr
         <Lane
           label={
             phase.agents.length > 0 ? (
-              <CollapsibleTrigger aria-label={`${look.label} agents`} className="-ml-1 flex w-full items-start gap-1 rounded text-left hover:bg-accent/50">
-                <ChevronRight aria-hidden className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
+              <CollapsibleTrigger aria-label={`${look.label} agents`} className="-ml-1 flex items-start gap-1 rounded">
+                <Chevron className="mt-0.5 text-muted-foreground" />
                 {title}
               </CollapsibleTrigger>
             ) : (
@@ -390,7 +392,7 @@ function WorkspaceMarker({ event }: { event: WorkspaceEvent }) {
           </Marker>
         )}
       />
-      <TooltipContent side="top" sideOffset={6} className="max-w-xs rounded-md border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
+      <TooltipContent side="top" sideOffset={6}>
         <div className="font-medium">{label}</div>
         <div className="mt-1 text-muted-foreground">{startTime(event.at)}</div>
       </TooltipContent>
@@ -443,7 +445,7 @@ export function Timeline({ run, now, selected, onSelect }: { run: RunDetail; now
       <TimelineContext.Provider value={{ axis, now }}>
         <ScrollArea className="rounded-lg border bg-card text-base">
           <ScrollAreaViewport>
-            <ScrollAreaContent className="min-w-[720px] p-0">
+            <ScrollAreaContent className="min-w-[720px]">
               <AxisRow />
               <ol aria-label="Phases">
                 {run.phases.map((phase) => (
