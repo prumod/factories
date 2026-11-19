@@ -4,13 +4,14 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import { Zap } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 
 import { PageHeader } from "@/components/page-header";
 import { RUN_STATE_CLASSES, RunStateBadge } from "@/components/run-state";
 import { api } from "@/lib/api";
 import { duration, startTime } from "@/lib/format";
 import { runPage } from "@/lib/paths";
+import { useNow } from "@/lib/use-now";
 
 /** ?state= : show only runs of one class of state. Anything else shows every run. */
 const isClass = (v: unknown): v is RunStateClass => typeof v === "string" && v in RUN_STATE_CLASSES;
@@ -24,16 +25,6 @@ export const Route = createFileRoute("/_app/runs")({
 const POLL_MS = 3_000;
 
 const column = createColumnHelper<RunSummary>();
-
-/** The current time, refreshed each second, so the duration of a run that goes on keeps growing. */
-function useNow(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1_000);
-    return () => clearInterval(t);
-  }, []);
-  return now;
-}
 
 const columns = [
   column.display({
@@ -130,7 +121,7 @@ function Runs() {
               <tr
                 key={row.id}
                 className="cursor-pointer border-t hover:bg-accent/40"
-                // The run page is the next screen; until it exists the splat route answers. Links inside the row keep their own target.
+                // Links inside the row keep their own target.
                 onClick={(e) => {
                   if (!(e.target as HTMLElement).closest("a")) void navigate(runPage(row.original.id));
                 }}

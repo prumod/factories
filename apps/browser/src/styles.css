@@ -76,3 +76,8 @@
     font-family: var(--font-sans);
   }
 }
+
+/* A wait on a human in the run timeline: hatched, so it reads apart from agent work at a glance. */
+@utility bg-wait {
+  background-image: repeating-linear-gradient(135deg, color-mix(in oklab, currentColor 18%, transparent) 0 4px, transparent 4px 9px);
+}

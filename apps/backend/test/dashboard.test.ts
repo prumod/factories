@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { load } from "../src/config.js";
 import { dashboardFromDeployment, safeNext, serveDashboard, SESSION_TTL_S, type DashboardSettings } from "../src/dashboard.js";
+import { Redactor } from "../src/redact.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
 import { tmpPath } from "./helpers.js";
 import type { HttpFake } from "./httpfake.js";
@@ -43,8 +44,9 @@ beforeEach(async () => {
     githubWebUrl: github.url,
     githubApiUrl: github.url,
     staticDir,
+    redactor: new Redactor(),
   };
-  server = await serveDashboard(settings, { listRuns: async () => [] }, port, "127.0.0.1");
+  server = await serveDashboard(settings, { listRuns: async () => [], getRun: async () => null, states: async () => [] }, port, "127.0.0.1");
   stderr = [];
   const write = process.stderr.write.bind(process.stderr);
   vi.spyOn(process.stderr, "write").mockImplementation((chunk: any, ...rest: any[]) => {

@@ -53,6 +53,55 @@ export interface RunList {
   runs: RunSummary[];
 }
 
+/** GET /api/dashboard/runs/:id: one run, for its page. 404 when there is no such run. */
+export interface RunDetail extends RunSummary {
+  /** The repository the run works on, `owner/repo`. */
+  repo: string;
+  /** The run's branch on GitHub, once it has one. */
+  branch: {
+    name: string;
+    url: string;
+  } | null;
+  /** The REJECTED or ESCALATED state the run ended in; null for any other state. */
+  end: RunEnd | null;
+  /** One entry per phase (state of the machine) the run entered, in pipeline order. */
+  phases: TimelinePhase[];
+}
+
+/** A phase of the run's timeline: a state the run entered, and each time it stayed there. */
+export interface TimelinePhase {
+  /** The state of the machine, e.g. PLAN. */
+  state: string;
+  /** Who the run waits for there: the queue (RECEIVED), an agent (work) or a human (NEEDS_INFO, AWAIT_PLAN_APPROVAL). */
+  kind: PhaseKind;
+  /** Oldest first. */
+  stays: PhaseStay[];
+}
+
+/** The terminal move that ended a run. */
+export interface RunEnd {
+  /** REJECTED or ESCALATED. */
+  state: string;
+  /** ISO 8601. */
+  at: string;
+  /** Why the run ended. */
+  reason: string | null;
+}
+
+export type PhaseKind = "queued" | "work" | "wait";
+
+/** One stay in a phase: from the move into it to the next move (consecutive run_states rows). */
+export interface PhaseStay {
+  /** ISO 8601. */
+  startedAt: string;
+  /** ISO 8601; null while the run is still there. */
+  endedAt: string | null;
+  /** Why the run moved into the phase, as the engine recorded it. */
+  reason: string | null;
+  /** The step's try this move started, when the engine recorded one. */
+  attempt: number | null;
+}
+
 /** The body of every error response. */
 export interface ApiError {
   error: string;
