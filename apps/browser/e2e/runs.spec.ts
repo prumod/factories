@@ -1,0 +1,167 @@
+import { expect, test, type Page } from "@playwright/test";
+
+import { issueUrl, prUrl, Seed } from "../../backend/dist/test/e2e/seed.js";
+import { signInOnGitHub } from "./sign-in-helper";
+import { ALLOWED } from "./world";
+
+// The runs share one database: this file's tests take turns.
+test.describe.configure({ mode: "serial" });
+
+const seed = new Seed();
+test.beforeEach(() => seed.reset());
+test.afterAll(() => seed.close());
+
+const ago = (ms: number) => new Date(Date.now() - ms);
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+
+async function openRuns(page: Page, path = "/runs") {
+  await page.goto(path);
+  await signInOnGitHub(page, ALLOWED.login);
+  await expect(page.getByRole("heading", { name: "Runs" })).toBeVisible();
+}
+
+const row = (page: Page, title: string) => page.getByRole("row").filter({ hasText: title });
+
+test("runs appear newest first with issue, state, start time and duration", async ({ page }) => {
+  const started = ago(3 * HOUR);
+  await seed.add({ number: 11, title: "Oldest run", state: "OPEN_PR", done: true, prUrl: prUrl(21), startedAt: started, enteredAt: new Date(started.getTime() + 12 * MIN + 5000) });
+  await seed.add({ number: 12, title: "Middle run", state: "REJECTED", startedAt: ago(2 * HOUR), enteredAt: ago(2 * HOUR - 90_000) });
+  await seed.add({ number: 13, title: "Newest run", state: "IMPLEMENT", startedAt: ago(10 * MIN) });
+
+  await openRuns(page);
+
+  const rows = page.getByRole("row").filter({ has: page.getByRole("cell") });
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText("Newest run");
+  await expect(rows.nth(1)).toContainText("Middle run");
+  await expect(rows.nth(2)).toContainText("Oldest run");
+
+  const oldest = row(page, "Oldest run");
+  await expect(oldest).toContainText("#11");
+  await expect(oldest).toContainText("Succeeded");
+  await expect(oldest.locator("time")).toHaveAttribute("datetime", started.toISOString());
+  await expect(oldest.locator("time")).not.toBeEmpty();
+  await expect(oldest).toContainText("12m 5s");
+  await expect(row(page, "Middle run")).toContainText("1m 30s");
+  // A run still going has been going since it started.
+  await expect(row(page, "Newest run")).toContainText(/1\dm \d+s|\d+m/);
+});
+
+test("each state class is visually distinct and labelled", async ({ page }) => {
+  const expectations = [
+    { title: "A running run", state: "IMPLEMENT", label: "Running" },
+    { title: "A run awaiting an answer", state: "NEEDS_INFO", label: "Waiting on a human" },
+    { title: "A run awaiting approval", state: "AWAIT_PLAN_APPROVAL", label: "Waiting on a human" },
+    { title: "A succeeded run", state: "OPEN_PR", label: "Succeeded", done: true },
+    { title: "A rejected run", state: "REJECTED", label: "Rejected" },
+    { title: "An escalated run", state: "ESCALATED", label: "Escalated" },
+  ];
+  for (const [i, expected] of expectations.entries()) await seed.add({ number: 30 + i, title: expected.title, state: expected.state, done: expected.done, prUrl: expected.done ? prUrl(40) : undefined, startedAt: ago((i + 1) * HOUR) });
+
+  await openRuns(page);
+
+  // What the eye tells apart: the badge's icon and its colour.
+  const looks = new Map<string, string>();
+  for (const expected of expectations) {
+    const badge = row(page, expected.title).getByText(expected.label, { exact: true });
+    await expect(badge).toBeVisible();
+    const look = await badge.evaluate((el) => `${el.querySelector("svg")!.getAttribute("class")!.match(/lucide-[a-z0-9-]+/)![0]} ${getComputedStyle(el).color}`);
+    if (looks.has(expected.label)) expect(look, expected.title).toBe(looks.get(expected.label));
+    looks.set(expected.label, look);
+  }
+  expect(new Set(looks.values()).size).toBe(5);
+  expect(new Set([...looks.values()].map((l) => l.split(" ")[0])).size).toBe(5);
+});
+
+test("filtering by each state class shows only matching runs, and the filter is in the URL", async ({ page }) => {
+  const runs = [
+    { title: "Busy run", state: "VERIFY", filter: "running", label: "Running" },
+    { title: "Asking run", state: "NEEDS_INFO", filter: "waiting", label: "Waiting on a human" },
+    { title: "Approval run", state: "AWAIT_PLAN_APPROVAL", filter: "waiting", label: "Waiting on a human" },
+    { title: "Finished run", state: "OPEN_PR", done: true, filter: "succeeded", label: "Succeeded" },
+    { title: "Turned-down run", state: "REJECTED", filter: "rejected", label: "Rejected" },
+    { title: "Failed run", state: "ESCALATED", filter: "escalated", label: "Escalated" },
+  ];
+  for (const [i, r] of runs.entries()) await seed.add({ number: 51 + i, title: r.title, state: r.state, done: r.done, prUrl: r.done ? prUrl(99) : undefined, startedAt: ago((i + 1) * HOUR) });
+  await openRuns(page);
+  const rows = page.getByRole("row").filter({ has: page.getByRole("cell") });
+  await expect(rows).toHaveCount(runs.length);
+  const select = page.getByLabel("Filter by state");
+
+  for (const wanted of runs) {
+    await select.selectOption({ label: wanted.label });
+    const matching = runs.filter((r) => r.filter === wanted.filter);
+    await expect(rows).toHaveCount(matching.length);
+    for (const r of runs) await expect(row(page, r.title)).toHaveCount(r.filter === wanted.filter ? 1 : 0);
+    await expect(page).toHaveURL(new RegExp(`/runs\\?state=${wanted.filter}$`));
+  }
+
+  // The URL is the filter: a reload keeps it.
+  await page.reload();
+  await expect(row(page, "Failed run")).toBeVisible();
+  await expect(rows).toHaveCount(1);
+
+  await select.selectOption({ label: "All states" });
+  await expect(rows).toHaveCount(runs.length);
+});
+
+test("issue and PR links point at GitHub", async ({ page }) => {
+  await seed.add({ number: 61, title: "Run with a PR", state: "OPEN_PR", prUrl: prUrl(72), startedAt: ago(1 * HOUR) });
+  await seed.add({ number: 62, title: "Run without a PR", state: "PLAN", startedAt: ago(2 * HOUR) });
+  await openRuns(page);
+
+  const withPr = row(page, "Run with a PR");
+  await expect(withPr.getByRole("link", { name: "Issue #61" })).toHaveAttribute("href", issueUrl(61));
+  await expect(withPr.getByRole("link", { name: "PR #72" })).toHaveAttribute("href", prUrl(72));
+
+  const without = row(page, "Run without a PR");
+  await expect(without.getByRole("link", { name: "Issue #62" })).toHaveAttribute("href", issueUrl(62));
+  await expect(without.getByRole("link", { name: /^PR/ })).toHaveCount(0);
+});
+
+test("a run that changes state in the database updates on screen without a reload", async ({ page }) => {
+  const id = await seed.add({ number: 71, title: "Moving run", state: "NEEDS_INFO", startedAt: ago(1 * HOUR) });
+  await openRuns(page);
+  await expect(row(page, "Moving run")).toContainText("Waiting on a human");
+  // Anything set on the page is gone after a reload.
+  await page.evaluate(() => ((window as any).loadedOnce = true));
+
+  await seed.move(id, "TRIAGE", "the author answered");
+  await expect(row(page, "Moving run")).toContainText("Running", { timeout: 15_000 });
+  await expect(row(page, "Moving run")).not.toContainText("Waiting on a human");
+
+  await seed.add({ number: 72, title: "Arriving run", state: "RECEIVED", startedAt: ago(1000) });
+  await expect(row(page, "Arriving run")).toBeVisible({ timeout: 15_000 });
+  expect(await page.evaluate(() => (window as any).loadedOnce)).toBe(true);
+});
+
+test("fix attempts show on runs that looped between IMPLEMENT and VERIFY, finished or not", async ({ page }) => {
+  await seed.add({ number: 81, title: "Struggling run", state: "IMPLEMENT", fixAttempts: 2, startedAt: ago(1 * HOUR) });
+  await seed.add({ number: 83, title: "Struggled run", state: "ESCALATED", fixAttempts: 3, startedAt: ago(3 * HOUR), enteredAt: ago(2 * HOUR) });
+  await seed.add({ number: 84, title: "Struggled once run", state: "OPEN_PR", done: true, prUrl: prUrl(85), fixAttempts: 1, startedAt: ago(5 * HOUR), enteredAt: ago(4 * HOUR) });
+  await seed.add({ number: 82, title: "Smooth run", state: "IMPLEMENT", startedAt: ago(6 * HOUR) });
+  await openRuns(page);
+  await expect(row(page, "Struggling run")).toContainText("2 fix attempts");
+  await expect(row(page, "Struggled run")).toContainText("3 fix attempts");
+  await expect(row(page, "Struggled once run")).toContainText("1 fix attempt");
+  await expect(row(page, "Smooth run")).not.toContainText("fix attempt");
+});
+
+test("no runs shows the empty state", async ({ page }) => {
+  await openRuns(page);
+  await expect(page.getByText("No runs yet")).toBeVisible();
+  await expect(page.getByRole("row").filter({ has: page.getByRole("cell") })).toHaveCount(0);
+});
+
+test("clicking anywhere on a row opens the run's page without reloading", async ({ page }) => {
+  const id = await seed.add({ number: 91, title: "Clickable run", state: "PLAN", startedAt: ago(1 * HOUR) });
+  await openRuns(page);
+  await page.evaluate(() => ((window as any).loadedOnce = true));
+
+  // The "Started" cell holds no link.
+  await row(page, "Clickable run").locator("time").click();
+
+  await expect(page).toHaveURL(`/runs/${id}`);
+  expect(await page.evaluate(() => (window as any).loadedOnce)).toBe(true);
+});

@@ -17,6 +17,42 @@ export interface FactorySummary {
   name: string;
 }
 
+/** What a run is doing, in the words the Runs list shows: the machine's states grouped by what the operator should do. */
+export type RunStateClass = "running" | "waiting" | "succeeded" | "rejected" | "escalated";
+
+/** One row of the Runs list. */
+export interface RunSummary {
+  id: string;
+  issue: {
+    /** `owner/repo#12` */
+    ref: string;
+    number: number;
+    title: string;
+    /** The issue on GitHub. */
+    url: string;
+  };
+  /** The state machine's state, e.g. IMPLEMENT. */
+  state: string;
+  stateClass: RunStateClass;
+  /** ISO 8601. */
+  startedAt: string;
+  /** ISO 8601: when the run ended; null while it goes on. */
+  endedAt: string | null;
+  /** How many times VERIFY sent the run back to IMPLEMENT. */
+  fixAttempts: number;
+  /** The PR on GitHub, once one is open. */
+  pr: {
+    url: string;
+    /** The PR's number in the target repository. */
+    number: number;
+  } | null;
+}
+
+/** GET /api/dashboard/runs: every run, newest first. */
+export interface RunList {
+  runs: RunSummary[];
+}
+
 /** The body of every error response. */
 export interface ApiError {
   error: string;

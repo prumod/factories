@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite dev",
     "build": "vite build",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "bun run --cwd ../backend build && tsc -p tsconfig.json",
     "e2e": "playwright test"
   },
   "devDependencies": {
@@ -16,6 +16,7 @@
     "@tanstack/react-query": "5.108.0",
     "@tanstack/react-router": "1.170.46",
     "@tanstack/react-start": "1.169.5",
+    "@tanstack/react-table": "8.21.3",
     "@types/node": "22.10.2",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
