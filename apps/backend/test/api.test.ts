@@ -58,6 +58,13 @@ describe("before recovery has finished", () => {
     expect(await call("POST", "/api/steps/start", { token: TOKEN, body: "{}" })).toEqual([503, { error: "factory is starting" }]);
     expect(calls).toEqual([]);
   });
+
+  test("unknown API paths are 503 for GET and POST; non-API paths are 404; the token is not checked first", async () => {
+    expect(await call("GET", "/api/nope")).toEqual([503, { error: "factory is starting" }]);
+    expect(await call("POST", "/nope")).toEqual([503, { error: "factory is starting" }]);
+    expect(await call("POST", "/api/steps/start", { token: "wrong" })).toEqual([503, { error: "factory is starting" }]);
+    expect(await call("GET", "/nope")).toEqual([404, { error: "not found" }]);
+  });
 });
 
 describe("ready", () => {
@@ -90,6 +97,27 @@ describe("ready", () => {
     expect(await call("POST", "/api/steps/start", { token: TOKEN, body: "null" })).toEqual([400, { error: "invalid JSON" }]);
     expect(await call("GET", "/api/nope", { token: TOKEN })).toEqual([404, { error: "not found" }]);
     expect(await call("POST", "/nope", { token: TOKEN })).toEqual([404, { error: "not found" }]);
+  });
+
+  test("unsupported methods are 501", async () => {
+    for (const method of ["PUT", "DELETE", "PATCH"]) {
+      expect(await call(method, "/healthz", { token: TOKEN })).toEqual([501, { error: "unsupported method" }]);
+      expect(await call(method, "/api/steps/start", { token: TOKEN })).toEqual([501, { error: "unsupported method" }]);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  test("paths are exact: wrong method on a step path and trailing slashes are 404", async () => {
+    expect(await call("GET", "/api/steps/start", { token: TOKEN })).toEqual([404, { error: "not found" }]);
+    expect(await call("POST", "/api/steps/status", { token: TOKEN })).toEqual([404, { error: "not found" }]);
+    expect(await call("POST", "/healthz")).toEqual([404, { error: "not found" }]);
+    expect(await call("GET", "/healthz/")).toEqual([404, { error: "not found" }]);
+    expect(calls).toEqual([]);
+  });
+
+  test("a non-object JSON body is 400 and the token is checked before the body", async () => {
+    expect(await call("POST", "/api/steps/start", { token: TOKEN, body: "[1]" })).toEqual([400, { error: "invalid JSON" }]);
+    expect(await call("POST", "/api/steps/start", { token: "wrong", body: "{nope" })).toEqual([401, { error: "unauthorized" }]);
   });
 
   test("an engine error is a 500, not a dropped connection", async () => {
