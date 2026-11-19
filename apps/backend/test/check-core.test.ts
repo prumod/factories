@@ -11,7 +11,12 @@ import { REPO, tmpPath } from "./helpers.js";
 
 const COPY = ["config", "apps", "packages", "scripts", "docker", "deploy", "Dockerfile"];
 // Build output, installed dependencies and run data are not code.
-const SKIP = [join(REPO, "deploy", "data"), join(REPO, "apps", "backend", "dist"), join(REPO, "apps", "backend", "node_modules")];
+const SKIP = [
+  join(REPO, "deploy", "data"),
+  ...["backend", "browser"].flatMap((app) => [join(REPO, "apps", app, "dist"), join(REPO, "apps", app, "node_modules")]),
+  join(REPO, "apps", "browser", "test-results"),
+  join(REPO, "packages", "api", "node_modules"),
+];
 
 let dir: string;
 

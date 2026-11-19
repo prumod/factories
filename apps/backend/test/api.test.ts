@@ -99,6 +99,12 @@ describe("ready", () => {
     expect(await call("POST", "/nope", { token: TOKEN })).toEqual([404, { error: "not found" }]);
   });
 
+  test("the step API's listener serves no dashboard route", async () => {
+    for (const path of ["/auth/signin", "/api/dashboard/me", "/runs", "/assets/index.js"]) {
+      expect((await call("GET", path))[0], path).toBe(404);
+    }
+  });
+
   test("unsupported methods are 501", async () => {
     for (const method of ["PUT", "DELETE", "PATCH"]) {
       expect(await call(method, "/healthz", { token: TOKEN })).toEqual([501, { error: "unsupported method" }]);

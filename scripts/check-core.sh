@@ -71,9 +71,12 @@ hits="$( { git grep --untracked -n -I -E "$static" -- "${code[@]}" "${skip[@]}" 
 # 3. Environment reads: code may read only the deployment secrets and the deployment
 #    paths. Any other FACTORY_* variable would be a way around the definition.
 #   Allowed: the secrets GITHUB_TOKEN and SLACK_WEBHOOK_URL; the deployment paths HOME,
-#   DATA_DIR, DEFINITION_DIR, DATABASE_URL, SECRETS_DIR and TOOLS_VOLUME; and SUBNET, the
-#   compose network range deploy/init.sh keeps reachable for SuperPlane (a host setting).
-allowed_env='FACTORY_(GITHUB_TOKEN|SLACK_WEBHOOK_URL|HOME|DATA_DIR|DEFINITION_DIR|DATABASE_URL|SECRETS_DIR|TOOLS_VOLUME|SUBNET)'
+#   DATA_DIR, DEFINITION_DIR, DATABASE_URL, SECRETS_DIR and TOOLS_VOLUME; SUBNET, the
+#   compose network range deploy/init.sh keeps reachable for SuperPlane (a host setting); and
+#   the dashboard's deployment settings (apps/backend/src/dashboard.ts): PUBLIC_URL, its public
+#   address; DASHBOARD_LOGIN, the one GitHub login the operator lets sign in (who may see this
+#   deployment, not what the factory does); GITHUB_WEB_URL and GITHUB_API_URL, GitHub's addresses.
+allowed_env='FACTORY_(GITHUB_TOKEN|SLACK_WEBHOOK_URL|HOME|DATA_DIR|DEFINITION_DIR|DATABASE_URL|SECRETS_DIR|TOOLS_VOLUME|SUBNET|PUBLIC_URL|DASHBOARD_LOGIN|GITHUB_WEB_URL|GITHUB_API_URL)'
 #   TypeScript (apps/, packages/): process.env.FACTORY_*, process.env["FACTORY_*"], env.FACTORY_* (an env
 #   object passed in) and env("FACTORY_*") (config.env).
 #   Shell (scripts/, docker/, deploy/*.sh, Dockerfile): $FACTORY_* or ${FACTORY_*.

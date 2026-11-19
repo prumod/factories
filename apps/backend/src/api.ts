@@ -1,5 +1,7 @@
-/** HTTP API: health for compose, and the step endpoints SuperPlane's factory apps call (orchestrator/api.py). */
-import { timingSafeEqual } from "node:crypto";
+/**
+ * HTTP API: health for compose and the step endpoints SuperPlane's factory apps call (orchestrator/api.py).
+ * It listens on the compose network only; the dashboard has its own listener (dashboard.ts).
+ */
 import type { Server } from "node:http";
 
 import { serve as honoServe } from "@hono/node-server";
@@ -8,6 +10,7 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 import type { Db } from "./db.js";
 import { getLogger } from "./log.js";
+import { sameSecret } from "./secrets-compare.js";
 
 const log = getLogger("factory.api");
 
@@ -40,20 +43,9 @@ function send(c: Context, code: number, body: unknown): Response {
   return c.body(dumps(body), code as ContentfulStatusCode, { "Content-Type": "application/json" });
 }
 
-/** hmac.compare_digest: constant time for equal lengths; different lengths are unequal. */
-function sameToken(given: string, expected: string): boolean {
-  const a = Buffer.from(given);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length) {
-    timingSafeEqual(b, b);
-    return false;
-  }
-  return timingSafeEqual(a, b);
-}
-
 /** The routes and their guards; serve() mounts them on a port. */
 function createApp(engine: StepApi, stepToken: string, ready: Ready): Hono {
-  const authorized = (c: Context): boolean => sameToken(c.req.header("x-factory-step-token") ?? "", stepToken);
+  const authorized = (c: Context): boolean => sameSecret(c.req.header("x-factory-step-token") ?? "", stepToken);
   const app = new Hono({ strict: true });
 
   app.use("*", async (c, next) => {
@@ -108,7 +100,11 @@ function createApp(engine: StepApi, stepToken: string, ready: Ready): Hono {
 
 /** The API server, listening on host:port (port 0 picks a free one). */
 export function serve(engine: StepApi, stepTokenValue: string, ready: Ready, port = 8080, host = "0.0.0.0"): Promise<Server> {
-  const app = createApp(engine, stepTokenValue, ready);
+  return listen(createApp(engine, stepTokenValue, ready), port, host);
+}
+
+/** Serve a Hono app on host:port; resolves once it listens. */
+export function listen(app: Hono, port: number, host: string): Promise<Server> {
   return new Promise((resolve, reject) => {
     const server = honoServe({ fetch: app.fetch, port, hostname: host }, () => {
       server.off("error", reject);

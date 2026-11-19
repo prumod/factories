@@ -121,6 +121,42 @@ The App's permissions reach only the repos it is installed on. The key stays in 
    OpenSandbox pulls its `execd` and `egress` images on the first sandbox; pull them once beforehand so the first step does not time out:
    `docker pull opensandbox/execd:release-1.2.0 && docker pull opensandbox/egress:release-1.2.0`.
 
+### Dashboard (optional)
+
+The `factory` service also serves a read-only web dashboard (`apps/browser`, built into the image) on its
+own listener (port 8081 in the container), published on the host at `127.0.0.1:8780` (`FACTORY_DASHBOARD_PORT`).
+That port serves only the dashboard: the step API that SuperPlane calls and the health check stay on port
+8080, which is reachable only on the compose network, so a tunnel to the dashboard's port exposes nothing else.
+Sign-in uses the factory's GitHub App (its user authorization)
+and lets in exactly one GitHub login. Until every setting below is present the dashboard stays off and the
+`factory` log says which settings are missing; the rest of the factory runs as before.
+
+1. On the GitHub App's settings page:
+   - Under "Identifying and authorizing users", set the Callback URL to the dashboard's public address followed
+     by `/auth/callback`, for example `https://factory.example.com/auth/callback`.
+   - Under "Client secrets", generate a client secret.
+2. In the App's settings directory (`deploy/github-app/`), add two files, with no trailing spaces:
+   - `client-id`: the App's Client ID (shown on the App's settings page, starts with `Iv`)
+   - `client-secret`: the client secret from step 1
+3. In `deploy/.env`, set:
+
+   ```sh
+   FACTORY_PUBLIC_URL=https://factory.example.com   # the dashboard's public address (origin only)
+   FACTORY_DASHBOARD_LOGIN=octocat                  # the one GitHub login allowed to sign in
+   ```
+
+   Optional: `FACTORY_DASHBOARD_PORT` (host port on 127.0.0.1, default 8780), `FACTORY_GITHUB_WEB_URL` and
+   `FACTORY_GITHUB_API_URL` (default `https://github.com` and `https://api.github.com`; set both for GitHub
+   Enterprise Server).
+4. Restart: `docker compose -f deploy/docker-compose.yml up -d --build --wait`.
+
+The `init` service generates the session cookie's signing secret (`dashboard-session-secret` in the secrets
+volume). Sessions last 7 days or until sign-out. To end every session at once, delete that file from the
+secrets volume and restart: `init` makes a new one.
+
+The session cookie is `Secure`, so browsers send it only over HTTPS (or to `localhost`). Put the dashboard
+behind HTTPS (for example a Cloudflare Tunnel to `127.0.0.1:8780`) and use that address as `FACTORY_PUBLIC_URL`.
+
 ## Use
 
 - Start a run: open an issue on the target repo, add the `factory:Prumod` label, then assign the issue
@@ -147,6 +183,7 @@ The App's permissions reach only the repos it is installed on. The key stays in 
 - The GitHub App's key stays in the `factory` service. Sandboxes return their work as a git bundle; the factory checks it, refuses changes to `protected_paths`, and pushes only to `factory/` branches.
 - Claude receives `CLAUDE_CODE_OAUTH_TOKEN` only in the environment of the one command that runs it. `ANTHROPIC_API_KEY` is unset; the factory refuses to start if it is set.
 - Sandboxes run as uid 1000 and reach only the core hosts in `config/policies/egress.yaml` and their runner's `egress` hosts. Each sandbox is destroyed after its step.
+- The dashboard is read-only. Every dashboard page and API request needs a session: a cookie signed with a deployment secret, `HttpOnly`, `Secure` and `SameSite`, issued only to `FACTORY_DASHBOARD_LOGIN`. Sign-in checks the OAuth `state`, returns only to paths on the dashboard, and keeps no GitHub user token. The App's client secret and the session secret never reach the browser or the logs.
 - Docker publishes each sandbox's ports (its command API among them) only on the Docker host gateway address, never on the host's other interfaces (`deploy/opensandbox-start.sh`). Other containers on the host can still reach that address.
 
 ## Verify

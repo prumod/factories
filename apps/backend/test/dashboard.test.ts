@@ -1,0 +1,279 @@
+/**
+ * Dashboard sign-in (src/dashboard.ts) over HTTP: the OAuth state, the session cookie's flags and
+ * signature, expiry, the redirect after sign-in and the settings it reads from the deployment.
+ * The browser-level behaviour is covered by the Playwright suite (apps/browser/e2e).
+ */
+import { mkdirSync, writeFileSync } from "node:fs";
+import type { Server } from "node:http";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+import { load } from "../src/config.js";
+import { dashboardFromDeployment, safeNext, serveDashboard, SESSION_TTL_S, type DashboardSettings } from "../src/dashboard.js";
+import { startGitHubFake } from "./e2e/github-fake.js";
+import { tmpPath } from "./helpers.js";
+import type { HttpFake } from "./httpfake.js";
+
+const APP = { clientId: "Iv23client", clientSecret: "client-secret-value" };
+const SESSION_SECRET = "session-secret-0123456789abcdef0123456789";
+
+let github: HttpFake;
+let server: Server;
+let base: string;
+let stderr: string[];
+
+beforeEach(async () => {
+  github = await startGitHubFake(APP, [{ login: "ada", name: "Ada" }]);
+  // The public URL must be known before the port is: listen once to learn a free port, then serve on it.
+  const probe = createServer();
+  await new Promise<void>((r) => probe.listen(0, "127.0.0.1", r));
+  const port = (probe.address() as { port: number }).port;
+  await new Promise((r) => probe.close(r));
+  base = `http://127.0.0.1:${port}`;
+  const staticDir = tmpPath();
+  writeFileSync(join(staticDir, "_shell.html"), "<!doctype html><title>shell</title>");
+  const settings: DashboardSettings = {
+    factoryName: "f",
+    publicUrl: base,
+    allowedLogin: "Ada",
+    clientId: APP.clientId,
+    clientSecret: APP.clientSecret,
+    sessionSecret: SESSION_SECRET,
+    githubWebUrl: github.url,
+    githubApiUrl: github.url,
+    staticDir,
+  };
+  server = await serveDashboard(settings, port, "127.0.0.1");
+  stderr = [];
+  const write = process.stderr.write.bind(process.stderr);
+  vi.spyOn(process.stderr, "write").mockImplementation((chunk: any, ...rest: any[]) => {
+    stderr.push(String(chunk));
+    return write(chunk, ...rest);
+  });
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  server.closeAllConnections();
+  await new Promise((r) => server.close(r));
+  await github.stop();
+});
+
+const get = (path: string, cookie = "") => fetch(base + path, { redirect: "manual", headers: cookie ? { Cookie: cookie } : {} });
+/** name=value of each Set-Cookie header. */
+const cookies = (r: Response) => r.headers.getSetCookie().map((c) => c.split(";")[0]!);
+
+/** Start sign-in, pass GitHub's page as `login`, and return the callback's response and the sign-in cookie. */
+async function signIn(login: string, next = "/runs"): Promise<{ callback: Response; signinCookie: string; callbackUrl: URL }> {
+  const start = await get(`/auth/signin?next=${encodeURIComponent(next)}`);
+  expect(start.status).toBe(302);
+  const signinCookie = cookies(start)[0]!;
+  const authorize = new URL(start.headers.get("location")!);
+  const grant = new URL(`${github.url}/login/oauth/authorize/grant`);
+  for (const k of ["client_id", "redirect_uri", "state"]) grant.searchParams.set(k, authorize.searchParams.get(k)!);
+  grant.searchParams.set("login", login);
+  const callbackUrl = new URL((await fetch(grant, { redirect: "manual" })).headers.get("location")!);
+  const callback = await fetch(callbackUrl, { redirect: "manual", headers: { Cookie: signinCookie } });
+  return { callback, signinCookie, callbackUrl };
+}
+
+describe("sign-in", () => {
+  test("sends the browser to GitHub with the App's client id, the public callback URL and a fresh state", async () => {
+    const r = await get("/auth/signin?next=/runs");
+    const to = new URL(r.headers.get("location")!);
+    expect(to.origin + to.pathname).toBe(`${github.url}/login/oauth/authorize`);
+    expect(to.searchParams.get("client_id")).toBe(APP.clientId);
+    expect(to.searchParams.get("redirect_uri")).toBe(`${base}/auth/callback`);
+    expect(to.searchParams.get("state")!.length).toBeGreaterThanOrEqual(32);
+    const again = new URL((await get("/auth/signin?next=/runs")).headers.get("location")!);
+    expect(again.searchParams.get("state")).not.toBe(to.searchParams.get("state"));
+    const [header] = r.headers.getSetCookie();
+    expect(header).toMatch(/^__Host-factory_signin=/);
+    expect(header).toMatch(/HttpOnly/);
+    expect(header).toMatch(/Secure/);
+    expect(header).toMatch(/SameSite=Lax/);
+  });
+
+  test("the allowed login gets a signed, HTTP-only, Secure, SameSite=Strict session and goes back to `next`", async () => {
+    const { callback } = await signIn("ada", "/runs?state=open#top");
+    expect(callback.status).toBe(302);
+    expect(callback.headers.get("location")).toBe("/runs?state=open#top");
+    const session = callback.headers.getSetCookie().find((c) => c.startsWith("__Host-factory_session="))!;
+    expect(session).toMatch(/HttpOnly/);
+    expect(session).toMatch(/Secure/);
+    expect(session).toMatch(/SameSite=Strict/);
+    expect(session).toMatch(/Path=\//);
+    expect(session).toMatch(new RegExp(`Max-Age=${SESSION_TTL_S}`));
+    const me = await get("/api/dashboard/me", session.split(";")[0]);
+    expect(me.status).toBe(200);
+    expect(await me.json()).toEqual({ login: "ada", name: "Ada", avatarUrl: `${github.url}/avatars/ada.png` });
+  });
+
+  test("a login that is not allowed gets no session", async () => {
+    const { callback } = await signIn("mallory");
+    expect(callback.headers.get("location")).toBe("/not-allowed");
+    expect(callback.headers.getSetCookie().some((c) => c.startsWith("__Host-factory_session="))).toBe(false);
+  });
+
+  test("a callback whose state does not match the sign-in cookie is refused", async () => {
+    const start = await get("/auth/signin?next=/runs");
+    const other = await get("/auth/signin?next=/runs"); // another browser's sign-in
+    const state = new URL(other.headers.get("location")!).searchParams.get("state")!;
+    const r = await get(`/auth/callback?code=x&state=${encodeURIComponent(state)}`, cookies(start)[0]);
+    expect(r.status).toBe(400);
+    expect(r.headers.getSetCookie().some((c) => c.startsWith("__Host-factory_session="))).toBe(false);
+  });
+
+  test("a session cookie's value in the sign-in cookie is refused", async () => {
+    const { callback, callbackUrl } = await signIn("ada");
+    const session = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
+    const value = session.slice(session.indexOf("=") + 1);
+    const r = await get(callbackUrl.pathname + callbackUrl.search, `__Host-factory_signin=${value}`);
+    expect(r.status).toBe(400);
+  });
+
+  test("a callback without the sign-in cookie is refused", async () => {
+    const { callbackUrl } = await signIn("ada");
+    const replay = await get(callbackUrl.pathname + callbackUrl.search);
+    expect(replay.status).toBe(400);
+  });
+
+  test("an open redirect in `next` falls back to /", async () => {
+    const { callback } = await signIn("ada", "https://evil.example/phish");
+    expect(callback.headers.get("location")).toBe("/");
+  });
+
+  test("a `next` whose dot segments collapse to another host lands on this site", async () => {
+    const { callback } = await signIn("ada", "/a/..//evil.com");
+    const to = new URL(callback.headers.get("location")!, base);
+    expect(to.origin).toBe(base);
+  });
+
+  test("a sign-in cookie's value in the session cookie is no session", async () => {
+    const start = await get("/auth/signin?next=/runs");
+    const value = cookies(start)[0]!.slice(cookies(start)[0]!.indexOf("=") + 1);
+    expect((await get("/api/dashboard/me", `__Host-factory_session=${value}`)).status).toBe(401);
+  });
+
+  test("dashboard responses may not be framed by another site", async () => {
+    const r = await get("/auth/signin?next=/runs");
+    expect(r.headers.get("x-frame-options")).toBe("DENY");
+    expect(r.headers.get("content-security-policy")).toBe("frame-ancestors 'none'");
+  });
+
+  test("a tampered or expired session is no session", async () => {
+    const { callback } = await signIn("ada");
+    const session = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
+    const [name, value] = [session.slice(0, session.indexOf("=")), decodeURIComponent(session.slice(session.indexOf("=") + 1))];
+    const [payload, signature] = [value.slice(0, value.lastIndexOf(".")), value.slice(value.lastIndexOf(".") + 1)];
+    const forged = Buffer.from(Buffer.from(payload, "base64url").toString().replace('"ada"', '"Ada"')).toString("base64url");
+    expect((await get("/api/dashboard/me", `${name}=${encodeURIComponent(`${forged}.${signature}`)}`)).status).toBe(401);
+
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + (SESSION_TTL_S + 1) * 1000);
+    expect((await get("/api/dashboard/me", session)).status).toBe(401);
+  });
+
+  test("the client secret, the session secret and GitHub's user token never reach the logs", async () => {
+    await signIn("ada");
+    await signIn("mallory");
+    const logs = stderr.join("");
+    expect(logs).toContain("sign-in");
+    expect(logs).not.toContain(APP.clientSecret);
+    expect(logs).not.toContain(SESSION_SECRET);
+    expect(logs).not.toMatch(/gho_/);
+  });
+});
+
+describe("sign-out", () => {
+  const post = (origin: string, cookie: string) =>
+    fetch(`${base}/auth/signout`, { method: "POST", redirect: "manual", headers: { Origin: origin, Cookie: cookie, "Content-Type": "application/x-www-form-urlencoded" } });
+
+  test("clears the session cookie and shows the signed-out page", async () => {
+    const { callback } = await signIn("ada");
+    const session = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
+    const r = await post(base, session);
+    expect(r.status).toBe(303);
+    expect(r.headers.get("location")).toBe("/signed-out");
+    expect(r.headers.getSetCookie().find((c) => c.startsWith("__Host-factory_session="))).toMatch(/Max-Age=0/);
+  });
+
+  test("refuses a form posted from another site", async () => {
+    const { callback } = await signIn("ada");
+    const session = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
+    expect((await post("https://evil.example", session)).status).toBe(403);
+  });
+});
+
+describe("the dashboard's listener", () => {
+  test("serves neither the step API nor the health check", async () => {
+    for (const path of ["/api/steps/status?work_order_id=x&state=TRIAGE", "/healthz"]) {
+      const r = await get(path);
+      expect(r.status, path).toBe(404);
+    }
+    expect((await fetch(`${base}/api/steps/start`, { method: "POST", body: "{}" })).status).toBe(404);
+  });
+
+  test("answers any other page with the app's shell, and a missing asset with 404", async () => {
+    expect(await (await get("/runs/42")).text()).toContain("<title>shell</title>");
+    expect((await get("/assets/missing.js")).status).toBe(404);
+  });
+});
+
+describe("safeNext", () => {
+  const origin = "https://factory.example.test";
+  test.each([
+    ["/runs?state=open#x", "/runs?state=open#x"],
+    ["/", "/"],
+    [undefined, "/"],
+    ["", "/"],
+    ["runs", "/"],
+    ["https://evil.example/", "/"],
+    ["//evil.example/", "/"],
+    ["/\\evil.example/", "/"],
+    ["/\t/evil.example/", "/"],
+    ["/auth/signout", "/"],
+    ["/auth/signin?next=//evil.example", "/"],
+    ["/.//evil.com", "/"],
+    ["/..//evil.com", "/"],
+    ["/a/..//evil.com", "/"],
+    ["/%2e%2e//evil.com", "/"],
+    ["/./\\evil.com", "/"],
+  ])("%s -> %s", (next, expected) => {
+    expect(safeNext(next, origin)).toBe(expected);
+  });
+});
+
+describe("settings from the deployment", () => {
+  function deployment(): { env: NodeJS.ProcessEnv; appDir: string } {
+    const secrets = tmpPath();
+    const appDir = join(tmpPath(), "github-app");
+    mkdirSync(appDir);
+    writeFileSync(join(appDir, "client-id"), "Iv23x\n");
+    writeFileSync(join(appDir, "client-secret"), "s3cret\n");
+    writeFileSync(join(secrets, "dashboard-session-secret"), `${"k".repeat(48)}\n`);
+    return { env: { FACTORY_SECRETS_DIR: secrets, FACTORY_PUBLIC_URL: "https://factory.example.test/", FACTORY_DASHBOARD_LOGIN: "ada" }, appDir };
+  }
+
+  test("reads the App's OAuth client next to its other settings, and defaults GitHub's URLs", () => {
+    const s = dashboardFromDeployment(load(), deployment());
+    expect(s).toMatchObject({
+      factoryName: load().name,
+      publicUrl: "https://factory.example.test",
+      allowedLogin: "ada",
+      clientId: "Iv23x",
+      clientSecret: "s3cret",
+      githubWebUrl: "https://github.com",
+      githubApiUrl: "https://api.github.com",
+    });
+  });
+
+  test("names what is missing, never a value", () => {
+    const dep = deployment();
+    delete dep.env.FACTORY_DASHBOARD_LOGIN;
+    writeFileSync(join(dep.env.FACTORY_SECRETS_DIR!, "dashboard-session-secret"), "short");
+    const s = dashboardFromDeployment(load(), dep);
+    expect(s).toEqual({ missing: ["FACTORY_DASHBOARD_LOGIN", expect.stringContaining("dashboard-session-secret")] });
+    expect(JSON.stringify(s)).not.toContain("s3cret");
+  });
+});

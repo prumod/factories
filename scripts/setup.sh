@@ -16,7 +16,7 @@ if [ ! -e "$bin" ] || [ -n "$(find "$core/src" "$core/package.json" "$core/tscon
     echo "setup.sh: dependencies are missing; run bun install in $root" >&2
     exit 2
   fi
-  (cd "$root" && bun run --silent build) >&2 || { echo "setup.sh: bun run build failed" >&2; exit 2; }
+  (cd "$root" && bun run --silent --cwd apps/backend build) >&2 || { echo "setup.sh: bun run build failed" >&2; exit 2; }
 fi
 # Node's fetch ignores HTTP(S)_PROXY unless asked; behind a proxy the GitHub calls need it.
 export NODE_USE_ENV_PROXY=1

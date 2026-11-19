@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { load, type Config } from "../src/config.js";
 import type { CommandResult, CreateSandbox, RunOptions } from "../src/ctx.js";
+import type { DashboardSettings } from "../src/dashboard.js";
 import { cmdRunRecord, cmdSandboxExec, cmdServe, main, parseArgs, shellJoin, shellQuote, UsageError, type Io, type Services } from "../src/cli.js";
 import { FakeGitHub, FakeSuperPlane, LocalSandboxes, MemDb, tmp } from "./fakes.js";
 import { ROOT } from "./helpers.js";
@@ -136,6 +137,10 @@ describe("serve", () => {
         return { notify: async () => undefined };
       },
       superplane: () => sp,
+      dashboard: () => ({ missing: ["FACTORY_PUBLIC_URL"] }),
+      dashboardServer: async () => {
+        throw new Error("the dashboard is off in these tests");
+      },
       api: async (_engine, token, ready) => {
         over.order.push("api");
         calls.apis.push({ token, ready });
@@ -195,6 +200,24 @@ describe("serve", () => {
     const { svc } = services({ order, db: new CliDb(), abort: new AbortController() });
     expect(await cmdServe(svc)).toBe(2);
     expect(order).toEqual([]);
+  });
+
+  test("with the dashboard's settings, the dashboard gets its own server, closed on stop", async () => {
+    const order: string[] = [];
+    const abort = new AbortController();
+    abort.abort();
+    const { svc } = services({ order, db: new CliDb(), abort });
+    const settings = { factoryName: "f" } as DashboardSettings;
+    const started: DashboardSettings[] = [];
+    svc.dashboard = () => settings;
+    svc.dashboardServer = async (s) => {
+      started.push(s);
+      order.push("dashboard");
+      return { close: () => void order.push("dashboard closed") } as any;
+    };
+    await cmdServe(svc, abort.signal);
+    expect(started).toEqual([settings]);
+    expect(order).toEqual(["api", "dashboard", "bootstrap", "recover", "dashboard closed", "api closed"]);
   });
 
   test("a Slack webhook turns the notifier on", async () => {

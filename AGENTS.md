@@ -6,7 +6,7 @@
 
 ## Layout
 
-The repo holds a generic core and prumod's factory definition. It is a set of bun workspaces: `apps/` holds the deployable apps (`apps/backend`: the core), `packages/` holds code that more than one app uses. The core holds nothing that belongs to one organization; `scripts/check-core.sh` fails CI if it does. The core loads the definition from `FACTORY_DEFINITION_DIR` (default: `config/` in the repo root).
+The repo holds a generic core and prumod's factory definition. It is a set of bun workspaces: `apps/` holds the deployable apps (`apps/backend`: the core; `apps/browser`: the dashboard), `packages/` holds code that more than one app uses. The core holds nothing that belongs to one organization; `scripts/check-core.sh` fails CI if it does. The core loads the definition from `FACTORY_DEFINITION_DIR` (default: `config/` in the repo root).
 
 Everything plugged into the factory lives in `config/`. Paths below are relative to it. Definition, in the Warp Factories `v1alpha1` layout ([warp-factory-examples](https://github.com/warpdotdev/warp-factory-examples), MIT, notice in `LICENSES/`):
 
@@ -27,14 +27,15 @@ Workspaces and the rest of the core (paths relative to the repo root):
 
 | Path | Holds |
 |---|---|
-| `package.json` | The bun workspace root (`apps/*`, `packages/*`), the bun version, and `build`, `typecheck` and `test` scripts that run the backend's. One `bun.lock` for every workspace. |
+| `package.json` | The bun workspace root (`apps/*`, `packages/*`), the bun version, and the `build`, `typecheck`, `test` and `e2e` scripts. One `bun.lock` for every workspace. |
 | `apps/backend/` | The core's workspace: `package.json` (its dependencies), `tsconfig.json`, `tsconfig.definition.json`, `vitest.config.ts`, and the directories below. |
 | `apps/backend/src/` | The TypeScript core (Node 22): state machine, JSX-to-Markdown renderer and components (`template.ts`, `components.tsx`), definition template loader (`templates.ts`), step handlers, OpenSandbox and Claude Code runners, verifier checks (`tamper.ts`), git push broker, SuperPlane client and step-app template, run records, step API, CLI (`cli.ts`), definition validator (`validate.ts`). `src/adapters/`: intake (GitHub Issues) and notifier (Slack). `bun run build` compiles it to `apps/backend/dist/`. |
 | `apps/backend/schemas/` | JSON Schemas for every definition file, the ticket, each step result and the run record. |
 | `scripts/` | `validate.sh`, `check-core.sh`, `run-record.sh`, `sandbox-exec.sh`. |
 | `deploy/` | `docker-compose.yml` and its init script and configs. `deploy/.env` holds secrets and is gitignored. |
-| `apps/backend/test/` | Unit tests (vitest). |
-| `packages/` | Code more than one app uses. Empty for now. |
+| `apps/backend/test/` | Unit tests (vitest). `test/e2e/`: the backend the Playwright suite drives (`server.ts`: the real `serve` command with a fixture definition and fakes) and the GitHub OAuth fake. |
+| `apps/browser/` | The dashboard: Vite + React + TanStack Start in SPA mode (TanStack Router and Query), shadcn/ui components on Radix with Tailwind (`src/components/ui/`), `lucide-react` icons, dark only. `bun run build` writes static files to `apps/browser/dist/client/`; the backend serves them (`apps/backend/src/dashboard.ts`, with sign-in and the JSON API under `/api/dashboard`). `e2e/`: the Playwright suite, the dashboard's only tests. |
+| `packages/` | Code more than one app uses. `packages/api`: the dashboard API's response types (types only, `index.d.ts`). |
 
 ## Commands
 
@@ -43,6 +44,7 @@ Workspaces and the rest of the core (paths relative to the repo root):
 - Validate the definition: `scripts/validate.sh [DIR]` (DIR defaults to `config/`; a DIR without `factory.yaml` means `DIR/config`; runs `node apps/backend/dist/src/validate.js`; builds `apps/backend/dist/` when it is missing or stale)
 - Check the core for organization values: `scripts/check-core.sh`
 - Unit tests: `bun run test` (with a throwaway Postgres for the database tests: `apps/backend/test/with-postgres.sh bun run test`; test file paths are relative to `apps/backend`)
+- Dashboard E2E tests: `bun run e2e` (builds both apps, starts a throwaway Postgres, runs Playwright in `apps/browser`). One file, without rebuilding: `apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e e2e/shell.spec.ts`. First time on a machine: `bunx --cwd apps/browser playwright install --only-shell chromium`.
 - Set up a machine: `scripts/setup.sh doctor` (what is missing and what to do next), `github-app --key PATH`, `env`, `prepare`. Code: `apps/backend/src/setup.ts`.
 - Start: `docker compose -f deploy/docker-compose.yml up -d --build --wait`
 - Logs: `docker compose -f deploy/docker-compose.yml logs -f factory`

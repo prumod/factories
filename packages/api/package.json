@@ -1,0 +1,18 @@
+{
+  "name": "@factory/api",
+  "private": true,
+  "type": "module",
+  "description": "TypeScript types of the dashboard API's responses, shared by apps/backend and apps/browser. Types only: no runtime code.",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "5.6.3"
+  }
+}

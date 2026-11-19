@@ -25,6 +25,7 @@ Environment variables the factory reads:
 | `FACTORY_GITHUB_APP_DIR` | Host directory with the GitHub App's `app-id`, `installation-id` and `private-key.pem`. The factory mints its own installation tokens from them. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Subscription token from `claude setup-token`. Never an API key. |
 | `FACTORY_SLACK_WEBHOOK_URL` | Incoming-webhook URL for the Slack notifier. Acceptance points it at a local capture server. |
+| `FACTORY_PUBLIC_URL`, `FACTORY_DASHBOARD_LOGIN` | Optional. The dashboard's public address and the one GitHub login allowed to sign in ([running.md](../../running.md), "Dashboard"). Without them the dashboard is off; acceptance does not need it. |
 
 ## Launch
 
