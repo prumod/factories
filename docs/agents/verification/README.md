@@ -67,4 +67,4 @@ A check passes only when it observed the real side effect (a PR, a comment, a ru
 
 ## Cleanup
 
-The script closes the issues it filed and stops its webhook capture server. It leaves the factory running and never deletes evidence. To stop the factory: `docker compose -f deploy/docker-compose.yml down`.
+At exit, the script closes the issues it filed and the open PRs the factory opened for them (branches `factory/issue-<n>-*`), and stops its webhook capture server. The issue numbers are in `filed-issues` in the run's evidence directory. It leaves the factory running and never deletes evidence. To stop the factory: `docker compose -f deploy/docker-compose.yml down`.
