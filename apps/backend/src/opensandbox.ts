@@ -17,7 +17,6 @@ export const EXECD_PORT = 44772;
 export const TOOLS_DIR = "/opt/factory-tools";
 export const SANDBOX_HOME = "/home/agent";
 export const SANDBOX_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:" + TOOLS_DIR + "/bin";
-const TIMEOUT_MS = 60_000;
 
 export class SandboxError extends Error {
   override name = "SandboxError";
@@ -59,8 +58,13 @@ export interface OpenSandboxOptions {
   toolsVolume?: string | null;
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
-  /** How long create() waits for Running and for execd (default 300 s). */
+  /**
+   * How long create() waits for the sandbox: for the create request, which the server
+   * answers only after pulling the image, then for Running and for execd (default 300 s).
+   */
   readyTimeoutS?: number;
+  /** How long any other request may take (default 60 s). */
+  requestTimeoutS?: number;
 }
 
 interface Execd {
@@ -85,6 +89,7 @@ export class OpenSandbox implements SandboxClient {
   readonly #fetch: typeof fetch;
   readonly #sleep: (ms: number) => Promise<void>;
   readonly #readyTimeoutS: number;
+  readonly #requestTimeoutMs: number;
 
   constructor(baseUrl: string, apiKey: string, opts: OpenSandboxOptions = {}) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
@@ -93,9 +98,14 @@ export class OpenSandbox implements SandboxClient {
     this.#fetch = opts.fetch ?? fetch;
     this.#sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.#readyTimeoutS = opts.readyTimeoutS ?? 300;
+    this.#requestTimeoutMs = (opts.requestTimeoutS ?? 60) * 1000;
   }
 
-  #api(method: string, path: string, opts: { json?: unknown; params?: Record<string, string | number> } = {}): Promise<Response> {
+  #api(
+    method: string,
+    path: string,
+    opts: { json?: unknown; params?: Record<string, string | number>; timeoutMs?: number } = {},
+  ): Promise<Response> {
     const url = new URL(this.baseUrl + "/v1" + path);
     for (const [k, v] of Object.entries(opts.params ?? {})) url.searchParams.set(k, String(v));
     const headers: Record<string, string> = { "OPEN-SANDBOX-API-KEY": this.#apiKey };
@@ -104,13 +114,14 @@ export class OpenSandbox implements SandboxClient {
       headers["Content-Type"] = "application/json";
       body = JSON.stringify(opts.json);
     }
-    return this.#fetch(url, { method, headers, body, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    return this.#fetch(url, { method, headers, body, signal: AbortSignal.timeout(opts.timeoutMs ?? this.#requestTimeoutMs) });
   }
 
   // ---- lifecycle ----
 
   async create(opts: CreateSandbox): Promise<string> {
-    const r = await this.#api("POST", "/sandboxes", { json: sandboxSpec(opts, this.toolsVolume) });
+    // The server answers only once the image is pulled, which on a cold host takes minutes.
+    const r = await this.#api("POST", "/sandboxes", { json: sandboxSpec(opts, this.toolsVolume), timeoutMs: this.#readyTimeoutS * 1000 });
     if (![200, 201, 202].includes(r.status)) {
       throw new SandboxError(`create sandbox: HTTP ${r.status}: ${head(await r.text(), 500)}`);
     }
@@ -145,7 +156,7 @@ export class OpenSandbox implements SandboxClient {
     while (Date.now() < deadline) {
       try {
         const ex = await this.#execd(sid);
-        const p = await this.#fetch(ex.base + "/ping", { headers: ex.headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+        const p = await this.#fetch(ex.base + "/ping", { headers: ex.headers, signal: AbortSignal.timeout(this.#requestTimeoutMs) });
         await p.body?.cancel();
         if (p.status === 200) return;
       } catch (e) {

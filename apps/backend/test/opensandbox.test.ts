@@ -96,6 +96,17 @@ describe("lifecycle", () => {
     await expect(client.create(opts())).rejects.toThrow("sandbox sb-1 Failed: ImagePull no such image");
   });
 
+  test("create waits past the request timeout while the server pulls the image; other requests do not", async () => {
+    const slow = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    fake.on("POST", /^\/v1\/sandboxes$/, async (_r, res) => (await slow(300), json(res, 202, { id: "sb-1" })));
+    fake.on("GET", /^\/v1\/sandboxes\/sb-1$/, (_r, res) => json(res, 200, { status: { state: "Running" } }));
+    fake.on("GET", new RegExp(`^${PROXY}/ping$`), (_r, res) => void res.writeHead(200).end());
+    fake.on("GET", /^\/v1\/sandboxes$/, async (_r, res) => (await slow(300), json(res, 200, { items: [] })));
+    const short = new OpenSandbox(fake.url, KEY, { sleep: async () => {}, readyTimeoutS: 5, requestTimeoutS: 0.1 });
+    expect(await short.create(opts())).toBe("sb-1");
+    await expect(short.list()).rejects.toThrow(/timeout|abort/i);
+  });
+
   test("a sandbox that never runs times out", async () => {
     fake.on("GET", /^\/v1\/sandboxes\/sb-1$/, (_r, res) => json(res, 200, { status: { state: "Pending" } }));
     const quick = new OpenSandbox(fake.url, KEY, { sleep: () => new Promise((r) => setTimeout(r, 5)), readyTimeoutS: 0.05 });
