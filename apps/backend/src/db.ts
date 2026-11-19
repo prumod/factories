@@ -134,6 +134,12 @@ export interface Step {
   evidence: string[] | null;
 }
 
+/** A step with the run it belongs to: the dashboard's "recent tries" of an agent. */
+export interface StepOfRun extends Step {
+  issue_ref: string;
+  ticket: Dict;
+}
+
 export interface RunState {
   state: string;
   at: Date;
@@ -176,6 +182,8 @@ export interface Db {
   claimStep(stepId: string): Promise<boolean>;
   stepsForRun(runId: string): Promise<Step[]>;
   runningSteps(): Promise<Step[]>;
+  /** The latest steps (any run) whose role is one of `roles`, newest first, with their run's issue. */
+  recentSteps(roles: string[], limit: number): Promise<StepOfRun[]>;
   effect(key: string): Promise<Effect | null>;
   recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void>;
   effectsForRun(runId: string, kind?: string | null): Promise<Effect[]>;
@@ -382,6 +390,15 @@ export class PgDb implements Db {
 
   runningSteps(): Promise<Step[]> {
     return this.q<Step>("SELECT * FROM steps WHERE status = 'running'");
+  }
+
+  recentSteps(roles: string[], limit: number): Promise<StepOfRun[]> {
+    return this.q<StepOfRun>(
+      `SELECT s.*, r.issue_ref, r.ticket FROM steps s JOIN runs r ON r.id = s.run_id
+       WHERE s.role = ANY($1::text[]) ORDER BY COALESCE(s.started_at, s.created_at) DESC, s.id LIMIT $2`,
+      roles,
+      limit,
+    );
   }
 
   // ---- effects (idempotency) ----

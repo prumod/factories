@@ -47,6 +47,8 @@ export interface SeedTry {
 export interface SeedRun {
   /** The issue's number in REPO. */
   number: number;
+  /** The automation that started the run (runs.automation); "e2e" when unset. */
+  automation?: string;
   title: string;
   /** A state of the machine (engine.ts), entered at `enteredAt`. Give it or `history`. */
   state?: string;
@@ -108,7 +110,7 @@ export class Seed {
       created_at: run.startedAt.toISOString(),
       comments: [],
     };
-    await this.db.createRun(id, ticket, "e2e", "e2e");
+    await this.db.createRun(id, ticket, "e2e", run.automation ?? "e2e");
     await this.stampLatestState(id, run.startedAt);
     for (const move of history) {
       if (move.state === "RECEIVED") continue;

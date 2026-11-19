@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 
-import type { AgentLane, AgentTry, CurrentUser, FactorySummary, PhaseKind, RunDetail, RunList, RunStateClass, RunSummary, TimelinePhase, TryResult, TryToolCalls, TryTranscript, WorkspaceEvent } from "@factory/api";
+import type { AgentDetail, AgentLane, AgentList, AgentRecentTry, AgentSummary, AutomationList, AutomationSummary, AgentTry, CurrentUser, FactorySummary, PhaseKind, RunDetail, RunList, RunStateClass, RunSummary, TimelinePhase, TryResult, TryToolCalls, TryTranscript, WorkspaceEvent } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -18,8 +18,8 @@ import { HTTPException } from "hono/http-exception";
 import type { CookieOptions } from "hono/utils/cookie";
 
 import { listen } from "./api.js";
-import { DATA_DIR, NoAgentError, REDACTION_POLICY, type Config } from "./config.js";
-import type { Db, Effect, Run, RunState, Step } from "./db.js";
+import { DATA_DIR, NoAgentError, REDACTION_POLICY, STATE_AGENT, type Agent, type Config } from "./config.js";
+import type { Db, Effect, Run, RunState, Step, StepOfRun } from "./db.js";
 import { PIPELINE, runPhase, TERMINAL, type RunPhase } from "./engine.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
 import { getLogger } from "./log.js";
@@ -52,8 +52,8 @@ export interface DashboardSettings {
   staticDir: string;
   /** The definition's redaction policy: recorded text (state reasons, step outcomes and errors) passes through it before it leaves the factory. */
   redactor: Pick<Redactor, "text">;
-  /** The loaded definition's agents: an agent sub-lane is named after the agent that has the step's role. */
-  agents: Pick<Config, "agentForRole">;
+  /** The loaded definition: an agent sub-lane is named after the agent that has the step's role; the Agents and Automations screens show the rest. */
+  definition: Pick<Config, "agentForRole" | "agentForState" | "agents" | "automations" | "skills" | "sandboxSecrets">;
   /** The run data root (FACTORY_DATA_DIR): a try's transcripts live in <dataDir>/runs/<run>/transcripts. */
   dataDir: string;
   /** The largest transcript or stderr file the dashboard reads (TRANSCRIPT_LIMIT_BYTES unless a test sets it). */
@@ -134,7 +134,7 @@ export function dashboardFromDeployment(cfg: Config, dep: Deployment): Dashboard
     githubApiUrl: baseUrl("FACTORY_GITHUB_API_URL", env.FACTORY_GITHUB_API_URL || "https://api.github.com"),
     staticDir: join(repoRoot(), "apps", "browser", "dist", "client"),
     redactor: new Redactor(cfg.definitionPath(REDACTION_POLICY)),
-    agents: cfg,
+    definition: cfg,
     dataDir: env.FACTORY_DATA_DIR ?? DATA_DIR,
   };
 }
@@ -211,7 +211,7 @@ export function serveDashboard(settings: DashboardSettings, db: DashboardDb, por
 }
 
 /** What the dashboard reads from the database. */
-export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun">;
+export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun" | "recentSteps">;
 
 /** The group of states a run's state belongs to, in the words the Runs list shows. */
 export function stateClass(run: Pick<Run, "state" | "pr">): RunStateClass {
@@ -222,7 +222,7 @@ export function stateClass(run: Pick<Run, "state" | "pr">): RunStateClass {
 }
 
 /** The ticket fields the dashboard shows (intake.ts Ticket, stored as JSON on the run). */
-const ticketOf = (run: Run) => run.ticket as { repo: string; number: number; title: string; url: string };
+const ticketOf = (run: Pick<Run, "ticket">) => run.ticket as { repo: string; number: number; title: string; url: string };
 
 function summary(run: Run): RunSummary {
   const ticket = ticketOf(run);
@@ -414,6 +414,46 @@ function detail(run: Run, states: RunState[], steps: Step[], effects: Effect[], 
   };
 }
 
+/** The states whose step an agent runs, in pipeline order. */
+function agentSteps(definition: DashboardSettings["definition"], agent: Agent): string[] {
+  return Object.keys(STATE_AGENT).filter((state) => {
+    try {
+      return definition.agentForState(state) === agent;
+    } catch (e) {
+      if (e instanceof NoAgentError) return false;
+      throw e;
+    }
+  });
+}
+
+/** The foreman first, then the step agents in pipeline order (an agent that runs no step goes last). */
+function agentSummaries(definition: DashboardSettings["definition"], redact: (text: string) => string): { agent: Agent; summary: AgentSummary }[] {
+  const order = (steps: string[]) => (steps.length === 0 ? Infinity : Object.keys(STATE_AGENT).indexOf(steps[0]!));
+  return [...definition.agents.values()]
+    .map((agent) => ({ agent, summary: { name: agent.name, description: redact(agent.description), agentType: agent.agentType, steps: agentSteps(definition, agent) } }))
+    .sort((a, b) => Number(b.agent.agentType === "FOREMAN") - Number(a.agent.agentType === "FOREMAN") || order(a.summary.steps) - order(b.summary.steps) || a.agent.name.localeCompare(b.agent.name));
+}
+
+const RECENT_TRIES = 25;
+
+function recentTry(step: StepOfRun, redact: (text: string) => string): AgentRecentTry {
+  const ticket = ticketOf(step);
+  return {
+    id: step.id,
+    runId: step.run_id,
+    issue: { number: ticket.number, title: ticket.title },
+    state: step.state,
+    try: step.try,
+    model: step.model,
+    result: tryResult(step),
+    startedAt: (step.started_at ?? step.created_at).toISOString(),
+    endedAt: step.finished_at?.toISOString() ?? null,
+    error: step.error && redact(step.error),
+  };
+}
+
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
 function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono {
   const app = new Hono({ strict: true });
   app.use("*", async (c, next) => {
@@ -439,7 +479,7 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
     redact: (text) => settings.redactor.text(text),
     agentName: (role) => {
       try {
-        return settings.agents.agentForRole(role)?.name ?? role;
+        return settings.definition.agentForRole(role)?.name ?? role;
       } catch (e) {
         // The definition has no agent for the role (any more): the step's own record names it.
         if (e instanceof NoAgentError) return role;
@@ -542,6 +582,58 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
     }
     const read = async (file: StoredFile | undefined) => (file ? readFile(file.path, "utf-8") : null);
     return c.json({ transcript: await read(files.transcript), stderr: await read(files.stderr) } satisfies TryTranscript);
+  });
+
+  app.get(`${DASHBOARD_API}/agents`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    return c.json({ agents: agentSummaries(settings.definition, disclosure.redact).map((a) => a.summary) } satisfies AgentList);
+  });
+
+  app.get(`${DASHBOARD_API}/agents/:name`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const found = agentSummaries(settings.definition, disclosure.redact).find((a) => a.agent.name === c.req.param("name"));
+    if (!found) return c.json({ error: "no such agent" }, 404);
+    const { agent, summary: base } = found;
+    const roles = base.steps.map((state) => STATE_AGENT[state]![1]);
+    const redact = disclosure.redact;
+    return c.json({
+      ...base,
+      model: agent.model,
+      modelIsDefault: agent.inherits.model,
+      effort: agent.effort ?? null,
+      effortIsDefault: agent.inherits.effort,
+      runner: agent.runner,
+      runnerIsDefault: agent.inherits.runner,
+      // An agent's own skill replaces the factory skill of its name in the sandbox (steps.ts loadInputs).
+      skills: [
+        ...settings.definition.skills.filter((s) => !agent.skills.some((own) => own.name === s.name)).map((s) => ({ ...s, scope: "factory" as const })),
+        ...agent.skills.map((s) => ({ ...s, scope: "agent" as const })),
+      ].map((s) => ({ ...s, description: redact(s.description) })),
+      mcpServers: [],
+      secrets: [...settings.definition.sandboxSecrets],
+      prompt: redact(agent.prompt),
+      tries: (await db.recentSteps(roles, RECENT_TRIES)).map((step) => recentTry(step, redact)),
+    } satisfies AgentDetail);
+  });
+
+  app.get(`${DASHBOARD_API}/automations`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const runs = await db.listRuns();
+    const automations = [...settings.definition.automations]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, a]): AutomationSummary => {
+        const trigger = a.triggers[0] ?? {};
+        const filter = (trigger.filter ?? {}) as Record<string, unknown>;
+        return {
+          name,
+          provider: String(trigger.provider ?? ""),
+          event: String(trigger.event ?? ""),
+          filter: { repositories: strings(filter.repos), assignees: strings(filter.assignees), labels: strings(filter.labels) },
+          instruction: disclosure.redact(a.instruction),
+          runs: runs.filter((r) => r.automation === name).map(summary),
+        };
+      });
+    return c.json({ automations } satisfies AutomationList);
   });
 
   app.all(`${DASHBOARD_API}/*`, async (c) => ((await session(c)) ? c.json({ error: "not found" }, 404) : unauthorized(c)));

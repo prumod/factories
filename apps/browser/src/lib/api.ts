@@ -1,5 +1,5 @@
 /** The dashboard API client. Every call sends the session cookie; a 401 means "no session". */
-import type { ApiError, CurrentUser, FactorySummary, RunDetail, RunList, TryTranscript } from "@factory/api";
+import type { AgentDetail, AgentList, ApiError, AutomationList, CurrentUser, FactorySummary, RunDetail, RunList, TryTranscript } from "@factory/api";
 
 export const DASHBOARD_API = "/api/dashboard";
 
@@ -35,6 +35,9 @@ export const api = {
   factory: () => get<FactorySummary>("/factory"),
   runs: () => get<RunList>("/runs"),
   run: (id: string) => get<RunDetail>(`/runs/${encodeURIComponent(id)}`),
+  agents: () => get<AgentList>("/agents"),
+  agent: (name: string) => get<AgentDetail>(`/agents/${encodeURIComponent(name)}`),
+  automations: () => get<AutomationList>("/automations"),
   transcript: (runId: string, tryId: string) => get<TryTranscript>(`/runs/${encodeURIComponent(runId)}/tries/${encodeURIComponent(tryId)}/transcript`),
 };
 

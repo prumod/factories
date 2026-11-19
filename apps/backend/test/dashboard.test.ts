@@ -50,7 +50,7 @@ beforeEach(async () => {
     githubApiUrl: github.url,
     staticDir,
     redactor: new Redactor(),
-    agents: { agentForRole: () => null },
+    definition: { agentForRole: () => null, agentForState: () => { throw new Error("none") }, agents: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] },
     dataDir: (dataDir = tmpPath()),
     transcriptLimitBytes: TRANSCRIPT_LIMIT,
   };
@@ -61,6 +61,7 @@ beforeEach(async () => {
     states: async () => [],
     stepsForRun: async (id: string) => stored.steps.filter((s) => s.run_id === id),
     effectsForRun: async () => [],
+    recentSteps: async () => [],
   };
   server = await serveDashboard(settings, db, port, "127.0.0.1");
   stderr = [];

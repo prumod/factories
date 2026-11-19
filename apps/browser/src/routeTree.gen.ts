@@ -14,7 +14,10 @@ import { Route as NotAllowedRouteImport } from './routes/not-allowed'
 import { Route as SignedOutRouteImport } from './routes/signed-out'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppSplatRouteImport } from './routes/_app/$'
+import { Route as AppAgentsRouteImport } from './routes/_app/agents'
+import { Route as AppAutomationsRouteImport } from './routes/_app/automations'
 import { Route as AppRunsRouteImport } from './routes/_app/runs'
+import { Route as AppAgentsNameRouteImport } from './routes/_app/agents_.$name'
 import { Route as AppRunsRunIdRouteImport } from './routes/_app/runs_.$runId'
 
 const AppRoute = AppRouteImport.update({
@@ -41,9 +44,24 @@ const AppSplatRoute = AppSplatRouteImport.update({
   path: '/$',
   getParentRoute: () => AppRoute,
 } as any)
+const AppAgentsRoute = AppAgentsRouteImport.update({
+  id: '/agents',
+  path: '/agents',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAutomationsRoute = AppAutomationsRouteImport.update({
+  id: '/automations',
+  path: '/automations',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppRunsRoute = AppRunsRouteImport.update({
   id: '/runs',
   path: '/runs',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAgentsNameRoute = AppAgentsNameRouteImport.update({
+  id: '/agents_/$name',
+  path: '/agents/$name',
   getParentRoute: () => AppRoute,
 } as any)
 const AppRunsRunIdRoute = AppRunsRunIdRouteImport.update({
@@ -57,15 +75,21 @@ export interface FileRoutesByFullPath {
   '/not-allowed': typeof NotAllowedRoute
   '/signed-out': typeof SignedOutRoute
   '/$': typeof AppSplatRoute
+  '/agents': typeof AppAgentsRoute
+  '/automations': typeof AppAutomationsRoute
   '/runs': typeof AppRunsRoute
+  '/agents/$name': typeof AppAgentsNameRoute
   '/runs/$runId': typeof AppRunsRunIdRoute
 }
 export interface FileRoutesByTo {
   '/not-allowed': typeof NotAllowedRoute
   '/signed-out': typeof SignedOutRoute
   '/$': typeof AppSplatRoute
+  '/agents': typeof AppAgentsRoute
+  '/automations': typeof AppAutomationsRoute
   '/runs': typeof AppRunsRoute
   '/': typeof AppIndexRoute
+  '/agents/$name': typeof AppAgentsNameRoute
   '/runs/$runId': typeof AppRunsRunIdRoute
 }
 export interface FileRoutesById {
@@ -74,24 +98,47 @@ export interface FileRoutesById {
   '/not-allowed': typeof NotAllowedRoute
   '/signed-out': typeof SignedOutRoute
   '/_app/$': typeof AppSplatRoute
+  '/_app/agents': typeof AppAgentsRoute
+  '/_app/automations': typeof AppAutomationsRoute
   '/_app/runs': typeof AppRunsRoute
   '/_app/': typeof AppIndexRoute
+  '/_app/agents_/$name': typeof AppAgentsNameRoute
   '/_app/runs_/$runId': typeof AppRunsRunIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/not-allowed' | '/signed-out' | '/$' | '/runs' | '/runs/$runId'
+    | '/'
+    | '/not-allowed'
+    | '/signed-out'
+    | '/$'
+    | '/agents'
+    | '/automations'
+    | '/runs'
+    | '/agents/$name'
+    | '/runs/$runId'
   fileRoutesByTo: FileRoutesByTo
-  to: '/not-allowed' | '/signed-out' | '/$' | '/runs' | '/' | '/runs/$runId'
+  to:
+    | '/not-allowed'
+    | '/signed-out'
+    | '/$'
+    | '/agents'
+    | '/automations'
+    | '/runs'
+    | '/'
+    | '/agents/$name'
+    | '/runs/$runId'
   id:
     | '__root__'
     | '/_app'
     | '/not-allowed'
     | '/signed-out'
     | '/_app/$'
+    | '/_app/agents'
+    | '/_app/automations'
     | '/_app/runs'
     | '/_app/'
+    | '/_app/agents_/$name'
     | '/_app/runs_/$runId'
   fileRoutesById: FileRoutesById
 }
@@ -138,11 +185,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSplatRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/agents': {
+      id: '/_app/agents'
+      path: '/agents'
+      fullPath: '/agents'
+      preLoaderRoute: typeof AppAgentsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/automations': {
+      id: '/_app/automations'
+      path: '/automations'
+      fullPath: '/automations'
+      preLoaderRoute: typeof AppAutomationsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/runs': {
       id: '/_app/runs'
       path: '/runs'
       fullPath: '/runs'
       preLoaderRoute: typeof AppRunsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/agents_/$name': {
+      id: '/_app/agents_/$name'
+      path: '/agents/$name'
+      fullPath: '/agents/$name'
+      preLoaderRoute: typeof AppAgentsNameRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/runs_/$runId': {
@@ -157,15 +225,21 @@ declare module '@tanstack/react-router' {
 
 interface AppRouteChildren {
   AppSplatRoute: typeof AppSplatRoute
+  AppAgentsRoute: typeof AppAgentsRoute
+  AppAutomationsRoute: typeof AppAutomationsRoute
   AppRunsRoute: typeof AppRunsRoute
   AppIndexRoute: typeof AppIndexRoute
+  AppAgentsNameRoute: typeof AppAgentsNameRoute
   AppRunsRunIdRoute: typeof AppRunsRunIdRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppSplatRoute: AppSplatRoute,
+  AppAgentsRoute: AppAgentsRoute,
+  AppAutomationsRoute: AppAutomationsRoute,
   AppRunsRoute: AppRunsRoute,
   AppIndexRoute: AppIndexRoute,
+  AppAgentsNameRoute: AppAgentsNameRoute,
   AppRunsRunIdRoute: AppRunsRunIdRoute,
 }
 
