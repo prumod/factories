@@ -3,11 +3,9 @@ import { FileDiff } from "@pierre/diffs/react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { ChevronRight, CircleX } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { createHighlighterCore, type HighlighterCore } from "shiki/core";
-import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
-import { bundledLanguages, type BundledLanguage } from "shiki/langs";
 import { defaultRemarkPlugins, Streamdown, type Components } from "streamdown";
 
+import { Code } from "@/components/code";
 import { duration } from "@/lib/format";
 import { isObject, repoPath, startsSubagent, subagentName, text as str, toolSummary, type Finish, type Message, type ToolCall, type TranscriptEvent } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
@@ -128,46 +126,11 @@ function fileContents(call: ToolCall): string {
   return withoutLineNumbers(call.result?.text ?? "");
 }
 
-function language(path: string): BundledLanguage | null {
-  const ext = path.split(".").pop()?.toLowerCase() ?? "";
-  return Object.hasOwn(bundledLanguages, ext) ? (ext as BundledLanguage) : null;
-}
-
-const THEME = "github-dark-default";
-// One highlighter on the JavaScript regex engine (no WebAssembly); each grammar loads when a file first needs it.
-let highlighter: Promise<HighlighterCore> | null = null;
-
-async function highlight(code: string, lang: BundledLanguage): Promise<string> {
-  highlighter ??= createHighlighterCore({ themes: [import("shiki/themes/github-dark-default.mjs")], langs: [], engine: createJavaScriptRegexEngine() });
-  const h = await highlighter;
-  if (!h.getLoadedLanguages().includes(lang)) await h.loadLanguage(bundledLanguages[lang]);
-  return h.codeToHtml(code, { lang, theme: THEME });
-}
-
-function Code({ path, code }: { path: string; code: string }) {
-  const [html, setHtml] = useState<string | null>(null);
-  useEffect(() => {
-    const lang = language(path);
-    if (!lang) return;
-    let live = true;
-    // Shiki escapes the code: its output holds no markup from the file.
-    highlight(code, lang)
-      .then((h) => live && setHtml(h))
-      // The file stays readable as plain text when its grammar does not load.
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [path, code]);
-  const box = "max-h-96 overflow-auto rounded-md border p-3 font-mono text-xs [&_pre]:bg-transparent!";
-  return html ? <div className={box} dangerouslySetInnerHTML={{ __html: html }} /> : <pre className={cn(box, "bg-muted/40 whitespace-pre-wrap")}>{code}</pre>;
-}
-
 function FileView({ call }: { call: ToolCall }) {
   const path = repoPath(str(call.input.file_path));
   return (
     <section aria-label={`Contents of ${path}`}>
-      {call.result?.isError ? <Pre>{call.result.text}</Pre> : <Code path={path} code={fileContents(call)} />}
+      {call.result?.isError ? <Pre>{call.result.text}</Pre> : <Code path={path} code={fileContents(call)} className="max-h-96" />}
     </section>
   );
 }

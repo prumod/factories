@@ -16,7 +16,9 @@ import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppSplatRouteImport } from './routes/_app/$'
 import { Route as AppAgentsRouteImport } from './routes/_app/agents'
 import { Route as AppAutomationsRouteImport } from './routes/_app/automations'
+import { Route as AppDefinitionRouteImport } from './routes/_app/definition'
 import { Route as AppRunsRouteImport } from './routes/_app/runs'
+import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppAgentsNameRouteImport } from './routes/_app/agents_.$name'
 import { Route as AppRunsRunIdRouteImport } from './routes/_app/runs_.$runId'
 
@@ -54,9 +56,19 @@ const AppAutomationsRoute = AppAutomationsRouteImport.update({
   path: '/automations',
   getParentRoute: () => AppRoute,
 } as any)
+const AppDefinitionRoute = AppDefinitionRouteImport.update({
+  id: '/definition',
+  path: '/definition',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppRunsRoute = AppRunsRouteImport.update({
   id: '/runs',
   path: '/runs',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSettingsRoute = AppSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
   getParentRoute: () => AppRoute,
 } as any)
 const AppAgentsNameRoute = AppAgentsNameRouteImport.update({
@@ -77,7 +89,9 @@ export interface FileRoutesByFullPath {
   '/$': typeof AppSplatRoute
   '/agents': typeof AppAgentsRoute
   '/automations': typeof AppAutomationsRoute
+  '/definition': typeof AppDefinitionRoute
   '/runs': typeof AppRunsRoute
+  '/settings': typeof AppSettingsRoute
   '/agents/$name': typeof AppAgentsNameRoute
   '/runs/$runId': typeof AppRunsRunIdRoute
 }
@@ -87,7 +101,9 @@ export interface FileRoutesByTo {
   '/$': typeof AppSplatRoute
   '/agents': typeof AppAgentsRoute
   '/automations': typeof AppAutomationsRoute
+  '/definition': typeof AppDefinitionRoute
   '/runs': typeof AppRunsRoute
+  '/settings': typeof AppSettingsRoute
   '/': typeof AppIndexRoute
   '/agents/$name': typeof AppAgentsNameRoute
   '/runs/$runId': typeof AppRunsRunIdRoute
@@ -100,7 +116,9 @@ export interface FileRoutesById {
   '/_app/$': typeof AppSplatRoute
   '/_app/agents': typeof AppAgentsRoute
   '/_app/automations': typeof AppAutomationsRoute
+  '/_app/definition': typeof AppDefinitionRoute
   '/_app/runs': typeof AppRunsRoute
+  '/_app/settings': typeof AppSettingsRoute
   '/_app/': typeof AppIndexRoute
   '/_app/agents_/$name': typeof AppAgentsNameRoute
   '/_app/runs_/$runId': typeof AppRunsRunIdRoute
@@ -114,7 +132,9 @@ export interface FileRouteTypes {
     | '/$'
     | '/agents'
     | '/automations'
+    | '/definition'
     | '/runs'
+    | '/settings'
     | '/agents/$name'
     | '/runs/$runId'
   fileRoutesByTo: FileRoutesByTo
@@ -124,7 +144,9 @@ export interface FileRouteTypes {
     | '/$'
     | '/agents'
     | '/automations'
+    | '/definition'
     | '/runs'
+    | '/settings'
     | '/'
     | '/agents/$name'
     | '/runs/$runId'
@@ -136,7 +158,9 @@ export interface FileRouteTypes {
     | '/_app/$'
     | '/_app/agents'
     | '/_app/automations'
+    | '/_app/definition'
     | '/_app/runs'
+    | '/_app/settings'
     | '/_app/'
     | '/_app/agents_/$name'
     | '/_app/runs_/$runId'
@@ -199,11 +223,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAutomationsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/definition': {
+      id: '/_app/definition'
+      path: '/definition'
+      fullPath: '/definition'
+      preLoaderRoute: typeof AppDefinitionRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/runs': {
       id: '/_app/runs'
       path: '/runs'
       fullPath: '/runs'
       preLoaderRoute: typeof AppRunsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/settings': {
+      id: '/_app/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof AppSettingsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/agents_/$name': {
@@ -227,7 +265,9 @@ interface AppRouteChildren {
   AppSplatRoute: typeof AppSplatRoute
   AppAgentsRoute: typeof AppAgentsRoute
   AppAutomationsRoute: typeof AppAutomationsRoute
+  AppDefinitionRoute: typeof AppDefinitionRoute
   AppRunsRoute: typeof AppRunsRoute
+  AppSettingsRoute: typeof AppSettingsRoute
   AppIndexRoute: typeof AppIndexRoute
   AppAgentsNameRoute: typeof AppAgentsNameRoute
   AppRunsRunIdRoute: typeof AppRunsRunIdRoute
@@ -237,7 +277,9 @@ const AppRouteChildren: AppRouteChildren = {
   AppSplatRoute: AppSplatRoute,
   AppAgentsRoute: AppAgentsRoute,
   AppAutomationsRoute: AppAutomationsRoute,
+  AppDefinitionRoute: AppDefinitionRoute,
   AppRunsRoute: AppRunsRoute,
+  AppSettingsRoute: AppSettingsRoute,
   AppIndexRoute: AppIndexRoute,
   AppAgentsNameRoute: AppAgentsNameRoute,
   AppRunsRunIdRoute: AppRunsRunIdRoute,

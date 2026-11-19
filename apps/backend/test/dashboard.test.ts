@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { load } from "../src/config.js";
+import { snapshotDefinition } from "../src/dashboard-definition.js";
 import { dashboardFromDeployment, safeNext, serveDashboard, SESSION_TTL_S, type DashboardSettings } from "../src/dashboard.js";
 import type { Run, Step } from "../src/db.js";
 import { Redactor } from "../src/redact.js";
@@ -50,7 +51,10 @@ beforeEach(async () => {
     githubApiUrl: github.url,
     staticDir,
     redactor: new Redactor(),
-    definition: { agentForRole: () => null, agentForState: () => { throw new Error("none") }, agents: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] },
+    definition: Object.assign(load(), { agentForRole: () => null, agentForState: () => { throw new Error("none") }, agents: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] }),
+    definitionFiles: snapshotDefinition(load(), (t) => t),
+    githubAppId: null,
+    notifierConfigured: false,
     dataDir: (dataDir = tmpPath()),
     transcriptLimitBytes: TRANSCRIPT_LIMIT,
   };

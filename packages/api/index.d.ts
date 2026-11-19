@@ -305,3 +305,58 @@ export interface AutomationSummary {
 export interface AutomationList {
   automations: AutomationSummary[];
 }
+
+/** The kinds the Definition screen groups files by, in display order: the top of each file's path. */
+export type DefinitionKind = "factory" | "agents" | "automations" | "runners" | "skills" | "policies" | "messages" | "prompts";
+
+export interface DefinitionFile {
+  /** Relative to the definition directory, with `/`. Also the file's id. */
+  path: string;
+  kind: DefinitionKind;
+}
+
+/** GET /api/dashboard/definition: the loaded definition's files and its version. */
+export interface DefinitionList {
+  /** The factory_version runs record: a hash of the definition and the core code. */
+  version: string;
+  files: DefinitionFile[];
+}
+
+/** GET /api/dashboard/definition/file?path=<DefinitionFile.path>: one file, redacted. 404 for a path the definition does not list, 413 for a file too large to show. */
+export interface DefinitionFileContent {
+  path: string;
+  content: string;
+}
+
+/** GET /api/dashboard/settings: the factory's own settings. Text is redacted; no secret value is in it, only whether one is set. */
+export interface FactorySettings {
+  /** `owner/name` */
+  targetRepository: string;
+  baseBranch: string;
+  maxConcurrentRuns: number;
+  maxFixAttempts: number;
+  maxStepRetries: number;
+  pollIntervalSeconds: number;
+  /** Minutes a run may stay in a state, by state. */
+  timeoutsMinutes: Record<string, number>;
+  /** Plan risks that wait for a human's approval; empty: plans never wait. */
+  planApprovalRisks: string[];
+  waitForCiChecks: boolean;
+  protectedPaths: string[];
+  /** null when the definition sets none. */
+  testCommand: string | null;
+  gitAuthor: { name: string; email: string };
+  notifications: {
+    /** e.g. "slack" */
+    adapter: string;
+    events: string[];
+    /** Whether the notifier's webhook URL is set in the deployment. The URL itself is never sent. */
+    configured: boolean;
+  };
+  /** The GitHub App the factory acts as; its id only, never its private key or client secret. null when the deployment has none. */
+  githubAppId: string | null;
+  /** Where the operator finds the App's page: the GitHub account's GitHub Apps settings. */
+  githubAppsUrl: string;
+  /** The one GitHub login that may sign in. */
+  allowedLogin: string;
+}
