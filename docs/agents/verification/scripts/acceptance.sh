@@ -24,7 +24,9 @@ export FACTORY_SLACK_WEBHOOK_URL="http://host.docker.internal:$WEBHOOK_PORT/slac
 
 mkdir -p "$EVID"
 SUMMARY="$EVID/summary.txt"
-FILED_ISSUES=()
+# Issues this run filed, one number per line. A file, not an array: checks call
+# file_issue in a command substitution, whose subshell would drop an array append.
+FILED="$EVID/filed-issues"
 WEBHOOK_PID=""
 FAILED=0
 
@@ -34,7 +36,17 @@ fail() { echo "FAIL $1 $2" | tee -a "$SUMMARY"; FAILED=1; return 1; }
 compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
 
 cleanup() {
-  for n in "${FILED_ISSUES[@]}"; do gh issue close "$n" -R "$TARGET" >/dev/null 2>&1 || true; done
+  local n pr
+  if [ -f "$FILED" ]; then
+    while read -r n; do
+      # Close the PRs the factory opened for the issue, then the issue.
+      for pr in $(gh pr list -R "$TARGET" --state open --json number,headRefName \
+          --jq ".[] | select(.headRefName | startswith(\"factory/issue-$n-\")) | .number" 2>/dev/null); do
+        gh pr close "$pr" -R "$TARGET" >/dev/null 2>&1 || true
+      done
+      gh issue close "$n" -R "$TARGET" >/dev/null 2>&1 || true
+    done <"$FILED"
+  fi
   [ -n "$WEBHOOK_PID" ] && kill "$WEBHOOK_PID" 2>/dev/null
   log "evidence: $EVID"
 }
@@ -79,9 +91,9 @@ file_issue() {
   gh label create "$LABEL" -R "$TARGET" --color 5319E7 --force >/dev/null 2>&1
   url="$(gh issue create -R "$TARGET" --title "$title" --body "$body" --label "$LABEL")" || return 1
   n="${url##*/}"
+  echo "$n" >>"$FILED"
   # Label first, then assign: the issue_assigned trigger needs the label already present.
   gh issue edit "$n" -R "$TARGET" --add-assignee "$ASSIGNEE" >/dev/null || return 1
-  FILED_ISSUES+=("$n")
   printf '%s\t%s#%s\n' "$check" "$TARGET" "$n" >>"$RUNS_FILE"
   echo "$n"
 }
@@ -242,7 +254,7 @@ check_intake_filter() {
   ensure_up || { fail intake_filter "factory not up"; return; }
   url="$(gh issue create -R "$TARGET" --title "[acceptance $STAMP] Add a string length helper (unlabelled)" \
     --body "Add a function that returns the length of a string, with a unit test.")" || { fail intake_filter "could not file issue"; return; }
-  n="${url##*/}"; FILED_ISSUES+=("$n")
+  n="${url##*/}"; echo "$n" >>"$FILED"
   gh issue edit "$n" -R "$TARGET" --add-assignee "$ASSIGNEE" >/dev/null || { fail intake_filter "could not assign #$n"; return; }
   sleep "$INTAKE_WAIT_S"
   "$REPO_ROOT/scripts/run-record.sh" --issue "$TARGET#$n" >"$d/record.json" 2>"$d/record.err"; rc=$?
