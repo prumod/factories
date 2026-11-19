@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Start a throwaway Postgres on a random local port, export FACTORY_TEST_DATABASE_URL and run
-# the given command (default: npm test). Uses docker when the daemon is reachable, else the
+# the given command (default: bun run test). Uses docker when the daemon is reachable, else the
 # host's Postgres server binaries (/usr/lib/postgresql/*/bin). Removes the server on exit.
 #   test/with-postgres.sh                      # every test, the database tests included
-#   test/with-postgres.sh npx vitest run test/engine-db.test.ts
+#   test/with-postgres.sh bun run test test/engine-db.test.ts
 set -euo pipefail
 
-[ "$#" -gt 0 ] || set -- npm test
+[ "$#" -gt 0 ] || set -- bun run test
 port=$(node -e "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})")
 password=factory-test
 

@@ -30,7 +30,7 @@ export const DATA_DIR: string = process.env.FACTORY_DATA_DIR ?? "/var/lib/factor
 
 export const DEFINITION_FILES = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "prompts"];
 // The TypeScript core (dist/ is built from src/) and what it runs on: the schemas and the locked dependencies.
-export const CORE_FILES = ["src", "schemas", "package.json", "package-lock.json"];
+export const CORE_FILES = ["src", "schemas", "package.json", "bun.lock"];
 export const EGRESS_POLICY = "policies/egress.yaml";
 export const REDACTION_POLICY = "policies/redaction.yaml";
 

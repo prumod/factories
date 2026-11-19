@@ -24,7 +24,7 @@ These are the observable contracts. Acceptance and the host scripts depend on th
 
 ## Module map
 
-The image is already `node`-based and installs npm tools, so Node is present. Python is used only for the core.
+The image is already `node`-based and installs its global tools with bun, so Node is present. Python is used only for the core.
 
 | Python | TypeScript | Notes |
 |---|---|---|
@@ -47,7 +47,7 @@ Each stage ends with its ported tests passing, a diff review against the Python 
 
 | # | Stage | Exit check |
 |---|---|---|
-| 0 | Scaffold: `package.json`, `tsconfig.json` (strict), `vitest`, one CI job for `tsc` and tests. TypeScript lives in `src/` and `test/` while Python still runs. | `npm test` runs and passes an empty suite in CI. |
+| 0 | Scaffold: `package.json`, `tsconfig.json` (strict), `vitest`, one CI job for `tsc` and tests. TypeScript lives in `src/` and `test/` while Python still runs. | `bun run test` runs and passes an empty suite in CI. |
 | 1 | Definition loading, messages, validator. | `validate.ts` and `validate.py` give the same verdict on the repo and on every invalid-definition test case. |
 | 2 | Pure logic: redaction, tamper check, records, GitHub intake and notifier. | Ported `test_redact`, `test_tamper`, `test_adapters` pass. |
 | 3 | Database and the engine state machine. | Ported `test_engine_dispatch` passes; a run reaches every state against a real Postgres in a test. |

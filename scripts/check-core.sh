@@ -17,7 +17,7 @@ static='The factory (is working|needs more|stopped|will not|opened)|prumod|facto
 # 2. Every literal the definition sets that names an organization, person or image:
 #    repositories (owner, name, owner/name), alias, routing labels, assignees,
 #    agent models and runner images.
-# (Needs Node >= 22 and `npm ci`: it reads the definition with the same YAML parser as the core.)
+# (Needs Node >= 22 and `bun install`: it reads the definition with the same YAML parser as the core.)
 literals="$(node - "${FACTORY_DEFINITION_DIR:-$root/config}" <<'JS'
 const fs = require("node:fs");
 const path = require("node:path");

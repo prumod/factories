@@ -28,7 +28,7 @@ function scratch(): string {
     mkdirSync(dirname(join(dest, rel)), { recursive: true });
     copyFileSync(join(ROOT, rel), join(dest, rel));
   }
-  // check-core.sh reads the definition with the npm "yaml" package.
+  // check-core.sh reads the definition with the "yaml" package.
   symlinkSync(join(ROOT, "node_modules"), join(dest, "node_modules"));
   execFileSync("git", ["init", "-q"], { cwd: dest });
   gitAddAll(dest);

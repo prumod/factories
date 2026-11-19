@@ -21,13 +21,13 @@ Everything plugged into the factory lives in `config/`. Paths below are relative
 | `messages/*.tsx` | Handlers for the text the factory posts: issue comments (`deliverable`, `needs-info`, `plan-approval`, `pr-opened`, `escalated`, `rejected`), the PR body (`pr-body`) and the SuperPlane work order and artifacts (`work-order`, `plan`, `verdict`). |
 | `prompts/*.tsx` | Handlers for the prompt each step's agent receives (`triage-prompt`, `plan-prompt`, `implement-prompt`, `verify-prompt`). The core appends the step protocol (result file, schema). |
 
-Templates are event handlers. When a code path needs text, the core emits an event (`cfg.emit(event, run, data)`); the handler the definition registered for it returns Markdown (JSX). Each file in `messages/` and `prompts/` default-exports `(on: On) => on("event", ({ run, factory, ... }) => <>...</>)` and may register several events; file names do not matter. The event map (`EventData` in `src/templates.ts`) is the contract both sides share: every payload has `run` and `factory` (the loaded definition), plus the data that exists only at that moment (e.g. `needs-info` has `questions`, `escalated` has `reason`, prompts have `agent`). A handler's payload type follows from the event name it registers, so it can only read data its event carries. On load, every event needs exactly one handler; an unknown or repeated event, or one without a handler, stops the factory and fails `scripts/validate.sh`. Templates import components and the `On`/event types from `"factory"` (`src/factory.ts`); components take their data as props. The core compiles the files with esbuild; `npm run typecheck` type-checks this repo's templates (`tsconfig.definition.json`).
+Templates are event handlers. When a code path needs text, the core emits an event (`cfg.emit(event, run, data)`); the handler the definition registered for it returns Markdown (JSX). Each file in `messages/` and `prompts/` default-exports `(on: On) => on("event", ({ run, factory, ... }) => <>...</>)` and may register several events; file names do not matter. The event map (`EventData` in `src/templates.ts`) is the contract both sides share: every payload has `run` and `factory` (the loaded definition), plus the data that exists only at that moment (e.g. `needs-info` has `questions`, `escalated` has `reason`, prompts have `agent`). A handler's payload type follows from the event name it registers, so it can only read data its event carries. On load, every event needs exactly one handler; an unknown or repeated event, or one without a handler, stops the factory and fails `scripts/validate.sh`. Templates import components and the `On`/event types from `"factory"` (`src/factory.ts`); components take their data as props. The core compiles the files with esbuild; `bun run typecheck` type-checks this repo's templates (`tsconfig.definition.json`).
 
 Core:
 
 | Path | Holds |
 |---|---|
-| `src/` | The TypeScript core (Node 22): state machine, JSX-to-Markdown renderer and components (`template.ts`, `components.tsx`), definition template loader (`templates.ts`), step handlers, OpenSandbox and Claude Code runners, verifier checks (`tamper.ts`), git push broker, SuperPlane client and step-app template, run records, step API, CLI (`cli.ts`), definition validator (`validate.ts`). `src/adapters/`: intake (GitHub Issues) and notifier (Slack). `npm run build` compiles it to `dist/`. |
+| `src/` | The TypeScript core (Node 22): state machine, JSX-to-Markdown renderer and components (`template.ts`, `components.tsx`), definition template loader (`templates.ts`), step handlers, OpenSandbox and Claude Code runners, verifier checks (`tamper.ts`), git push broker, SuperPlane client and step-app template, run records, step API, CLI (`cli.ts`), definition validator (`validate.ts`). `src/adapters/`: intake (GitHub Issues) and notifier (Slack). `bun run build` compiles it to `dist/`. |
 | `schemas/` | JSON Schemas for every definition file, the ticket, each step result and the run record. |
 | `scripts/` | `validate.sh`, `check-core.sh`, `run-record.sh`, `sandbox-exec.sh`. |
 | `deploy/` | `docker-compose.yml` and its init script and configs. `deploy/.env` holds secrets and is gitignored. |
@@ -35,10 +35,11 @@ Core:
 
 ## Commands
 
-- Build: `npm run build` (typecheck only: `npm run typecheck`)
+- Install: `bun install` (Bun is the package manager and script runner; Node 22 runs the core, `tsc` and vitest)
+- Build: `bun run build` (typecheck only: `bun run typecheck`)
 - Validate the definition: `scripts/validate.sh [DIR]` (DIR defaults to `config/`; a DIR without `factory.yaml` means `DIR/config`; runs `node dist/src/validate.js`; builds `dist/` when it is missing or stale)
 - Check the core for organization values: `scripts/check-core.sh`
-- Unit tests: `npm test` (with a throwaway Postgres for the database tests: `test/with-postgres.sh npm test`)
+- Unit tests: `bun run test` (with a throwaway Postgres for the database tests: `test/with-postgres.sh bun run test`)
 - Set up a machine: `scripts/setup.sh doctor` (what is missing and what to do next), `github-app --key PATH`, `env`, `prepare`. Code: `src/setup.ts`.
 - Start: `docker compose -f deploy/docker-compose.yml up -d --build --wait`
 - Logs: `docker compose -f deploy/docker-compose.yml logs -f factory`
