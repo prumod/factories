@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { CurrentUser, FactorySummary, PhaseKind, RunDetail, RunList, RunStateClass, RunSummary, TimelinePhase } from "@factory/api";
+import type { AgentLane, AgentTry, CurrentUser, FactorySummary, PhaseKind, RunDetail, RunList, RunStateClass, RunSummary, TimelinePhase, TryResult, WorkspaceEvent } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -17,14 +17,15 @@ import { HTTPException } from "hono/http-exception";
 import type { CookieOptions } from "hono/utils/cookie";
 
 import { listen } from "./api.js";
-import { REDACTION_POLICY, type Config } from "./config.js";
-import type { Db, Run, RunState } from "./db.js";
+import { NoAgentError, REDACTION_POLICY, type Config } from "./config.js";
+import type { Db, Effect, Run, RunState, Step } from "./db.js";
 import { PIPELINE, runPhase, TERMINAL, type RunPhase } from "./engine.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
 import { getLogger } from "./log.js";
 import { repoRoot } from "./paths.js";
-import { Redactor } from "./redact.js";
+import { redactJson, Redactor } from "./redact.js";
 import { sameSecret } from "./secrets-compare.js";
+import { pullRequestOf, pushOf } from "./workspace-effects.js";
 
 const log = getLogger("factory.dashboard");
 
@@ -47,8 +48,10 @@ export interface DashboardSettings {
   githubApiUrl: string;
   /** The built browser app (apps/browser/dist/client). */
   staticDir: string;
-  /** The definition's redaction policy: recorded text (state reasons) passes through it before it leaves the factory. */
+  /** The definition's redaction policy: recorded text (state reasons, step outcomes and errors) passes through it before it leaves the factory. */
   redactor: Pick<Redactor, "text">;
+  /** The loaded definition's agents: an agent sub-lane is named after the agent that has the step's role. */
+  agents: Pick<Config, "agentForRole">;
 }
 
 export interface Deployment {
@@ -118,6 +121,7 @@ export function dashboardFromDeployment(cfg: Config, dep: Deployment): Dashboard
     githubApiUrl: baseUrl("FACTORY_GITHUB_API_URL", env.FACTORY_GITHUB_API_URL || "https://api.github.com"),
     staticDir: join(repoRoot(), "apps", "browser", "dist", "client"),
     redactor: new Redactor(cfg.definitionPath(REDACTION_POLICY)),
+    agents: cfg,
   };
 }
 
@@ -193,7 +197,7 @@ export function serveDashboard(settings: DashboardSettings, db: DashboardDb, por
 }
 
 /** What the dashboard reads from the database. */
-export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states">;
+export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun">;
 
 /** The group of states a run's state belongs to, in the words the Runs list shows. */
 export function stateClass(run: Pick<Run, "state" | "pr">): RunStateClass {
@@ -227,19 +231,76 @@ function summary(run: Run): RunSummary {
 /** How the timeline draws a phase, by what a run in its state is doing (the engine's runPhase). */
 const PHASE_KIND: Record<Exclude<RunPhase, "done">, PhaseKind> = { queued: "queued", active: "work", waiting: "wait" };
 
+/** What the dashboard does to stored text before it leaves the factory, and how it names agents. */
+interface Disclosure {
+  redact: (text: string) => string;
+  agentName: (role: string) => string;
+}
+
+function tryResult(step: Step): TryResult {
+  switch (step.status) {
+    case "pending":
+    case "dispatched":
+      return "queued";
+    case "running":
+      return "running";
+    case "failed":
+      return "failed";
+    case "interrupted":
+      return "interrupted";
+    default:
+      // A verifier's verdict that did not pass rejects the candidate.
+      return step.state === "VERIFY" && typeof step.outcome?.verdict === "string" && step.outcome.verdict !== "pass" ? "rejected" : "succeeded";
+  }
+}
+
+function agentTry(step: Step, position: number, redact: (text: string) => string): AgentTry {
+  return {
+    id: step.id,
+    position,
+    try: step.try,
+    model: step.model,
+    status: step.status,
+    result: tryResult(step),
+    startedAt: (step.started_at ?? step.created_at).toISOString(),
+    endedAt: step.finished_at?.toISOString() ?? null,
+    outcome: step.outcome === null ? null : redactJson(step.outcome, redact),
+    error: step.error && redact(step.error),
+  };
+}
+
+/** The agent sub-lanes of each state: one per agent, ordered by first try. Steps without an agent (OPEN_PR) have none. */
+function agentLanes(steps: Step[], disclosure: Disclosure): Map<string, AgentLane[]> {
+  const byState = new Map<string, Map<string, AgentLane>>();
+  const ordered = [...steps].sort((a, b) => (a.started_at ?? a.created_at).getTime() - (b.started_at ?? b.created_at).getTime());
+  for (const step of ordered) {
+    if (!step.role) continue;
+    const agent = disclosure.agentName(step.role);
+    const lanes = byState.get(step.state) ?? new Map<string, AgentLane>();
+    const lane = lanes.get(agent) ?? { agent, models: [], tries: [] };
+    if (step.model && !lane.models.includes(step.model)) lane.models.push(step.model);
+    lane.tries.push(agentTry(step, lane.tries.length + 1, disclosure.redact));
+    lanes.set(agent, lane);
+    byState.set(step.state, lanes);
+  }
+  return new Map([...byState].map(([state, lanes]) => [state, [...lanes.values()]]));
+}
+
 /**
  * The timeline's phases from the run's run_states rows: each row starts a stay that lasts until the
  * next row, or until `endedAt` (null: still there) for the last. A terminal state is no stay.
  * A state the engine does not know counts as a wait, as runPhase classifies it.
  */
-function timelinePhases(states: RunState[], endedAt: string | null, redact: (text: string) => string): TimelinePhase[] {
+function timelinePhases(states: RunState[], steps: Step[], endedAt: string | null, disclosure: Disclosure): TimelinePhase[] {
+  const { redact } = disclosure;
+  const agents = agentLanes(steps, disclosure);
   const phases = new Map<string, TimelinePhase>();
   states.forEach((move, i) => {
     const phase = runPhase({ state: move.state, pr: null });
     if (phase === "done") return;
     const next = states[i + 1];
     const stay = { startedAt: move.at.toISOString(), endedAt: next ? next.at.toISOString() : endedAt, reason: move.reason && redact(move.reason), attempt: move.attempt };
-    const entry = phases.get(move.state) ?? { state: move.state, kind: PHASE_KIND[phase], stays: [] };
+    const entry = phases.get(move.state) ?? { state: move.state, kind: PHASE_KIND[phase], stays: [], agents: agents.get(move.state) ?? [] };
     entry.stays.push(stay);
     phases.set(move.state, entry);
   });
@@ -248,18 +309,39 @@ function timelinePhases(states: RunState[], endedAt: string | null, redact: (tex
   return [...phases.values()].sort((a, b) => order(a.state) - order(b.state));
 }
 
-/** Recorded reasons can hold agent text: they are redacted like everything else the factory shows. */
-function detail(run: Run, states: RunState[], redact: (text: string) => string): RunDetail {
+/**
+ * The workspace lane's markers: the run branch's pushes, and the PR's opening, from the effects the
+ * step handlers record (workspace-effects.ts). The PR marker links the run's PR. A run from before
+ * those effects were recorded has none for its PR: its marker stands where the run first entered OPEN_PR.
+ */
+function workspaceEvents(effects: Effect[], states: RunState[], repoUrl: string, pr: RunSummary["pr"], redact: (text: string) => string): WorkspaceEvent[] {
+  const events: WorkspaceEvent[] = [];
+  let prOpened: Date | null = null;
+  for (const e of effects) {
+    const push = pushOf(e);
+    if (push) events.push({ kind: "push", at: e.at.toISOString(), branch: redact(push.branch), sha: push.sha, url: `${repoUrl}/commit/${push.sha}` });
+    if (pr && pullRequestOf(e)?.number === pr.number) prOpened ??= e.at;
+  }
+  prOpened ??= states.find((s) => s.state === "OPEN_PR")?.at ?? null;
+  if (pr && prOpened) events.push({ kind: "pull_request", at: prOpened.toISOString(), number: pr.number, url: pr.url });
+  return events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
+/** Recorded reasons, outcomes and errors can hold agent text: they are redacted like everything else the factory shows. */
+function detail(run: Run, states: RunState[], steps: Step[], effects: Effect[], disclosure: Disclosure): RunDetail {
+  const { redact } = disclosure;
   const ticket = ticketOf(run);
+  // On the GitHub the issue lives on.
+  const repoUrl = `${new URL(ticket.url).origin}/${ticket.repo}`;
   const last = states.at(-1);
   const base = summary(run);
   return {
     ...base,
     repo: ticket.repo,
-    // On the GitHub the issue lives on.
-    branch: run.branch ? { name: run.branch, url: `${new URL(ticket.url).origin}/${ticket.repo}/tree/${run.branch}` } : null,
+    branch: run.branch ? { name: redact(run.branch), url: `${repoUrl}/tree/${redact(run.branch)}` } : null,
     end: TERMINAL.includes(run.state) && last?.state === run.state ? { state: last.state, at: last.at.toISOString(), reason: last.reason && redact(last.reason) } : null,
-    phases: timelinePhases(states, base.endedAt, redact),
+    phases: timelinePhases(states, steps, base.endedAt, disclosure),
+    workspace: workspaceEvents(effects, states, repoUrl, base.pr, redact),
   };
 }
 
@@ -282,6 +364,19 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
   }
 
   const unauthorized = (c: Context) => c.json({ error: "sign in required" }, 401);
+
+  const disclosure: Disclosure = {
+    redact: (text) => settings.redactor.text(text),
+    agentName: (role) => {
+      try {
+        return settings.agents.agentForRole(role)?.name ?? role;
+      } catch (e) {
+        // The definition has no agent for the role (any more): the step's own record names it.
+        if (e instanceof NoAgentError) return role;
+        throw e;
+      }
+    },
+  };
 
   // No other site may frame the dashboard (its sign-out button) or learn its URLs (the OAuth code).
   app.use("*", async (c, next) => {
@@ -357,7 +452,7 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
     if (!(await session(c))) return unauthorized(c);
     const run = await db.getRun(c.req.param("id"));
     if (!run) return c.json({ error: "no such run" }, 404);
-    return c.json(detail(run, await db.states(run.id), (text) => settings.redactor.text(text)) satisfies RunDetail);
+    return c.json(detail(run, await db.states(run.id), await db.stepsForRun(run.id), await db.effectsForRun(run.id), disclosure) satisfies RunDetail);
   });
 
   app.all(`${DASHBOARD_API}/*`, async (c) => ((await session(c)) ? c.json({ error: "not found" }, 404) : unauthorized(c)));

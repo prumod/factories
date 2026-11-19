@@ -1,0 +1,107 @@
+import type { AgentLane, AgentTry, RunDetail } from "@factory/api";
+import { Button } from "@ui-sdk/react/button";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import { X } from "lucide-react";
+import type { ReactNode } from "react";
+
+import { phaseLook, TRY_RESULTS } from "@/components/run/phases";
+import { duration } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+export interface SelectedTry {
+  phase: { state: string; label: string };
+  lane: AgentLane;
+  try: AgentTry;
+}
+
+export function findTry(run: RunDetail, id: string | undefined): SelectedTry | null {
+  for (const phase of run.phases) {
+    for (const lane of phase.agents) {
+      const found = lane.tries.find((t) => t.id === id);
+      if (found) return { phase: { state: phase.state, label: phaseLook(phase).label }, lane, try: found };
+    }
+  }
+  return null;
+}
+
+const OUTCOME_KIND: Record<string, string> = { PLAN: "Plan", VERIFY: "Verdict" };
+
+const text = (v: unknown) => (typeof v === "string" && v.trim() !== "" ? v : null);
+
+function Outcome({ state, outcome }: { state: string; outcome: Record<string, unknown> }) {
+  const verdict = state === "VERIFY" ? text(outcome.verdict) : null;
+  const headline = text(outcome.summary) ?? text(outcome.reason);
+  return (
+    <div className="space-y-2">
+      {verdict && (
+        <p className={cn("text-sm font-medium", verdict === "pass" ? "text-emerald-300" : "text-red-300")}>
+          {verdict === "pass" ? "Passed" : "Did not pass"} <span className="font-mono text-xs text-muted-foreground">verdict: {verdict}</span>
+        </p>
+      )}
+      {headline && <p className="text-sm">{headline}</p>}
+      <pre className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap">{JSON.stringify(outcome, null, 2)}</pre>
+    </div>
+  );
+}
+
+function Field({ term, wide, children }: { term: string; wide?: boolean; children: ReactNode }) {
+  return (
+    <div className={cn("min-w-0", wide && "col-span-full")}>
+      <dt className="text-xs text-muted-foreground">{term}</dt>
+      <dd className="mt-1 min-w-0 text-sm">{children}</dd>
+    </div>
+  );
+}
+
+function Summary({ selected, now }: { selected: SelectedTry; now: number }) {
+  const { lane, phase, try: t } = selected;
+  const result = TRY_RESULTS[t.result];
+  const ms = (t.endedAt ? Date.parse(t.endedAt) : now) - Date.parse(t.startedAt);
+  return (
+    <dl className="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-4">
+      <Field term="Status">
+        <span className={result.tone}>{result.label}</span> <span className="font-mono text-xs text-muted-foreground">{t.status}</span>
+      </Field>
+      <Field term="Duration">
+        <span className="tabular-nums">{duration(ms)}</span>
+      </Field>
+      <Field term="Agent">{lane.agent}</Field>
+      <Field term="Model">
+        <span className="font-mono text-xs">{t.model ?? "unknown"}</span>
+      </Field>
+      {t.outcome !== null && typeof t.outcome === "object" && (
+        <Field term={OUTCOME_KIND[phase.state] ?? "Result"} wide>
+          <Outcome state={phase.state} outcome={t.outcome as Record<string, unknown>} />
+        </Field>
+      )}
+      {t.error && (
+        <Field term="Error" wide>
+          <pre className="max-h-96 overflow-auto rounded-md border border-red-400/30 bg-red-500/10 p-3 font-mono text-xs whitespace-pre-wrap text-red-200">{t.error}</pre>
+        </Field>
+      )}
+    </dl>
+  );
+}
+
+export function TryPanel({ selected, now, onClose }: { selected: SelectedTry; now: number; onClose: () => void }) {
+  return (
+    <section aria-label="Try" className="px-6 pb-8">
+      <div className="mb-3 flex items-center justify-between gap-4">
+        <h2 className="text-sm font-semibold">
+          {selected.lane.agent} try {selected.try.position} <span className="font-normal text-muted-foreground">· {selected.phase.label}</span>
+        </h2>
+        <Button aria-label="Close try" onClick={onClose} className="rounded-md border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground">
+          <X aria-hidden />
+        </Button>
+      </div>
+      <Tabs defaultValue="summary" className="rounded-lg border bg-card p-4">
+        <TabsList aria-label="Try views" className="mb-4">
+          <TabsTab value="summary">Summary</TabsTab>
+        </TabsList>
+        <TabsPanel value="summary">
+          <Summary selected={selected} now={now} />
+        </TabsPanel>
+      </Tabs>
+    </section>
+  );
+}

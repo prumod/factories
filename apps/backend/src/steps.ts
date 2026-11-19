@@ -13,9 +13,11 @@ import { now, type Run, type Step } from "./db.js";
 import { GitError, issueBranch, PolicyError, Workspace } from "./gitops.js";
 import { getLogger } from "./log.js";
 import { SANDBOX_HOME, SandboxError } from "./opensandbox.js";
+import { redactJson } from "./redact.js";
 import { codepointCompare, isDir, isFile } from "./paths.js";
 import * as tamper from "./tamper.js";
 import { TarWriter } from "./tar.js";
+import { recordPullRequest, recordPush } from "./workspace-effects.js";
 
 const log = getLogger("factory.steps");
 
@@ -334,6 +336,7 @@ export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<D
   try {
     head = await ws.applyBundle(bundle, start);
     await ws.push(head);
+    await recordPush(ctx.db, run.id, ws.branch, head);
   } catch (e) {
     if (e instanceof PolicyError) return { ok: false, reason: `policy: ${e.message}`, implement: result };
     throw e;
@@ -452,6 +455,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   } else {
     pr = await ctx.gh.json("POST", `/repos/${repo}/pulls`, { json: { title, head: ws.branch, base: ctx.cfg.baseBranch, body } });
   }
+  await recordPullRequest(ctx.db, run.id, pr.number, pr.html_url);
   // The PR carries the routing label(s) that started the run: the issue's labels that are in
   // the automation's `labels` filter (adding a label the PR already has is a no-op).
   const filterLabels: string[] = ctx.cfg.issueTrigger(run.automation!).filter.labels;
@@ -524,7 +528,7 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
     const handler = Object.hasOwn(HANDLERS, step.state) ? HANDLERS[step.state]! : null;
     if (!handler) throw new Error(`no handler for state ${step.state}`);
     let outcome = await handler(ctx, run, step);
-    outcome = JSON.parse(ctx.redactor.text(JSON.stringify(outcome))); // agent text is stored redacted
+    outcome = redactJson(outcome, (text) => ctx.redactor.text(text)) as Dict; // agent text is stored redacted
     await ctx.db.updateStep(stepId, { status: "succeeded", outcome, finished_at: now() });
     log.info(`step ${stepId} succeeded`);
   } catch (e) {

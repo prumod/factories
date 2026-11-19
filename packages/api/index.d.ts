@@ -66,7 +66,28 @@ export interface RunDetail extends RunSummary {
   end: RunEnd | null;
   /** One entry per phase (state of the machine) the run entered, in pipeline order. */
   phases: TimelinePhase[];
+  /** What left the sandbox for GitHub, oldest first: the run branch's pushes and the PR's opening. */
+  workspace: WorkspaceEvent[];
 }
+
+/** A marker on the timeline's workspace lane. */
+export type WorkspaceEvent =
+  | {
+      kind: "push";
+      /** ISO 8601. */
+      at: string;
+      branch: string;
+      sha: string;
+      /** The pushed commit on GitHub. */
+      url: string;
+    }
+  | {
+      kind: "pull_request";
+      /** ISO 8601: when the factory opened the PR. */
+      at: string;
+      number: number;
+      url: string;
+    };
 
 /** A phase of the run's timeline: a state the run entered, and each time it stayed there. */
 export interface TimelinePhase {
@@ -76,6 +97,46 @@ export interface TimelinePhase {
   kind: PhaseKind;
   /** Oldest first. */
   stays: PhaseStay[];
+  /** One sub-lane per agent (and model) that worked in the phase, by its first try. */
+  agents: AgentLane[];
+}
+
+/** An agent's sub-lane under a phase: every try of its steps there, from the steps table. */
+export interface AgentLane {
+  /** The agent's name in the loaded definition; the step's role when the definition has no agent for it. */
+  agent: string;
+  /** Every model its tries ran on, in the order first used. */
+  models: string[];
+  /** Oldest first. */
+  tries: AgentTry[];
+}
+
+/**
+ * How a try ended, as the timeline colours it: rejected is a VERIFY try whose verdict did not pass;
+ * interrupted is a try the engine stopped (restart, the run moved on).
+ */
+export type TryResult = "queued" | "running" | "succeeded" | "rejected" | "failed" | "interrupted";
+
+/** One try of a step (a steps row). Its stored text arrives redacted. */
+export interface AgentTry {
+  /** The step's id: the run page's `try` search parameter. */
+  id: string;
+  /** Where it stands in its lane: 1 for the agent's first try in the phase, across every stay. */
+  position: number;
+  /** The try's number within its step (1 for the first, more after retries). */
+  try: number;
+  /** The model the step ran on. */
+  model: string | null;
+  /** The step's status: pending, dispatched, running, succeeded, failed or interrupted. */
+  status: string;
+  result: TryResult;
+  /** ISO 8601: when it started, or when it was created if it has not started yet. */
+  startedAt: string;
+  /** ISO 8601; null while it runs. */
+  endedAt: string | null;
+  /** The step's result as stored: the plan, the verdict or the implement result. */
+  outcome: unknown;
+  error: string | null;
 }
 
 /** The terminal move that ended a run. */

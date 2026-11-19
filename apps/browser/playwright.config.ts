@@ -9,7 +9,7 @@ import { defineConfig, devices } from "@playwright/test";
 import { ALLOWED, BASE_URL, FACTORY_NAME, OTHER, PORT } from "./e2e/world";
 
 /** The specs that write runs into the suite's database (apps/backend/test/e2e/seed.ts). */
-const SEEDING = ["runs.spec.ts", "run-page.spec.ts"];
+const SEEDING = ["runs.spec.ts", "run-page.spec.ts", "run-lanes.spec.ts"];
 
 const backend = fileURLToPath(new URL("../backend", import.meta.url));
 

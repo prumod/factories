@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { REDACTED, Redactor } from "../src/redact.js";
+import { REDACTED, redactJson, Redactor } from "../src/redact.js";
 
 const NAMES = ["CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_SLACK_WEBHOOK_URL"];
 let saved: Record<string, string | undefined>;
@@ -500,4 +500,12 @@ describe("matches the Python redactor", () => {
       expect(r.bytes(Buffer.from(c.input, "hex")).toString("hex")).toBe(c.expected);
     }
   });
+});
+
+test("redactJson redacts every string of a value, keys too, even when a pattern eats a quote or a backslash", () => {
+  // A pattern that runs to the end of the string: on the escaped JSON text it would remove the closing quote.
+  const redact = (s: string) => s.replace(/secret.*$/s, REDACTED);
+  const value = { summary: 'the secret is "x" \\ y', nested: [1, null, true, { "secret-key": "ok" }] };
+  expect(redactJson(value, redact)).toEqual({ summary: `the ${REDACTED}`, nested: [1, null, true, { [REDACTED]: "ok" }] });
+  expect(() => JSON.parse(redact(JSON.stringify(value)))).toThrow();
 });

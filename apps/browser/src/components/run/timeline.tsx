@@ -4,16 +4,17 @@
  * Every row is a Lane (label column + time lane) and every stay a Bar, so later lanes (agents, the
  * workspace) can sit under a phase's group row with the same frame and bars.
  */
-import type { RunDetail, RunEnd, RunStateClass, TimelinePhase } from "@factory/api";
+import type { AgentLane, RunDetail, RunEnd, RunStateClass, TimelinePhase, WorkspaceEvent } from "@factory/api";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { ScrollArea, ScrollAreaContent, ScrollAreaScrollbar, ScrollAreaThumb, ScrollAreaViewport } from "@ui-sdk/react/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { scaleUtc } from "d3-scale";
-import { Hourglass } from "lucide-react";
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronRight, CircleX, GitCommitHorizontal, GitPullRequest, Hourglass } from "lucide-react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 
-import { phaseLook, type PhaseLook } from "@/components/run/phases";
+import { phaseLook, TRY_RESULTS, type PhaseLook } from "@/components/run/phases";
 import { RUN_STATE_CLASSES } from "@/components/run-state";
-import { duration } from "@/lib/format";
+import { duration, startTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** Width of the label column. */
@@ -84,10 +85,10 @@ function Lane({ label, children }: { label: ReactNode; children: ReactNode }) {
 
 function LaneLabel({ title, code, className }: { title: string; code: string; className?: string }) {
   return (
-    <>
-      <div className={cn("text-sm font-medium", className)}>{title}</div>
-      <div className="font-mono text-[11px] text-muted-foreground">{code}</div>
-    </>
+    <span className="block min-w-0">
+      <span className={cn("block truncate text-sm font-medium", className)}>{title}</span>
+      <span className="block truncate font-mono text-[11px] text-muted-foreground">{code}</span>
+    </span>
   );
 }
 
@@ -95,7 +96,29 @@ function LaneLabel({ title, code, className }: { title: string; code: string; cl
  * A stretch of time on a lane, from `from` to `to` (ISO 8601; null: still going, so up to now),
  * labelled with its duration: inside the bar when the label fits, right beside it when not.
  */
-function Bar({ name, from, to, look, wait, tooltip }: { name: string; from: string; to: string | null; look: PhaseLook; wait: boolean; tooltip: ReactNode }) {
+function Bar({
+  name,
+  from,
+  to,
+  look,
+  wait,
+  failed,
+  tooltip,
+  id,
+  current,
+  onClick,
+}: {
+  name: string;
+  from: string;
+  to: string | null;
+  look: Pick<PhaseLook, "bar">;
+  wait: boolean;
+  failed?: boolean;
+  tooltip: ReactNode;
+  id?: string;
+  current?: boolean;
+  onClick?: () => void;
+}) {
   const { axis, now } = useTimeline();
   const start = Date.parse(from);
   const end = to ? Date.parse(to) : now;
@@ -116,15 +139,25 @@ function Bar({ name, from, to, look, wait, tooltip }: { name: string; from: stri
     <Tooltip delay={0}>
       <TooltipTrigger
         ref={bar}
+        id={id}
         aria-label={`${name}, ${wait ? "waiting on a human, " : ""}${text}`}
         data-start={from}
         data-end={to ?? undefined}
-        className={cn("absolute inset-y-0 h-auto min-w-0.5 rounded-md border p-0 text-xs font-normal tabular-nums", look.bar, wait && "bg-wait border-dashed", !to && "border-r-2")}
+        aria-current={current ? "true" : undefined}
+        onClick={onClick}
+        className={cn(
+          "absolute inset-y-0 h-auto min-w-0.5 rounded-md border p-0 text-xs font-normal tabular-nums",
+          look.bar,
+          wait && "bg-wait border-dashed",
+          !to && "border-r-2",
+          "aria-[current=true]:ring-2 aria-[current=true]:ring-foreground/70",
+        )}
         style={{ left: `${left}%`, width: `${width}%` }}
       >
         <span className={cn("absolute inset-y-0 flex items-center whitespace-nowrap", inside ? "left-0 px-1" : "left-full pl-1.5 text-muted-foreground")}>
           <span ref={content} className="flex items-center gap-1">
             {wait && <Hourglass aria-hidden className="size-3 shrink-0" />}
+            {failed && <CircleX aria-hidden className="size-3 shrink-0" />}
             <span>{text}</span>
           </span>
         </span>
@@ -141,30 +174,106 @@ function Bar({ name, from, to, look, wait, tooltip }: { name: string; from: stri
   );
 }
 
-/** A phase's group row. Today it holds the phase's own lane; the agents that worked in it will go under it. */
-function PhaseGroup({ phase }: { phase: TimelinePhase }) {
+function AgentLaneRow({ lane, look, selected, onSelect }: { lane: AgentLane; look: PhaseLook } & TrySelection) {
+  const models = lane.models.length > 0 ? lane.models.join(", ") : "model unknown";
+  return (
+    <div role="group" aria-label={`${lane.agent}, ${models}`}>
+      <Lane label={<LaneLabel title={lane.agent} code={models} className="font-normal" />}>
+        {lane.tries.map((t) => {
+          const result = TRY_RESULTS[t.result];
+          return (
+            <Bar
+              key={t.id}
+              name={`${lane.agent} try ${t.position}${result.word ? `, ${result.word}` : ""}`}
+              from={t.startedAt}
+              to={t.endedAt}
+              look={result.bar ? { bar: result.bar } : look}
+              failed={result.failed}
+              wait={false}
+              id={tryBarId(t.id)}
+              current={t.id === selected}
+              onClick={() => onSelect(t.id)}
+              tooltip={
+                <>
+                  <div className="mt-1 text-muted-foreground">{t.model ?? "model unknown"}</div>
+                  <div className={cn("mt-1", result.tone)}>{result.label}</div>
+                </>
+              }
+            />
+          );
+        })}
+      </Lane>
+    </div>
+  );
+}
+
+function PhaseGroup({ phase, selected, onSelect }: { phase: TimelinePhase } & TrySelection) {
   const look = phaseLook(phase);
+  const [open, setOpen] = useState(() => phase.agents.some((lane) => lane.tries.some((t) => t.id === selected)));
+  const title = <LaneLabel title={look.label} code={phase.state} />;
   return (
     <li aria-label={look.label}>
-      <Lane label={<LaneLabel title={look.label} code={phase.state} />}>
-        {phase.stays.map((stay) => (
-          <Bar
-            key={stay.startedAt}
-            name={look.label}
-            from={stay.startedAt}
-            to={stay.endedAt}
-            look={look}
-            wait={phase.kind === "wait"}
-            tooltip={
-              <>
-                {stay.reason && <div className="mt-1 text-muted-foreground">{stay.reason}</div>}
-                {stay.attempt !== null && <div className="mt-1 text-muted-foreground">Attempt {stay.attempt}</div>}
-              </>
-            }
-          />
-        ))}
-      </Lane>
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <Lane
+          label={
+            phase.agents.length > 0 ? (
+              <CollapsibleTrigger aria-label={`${look.label} agents`} className="-ml-1 flex w-full items-start gap-1 rounded text-left hover:bg-accent/50">
+                <ChevronRight aria-hidden className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
+                {title}
+              </CollapsibleTrigger>
+            ) : (
+              <span className="flex gap-1">
+                <span aria-hidden className="size-4 shrink-0" />
+                {title}
+              </span>
+            )
+          }
+        >
+          {phase.stays.map((stay) => (
+            <Bar
+              key={stay.startedAt}
+              name={look.label}
+              from={stay.startedAt}
+              to={stay.endedAt}
+              look={look}
+              wait={phase.kind === "wait"}
+              tooltip={
+                <>
+                  {stay.reason && <div className="mt-1 text-muted-foreground">{stay.reason}</div>}
+                  {stay.attempt !== null && <div className="mt-1 text-muted-foreground">Attempt {stay.attempt}</div>}
+                </>
+              }
+            />
+          ))}
+        </Lane>
+        <CollapsiblePanel>
+          {phase.agents.map((lane) => (
+            <AgentLaneRow key={lane.agent} lane={lane} look={look} selected={selected} onSelect={onSelect} />
+          ))}
+        </CollapsiblePanel>
+      </Collapsible>
     </li>
+  );
+}
+
+function Marker({ at, label, href, className, children, ...trigger }: { at: string; label: string; href?: string; className?: string; children: ReactNode } & HTMLAttributes<HTMLElement>) {
+  const { axis } = useTimeline();
+  // A tooltip trigger rendering a Marker hands its handlers and ref down through `trigger`.
+  const props = {
+    ...trigger,
+    "aria-label": label,
+    "data-at": at,
+    className: cn("absolute top-1/2 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-current/40 bg-card", className),
+    style: { left: `${axis.x(Date.parse(at))}%` },
+  };
+  return href ? (
+    <a href={href} target="_blank" rel="noreferrer" {...props}>
+      {children}
+    </a>
+  ) : (
+    <span role="img" {...props}>
+      {children}
+    </span>
   );
 }
 
@@ -181,15 +290,43 @@ function EndRow({ end, stateClass }: { end: RunEnd; stateClass: RunStateClass })
             <span className="line-clamp-2">{end.reason}</span>
           </p>
         )}
-        <span
-          role="img"
-          aria-label={label}
-          data-at={end.at}
-          className={cn("absolute top-1/2 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-current/40", tone)}
-          style={{ left: `${x}%` }}
-        >
+        <Marker at={end.at} label={label} className={tone}>
           <Icon aria-hidden className="size-3.5" />
-        </span>
+        </Marker>
+      </Lane>
+    </div>
+  );
+}
+
+function WorkspaceMarker({ event }: { event: WorkspaceEvent }) {
+  const push = event.kind === "push";
+  const label = push ? `Push ${event.sha.slice(0, 12)} to ${event.branch}` : `PR #${event.number} opened`;
+  const Icon = push ? GitCommitHorizontal : GitPullRequest;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={(props) => (
+          <Marker {...props} at={event.at} label={label} href={event.url} className={push ? "text-sky-300" : "text-emerald-300"}>
+            <Icon aria-hidden className="size-3.5" />
+          </Marker>
+        )}
+      />
+      <TooltipContent side="top" sideOffset={6} className="max-w-xs rounded-md border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
+        <div className="font-medium">{label}</div>
+        <div className="mt-1 text-muted-foreground">{startTime(event.at)}</div>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+function WorkspaceRow({ events }: { events: WorkspaceEvent[] }) {
+  return (
+    <div role="group" aria-label="Workspace">
+      <Lane label={<LaneLabel title="Workspace" code="pushes, PR" />}>
+        {events.length === 0 && <p className="absolute inset-y-0 flex items-center text-xs text-muted-foreground">No pushes yet</p>}
+        {events.map((e) => (
+          <WorkspaceMarker key={e.kind === "push" ? e.sha : `pr ${e.number}`} event={e} />
+        ))}
       </Lane>
     </div>
   );
@@ -212,7 +349,14 @@ function AxisRow() {
   );
 }
 
-export function Timeline({ run, now }: { run: RunDetail; now: number }) {
+export const tryBarId = (stepId: string) => `try-bar-${stepId}`;
+
+interface TrySelection {
+  selected: string | undefined;
+  onSelect: (id: string) => void;
+}
+
+export function Timeline({ run, now, selected, onSelect }: { run: RunDetail; now: number } & TrySelection) {
   const axis = timeAxis(run.startedAt, run.endedAt ? Date.parse(run.endedAt) : now);
   return (
     <section aria-label="Timeline" className="px-6 py-5">
@@ -224,9 +368,10 @@ export function Timeline({ run, now }: { run: RunDetail; now: number }) {
               <AxisRow />
               <ol aria-label="Phases">
                 {run.phases.map((phase) => (
-                  <PhaseGroup key={phase.state} phase={phase} />
+                  <PhaseGroup key={phase.state} phase={phase} selected={selected} onSelect={onSelect} />
                 ))}
               </ol>
+              <WorkspaceRow events={run.workspace} />
               {run.end && <EndRow end={run.end} stateClass={run.stateClass} />}
             </ScrollAreaContent>
           </ScrollAreaViewport>

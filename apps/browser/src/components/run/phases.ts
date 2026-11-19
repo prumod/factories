@@ -1,5 +1,5 @@
 /** How the timeline names and colours each state of the machine. Waits on a human are amber, as in the state badge. */
-import type { PhaseKind, TimelinePhase } from "@factory/api";
+import type { PhaseKind, TimelinePhase, TryResult } from "@factory/api";
 
 export interface PhaseLook {
   label: string;
@@ -14,7 +14,7 @@ const LOOKS: Record<string, PhaseLook> = {
   PLAN: { label: "Plan", bar: "bg-violet-400/15 border-violet-400/40 text-violet-200" },
   AWAIT_PLAN_APPROVAL: { label: "Plan approval", bar: "bg-amber-400/15 border-amber-400/40 text-amber-200" },
   IMPLEMENT: { label: "Implement", bar: "bg-teal-400/15 border-teal-400/40 text-teal-200" },
-  VERIFY: { label: "Verify", bar: "bg-rose-400/15 border-rose-400/40 text-rose-200" },
+  VERIFY: { label: "Verify", bar: "bg-indigo-400/15 border-indigo-400/40 text-indigo-200" },
   OPEN_PR: { label: "Open PR", bar: "bg-emerald-400/15 border-emerald-400/40 text-emerald-200" },
 };
 
@@ -26,3 +26,22 @@ const BY_KIND: Record<PhaseKind, string> = {
 };
 
 export const phaseLook = ({ state, kind }: Pick<TimelinePhase, "state" | "kind">): PhaseLook => LOOKS[state] ?? { label: state, bar: BY_KIND[kind] };
+
+const FAILURE = "bg-red-600/50 border-red-400 text-red-50";
+
+export interface TryResultLook {
+  label: string;
+  word: string | null;
+  tone: string;
+  bar: string | null;
+  failed: boolean;
+}
+
+export const TRY_RESULTS: Record<TryResult, TryResultLook> = {
+  queued: { label: "Not started", word: "not started", tone: "text-muted-foreground", bar: "bg-zinc-400/5 border-zinc-400/30 border-dotted text-zinc-400", failed: false },
+  running: { label: "Running", word: null, tone: "text-sky-300", bar: null, failed: false },
+  succeeded: { label: "Succeeded", word: null, tone: "text-emerald-300", bar: null, failed: false },
+  rejected: { label: "Rejected", word: "rejected", tone: "text-red-300", bar: FAILURE, failed: true },
+  failed: { label: "Failed", word: "failed", tone: "text-red-300", bar: FAILURE, failed: true },
+  interrupted: { label: "Interrupted", word: "interrupted", tone: "text-zinc-400", bar: "bg-zinc-400/10 border-zinc-400/30 border-dashed text-zinc-400", failed: false },
+};
