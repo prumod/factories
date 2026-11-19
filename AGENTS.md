@@ -38,9 +38,8 @@ Workspaces and the rest of the core (paths relative to the repo root):
 | `.agents/skills/` | Skills for agents working on this repo (installed with `npx skills add`, pinned in `skills-lock.json`). Not the factory's own agent skills, which live in `config/skills/` and `config/agents/<name>/skills/`. |
 | `packages/` | Code more than one app uses. `packages/api`: the dashboard API's response types (types only, `index.d.ts`). |
 
-## Dashboard UI: ui-sdk
-
-`apps/browser` builds its components with ui-sdk (`@ui-sdk/react`, `@ui-sdk/core`). Before using ui-sdk, read the `ui-sdk` skill at `.agents/skills/ui-sdk/SKILL.md` (vendored; `skills-lock.json` pins it) and `node_modules/@ui-sdk/react/docs/llms.txt`. To build a new component, also search `node_modules/@ui-sdk/react/docs/core.md` by heading, and read `rendering.md` next to it.
+# ui-sdk
+Before using ui-sdk, follow the ui-sdk skill if it is installed, and read node_modules/@ui-sdk/react/docs/llms.txt. To build a new component, also search node_modules/@ui-sdk/react/docs/core.md by heading, and read rendering.md next to it.
 
 ## Commands
 
@@ -50,7 +49,7 @@ Workspaces and the rest of the core (paths relative to the repo root):
 - Check the core for organization values: `scripts/check-core.sh`
 - Unit tests: `bun run test` (with a throwaway Postgres for the database tests: `apps/backend/test/with-postgres.sh bun run test`; test file paths are relative to `apps/backend`)
 - Dashboard E2E tests: `bun run e2e` (builds both apps, starts a throwaway Postgres, runs Playwright in `apps/browser`). One file, without rebuilding: `apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e e2e/shell.spec.ts`. First time on a machine: `bunx --cwd apps/browser playwright install --only-shell chromium`.
-- Set up a machine: `scripts/setup.sh doctor` (what is missing and what to do next), `github-app --key PATH`, `env`, `prepare`. Code: `apps/backend/src/setup.ts`.
+- Set up a machine: `scripts/setup.sh doctor` (what is missing and what to do next, dashboard settings included), `github-app create` (creates the GitHub App from a local page through the manifest flow), `github-app --key PATH`, `env`, `prepare`. Code: `apps/backend/src/setup.ts`.
 - Start: `docker compose -f deploy/docker-compose.yml up -d --build --wait`
 - Logs: `docker compose -f deploy/docker-compose.yml logs -f factory`
 - One acceptance check: `set -a; . deploy/.env; set +a; docs/agents/verification/scripts/acceptance.sh <check>`

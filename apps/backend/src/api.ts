@@ -5,7 +5,7 @@
 import type { Server } from "node:http";
 
 import { serve as honoServe } from "@hono/node-server";
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type Env } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 import type { Db } from "./db.js";
@@ -104,7 +104,7 @@ export function serve(engine: StepApi, stepTokenValue: string, ready: Ready, por
 }
 
 /** Serve a Hono app on host:port; resolves once it listens. */
-export function listen(app: Hono, port: number, host: string): Promise<Server> {
+export function listen<E extends Env>(app: Hono<E>, port: number, host: string): Promise<Server> {
   return new Promise((resolve, reject) => {
     const server = honoServe({ fetch: app.fetch, port, hostname: host }, () => {
       server.off("error", reject);

@@ -1,13 +1,15 @@
 /** The host setup commands (src/setup.ts), with fakes for the shell, GitHub and the terminal. */
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { join } from "node:path";
-import { beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import * as config from "../src/config.js";
 import { main, missingPermissions, parseArgs, parseEnvFile, requiredImages, upsertEnv, UsageError, type ExecResult, type Host } from "../src/setup.js";
 import { tmp } from "./fakes.js";
 import { DEF } from "./helpers.js";
+import { HttpFake, json } from "./httpfake.js";
 
 const KEY = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }).toString();
 const GRANTED = { actions: "read", checks: "read", contents: "write", issues: "write", pull_requests: "write", metadata: "read" };
@@ -209,6 +211,314 @@ describe("github-app", () => {
   });
 });
 
+describe("github-app create", () => {
+  const PUBLIC = "https://factory.example.test";
+  const CONVERSION = { id: 314, slug: "my-factory", html_url: "https://github.example/apps/my-factory", client_id: "Iv1.clientid", client_secret: "cs_very_secret", webhook_secret: null, pem: KEY };
+  let gh: HttpFake;
+  /** The manifests GitHub received, and the owner each was posted for. */
+  let posted: { owner: string | null; manifest: Json }[];
+  type Json = Record<string, any>;
+
+  beforeEach(async () => {
+    posted = [];
+    // GitHub's side of the manifest flow: the "new App" form and the code conversion.
+    gh = await new HttpFake()
+      .on("GET", /^\/users\/[^/]+$/, (_r, res) => json(res, 200, { type: "Organization" }))
+      .on("POST", /\/settings\/apps\/new$/, (r, res) => {
+        const manifest = JSON.parse(new URLSearchParams(r.body.toString()).get("manifest")!) as Json;
+        posted.push({ owner: /^\/organizations\/([^/]+)\//.exec(r.path)?.[1] ?? null, manifest });
+        res.writeHead(302, { Location: `${manifest.redirect_url}?code=c0de&state=${r.query.get("state")}` }).end();
+      })
+      .on("POST", /^\/app-manifests\/c0de\/conversions$/, (_r, res) => json(res, 201, CONVERSION))
+      .start();
+    w.host.fetch = globalThis.fetch;
+    w.host.env = { FACTORY_GITHUB_WEB_URL: gh.url, FACTORY_GITHUB_API_URL: gh.url };
+    writeFileSync(join(w.root, "deploy", ".env"), `FACTORY_PUBLIC_URL=${PUBLIC}\n`);
+  });
+  afterEach(() => gh.stop());
+
+  /** Start the command; resolve with its exit promise and the local page's address once it listens. */
+  async function start(...args: string[]): Promise<{ exit: Promise<number>; page: string }> {
+    const exit = main(["github-app", "create", ...args], w.host);
+    for (let i = 0; i < 200; i++) {
+      const m = /http:\/\/127\.0\.0\.1:\d+\//.exec(text(w.out));
+      if (m) return { exit, page: m[0] };
+      if (await Promise.race([exit.then(() => true), new Promise((r) => setTimeout(() => r(false), 10))])) break;
+    }
+    throw new Error(`the command did not serve its page: ${text(w.out)}${text(w.err)}`);
+  }
+
+  /** What a browser does: open the page, then submit its one form to GitHub, following redirects. */
+  async function clickCreate(page: string): Promise<Response> {
+    const html = await (await fetch(page)).text();
+    const action = /<form[^>]*action="([^"]+)"/.exec(html)![1]!.replace(/&amp;/g, "&");
+    const manifest = /name="manifest" value="([^"]*)"/.exec(html)![1]!.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+    return fetch(action, { method: "POST", body: new URLSearchParams({ manifest }) });
+  }
+
+  test("writes the App id, private key, client id and client secret into the App settings directory", async () => {
+    const { exit, page } = await start();
+    expect((await clickCreate(page)).status).toBe(200);
+    expect(await exit).toBe(0);
+    const dir = join(w.root, "deploy", "github-app");
+    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("314\n");
+    expect(readFileSync(join(dir, "private-key.pem"), "utf-8")).toBe(KEY);
+    expect(readFileSync(join(dir, "client-id"), "utf-8")).toBe("Iv1.clientid\n");
+    expect(readFileSync(join(dir, "client-secret"), "utf-8")).toBe("cs_very_secret\n");
+    expect(parseEnvFile(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).get("FACTORY_GITHUB_APP_DIR")).toBe(dir);
+  });
+
+  test("uses the App directory deploy/.env names, and refuses to replace an App there", async () => {
+    const custom = join(w.root, "elsewhere", "app");
+    writeFileSync(join(w.root, "deploy", ".env"), `FACTORY_PUBLIC_URL=${PUBLIC}\nFACTORY_GITHUB_APP_DIR=${custom}\n`);
+    const { exit, page } = await start();
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+    expect(readFileSync(join(custom, "client-id"), "utf-8")).toBe("Iv1.clientid\n");
+    expect(existsSync(join(w.root, "deploy", "github-app"))).toBe(false);
+    expect(parseEnvFile(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).get("FACTORY_GITHUB_APP_DIR")).toBe(custom);
+    expect(await main(["github-app", "create"], w.host)).toBe(1);
+    expect(text(w.err)).toContain("--force");
+  });
+
+  test.each([
+    ["id", { id: "314" }],
+    ["pem", { pem: "" }],
+    ["client_id", { client_id: "" }],
+    ["client_secret", { client_secret: undefined }],
+    ["slug", { slug: "" }],
+    ["html_url", { html_url: 7 }],
+  ])("when GitHub's answer has no valid %s, writes nothing and exits 1", async (field, change) => {
+    gh.on("POST", /^\/app-manifests\/c0de\/conversions$/, (_r, res) => json(res, 201, { ...CONVERSION, ...change }));
+    const { exit, page } = await start();
+    expect((await clickCreate(page)).status).toBe(502);
+    expect(await exit).toBe(1);
+    expect(text(w.err)).toContain(field);
+    expect(existsSync(join(w.root, "deploy", "github-app"))).toBe(false);
+  });
+
+  test("refuses a redirect without a code before asking GitHub, and keeps waiting", async () => {
+    const { exit, page } = await start();
+    const state = /state=([0-9a-f]+)/.exec(await (await fetch(page)).text())![1]!;
+    expect((await fetch(`${page}created?code=&state=${state}`)).status).toBe(400);
+    expect(gh.seen.some((r) => r.path.startsWith("/app-manifests/"))).toBe(false);
+    expect((await clickCreate(page)).status).toBe(200);
+    expect(await exit).toBe(0);
+  });
+
+  test("asks GitHub, on the target repo's organization, for an App with the factory's permissions, the dashboard callback and no webhook", async () => {
+    const { exit, page } = await start("--name", "Acme factory");
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+    expect(posted).toHaveLength(1);
+    expect(posted[0]!.owner).toBe(w.host.cfg().targetRepo.split("/")[0]);
+    const m = posted[0]!.manifest;
+    expect(m.name).toBe("Acme factory");
+    expect(m.default_permissions).toEqual({ actions: "read", contents: "write", issues: "write", pull_requests: "write" });
+    expect(m.callback_urls).toEqual([`${PUBLIC}/auth/callback`]);
+    expect(m.hook_attributes).toEqual({ url: PUBLIC, active: false });
+    expect(m.default_events).toEqual([]);
+    expect(m.public).toBe(false);
+  });
+
+  test("creates the App on the personal account when the target repo's owner is a user", async () => {
+    gh.on("GET", /^\/users\/[^/]+$/, (_r, res) => json(res, 200, { type: "User" }));
+    const { exit, page } = await start();
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+    expect(gh.seen.filter((r) => r.method === "POST" && r.path.endsWith("/apps/new")).map((r) => r.path)).toEqual(["/settings/apps/new"]);
+  });
+
+  test("refuses a redirect whose state is not the one it sent, and keeps waiting for the real one", async () => {
+    const { exit, page } = await start();
+    const forged = await fetch(`${page}created?code=c0de&state=${"0".repeat(64)}`);
+    expect(forged.status).toBe(400);
+    expect(gh.seen.some((r) => r.path.startsWith("/app-manifests/"))).toBe(false);
+    expect(existsSync(join(w.root, "deploy", "github-app"))).toBe(false);
+    expect((await clickCreate(page)).status).toBe(200);
+    expect(await exit).toBe(0);
+  });
+
+  test("keeps an existing App's files unless --force is given; --force replaces them and drops the old installation id", async () => {
+    const dir = join(w.root, "deploy", "github-app");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "app-id"), "1\n");
+    writeFileSync(join(dir, "installation-id"), "9\n");
+    expect(await main(["github-app", "create"], w.host)).toBe(1);
+    expect(text(w.err)).toContain("--force");
+    expect(text(w.out)).not.toMatch(/http:\/\/127\.0\.0\.1/);
+    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("1\n");
+
+    const { exit, page } = await start("--force");
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("314\n");
+    expect(existsSync(join(dir, "installation-id"))).toBe(false);
+  });
+
+  test("with --force, a failed write leaves the old App's files as they were", async () => {
+    const dir = join(w.root, "deploy", "github-app");
+    mkdirSync(dir, { recursive: true });
+    for (const [f, v] of [["app-id", "1\n"], ["installation-id", "9\n"], ["private-key.pem", "old key"], ["client-id", "old id\n"], ["client-secret", "old secret\n"]]) writeFileSync(join(dir, f!), v!);
+    // The new client secret is staged at .client-secret.new before anything is replaced; a directory there makes that write fail.
+    mkdirSync(join(dir, ".client-secret.new"));
+    const { exit, page } = await start("--force");
+    expect((await clickCreate(page)).status).toBe(502);
+    expect(await exit).toBe(1);
+    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("1\n");
+    expect(readFileSync(join(dir, "installation-id"), "utf-8")).toBe("9\n");
+    expect(readFileSync(join(dir, "private-key.pem"), "utf-8")).toBe("old key");
+    expect(readFileSync(join(dir, "client-id"), "utf-8")).toBe("old id\n");
+    expect(readFileSync(join(dir, "client-secret"), "utf-8")).toBe("old secret\n");
+    expect(existsSync(join(dir, ".app-id.new"))).toBe(false);
+    expect(existsSync(join(dir, ".private-key.pem.new"))).toBe(false);
+  });
+
+  test("refuses an App directory that is a symbolic link, even with --force", async () => {
+    const target = join(w.root, "real-app-dir");
+    mkdirSync(target);
+    symlinkSync(target, join(w.root, "deploy", "github-app"));
+    expect(await main(["github-app", "create", "--force"], w.host)).toBe(1);
+    expect(text(w.err)).toContain("symbolic link");
+    expect(text(w.out)).not.toMatch(/127\.0\.0\.1/);
+  });
+
+  test("refuses to replace App files that appeared while the page was open", async () => {
+    const { exit, page } = await start();
+    const dir = join(w.root, "deploy", "github-app");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "app-id"), "1\n");
+    expect((await clickCreate(page)).status).toBe(502);
+    expect(await exit).toBe(1);
+    expect(text(w.err)).toContain("--force");
+    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("1\n");
+    expect(existsSync(join(dir, "client-secret"))).toBe(false);
+  });
+
+  test("listens on 127.0.0.1 only", async () => {
+    const { exit, page } = await start();
+    // Linux routes all of 127.0.0.0/8 to the loopback device: a server bound to every address answers on
+    // 127.0.0.2 too, one bound to 127.0.0.1 does not.
+    const elsewhere = page.replace("127.0.0.1", "127.0.0.2");
+    await expect(fetch(elsewhere)).rejects.toMatchObject({ cause: { code: "ECONNREFUSED" } });
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+  });
+
+  test("answers only requests addressed to 127.0.0.1, so a rebound DNS name cannot read the page's state or finish the flow", async () => {
+    const { exit, page } = await start();
+    const port = Number(new URL(page).port);
+    const state = /state=([0-9a-f]+)/.exec(await (await fetch(page)).text())![1]!;
+    for (const path of ["/", `/created?state=${state}&code=c0de`, "/elsewhere"]) {
+      const body = await new Promise<{ status: number; text: string }>((done, fail) => {
+        const req = httpRequest({ host: "127.0.0.1", port, path, headers: { Host: `evil.example:${port}` } }, (res) => {
+          let text = "";
+          res.on("data", (c) => (text += c));
+          res.on("end", () => done({ status: res.statusCode!, text }));
+        });
+        req.on("error", fail);
+        req.end();
+      });
+      expect(body.status, path).toBe(421);
+      expect(body.text, path).toBe(`open ${page}\n`);
+      expect(body.text, path).not.toContain("state=");
+    }
+    expect(gh.seen.some((r) => r.path.startsWith("/app-manifests/"))).toBe(false);
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+  });
+
+  test("answers any other path with 404 and keeps waiting", async () => {
+    const { exit, page } = await start();
+    expect((await fetch(`${page}elsewhere`)).status).toBe(404);
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+  });
+
+  test("a second redirect while the code is being exchanged gets 409, and the code is exchanged once", async () => {
+    gh.on("POST", /^\/app-manifests\/c0de\/conversions$/, async (_r, res) => {
+      await new Promise((r) => setTimeout(r, 300));
+      json(res, 201, CONVERSION);
+    });
+    const { exit, page } = await start();
+    const state = /state=([0-9a-f]+)/.exec(await (await fetch(page)).text())![1]!;
+    const first = fetch(`${page}created?code=c0de&state=${state}`);
+    await new Promise((r) => setTimeout(r, 100));
+    const second = await fetch(`${page}created?code=c0de&state=${state}`);
+    expect(second.status).toBe(409);
+    expect((await first).status).toBe(200);
+    expect(await exit).toBe(0);
+    expect(gh.seen.filter((r) => r.path.startsWith("/app-manifests/"))).toHaveLength(1);
+  });
+
+  test("serves the form page as UTF-8 HTML", async () => {
+    const { exit, page } = await start();
+    expect((await fetch(page)).headers.get("content-type")).toBe("text/html; charset=utf-8");
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+  });
+
+  test("stops serving after one success", async () => {
+    const { exit, page } = await start();
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+    await expect(fetch(page)).rejects.toThrow();
+    await expect(fetch(`${page}created?code=c0de&state=x`)).rejects.toThrow();
+  });
+
+  test("only the owner can read the App's files", async () => {
+    const dir = join(w.root, "deploy", "github-app");
+    mkdirSync(dir, { recursive: true, mode: 0o755 });
+    const { exit, page } = await start();
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    for (const f of ["app-id", "private-key.pem", "client-id", "client-secret"]) expect([f, statSync(join(dir, f)).mode & 0o777]).toEqual([f, 0o600]);
+  });
+
+  test("links the App's installation page and prints no secret", async () => {
+    const { exit, page } = await start();
+    const state = /state=([0-9a-f]+)/.exec(await (await fetch(page)).text())![1]!;
+    const done = await (await clickCreate(page)).text();
+    expect(await exit).toBe(0);
+    const install = `${CONVERSION.html_url}/installations/new`;
+    expect(done).toContain(`href="${install}"`);
+    const printed = text(w.out) + text(w.err);
+    expect(printed).toContain(install);
+    for (const secret of [CONVERSION.client_secret, "PRIVATE KEY", "c0de", state]) expect(printed).not.toContain(secret);
+  });
+
+  test("when GitHub refuses the code, writes nothing, says why and exits 1", async () => {
+    gh.on("POST", /^\/app-manifests\/c0de\/conversions$/, (_r, res) => json(res, 404, { message: "Not Found" }));
+    const { exit, page } = await start();
+    expect((await clickCreate(page)).status).toBe(502);
+    expect(await exit).toBe(1);
+    expect(text(w.err)).toContain("404 Not Found");
+    expect(existsSync(join(w.root, "deploy", "github-app"))).toBe(false);
+    await expect(fetch(page)).rejects.toThrow();
+  });
+
+  test.each(["localhost:8780", "ftp://factory.example.test", "http://factory.example.test"])("refuses the public URL %s: the session cookie needs https (or http on loopback)", async (bad) => {
+    expect(await main(["github-app", "create", "--public-url", bad], w.host)).toBe(1);
+    expect(text(w.err)).toContain("https");
+    expect(text(w.out)).not.toMatch(/127\.0\.0\.1/);
+  });
+
+  test("accepts http on loopback as the public URL, for local use", async () => {
+    const { exit, page } = await start("--public-url", "http://localhost:8780");
+    await clickCreate(page);
+    expect(await exit).toBe(0);
+    expect(posted[0]!.manifest.callback_urls).toEqual(["http://localhost:8780/auth/callback"]);
+  });
+
+  test("without a public URL, says how to give one and serves nothing", async () => {
+    writeFileSync(join(w.root, "deploy", ".env"), "");
+    expect(await main(["github-app", "create"], w.host)).toBe(1);
+    expect(text(w.err)).toContain("--public-url");
+    expect(text(w.out)).not.toMatch(/127\.0\.0\.1/);
+  });
+});
+
 describe("doctor", () => {
   function ready(): void {
     w.github.appKeys.set("42", KEY);
@@ -222,8 +532,17 @@ describe("doctor", () => {
     w.exec.set("gh label list", { code: 0, stdout: labels, stderr: "" });
   }
 
+  /** Every dashboard setting present (the session secret check runs in Docker; the fake exec succeeds). */
+  function dashboardReady(): void {
+    const dir = join(w.root, "deploy", "github-app");
+    writeFileSync(join(dir, "client-id"), "Iv1.x\n");
+    writeFileSync(join(dir, "client-secret"), "cs\n");
+    writeFileSync(join(w.root, "deploy", ".env"), `FACTORY_PUBLIC_URL=https://factory.example.test\nFACTORY_DASHBOARD_LOGIN=octocat\n`, { flag: "a" });
+  }
+
   test("passes on a prepared machine and prints the start command", async () => {
     ready();
+    dashboardReady();
     expect(await main(["doctor"], w.host)).toBe(0);
     expect(text(w.out)).toContain("docker compose -f deploy/docker-compose.yml up -d --build --wait");
     expect(text(w.out)).not.toContain("✗");
@@ -247,6 +566,59 @@ describe("doctor", () => {
     expect(out).toContain("missing actions: read");
     expect(out).toContain(`✗ GitHub App reaches ${w.host.cfg().targetRepo}`);
     expect(out).toContain("not pulled");
+  });
+
+  test("reports each missing dashboard setting with its next step, without failing the factory's checks", async () => {
+    ready();
+    w.exec.set("docker volume inspect factory_secrets", { code: 1, stdout: "", stderr: "no such volume" });
+    expect(await main(["doctor"], w.host)).toBe(0);
+    const lines = text(w.out).split("\n");
+    const line = (name: string) => lines.find((l) => l.startsWith(`✗ ${name}`)) ?? `no ✗ line for ${name}`;
+    expect(line("Dashboard client id")).toContain("scripts/setup.sh github-app create");
+    expect(line("Dashboard client secret")).toContain("client-secret");
+    expect(line("Dashboard public URL")).toContain("FACTORY_PUBLIC_URL=");
+    expect(line("Dashboard session secret")).toContain("docker compose -f deploy/docker-compose.yml up -d --build --wait");
+    expect(line("Dashboard allowed login")).toContain("FACTORY_DASHBOARD_LOGIN=");
+  });
+
+  test("after github-app create, the App files' next step is to install the App and record the installation", async () => {
+    ready();
+    const dir = join(w.root, "deploy", "github-app");
+    unlinkSync(join(dir, "installation-id"));
+    expect(await main(["doctor"], w.host)).toBe(1);
+    expect(text(w.out)).toContain(`Next: GitHub App files → install the App on ${w.host.cfg().targetRepo}, then scripts/setup.sh github-app --key ${join(dir, "private-key.pem")}`);
+  });
+
+  test.each(["localhost:8780", "http://factory.example.test"])("flags the public URL %s, which is not https", async (bad) => {
+    ready();
+    writeFileSync(join(w.root, "deploy", ".env"), `FACTORY_PUBLIC_URL=${bad}\n`, { flag: "a" });
+    await main(["doctor"], w.host);
+    expect(text(w.out)).toMatch(/✗ Dashboard public URL — .*https/);
+  });
+
+  test("without FACTORY_GITHUB_APP_DIR, the next step offers github-app create", async () => {
+    writeFileSync(join(w.root, "deploy", ".env"), "CLAUDE_CODE_OAUTH_TOKEN=t\n");
+    expect(await main(["doctor"], w.host)).toBe(1);
+    expect(text(w.out)).toMatch(/Next: FACTORY_GITHUB_APP_DIR in deploy\/\.env → .*scripts\/setup\.sh github-app create/);
+  });
+
+  test("reports an unreadable client file with its path instead of failing", async () => {
+    ready();
+    const path = join(w.root, "deploy", "github-app", "client-id");
+    mkdirSync(path);
+    await main(["doctor"], w.host);
+    expect(text(w.out)).toContain(`✗ Dashboard client id — unreadable: ${path}`);
+  });
+
+  test("tells a missing session secret from a Docker failure", async () => {
+    ready();
+    w.exec.set("docker run --rm --network none -v factory_secrets", { code: 1, stdout: "", stderr: "" });
+    await main(["doctor"], w.host);
+    expect(text(w.out)).toContain("✗ Dashboard session secret — missing or shorter than 32 characters");
+    w.out.length = 0;
+    w.exec.set("docker run --rm --network none -v factory_secrets", { code: 125, stdout: "", stderr: "Unable to find image 'factory:local' locally\n" });
+    await main(["doctor"], w.host);
+    expect(text(w.out)).toContain("✗ Dashboard session secret — cannot tell: Unable to find image 'factory:local' locally");
   });
 
   test("flags ANTHROPIC_API_KEY", async () => {

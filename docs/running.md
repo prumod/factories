@@ -58,13 +58,39 @@ Prerequisites: Docker Engine with Compose 2.17 or later, `gh`, `jq`, Node 22 or 
 
 `scripts/setup.sh` does the host steps below and checks each one. Run `scripts/setup.sh doctor` at any point: it prints what is done, what is not, and the next action.
 
-1. Create the GitHub App and install it (next section), and generate its private key on the App's settings page (Private keys).
-2. `scripts/setup.sh github-app --key ~/Downloads/<key>.pem --move` finds the App and installation from the key, writes `deploy/github-app/`, sets `FACTORY_GITHUB_APP_DIR` and checks that the App can mint a token, reaches the target repo and has every permission it needs.
+1. Create the GitHub App: `scripts/setup.sh github-app create --public-url https://<dashboard hostname>` (see "Create the GitHub App from the setup page" below). Or create it by hand (next section) and generate its private key on the App's settings page (Private keys).
+2. Install the App on the target repo only, then `scripts/setup.sh github-app --key deploy/github-app/private-key.pem` (after `github-app create`) or `scripts/setup.sh github-app --key ~/Downloads/<key>.pem --move` (an App made by hand). It finds the App and installation from the key, writes `deploy/github-app/`, sets `FACTORY_GITHUB_APP_DIR` and checks that the App can mint a token, reaches the target repo and has every permission it needs. Finding the installation lists the organization's installations with `gh`, so it needs an organization owner; otherwise pass `--app-id N --installation-id N` (the installation ID ends the URL `.../settings/installations/<id>`).
 3. `claude setup-token`, then `scripts/setup.sh env` (it asks for the token without echoing it; or `--claude-token-file PATH`) writes `deploy/.env`.
 4. `scripts/setup.sh prepare` creates the routing labels and pulls the container images.
 5. `scripts/setup.sh doctor`, then start the stack (step 3 of the manual path below).
 
 The manual path follows.
+
+### Create the GitHub App from the setup page
+
+`scripts/setup.sh github-app create` creates the App through GitHub's
+[App manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest),
+so you fill in no forms:
+
+1. Run `scripts/setup.sh github-app create --public-url https://factory.example.com` with the dashboard's
+   public address (or set `FACTORY_PUBLIC_URL` in `deploy/.env` first). `--name NAME` sets the App's name
+   (default: the definition's `name`; GitHub lets you change it before you create the App).
+2. Open the `http://127.0.0.1:<port>/` address it prints, in a browser on the same machine, and click
+   **Create GitHub App**. The page posts a manifest to GitHub: the permissions below, the callback URL
+   `<public URL>/auth/callback`, no webhook, installable only on the owner's account. The App is created
+   on the target repo's owner (the organization's settings when the owner is an organization).
+3. On GitHub, check the name and click **Create GitHub App**. GitHub sends the browser back to the local page.
+   The command exchanges GitHub's code for the App's settings, writes `app-id`, `private-key.pem`,
+   `client-id` and `client-secret` into the App settings directory (`FACTORY_GITHUB_APP_DIR` in `deploy/.env` when set,
+   otherwise `deploy/github-app/`; directory mode 700, files mode 600), sets `FACTORY_GITHUB_APP_DIR` in
+   `deploy/.env`, and exits. It prints no secret.
+4. Follow the page's **install the App** link, install it on the target repo only, then run the command it
+   prints: `scripts/setup.sh github-app --key <dir>/private-key.pem`. It records `installation-id`.
+
+The local server listens on `127.0.0.1` only, accepts only GitHub's redirect that carries the random `state`
+it sent, answers only requests addressed to `127.0.0.1`, and stops after one App is created or one failed
+exchange. It refuses to replace an existing App's files; `--force` replaces them (and removes the old
+`installation-id`).
 
 ### GitHub App (create once)
 
@@ -73,7 +99,7 @@ short-lived installation token (valid one hour, renewed automatically) for every
 
 Create the App in the owner's settings. For `prumod`: Organization settings → Developer settings → GitHub Apps → New GitHub App.
 
-1. Repository permissions: Contents: Read and write; Issues: Read and write; Pull requests: Read and write; Actions: Read-only (the CI wait reads workflow runs); Checks: Read-only. GitHub adds Metadata: Read-only itself.
+1. Repository permissions: Contents: Read and write (git fetch and push); Issues: Read and write (intake, comments, labels); Pull requests: Read and write (open and update the PR); Actions: Read-only (the CI wait reads workflow runs). GitHub adds Metadata: Read-only itself.
 2. Uncheck "Webhook → Active". The factory polls GitHub; it receives no webhooks.
 3. Under "Where can this GitHub App be installed?", choose "Only on this account".
 4. Create the App. Its App ID is on the App's settings page: this goes into `app-id` (step 7).
@@ -131,6 +157,10 @@ Sign-in uses the factory's GitHub App (its user authorization)
 and lets in exactly one GitHub login. Until every setting below is present the dashboard stays off and the
 `factory` log says which settings are missing; the rest of the factory runs as before.
 
+`scripts/setup.sh doctor` lists each dashboard setting that is missing and its next step. An App made by
+`scripts/setup.sh github-app create` already has the callback URL, `client-id` and `client-secret`: skip
+steps 1 and 2.
+
 1. On the GitHub App's settings page:
    - Under "Identifying and authorizing users", set the Callback URL to the dashboard's public address followed
      by `/auth/callback`, for example `https://factory.example.com/auth/callback`.
@@ -155,7 +185,96 @@ volume). Sessions last 7 days or until sign-out. To end every session at once, d
 secrets volume and restart: `init` makes a new one.
 
 The session cookie is `Secure`, so browsers send it only over HTTPS (or to `localhost`). Put the dashboard
-behind HTTPS (for example a Cloudflare Tunnel to `127.0.0.1:8780`) and use that address as `FACTORY_PUBLIC_URL`.
+behind HTTPS (the Cloudflare Tunnel below) and use that address as `FACTORY_PUBLIC_URL`.
+
+### Expose the dashboard: Cloudflare Tunnel and Access
+
+A [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/)
+carries one public hostname to the dashboard's port, `127.0.0.1:8780`, and to nothing else.
+[Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)
+in front lets only the operator's email through; the dashboard's GitHub sign-in then lets only
+`FACTORY_DASHBOARD_LOGIN` in. You need a Cloudflare account with a domain (zone) on it.
+Below, `factory.example.com` is the dashboard's hostname, `you@example.com` the operator's email and
+`<user>` your login on the host. Create Access (step 6) before the tunnel runs (step 7), so the hostname is
+never reachable without it.
+
+1. Install `cloudflared` (Debian or Ubuntu; [Cloudflare: create a locally-managed tunnel, step 1](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/create-local-tunnel/)):
+
+   ```sh
+   sudo mkdir -p --mode=0755 /usr/share/keyrings
+   curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
+   echo "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main" \
+     | sudo tee /etc/apt/sources.list.d/cloudflared.list
+   sudo apt-get update && sudo apt-get install cloudflared
+   ```
+
+2. Log in: `cloudflared tunnel login`. It prints a URL; open it, sign in to Cloudflare and choose the domain.
+   It saves a certificate in `~/.cloudflared/`.
+3. Create the tunnel: `cloudflared tunnel create factory-dashboard`. Note the tunnel UUID and the credentials
+   file (`~/.cloudflared/<UUID>.json`) it prints; `cloudflared tunnel list` shows them again.
+4. Write `/home/<user>/.cloudflared/config.yml` with one ingress rule for the dashboard and the required
+   catch-all rule last ([Cloudflare: configuration file](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/configuration-file/)):
+
+   ```yaml
+   tunnel: <UUID>
+   credentials-file: /home/<user>/.cloudflared/<UUID>.json
+   ingress:
+     - hostname: factory.example.com
+       service: http://127.0.0.1:8780
+     - service: http_status:404
+   ```
+
+   Do not add other rules: port 8780 is the dashboard's own listener, and nothing else on the host belongs
+   behind this hostname. Check the file:
+   `cloudflared tunnel --config /home/<user>/.cloudflared/config.yml ingress validate`, then
+   `cloudflared tunnel --config /home/<user>/.cloudflared/config.yml ingress rule https://factory.example.com`
+   (it shows the rule that matches: `http://127.0.0.1:8780`).
+5. Point the hostname at the tunnel: `cloudflared tunnel route dns factory-dashboard factory.example.com`.
+6. In the [Cloudflare dashboard](https://dash.cloudflare.com/), protect the hostname with Access:
+   1. If your Zero Trust organization has no identity provider for you yet: Zero Trust → Integrations →
+      Identity providers → add **One-time PIN** ([Cloudflare: One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/)).
+   2. Create the policy: Zero Trust → Access controls → Policies → **Add a policy**
+      ([Cloudflare: manage policies](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/policy-management/)).
+      **Policy name** `factory operator`, **Action** Allow, one **Include** rule with the selector **Emails**
+      and the value `you@example.com`, and no other rule
+      ([Cloudflare: Access policies, selectors](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/#selectors)).
+      Select **Save**. Access denies everyone that no Allow policy matches.
+   3. Create the application: Zero Trust → Access controls → Applications → **Create new application** →
+      **Self-hosted and private** ([Cloudflare: self-hosted application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)).
+   4. Select **Add public hostname**, choose `example.com` in the **Domain** dropdown and enter `factory` as
+      the subdomain, with no path, so the whole hostname `factory.example.com` is covered.
+   5. Under **Access policies**, add the `factory operator` policy.
+   6. Select the identity provider you use (for example One-time PIN), set **Session Duration**, and select **Create**.
+7. Run the tunnel as a service ([Cloudflare: run as a Linux service](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/as-a-service/linux/)):
+
+   ```sh
+   sudo cloudflared --config /home/<user>/.cloudflared/config.yml service install
+   sudo systemctl start cloudflared
+   systemctl status cloudflared
+   ```
+
+   After a change to `config.yml`: `sudo systemctl restart cloudflared`.
+8. Match the factory to the hostname:
+   - In `deploy/.env`: `FACTORY_PUBLIC_URL=https://factory.example.com`, then
+     `docker compose -f deploy/docker-compose.yml up -d --build --wait`.
+   - The App's callback URL must be `https://factory.example.com/auth/callback`. `scripts/setup.sh github-app create --public-url https://factory.example.com`
+     sets it; otherwise set it on the App's settings page, under "Identifying and authorizing users".
+9. Check the exposure:
+   - A visitor without Access: in a private browser window, open `https://factory.example.com/`. Cloudflare's
+     Access login page appears; signing in with an email other than `you@example.com` is refused. From a shell,
+     `curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' https://factory.example.com/` prints `302` and
+     a `cloudflareaccess.com` login address, never `200`. It prints `401` instead when
+     [Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/)
+     is on for the application; either answer means Access stopped the request.
+   - The step API is not behind the tunnel. The tunnel's only origin is the dashboard's listener, which does
+     not serve the step API: `curl -sS http://127.0.0.1:8780/healthz` and
+     `curl -sS http://127.0.0.1:8780/api/steps/status` both print `{"error":"not found"}`. The step API's port
+     is not published on the host: `curl -sS --max-time 5 http://127.0.0.1:8080/healthz` fails to connect, and
+     `docker compose -f deploy/docker-compose.yml port factory 8080` prints no address.
+   - Through the tunnel: signed in through Access as `you@example.com`, open
+     `https://factory.example.com/healthz` and `https://factory.example.com/api/steps/status`. Each shows
+     `{"error":"not found"}` (the dashboard's answer), never the step API's. Then sign in with GitHub as
+     `FACTORY_DASHBOARD_LOGIN`: the dashboard opens.
 
 ## Use
 
@@ -183,6 +302,7 @@ behind HTTPS (for example a Cloudflare Tunnel to `127.0.0.1:8780`) and use that 
 - The GitHub App's key stays in the `factory` service. Sandboxes return their work as a git bundle; the factory checks it, refuses changes to `protected_paths`, and pushes only to `factory/` branches.
 - Claude receives `CLAUDE_CODE_OAUTH_TOKEN` only in the environment of the one command that runs it. `ANTHROPIC_API_KEY` is unset; the factory refuses to start if it is set.
 - Sandboxes run as uid 1000 and reach only the core hosts in `config/policies/egress.yaml` and their runner's `egress` hosts. Each sandbox is destroyed after its step.
+- The dashboard is reached only through the Cloudflare Tunnel to `127.0.0.1:8780`, behind Cloudflare Access that allows one email. The step API (port 8080) is never published.
 - The dashboard is read-only. Every dashboard page and API request needs a session: a cookie signed with a deployment secret, `HttpOnly`, `Secure` and `SameSite`, issued only to `FACTORY_DASHBOARD_LOGIN`. Sign-in checks the OAuth `state`, returns only to paths on the dashboard, and keeps no GitHub user token. The App's client secret and the session secret never reach the browser or the logs.
 - Docker publishes each sandbox's ports (its command API among them) only on the Docker host gateway address, never on the host's other interfaces (`deploy/opensandbox-start.sh`). Other containers on the host can still reach that address.
 

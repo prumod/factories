@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: scripts/setup.sh <doctor | github-app --key PATH | env | prepare>
+# Usage: scripts/setup.sh <doctor | github-app create | github-app --key PATH | env | prepare>
 # Gets this machine ready to run the factory; `doctor` says what to do next (docs/running.md).
 # Needs Node >= 22 and the dependencies (bun install). Builds apps/backend/dist/ when it is missing or older
 # than the TypeScript sources.
