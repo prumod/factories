@@ -15,22 +15,24 @@ import { basename, dirname, join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
 
 import type { Run } from "./db.js";
-import { codepointCompare, findCoreDir, globStar, isDir, isFile } from "./paths.js";
+import { codepointCompare, defaultDefinitionDir, findCoreDir, globStar, isDir, isFile, repoRoot } from "./paths.js";
 import { render } from "./template.js";
 import { loadHandlers, type EventData, type EventName, type Handler } from "./templates.js";
 
 export type Dict = Record<string, any>;
 
-// The core (this code, schemas/, scripts/) lives in FACTORY_HOME. The organization's
+// The core (this code and schemas/: apps/backend in the repo) lives in FACTORY_HOME. The organization's
 // factory definition (factory.yaml, agents/, automations/, runners/, skills/, policies/, messages/, prompts/)
-// lives in FACTORY_DEFINITION_DIR, by default config/ in the core directory.
+// lives in FACTORY_DEFINITION_DIR, by default config/ in the repo root.
 export const HOME: string = process.env.FACTORY_HOME ?? findCoreDir();
-export const DEFINITION_DIR: string = process.env.FACTORY_DEFINITION_DIR || join(HOME, "config");
+export const DEFINITION_DIR: string = defaultDefinitionDir();
 export const DATA_DIR: string = process.env.FACTORY_DATA_DIR ?? "/var/lib/factory";
 
 export const DEFINITION_FILES = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "prompts"];
-// The TypeScript core (dist/ is built from src/) and what it runs on: the schemas and the locked dependencies.
-export const CORE_FILES = ["src", "schemas", "package.json", "bun.lock"];
+// The TypeScript core (dist/ is built from src/) and what it runs on: the schemas and the dependencies,
+// locked in the repo root's bun.lock (LOCK_FILE).
+export const CORE_FILES = ["src", "schemas", "package.json"];
+export const LOCK_FILE = "bun.lock";
 export const EGRESS_POLICY = "policies/egress.yaml";
 export const REDACTION_POLICY = "policies/redaction.yaml";
 
@@ -71,6 +73,7 @@ function computeVersion(definitionDir: string, coreDir: string): string {
   const parts: [string, string][] = [
     ...DEFINITION_FILES.map((t): [string, string] => [definitionDir, t]),
     ...CORE_FILES.map((t): [string, string] => [coreDir, t]),
+    [repoRoot(coreDir), LOCK_FILE],
   ];
   for (const [root, top] of parts) {
     const path = join(root, top);

@@ -4,7 +4,7 @@ The factory needs a small dashboard of its own, and no free or open-source produ
 
 ## Five screens earn v1, three follow issues #2 to #4, five wait
 
-Warp's docs describe each screen in only one or two lines, so the "what it is" column below rests on thin evidence ([Factory dashboard](https://docs.warp.dev/factories/factory-dashboard/)). The "for us" column maps each screen onto what this repository already stores. The factory's states are RECEIVED, TRIAGE, PLAN, IMPLEMENT, VERIFY and OPEN_PR, plus the wait states NEEDS_INFO and AWAIT_PLAN_APPROVAL and the terminal states REJECTED and ESCALATED ([src/engine.ts:27](../src/engine.ts#L27); [docs/running.md:34](../docs/running.md#L34)). Each run has a JSON record that `scripts/run-record.sh` prints, and its transcripts and evidence are under `deploy/data/runs/<run_id>/` ([docs/running.md:99](../docs/running.md#L99)).
+Warp's docs describe each screen in only one or two lines, so the "what it is" column below rests on thin evidence ([Factory dashboard](https://docs.warp.dev/factories/factory-dashboard/)). The "for us" column maps each screen onto what this repository already stores. The factory's states are RECEIVED, TRIAGE, PLAN, IMPLEMENT, VERIFY and OPEN_PR, plus the wait states NEEDS_INFO and AWAIT_PLAN_APPROVAL and the terminal states REJECTED and ESCALATED ([src/engine.ts:27](../apps/backend/src/engine.ts#L27); [docs/running.md:34](../docs/running.md#L34)). Each run has a JSON record that `scripts/run-record.sh` prints, and its transcripts and evidence are under `deploy/data/runs/<run_id>/` ([docs/running.md:99](../docs/running.md#L99)).
 
 | Screen | What it is in Warp | What it could contain here | When |
 |---|---|---|---|
@@ -115,7 +115,7 @@ Keep exactly one validator; the dashboard must not get a second schema check of 
 
 ## Ranked plan: run views first, editing last
 
-The plan assumes one factory and one owner, so there is no factory picker, team scoping or role model. The effort figures are my estimates for one part-time developer and have not been measured. A note in the research put a full Next.js and shadcn build of read screens, editor and validation at 2 to 3 weeks part-time. The core already runs a Node HTTP server for health checks and SuperPlane's step endpoints ([src/api.ts:1](../src/api.ts#L1)). The dashboard can live in the same `factory` service, with read-only routes over the `factory` database, and add no container. Serving it from that service instead of a separate app is my inference and has not been tested. The dashboard is core code, so it must stay free of organization values, and `scripts/check-core.sh` enforces that.
+The plan assumes one factory and one owner, so there is no factory picker, team scoping or role model. The effort figures are my estimates for one part-time developer and have not been measured. A note in the research put a full Next.js and shadcn build of read screens, editor and validation at 2 to 3 weeks part-time. The core already runs a Node HTTP server for health checks and SuperPlane's step endpoints ([src/api.ts:1](../apps/backend/src/api.ts#L1)). The dashboard can live in the same `factory` service, with read-only routes over the `factory` database, and add no container. Serving it from that service instead of a separate app is my inference and has not been tested. The dashboard is core code, so it must stay free of organization values, and `scripts/check-core.sh` enforces that.
 
 | Rank | Step | Screens | Depends on | Value | Effort (estimate) |
 |---|---|---|---|---|---|

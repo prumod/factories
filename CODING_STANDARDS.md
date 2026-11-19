@@ -1,13 +1,14 @@
 # Coding standards
 
-These rules apply to the factory's own code (`src/`, `scripts/`) and its definition (`config/`).
+These rules apply to the factory's own code (`apps/`, `packages/`, `scripts/`) and its definition (`config/`).
 The target repo's agents follow that repo's own AGENTS.md and standards.
 
-- TypeScript (strict) on Node 22, Node's standard library first. New dependencies go in `package.json` with an exact version.
-- Configuration lives in the definition (`config/`), never in code. Text the factory posts or sends to an agent is configuration: it goes in a `messages/` or `prompts/` template, and the core only ships components for it. Code reads the definition through `src/config.ts`.
-- Every definition file (everything under `config/`) and every schema under `schemas/` must pass `scripts/validate.sh`. Core code (`src/`, `schemas/`, `scripts/`) holds no organization-specific value and must pass `scripts/check-core.sh`. Add or change a schema together with the file it checks.
+- TypeScript (strict) on Node 22, Node's standard library first. New dependencies go in the `package.json` of the workspace that uses them (e.g. `apps/backend/package.json`) with an exact version.
+- `packages/` holds only code that more than one app uses; code one app uses stays in that app.
+- Configuration lives in the definition (`config/`), never in code. Text the factory posts or sends to an agent is configuration: it goes in a `messages/` or `prompts/` template, and the core only ships components for it. Code reads the definition through `apps/backend/src/config.ts`.
+- Every definition file (everything under `config/`) and every schema under `apps/backend/schemas/` must pass `scripts/validate.sh`. Core code (`apps/`, `packages/`, `scripts/`, `docker/`, `deploy/`) holds no organization-specific value and must pass `scripts/check-core.sh`. Add or change a schema together with the file it checks.
 - Secrets:
-  - Never log, print, store or post a token. Pass stored text through `src/redact.ts` first.
+  - Never log, print, store or post a token. Pass stored text through `apps/backend/src/redact.ts` first.
   - The GitHub token stays in the `factory` service. Sandboxes never receive it.
   - Claude runs only on `CLAUDE_CODE_OAUTH_TOKEN`. Never set `ANTHROPIC_API_KEY`; never use `--bare`.
 - Every external side effect (comment, PR, push, notification) is idempotent: record it in the `effects` table or find it by its marker before you repeat it.

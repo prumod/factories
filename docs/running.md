@@ -6,7 +6,7 @@ It runs on one host under Docker Compose. One deployment serves one organization
 
 ## Core and definition
 
-The core (`src/`, `schemas/`, `scripts/`) is the same for every organization.
+The core (`apps/backend/`, `scripts/`) is the same for every organization.
 The factory definition, in `config/`, holds everything that belongs to one organization and everything plugged into the factory, in the Warp Factories
 `v1alpha1` layout: `factory.yaml`, `agents/`, `automations/`, `runners/`, `skills/` and `policies/`,
 plus our `messages/` and `prompts/` JSX templates (see `AGENTS.md`). This repo's definition is prumod's, for prumod/factory-test.
@@ -131,7 +131,7 @@ The App's permissions reach only the repos it is installed on. The key stays in 
   matches, and that automation's name is stored on the run.
 - Answer a question: reply on the issue.
 - Approve a high-risk plan: comment `/factory approve`.
-- Inspect a run: `scripts/run-record.sh --issue prumod/factory-test#12` prints its record as JSON (`schemas/run-record.schema.json`). Transcripts and evidence are under `deploy/data/runs/<run_id>/`. Stored transcripts are redacted (`config/policies/redaction.yaml`).
+- Inspect a run: `scripts/run-record.sh --issue prumod/factory-test#12` prints its record as JSON (`apps/backend/schemas/run-record.schema.json`). Transcripts and evidence are under `deploy/data/runs/<run_id>/`. Stored transcripts are redacted (`config/policies/redaction.yaml`).
 - Try the sandbox: `scripts/sandbox-exec.sh -- id -u`.
 - SuperPlane UI: http://localhost:8000. User `factory-owner@example.com`; password:
   `docker compose -f deploy/docker-compose.yml exec factory cat /run/factory-secrets/superplane-owner-password`.

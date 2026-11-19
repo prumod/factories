@@ -1,15 +1,15 @@
 /**
  * Code holds no organization or person data (scripts/check-core.sh), proven on a scratch copy.
- * Ports tests/test_core_split.py 1:1, on the TypeScript core (src/).
+ * Ports tests/test_core_split.py 1:1, on the TypeScript core (apps/backend/src/).
  */
 import { execFileSync, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, test } from "vitest";
 
-import { ROOT, tmpPath } from "./helpers.js";
+import { REPO, tmpPath } from "./helpers.js";
 
-const TREE = ["src", "schemas", "scripts", "docker", "deploy", "Dockerfile", "config"];
+const TREE = ["apps", "packages", "scripts", "docker", "deploy", "Dockerfile", "config"];
 
 function run(cwd: string): SpawnSyncReturns<string> {
   return spawnSync(join(cwd, "scripts", "check-core.sh"), [], { cwd, encoding: "utf-8", env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` } });
@@ -23,20 +23,20 @@ function gitAddAll(cwd: string): void {
 function scratch(): string {
   const dest = tmpPath();
   // Tracked files only: never deploy/.env or run data.
-  const tracked = execFileSync("git", ["ls-files", "-z", "--", ...TREE], { cwd: ROOT, encoding: "utf-8" }).split("\0");
+  const tracked = execFileSync("git", ["ls-files", "-z", "--", ...TREE], { cwd: REPO, encoding: "utf-8" }).split("\0");
   for (const rel of tracked.filter(Boolean)) {
     mkdirSync(dirname(join(dest, rel)), { recursive: true });
-    copyFileSync(join(ROOT, rel), join(dest, rel));
+    copyFileSync(join(REPO, rel), join(dest, rel));
   }
   // check-core.sh reads the definition with the "yaml" package.
-  symlinkSync(join(ROOT, "node_modules"), join(dest, "node_modules"));
+  symlinkSync(join(REPO, "node_modules"), join(dest, "node_modules"));
   execFileSync("git", ["init", "-q"], { cwd: dest });
   gitAddAll(dest);
   return dest;
 }
 
 test("repo code is generic", () => {
-  const r = run(ROOT);
+  const r = run(REPO);
   expect(r.status, r.stderr).toBe(0);
 });
 
@@ -64,12 +64,12 @@ describe("violation in code fails then passes when removed", () => {
 
   test.each(Object.keys(VIOLATIONS))("%s", (kind) => {
     expect(run(dir).status).toBe(0);
-    const leak = join(dir, "src", "leak.ts");
+    const leak = join(dir, "apps", "backend", "src", "leak.ts");
     writeFileSync(leak, VIOLATIONS[kind]!);
     gitAddAll(dir);
     const r = run(dir);
     expect(r.status, kind).not.toBe(0);
-    expect(r.stderr).toContain("src/leak.ts");
+    expect(r.stderr).toContain("apps/backend/src/leak.ts");
     unlinkSync(leak);
     gitAddAll(dir);
     expect(run(dir).status).toBe(0);
@@ -87,12 +87,12 @@ test("shell env read fails", () => {
 test("literal list follows the definition", () => {
   // A value is found because the definition sets it, not because the script names it.
   const dir = scratch();
-  writeFileSync(join(dir, "src", "adapters", "leak.ts"), 'export const ASSIGNEE = "acme-bot";\n');
+  writeFileSync(join(dir, "apps", "backend", "src", "adapters", "leak.ts"), 'export const ASSIGNEE = "acme-bot";\n');
   gitAddAll(dir);
   expect(run(dir).status).toBe(0);
   const a = join(dir, "config/automations/issue-assigned/automation.md");
   writeFileSync(a, readFileSync(a, "utf-8").replace("assignees: [", "assignees: [acme-bot, "));
   gitAddAll(dir);
   const r = run(dir);
-  expect(r.status !== 0 && r.stderr.includes("src/adapters/leak.ts")).toBe(true);
+  expect(r.status !== 0 && r.stderr.includes("apps/backend/src/adapters/leak.ts")).toBe(true);
 });

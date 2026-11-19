@@ -17,7 +17,7 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     NODE_PATH=/usr/local/lib/node_modules \
     BUN_INSTALL_GLOBAL_DIR=/usr/local/lib \
     BUN_INSTALL_BIN=/usr/local/bin \
-    FACTORY_HOME=/app
+    FACTORY_HOME=/app/apps/backend
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates curl openssl tini procps \
@@ -37,15 +37,17 @@ RUN usermod -l agent -d /home/agent -m node && groupmod -n agent node \
  && mkdir -p /workspace /var/lib/factory /home/agent/.claude \
  && chown -R agent:agent /workspace /var/lib/factory /home/agent
 
-# The generic core: install the locked dependencies, build dist/ from src/, then drop the
-# development dependencies. src/ stays: it holds the SuperPlane step app (src/step-app.canvas.yaml).
+# The generic core (apps/backend), in the repo's bun workspace layout under /app: install the
+# locked dependencies, build apps/backend/dist/ from apps/backend/src/, then drop the development
+# dependencies. src/ stays: it holds the SuperPlane step app (apps/backend/src/step-app.canvas.yaml).
 WORKDIR /app
-COPY package.json bun.lock tsconfig.json /app/
+COPY package.json bun.lock /app/
+COPY apps/backend/package.json apps/backend/tsconfig.json /app/apps/backend/
 RUN bun install --frozen-lockfile
-COPY src /app/src
-RUN bun run build && rm -rf node_modules \
+COPY apps/backend/src /app/apps/backend/src
+RUN bun run build && rm -rf node_modules apps/*/node_modules \
  && bun install --frozen-lockfile --production && bun pm cache rm
-COPY schemas /app/schemas
+COPY apps/backend/schemas /app/apps/backend/schemas
 COPY deploy/init.sh /app/deploy/init.sh
 # The organization's factory definition, from the build context named "definition"
 # (deploy/docker-compose.yml: FACTORY_DEFINITION_DIR, default the repo's config/).
@@ -61,4 +63,4 @@ ENV FACTORY_DEFINITION_DIR=/app/definition
 
 USER agent
 ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["node", "dist/src/cli.js", "serve"]
+CMD ["node", "apps/backend/dist/src/cli.js", "serve"]

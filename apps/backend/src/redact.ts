@@ -1,28 +1,13 @@
 /** Redaction of secret values from everything the factory stores or posts. */
-import { readFileSync, existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
+
+import { defaultDefinitionDir } from "./paths.js";
 
 export const REDACTED = "[REDACTED]";
 
 const REDACTION_POLICY = "policies/redaction.yaml";
-
-/** The core's home: FACTORY_HOME, else the nearest ancestor of this file that holds package.json. */
-function coreHome(): string {
-  if (process.env.FACTORY_HOME) return process.env.FACTORY_HOME;
-  let dir = import.meta.dirname;
-  while (!existsSync(join(dir, "package.json"))) {
-    const parent = dirname(dir);
-    if (parent === dir) throw new Error("cannot find the factory home (no package.json above src/)");
-    dir = parent;
-  }
-  return dir;
-}
-
-/** The definition directory: FACTORY_DEFINITION_DIR, else config/ in the core's home. */
-function definitionDir(): string {
-  return process.env.FACTORY_DEFINITION_DIR || join(coreHome(), "config");
-}
 
 // Python's str.isspace() characters, as the content of a regex character class.
 export const PY_SPACE = "\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
@@ -100,7 +85,7 @@ export class Redactor {
   readonly patterns: RegExp[];
 
   constructor(policyPath?: string) {
-    const path = policyPath || resolve(definitionDir(), REDACTION_POLICY);
+    const path = policyPath || resolve(defaultDefinitionDir(), REDACTION_POLICY);
     const policy = parseYaml(readFileSync(path, "utf8")) as { env_values?: string[]; patterns?: string[] };
     if (!Array.isArray(policy?.env_values) || !Array.isArray(policy?.patterns)) {
       throw new Error(`${path}: redaction policy needs env_values and patterns`);

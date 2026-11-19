@@ -157,7 +157,7 @@ services:
       OPENSANDBOX_URL: http://opensandbox:8090
     volumes:
       - secrets:/run/factory-secrets:ro
-      # The GitHub App's settings (src/github-app.ts): app-id, installation-id, private-key.pem.
+      # The GitHub App's settings (apps/backend/src/github-app.ts): app-id, installation-id, private-key.pem.
       - ${FACTORY_GITHUB_APP_DIR:?set FACTORY_GITHUB_APP_DIR in deploy/.env (a host directory with the App's files)}:/run/factory-github-app:ro
       - ${FACTORY_DATA_DIR:-./data}:/var/lib/factory
     extra_hosts: ["host.docker.internal:host-gateway"]

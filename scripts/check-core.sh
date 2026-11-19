@@ -3,12 +3,17 @@
 # from the environment. The definition (config/: factory.yaml, agents/, automations/, runners/,
 # skills/, policies/, messages/, prompts/) is the only place for such data; deployment secrets are the
 # only other input.
-# Code: src/ (the TypeScript core), schemas/, scripts/, docker/, deploy/, Dockerfile.
+# Code: apps/ (apps/backend: the TypeScript core and its schemas; apps/browser), packages/ (code
+# shared by the apps), scripts/, docker/, deploy/, Dockerfile. A directory that does not exist yet
+# simply has nothing to scan.
 # Deployment secrets and paths are the only environment variables code may read (see 3).
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
-code=(src schemas scripts docker deploy Dockerfile)
+code=(apps packages scripts docker deploy Dockerfile)
+# Not code: this script, which holds the patterns, and the apps' and packages' tests, which
+# plant sample organization data to prove the core handles it.
+skip=(':!scripts/check-core.sh' ':!apps/*/test/*' ':!packages/*/test/*')
 
 # 1. Fixed patterns: the org, repo and alias names, Claude model IDs, toolchain images,
 #    and the removed environment overrides of the target repo and the trigger label.
@@ -60,8 +65,8 @@ JS
 #                                    agent steps never run in it (they use runners/*.yaml dockerImage).
 allow='^(Dockerfile:[0-9]+:FROM [^ ]+$)'
 
-hits="$( { git grep --untracked -n -I -E "$static" -- "${code[@]}" ':!scripts/check-core.sh' || true
-          [ -z "$literals" ] || git grep --untracked -n -I -w -F -f <(printf '%s\n' "$literals") -- "${code[@]}" ':!scripts/check-core.sh' || true
+hits="$( { git grep --untracked -n -I -E "$static" -- "${code[@]}" "${skip[@]}" || true
+          [ -z "$literals" ] || git grep --untracked -n -I -w -F -f <(printf '%s\n' "$literals") -- "${code[@]}" "${skip[@]}" || true
         } | sort -u | grep -v -E "$allow" || true)"
 # 3. Environment reads: code may read only the deployment secrets and the deployment
 #    paths. Any other FACTORY_* variable would be a way around the definition.
@@ -69,13 +74,13 @@ hits="$( { git grep --untracked -n -I -E "$static" -- "${code[@]}" ':!scripts/ch
 #   DATA_DIR, DEFINITION_DIR, DATABASE_URL, SECRETS_DIR and TOOLS_VOLUME; and SUBNET, the
 #   compose network range deploy/init.sh keeps reachable for SuperPlane (a host setting).
 allowed_env='FACTORY_(GITHUB_TOKEN|SLACK_WEBHOOK_URL|HOME|DATA_DIR|DEFINITION_DIR|DATABASE_URL|SECRETS_DIR|TOOLS_VOLUME|SUBNET)'
-#   TypeScript (src/): process.env.FACTORY_*, process.env["FACTORY_*"], env.FACTORY_* (an env
+#   TypeScript (apps/, packages/): process.env.FACTORY_*, process.env["FACTORY_*"], env.FACTORY_* (an env
 #   object passed in) and env("FACTORY_*") (config.env).
 #   Shell (scripts/, docker/, deploy/*.sh, Dockerfile): $FACTORY_* or ${FACTORY_*.
 #   Not scanned: deploy/docker-compose.yml, which passes the secrets and paths above into
 #   the containers and interpolates its own deployment settings (FACTORY_SUBNET, ports).
-env_reads="$( { git grep --untracked -n -I -o -E "(env\(|env\[)[[:space:]]*[\"']FACTORY_[A-Z0-9_]+|\benv\.FACTORY_[A-Z0-9_]+" -- src scripts ':!scripts/check-core.sh' || true
-               git grep --untracked -n -I -o -E '\$\{?FACTORY_[A-Z0-9_]+' -- scripts docker Dockerfile 'deploy/*.sh' ':!scripts/check-core.sh' || true
+env_reads="$( { git grep --untracked -n -I -o -E "(env\(|env\[)[[:space:]]*[\"']FACTORY_[A-Z0-9_]+|\benv\.FACTORY_[A-Z0-9_]+" -- apps packages scripts "${skip[@]}" || true
+               git grep --untracked -n -I -o -E '\$\{?FACTORY_[A-Z0-9_]+' -- scripts docker Dockerfile 'deploy/*.sh' "${skip[@]}" || true
              } | grep -v -E "[\"'{\$.]${allowed_env}\$" || true)"
 [ -z "$env_reads" ] || hits="$(printf '%s\n%s' "$hits" "$env_reads" | sed '/^$/d')"
 

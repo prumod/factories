@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: scripts/setup.sh <doctor | github-app --key PATH | env | prepare>
 # Gets this machine ready to run the factory; `doctor` says what to do next (docs/running.md).
-# Needs Node >= 22 and the dependencies (bun install). Builds dist/ when it is missing or older
+# Needs Node >= 22 and the dependencies (bun install). Builds apps/backend/dist/ when it is missing or older
 # than the TypeScript sources.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -9,8 +9,9 @@ if ! command -v node >/dev/null 2>&1 || [ "$(node -p 'process.versions.node.spli
   echo "setup.sh: needs Node >= 22" >&2
   exit 2
 fi
-bin="$root/dist/src/setup.js"
-if [ ! -e "$bin" ] || [ -n "$(find "$root/src" "$root/package.json" "$root/bun.lock" "$root/tsconfig.json" -type f -newer "$bin" -print -quit)" ]; then
+core="$root/apps/backend"
+bin="$core/dist/src/setup.js"
+if [ ! -e "$bin" ] || [ -n "$(find "$core/src" "$core/package.json" "$core/tsconfig.json" "$root/bun.lock" -type f -newer "$bin" -print -quit)" ]; then
   if [ ! -d "$root/node_modules" ]; then
     echo "setup.sh: dependencies are missing; run bun install in $root" >&2
     exit 2

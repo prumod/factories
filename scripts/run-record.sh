@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: scripts/run-record.sh --issue OWNER/REPO#N
-# Prints the latest run record for the issue as JSON (schemas/run-record.schema.json).
+# Prints the latest run record for the issue as JSON (apps/backend/schemas/run-record.schema.json).
 # Exit 3 when no run exists. Transcript and evidence paths are rewritten from the
 # container's data directory to the host directory that backs it.
 set -euo pipefail
@@ -12,7 +12,7 @@ data_dir="${FACTORY_DATA_DIR:-./data}"
 case "$data_dir" in /*) ;; *) data_dir="$ROOT/deploy/${data_dir#./}" ;; esac
 
 set +e
-out="$("${COMPOSE[@]}" exec -T factory node dist/src/cli.js run-record --issue "$2" </dev/null)"
+out="$("${COMPOSE[@]}" exec -T factory node apps/backend/dist/src/cli.js run-record --issue "$2" </dev/null)"
 rc=$?
 set -e
 [ "$rc" -eq 0 ] || exit "$rc"

@@ -6,9 +6,12 @@ import { expect } from "vitest";
 
 import { main } from "../src/validate.js";
 
+/** The core directory (apps/backend). */
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+/** The repo root: the bun workspace root, which holds the definition, scripts/ and deploy/. */
+export const REPO = resolve(ROOT, "..", "..");
 /** This repo's factory definition. */
-export const DEF = join(ROOT, "config");
+export const DEF = join(REPO, "config");
 export const DEFINITION = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "prompts"];
 export const AUTOMATION = "automations/issue-assigned/automation.md";
 

@@ -2,8 +2,8 @@
 # Start a throwaway Postgres on a random local port, export FACTORY_TEST_DATABASE_URL and run
 # the given command (default: bun run test). Uses docker when the daemon is reachable, else the
 # host's Postgres server binaries (/usr/lib/postgresql/*/bin). Removes the server on exit.
-#   test/with-postgres.sh                      # every test, the database tests included
-#   test/with-postgres.sh bun run test test/engine-db.test.ts
+#   apps/backend/test/with-postgres.sh                      # every test, the database tests included
+#   apps/backend/test/with-postgres.sh bun run test test/engine-db.test.ts  # a path below apps/backend
 set -euo pipefail
 
 [ "$#" -gt 0 ] || set -- bun run test

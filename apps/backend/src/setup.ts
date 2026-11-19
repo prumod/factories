@@ -22,7 +22,7 @@ import { createAppAuth } from "@octokit/auth-app";
 import * as config from "./config.js";
 import type { Config } from "./config.js";
 import { appCredentialsFromDir, type AppCredentials } from "./github-app.js";
-import { findCoreDir } from "./paths.js";
+import { repoRoot } from "./paths.js";
 
 export const USAGE = `usage: setup <command>
   doctor                                   check this machine; print what to fix next
@@ -422,7 +422,7 @@ function run(cmd: string, args: readonly string[]): Promise<ExecResult> {
 }
 
 export const realHost = (): Host => ({
-  root: findCoreDir(),
+  root: repoRoot(),
   cfg: () => config.load(),
   exec: run,
   fetch: globalThis.fetch,

@@ -3,7 +3,7 @@
 kind: agent-permissions
 github_token_in_sandbox: false
 push:
-  # factory/issue-<n>-<slug> and its -evidence twin only (src/gitops.ts)
+  # factory/issue-<n>-<slug> and its -evidence twin only (apps/backend/src/gitops.ts)
   branch_prefix: factory/
   allow_force_push: own-run-branch-only
   deny_paths_from: protected_paths

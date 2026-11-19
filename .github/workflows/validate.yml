@@ -8,7 +8,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # Node runs the core, tsc and vitest; bun installs the dependencies and runs the scripts.
+      # Node runs the core, tsc and vitest; bun installs the workspaces' dependencies and runs the scripts
+      # (the root build, typecheck and test scripts run apps/backend's).
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
