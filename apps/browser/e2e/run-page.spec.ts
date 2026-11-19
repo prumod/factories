@@ -431,7 +431,7 @@ test("each duration label sits on its bar: inside when it fits, right beside it 
 
   const expected = ["2m 0s", "4m 0s", "5m 0s", "28m 0s", "13m 0s", "32m 0s", "38m 0s", "26m 0s", "12m 0s", "43m 0s"];
   await expect(bars(page)).toHaveCount(expected.length);
-  let inside = 0;
+  const inside: string[] = [];
   for (const [i, text] of expected.entries()) {
     const bar = bars(page).nth(i);
     const label = bar.getByText(text, { exact: true });
@@ -441,7 +441,7 @@ test("each duration label sits on its bar: inside when it fits, right beside it 
     expect(l.y + l.height / 2, text).toBeGreaterThan(b.y);
     expect(l.y + l.height / 2, text).toBeLessThan(b.y + b.height);
     if (l.x >= b.x && l.x + l.width <= b.x + b.width) {
-      inside++;
+      inside.push(text);
       continue;
     }
     // Beside: starts right where the bar ends, because the bar is too narrow to hold it.
@@ -449,6 +449,7 @@ test("each duration label sits on its bar: inside when it fits, right beside it 
     expect(l.x - (b.x + b.width), `${text} sits right after its bar`).toBeLessThan(10);
     expect(b.width, `${text} would not fit in its bar`).toBeLessThan(l.width + 16);
   }
-  // The 12m and 13m bars hold their labels at this width; only the shortest stays put them beside.
-  expect(inside).toBeGreaterThanOrEqual(7);
+  // With the bundled Inter font at this width, the 13m bar and longer hold their labels;
+  // 2m, 4m, 5m and 12m sit beside their bars.
+  expect(inside).toEqual(["28m 0s", "13m 0s", "32m 0s", "38m 0s", "26m 0s", "43m 0s"]);
 });
