@@ -300,7 +300,7 @@ test("clicking a try shows its Summary, and reloading the URL keeps the same try
   for (const bar of await stayBars(page, "Verify").all()) await expect(bar).not.toHaveAttribute("aria-current");
   // Its tabs, named in the page's markup.
   await expect(summary.getByRole("tablist")).toHaveAccessibleName("Try views");
-  await expect(summary.getByRole("tab")).toHaveText(["Summary"]);
+  await expect(summary.getByRole("tab")).toHaveText(["Summary", "Transcript", "Raw"]);
   await expect(summary.getByRole("tab", { name: "Summary" })).not.toHaveAttribute("aria-disabled");
   await expect(summary.getByRole("tabpanel")).toContainText("the upload test fails");
 

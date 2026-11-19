@@ -2,9 +2,12 @@ import type { AgentLane, AgentTry, RunDetail } from "@factory/api";
 import { Button } from "@ui-sdk/react/button";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { X } from "lucide-react";
-import type { ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 
 import { phaseLook, TRY_RESULTS } from "@/components/run/phases";
+import { RawLines } from "@/components/run/raw-lines";
+import { useTranscript } from "@/components/run/use-transcript";
+import { TooLarge } from "@/lib/api";
 import { duration } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -83,7 +86,45 @@ function Summary({ selected, now }: { selected: SelectedTry; now: number }) {
   );
 }
 
-export function TryPanel({ selected, now, onClose }: { selected: SelectedTry; now: number; onClose: () => void }) {
+// Markdown, diffs and highlighting load with the Transcript tab, not with the run page.
+const TranscriptEvents = lazy(() => import("@/components/run/transcript-view").then((m) => ({ default: m.TranscriptEvents })));
+
+function TranscriptState({ query, ended }: { query: ReturnType<typeof useTranscript>; ended: boolean }) {
+  const say = (text: string) => <p className="py-6 text-center text-sm text-muted-foreground">{text}</p>;
+  if (query.error instanceof TooLarge) return say(query.error.message);
+  if (query.error && !query.data) return say("The transcript could not be loaded. Retrying…");
+  if (!query.data) return say("Loading the transcript…");
+  return say(ended ? "No transcript: this try stored none, so it stopped before Claude Code ran." : "No transcript yet: a try's transcript is stored when the try ends.");
+}
+
+function TranscriptTab({ runId, selected }: { runId: string; selected: SelectedTry }) {
+  const query = useTranscript(runId, selected.try);
+  const stderr = query.data?.stderr;
+  return (
+    <div className="space-y-4">
+      {query.normalised ? (
+        <Suspense fallback={<p className="py-6 text-center text-sm text-muted-foreground">Loading the transcript…</p>}>
+          <TranscriptEvents events={query.normalised.events} />
+        </Suspense>
+      ) : (
+        <TranscriptState query={query} ended={selected.try.endedAt !== null} />
+      )}
+      {stderr && (
+        <section aria-label="stderr">
+          <h3 className="mb-2 text-xs font-medium text-muted-foreground">stderr</h3>
+          <pre className="max-h-96 overflow-auto rounded-md border border-amber-400/30 bg-amber-500/10 p-3 font-mono text-xs whitespace-pre-wrap text-amber-100">{stderr}</pre>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function RawTab({ runId, selected }: { runId: string; selected: SelectedTry }) {
+  const query = useTranscript(runId, selected.try);
+  return query.data?.transcript && query.normalised ? <RawLines text={query.data.transcript} /> : <TranscriptState query={query} ended={selected.try.endedAt !== null} />;
+}
+
+export function TryPanel({ runId, selected, now, onClose }: { runId: string; selected: SelectedTry; now: number; onClose: () => void }) {
   return (
     <section aria-label="Try" className="px-6 pb-8">
       <div className="mb-3 flex items-center justify-between gap-4">
@@ -97,9 +138,17 @@ export function TryPanel({ selected, now, onClose }: { selected: SelectedTry; no
       <Tabs defaultValue="summary" className="rounded-lg border bg-card p-4">
         <TabsList aria-label="Try views" className="mb-4">
           <TabsTab value="summary">Summary</TabsTab>
+          <TabsTab value="transcript">Transcript</TabsTab>
+          <TabsTab value="raw">Raw</TabsTab>
         </TabsList>
         <TabsPanel value="summary">
           <Summary selected={selected} now={now} />
+        </TabsPanel>
+        <TabsPanel value="transcript">
+          <TranscriptTab runId={runId} selected={selected} />
+        </TabsPanel>
+        <TabsPanel value="raw">
+          <RawTab runId={runId} selected={selected} />
         </TabsPanel>
       </Tabs>
     </section>

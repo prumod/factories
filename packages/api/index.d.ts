@@ -137,6 +137,58 @@ export interface AgentTry {
   /** The step's result as stored: the plan, the verdict or the implement result. */
   outcome: unknown;
   error: string | null;
+  /** The tool calls its stored transcript records; null when it stored none (yet), or one too large to read. */
+  toolCalls: TryToolCalls | null;
+}
+
+/**
+ * The tool calls of a try's transcript, for the timeline: computed by the backend, so drawing ticks
+ * never needs the whole transcript. Positions are line numbers: assistant lines carry no time.
+ */
+export interface TryToolCalls {
+  /** How many lines the transcript has. */
+  lines: number;
+  /** The calls the try's agent made itself, in order. */
+  calls: ToolTick[];
+  /** The subagents the agent started, in order. */
+  subagents: SubagentRun[];
+}
+
+export interface ToolTick {
+  /** The tool and what it did: "Bash: npm test". */
+  label: string;
+  /** The line of its call (0-based). */
+  line: number;
+  failed: boolean;
+}
+
+/** A subagent the agent started with a tool call (Task, Agent). */
+export interface SubagentRun {
+  /** The call's id. */
+  id: string;
+  /** Explore, general-purpose... */
+  type: string;
+  description: string;
+  /** The line of the call that started it, and of its answer (null: none recorded). */
+  line: number;
+  endLine: number | null;
+  /** How long it ran, when Claude Code recorded it. */
+  durationMs: number | null;
+  failed: boolean;
+  /** The calls it made, in order. */
+  calls: ToolTick[];
+}
+
+/**
+ * GET /api/dashboard/runs/:id/tries/:tryId/transcript: what Claude Code wrote during one try, as the
+ * factory stored it (already redacted). The files are written when the try ends, so a running try has none yet.
+ * 404 when the run has no such try.
+ */
+export interface TryTranscript {
+  /** The stream-json lines (one JSON message per line), unchanged; null when the try stored no transcript. */
+  transcript: string | null;
+  /** Claude Code's stderr, unchanged; null when it wrote none. */
+  stderr: string | null;
 }
 
 /** The terminal move that ended a run. */

@@ -4,13 +4,13 @@
  * Every row is a Lane (label column + time lane) and every stay a Bar, so later lanes (agents, the
  * workspace) can sit under a phase's group row with the same frame and bars.
  */
-import type { AgentLane, RunDetail, RunEnd, RunStateClass, TimelinePhase, WorkspaceEvent } from "@factory/api";
+import type { AgentLane, AgentTry, RunDetail, RunEnd, RunStateClass, SubagentRun, TimelinePhase, ToolTick, WorkspaceEvent } from "@factory/api";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { ScrollArea, ScrollAreaContent, ScrollAreaScrollbar, ScrollAreaThumb, ScrollAreaViewport } from "@ui-sdk/react/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { scaleUtc } from "d3-scale";
 import { ChevronRight, CircleX, GitCommitHorizontal, GitPullRequest, Hourglass } from "lucide-react";
-import { createContext, useContext, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 
 import { phaseLook, TRY_RESULTS, type PhaseLook } from "@/components/run/phases";
 import { RUN_STATE_CLASSES } from "@/components/run-state";
@@ -92,6 +92,33 @@ function LaneLabel({ title, code, className }: { title: string; code: string; cl
   );
 }
 
+function useSpan(from: string, to: string | null) {
+  const { axis, now } = useTimeline();
+  const start = Date.parse(from);
+  const end = to ? Date.parse(to) : now;
+  const left = axis.x(start);
+  return { start, end, left, width: axis.x(end) - left };
+}
+
+// The calls of one bar as ticks, each where its line stands between the bar's first line and its last.
+function Ticks({ name, from, to, calls, first, last }: { name: string; from: string; to: string | null; calls: ToolTick[]; first: number; last: number }) {
+  const { left, width } = useSpan(from, to);
+  if (calls.length === 0) return null;
+  const at = (line: number) => (line - first) / Math.max(last - first, 1);
+  return (
+    <ol aria-label={`${name} tool calls`} className="pointer-events-none absolute inset-y-1" style={{ left: `${left}%`, width: `${width}%` }}>
+      {calls.map((call) => (
+        <li
+          key={call.line}
+          aria-label={call.label}
+          className={cn("absolute bottom-0 h-2 w-px", call.failed ? "bg-red-300" : "bg-foreground/60")}
+          style={{ left: `calc(${at(call.line) * 100}% - ${at(call.line)}px)` }}
+        />
+      ))}
+    </ol>
+  );
+}
+
 /**
  * A stretch of time on a lane, from `from` to `to` (ISO 8601; null: still going, so up to now),
  * labelled with its duration: inside the bar when the label fits, right beside it when not.
@@ -119,11 +146,7 @@ function Bar({
   current?: boolean;
   onClick?: () => void;
 }) {
-  const { axis, now } = useTimeline();
-  const start = Date.parse(from);
-  const end = to ? Date.parse(to) : now;
-  const left = axis.x(start);
-  const width = axis.x(end) - left;
+  const { start, end, left, width } = useSpan(from, to);
   const text = duration(end - start);
   const bar = useRef<HTMLButtonElement>(null);
   const content = useRef<HTMLSpanElement>(null);
@@ -174,16 +197,68 @@ function Bar({
   );
 }
 
+interface SubagentSpan {
+  run: SubagentRun;
+  tryId: string;
+  from: string;
+  to: string;
+  lastLine: number;
+}
+
+// A subagent's bar starts where its call stands in the try's lines and lasts as long as Claude Code
+// recorded, else up to its answer's line.
+function subagentSpans(t: AgentTry, now: number): SubagentSpan[] {
+  const calls = t.toolCalls;
+  if (!calls) return [];
+  const start = Date.parse(t.startedAt);
+  const end = t.endedAt ? Date.parse(t.endedAt) : now;
+  const time = (line: number) => start + ((end - start) * line) / Math.max(calls.lines - 1, 1);
+  return calls.subagents.map((run) => {
+    const from = time(run.line);
+    const to = run.durationMs !== null ? Math.min(from + run.durationMs, end) : run.endLine !== null ? time(run.endLine) : end;
+    return { run, tryId: t.id, from: new Date(from).toISOString(), to: new Date(to).toISOString(), lastLine: run.endLine ?? calls.lines - 1 };
+  });
+}
+
+const subagentName = (run: SubagentRun) => `${run.type} subagent${run.description ? `: ${run.description}` : ""}`;
+
+function SubagentLanes({ lane, onSelect }: { lane: AgentLane; onSelect: (id: string) => void }) {
+  const { now } = useTimeline();
+  return lane.tries
+    .flatMap((t) => subagentSpans(t, now))
+    .map(({ run, tryId, from, to, lastLine }) => {
+      const name = subagentName(run);
+      return (
+        <div key={run.id} role="group" aria-label={`${name}, subagent of ${lane.agent}`}>
+          <Lane label={<LaneLabel title={run.type} code={run.description || `subagent of ${lane.agent}`} className="pl-4 font-normal text-violet-200" />}>
+            <Bar
+              name={name}
+              from={from}
+              to={to}
+              look={{ bar: run.failed ? (TRY_RESULTS.failed.bar ?? "") : "border-violet-400/50 bg-violet-500/25 text-violet-100" }}
+              failed={run.failed}
+              wait={false}
+              onClick={() => onSelect(tryId)}
+              tooltip={<div className="mt-1 text-muted-foreground">Started by {lane.agent}</div>}
+            />
+            <Ticks name={name} from={from} to={to} calls={run.calls} first={run.line} last={lastLine} />
+          </Lane>
+        </div>
+      );
+    });
+}
+
 function AgentLaneRow({ lane, look, selected, onSelect }: { lane: AgentLane; look: PhaseLook } & TrySelection) {
   const models = lane.models.length > 0 ? lane.models.join(", ") : "model unknown";
   return (
+    <>
     <div role="group" aria-label={`${lane.agent}, ${models}`}>
       <Lane label={<LaneLabel title={lane.agent} code={models} className="font-normal" />}>
         {lane.tries.map((t) => {
           const result = TRY_RESULTS[t.result];
           return (
+            <Fragment key={t.id}>
             <Bar
-              key={t.id}
               name={`${lane.agent} try ${t.position}${result.word ? `, ${result.word}` : ""}`}
               from={t.startedAt}
               to={t.endedAt}
@@ -200,10 +275,14 @@ function AgentLaneRow({ lane, look, selected, onSelect }: { lane: AgentLane; loo
                 </>
               }
             />
+            {t.toolCalls && <Ticks name={`${lane.agent} try ${t.position}`} from={t.startedAt} to={t.endedAt} calls={t.toolCalls.calls} first={0} last={t.toolCalls.lines - 1} />}
+            </Fragment>
           );
         })}
       </Lane>
     </div>
+    <SubagentLanes lane={lane} onSelect={onSelect} />
+    </>
   );
 }
 

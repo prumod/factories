@@ -4,9 +4,10 @@
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
 
-import type { AgentLane, AgentTry, CurrentUser, FactorySummary, PhaseKind, RunDetail, RunList, RunStateClass, RunSummary, TimelinePhase, TryResult, WorkspaceEvent } from "@factory/api";
+import type { AgentLane, AgentTry, CurrentUser, FactorySummary, PhaseKind, RunDetail, RunList, RunStateClass, RunSummary, TimelinePhase, TryResult, TryToolCalls, TryTranscript, WorkspaceEvent } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -17,7 +18,7 @@ import { HTTPException } from "hono/http-exception";
 import type { CookieOptions } from "hono/utils/cookie";
 
 import { listen } from "./api.js";
-import { NoAgentError, REDACTION_POLICY, type Config } from "./config.js";
+import { DATA_DIR, NoAgentError, REDACTION_POLICY, type Config } from "./config.js";
 import type { Db, Effect, Run, RunState, Step } from "./db.js";
 import { PIPELINE, runPhase, TERMINAL, type RunPhase } from "./engine.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
@@ -25,6 +26,7 @@ import { getLogger } from "./log.js";
 import { repoRoot } from "./paths.js";
 import { redactJson, Redactor } from "./redact.js";
 import { sameSecret } from "./secrets-compare.js";
+import { toolCalls as transcriptToolCalls } from "./transcript-ticks.js";
 import { pullRequestOf, pushOf } from "./workspace-effects.js";
 
 const log = getLogger("factory.dashboard");
@@ -52,7 +54,18 @@ export interface DashboardSettings {
   redactor: Pick<Redactor, "text">;
   /** The loaded definition's agents: an agent sub-lane is named after the agent that has the step's role. */
   agents: Pick<Config, "agentForRole">;
+  /** The run data root (FACTORY_DATA_DIR): a try's transcripts live in <dataDir>/runs/<run>/transcripts. */
+  dataDir: string;
+  /** The largest transcript or stderr file the dashboard reads (TRANSCRIPT_LIMIT_BYTES unless a test sets it). */
+  transcriptLimitBytes?: number;
 }
+
+/**
+ * The browser holds a whole transcript in memory to pair calls with results, and the Raw tab draws
+ * every line, so a larger file is refused rather than streamed: streaming would not shrink what the
+ * browser keeps. A step of 80 turns writes a few MB; this leaves room for long tool outputs.
+ */
+export const TRANSCRIPT_LIMIT_BYTES = 16 * 1024 * 1024;
 
 export interface Deployment {
   env: NodeJS.ProcessEnv;
@@ -122,6 +135,7 @@ export function dashboardFromDeployment(cfg: Config, dep: Deployment): Dashboard
     staticDir: join(repoRoot(), "apps", "browser", "dist", "client"),
     redactor: new Redactor(cfg.definitionPath(REDACTION_POLICY)),
     agents: cfg,
+    dataDir: env.FACTORY_DATA_DIR ?? DATA_DIR,
   };
 }
 
@@ -231,10 +245,12 @@ function summary(run: Run): RunSummary {
 /** How the timeline draws a phase, by what a run in its state is doing (the engine's runPhase). */
 const PHASE_KIND: Record<Exclude<RunPhase, "done">, PhaseKind> = { queued: "queued", active: "work", waiting: "wait" };
 
-/** What the dashboard does to stored text before it leaves the factory, and how it names agents. */
+/** What the dashboard does to stored text before it leaves the factory, how it names agents, and what a try's transcript records. */
 interface Disclosure {
   redact: (text: string) => string;
   agentName: (role: string) => string;
+  /** The tool calls of a step's stored transcript (null: none, or too large to read). */
+  toolCalls: (stepId: string) => TryToolCalls | null;
 }
 
 function tryResult(step: Step): TryResult {
@@ -254,7 +270,7 @@ function tryResult(step: Step): TryResult {
   }
 }
 
-function agentTry(step: Step, position: number, redact: (text: string) => string): AgentTry {
+function agentTry(step: Step, position: number, { redact, toolCalls }: Disclosure): AgentTry {
   return {
     id: step.id,
     position,
@@ -266,6 +282,7 @@ function agentTry(step: Step, position: number, redact: (text: string) => string
     endedAt: step.finished_at?.toISOString() ?? null,
     outcome: step.outcome === null ? null : redactJson(step.outcome, redact),
     error: step.error && redact(step.error),
+    toolCalls: toolCalls(step.id),
   };
 }
 
@@ -279,7 +296,7 @@ function agentLanes(steps: Step[], disclosure: Disclosure): Map<string, AgentLan
     const lanes = byState.get(step.state) ?? new Map<string, AgentLane>();
     const lane = lanes.get(agent) ?? { agent, models: [], tries: [] };
     if (step.model && !lane.models.includes(step.model)) lane.models.push(step.model);
-    lane.tries.push(agentTry(step, lane.tries.length + 1, disclosure.redact));
+    lane.tries.push(agentTry(step, lane.tries.length + 1, disclosure));
     lanes.set(agent, lane);
     byState.set(step.state, lanes);
   }
@@ -327,6 +344,58 @@ function workspaceEvents(effects: Effect[], states: RunState[], repoUrl: string,
   return events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
+interface StoredFile {
+  path: string;
+  size: number;
+  mtimeMs: number;
+}
+
+/**
+ * The transcript and stderr files a step recorded in `steps.transcripts`, as they are on disk: only
+ * a path that stays inside the run's own transcripts directory once symlinks are resolved. The
+ * request names the try, never a path.
+ */
+async function recordedFiles(dataDir: string, runId: string, step: Step): Promise<{ transcript?: StoredFile; stderr?: StoredFile }> {
+  const exists = (e: NodeJS.ErrnoException) => {
+    if (e.code === "ENOENT") return null;
+    throw e;
+  };
+  const dir = await realpath(resolve(dataDir, "runs", runId, "transcripts")).catch(exists);
+  if (!dir) return {};
+  const out: { transcript?: StoredFile; stderr?: StoredFile } = {};
+  for (const recorded of step.transcripts ?? []) {
+    const path = await realpath(resolve(recorded)).catch(exists);
+    if (!path) continue;
+    if (!path.startsWith(dir + sep)) {
+      log.warning(`dashboard: step ${step.id} records a transcript outside its run's directory; not served`);
+      continue;
+    }
+    const kind = path.endsWith(".stderr.txt") ? "stderr" : path.endsWith(".jsonl") ? "transcript" : null;
+    if (!kind) continue;
+    const st = await stat(path);
+    out[kind] = { path, size: st.size, mtimeMs: st.mtimeMs };
+  }
+  return out;
+}
+
+const megabytes = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+
+/** A transcript's tool calls by file and version: a stored transcript does not change, so each is read once. */
+const toolCallsCache = new Map<string, { key: string; value: TryToolCalls }>();
+const TOOL_CALLS_CACHE_SIZE = 1000;
+
+async function storedToolCalls(file: StoredFile | undefined, limit: number): Promise<TryToolCalls | null> {
+  if (!file || file.size > limit) return null;
+  const key = `${file.mtimeMs} ${file.size}`;
+  const cached = toolCallsCache.get(file.path);
+  if (cached?.key === key) return cached.value;
+  const value = transcriptToolCalls(await readFile(file.path, "utf-8"));
+  toolCallsCache.delete(file.path);
+  toolCallsCache.set(file.path, { key, value });
+  if (toolCallsCache.size > TOOL_CALLS_CACHE_SIZE) toolCallsCache.delete(toolCallsCache.keys().next().value!);
+  return value;
+}
+
 /** Recorded reasons, outcomes and errors can hold agent text: they are redacted like everything else the factory shows. */
 function detail(run: Run, states: RunState[], steps: Step[], effects: Effect[], disclosure: Disclosure): RunDetail {
   const { redact } = disclosure;
@@ -365,7 +434,8 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
 
   const unauthorized = (c: Context) => c.json({ error: "sign in required" }, 401);
 
-  const disclosure: Disclosure = {
+  const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
+  const disclosure: Omit<Disclosure, "toolCalls"> = {
     redact: (text) => settings.redactor.text(text),
     agentName: (role) => {
       try {
@@ -452,7 +522,26 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
     if (!(await session(c))) return unauthorized(c);
     const run = await db.getRun(c.req.param("id"));
     if (!run) return c.json({ error: "no such run" }, 404);
-    return c.json(detail(run, await db.states(run.id), await db.stepsForRun(run.id), await db.effectsForRun(run.id), disclosure) satisfies RunDetail);
+    const steps = await db.stepsForRun(run.id);
+    const calls = new Map(await Promise.all(steps.map(async (step) => [step.id, await storedToolCalls((await recordedFiles(settings.dataDir, run.id, step)).transcript, limit)] as const)));
+    const toolCalls = (id: string) => calls.get(id) ?? null;
+    return c.json(detail(run, await db.states(run.id), steps, await db.effectsForRun(run.id), { ...disclosure, toolCalls }) satisfies RunDetail);
+  });
+
+  app.get(`${DASHBOARD_API}/runs/:id/tries/:tryId/transcript`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const run = await db.getRun(c.req.param("id"));
+    const step = run && (await db.stepsForRun(run.id)).find((s) => s.id === c.req.param("tryId"));
+    if (!run || !step) return c.json({ error: "no such try" }, 404);
+    const files = await recordedFiles(settings.dataDir, run.id, step);
+    for (const [kind, file] of Object.entries(files)) {
+      if (file.size > limit) {
+        const what = kind === "stderr" ? "Its stderr" : "This try's transcript";
+        return c.json({ error: `${what} is ${megabytes(file.size)}, too large to show here (the limit is ${megabytes(limit)}). It is in the run's data directory on the factory host.` }, 413);
+      }
+    }
+    const read = async (file: StoredFile | undefined) => (file ? readFile(file.path, "utf-8") : null);
+    return c.json({ transcript: await read(files.transcript), stderr: await read(files.stderr) } satisfies TryTranscript);
   });
 
   app.all(`${DASHBOARD_API}/*`, async (c) => ((await session(c)) ? c.json({ error: "not found" }, 404) : unauthorized(c)));
