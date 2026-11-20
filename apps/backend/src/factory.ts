@@ -20,4 +20,4 @@ export {
 export { Fragment, type Node } from "./template.js";
 export type { Agent, Config } from "./config.js";
 export type { Run } from "./db.js";
-export type { EventBase, EventData, EventName, EventPayload, Handler, On } from "./templates.js";
+export type { EventBase, EventData, EventName, EventPayload, Handler, On, RunEvent, RunlessEvent } from "./templates.js";

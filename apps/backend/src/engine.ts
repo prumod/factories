@@ -16,7 +16,7 @@ import { STATE_AGENT } from "./config.js";
 import type { Ctx, EngineCtx } from "./ctx.js";
 import { now, type Run, type RunFields, type Step } from "./db.js";
 import { getLogger } from "./log.js";
-import type { EventData, EventName } from "./templates.js";
+import type { EventData, RunEvent } from "./templates.js";
 
 const log = getLogger("factory.engine");
 
@@ -629,7 +629,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /** Emit `event` for this run, with the fields the step just produced (they are not on `run` yet). */
-  markdown<N extends EventName>(event: N, run: Run, fields: Partial<Run>, data: EventData[N]): string {
+  markdown<N extends RunEvent>(event: N, run: Run, fields: Partial<Run>, data: EventData[N]): string {
     return this.ctx.cfg.emit(event, { ...run, ...fields }, data);
   }
 

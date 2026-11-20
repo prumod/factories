@@ -48,7 +48,7 @@ const agent = { prompt: "# Agent\nDo the step." } as Agent;
 
 /** The event data for each message of this repo's definition (messages/<name>.tsx). */
 const PROMPT_EVENTS = ["triage-prompt", "plan-prompt", "implement-prompt", "verify-prompt"] as const;
-type MessageEvent = Exclude<EventName, (typeof PROMPT_EVENTS)[number]>;
+type MessageEvent = Exclude<EventName, (typeof PROMPT_EVENTS)[number] | "chat-prompt">;
 const MESSAGE_EVENTS: { [N in MessageEvent]: EventData[N][] } = {
   deliverable: [{ deliverable: "A CSV button.", verification: "Click it." }],
   "needs-info": [{ questions: ["Include hidden columns?", "Is there a row limit?"] }],
@@ -71,6 +71,8 @@ for (const [event, list] of Object.entries(MESSAGE_EVENTS)) {
   list.forEach((data, i) => (TEMPLATES[`${event} #${i + 1}`] = (run) => handler(event as EventName)({ run, factory: cfg, ...data })));
 }
 for (const event of PROMPT_EVENTS) TEMPLATES[`${event} #1`] = (run) => handler(event)({ run, factory: cfg, agent });
+// The chat prompt belongs to no run: every kind of run renders the same text.
+TEMPLATES["chat-prompt #1"] = () => handler("chat-prompt")({ factory: cfg });
 TEMPLATES["implement-prompt #2"] = (run) => handler("implement-prompt")({ run, factory: bare, agent });
 
 const PROBLEMS: [string, RegExp][] = [

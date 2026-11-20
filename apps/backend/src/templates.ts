@@ -21,7 +21,7 @@ import type { Agent, Config } from "./config.js";
 import type { Run } from "./db.js";
 import { isDir } from "./paths.js";
 
-/** What every event carries: the run and the whole loaded definition (config/). */
+/** What every event carries: the run and the whole loaded definition (config/). An event of no run (RunlessEvent) carries only the definition. */
 export interface EventBase {
   run: Run;
   /** factory.yaml settings (e.g. `protectedPaths`, `testCommand`, `targetRepo`, `limit("max_fix_attempts")`, `raw`), agents and automations. */
@@ -68,11 +68,17 @@ export interface EventData {
   "implement-prompt": { agent: Agent };
   /** The VERIFY agent's prompt. */
   "verify-prompt": { agent: Agent };
+  /** The dashboard chat model's system prompt. A chat belongs to no run: the payload has no `run`. */
+  "chat-prompt": None;
 }
 
 export type EventName = keyof EventData;
+/** Events that belong to no run. */
+export type RunlessEvent = "chat-prompt";
+/** Events about one run: Config.emit renders them. */
+export type RunEvent = Exclude<EventName, RunlessEvent>;
 /** What a handler of event N receives. */
-export type EventPayload<N extends EventName> = EventBase & EventData[N];
+export type EventPayload<N extends EventName> = (N extends RunlessEvent ? Omit<EventBase, "run"> : EventBase) & EventData[N];
 /** A handler returns the event's text as Markdown (JSX). */
 export type Handler<N extends EventName> = (payload: EventPayload<N>) => string;
 /** Registers the handler of one event; a definition file's default export receives it. */
@@ -95,6 +101,7 @@ export const EVENTS: readonly EventName[] = [
   "plan-prompt",
   "implement-prompt",
   "verify-prompt",
+  "chat-prompt",
 ];
 
 /** The definition directories that hold template files. */

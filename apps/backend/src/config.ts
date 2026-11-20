@@ -17,7 +17,7 @@ import { parse as parseYaml } from "yaml";
 import type { Run } from "./db.js";
 import { codepointCompare, defaultDefinitionDir, findCoreDir, globStar, isDir, isFile, repoRoot } from "./paths.js";
 import { render } from "./template.js";
-import { loadHandlers, type EventData, type EventName, type Handler } from "./templates.js";
+import { loadHandlers, type EventData, type EventName, type Handler, type RunEvent } from "./templates.js";
 
 export type Dict = Record<string, any>;
 
@@ -225,10 +225,22 @@ export class Config {
   }
 
   /** Emit `event` for `run` with its data; returns the text its handler renders. */
-  emit<N extends EventName>(event: N, run: Run, data: EventData[N]): string {
+  emit<N extends RunEvent>(event: N, run: Run, data: EventData[N]): string {
     const handler = this.handlers.get(event);
     if (handler === undefined) throw new Error(`no handler for event "${event}"`);
     return render(() => handler({ run, factory: this, ...data }));
+  }
+
+  /** The dashboard chat model's system prompt: the chat-prompt event, which belongs to no run. */
+  chatPrompt(): string {
+    const handler = this.handlers.get("chat-prompt");
+    if (handler === undefined) throw new Error(`no handler for event "chat-prompt"`);
+    return render(() => handler({ factory: this }));
+  }
+
+  /** The model agents run on unless their agent.md names another: agentDefaults.model. */
+  get defaultModel(): string {
+    return req(req(this.raw, "agentDefaults"), "model");
   }
 
   /** The issue_assigned trigger of one automation: its filter, and its instruction for the foreman. */

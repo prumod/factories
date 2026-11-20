@@ -275,11 +275,21 @@ describe("definition: gaps the Python tests do not cover", () => {
 });
 
 describe("templates", () => {
+  test("the chat's system prompt is the definition's chat-prompt template, rendered without a run", () => {
+    const d = copyDefinition();
+    write(join(d, "prompts/chat.tsx"), 'import type { On } from "factory";\nexport default (on: On) => on("chat-prompt", ({ factory }) => <>{`You help with ${factory.targetRepo}.`}</>);\n');
+    expect(config.load(d).chatPrompt()).toBe(`You help with ${config.load(d).targetRepo}.`);
+  });
+
+  test("the chat runs on the definition's default model", () => {
+    expect(config.load(DEF).defaultModel).toBe("claude-sonnet-5-5");
+  });
+
   test("the event table lists every text the factory needs: its comments, the PR body, SuperPlane texts and step prompts", () => {
     expect([...EVENTS].sort()).toEqual(
       [
         "deliverable", "escalated", "needs-info", "operator-answer", "operator-retry", "plan", "plan-approval", "pr-body", "pr-opened", "rejected", "verdict", "work-order",
-        "triage-prompt", "plan-prompt", "implement-prompt", "verify-prompt",
+        "triage-prompt", "plan-prompt", "implement-prompt", "verify-prompt", "chat-prompt",
       ].sort(),
     );
   });

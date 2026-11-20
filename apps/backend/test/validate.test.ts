@@ -240,11 +240,11 @@ describe("validate: further invalid and edge cases", () => {
 
   test("the summary line counts checked files and problems", () => {
     const ok = validate(DEF);
-    expect(ok.stdout).toMatch(/\n41 files checked, 0 problems\n$/);
+    expect(ok.stdout).toMatch(/\n42 files checked, 0 problems\n$/);
     const d = copyDefinition();
     rmSync(join(d, "messages/rejected.tsx"));
     const bad = validate(d);
-    expect(bad.stdout).toMatch(/\n40 files checked, 1 problems\n$/);
+    expect(bad.stdout).toMatch(/\n41 files checked, 1 problems\n$/);
     expect(bad.stderr).toContain('INVALID no handler for event "rejected"');
   });
 
