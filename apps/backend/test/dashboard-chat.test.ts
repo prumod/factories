@@ -30,7 +30,6 @@ const SESSION_SECRET = "session-secret-0123456789abcdef0123456789";
 
 let github: HttpFake;
 let base: string;
-const defaultBase = () => base;
 /** The calls the fake engine received, in order. */
 let calls: [string, ...unknown[]][];
 /** What the fake engine does with the next action: return this run, or throw this error. */
@@ -184,8 +183,8 @@ afterEach(async () => {
 });
 
 /** A session cookie for `login`, through the real sign-in flow against the GitHub fake. */
-async function signIn(login = "ada", base = defaultBase()): Promise<string> {
-  const start = await fetch(`${base}/auth/signin?next=/`, { redirect: "manual" });
+async function signIn(login = "ada", at = base): Promise<string> {
+  const start = await fetch(`${at}/auth/signin?next=/`, { redirect: "manual" });
   const signinCookie = start.headers.getSetCookie()[0]!.split(";")[0]!;
   const authorize = new URL(start.headers.get("location")!);
   const grant = new URL(`${github.url}/login/oauth/authorize/grant`);
