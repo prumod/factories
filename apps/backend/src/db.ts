@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import pg from "pg";
 
+import type { ChatHistoryItem } from "./chat-store.js";
+
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY,
@@ -93,8 +95,7 @@ CREATE INDEX IF NOT EXISTS chat_messages_thread_seq ON chat_messages (thread_id,
 -- The chat agent's session per thread, with its pending approval, so a paused approval survives a restart.
 CREATE TABLE IF NOT EXISTS chat_session_bindings (
   thread_id TEXT PRIMARY KEY,
-  binding JSONB NOT NULL,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  binding JSONB NOT NULL
 );
 `;
 
@@ -165,14 +166,6 @@ export interface RunState {
   attempt: number | null;
 }
 
-/** A stored chat message: the JSON of one `append` call of assistant-ui's ThreadHistoryAdapter. */
-export interface ChatMessageRow {
-  message_id: string;
-  parent_id: string | null;
-  message: Dict;
-  run_config: Dict | null;
-}
-
 export interface Effect {
   key: string;
   run_id: string;
@@ -222,11 +215,11 @@ export interface Db {
   recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void>;
   effectsForRun(runId: string, kind?: string | null): Promise<Effect[]>;
   /** Store a chat message; one with the same thread and message id is replaced in place (it keeps its position). */
-  appendChatMessage(threadId: string, messageId: string, parentId: string | null, message: Dict, runConfig: Dict | null): Promise<void>;
+  appendChatMessage(threadId: string, item: ChatHistoryItem): Promise<void>;
   /** A thread's chat messages, in the order they were first appended. */
-  chatMessages(threadId: string): Promise<ChatMessageRow[]>;
+  chatMessages(threadId: string): Promise<ChatHistoryItem[]>;
   /** The chat session binding of a thread (JSON), or null. */
-  chatSessionBinding(threadId: string): Promise<Dict | null>;
+  loadChatSessionBinding(threadId: string): Promise<Dict | null>;
   /** Store a thread's chat session binding, replacing the earlier one. */
   saveChatSessionBinding(threadId: string, binding: Dict): Promise<void>;
   /** The engine is running at `at`. A gap of more than `gapS` seconds since the last heartbeat is stored as downtime. */
@@ -496,26 +489,29 @@ export class PgDb implements Db {
 
   // ---- chat ----
 
-  async appendChatMessage(threadId: string, messageId: string, parentId: string | null, message: Dict, runConfig: Dict | null): Promise<void> {
+  async appendChatMessage(threadId: string, item: ChatHistoryItem): Promise<void> {
     await this.q(
       `INSERT INTO chat_messages (thread_id, message_id, parent_id, message, run_config) VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (thread_id, message_id) DO UPDATE SET parent_id = EXCLUDED.parent_id, message = EXCLUDED.message, run_config = EXCLUDED.run_config`,
-      threadId, messageId, parentId, j(message), runConfig === null ? null : j(runConfig),
+      threadId, item.message.id, item.parentId, j(item.message), item.runConfig === undefined ? null : j(item.runConfig),
     );
   }
 
-  chatMessages(threadId: string): Promise<ChatMessageRow[]> {
-    return this.q<ChatMessageRow>("SELECT message_id, parent_id, message, run_config FROM chat_messages WHERE thread_id = $1 ORDER BY seq", threadId);
+  async chatMessages(threadId: string): Promise<ChatHistoryItem[]> {
+    const rows = await this.q<{ parent_id: string | null; message: ChatHistoryItem["message"]; run_config: Dict | null }>(
+      "SELECT parent_id, message, run_config FROM chat_messages WHERE thread_id = $1 ORDER BY seq", threadId,
+    );
+    return rows.map((r) => ({ parentId: r.parent_id, message: r.message, ...(r.run_config ? { runConfig: r.run_config } : {}) }));
   }
 
-  async chatSessionBinding(threadId: string): Promise<Dict | null> {
+  async loadChatSessionBinding(threadId: string): Promise<Dict | null> {
     return (await this.one<{ binding: Dict }>("SELECT binding FROM chat_session_bindings WHERE thread_id = $1", threadId))?.binding ?? null;
   }
 
   async saveChatSessionBinding(threadId: string, binding: Dict): Promise<void> {
     await this.q(
       `INSERT INTO chat_session_bindings (thread_id, binding) VALUES ($1, $2)
-       ON CONFLICT (thread_id) DO UPDATE SET binding = EXCLUDED.binding, updated_at = now()`,
+       ON CONFLICT (thread_id) DO UPDATE SET binding = EXCLUDED.binding`,
       threadId, j(binding),
     );
   }
