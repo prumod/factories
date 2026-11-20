@@ -78,6 +78,24 @@ CREATE TABLE IF NOT EXISTS downtime (
   started_at TIMESTAMPTZ NOT NULL,
   ended_at TIMESTAMPTZ NOT NULL
 );
+-- The dashboard chat. History: one row per message of a thread, in the order first appended (seq).
+-- message and run_config are the JSON the client's history adapter sends, kept as data.
+CREATE TABLE IF NOT EXISTS chat_messages (
+  thread_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  seq BIGSERIAL NOT NULL,
+  parent_id TEXT,
+  message JSONB NOT NULL,
+  run_config JSONB,
+  PRIMARY KEY (thread_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS chat_messages_thread_seq ON chat_messages (thread_id, seq);
+-- The chat agent's session per thread, with its pending approval, so a paused approval survives a restart.
+CREATE TABLE IF NOT EXISTS chat_session_bindings (
+  thread_id TEXT PRIMARY KEY,
+  binding JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 `;
 
 export const RUN_JSON: readonly string[] = ["ticket", "plan", "verdict", "verdict_history", "feedback", "pr"];
@@ -147,6 +165,14 @@ export interface RunState {
   attempt: number | null;
 }
 
+/** A stored chat message: the JSON of one `append` call of assistant-ui's ThreadHistoryAdapter. */
+export interface ChatMessageRow {
+  message_id: string;
+  parent_id: string | null;
+  message: Dict;
+  run_config: Dict | null;
+}
+
 export interface Effect {
   key: string;
   run_id: string;
@@ -195,6 +221,14 @@ export interface Db {
   effect(key: string): Promise<Effect | null>;
   recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void>;
   effectsForRun(runId: string, kind?: string | null): Promise<Effect[]>;
+  /** Store a chat message; one with the same thread and message id is replaced in place (it keeps its position). */
+  appendChatMessage(threadId: string, messageId: string, parentId: string | null, message: Dict, runConfig: Dict | null): Promise<void>;
+  /** A thread's chat messages, in the order they were first appended. */
+  chatMessages(threadId: string): Promise<ChatMessageRow[]>;
+  /** The chat session binding of a thread (JSON), or null. */
+  chatSessionBinding(threadId: string): Promise<Dict | null>;
+  /** Store a thread's chat session binding, replacing the earlier one. */
+  saveChatSessionBinding(threadId: string, binding: Dict): Promise<void>;
   /** The engine is running at `at`. A gap of more than `gapS` seconds since the last heartbeat is stored as downtime. */
   heartbeat(at: Date, gapS: number): Promise<void>;
   /** Seconds of stored downtime between `from` and `to`. */
@@ -458,6 +492,32 @@ export class PgDb implements Db {
   effectsForRun(runId: string, kind: string | null = null): Promise<Effect[]> {
     if (kind) return this.q<Effect>("SELECT * FROM effects WHERE run_id = $1 AND kind = $2 ORDER BY at", runId, kind);
     return this.q<Effect>("SELECT * FROM effects WHERE run_id = $1 ORDER BY at", runId);
+  }
+
+  // ---- chat ----
+
+  async appendChatMessage(threadId: string, messageId: string, parentId: string | null, message: Dict, runConfig: Dict | null): Promise<void> {
+    await this.q(
+      `INSERT INTO chat_messages (thread_id, message_id, parent_id, message, run_config) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (thread_id, message_id) DO UPDATE SET parent_id = EXCLUDED.parent_id, message = EXCLUDED.message, run_config = EXCLUDED.run_config`,
+      threadId, messageId, parentId, j(message), runConfig === null ? null : j(runConfig),
+    );
+  }
+
+  chatMessages(threadId: string): Promise<ChatMessageRow[]> {
+    return this.q<ChatMessageRow>("SELECT message_id, parent_id, message, run_config FROM chat_messages WHERE thread_id = $1 ORDER BY seq", threadId);
+  }
+
+  async chatSessionBinding(threadId: string): Promise<Dict | null> {
+    return (await this.one<{ binding: Dict }>("SELECT binding FROM chat_session_bindings WHERE thread_id = $1", threadId))?.binding ?? null;
+  }
+
+  async saveChatSessionBinding(threadId: string, binding: Dict): Promise<void> {
+    await this.q(
+      `INSERT INTO chat_session_bindings (thread_id, binding) VALUES ($1, $2)
+       ON CONFLICT (thread_id) DO UPDATE SET binding = EXCLUDED.binding, updated_at = now()`,
+      threadId, j(binding),
+    );
   }
 
   // ---- downtime ----

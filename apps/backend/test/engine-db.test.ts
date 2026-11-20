@@ -206,7 +206,7 @@ describe("store", () => {
     );
     const byTable: Record<string, string[]> = {};
     for (const c of cols) (byTable[c.table_name] ??= []).push(c.column_name);
-    expect(Object.keys(byTable).sort()).toEqual(["downtime", "effects", "heartbeat", "run_states", "runs", "steps"]);
+    expect(Object.keys(byTable).sort()).toEqual(["chat_messages", "chat_session_bindings", "downtime", "effects", "heartbeat", "run_states", "runs", "steps"]);
     expect(byTable.runs).toContain("automation");
     // Every column of SCHEMA's CREATE TABLE statements exists.
     for (const [, table, body] of SCHEMA.matchAll(/CREATE TABLE IF NOT EXISTS (\w+) \(([\s\S]*?)\n\);/g)) {
