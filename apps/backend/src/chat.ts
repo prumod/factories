@@ -1,16 +1,27 @@
 /**
- * The dashboard chat's model side: the read tools the model calls on the server.
+ * The dashboard chat's model side: the Claude agent the AG-UI endpoint serves, and the read tools
+ * it calls on the server.
+ *
+ * The agent is @ag-ui/claude-agent-sdk's ClaudeAgentAdapter, in-process: it runs Claude Code through
+ * the Agent SDK on the subscription token only, with Claude Code's built-in tools off. A paused
+ * approval (a frontend tool call that waits for the operator) is kept in the session binding store
+ * on Postgres (chat-store.ts sessionBindings), so it survives a restart; resuming also reads the
+ * session's transcript from the chat's own CLAUDE_CONFIG_DIR, which must persist too.
  *
  * The read tools are an in-process MCP server (createSdkMcpServer) over the same run data the
  * dashboard API serves (dashboard.ts runViews), so the model sees what the run page shows, redacted
  * the same way. Actions that change a run (answer, approve, retry) are not here: they are frontend
  * tools the chat declares, and run only after the operator approves them in the browser.
  */
-import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
+import { ClaudeAgentAdapter, type SessionBindingStore } from "@ag-ui/claude-agent-sdk";
+import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance, type Query } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentTry, RunDetail, RunSummary } from "@factory/api";
 import { z } from "zod";
 
-import type { RunViews } from "./dashboard.js";
+import { CHAT_AGENT, type RunViews } from "./dashboard.js";
+import { getLogger } from "./log.js";
+
+const log = getLogger("factory.chat");
 
 /** The MCP server's name: the model sees its tools as mcp__factory__<tool>. */
 const SERVER = "factory";
@@ -139,5 +150,78 @@ export function readTools(views: RunViews): McpSdkServerConfigWithInstance {
         readOnly,
       ),
     ],
+  });
+}
+
+/** What the chat agent runs with: from the definition (model, prompt) and the deployment (the rest). */
+export interface ChatAgentSettings {
+  /** The definition's agentDefaults model. */
+  model: string;
+  /** The definition's chat-prompt template, rendered. */
+  systemPrompt: string;
+  /** The subscription token (CLAUDE_CODE_OAUTH_TOKEN): the only credential Claude Code gets. */
+  oauthToken: string;
+  /**
+   * The chat's own CLAUDE_CONFIG_DIR: Claude Code's session transcripts, which resuming a paused
+   * approval reads. Writable and persistent. The SDK also reads it in this process (the adapter's
+   * getSessionInfo), so `serve` sets process.env.CLAUDE_CONFIG_DIR to it as well.
+   */
+  claudeConfigDir: string;
+}
+
+/** The trusted execution profile every chat session runs under; a binding naming another is refused. */
+const PROFILE = "chat";
+
+/**
+ * ClaudeAgentAdapter with a Stop. The CopilotKit runtime's stop route calls abortRun() on the run's
+ * per-request clone, which carries the thread id. 0.0.9 has none: the answer went on, and the next
+ * message failed with "Thread already running" (issue #48, Scope).
+ */
+export class FactoryChatAgent extends ClaudeAgentAdapter {
+  override abortRun(): void {
+    // Private in the adapter, and shared by every clone (its clone()): the thread's running query.
+    const query = (this as unknown as { activeQueries: Map<string, Pick<Query, "interrupt">> }).activeQueries.get(this.threadId);
+    query?.interrupt().catch((e: unknown) => log.warning(`chat: could not interrupt thread ${this.threadId}: ${e instanceof Error ? e.message : String(e)}`));
+  }
+}
+
+/** The process environment Claude Code needs, without anything else of the factory's. */
+function claudeEnv(settings: ChatAgentSettings): Record<string, string> {
+  const pass = (name: string) => (process.env[name] ? { [name]: process.env[name]! } : {});
+  return {
+    ...pass("PATH"),
+    ...pass("HOME"),
+    CLAUDE_CODE_OAUTH_TOKEN: settings.oauthToken,
+    CLAUDE_CONFIG_DIR: settings.claudeConfigDir,
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    DISABLE_AUTOUPDATER: "1",
+    DISABLE_TELEMETRY: "1",
+    DISABLE_ERROR_REPORTING: "1",
+  };
+}
+
+/** The chat's agent: the read tools, no built-in tools, and paused approvals kept in `bindings`. */
+export function chatAgent(settings: ChatAgentSettings, views: RunViews, bindings: SessionBindingStore): FactoryChatAgent {
+  return new FactoryChatAgent({
+    agentId: CHAT_AGENT,
+    description: "Answers questions about the factory's runs, and proposes actions the operator approves.",
+    model: settings.model,
+    systemPrompt: settings.systemPrompt,
+    // Claude Code's built-in tools (Bash, Read, Edit, ...) are off; the read tools run without asking.
+    tools: [],
+    allowedTools: [...READ_TOOLS],
+    // An explicit environment: no ANTHROPIC_API_KEY, whatever the factory's own holds.
+    env: claudeEnv(settings),
+    // Sessions are stored by working directory: a fixed one, so a restarted backend finds them.
+    cwd: settings.claudeConfigDir,
+    sessionRecovery: {
+      profile: PROFILE,
+      store: bindings,
+      // A fresh read-tools server per run: one MCP server serves one connection.
+      resolveProfile: async (profile) => {
+        if (profile !== PROFILE) throw new Error(`unknown chat profile ${profile}`);
+        return { mcpServers: { [SERVER]: readTools(views) } };
+      },
+    },
   });
 }
