@@ -34,6 +34,8 @@ let base: string;
 let calls: [string, ...unknown[]][];
 /** What the fake engine does with the next action: return this run, or throw this error. */
 let engineReply: Run | Error;
+/** Whether the fake engine's next answer or retry recorded the operator's words on the issue (undefined: nothing to record). */
+let engineRecorded: boolean | undefined;
 
 function run(fields: Partial<Run> = {}): Run {
   const at = new Date("2026-11-19T10:00:00Z");
@@ -142,7 +144,7 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
   const reply = async (name: string, ...args: unknown[]) => {
     calls.push([name, ...args]);
     if (engineReply instanceof Error) throw engineReply;
-    return engineReply;
+    return { run: engineReply, ...(engineRecorded === undefined ? {} : { recorded: engineRecorded }) };
   };
   const actions: RunActions = {
     answerRun: (id, answer) => reply("answer", id, answer),
@@ -171,6 +173,7 @@ beforeEach(async () => {
   calls = [];
   EchoAgent.runs = [];
   engineReply = run();
+  engineRecorded = undefined;
   base = (await startDashboard()).base;
 });
 
@@ -254,10 +257,69 @@ describe("operator actions", () => {
     ]);
   });
 
+  test("retrying without a body, or with an empty one, is a retry without a note", async () => {
+    const cookie = await signIn();
+    const bare = (headers: Record<string, string> = {}) => fetch(`${base}/api/dashboard/runs/run-1/retry`, { method: "POST", headers: { Cookie: cookie, Origin: base, ...headers } });
+    expect((await bare()).status).toBe(200);
+    expect((await bare({ "Content-Type": "application/json" })).status).toBe(200);
+    // A body that is there but is not an object is still refused.
+    const malformed = await fetch(`${base}/api/dashboard/runs/run-1/retry`, { method: "POST", headers: { Cookie: cookie, Origin: base, "Content-Type": "application/json" }, body: "[" });
+    expect(malformed.status).toBe(400);
+    expect(calls).toEqual([
+      ["retry", "run-1", undefined],
+      ["retry", "run-1", undefined],
+    ]);
+  });
+
+  test("the result says whether the operator's words were recorded on the issue, so the approval card can show a failed post", async () => {
+    const cookie = await signIn();
+    const recorded = async (path: string, body: unknown) => ((await (await post(path, body, cookie)).json()) as RunActionResult).recorded;
+    engineRecorded = false;
+    expect(await recorded("/api/dashboard/runs/run-1/answer", { answer: "x" })).toBe(false);
+    expect(await recorded("/api/dashboard/runs/run-1/retry", { note: "x" })).toBe(false);
+    engineRecorded = true;
+    expect(await recorded("/api/dashboard/runs/run-1/answer", { answer: "x" })).toBe(true);
+    // Nothing to record (approve, retry without a note): the field is absent.
+    engineRecorded = undefined;
+    expect(await recorded("/api/dashboard/runs/run-1/approve", {})).toBeUndefined();
+  });
+
   test("answering and retrying need a session too", async () => {
     expect((await post("/api/dashboard/runs/run-1/answer", { answer: "x" })).status).toBe(401);
     expect((await post("/api/dashboard/runs/run-1/retry", {})).status).toBe(401);
     expect(calls).toEqual([]);
+  });
+});
+
+describe("cross-site requests", () => {
+  /** What a hostile page's form can send: a simple cross-site POST, with the operator's cookie attached. */
+  const forged = (path: string, origin: string | null, cookie: string, type = "text/plain") =>
+    fetch(base + path, { method: "POST", headers: { "Content-Type": type, ...(origin ? { Origin: origin } : {}), Cookie: cookie }, body: JSON.stringify({ answer: "x", note: "x" }) });
+
+  test.each([
+    "/api/dashboard/runs/run-1/approve",
+    "/api/dashboard/runs/run-1/answer",
+    "/api/dashboard/runs/run-1/retry",
+    "/api/dashboard/chat/history/thread-1",
+    "/api/dashboard/chat/agent/factory/run",
+  ])("a cross-origin form POST to %s is refused and nothing runs", async (path) => {
+    const cookie = await signIn();
+    for (const type of ["text/plain", "application/x-www-form-urlencoded"]) {
+      expect((await forged(path, "https://evil.example", cookie, type)).status).toBe(403);
+    }
+    expect((await forged(path, null, cookie)).status).toBe(403);
+    expect(calls).toEqual([]);
+    expect(EchoAgent.runs).toEqual([]);
+  });
+
+  test("the dashboard's own origin is accepted", async () => {
+    const r = await fetch(`${base}/api/dashboard/runs/run-1/answer`, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain", Origin: base, Cookie: await signIn() },
+      body: JSON.stringify({ answer: "Include hidden columns." }),
+    });
+    expect(r.status).toBe(200);
+    expect(calls).toEqual([["answer", "run-1", "Include hidden columns."]]);
   });
 });
 

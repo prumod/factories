@@ -10,7 +10,7 @@
  * routes that serve the agent are chat-routes.ts.
  *
  * The read tools are an in-process MCP server (createSdkMcpServer) over the same run data the
- * dashboard API serves (dashboard.ts runViews), so the model sees what the run page shows, redacted
+ * dashboard API serves (run-views.ts runViews), so the model sees what the run page shows, redacted
  * the same way. Actions that change a run (answer, approve, retry) are not here: they are frontend
  * tools the chat declares, and run only after the operator approves them in the browser.
  */
@@ -27,10 +27,11 @@ import { z } from "zod";
 import { chatHistory, sessionBindings, type ChatSessionBindings } from "./chat-store.js";
 import { CHAT_AGENT, type ChatServices } from "./chat-routes.js";
 import type { Config } from "./config.js";
-import { runViews, type DashboardSettings, type RunViews } from "./dashboard.js";
 import type { TextRedactor } from "./ctx.js";
 import type { Db } from "./db.js";
 import { getLogger } from "./log.js";
+import { ACTION_STATES, type RunAction } from "./engine.js";
+import { runViews, type RunViews, type RunViewSettings } from "./run-views.js";
 
 const log = getLogger("factory.chat");
 
@@ -41,10 +42,16 @@ const TOOL_NAMES = ["list_runs", "get_run", "why_escalated"] as const;
 export const READ_TOOLS: readonly string[] = TOOL_NAMES.map((name) => `mcp__${SERVER}__${name}`);
 
 /** The run's page in the dashboard: the chat renders it as a link. */
-const page = (id: string) => `/runs/${id}`;
+const runPageUrl = (id: string) => `/runs/${id}`;
 
-/** What the operator does for a run that waits on them. ESCALATED waits for a retry. */
-const NEEDS: Record<string, "answer" | "approve" | "retry"> = { NEEDS_INFO: "answer", AWAIT_PLAN_APPROVAL: "approve", ESCALATED: "retry" };
+/**
+ * What the operator does for a run that waits on them: the states each action accepts (engine.ts
+ * ACTION_STATES), except REJECTED. The engine accepts a retry there (the operator may overrule a
+ * triage rejection), but a REJECTED run waits for nobody: it is a decision, not a stop.
+ */
+const NEEDS: Record<string, RunAction> = Object.fromEntries(
+  (Object.keys(ACTION_STATES) as RunAction[]).flatMap((action) => ACTION_STATES[action].filter((state) => state !== "REJECTED").map((state) => [state, action])),
+);
 
 /** Tries that did not succeed: what an explanation of a run's end is built from. */
 const PROBLEM_RESULTS: readonly AgentTry["result"][] = ["failed", "rejected", "interrupted"];
@@ -61,7 +68,7 @@ const RUN_REF = {
 type RunRef = z.infer<z.ZodObject<typeof RUN_REF>>;
 
 /** The run a RunRef names, or why there is none. */
-async function find(views: RunViews, ref: RunRef): Promise<RunDetail | string> {
+async function findRun(views: RunViews, ref: RunRef): Promise<RunDetail | string> {
   const given = [ref.run_id, ref.issue, ref.pr].filter((v) => v !== undefined);
   if (given.length !== 1) return "give exactly one of run_id, issue or pr";
   let id = ref.run_id;
@@ -76,20 +83,20 @@ async function find(views: RunViews, ref: RunRef): Promise<RunDetail | string> {
 
 function summaryOf(run: RunDetail): RunSummary & { page: string } {
   const { id, issue, state, stateClass, startedAt, endedAt, fixAttempts, pr } = run;
-  return { id, issue, state, stateClass, startedAt, endedAt, fixAttempts, pr, page: page(id) };
+  return { id, issue, state, stateClass, startedAt, endedAt, fixAttempts, pr, page: runPageUrl(id) };
 }
 
 /** The run page's data without the tool-call ticks, which only the timeline draws. */
 function withoutTicks(run: RunDetail) {
   return {
     ...run,
-    page: page(run.id),
+    page: runPageUrl(run.id),
     phases: run.phases.map((p) => ({ ...p, agents: p.agents.map((a) => ({ ...a, tries: a.tries.map(({ toolCalls: _, ...t }) => t) })) })),
   };
 }
 
 /** Why the run ended where it is: its moves with their reasons, and every try that did not succeed. */
-async function explanation(views: RunViews, run: RunDetail) {
+async function explainRun(views: RunViews, run: RunDetail) {
   const history = run.phases
     .flatMap((p) => p.stays.map((s) => ({ state: p.state, at: s.startedAt, reason: s.reason })))
     .concat(run.end ? [{ state: run.end.state, at: run.end.at, reason: run.end.reason }] : [])
@@ -134,7 +141,7 @@ export function readTools(views: RunViews): McpSdkServerConfigWithInstance {
           const seen = new Set<string>();
           const latest = runs.filter((r) => !seen.has(r.issue.ref) && seen.add(r.issue.ref));
           const listed = needs_me ? latest.filter((r) => NEEDS[r.state]) : runs;
-          return json({ runs: listed.map((r) => ({ ...r, page: page(r.id), ...(NEEDS[r.state] && latest.includes(r) ? { needs: NEEDS[r.state] } : {}) })) });
+          return json({ runs: listed.map((r) => ({ ...r, page: runPageUrl(r.id), ...(NEEDS[r.state] && latest.includes(r) ? { needs: NEEDS[r.state] } : {}) })) });
         },
         readOnly,
       ),
@@ -144,7 +151,7 @@ export function readTools(views: RunViews): McpSdkServerConfigWithInstance {
           "Name the run by exactly one of run_id, issue (its latest run) or pr.",
         RUN_REF,
         async (ref) => {
-          const run = await find(views, ref);
+          const run = await findRun(views, ref);
           return typeof run === "string" ? refuse(run) : json(withoutTicks(run));
         },
         readOnly,
@@ -156,8 +163,8 @@ export function readTools(views: RunViews): McpSdkServerConfigWithInstance {
           "or, for a try that was killed or timed out, the last things it said, the tool calls it made and the tool errors it got. Name the run by exactly one of run_id, issue or pr.",
         RUN_REF,
         async (ref) => {
-          const run = await find(views, ref);
-          return typeof run === "string" ? refuse(run) : json(await explanation(views, run));
+          const run = await findRun(views, ref);
+          return typeof run === "string" ? refuse(run) : json(await explainRun(views, run));
         },
         readOnly,
       ),
@@ -297,12 +304,14 @@ export function chatFromDeployment(cfg: Pick<Config, "defaultModel" | "chatPromp
  * approvals. Creates the chat's CLAUDE_CONFIG_DIR. Nothing else in this process runs Claude Code:
  * agent steps run in sandboxes with their own environment.
  */
-export function chatServices(cfg: Pick<Config, "defaultModel" | "chatPrompt">, dashboard: DashboardSettings, db: Db, env: NodeJS.ProcessEnv = process.env): ChatServices | { missing: string[] } {
+export function chatServices(cfg: Pick<Config, "defaultModel" | "chatPrompt">, dashboard: RunViewSettings, db: Db, env: NodeJS.ProcessEnv = process.env): ChatServices | { missing: string[] } {
   const settings = chatFromDeployment(cfg, env, dashboard.dataDir);
   if ("missing" in settings) return settings;
   mkdirSync(settings.claudeConfigDir, { recursive: true });
   // The Agent SDK's getSessionInfo/getSessionMessages, which the adapter calls in this process to resume, read process.env.CLAUDE_CONFIG_DIR.
   env.CLAUDE_CONFIG_DIR = settings.claudeConfigDir;
+  // A fixed policy, not a setting: CopilotKit's runtime (chat-routes.ts) sends no telemetry, in compose or not.
+  env.COPILOTKIT_TELEMETRY_DISABLED = "true";
   return {
     history: chatHistory(db, dashboard.redactor),
     // The adapter ships CommonJS typings (no `exports`), so its AbstractAgent is @ag-ui/client's

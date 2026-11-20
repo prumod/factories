@@ -32,6 +32,8 @@ export const ACTION_STATES = {
   approve: ["AWAIT_PLAN_APPROVAL"],
   retry: TERMINAL,
 } as const satisfies Record<string, readonly string[]>;
+/** An operator action: the names of ACTION_STATES. */
+export type RunAction = keyof typeof ACTION_STATES;
 /** Every non-terminal state in the order a run goes through them. */
 export const PIPELINE: readonly string[] = ["RECEIVED", "TRIAGE", "NEEDS_INFO", "PLAN", "AWAIT_PLAN_APPROVAL", "IMPLEMENT", "VERIFY", "OPEN_PR"];
 
@@ -78,6 +80,16 @@ function py(v: unknown): string {
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+/**
+ * What an operator action did: the run as it is now (the resumed run, or the new run a retry started),
+ * and, when the action had words to record, whether they were posted on the issue (false: the action
+ * took effect, the post failed). Approve records nothing on the issue.
+ */
+export interface RunActionOutcome {
+  run: Run;
+  recorded?: boolean;
 }
 
 /** An operator action the engine refuses: why, so a caller can tell a missing run from a wrong state or bad input. */
@@ -251,8 +263,9 @@ export class Engine<C extends Ctx = Ctx> {
     return run;
   }
 
-  /** The run, if it is in one of `states`; otherwise a RunActionError. */
-  private async loadRunInState(runId: string, action: string, states: readonly string[]): Promise<Run> {
+  /** The run, if it is in a state `action` accepts (ACTION_STATES); otherwise a RunActionError. */
+  private async loadRunInState(runId: string, action: RunAction): Promise<Run> {
+    const states: readonly string[] = ACTION_STATES[action];
     const run = await this.loadRun(runId);
     if (!states.includes(run.state)) {
       throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it is in ${run.state}, not ${states.join(" or ")}`);
@@ -261,7 +274,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /** `move` for an operator action: a run that another move changed first refuses the action. */
-  private async moveForOperator(run: Run, action: string, state: string, reason: string, attempt: number | null, fields: RunFields = {}): Promise<Run> {
+  private async moveForOperator(run: Run, action: RunAction, state: string, reason: string, attempt: number | null, fields: RunFields = {}): Promise<Run> {
     try {
       await this.move(run, state, reason, attempt, fields);
     } catch (e) {
@@ -273,13 +286,16 @@ export class Engine<C extends Ctx = Ctx> {
 
   /**
    * The operator's text goes on the issue as the factory's own comment, the record GitHub keeps.
-   * The run has already taken the text (in its ticket) and moved on, so a failed post is logged, not raised.
+   * The run has already taken the text (in its ticket) and moved on, so a failed post is logged, not
+   * raised: it is reported to the caller (false), who tells the operator.
    */
-  private async postRecord<N extends "operator-answer" | "operator-retry">(run: Run, key: string, event: N, data: EventData[N]): Promise<void> {
+  private async postRecord<N extends "operator-answer" | "operator-retry">(run: Run, key: string, event: N, data: EventData[N]): Promise<boolean> {
     try {
       await this.comment(run, key, this.ctx.cfg.emit(event, run, data));
+      return true;
     } catch (e) {
       log.warning(`could not post ${key} on ${run.issue_ref}: ${errText(e)}`);
+      return false;
     }
   }
 
@@ -289,14 +305,15 @@ export class Engine<C extends Ctx = Ctx> {
    * factory posts it on the issue as its own comment (the NEEDS_INFO check ignores those, so the
    * engine resumes the run itself).
    */
-  async answerRun(runId: string, answer: string): Promise<Run> {
-    const run = await this.loadRunInState(runId, "answer", ACTION_STATES.answer);
+  async answerRun(runId: string, answer: string): Promise<RunActionOutcome> {
+    const run = await this.loadRunInState(runId, "answer");
     if (answer.trim() === "") throw new RunActionError("invalid", "the answer is empty");
-    const key = `${run.id}:answer:${run.state_seq}:${digest(answer)}`;
-    const comments = [...(run.ticket.comments ?? []), operatorComment(key, answer, now())];
+    // The operator may paste a secret: what the run stores, and the key an effects row keeps, are of the redacted text.
+    const text = this.ctx.redactor.text(answer);
+    const key = `${run.id}:answer:${run.state_seq}:${digest(text)}`;
+    const comments = [...(run.ticket.comments ?? []), operatorComment(key, text, now())];
     const resumed = await this.moveForOperator(run, "answer", "TRIAGE", "the operator answered", null, { ticket: { ...run.ticket, comments } as Dict });
-    await this.postRecord(run, key, "operator-answer", { answer });
-    return resumed;
+    return { run: resumed, recorded: await this.postRecord(run, key, "operator-answer", { answer: text }) };
   }
 
   /**
@@ -304,8 +321,8 @@ export class Engine<C extends Ctx = Ctx> {
    * issue must still match the automation trigger, and a new run starts for it. The old run stays
    * as it ended. A note goes into the new run's ticket as the operator's comment, and on the issue.
    */
-  async retryRun(runId: string, note?: string): Promise<Run> {
-    const run = await this.loadRunInState(runId, "retry", ACTION_STATES.retry);
+  async retryRun(runId: string, note?: string): Promise<RunActionOutcome> {
+    const run = await this.loadRunInState(runId, "retry");
     const match = (await this.ctx.intake.poll()).find(([, t]) => t.ref === run.issue_ref);
     if (!match) {
       throw new RunActionError(
@@ -314,19 +331,18 @@ export class Engine<C extends Ctx = Ctx> {
       );
     }
     const [automation, polled] = match;
-    const text = note?.trim() ? note : null;
+    const text = note?.trim() ? this.ctx.redactor.text(note) : null;
     const key = `${run.id}:retry:${digest(text ?? "")}`;
     const ticket = text ? { ...polled, comments: [...polled.comments, operatorComment(key, text, now())] } : polled;
     const fresh = await this.startRun(ticket, automation, run.id);
     if (!fresh) throw new RunActionError("wrong_state", `cannot retry run ${runId}: a newer run exists for ${run.issue_ref}`);
-    if (text) await this.postRecord(run, key, "operator-retry", { note: text });
-    return fresh;
+    return { run: fresh, ...(text ? { recorded: await this.postRecord(run, key, "operator-retry", { note: text }) } : {}) };
   }
 
   /** Approve the plan of an AWAIT_PLAN_APPROVAL run: the same move as a `/factory approve` comment. */
-  async approveRun(runId: string): Promise<Run> {
-    const run = await this.loadRunInState(runId, "approve", ACTION_STATES.approve);
-    return this.moveForOperator(run, "approve", "IMPLEMENT", "plan approved by the operator", 1);
+  async approveRun(runId: string): Promise<RunActionOutcome> {
+    const run = await this.loadRunInState(runId, "approve");
+    return { run: await this.moveForOperator(run, "approve", "IMPLEMENT", "plan approved by the operator", 1) };
   }
 
   // ---- transitions ----

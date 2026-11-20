@@ -11,7 +11,7 @@ import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 
 import type { ChatHistoryStore } from "./chat-store.js";
-import { isObject } from "./json.js";
+import { badRequest, isObject, jsonBody } from "./json.js";
 
 /** The chat agent's id in the AG-UI routes. */
 export const CHAT_AGENT = "factory";
@@ -25,7 +25,7 @@ export interface ChatServices {
 /** What the routes need from the dashboard's sign-in. */
 export interface ChatAccess {
   /** The signed-in user of a request, or null. */
-  user(c: Context): Promise<Pick<CurrentUser, "login" | "name"> | null>;
+  user(c: Context): Promise<CurrentUser | null>;
   /** The dashboard's public origin: the one origin the agent endpoint accepts credentials from. */
   origin: string;
 }
@@ -45,15 +45,11 @@ function isHistoryItem(v: unknown): v is ChatHistoryItem {
   return isObject(v) && isObject(v.message) && typeof v.message.id === "string" && (v.parentId === null || typeof v.parentId === "string") && (v.runConfig === undefined || isObject(v.runConfig));
 }
 
-type User = Pick<CurrentUser, "login" | "name">;
-
 /** The chat's routes under `base`, every one behind sign-in. */
-export function chatRoutes(base: string, chat: ChatServices, access: ChatAccess): Hono<{ Variables: { user: User } }> {
-  // A fixed policy, not a setting: CopilotKit's runtime sends no telemetry, in compose or not.
-  process.env.COPILOTKIT_TELEMETRY_DISABLED = "true";
-  const app = new Hono<{ Variables: { user: User } }>({ strict: true });
+export function chatRoutes(base: string, chat: ChatServices, access: ChatAccess): Hono<{ Variables: { user: CurrentUser } }> {
+  const app = new Hono<{ Variables: { user: CurrentUser } }>({ strict: true });
   /** The signed-in user of each request the runtime handles: it hands identifyUser the request itself. */
-  const users = new WeakMap<Request, User>();
+  const users = new WeakMap<Request, CurrentUser>();
 
   app.use(`${base}/*`, async (c, next) => {
     const user = await access.user(c);
@@ -67,7 +63,6 @@ export function chatRoutes(base: string, chat: ChatServices, access: ChatAccess)
     const id = c.req.param("threadId") ?? "";
     return THREAD_ID.test(id) ? id : null;
   };
-  const badRequest = (c: Context, error: string) => c.json({ error }, 400);
 
   app.get(`${base}/history/:threadId`, async (c) => {
     const id = thread(c);
@@ -77,7 +72,7 @@ export function chatRoutes(base: string, chat: ChatServices, access: ChatAccess)
   app.post(`${base}/history/:threadId`, async (c) => {
     const id = thread(c);
     if (!id) return badRequest(c, "malformed thread id");
-    const item: unknown = await c.req.json().catch(() => null);
+    const item = await jsonBody(c);
     if (!isHistoryItem(item)) return badRequest(c, "the body must be {message: {id: string, ...}, parentId: string | null}");
     const { message, parentId, runConfig } = item;
     await chat.history.append(historyKey(c.var.user.login, id), { message, parentId, ...(runConfig ? { runConfig } : {}) });

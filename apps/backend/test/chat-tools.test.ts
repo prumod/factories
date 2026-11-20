@@ -10,7 +10,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { READ_TOOLS, readTools } from "../src/chat.js";
-import { runViews, type DashboardDb } from "../src/dashboard.js";
+import type { DashboardDb } from "../src/dashboard.js";
+import { runViews } from "../src/run-views.js";
 import type { Run, RunState, Step } from "../src/db.js";
 import { TRANSCRIPT_END_CHARS } from "../src/transcript-ticks.js";
 import { tmpPath } from "./helpers.js";

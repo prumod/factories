@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { serve } from "../../src/api.js";
+import { chatServices } from "../../src/chat.js";
 import { cmdServe, type Services } from "../../src/cli.js";
 import { load } from "../../src/config.js";
 import { dashboardFromDeployment, serveDashboard } from "../../src/dashboard.js";
@@ -156,6 +157,8 @@ const svc: Services = {
   dashboard: (c) => dashboardFromDeployment(c, { env: process.env, appDir }),
   // The step API on any free port: the suite reaches only the dashboard, as a browser through a tunnel would.
   api: (engine, token, ready) => serve(engine, token, ready, 0, "127.0.0.1"),
+  // The real chat (off without CLAUDE_CODE_OAUTH_TOKEN). The chat suite replaces it with a fake AG-UI agent over the real history store.
+  chat: (c, dashboard, db) => chatServices(c, dashboard, db),
   dashboardServer: (settings, services) => serveDashboard(settings, services, port, "127.0.0.1"),
 };
 

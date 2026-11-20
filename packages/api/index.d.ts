@@ -61,6 +61,12 @@ export interface RunList {
  */
 export interface RunActionResult {
   run: RunSummary;
+  /**
+   * Answer, and retry with a note: whether the operator's words were also posted on the issue, the
+   * record GitHub keeps. false: the action took effect but the post failed, so the issue lacks it.
+   * Absent for approve and for a retry without a note: nothing to record.
+   */
+  recorded?: boolean;
 }
 
 /** GET /api/dashboard/runs/:id: one run, for its page. 404 when there is no such run. */

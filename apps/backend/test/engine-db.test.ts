@@ -3,7 +3,7 @@
  * where the user may create databases (test/with-postgres.sh starts a throwaway one); each test
  * gets its own fresh database. Without the variable every test here is skipped.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import pg from "pg";
 import { afterAll, afterEach, describe, expect, test } from "vitest";
 
@@ -607,7 +607,7 @@ describe("operator actions: answer, approve, retry", () => {
     w.plan("TRIAGE", { decision: "accept", summary: "clear now", deliverable: "D", verification: "V" });
     const waiting = await runUntil(eng, w, db, t.ref, "NEEDS_INFO");
 
-    const resumed = await eng.answerRun(waiting.id, "the /users one");
+    const { run: resumed } = await eng.answerRun(waiting.id, "the /users one");
 
     expect(resumed).toMatchObject({ id: waiting.id, state: "TRIAGE" });
     const posted = [...w.comments.entries()].filter(([k]) => k.startsWith(`${waiting.id}:answer`));
@@ -641,7 +641,7 @@ describe("operator actions: answer, approve, retry", () => {
     w.say(viaComment.issue_ref, "/factory approve");
     await eng.checkWaiting(viaComment);
 
-    const approved = await eng.approveRun(run.id);
+    const { run: approved } = await eng.approveRun(run.id);
 
     expect(approved).toMatchObject({ id: run.id, state: "IMPLEMENT" });
     const [last] = (await db.states(run.id)).slice(-1);
@@ -657,7 +657,7 @@ describe("operator actions: answer, approve, retry", () => {
     const eng = new Engine(w.ctx(db));
     const old = await seed(db, w, state);
 
-    const fresh = await eng.retryRun(old.id);
+    const { run: fresh } = await eng.retryRun(old.id);
 
     expect(fresh).toMatchObject({ state: "RECEIVED", issue_ref: old.issue_ref, automation: old.automation });
     expect(fresh.id).not.toBe(old.id);
@@ -678,12 +678,54 @@ describe("operator actions: answer, approve, retry", () => {
     const eng = new Engine(w.ctx(db));
     const old = await seed(db, w, "ESCALATED");
 
-    const fresh = await eng.retryRun(old.id, "use the v2 client");
+    const { run: fresh } = await eng.retryRun(old.id, "use the v2 client");
 
     const posted = [...w.comments.entries()].filter(([k]) => k.startsWith(`${old.id}:retry`));
     expect(posted).toHaveLength(1);
     expect(posted[0]![1].body).toContain("use the v2 client");
     expect(fresh.ticket.comments.map((c: Dict) => c.body).join("\n")).toContain("use the v2 client");
+  });
+
+  dbTest("the operator's answer and note are redacted before the run stores them, as before they are posted", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const waiting = await seed(db, w, "NEEDS_INFO");
+    const escalated = await seed(db, w, "ESCALATED", { number: 8 });
+
+    await eng.answerRun(waiting.id, "use tok-secret for the API");
+    const { run: fresh } = await eng.retryRun(escalated.id, "retry with tok-secret");
+
+    const stored = JSON.stringify([(await db.getRun(waiting.id))!.ticket, fresh.ticket, (await db.runForIssue(escalated.issue_ref))!.ticket]);
+    expect(stored).not.toContain("tok-secret");
+    expect(stored).toContain("use [REDACTED] for the API");
+    expect(stored).toContain("retry with [REDACTED]");
+    expect(JSON.stringify([...w.comments.values()])).not.toContain("tok-secret");
+    // Nor does the idempotency key, which an effects row would keep, derive from the secret.
+    expect([...w.comments.keys()].join()).not.toContain(createHash("sha256").update("use tok-secret for the API").digest("hex").slice(0, 12));
+  });
+
+  dbTest("the outcome says whether the operator's words were recorded on the issue; a failed post does not undo the action", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const ctx = w.ctx(db);
+    const eng = new Engine(ctx);
+    const first = await seed(db, w, "NEEDS_INFO");
+    const second = await seed(db, w, "NEEDS_INFO", { number: 8 });
+    const escalated = await seed(db, w, "ESCALATED", { number: 9 });
+    const plain = await seed(db, w, "ESCALATED", { number: 10 });
+    const post = ctx.intake.comment;
+
+    expect(await eng.answerRun(first.id, "yes")).toMatchObject({ run: { state: "TRIAGE" }, recorded: true });
+    ctx.intake.comment = async () => {
+      throw new Error("GitHub is down");
+    };
+    expect(await eng.answerRun(second.id, "yes")).toMatchObject({ run: { state: "TRIAGE" }, recorded: false });
+    expect(await eng.retryRun(escalated.id, "a note")).toMatchObject({ run: { state: "RECEIVED" }, recorded: false });
+    // Nothing to record: no note.
+    expect((await eng.retryRun(plain.id)).recorded).toBeUndefined();
+    ctx.intake.comment = post;
+    expect((await eng.approveRun((await seed(db, w, "AWAIT_PLAN_APPROVAL", { number: 11 })).id)).recorded).toBeUndefined();
   });
 
   /** Run `during` once, right after the first read of a run by `db.getRun`: the engine tick got in between. */
@@ -771,7 +813,7 @@ describe("operator actions: answer, approve, retry", () => {
         const run = await seed(db, w, "NEEDS_INFO");
         w.say(run.issue_ref, "Which endpoint?", true);
 
-        const resumed = await eng.answerRun(run.id, "the /users one");
+        const { run: resumed } = await eng.answerRun(run.id, "the /users one");
 
         const comments = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, resumed)).comments as TicketComment[];
         expect(comments.filter((c) => c.body.includes("the /users one"))).toEqual([expect.objectContaining({ from_factory: false, body: "the /users one" })]);
@@ -786,7 +828,7 @@ describe("operator actions: answer, approve, retry", () => {
         const eng = new Engine(w.ctx(db));
         const old = await seed(db, w, "ESCALATED");
 
-        const fresh = await eng.retryRun(old.id, "use the v2 client");
+        const { run: fresh } = await eng.retryRun(old.id, "use the v2 client");
 
         const comments = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, fresh)).comments as TicketComment[];
         expect(comments.filter((c) => c.body.includes("use the v2 client"))).toEqual([expect.objectContaining({ from_factory: false, body: "use the v2 client" })]);
@@ -855,7 +897,7 @@ describe("operator actions: answer, approve, retry", () => {
       const old = await seed(db, w, "ESCALATED");
       w.automation.set(old.issue_ref, "other-automation");
 
-      expect((await eng.retryRun(old.id)).automation).toBe("other-automation");
+      expect((await eng.retryRun(old.id)).run.automation).toBe("other-automation");
     });
   });
 

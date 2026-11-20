@@ -190,11 +190,20 @@ behind HTTPS (the Cloudflare Tunnel below) and use that address as `FACTORY_PUBL
 The dashboard's chat (`/api/dashboard/chat`, issue #48) runs Claude in the `factory` service through the
 Claude Agent SDK, on `CLAUDE_CODE_OAUTH_TOKEN` and the definition's `agentDefaults.model`; its system prompt is
 `config/prompts/chat.tsx`. It has no Claude Code built-in tools: it reads runs through its own read tools, and
-an action that changes a run (answer, approve, retry) runs only after the operator approves it in the chat.
+an action that changes a run runs only after the operator approves it in the chat; the approval calls the
+operator action routes, which need the dashboard session and refuse a request from another origin:
+`POST /api/dashboard/runs/:id/answer` (body `{"answer": "…"}`, for a NEEDS_INFO run),
+`POST /api/dashboard/runs/:id/approve` (an AWAIT_PLAN_APPROVAL run) and
+`POST /api/dashboard/runs/:id/retry` (an ESCALATED or REJECTED run; body `{"note": "…"}`, optional).
+An answer or a note is also posted on the issue; the response's `recorded` says whether that post worked.
 Without `CLAUDE_CODE_OAUTH_TOKEN` the chat stays off and the `factory` log says so. Its Claude Code keeps
 session transcripts in its own `CLAUDE_CONFIG_DIR`, `$FACTORY_DATA_DIR/chat/claude`, so a paused approval
 survives a restart. The chat's history and paused approvals are in Postgres. The factory turns CopilotKit's
 telemetry off.
+
+The factory redacts the output of the chat's read tools at the source, and what it stores in Postgres (the chat history, the operator's answers and notes).
+It does not redact those session transcripts: they hold the operator's chat messages as typed. This is accepted
+for a single-operator dashboard on the factory host. Do not paste secrets into the chat.
 
 ### Expose the dashboard: Cloudflare Tunnel and Access
 

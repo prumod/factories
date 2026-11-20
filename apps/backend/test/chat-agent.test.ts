@@ -19,7 +19,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vit
 
 import { chatAgent, READ_TOOLS, type ChatAgentSettings } from "../src/chat.js";
 import { sessionBindings, type ChatSessionBindings } from "../src/chat-store.js";
-import type { RunViews } from "../src/dashboard.js";
+import type { RunViews } from "../src/run-views.js";
 import { PgDb } from "../src/db.js";
 
 type Options = Record<string, any>;

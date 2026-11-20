@@ -20,6 +20,7 @@ import * as config from "./config.js";
 import type { Config } from "./config.js";
 import type { EngineCtx, SandboxClient, StepCtx, StepWorkOrders } from "./ctx.js";
 import { chatServices } from "./chat.js";
+import type { ChatServices } from "./chat-routes.js";
 import { dashboardFromDeployment, serveDashboard, type DashboardServices, type DashboardSettings } from "./dashboard.js";
 import { PgDb, type Db } from "./db.js";
 import { Engine } from "./engine.js";
@@ -113,6 +114,8 @@ export interface Services {
   superplane(cfg: Config, db: Db): StepWorkOrders & { bootstrap(): Promise<void> };
   /** The dashboard's settings from the deployment (dashboard.ts), or the names of the missing ones. */
   dashboard(cfg: Config): DashboardSettings | { missing: string[] };
+  /** The dashboard's chat (chat.ts), or the names of the deployment settings it lacks. A test backend swaps in a fake agent. */
+  chat(cfg: Config, dashboard: DashboardSettings, db: Db): ChatServices | { missing: string[] };
   /** Start the step API and the health check (port 8080, internal); resolves when it listens. */
   api(engine: Engine<StepCtx>, stepToken: string, ready: Ready): Promise<Pick<Server, "close">>;
   /** Start the dashboard on its own listener (port 8081, published); resolves when it listens. */
@@ -132,6 +135,7 @@ export const realServices: Services = {
   superplane: (cfg, db) =>
     new SuperPlane(cfg, db, config.env("SUPERPLANE_URL", "http://superplane:8000"), secretFile("superplane-owner-password"), INTERNAL_URL, secretFile("factory-step-token")),
   dashboard: (cfg) => dashboardFromDeployment(cfg, { env: process.env }),
+  chat: (cfg, dashboard, db) => chatServices(cfg, dashboard, db),
   api: (engine, token, ready) => serveApi(engine, token, ready),
   dashboardServer: (settings, services) => serveDashboard(settings, services),
 };
@@ -182,7 +186,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     try {
       if ("missing" in dashboard) log.warning(`dashboard off: missing ${dashboard.missing.join(", ")}`);
       else {
-        const chat = chatServices(cfg, dashboard, db);
+        const chat = svc.chat(cfg, dashboard, db);
         if ("missing" in chat) log.warning(`dashboard chat off: missing ${chat.missing.join(", ")}`);
         dashboardServer = await svc.dashboardServer(dashboard, { db, actions: engine, ...("missing" in chat ? {} : { chat }) });
       }

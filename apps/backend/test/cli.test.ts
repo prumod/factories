@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { load, type Config } from "../src/config.js";
 import type { CommandResult, CreateSandbox, RunOptions } from "../src/ctx.js";
-import { FactoryChatAgent } from "../src/chat.js";
+import { chatServices, FactoryChatAgent } from "../src/chat.js";
+import type { ChatServices } from "../src/chat-routes.js";
 import type { DashboardServices, DashboardSettings } from "../src/dashboard.js";
 import { cmdRunRecord, cmdSandboxExec, cmdServe, main, parseArgs, shellJoin, shellQuote, UsageError, type Io, type Services } from "../src/cli.js";
 import { FakeGitHub, FakeSuperPlane, LocalSandboxes, MemDb, tmp } from "./fakes.js";
@@ -148,6 +149,7 @@ describe("serve", () => {
       },
       superplane: () => sp,
       dashboard: () => ({ missing: ["FACTORY_PUBLIC_URL"] }),
+      chat: (cfg, settings, db) => chatServices(cfg, settings, db),
       dashboardServer: async () => {
         throw new Error("the dashboard is off in these tests");
       },
@@ -256,6 +258,28 @@ describe("serve", () => {
     // Created, and set for the Agent SDK's in-process session reads.
     expect(existsSync(dir)).toBe(true);
     expect(process.env.CLAUDE_CONFIG_DIR).toBe(dir);
+  });
+
+  test("the chat is the services' chat, so a test backend can serve one without a model", async () => {
+    const abort = new AbortController();
+    abort.abort();
+    const { svc } = services({ order: [], db: new CliDb(), abort });
+    const fake = { history: { load: async () => ({ headId: null, messages: [] }), append: async () => undefined }, agent: {} } as unknown as ChatServices;
+    const asked: unknown[] = [];
+    svc.dashboard = () => ({ factoryName: "f", redactor: { text: (t: string) => t }, dataDir: tmp("factory-data-") }) as DashboardSettings;
+    svc.chat = (_cfg, settings, db) => (asked.push([settings.factoryName, db]), fake);
+    const got: DashboardServices[] = [];
+    svc.dashboardServer = async (_s, served) => (got.push(served), { close: () => undefined } as any);
+    await cmdServe(svc, abort.signal);
+    expect(got[0]!.chat).toBe(fake);
+    expect(asked).toHaveLength(1);
+  });
+
+  test("the chat's deployment sets CopilotKit's telemetry off, not its route factory", async () => {
+    delete process.env.COPILOTKIT_TELEMETRY_DISABLED;
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-x";
+    await servedDashboard();
+    expect(process.env.COPILOTKIT_TELEMETRY_DISABLED).toBe("true");
   });
 
   test("without the subscription token the dashboard runs without the chat", async () => {
