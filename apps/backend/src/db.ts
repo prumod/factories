@@ -165,7 +165,11 @@ export interface Db {
   q<T = Dict>(sql: string, ...args: unknown[]): Promise<T[]>;
   one<T = Dict>(sql: string, ...args: unknown[]): Promise<T | null>;
   migrate(): Promise<void>;
-  createRun(runId: string, ticket: Dict, version: string, automation: string): Promise<Run | null>;
+  /**
+   * Insert a RECEIVED run for a ticket. With `after` (the id of the issue's latest run, or null for
+   * none) the run is created only if that is still the issue's latest run; null when another run came first.
+   */
+  createRun(runId: string, ticket: Dict, version: string, automation: string, after?: string | null): Promise<Run | null>;
   getRun(runId: string): Promise<Run | null>;
   runForIssue(ref: string): Promise<Run | null>;
   runForWorkOrder(woId: string): Promise<Run | null>;
@@ -173,7 +177,11 @@ export interface Db {
   /** Every run, newest first (the dashboard's Runs list). */
   listRuns(): Promise<Run[]>;
   updateRun(runId: string, fields: RunFields): Promise<void>;
-  transition(runId: string, state: string, reason?: string | null, attempt?: number | null, fields?: RunFields): Promise<void>;
+  /**
+   * Move a run to a new state. With `fromSeq` the move applies only if the run is still at that
+   * state_seq (no other move came first); false when it is not, with nothing changed.
+   */
+  transition(runId: string, state: string, reason?: string | null, attempt?: number | null, fields?: RunFields, fromSeq?: number): Promise<boolean>;
   states(runId: string): Promise<RunState[]>;
   currentStep(run: Pick<Run, "id" | "state_seq">): Promise<Step | null>;
   createStep(run: Pick<Run, "id" | "state" | "state_seq">, role: string | null, model: string | null, tryNo: number): Promise<Step>;
@@ -268,16 +276,37 @@ export class PgDb implements Db {
 
   // ---- runs ----
 
-  /** Insert a RECEIVED run for a ticket; null when the issue already has a run. */
-  async createRun(runId: string, ticket: Dict, version: string, automation: string): Promise<Run | null> {
+  async createRun(runId: string, ticket: Dict, version: string, automation: string, after?: string | null): Promise<Run | null> {
     const t = now();
-    const rows = await this.q(
-      `INSERT INTO runs (id, issue_ref, ticket, state, state_seq, state_entered_at, arrival_at, factory_version, automation)
-       VALUES ($1, $2, $3, 'RECEIVED', 1, $4, $5, $6, $7) RETURNING id`,
-      runId, ticket.ref, j(ticket), t, ticket.created_at, version, automation,
-    );
-    if (rows.length === 0) return null;
-    await this.q("INSERT INTO run_states (run_id, state, at, reason) VALUES ($1, 'RECEIVED', $2, 'labelled issue')", runId, t);
+    const c = await this.pool.connect();
+    try {
+      await c.query("BEGIN");
+      if (after !== undefined) {
+        // Runs for one issue are created one at a time, so two callers cannot both see the same latest run.
+        await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [ticket.ref]);
+        const latest = await this.exec<{ id: string }>(
+          c,
+          "SELECT id FROM runs WHERE issue_ref = $1 ORDER BY created_at DESC, arrival_at DESC LIMIT 1",
+          [ticket.ref],
+        );
+        if ((latest[0]?.id ?? null) !== after) {
+          await c.query("ROLLBACK");
+          return null;
+        }
+      }
+      await c.query(
+        `INSERT INTO runs (id, issue_ref, ticket, state, state_seq, state_entered_at, arrival_at, factory_version, automation)
+         VALUES ($1, $2, $3, 'RECEIVED', 1, $4, $5, $6, $7)`,
+        [runId, ticket.ref, j(ticket), t, ticket.created_at, version, automation],
+      );
+      await c.query("INSERT INTO run_states (run_id, state, at, reason) VALUES ($1, 'RECEIVED', $2, 'labelled issue')", [runId, t]);
+      await c.query("COMMIT");
+    } catch (e) {
+      await c.query("ROLLBACK").catch(() => undefined);
+      throw e;
+    } finally {
+      c.release();
+    }
     return this.getRun(runId);
   }
 
@@ -322,15 +351,30 @@ export class PgDb implements Db {
   }
 
   /** Move a run to a new state. Every transition bumps state_seq; steps belong to one seq. */
-  async transition(runId: string, state: string, reason: string | null = null, attempt: number | null = null, fields: RunFields = {}): Promise<void> {
+  async transition(
+    runId: string,
+    state: string,
+    reason: string | null = null,
+    attempt: number | null = null,
+    fields: RunFields = {},
+    fromSeq?: number,
+  ): Promise<boolean> {
     const t = now();
     const c = await this.pool.connect();
     try {
       await c.query("BEGIN");
+      if (fromSeq !== undefined) {
+        const row = await this.exec<{ state_seq: number }>(c, "SELECT state_seq FROM runs WHERE id = $1 FOR UPDATE", [runId]);
+        if (row[0]?.state_seq !== fromSeq) {
+          await c.query("ROLLBACK");
+          return false;
+        }
+      }
       await this.updateRunOn(c, runId, { state, state_entered_at: t, ...fields });
       await c.query("UPDATE runs SET state_seq = state_seq + 1 WHERE id = $1", [runId]);
       await c.query("INSERT INTO run_states (run_id, state, at, reason, attempt) VALUES ($1, $2, $3, $4, $5)", [runId, state, t, reason, attempt]);
       await c.query("COMMIT");
+      return true;
     } catch (e) {
       await c.query("ROLLBACK").catch(() => undefined);
       throw e;

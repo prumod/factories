@@ -14,11 +14,34 @@ export function markerKey(body: string | null | undefined): string | null {
 }
 
 export interface TicketComment {
-  id: number;
+  id: number | string;
   author: string;
   body: string;
   created_at: string;
   from_factory: boolean;
+}
+
+/**
+ * A comment the operator wrote through the dashboard (an answer, a retry note). The factory also
+ * posts it on the issue, as its own marked comment, but agents read the operator's own words as a
+ * person's: `from_factory` is false. Its id is the idempotency key of the posted comment (a string;
+ * GitHub's ids are numbers).
+ */
+export function operatorComment(key: string, body: string, at: Date): TicketComment {
+  return { id: key, author: "operator", body, created_at: at.toISOString(), from_factory: false };
+}
+
+/**
+ * `fresh` (read from the source) with the operator's comments that `known` holds. The source's own
+ * copy of such a comment, found by its marker key, is dropped, so the ticket does not depend on the
+ * source listing a comment that was just posted, and the operator's words are not read twice.
+ */
+export function withOperatorComments(fresh: Ticket, known: { comments?: readonly TicketComment[] }): Ticket {
+  const ours = (known.comments ?? []).filter((c) => typeof c.id === "string");
+  const keys = new Set(ours.map((c) => c.id));
+  const comments = [...fresh.comments.filter((c) => !keys.has(markerKey(c.body) ?? "")), ...ours];
+  comments.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  return { ...fresh, comments };
 }
 
 /** A ticket validates against schemas/ticket.schema.json. */
