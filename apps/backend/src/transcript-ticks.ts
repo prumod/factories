@@ -87,3 +87,18 @@ export function toolCalls(transcript: string): TryToolCalls {
     }));
   return { lines: lines.length, calls: top.map(tick), subagents };
 }
+
+/** What the agent said last: the `result` line's text, which Claude Code writes when a run ends; null without one. */
+export function finalMessage(transcript: string): string | null {
+  let last: string | null = null;
+  for (const raw of transcript.split("\n")) {
+    let line: unknown;
+    try {
+      line = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    if (isObject(line) && line.type === "result" && typeof line.result === "string") last = line.result;
+  }
+  return last;
+}

@@ -28,7 +28,7 @@ import { getLogger } from "./log.js";
 import { repoRoot } from "./paths.js";
 import { redactJson, Redactor } from "./redact.js";
 import { sameSecret } from "./secrets-compare.js";
-import { toolCalls as transcriptToolCalls } from "./transcript-ticks.js";
+import { finalMessage as transcriptFinalMessage, toolCalls as transcriptToolCalls } from "./transcript-ticks.js";
 import { pullRequestOf, pushOf } from "./workspace-effects.js";
 
 const log = getLogger("factory.dashboard");
@@ -504,6 +504,55 @@ function isHistoryItem(v: Record<string, unknown> | null): v is Record<string, u
   return isObject(message) && typeof message!.id === "string" && (v.parentId === null || typeof v.parentId === "string") && (v.runConfig === undefined || isObject(v.runConfig));
 }
 
+/**
+ * The runs as the dashboard shows them: the Runs list and the run page (the HTTP API), and the chat's
+ * read tools. Everything stored passes through the redactor first.
+ */
+export interface RunViews {
+  /** Every run, newest first. */
+  runs(): Promise<RunSummary[]>;
+  /** One run with its timeline; null when there is no such run. */
+  run(id: string): Promise<RunDetail | null>;
+  /** The final message of a try's stored transcript, redacted; null when it has none (or one too large to read). */
+  finalMessage(runId: string, tryId: string): Promise<string | null>;
+}
+
+export type RunViewSettings = Pick<DashboardSettings, "redactor" | "dataDir" | "transcriptLimitBytes"> & { definition: Pick<Config, "agentForRole"> };
+
+export function runViews(settings: RunViewSettings, db: Pick<DashboardDb, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun">): RunViews {
+  const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
+  const disclosure: Omit<Disclosure, "toolCalls"> = {
+    redact: (text) => settings.redactor.text(text),
+    agentName: (role) => {
+      try {
+        return settings.definition.agentForRole(role)?.name ?? role;
+      } catch (e) {
+        // The definition has no agent for the role (any more): the step's own record names it.
+        if (e instanceof NoAgentError) return role;
+        throw e;
+      }
+    },
+  };
+  return {
+    runs: async () => (await db.listRuns()).map(summary),
+    async run(id) {
+      const run = await db.getRun(id);
+      if (!run) return null;
+      const steps = await db.stepsForRun(run.id);
+      const calls = new Map(await Promise.all(steps.map(async (step) => [step.id, await storedToolCalls((await recordedFiles(settings.dataDir, run.id, step)).transcript, limit)] as const)));
+      const toolCalls = (stepId: string) => calls.get(stepId) ?? null;
+      return detail(run, await db.states(run.id), steps, await db.effectsForRun(run.id), { ...disclosure, toolCalls });
+    },
+    async finalMessage(runId, tryId) {
+      const step = (await db.stepsForRun(runId)).find((s) => s.id === tryId);
+      const file = step && (await recordedFiles(settings.dataDir, runId, step)).transcript;
+      if (!file || file.size > limit) return null;
+      const message = transcriptFinalMessage(await readFile(file.path, "utf-8"));
+      return message === null ? null : disclosure.redact(message);
+    },
+  };
+}
+
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
 function createDashboardApp(settings: DashboardSettings, { db, actions, chat }: DashboardServices): Hono {
@@ -544,18 +593,8 @@ function createDashboardApp(settings: DashboardSettings, { db, actions, chat }: 
   const badRequest = (c: Context, error: string) => c.json({ error }, 400);
 
   const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
-  const disclosure: Omit<Disclosure, "toolCalls"> = {
-    redact: (text) => settings.redactor.text(text),
-    agentName: (role) => {
-      try {
-        return settings.definition.agentForRole(role)?.name ?? role;
-      } catch (e) {
-        // The definition has no agent for the role (any more): the step's own record names it.
-        if (e instanceof NoAgentError) return role;
-        throw e;
-      }
-    },
-  };
+  const views = runViews(settings, db);
+  const disclosure = { redact: (text: string) => settings.redactor.text(text) };
 
   // No other site may frame the dashboard (its sign-out button) or learn its URLs (the OAuth code).
   app.use("*", async (c, next) => {
@@ -640,17 +679,13 @@ function createDashboardApp(settings: DashboardSettings, { db, actions, chat }: 
 
   app.get(`${DASHBOARD_API}/runs`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    return c.json({ runs: (await db.listRuns()).map(summary) } satisfies RunList);
+    return c.json({ runs: await views.runs() } satisfies RunList);
   });
 
   app.get(`${DASHBOARD_API}/runs/:id`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    const run = await db.getRun(c.req.param("id"));
-    if (!run) return c.json({ error: "no such run" }, 404);
-    const steps = await db.stepsForRun(run.id);
-    const calls = new Map(await Promise.all(steps.map(async (step) => [step.id, await storedToolCalls((await recordedFiles(settings.dataDir, run.id, step)).transcript, limit)] as const)));
-    const toolCalls = (id: string) => calls.get(id) ?? null;
-    return c.json(detail(run, await db.states(run.id), steps, await db.effectsForRun(run.id), { ...disclosure, toolCalls }) satisfies RunDetail);
+    const run = await views.run(c.req.param("id"));
+    return run ? c.json(run satisfies RunDetail) : c.json({ error: "no such run" }, 404);
   });
 
   app.get(`${DASHBOARD_API}/runs/:id/tries/:tryId/transcript`, async (c) => {

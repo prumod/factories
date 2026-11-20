@@ -1,0 +1,143 @@
+/**
+ * The dashboard chat's model side: the read tools the model calls on the server.
+ *
+ * The read tools are an in-process MCP server (createSdkMcpServer) over the same run data the
+ * dashboard API serves (dashboard.ts runViews), so the model sees what the run page shows, redacted
+ * the same way. Actions that change a run (answer, approve, retry) are not here: they are frontend
+ * tools the chat declares, and run only after the operator approves them in the browser.
+ */
+import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
+import type { AgentTry, RunDetail, RunSummary } from "@factory/api";
+import { z } from "zod";
+
+import type { RunViews } from "./dashboard.js";
+
+/** The MCP server's name: the model sees its tools as mcp__factory__<tool>. */
+const SERVER = "factory";
+const TOOL_NAMES = ["list_runs", "get_run", "why_escalated"] as const;
+/** The read tools as the agent's allowedTools name them: pre-approved, so they run without asking. */
+export const READ_TOOLS: readonly string[] = TOOL_NAMES.map((name) => `mcp__${SERVER}__${name}`);
+
+/** The run's page in the dashboard: the chat renders it as a link. */
+const page = (id: string) => `/runs/${id}`;
+
+/** What the operator does for a run that waits on them. ESCALATED waits for a retry. */
+const NEEDS: Record<string, "answer" | "approve" | "retry"> = { NEEDS_INFO: "answer", AWAIT_PLAN_APPROVAL: "approve", ESCALATED: "retry" };
+
+/** Tries that did not succeed: what an explanation of a run's end is built from. */
+const PROBLEM_RESULTS: readonly AgentTry["result"][] = ["failed", "rejected", "interrupted"];
+
+const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }] });
+const refuse = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
+
+/** How a tool names one run: by exactly one of these. */
+const RUN_REF = {
+  run_id: z.string().optional().describe("The run's id."),
+  issue: z.number().int().optional().describe("The issue number in the target repository: its latest run."),
+  pr: z.number().int().optional().describe("The pull request number in the target repository: the run that opened it."),
+};
+type RunRef = { run_id?: string; issue?: number; pr?: number };
+
+/** The run a RunRef names, or why there is none. */
+async function find(views: RunViews, ref: RunRef): Promise<RunDetail | string> {
+  const given = [ref.run_id, ref.issue, ref.pr].filter((v) => v !== undefined);
+  if (given.length !== 1) return "give exactly one of run_id, issue or pr";
+  let id = ref.run_id;
+  if (id === undefined) {
+    // Newest first: an issue's first match is its latest run.
+    const match = (await views.runs()).find((r) => (ref.issue !== undefined ? r.issue.number === ref.issue : r.pr?.number === ref.pr));
+    if (!match) return `no run for ${ref.issue !== undefined ? `issue #${ref.issue}` : `pull request #${ref.pr}`}`;
+    id = match.id;
+  }
+  return (await views.run(id)) ?? `no run ${id}`;
+}
+
+function summaryOf(run: RunDetail): RunSummary & { page: string } {
+  const { id, issue, state, stateClass, startedAt, endedAt, fixAttempts, pr } = run;
+  return { id, issue, state, stateClass, startedAt, endedAt, fixAttempts, pr, page: page(id) };
+}
+
+/** The run page's data without the tool-call ticks, which only the timeline draws. */
+function withoutTicks(run: RunDetail) {
+  return {
+    ...run,
+    page: page(run.id),
+    phases: run.phases.map((p) => ({ ...p, agents: p.agents.map((a) => ({ ...a, tries: a.tries.map(({ toolCalls: _, ...t }) => t) })) })),
+  };
+}
+
+/** Why the run ended where it is: its moves with their reasons, and every try that did not succeed. */
+async function explanation(views: RunViews, run: RunDetail) {
+  const history = run.phases
+    .flatMap((p) => p.stays.map((s) => ({ state: p.state, at: s.startedAt, reason: s.reason })))
+    .concat(run.end ? [{ state: run.end.state, at: run.end.at, reason: run.end.reason }] : [])
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const tries = run.phases
+    .flatMap((p) => p.agents.flatMap((a) => a.tries.map((t) => ({ state: p.state, agent: a.agent, t }))))
+    .filter(({ t }) => PROBLEM_RESULTS.includes(t.result))
+    .sort((a, b) => Date.parse(a.t.startedAt) - Date.parse(b.t.startedAt));
+  const problems = await Promise.all(
+    tries.map(async ({ state, agent, t }) => ({
+      state,
+      agent,
+      try: t.try,
+      model: t.model,
+      result: t.result,
+      startedAt: t.startedAt,
+      endedAt: t.endedAt,
+      error: t.error,
+      outcome: t.outcome,
+      failedToolCalls: (t.toolCalls?.calls ?? []).filter((c) => c.failed).map((c) => c.label),
+      finalMessage: await views.finalMessage(run.id, t.id),
+    })),
+  );
+  return { run: summaryOf(run), end: run.end, history, problems };
+}
+
+/** The read tools, as an in-process MCP server. Build one per agent run: a server serves one connection. */
+export function readTools(views: RunViews): McpSdkServerConfigWithInstance {
+  const readOnly = { annotations: { readOnlyHint: true } };
+  return createSdkMcpServer({
+    name: SERVER,
+    version: "1.0.0",
+    tools: [
+      tool(
+        "list_runs",
+        "List the factory's runs, newest first, each with its dashboard page. With needs_me, only the runs that wait for the operator: " +
+          "NEEDS_INFO (questions to answer), AWAIT_PLAN_APPROVAL (a plan to approve) and ESCALATED (to retry; only when no newer run of the issue replaced it). " +
+          "`needs` names what the operator would do.",
+        { needs_me: z.boolean().optional().describe("Only the runs that wait for the operator.") },
+        async ({ needs_me }) => {
+          const runs = await views.runs();
+          const seen = new Set<string>();
+          const latest = runs.filter((r) => !seen.has(r.issue.ref) && seen.add(r.issue.ref));
+          const listed = needs_me ? latest.filter((r) => NEEDS[r.state]) : runs;
+          return json({ runs: listed.map((r) => ({ ...r, page: page(r.id), ...(NEEDS[r.state] && latest.includes(r) ? { needs: NEEDS[r.state] } : {}) })) });
+        },
+        readOnly,
+      ),
+      tool(
+        "get_run",
+        "One run's details, as its dashboard page shows them: its state, issue, PR, branch, how it ended, and its timeline of phases with each agent try's status, outcome and error. " +
+          "Name the run by exactly one of run_id, issue (its latest run) or pr.",
+        RUN_REF,
+        async (ref) => {
+          const run = await find(views, ref);
+          return typeof run === "string" ? refuse(run) : json(withoutTicks(run));
+        },
+        readOnly,
+      ),
+      tool(
+        "why_escalated",
+        "Why a run ended ESCALATED or REJECTED, or why it is stuck: its state history with the engine's reasons, and every agent try that did not succeed, " +
+          "with its error, its outcome (a verifier's verdict), its failed tool calls and the last message of its transcript. Name the run by exactly one of run_id, issue or pr.",
+        RUN_REF,
+        async (ref) => {
+          const run = await find(views, ref);
+          return typeof run === "string" ? refuse(run) : json(await explanation(views, run));
+        },
+        readOnly,
+      ),
+    ],
+  });
+}
