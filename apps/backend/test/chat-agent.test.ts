@@ -17,7 +17,7 @@ import pg from "pg";
 import { lastValueFrom, toArray } from "rxjs";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { chatAgent, READ_TOOLS, type ChatAgentSettings } from "../src/chat.js";
+import { chatAgent, READ_TOOL_CALL_NAMES, type ChatAgentSettings } from "../src/chat.js";
 import { sessionBindings, type ChatSessionBindings } from "../src/chat-store.js";
 import type { RunViews } from "../src/run-views.js";
 import { PgDb } from "../src/db.js";
@@ -205,7 +205,7 @@ describe("what the agent runs Claude Code with", () => {
       await runToEnd(chatAgent(settings, views, memoryStore(), redactor), input("t-config", "r1", [ask]));
       const { options } = sdk.calls[0]!;
       expect(options.tools).toEqual([]);
-      expect(options.allowedTools).toEqual(expect.arrayContaining([...READ_TOOLS]));
+      expect(options.allowedTools).toEqual(expect.arrayContaining([...READ_TOOL_CALL_NAMES]));
       expect(Object.keys(options.mcpServers)).toContain("factory");
       expect(options.model).toBe("claude-sonnet-5-5");
       // The adapter appends its own note on the AG-UI state and context.

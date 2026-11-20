@@ -47,18 +47,25 @@ async function send(threadId: string, item: ChatHistoryItem): Promise<void> {
 
 type HistoryItem = Parameters<ThreadHistoryAdapter["append"]>[0];
 
-/**
- * Where a reply stands on its action calls (run-actions.tsx), as one comparable value: "decided"
- * once every call has its result, else "paused", with the ids of the calls that have one. Null for
- * a message without action calls.
- */
-export function actionCallsState(message: Pick<ThreadMessage, "role" | "content">): string | null {
+/** Where a reply stands on its action calls (run-actions.tsx). */
+export interface ActionCallsState {
+  /** Every call has its result. */
+  decided: boolean;
+  /** The ids of the calls that have their result, in the reply's order. */
+  answered: readonly string[];
+}
+
+/** Where a reply stands on its action calls; null for a message without action calls. */
+export function actionCallsState(message: Pick<ThreadMessage, "role" | "content">): ActionCallsState | null {
   if (message.role !== "assistant") return null;
   const calls = message.content.filter((p): p is ToolCallMessagePart => p.type === "tool-call" && Object.hasOwn(ACTION_TOOLS, p.toolName));
   if (calls.length === 0) return null;
   const answered = calls.filter((c) => c.result !== undefined).map((c) => c.toolCallId);
-  return `${answered.length === calls.length ? "decided" : "paused"}:${answered.join(",")}`;
+  return { decided: answered.length === calls.length, answered };
 }
+
+const sameState = (a: ActionCallsState | undefined, b: ActionCallsState) =>
+  a !== undefined && a.decided === b.decided && a.answered.length === b.answered.length && a.answered.every((id, i) => id === b.answered[i]);
 
 /** The conversation's history, with what the action cards need to keep their reply in it. */
 export interface ChatHistoryAdapter extends ThreadHistoryAdapter {
@@ -81,19 +88,26 @@ export interface ChatHistoryAdapter extends ThreadHistoryAdapter {
  */
 export function chatHistory(threadId: string): ChatHistoryAdapter {
   /** What the backend holds of each reply with action calls (actionCallsState), by message id: loaded, or sent. */
-  const held = new Map<string, string>();
+  const held = new Map<string, ActionCallsState>();
+  /** Records that the backend holds `message` (when it has action calls); returns what it held before, to undo. */
+  const hold = (message: Pick<ThreadMessage, "id" | "role" | "content">): (() => void) => {
+    const state = actionCallsState(message);
+    if (state === null) return () => undefined;
+    const before = held.get(message.id);
+    held.set(message.id, state);
+    return () => {
+      // A later save of the same message with another state may have replaced it meanwhile: keep that one.
+      if (!sameState(held.get(message.id), state)) return;
+      if (before === undefined) held.delete(message.id);
+      else held.set(message.id, before);
+    };
+  };
   const save = async (item: HistoryItem) => {
-    const { id } = item.message;
-    const before = held.get(id);
-    const state = actionCallsState(item.message);
-    if (state !== null) held.set(id, state);
+    const undo = hold(item.message);
     try {
       await send(threadId, item as unknown as ChatHistoryItem);
     } catch (e) {
-      if (state !== null && held.get(id) === state) {
-        if (before === undefined) held.delete(id);
-        else held.set(id, before);
-      }
+      undo();
       throw e;
     }
   };
@@ -105,19 +119,16 @@ export function chatHistory(threadId: string): ChatHistoryAdapter {
       const history = (await r.json()) as ChatHistory;
       // JSON has no dates: assistant-ui needs createdAt as one.
       const messages = history.messages.map(({ parentId, message }) => ({ parentId, message: { ...message, createdAt: new Date(message.createdAt as string) } as unknown as ThreadMessage }));
-      for (const { message } of messages) {
-        const state = actionCallsState(message);
-        if (state !== null) held.set(message.id, state);
-      }
+      for (const { message } of messages) hold(message);
       return { headId: history.headId, messages };
     },
     append: save,
     update: save,
     keepReply(parentId, message) {
       const state = actionCallsState(message);
-      if (state === null || held.get(message.id) === state) return Promise.resolve();
+      if (state === null || sameState(held.get(message.id), state)) return Promise.resolve();
       const { id, createdAt, role, content, metadata } = message;
-      const status = state.startsWith("decided") ? ({ type: "complete", reason: "unknown" } as const) : message.status;
+      const status = state.decided ? ({ type: "complete", reason: "unknown" } as const) : message.status;
       return save({ parentId, message: { id, createdAt, role, content, metadata, status } as ThreadMessage });
     },
   };

@@ -21,7 +21,7 @@ import { join } from "node:path";
 
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance, type Query } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentTry, RunDetail, RunSummary } from "@factory/api";
-import { CHAT_AGENT, READ_TOOL_PREFIX, READ_TOOL_SERVER, READ_TOOLS as READ_TOOL_NAMES, type ReadToolName } from "@factory/api/chat";
+import { ACTION_STATES, CHAT_AGENT, READ_TOOL_NAMES, READ_TOOL_PREFIX, READ_TOOL_SERVER, type ReadToolName, type RunAction } from "@factory/api/chat";
 import { concatMap, type Observable } from "rxjs";
 import { z } from "zod";
 
@@ -31,19 +31,18 @@ import type { Config } from "./config.js";
 import type { TextRedactor } from "./ctx.js";
 import type { Db } from "./db.js";
 import { getLogger } from "./log.js";
-import { ACTION_STATES, type RunAction } from "./engine.js";
 import { runViews, type RunViews, type RunViewSettings } from "./run-views.js";
 
 const log = getLogger("factory.chat");
 
-/** The read tools as the agent's allowedTools name them: pre-approved, so they run without asking. */
-export const READ_TOOLS: readonly string[] = READ_TOOL_NAMES.map((name) => `${READ_TOOL_PREFIX}${name}`);
+/** The read tools' call names (mcp__<server>__<tool>), as the agent's allowedTools lists them: pre-approved, so they run without asking. */
+export const READ_TOOL_CALL_NAMES: readonly string[] = READ_TOOL_NAMES.map((name) => `${READ_TOOL_PREFIX}${name}`);
 
 /** The run's page in the dashboard: the chat renders it as a link. */
 const runPageUrl = (id: string) => `/runs/${id}`;
 
 /**
- * What the operator does for a run that waits on them: the states each action accepts (engine.ts
+ * What the operator does for a run that waits on them: the states each action accepts (@factory/api/chat
  * ACTION_STATES), except REJECTED. The engine accepts a retry there (the operator may overrule a
  * triage rejection), but a REJECTED run waits for nobody: it is a decision, not a stop.
  */
@@ -274,7 +273,7 @@ export function chatAgent(settings: ChatAgentSettings, views: RunViews, bindings
     systemPrompt: settings.systemPrompt,
     // Claude Code's built-in tools (Bash, Read, Edit, ...) are off; the read tools run without asking.
     tools: [],
-    allowedTools: [...READ_TOOLS],
+    allowedTools: [...READ_TOOL_CALL_NAMES],
     // An explicit environment: no ANTHROPIC_API_KEY, whatever the factory's own holds.
     env: claudeEnv(settings),
     // Sessions are stored by working directory: a fixed one, so a restarted backend finds them.

@@ -14,10 +14,12 @@ export function KeptReply() {
   const message = useAuiState((s) => s.message);
   const settled = message.status?.type !== "running";
   const state = actionCallsState(message);
+  // The effect's key for the state: a new object each render, the same calls answered keep it.
+  const stateKey = state && `${state.decided}:${state.answered.join(",")}`;
   const [failure, setFailure] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!history || !settled || state === null) return;
+    if (!history || !settled || stateKey === null) return;
     let current = true;
     history.keepReply(message.parentId, message).then(
       () => current && setFailure(null),
@@ -27,7 +29,7 @@ export function KeptReply() {
       current = false;
     };
     // Once per state of the reply's calls: the message object changes with every part that streams.
-  }, [history, settled, state, message.id]);
+  }, [history, settled, stateKey, message.id]);
 
   if (!failure) return null;
   return (

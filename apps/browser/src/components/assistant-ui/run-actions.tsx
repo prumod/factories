@@ -10,7 +10,7 @@
  */
 import { defineToolkit, type ToolCallMessagePartComponent, type ToolCallMessagePartProps } from "@assistant-ui/react";
 import type { RunDetail, RunStateClass } from "@factory/api";
-import { ACTION_TOOLS, type ActionToolArgs, type ActionToolName, type ActionToolResult } from "@factory/api/chat";
+import { ACTION_STATES, ACTION_TOOLS, type ActionToolArgs, type ActionToolName, type ActionToolResult } from "@factory/api/chat";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";
@@ -22,20 +22,20 @@ import { useRef, useState, type ReactNode } from "react";
 import { RunStateBadge } from "@/components/run-state";
 import { api, NotFound, runAction, SignedOut, type RunActionResponse } from "@/lib/api";
 import { runPage } from "@/lib/paths";
+import { isRecord, parseToolResult } from "@/lib/tool-result";
 import { cn } from "@/lib/utils";
 
 /** How the card shows one action tool. */
 interface ActionView {
   title: string;
   icon: LucideIcon;
-  /** The states the factory accepts the action in (engine.ts ACTION_STATES): another one gets a warning. */
-  accepts: readonly string[];
   /** What Approve will do, for the run the card shows. */
   effect: (issue: string) => ReactNode;
-  /** The operator's words the action carries, which they may edit before approving. */
+  /**
+   * The operator's words the action carries, which they may edit before approving: the action's
+   * body field of the same name. An optional one is sent only when it is not blank.
+   */
   text?: { arg: "answer" | "note"; label: string; description: (issue: string) => string; required: boolean };
-  /** Runs the action with the operator's words (`text`, when the action carries them). */
-  execute: (runId: string, text: string) => Promise<RunActionResponse>;
   /** The card's line once done. */
   doneTitle: string;
   /** The action in a phrase: "approve the plan". */
@@ -46,33 +46,27 @@ const VIEWS: Record<ActionToolName, ActionView> = {
   answer_run: {
     title: "Answer the run's questions",
     icon: MessageSquareReply,
-    accepts: ["NEEDS_INFO"],
     effect: (issue) => <>The run resumes: it goes back to TRIAGE with your answer, which is also posted on {issue} as a comment.</>,
     text: { arg: "answer", label: "Answer", description: (issue) => `Posted on ${issue} as written.`, required: true },
-    execute: (runId, text) => runAction(runId, "answer", { answer: text }),
     doneTitle: "Answer sent",
     verb: "answer the run's questions",
   },
   approve_run: {
     title: "Approve the plan",
     icon: ClipboardCheck,
-    accepts: ["AWAIT_PLAN_APPROVAL"],
     effect: () => (
       <>
         Approves the plan, as a <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">/factory approve</code> comment does. The run moves on to IMPLEMENT.
       </>
     ),
-    execute: (runId) => runAction(runId, "approve"),
     doneTitle: "Plan approved",
     verb: "approve the plan",
   },
   retry_run: {
     title: "Retry the run",
     icon: RotateCcw,
-    accepts: ["ESCALATED", "REJECTED"],
     effect: (issue) => <>Starts a new run of {issue}, as unassigning and reassigning the factory does. This run stays as it ended.</>,
     text: { arg: "note", label: "Note for the agents", description: (issue) => `Optional. The new run's agents read it, and it is posted on ${issue}.`, required: false },
-    execute: (runId, text) => runAction(runId, "retry", text.trim() ? { note: text } : {}),
     doneTitle: "Retry started",
     verb: "retry the run",
   },
@@ -83,18 +77,10 @@ const DECLINED: ActionToolResult = { status: "declined" };
 /** A call's result as the card reads it: our result, or anything else as text. */
 type ReadResult = ActionToolResult | { status: "other"; text: string };
 
-/** The result as stored on the call: an object, or JSON text once it went through the agent. */
 function readResult(result: unknown): ReadResult {
-  let v = result;
-  if (typeof v === "string") {
-    try {
-      v = JSON.parse(v);
-    } catch {
-      return { status: "other", text: v as string };
-    }
-  }
-  if (typeof v === "object" && v !== null && "status" in v && ["done", "refused", "declined"].includes(String(v.status))) return v as ActionToolResult;
-  return { status: "other", text: JSON.stringify(v) };
+  const v = parseToolResult(result);
+  if (isRecord(v) && ["done", "refused", "declined"].includes(String(v.status))) return v as ActionToolResult;
+  return { status: "other", text: typeof v === "string" ? v : JSON.stringify(v) };
 }
 
 function RunHeader({ runId, run, loading, missing }: { runId: string | undefined; run: RunDetail | undefined; loading: boolean; missing: boolean }) {
@@ -159,6 +145,8 @@ function ActionCall({ tool, args, status, result, addResult }: ToolCallMessagePa
 
 function PendingCard({ tool, args, streaming, addResult }: { tool: ActionToolName; args: Partial<ActionToolArgs>; streaming: boolean; addResult: (result: ActionToolResult) => void }) {
   const view = VIEWS[tool];
+  const { action } = ACTION_TOOLS[tool];
+  const accepts = ACTION_STATES[action];
   const runId = args.run_id;
   const { data: run, isLoading, error: runError } = useQuery({ queryKey: ["run", runId], queryFn: () => api.run(runId!), enabled: !!runId && !streaming });
   const [edited, setEdited] = useState<string | null>(null);
@@ -169,7 +157,7 @@ function PendingCard({ tool, args, streaming, addResult }: { tool: ActionToolNam
 
   const issue = run ? `issue #${run.issue.number}` : "the issue";
   const text = view.text ? (edited ?? args[view.text.arg] ?? "") : "";
-  const wrongState = run && !view.accepts.includes(run.state);
+  const wrongState = run && !accepts.includes(run.state);
   const blocked = streaming || !runId || (view.text?.required && !text.trim());
 
   /** Gives the call its one result: a second decision is dropped. */
@@ -185,7 +173,8 @@ function PendingCard({ tool, args, streaming, addResult }: { tool: ActionToolNam
     setDeciding(true);
     let response: RunActionResponse;
     try {
-      response = await view.execute(runId!, text);
+      const body = view.text && (view.text.required || text.trim()) ? { [view.text.arg]: text } : {};
+      response = await runAction(runId!, action, body);
     } catch (e) {
       // No decision reached the factory: the card stays, so the operator can try again.
       setDeciding(false);
@@ -228,7 +217,7 @@ function PendingCard({ tool, args, streaming, addResult }: { tool: ActionToolNam
         {wrongState && (
           <p className="flex items-start gap-1.5 text-amber-400">
             <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-            The run is in {run.state}; the factory takes this only in {view.accepts.join(" or ")}, so it will refuse.
+            The run is in {run.state}; the factory takes this only in {accepts.join(" or ")}, so it will refuse.
           </p>
         )}
         {error && (

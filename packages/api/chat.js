@@ -10,9 +10,20 @@ export const CHAT_AGENT = "factory";
 
 /** The read tools, which run on the server, in an in-process MCP server of this name. */
 export const READ_TOOL_SERVER = "factory";
-export const READ_TOOLS = ["list_runs", "get_run", "why_escalated"];
+/** The read tools' own names, without READ_TOOL_PREFIX. */
+export const READ_TOOL_NAMES = ["list_runs", "get_run", "why_escalated"];
 /** A read tool as a tool call names it: mcp__<server>__<tool>. */
 export const READ_TOOL_PREFIX = `mcp__${READ_TOOL_SERVER}__`;
+
+/**
+ * The states each operator action accepts a run in. The engine (apps/backend/src/engine.ts) refuses
+ * the action in any other state; the dashboard's card warns before the operator approves it there.
+ */
+export const ACTION_STATES = {
+  answer: ["NEEDS_INFO"],
+  approve: ["AWAIT_PLAN_APPROVAL"],
+  retry: ["ESCALATED", "REJECTED"],
+};
 
 /**
  * The action tools, which the browser declares and runs after the operator approves: each one's

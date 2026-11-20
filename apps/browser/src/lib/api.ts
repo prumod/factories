@@ -48,11 +48,11 @@ export const api = {
 /** The action's outcome, or the factory's refusal: 404 no such run, 409 wrong state, 400 a body it cannot take. */
 export type RunActionResponse = { ok: true; result: RunActionResult } | { ok: false; status: 400 | 404 | 409; error: string };
 
-/** Run an action; throws on anything but its outcome or a refusal (no session, a server error). */
-export async function runAction(id: string, action: "answer", body: AnswerRunRequest): Promise<RunActionResponse>;
-export async function runAction(id: string, action: "approve"): Promise<RunActionResponse>;
-export async function runAction(id: string, action: "retry", body: RetryRunRequest): Promise<RunActionResponse>;
-export async function runAction(id: string, action: RunAction, body: object = {}): Promise<RunActionResponse> {
+/**
+ * Run an action with its body (answer: AnswerRunRequest, retry: RetryRunRequest, approve: none);
+ * throws on anything but its outcome or a refusal (no session, a server error).
+ */
+export async function runAction(id: string, action: RunAction, body: Partial<AnswerRunRequest & RetryRunRequest> = {}): Promise<RunActionResponse> {
   const r = await fetch(`${DASHBOARD_API}/runs/${encodeURIComponent(id)}/${action}`, {
     method: "POST",
     credentials: "same-origin",

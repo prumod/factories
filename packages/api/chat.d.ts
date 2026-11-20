@@ -4,11 +4,13 @@ export declare const CHAT_AGENT: "factory";
 
 export declare const READ_TOOL_SERVER: "factory";
 export type ReadToolName = "list_runs" | "get_run" | "why_escalated";
-export declare const READ_TOOLS: readonly ReadToolName[];
+export declare const READ_TOOL_NAMES: readonly ReadToolName[];
 export declare const READ_TOOL_PREFIX: "mcp__factory__";
 
 /** An operator action on a run: POST /api/dashboard/runs/:id/<action>. */
 export type RunAction = "answer" | "approve" | "retry";
+/** The states each action accepts a run in. */
+export declare const ACTION_STATES: { readonly [A in RunAction]: readonly string[] };
 export type ActionToolName = "answer_run" | "approve_run" | "retry_run";
 
 /** An action tool's parameters as JSON Schema: an object of string properties. */

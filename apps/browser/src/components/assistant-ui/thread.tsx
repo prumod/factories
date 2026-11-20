@@ -51,7 +51,7 @@ function FactoryBadge({ factoryName, className }: { factoryName: string; classNa
 const STARTERS: { icon: LucideIcon; title: string; prompt: string }[] = [
   { icon: Inbox, title: "What needs me?", prompt: "What needs me?" },
   { icon: OctagonAlert, title: "Why did a run escalate?", prompt: "Why did the latest escalated run escalate?" },
-  { icon: Zap, title: "What ran today?", prompt: "Summarize the runs of the last 24 hours." },
+  { icon: Zap, title: "What ran lately?", prompt: "Summarize the ten newest runs." },
 ];
 
 function Welcome({ factoryName }: { factoryName: string }) {

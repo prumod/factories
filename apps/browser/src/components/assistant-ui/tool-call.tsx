@@ -1,12 +1,12 @@
 /**
- * The model's read-tool calls (@factory/api/chat READ_TOOLS: list_runs, get_run, why_escalated, run
+ * The model's read-tool calls (@factory/api/chat READ_TOOL_NAMES: list_runs, get_run, why_escalated, run
  * on the server) as one compact row each: what it looked at and what it found, with the runs it found
  * behind a disclosure and linked to their pages. Any other tool gets the same row with its raw input
  * and output.
  */
 import type { ToolCallMessagePartComponent, ToolCallMessagePartProps } from "@assistant-ui/react";
 import type { RunStateClass, RunSummary } from "@factory/api";
-import { READ_TOOL_PREFIX } from "@factory/api/chat";
+import { READ_TOOL_PREFIX, type RunAction } from "@factory/api/chat";
 import { Link } from "@tanstack/react-router";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { CircleAlert, FileSearch, ListFilter, LoaderCircle, SearchCheck, Wrench, type LucideIcon } from "lucide-react";
@@ -15,25 +15,15 @@ import type { ReactNode } from "react";
 import { Chevron } from "@/components/chevron";
 import { RunStateBadge } from "@/components/run-state";
 import { runPage } from "@/lib/paths";
+import { isRecord, parseToolResult } from "@/lib/tool-result";
 import { cn } from "@/lib/utils";
 
-type FoundRun = RunSummary & { needs?: string };
+/** A run as list_runs finds it: `needs` is what the operator would do (chat.ts listRuns). */
+type FoundRun = RunSummary & { needs?: RunAction };
 
-/** A tool's output: the read tools answer JSON text; a refusal comes back as `{error: true, content}`. */
-function parse(result: unknown): unknown {
-  if (typeof result !== "string") return result;
-  try {
-    return JSON.parse(result);
-  } catch {
-    return result;
-  }
-}
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-
-/** The refusal text of a failed call, or null. */
+/** The refusal text of a failed call, or null. A refusal comes back as `{error: true, content}`. */
 function refusal(result: unknown, isError: boolean | undefined): string | null {
-  const v = parse(result);
+  const v = parseToolResult(result);
   if (isRecord(v) && v.error === true) return typeof v.content === "string" ? v.content : JSON.stringify(v.content);
   if (isError) return typeof v === "string" ? v : JSON.stringify(v);
   return null;
@@ -47,8 +37,6 @@ function runRef(args: Record<string, unknown>): string {
   return "a run";
 }
 
-const NEEDS: Record<string, string> = { answer: "to answer", approve: "to approve", retry: "to retry" };
-
 function RunLine({ run }: { run: FoundRun }) {
   return (
     <li className="flex min-w-0 items-center gap-2.5 py-1">
@@ -56,7 +44,7 @@ function RunLine({ run }: { run: FoundRun }) {
       <Link {...runPage(run.id)} className="min-w-0 truncate hover:underline">
         <span className="text-muted-foreground">#{run.issue.number}</span> {run.issue.title}
       </Link>
-      {run.needs && <span className="ml-auto shrink-0 text-xs text-amber-400">{NEEDS[run.needs] ?? run.needs}</span>}
+      {run.needs && <span className="ml-auto shrink-0 text-xs text-amber-400">to {run.needs}</span>}
     </li>
   );
 }
@@ -73,7 +61,7 @@ interface Described {
 }
 
 function describe(tool: string, args: Record<string, unknown>, result: unknown): Described | null {
-  const v = parse(result);
+  const v = parseToolResult(result);
   switch (tool) {
     case "list_runs": {
       const runs = isRecord(v) && Array.isArray(v.runs) ? (v.runs as FoundRun[]) : null;
@@ -172,7 +160,7 @@ function viewOf({ toolName, args, result, isError, status }: ToolCallMessagePart
     details: (
       <div className="space-y-2">
         <Raw label="Input" value={args} />
-        {result !== undefined && <Raw label="Output" value={parse(result)} />}
+        {result !== undefined && <Raw label="Output" value={parseToolResult(result)} />}
       </div>
     ),
   };

@@ -9,7 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import { READ_TOOLS, readTools } from "../src/chat.js";
+import { READ_TOOL_CALL_NAMES, readTools } from "../src/chat.js";
 import type { DashboardDb } from "../src/dashboard.js";
 import { runViews } from "../src/run-views.js";
 import type { Run, RunState, Step } from "../src/db.js";
@@ -115,7 +115,7 @@ async function call(name: string, args: Record<string, unknown> = {}): Promise<{
 test("the model gets three read tools, and the chat pre-approves exactly them", async () => {
   const { tools } = await client.listTools();
   expect(tools.map((t) => t.name).sort()).toEqual(["get_run", "list_runs", "why_escalated"]);
-  expect([...READ_TOOLS].sort()).toEqual(["mcp__factory__get_run", "mcp__factory__list_runs", "mcp__factory__why_escalated"]);
+  expect([...READ_TOOL_CALL_NAMES].sort()).toEqual(["mcp__factory__get_run", "mcp__factory__list_runs", "mcp__factory__why_escalated"]);
 });
 
 describe("list_runs", () => {

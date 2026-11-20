@@ -193,7 +193,10 @@ test("Stop ends a streaming reply, and the next message works", async ({ page })
 
   await ask(page, "A long answer, please");
   await expect(page.getByText("Line 2 of a long answer")).toBeVisible();
+  // The browser tells the server to stop: the fake agent also stops when the stream closes, so only the request shows it.
+  const stop = page.waitForRequest((r) => r.method() === "POST" && /\/api\/dashboard\/chat\/agent\/[^/]+\/stop\/[^/]+$/.test(new URL(r.url()).pathname));
   await page.getByRole("button", { name: "Stop" }).click();
+  await stop;
 
   await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
