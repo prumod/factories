@@ -19,6 +19,7 @@ import { Ready, serve as serveApi } from "./api.js";
 import * as config from "./config.js";
 import type { Config } from "./config.js";
 import type { EngineCtx, SandboxClient, StepCtx, StepWorkOrders } from "./ctx.js";
+import { chatServices } from "./chat.js";
 import { dashboardFromDeployment, serveDashboard, type DashboardServices, type DashboardSettings } from "./dashboard.js";
 import { PgDb, type Db } from "./db.js";
 import { Engine } from "./engine.js";
@@ -180,7 +181,11 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     let dashboardServer: Pick<Server, "close"> | null = null;
     try {
       if ("missing" in dashboard) log.warning(`dashboard off: missing ${dashboard.missing.join(", ")}`);
-      else dashboardServer = await svc.dashboardServer(dashboard, { db, actions: engine });
+      else {
+        const chat = chatServices(cfg, dashboard, db);
+        if ("missing" in chat) log.warning(`dashboard chat off: missing ${chat.missing.join(", ")}`);
+        dashboardServer = await svc.dashboardServer(dashboard, { db, actions: engine, ...("missing" in chat ? {} : { chat }) });
+      }
       log.info(`factory ${cfg.version} for ${cfg.targetRepo} (issue_assigned automations: ${triggers.map(([n, , l]) => `${n} labels [${l.join(", ")}]`).join(", ")})`);
       await sp.bootstrap();
       await engine.recover();

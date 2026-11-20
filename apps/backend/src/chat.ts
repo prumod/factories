@@ -13,12 +13,19 @@
  * the same way. Actions that change a run (answer, approve, retry) are not here: they are frontend
  * tools the chat declares, and run only after the operator approves them in the browser.
  */
+import type { AbstractAgent } from "@ag-ui/client";
 import { ClaudeAgentAdapter, type SessionBindingStore } from "@ag-ui/claude-agent-sdk";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance, type Query } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentTry, RunDetail, RunSummary } from "@factory/api";
 import { z } from "zod";
 
-import { CHAT_AGENT, type RunViews } from "./dashboard.js";
+import { chatHistory, sessionBindings } from "./chat-store.js";
+import { DATA_DIR, type Config } from "./config.js";
+import { CHAT_AGENT, runViews, type ChatServices, type DashboardSettings, type RunViews } from "./dashboard.js";
+import type { Db } from "./db.js";
 import { getLogger } from "./log.js";
 
 const log = getLogger("factory.chat");
@@ -224,4 +231,40 @@ export function chatAgent(settings: ChatAgentSettings, views: RunViews, bindings
       },
     },
   });
+}
+
+/**
+ * The chat agent's settings from the definition and the deployment, or the names of the missing ones.
+ *   CLAUDE_CODE_OAUTH_TOKEN          the subscription token (required)
+ *   FACTORY_CHAT_CLAUDE_CONFIG_DIR   the chat's own CLAUDE_CONFIG_DIR; default <FACTORY_DATA_DIR>/chat/claude
+ */
+export function chatFromDeployment(cfg: Pick<Config, "defaultModel" | "chatPrompt">, env: NodeJS.ProcessEnv): ChatAgentSettings | { missing: string[] } {
+  const oauthToken = env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
+  if (!oauthToken) return { missing: ["CLAUDE_CODE_OAUTH_TOKEN"] };
+  return {
+    model: cfg.defaultModel,
+    systemPrompt: cfg.chatPrompt(),
+    oauthToken,
+    claudeConfigDir: env.FACTORY_CHAT_CLAUDE_CONFIG_DIR || join(env.FACTORY_DATA_DIR ?? DATA_DIR, "chat", "claude"),
+  };
+}
+
+/**
+ * The dashboard's chat on the factory's database: the history, and the agent with its paused
+ * approvals. Creates the chat's CLAUDE_CONFIG_DIR and sets process.env.CLAUDE_CONFIG_DIR to it, which
+ * the Agent SDK reads in this process when it resumes a session. Nothing else in this process runs
+ * Claude Code: agent steps run in sandboxes with their own environment.
+ */
+export function chatServices(cfg: Pick<Config, "defaultModel" | "chatPrompt">, dashboard: DashboardSettings, db: Db, env: NodeJS.ProcessEnv = process.env): ChatServices | { missing: string[] } {
+  const settings = chatFromDeployment(cfg, env);
+  if ("missing" in settings) return settings;
+  mkdirSync(settings.claudeConfigDir, { recursive: true });
+  env.CLAUDE_CONFIG_DIR = settings.claudeConfigDir;
+  return {
+    history: chatHistory(db, dashboard.redactor),
+    // The adapter ships CommonJS typings (no `exports`), so its AbstractAgent is @ag-ui/client's
+    // CommonJS declaration and the runtime's is the ESM one: the same class to TypeScript's eyes
+    // only through this cast. The runtime calls agents by their methods, not by instanceof.
+    agent: chatAgent(settings, runViews(dashboard, db), sessionBindings(db, dashboard.redactor)) as unknown as AbstractAgent,
+  };
 }

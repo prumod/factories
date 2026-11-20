@@ -149,7 +149,7 @@ The App's permissions reach only the repos it is installed on. The key stays in 
 
 ### Dashboard (optional)
 
-The `factory` service also serves a read-only web dashboard (`apps/browser`, built into the image) on its
+The `factory` service also serves a web dashboard (`apps/browser`, built into the image) on its
 own listener (port 8081 in the container), published on the host at `127.0.0.1:8780` (`FACTORY_DASHBOARD_PORT`).
 That port serves only the dashboard: the step API that SuperPlane calls and the health check stay on port
 8080, which is reachable only on the compose network, so a tunnel to the dashboard's port exposes nothing else.
@@ -186,6 +186,16 @@ secrets volume and restart: `init` makes a new one.
 
 The session cookie is `Secure`, so browsers send it only over HTTPS (or to `localhost`). Put the dashboard
 behind HTTPS (the Cloudflare Tunnel below) and use that address as `FACTORY_PUBLIC_URL`.
+
+The dashboard's chat (`/api/dashboard/chat`, issue #48) runs Claude in the `factory` service through the
+Claude Agent SDK, on `CLAUDE_CODE_OAUTH_TOKEN` and the definition's `agentDefaults.model`; its system prompt is
+`config/prompts/chat.tsx`. It has no Claude Code built-in tools: it reads runs through its own read tools, and
+an action that changes a run (answer, approve, retry) runs only after the operator approves it in the chat.
+Without `CLAUDE_CODE_OAUTH_TOKEN` the chat stays off and the `factory` log says so. Its Claude Code keeps
+session transcripts in its own `CLAUDE_CONFIG_DIR`: `FACTORY_CHAT_CLAUDE_CONFIG_DIR`, by default
+`$FACTORY_DATA_DIR/chat/claude`, which compose keeps in the data directory, so a paused approval survives a
+restart. The chat's history and paused approvals are in Postgres. CopilotKit's telemetry is off
+(`COPILOTKIT_TELEMETRY_DISABLED=true`).
 
 ### Expose the dashboard: Cloudflare Tunnel and Access
 
@@ -303,7 +313,7 @@ never reachable without it.
 - Claude receives `CLAUDE_CODE_OAUTH_TOKEN` only in the environment of the one command that runs it. `ANTHROPIC_API_KEY` is unset; the factory refuses to start if it is set.
 - Sandboxes run as uid 1000 and reach only the core hosts in `config/policies/egress.yaml` and their runner's `egress` hosts. Each sandbox is destroyed after its step.
 - The dashboard is reached only through the Cloudflare Tunnel to `127.0.0.1:8780`, behind Cloudflare Access that allows one email. The step API (port 8080) is never published.
-- The dashboard is read-only. Every dashboard page and API request needs a session: a cookie signed with a deployment secret, `HttpOnly`, `Secure` and `SameSite`, issued only to `FACTORY_DASHBOARD_LOGIN`. Sign-in checks the OAuth `state`, returns only to paths on the dashboard, and keeps no GitHub user token. The App's client secret and the session secret never reach the browser or the logs.
+- The dashboard changes runs only through the operator actions (answer, approve, retry: `POST /api/dashboard/runs/:id/…`), which the chat calls after the operator approves them. Every dashboard page and API request needs a session: a cookie signed with a deployment secret, `HttpOnly`, `Secure` and `SameSite`, issued only to `FACTORY_DASHBOARD_LOGIN`. Sign-in checks the OAuth `state`, returns only to paths on the dashboard, and keeps no GitHub user token. The App's client secret and the session secret never reach the browser or the logs.
 - Docker publishes each sandbox's ports (its command API among them) only on the Docker host gateway address, never on the host's other interfaces (`deploy/opensandbox-start.sh`). Other containers on the host can still reach that address.
 
 ## Verify

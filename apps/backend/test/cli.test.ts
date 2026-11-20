@@ -1,5 +1,5 @@
 /** The command line (src/cli.ts): argument handling and the wiring of `serve`, with fakes for every outside service. */
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormatsModule, { type FormatsPlugin } from "ajv-formats";
@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { load, type Config } from "../src/config.js";
 import type { CommandResult, CreateSandbox, RunOptions } from "../src/ctx.js";
-import type { DashboardSettings } from "../src/dashboard.js";
+import { FactoryChatAgent } from "../src/chat.js";
+import type { DashboardServices, DashboardSettings } from "../src/dashboard.js";
 import { cmdRunRecord, cmdSandboxExec, cmdServe, main, parseArgs, shellJoin, shellQuote, UsageError, type Io, type Services } from "../src/cli.js";
 import { FakeGitHub, FakeSuperPlane, LocalSandboxes, MemDb, tmp } from "./fakes.js";
 import { ROOT } from "./helpers.js";
@@ -50,7 +51,17 @@ function captureIo(): Io & { out_: string[]; err_: string[] } {
 }
 
 const saved: Dict = {};
-const KEYS = ["ANTHROPIC_API_KEY", "FACTORY_SLACK_WEBHOOK_URL", "FACTORY_SECRETS_DIR", "GIT_AUTHOR_NAME", "GIT_COMMITTER_EMAIL"];
+const KEYS = [
+  "ANTHROPIC_API_KEY",
+  "FACTORY_SLACK_WEBHOOK_URL",
+  "FACTORY_SECRETS_DIR",
+  "GIT_AUTHOR_NAME",
+  "GIT_COMMITTER_EMAIL",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDE_CONFIG_DIR",
+  "FACTORY_CHAT_CLAUDE_CONFIG_DIR",
+  "COPILOTKIT_TELEMETRY_DISABLED",
+];
 let secrets: string;
 beforeEach(() => {
   for (const k of KEYS) saved[k] = process.env[k];
@@ -218,6 +229,42 @@ describe("serve", () => {
     await cmdServe(svc, abort.signal);
     expect(started).toEqual([settings]);
     expect(order).toEqual(["api", "dashboard", "bootstrap", "recover", "dashboard closed", "api closed"]);
+  });
+
+  /** Serve once with the dashboard on; the services the dashboard got. */
+  async function servedDashboard(): Promise<DashboardServices> {
+    const abort = new AbortController();
+    abort.abort();
+    const { svc } = services({ order: [], db: new CliDb(), abort });
+    const got: DashboardServices[] = [];
+    svc.dashboard = () => ({ factoryName: "f", redactor: { text: (t: string) => t } }) as DashboardSettings;
+    svc.dashboardServer = async (_s, served) => {
+      got.push(served);
+      return { close: () => undefined } as any;
+    };
+    await cmdServe(svc, abort.signal);
+    return got[0]!;
+  }
+
+  test("the dashboard gets the engine's operator actions and the chat, which runs in its own Claude config dir", async () => {
+    const dir = join(tmp("factory-chat-"), "claude");
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-x";
+    process.env.FACTORY_CHAT_CLAUDE_CONFIG_DIR = dir;
+    const served = await servedDashboard();
+    expect(typeof served.actions.approveRun).toBe("function");
+    expect(served.chat?.agent).toBeInstanceOf(FactoryChatAgent);
+    expect(typeof served.chat?.history.load).toBe("function");
+    // Created, and set for the Agent SDK's in-process session reads.
+    expect(existsSync(dir)).toBe(true);
+    expect(process.env.CLAUDE_CONFIG_DIR).toBe(dir);
+  });
+
+  test("without the subscription token the dashboard runs without the chat", async () => {
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    process.env.FACTORY_CHAT_CLAUDE_CONFIG_DIR = join(tmp("factory-chat-"), "claude");
+    const served = await servedDashboard();
+    expect(served.chat).toBeUndefined();
+    expect(typeof served.actions.retryRun).toBe("function");
   });
 
   test("a Slack webhook turns the notifier on", async () => {

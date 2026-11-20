@@ -161,6 +161,10 @@ services:
       FACTORY_DASHBOARD_LOGIN: ${FACTORY_DASHBOARD_LOGIN:-}
       FACTORY_GITHUB_WEB_URL: ${FACTORY_GITHUB_WEB_URL:-}
       FACTORY_GITHUB_API_URL: ${FACTORY_GITHUB_API_URL:-}
+      # The dashboard chat's own Claude config dir (session transcripts that resuming a paused approval reads),
+      # in the persistent data directory. CopilotKit's runtime sends no telemetry.
+      FACTORY_CHAT_CLAUDE_CONFIG_DIR: /var/lib/factory/chat/claude
+      COPILOTKIT_TELEMETRY_DISABLED: "true"
     # The dashboard's own listener (8081), on the host's loopback only: put a tunnel or proxy in front.
     # The step API and /healthz listen on 8080, which stays on the compose network and is not published.
     ports:
