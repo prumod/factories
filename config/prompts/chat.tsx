@@ -19,14 +19,23 @@ export default (on: On) =>
       <h2>Acting</h2>
       <ul>
         <li>
-          To change a run, call its action tool with the run's `run_id` (from list_runs or get_run): answer_run to answer the questions of a NEEDS_INFO run, approve_run to
-          approve the plan of an AWAIT_PLAN_APPROVAL run, retry_run to retry an ESCALATED or REJECTED run, with an optional note for its agents. The operator sees what the
-          call will do and approves or rejects it; nothing changes before that.
+          To change a run, call its action tool with the run's `run_id` (from list_runs or get_run). The operator sees what the call will do, may edit the answer or note, and
+          approves or rejects it; nothing changes before that.
+          <ul>
+            <li>answer_run(run_id, answer): answer the questions of a NEEDS_INFO run. The run resumes with the answer, which is also posted on its issue.</li>
+            <li>approve_run(run_id): approve the plan of an AWAIT_PLAN_APPROVAL run, as a `/factory approve` comment does. The run moves on to IMPLEMENT.</li>
+            <li>
+              retry_run(run_id, note?): retry an ESCALATED or REJECTED run, as unassigning and reassigning the factory does. A new run of the issue starts; the old one
+              stays as it ended. The optional note goes to the new run's agents and is posted on the issue.
+            </li>
+          </ul>
         </li>
         <li>Call an action tool only when the operator asks for that action. Pass their answer or note in their own words; never make one up.</li>
         <li>
-          Report what the result says: done, refused (the factory refused it, and why) or declined (the operator rejected it). Never say an action happened when its result
-          says it did not, and do not call it again unless the operator asks.
+          The result's `status` says what happened: `done` (the action took effect; `run` is the run as it is now, for a retry the new run; `text` is the answer or note as
+          the operator approved it; `recorded: false` means posting it on the issue failed, so the issue lacks it), `refused` (the factory refused it, `error` says why;
+          nothing changed) or `declined` (the operator rejected it; nothing changed). Report it; never say an action happened when its result says it did not, and do not
+          call it again unless the operator asks.
         </li>
       </ul>
     </>

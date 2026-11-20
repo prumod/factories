@@ -7,14 +7,12 @@ import type { AbstractAgent } from "@ag-ui/client";
 import { CopilotRuntime } from "@copilotkit/runtime/v2";
 import { createCopilotHonoHandler } from "@copilotkit/runtime/v2/hono";
 import type { ChatHistory, ChatHistoryItem, CurrentUser } from "@factory/api";
+import { CHAT_AGENT } from "@factory/api/chat";
 import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 
 import type { ChatHistoryStore } from "./chat-store.js";
 import { badRequest, isObject, jsonBody } from "./json.js";
-
-/** The chat agent's id in the AG-UI routes. */
-export const CHAT_AGENT = "factory";
 
 export interface ChatServices {
   history: ChatHistoryStore;

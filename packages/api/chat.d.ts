@@ -1,0 +1,45 @@
+/** Types of chat.js: the dashboard chat's tool contract. */
+
+export declare const CHAT_AGENT: "factory";
+
+export declare const READ_TOOL_SERVER: "factory";
+export type ReadToolName = "list_runs" | "get_run" | "why_escalated";
+export declare const READ_TOOLS: readonly ReadToolName[];
+export declare const READ_TOOL_PREFIX: "mcp__factory__";
+
+/** An operator action on a run: POST /api/dashboard/runs/:id/<action>. */
+export type RunAction = "answer" | "approve" | "retry";
+export type ActionToolName = "answer_run" | "approve_run" | "retry_run";
+
+/** An action tool's parameters as JSON Schema: an object of string properties. */
+export interface ActionToolParameters {
+  type: "object";
+  properties: { [name: string]: { type: "string" } };
+  required: string[];
+}
+
+export declare const ACTION_TOOLS: {
+  readonly answer_run: { readonly action: "answer"; readonly parameters: ActionToolParameters };
+  readonly approve_run: { readonly action: "approve"; readonly parameters: ActionToolParameters };
+  readonly retry_run: { readonly action: "retry"; readonly parameters: ActionToolParameters };
+};
+
+/** What the model passes to an action tool. */
+export interface ActionToolArgs {
+  run_id: string;
+  /** answer_run: the answer to the run's questions. */
+  answer?: string;
+  /** retry_run: an optional note for the new run's agents. */
+  note?: string;
+}
+
+/**
+ * An action tool's result, as the model receives it (JSON): the action was done (with the run as it
+ * is now; for a retry, the new run), the factory refused it (nothing changed), or the operator
+ * rejected it (nothing changed). `text` is the answer or note as the operator approved it;
+ * `recorded: false` says posting it on the issue failed.
+ */
+export type ActionToolResult =
+  | { status: "done"; run: { id: string; state: string; issue: number; page: string }; text?: string; recorded?: boolean }
+  | { status: "refused"; error: string }
+  | { status: "declined" };

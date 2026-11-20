@@ -14,8 +14,9 @@ import { cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, symlinkSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { CHAT_AGENT } from "@factory/api/chat";
+
 import { serve } from "../../src/api.js";
-import { CHAT_AGENT } from "../../src/chat-routes.js";
 import { chatHistory } from "../../src/chat-store.js";
 import { cmdServe, type Services } from "../../src/cli.js";
 import { load } from "../../src/config.js";

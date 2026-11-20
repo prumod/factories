@@ -12,19 +12,39 @@
  *   "approve"           approve_run for the newest AWAIT_PLAN_APPROVAL run
  *   "answer"            answer_run for the newest NEEDS_INFO run, with the text after "answer:"
  *   "retry"             retry_run for the newest ESCALATED or REJECTED run, with a note
+ *                       (several of these: one call each, in this order, in one reply)
  *   anything else       a short reply
- * After an action tool's result it reports the result's `message`.
+ * After action tools' results it reports each one. An action tool the browser did not offer
+ * (input.tools) fails the reply.
  */
 import { AbstractAgent, EventType, type BaseEvent, type Message, type RunAgentInput } from "@ag-ui/client";
 import { randomUUID } from "node:crypto";
+import type { RunSummary } from "@factory/api";
+import { ACTION_TOOLS, READ_TOOL_PREFIX, type ActionToolArgs, type ActionToolName, type ActionToolResult, type ReadToolName } from "@factory/api/chat";
 import { Observable } from "rxjs";
 
+import { listRuns } from "../../src/chat.js";
 import type { RunViews } from "../../src/run-views.js";
 
-/** How the real read tools are named in a tool call (chat.ts READ_TOOLS). */
-const READ = (tool: string) => `mcp__factory__${tool}`;
-/** What the operator does for a run in each waiting state (chat.ts NEEDS). */
-const NEEDS: Record<string, string> = { NEEDS_INFO: "answer", AWAIT_PLAN_APPROVAL: "approve", ESCALATED: "retry" };
+/** What the fake says of a done action, by tool. */
+const DONE: Record<ActionToolName, (issue: number) => string> = {
+  answer_run: (n) => `Answered the questions of #${n}.`,
+  approve_run: (n) => `Approved the plan of #${n}.`,
+  retry_run: (n) => `Retried #${n}.`,
+};
+
+/** The model's report of one action result. */
+function report(tool: ActionToolName, content: string): string {
+  let result: ActionToolResult;
+  try {
+    result = JSON.parse(content) as ActionToolResult;
+  } catch {
+    return content;
+  }
+  if (result.status === "declined") return "Understood: I left the run as it is.";
+  if (result.status === "refused") return `The factory refused: ${result.error}.`;
+  return `${DONE[tool](result.run.issue)} It is now in ${result.run.state}.`;
+}
 
 const MARKDOWN = `## Runs this week
 
@@ -96,6 +116,8 @@ export function fakeChatAgent(views: RunViews, agentId: string): AbstractAgent {
           textOpen = false;
         };
         const call = async (name: string, args: Record<string, unknown>, result?: unknown) => {
+          // An action tool runs in the browser: the browser must have offered it, as the real agent needs it.
+          if (result === undefined && !input.tools.some((t) => t.name === name)) throw new Error(`the browser did not offer the tool ${name}`);
           endText();
           const toolCallId = `toolu_${randomUUID().replaceAll("-", "").slice(0, 20)}`;
           emit({ type: EventType.TOOL_CALL_START, toolCallId, toolCallName: name, parentMessageId: messageId });
@@ -108,19 +130,32 @@ export function fakeChatAgent(views: RunViews, agentId: string): AbstractAgent {
           await sleep(400);
           emit({ type: EventType.TOOL_CALL_RESULT, messageId: `${toolCallId}-result`, toolCallId, content: typeof result === "string" ? result : JSON.stringify(result), role: "tool" });
         };
+        const read = (tool: ReadToolName, args: Record<string, unknown>, result: unknown) => call(`${READ_TOOL_PREFIX}${tool}`, args, result);
+        const act = (tool: ActionToolName, args: ActionToolArgs) => call(tool, { ...args });
         const newest = async (states: string[]) => (await views.runs()).find((r) => states.includes(r.state));
         const page = (id: string) => `/runs/${id}`;
+        /** The run an action is for, read first as the real model does; null when no run is in `states`. */
+        const target = async (states: string[]): Promise<RunSummary | null> => {
+          const run = await newest(states);
+          if (!run) return null;
+          await read("get_run", { issue: run.issue.number }, { ...run, page: page(run.id) });
+          return run;
+        };
 
         const script = async () => {
-          const last = input.messages.at(-1);
-          if (last?.role === "tool") {
-            let outcome: { status?: string; message?: string } = {};
-            try {
-              outcome = JSON.parse(text(last));
-            } catch {
-              // a result that is not ours: report it as it is
+          // The results of the last reply's tool calls: report each action call's.
+          const results = [];
+          for (const m of [...input.messages].reverse()) {
+            if (m.role !== "tool") break;
+            results.unshift(m);
+          }
+          if (results.length > 0) {
+            const calls = input.messages.flatMap((m) => (m.role === "assistant" ? (m.toolCalls ?? []) : []));
+            for (const r of results) {
+              const tool = calls.find((c) => c.id === r.toolCallId)?.function.name;
+              // The read tools' results came with the reply; only the action calls' are new.
+              if (tool && Object.hasOwn(ACTION_TOOLS, tool)) await say(`${report(tool as ActionToolName, text(r))}\n\n`);
             }
-            await say(outcome.status === "declined" ? "Understood: I left the run as it is." : (outcome.message ?? text(last)));
             return;
           }
           const asked = text([...input.messages].reverse().find((m) => m.role === "user"));
@@ -131,8 +166,8 @@ export function fakeChatAgent(views: RunViews, agentId: string): AbstractAgent {
             return;
           }
           if (ask.includes("needs me")) {
-            const runs = (await views.runs()).filter((r) => NEEDS[r.state]).map((r) => ({ ...r, page: page(r.id), needs: NEEDS[r.state] }));
-            await call(READ("list_runs"), { needs_me: true }, { runs });
+            const runs = listRuns(await views.runs(), true);
+            await read("list_runs", { needs_me: true }, { runs });
             if (runs.length === 0) return say("Nothing waits for you right now.");
             await say(`${runs.length === 1 ? "One run needs" : `${runs.length} runs need`} you:\n\n`);
             for (const r of runs) await say(`- [#${r.issue.number} ${r.issue.title}](${r.page}) waits in ${r.state}: ${r.needs} it.\n`);
@@ -142,25 +177,26 @@ export function fakeChatAgent(views: RunViews, agentId: string): AbstractAgent {
             const run = await newest(["ESCALATED"]);
             if (!run) return say("No run is escalated.");
             const detail = await views.run(run.id);
-            await call(READ("why_escalated"), { issue: run.issue.number }, { run: { ...run, page: page(run.id) }, end: detail?.end ?? null, history: [], problems: [{ state: "VERIFY", result: "rejected" }] });
+            await read("why_escalated", { issue: run.issue.number }, { run: { ...run, page: page(run.id) }, end: detail?.end ?? null, history: [], problems: [{ state: "VERIFY", result: "rejected" }] });
             return say(
               `[#${run.issue.number} ${run.issue.title}](${page(run.id)}) escalated in **VERIFY**: the reviewer rejected the change twice.\n\n` +
                 `- ${detail?.end?.reason ?? "The fix attempts ran out."}\n- The last verdict said the new test does not cover the empty input.\n\nRetry it with a note for the agents if the fix is clear.`,
             );
           }
-          const act = async (tool: string, states: string[], args: (id: string) => Record<string, unknown>) => {
-            const run = await newest(states);
-            if (!run) return say(`No run is in ${states.join(" or ")}.`);
+          const note = "The reviewer wants a test for the empty input.";
+          const wanted: [ActionToolName, string[], Omit<ActionToolArgs, "run_id">][] = [];
+          if (ask.includes("approve")) wanted.push(["approve_run", ["AWAIT_PLAN_APPROVAL"], {}]);
+          if (ask.includes("answer")) wanted.push(["answer_run", ["NEEDS_INFO"], { answer: asked.split(/answer:/i)[1]?.trim() || "Use the v2 endpoint; the v1 one is deprecated." }]);
+          if (ask.includes("retry")) wanted.push(["retry_run", ["ESCALATED", "REJECTED"], { note }]);
+          if (wanted.length > 0) {
             await say(`I'll ask you first.`);
-            await call(READ("get_run"), { issue: run.issue.number }, { ...run, page: page(run.id) });
-            await call(tool, { run_id: run.id, ...args(run.id) });
-          };
-          if (ask.includes("approve")) return act("approve_run", ["AWAIT_PLAN_APPROVAL"], () => ({}));
-          if (ask.includes("answer")) {
-            const answer = asked.split(/answer:/i)[1]?.trim() || "Use the v2 endpoint; the v1 one is deprecated.";
-            return act("answer_run", ["NEEDS_INFO"], () => ({ answer }));
+            for (const [tool, states, args] of wanted) {
+              const run = await target(states);
+              if (!run) await say(`No run is in ${states.join(" or ")}.`);
+              else await act(tool, { run_id: run.id, ...args });
+            }
+            return;
           }
-          if (ask.includes("retry")) return act("retry_run", ["ESCALATED", "REJECTED"], () => ({ note: "The reviewer wants a test for the empty input." }));
           return say("I am the E2E suite's stand-in for the chat model. Ask me what needs you, or to approve, answer or retry a run.");
         };
 

@@ -21,11 +21,12 @@ import { join } from "node:path";
 
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance, type Query } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentTry, RunDetail, RunSummary } from "@factory/api";
+import { CHAT_AGENT, READ_TOOL_PREFIX, READ_TOOL_SERVER, READ_TOOLS as READ_TOOL_NAMES, type ReadToolName } from "@factory/api/chat";
 import { concatMap, type Observable } from "rxjs";
 import { z } from "zod";
 
 import { chatHistory, sessionBindings, type ChatSessionBindings } from "./chat-store.js";
-import { CHAT_AGENT, type ChatServices } from "./chat-routes.js";
+import type { ChatServices } from "./chat-routes.js";
 import type { Config } from "./config.js";
 import type { TextRedactor } from "./ctx.js";
 import type { Db } from "./db.js";
@@ -35,11 +36,8 @@ import { runViews, type RunViews, type RunViewSettings } from "./run-views.js";
 
 const log = getLogger("factory.chat");
 
-/** The MCP server's name: the model sees its tools as mcp__factory__<tool>. */
-const SERVER = "factory";
-const TOOL_NAMES = ["list_runs", "get_run", "why_escalated"] as const;
 /** The read tools as the agent's allowedTools name them: pre-approved, so they run without asking. */
-export const READ_TOOLS: readonly string[] = TOOL_NAMES.map((name) => `mcp__${SERVER}__${name}`);
+export const READ_TOOLS: readonly string[] = READ_TOOL_NAMES.map((name) => `${READ_TOOL_PREFIX}${name}`);
 
 /** The run's page in the dashboard: the chat renders it as a link. */
 const runPageUrl = (id: string) => `/runs/${id}`;
@@ -52,6 +50,17 @@ const runPageUrl = (id: string) => `/runs/${id}`;
 const NEEDS: Record<string, RunAction> = Object.fromEntries(
   (Object.keys(ACTION_STATES) as RunAction[]).flatMap((action) => ACTION_STATES[action].filter((state) => state !== "REJECTED").map((state) => [state, action])),
 );
+
+/**
+ * What list_runs answers: every run, newest first, or with `needsMe` only the latest run of each
+ * issue that waits for the operator. `needs` names what the operator would do, on the latest runs.
+ */
+export function listRuns(runs: RunSummary[], needsMe: boolean): (RunSummary & { page: string; needs?: RunAction })[] {
+  const seen = new Set<string>();
+  const latest = runs.filter((r) => !seen.has(r.issue.ref) && seen.add(r.issue.ref));
+  const listed = needsMe ? latest.filter((r) => NEEDS[r.state]) : runs;
+  return listed.map((r) => ({ ...r, page: runPageUrl(r.id), ...(NEEDS[r.state] && latest.includes(r) ? { needs: NEEDS[r.state] } : {}) }));
+}
 
 /** Tries that did not succeed: what an explanation of a run's end is built from. */
 const PROBLEM_RESULTS: readonly AgentTry["result"][] = ["failed", "rejected", "interrupted"];
@@ -127,26 +136,20 @@ async function explainRun(views: RunViews, run: RunDetail) {
 export function readTools(views: RunViews): McpSdkServerConfigWithInstance {
   const readOnly = { annotations: { readOnlyHint: true } };
   return createSdkMcpServer({
-    name: SERVER,
+    name: READ_TOOL_SERVER,
     version: "1.0.0",
     tools: [
       tool(
-        "list_runs",
+        "list_runs" satisfies ReadToolName,
         "List the factory's runs, newest first, each with its dashboard page. With needs_me, only the runs that wait for the operator: " +
           "NEEDS_INFO (questions to answer), AWAIT_PLAN_APPROVAL (a plan to approve) and ESCALATED (to retry; only when no newer run of the issue replaced it). " +
           "`needs` names what the operator would do.",
         { needs_me: z.boolean().optional().describe("Only the runs that wait for the operator.") },
-        async ({ needs_me }) => {
-          const runs = await views.runs();
-          const seen = new Set<string>();
-          const latest = runs.filter((r) => !seen.has(r.issue.ref) && seen.add(r.issue.ref));
-          const listed = needs_me ? latest.filter((r) => NEEDS[r.state]) : runs;
-          return json({ runs: listed.map((r) => ({ ...r, page: runPageUrl(r.id), ...(NEEDS[r.state] && latest.includes(r) ? { needs: NEEDS[r.state] } : {}) })) });
-        },
+        async ({ needs_me }) => json({ runs: listRuns(await views.runs(), needs_me === true) }),
         readOnly,
       ),
       tool(
-        "get_run",
+        "get_run" satisfies ReadToolName,
         "One run's details, as its dashboard page shows them: its state, issue, PR, branch, how it ended, and its timeline of phases with each agent try's status, outcome and error. " +
           "Name the run by exactly one of run_id, issue (its latest run) or pr.",
         RUN_REF,
@@ -157,7 +160,7 @@ export function readTools(views: RunViews): McpSdkServerConfigWithInstance {
         readOnly,
       ),
       tool(
-        "why_escalated",
+        "why_escalated" satisfies ReadToolName,
         "Why a run ended ESCALATED or REJECTED, or why it is stuck: its state history with the engine's reasons, and every agent try that did not succeed, " +
           "with its error, its outcome (a verifier's verdict), its failed tool calls and how its transcript ends: the agent's final message when it finished (finished: true), " +
           "or, for a try that was killed or timed out, the last things it said, the tool calls it made and the tool errors it got. Name the run by exactly one of run_id, issue or pr.",
@@ -282,7 +285,7 @@ export function chatAgent(settings: ChatAgentSettings, views: RunViews, bindings
       // A fresh read-tools server per run: one MCP server serves one connection.
       resolveProfile: async (profile) => {
         if (profile !== PROFILE) throw new Error(`unknown chat profile ${profile}`);
-        return { mcpServers: { [SERVER]: readTools(views) } };
+        return { mcpServers: { [READ_TOOL_SERVER]: readTools(views) } };
       },
     },
   }, redactor);
