@@ -170,7 +170,7 @@ export function signedInScreens({ runId }: Fixture): Screen[] {
     {
       name: "agents",
       open: async (page) => {
-        await page.goto("/agents");
+        await page.goto("/factories/e2e-factory/agents");
         await heading(page, "Agents");
         await expect(page.getByRole("link", { name: /implementer/ })).toBeVisible();
       },
@@ -178,14 +178,14 @@ export function signedInScreens({ runId }: Fixture): Screen[] {
     {
       name: "agent-settings",
       open: async (page) => {
-        await page.goto("/agents/implementer");
+        await page.goto("/factories/e2e-factory/agents/implementer");
         await heading(page, "implementer");
       },
     },
     {
       name: "agent-prompt",
       open: async (page) => {
-        await page.goto("/agents/implementer");
+        await page.goto("/factories/e2e-factory/agents/implementer");
         await tab(page, "Prompt");
         await expect(page.getByRole("tabpanel")).toBeVisible();
       },
@@ -193,7 +193,7 @@ export function signedInScreens({ runId }: Fixture): Screen[] {
     {
       name: "agent-tries",
       open: async (page) => {
-        await page.goto("/agents/implementer");
+        await page.goto("/factories/e2e-factory/agents/implementer");
         await tab(page, "Tries");
         await expect(page.getByRole("tabpanel").getByRole("table")).toBeVisible();
       },
@@ -201,7 +201,7 @@ export function signedInScreens({ runId }: Fixture): Screen[] {
     {
       name: "automations",
       open: async (page) => {
-        await page.goto("/automations");
+        await page.goto("/factories/e2e-factory/automations");
         await heading(page, "Automations");
         await expect(page.getByRole("region").first()).toBeVisible();
       },
@@ -209,7 +209,7 @@ export function signedInScreens({ runId }: Fixture): Screen[] {
     {
       name: "definition",
       open: async (page) => {
-        await page.goto("/definition");
+        await page.goto("/factories/e2e-factory/definition");
         await heading(page, "Definition");
         await expect(page.getByRole("tree", { name: "Definition files" })).toBeVisible();
       },
@@ -217,14 +217,14 @@ export function signedInScreens({ runId }: Fixture): Screen[] {
     {
       name: "definition-file",
       open: async (page) => {
-        await page.goto("/definition?file=factory.yaml");
+        await page.goto("/factories/e2e-factory/definition?file=factory.yaml");
         await expect(page.getByRole("region", { name: "Contents of factory.yaml" })).toBeVisible();
       },
     },
     {
       name: "settings",
       open: async (page) => {
-        await page.goto("/settings");
+        await page.goto("/factories/e2e-factory/settings");
         await heading(page, "Settings");
         await expect(page.getByRole("region", { name: "Sign-in" })).toBeVisible();
       },

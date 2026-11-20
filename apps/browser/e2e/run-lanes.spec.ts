@@ -3,13 +3,13 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { prUrl, REPO, Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
-import { ALLOWED } from "./world";
+import { ALLOWED, FACTORY_NAME } from "./world";
 
 // The runs share one database: this file's tests take turns.
 test.describe.configure({ mode: "serial" });
 test.use({ timezoneId: "UTC", locale: "en-US" });
 
-const seed = new Seed();
+const seed = new Seed({ factory: FACTORY_NAME });
 test.beforeEach(() => seed.reset());
 test.afterAll(() => seed.close());
 
@@ -337,7 +337,7 @@ test("a failed try's Summary shows its error", async ({ page }) => {
 });
 
 test("a secret in a try's outcome or error never reaches the browser", async ({ page }) => {
-  // Shaped like a GitHub token: the definition's redaction policy matches it (config/policies/redaction.yaml).
+  // Shaped like a GitHub token: the definition's redaction policy matches it (its policies/redaction.yaml).
   const token = `ghp_${"Z9y8X7w6V5".repeat(4)}`;
   const start = ago(1 * HOUR);
   const id = await seed.add({

@@ -15,7 +15,7 @@ import { dashboardFromDeployment, safeNext, serveDashboard, SESSION_TTL_S, type 
 import type { Run, Step } from "../src/db.js";
 import { Redactor } from "../src/redact.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
-import { tmpPath } from "./helpers.js";
+import { tmpPath, DEF, REDACTION } from "./helpers.js";
 import type { HttpFake } from "./httpfake.js";
 
 const APP = { clientId: "Iv23client", clientSecret: "client-secret-value" };
@@ -41,7 +41,14 @@ beforeEach(async () => {
   const staticDir = tmpPath();
   writeFileSync(join(staticDir, "_shell.html"), "<!doctype html><title>shell</title>");
   const settings: DashboardSettings = {
-    factoryName: "f",
+    factories: [
+      {
+        name: "f",
+        redactor: new Redactor(REDACTION),
+        definition: Object.assign(load(DEF), { agentForRole: () => null, agentForState: () => { throw new Error("none") }, agents: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] }),
+        definitionFiles: snapshotDefinition(load(DEF), (t) => t),
+      },
+    ],
     publicUrl: base,
     allowedLogin: "Ada",
     clientId: APP.clientId,
@@ -50,9 +57,6 @@ beforeEach(async () => {
     githubWebUrl: github.url,
     githubApiUrl: github.url,
     staticDir,
-    redactor: new Redactor(),
-    definition: Object.assign(load(), { agentForRole: () => null, agentForState: () => { throw new Error("none") }, agents: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] }),
-    definitionFiles: snapshotDefinition(load(), (t) => t),
     githubAppId: null,
     notifierConfigured: false,
     dataDir: (dataDir = tmpPath()),
@@ -131,6 +135,17 @@ describe("sign-in", () => {
     const me = await get("/api/dashboard/me", session.split(";")[0]);
     expect(me.status).toBe(200);
     expect(await me.json()).toEqual({ login: "ada", name: "Ada", avatarUrl: `${github.url}/avatars/ada.png` });
+  });
+
+  test("lists the factories; a factory's screens answer under its name, and 404 for a factory it does not run", async () => {
+    const { callback } = await signIn("ada");
+    const session = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
+    expect(await (await get("/api/dashboard/factories", session)).json()).toEqual({ factories: [{ name: "f" }] });
+    for (const screen of ["agents", "automations", "settings", "definition"]) {
+      expect((await get(`/api/dashboard/factories/f/${screen}`, session)).status, screen).toBe(200);
+      expect(await (await get(`/api/dashboard/factories/nope/${screen}`, session)).json()).toEqual({ error: "no such factory" });
+    }
+    expect((await get("/api/dashboard/factories")).status).toBe(401);
   });
 
   test("a login that is not allowed gets no session", async () => {
@@ -296,7 +311,7 @@ describe("a try's transcript", () => {
 
 describe("the dashboard's listener", () => {
   test("serves neither the step API nor the health check", async () => {
-    for (const path of ["/api/steps/status?work_order_id=x&state=TRIAGE", "/healthz"]) {
+    for (const path of ["/api/steps/status", "/healthz"]) {
       const r = await get(path);
       expect(r.status, path).toBe(404);
     }
@@ -345,9 +360,9 @@ describe("settings from the deployment", () => {
   }
 
   test("reads the App's OAuth client next to its other settings, and defaults GitHub's URLs", () => {
-    const s = dashboardFromDeployment(load(), deployment());
+    const s = dashboardFromDeployment([load(DEF)], deployment());
     expect(s).toMatchObject({
-      factoryName: load().name,
+      factories: [{ name: load(DEF).name }],
       publicUrl: "https://factory.example.test",
       allowedLogin: "ada",
       clientId: "Iv23x",
@@ -361,7 +376,7 @@ describe("settings from the deployment", () => {
     const dep = deployment();
     delete dep.env.FACTORY_DASHBOARD_LOGIN;
     writeFileSync(join(dep.env.FACTORY_SECRETS_DIR!, "dashboard-session-secret"), "short");
-    const s = dashboardFromDeployment(load(), dep);
+    const s = dashboardFromDeployment([load(DEF)], dep);
     expect(s).toEqual({ missing: ["FACTORY_DASHBOARD_LOGIN", expect.stringContaining("dashboard-session-secret")] });
     expect(JSON.stringify(s)).not.toContain("s3cret");
   });

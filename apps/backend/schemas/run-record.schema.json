@@ -6,6 +6,7 @@
   "additionalProperties": false,
   "required": [
     "run_id",
+    "factory",
     "issue",
     "ticket",
     "factory_version",
@@ -24,6 +25,11 @@
       "type": "string",
       "pattern": "^run-[0-9a-z-]+$"
     },
+    "factory": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The factory (factory.yaml name) whose engine owns the run."
+    },
     "issue": {
       "type": "string",
       "pattern": "^[^/]+/[^#]+#[0-9]+$"
@@ -41,12 +47,6 @@
         "active",
         "waiting",
         "done"
-      ]
-    },
-    "superplane_work_order_id": {
-      "type": [
-        "string",
-        "null"
       ]
     },
     "states": {

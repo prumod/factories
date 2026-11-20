@@ -2,7 +2,7 @@
  * One run through the whole pipeline, TRIAGE -> PLAN -> IMPLEMENT -> VERIFY -> OPEN_PR.
  *
  * The factory's own parts are real: the engine, the step handlers, the redaction, Postgres
- * and a git remote on disk. Only the outside services are fakes: GitHub, SuperPlane,
+ * and a git remote on disk. Only the outside services are fakes: GitHub,
  * OpenSandbox and Claude Code. The factory process dies while OPEN_PR waits for CI, after
  * the PR exists and its link is posted. A new process then takes the run over from the
  * database. Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
@@ -22,7 +22,8 @@ import { Engine } from "../src/engine.js";
 import { issueBranch } from "../src/gitops.js";
 import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
-import { cannedAgent, FakeGitHub, FakeSuperPlane, LocalSandboxes, makeRemote, remoteSha, sh, tmp, walkFiles, writeIn, type AgentCall } from "./fakes.js";
+import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, remoteSha, sh, tmp, walkFiles, writeIn, type AgentCall } from "./fakes.js";
+import { DEF, REDACTION } from "./helpers.js";
 
 type Dict = Record<string, any>;
 
@@ -129,21 +130,11 @@ class FakeClock implements Clock {
   }
 }
 
-/** SuperPlane records each dispatch; the factory's lines call back for them (deliver below). */
-class RunSuperPlane extends FakeSuperPlane {
-  pending: Array<[string, string]> = [];
-  override async dispatch(orderId: string, state: string): Promise<void> {
-    this.dispatched.push([orderId, state]);
-    this.pending.push([orderId, state]);
-  }
-}
-
 interface Outside {
   cfg: Config;
   gh: FakeGitHub;
   intake: GitHubIntake;
   sb: LocalSandboxes;
-  sp: RunSuperPlane;
   clock: FakeClock;
   remote: string;
   dataDir: string;
@@ -151,7 +142,7 @@ interface Outside {
 }
 
 function outside(): Outside {
-  const cfg = load();
+  const cfg = load(DEF);
   cfg.raw.test_command = "sh run-tests.sh";
   const { remote } = makeRemote();
   const repo = cfg.targetRepo;
@@ -179,7 +170,6 @@ function outside(): Outside {
     gh,
     intake: new GitHubIntake(gh, repo, [[trig.name, trig.filter.assignees, trig.filter.labels]]),
     sb,
-    sp: new RunSuperPlane(),
     clock: new FakeClock(),
     remote,
     dataDir: tmp("factory-data-"),
@@ -194,8 +184,7 @@ function factory(db: PgDb, o: Outside): Engine<StepCtx> {
     db,
     intake: o.intake,
     notifier: new NullNotifier(),
-    redactor: new Redactor(),
-    superplane: o.sp,
+    redactor: new Redactor(REDACTION),
     sandboxes: o.sb,
     gh: o.gh,
     githubToken: async () => GH_TOKEN,
@@ -207,24 +196,18 @@ function factory(db: PgDb, o: Outside): Engine<StepCtx> {
   return new Engine<StepCtx>(ctx);
 }
 
-/** SuperPlane's lines start each dispatched step by calling back; the started steps run to their end. */
-async function deliver(eng: Engine<StepCtx>, sp: RunSuperPlane): Promise<void> {
-  for (const [wo, state] of sp.pending.splice(0)) await eng.startFromSuperplane(wo, state);
+/** One scheduler tick with intake due, then the steps it started, run to their end. */
+async function cycle(eng: Engine<StepCtx>): Promise<void> {
+  eng.lastIntake = 0;
+  await eng.tick();
   await Promise.all([...eng.inflight]);
 }
 
-/** One scheduler tick with intake due, then the callbacks and the steps they start. */
-async function cycle(eng: Engine<StepCtx>, sp: RunSuperPlane): Promise<void> {
-  eng.lastIntake = 0;
-  await eng.tick();
-  await deliver(eng, sp);
-}
-
-async function runUntilDone(eng: Engine<StepCtx>, sp: RunSuperPlane, db: PgDb, ref: string, max = 30): Promise<Run> {
+async function runUntilDone(eng: Engine<StepCtx>, db: PgDb, ref: string, max = 30): Promise<Run> {
   for (let i = 0; i < max; i++) {
     const run = await db.runForIssue(ref);
     if (run?.state === "OPEN_PR" && run.pr?.done) return run;
-    await cycle(eng, sp);
+    await cycle(eng);
   }
   const run = await db.runForIssue(ref);
   throw new Error(`run for ${ref} is not done; it is in ${run?.state} (${JSON.stringify(run?.pr)})`);
@@ -253,7 +236,7 @@ describe("the whole run", () => {
           return CI_OK;
         };
         const eng1 = factory(db1, o);
-        for (let i = 0; i < 30 && !crashed; i++) await cycle(eng1, o.sp);
+        for (let i = 0; i < 30 && !crashed; i++) await cycle(eng1);
         expect(crashed).toBe(true);
 
         // ---- phase B: a new process on a new connection takes the run over ----
@@ -268,7 +251,7 @@ describe("the whole run", () => {
         await eng2.recover();
         expect((await db.stepsForRun(died.id)).filter((s) => s.state === "OPEN_PR").map((s) => s.status)).toEqual(["interrupted"]);
 
-        const run = await runUntilDone(eng2, o.sp, db, ref);
+        const run = await runUntilDone(eng2, db, ref);
 
         // ---- the run: the state history and the step rows ----
         expect(run.id).toBe(died.id);
@@ -282,12 +265,10 @@ describe("the whole run", () => {
           "OPEN_PR:interrupted",
           "OPEN_PR:succeeded",
         ]);
-        expect(o.sp.orders).toEqual(["wo-1"]);
-        expect(o.sp.dispatched.map(([, state]) => state)).toEqual(["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "OPEN_PR", "OPEN_PR"]);
         expect(o.agentCalls.map((c) => c.skill)).toEqual(["triage", "plan", "implement", "verify"]);
-        expect(await db.openRuns()).toEqual([]);
+        expect(await db.openRuns(o.cfg.name)).toEqual([]);
 
-        // ---- the PR: created once, updated on the retry, labelled, and mirrored with the same number ----
+        // ---- the PR: created once, updated on the retry, and labelled ----
         expect(o.gh.pulls).toHaveLength(1);
         const pr = o.gh.pulls[0]!;
         expect(pr).toMatchObject({ head: branch, base: o.cfg.baseBranch, title: `${TITLE} (factory #${ISSUE})`, labels: [o.cfg.issueTriggers()[0]!.filter.labels[0]] });
@@ -298,10 +279,6 @@ describe("the whole run", () => {
         expect(steps.at(-1)!.outcome).toMatchObject({ pr_number: pr.number, pr_url: pr.html_url, ci: "success" });
         expect(o.gh.calls.filter((c) => c === `POST /repos/${o.gh.repo}/pulls`)).toHaveLength(1);
         expect(o.gh.calls.filter((c) => c.startsWith(`PATCH /repos/${o.gh.repo}/pulls/`))).toHaveLength(1);
-        expect(o.sp.prs.map(([wo, repo, number]) => [wo, repo, number])).toEqual([
-          ["wo-1", o.gh.repo, pr.number],
-          ["wo-1", o.gh.repo, pr.number],
-        ]);
         // The new PR is the only one that waits: a retry with a PR already open does not sleep before its link comment.
         expect(o.clock.slept).toEqual([1500]);
 
@@ -351,7 +328,7 @@ describe("the whole run", () => {
         expect(existsSync(join(o.dataDir, "runs", run.id, "repo"))).toBe(true);
 
         // ---- one more tick after the run is done changes nothing ----
-        await cycle(eng2, o.sp);
+        await cycle(eng2);
         expect(o.gh.pulls).toHaveLength(1);
         expect(o.gh.comments).toHaveLength(2);
         expect((await db.stepsForRun(run.id)).map((s) => `${s.state}:${s.status}`)).toEqual(steps.map((s) => `${s.state}:${s.status}`));

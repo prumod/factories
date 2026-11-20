@@ -2,11 +2,11 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
-import { ALLOWED, SECRET_VALUE } from "./world";
+import { ALLOWED, SECRET_VALUE, FACTORY_NAME } from "./world";
 
 test.describe.configure({ mode: "serial" });
 
-const seed = new Seed();
+const seed = new Seed({ factory: FACTORY_NAME });
 test.beforeEach(() => seed.reset());
 test.afterAll(() => seed.close());
 
@@ -20,7 +20,7 @@ async function open(page: Page, path: string, heading: string) {
 }
 
 test("the Agents list shows the foreman first, then the step agents, each with its description, type and step", async ({ page }) => {
-  await open(page, "/agents", "Agents");
+  await open(page, "/factories/e2e-factory/agents", "Agents");
 
   const items = page.getByRole("list", { name: "Agents" }).getByRole("listitem");
   await expect(items).toHaveCount(3);
@@ -39,11 +39,11 @@ test("the Agents list shows the foreman first, then the step agents, each with i
 
   const link = page.getByRole("link", { name: /implementer/ });
   await expect(link).not.toHaveAttribute("aria-disabled");
-  await expect(page.getByRole("navigation").getByRole("link", { name: "Agents", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("navigation").getByRole("list", { name: FACTORY_NAME }).getByRole("link", { name: "Agents", exact: true })).toHaveAttribute("aria-current", "page");
 });
 
 test("an agent opens from the list with the keyboard and its page has Settings, Prompt and Tries tabs", async ({ page }) => {
-  await open(page, "/agents", "Agents");
+  await open(page, "/factories/e2e-factory/agents", "Agents");
 
   await page.getByRole("link", { name: /implementer/ }).focus();
   await page.keyboard.press("Enter");
@@ -71,9 +71,9 @@ test("an agent opens from the list with the keyboard and its page has Settings, 
 test("an agent page shows model, effort, runner, skills, MCP servers and secret names, never a secret value", async ({ page }) => {
   const bodies: string[] = [];
   page.on("response", async (r) => {
-    if (r.url().includes("/api/dashboard/agents")) bodies.push(await r.text());
+    if (r.url().includes("/api/dashboard/factories/e2e-factory/agents")) bodies.push(await r.text());
   });
-  await open(page, "/agents/implementer", "implementer");
+  await open(page, "/factories/e2e-factory/agents/implementer", "implementer");
 
   const settings = page.getByRole("tabpanel");
   const field = (name: string) => settings.getByRole("listitem").filter({ has: page.getByRole("term").filter({ hasText: new RegExp(`^${name}$`) }) }).getByRole("definition");
@@ -98,7 +98,7 @@ test("an agent page shows model, effort, runner, skills, MCP servers and secret 
   for (const skill of ["triage", "implement", "verify"]) await expect(skills.filter({ has: page.getByText(skill, { exact: true }) })).toHaveCount(1);
 
   // The reviewer sets its own model, and uses the repo-wide plan skill.
-  await page.goto("/agents/reviewer");
+  await page.goto("/factories/e2e-factory/agents/reviewer");
   await expect(field("Model")).toContainText("claude-e2e-review");
   await expect(field("Model").getByText("Default", { exact: true })).toHaveCount(0);
   await expect(field("Runner").getByText("Default", { exact: true })).toBeVisible();
@@ -108,12 +108,12 @@ test("an agent page shows model, effort, runner, skills, MCP servers and secret 
   expect(bodies.length).toBeGreaterThan(0);
   for (const body of bodies) expect(body).not.toContain(SECRET_VALUE);
   expect(await page.content()).not.toContain(SECRET_VALUE);
-  const list = await page.request.get("/api/dashboard/agents");
+  const list = await page.request.get("/api/dashboard/factories/e2e-factory/agents");
   expect(await list.text()).not.toContain(SECRET_VALUE);
 });
 
 test("the prompt tab shows the agent's prompt", async ({ page }) => {
-  await open(page, "/agents/reviewer", "reviewer");
+  await open(page, "/factories/e2e-factory/agents/reviewer", "reviewer");
   await page.getByRole("tab", { name: "Prompt" }).click();
   await expect(page.getByRole("tabpanel")).toContainText("You are the code review agent of the software factory");
   // The licence comment in agent.md is not part of the prompt.
@@ -156,10 +156,10 @@ test("an agent page lists its recent tries across runs with their outcome, newes
   });
   const bodies: string[] = [];
   page.on("response", async (r) => {
-    if (r.url().includes("/api/dashboard/agents")) bodies.push(await r.text());
+    if (r.url().includes("/api/dashboard/factories/e2e-factory/agents")) bodies.push(await r.text());
   });
 
-  await open(page, "/agents/implementer", "implementer");
+  await open(page, "/factories/e2e-factory/agents/implementer", "implementer");
   await page.getByRole("tab", { name: "Tries" }).click();
 
   const rows = page.getByRole("tabpanel").getByRole("row").filter({ has: page.getByRole("cell") });
@@ -173,13 +173,13 @@ test("an agent page lists its recent tries across runs with their outcome, newes
   await expect(page.getByRole("tabpanel")).not.toContainText("fail");
 
   // The reviewer's rejected try is on the reviewer's page only.
-  await page.goto("/agents/reviewer");
+  await page.goto("/factories/e2e-factory/agents/reviewer");
   await page.getByRole("tab", { name: "Tries" }).click();
   await expect(page.getByRole("tabpanel").getByRole("row").filter({ has: page.getByRole("cell") })).toHaveCount(1);
   await expect(page.getByRole("tabpanel")).toContainText("Rejected");
 
   // A row opens its try on the run page.
-  await page.goto("/agents/implementer");
+  await page.goto("/factories/e2e-factory/agents/implementer");
   await page.getByRole("tab", { name: "Tries" }).click();
   await page.getByRole("link", { name: "Older run" }).click();
   await expect(page).toHaveURL(new RegExp(`/runs/${first}\\?try=`));
@@ -199,7 +199,7 @@ test("the foreman's tries are its triage and plan steps", async ({ page }) => {
       { state: "PLAN", at: new Date(start.getTime() + 3 * MIN), tries: [{ status: "succeeded", startedAt: new Date(start.getTime() + 3 * MIN), finishedAt: new Date(start.getTime() + 5 * MIN), outcome: {} }] },
     ],
   });
-  await open(page, "/agents/foreman", "foreman");
+  await open(page, "/factories/e2e-factory/agents/foreman", "foreman");
   await page.getByRole("tab", { name: "Tries" }).click();
   const rows = page.getByRole("tabpanel").getByRole("row").filter({ has: page.getByRole("cell") });
   await expect(rows).toHaveCount(2);
@@ -208,6 +208,6 @@ test("the foreman's tries are its triage and plan steps", async ({ page }) => {
 });
 
 test("an agent that is not in the definition has no page", async ({ page }) => {
-  await open(page, "/agents/nobody", "Agent");
+  await open(page, "/factories/e2e-factory/agents/nobody", "Agent");
   await expect(page.getByText("There is no agent with this name.")).toBeVisible();
 });

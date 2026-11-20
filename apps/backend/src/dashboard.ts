@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 
-import type { AgentDetail, AgentLane, AgentList, AgentRecentTry, AgentSummary, AutomationList, AutomationSummary, AgentTry, CurrentUser, FactorySummary, PhaseKind, RunDetail, RunList, RunStateClass, RunSummary, TimelinePhase, TryResult, TryToolCalls, TryTranscript, WorkspaceEvent } from "@factory/api";
+import type { AgentDetail, AgentLane, AgentList, AgentRecentTry, AgentSummary, AutomationList, AutomationSummary, AgentTry, CurrentUser, FactoryList, PhaseKind, RunDetail, RunList, RunStateClass, RunSummary, TimelinePhase, TryResult, TryToolCalls, TryTranscript, WorkspaceEvent } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -32,10 +32,22 @@ import { pullRequestOf, pushOf } from "./workspace-effects.js";
 
 const log = getLogger("factory.dashboard");
 
+/** One loaded factory as the dashboard shows it. */
+export interface DashboardFactory {
+  /** `name` in factory.yaml: the factory's key in URLs and on its runs. */
+  name: string;
+  /** The definition's redaction policy: recorded text (state reasons, step outcomes and errors) passes through it before it leaves the factory. */
+  redactor: Pick<Redactor, "text">;
+  /** The loaded definition: an agent sub-lane is named after the agent that has the step's role; the Agents and Automations screens show the rest. */
+  definition: Pick<Config, "agentForRole" | "agentForState" | "agents" | "automations" | "skills" | "sandboxSecrets"> & DefinitionSource & SettingsSources["definition"];
+  /** The definition's files, read and redacted when it loaded (snapshotDefinition). */
+  definitionFiles: DefinitionSnapshot;
+}
+
 /** Everything the dashboard needs from the deployment. Built by dashboardFromDeployment. */
 export interface DashboardSettings {
-  /** `name` in factory.yaml. */
-  factoryName: string;
+  /** Every factory the process runs, in definition order. */
+  factories: DashboardFactory[];
   /** The dashboard's public origin, e.g. https://factory.example.com: GitHub sends the browser back to it. */
   publicUrl: string;
   /** The one GitHub login that may sign in. */
@@ -51,12 +63,6 @@ export interface DashboardSettings {
   githubApiUrl: string;
   /** The built browser app (apps/browser/dist/client). */
   staticDir: string;
-  /** The definition's redaction policy: recorded text (state reasons, step outcomes and errors) passes through it before it leaves the factory. */
-  redactor: Pick<Redactor, "text">;
-  /** The loaded definition: an agent sub-lane is named after the agent that has the step's role; the Agents and Automations screens show the rest. */
-  definition: Pick<Config, "agentForRole" | "agentForState" | "agents" | "automations" | "skills" | "sandboxSecrets"> & DefinitionSource & SettingsSources["definition"];
-  /** The definition's files, read and redacted when it loaded (snapshotDefinition). */
-  definitionFiles: DefinitionSnapshot;
   /** The GitHub App's id (app-id in the App's settings directory); null when there is none. */
   githubAppId: string | null;
   /** Whether the deployment sets the notifier's webhook URL. Only this, never the URL, reaches the screens. */
@@ -114,7 +120,7 @@ function baseUrl(name: string, value: string): string {
  *   <app dir>/client-id, <app dir>/client-secret: the GitHub App's OAuth client
  *   <FACTORY_SECRETS_DIR>/dashboard-session-secret: at least 32 characters
  */
-export function dashboardFromDeployment(cfg: Config, dep: Deployment): DashboardSettings | { missing: string[] } {
+export function dashboardFromDeployment(cfgs: Config[], dep: Deployment): DashboardSettings | { missing: string[] } {
   const { env } = dep;
   const appDir = dep.appDir ?? GITHUB_APP_DIR;
   const secretsDir = env.FACTORY_SECRETS_DIR ?? "/run/factory-secrets";
@@ -132,9 +138,12 @@ export function dashboardFromDeployment(cfg: Config, dep: Deployment): Dashboard
   if (missing.length > 0) return { missing };
   // The dashboard's own secrets are redacted wherever the definition's text is shown, even though no policy lists them.
   const privateKey = readTrimmed(join(appDir, "private-key.pem"));
-  const redactor = new Redactor(cfg.definitionPath(REDACTION_POLICY), [...(privateKey ? [privateKey] : []), clientSecret!, sessionSecret!]);
+  const factories = cfgs.map((cfg): DashboardFactory => {
+    const redactor = new Redactor(cfg.definitionPath(REDACTION_POLICY), [...(privateKey ? [privateKey] : []), clientSecret!, sessionSecret!]);
+    return { name: cfg.name, redactor, definition: cfg, definitionFiles: snapshotDefinition(cfg, (text) => redactor.text(text)) };
+  });
   return {
-    factoryName: cfg.name,
+    factories,
     publicUrl: new URL(baseUrl("FACTORY_PUBLIC_URL", publicUrl!)).origin,
     allowedLogin: allowedLogin!,
     clientId: clientId!,
@@ -143,9 +152,6 @@ export function dashboardFromDeployment(cfg: Config, dep: Deployment): Dashboard
     githubWebUrl: baseUrl("FACTORY_GITHUB_WEB_URL", env.FACTORY_GITHUB_WEB_URL || "https://github.com"),
     githubApiUrl: baseUrl("FACTORY_GITHUB_API_URL", env.FACTORY_GITHUB_API_URL || "https://api.github.com"),
     staticDir: join(repoRoot(), "apps", "browser", "dist", "client"),
-    redactor,
-    definition: cfg,
-    definitionFiles: snapshotDefinition(cfg, (text) => redactor.text(text)),
     githubAppId: readTrimmed(join(appDir, "app-id")),
     notifierConfigured: !!env.FACTORY_SLACK_WEBHOOK_URL,
     dataDir: env.FACTORY_DATA_DIR ?? DATA_DIR,
@@ -211,12 +217,12 @@ interface SignIn {
   exp: number;
 }
 
-/** The dashboard's own port in the container; compose publishes it (FACTORY_DASHBOARD_PORT). The step API keeps 8080. */
+/** The dashboard's own port in the container; compose publishes it (FACTORY_DASHBOARD_PORT). The health check keeps 8080. */
 export const DASHBOARD_PORT = 8081;
 
 /**
  * The dashboard's server, on its own listener: the browser app, sign-in and the JSON API, and
- * nothing else. The step API and the health check stay on the internal listener (api.ts), so a
+ * nothing else. The health check stays on the internal listener (api.ts), so a
  * tunnel to this port exposes only the dashboard.
  */
 export function serveDashboard(settings: DashboardSettings, db: DashboardDb, port = DASHBOARD_PORT, host = "0.0.0.0"): Promise<Server> {
@@ -245,6 +251,7 @@ function summary(run: Run): RunSummary {
   const pr = run.pr && typeof run.pr.url === "string" && typeof run.pr.number === "number" ? { url: run.pr.url, number: run.pr.number } : null;
   return {
     id: run.id,
+    factory: run.factory,
     issue: { ref: run.issue_ref, number: ticket.number, title: ticket.title, url: ticket.url },
     state: run.state,
     stateClass: klass,
@@ -269,7 +276,6 @@ interface Disclosure {
 function tryResult(step: Step): TryResult {
   switch (step.status) {
     case "pending":
-    case "dispatched":
       return "queued";
     case "running":
       return "running";
@@ -428,7 +434,7 @@ function detail(run: Run, states: RunState[], steps: Step[], effects: Effect[], 
 }
 
 /** The states whose step an agent runs, in pipeline order. */
-function agentSteps(definition: DashboardSettings["definition"], agent: Agent): string[] {
+function agentSteps(definition: DashboardFactory["definition"], agent: Agent): string[] {
   return Object.keys(STATE_AGENT).filter((state) => {
     try {
       return definition.agentForState(state) === agent;
@@ -440,7 +446,7 @@ function agentSteps(definition: DashboardSettings["definition"], agent: Agent): 
 }
 
 /** The foreman first, then the step agents in pipeline order (an agent that runs no step goes last). */
-function agentSummaries(definition: DashboardSettings["definition"], redact: (text: string) => string): { agent: Agent; summary: AgentSummary }[] {
+function agentSummaries(definition: DashboardFactory["definition"], redact: (text: string) => string): { agent: Agent; summary: AgentSummary }[] {
   const order = (steps: string[]) => (steps.length === 0 ? Infinity : Object.keys(STATE_AGENT).indexOf(steps[0]!));
   return [...definition.agents.values()]
     .map((agent) => ({ agent, summary: { name: agent.name, description: redact(agent.description), agentType: agent.agentType, steps: agentSteps(definition, agent) } }))
@@ -488,18 +494,30 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
   const unauthorized = (c: Context) => c.json({ error: "sign in required" }, 401);
 
   const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
-  const disclosure: Omit<Disclosure, "toolCalls"> = {
-    redact: (text) => settings.redactor.text(text),
-    agentName: (role) => {
-      try {
-        return settings.definition.agentForRole(role)?.name ?? role;
-      } catch (e) {
-        // The definition has no agent for the role (any more): the step's own record names it.
-        if (e instanceof NoAgentError) return role;
-        throw e;
-      }
-    },
-  };
+  const factories = new Map(settings.factories.map((f) => [f.name, f]));
+  // A run of a factory this process no longer loads: every loaded policy redacts its text.
+  const redactAll = (text: string) => settings.factories.reduce((t, f) => f.redactor.text(t), text);
+  /** How a run's text is shown: through its own factory's policy, with its agents named after its definition. */
+  function disclosureOf(factoryName: string): Omit<Disclosure, "toolCalls"> {
+    const factory = factories.get(factoryName);
+    if (!factory) return { redact: redactAll, agentName: (role) => role };
+    return {
+      redact: (text) => factory.redactor.text(text),
+      agentName: (role) => {
+        try {
+          return factory.definition.agentForRole(role)?.name ?? role;
+        } catch (e) {
+          // The definition has no agent for the role (any more): the step's own record names it.
+          if (e instanceof NoAgentError) return role;
+          throw e;
+        }
+      },
+    };
+  }
+  /** The factory a /factories/:factory/... request names, or null. */
+  const factoryOf = (c: Context) => factories.get(c.req.param("factory") ?? "") ?? null;
+  const noFactory = (c: Context) => c.json({ error: "no such factory" }, 404);
+  const F = `${DASHBOARD_API}/factories/:factory`;
 
   // No other site may frame the dashboard (its sign-out button) or learn its URLs (the OAuth code).
   app.use("*", async (c, next) => {
@@ -561,25 +579,31 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
     return c.json({ login: s.login, name: s.name, avatarUrl: s.avatarUrl } satisfies CurrentUser);
   });
 
-  app.get(`${DASHBOARD_API}/factory`, async (c) => {
+  app.get(`${DASHBOARD_API}/factories`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    return c.json({ name: settings.factoryName } satisfies FactorySummary);
+    return c.json({ factories: settings.factories.map((f) => ({ name: f.name })) } satisfies FactoryList);
   });
 
-  app.get(`${DASHBOARD_API}/definition`, async (c) => {
+  app.get(`${F}/definition`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    return c.json(definitionList(settings.definition));
+    const factory = factoryOf(c);
+    if (!factory) return noFactory(c);
+    return c.json(definitionList(factory.definition));
   });
 
-  app.get(`${DASHBOARD_API}/definition/file`, async (c) => {
+  app.get(`${F}/definition/file`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    const result = definitionFile(settings.definitionFiles, c.req.query("path") ?? "");
+    const factory = factoryOf(c);
+    if (!factory) return noFactory(c);
+    const result = definitionFile(factory.definitionFiles, c.req.query("path") ?? "");
     return "file" in result ? c.json(result.file) : c.json({ error: result.error }, result.status);
   });
 
-  app.get(`${DASHBOARD_API}/settings`, async (c) => {
+  app.get(`${F}/settings`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    return c.json(factorySettings({ definition: settings.definition, githubAppId: settings.githubAppId, notifierConfigured: settings.notifierConfigured, allowedLogin: settings.allowedLogin, githubWebUrl: settings.githubWebUrl }, disclosure.redact));
+    const factory = factoryOf(c);
+    if (!factory) return noFactory(c);
+    return c.json(factorySettings({ definition: factory.definition, githubAppId: settings.githubAppId, notifierConfigured: settings.notifierConfigured, allowedLogin: settings.allowedLogin, githubWebUrl: settings.githubWebUrl }, (text) => factory.redactor.text(text)));
   });
 
   app.get(`${DASHBOARD_API}/runs`, async (c) => {
@@ -594,7 +618,7 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
     const steps = await db.stepsForRun(run.id);
     const calls = new Map(await Promise.all(steps.map(async (step) => [step.id, await storedToolCalls((await recordedFiles(settings.dataDir, run.id, step)).transcript, limit)] as const)));
     const toolCalls = (id: string) => calls.get(id) ?? null;
-    return c.json(detail(run, await db.states(run.id), steps, await db.effectsForRun(run.id), { ...disclosure, toolCalls }) satisfies RunDetail);
+    return c.json(detail(run, await db.states(run.id), steps, await db.effectsForRun(run.id), { ...disclosureOf(run.factory), toolCalls }) satisfies RunDetail);
   });
 
   app.get(`${DASHBOARD_API}/runs/:id/tries/:tryId/transcript`, async (c) => {
@@ -613,18 +637,22 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
     return c.json({ transcript: await read(files.transcript), stderr: await read(files.stderr) } satisfies TryTranscript);
   });
 
-  app.get(`${DASHBOARD_API}/agents`, async (c) => {
+  app.get(`${F}/agents`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    return c.json({ agents: agentSummaries(settings.definition, disclosure.redact).map((a) => a.summary) } satisfies AgentList);
+    const factory = factoryOf(c);
+    if (!factory) return noFactory(c);
+    return c.json({ agents: agentSummaries(factory.definition, (text) => factory.redactor.text(text)).map((a) => a.summary) } satisfies AgentList);
   });
 
-  app.get(`${DASHBOARD_API}/agents/:name`, async (c) => {
+  app.get(`${F}/agents/:name`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    const found = agentSummaries(settings.definition, disclosure.redact).find((a) => a.agent.name === c.req.param("name"));
+    const factory = factoryOf(c);
+    if (!factory) return noFactory(c);
+    const redact = (text: string) => factory.redactor.text(text);
+    const found = agentSummaries(factory.definition, redact).find((a) => a.agent.name === c.req.param("name"));
     if (!found) return c.json({ error: "no such agent" }, 404);
     const { agent, summary: base } = found;
     const roles = base.steps.map((state) => STATE_AGENT[state]![1]);
-    const redact = disclosure.redact;
     return c.json({
       ...base,
       model: agent.model,
@@ -635,20 +663,22 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
       runnerIsDefault: agent.inherits.runner,
       // An agent's own skill replaces the factory skill of its name in the sandbox (steps.ts loadInputs).
       skills: [
-        ...settings.definition.skills.filter((s) => !agent.skills.some((own) => own.name === s.name)).map((s) => ({ ...s, scope: "factory" as const })),
+        ...factory.definition.skills.filter((s) => !agent.skills.some((own) => own.name === s.name)).map((s) => ({ ...s, scope: "factory" as const })),
         ...agent.skills.map((s) => ({ ...s, scope: "agent" as const })),
       ].map((s) => ({ ...s, description: redact(s.description) })),
       mcpServers: [],
-      secrets: [...settings.definition.sandboxSecrets],
+      secrets: [...factory.definition.sandboxSecrets],
       prompt: redact(agent.prompt),
-      tries: (await db.recentSteps(roles, RECENT_TRIES)).map((step) => recentTry(step, redact)),
+      tries: (await db.recentSteps(factory.name, roles, RECENT_TRIES)).map((step) => recentTry(step, redact)),
     } satisfies AgentDetail);
   });
 
-  app.get(`${DASHBOARD_API}/automations`, async (c) => {
+  app.get(`${F}/automations`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    const runs = await db.listRuns();
-    const automations = [...settings.definition.automations]
+    const factory = factoryOf(c);
+    if (!factory) return noFactory(c);
+    const runs = (await db.listRuns()).filter((r) => r.factory === factory.name);
+    const automations = [...factory.definition.automations]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([name, a]): AutomationSummary => {
         const trigger = a.triggers[0] ?? {};
@@ -658,7 +688,7 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
           provider: String(trigger.provider ?? ""),
           event: String(trigger.event ?? ""),
           filter: { repositories: strings(filter.repos), assignees: strings(filter.assignees), labels: strings(filter.labels) },
-          instruction: disclosure.redact(a.instruction),
+          instruction: factory.redactor.text(a.instruction),
           runs: runs.filter((r) => r.automation === name).map(summary),
         };
       });

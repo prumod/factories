@@ -42,7 +42,7 @@ RUN usermod -l agent -d /home/agent -m node && groupmod -n agent node \
 # and the dashboard's static files (apps/browser/dist/client/, which the backend serves), then
 # drop the development dependencies and the browser app's sources and server bundle. Every
 # dependency of apps/browser and packages/api is a development one, so the production install
-# holds only the backend's. src/ stays: it holds the SuperPlane step app (apps/backend/src/step-app.canvas.yaml).
+# holds only the backend's.
 WORKDIR /app
 COPY package.json bun.lock /app/
 COPY apps/backend/package.json apps/backend/tsconfig.json /app/apps/backend/
@@ -58,17 +58,11 @@ RUN bun run build && rm -rf node_modules apps/*/node_modules packages/*/node_mod
  && bun install --frozen-lockfile --production && bun pm cache rm
 COPY apps/backend/schemas /app/apps/backend/schemas
 COPY deploy/init.sh /app/deploy/init.sh
-# The organization's factory definition, from the build context named "definition"
-# (deploy/docker-compose.yml: FACTORY_DEFINITION_DIR, default the repo's config/).
-COPY --from=definition factory.yaml /app/definition/factory.yaml
-COPY --from=definition agents /app/definition/agents
-COPY --from=definition automations /app/definition/automations
-COPY --from=definition runners /app/definition/runners
-COPY --from=definition skills /app/definition/skills
-COPY --from=definition policies /app/definition/policies
-COPY --from=definition messages /app/definition/messages
-COPY --from=definition prompts /app/definition/prompts
-ENV FACTORY_DEFINITION_DIR=/app/definition
+# The factory definitions, one per subdirectory, from the build context named "definitions"
+# (deploy/docker-compose.yml: FACTORY_DEFINITIONS_DIR, default the repo's definitions/).
+# The process runs one engine per definition.
+COPY --from=definitions . /app/definitions
+ENV FACTORY_DEFINITIONS_DIR=/app/definitions
 
 USER agent
 ENTRYPOINT ["/usr/bin/tini", "--"]

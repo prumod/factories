@@ -1,7 +1,7 @@
 /**
- * Every step is dispatched through SuperPlane: there is no other step driver.
- * The first six cases port tests/test_engine_dispatch.py 1:1; the rest cover the engine's
- * transitions with a fake store. test/engine-db.test.ts runs the engine against Postgres.
+ * The engine starts each step itself: it claims the pending step and runs it in the background.
+ * These cases cover the engine's transitions with a fake store. test/engine-db.test.ts runs the
+ * engine against Postgres.
  */
 import { describe, expect, test } from "vitest";
 
@@ -9,24 +9,11 @@ import type { Ticket } from "../src/adapters/intake.js";
 import { load } from "../src/config.js";
 import type { EngineCtx } from "../src/ctx.js";
 import type { Db, Run, Step } from "../src/db.js";
-import { DISPATCH_GRACE_MS, Engine, MAX_DISPATCHES } from "../src/engine.js";
+import { Engine } from "../src/engine.js";
+import { DEF } from "./helpers.js";
 
 type Dict = Record<string, any>;
 type Write = [kind: string, ...rest: unknown[]];
-
-class StubSuperPlane {
-  workOrders: [string, string][] = [];
-  dispatched: [string, string][] = [];
-
-  async createWorkOrder(title: string, body: string): Promise<string> {
-    this.workOrders.push([title, body]);
-    return `wo-${this.workOrders.length}`;
-  }
-
-  async dispatch(wo: string, state: string): Promise<void> {
-    this.dispatched.push([wo, state]);
-  }
-}
 
 /** A store whose every method throws unless the test gives it one (monkeypatch in the Python test). */
 function fakeDb(writes: Write[], over: Partial<Db> = {}): Db {
@@ -36,8 +23,9 @@ function fakeDb(writes: Write[], over: Partial<Db> = {}): Db {
       writes.push(["q", sql, args]);
       return [];
     },
-    claimStep: async () => {
-      throw new Error("no direct start");
+    claimStep: async (id: string) => {
+      writes.push(["claim", id]);
+      return true;
     },
     ...over,
   };
@@ -53,41 +41,34 @@ function fakeDb(writes: Write[], over: Partial<Db> = {}): Db {
 
 function makeEngine(over: Partial<Db> = {}) {
   const writes: Write[] = [];
-  const sp = new StubSuperPlane();
-  const ctx = { cfg: load(), superplane: sp, db: fakeDb(writes, over) } as unknown as EngineCtx;
-  return { eng: new Engine(ctx), sp, writes, ctx };
+  const started: string[] = [];
+  const execute = async (_ctx: unknown, stepId: string) => void started.push(stepId);
+  const ctx = { cfg: load(DEF), db: fakeDb(writes, over), execute } as unknown as EngineCtx;
+  return { eng: new Engine(ctx), started, writes, ctx };
 }
 
 function runRow(over: Dict = {}): Run {
   return {
     id: "r1",
     state: "TRIAGE",
-    work_order_id: null,
     ticket: { ref: "acme/api#1", title: "t", url: "https://example.test/1", body: "b" },
     ...over,
   } as unknown as Run;
 }
 
-describe("ported from tests/test_engine_dispatch.py", () => {
-  test("dispatch creates the work order and starts the state's line", async () => {
-    const { eng, sp, writes } = makeEngine();
-    const run = runRow();
-    await eng.dispatch(run, { id: "s1" });
-    expect(sp.dispatched).toEqual([["wo-1", "TRIAGE"]]);
-    expect(writes).toContainEqual(["run", "r1", { work_order_id: "wo-1" }]);
-    expect(writes.some((w) => w[0] === "q" && (w[1] as string).includes("dispatched") && JSON.stringify(w[2]) === JSON.stringify(["s1"]))).toBe(true);
-    await eng.dispatch(run, { id: "s1" }); // the work order is reused
-    expect(sp.workOrders.length === 1 && JSON.stringify(sp.dispatched.at(-1)) === JSON.stringify(["wo-1", "TRIAGE"])).toBe(true);
+describe("starting steps", () => {
+  test("start claims the step, then runs it in the background", async () => {
+    const { eng, started, writes } = makeEngine();
+    await eng.start({ id: "s1" });
+    await Promise.all(eng.inflight);
+    expect(writes).toEqual([["claim", "s1"]]);
+    expect(started).toEqual(["s1"]);
   });
 
-  test("failed work order dispatches nothing", async () => {
-    const { eng, sp, writes } = makeEngine();
-    sp.createWorkOrder = async () => {
-      throw new Error("down");
-    };
-    await eng.dispatch(runRow(), { id: "s1" });
-    expect(sp.dispatched).toEqual([]);
-    expect(writes).toEqual([]);
+  test("a step someone else already claimed is not run again", async () => {
+    const { eng, started } = makeEngine({ claimStep: async () => false });
+    await eng.start({ id: "s1" });
+    expect(started).toEqual([]);
   });
 
   test("engine has one step driver", () => {
@@ -155,7 +136,6 @@ function spyEngine(over: Partial<Db> = {}, cfgRaw: Dict = {}) {
   eng.finish = async (_run, state, reason, explain) => void calls.finishes.push([state, reason, explain]);
   eng.comment = async (_run, key, body) => void calls.comments.push([key, body]);
   eng.notify = async (_run, event, message, key = "") => void calls.notices.push([event, message, key]);
-  eng.mirrorArtifact = async () => undefined;
   return { ...made, calls };
 }
 
@@ -344,42 +324,30 @@ describe("drive_step", () => {
   function stepDb(step: Partial<Step>, steps: Partial<Step>[] = []) {
     const updates: [string, Dict][] = [];
     const db: Partial<Db> = {
-      currentStep: async () => ({ id: "s1", try: 1, role: "triage", model: "m", dispatches: 1, state_seq: 2, ...step }) as Step,
+      currentStep: async () => ({ id: "s1", try: 1, role: "triage", model: "m", state_seq: 2, ...step }) as Step,
       createStep: async (_r, role, model, tryNo) => ({ id: `s${tryNo}`, try: tryNo, role, model, status: "pending" }) as Step,
       stepsForRun: async () => steps as Step[],
       updateStep: async (id, f) => void updates.push([id, f]),
     };
     return { db, updates };
   }
-  const run = () => runRow({ state_seq: 2, work_order_id: "wo-9" });
+  const run = () => runRow({ state_seq: 2 });
 
-  test("a dispatched step past the grace is dispatched again, up to MAX_DISPATCHES, then fails", async () => {
-    const late = new Date(Date.now() - DISPATCH_GRACE_MS - 1000);
-    let { db } = stepDb({ status: "dispatched", dispatched_at: late, dispatches: MAX_DISPATCHES - 1 });
-    const a = spyEngine(db);
+  test("a pending step starts at once; a running one is left alone", async () => {
+    const a = spyEngine(stepDb({ status: "pending" }).db);
     await a.eng.driveStep(run());
-    expect(a.sp.dispatched).toEqual([["wo-9", "TRIAGE"]]);
+    expect(a.writes).toEqual([["claim", "s1"]]);
 
-    const b = stepDb({ status: "dispatched", dispatched_at: late, dispatches: MAX_DISPATCHES });
-    const e = spyEngine(b.db);
-    await e.eng.driveStep(run());
-    expect(e.sp.dispatched).toEqual([]);
-    expect(b.updates.map(([id, f]) => [id, f.status, f.error])).toEqual([
-      ["s1", "failed", `SuperPlane did not start the step after ${MAX_DISPATCHES} dispatches`],
-    ]);
-
-    ({ db } = stepDb({ status: "dispatched", dispatched_at: new Date() }));
-    const c = spyEngine(db);
-    await c.eng.driveStep(run());
-    expect(c.sp.dispatched).toEqual([]);
+    const b = spyEngine(stepDb({ status: "running" }).db);
+    await b.eng.driveStep(run());
+    expect(b.writes).toEqual([]);
   });
 
   test("an interrupted step runs again as the next try without counting", async () => {
     const { db } = stepDb({ status: "interrupted" });
-    const { eng, sp, writes } = spyEngine(db);
+    const { eng, writes } = spyEngine(db);
     await eng.driveStep(run());
-    expect(sp.dispatched).toEqual([["wo-9", "TRIAGE"]]);
-    expect(writes.filter((w) => w[0] === "q").map((w) => w[2])).toEqual([["s2"]]);
+    expect(writes).toEqual([["claim", "s2"]]);
   });
 
   test("a failed step is retried max_step_retries times, then escalates", async () => {
@@ -388,13 +356,13 @@ describe("drive_step", () => {
     const within = stepDb(failed, Array.from({ length: retries }, () => failed));
     const a = spyEngine(within.db);
     await a.eng.driveStep(run());
-    expect(a.sp.dispatched).toHaveLength(1);
+    expect(a.writes.filter((w) => w[0] === "claim")).toHaveLength(1);
     expect(a.calls.escalations).toEqual([]);
 
     const over = stepDb(failed, [...Array.from({ length: retries + 1 }, () => failed), { status: "failed", state_seq: 1 }]);
     const b = spyEngine(over.db);
     await b.eng.driveStep(run());
-    expect(b.sp.dispatched).toEqual([]);
+    expect(b.writes.filter((w) => w[0] === "claim")).toEqual([]);
     expect(b.calls.escalations).toEqual(["TRIAGE step failed: boom"]);
   });
 });
@@ -470,32 +438,9 @@ describe("side channels", () => {
     await eng.notify({ id: "r1", issue_ref: "x#1", ticket: { url: "u" } } as unknown as Run, "ESCALATED", "m");
     expect(effects).toEqual([]);
   });
-
-  test("mirror failures are swallowed; without a work order nothing is mirrored", async () => {
-    const { eng } = makeEngine();
-    const seen: string[] = [];
-    eng.ctx.redactor = { text: (s) => s };
-    eng.ctx.superplane = {
-      comment: async (wo: string) => {
-        seen.push(wo);
-        throw new Error("down");
-      },
-      artifact: async () => {
-        throw new Error("down");
-      },
-      close: async () => {
-        throw new Error("down");
-      },
-    } as any;
-    await eng.mirrorComment(runRow({ work_order_id: "wo-1" }), "b");
-    await eng.mirrorArtifact(runRow({ work_order_id: "wo-1" }), "t", "b");
-    await eng.closeWorkOrder(runRow({ work_order_id: "wo-1" }), "failed");
-    await eng.mirrorComment(runRow(), "b");
-    expect(seen).toEqual(["wo-1"]);
-  });
 });
 
-describe("the plan and verdict text the engine posts", () => {
+describe("the plan text the engine posts", () => {
   const run = (state: string) => runRow({ state, state_seq: 3, fix_attempts: 0, issue_ref: "acme/api#1" });
 
   test("the plan-approval comment carries the numbered plan", async () => {
@@ -503,14 +448,5 @@ describe("the plan and verdict text the engine posts", () => {
     const plan = { summary: "Add CSV export.", steps: ["Add toCsv", "Add the button"], files: ["src/csv.ts"], risk: "high", risk_reason: "touches auth" };
     await eng.onSuccess(run("PLAN"), stepRow(plan));
     expect(calls.comments[0]![1]).toContain("Add CSV export.\n\n1. Add toCsv\n2. Add the button\n\nFiles: src/csv.ts\n\nRisk: high");
-  });
-
-  test("the verdict artifact lists the checks", async () => {
-    const { eng } = spyEngine();
-    const mirrored: [string, string][] = [];
-    eng.mirrorArtifact = async (_run, title, body) => void mirrored.push([title, body]);
-    const verdict = { verdict: "fail", commit_sha: "abc", tamper_check: "pass", summary: "S", checks: [{ name: "n", result: "fail", detail: "d" }, { name: "m", result: "pass" }] };
-    await eng.onSuccess(run("VERIFY"), stepRow(verdict));
-    expect(mirrored).toEqual([["Verdict (fail)", "**fail** on `abc` (tamper_check: pass)\n\nS\n\n- n: fail d\n- m: pass"]]);
   });
 });

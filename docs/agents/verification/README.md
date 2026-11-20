@@ -11,8 +11,8 @@ The acceptance script relies only on these. Everything behind them is free to ch
 | Interface | Contract |
 |---|---|
 | `deploy/docker-compose.yml` | `docker compose -f deploy/docker-compose.yml up -d --wait` starts every service with a healthcheck and exits 0 only when all are healthy. Reads its settings from the environment variables below (or `deploy/.env`). |
-| `scripts/validate.sh [DIR]` | Schema-checks every factory file under `DIR` (default: `config/`; a `DIR` without `factory.yaml` means `DIR/config`). Exit 0 = valid, non-zero = invalid with the reason on stderr. A GitHub Actions workflow runs it on every PR. |
-| `scripts/run-record.sh --issue OWNER/REPO#N` | Prints the latest run record for that issue as JSON that validates against `apps/backend/schemas/run-record.schema.json`. Exit 3 when no run exists yet. A run record carries `superplane_work_order_id`, the run's work item on the SuperPlane board. Its `transcripts` and `evidence` paths are readable from the host. |
+| `scripts/validate.sh [DIR]` | Schema-checks every factory file under `DIR` (default: every definition under `definitions/`; a `DIR` without `factory.yaml` means each subdirectory that holds one). Exit 0 = valid, non-zero = invalid with the reason on stderr. A GitHub Actions workflow runs it on every PR. |
+| `scripts/run-record.sh --issue OWNER/REPO#N` | Prints the latest run record for that issue as JSON that validates against `apps/backend/schemas/run-record.schema.json`. Exit 3 when no run exists yet. A run record carries `factory`, the `name` of the definition that ran it. Its `transcripts` and `evidence` paths are readable from the host. |
 | `scripts/sandbox-exec.sh -- CMD...` | Runs `CMD` in a fresh sandbox with the same image, user and egress policy as agent steps; prints its stdout/stderr and exits with its exit code. Destroys the sandbox afterwards. |
 
 Environment variables the factory reads:
@@ -20,7 +20,7 @@ Environment variables the factory reads:
 | Variable | Meaning |
 |---|---|
 | `FACTORY_TARGET_REPO` | Target repo, `OWNER/NAME`. Acceptance uses `prumod/factory-test`. |
-| `FACTORY_TRIGGER_LABEL` | Acceptance only: the routing label it puts on issues. Default `factory:Prumod`. Must match the definition's `config/automations/*/automation.md` `labels` filter. |
+| `FACTORY_TRIGGER_LABEL` | Acceptance only: the routing label it puts on issues. Default `factory:Prumod`. Must match the target definition's `definitions/<name>/automations/*/automation.md` `labels` filter. |
 | `FACTORY_ASSIGNEE` | Acceptance only: the login it assigns issues to. Default: the gh login. Must be in the automation's `assignees` filter. |
 | `FACTORY_GITHUB_APP_DIR` | Host directory with the GitHub App's `app-id`, `installation-id` and `private-key.pem`. The factory mints its own installation tokens from them. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Subscription token from `claude setup-token`. Never an API key. |
@@ -33,7 +33,7 @@ Environment variables the factory reads:
 docker compose -f deploy/docker-compose.yml up -d --wait
 ```
 
-Usable means every service reports `healthy`. One instance per host: the compose project name is fixed, so do not run two side by side.
+Usable means every service reports `healthy`. Acceptance drives the default compose project (`factory`, prumod/factory-test). A second factory on the same host runs as its own project ([running.md](../../running.md), "More than one factory").
 
 ## Doctor
 

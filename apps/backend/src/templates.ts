@@ -1,6 +1,6 @@
 /**
  * The definition's templates, as events: at each moment the factory needs text (an issue comment,
- * the PR body, a SuperPlane text, a step's prompt), the core emits an event and the handler the
+ * the PR body, a step's prompt), the core emits an event and the handler the
  * definition registered for it returns Markdown.
  *
  * The event map below is the contract both sides share. The core's code paths emit an event with
@@ -21,7 +21,7 @@ import type { Agent, Config } from "./config.js";
 import type { Run } from "./db.js";
 import { isDir } from "./paths.js";
 
-/** What every event carries: the run and the whole loaded definition (config/). */
+/** What every event carries: the run and the whole loaded definition (definitions/<name>/). */
 export interface EventBase {
   run: Run;
   /** factory.yaml settings (e.g. `protectedPaths`, `testCommand`, `targetRepo`, `limit("max_fix_attempts")`, `raw`), agents and automations. */
@@ -50,12 +50,6 @@ export interface EventData {
   rejected: { reason: string };
   /** The pull request description: the evidence branch the factory pushed and the verifier's test output. */
   "pr-body": { evidenceBranch: string | null; evidenceNames: string[]; testOutput: string };
-  /** The SuperPlane work order body. */
-  "work-order": None;
-  /** The SuperPlane artifact for a new plan (`run.plan`). */
-  plan: None;
-  /** The SuperPlane artifact for a new verdict (`run.verdict`). */
-  verdict: None;
   /** The TRIAGE agent's prompt. `agent.prompt` is its agent.md body. */
   "triage-prompt": { agent: Agent };
   /** The PLAN agent's prompt. */
@@ -82,9 +76,6 @@ export const EVENTS: readonly EventName[] = [
   "escalated",
   "rejected",
   "pr-body",
-  "work-order",
-  "plan",
-  "verdict",
   "triage-prompt",
   "plan-prompt",
   "implement-prompt",
