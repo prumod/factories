@@ -59,7 +59,6 @@ const KEYS = [
   "GIT_COMMITTER_EMAIL",
   "CLAUDE_CODE_OAUTH_TOKEN",
   "CLAUDE_CONFIG_DIR",
-  "FACTORY_CHAT_CLAUDE_CONFIG_DIR",
   "COPILOTKIT_TELEMETRY_DISABLED",
 ];
 let secrets: string;
@@ -231,13 +230,13 @@ describe("serve", () => {
     expect(order).toEqual(["api", "dashboard", "bootstrap", "recover", "dashboard closed", "api closed"]);
   });
 
-  /** Serve once with the dashboard on; the services the dashboard got. */
-  async function servedDashboard(): Promise<DashboardServices> {
+  /** Serve once with the dashboard on, its data in `dataDir`; the services the dashboard got. */
+  async function servedDashboard(dataDir = tmp("factory-data-")): Promise<DashboardServices> {
     const abort = new AbortController();
     abort.abort();
     const { svc } = services({ order: [], db: new CliDb(), abort });
     const got: DashboardServices[] = [];
-    svc.dashboard = () => ({ factoryName: "f", redactor: { text: (t: string) => t } }) as DashboardSettings;
+    svc.dashboard = () => ({ factoryName: "f", redactor: { text: (t: string) => t }, dataDir }) as DashboardSettings;
     svc.dashboardServer = async (_s, served) => {
       got.push(served);
       return { close: () => undefined } as any;
@@ -246,11 +245,11 @@ describe("serve", () => {
     return got[0]!;
   }
 
-  test("the dashboard gets the engine's operator actions and the chat, which runs in its own Claude config dir", async () => {
-    const dir = join(tmp("factory-chat-"), "claude");
+  test("the dashboard gets the engine's operator actions and the chat, which runs in its own Claude config dir in the data dir", async () => {
+    const dataDir = tmp("factory-data-");
+    const dir = join(dataDir, "chat", "claude");
     process.env.CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-x";
-    process.env.FACTORY_CHAT_CLAUDE_CONFIG_DIR = dir;
-    const served = await servedDashboard();
+    const served = await servedDashboard(dataDir);
     expect(typeof served.actions.approveRun).toBe("function");
     expect(served.chat?.agent).toBeInstanceOf(FactoryChatAgent);
     expect(typeof served.chat?.history.load).toBe("function");
@@ -261,7 +260,6 @@ describe("serve", () => {
 
   test("without the subscription token the dashboard runs without the chat", async () => {
     delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
-    process.env.FACTORY_CHAT_CLAUDE_CONFIG_DIR = join(tmp("factory-chat-"), "claude");
     const served = await servedDashboard();
     expect(served.chat).toBeUndefined();
     expect(typeof served.actions.retryRun).toBe("function");

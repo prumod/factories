@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import pg from "pg";
 
-import type { ChatHistoryItem } from "./chat-store.js";
+import type { ChatHistoryItem } from "@factory/api";
 
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS runs (
@@ -222,6 +222,8 @@ export interface Db {
   loadChatSessionBinding(threadId: string): Promise<Dict | null>;
   /** Store a thread's chat session binding, replacing the earlier one. */
   saveChatSessionBinding(threadId: string, binding: Dict): Promise<void>;
+  /** Forget a thread's chat session binding. */
+  deleteChatSessionBinding(threadId: string): Promise<void>;
   /** The engine is running at `at`. A gap of more than `gapS` seconds since the last heartbeat is stored as downtime. */
   heartbeat(at: Date, gapS: number): Promise<void>;
   /** Seconds of stored downtime between `from` and `to`. */
@@ -514,6 +516,10 @@ export class PgDb implements Db {
        ON CONFLICT (thread_id) DO UPDATE SET binding = EXCLUDED.binding`,
       threadId, j(binding),
     );
+  }
+
+  async deleteChatSessionBinding(threadId: string): Promise<void> {
+    await this.q("DELETE FROM chat_session_bindings WHERE thread_id = $1", threadId);
   }
 
   // ---- downtime ----

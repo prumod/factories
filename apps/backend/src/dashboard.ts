@@ -4,35 +4,32 @@
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { open, readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 
 import type { AgentDetail, AgentLane, AgentList, AgentRecentTry, AgentSummary, AutomationList, AutomationSummary, AgentTry, CurrentUser, FactorySummary, PhaseKind, RunActionResult, RunDetail, RunList, RunStateClass, RunSummary, TimelinePhase, TryResult, TryToolCalls, TryTranscript, WorkspaceEvent } from "@factory/api";
-import type { AbstractAgent } from "@ag-ui/client";
-import { CopilotRuntime } from "@copilotkit/runtime/v2";
-import { createCopilotHonoHandler } from "@copilotkit/runtime/v2/hono";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
 import { Hono, type Context } from "hono";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
-import { parseSigned } from "hono/utils/cookie";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import type { CookieOptions } from "hono/utils/cookie";
 
 import { listen } from "./api.js";
-import type { ChatHistory, ChatHistoryItem, ChatHistoryStore } from "./chat-store.js";
+import { chatRoutes, type ChatServices } from "./chat-routes.js";
 import { DATA_DIR, NoAgentError, REDACTION_POLICY, STATE_AGENT, type Agent, type Config } from "./config.js";
 import type { Db, Effect, Run, RunState, Step, StepOfRun } from "./db.js";
 import { PIPELINE, RunActionError, runPhase, TERMINAL, type Engine, type RunPhase } from "./engine.js";
 import { definitionFile, definitionList, factorySettings, snapshotDefinition, type DefinitionSnapshot, type DefinitionSource, type SettingsSources } from "./dashboard-definition.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
+import { isObject } from "./json.js";
 import { getLogger } from "./log.js";
 import { repoRoot } from "./paths.js";
 import { redactJson, Redactor } from "./redact.js";
 import { sameSecret } from "./secrets-compare.js";
-import { finalMessage as transcriptFinalMessage, toolCalls as transcriptToolCalls } from "./transcript-ticks.js";
+import { toolCalls as transcriptToolCalls, transcriptEnd } from "./transcript-ticks.js";
 import { pullRequestOf, pushOf } from "./workspace-effects.js";
 
 const log = getLogger("factory.dashboard");
@@ -246,25 +243,6 @@ export interface DashboardServices {
   /** The chat's backend; without it the chat's routes answer 404. */
   chat?: ChatServices;
 }
-
-export interface ChatServices {
-  history: ChatHistoryStore;
-  /** The chat's AG-UI agent (chat.ts FactoryChatAgent), served at CHAT_API/agent/CHAT_AGENT/... */
-  agent: AbstractAgent;
-}
-
-/** The chat agent's id in the AG-UI routes. */
-export const CHAT_AGENT = "factory";
-
-/** A thread id the client chose: what assistant-ui and AG-UI generate (UUIDs, nanoids). */
-const THREAD_ID = /^[A-Za-z0-9_-]{1,128}$/;
-
-/**
- * The key a thread's history is stored under. The client chooses thread ids, so a thread belongs to
- * the login that wrote it: a login reads only its own threads, even with another login's thread id
- * (FACTORY_DASHBOARD_LOGIN changed). THREAD_ID has no ":", so keys of different logins cannot meet.
- */
-const historyKey = (login: string, threadId: string) => `${login.toLowerCase()}:${threadId}`;
 
 /** The group of states a run's state belongs to, in the words the Runs list shows. */
 export function stateClass(run: Pick<Run, "state" | "pr">): RunStateClass {
@@ -505,14 +483,6 @@ function recentTry(step: StepOfRun, redact: (text: string) => string): AgentRece
   };
 }
 
-/** What assistant-ui appends: a message with an id, its parent's id, and optionally its run config. */
-function isHistoryItem(v: Record<string, unknown> | null): v is Record<string, unknown> & ChatHistoryItem {
-  if (!v) return false;
-  const message = v.message as Record<string, unknown> | null | undefined;
-  const isObject = (x: unknown) => x !== null && typeof x === "object" && !Array.isArray(x);
-  return isObject(message) && typeof message!.id === "string" && (v.parentId === null || typeof v.parentId === "string") && (v.runConfig === undefined || isObject(v.runConfig));
-}
-
 /**
  * The runs as the dashboard shows them: the Runs list and the run page (the HTTP API), and the chat's
  * read tools. Everything stored passes through the redactor first.
@@ -522,15 +492,31 @@ export interface RunViews {
   runs(): Promise<RunSummary[]>;
   /** One run with its timeline; null when there is no such run. */
   run(id: string): Promise<RunDetail | null>;
-  /** The final message of a try's stored transcript, redacted; null when it has none (or one too large to read). */
-  finalMessage(runId: string, tryId: string): Promise<string | null>;
+  /** How a try's stored transcript ends (transcript-ticks.ts transcriptEnd), redacted; null without a transcript. */
+  transcriptEnd(runId: string, tryId: string): Promise<{ finished: boolean; text: string } | null>;
+}
+
+/** How much of a transcript's end transcriptEnd reads: the last lines of a try, whatever the file's size. */
+const TRANSCRIPT_TAIL_BYTES = 256 * 1024;
+
+/** The last `bytes` of a file. */
+async function tail(path: string, size: number, bytes: number): Promise<string> {
+  const file = await open(path, "r");
+  try {
+    const length = Math.min(size, bytes);
+    const buffer = Buffer.alloc(length);
+    await file.read(buffer, 0, length, size - length);
+    return buffer.toString("utf-8");
+  } finally {
+    await file.close();
+  }
 }
 
 export type RunViewSettings = Pick<DashboardSettings, "redactor" | "dataDir" | "transcriptLimitBytes"> & { definition: Pick<Config, "agentForRole"> };
 
-export function runViews(settings: RunViewSettings, db: Pick<DashboardDb, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun">): RunViews {
-  const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
-  const disclosure: Omit<Disclosure, "toolCalls"> = {
+/** How stored text is shown: redacted, with each step's role named after its agent. */
+function disclosureOf(settings: Pick<RunViewSettings, "redactor" | "definition">): Omit<Disclosure, "toolCalls"> {
+  return {
     redact: (text) => settings.redactor.text(text),
     agentName: (role) => {
       try {
@@ -542,6 +528,14 @@ export function runViews(settings: RunViewSettings, db: Pick<DashboardDb, "listR
       }
     },
   };
+}
+
+export function runViews(
+  settings: RunViewSettings,
+  db: Pick<DashboardDb, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun">,
+  disclosure: Omit<Disclosure, "toolCalls"> = disclosureOf(settings),
+): RunViews {
+  const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
   return {
     runs: async () => (await db.listRuns()).map(summary),
     async run(id) {
@@ -552,12 +546,13 @@ export function runViews(settings: RunViewSettings, db: Pick<DashboardDb, "listR
       const toolCalls = (stepId: string) => calls.get(stepId) ?? null;
       return detail(run, await db.states(run.id), steps, await db.effectsForRun(run.id), { ...disclosure, toolCalls });
     },
-    async finalMessage(runId, tryId) {
+    async transcriptEnd(runId, tryId) {
       const step = (await db.stepsForRun(runId)).find((s) => s.id === tryId);
       const file = step && (await recordedFiles(settings.dataDir, runId, step)).transcript;
-      if (!file || file.size > limit) return null;
-      const message = transcriptFinalMessage(await readFile(file.path, "utf-8"));
-      return message === null ? null : disclosure.redact(message);
+      if (!file) return null;
+      // A tail that starts mid-line: transcriptEnd skips the partial first line.
+      const end = transcriptEnd(await tail(file.path, file.size, TRANSCRIPT_TAIL_BYTES));
+      return end && { finished: end.finished, text: disclosure.redact(end.text) };
     },
   };
 }
@@ -573,10 +568,8 @@ function createDashboardApp(settings: DashboardSettings, { db, actions, chat }: 
   const cookie = (maxAge: number, sameSite: "Strict" | "Lax"): CookieOptions => ({ ...HOST_COOKIE, httpOnly: true, sameSite, maxAge });
 
   /** The signed-in user, or null: a valid signature, not expired, and still the allowed login. */
-  const session = (c: Context) => sessionOf(c.req.raw);
-  async function sessionOf(request: Request): Promise<Session | null> {
-    const cookie = request.headers.get("Cookie");
-    const raw = cookie ? (await parseSigned(cookie, settings.sessionSecret, `__Host-${SESSION}`))[`__Host-${SESSION}`] : undefined;
+  async function session(c: Context): Promise<Session | null> {
+    const raw = await getSignedCookie(c, settings.sessionSecret, SESSION, HOST_PREFIX.prefix);
     if (!raw) return null;
     const s = decode<Session>(raw);
     // Both cookies share the secret: a sign-in cookie's value moved into the session cookie has no login.
@@ -599,13 +592,13 @@ function createDashboardApp(settings: DashboardSettings, { db, actions, chat }: 
   /** The request's JSON object body; null when it is not one. */
   async function jsonBody(c: Context): Promise<Record<string, unknown> | null> {
     const body: unknown = await c.req.json().catch(() => null);
-    return body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+    return isObject(body) ? body : null;
   }
   const badRequest = (c: Context, error: string) => c.json({ error }, 400);
 
   const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
-  const views = runViews(settings, db);
-  const disclosure = { redact: (text: string) => settings.redactor.text(text) };
+  const disclosure = disclosureOf(settings);
+  const views = runViews(settings, db, disclosure);
 
   // No other site may frame the dashboard (its sign-out button) or learn its URLs (the OAuth code).
   app.use("*", async (c, next) => {
@@ -736,47 +729,8 @@ function createDashboardApp(settings: DashboardSettings, { db, actions, chat }: 
     return act(c, () => actions.retryRun(c.req.param("id"), note));
   });
 
-  // The chat's history, behind assistant-ui's ThreadHistoryAdapter (load, append).
-  if (chat) {
-    const thread = (c: Context) => {
-      const id = c.req.param("threadId") ?? "";
-      return THREAD_ID.test(id) ? id : null;
-    };
-    app.get(`${CHAT_API}/history/:threadId`, async (c) => {
-      const s = await session(c);
-      if (!s) return unauthorized(c);
-      const id = thread(c);
-      if (!id) return badRequest(c, "malformed thread id");
-      return c.json((await chat.history.load(historyKey(s.login, id))) satisfies ChatHistory);
-    });
-    app.post(`${CHAT_API}/history/:threadId`, async (c) => {
-      const s = await session(c);
-      if (!s) return unauthorized(c);
-      const id = thread(c);
-      if (!id) return badRequest(c, "malformed thread id");
-      const item = await jsonBody(c);
-      if (!isHistoryItem(item)) return badRequest(c, "the body must be {message: {id: string, ...}, parentId: string | null}");
-      const { message, parentId, runConfig } = item;
-      await chat.history.append(historyKey(s.login, id), { message, parentId, ...(runConfig ? { runConfig } : {}) });
-      return c.body(null, 204);
-    });
-  }
-
-  // The chat's AG-UI endpoint (CopilotKit runtime), behind sign-in. The runtime keeps each thread
-  // for the user identifyUser names, so a thread id works only for the login that started it.
-  if (chat) {
-    process.env.COPILOTKIT_TELEMETRY_DISABLED = "true";
-    const runtime = new CopilotRuntime({
-      agents: { [CHAT_AGENT]: chat.agent },
-      identifyUser: async (request) => {
-        const s = await sessionOf(request);
-        if (!s) throw new HTTPException(401, { message: "sign in required" });
-        return { id: s.login.toLowerCase(), name: s.name };
-      },
-    });
-    app.use(`${CHAT_API}/*`, async (c, next) => ((await session(c)) ? next() : unauthorized(c)));
-    app.route("/", createCopilotHonoHandler({ runtime, basePath: CHAT_API, cors: { origin: settings.publicUrl, credentials: true } }));
-  }
+  // The chat: its history and its AG-UI agent endpoint (chat-routes.ts), behind the same sign-in.
+  if (chat) app.route("/", chatRoutes(CHAT_API, chat, { user: session, origin: settings.publicUrl }));
 
   app.get(`${DASHBOARD_API}/agents`, async (c) => {
     if (!(await session(c))) return unauthorized(c);

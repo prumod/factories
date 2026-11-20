@@ -10,7 +10,7 @@
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
-import type { SessionBinding, SessionBindingStore } from "@ag-ui/claude-agent-sdk";
+import type { SessionBinding } from "@ag-ui/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import pg from "pg";
@@ -18,7 +18,7 @@ import { lastValueFrom, toArray } from "rxjs";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { chatAgent, READ_TOOLS, type ChatAgentSettings } from "../src/chat.js";
-import { sessionBindings } from "../src/chat-store.js";
+import { sessionBindings, type ChatSessionBindings } from "../src/chat-store.js";
 import type { RunViews } from "../src/dashboard.js";
 import { PgDb } from "../src/db.js";
 
@@ -39,6 +39,8 @@ const sdk = vi.hoisted(() => ({
   calls: [] as QueryCall[],
   /** Session transcripts by session id: the fake's CLAUDE_CONFIG_DIR. */
   transcripts: new Map<string, Message[]>(),
+  /** What interrupting a query throws, if anything. */
+  interruptError: null as Error | null,
 }));
 
 vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => {
@@ -57,6 +59,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => {
         interrupt: async () => {
           call.interrupted = true;
           stop();
+          if (sdk.interruptError) throw sdk.interruptError;
         },
         close: () => undefined,
       });
@@ -137,7 +140,7 @@ function resumesApproval(seen: { resumed?: string; decision?: string; toolResult
   };
 }
 
-const views: RunViews = { runs: async () => [], run: async () => null, finalMessage: async () => null };
+const views: RunViews = { runs: async () => [], run: async () => null, transcriptEnd: async () => null };
 const settings: ChatAgentSettings = {
   model: "claude-sonnet-5-5",
   systemPrompt: "You are the factory's assistant.",
@@ -145,9 +148,17 @@ const settings: ChatAgentSettings = {
   claudeConfigDir: "/var/lib/factory/chat/claude",
 };
 
-const memoryStore = (): SessionBindingStore & { all: Map<string, SessionBinding> } => {
+/** Redacts the subscription token, as the definition's redaction policy does. */
+const redactor = { text: (s: string) => s.replaceAll(settings.oauthToken, "[REDACTED]") };
+
+const memoryStore = (): ChatSessionBindings & { all: Map<string, SessionBinding> } => {
   const all = new Map<string, SessionBinding>();
-  return { all, load: async (id) => structuredClone(all.get(id)), save: async (id, b) => void all.set(id, structuredClone(b)) };
+  return {
+    all,
+    load: async (id) => structuredClone(all.get(id)),
+    save: async (id, b) => void all.set(id, structuredClone(b)),
+    delete: async (id) => void all.delete(id),
+  };
 };
 
 const input = (threadId: string, runId: string, messages: RunAgentInput["messages"]): RunAgentInput => ({
@@ -174,6 +185,7 @@ beforeEach(() => {
   sdk.scripts = [];
   sdk.calls = [];
   sdk.transcripts.clear();
+  sdk.interruptError = null;
   vi.spyOn(console, "debug").mockImplementation(() => undefined);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
@@ -190,7 +202,7 @@ describe("what the agent runs Claude Code with", () => {
         yield* textMessage("Nothing needs you.");
         yield { type: "result", subtype: "success", is_error: false, result: "", session_id: randomUUID(), stop_reason: "end_turn" };
       });
-      await runToEnd(chatAgent(settings, views, memoryStore()), input("t-config", "r1", [ask]));
+      await runToEnd(chatAgent(settings, views, memoryStore(), redactor), input("t-config", "r1", [ask]));
       const { options } = sdk.calls[0]!;
       expect(options.tools).toEqual([]);
       expect(options.allowedTools).toEqual(expect.arrayContaining([...READ_TOOLS]));
@@ -224,7 +236,7 @@ describe("stop", () => {
       yield* textMessage("Here is the short answer.");
       yield { type: "result", subtype: "success", is_error: false, result: "", session_id: sessionId, stop_reason: "end_turn" };
     });
-    const agent = chatAgent(settings, views, memoryStore());
+    const agent = chatAgent(settings, views, memoryStore(), redactor);
     // The CopilotKit runtime runs and stops a per-request clone that carries the thread id.
     const running = agent.clone();
     running.threadId = "t-stop";
@@ -240,8 +252,27 @@ describe("stop", () => {
     expect(sdk.calls[1]!.options.resume).toBeTruthy();
   });
 
+  test("a failed interrupt is logged with its message redacted", async () => {
+    sdk.interruptError = new Error(`could not reach Claude Code with ${settings.oauthToken}`);
+    sdk.scripts.push(async function* (call) {
+      yield { type: "system", subtype: "init", session_id: randomUUID() };
+      await call.whenInterrupted;
+    });
+    const logged: string[] = [];
+    vi.spyOn(process.stderr, "write").mockImplementation((chunk) => (logged.push(String(chunk)), true));
+    const running = chatAgent(settings, views, memoryStore(), redactor).clone();
+    running.threadId = "t-stop-fails";
+    const done = runToEnd(running, input("t-stop-fails", "r1", [ask]));
+    await vi.waitFor(() => expect(sdk.calls).toHaveLength(1));
+    running.abortRun();
+    await done;
+    await vi.waitFor(() => expect(logged.join("")).toContain("could not interrupt thread t-stop-fails"));
+    expect(logged.join("")).toContain("could not reach Claude Code with [REDACTED]");
+    expect(logged.join("")).not.toContain(settings.oauthToken);
+  });
+
   test("abortRun on a thread with nothing running does nothing", () => {
-    const agent = chatAgent(settings, views, memoryStore()).clone();
+    const agent = chatAgent(settings, views, memoryStore(), redactor).clone();
     agent.threadId = "t-idle";
     expect(() => agent.abortRun()).not.toThrow();
   });
@@ -252,7 +283,7 @@ describe("a pending approval", () => {
     const first: { sessionId?: string; decision?: string } = {};
     const second: { resumed?: string; decision?: string; toolResult?: string } = {};
     sdk.scripts.push(asksToApprove(first), resumesApproval(second));
-    const agent = chatAgent(settings, views, memoryStore());
+    const agent = chatAgent(settings, views, memoryStore(), redactor);
 
     const paused = await runToEnd(agent.clone(), input("t-mem", "r1", [ask]));
     expect(first.decision).toBe("defer");
@@ -262,6 +293,34 @@ describe("a pending approval", () => {
     const resumed = await runToEnd(agent.clone(), input("t-mem", "r2", approved));
     expect(ofType(resumed, "RUN_ERROR")).toEqual([]);
     expect(second).toEqual({ resumed: first.sessionId, decision: "allow", toolResult: RESULT });
+  });
+
+  test("a failed resume is shown as an error, and the next message on the thread starts over so the model can ask again", async () => {
+    const first: { sessionId?: string } = {};
+    sdk.scripts.push(asksToApprove(first));
+    // The resumed Claude Code dies before it replays the approved call.
+    sdk.scripts.push(async function* (call) {
+      yield { type: "system", subtype: "init", session_id: call.options.resume as string };
+      throw new Error("Claude Code process exited with code 1");
+    });
+    sdk.scripts.push(async function* () {
+      const sessionId = randomUUID();
+      yield { type: "system", subtype: "init", session_id: sessionId };
+      yield* textMessage("Shall I approve run-7's plan again?");
+      yield { type: "result", subtype: "success", is_error: false, result: "", session_id: sessionId, stop_reason: "end_turn" };
+    });
+    const agent = chatAgent(settings, views, memoryStore(), redactor);
+
+    await runToEnd(agent.clone(), input("t-failed", "r1", [ask]));
+    const failed = await runToEnd(agent.clone(), input("t-failed", "r2", approved));
+    expect(ofType(failed, "RUN_ERROR")).toEqual([expect.objectContaining({ message: expect.stringContaining("exited with code 1") })]);
+
+    // The client sends its whole thread again, now with the operator's next message.
+    const next = await runToEnd(agent.clone(), input("t-failed", "r3", [...approved, { id: "u2", role: "user", content: "Did it work?" }]));
+    expect(ofType(next, "RUN_ERROR")).toEqual([]);
+    expect(ofType(next, "TEXT_MESSAGE_CONTENT").map((e) => e.delta).join("")).toBe("Shall I approve run-7's plan again?");
+    // A new Claude session: the failed one is not resumed again.
+    expect(sdk.calls[2]!.options.resume).toBeUndefined();
   });
 });
 
@@ -299,8 +358,6 @@ afterAll(async () => {
   await admin.end();
 });
 
-const redactor = { text: (s: string) => s };
-
 describe("a pending approval across a backend restart", () => {
   dbTest("a fresh adapter on a fresh database connection resumes the approval the old one paused", async () => {
     const { connect } = await freshDatabase();
@@ -309,14 +366,14 @@ describe("a pending approval across a backend restart", () => {
     sdk.scripts.push(asksToApprove(first), resumesApproval(second));
 
     const before = connect();
-    const paused = await runToEnd(chatAgent(settings, views, sessionBindings(before, redactor)).clone(), input("t-restart", "r1", [ask]));
+    const paused = await runToEnd(chatAgent(settings, views, sessionBindings(before, redactor), redactor).clone(), input("t-restart", "r1", [ask]));
     expect(ofType(paused, "RUN_FINISHED")).toEqual([expect.objectContaining({ outcome: { type: "success", pendingToolCallIds: [TOOL_USE.id] } })]);
     // The backend stops: its adapter, its in-memory bindings and its connection are gone.
     opened.splice(opened.indexOf(before), 1);
     await before.close();
 
     const after = connect();
-    const resumed = await runToEnd(chatAgent(settings, views, sessionBindings(after, redactor)).clone(), input("t-restart", "r2", approved));
+    const resumed = await runToEnd(chatAgent(settings, views, sessionBindings(after, redactor), redactor).clone(), input("t-restart", "r2", approved));
     expect(ofType(resumed, "RUN_ERROR")).toEqual([]);
     expect(second).toEqual({ resumed: first.sessionId, decision: "allow", toolResult: RESULT });
     expect(ofType(resumed, "TEXT_MESSAGE_CONTENT").map((e) => e.delta).join("")).toBe("Done: run-7 is implementing.");
@@ -328,8 +385,8 @@ describe("a pending approval across a backend restart", () => {
   test("without the stored binding the restarted adapter cannot resume: the run fails instead of guessing", async () => {
     const first: { sessionId?: string } = {};
     sdk.scripts.push(asksToApprove(first));
-    await runToEnd(chatAgent(settings, views, memoryStore()).clone(), input("t-lost", "r1", [ask]));
-    const resumed = await runToEnd(chatAgent(settings, views, memoryStore()).clone(), input("t-lost", "r2", approved));
+    await runToEnd(chatAgent(settings, views, memoryStore(), redactor).clone(), input("t-lost", "r1", [ask]));
+    const resumed = await runToEnd(chatAgent(settings, views, memoryStore(), redactor).clone(), input("t-lost", "r2", approved));
     expect(ofType(resumed, "RUN_ERROR")).toHaveLength(1);
     expect(sdk.calls).toHaveLength(1);
   });

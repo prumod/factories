@@ -1,5 +1,5 @@
 /**
- * The dashboard's chat backend over HTTP (src/dashboard.ts, src/chat.ts): the operator actions
+ * The dashboard's chat backend over HTTP (src/dashboard.ts, src/chat-routes.ts): the operator actions
  * the chat's approval cards call, the chat history behind assistant-ui's ThreadHistoryAdapter, and
  * the AG-UI agent endpoint, all behind sign-in. The engine, the stores and the agent are fakes; no
  * model runs.
@@ -11,12 +11,12 @@ import { writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { AbstractAgent, EventType, type BaseEvent, type RunAgentInput } from "@ag-ui/client";
-import type { RunActionResult } from "@factory/api";
+import type { ChatHistoryItem, RunActionResult } from "@factory/api";
 import { Observable } from "rxjs";
 
 import { load } from "../src/config.js";
 import { snapshotDefinition } from "../src/dashboard-definition.js";
-import { type ChatHistoryItem, type ChatHistoryStore } from "../src/chat-store.js";
+import type { ChatHistoryStore } from "../src/chat-store.js";
 import { serveDashboard, type DashboardSettings, type RunActions } from "../src/dashboard.js";
 import type { Run } from "../src/db.js";
 import { RunActionError } from "../src/engine.js";

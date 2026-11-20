@@ -11,8 +11,6 @@ import type { TextRedactor } from "./ctx.js";
 import type { Db } from "./db.js";
 import { redactJson } from "./redact.js";
 
-export type { ChatHistory, ChatHistoryItem };
-
 export interface ChatHistoryStore {
   /** Messages of a thread, oldest first; headId is the last one. */
   load(threadId: string): Promise<ChatHistory>;
@@ -37,14 +35,24 @@ export function chatHistory(db: Db, redactor: TextRedactor): ChatHistoryStore {
   };
 }
 
-/** The `store` of ClaudeAgentAdapter's `sessionRecovery`: thread id to session and pending approval. */
-export function sessionBindings(db: Db, redactor: TextRedactor): SessionBindingStore {
+/**
+ * The `store` of ClaudeAgentAdapter's `sessionRecovery`: thread id to session and pending approval.
+ * `delete` is the chat's own: a thread whose resume failed starts over (chat.ts FactoryChatAgent).
+ */
+export interface ChatSessionBindings extends SessionBindingStore {
+  delete(threadId: string): Promise<void>;
+}
+
+export function sessionBindings(db: Db, redactor: TextRedactor): ChatSessionBindings {
   return {
     async load(threadId) {
       return ((await db.loadChatSessionBinding(threadId)) as SessionBinding | null) ?? undefined;
     },
     async save(threadId, binding) {
       await db.saveChatSessionBinding(threadId, redacted(binding, redactor));
+    },
+    async delete(threadId) {
+      await db.deleteChatSessionBinding(threadId);
     },
   };
 }

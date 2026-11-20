@@ -6,25 +6,29 @@
  * the Agent SDK on the subscription token only, with Claude Code's built-in tools off. A paused
  * approval (a frontend tool call that waits for the operator) is kept in the session binding store
  * on Postgres (chat-store.ts sessionBindings), so it survives a restart; resuming also reads the
- * session's transcript from the chat's own CLAUDE_CONFIG_DIR, which must persist too.
+ * session's transcript from the chat's own CLAUDE_CONFIG_DIR, in the persistent data dir. The HTTP
+ * routes that serve the agent are chat-routes.ts.
  *
  * The read tools are an in-process MCP server (createSdkMcpServer) over the same run data the
  * dashboard API serves (dashboard.ts runViews), so the model sees what the run page shows, redacted
  * the same way. Actions that change a run (answer, approve, retry) are not here: they are frontend
  * tools the chat declares, and run only after the operator approves them in the browser.
  */
-import type { AbstractAgent } from "@ag-ui/client";
-import { ClaudeAgentAdapter, type SessionBindingStore } from "@ag-ui/claude-agent-sdk";
+import { EventType, type AbstractAgent, type BaseEvent, type RunAgentInput } from "@ag-ui/client";
+import { ClaudeAgentAdapter } from "@ag-ui/claude-agent-sdk";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance, type Query } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentTry, RunDetail, RunSummary } from "@factory/api";
+import { concatMap, type Observable } from "rxjs";
 import { z } from "zod";
 
-import { chatHistory, sessionBindings } from "./chat-store.js";
-import { DATA_DIR, type Config } from "./config.js";
-import { CHAT_AGENT, runViews, type ChatServices, type DashboardSettings, type RunViews } from "./dashboard.js";
+import { chatHistory, sessionBindings, type ChatSessionBindings } from "./chat-store.js";
+import { CHAT_AGENT, type ChatServices } from "./chat-routes.js";
+import type { Config } from "./config.js";
+import { runViews, type DashboardSettings, type RunViews } from "./dashboard.js";
+import type { TextRedactor } from "./ctx.js";
 import type { Db } from "./db.js";
 import { getLogger } from "./log.js";
 
@@ -54,7 +58,7 @@ const RUN_REF = {
   issue: z.number().int().optional().describe("The issue number in the target repository: its latest run."),
   pr: z.number().int().optional().describe("The pull request number in the target repository: the run that opened it."),
 };
-type RunRef = { run_id?: string; issue?: number; pr?: number };
+type RunRef = z.infer<z.ZodObject<typeof RUN_REF>>;
 
 /** The run a RunRef names, or why there is none. */
 async function find(views: RunViews, ref: RunRef): Promise<RunDetail | string> {
@@ -106,7 +110,7 @@ async function explanation(views: RunViews, run: RunDetail) {
       error: t.error,
       outcome: t.outcome,
       failedToolCalls: (t.toolCalls?.calls ?? []).filter((c) => c.failed).map((c) => c.label),
-      finalMessage: await views.finalMessage(run.id, t.id),
+      transcriptEnd: await views.transcriptEnd(run.id, t.id),
     })),
   );
   return { run: summaryOf(run), end: run.end, history, problems };
@@ -148,7 +152,8 @@ export function readTools(views: RunViews): McpSdkServerConfigWithInstance {
       tool(
         "why_escalated",
         "Why a run ended ESCALATED or REJECTED, or why it is stuck: its state history with the engine's reasons, and every agent try that did not succeed, " +
-          "with its error, its outcome (a verifier's verdict), its failed tool calls and the last message of its transcript. Name the run by exactly one of run_id, issue or pr.",
+          "with its error, its outcome (a verifier's verdict), its failed tool calls and how its transcript ends: the agent's final message when it finished (finished: true), " +
+          "or, for a try that was killed or timed out, the last things it said, the tool calls it made and the tool errors it got. Name the run by exactly one of run_id, issue or pr.",
         RUN_REF,
         async (ref) => {
           const run = await find(views, ref);
@@ -169,9 +174,8 @@ export interface ChatAgentSettings {
   /** The subscription token (CLAUDE_CODE_OAUTH_TOKEN): the only credential Claude Code gets. */
   oauthToken: string;
   /**
-   * The chat's own CLAUDE_CONFIG_DIR: Claude Code's session transcripts, which resuming a paused
-   * approval reads. Writable and persistent. The SDK also reads it in this process (the adapter's
-   * getSessionInfo), so `serve` sets process.env.CLAUDE_CONFIG_DIR to it as well.
+   * The chat's own CLAUDE_CONFIG_DIR, <FACTORY_DATA_DIR>/chat/claude: Claude Code's session
+   * transcripts, which resuming a paused approval reads. Writable, and persistent with the data dir.
    */
   claudeConfigDir: string;
 }
@@ -180,15 +184,59 @@ export interface ChatAgentSettings {
 const PROFILE = "chat";
 
 /**
- * ClaudeAgentAdapter with a Stop. The CopilotKit runtime's stop route calls abortRun() on the run's
- * per-request clone, which carries the thread id. 0.0.9 has none: the answer went on, and the next
- * message failed with "Thread already running" (issue #48, Scope).
+ * ClaudeAgentAdapter with a Stop, and a thread that recovers from a failed resume.
+ *
+ * Stop: the CopilotKit runtime's stop route calls abortRun() on the run's per-request clone, which
+ * carries the thread id. 0.0.9 has none: the answer went on, and the next message failed with
+ * "Thread already running" (issue #48, Scope).
+ *
+ * A failed resume: the adapter reports it (RUN_ERROR) but keeps the binding with its paused call, so
+ * every later message on the thread would retry the same resume. When a run that started fails while
+ * its thread's binding holds a paused call, the binding is dropped before the error reaches the
+ * client: the next message starts a new Claude session, and the model can ask again (issue #48).
  */
 export class FactoryChatAgent extends ClaudeAgentAdapter {
+  private store: ChatSessionBindings;
+  private redactor: TextRedactor;
+
+  constructor(config: ConstructorParameters<typeof ClaudeAgentAdapter>[0] & { sessionRecovery: { store: ChatSessionBindings } }, redactor: TextRedactor) {
+    super(config);
+    this.store = config.sessionRecovery.store;
+    this.redactor = redactor;
+  }
+
+  /** The runtime runs a clone per request; AbstractAgent.clone() skips constructors and field initializers. */
+  override clone(): FactoryChatAgent {
+    const cloned = super.clone() as FactoryChatAgent;
+    cloned.store = this.store;
+    cloned.redactor = this.redactor;
+    return cloned;
+  }
+
   override abortRun(): void {
     // Private in the adapter, and shared by every clone (its clone()): the thread's running query.
     const query = (this as unknown as { activeQueries: Map<string, Pick<Query, "interrupt">> }).activeQueries.get(this.threadId);
-    query?.interrupt().catch((e: unknown) => log.warning(`chat: could not interrupt thread ${this.threadId}: ${e instanceof Error ? e.message : String(e)}`));
+    query?.interrupt().catch((e: unknown) => log.warning(`chat: could not interrupt thread ${this.threadId}: ${this.redactor.text(e instanceof Error ? e.message : String(e))}`));
+  }
+
+  override run(input: RunAgentInput): Observable<BaseEvent> {
+    // A refusal ("a run is already active") comes without RUN_STARTED: that thread's run goes on.
+    let started = false;
+    return super.run(input).pipe(
+      concatMap(async (event) => {
+        if (event.type === EventType.RUN_STARTED) started = true;
+        else if (event.type === EventType.RUN_ERROR && started) await this.forgetPausedCall(input.threadId);
+        return event;
+      }),
+    );
+  }
+
+  private async forgetPausedCall(threadId: string): Promise<void> {
+    const binding = await this.store.load(threadId);
+    if (!binding?.pending && !binding?.unsupportedPendingTools?.length) return;
+    await this.store.delete(threadId);
+    this.clearSession(threadId);
+    log.info(`chat: thread ${threadId}: resuming its paused call failed; its next message starts a new session`);
   }
 }
 
@@ -207,8 +255,8 @@ function claudeEnv(settings: ChatAgentSettings): Record<string, string> {
   };
 }
 
-/** The chat's agent: the read tools, no built-in tools, and paused approvals kept in `bindings`. */
-export function chatAgent(settings: ChatAgentSettings, views: RunViews, bindings: SessionBindingStore): FactoryChatAgent {
+/** The chat's agent: the read tools, no built-in tools, paused approvals kept in `bindings`, and what it logs redacted. */
+export function chatAgent(settings: ChatAgentSettings, views: RunViews, bindings: ChatSessionBindings, redactor: TextRedactor): FactoryChatAgent {
   return new FactoryChatAgent({
     agentId: CHAT_AGENT,
     description: "Answers questions about the factory's runs, and proposes actions the operator approves.",
@@ -230,41 +278,36 @@ export function chatAgent(settings: ChatAgentSettings, views: RunViews, bindings
         return { mcpServers: { [SERVER]: readTools(views) } };
       },
     },
-  });
+  }, redactor);
 }
 
 /**
  * The chat agent's settings from the definition and the deployment, or the names of the missing ones.
- *   CLAUDE_CODE_OAUTH_TOKEN          the subscription token (required)
- *   FACTORY_CHAT_CLAUDE_CONFIG_DIR   the chat's own CLAUDE_CONFIG_DIR; default <FACTORY_DATA_DIR>/chat/claude
+ *   CLAUDE_CODE_OAUTH_TOKEN   the subscription token (required)
+ *   `dataDir`                 FACTORY_DATA_DIR: the chat's CLAUDE_CONFIG_DIR is <dataDir>/chat/claude
  */
-export function chatFromDeployment(cfg: Pick<Config, "defaultModel" | "chatPrompt">, env: NodeJS.ProcessEnv): ChatAgentSettings | { missing: string[] } {
+export function chatFromDeployment(cfg: Pick<Config, "defaultModel" | "chatPrompt">, env: NodeJS.ProcessEnv, dataDir: string): ChatAgentSettings | { missing: string[] } {
   const oauthToken = env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
   if (!oauthToken) return { missing: ["CLAUDE_CODE_OAUTH_TOKEN"] };
-  return {
-    model: cfg.defaultModel,
-    systemPrompt: cfg.chatPrompt(),
-    oauthToken,
-    claudeConfigDir: env.FACTORY_CHAT_CLAUDE_CONFIG_DIR || join(env.FACTORY_DATA_DIR ?? DATA_DIR, "chat", "claude"),
-  };
+  return { model: cfg.defaultModel, systemPrompt: cfg.chatPrompt(), oauthToken, claudeConfigDir: join(dataDir, "chat", "claude") };
 }
 
 /**
  * The dashboard's chat on the factory's database: the history, and the agent with its paused
- * approvals. Creates the chat's CLAUDE_CONFIG_DIR and sets process.env.CLAUDE_CONFIG_DIR to it, which
- * the Agent SDK reads in this process when it resumes a session. Nothing else in this process runs
- * Claude Code: agent steps run in sandboxes with their own environment.
+ * approvals. Creates the chat's CLAUDE_CONFIG_DIR. Nothing else in this process runs Claude Code:
+ * agent steps run in sandboxes with their own environment.
  */
 export function chatServices(cfg: Pick<Config, "defaultModel" | "chatPrompt">, dashboard: DashboardSettings, db: Db, env: NodeJS.ProcessEnv = process.env): ChatServices | { missing: string[] } {
-  const settings = chatFromDeployment(cfg, env);
+  const settings = chatFromDeployment(cfg, env, dashboard.dataDir);
   if ("missing" in settings) return settings;
   mkdirSync(settings.claudeConfigDir, { recursive: true });
+  // The Agent SDK's getSessionInfo/getSessionMessages, which the adapter calls in this process to resume, read process.env.CLAUDE_CONFIG_DIR.
   env.CLAUDE_CONFIG_DIR = settings.claudeConfigDir;
   return {
     history: chatHistory(db, dashboard.redactor),
     // The adapter ships CommonJS typings (no `exports`), so its AbstractAgent is @ag-ui/client's
     // CommonJS declaration and the runtime's is the ESM one: the same class to TypeScript's eyes
     // only through this cast. The runtime calls agents by their methods, not by instanceof.
-    agent: chatAgent(settings, runViews(dashboard, db), sessionBindings(db, dashboard.redactor)) as unknown as AbstractAgent,
+    agent: chatAgent(settings, runViews(dashboard, db), sessionBindings(db, dashboard.redactor), dashboard.redactor) as unknown as AbstractAgent,
   };
 }

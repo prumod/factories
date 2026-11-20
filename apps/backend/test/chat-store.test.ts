@@ -9,7 +9,8 @@ import type { SessionBinding } from "@ag-ui/claude-agent-sdk";
 import pg from "pg";
 import { afterAll, afterEach, describe, expect, test } from "vitest";
 
-import { chatHistory, sessionBindings, type ChatHistoryItem } from "../src/chat-store.js";
+import type { ChatHistoryItem } from "@factory/api";
+import { chatHistory, sessionBindings } from "../src/chat-store.js";
 import { PgDb } from "../src/db.js";
 
 const ADMIN_URL = process.env.FACTORY_TEST_DATABASE_URL;
@@ -96,6 +97,18 @@ describe("session bindings (the paused approval survives a restart)", () => {
 
     const restarted = sessionBindings(connect(), redactor);
     expect(await restarted.load("thread-1")).toEqual(resolved);
+    expect(await restarted.load("thread-2")).toEqual({ sessionId: "sess-2", profile: "default" });
+  });
+
+  dbTest("delete forgets the thread's binding and leaves the other threads' bindings alone", async () => {
+    const { connect } = await freshDatabase();
+    const store = sessionBindings(connect(), redactor);
+    await store.save("thread-1", binding);
+    await store.save("thread-2", { sessionId: "sess-2", profile: "default" });
+    await store.delete("thread-1");
+
+    const restarted = sessionBindings(connect(), redactor);
+    expect(await restarted.load("thread-1")).toBeUndefined();
     expect(await restarted.load("thread-2")).toEqual({ sessionId: "sess-2", profile: "default" });
   });
 });

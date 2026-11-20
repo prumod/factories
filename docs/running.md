@@ -192,10 +192,9 @@ Claude Agent SDK, on `CLAUDE_CODE_OAUTH_TOKEN` and the definition's `agentDefaul
 `config/prompts/chat.tsx`. It has no Claude Code built-in tools: it reads runs through its own read tools, and
 an action that changes a run (answer, approve, retry) runs only after the operator approves it in the chat.
 Without `CLAUDE_CODE_OAUTH_TOKEN` the chat stays off and the `factory` log says so. Its Claude Code keeps
-session transcripts in its own `CLAUDE_CONFIG_DIR`: `FACTORY_CHAT_CLAUDE_CONFIG_DIR`, by default
-`$FACTORY_DATA_DIR/chat/claude`, which compose keeps in the data directory, so a paused approval survives a
-restart. The chat's history and paused approvals are in Postgres. CopilotKit's telemetry is off
-(`COPILOTKIT_TELEMETRY_DISABLED=true`).
+session transcripts in its own `CLAUDE_CONFIG_DIR`, `$FACTORY_DATA_DIR/chat/claude`, so a paused approval
+survives a restart. The chat's history and paused approvals are in Postgres. The factory turns CopilotKit's
+telemetry off.
 
 ### Expose the dashboard: Cloudflare Tunnel and Access
 

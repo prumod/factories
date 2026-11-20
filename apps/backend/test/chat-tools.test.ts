@@ -12,10 +12,14 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { READ_TOOLS, readTools } from "../src/chat.js";
 import { runViews, type DashboardDb } from "../src/dashboard.js";
 import type { Run, RunState, Step } from "../src/db.js";
+import { TRANSCRIPT_END_CHARS } from "../src/transcript-ticks.js";
 import { tmpPath } from "./helpers.js";
 
 const SECRET = "ghs_secret-token-value";
 const redactor = { text: (s: string) => s.replaceAll(SECRET, "[REDACTED]") };
+
+/** The largest transcript the dashboard reads whole, in these tests. */
+const TRANSCRIPT_LIMIT = 4096;
 
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 19, 10, minute));
 
@@ -88,7 +92,7 @@ beforeEach(async () => {
     effectsForRun: async () => [],
     recentSteps: async () => [],
   };
-  const views = runViews({ redactor, definition: { agentForRole: (role) => (role === "verifier" ? ({ name: "reviewer" } as any) : null) }, dataDir }, db);
+  const views = runViews({ redactor, definition: { agentForRole: (role) => (role === "verifier" ? ({ name: "reviewer" } as any) : null) }, dataDir, transcriptLimitBytes: TRANSCRIPT_LIMIT }, db);
   const server = readTools(views);
   const [ours, theirs] = InMemoryTransport.createLinkedPair();
   await server.instance.connect(theirs);
@@ -226,13 +230,59 @@ describe("why_escalated", () => {
     ]);
     // Only the tries that did not succeed: the verifier's rejection and the crashed implement try.
     expect(r.problems).toEqual([
-      expect.objectContaining({ state: "VERIFY", agent: "reviewer", try: 1, result: "rejected", outcome: { verdict: "fail", summary: "header missing" }, failedToolCalls: ["Bash: npm test"], finalMessage: "The export test fails: the CSV header is missing. [REDACTED]" }),
-      expect.objectContaining({ state: "IMPLEMENT", agent: "implementer", try: 2, result: "failed", error: "sandbox died with [REDACTED]", failedToolCalls: [], finalMessage: null }),
+      expect.objectContaining({ state: "VERIFY", agent: "reviewer", try: 1, result: "rejected", outcome: { verdict: "fail", summary: "header missing" }, failedToolCalls: ["Bash: npm test"], transcriptEnd: { finished: true, text: "The export test fails: the CSV header is missing. [REDACTED]" } }),
+      expect.objectContaining({ state: "IMPLEMENT", agent: "implementer", try: 2, result: "failed", error: "sandbox died with [REDACTED]", failedToolCalls: [], transcriptEnd: null }),
     ]);
     expect(JSON.stringify(r)).not.toContain(SECRET);
   });
 
   test("finds the run by issue number too", async () => {
     expect((await call("why_escalated", { issue: 9 })).run.id).toBe("r-esc");
+  });
+
+  /** Give the crashed implement try a transcript with these lines; the problem why_escalated reports for it. */
+  async function crashedTry(lines: unknown[]) {
+    const transcript = join(dataDir, "runs", "r-esc", "transcripts", "implement-2.jsonl");
+    writeFileSync(transcript, lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n") + "\n");
+    steps[2] = { ...steps[2]!, transcripts: [transcript] };
+    const r = await call("why_escalated", { run_id: "r-esc" });
+    return r.problems.find((p: any) => p.try === 2 && p.state === "IMPLEMENT");
+  }
+  const said = (text: string) => ({ type: "assistant", message: { content: [{ type: "text", text }] } });
+  const calls = (id: string, command: string) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command } }] } });
+  const failed = (id: string, output: string) => ({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: true, content: output }] } });
+
+  test("a try killed before it finished: what the agent said and did last, redacted", async () => {
+    const problem = await crashedTry([
+      said("Reading the exporter."),
+      calls("t1", "npm test"),
+      failed("t1", `1 failing: header missing (token ${SECRET})`),
+      said("The header row is never written. Running the migration before I fix it."),
+      calls("t2", "npm run migrate"),
+    ]);
+    expect(problem.transcriptEnd.finished).toBe(false);
+    const text: string = problem.transcriptEnd.text;
+    expect(text).toContain("The header row is never written.");
+    expect(text).toContain("Bash: npm run migrate");
+    expect(text).toContain("1 failing: header missing (token [REDACTED])");
+    // In the order it happened: the failed test before the last words.
+    expect(text.indexOf("1 failing")).toBeLessThan(text.indexOf("The header row"));
+    expect(text).not.toContain(SECRET);
+  });
+
+  test("a transcript too large to read whole still gives its end", async () => {
+    const filler = Array.from({ length: 200 }, (_, i) => said(`Step ${i}: ${"x".repeat(100)}`));
+    const problem = await crashedTry([...filler, said("Out of time: the export still fails.")]);
+    expect(problem.transcriptEnd).toEqual({ finished: false, text: expect.stringContaining("Out of time: the export still fails.") });
+  });
+
+  test("the end is bounded: a long last message is cut, keeping its end", async () => {
+    const problem = await crashedTry([said(`${"y".repeat(50_000)} the last words`)]);
+    expect(problem.transcriptEnd.text.length).toBeLessThanOrEqual(TRANSCRIPT_END_CHARS);
+    expect(problem.transcriptEnd.text).toMatch(/the last words$/);
+  });
+
+  test("a transcript with nothing the agent said or did has no end to show", async () => {
+    expect((await crashedTry(["not json", { type: "system", subtype: "init" }])).transcriptEnd).toBeNull();
   });
 });
