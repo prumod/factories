@@ -10,6 +10,7 @@ import { Button } from "@ui-sdk/react/button";
 import { ArrowDown, ArrowUp, Check, Copy, Inbox, OctagonAlert, Square, Zap, type LucideIcon } from "lucide-react";
 import type { FC } from "react";
 
+import { KeptReply } from "@/components/assistant-ui/kept-reply";
 import { MarkdownText } from "@/components/assistant-ui/markdown-text";
 import { ToolCallRow } from "@/components/assistant-ui/tool-call";
 import { cn } from "@/lib/utils";
@@ -65,14 +66,13 @@ function Welcome({ factoryName }: { factoryName: string }) {
       <ul className="mt-8 grid w-full max-w-xl gap-2 sm:grid-cols-3">
         {STARTERS.map(({ icon: Icon, title, prompt }) => (
           <li key={title}>
-            <button
-              type="button"
+            <Button
               onClick={() => aui.thread().append(prompt)}
-              className="flex h-full w-full flex-col items-start gap-2.5 rounded-lg border bg-card/60 p-3 text-left text-sm transition-colors hover:border-ring/60 hover:bg-card focus-visible:outline-2 focus-visible:outline-offset-2"
+              className="h-full w-full flex-col items-start justify-start gap-2.5 rounded-lg border bg-card/60 p-3 text-left text-sm font-normal transition-colors hover:border-ring/60 hover:bg-card"
             >
               <Icon aria-hidden className="size-4 text-muted-foreground" />
               <span className="font-medium">{title}</span>
-            </button>
+            </Button>
           </li>
         ))}
       </ul>
@@ -109,6 +109,7 @@ const AssistantMessage: FC<{ factoryName: string }> = ({ factoryName }) => {
       <FactoryBadge factoryName={factoryName} className="mt-0.5 size-6 text-xs" />
       <div className="min-w-0">
         <MessagePrimitive.Parts components={{ Text: MarkdownText, Empty: Working, tools: { Fallback: ToolCallRow } }} />
+        <KeptReply />
         <MessagePrimitive.Error>
           <ErrorPrimitive.Root role="alert" className="mt-3 flex items-start gap-2 rounded-md border border-red-400/30 bg-red-400/5 px-3 py-2.5 text-sm text-red-300">
             <OctagonAlert aria-hidden className="mt-0.5 size-4 shrink-0" />

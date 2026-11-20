@@ -1,11 +1,12 @@
 /**
- * The model's read-tool calls (chat.ts readTools: list_runs, get_run, why_escalated, run on the
- * server) as one compact row each: what it looked at and what it found, with the runs it found
+ * The model's read-tool calls (@factory/api/chat READ_TOOLS: list_runs, get_run, why_escalated, run
+ * on the server) as one compact row each: what it looked at and what it found, with the runs it found
  * behind a disclosure and linked to their pages. Any other tool gets the same row with its raw input
  * and output.
  */
-import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
+import type { ToolCallMessagePartComponent, ToolCallMessagePartProps } from "@assistant-ui/react";
 import type { RunStateClass, RunSummary } from "@factory/api";
+import { READ_TOOL_PREFIX } from "@factory/api/chat";
 import { Link } from "@tanstack/react-router";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { CircleAlert, FileSearch, ListFilter, LoaderCircle, SearchCheck, Wrench, type LucideIcon } from "lucide-react";
@@ -15,9 +16,6 @@ import { Chevron } from "@/components/chevron";
 import { RunStateBadge } from "@/components/run-state";
 import { runPage } from "@/lib/paths";
 import { cn } from "@/lib/utils";
-
-/** The prefix the read tools carry in a tool call: the in-process MCP server's name (chat.ts SERVER). */
-const READ_PREFIX = "mcp__factory__";
 
 type FoundRun = RunSummary & { needs?: string };
 
@@ -140,52 +138,84 @@ function Raw({ label, value }: { label: string; value: unknown }) {
   );
 }
 
-export const ToolCallRow: ToolCallMessagePartComponent = ({ toolName, args, result, isError, status }) => {
-  const tool = toolName.startsWith(READ_PREFIX) ? toolName.slice(READ_PREFIX.length) : toolName;
-  const running = status.type === "running" || (result === undefined && status.type !== "incomplete");
-  const refused = result === undefined ? null : refusal(result, isError);
-  const known = describe(tool, args as Record<string, unknown>, result);
-  const { icon: Icon, label, found, details } = known
-    ? { icon: known.icon, label: running ? known.running : known.done, found: refused ? "refused" : known.found, details: refused ? <p className="text-red-400">{refused}</p> : known.details }
-    : {
-        icon: Wrench,
-        label: tool,
-        found: refused ? "failed" : undefined,
-        details: (
-          <div className="space-y-2">
-            <Raw label="Input" value={args} />
-            {result !== undefined && <Raw label="Output" value={parse(result)} />}
-          </div>
-        ),
-      };
-  const cancelled = status.type === "incomplete" && result === undefined;
+/** What a row shows of one call. */
+interface CallView {
+  /** The tool's name without the read tools' prefix. */
+  tool: string;
+  phase: "running" | "failed" | "stopped" | "done";
+  icon: LucideIcon;
+  label: string;
+  /** What it found, or why it has nothing: after the label. */
+  found?: string;
+  details?: ReactNode;
+}
 
-  const row = (
+/** Reads a call into what its row shows. */
+function viewOf({ toolName, args, result, isError, status }: ToolCallMessagePartProps): CallView {
+  const tool = toolName.startsWith(READ_TOOL_PREFIX) ? toolName.slice(READ_TOOL_PREFIX.length) : toolName;
+  const stopped = status.type === "incomplete" && result === undefined;
+  const running = !stopped && (status.type === "running" || result === undefined);
+  const refused = result === undefined ? null : refusal(result, isError);
+  const phase = running ? "running" : stopped ? "stopped" : refused ? "failed" : "done";
+  const known = describe(tool, args, result);
+  if (known) {
+    const label = running ? known.running : known.done;
+    if (refused) return { tool, phase, icon: known.icon, label, found: "refused", details: <p className="text-red-400">{refused}</p> };
+    return { tool, phase, icon: known.icon, label, found: stopped ? "stopped" : known.found, details: known.details };
+  }
+  return {
+    tool,
+    phase,
+    icon: Wrench,
+    label: tool,
+    found: stopped ? "stopped" : refused ? "failed" : undefined,
+    details: (
+      <div className="space-y-2">
+        <Raw label="Input" value={args} />
+        {result !== undefined && <Raw label="Output" value={parse(result)} />}
+      </div>
+    ),
+  };
+}
+
+const ROW_LAYOUT = "flex h-8 items-center gap-2 px-2 text-muted-foreground";
+
+function CallLine({ view }: { view: CallView }) {
+  const { icon: Icon, phase } = view;
+  return (
     <>
-      {running ? <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin text-primary-text" /> : refused || cancelled ? <CircleAlert aria-hidden className="size-3.5 shrink-0 text-red-400" /> : <Icon aria-hidden className="size-3.5 shrink-0" />}
-      <span className={cn("truncate", running && "text-foreground/80")}>
-        {label}
-        {running && "…"}
+      {phase === "running" ? (
+        <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin text-primary-text" />
+      ) : phase === "done" ? (
+        <Icon aria-hidden className="size-3.5 shrink-0" />
+      ) : (
+        <CircleAlert aria-hidden className="size-3.5 shrink-0 text-red-400" />
+      )}
+      <span className={cn("truncate", phase === "running" && "text-foreground/80")}>
+        {view.label}
+        {phase === "running" && "…"}
       </span>
-      {!running && (found || cancelled) && <span className="shrink-0 text-xs text-muted-foreground/70">· {cancelled ? "stopped" : found}</span>}
+      {phase !== "running" && view.found && <span className="shrink-0 text-xs text-muted-foreground/70">· {view.found}</span>}
     </>
   );
-  const ROW = "flex h-8 items-center gap-2 px-2 text-muted-foreground";
+}
 
-  if (!details) {
+export const ToolCallRow: ToolCallMessagePartComponent = (props) => {
+  const view = viewOf(props);
+  if (!view.details) {
     return (
-      <div data-tool={tool} className={cn(ROW, "my-1.5 text-sm")}>
-        {row}
+      <div data-tool={view.tool} className={cn(ROW_LAYOUT, "my-1.5 text-sm")}>
+        <CallLine view={view} />
       </div>
     );
   }
   return (
-    <Collapsible data-tool={tool} className="my-1.5 text-sm">
-      <CollapsibleTrigger className={cn(ROW, "hover:text-foreground")}>
-        {row}
+    <Collapsible data-tool={view.tool} className="my-1.5 text-sm">
+      <CollapsibleTrigger className={cn(ROW_LAYOUT, "hover:text-foreground")}>
+        <CallLine view={view} />
         <Chevron className="ml-auto size-3.5" />
       </CollapsibleTrigger>
-      <CollapsiblePanel className="mt-1 mb-3 ml-[1.375rem] border-l pl-3.5">{details}</CollapsiblePanel>
+      <CollapsiblePanel className="mt-1 mb-3 ml-[1.375rem] border-l pl-3.5">{view.details}</CollapsiblePanel>
     </Collapsible>
   );
 };

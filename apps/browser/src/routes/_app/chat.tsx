@@ -26,22 +26,21 @@ function Chat() {
       <PageHeader title="Chat" />
       <AssistantRuntimeProvider runtime={runtime}>
         <ChatHistoryContext.Provider value={history}>
-          <WithActions>
-            <Thread factoryName={factory.name} />
-          </WithActions>
+          <ChatThread factoryName={factory.name} />
         </ChatHistoryContext.Provider>
       </AssistantRuntimeProvider>
     </div>
   );
 }
 
-/** Offers the action tools to the model, and renders their calls as approval cards. */
-function WithActions({ children }: { children: React.ReactNode }) {
+/** The thread, with the action tools offered to the model and their calls rendered as approval cards. */
+function ChatThread({ factoryName }: { factoryName: string }) {
   const aui = useAui();
-  const config = AuiConfig({ tools: Tools({ toolkit: runActions }) });
   return (
-    <AuiProvider extends={aui} config={config}>
-      <div className="min-h-0 flex-1">{children}</div>
+    <AuiProvider extends={aui} config={AuiConfig({ tools: Tools({ toolkit: runActions }) })}>
+      <div className="min-h-0 flex-1">
+        <Thread factoryName={factoryName} />
+      </div>
     </AuiProvider>
   );
 }

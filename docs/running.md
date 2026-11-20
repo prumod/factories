@@ -201,6 +201,10 @@ session transcripts in its own `CLAUDE_CONFIG_DIR`, `$FACTORY_DATA_DIR/chat/clau
 survives a restart. The chat's history and paused approvals are in Postgres. The factory turns CopilotKit's
 telemetry off.
 
+The chat has one conversation per browser: the dashboard keeps its id in the browser's local storage. Another
+browser, a private window, or this browser after its site data is cleared starts an empty conversation; the
+earlier one stays in Postgres, but the dashboard has no way to open it again.
+
 The factory redacts the output of the chat's read tools at the source, and what it stores in Postgres (the chat history, the operator's answers and notes).
 It does not redact those session transcripts: they hold the operator's chat messages as typed. This is accepted
 for a single-operator dashboard on the factory host. Do not paste secrets into the chat.

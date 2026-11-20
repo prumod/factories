@@ -1,5 +1,6 @@
 /** The dashboard API client. Every call sends the session cookie; a 401 means "no session". */
 import type { AgentDetail, AgentList, AnswerRunRequest, ApiError, AutomationList, CurrentUser, DefinitionFileContent, DefinitionList, FactorySettings, FactorySummary, RetryRunRequest, RunActionResult, RunDetail, RunList, TryTranscript } from "@factory/api";
+import type { RunAction } from "@factory/api/chat";
 
 export const DASHBOARD_API = "/api/dashboard";
 
@@ -44,9 +45,6 @@ export const api = {
   transcript: (runId: string, tryId: string) => get<TryTranscript>(`/runs/${encodeURIComponent(runId)}/tries/${encodeURIComponent(tryId)}/transcript`),
 };
 
-/** An operator action on a run (the chat's approval cards). */
-export type RunAction = "answer" | "approve" | "retry";
-
 /** The action's outcome, or the factory's refusal: 404 no such run, 409 wrong state, 400 a body it cannot take. */
 export type RunActionResponse = { ok: true; result: RunActionResult } | { ok: false; status: 400 | 404 | 409; error: string };
 
@@ -67,7 +65,7 @@ export async function runAction(id: string, action: RunAction, body: object = {}
   return { ok: true, result: (await r.json()) as RunActionResult };
 }
 
-/** Start the GitHub sign-in;afterwards the backend returns the browser to `next` (a path on this site). */
+/** Start the GitHub sign-in; afterwards the backend returns the browser to `next` (a path on this site). */
 export function signIn(next: string): never {
   window.location.assign(`/auth/signin?next=${encodeURIComponent(next)}`);
   throw new SignedOut();
