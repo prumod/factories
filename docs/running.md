@@ -1,35 +1,44 @@
 # Running the factory
 
-The factory turns a GitHub issue on the target repo into a verified pull request. A run starts when an
+The factory turns a GitHub issue on a target repo into a verified pull request. A run starts when an
 issue that carries the routing label is assigned to a login in the automation's `assignees`.
-It runs on one host under Docker Compose. One deployment serves one organization.
+It runs on one host under Docker Compose. One deployment runs every factory under `definitions/`.
 
-## Core and definition
+## Core and definitions
 
 The core (`apps/backend/`, `scripts/`) is the same for every organization.
-The factory definition, in `config/`, holds everything that belongs to one organization and everything plugged into the factory, in the Warp Factories
+A factory definition holds everything that belongs to one factory and everything plugged into it, in the Warp Factories
 `v1alpha1` layout: `factory.yaml`, `agents/`, `automations/`, `runners/`, `skills/` and `policies/`,
-plus our `messages/` and `prompts/` JSX templates (see `AGENTS.md`). This repo's definition is prumod's, for prumod/factory-test.
-The definition is the only input that names an organization, repo, person, model or runner image;
+plus our `messages/` and `prompts/` JSX templates (see `AGENTS.md`).
+The definitions are the only input that names an organization, repo, person, model or runner image;
 `scripts/check-core.sh` fails CI if the core does. Secrets come from `deploy/.env`.
 
-`FACTORY_DEFINITION_DIR` names the definition directory. The default is `config/`.
-To run the factory for another organization, write a definition directory and set
-`FACTORY_DEFINITION_DIR` to its absolute path in `deploy/.env` before you build. Do not change the core.
+Each subdirectory of `definitions/` that holds a `factory.yaml` is one factory. This repo holds two:
 
-- `docker compose ... up --build` copies the definition into the image (`/app/definition`), so a definition change needs a rebuild.
-- `scripts/validate.sh` checks `FACTORY_DEFINITION_DIR` by default, or the directory you pass it.
+| Definition | Target repo | Routing label |
+|---|---|---|
+| `definitions/factory-test/` | prumod/factory-test | `factory:Prumod` |
+| `definitions/cairn/` | prumod/cairn | `factory:Cairn` |
+
+The `factory` process runs one engine per definition. Each engine polls its own repo and drives its own
+runs; the engines share the database, the GitHub App, OpenSandbox, the Slack webhook and the dashboard.
+Every run records the `name` of its factory (`factory.yaml`), so each definition needs a unique `name`,
+and the App's installation must include every target repo.
+
+To add a factory, add a definition directory under `definitions/` and rebuild. Do not change the core.
+`FACTORY_DEFINITIONS_DIR` names another directory of definitions (absolute path, in `deploy/.env`).
+
+- `docker compose ... up --build` copies the definitions into the image (`/app/definitions`), so a definition change needs a rebuild.
+- `scripts/validate.sh` checks every definition under `definitions/` by default, or the directory you pass it.
 
 ## What runs
 
 | Service | Role |
 |---|---|
-| `init` | One-shot. Generates internal secrets (database, broker, SuperPlane keys, sandbox API key, step token) into the `secrets` volume. Runs before every start; existing secrets are kept. |
-| `postgres` | Databases `superplane` (SuperPlane) and `factory` (runs, states, steps, effects). |
-| `rabbitmq` | SuperPlane's message broker. |
-| `superplane` | SuperPlane Community Edition v1.0.0. Holds the factory, its lines (one per step), one work order per run, comments, artifacts and the PR link. UI: http://localhost:8000. |
-| `opensandbox` | OpenSandbox server. Starts one fresh sandbox per agent step from the image of the agent's runner (`config/runners/linux-small.yaml`: `dockerImage`, the target repo's toolchain), as `sandbox_user` (uid 1000), with deny-by-default egress: the core hosts in `config/policies/egress.yaml` plus the runner's `egress` list, enforced by name and by IP (`deploy/opensandbox.toml`: `mode = "dns+nft"`). The factory mounts its agent tools read-only at `/opt/factory-tools` (see below). |
-| `factory` | The orchestrator: polls issues, owns the state machine, dispatches each step through SuperPlane, runs Claude Code in sandboxes, pushes branches, opens the PR, writes run records. |
+| `init` | One-shot. Generates internal secrets (database password, sandbox API key, dashboard session secret) into the `secrets` volume. Runs before every start; existing secrets are kept. |
+| `postgres` | Database `factory` (runs, states, steps, effects). |
+| `opensandbox` | OpenSandbox server. Starts one fresh sandbox per agent step from the image of the agent's runner (`definitions/<name>/runners/*.yaml`: `dockerImage`, the target repo's toolchain), as `sandbox_user` (uid 1000), with deny-by-default egress: the core hosts in the definition's `policies/egress.yaml` plus the runner's `egress` list, enforced by name and by IP (`deploy/opensandbox.toml`: `mode = "dns+nft"`). The factory mounts its agent tools read-only at `/opt/factory-tools` (see below). |
+| `factory` | The orchestrator: one engine per definition polls issues, owns the state machine, starts each step, runs Claude Code in sandboxes, pushes branches, opens the PR, writes run records. It also serves the dashboard. |
 
 ## Flow
 
@@ -123,14 +132,14 @@ The App's permissions reach only the repos it is installed on. The key stays in 
    FACTORY_SLACK_WEBHOOK_URL=...                    # optional; Slack incoming webhook
    ```
 
-   Optional: `FACTORY_DEFINITION_DIR` (absolute path of the factory definition; default the repo's `config/`),
-   `SUPERPLANE_PORT` (default 8000),
+   Optional: `FACTORY_DEFINITIONS_DIR` (absolute path of a directory of factory definitions; default the repo's `definitions/`),
    `FACTORY_DATA_DIR` (host directory for run data, default `deploy/data`),
    `FACTORY_SUBNET` (compose network, default `10.213.47.0/24`; change it if it overlaps a network on the host).
-   The target repo, routing label and assignees come only from the definition, never from the environment.
+   The target repos, routing labels and assignees come only from the definitions, never from the environment.
 
-2. Create the routing label on the target repo once:
-   `gh label create factory:Prumod -R prumod/factory-test --description "Factory picks this up"`.
+2. Create each factory's routing label on its target repo once:
+   `gh label create factory:Prumod -R prumod/factory-test --description "Factory picks this up"` and
+   `gh label create factory:Cairn -R prumod/cairn --description "Factory picks this up"`.
 
 3. Start everything and wait until all services are healthy:
 
@@ -144,7 +153,7 @@ The App's permissions reach only the repos it is installed on. The key stays in 
    the `factory-agent-tools` volume, and every sandbox mounts it read-only at `/opt/factory-tools` and
    has `/opt/factory-tools/bin` on its `PATH`. So the runner image only needs the target repo's
    toolchain and glibc; the factory adds its tools to any such image.
-   Pull the runner image once beforehand: `docker pull node:22-bookworm-slim`.
+   Pull the runner images once beforehand: `docker pull node:22-bookworm-slim && docker pull oven/bun:1.3.14-debian`.
    OpenSandbox pulls its `execd` and `egress` images on the first sandbox; pull them once beforehand so the first step does not time out:
    `docker pull opensandbox/execd:release-1.2.0 && docker pull opensandbox/egress:release-1.2.0`.
 
@@ -152,8 +161,9 @@ The App's permissions reach only the repos it is installed on. The key stays in 
 
 The `factory` service also serves a read-only web dashboard (`apps/browser`, built into the image) on its
 own listener (port 8081 in the container), published on the host at `127.0.0.1:8780` (`FACTORY_DASHBOARD_PORT`).
-That port serves only the dashboard: the step API that SuperPlane calls and the health check stay on port
-8080, which is reachable only on the compose network, so a tunnel to the dashboard's port exposes nothing else.
+That port serves only the dashboard: the health check stays on port 8080, which is reachable only on the
+compose network, so a tunnel to the dashboard's port exposes nothing else.
+The dashboard lists every factory: the sidebar has one group per definition, and the Runs list shows each run's factory.
 Sign-in uses the factory's GitHub App (its user authorization)
 and lets in exactly one GitHub login. Until every setting below is present the dashboard stays off and the
 `factory` log says which settings are missing; the rest of the factory runs as before.
@@ -267,30 +277,27 @@ never reachable without it.
      a `cloudflareaccess.com` login address, never `200`. It prints `401` instead when
      [Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/)
      is on for the application; either answer means Access stopped the request.
-   - The step API is not behind the tunnel. The tunnel's only origin is the dashboard's listener, which does
-     not serve the step API: `curl -sS http://127.0.0.1:8780/healthz` and
-     `curl -sS http://127.0.0.1:8780/api/steps/status` both print `{"error":"not found"}`. The step API's port
+   - The health check is not behind the tunnel. The tunnel's only origin is the dashboard's listener, which does
+     not serve it: `curl -sS http://127.0.0.1:8780/healthz` prints `{"error":"not found"}`. The health check's port
      is not published on the host: `curl -sS --max-time 5 http://127.0.0.1:8080/healthz` fails to connect, and
      `docker compose -f deploy/docker-compose.yml port factory 8080` prints no address.
    - Through the tunnel: signed in through Access as `you@example.com`, open
-     `https://factory.example.com/healthz` and `https://factory.example.com/api/steps/status`. Each shows
-     `{"error":"not found"}` (the dashboard's answer), never the step API's. Then sign in with GitHub as
+     `https://factory.example.com/healthz`. It shows `{"error":"not found"}` (the dashboard's answer), never the health check's. Then sign in with GitHub as
      `FACTORY_DASHBOARD_LOGIN`: the dashboard opens.
 
 ## Use
 
-- Start a run: open an issue on the target repo, add the `factory:Prumod` label, then assign the issue
-  to a login in `automations/issue-assigned/automation.md` `assignees`. Assigning before labelling
+- Start a run: open an issue on a factory's target repo, add its routing label (`factory:Prumod` on
+  prumod/factory-test, `factory:Cairn` on prumod/cairn), then assign the issue to a login in that
+  definition's `automations/issue-assigned/automation.md` `assignees`. Assigning before labelling
   does not start a run; remove and re-add the assignee after labelling.
 - Handle different labels differently: add one `automations/<name>/automation.md` per label, each with its own
   `labels` filter and its own instruction for the foreman. An issue goes to the first automation (by name) it
   matches, and that automation's name is stored on the run.
 - Answer a question: reply on the issue.
 - Approve a high-risk plan: comment `/factory approve`.
-- Inspect a run: `scripts/run-record.sh --issue prumod/factory-test#12` prints its record as JSON (`apps/backend/schemas/run-record.schema.json`). Transcripts and evidence are under `deploy/data/runs/<run_id>/`. Stored transcripts are redacted (`config/policies/redaction.yaml`).
-- Try the sandbox: `scripts/sandbox-exec.sh -- id -u`.
-- SuperPlane UI: http://localhost:8000. User `factory-owner@example.com`; password:
-  `docker compose -f deploy/docker-compose.yml exec factory cat /run/factory-secrets/superplane-owner-password`.
+- Inspect a run: `scripts/run-record.sh --issue prumod/factory-test#12` prints its record as JSON (`apps/backend/schemas/run-record.schema.json`). Transcripts and evidence are under `deploy/data/runs/<run_id>/`. Stored transcripts are redacted (the definition's `policies/redaction.yaml`).
+- Try the sandbox: `scripts/sandbox-exec.sh -- id -u` (the first factory's runner), or `scripts/sandbox-exec.sh --factory cairn -- id -u`.
 - Logs: `docker compose -f deploy/docker-compose.yml logs -f factory`.
 
 ## Stop, restart, reset
@@ -302,8 +309,8 @@ never reachable without it.
 
 - The GitHub App's key stays in the `factory` service. Sandboxes return their work as a git bundle; the factory checks it, refuses changes to `protected_paths`, and pushes only to `factory/` branches.
 - Claude receives `CLAUDE_CODE_OAUTH_TOKEN` only in the environment of the one command that runs it. `ANTHROPIC_API_KEY` is unset; the factory refuses to start if it is set.
-- Sandboxes run as uid 1000 and reach only the core hosts in `config/policies/egress.yaml` and their runner's `egress` hosts. Each sandbox is destroyed after its step.
-- The dashboard is reached only through the Cloudflare Tunnel to `127.0.0.1:8780`, behind Cloudflare Access that allows one email. The step API (port 8080) is never published.
+- Sandboxes run as uid 1000 and reach only the core hosts in their definition's `policies/egress.yaml` and their runner's `egress` hosts. Each sandbox is destroyed after its step.
+- The dashboard is reached only through the Cloudflare Tunnel to `127.0.0.1:8780`, behind Cloudflare Access that allows one email. The health check (port 8080) is never published.
 - The dashboard is read-only. Every dashboard page and API request needs a session: a cookie signed with a deployment secret, `HttpOnly`, `Secure` and `SameSite`, issued only to `FACTORY_DASHBOARD_LOGIN`. Sign-in checks the OAuth `state`, returns only to paths on the dashboard, and keeps no GitHub user token. The App's client secret and the session secret never reach the browser or the logs.
 - Docker publishes each sandbox's ports (its command API among them) only on the Docker host gateway address, never on the host's other interfaces (`deploy/opensandbox-start.sh`). Other containers on the host can still reach that address.
 

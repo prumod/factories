@@ -3,6 +3,6 @@ export function runPage(runId: string): { to: "/runs/$runId"; params: { runId: s
   return { to: "/runs/$runId", params: { runId } };
 }
 
-export function agentPage(name: string): { to: "/agents/$name"; params: { name: string } } {
-  return { to: "/agents/$name", params: { name } };
+export function agentPage(factory: string, name: string): { to: "/factories/$factory/agents/$name"; params: { factory: string; name: string } } {
+  return { to: "/factories/$factory/agents/$name", params: { factory, name } };
 }

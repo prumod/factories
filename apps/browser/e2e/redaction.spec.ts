@@ -7,7 +7,7 @@ import { ALLOWED, CLIENT_SECRET, GITHUB_APP, LEAKED_TOKEN, SECRET_VALUE, SESSION
 const AGENTS = ["foreman", "implementer", "reviewer"];
 
 async function signIn(page: Page) {
-  await page.goto("/agents");
+  await page.goto("/factories/e2e-factory/agents");
   await signInOnGitHub(page, ALLOWED.login);
   await expect(page.getByRole("heading", { name: "Agents", level: 1 })).toBeVisible();
 }
@@ -21,12 +21,12 @@ async function body(page: Page, path: string): Promise<string> {
 test("the definition's text is redacted in every endpoint", async ({ page }) => {
   await signIn(page);
 
-  const list = await body(page, "/api/dashboard/agents");
+  const list = await body(page, "/api/dashboard/factories/e2e-factory/agents");
   expect(list).not.toContain(LEAKED_TOKEN);
   expect(list).toContain("See [REDACTED]");
 
   for (const name of AGENTS) {
-    const agent = await body(page, `/api/dashboard/agents/${name}`);
+    const agent = await body(page, `/api/dashboard/factories/e2e-factory/agents/${name}`);
     expect(agent, name).not.toContain(LEAKED_TOKEN);
     const parsed = JSON.parse(agent) as { description: string; prompt: string; skills: { name: string; description: string }[] };
     expect(parsed.description, name).toContain("See [REDACTED]");
@@ -35,7 +35,7 @@ test("the definition's text is redacted in every endpoint", async ({ page }) => 
     if (name === "implementer") expect(parsed.skills.find((s) => s.name === "local-check")!.description).toContain("See [REDACTED]");
   }
 
-  const automations = await body(page, "/api/dashboard/automations");
+  const automations = await body(page, "/api/dashboard/factories/e2e-factory/automations");
   expect(automations).not.toContain(LEAKED_TOKEN);
   for (const a of (JSON.parse(automations) as { automations: { name: string; instruction: string }[] }).automations) expect(a.instruction, a.name).toContain("The deploy key is [REDACTED].");
 });
@@ -49,7 +49,7 @@ test("the definition's text is redacted on every screen and tab", async ({ page 
   expect(await page.content()).not.toContain(LEAKED_TOKEN);
 
   for (const name of AGENTS) {
-    await page.goto(`/agents/${name}`);
+    await page.goto(`/factories/e2e-factory/agents/${name}`);
     await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
     await expect(page.getByText("See [REDACTED]").first()).toBeVisible();
     const skills = page.getByRole("tabpanel").getByRole("listitem").filter({ has: page.getByRole("term").filter({ hasText: /^Skills$/ }) }).getByRole("definition");
@@ -65,7 +65,7 @@ test("the definition's text is redacted on every screen and tab", async ({ page 
     expect(await page.content(), `${name} tries`).not.toContain(LEAKED_TOKEN);
   }
 
-  await page.goto("/automations");
+  await page.goto("/factories/e2e-factory/automations");
   await expect(page.getByRole("heading", { name: "Automations", level: 1 })).toBeVisible();
   for (const name of ["issue-assigned", "label-bug"]) await expect(page.getByRole("region", { name })).toContainText("The deploy key is [REDACTED].");
   expect(await page.content()).not.toContain(LEAKED_TOKEN);
@@ -87,15 +87,15 @@ async function signInOn(page: Page, path: string, heading: string) {
 // The fixture's symlink out of the definition and its file over the size limit: the dashboard shows neither.
 const REFUSED = ["policies/stray-link.yaml", "policies/large-notes.txt"];
 
-const fileUrl = (path: string) => `/api/dashboard/definition/file?path=${encodeURIComponent(path)}`;
+const fileUrl = (path: string) => `/api/dashboard/factories/e2e-factory/definition/file?path=${encodeURIComponent(path)}`;
 
 test("the Definition endpoints serve every listed file redacted and no secret", async ({ page }) => {
-  await signInOn(page, "/definition", "Definition");
+  await signInOn(page, "/factories/e2e-factory/definition", "Definition");
 
-  const list = await body(page, "/api/dashboard/definition");
+  const list = await body(page, "/api/dashboard/factories/e2e-factory/definition");
   expectNoSecrets(list, "the file list");
   const files = (JSON.parse(list) as { files: { path: string }[] }).files.map((f) => f.path);
-  expect(files.length).toBeGreaterThan(30);
+  expect(files.length).toBeGreaterThan(25);
 
   for (const path of files.filter((p) => !REFUSED.includes(p))) {
     expectNoSecrets(await body(page, fileUrl(path)), path);
@@ -113,7 +113,7 @@ test("the Definition endpoints serve every listed file redacted and no secret", 
 });
 
 test("the Definition file endpoint serves only files the definition lists, and nothing that links out of it", async ({ page }) => {
-  await signInOn(page, "/definition", "Definition");
+  await signInOn(page, "/factories/e2e-factory/definition", "Definition");
 
   const refused = [
     "../secrets/dashboard-session-secret",
@@ -129,43 +129,43 @@ test("the Definition file endpoint serves only files the definition lists, and n
     expect(r.status(), path).toBe(404);
     expectNoSecrets(await r.text(), path);
   }
-  expect((await page.request.get("/api/dashboard/definition/file")).status()).toBe(404);
+  expect((await page.request.get("/api/dashboard/factories/e2e-factory/definition/file")).status()).toBe(404);
 });
 
 test("the Definition screen shows every file redacted and no secret", async ({ page }) => {
-  await signInOn(page, "/definition", "Definition");
+  await signInOn(page, "/factories/e2e-factory/definition", "Definition");
 
-  const files = (JSON.parse(await body(page, "/api/dashboard/definition")) as { files: { path: string }[] }).files.map((f) => f.path);
+  const files = (JSON.parse(await body(page, "/api/dashboard/factories/e2e-factory/definition")) as { files: { path: string }[] }).files.map((f) => f.path);
   for (const path of files) {
-    await page.goto(`/definition?file=${encodeURIComponent(path)}`);
+    await page.goto(`/factories/e2e-factory/definition?file=${encodeURIComponent(path)}`);
     if (path === "policies/stray-link.yaml") await expect(page.getByText("There is no such file in the definition.")).toBeVisible();
     else if (path === "policies/large-notes.txt") await expect(page.getByText(/too large to show here/)).toBeVisible();
     else await expect(page.getByRole("region", { name: `Contents of ${path}` })).toBeVisible();
     expectNoSecrets(await page.content(), `the screen of ${path}`);
   }
 
-  await page.goto("/definition?file=factory.yaml");
+  await page.goto("/factories/e2e-factory/definition?file=factory.yaml");
   await expect(page.getByRole("region", { name: "Contents of factory.yaml" })).toContainText("npm test --token [REDACTED]");
 });
 
 test("Settings shows the planted setting redacted and no secret, on the screen and in the endpoint", async ({ page }) => {
   const bodies: string[] = [];
   page.on("response", async (r) => {
-    if (r.url().includes("/api/dashboard/settings")) bodies.push(await r.text());
+    if (r.url().includes("/api/dashboard/factories/e2e-factory/settings")) bodies.push(await r.text());
   });
-  await signInOn(page, "/settings", "Settings");
+  await signInOn(page, "/factories/e2e-factory/settings", "Settings");
   await expect(page.getByRole("region", { name: "Verification" })).toContainText("npm test --token [REDACTED]");
 
   expect(bodies.length).toBeGreaterThan(0);
   for (const b of bodies) expectNoSecrets(b, "the settings response");
   expectNoSecrets(await page.content(), "the Settings screen");
-  const settings = await body(page, "/api/dashboard/settings");
+  const settings = await body(page, "/api/dashboard/factories/e2e-factory/settings");
   expectNoSecrets(settings, "the settings endpoint");
   expect(JSON.parse(settings).notifications).toEqual({ adapter: "slack", events: ["ESCALATED", "NEEDS_INFO"], configured: true });
 });
 
 test("the dashboard's own secrets planted in a definition text are redacted", async ({ page }) => {
-  await signInOn(page, "/definition?file=skills%2Fimplement%2FSKILL.md", "Definition");
+  await signInOn(page, "/factories/e2e-factory/definition?file=skills%2Fimplement%2FSKILL.md", "Definition");
   const file = page.getByRole("region", { name: "Contents of skills/implement/SKILL.md" });
   for (const line of ["session: [REDACTED]", "client: [REDACTED]", "hook: [REDACTED]"]) await expect(file).toContainText(line);
   await expect(file).toContainText("key:");

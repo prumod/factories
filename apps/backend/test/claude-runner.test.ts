@@ -39,7 +39,7 @@ describe("tests/test_claude_runner.py", () => {
     const p = claude.prompt("# Foreman\nScope the issue.\n\n## Automation\nA label was added.", "triage");
     expect(p.startsWith("# Foreman\nScope the issue.\n\n## Automation\nA label was added.\n\n---")).toBe(true);
     expect(p).toContain("/workspace/schemas/triage.result.schema.json");
-    expect(p.endsWith("by the SUPERPLANE_RESULT_FILE environment variable.")).toBe(true);
+    expect(p.endsWith("by the FACTORY_RESULT_FILE environment variable.")).toBe(true);
   });
 });
 
@@ -75,7 +75,7 @@ describe("command", () => {
   test("the prompt has no surrounding whitespace", () => {
     const p = claude.prompt("  body  ", "plan");
     expect(p.startsWith("body")).toBe(true);
-    expect(p.endsWith("by the SUPERPLANE_RESULT_FILE environment variable.")).toBe(true);
+    expect(p.endsWith("by the FACTORY_RESULT_FILE environment variable.")).toBe(true);
     expect(p).toContain("/home/agent/.claude/skills/plan/SKILL.md");
   });
 });
@@ -84,7 +84,7 @@ describe("env", () => {
   test("only the OAuth token, the result file and quiet-mode switches", () => {
     expect(claude.env("t")).toEqual({
       CLAUDE_CODE_OAUTH_TOKEN: "t",
-      SUPERPLANE_RESULT_FILE: claude.RESULT_FILE,
+      FACTORY_RESULT_FILE: claude.RESULT_FILE,
       HOME: "/home/agent",
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       DISABLE_AUTOUPDATER: "1",

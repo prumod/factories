@@ -1,6 +1,5 @@
 /**
- * What the engine needs from the rest of the core (orchestrator/steps.py Ctx, superplane.py,
- * opensandbox.py). Stage 4 implements these with the real step handlers and HTTP clients; the
+ * What the engine needs from the rest of the core (orchestrator/steps.py Ctx, opensandbox.py). Stage 4 implements these with the real step handlers and HTTP clients; the
  * engine imports none of them.
  */
 import type { GitHubApi } from "./adapters/github.js";
@@ -9,17 +8,6 @@ import type { Notifier } from "./adapters/notify.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
 import type { TokenSource } from "./github-app.js";
-
-/** The SuperPlane work-order client, as the engine uses it (superplane.SuperPlane). */
-export interface WorkOrders {
-  /** Create a work order on the board; its id. */
-  createWorkOrder(title: string, description: string): Promise<string>;
-  /** Start the state's line for the work order; the line's app calls the factory back to start the step. */
-  dispatch(orderId: string, state: string): Promise<void>;
-  comment(orderId: string, body: string): Promise<void>;
-  artifact(orderId: string, kind: string, data: Record<string, unknown>): Promise<void>;
-  close(orderId: string, result: string): Promise<void>;
-}
 
 /** One sandbox as OpenSandbox lists it. */
 export interface SandboxInfo {
@@ -45,7 +33,6 @@ export interface Ctx {
   intake: IntakeAdapter;
   notifier: Notifier;
   redactor: TextRedactor;
-  superplane: WorkOrders;
   sandboxes: Sandboxes;
 }
 
@@ -98,11 +85,6 @@ export interface SandboxClient extends Sandboxes {
   download(id: string, path: string): Promise<Buffer | null>;
 }
 
-/** The SuperPlane client as the step handlers use it: the engine's calls plus the PR mirror. */
-export interface StepWorkOrders extends WorkOrders {
-  pullRequest(orderId: string, repo: string, number: number, url: string, title: string): Promise<void>;
-}
-
 /** Text and byte redaction (redact.Redactor). */
 export interface ByteRedactor extends TextRedactor {
   bytes(b: Uint8Array): Buffer;
@@ -114,7 +96,6 @@ export interface StepCtx extends Ctx {
   /** A GitHub token that is valid now: the App's installation token (github-app.ts). */
   githubToken: TokenSource;
   sandboxes: SandboxClient;
-  superplane: StepWorkOrders;
   redactor: ByteRedactor;
   /** Run data root (default config.DATA_DIR): run clones, transcripts and evidence. */
   dataDir?: string;

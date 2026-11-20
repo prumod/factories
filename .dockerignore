@@ -7,7 +7,9 @@
 **/*.pyc
 .venv
 deploy/.env
+deploy/*.env
 deploy/data
+deploy/data-*
 **/node_modules
 **/dist
 **/test-results

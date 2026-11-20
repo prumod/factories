@@ -2,14 +2,14 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { issueUrl, prUrl, REPO, Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
-import { ALLOWED } from "./world";
+import { ALLOWED, FACTORY_NAME } from "./world";
 
 // The runs share one database: this file's tests take turns.
 test.describe.configure({ mode: "serial" });
 // Times on screen are the viewer's: pin the viewer's zone and locale so the expected text is known.
 test.use({ timezoneId: "UTC", locale: "en-US" });
 
-const seed = new Seed();
+const seed = new Seed({ factory: FACTORY_NAME });
 test.beforeEach(() => seed.reset());
 test.afterAll(() => seed.close());
 
@@ -391,7 +391,7 @@ test("the time axis has readable ticks at round offsets from the start", async (
 });
 
 test("a secret in a recorded reason never reaches the browser", async ({ page }) => {
-  // Shaped like a GitHub token: the definition's redaction policy matches it (config/policies/redaction.yaml).
+  // Shaped like a GitHub token: the definition's redaction policy matches it (its policies/redaction.yaml).
   const token = `ghp_${"A1b2C3d4E5".repeat(4)}`;
   const start = ago(1 * HOUR);
   const id = await seed.add({

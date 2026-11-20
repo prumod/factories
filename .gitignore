@@ -1,5 +1,7 @@
 deploy/.env
+deploy/*.env
 deploy/data/
+deploy/data-*/
 __pycache__/
 *.pyc
 .venv/

@@ -223,7 +223,7 @@ describe("StepProtocol", () => {
         "",
         "This is the factory's `plan` step. Follow the `plan` skill (/home/agent/.claude/skills/plan/SKILL.md). " +
           "Your inputs are in /workspace/.factory/. Write one JSON object that matches " +
-          "/workspace/schemas/plan.result.schema.json to the file named by the SUPERPLANE_RESULT_FILE environment variable.",
+          "/workspace/schemas/plan.result.schema.json to the file named by the FACTORY_RESULT_FILE environment variable.",
       ].join("\n"),
     );
   });

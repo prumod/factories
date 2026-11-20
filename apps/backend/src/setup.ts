@@ -132,7 +132,8 @@ export interface ExecResult {
 export interface Host {
   /** Absolute path of the core checkout (deploy/ lives in it). */
   root: string;
-  cfg(): Config;
+  /** Every factory definition (config.loadAll). */
+  cfgs(): Config[];
   exec(cmd: string, args: readonly string[]): Promise<ExecResult>;
   fetch: typeof fetch;
   out(text: string): void;
@@ -248,10 +249,9 @@ function versionAtLeast(v: string, min: readonly number[]): boolean {
   return true;
 }
 
-/** Container images the stack needs: the runner's and the ones deploy/opensandbox.toml names. */
+/** Container images the stack needs: every factory's default runner's, and the ones deploy/opensandbox.toml names. */
 export function requiredImages(h: Host): string[] {
-  const cfg = h.cfg();
-  const images = [cfg.runner(cfg.defaultRunner).image];
+  const images = h.cfgs().map((cfg) => cfg.runner(cfg.defaultRunner).image);
   const toml = existsSync(paths(h).sandboxToml) ? readFileSync(paths(h).sandboxToml, "utf-8") : "";
   for (const m of toml.matchAll(/^\s*(?:execd_)?image\s*=\s*"([^"]+)"/gm)) images.push(m[1]!);
   return [...new Set(images)];
@@ -261,11 +261,22 @@ function routingLabels(cfg: Config): string[] {
   return [...new Set(cfg.issueTriggers().flatMap((t) => t.filter.labels as string[]))];
 }
 
+/** Every factory's target repository, once each. */
+function targetRepos(h: Host): string[] {
+  return [...new Set(h.cfgs().map((cfg) => cfg.targetRepo))];
+}
+
+/** The account the GitHub App lives on: the owner of the factories' target repositories. */
+function appOwner(h: Host): string {
+  const owners = [...new Set(targetRepos(h).map((r) => r.split("/")[0]!))];
+  if (owners.length > 1) throw new Error(`the factories' repositories have several owners (${owners.join(", ")}); one GitHub App serves one owner`);
+  return owners[0]!;
+}
+
 export async function runChecks(h: Host): Promise<Check[]> {
   const out: Check[] = [];
   const add = (name: string, ok: boolean, detail: string, fix?: string) => out.push({ name, ok, detail, ...(fix && { fix }) });
-  const cfg = h.cfg();
-  const repo = cfg.targetRepo;
+  const repos = targetRepos(h);
   const p = paths(h);
 
   const node = process.versions.node;
@@ -302,7 +313,7 @@ export async function runChecks(h: Host): Promise<Check[]> {
       false,
       created ? "no installation-id yet" : missing ? `not set up (nothing in ${appDir})` : (e as Error).message,
       created
-        ? `install the App on ${repo}, then scripts/setup.sh github-app --key ${key}`
+        ? `install the App on ${repos.join(", ")}, then scripts/setup.sh github-app --key ${key}`
         : "scripts/setup.sh github-app create, or for an existing App scripts/setup.sh github-app --key PATH (the key is generated on the App's settings page, under Private keys)",
     );
   }
@@ -310,7 +321,9 @@ export async function runChecks(h: Host): Promise<Check[]> {
     try {
       const v = await verifyApp(h, creds);
       add("GitHub App token works", true, `installation ${creds.installationId}`);
-      add(`GitHub App reaches ${repo}`, v.repositories.includes(repo), v.repositories.join(", ") || "no repositories", `add ${repo} to the installation's repository access`);
+      for (const repo of repos) {
+        add(`GitHub App reaches ${repo}`, v.repositories.includes(repo), v.repositories.join(", ") || "no repositories", `add ${repo} to the installation's repository access`);
+      }
       const missing = missingPermissions(v.permissions);
       add("GitHub App permissions", missing.length === 0, missing.length === 0 ? "complete" : `missing ${missing.join(", ")}`, "App settings → Permissions & events, then accept the change on the installation page");
     } catch (e) {
@@ -318,11 +331,14 @@ export async function runChecks(h: Host): Promise<Check[]> {
     }
   }
 
-  const labels = routingLabels(cfg);
-  const found = await h.exec("gh", ["label", "list", "-R", repo, "--json", "name", "--limit", "200"]);
-  const have = found.code === 0 ? (JSON.parse(found.stdout || "[]") as { name: string }[]).map((l) => l.name) : [];
-  const lacking = labels.filter((l) => !have.includes(l));
-  add(`Routing label on ${repo}`, found.code === 0 && lacking.length === 0, found.code === 0 ? labels.join(", ") : "cannot list labels", "scripts/setup.sh prepare");
+  for (const cfg of h.cfgs()) {
+    const repo = cfg.targetRepo;
+    const labels = routingLabels(cfg);
+    const found = await h.exec("gh", ["label", "list", "-R", repo, "--json", "name", "--limit", "200"]);
+    const have = found.code === 0 ? (JSON.parse(found.stdout || "[]") as { name: string }[]).map((l) => l.name) : [];
+    const lacking = labels.filter((l) => !have.includes(l));
+    add(`Routing label on ${repo}`, found.code === 0 && lacking.length === 0, found.code === 0 ? labels.join(", ") : "cannot list labels", "scripts/setup.sh prepare");
+  }
 
   for (const image of requiredImages(h)) {
     if (docker.code !== 0) {
@@ -410,7 +426,7 @@ export async function cmdDoctor(h: Host): Promise<number> {
 
 /** Which installation the key belongs to: the owner's installation whose App the key signs for. */
 async function discover(h: Host, key: string): Promise<{ appId: string; installationId: number }> {
-  const owner = h.cfg().targetRepo.split("/")[0]!;
+  const owner = appOwner(h);
   const r = await h.exec("gh", ["api", `/orgs/${owner}/installations`, "--paginate", "--jq", ".installations[] | {id, app_id}"]);
   if (r.code !== 0) throw new Error(`cannot list ${owner}'s App installations (${r.stderr.trim().split("\n")[0]}); pass --app-id and --installation-id`);
   const candidates = r.stdout.split("\n").filter(Boolean).map((l) => JSON.parse(l) as { id: number; app_id: number });
@@ -525,7 +541,7 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
     h.err(`setup: ${refusal}\n`);
     return 1;
   }
-  const cfg = h.cfg();
+  const repos = targetRepos(h).join(", ");
   const gh = githubUrls(h);
   const env = parseEnvFile(readEnvFile(h));
   const given = a.publicUrl ?? (h.env.FACTORY_PUBLIC_URL || env.get("FACTORY_PUBLIC_URL") || "");
@@ -535,7 +551,7 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
     return 1;
   }
   const publicUrl = origin.origin;
-  const owner = cfg.targetRepo.split("/")[0]!;
+  const owner = appOwner(h);
   const ownerRes = await h.fetch(`${gh.api}/users/${owner}`, { headers: { Accept: "application/vnd.github+json" } });
   const ownerType = (await ownerRes.json().catch(() => ({}))) as Json;
   if (!ownerRes.ok) throw new Error(`GitHub GET /users/${owner}: ${ownerRes.status} ${ownerType.message ?? ""}`.trim());
@@ -561,7 +577,7 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
     router.all("/", (c) => {
       const local = `http://127.0.0.1:${c.env.incoming.socket.localPort}`;
       const manifest = {
-        name: a.name ?? cfg.name,
+        name: a.name ?? `${owner}-factory`,
         url: publicUrl,
         redirect_url: `${local}/created`,
         callback_urls: [`${publicUrl}/auth/callback`],
@@ -614,14 +630,14 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
         const record = `scripts/setup.sh github-app --key ${join(dir, "private-key.pem")}`;
         h.out(
           `Created the GitHub App ${app.slug} (id ${app.id}) and stored its id, key, client id and client secret in ${dir}; FACTORY_GITHUB_APP_DIR is set in deploy/.env.\n` +
-            `Next: install it on ${cfg.targetRepo} only: ${install}\nThen record the installation: ${record}\n`,
+            `Next: install it on ${repos} only: ${install}\nThen record the installation: ${record}\n`,
         );
         return sendPage(
           c,
           200,
           "GitHub App created",
           `<h1>GitHub App created</h1><p>The App's id, key, client id and client secret are stored in <code>${escapeHtml(dir)}</code>.</p>` +
-            `<p>Next: <a href="${escapeHtml(install)}">install the App</a> on <code>${escapeHtml(cfg.targetRepo)}</code> only, then run <code>${escapeHtml(record)}</code>.</p>`,
+            `<p>Next: <a href="${escapeHtml(install)}">install the App</a> on <code>${escapeHtml(repos)}</code> only, then run <code>${escapeHtml(record)}</code>.</p>`,
         );
       } catch (e) {
         // One try: a code cannot be exchanged twice, so a failure ends the command.
@@ -671,16 +687,17 @@ export async function cmdEnv(h: Host, a: Extract<SetupCommand, { cmd: "env" }>):
 // --- prepare --------------------------------------------------------------------------------
 
 export async function cmdPrepare(h: Host): Promise<number> {
-  const cfg = h.cfg();
   let ok = true;
   const step = async (name: string, cmd: string, args: string[]) => {
     const r = await h.exec(cmd, args);
     h.out(`${r.code === 0 ? "✓" : "✗"} ${name}${r.code === 0 ? "" : ` — ${r.stderr.trim().split("\n")[0]}`}\n`);
     ok &&= r.code === 0;
   };
-  for (const label of routingLabels(cfg)) {
-    // --force updates the label when it exists, so a second run changes nothing.
-    await step(`label ${label} on ${cfg.targetRepo}`, "gh", ["label", "create", label, "-R", cfg.targetRepo, "--description", "Factory picks this up", "--force"]);
+  for (const cfg of h.cfgs()) {
+    for (const label of routingLabels(cfg)) {
+      // --force updates the label when it exists, so a second run changes nothing.
+      await step(`label ${label} on ${cfg.targetRepo}`, "gh", ["label", "create", label, "-R", cfg.targetRepo, "--description", "Factory picks this up", "--force"]);
+    }
   }
   for (const image of requiredImages(h)) {
     if ((await h.exec("docker", ["image", "inspect", image])).code === 0) h.out(`✓ image ${image} already present\n`);
@@ -705,7 +722,7 @@ function run(cmd: string, args: readonly string[]): Promise<ExecResult> {
 
 export const realHost = (): Host => ({
   root: repoRoot(),
-  cfg: () => config.load(),
+  cfgs: () => config.loadAll(),
   exec: run,
   fetch: globalThis.fetch,
   out: (t) => void process.stdout.write(t),

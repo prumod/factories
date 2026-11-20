@@ -1,13 +1,8 @@
 /** Redaction of secret values from everything the factory stores or posts. */
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 
-import { defaultDefinitionDir } from "./paths.js";
-
 export const REDACTED = "[REDACTED]";
-
-const REDACTION_POLICY = "policies/redaction.yaml";
 
 // Python's str.isspace() characters, as the content of a regex character class.
 export const PY_SPACE = "\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
@@ -85,8 +80,8 @@ export class Redactor {
   readonly patterns: RegExp[];
 
   /** `extra`: secret values that are not in the environment, like files the deployment mounts. */
-  constructor(policyPath?: string, private readonly extra: string[] = []) {
-    const path = policyPath || resolve(defaultDefinitionDir(), REDACTION_POLICY);
+  /** `policyPath`: the definition's policies/redaction.yaml. */
+  constructor(path: string, private readonly extra: string[] = []) {
     const policy = parseYaml(readFileSync(path, "utf8")) as { env_values?: string[]; patterns?: string[] };
     if (!Array.isArray(policy?.env_values) || !Array.isArray(policy?.patterns)) {
       throw new Error(`${path}: redaction policy needs env_values and patterns`);

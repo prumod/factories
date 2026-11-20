@@ -1,7 +1,7 @@
 /**
  * Fakes of the outside world for the step handler tests: GitHub (REST, in memory), OpenSandbox
  * (commands run in a local directory that stands in for the sandbox's root), Claude Code (a
- * callback that writes the result file), SuperPlane, and a git remote on disk.
+ * callback that writes the result file), and a git remote on disk.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 
 import type { GitHubApi, Params } from "../src/adapters/github.js";
 import { markerKey } from "../src/adapters/intake.js";
-import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo, StepWorkOrders } from "../src/ctx.js";
+import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo } from "../src/ctx.js";
 import type { Db, Effect, Run, RunFields, Step, StepFields } from "../src/db.js";
 
 type Dict = Record<string, any>;
@@ -236,7 +236,7 @@ export class LocalSandboxes implements SandboxClient {
   }
 
   async list(): Promise<SandboxInfo[]> {
-    return [...this.roots.keys()].filter((id) => !this.deleted.includes(id)).map((id) => ({ id, metadata: { factory: "1" } }));
+    return [...this.roots.keys()].map((id, i) => ({ id, metadata: this.created[i]!.metadata })).filter((s) => !this.deleted.includes(s.id));
   }
 
   async delete(id: string): Promise<void> {
@@ -318,37 +318,6 @@ export function cannedAgent(results: Record<string, (call: AgentCall) => Dict>, 
   };
 }
 
-// ---- SuperPlane ----
-
-export class FakeSuperPlane implements StepWorkOrders {
-  orders: string[] = [];
-  dispatched: Array<[string, string]> = [];
-  comments: Array<[string, string]> = [];
-  artifacts: Array<[string, string, Dict]> = [];
-  closed: Array<[string, string]> = [];
-  prs: Array<[string, string, number, string, string]> = [];
-
-  async createWorkOrder(): Promise<string> {
-    this.orders.push(`wo-${this.orders.length + 1}`);
-    return this.orders.at(-1)!;
-  }
-  async dispatch(orderId: string, state: string): Promise<void> {
-    this.dispatched.push([orderId, state]);
-  }
-  async comment(orderId: string, body: string): Promise<void> {
-    this.comments.push([orderId, body]);
-  }
-  async artifact(orderId: string, kind: string, data: Dict): Promise<void> {
-    this.artifacts.push([orderId, kind, data]);
-  }
-  async close(orderId: string, result: string): Promise<void> {
-    this.closed.push([orderId, result]);
-  }
-  async pullRequest(orderId: string, repo: string, number: number, url: string, title: string): Promise<void> {
-    this.prs.push([orderId, repo, number, url, title]);
-  }
-}
-
 // ---- an in-memory store for handler tests ----
 
 /** The Db calls the step handlers make, in memory. Anything else throws. */
@@ -360,6 +329,7 @@ export class MemDb implements Partial<Db> {
   addRun(over: Partial<Run> & { id: string; ticket: Dict }): Run {
     const t = new Date();
     const run: Run = {
+      factory: "factory-test",
       issue_ref: over.ticket.ref,
       state: "TRIAGE",
       state_seq: 2,
@@ -374,7 +344,6 @@ export class MemDb implements Partial<Db> {
       branch: null,
       head_sha: null,
       pr: {},
-      work_order_id: null,
       automation: "issue-assigned",
       waiting_since: null,
       created_at: t,
@@ -395,9 +364,7 @@ export class MemDb implements Partial<Db> {
       role: null,
       model: null,
       status: "running",
-      dispatches: 1,
       created_at: new Date(Date.now() + this.steps.size),
-      dispatched_at: null,
       started_at: new Date(),
       finished_at: null,
       outcome: null,

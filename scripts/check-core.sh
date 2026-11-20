@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Fail when code holds data that belongs to one organization or person, or reads it
-# from the environment. The definition (config/: factory.yaml, agents/, automations/, runners/,
-# skills/, policies/, messages/, prompts/) is the only place for such data; deployment secrets are the
-# only other input.
+# from the environment. The definitions (definitions/<name>/: factory.yaml, agents/, automations/,
+# runners/, skills/, policies/, messages/, prompts/) are the only place for such data; deployment
+# secrets are the only other input.
 # Code: apps/ (apps/backend: the TypeScript core and its schemas; apps/browser), packages/ (code
 # shared by the apps), scripts/, docker/, deploy/, Dockerfile. A directory that does not exist yet
 # simply has nothing to scan.
@@ -19,21 +19,22 @@ skip=(':!scripts/check-core.sh' ':!apps/*/test/*' ':!packages/*/test/*')
 #    and the removed environment overrides of the target repo and the trigger label.
 static='The factory (is working|needs more|stopped|will not|opened)|prumod|factory-test|claude-(opus|sonnet|haiku)-[0-9]|factory-agent:|node:[0-9]|python:[0-9]|bookworm|ubuntu:|FACTORY_TARGET_REPO|FACTORY_TRIGGER_LABEL'
 
-# 2. Every literal the definition sets that names an organization, person or image:
+# 2. Every literal a definition sets that names an organization, person or image:
 #    repositories (owner, name, owner/name), alias, routing labels, assignees,
 #    agent models and runner images.
 # (Needs Node >= 22 and `bun install`: it reads the definition with the same YAML parser as the core.)
-literals="$(node - "${FACTORY_DEFINITION_DIR:-$root/config}" <<'JS'
+literals="$(node - "${FACTORY_DEFINITIONS_DIR:-$root/definitions}" <<'JS'
 const fs = require("node:fs");
 const path = require("node:path");
 const yaml = require("yaml");
-const d = process.argv[2];
+const root = process.argv[2];
+const vals = new Set();
 const load = (p) => yaml.parse(fs.readFileSync(p, "utf8"));
 const front = (p) => {
   const t = fs.readFileSync(p, "utf8");
   return t.startsWith("---") ? yaml.parse(t.split("---")[1]) || {} : {};
 };
-const files = (sub, name) => {
+const files = (d, sub, name) => {
   const dir = path.join(d, sub);
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir, { withFileTypes: true })
@@ -41,18 +42,26 @@ const files = (sub, name) => {
     .map((e) => (name ? path.join(dir, e.name, name) : path.join(dir, e.name)))
     .filter((p) => fs.existsSync(p));
 };
-const f = load(path.join(d, "factory.yaml"));
-const vals = new Set([f.alias, (f.agentDefaults || {}).model]);
-for (const r of f.repositories || []) for (const v of [r.owner, r.name, `${r.owner}/${r.name}`]) vals.add(v);
-for (const p of files("agents", "agent.md")) vals.add(front(p).model);
-for (const p of files("automations", "automation.md")) {
-  for (const t of front(p).triggers || []) {
-    const flt = t.filter || {};
-    for (const v of [...(flt.repos || []), ...(flt.assignees || []), ...(flt.labels || [])]) vals.add(v);
+const defs = fs.readdirSync(root, { withFileTypes: true })
+  .filter((e) => e.isDirectory() && !e.name.startsWith("."))
+  .map((e) => path.join(root, e.name))
+  .filter((d) => fs.existsSync(path.join(d, "factory.yaml")));
+for (const d of defs) {
+  const f = load(path.join(d, "factory.yaml"));
+  vals.add(f.name);
+  vals.add(f.alias);
+  vals.add((f.agentDefaults || {}).model);
+  for (const r of f.repositories || []) for (const v of [r.owner, r.name, `${r.owner}/${r.name}`]) vals.add(v);
+  for (const p of files(d, "agents", "agent.md")) vals.add(front(p).model);
+  for (const p of files(d, "automations", "automation.md")) {
+    for (const t of front(p).triggers || []) {
+      const flt = t.filter || {};
+      for (const v of [...(flt.repos || []), ...(flt.assignees || []), ...(flt.labels || [])]) vals.add(v);
+    }
   }
-}
-for (const p of files("runners").filter((x) => x.endsWith(".yaml"))) {
-  vals.add((((load(p) || {}).platform || {}).linux || {}).dockerImage);
+  for (const p of files(d, "runners").filter((x) => x.endsWith(".yaml"))) {
+    vals.add((((load(p) || {}).platform || {}).linux || {}).dockerImage);
+  }
 }
 console.log([...vals].filter((v) => typeof v === "string" && v.length >= 3).sort().join("\n"));
 JS
@@ -71,12 +80,12 @@ hits="$( { git grep --untracked -n -I -E "$static" -- "${code[@]}" "${skip[@]}" 
 # 3. Environment reads: code may read only the deployment secrets and the deployment
 #    paths. Any other FACTORY_* variable would be a way around the definition.
 #   Allowed: the secrets GITHUB_TOKEN and SLACK_WEBHOOK_URL; the deployment paths HOME,
-#   DATA_DIR, DEFINITION_DIR, DATABASE_URL, SECRETS_DIR and TOOLS_VOLUME; SUBNET, the
-#   compose network range deploy/init.sh keeps reachable for SuperPlane (a host setting); and
+#   DATA_DIR, DEFINITIONS_DIR, DATABASE_URL, SECRETS_DIR and TOOLS_VOLUME; SUBNET, the
+#   compose network range (a host setting); and
 #   the dashboard's deployment settings (apps/backend/src/dashboard.ts): PUBLIC_URL, its public
 #   address; DASHBOARD_LOGIN, the one GitHub login the operator lets sign in (who may see this
 #   deployment, not what the factory does); GITHUB_WEB_URL and GITHUB_API_URL, GitHub's addresses.
-allowed_env='FACTORY_(GITHUB_TOKEN|SLACK_WEBHOOK_URL|HOME|DATA_DIR|DEFINITION_DIR|DATABASE_URL|SECRETS_DIR|TOOLS_VOLUME|SUBNET|PUBLIC_URL|DASHBOARD_LOGIN|GITHUB_WEB_URL|GITHUB_API_URL)'
+allowed_env='FACTORY_(GITHUB_TOKEN|SLACK_WEBHOOK_URL|HOME|DATA_DIR|DEFINITIONS_DIR|DATABASE_URL|SECRETS_DIR|TOOLS_VOLUME|SUBNET|PUBLIC_URL|DASHBOARD_LOGIN|GITHUB_WEB_URL|GITHUB_API_URL)'
 #   TypeScript (apps/, packages/): process.env.FACTORY_*, process.env["FACTORY_*"], env.FACTORY_* (an env
 #   object passed in) and env("FACTORY_*") (config.env).
 #   Shell (scripts/, docker/, deploy/*.sh, Dockerfile): $FACTORY_* or ${FACTORY_*.

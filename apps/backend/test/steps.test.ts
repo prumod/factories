@@ -1,7 +1,7 @@
 /**
  * The step handlers (src/steps.ts) with a real local git remote, a real Redactor and real
  * definition, and fakes for OpenSandbox (commands run in a local directory), Claude Code,
- * GitHub and SuperPlane. No Python test covers these paths.
+ * and GitHub. No Python test covers these paths.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
@@ -35,7 +35,6 @@ import {
 import {
   cannedAgent,
   FakeGitHub,
-  FakeSuperPlane,
   LocalSandboxes,
   makeRemote,
   MemDb,
@@ -46,6 +45,7 @@ import {
   writeIn,
   type AgentCall,
 } from "./fakes.js";
+import { DEF, REDACTION } from "./helpers.js";
 
 type Dict = Record<string, any>;
 
@@ -68,7 +68,7 @@ afterAll(() => {
 
 let CFG: Config;
 beforeAll(() => {
-  CFG = load();
+  CFG = load(DEF);
 });
 
 function fakeClock(): Clock & { slept: number[]; t: number } {
@@ -116,7 +116,6 @@ interface World {
   mem: MemDb;
   gh: FakeGitHub;
   sb: LocalSandboxes;
-  sp: FakeSuperPlane;
   clock: ReturnType<typeof fakeClock>;
   remote: string;
   base: string;
@@ -137,7 +136,7 @@ async function world(state = "TRIAGE", runOver: Partial<Run> = {}): Promise<Worl
   const intake = new GitHubIntake(gh, repo, [[trig.name, trig.filter.assignees, trig.filter.labels]]);
   const mem = new MemDb();
   const ticket = await intake.get(`${repo}#7`);
-  const run = mem.addRun({ id: "run-1", ticket, state, automation: trig.name, work_order_id: "wo-1", ...runOver });
+  const run = mem.addRun({ id: "run-1", ticket, state, automation: trig.name, ...runOver });
   const agentCalls: AgentCall[] = [];
   const results: Record<string, (call: AgentCall) => Dict> = {
     triage: () => TRIAGE_OK,
@@ -150,15 +149,13 @@ async function world(state = "TRIAGE", runOver: Partial<Run> = {}): Promise<Worl
     agentCalls.push(call);
     return agent(call);
   });
-  const sp = new FakeSuperPlane();
   const clock = fakeClock();
   const ctx: StepCtx = {
     cfg,
     db: mem.asDb(),
     intake,
     notifier: new NullNotifier(),
-    redactor: new Redactor(),
-    superplane: sp,
+    redactor: new Redactor(REDACTION),
     sandboxes: sb,
     gh,
     githubToken: async () => GH_TOKEN,
@@ -166,7 +163,7 @@ async function world(state = "TRIAGE", runOver: Partial<Run> = {}): Promise<Worl
     gitRemote: () => remote,
     clock,
   };
-  return { ctx, mem, gh, sb, sp, clock, remote, base, run, branch: issueBranch(7, "Add subtraction"), agentCalls, results };
+  return { ctx, mem, gh, sb, clock, remote, base, run, branch: issueBranch(7, "Add subtraction"), agentCalls, results };
 }
 
 function stepFor(w: World, over: Partial<Step> = {}): Step {
@@ -218,7 +215,7 @@ describe("TRIAGE", () => {
         uid: CFG.sandboxUser[0],
         gid: CFG.sandboxUser[1],
         home: SANDBOX_HOME,
-        metadata: { factory: "1", "factory-run": "run-1", "factory-step": step.id },
+        metadata: { factory: CFG.name, "factory-run": "run-1", "factory-step": step.id },
         egressAllow: spec.egress,
         cpu: spec.cpu,
         memory: spec.memory,
@@ -649,7 +646,6 @@ describe("OPEN_PR", () => {
     const opened = () => [...w.mem.effects.values()].filter((e) => e.kind === "pull_request");
     expect(opened().map((e) => e.value)).toEqual([{ number: pr.number, url: pr.html_url }]);
     expect(w.gh.comments[0]!.body).toContain(CFG.emit("pr-opened", { ...run, pr: { url: pr.html_url } }, {}));
-    expect(w.sp.prs).toEqual([["wo-1", CFG.targetRepo, pr.number, pr.html_url, "Add subtraction (factory #7)"]]);
     expect(w.clock.slept).toEqual([1500]); // the link comment lands a second after the PR
 
     // Evidence branch: an orphan commit by the factory's git author holding the evidence files.
@@ -696,12 +692,9 @@ describe("OPEN_PR", () => {
     expect(remoteSha(w.remote, `refs/heads/${w.branch}-evidence`)).toBeNull();
   });
 
-  test("CI failure is reported with each failing workflow run; SuperPlane mirror failure does not fail the step", async () => {
+  test("CI failure is reported with each failing workflow run", async () => {
     const w = await verified();
     const run = structuredClone(w.mem.runs.get("run-1")!);
-    w.sp.pullRequest = async () => {
-      throw new Error("SuperPlane down");
-    };
     w.gh.workflowRuns = async () => [
       { name: "lint", status: "completed", conclusion: "success", html_url: "u1" },
       { name: "test", status: "completed", conclusion: "failure", html_url: "u2" },

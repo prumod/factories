@@ -60,9 +60,6 @@ const MESSAGE_EVENTS: { [N in MessageEvent]: EventData[N][] } = {
   escalated: [{ reason: "timed out" }],
   rejected: [{ reason: "out of scope" }],
   "pr-body": [prData, { ...prData, evidenceBranch: null, evidenceNames: [], testOutput: "" }],
-  "work-order": [{}],
-  plan: [{}],
-  verdict: [{}],
 };
 
 /** Every template with every set of data, by the name the test reports. */

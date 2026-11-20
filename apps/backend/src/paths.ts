@@ -24,9 +24,9 @@ export function repoRoot(coreDir: string = process.env.FACTORY_HOME ?? findCoreD
   }
 }
 
-/** The definition directory: FACTORY_DEFINITION_DIR, else config/ in the repo root. */
-export function defaultDefinitionDir(): string {
-  return process.env.FACTORY_DEFINITION_DIR || join(repoRoot(), "config");
+/** The directory of factory definitions, one per subdirectory: FACTORY_DEFINITIONS_DIR, else definitions/ in the repo root. */
+export function defaultDefinitionsDir(): string {
+  return process.env.FACTORY_DEFINITIONS_DIR || join(repoRoot(), "definitions");
 }
 
 export function isDir(path: string): boolean {

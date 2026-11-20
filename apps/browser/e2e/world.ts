@@ -6,6 +6,8 @@ export const PORT = 4173;
 export const BASE_URL = `http://127.0.0.1:${PORT}`;
 /** factory.yaml `name` of the fixture definition. */
 export const FACTORY_NAME = "e2e-factory";
+/** factory.yaml `name` of the second fixture definition: the dashboard lists both factories. */
+export const SECOND_FACTORY_NAME = "e2e-second";
 /** The one GitHub login the deployment allows. */
 export const ALLOWED = { login: "ada-operator", name: "Ada Operator" };
 /** A GitHub user who is not allowed. */

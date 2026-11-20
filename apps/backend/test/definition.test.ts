@@ -1,4 +1,4 @@
-/** The core loads any organization's definition from FACTORY_DEFINITION_DIR, and only from it. */
+/** The core loads any organization's definition from its directory, and only from it. */
 import { mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -179,7 +179,7 @@ describe("definition: gaps the Python tests do not cover", () => {
 
   test("scalar settings come from factory.yaml", () => {
     const cfg = config.load(DEF);
-    expect(cfg.name).toBe("github-assigned-issue");
+    expect(cfg.name).toBe("factory-test");
     expect(cfg.description).toBe(cfg.description.trim());
     expect(cfg.baseBranch).toBe("main");
     expect(cfg.protectedPaths.length).toBeGreaterThan(0);
@@ -275,10 +275,10 @@ describe("definition: gaps the Python tests do not cover", () => {
 });
 
 describe("templates", () => {
-  test("the event table lists every text the factory needs: its comments, the PR body, SuperPlane texts and step prompts", () => {
+  test("the event table lists every text the factory needs: its comments, the PR body and step prompts", () => {
     expect([...EVENTS].sort()).toEqual(
       [
-        "deliverable", "escalated", "needs-info", "plan", "plan-approval", "pr-body", "pr-opened", "rejected", "verdict", "work-order",
+        "deliverable", "escalated", "needs-info", "plan-approval", "pr-body", "pr-opened", "rejected",
         "triage-prompt", "plan-prompt", "implement-prompt", "goal-round-prompt", "verify-prompt",
       ].sort(),
     );

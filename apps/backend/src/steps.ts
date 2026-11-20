@@ -178,7 +178,7 @@ export class AgentSandbox {
       uid: this.uid,
       gid: this.gid,
       home: SANDBOX_HOME,
-      metadata: { factory: "1", "factory-run": this.run.id, "factory-step": this.step.id },
+      metadata: { factory: this.ctx.cfg.name, "factory-run": this.run.id, "factory-step": this.step.id },
       egressAllow: sb.egress,
       cpu: sb.cpu,
       memory: sb.memory,
@@ -544,14 +544,6 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   };
   await ctx.db.updateRun(run.id, { pr: info });
   await ctx.intake.comment(run.issue_ref, `${run.id}:pr`, ctx.redactor.text(ctx.cfg.emit("pr-opened", { ...run, pr: info }, {})));
-  if (run.work_order_id) {
-    try {
-      await ctx.superplane.pullRequest(run.work_order_id, repo, pr.number, pr.html_url, title);
-    } catch (e) {
-      // mirroring must not fail the step
-      log.warning(`SuperPlane PR mirror failed: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  }
   const [ci, detail] = ctx.cfg.waitForChecks ? await waitForChecks(ctx, run.head_sha!) : (["none", []] as [string, Dict[]]);
   return { pr_url: pr.html_url, pr_number: pr.number, ci, ci_detail: detail };
 }
