@@ -16,6 +16,7 @@ import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppSplatRouteImport } from './routes/_app/$'
 import { Route as AppAgentsRouteImport } from './routes/_app/agents'
 import { Route as AppAutomationsRouteImport } from './routes/_app/automations'
+import { Route as AppChatRouteImport } from './routes/_app/chat'
 import { Route as AppDefinitionRouteImport } from './routes/_app/definition'
 import { Route as AppRunsRouteImport } from './routes/_app/runs'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
@@ -56,6 +57,11 @@ const AppAutomationsRoute = AppAutomationsRouteImport.update({
   path: '/automations',
   getParentRoute: () => AppRoute,
 } as any)
+const AppChatRoute = AppChatRouteImport.update({
+  id: '/chat',
+  path: '/chat',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppDefinitionRoute = AppDefinitionRouteImport.update({
   id: '/definition',
   path: '/definition',
@@ -89,6 +95,7 @@ export interface FileRoutesByFullPath {
   '/$': typeof AppSplatRoute
   '/agents': typeof AppAgentsRoute
   '/automations': typeof AppAutomationsRoute
+  '/chat': typeof AppChatRoute
   '/definition': typeof AppDefinitionRoute
   '/runs': typeof AppRunsRoute
   '/settings': typeof AppSettingsRoute
@@ -101,6 +108,7 @@ export interface FileRoutesByTo {
   '/$': typeof AppSplatRoute
   '/agents': typeof AppAgentsRoute
   '/automations': typeof AppAutomationsRoute
+  '/chat': typeof AppChatRoute
   '/definition': typeof AppDefinitionRoute
   '/runs': typeof AppRunsRoute
   '/settings': typeof AppSettingsRoute
@@ -116,6 +124,7 @@ export interface FileRoutesById {
   '/_app/$': typeof AppSplatRoute
   '/_app/agents': typeof AppAgentsRoute
   '/_app/automations': typeof AppAutomationsRoute
+  '/_app/chat': typeof AppChatRoute
   '/_app/definition': typeof AppDefinitionRoute
   '/_app/runs': typeof AppRunsRoute
   '/_app/settings': typeof AppSettingsRoute
@@ -132,6 +141,7 @@ export interface FileRouteTypes {
     | '/$'
     | '/agents'
     | '/automations'
+    | '/chat'
     | '/definition'
     | '/runs'
     | '/settings'
@@ -144,6 +154,7 @@ export interface FileRouteTypes {
     | '/$'
     | '/agents'
     | '/automations'
+    | '/chat'
     | '/definition'
     | '/runs'
     | '/settings'
@@ -158,6 +169,7 @@ export interface FileRouteTypes {
     | '/_app/$'
     | '/_app/agents'
     | '/_app/automations'
+    | '/_app/chat'
     | '/_app/definition'
     | '/_app/runs'
     | '/_app/settings'
@@ -223,6 +235,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAutomationsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/chat': {
+      id: '/_app/chat'
+      path: '/chat'
+      fullPath: '/chat'
+      preLoaderRoute: typeof AppChatRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/definition': {
       id: '/_app/definition'
       path: '/definition'
@@ -265,6 +284,7 @@ interface AppRouteChildren {
   AppSplatRoute: typeof AppSplatRoute
   AppAgentsRoute: typeof AppAgentsRoute
   AppAutomationsRoute: typeof AppAutomationsRoute
+  AppChatRoute: typeof AppChatRoute
   AppDefinitionRoute: typeof AppDefinitionRoute
   AppRunsRoute: typeof AppRunsRoute
   AppSettingsRoute: typeof AppSettingsRoute
@@ -277,6 +297,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppSplatRoute: AppSplatRoute,
   AppAgentsRoute: AppAgentsRoute,
   AppAutomationsRoute: AppAutomationsRoute,
+  AppChatRoute: AppChatRoute,
   AppDefinitionRoute: AppDefinitionRoute,
   AppRunsRoute: AppRunsRoute,
   AppSettingsRoute: AppSettingsRoute,

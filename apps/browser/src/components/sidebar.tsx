@@ -18,11 +18,11 @@ interface Item {
   /** Workspace screens have one; the factory's screens do not (as in Warp). */
   icon?: LucideIcon;
   /** The route of a built screen. Items without one are shown greyed out and are not links. */
-  to?: "/runs" | "/agents" | "/automations" | "/definition" | "/settings";
+  to?: "/chat" | "/runs" | "/agents" | "/automations" | "/definition" | "/settings";
 }
 
 const WORKSPACE: Item[] = [
-  { label: "New Chat", icon: SquarePen },
+  { label: "New Chat", icon: SquarePen, to: "/chat" },
   { label: "Inbox", icon: Inbox },
   { label: "Runs", icon: Zap, to: "/runs" },
   { label: "MCPs", icon: Blocks },

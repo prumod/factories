@@ -3,6 +3,7 @@
 @import "@ui-sdk/core/web.css" layer(components);
 @import "@fontsource-variable/inter";
 @source "../../../node_modules/streamdown/dist/*.js";
+@source "../../../node_modules/@streamdown/code/dist/*.js";
 
 /*
  * Dark only. The theme's colours, tuned by eye to Warp Factories' published screens:
@@ -122,6 +123,20 @@
     }
   }
 
+  /* A button's content for its idle or pending state (ui-sdk Button, "Pending Content"). */
+  [data-slot="button"]:not([data-pending]) [data-show="pending"],
+  [data-slot="button"][data-pending] [data-show="idle"] {
+    display: none;
+  }
+
+  /* web.css styles `code` as an inline chip; inside a code block that drew a box around every line break. */
+  pre code {
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    font-size: inherit;
+  }
+
   [data-slot="tooltip-trigger"][data-variant="bar"] {
     height: auto;
     padding: 0;
@@ -162,4 +177,58 @@
 /* A wait on a human in the run timeline: hatched, so it reads apart from agent work at a glance. */
 @utility bg-wait {
   background-image: repeating-linear-gradient(135deg, color-mix(in oklab, currentColor 18%, transparent) 0 4px, transparent 4px 9px);
+}
+
+/*
+ * The chat's Markdown (components/assistant-ui/markdown-text.tsx): Streamdown frames a code block
+ * and a table twice (a padded box around a bordered body). One frame here, like the dashboard's
+ * cards. Outside any layer, so these win over Streamdown's own utility classes.
+ */
+.chat-markdown {
+  [data-streamdown="code-block"] {
+    gap: 0;
+    padding: 0;
+    overflow: hidden;
+    border-radius: var(--radius);
+    background: var(--card);
+  }
+  [data-streamdown="code-block-header"] {
+    height: 2.25rem;
+    padding-inline: 0.75rem;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.75rem;
+  }
+  [data-streamdown="code-block-header"] > span {
+    margin: 0;
+  }
+  [data-streamdown="code-block-actions"] {
+    border: 0;
+    background: transparent;
+    backdrop-filter: none;
+  }
+  [data-streamdown="code-block-actions"]:where(*) {
+    padding-block: 0;
+  }
+  [data-streamdown="code-block-body"] {
+    padding: 0.875rem 1rem;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    font-size: 0.8125rem;
+    line-height: 1.6;
+  }
+  [data-streamdown="table-wrapper"] {
+    gap: 0;
+    padding: 0;
+    overflow: hidden;
+    border-radius: var(--radius);
+    background: transparent;
+  }
+  [data-streamdown="table-wrapper"] > div:has(> table) {
+    border: 0;
+    border-radius: 0;
+  }
+  [data-streamdown="table-header"] {
+    background: var(--card);
+  }
 }

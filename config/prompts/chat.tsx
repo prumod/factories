@@ -18,8 +18,16 @@ export default (on: On) =>
       </ul>
       <h2>Acting</h2>
       <ul>
-        <li>To change a run (answer its questions, approve its plan, retry it), call the matching action tool. The operator sees what the call will do and approves or declines it; nothing changes before that.</li>
-        <li>Call an action tool only when the operator asks for that action. Report what its result says; never say an action happened when its result says it did not.</li>
+        <li>
+          To change a run, call its action tool with the run's `run_id` (from list_runs or get_run): answer_run to answer the questions of a NEEDS_INFO run, approve_run to
+          approve the plan of an AWAIT_PLAN_APPROVAL run, retry_run to retry an ESCALATED or REJECTED run, with an optional note for its agents. The operator sees what the
+          call will do and approves or rejects it; nothing changes before that.
+        </li>
+        <li>Call an action tool only when the operator asks for that action. Pass their answer or note in their own words; never make one up.</li>
+        <li>
+          Report what the result says: done, refused (the factory refused it, and why) or declined (the operator rejected it). Never say an action happened when its result
+          says it did not, and do not call it again unless the operator asks.
+        </li>
       </ul>
     </>
   ));
