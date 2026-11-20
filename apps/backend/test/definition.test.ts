@@ -279,7 +279,7 @@ describe("templates", () => {
     expect([...EVENTS].sort()).toEqual(
       [
         "deliverable", "escalated", "needs-info", "plan-approval", "pr-body", "pr-opened", "rejected",
-        "triage-prompt", "plan-prompt", "implement-prompt", "verify-prompt",
+        "triage-prompt", "plan-prompt", "implement-prompt", "goal-round-prompt", "verify-prompt",
       ].sort(),
     );
   });

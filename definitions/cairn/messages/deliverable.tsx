@@ -7,9 +7,15 @@ export default (on: On) =>
       <p>
         <strong>Deliverable:</strong> {deliverable}
       </p>
-      <p>
-        <strong>Verification:</strong> {verification}
-      </p>
+      {typeof verification === "string" ? (
+        <p>
+          <strong>Verification:</strong> {verification}
+        </p>
+      ) : (
+        <p>
+          <strong>Verification:</strong> <code>{verification.run}</code> exits 0.
+        </p>
+      )}
       <p>
         The factory is working on this issue (run <code>{run.id}</code>).
       </p>

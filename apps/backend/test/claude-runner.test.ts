@@ -57,6 +57,11 @@ describe("command", () => {
     expect(claude.command("hi", "m", 5)).not.toContain("--effort");
   });
 
+  test("resume continues the sandbox's last session with --continue", () => {
+    expect(claude.command("hi", "m", 5, undefined, true)).toContain(" && claude -p --continue hi --model m ");
+    expect(claude.command("hi", "m", 5)).not.toContain("--continue");
+  });
+
   test("shell quoting matches shlex.quote and survives the shell", () => {
     expect(claude.shellQuote("")).toBe("''");
     expect(claude.shellQuote("a-b_c.d/e:f,g@h%i+j=k")).toBe("a-b_c.d/e:f,g@h%i+j=k");

@@ -20,6 +20,9 @@ agentDefaults:
 # ---- Our keys (not part of Warp's v1alpha1) ----
 
 max_fix_attempts: 2
+# Claude Code sessions one IMPLEMENT step runs while the run's verification command
+# fails: the first session plus `claude -p --continue` rounds with the command's output.
+max_goal_rounds: 3
 # Start at 1 on Pro or 2 on Max: Anthropic publishes no concurrency number.
 max_concurrent_runs: 1
 # Retries of a step whose output was invalid or whose sandbox failed.
