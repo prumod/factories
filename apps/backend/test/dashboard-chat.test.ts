@@ -10,7 +10,9 @@ import { join } from "node:path";
 import { writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
+import { AbstractAgent, EventType, type BaseEvent, type RunAgentInput } from "@ag-ui/client";
 import type { RunActionResult } from "@factory/api";
+import { Observable } from "rxjs";
 
 import { load } from "../src/config.js";
 import { snapshotDefinition } from "../src/dashboard-definition.js";
@@ -68,6 +70,26 @@ async function freePort(): Promise<number> {
   const port = (probe.address() as { port: number }).port;
   await new Promise((r) => probe.close(r));
   return port;
+}
+
+/**
+ * An AG-UI agent that answers every run with one text message, and records the inputs it ran.
+ * Stands in for the Claude agent: no model runs.
+ */
+class EchoAgent extends AbstractAgent {
+  static runs: RunAgentInput[] = [];
+  run(input: RunAgentInput): Observable<BaseEvent> {
+    EchoAgent.runs.push(input);
+    return new Observable<BaseEvent>((sub) => {
+      const ids = { threadId: input.threadId, runId: input.runId };
+      sub.next({ type: EventType.RUN_STARTED, ...ids } as BaseEvent);
+      sub.next({ type: EventType.TEXT_MESSAGE_START, messageId: "a1", role: "assistant" } as BaseEvent);
+      sub.next({ type: EventType.TEXT_MESSAGE_CONTENT, messageId: "a1", delta: "Two runs need you." } as BaseEvent);
+      sub.next({ type: EventType.TEXT_MESSAGE_END, messageId: "a1" } as BaseEvent);
+      sub.next({ type: EventType.RUN_FINISHED, ...ids } as BaseEvent);
+      sub.complete();
+    });
+  }
 }
 
 /** History kept in memory, by the key the dashboard stores it under. */
@@ -136,7 +158,7 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
     effectsForRun: async () => [],
     recentSteps: async () => [],
   };
-  const server = await serveDashboard(settings, { db, actions, chat: { history } }, port, "127.0.0.1");
+  const server = await serveDashboard(settings, { db, actions, chat: { history, agent: new EchoAgent() } }, port, "127.0.0.1");
   const dashboard = { base, server };
   started.push(dashboard);
   return dashboard;
@@ -148,6 +170,7 @@ beforeEach(async () => {
     { login: "bob", name: "Bob" },
   ]);
   calls = [];
+  EchoAgent.runs = [];
   engineReply = run();
   base = (await startDashboard()).base;
 });
@@ -280,5 +303,45 @@ describe("chat history", () => {
     const bob = await startDashboard({ allowedLogin: "bob", history });
     const r = await get("/api/dashboard/chat/history/thread-1", await signIn("bob", bob.base), bob.base);
     expect(await r.json()).toEqual({ headId: null, messages: [] });
+  });
+});
+
+describe("the chat agent endpoint", () => {
+  const input = (threadId: string) => ({
+    threadId,
+    runId: `run-${threadId}`,
+    messages: [{ id: "u1", role: "user", content: "What needs me?" }],
+    tools: [],
+    context: [],
+    state: {},
+    forwardedProps: {},
+  });
+  const runAgent = (threadId: string, cookie = "", at = base) =>
+    fetch(`${at}/api/dashboard/chat/agent/factory/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...(cookie ? { Cookie: cookie } : {}) },
+      body: JSON.stringify(input(threadId)),
+    });
+
+  test("streams the agent's answer to the signed-in operator", async () => {
+    const r = await runAgent("thread-a", await signIn());
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toContain("text/event-stream");
+    expect(await r.text()).toContain("Two runs need you.");
+    expect(EchoAgent.runs.map((i) => i.threadId)).toEqual(["thread-a"]);
+  });
+
+  test("without a session nothing runs, and no chat route answers", async () => {
+    expect((await runAgent("thread-a")).status).toBe(401);
+    expect((await fetch(`${base}/api/dashboard/chat/info`)).status).toBe(401);
+    expect(EchoAgent.runs).toEqual([]);
+  });
+
+  test("the operator's login owns the thread: the runtime lists it for them", async () => {
+    const cookie = await signIn();
+    await (await runAgent("thread-owned", cookie)).text();
+    const r = await fetch(`${base}/api/dashboard/chat/threads?agentId=factory`, { headers: { Cookie: cookie } });
+    expect(r.status).toBe(200);
+    expect(JSON.stringify(await r.json())).toContain("thread-owned");
   });
 });

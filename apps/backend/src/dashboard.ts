@@ -8,11 +8,15 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 
 import type { AgentDetail, AgentLane, AgentList, AgentRecentTry, AgentSummary, AutomationList, AutomationSummary, AgentTry, CurrentUser, FactorySummary, PhaseKind, RunActionResult, RunDetail, RunList, RunStateClass, RunSummary, TimelinePhase, TryResult, TryToolCalls, TryTranscript, WorkspaceEvent } from "@factory/api";
+import type { AbstractAgent } from "@ag-ui/client";
+import { CopilotRuntime } from "@copilotkit/runtime/v2";
+import { createCopilotHonoHandler } from "@copilotkit/runtime/v2/hono";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
 import { Hono, type Context } from "hono";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
+import { parseSigned } from "hono/utils/cookie";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import type { CookieOptions } from "hono/utils/cookie";
@@ -245,7 +249,12 @@ export interface DashboardServices {
 
 export interface ChatServices {
   history: ChatHistoryStore;
+  /** The chat's AG-UI agent (chat.ts FactoryChatAgent), served at CHAT_API/agent/CHAT_AGENT/... */
+  agent: AbstractAgent;
 }
+
+/** The chat agent's id in the AG-UI routes. */
+export const CHAT_AGENT = "factory";
 
 /** A thread id the client chose: what assistant-ui and AG-UI generate (UUIDs, nanoids). */
 const THREAD_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -564,8 +573,10 @@ function createDashboardApp(settings: DashboardSettings, { db, actions, chat }: 
   const cookie = (maxAge: number, sameSite: "Strict" | "Lax"): CookieOptions => ({ ...HOST_COOKIE, httpOnly: true, sameSite, maxAge });
 
   /** The signed-in user, or null: a valid signature, not expired, and still the allowed login. */
-  async function session(c: Context): Promise<Session | null> {
-    const raw = await getSignedCookie(c, settings.sessionSecret, SESSION, "host");
+  const session = (c: Context) => sessionOf(c.req.raw);
+  async function sessionOf(request: Request): Promise<Session | null> {
+    const cookie = request.headers.get("Cookie");
+    const raw = cookie ? (await parseSigned(cookie, settings.sessionSecret, `__Host-${SESSION}`))[`__Host-${SESSION}`] : undefined;
     if (!raw) return null;
     const s = decode<Session>(raw);
     // Both cookies share the secret: a sign-in cookie's value moved into the session cookie has no login.
@@ -749,6 +760,22 @@ function createDashboardApp(settings: DashboardSettings, { db, actions, chat }: 
       await chat.history.append(historyKey(s.login, id), { message, parentId, ...(runConfig ? { runConfig } : {}) });
       return c.body(null, 204);
     });
+  }
+
+  // The chat's AG-UI endpoint (CopilotKit runtime), behind sign-in. The runtime keeps each thread
+  // for the user identifyUser names, so a thread id works only for the login that started it.
+  if (chat) {
+    process.env.COPILOTKIT_TELEMETRY_DISABLED = "true";
+    const runtime = new CopilotRuntime({
+      agents: { [CHAT_AGENT]: chat.agent },
+      identifyUser: async (request) => {
+        const s = await sessionOf(request);
+        if (!s) throw new HTTPException(401, { message: "sign in required" });
+        return { id: s.login.toLowerCase(), name: s.name };
+      },
+    });
+    app.use(`${CHAT_API}/*`, async (c, next) => ((await session(c)) ? next() : unauthorized(c)));
+    app.route("/", createCopilotHonoHandler({ runtime, basePath: CHAT_API, cors: { origin: settings.publicUrl, credentials: true } }));
   }
 
   app.get(`${DASHBOARD_API}/agents`, async (c) => {
