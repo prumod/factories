@@ -152,12 +152,46 @@ const cfg = load(definition);
 mkdirSync(need("FACTORY_DATA_DIR"), { recursive: true });
 writeFileSync(join(need("FACTORY_DATA_DIR"), "definition-dir"), definition);
 writeFileSync(join(need("FACTORY_DATA_DIR"), "factory-version"), cfg.version);
+/**
+ * GitHub's issues for the runs the suite seeded: each meets the first automation's trigger, so a
+ * retry (chat.spec.ts) finds its issue. Only issues that have a run are listed, so the engine's
+ * intake starts no run of its own. The comments it receives are kept in the database for the suite.
+ */
+class RunsIssues extends FakeGitHub {
+  private readonly db = new PgDb({ connectionString: databaseUrl });
+
+  override async json(method: string, path: string, opts: { params?: Record<string, unknown>; json?: unknown } = {}): Promise<any> {
+    if (method === "GET" && path.endsWith("/issues")) {
+      const at = new Date(Date.now() - 86_400_000).toISOString();
+      for (const { issue_ref } of await this.db.q<{ issue_ref: string }>("SELECT DISTINCT issue_ref FROM runs")) {
+        const n = Number(issue_ref.split("#")[1]);
+        if (this.issues.has(n)) continue;
+        this.issue(n, {
+          labels: ["e2e-label"],
+          assignees: ["e2e-assignee"],
+          events: [
+            { event: "labeled", label: { name: "e2e-label" }, created_at: at },
+            { event: "assigned", assignee: { login: "e2e-assignee" }, actor: { type: "User" }, created_at: at },
+          ],
+        });
+      }
+    }
+    const result = await super.json(method, path, opts as never);
+    // The comments the factory posts on an issue, where the suite reads them (Seed.issueComments).
+    const posted = /\/issues\/(\d+)\/comments$/.exec(path);
+    if (method === "POST" && posted) {
+      await this.db.q("INSERT INTO effects (key, run_id, kind, value) VALUES ($1, $2, 'e2e-issue-comment', $3)", `e2e-comment:${result.id}`, `issue#${posted[1]}`, JSON.stringify({ body: result.body }));
+    }
+    return result;
+  }
+}
+const githubApi = new RunsIssues(cfg.targetRepo);
 const superplane = Object.assign(new FakeSuperPlane(), { bootstrap: async () => undefined });
 const svc: Services = {
   config: () => cfg,
   db: () => new SeededDb({ connectionString: databaseUrl }),
   githubTokens: () => async () => "ghs_e2e_installation_token",
-  github: () => new FakeGitHub(cfg.targetRepo),
+  github: () => githubApi,
   sandboxes: () => new LocalSandboxes(() => undefined),
   notifier: () => ({ notify: async () => undefined }),
   superplane: () => superplane,

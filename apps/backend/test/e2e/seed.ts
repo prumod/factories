@@ -138,6 +138,12 @@ export class Seed {
     await this.db.transition(id, state, reason);
   }
 
+  /** The bodies of the comments the factory posted on the issue, in order (the E2E server's GitHub keeps them). */
+  async issueComments(issue: number): Promise<string[]> {
+    const rows = await this.db.q<{ value: { body: string } }>("SELECT value FROM effects WHERE run_id = $1 AND kind = 'e2e-issue-comment' ORDER BY at, key", `issue#${issue}`);
+    return rows.map((r) => r.value.body);
+  }
+
   async close(): Promise<void> {
     await this.db.close();
   }
