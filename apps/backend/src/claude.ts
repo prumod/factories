@@ -20,10 +20,10 @@ export function shellQuote(s: string): string {
   return "'" + s.replaceAll("'", `'"'"'`) + "'";
 }
 
-/** Shell command that runs Claude Code headless in /workspace/repo. */
-export function command(prompt: string, model: string, maxTurns = 80, effort?: string): string {
+/** Shell command that runs Claude Code headless in /workspace/repo; `resume` continues the sandbox's last session. */
+export function command(prompt: string, model: string, maxTurns = 80, effort?: string, resume = false): string {
   const args = [
-    "claude", "-p", prompt,
+    "claude", "-p", ...(resume ? ["--continue"] : []), prompt,
     "--model", model,
     ...(effort ? ["--effort", effort] : []),
     "--output-format", "stream-json",

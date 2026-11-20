@@ -137,6 +137,13 @@ export function TestOutput(props: { text: string; chars?: number }): string {
   return `<details><summary>Test output (tail)</summary>\n\n\`\`\`\n${last(props.text, props.chars ?? 2500)}\n\`\`\`\n</details>`;
 }
 
+/** A command's output as a fenced code block (empty output prints "(no output)"). */
+export function CommandOutput(props: { text: string }): string {
+  const text = props.text.trim() === "" ? "(no output)" : props.text.replace(/\n+$/, "");
+  const fence = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+  return `${fence}\n${text}\n${fence}`;
+}
+
 /** The step contract every agent prompt ends with: which skill, where inputs and the result go. */
 export function StepProtocol(props: { skill: string }) {
   const { skill } = props;

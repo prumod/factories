@@ -2,7 +2,7 @@
  * Step handlers (orchestrator/steps.py). Each run state with work is one step; agent steps
  * run in a fresh OpenSandbox sandbox that is destroyed when the step ends.
  */
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { Ajv2020, type ErrorObject, type ValidateFunction } from "ajv/dist/2020.js";
 
@@ -102,6 +102,14 @@ export async function deliverable(ctx: StepCtx, run: Run): Promise<Dict> {
   return {};
 }
 
+/** The verification command of a deliverable, or null when its verification is a criterion for the reviewer. */
+export function doneCheckCommand(d: Dict): string | null {
+  const v = d.verification;
+  return v !== null && typeof v === "object" && typeof v.run === "string" ? v.run : null;
+}
+
+export const DONE_CHECK_OUTPUT = "/workspace/.factory/evidence/done-check-output.txt";
+
 /** Build the sandbox input tarball. entries: path -> bytes; dirs: arcname -> local dir. */
 export function buildTar(entries: Map<string, Uint8Array>, dirs: Map<string, string>): Buffer {
   const tar = new TarWriter();
@@ -139,6 +147,10 @@ export class AgentSandbox {
   readonly spec: SandboxSpec;
   readonly uid: number;
   readonly gid: number;
+  /** When the sandbox was created: the step's Claude Code sessions share its state's timeout from here. */
+  private startedMs = 0;
+  /** Models of every Claude Code session in this sandbox. */
+  private models = new Set<string>();
 
   constructor(readonly ctx: StepCtx, readonly run: Run, readonly step: Step) {
     this.agent = ctx.cfg.agentForState(step.state);
@@ -158,6 +170,7 @@ export class AgentSandbox {
   }
 
   async enter(): Promise<void> {
+    this.startedMs = clock(this.ctx).now();
     const sb = this.spec;
     this.sid = await this.ctx.sandboxes.create({
       image: sb.image,
@@ -219,6 +232,18 @@ export class AgentSandbox {
     }
   }
 
+  /** Seconds left of the step's state timeout. */
+  remainingS(): number {
+    return this.ctx.cfg.timeoutS(this.step.state) - (clock(this.ctx).now() - this.startedMs) / 1000;
+  }
+
+  /** Run a verification command in /workspace/repo; its combined output goes to DONE_CHECK_OUTPUT. */
+  async doneCheck(command: string): Promise<{ exitCode: number; output: string }> {
+    const r = await this.sh(`cd /workspace/repo && (${command}) > ${DONE_CHECK_OUTPUT} 2>&1`, null, 900);
+    const out = this.ctx.redactor.text(((await this.fetch(DONE_CHECK_OUTPUT)) ?? Buffer.alloc(0)).toString("utf-8"));
+    return { exitCode: r.exitCode, output: tail(out, 3000) };
+  }
+
   async fetch(path: string): Promise<Buffer | null> {
     const r = await this.sh(`test -f ${path}`);
     return r.exitCode === 0 ? this.ctx.sandboxes.download(this.sid!, path) : null;
@@ -226,25 +251,28 @@ export class AgentSandbox {
 
   /** Run the step's agent in Claude Code; store the redacted transcript; return the validated result. */
   /** `prompt` is the step's rendered prompts/<step>.tsx; the core adds the step protocol. */
-  async claude(prompt: string): Promise<Dict> {
+  /** `round` > 1 continues the sandbox's last Claude Code session (`--continue`) and needs a fresh result file. */
+  async claude(prompt: string, round = 1): Promise<Dict> {
     const [, role, skill] = STATE_AGENT[this.step.state]!;
     const model = this.agent.model;
     const token = process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "";
     if (!token) throw new StepFailure("CLAUDE_CODE_OAUTH_TOKEN is not set");
-    const timeout = this.ctx.cfg.timeoutS(this.step.state) - 120;
-    const r = await this.sh(claude.command(claude.prompt(prompt, skill), model, undefined, this.agent.effort), claude.env(token), Math.max(300, timeout));
+    const resume = round > 1;
+    if (resume) await this.sh(`rm -f ${claude.RESULT_FILE}`);
+    const timeout = this.remainingS() - 120;
+    const r = await this.sh(claude.command(claude.prompt(prompt, skill), model, undefined, this.agent.effort, resume), claude.env(token), Math.max(300, timeout));
     const transcript = this.ctx.redactor.bytes((await this.fetch(claude.TRANSCRIPT_FILE)) ?? Buffer.alloc(0));
     const stderr = this.ctx.redactor.bytes((await this.fetch(claude.STDERR_FILE)) ?? Buffer.alloc(0));
+    // Every session of the step goes to one transcript (and one stderr file), in order: the dashboard shows a step's
+    // single transcript, with a "Finished" line after each session.
     const tpath = runDir(this.ctx, this.run.id, "transcripts", `${this.step.id}-${role}.jsonl`);
-    writeFileSync(tpath, transcript);
-    const paths = [tpath];
-    if (stderr.toString("latin1").trim()) {
-      const spath = runDir(this.ctx, this.run.id, "transcripts", `${this.step.id}-${role}.stderr.txt`);
-      writeFileSync(spath, stderr);
-      paths.push(spath);
-    }
+    const spath = runDir(this.ctx, this.run.id, "transcripts", `${this.step.id}-${role}.stderr.txt`);
+    (resume ? appendFileSync : writeFileSync)(tpath, transcript);
+    if (stderr.toString("latin1").trim()) (resume && existsSync(spath) ? appendFileSync : writeFileSync)(spath, stderr);
+    const paths = existsSync(spath) ? [tpath, spath] : [tpath];
     const text = transcript.toString("utf-8");
-    await this.ctx.db.updateStep(this.step.id, { transcripts: paths, models_used: claude.modelsUsed(text) });
+    for (const m of claude.modelsUsed(text)) this.models.add(m);
+    await this.ctx.db.updateStep(this.step.id, { transcripts: paths, models_used: [...this.models].sort(codepointCompare) });
     const raw = await this.fetch(claude.RESULT_FILE);
     if (raw === null) {
       const fr = claude.finalResult(text) || {};
@@ -307,19 +335,41 @@ export const COMMIT_AND_BUNDLE =
   'if [ "$(git rev-parse HEAD)" = "$STEP_START_SHA" ]; then echo NO_CHANGES; else ' +
   'git bundle create /workspace/.factory/out.bundle "$STEP_START_SHA..HEAD" && echo BUNDLED; fi';
 
+/** Seconds a `--continue` round needs at least: Claude Code's minimum plus the margin `claude()` keeps. */
+const ROUND_MIN_S = 420;
+
 export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
   const ws = workspace(ctx, run);
   const start = await ws.checkoutWorkBranch();
+  const d = await deliverable(ctx, run);
+  const check = doneCheckCommand(d);
   const inputs: Dict = {
     "ticket.json": await ticket(ctx, run),
-    "deliverable.json": await deliverable(ctx, run),
+    "deliverable.json": d,
     "plan.json": run.plan || {},
   };
   if (run.feedback) inputs["feedback.json"] = run.feedback;
   let result: Dict = {};
+  const rounds: Dict[] = [];
+  let failing: { exitCode: number; output: string } | null = null;
   const bundle = await AgentSandbox.use(ctx, run, step, async (sb): Promise<Buffer | null | "NO_CHANGES"> => {
     await sb.loadInputs(ws, inputs);
-    result = await sb.claude(ctx.cfg.emit("implement-prompt", run, { agent: sb.agent }));
+    result = await sb.claude(ctx.cfg.emit("implement-prompt", run, { agent: sb.agent, verification: d.verification ?? null }));
+    if (check !== null) {
+      // The goal loop: continue the session while the verification command fails, up to max_goal_rounds sessions.
+      const of = ctx.cfg.limit("max_goal_rounds");
+      for (let round = 1; ; round++) {
+        const c = await sb.doneCheck(check);
+        rounds.push({ round, exit_code: c.exitCode });
+        failing = c.exitCode === 0 ? null : c;
+        if (failing === null || result.status === "blocked" || round >= of || sb.remainingS() < ROUND_MIN_S) break;
+        const prompt = ctx.cfg.emit("goal-round-prompt", run, {
+          agent: sb.agent,
+          check: { command: check, exitCode: c.exitCode, output: c.output, round: round + 1, of },
+        });
+        result = await sb.claude(prompt, round + 1);
+      }
+    }
     const r = await sb.sh(COMMIT_AND_BUNDLE, {
       STEP_COMMIT_MESSAGE: cut(result.commit_message, 500),
       STEP_START_SHA: start,
@@ -329,7 +379,8 @@ export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<D
     if (r.stdout.includes("NO_CHANGES")) return "NO_CHANGES";
     return sb.fetch("/workspace/.factory/out.bundle");
   });
-  if (bundle === "NO_CHANGES") return { ok: false, reason: "the coder made no changes", implement: result };
+  const goal: Dict = check === null ? {} : { done_check: { command: check, rounds } };
+  if (bundle === "NO_CHANGES") return { ok: false, reason: "the coder made no changes", implement: result, ...goal };
   if (!bundle || bundle.length === 0) throw new StepFailure("bundle missing after commit");
   await ensureCurrent(ctx, step);
   let head: string;
@@ -338,11 +389,16 @@ export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<D
     await ws.push(head);
     await recordPush(ctx.db, run.id, ws.branch, head);
   } catch (e) {
-    if (e instanceof PolicyError) return { ok: false, reason: `policy: ${e.message}`, implement: result };
+    if (e instanceof PolicyError) return { ok: false, reason: `policy: ${e.message}`, implement: result, ...goal };
     throw e;
   }
   await ctx.db.updateRun(run.id, { head_sha: head, branch: ws.branch });
-  return { ok: result.status === "done", head_sha: head, branch: ws.branch, reason: result.notes || result.summary, implement: result };
+  if (failing !== null && result.status === "done") {
+    const f: { exitCode: number; output: string } = failing;
+    const reason = `done check \`${check}\` still exits ${f.exitCode} after ${rounds.length} round(s): ${tail(f.output.trim(), 300)}`;
+    return { ok: false, head_sha: head, branch: ws.branch, reason, implement: result, ...goal };
+  }
+  return { ok: result.status === "done", head_sha: head, branch: ws.branch, reason: result.notes || result.summary, implement: result, ...goal };
 }
 
 const MEDIA = [".png", ".jpg", ".jpeg", ".webm", ".mp4"];
@@ -362,12 +418,15 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     test_command: ctx.cfg.testCommand,
   };
   const evidenceDir = runDir(ctx, run.id, "evidence", step.id);
+  const d = await deliverable(ctx, run);
+  const check = doneCheckCommand(d);
   let testExit = null as number | null;
+  let checkExit = null as number | null;
   const stored: string[] = [];
   const verdict = await AgentSandbox.use(ctx, run, step, async (sb) => {
     await sb.loadInputs(ws, {
       "ticket.json": await ticket(ctx, run),
-      "deliverable.json": await deliverable(ctx, run),
+      "deliverable.json": d,
       "plan.json": run.plan || {},
       "verify-context.json": context,
     });
@@ -379,8 +438,12 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
       );
       testExit = t.exitCode;
     }
+    if (check !== null) checkExit = (await sb.doneCheck(check)).exitCode;
     const verdict = await sb.claude(ctx.cfg.emit("verify-prompt", run, { agent: sb.agent }));
-    const files = new Map<string, string>([["test-command-output.txt", "/workspace/.factory/evidence/test-command-output.txt"]]);
+    const files = new Map<string, string>([
+      ["test-command-output.txt", "/workspace/.factory/evidence/test-command-output.txt"],
+      ["done-check-output.txt", DONE_CHECK_OUTPUT],
+    ]);
     for (const ev of get(verdict, "evidence", []) as Dict[]) files.set(basename(ev.path), "/workspace/" + ev.path);
     for (const [name, path] of files) {
       let data: Buffer | null = await sb.fetch(path);
@@ -408,6 +471,10 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
       detail: `\`${ctx.cfg.testCommand}\` exited ${testExit}`,
     });
     if (testExit !== 0) verdict.verdict = "fail";
+  }
+  if (checkExit !== null) {
+    checks.push({ name: "factory done check", result: checkExit === 0 ? "pass" : "fail", detail: `\`${check}\` exited ${checkExit}` });
+    if (checkExit !== 0) verdict.verdict = "fail";
   }
   if (verdict.commit_sha !== head) {
     checks.push({ name: "commit", result: "fail", detail: `verdict names ${verdict.commit_sha}, head is ${head}` });

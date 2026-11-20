@@ -12,6 +12,7 @@
     "repositories",
     "agentDefaults",
     "max_fix_attempts",
+    "max_goal_rounds",
     "max_concurrent_runs",
     "max_step_retries",
     "base_branch",
@@ -82,6 +83,12 @@
     "max_fix_attempts": {
       "type": "integer",
       "minimum": 0,
+      "maximum": 10
+    },
+    "max_goal_rounds": {
+      "description": "Claude Code sessions one IMPLEMENT step may run while the run's verification command fails: the first session plus --continue rounds.",
+      "type": "integer",
+      "minimum": 1,
       "maximum": 10
     },
     "max_concurrent_runs": {

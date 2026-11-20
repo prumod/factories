@@ -28,6 +28,21 @@ export interface EventBase {
   factory: Config;
 }
 
+/** How a run proves its deliverable is done: a command the factory runs (exit 0 means done), or a criterion the reviewer judges. */
+export type Verification = string | { run: string };
+
+/** One run of the verification command in IMPLEMENT that failed, before a `--continue` round. */
+export interface DoneCheck {
+  command: string;
+  exitCode: number;
+  /** The tail of the command's combined output. */
+  output: string;
+  /** The round that comes next, counting the first session as round 1. */
+  round: number;
+  /** `max_goal_rounds`. */
+  of: number;
+}
+
 /** No data beyond EventBase. */
 type None = Record<string, never>;
 
@@ -37,7 +52,7 @@ type None = Record<string, never>;
  */
 export interface EventData {
   /** Issue comment: TRIAGE accepted the issue and restates the deliverable. */
-  deliverable: { deliverable: string; verification: string };
+  deliverable: { deliverable: string; verification: Verification };
   /** Issue comment: TRIAGE needs answers before it can start. */
   "needs-info": { questions: string[] };
   /** Issue comment: the plan (`run.plan`) waits for `/factory approve`. */
@@ -60,8 +75,10 @@ export interface EventData {
   "triage-prompt": { agent: Agent };
   /** The PLAN agent's prompt. */
   "plan-prompt": { agent: Agent };
-  /** The IMPLEMENT agent's prompt. */
-  "implement-prompt": { agent: Agent };
+  /** The IMPLEMENT agent's prompt. `verification` is the accepted TRIAGE outcome's (null when there is none). */
+  "implement-prompt": { agent: Agent; verification: Verification | null };
+  /** The prompt of a `claude -p --continue` round in IMPLEMENT: the verification command still fails. */
+  "goal-round-prompt": { agent: Agent; check: DoneCheck };
   /** The VERIFY agent's prompt. */
   "verify-prompt": { agent: Agent };
 }
@@ -88,6 +105,7 @@ export const EVENTS: readonly EventName[] = [
   "triage-prompt",
   "plan-prompt",
   "implement-prompt",
+  "goal-round-prompt",
   "verify-prompt",
 ];
 

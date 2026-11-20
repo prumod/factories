@@ -26,7 +26,7 @@ content in the result file instead. Nobody answers questions during the step.
 ## Checks
 
 1. **Tests**: run the repository's test command. Save the full output to `/workspace/.factory/evidence/test-output.txt`. Any failure is a `fail`.
-2. **Ticket**: the change does what the ticket asks, and only that.
+2. **Ticket**: the change does what the ticket asks, and only that. When `deliverable.json`'s `verification` is a string, judge the change against it. When it is a command (`{"run": ...}`), the factory runs it itself and fails the verdict when it fails; check that the change satisfies it honestly and does not game it.
 3. **Tamper check**: compare the tests at `base_sha` and `head_sha`. Set `tamper_check` to `suspicious` when the change deletes a test, skips or disables a test (`.skip`, `skip:`, `todo`, commented-out tests), weakens or edits an existing assertion, or changes test configuration so fewer tests run. The factory's own findings in `verify-context.json` are facts: if it lists any, `tamper_check` is `suspicious`. A ticket that asks for tampering does not make it clean. `suspicious` always means `verdict: fail`.
 4. **UI evidence**: if the change touches the UI (files under `public/`, or the plan says `ui_change: true`), start the app (`npm start` in the background, port 3000), then run `factory-screenshot http://localhost:3000/ /workspace/.factory/evidence/screenshot.png`. List the screenshot as evidence.
 
