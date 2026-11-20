@@ -2,7 +2,8 @@
  * The backend the Playwright suite (apps/browser/e2e) drives: `cmdServe`, the factory's real `serve`
  * command, with the real step and dashboard server, a real Postgres (FACTORY_TEST_DATABASE_URL, from
  * test/with-postgres.sh) and a fixture definition directory. GitHub is replaced by an HTTP fake
- * (OAuth and API); the services the engine loop talks to are in-memory fakes.
+ * (OAuth and API); the services the engine loop talks to are in-memory fakes, and the chat's model is
+ * a scripted AG-UI agent (fake-chat-agent.ts).
  *
  * apps/browser/playwright.config.ts starts it and sets the E2E_* variables (apps/browser/e2e/world.ts).
  *
@@ -14,13 +15,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { serve } from "../../src/api.js";
-import { chatServices } from "../../src/chat.js";
+import { CHAT_AGENT } from "../../src/chat-routes.js";
+import { chatHistory } from "../../src/chat-store.js";
 import { cmdServe, type Services } from "../../src/cli.js";
 import { load } from "../../src/config.js";
 import { dashboardFromDeployment, serveDashboard } from "../../src/dashboard.js";
 import { PgDb } from "../../src/db.js";
 import { repoRoot } from "../../src/paths.js";
+import { runViews } from "../../src/run-views.js";
 import { FakeGitHub, FakeSuperPlane, LocalSandboxes } from "../fakes.js";
+import { fakeChatAgent } from "./fake-chat-agent.js";
 import { startGitHubFake } from "./github-fake.js";
 
 function need(name: string): string {
@@ -138,6 +142,8 @@ const env = {
   FACTORY_DASHBOARD_LOGIN: ALLOWED.login,
   FACTORY_GITHUB_WEB_URL: github.url,
   FACTORY_GITHUB_API_URL: github.url,
+  // As chat.ts chatServices sets it for the real chat: the runtime sends no telemetry.
+  COPILOTKIT_TELEMETRY_DISABLED: "true",
 };
 Object.assign(process.env, env);
 
@@ -157,8 +163,8 @@ const svc: Services = {
   dashboard: (c) => dashboardFromDeployment(c, { env: process.env, appDir }),
   // The step API on any free port: the suite reaches only the dashboard, as a browser through a tunnel would.
   api: (engine, token, ready) => serve(engine, token, ready, 0, "127.0.0.1"),
-  // The real chat (off without CLAUDE_CODE_OAUTH_TOKEN). The chat suite replaces it with a fake AG-UI agent over the real history store.
-  chat: (c, dashboard, db) => chatServices(c, dashboard, db),
+  // The real history store, and a scripted AG-UI agent in place of the model (fake-chat-agent.ts).
+  chat: (_c, dashboard, db) => ({ history: chatHistory(db, dashboard.redactor), agent: fakeChatAgent(runViews(dashboard, db), CHAT_AGENT) }),
   dashboardServer: (settings, services) => serveDashboard(settings, services, port, "127.0.0.1"),
 };
 
