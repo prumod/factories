@@ -1,0 +1,284 @@
+/**
+ * The dashboard's chat backend over HTTP (src/dashboard.ts, src/chat.ts): the operator actions
+ * the chat's approval cards call, the chat history behind assistant-ui's ThreadHistoryAdapter, and
+ * the AG-UI agent endpoint, all behind sign-in. The engine, the stores and the agent are fakes; no
+ * model runs.
+ */
+import type { Server } from "node:http";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+
+import type { RunActionResult } from "@factory/api";
+
+import { load } from "../src/config.js";
+import { snapshotDefinition } from "../src/dashboard-definition.js";
+import { type ChatHistoryItem, type ChatHistoryStore } from "../src/chat-store.js";
+import { serveDashboard, type DashboardSettings, type RunActions } from "../src/dashboard.js";
+import type { Run } from "../src/db.js";
+import { RunActionError } from "../src/engine.js";
+import { Redactor } from "../src/redact.js";
+import { startGitHubFake } from "./e2e/github-fake.js";
+import { tmpPath } from "./helpers.js";
+import type { HttpFake } from "./httpfake.js";
+
+const APP = { clientId: "Iv23client", clientSecret: "client-secret-value" };
+const SESSION_SECRET = "session-secret-0123456789abcdef0123456789";
+
+let github: HttpFake;
+let base: string;
+const defaultBase = () => base;
+/** The calls the fake engine received, in order. */
+let calls: [string, ...unknown[]][];
+/** What the fake engine does with the next action: return this run, or throw this error. */
+let engineReply: Run | Error;
+
+function run(fields: Partial<Run> = {}): Run {
+  const at = new Date("2026-11-19T10:00:00Z");
+  return {
+    id: "run-1",
+    issue_ref: "acme/app#12",
+    ticket: { repo: "acme/app", number: 12, title: "Export CSV", url: "https://github.com/acme/app/issues/12" },
+    state: "TRIAGE",
+    state_seq: 3,
+    state_entered_at: at,
+    arrival_at: at,
+    factory_version: "1",
+    fix_attempts: 0,
+    plan: null,
+    verdict: null,
+    verdict_history: null,
+    feedback: null,
+    branch: null,
+    head_sha: null,
+    pr: null,
+    work_order_id: null,
+    automation: "issue-assigned",
+    waiting_since: null,
+    created_at: at,
+    updated_at: at,
+    ...fields,
+  };
+}
+
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((r) => probe.listen(0, "127.0.0.1", r));
+  const port = (probe.address() as { port: number }).port;
+  await new Promise((r) => probe.close(r));
+  return port;
+}
+
+/** History kept in memory, by the key the dashboard stores it under. */
+function memoryHistory(): ChatHistoryStore & { keys(): string[] } {
+  const threads = new Map<string, ChatHistoryItem[]>();
+  return {
+    keys: () => [...threads.keys()],
+    async load(threadId) {
+      const messages = threads.get(threadId) ?? [];
+      return { headId: messages.at(-1)?.message.id ?? null, messages };
+    },
+    async append(threadId, item) {
+      const messages = threads.get(threadId) ?? [];
+      const at = messages.findIndex((m) => m.message.id === item.message.id);
+      if (at >= 0) messages[at] = item;
+      else messages.push(item);
+      threads.set(threadId, messages);
+    },
+  };
+}
+
+interface Dashboard {
+  base: string;
+  server: Server;
+}
+const started: Dashboard[] = [];
+
+/** A dashboard that lets `allowedLogin` sign in; `history` lets two dashboards share one store. */
+async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() }: { allowedLogin?: string; history?: ChatHistoryStore } = {}): Promise<Dashboard> {
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const staticDir = tmpPath();
+  writeFileSync(join(staticDir, "_shell.html"), "<!doctype html><title>shell</title>");
+  const settings: DashboardSettings = {
+    factoryName: "f",
+    publicUrl: base,
+    allowedLogin,
+    clientId: APP.clientId,
+    clientSecret: APP.clientSecret,
+    sessionSecret: SESSION_SECRET,
+    githubWebUrl: github.url,
+    githubApiUrl: github.url,
+    staticDir,
+    redactor: new Redactor(),
+    definition: Object.assign(load(), { agentForRole: () => null, agentForState: () => { throw new Error("none") }, agents: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] }),
+    definitionFiles: snapshotDefinition(load(), (t) => t),
+    githubAppId: null,
+    notifierConfigured: false,
+    dataDir: tmpPath(),
+  };
+  const reply = async (name: string, ...args: unknown[]) => {
+    calls.push([name, ...args]);
+    if (engineReply instanceof Error) throw engineReply;
+    return engineReply;
+  };
+  const actions: RunActions = {
+    answerRun: (id, answer) => reply("answer", id, answer),
+    approveRun: (id) => reply("approve", id),
+    retryRun: (id, note) => reply("retry", id, note),
+  };
+  const db = {
+    listRuns: async () => [],
+    getRun: async () => null,
+    states: async () => [],
+    stepsForRun: async () => [],
+    effectsForRun: async () => [],
+    recentSteps: async () => [],
+  };
+  const server = await serveDashboard(settings, { db, actions, chat: { history } }, port, "127.0.0.1");
+  const dashboard = { base, server };
+  started.push(dashboard);
+  return dashboard;
+}
+
+beforeEach(async () => {
+  github = await startGitHubFake(APP, [
+    { login: "ada", name: "Ada" },
+    { login: "bob", name: "Bob" },
+  ]);
+  calls = [];
+  engineReply = run();
+  base = (await startDashboard()).base;
+});
+
+afterEach(async () => {
+  for (const { server } of started.splice(0)) {
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+  }
+  await github.stop();
+});
+
+/** A session cookie for `login`, through the real sign-in flow against the GitHub fake. */
+async function signIn(login = "ada", base = defaultBase()): Promise<string> {
+  const start = await fetch(`${base}/auth/signin?next=/`, { redirect: "manual" });
+  const signinCookie = start.headers.getSetCookie()[0]!.split(";")[0]!;
+  const authorize = new URL(start.headers.get("location")!);
+  const grant = new URL(`${github.url}/login/oauth/authorize/grant`);
+  for (const k of ["client_id", "redirect_uri", "state"]) grant.searchParams.set(k, authorize.searchParams.get(k)!);
+  grant.searchParams.set("login", login);
+  const callbackUrl = (await fetch(grant, { redirect: "manual" })).headers.get("location")!;
+  const callback = await fetch(callbackUrl, { redirect: "manual", headers: { Cookie: signinCookie } });
+  return callback.headers.getSetCookie().find((c) => c.startsWith("__Host-factory_session="))!.split(";")[0]!;
+}
+
+const post = (path: string, body: unknown, cookie = "", at = base) =>
+  fetch(at + path, { method: "POST", headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) }, body: JSON.stringify(body) });
+
+describe("operator actions", () => {
+  test("approving a run's plan needs a session and leaves the run alone without one", async () => {
+    const r = await post("/api/dashboard/runs/run-1/approve", {});
+    expect(r.status).toBe(401);
+    expect(calls).toEqual([]);
+  });
+
+  test("approving moves the run through the engine and returns the run as it is now", async () => {
+    engineReply = run({ state: "IMPLEMENT" });
+    const r = await post("/api/dashboard/runs/run-1/approve", {}, await signIn());
+    expect(r.status).toBe(200);
+    expect(calls).toEqual([["approve", "run-1"]]);
+    const body = (await r.json()) as RunActionResult;
+    expect(body.run).toMatchObject({ id: "run-1", state: "IMPLEMENT", issue: { ref: "acme/app#12", number: 12 } });
+  });
+
+  test.each([
+    ["not_found", 404],
+    ["wrong_state", 409],
+    ["invalid", 400],
+  ] as const)("an engine refusal of kind %s answers %i with the engine's reason", async (kind, status) => {
+    engineReply = new RunActionError(kind, `refused: ${kind}`);
+    const r = await post("/api/dashboard/runs/run-1/approve", {}, await signIn());
+    expect(r.status).toBe(status);
+    expect(await r.json()).toEqual({ error: `refused: ${kind}` });
+  });
+
+  test("answering passes the operator's answer to the engine", async () => {
+    const r = await post("/api/dashboard/runs/run-1/answer", { answer: "Include hidden columns." }, await signIn());
+    expect(r.status).toBe(200);
+    expect(calls).toEqual([["answer", "run-1", "Include hidden columns."]]);
+  });
+
+  test("an answer that is not a string is refused before the engine sees it", async () => {
+    const cookie = await signIn();
+    for (const body of [{}, { answer: 42 }, "Include hidden columns."]) {
+      const r = await post("/api/dashboard/runs/run-1/answer", body, cookie);
+      expect(r.status).toBe(400);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  test("retrying passes the optional note to the engine and returns the new run", async () => {
+    engineReply = run({ id: "run-2", state: "RECEIVED" });
+    const cookie = await signIn();
+    const withNote = await post("/api/dashboard/runs/run-1/retry", { note: "Use the v2 client." }, cookie);
+    expect(withNote.status).toBe(200);
+    expect(((await withNote.json()) as RunActionResult).run).toMatchObject({ id: "run-2", state: "RECEIVED" });
+    expect((await post("/api/dashboard/runs/run-1/retry", {}, cookie)).status).toBe(200);
+    expect((await post("/api/dashboard/runs/run-1/retry", { note: 7 }, cookie)).status).toBe(400);
+    expect(calls).toEqual([
+      ["retry", "run-1", "Use the v2 client."],
+      ["retry", "run-1", undefined],
+    ]);
+  });
+
+  test("answering and retrying need a session too", async () => {
+    expect((await post("/api/dashboard/runs/run-1/answer", { answer: "x" })).status).toBe(401);
+    expect((await post("/api/dashboard/runs/run-1/retry", {})).status).toBe(401);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("chat history", () => {
+  const item = (id: string, text: string, parentId: string | null = null): ChatHistoryItem => ({
+    message: { id, role: "user", content: [{ type: "text", text }], createdAt: "2026-11-20T09:00:00.000Z" },
+    parentId,
+  });
+  const get = (path: string, cookie = "", at = base) => fetch(at + path, { headers: cookie ? { Cookie: cookie } : {} });
+
+  test("what the client appends to a thread loads back in order, with its head", async () => {
+    const cookie = await signIn();
+    expect((await post("/api/dashboard/chat/history/thread-1", item("m1", "What needs me?"), cookie)).status).toBe(204);
+    expect((await post("/api/dashboard/chat/history/thread-1", item("m2", "Retry run-1", "m1"), cookie)).status).toBe(204);
+    const r = await get("/api/dashboard/chat/history/thread-1", cookie);
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ headId: "m2", messages: [item("m1", "What needs me?"), item("m2", "Retry run-1", "m1")] });
+  });
+
+  test("a thread nothing was appended to loads empty", async () => {
+    expect(await (await get("/api/dashboard/chat/history/never-used", await signIn())).json()).toEqual({ headId: null, messages: [] });
+  });
+
+  test("reading and appending need a session", async () => {
+    expect((await get("/api/dashboard/chat/history/thread-1")).status).toBe(401);
+    expect((await post("/api/dashboard/chat/history/thread-1", item("m1", "hi"))).status).toBe(401);
+  });
+
+  test("an item without a message id, or a malformed thread id, is refused", async () => {
+    const cookie = await signIn();
+    expect((await post("/api/dashboard/chat/history/thread-1", { message: { role: "user" }, parentId: null }, cookie)).status).toBe(400);
+    expect((await post("/api/dashboard/chat/history/thread-1", { message: { id: "m1" }, parentId: 3 }, cookie)).status).toBe(400);
+    expect((await get(`/api/dashboard/chat/history/${"x".repeat(200)}`, cookie)).status).toBe(400);
+    expect((await get("/api/dashboard/chat/history/a%2Fb", cookie)).status).toBe(400);
+  });
+
+  test("a thread belongs to the login that wrote it: another allowed login's same thread id reads nothing", async () => {
+    // The operator changes FACTORY_DASHBOARD_LOGIN; the new login guesses the old thread id.
+    const history = memoryHistory();
+    const ada = await startDashboard({ allowedLogin: "ada", history });
+    await post("/api/dashboard/chat/history/thread-1", item("m1", "secret plans"), await signIn("ada", ada.base)).then((r) => expect(r.status).toBe(204));
+    const bob = await startDashboard({ allowedLogin: "bob", history });
+    const r = await get("/api/dashboard/chat/history/thread-1", await signIn("bob", bob.base), bob.base);
+    expect(await r.json()).toEqual({ headId: null, messages: [] });
+  });
+});

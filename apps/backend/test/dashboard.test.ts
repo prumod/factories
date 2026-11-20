@@ -67,7 +67,10 @@ beforeEach(async () => {
     effectsForRun: async () => [],
     recentSteps: async () => [],
   };
-  server = await serveDashboard(settings, db, port, "127.0.0.1");
+  const refuse = async (): Promise<never> => {
+    throw new Error("no operator actions in these tests");
+  };
+  server = await serveDashboard(settings, { db, actions: { answerRun: refuse, approveRun: refuse, retryRun: refuse } }, port, "127.0.0.1");
   stderr = [];
   const write = process.stderr.write.bind(process.stderr);
   vi.spyOn(process.stderr, "write").mockImplementation((chunk: any, ...rest: any[]) => {

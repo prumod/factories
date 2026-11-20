@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 
-import type { AgentDetail, AgentLane, AgentList, AgentRecentTry, AgentSummary, AutomationList, AutomationSummary, AgentTry, CurrentUser, FactorySummary, PhaseKind, RunDetail, RunList, RunStateClass, RunSummary, TimelinePhase, TryResult, TryToolCalls, TryTranscript, WorkspaceEvent } from "@factory/api";
+import type { AgentDetail, AgentLane, AgentList, AgentRecentTry, AgentSummary, AutomationList, AutomationSummary, AgentTry, CurrentUser, FactorySummary, PhaseKind, RunActionResult, RunDetail, RunList, RunStateClass, RunSummary, TimelinePhase, TryResult, TryToolCalls, TryTranscript, WorkspaceEvent } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -18,9 +18,10 @@ import { HTTPException } from "hono/http-exception";
 import type { CookieOptions } from "hono/utils/cookie";
 
 import { listen } from "./api.js";
+import type { ChatHistory, ChatHistoryItem, ChatHistoryStore } from "./chat-store.js";
 import { DATA_DIR, NoAgentError, REDACTION_POLICY, STATE_AGENT, type Agent, type Config } from "./config.js";
 import type { Db, Effect, Run, RunState, Step, StepOfRun } from "./db.js";
-import { PIPELINE, runPhase, TERMINAL, type RunPhase } from "./engine.js";
+import { PIPELINE, RunActionError, runPhase, TERMINAL, type Engine, type RunPhase } from "./engine.js";
 import { definitionFile, definitionList, factorySettings, snapshotDefinition, type DefinitionSnapshot, type DefinitionSource, type SettingsSources } from "./dashboard-definition.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
 import { getLogger } from "./log.js";
@@ -154,6 +155,8 @@ export function dashboardFromDeployment(cfg: Config, dep: Deployment): Dashboard
 
 /** Where the dashboard's JSON API lives. */
 export const DASHBOARD_API = "/api/dashboard";
+/** Where the chat's routes live: the AG-UI agent endpoint and the history. */
+export const CHAT_API = `${DASHBOARD_API}/chat`;
 /** The SPA's shell: TanStack Start's SPA build writes it next to the assets. */
 const SHELL = "_shell.html";
 /** How long a session lasts. */
@@ -219,12 +222,40 @@ export const DASHBOARD_PORT = 8081;
  * nothing else. The step API and the health check stay on the internal listener (api.ts), so a
  * tunnel to this port exposes only the dashboard.
  */
-export function serveDashboard(settings: DashboardSettings, db: DashboardDb, port = DASHBOARD_PORT, host = "0.0.0.0"): Promise<Server> {
-  return listen(createDashboardApp(settings, db), port, host);
+export function serveDashboard(settings: DashboardSettings, services: DashboardServices, port = DASHBOARD_PORT, host = "0.0.0.0"): Promise<Server> {
+  return listen(createDashboardApp(settings, services), port, host);
 }
 
 /** What the dashboard reads from the database. */
 export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun" | "recentSteps">;
+
+/** The engine's operator actions (engine.ts): each refuses with a RunActionError. */
+export type RunActions = Pick<Engine, "answerRun" | "approveRun" | "retryRun">;
+
+/** The HTTP status of each kind of refused operator action. */
+const ACTION_REFUSAL = { not_found: 404, wrong_state: 409, invalid: 400 } as const satisfies Record<RunActionError["kind"], number>;
+
+/** What the dashboard reads and acts through. */
+export interface DashboardServices {
+  db: DashboardDb;
+  actions: RunActions;
+  /** The chat's backend; without it the chat's routes answer 404. */
+  chat?: ChatServices;
+}
+
+export interface ChatServices {
+  history: ChatHistoryStore;
+}
+
+/** A thread id the client chose: what assistant-ui and AG-UI generate (UUIDs, nanoids). */
+const THREAD_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/**
+ * The key a thread's history is stored under. The client chooses thread ids, so a thread belongs to
+ * the login that wrote it: a login reads only its own threads, even with another login's thread id
+ * (FACTORY_DASHBOARD_LOGIN changed). THREAD_ID has no ":", so keys of different logins cannot meet.
+ */
+const historyKey = (login: string, threadId: string) => `${login.toLowerCase()}:${threadId}`;
 
 /** The group of states a run's state belongs to, in the words the Runs list shows. */
 export function stateClass(run: Pick<Run, "state" | "pr">): RunStateClass {
@@ -465,9 +496,17 @@ function recentTry(step: StepOfRun, redact: (text: string) => string): AgentRece
   };
 }
 
+/** What assistant-ui appends: a message with an id, its parent's id, and optionally its run config. */
+function isHistoryItem(v: Record<string, unknown> | null): v is Record<string, unknown> & ChatHistoryItem {
+  if (!v) return false;
+  const message = v.message as Record<string, unknown> | null | undefined;
+  const isObject = (x: unknown) => x !== null && typeof x === "object" && !Array.isArray(x);
+  return isObject(message) && typeof message!.id === "string" && (v.parentId === null || typeof v.parentId === "string") && (v.runConfig === undefined || isObject(v.runConfig));
+}
+
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
-function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono {
+function createDashboardApp(settings: DashboardSettings, { db, actions, chat }: DashboardServices): Hono {
   const app = new Hono({ strict: true });
   app.use("*", async (c, next) => {
     await next();
@@ -486,6 +525,23 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
   }
 
   const unauthorized = (c: Context) => c.json({ error: "sign in required" }, 401);
+
+  /** Run an operator action and answer with the run as it is now, or with the engine's refusal. */
+  async function act(c: Context, action: () => Promise<Run>) {
+    try {
+      return c.json({ run: summary(await action()) } satisfies RunActionResult);
+    } catch (e) {
+      if (e instanceof RunActionError) return c.json({ error: e.message }, ACTION_REFUSAL[e.kind]);
+      throw e;
+    }
+  }
+
+  /** The request's JSON object body; null when it is not one. */
+  async function jsonBody(c: Context): Promise<Record<string, unknown> | null> {
+    const body: unknown = await c.req.json().catch(() => null);
+    return body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+  }
+  const badRequest = (c: Context, error: string) => c.json({ error }, 400);
 
   const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
   const disclosure: Omit<Disclosure, "toolCalls"> = {
@@ -612,6 +668,53 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
     const read = async (file: StoredFile | undefined) => (file ? readFile(file.path, "utf-8") : null);
     return c.json({ transcript: await read(files.transcript), stderr: await read(files.stderr) } satisfies TryTranscript);
   });
+
+  // Operator actions: the chat's approval cards call them once the operator clicks Approve.
+  app.post(`${DASHBOARD_API}/runs/:id/approve`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    return act(c, () => actions.approveRun(c.req.param("id")));
+  });
+
+  app.post(`${DASHBOARD_API}/runs/:id/answer`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const answer = (await jsonBody(c))?.answer;
+    if (typeof answer !== "string") return badRequest(c, "the body must be {\"answer\": string}");
+    return act(c, () => actions.answerRun(c.req.param("id"), answer));
+  });
+
+  app.post(`${DASHBOARD_API}/runs/:id/retry`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const body = await jsonBody(c);
+    const note = body?.note;
+    if (!body || (note !== undefined && typeof note !== "string")) return badRequest(c, "the body must be {\"note\"?: string}");
+    return act(c, () => actions.retryRun(c.req.param("id"), note));
+  });
+
+  // The chat's history, behind assistant-ui's ThreadHistoryAdapter (load, append).
+  if (chat) {
+    const thread = (c: Context) => {
+      const id = c.req.param("threadId") ?? "";
+      return THREAD_ID.test(id) ? id : null;
+    };
+    app.get(`${CHAT_API}/history/:threadId`, async (c) => {
+      const s = await session(c);
+      if (!s) return unauthorized(c);
+      const id = thread(c);
+      if (!id) return badRequest(c, "malformed thread id");
+      return c.json((await chat.history.load(historyKey(s.login, id))) satisfies ChatHistory);
+    });
+    app.post(`${CHAT_API}/history/:threadId`, async (c) => {
+      const s = await session(c);
+      if (!s) return unauthorized(c);
+      const id = thread(c);
+      if (!id) return badRequest(c, "malformed thread id");
+      const item = await jsonBody(c);
+      if (!isHistoryItem(item)) return badRequest(c, "the body must be {message: {id: string, ...}, parentId: string | null}");
+      const { message, parentId, runConfig } = item;
+      await chat.history.append(historyKey(s.login, id), { message, parentId, ...(runConfig ? { runConfig } : {}) });
+      return c.body(null, 204);
+    });
+  }
 
   app.get(`${DASHBOARD_API}/agents`, async (c) => {
     if (!(await session(c))) return unauthorized(c);

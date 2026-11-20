@@ -156,7 +156,7 @@ const svc: Services = {
   dashboard: (c) => dashboardFromDeployment(c, { env: process.env, appDir }),
   // The step API on any free port: the suite reaches only the dashboard, as a browser through a tunnel would.
   api: (engine, token, ready) => serve(engine, token, ready, 0, "127.0.0.1"),
-  dashboardServer: (settings, db) => serveDashboard(settings, db, port, "127.0.0.1"),
+  dashboardServer: (settings, services) => serveDashboard(settings, services, port, "127.0.0.1"),
 };
 
 const stop = new AbortController();

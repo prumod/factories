@@ -5,27 +5,13 @@
  */
 import type { SessionBinding, SessionBindingStore } from "@ag-ui/claude-agent-sdk";
 
-import type { Dict } from "./config.js";
+import type { ChatHistory, ChatHistoryItem } from "@factory/api";
+
 import type { TextRedactor } from "./ctx.js";
 import type { Db } from "./db.js";
 import { redactJson } from "./redact.js";
 
-/**
- * What assistant-ui's ThreadHistoryAdapter passes to `append` (ExportedMessageRepositoryItem) as
- * JSON. `message` is a ThreadMessage with `createdAt` as an ISO string: the client revives it as a
- * Date on load, the store keeps it as data.
- */
-export interface ChatHistoryItem {
-  message: Dict & { id: string };
-  parentId: string | null;
-  runConfig?: Dict;
-}
-
-/** What the adapter's `load` returns (ExportedMessageRepository) as JSON. */
-export interface ChatHistory {
-  headId: string | null;
-  messages: ChatHistoryItem[];
-}
+export type { ChatHistory, ChatHistoryItem };
 
 export interface ChatHistoryStore {
   /** Messages of a thread, oldest first; headId is the last one. */
