@@ -44,6 +44,10 @@ export interface EventData {
   "plan-approval": None;
   /** Issue comment: the pull request (`run.pr`) is open. */
   "pr-opened": None;
+  /** Issue comment: the operator answered the run's questions through the dashboard; the run resumes. */
+  "operator-answer": { answer: string };
+  /** Issue comment: the operator retries the run through the dashboard, with a note for the agents. */
+  "operator-retry": { note: string };
   /** Issue comment: the run stops and needs a person. */
   escalated: { reason: string };
   /** Issue comment: the run is rejected; no work on the issue. */
@@ -77,6 +81,8 @@ export type On = <N extends EventName>(event: N, handler: Handler<N>) => void;
 export const EVENTS: readonly EventName[] = [
   "deliverable",
   "needs-info",
+  "operator-answer",
+  "operator-retry",
   "plan-approval",
   "pr-opened",
   "escalated",

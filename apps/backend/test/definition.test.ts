@@ -278,7 +278,7 @@ describe("templates", () => {
   test("the event table lists every text the factory needs: its comments, the PR body, SuperPlane texts and step prompts", () => {
     expect([...EVENTS].sort()).toEqual(
       [
-        "deliverable", "escalated", "needs-info", "plan", "plan-approval", "pr-body", "pr-opened", "rejected", "verdict", "work-order",
+        "deliverable", "escalated", "needs-info", "operator-answer", "operator-retry", "plan", "plan-approval", "pr-body", "pr-opened", "rejected", "verdict", "work-order",
         "triage-prompt", "plan-prompt", "implement-prompt", "verify-prompt",
       ].sort(),
     );

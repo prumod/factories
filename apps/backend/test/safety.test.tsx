@@ -52,6 +52,8 @@ type MessageEvent = Exclude<EventName, (typeof PROMPT_EVENTS)[number]>;
 const MESSAGE_EVENTS: { [N in MessageEvent]: EventData[N][] } = {
   deliverable: [{ deliverable: "A CSV button.", verification: "Click it." }],
   "needs-info": [{ questions: ["Include hidden columns?", "Is there a row limit?"] }],
+  "operator-answer": [{ answer: "Yes, include hidden columns." }],
+  "operator-retry": [{ note: "Use the v2 client." }],
   "plan-approval": [{}],
   "pr-opened": [{}],
   escalated: [{ reason: "timed out" }],

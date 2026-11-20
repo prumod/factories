@@ -74,6 +74,17 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** An operator action the engine refuses: why, so a caller can tell a missing run from a wrong state or bad input. */
+export class RunActionError extends Error {
+  constructor(
+    readonly kind: "not_found" | "wrong_state" | "invalid",
+    message: string,
+  ) {
+    super(message);
+    this.name = "RunActionError";
+  }
+}
+
 export class Engine<C extends Ctx = Ctx> {
   lastIntake = 0;
   readonly validateTicket: ValidateFunction;
@@ -157,16 +168,7 @@ export class Engine<C extends Ctx = Ctx> {
     for (const [automation, t] of matches) {
       const last = await this.db.runForIssue(t.ref);
       if (last && !(TERMINAL.includes(last.state) && reassignedAfter(t, last))) continue;
-      if (!(this.validateTicket(t) as boolean)) {
-        throw new Error(`ticket ${t.ref} does not match ticket.schema.json: ${JSON.stringify(this.validateTicket.errors)}`);
-      }
-      const d = now().toISOString();
-      const runId = `run-${d.slice(0, 4)}${d.slice(5, 7)}${d.slice(8, 10)}-${randomBytes(3).toString("hex")}`;
-      const run = await this.db.createRun(runId, t, this.ctx.cfg.version, automation);
-      if (run) {
-        log.info(`new run ${runId} for ${t.ref}`);
-        await this.ensureWorkOrder(run);
-      }
+      await this.startRun(t, automation);
     }
     for (const run of await this.db.openRuns()) {
       if (run.state === "OPEN_PR") continue;
@@ -181,16 +183,94 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
+  /** A RECEIVED run for the ticket, with its work order. */
+  private async startRun(t: Ticket, automation: string): Promise<Run | null> {
+    if (!(this.validateTicket(t) as boolean)) {
+      throw new Error(`ticket ${t.ref} does not match ticket.schema.json: ${JSON.stringify(this.validateTicket.errors)}`);
+    }
+    const d = now().toISOString();
+    const runId = `run-${d.slice(0, 4)}${d.slice(5, 7)}${d.slice(8, 10)}-${randomBytes(3).toString("hex")}`;
+    const run = await this.db.createRun(runId, t, this.ctx.cfg.version, automation);
+    if (run) {
+      log.info(`new run ${runId} for ${t.ref}`);
+      await this.ensureWorkOrder(run);
+    }
+    return run;
+  }
+
   async checkWaiting(run: Run): Promise<void> {
     const t: Ticket = await this.ctx.intake.get(run.issue_ref);
     const since = run.waiting_since ? run.waiting_since.toISOString() : "";
     const human = t.comments.filter((c) => !c.from_factory && c.created_at > since.slice(0, 19));
     if (run.state === "NEEDS_INFO" && human.length > 0) {
-      await this.db.updateRun(run.id, { ticket: t as unknown as Dict });
-      await this.move(run, "TRIAGE", "the author answered");
+      await this.resumeTriage(run, t, "the author answered");
     } else if (run.state === "AWAIT_PLAN_APPROVAL" && human.some((c) => c.body.includes("/factory approve"))) {
-      await this.move(run, "IMPLEMENT", "plan approved", 1);
+      await this.startImplement(run, "plan approved");
     }
+  }
+
+  /** NEEDS_INFO -> TRIAGE: the ticket now holds the answer. */
+  private async resumeTriage(run: Run, ticket: Ticket, reason: string): Promise<void> {
+    await this.db.updateRun(run.id, { ticket: ticket as unknown as Dict });
+    await this.move(run, "TRIAGE", reason);
+  }
+
+  /** AWAIT_PLAN_APPROVAL -> IMPLEMENT. */
+  private async startImplement(run: Run, reason: string): Promise<void> {
+    await this.move(run, "IMPLEMENT", reason, 1);
+  }
+
+  // ---- operator actions (the dashboard chat) ----
+
+  private async runInState(runId: string, action: string, states: readonly string[]): Promise<Run> {
+    const run = await this.db.getRun(runId);
+    if (!run) throw new RunActionError("not_found", `no run ${runId}`);
+    if (!states.includes(run.state)) {
+      throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it is in ${run.state}, not ${states.join(" or ")}`);
+    }
+    return run;
+  }
+
+  /**
+   * Answer the questions of a NEEDS_INFO run. The factory posts the answer on the issue as its own
+   * comment (the record GitHub keeps; the NEEDS_INFO check ignores it), then resumes the run itself.
+   */
+  async answerRun(runId: string, answer: string): Promise<Run> {
+    const run = await this.runInState(runId, "answer", ["NEEDS_INFO"]);
+    if (answer.trim() === "") throw new RunActionError("invalid", "the answer is empty");
+    await this.comment(run, `${run.id}:answer:${run.state_seq}`, this.ctx.cfg.emit("operator-answer", run, { answer }));
+    await this.resumeTriage(run, await this.ctx.intake.get(run.issue_ref), "the operator answered");
+    return (await this.db.getRun(runId))!;
+  }
+
+  /**
+   * Retry an ESCALATED or REJECTED run: a new run starts for the issue, as when the factory is
+   * unassigned and assigned again. The old run stays as it ended. A note is posted on the issue
+   * first, so the new run's agents read it in the ticket.
+   */
+  async retryRun(runId: string, note?: string): Promise<Run> {
+    const run = await this.runInState(runId, "retry", TERMINAL);
+    if (!run.automation) throw new RunActionError("invalid", `cannot retry run ${runId}: it records no automation`);
+    const latest = await this.db.runForIssue(run.issue_ref);
+    if (latest && latest.id !== run.id) {
+      throw new RunActionError("wrong_state", `cannot retry run ${runId}: a newer run ${latest.id} exists for ${run.issue_ref}`);
+    }
+    if ((await this.ctx.intake.get(run.issue_ref)).state === "closed") {
+      throw new RunActionError("wrong_state", `cannot retry run ${runId}: ${run.issue_ref} is closed`);
+    }
+    if (note && note.trim() !== "") {
+      await this.comment(run, `${run.id}:retry`, this.ctx.cfg.emit("operator-retry", run, { note }));
+    }
+    const fresh = await this.startRun(await this.ctx.intake.get(run.issue_ref), run.automation);
+    if (!fresh) throw new Error(`could not start a new run for ${run.issue_ref}`);
+    return fresh;
+  }
+
+  /** Approve the plan of an AWAIT_PLAN_APPROVAL run: the same move as a `/factory approve` comment. */
+  async approveRun(runId: string): Promise<Run> {
+    const run = await this.runInState(runId, "approve", ["AWAIT_PLAN_APPROVAL"]);
+    await this.startImplement(run, "plan approved by the operator");
+    return (await this.db.getRun(runId))!;
   }
 
   // ---- transitions ----
