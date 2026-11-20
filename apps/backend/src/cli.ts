@@ -3,7 +3,9 @@
  *
  *   node dist/src/cli.js serve
  *   node dist/src/cli.js run-record --issue OWNER/REPO#N
- *   node dist/src/cli.js sandbox-exec -- CMD...
+ *   node dist/src/cli.js sandbox-exec [--factory NAME] -- CMD...
+ *
+ * `serve` loads every definition in FACTORY_DEFINITIONS_DIR and runs one engine per factory.
  *
  * Exit codes: 0 ok; 2 bad arguments or a refused start; 3 no run for the issue (run-record);
  * for sandbox-exec, the exit code of CMD.
@@ -18,7 +20,7 @@ import { NullNotifier, SlackNotifier, type Notifier } from "./adapters/notify.js
 import { Ready, serve as serveApi } from "./api.js";
 import * as config from "./config.js";
 import type { Config } from "./config.js";
-import type { EngineCtx, SandboxClient, StepCtx, StepWorkOrders } from "./ctx.js";
+import type { EngineCtx, SandboxClient, StepCtx } from "./ctx.js";
 import { dashboardFromDeployment, serveDashboard, type DashboardSettings } from "./dashboard.js";
 import { PgDb, type Db } from "./db.js";
 import { Engine } from "./engine.js";
@@ -28,20 +30,16 @@ import { OpenSandbox, SANDBOX_HOME } from "./opensandbox.js";
 import { Redactor } from "./redact.js";
 import * as records from "./records.js";
 import { execute } from "./steps.js";
-import { SuperPlane } from "./superplane.js";
-
-// Where SuperPlane step apps call the factory back: its compose service (deploy/docker-compose.yml).
-export const INTERNAL_URL = "http://factory:8080";
 
 export const USAGE = `usage: factory <command>
   serve
   run-record --issue OWNER/REPO#N
-  sandbox-exec -- CMD...`;
+  sandbox-exec [--factory NAME] -- CMD...`;
 
 export type Command =
   | { cmd: "serve" }
   | { cmd: "run-record"; issue: string }
-  | { cmd: "sandbox-exec"; command: string[] };
+  | { cmd: "sandbox-exec"; factory: string | null; command: string[] };
 
 /** A bad command line: the message goes to stderr with the usage, exit code 2 (argparse's). */
 export class UsageError extends Error {}
@@ -71,9 +69,19 @@ export function parseArgs(argv: readonly string[]): Command {
       return { cmd, issue };
     }
     case "sandbox-exec": {
-      const command = rest[0] === "--" ? rest.slice(1) : [...rest];
+      let args = [...rest];
+      let factory: string | null = null;
+      if (args[0] === "--factory") {
+        factory = args[1] ?? null;
+        if (!factory) throw new UsageError("argument --factory: expected one argument");
+        args = args.slice(2);
+      } else if (args[0]?.startsWith("--factory=")) {
+        factory = args[0].slice("--factory=".length);
+        args = args.slice(1);
+      }
+      const command = args[0] === "--" ? args.slice(1) : args;
       if (command.length === 0) throw new UsageError("sandbox-exec needs a command after --");
-      return { cmd, command };
+      return { cmd, factory, command };
     }
     default:
       throw new UsageError(`invalid choice: '${cmd}' (choose from serve, run-record, sandbox-exec)`);
@@ -102,24 +110,24 @@ function readSecret(path: string): string {
 
 /** The outside world the commands connect to. Tests replace these with fakes. */
 export interface Services {
-  config(): Config;
+  /** Every factory definition (config.loadAll). */
+  configs(): Config[];
   db(): Db & { close(): Promise<void> };
   /** The factory's GitHub App installation tokens (github-app.ts). */
   githubTokens(): TokenSource;
   github(tokens: TokenSource): GitHubApi;
   sandboxes(): SandboxClient;
   notifier(webhookUrl: string): Notifier;
-  superplane(cfg: Config, db: Db): StepWorkOrders & { bootstrap(): Promise<void> };
   /** The dashboard's settings from the deployment (dashboard.ts), or the names of the missing ones. */
-  dashboard(cfg: Config): DashboardSettings | { missing: string[] };
-  /** Start the step API and the health check (port 8080, internal); resolves when it listens. */
-  api(engine: Engine<StepCtx>, stepToken: string, ready: Ready): Promise<Pick<Server, "close">>;
+  dashboard(cfgs: Config[]): DashboardSettings | { missing: string[] };
+  /** Start the health check (port 8080, internal); resolves when it listens. */
+  api(db: Db, ready: Ready): Promise<Pick<Server, "close">>;
   /** Start the dashboard on its own listener (port 8081, published); resolves when it listens. */
   dashboardServer(settings: DashboardSettings, db: Db): Promise<Pick<Server, "close">>;
 }
 
 export const realServices: Services = {
-  config: () => config.load(),
+  configs: () => config.loadAll(),
   db: () => new PgDb(),
   githubTokens: () => appTokens(appCredentialsFromDir()),
   github: (tokens) => new GitHub(tokens),
@@ -128,10 +136,8 @@ export const realServices: Services = {
       toolsVolume: process.env.FACTORY_TOOLS_VOLUME || null,
     }),
   notifier: (url) => new SlackNotifier(url),
-  superplane: (cfg, db) =>
-    new SuperPlane(cfg, db, config.env("SUPERPLANE_URL", "http://superplane:8000"), secretFile("superplane-owner-password"), INTERNAL_URL, secretFile("factory-step-token")),
-  dashboard: (cfg) => dashboardFromDeployment(cfg, { env: process.env }),
-  api: (engine, token, ready) => serveApi(engine, token, ready),
+  dashboard: (cfgs) => dashboardFromDeployment(cfgs, { env: process.env }),
+  api: (db, ready) => serveApi(db, ready),
   dashboardServer: (settings, db) => serveDashboard(settings, db),
 };
 
@@ -151,41 +157,43 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     log.error("ANTHROPIC_API_KEY is set; the factory runs Claude only on the subscription token. Refusing to start.");
     return 2;
   }
-  const cfg = svc.config();
-  Object.assign(process.env, cfg.gitAuthorEnv); // orchestrator-side commits (evidence branch)
+  const cfgs = svc.configs();
   const db = svc.db();
   try {
     await db.migrate();
     const githubToken = svc.githubTokens();
     const gh = svc.github(githubToken);
+    const sandboxes = svc.sandboxes();
     const hook = process.env.FACTORY_SLACK_WEBHOOK_URL ?? "";
-    const sp = svc.superplane(cfg, db);
-    const triggers: Trigger[] = cfg.issueTriggers().map((t) => [t.name, t.filter.assignees, t.filter.labels]);
-    const ctx: EngineCtx<StepCtx> = {
-      cfg,
-      db,
-      gh,
-      githubToken,
-      intake: new GitHubIntake(gh, cfg.targetRepo, triggers),
-      sandboxes: svc.sandboxes(),
-      redactor: new Redactor(),
-      notifier: hook ? svc.notifier(hook) : new NullNotifier(),
-      superplane: sp,
-      execute,
-    };
-    const engine = new Engine<StepCtx>(ctx);
+    const notifier = hook ? svc.notifier(hook) : new NullNotifier();
+    // One engine per factory: each polls its own repo and drives its own runs; they share the
+    // database, GitHub App, sandboxes and notifier.
+    const engines = cfgs.map((cfg) => {
+      const triggers: Trigger[] = cfg.issueTriggers().map((t) => [t.name, t.filter.assignees, t.filter.labels]);
+      const ctx: EngineCtx<StepCtx> = {
+        cfg,
+        db,
+        gh,
+        githubToken,
+        intake: new GitHubIntake(gh, cfg.targetRepo, triggers),
+        sandboxes,
+        redactor: new Redactor(cfg.definitionPath(config.REDACTION_POLICY)),
+        notifier,
+        execute,
+      };
+      log.info(`factory ${cfg.name} ${cfg.version} for ${cfg.targetRepo} (issue_assigned automations: ${triggers.map(([n, , l]) => `${n} labels [${l.join(", ")}]`).join(", ")})`);
+      return new Engine<StepCtx>(ctx);
+    });
     const ready = new Ready();
-    const server = await svc.api(engine, readSecret(secretFile("factory-step-token")), ready);
-    const dashboard = svc.dashboard(cfg);
+    const server = await svc.api(db, ready);
+    const dashboard = svc.dashboard(cfgs);
     let dashboardServer: Pick<Server, "close"> | null = null;
     try {
       if ("missing" in dashboard) log.warning(`dashboard off: missing ${dashboard.missing.join(", ")}`);
       else dashboardServer = await svc.dashboardServer(dashboard, db);
-      log.info(`factory ${cfg.version} for ${cfg.targetRepo} (issue_assigned automations: ${triggers.map(([n, , l]) => `${n} labels [${l.join(", ")}]`).join(", ")})`);
-      await sp.bootstrap();
-      await engine.recover();
+      for (const engine of engines) await engine.recover();
       ready.set();
-      await engine.loop(signal);
+      await Promise.all(engines.map((engine) => engine.loop(signal)));
     } finally {
       dashboardServer?.close();
       server.close();
@@ -196,6 +204,13 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
   }
 }
 
+/** The factory named `name`; null means the first one. */
+function pick(cfgs: Config[], name: string | null): Config {
+  const cfg = name === null ? cfgs[0] : cfgs.find((c) => c.name === name);
+  if (!cfg) throw new UsageError(`no factory named ${name} (factories: ${cfgs.map((c) => c.name).join(", ")})`);
+  return cfg;
+}
+
 export async function cmdRunRecord(svc: Services, issue: string, io: Io = processIo): Promise<number> {
   const db = svc.db();
   try {
@@ -204,23 +219,24 @@ export async function cmdRunRecord(svc: Services, issue: string, io: Io = proces
       io.err(`no run for ${issue}\n`);
       return 3;
     }
-    io.out(JSON.stringify(await records.build(run, db, svc.config()), null, 2) + "\n");
+    const cfg = svc.configs().find((c) => c.name === run.factory) ?? null;
+    io.out(JSON.stringify(await records.build(run, db, cfg), null, 2) + "\n");
     return 0;
   } finally {
     await db.close();
   }
 }
 
-/** Run CMD in a fresh sandbox with the agent image, user and egress policy. */
-export async function cmdSandboxExec(svc: Services, command: readonly string[], io: Io = processIo): Promise<number> {
-  const cfg = svc.config();
+/** Run CMD in a fresh sandbox with the factory's agent image, user and egress policy (default: the first factory). */
+export async function cmdSandboxExec(svc: Services, factory: string | null, command: readonly string[], io: Io = processIo): Promise<number> {
+  const cfg = pick(svc.configs(), factory);
   const spec = cfg.runner(cfg.defaultRunner); // the same sandbox spec agent steps get
   const [uid, gid] = cfg.sandboxUser;
   const client = svc.sandboxes();
   const sid = await client.create({
     image: spec.image,
     env: {},
-    metadata: { factory: "1", "factory-run": "sandbox-exec" },
+    metadata: { factory: cfg.name, "factory-run": "sandbox-exec" },
     egressAllow: spec.egress,
     cpu: spec.cpu,
     memory: spec.memory,
@@ -255,7 +271,13 @@ export async function main(argv: readonly string[], svc: Services = realServices
     case "run-record":
       return cmdRunRecord(svc, parsed.issue, io);
     case "sandbox-exec":
-      return cmdSandboxExec(svc, parsed.command, io);
+      try {
+        return await cmdSandboxExec(svc, parsed.factory, parsed.command, io);
+      } catch (e) {
+        if (!(e instanceof UsageError)) throw e;
+        io.err(`factory: error: ${e.message}\n`);
+        return 2;
+      }
   }
 }
 

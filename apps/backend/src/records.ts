@@ -8,11 +8,11 @@ type Json = unknown;
 // Rows keep the database column names (snake_case), as orchestrator/db.py returns them.
 export interface RunRow {
   id: string;
+  factory: string;
   issue_ref: string;
   ticket: Json;
   factory_version: string;
   state: string;
-  work_order_id: string | null;
   plan: Json;
   verdict: Json;
   verdict_history: Json[] | null;
@@ -93,11 +93,11 @@ export async function build(run: RunRow, store: RecordStore, cfg?: AgentLookup |
   const notifications = await store.effectsForRun(run.id, "notification");
   return {
     run_id: run.id,
+    factory: run.factory,
     issue: run.issue_ref,
     ticket: run.ticket,
     factory_version: run.factory_version,
     status,
-    superplane_work_order_id: run.work_order_id,
     states: states.map((s) => ({ state: s.state, at: iso(s.at), reason: s.reason, attempt: s.attempt })),
     agents,
     plan: run.plan,

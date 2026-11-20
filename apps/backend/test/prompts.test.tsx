@@ -79,22 +79,6 @@ describe("the pull request body", () => {
   });
 });
 
-describe("the SuperPlane work order body", () => {
-  const ticket = { url: "https://github.com/o/r/issues/42", body: "Add a CSV button.\n\nKeep filters." };
-
-  it("is the issue URL, the run and the issue text", () => {
-    expect(message("work-order", { id: "r-7f3a", ticket } as never, {})).toBe(
-      "https://github.com/o/r/issues/42\n\nFactory run `r-7f3a`.\n\nAdd a CSV button.\n\nKeep filters.",
-    );
-  });
-
-  it("leaves out an empty issue text", () => {
-    expect(message("work-order", { id: "r-7f3a", ticket: { ...ticket, body: "" } } as never, {})).toBe(
-      "https://github.com/o/r/issues/42\n\nFactory run `r-7f3a`.",
-    );
-  });
-});
-
 describe("the triage step's prompt", () => {
   it("is the agent's prompt, then the automation's instruction", () => {
     const out = prompt("triage", { automation: "issue-assigned" }, "# Foreman\nScope the issue.", {

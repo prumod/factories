@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 
 import { REPO, tmpPath } from "./helpers.js";
 
-const COPY = ["config", "apps", "packages", "scripts", "docker", "deploy", "Dockerfile"];
+const COPY = ["definitions", "apps", "packages", "scripts", "docker", "deploy", "Dockerfile"];
 // Build output, installed dependencies and run data are not code.
 const SKIP = [
   join(REPO, "deploy", "data"),
@@ -29,7 +29,7 @@ beforeEach(() => {
 });
 
 function check(): { status: number | null; stdout: string; stderr: string } {
-  const r = spawnSync("bash", [join(dir, "scripts/check-core.sh")], { cwd: dir, encoding: "utf-8", env: { ...process.env, FACTORY_DEFINITION_DIR: "" } });
+  const r = spawnSync("bash", [join(dir, "scripts/check-core.sh")], { cwd: dir, encoding: "utf-8", env: { ...process.env, FACTORY_DEFINITIONS_DIR: "" } });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 

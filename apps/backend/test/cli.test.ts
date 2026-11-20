@@ -5,12 +5,13 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormatsModule, { type FormatsPlugin } from "ajv-formats";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
+import * as config from "../src/config.js";
 import { load, type Config } from "../src/config.js";
 import type { CommandResult, CreateSandbox, RunOptions } from "../src/ctx.js";
 import type { DashboardSettings } from "../src/dashboard.js";
 import { cmdRunRecord, cmdSandboxExec, cmdServe, main, parseArgs, shellJoin, shellQuote, UsageError, type Io, type Services } from "../src/cli.js";
-import { FakeGitHub, FakeSuperPlane, LocalSandboxes, MemDb, tmp } from "./fakes.js";
-import { ROOT } from "./helpers.js";
+import { FakeGitHub, LocalSandboxes, MemDb, tmp } from "./fakes.js";
+import { ROOT, DEF, DEFINITIONS } from "./helpers.js";
 
 // ajv-formats is CommonJS: under NodeNext its default import is the module object.
 const addFormats = (addFormatsModule as unknown as { default: FormatsPlugin }).default;
@@ -26,10 +27,10 @@ class CliDb extends MemDb {
   async close(): Promise<void> {
     this.events.push("close");
   }
-  async runningSteps() {
+  async runningSteps(_factory: string) {
     return [...this.steps.values()].filter((s) => s.status === "running");
   }
-  async openRuns() {
+  async openRuns(_factory: string) {
     return [];
   }
   async runForIssue(ref: string) {
@@ -50,7 +51,7 @@ function captureIo(): Io & { out_: string[]; err_: string[] } {
 }
 
 const saved: Dict = {};
-const KEYS = ["ANTHROPIC_API_KEY", "FACTORY_SLACK_WEBHOOK_URL", "FACTORY_SECRETS_DIR", "GIT_AUTHOR_NAME", "GIT_COMMITTER_EMAIL"];
+const KEYS = ["ANTHROPIC_API_KEY", "FACTORY_SLACK_WEBHOOK_URL", "FACTORY_SECRETS_DIR"];
 let secrets: string;
 beforeEach(() => {
   for (const k of KEYS) saved[k] = process.env[k];
@@ -58,7 +59,6 @@ beforeEach(() => {
   delete process.env.FACTORY_SLACK_WEBHOOK_URL;
   secrets = tmp("factory-secrets-");
   process.env.FACTORY_SECRETS_DIR = secrets;
-  writeFileSync(join(secrets, "factory-step-token"), "step-token\n");
 });
 afterEach(() => {
   for (const [k, v] of Object.entries(saved)) {
@@ -81,9 +81,12 @@ describe("argument handling", () => {
     expect(() => parseArgs(["run-record", "--issue", "o/r#4", "extra"])).toThrow(/unrecognized/);
   });
 
-  test("sandbox-exec takes the command after --", () => {
-    expect(parseArgs(["sandbox-exec", "--", "echo", "-n", "hi"])).toEqual({ cmd: "sandbox-exec", command: ["echo", "-n", "hi"] });
-    expect(parseArgs(["sandbox-exec", "echo", "hi"])).toEqual({ cmd: "sandbox-exec", command: ["echo", "hi"] });
+  test("sandbox-exec takes an optional --factory, then the command after --", () => {
+    expect(parseArgs(["sandbox-exec", "--", "echo", "-n", "hi"])).toEqual({ cmd: "sandbox-exec", factory: null, command: ["echo", "-n", "hi"] });
+    expect(parseArgs(["sandbox-exec", "echo", "hi"])).toEqual({ cmd: "sandbox-exec", factory: null, command: ["echo", "hi"] });
+    expect(parseArgs(["sandbox-exec", "--factory", "cairn", "--", "id"])).toEqual({ cmd: "sandbox-exec", factory: "cairn", command: ["id"] });
+    expect(parseArgs(["sandbox-exec", "--factory=cairn", "id"])).toEqual({ cmd: "sandbox-exec", factory: "cairn", command: ["id"] });
+    expect(() => parseArgs(["sandbox-exec", "--factory"])).toThrow(/expected one argument/);
     expect(() => parseArgs(["sandbox-exec"])).toThrow(/needs a command/);
     expect(() => parseArgs(["sandbox-exec", "--"])).toThrow(/needs a command/);
   });
@@ -109,14 +112,10 @@ describe("argument handling", () => {
 });
 
 describe("serve", () => {
-  function services(over: { order: string[]; db: CliDb; abort: AbortController }) {
-    const gh = new FakeGitHub(load().targetRepo);
+  function services(over: { order: string[]; db: CliDb; abort: AbortController; cfgs?: Config[] }) {
+    const gh = new FakeGitHub(load(DEF).targetRepo);
     const calls: Dict = { notifier: [], github: [], intake: null, apis: [] };
     const appToken = async () => "ghs_app_installation_token";
-    const sp = new FakeSuperPlane() as FakeSuperPlane & { bootstrap(): Promise<void> };
-    sp.bootstrap = async () => {
-      over.order.push("bootstrap");
-    };
     const sandboxes = new LocalSandboxes(() => undefined);
     const realList = sandboxes.list.bind(sandboxes);
     sandboxes.list = async () => {
@@ -124,7 +123,7 @@ describe("serve", () => {
       return realList();
     };
     const svc: Services = {
-      config: () => load(),
+      configs: () => over.cfgs ?? [load(DEF)],
       db: () => over.db as unknown as ReturnType<Services["db"]>,
       githubTokens: () => appToken,
       github: (tokens) => {
@@ -136,29 +135,28 @@ describe("serve", () => {
         calls.notifier.push(url);
         return { notify: async () => undefined };
       },
-      superplane: () => sp,
       dashboard: () => ({ missing: ["FACTORY_PUBLIC_URL"] }),
       dashboardServer: async () => {
         throw new Error("the dashboard is off in these tests");
       },
-      api: async (_engine, token, ready) => {
+      api: async (_db, ready) => {
         over.order.push("api");
-        calls.apis.push({ token, ready });
+        calls.apis.push({ ready });
         return { close: () => void over.order.push("api closed") } as any;
       },
     };
-    return { svc, calls, gh, sp };
+    return { svc, calls, gh, sandboxes };
   }
 
-  test("migrates, serves the API, bootstraps, recovers, then loops until stopped", async () => {
+  test("migrates, serves the health check, recovers, then loops until stopped", async () => {
     const order: string[] = [];
     const db = new CliDb();
     const abort = new AbortController();
     const origOpen = db.openRuns.bind(db);
-    db.openRuns = async () => {
+    db.openRuns = async (factory: string) => {
       order.push("tick");
       abort.abort();
-      return origOpen();
+      return origOpen(factory);
     };
     const origMigrate = db.migrate.bind(db);
     db.migrate = async () => {
@@ -168,30 +166,60 @@ describe("serve", () => {
     const { svc, calls } = services({ order, db, abort });
     expect(await cmdServe(svc, abort.signal)).toBe(0);
     // The first tick polls the intake (which lists open runs) and then advances the open runs.
-    expect(order).toEqual(["migrate", "api", "bootstrap", "recover", "tick", "tick", "api closed"]);
+    expect(order).toEqual(["migrate", "api", "recover", "tick", "tick", "api closed"]);
     // The GitHub client gets the App's token source, not a token string.
     expect(calls.github).toHaveLength(1);
     expect(typeof calls.github[0]).toBe("function");
-    expect(calls.apis[0].token).toBe("step-token");
     expect(calls.apis[0].ready.isSet()).toBe(true);
     expect(db.events).toContain("close");
-    // The git author of the orchestrator's own commits comes from the definition.
-    expect(process.env.GIT_AUTHOR_NAME).toBe(load().gitAuthorEnv.GIT_AUTHOR_NAME);
   });
 
-  test("the API is not ready before recovery has finished", async () => {
+  test("the health check is not ready before recovery has finished", async () => {
     const order: string[] = [];
     const db = new CliDb();
     const abort = new AbortController();
-    let readyAtBootstrap: boolean | null = null;
-    const { svc, calls, sp } = services({ order, db, abort });
-    sp.bootstrap = async () => {
-      readyAtBootstrap = calls.apis[0].ready.isSet();
+    let readyAtRecover: boolean | null = null;
+    const { svc, calls, sandboxes } = services({ order, db, abort });
+    sandboxes.list = async () => {
+      readyAtRecover = calls.apis[0].ready.isSet();
       abort.abort();
+      return [];
     };
     await cmdServe(svc, abort.signal);
-    expect(readyAtBootstrap).toBe(false);
+    expect(readyAtRecover).toBe(false);
     expect(calls.apis[0].ready.isSet()).toBe(true);
+  });
+
+  test("every definition gets its own engine: each recovers and polls its own factory's runs", async () => {
+    const cfgs = config.loadAll(DEFINITIONS);
+    expect(cfgs.length).toBeGreaterThan(1);
+    const order: string[] = [];
+    const db = new CliDb();
+    const abort = new AbortController();
+    const ticked: string[] = [];
+    db.openRuns = async (factory: string) => {
+      ticked.push(factory);
+      if (new Set(ticked).size === cfgs.length) abort.abort();
+      return [];
+    };
+    const recovered: string[] = [];
+    db.runningSteps = async (factory: string) => {
+      recovered.push(factory);
+      return [];
+    };
+    const { svc, gh } = services({ order, db, abort, cfgs });
+    const polled = new Set<string>();
+    const real = gh.paged.bind(gh);
+    // The fake GitHub holds one repo's issues; the other factories' repos have none.
+    gh.paged = async (path: string, params?: any) => {
+      polled.add(path);
+      return path.startsWith(`/repos/${load(DEF).targetRepo}/`) ? real(path, params) : [];
+    };
+    expect(await cmdServe(svc, abort.signal)).toBe(0);
+    const names = cfgs.map((c) => c.name);
+    expect(recovered).toEqual(names);
+    expect([...new Set(ticked)].sort()).toEqual([...names].sort());
+    for (const c of cfgs) expect(polled).toContain(`/repos/${c.targetRepo}/issues`);
   });
 
   test("refuses to start with ANTHROPIC_API_KEY set, before it touches anything", async () => {
@@ -207,7 +235,7 @@ describe("serve", () => {
     const abort = new AbortController();
     abort.abort();
     const { svc } = services({ order, db: new CliDb(), abort });
-    const settings = { factoryName: "f" } as DashboardSettings;
+    const settings = { factories: [] } as unknown as DashboardSettings;
     const started: DashboardSettings[] = [];
     svc.dashboard = () => settings;
     svc.dashboardServer = async (s) => {
@@ -217,7 +245,7 @@ describe("serve", () => {
     };
     await cmdServe(svc, abort.signal);
     expect(started).toEqual([settings]);
-    expect(order).toEqual(["api", "dashboard", "bootstrap", "recover", "dashboard closed", "api closed"]);
+    expect(order).toEqual(["api", "dashboard", "recover", "dashboard closed", "api closed"]);
   });
 
   test("a Slack webhook turns the notifier on", async () => {
@@ -230,7 +258,7 @@ describe("serve", () => {
   });
 
   test("the intake gets one trigger per issue_assigned automation of the definition", async () => {
-    const cfg: Config = load();
+    const cfg: Config = load(DEF);
     const order: string[] = [];
     const db = new CliDb();
     const abort = new AbortController();
@@ -263,13 +291,13 @@ describe("run-record", () => {
 
   test("prints the latest record as JSON that validates against the schema", async () => {
     const db = new CliDb();
-    const ref = `${load().targetRepo}#3`;
-    db.addRun({ id: "run-1", ticket: { ref }, work_order_id: "wo-9" } as any);
+    const ref = `${load(DEF).targetRepo}#3`;
+    db.addRun({ id: "run-1", ticket: { ref } } as any);
     const io = captureIo();
-    expect(await cmdRunRecord({ config: () => load(), db: () => db } as unknown as Services, ref, io)).toBe(0);
+    expect(await cmdRunRecord({ configs: () => [load(DEF)], db: () => db } as unknown as Services, ref, io)).toBe(0);
     const record = JSON.parse(io.out_.join(""));
     expect(record.run_id).toBe("run-1");
-    expect(record.superplane_work_order_id).toBe("wo-9");
+    expect(record.factory).toBe("factory-test");
     expect(validator(record), JSON.stringify(validator.errors)).toBe(true);
     expect(db.events).toEqual(["close"]);
   });
@@ -277,7 +305,7 @@ describe("run-record", () => {
   test("exits 3 with the reason on stderr when the issue has no run", async () => {
     const db = new CliDb();
     const io = captureIo();
-    expect(await cmdRunRecord({ config: () => load(), db: () => db } as unknown as Services, "o/r#1", io)).toBe(3);
+    expect(await cmdRunRecord({ configs: () => [load(DEF)], db: () => db } as unknown as Services, "o/r#1", io)).toBe(3);
     expect(io.err_.join("")).toBe("no run for o/r#1\n");
     expect(io.out_).toEqual([]);
     expect(db.events).toEqual(["close"]);
@@ -305,11 +333,11 @@ describe("sandbox-exec", () => {
   }
 
   test("runs the quoted command in a fresh sandbox with the agent spec, prints its output, exits with its code, and deletes the sandbox", async () => {
-    const cfg = load();
+    const cfg = load(DEF);
     const order: string[] = [];
     const { client, seen } = fakeSandboxes({ exitCode: 7, stdout: "out\n", stderr: "err\n" }, order);
     const io = captureIo();
-    const code = await cmdSandboxExec({ config: () => cfg, sandboxes: () => client } as unknown as Services, ["sh", "-c", "echo 'a b'; exit 7"], io);
+    const code = await cmdSandboxExec({ configs: () => [cfg], sandboxes: () => client } as unknown as Services, null, ["sh", "-c", "echo 'a b'; exit 7"], io);
     expect(code).toBe(7);
     expect(io.out_.join("")).toBe("out\n");
     expect(io.err_.join("")).toBe("err\n");
@@ -317,7 +345,7 @@ describe("sandbox-exec", () => {
     const spec = cfg.runner(cfg.defaultRunner);
     const [uid, gid] = cfg.sandboxUser;
     expect(seen.created).toMatchObject({ image: spec.image, egressAllow: spec.egress, cpu: spec.cpu, memory: spec.memory, uid, gid, env: {} });
-    expect(seen.created?.metadata).toEqual({ factory: "1", "factory-run": "sandbox-exec" });
+    expect(seen.created?.metadata).toEqual({ factory: cfg.name, "factory-run": "sandbox-exec" });
     expect(seen.command).toBe(`sh -c 'echo '"'"'a b'"'"'; exit 7'`);
     expect(seen.opts).toMatchObject({ uid, gid, cwd: "/workspace" });
   });
@@ -328,7 +356,22 @@ describe("sandbox-exec", () => {
     client.run = async () => {
       throw new Error("sandbox gone");
     };
-    await expect(cmdSandboxExec({ config: () => load(), sandboxes: () => client } as unknown as Services, ["true"], captureIo())).rejects.toThrow("sandbox gone");
+    await expect(cmdSandboxExec({ configs: () => [load(DEF)], sandboxes: () => client } as unknown as Services, null, ["true"], captureIo())).rejects.toThrow("sandbox gone");
     expect(order).toEqual(["create", "delete sb-1"]);
+  });
+
+  test("--factory picks that factory's runner; an unknown name exits 2 before any sandbox", async () => {
+    const cfgs = config.loadAll(DEFINITIONS);
+    const target = cfgs.at(-1)!;
+    const order: string[] = [];
+    const { client, seen } = fakeSandboxes({ exitCode: 0, stdout: "", stderr: "" }, order);
+    const svc = { configs: () => cfgs, sandboxes: () => client } as unknown as Services;
+    expect(await main(["sandbox-exec", "--factory", target.name, "--", "true"], svc, captureIo())).toBe(0);
+    expect(seen.created).toMatchObject({ image: target.runner(target.defaultRunner).image, metadata: { factory: target.name } });
+    order.length = 0;
+    const io = captureIo();
+    expect(await main(["sandbox-exec", "--factory", "nope", "--", "true"], svc, io)).toBe(2);
+    expect(io.err_.join("")).toContain("no factory named nope");
+    expect(order).toEqual([]);
   });
 });

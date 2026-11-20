@@ -37,7 +37,7 @@ export function command(prompt: string, model: string, maxTurns = 80, effort?: s
 export function env(oauthTokenValue: string): Record<string, string> {
   return {
     CLAUDE_CODE_OAUTH_TOKEN: oauthTokenValue,
-    SUPERPLANE_RESULT_FILE: RESULT_FILE,
+    FACTORY_RESULT_FILE: RESULT_FILE,
     HOME: SANDBOX_HOME,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     DISABLE_AUTOUPDATER: "1",

@@ -146,7 +146,7 @@ export function StepProtocol(props: { skill: string }) {
       <p>
         This is the factory's <code>{skill}</code> step. Follow the <code>{skill}</code> skill ({SANDBOX_HOME}/.claude/skills/{skill}/SKILL.md).
         Your inputs are in /workspace/.factory/. Write one JSON object that matches /workspace/schemas/{skill}.result.schema.json to the
-        file named by the SUPERPLANE_RESULT_FILE environment variable.
+        file named by the FACTORY_RESULT_FILE environment variable.
       </p>
     </>
   );

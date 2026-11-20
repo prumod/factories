@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Schema-check every file of the factory definition in DIR
-# (default: $FACTORY_DEFINITION_DIR, else config/ in the repo) against the core schemas.
-# DIR is the definition when it holds factory.yaml; otherwise its config/ subdirectory is.
+# Schema-check every file of the factory definitions in DIR
+# (default: $FACTORY_DEFINITIONS_DIR, else definitions/ in the repo) against the core schemas.
+# DIR is one definition when it holds factory.yaml; a DIR with a definitions/ subdirectory means that
+# subdirectory; otherwise every subdirectory of DIR that holds factory.yaml is a definition.
 # Exit 0 = valid; non-zero = invalid, with the reasons on stderr.
 # Needs Node >= 22 and the dependencies (bun install). Builds apps/backend/dist/ when it is missing or older
 # than the TypeScript sources.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
-dir="${1:-${FACTORY_DEFINITION_DIR:-$root/config}}"
-if [ ! -e "$dir/factory.yaml" ] && [ -d "$dir/config" ]; then dir="$dir/config"; fi
+dir="${1:-${FACTORY_DEFINITIONS_DIR:-$root/definitions}}"
+if [ ! -e "$dir/factory.yaml" ] && [ -d "$dir/definitions" ]; then dir="$dir/definitions"; fi
 if ! command -v node >/dev/null 2>&1 || [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -lt 22 ]; then
   echo "validate.sh: needs Node >= 22" >&2
   exit 2

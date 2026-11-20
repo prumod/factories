@@ -15,17 +15,18 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 
 import type { Run } from "./db.js";
-import { codepointCompare, defaultDefinitionDir, findCoreDir, globStar, isDir, isFile, repoRoot } from "./paths.js";
+import { codepointCompare, defaultDefinitionsDir, findCoreDir, globStar, isDir, isFile, repoRoot } from "./paths.js";
 import { render } from "./template.js";
 import { loadHandlers, type EventData, type EventName, type Handler } from "./templates.js";
 
 export type Dict = Record<string, any>;
 
-// The core (this code and schemas/: apps/backend in the repo) lives in FACTORY_HOME. The organization's
-// factory definition (factory.yaml, agents/, automations/, runners/, skills/, policies/, messages/, prompts/)
-// lives in FACTORY_DEFINITION_DIR, by default config/ in the repo root.
+// The core (this code and schemas/: apps/backend in the repo) lives in FACTORY_HOME. The factory
+// definitions (each a directory with factory.yaml, agents/, automations/, runners/, skills/, policies/,
+// messages/, prompts/) live in FACTORY_DEFINITIONS_DIR, by default definitions/ in the repo root.
+// One process runs one engine per definition.
 export const HOME: string = process.env.FACTORY_HOME ?? findCoreDir();
-export const DEFINITION_DIR: string = defaultDefinitionDir();
+export const DEFINITIONS_DIR: string = defaultDefinitionsDir();
 export const DATA_DIR: string = process.env.FACTORY_DATA_DIR ?? "/var/lib/factory";
 
 export const DEFINITION_FILES = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "prompts"];
@@ -191,7 +192,7 @@ export class Config {
 
   constructor(
     readonly raw: Dict,
-    readonly definitionDir: string = DEFINITION_DIR,
+    readonly definitionDir: string,
     readonly coreDir: string = HOME,
     readonly version: string = "",
   ) {}
@@ -378,9 +379,27 @@ function dirNames(base: string): string[] {
   return isDir(base) ? readdirSync(base) : [];
 }
 
-/** Load the definition in root (default FACTORY_DEFINITION_DIR). */
-export function load(root: string | null = null, coreDir: string = HOME): Config {
-  root = root || DEFINITION_DIR;
+/** The definition directories under `dir`: its subdirectories that hold factory.yaml, by name. */
+export function definitionDirs(dir: string = DEFINITIONS_DIR): string[] {
+  return globStar(dir, dirNames(dir), (n) => isFile(join(dir, n, "factory.yaml")));
+}
+
+/** Load every definition under `dir` (default FACTORY_DEFINITIONS_DIR). Factory names must be unique. */
+export function loadAll(dir: string = DEFINITIONS_DIR, coreDir: string = HOME): Config[] {
+  const dirs = definitionDirs(dir);
+  if (dirs.length === 0) throw new Error(`no factory definition (a subdirectory with factory.yaml) in ${dir}`);
+  const cfgs = dirs.map((d) => load(d, coreDir));
+  const seen = new Map<string, string>();
+  for (const c of cfgs) {
+    const other = seen.get(c.name);
+    if (other) throw new Error(`factory name ${c.name} is used by both ${other} and ${c.definitionDir}`);
+    seen.set(c.name, c.definitionDir);
+  }
+  return cfgs;
+}
+
+/** Load the definition in root. */
+export function load(root: string, coreDir: string = HOME): Config {
   const raw = loadYaml(read(join(root, "factory.yaml"))) as Dict;
   const cfg = new Config(raw, root, coreDir, computeVersion(root, coreDir));
   const defaults = raw.agentDefaults;

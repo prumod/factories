@@ -6,6 +6,7 @@ import pg from "pg";
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY,
+  factory TEXT NOT NULL,
   issue_ref TEXT NOT NULL,
   ticket JSONB NOT NULL,
   state TEXT NOT NULL,
@@ -21,7 +22,6 @@ CREATE TABLE IF NOT EXISTS runs (
   branch TEXT,
   head_sha TEXT,
   pr JSONB NOT NULL DEFAULT '{}',
-  work_order_id TEXT,
   automation TEXT,
   waiting_since TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -44,9 +44,7 @@ CREATE TABLE IF NOT EXISTS steps (
   role TEXT,
   model TEXT,
   status TEXT NOT NULL,
-  dispatches INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  dispatched_at TIMESTAMPTZ,
   started_at TIMESTAMPTZ,
   finished_at TIMESTAMPTZ,
   outcome JSONB,
@@ -65,6 +63,9 @@ CREATE TABLE IF NOT EXISTS effects (
   at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS automation TEXT;
+-- The factory (definition name) a run belongs to: one process runs every definition's engine.
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS factory TEXT;
+CREATE INDEX IF NOT EXISTS runs_factory ON runs (factory, arrival_at);
 -- An issue may have several runs: reassigning it after a run ended starts a new one.
 ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_issue_ref_key;
 CREATE INDEX IF NOT EXISTS runs_issue_ref ON runs (issue_ref, created_at);
@@ -90,6 +91,8 @@ type Dict = Record<string, any>;
 // columns come back as Date, JSONB columns parsed.
 export interface Run {
   id: string;
+  /** The definition's `name` (factory.yaml): which factory's engine owns the run. */
+  factory: string;
   issue_ref: string;
   ticket: Dict;
   state: string;
@@ -105,7 +108,6 @@ export interface Run {
   branch: string | null;
   head_sha: string | null;
   pr: Dict | null;
-  work_order_id: string | null;
   automation: string | null;
   waiting_since: Date | null;
   created_at: Date;
@@ -121,9 +123,7 @@ export interface Step {
   role: string | null;
   model: string | null;
   status: string;
-  dispatches: number;
   created_at: Date;
-  dispatched_at: Date | null;
   started_at: Date | null;
   finished_at: Date | null;
   outcome: Dict | null;
@@ -156,7 +156,7 @@ export interface Effect {
 }
 
 /** Columns update_run may set (db.py takes them as keyword arguments). */
-export type RunFields = Partial<Omit<Run, "id" | "created_at" | "updated_at">>;
+export type RunFields = Partial<Omit<Run, "id" | "factory" | "created_at" | "updated_at">>;
 export type StepFields = Partial<Omit<Step, "id" | "run_id">>;
 
 /** Every database operation the engine and the step handlers use; one method per db.py function. */
@@ -165,12 +165,12 @@ export interface Db {
   q<T = Dict>(sql: string, ...args: unknown[]): Promise<T[]>;
   one<T = Dict>(sql: string, ...args: unknown[]): Promise<T | null>;
   migrate(): Promise<void>;
-  createRun(runId: string, ticket: Dict, version: string, automation: string): Promise<Run | null>;
+  createRun(runId: string, factory: string, ticket: Dict, version: string, automation: string): Promise<Run | null>;
   getRun(runId: string): Promise<Run | null>;
   runForIssue(ref: string): Promise<Run | null>;
-  runForWorkOrder(woId: string): Promise<Run | null>;
-  openRuns(): Promise<Run[]>;
-  /** Every run, newest first (the dashboard's Runs list). */
+  /** The factory's runs that are not over, oldest first. */
+  openRuns(factory: string): Promise<Run[]>;
+  /** Every run of every factory, newest first (the dashboard's Runs list). */
   listRuns(): Promise<Run[]>;
   updateRun(runId: string, fields: RunFields): Promise<void>;
   transition(runId: string, state: string, reason?: string | null, attempt?: number | null, fields?: RunFields): Promise<void>;
@@ -181,9 +181,10 @@ export interface Db {
   updateStep(stepId: string, fields: StepFields): Promise<void>;
   claimStep(stepId: string): Promise<boolean>;
   stepsForRun(runId: string): Promise<Step[]>;
-  runningSteps(): Promise<Step[]>;
-  /** The latest steps (any run) whose role is one of `roles`, newest first, with their run's issue. */
-  recentSteps(roles: string[], limit: number): Promise<StepOfRun[]>;
+  /** The factory's steps that are running. */
+  runningSteps(factory: string): Promise<Step[]>;
+  /** The factory's latest steps whose role is one of `roles`, newest first, with their run's issue. */
+  recentSteps(factory: string, roles: string[], limit: number): Promise<StepOfRun[]>;
   effect(key: string): Promise<Effect | null>;
   recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void>;
   effectsForRun(runId: string, kind?: string | null): Promise<Effect[]>;
@@ -269,12 +270,12 @@ export class PgDb implements Db {
   // ---- runs ----
 
   /** Insert a RECEIVED run for a ticket; null when the issue already has a run. */
-  async createRun(runId: string, ticket: Dict, version: string, automation: string): Promise<Run | null> {
+  async createRun(runId: string, factory: string, ticket: Dict, version: string, automation: string): Promise<Run | null> {
     const t = now();
     const rows = await this.q(
-      `INSERT INTO runs (id, issue_ref, ticket, state, state_seq, state_entered_at, arrival_at, factory_version, automation)
-       VALUES ($1, $2, $3, 'RECEIVED', 1, $4, $5, $6, $7) RETURNING id`,
-      runId, ticket.ref, j(ticket), t, ticket.created_at, version, automation,
+      `INSERT INTO runs (id, factory, issue_ref, ticket, state, state_seq, state_entered_at, arrival_at, factory_version, automation)
+       VALUES ($1, $2, $3, $4, 'RECEIVED', 1, $5, $6, $7, $8) RETURNING id`,
+      runId, factory, ticket.ref, j(ticket), t, ticket.created_at, version, automation,
     );
     if (rows.length === 0) return null;
     await this.q("INSERT INTO run_states (run_id, state, at, reason) VALUES ($1, 'RECEIVED', $2, 'labelled issue')", runId, t);
@@ -290,14 +291,13 @@ export class PgDb implements Db {
     return this.one<Run>("SELECT * FROM runs WHERE issue_ref = $1 ORDER BY created_at DESC, arrival_at DESC LIMIT 1", ref);
   }
 
-  runForWorkOrder(woId: string): Promise<Run | null> {
-    return this.one<Run>("SELECT * FROM runs WHERE work_order_id = $1", woId);
-  }
-
-  openRuns(): Promise<Run[]> {
-    return this.q<Run>(`SELECT * FROM runs WHERE state NOT IN ('REJECTED', 'ESCALATED')
+  openRuns(factory: string): Promise<Run[]> {
+    return this.q<Run>(
+      `SELECT * FROM runs WHERE factory = $1 AND state NOT IN ('REJECTED', 'ESCALATED')
                 AND NOT (state = 'OPEN_PR' AND COALESCE(pr->>'done', 'false') = 'true')
-                ORDER BY arrival_at, created_at`);
+                ORDER BY arrival_at, created_at`,
+      factory,
+    );
   }
 
   listRuns(): Promise<Run[]> {
@@ -378,7 +378,7 @@ export class PgDb implements Db {
   async claimStep(stepId: string): Promise<boolean> {
     const rows = await this.q(
       `UPDATE steps SET status = 'running', started_at = now()
-                     WHERE id = $1 AND status IN ('pending', 'dispatched') RETURNING id`,
+                     WHERE id = $1 AND status = 'pending' RETURNING id`,
       stepId,
     );
     return rows.length > 0;
@@ -388,14 +388,15 @@ export class PgDb implements Db {
     return this.q<Step>("SELECT * FROM steps WHERE run_id = $1 ORDER BY created_at, try", runId);
   }
 
-  runningSteps(): Promise<Step[]> {
-    return this.q<Step>("SELECT * FROM steps WHERE status = 'running'");
+  runningSteps(factory: string): Promise<Step[]> {
+    return this.q<Step>("SELECT s.* FROM steps s JOIN runs r ON r.id = s.run_id WHERE r.factory = $1 AND s.status = 'running'", factory);
   }
 
-  recentSteps(roles: string[], limit: number): Promise<StepOfRun[]> {
+  recentSteps(factory: string, roles: string[], limit: number): Promise<StepOfRun[]> {
     return this.q<StepOfRun>(
       `SELECT s.*, r.issue_ref, r.ticket FROM steps s JOIN runs r ON r.id = s.run_id
-       WHERE s.role = ANY($1::text[]) ORDER BY COALESCE(s.started_at, s.created_at) DESC, s.id LIMIT $2`,
+       WHERE r.factory = $1 AND s.role = ANY($2::text[]) ORDER BY COALESCE(s.started_at, s.created_at) DESC, s.id LIMIT $3`,
+      factory,
       roles,
       limit,
     );
