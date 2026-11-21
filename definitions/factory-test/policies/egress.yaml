@@ -9,5 +9,7 @@ allow:
   - api.github.com
   - codeload.github.com
   - objects.githubusercontent.com
-  # Model endpoint
+  # Model endpoints
   - api.anthropic.com
+  - daily-cloudcode-pa.googleapis.com
+  - oauth2.googleapis.com
