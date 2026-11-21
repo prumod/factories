@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "grade.result.schema.json",
+  "title": "GRADE step result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["skill", "grades"],
+  "properties": {
+    "skill": {"const": "grade"},
+    "grades": {
+      "description": "One result per unaided attachment of the run.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["stake", "grade", "violation_count", "cited_lines", "reason"],
+        "properties": {
+          "stake": {"type": "string", "minLength": 1},
+          "grade": {"enum": ["again", "hard", "good", "easy"]},
+          "violation_count": {"type": "integer", "minimum": 0},
+          "cited_lines": {
+            "description": "Where each violation of a criterion check is, in the run's head commit.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "line"],
+              "properties": {
+                "path": {"type": "string", "minLength": 1},
+                "line": {"type": "integer", "minimum": 1}
+              }
+            }
+          },
+          "reason": {"type": "string", "minLength": 1, "maxLength": 500, "pattern": "^[^\\r\\n]+$"}
+        },
+        "if": {"properties": {"grade": {"const": "again"}}},
+        "then": {"properties": {"violation_count": {"minimum": 1}}},
+        "else": {"properties": {"violation_count": {"const": 0}, "cited_lines": {"maxItems": 0}}}
+      }
+    }
+  }
+}

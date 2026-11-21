@@ -90,6 +90,7 @@ describe("the pull request body", () => {
     evidenceBranch: "factory/issue-7-x-evidence",
     evidenceNames: ["log.txt", "s.PNG"],
     testOutput: "1 failed",
+    lapses: [],
   };
   const acme = { targetRepo: "acme/api", agentForState: () => ({ model: "m-c" }) };
   const body = (fields: Partial<Run>, over: Partial<typeof event> = {}) => message("pr-body", fields, { ...event, ...over }, acme);
@@ -99,7 +100,7 @@ describe("the pull request body", () => {
   });
 
   it("is only the header and the footer when there is nothing else to show", () => {
-    const out = body({ id: "run-1", ticket: { number: 7 } } as never, { evidenceBranch: null, evidenceNames: [], testOutput: "" });
+    const out = body({ id: "run-1", ticket: { number: 7 } } as never, { evidenceBranch: null, evidenceNames: [], testOutput: "", lapses: [] });
     expect(out).toBe(golden("pr-body-minimal"));
   });
 });

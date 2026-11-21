@@ -49,6 +49,13 @@ export interface EnforcedRule {
   rule: string;
 }
 
+/** An unaided attachment graded Again, for the PR body. */
+export interface Lapse {
+  stake: string;
+  violation_count: number;
+  reason: string;
+}
+
 /** No data beyond EventBase. */
 type None = Record<string, never>;
 
@@ -69,8 +76,8 @@ export interface EventData {
   escalated: { reason: string };
   /** Issue comment: the run is rejected; no work on the issue. */
   rejected: { reason: string };
-  /** The pull request description: the evidence branch the factory pushed and the verifier's test output. */
-  "pr-body": { evidenceBranch: string | null; evidenceNames: string[]; testOutput: string };
+  /** The pull request description: the evidence branch the factory pushed, the verifier's test output and the run's lapses. */
+  "pr-body": { evidenceBranch: string | null; evidenceNames: string[]; testOutput: string; lapses: Lapse[] };
   /** The TRIAGE agent's prompt. `agent.prompt` is its agent.md body. */
   "triage-prompt": { agent: Agent };
   /** The PLAN agent's prompt. */
@@ -81,6 +88,8 @@ export interface EventData {
   "goal-round-prompt": { agent: Agent; check: DoneCheck };
   /** The VERIFY agent's prompt. */
   "verify-prompt": { agent: Agent };
+  /** The GRADE agent's prompt. The rules it grades are in its input files, not here. */
+  "grade-prompt": { agent: Agent };
 }
 
 export type EventName = keyof EventData;
@@ -104,6 +113,7 @@ export const EVENTS: readonly EventName[] = [
   "implement-prompt",
   "goal-round-prompt",
   "verify-prompt",
+  "grade-prompt",
 ];
 
 /** The definition directories that hold template files. */

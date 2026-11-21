@@ -6,8 +6,8 @@
  * which register a handler per event (src/templates.ts). The definition is the only input
  * that carries organization or person data; nothing here overrides it. The engine
  * runs one agent per agentType: FOREMAN for TRIAGE, SPEC for PLAN (the FOREMAN when
- * the definition has no SPEC agent), IMPLEMENT for IMPLEMENT and REVIEW for VERIFY.
- * Run records keep the role names triage, planner, coder and verifier.
+ * the definition has no SPEC agent), IMPLEMENT for IMPLEMENT, REVIEW for VERIFY and GRADER for GRADE.
+ * Run records keep the role names triage, planner, coder, verifier and grader.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -45,6 +45,7 @@ export const STATE_AGENT: Readonly<Record<string, readonly [readonly string[], s
   PLAN: [["SPEC", "FOREMAN"], "planner", "plan"],
   IMPLEMENT: [["IMPLEMENT"], "coder", "implement"],
   VERIFY: [["REVIEW"], "verifier", "verify"],
+  GRADE: [["GRADER"], "grader", "grade"],
 };
 export const TRIGGER = ["github", "issue_assigned"] as const;
 

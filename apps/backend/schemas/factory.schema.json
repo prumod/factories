@@ -135,10 +135,11 @@
         "PLAN",
         "IMPLEMENT",
         "VERIFY",
+        "GRADE",
         "OPEN_PR"
       ],
       "patternProperties": {
-        "^(RECEIVED|TRIAGE|PLAN|AWAIT_PLAN_APPROVAL|IMPLEMENT|VERIFY|OPEN_PR|NEEDS_INFO)$": {
+        "^(RECEIVED|TRIAGE|PLAN|AWAIT_PLAN_APPROVAL|IMPLEMENT|VERIFY|GRADE|OPEN_PR|NEEDS_INFO)$": {
           "type": "integer",
           "minimum": 1
         }

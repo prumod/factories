@@ -181,6 +181,13 @@ export function EnforcedRules(props: { rules: { stake: string; rule: string }[] 
   return ["## Rules for this run", ...props.rules.map((r) => `### ${r.stake}\n\n${r.rule}`)].join("\n\n");
 }
 
+/** The run's lapses: each stake whose unaided attachment was graded Again, with the grader's reason. */
+export function Lapses(props: { lapses: { stake: string; violation_count: number; reason: string }[] }): string {
+  if (props.lapses.length === 0) return "";
+  const lines = props.lapses.map((l) => `- \`${l.stake}\` (${l.violation_count} ${l.violation_count === 1 ? "violation" : "violations"}): ${l.reason}`);
+  return ["## Stake lapses", lines.join("\n")].join("\n\n");
+}
+
 /** "Factory run `id`": names a run. */
 export function RunRef(props: { id: string }): string {
   return `Factory run \`${props.id}\``;

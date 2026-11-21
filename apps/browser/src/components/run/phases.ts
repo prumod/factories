@@ -15,6 +15,7 @@ const LOOKS: Record<string, PhaseLook> = {
   AWAIT_PLAN_APPROVAL: { label: "Plan approval", bar: "bg-amber-400/15 border-amber-400/60 text-amber-200" },
   IMPLEMENT: { label: "Implement", bar: "bg-teal-400/15 border-teal-400/60 text-teal-200" },
   VERIFY: { label: "Verify", bar: "bg-indigo-400/15 border-indigo-400/70 text-indigo-200" },
+  GRADE: { label: "Grade", bar: "bg-fuchsia-400/15 border-fuchsia-400/60 text-fuchsia-200" },
   OPEN_PR: { label: "Open PR", bar: "bg-emerald-400/15 border-emerald-400/60 text-emerald-200" },
 };
 

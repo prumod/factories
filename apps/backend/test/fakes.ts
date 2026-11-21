@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import type { GitHubApi, Params } from "../src/adapters/github.js";
 import { markerKey } from "../src/adapters/intake.js";
 import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo } from "../src/ctx.js";
-import type { Db, Effect, Run, RunFields, RunState, StakeAttachment, Step, StepFields } from "../src/db.js";
+import type { Db, Effect, Run, RunFields, RunState, StakeAttachment, StakeGrade, Step, StepFields } from "../src/db.js";
 import type { Stake } from "../src/stakes.js";
 
 type Dict = Record<string, any>;
@@ -422,12 +422,29 @@ export class MemDb implements Partial<Db> {
       const key = `${run.factory}/${s.name}`;
       if (!this.schedules.has(key)) this.schedules.set(key, at);
       if (this.schedules.get(key)! > at) continue;
-      this.attachments.push({ run_id: run.id, stake: s.name, kind: "enforced", rule: s.rule, stake_check: s.check, grade: null, violation_count: null, reason: null, attached_at: at });
+      this.attachments.push({ run_id: run.id, stake: s.name, kind: "enforced", rule: s.rule, stake_check: s.check, grade: null, violation_count: null, cited_lines: null, reason: null, attached_at: at });
     }
     return this.attachmentsForRun(run.id);
   }
   async attachmentsForRun(runId: string): Promise<StakeAttachment[]> {
     return this.attachments.filter((a) => a.run_id === runId).sort((a, b) => (a.stake < b.stake ? -1 : 1)).map((a) => structuredClone(a));
+  }
+
+  async recordGrades(run: Pick<Run, "id" | "state_seq">, grades: StakeGrade[]): Promise<boolean> {
+    const r = this.runs.get(run.id)!;
+    if (r.state !== "GRADE" || r.state_seq !== run.state_seq) return false;
+    for (const g of grades) {
+      const a = this.attachments.find((x) => x.run_id === run.id && x.stake === g.stake && x.kind === "unaided");
+      if (a) Object.assign(a, structuredClone({ grade: g.grade, violation_count: g.violation_count, cited_lines: g.cited_lines, reason: g.reason }));
+    }
+    return true;
+  }
+  /** As PgDb.transition: every move bumps state_seq, and any move but OPEN_PR drops the run's grades. */
+  async transition(id: string, state: string, _reason: string | null = null, _attempt: number | null = null, fields: RunFields = {}): Promise<void> {
+    const r = this.runs.get(id)!;
+    Object.assign(r, structuredClone(fields), { state, state_seq: r.state_seq + 1 });
+    if (state === "OPEN_PR") return;
+    for (const a of this.attachments.filter((x) => x.run_id === id)) Object.assign(a, { grade: null, violation_count: null, cited_lines: null, reason: null });
   }
 
   lastHeartbeat: Date | null = null;

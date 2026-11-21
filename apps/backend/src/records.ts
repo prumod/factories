@@ -52,6 +52,10 @@ export interface AttachmentRow {
   run_id: string;
   stake: string;
   kind: string;
+  grade: string | null;
+  violation_count: number | null;
+  cited_lines: { path: string; line: number }[] | null;
+  reason: string | null;
 }
 
 /** The database reads a run record needs. */
@@ -111,7 +115,12 @@ export async function build(run: RunRow, store: RecordStore, cfg?: AgentLookup |
     plan: run.plan,
     verdicts: { verifier: run.verdict, history: run.verdict_history || [] },
     fix_attempts: run.fix_attempts,
-    attachments: attachments.map((a) => ({ run_id: a.run_id, stake: a.stake, kind: a.kind })),
+    attachments: attachments.map((a) => ({
+      run_id: a.run_id,
+      stake: a.stake,
+      kind: a.kind,
+      ...(a.grade === null ? {} : { grade: a.grade, violation_count: a.violation_count, cited_lines: a.cited_lines ?? [], reason: a.reason }),
+    })),
     pr: {
       url: pr.url ?? null,
       number: pr.number ?? null,

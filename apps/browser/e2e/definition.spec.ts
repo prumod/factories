@@ -24,13 +24,13 @@ test("the Definition screen lists every file of the definition, grouped by kind"
 
   const files = (kind: string) => groups.nth(KINDS.indexOf(kind)).getByRole("group").getByRole("treeitem");
   await expect(files("Factory")).toHaveText(["factory.yaml"]);
-  await expect(files("Agents")).toHaveText(["foreman/agent.md", "implementer/agent.md", "implementer/skills/local-check/SKILL.md", "implementer/skills/plan/SKILL.md", "reviewer/agent.md"]);
+  await expect(files("Agents")).toHaveText(["foreman/agent.md", "grader/agent.md", "implementer/agent.md", "implementer/skills/local-check/SKILL.md", "implementer/skills/plan/SKILL.md", "reviewer/agent.md"]);
   await expect(files("Automations")).toHaveText(["issue-assigned/automation.md", "label-bug/automation.md"]);
   await expect(files("Runners")).toHaveText(["linux-small.yaml"]);
-  await expect(files("Skills")).toHaveText(["implement/SKILL.md", "plan/SKILL.md", "triage/SKILL.md", "verify/SKILL.md"]);
+  await expect(files("Skills")).toHaveText(["grade/SKILL.md", "implement/SKILL.md", "plan/SKILL.md", "triage/SKILL.md", "verify/SKILL.md"]);
   await expect(files("Policies")).toHaveText(["agent-permissions.yaml", "egress.yaml", "large-notes.txt", "redaction.yaml", "stray-link.yaml"]);
   await expect(files("Messages")).toHaveCount(7);
-  await expect(files("Prompts")).toHaveText(["implement.tsx", "plan.tsx", "triage.tsx", "verify.tsx"]);
+  await expect(files("Prompts")).toHaveText(["grade.tsx", "implement.tsx", "plan.tsx", "triage.tsx", "verify.tsx"]);
 });
 
 test("opening a file shows its content with syntax highlighting, and its URL names it", async ({ page }) => {
