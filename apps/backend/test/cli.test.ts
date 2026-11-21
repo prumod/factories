@@ -44,6 +44,13 @@ class CliDb extends MemDb {
   async effectsForRun() {
     return [];
   }
+  /** A state change, as PgDb.transition makes it: refused when the run moved since `fromSeq`. */
+  async transition(runId: string, state: string, _reason: string | null = null, _attempt: number | null = null, fields: Dict = {}, fromSeq?: number) {
+    const run = this.runs.get(runId)!;
+    if (fromSeq !== undefined && run.state_seq !== fromSeq) return false;
+    Object.assign(run, structuredClone(fields), { state, state_seq: run.state_seq + 1, state_entered_at: new Date() });
+    return true;
+  }
 }
 
 function captureIo(): Io & { out_: string[]; err_: string[] } {
@@ -259,10 +266,10 @@ describe("serve", () => {
   });
 
   /** Serve once with the dashboard on, its data in `dataDir`; the services the dashboard got. */
-  async function servedDashboard(dataDir = tmp("factory-data-")): Promise<DashboardServices> {
+  async function servedDashboard(dataDir = tmp("factory-data-"), over: { db?: CliDb; cfgs?: Config[] } = {}): Promise<DashboardServices> {
     const abort = new AbortController();
     abort.abort();
-    const { svc } = services({ order: [], db: new CliDb(), abort });
+    const { svc } = services({ order: [], db: over.db ?? new CliDb(), abort, ...(over.cfgs ? { cfgs: over.cfgs } : {}) });
     const got: DashboardServices[] = [];
     svc.dashboard = () => ({ factories: [], dataDir }) as unknown as DashboardSettings;
     svc.dashboardServer = async (_s, served) => {
@@ -284,6 +291,18 @@ describe("serve", () => {
     // Created, and set for the Agent SDK's in-process session reads.
     expect(existsSync(dir)).toBe(true);
     expect(process.env.CLAUDE_CONFIG_DIR).toBe(dir);
+  });
+
+  test("with several definitions, the dashboard's operator action goes to the engine of the run's own factory", async () => {
+    const cfgs = config.loadAll(DEFINITIONS);
+    expect(cfgs.length).toBeGreaterThan(1);
+    const second = cfgs[1]!;
+    const db = new CliDb();
+    db.addRun({ id: "run-second", factory: second.name, state: "AWAIT_PLAN_APPROVAL", waiting_since: new Date(), ticket: { ref: `${second.targetRepo}#5` } });
+    const served = await servedDashboard(tmp("factory-data-"), { db, cfgs });
+    const { run } = await served.actions.approveRun("run-second");
+    expect(run).toMatchObject({ id: "run-second", factory: second.name, state: "IMPLEMENT" });
+    expect(db.runs.get("run-second")!.state).toBe("IMPLEMENT");
   });
 
   test("the chat is the services' chat, so a test backend can serve one without a model", async () => {

@@ -1,7 +1,7 @@
 /**
  * The dashboard chat model's system prompt. A chat belongs to no run, so the payload has only the
- * definitions: `factories` is every factory the chat serves; this handler writes the prompt when its
- * factory is the first one.
+ * definitions: `factories` is every factory the chat serves. One chat serves every factory, and the
+ * core writes its prompt with the first definition's handler.
  */
 import type { On } from "factory";
 

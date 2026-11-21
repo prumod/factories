@@ -171,7 +171,7 @@ const svc: Services = {
   dashboard: (c) => dashboardFromDeployment(c, { env: process.env, appDir }),
   // The health check on any free port: the suite reaches only the dashboard, as a browser through a tunnel would.
   api: (db, ready) => serve(db, ready, 0, "127.0.0.1"),
-  // The real chat (off without CLAUDE_CODE_OAUTH_TOKEN). The chat suite replaces it with a fake AG-UI agent over the real history store.
+  // The real chat (off without CLAUDE_CODE_OAUTH_TOKEN; playwright.config.ts sets it). No spec here sends it a message, so no model runs.
   chat: (cfgs, dashboard, db) => chatServices(cfgs, dashboard, db),
   dashboardServer: (settings, services) => serveDashboard(settings, services, port, "127.0.0.1"),
 };
