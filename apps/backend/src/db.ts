@@ -4,7 +4,7 @@ import { join } from "node:path";
 import pg from "pg";
 
 import type { SchedulerSettings } from "./config.js";
-import { attachmentKind, type Phase, type Schedule } from "./schedule.js";
+import { attachmentKind, type Grade, type Phase, type Schedule } from "./schedule.js";
 import { stakeContentHash, type Stake, type StakeCheck } from "./stakes.js";
 
 export const SCHEMA = `
@@ -227,6 +227,27 @@ export interface StakeGrade {
   reason: string;
 }
 
+/** One row of `stake_schedules`: where a stake stands in its schedule (active or deleted). */
+export interface StakeScheduleRow extends Schedule {
+  factory: string;
+  stake: string;
+  reviewed_at: Date | null;
+  content_hash: string | null;
+}
+
+/** One graded unaided attachment of a factory, with the run that produced it (newest first). */
+export interface StakeGradeEntry {
+  run_id: string;
+  stake: string;
+  issue_ref: string;
+  ticket: Dict;
+  grade: Grade;
+  violation_count: number;
+  cited_lines: CitedLine[];
+  reason: string;
+  attached_at: Date;
+}
+
 /** Columns update_run may set (db.py takes them as keyword arguments). */
 export type RunFields = Partial<Omit<Run, "id" | "factory" | "created_at" | "updated_at">>;
 export type StepFields = Partial<Omit<Step, "id" | "run_id">>;
@@ -274,6 +295,10 @@ export interface Db {
   ): Promise<StakeAttachment[]>;
   /** The run's attachments, by stake name. */
   attachmentsForRun(runId: string): Promise<StakeAttachment[]>;
+  /** Every stored schedule row for a factory (including stakes whose file was deleted), by stake name. */
+  stakeSchedules(factory: string): Promise<StakeScheduleRow[]>;
+  /** Graded unaided attachments of a factory (including deleted stakes), newest first; optionally filtered to one stake. */
+  stakeGradeHistory(factory: string, stake?: string): Promise<StakeGradeEntry[]>;
   /** Store the grades on the run's attachments, if the run is still in this GRADE state. False when it has moved on, and nothing is stored. */
   recordGrades(run: Pick<Run, "id" | "state_seq">, grades: StakeGrade[]): Promise<boolean>;
   /**
@@ -581,6 +606,36 @@ export class PgDb implements Db {
 
   attachmentsForRun(runId: string): Promise<StakeAttachment[]> {
     return this.q<StakeAttachment>(`SELECT * FROM stake_attachments WHERE run_id = $1 ORDER BY stake COLLATE "C"`, runId);
+  }
+
+  stakeSchedules(factory: string): Promise<StakeScheduleRow[]> {
+    return this.q<StakeScheduleRow>(
+      `SELECT factory, stake, phase, step_index, gap_days, ease_percent, lapses, due_at, reviewed_at, content_hash
+       FROM stake_schedules WHERE factory = $1 ORDER BY stake COLLATE "C"`,
+      factory,
+    );
+  }
+
+  stakeGradeHistory(factory: string, stake?: string): Promise<StakeGradeEntry[]> {
+    if (stake !== undefined) {
+      return this.q<StakeGradeEntry>(
+        `SELECT sa.run_id, sa.stake, r.issue_ref, r.ticket, sa.grade, sa.violation_count,
+                COALESCE(sa.cited_lines, '[]'::jsonb) AS cited_lines, sa.reason, sa.attached_at
+         FROM stake_attachments sa JOIN runs r ON r.id = sa.run_id
+         WHERE r.factory = $1 AND sa.stake = $2 AND sa.grade IS NOT NULL
+         ORDER BY sa.attached_at DESC, sa.run_id DESC`,
+        factory,
+        stake,
+      );
+    }
+    return this.q<StakeGradeEntry>(
+      `SELECT sa.run_id, sa.stake, r.issue_ref, r.ticket, sa.grade, sa.violation_count,
+              COALESCE(sa.cited_lines, '[]'::jsonb) AS cited_lines, sa.reason, sa.attached_at
+       FROM stake_attachments sa JOIN runs r ON r.id = sa.run_id
+       WHERE r.factory = $1 AND sa.grade IS NOT NULL
+       ORDER BY sa.attached_at DESC, sa.run_id DESC, sa.stake COLLATE "C"`,
+      factory,
+    );
   }
 
   async recordGrades(run: Pick<Run, "id" | "state_seq">, grades: StakeGrade[]): Promise<boolean> {

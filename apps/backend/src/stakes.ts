@@ -7,8 +7,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 
-import { FRONT_MATTER, loadYaml, type Dict } from "./config.js";
-import { findCoreDir, isDir } from "./paths.js";
+import { FRONT_MATTER, loadYaml, type Dict, type SchedulerSettings } from "./config.js";
+import { codepointCompare, findCoreDir, isDir } from "./paths.js";
+import type { Phase, Schedule } from "./schedule.js";
 
 /** A stake's check, in the same two forms as a deliverable's verification: a command or a criterion. */
 export type StakeCheck = string | { run: string };
@@ -25,6 +26,90 @@ export interface Stake {
 export function stakeContentHash(stake: Pick<Stake, "rule" | "check">): string {
   const check = typeof stake.check === "string" ? ["criterion", stake.check] : ["run", stake.check.run];
   return createHash("sha256").update(JSON.stringify([stake.rule, check])).digest("hex");
+}
+
+/** A stake's display/lifecycle state, derived from its file, stored schedule, and scheduler settings. */
+export type StakeState = Phase | "suspended" | "stuck" | "ready_to_throw_out";
+
+/** The stored schedule fields needed to derive a stake's state and summary. */
+export interface StoredStakeSchedule extends Schedule {
+  content_hash: string | null;
+}
+
+/** A stake's derived state together with its effective schedule fields (for the dashboard and operators). */
+export interface StakeSummary {
+  name: string;
+  rule: string;
+  check: StakeCheck;
+  suspended: boolean;
+  state: StakeState;
+  phase: Phase;
+  step_index: number;
+  gap_days: number;
+  ease_percent: number;
+  lapses: number;
+  /** Next due time, or null when the stake has not been scheduled yet (or is pending a stuck reset) and attaches on the next run. */
+  due_at: Date | null;
+}
+
+/** True when a stored schedule row reached the stuck threshold and the stake's rule or check has since changed, so it restarts at learning. */
+export function isStuckReset(
+  stake: Pick<Stake, "rule" | "check">,
+  stored: Pick<StoredStakeSchedule, "lapses" | "content_hash">,
+  settings: Pick<SchedulerSettings, "stuck_threshold_lapses">,
+): boolean {
+  return stored.lapses >= settings.stuck_threshold_lapses && stored.content_hash !== null && stored.content_hash !== stakeContentHash(stake);
+}
+
+/**
+ * Derive a stake's lifecycle state from its file, its stored schedule (null before its first run),
+ * and the factory's scheduler settings.
+ */
+export function deriveStakeState(
+  stake: Pick<Stake, "suspended" | "rule" | "check">,
+  stored: StoredStakeSchedule | null,
+  settings: Pick<SchedulerSettings, "stuck_threshold_lapses" | "max_gap_days">,
+): StakeState {
+  if (stake.suspended) return "suspended";
+  if (stored === null || isStuckReset(stake, stored, settings)) return "learning";
+  if (stored.lapses >= settings.stuck_threshold_lapses) return "stuck";
+  if (stored.phase === "review" && stored.gap_days >= settings.max_gap_days) return "ready_to_throw_out";
+  return stored.phase;
+}
+
+/** Combine an active stake definition with its stored schedule (if any) into its derived state and effective schedule summary. */
+export function stakeSummary(
+  stake: Stake,
+  stored: StoredStakeSchedule | null,
+  settings: Pick<SchedulerSettings, "starting_ease_percent" | "stuck_threshold_lapses" | "max_gap_days">,
+): StakeSummary {
+  const state = deriveStakeState(stake, stored, settings);
+  const effective = stored === null || isStuckReset(stake, stored, settings) ? null : stored;
+  return {
+    name: stake.name,
+    rule: stake.rule,
+    check: stake.check,
+    suspended: stake.suspended,
+    state,
+    phase: effective?.phase ?? "learning",
+    step_index: effective?.step_index ?? 0,
+    gap_days: effective?.gap_days ?? 0,
+    ease_percent: effective?.ease_percent ?? settings.starting_ease_percent,
+    lapses: effective?.lapses ?? 0,
+    due_at: effective?.due_at ?? null,
+  };
+}
+
+/** Build summaries for every active stake in a definition, ordered by stake name. */
+export function summarizeStakes(
+  stakes: ReadonlyMap<string, Stake>,
+  schedules: readonly (StoredStakeSchedule & { stake: string })[],
+  settings: Pick<SchedulerSettings, "starting_ease_percent" | "stuck_threshold_lapses" | "max_gap_days">,
+): StakeSummary[] {
+  const byName = new Map(schedules.map((s) => [s.stake, s]));
+  return [...stakes.values()]
+    .sort((a, b) => codepointCompare(a.name, b.name))
+    .map((stake) => stakeSummary(stake, byName.get(stake.name) ?? null, settings));
 }
 
 export const STAKES_DIR = "stakes";
