@@ -54,10 +54,12 @@ function Conversation({ threadId, history, factories, onSavedElsewhere, draft }:
   );
 }
 
-/** Tells the link to the other tabs when this tab's reply runs: a reload waits for it (lib/chat.ts chatTabs). */
+/** Tells the link to the other tabs when this tab's reply runs, which a reload waits for, and when the conversation loads (lib/chat.ts chatTabs). */
 function FollowRun({ tabs }: { tabs: ChatTabs }) {
   const running = useAuiState((s) => s.thread.isRunning);
+  const loading = useAuiState((s) => s.thread.isLoading);
   useEffect(() => tabs.setRunning(running), [tabs, running]);
+  useEffect(() => tabs.setLoading(loading), [tabs, loading]);
   return null;
 }
 

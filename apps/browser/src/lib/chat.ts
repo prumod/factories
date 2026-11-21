@@ -97,7 +97,8 @@ export interface ChatHistoryAdapter extends ThreadHistoryAdapter {
   /**
    * Runs `run` holding the card's decision across this browser's tabs, and tells the other tabs. A
    * Web Lock: it is atomic, and a tab that closes gives it back. Resolves to null, without running,
-   * when another tab holds it.
+   * when another tab holds it. Without Web Locks (an insecure origin) it just runs `run`: the
+   * backend still keeps a stored result (chat-store.ts keepActionResults).
    */
   claimDecision<T>(toolCallId: string, run: () => Promise<T>): Promise<T | null>;
   /** The cards another tab of this browser is deciding. */
@@ -148,6 +149,8 @@ export function chatHistory(threadId: string): ChatHistoryAdapter {
       // Closed: this page left the chat.
     }
   };
+  // Browsers offer Web Locks only on a secure origin.
+  const locks = navigator.locks as LockManager | undefined;
   const lockName = (toolCallId: string) => `${DECISION_LOCK}${threadId}.${toolCallId}`;
   const elsewhere = new Set<string>();
   const decidingListeners = new Set<() => void>();
@@ -156,10 +159,10 @@ export function chatHistory(threadId: string): ChatHistoryAdapter {
   };
   /** Marks the card as decided elsewhere until the other tab gives its lock back and its save had time to land. */
   const watchDecision = (toolCallId: string) => {
-    if (elsewhere.has(toolCallId)) return;
+    if (!locks || elsewhere.has(toolCallId)) return;
     elsewhere.add(toolCallId);
     decidingChanged();
-    void navigator.locks.request(lockName(toolCallId), { mode: "shared" }, () => {
+    void locks.request(lockName(toolCallId), { mode: "shared" }, () => {
       setTimeout(() => {
         elsewhere.delete(toolCallId);
         decidingChanged();
@@ -173,7 +176,7 @@ export function chatHistory(threadId: string): ChatHistoryAdapter {
   });
   // A decision that began before this page opened, in another tab. This page's own stay in keptCards.
   const prefix = lockName("");
-  void navigator.locks.query().then(({ held = [] }) => {
+  void locks?.query().then(({ held = [] }) => {
     for (const { name } of held) {
       if (!name?.startsWith(prefix)) continue;
       const toolCallId = name.slice(prefix.length);
@@ -227,7 +230,8 @@ export function chatHistory(threadId: string): ChatHistoryAdapter {
       return () => savedListeners.delete(listener);
     },
     claimDecision<T>(toolCallId: string, run: () => Promise<T>) {
-      return navigator.locks.request(lockName(toolCallId), { ifAvailable: true }, async (lock): Promise<T | null> => {
+      if (!locks) return run();
+      return locks.request(lockName(toolCallId), { ifAvailable: true }, async (lock): Promise<T | null> => {
         if (!lock) return null;
         post({ deciding: toolCallId });
         return run();
@@ -266,18 +270,32 @@ export type DecisionEnd = { result: ActionToolResult } | { failed: string } | { 
 /** By tool call id. In memory: it outlives a reload of the conversation and a visit to another page, not a page load. */
 export const keptCards = new Map<string, KeptCard>();
 
+/** Told when a decision's request starts or ends: Send depends on it (ChatTabs.composer). */
+const flightListeners = new Set<() => void>();
+const flightChanged = () => {
+  for (const listener of flightListeners) listener();
+};
+
 /**
  * Sends a card's decision under its lock (claimDecision). What it ends with stays in keptCards, so
  * it outlives the card that pressed the button: the card that comes back reads it.
  */
 export function startDecision(toolCallId: string, tabs: Pick<ChatTabs, "claimDecision">, run: () => Promise<DecisionEnd>): Promise<DecisionEnd> {
-  const flight = tabs.claimDecision(toolCallId, run).then((end): DecisionEnd => {
-    const { flight: _done, ...kept } = keptCards.get(toolCallId) ?? {};
-    const ended = end ?? { taken: true as const };
-    keptCards.set(toolCallId, "result" in ended ? { ...kept, result: ended.result } : kept);
-    return ended;
-  });
+  const flight = tabs
+    .claimDecision(toolCallId, run)
+    // Always ends: Send stays off until it does.
+    .then(
+      (end): DecisionEnd => end ?? { taken: true },
+      (e: unknown): DecisionEnd => ({ failed: `The request failed: ${e instanceof Error ? e.message : String(e)}` }),
+    )
+    .then((ended) => {
+      const { flight: _done, ...kept } = keptCards.get(toolCallId) ?? {};
+      keptCards.set(toolCallId, "result" in ended ? { ...kept, result: ended.result } : kept);
+      flightChanged();
+      return ended;
+    });
   keptCards.set(toolCallId, { ...keptCards.get(toolCallId), flight });
+  flightChanged();
   return flight;
 }
 
@@ -290,14 +308,17 @@ export interface ChatTabs {
   /** Loads the conversation again as soon as no decision or run is open, even over a held edit (keptCards keeps it). */
   catchUp(): void;
   setRunning(running: boolean): void;
+  /** Whether the runtime is loading this conversation. Once it has, the cards it holds are on the page. */
+  setLoading(loading: boolean): void;
   /** See ChatHistoryAdapter.claimDecision. */
   claimDecision<T>(toolCallId: string, run: () => Promise<T>): Promise<T | null>;
   /** Another tab is deciding this card. */
   decidingElsewhere(toolCallId: string): boolean;
   /**
    * Whether a message may be sent. Sending cancels every waiting card, so it waits for a decision
-   * on its way ("deciding") and for what another tab stored: "behind" until the operator loads it
-   * over a held edit, "loading" while it loads by itself.
+   * ("deciding": on its way, also from a card that left, or answered while its card loads back) and
+   * for what another tab stored: "behind" until the operator loads it over a held edit, "loading"
+   * while it loads by itself.
    */
   composer(): ComposerState;
   /** Calls `listener` when composer() or decidingElsewhere() may have changed. Returns the unsubscribe. */
@@ -329,6 +350,10 @@ export function chatTabs(history: ChatHistoryAdapter, agent: Pick<HttpAgent, "is
   let decisions = 0;
   let waiting = false;
   let stopped = false;
+  let loadStarted = false;
+  /** The conversation loaded: a kept result whose card did not come back has no card to wait for. */
+  let loaded = false;
+  const undelivered = () => [...keptCards.values()].some((k) => k.flight !== undefined || (k.result !== undefined && !loaded));
   const due = () => missed && !running && decisions === 0 && (edits === 0 || forced);
   const listeners = new Set<() => void>();
   const changed = () => {
@@ -370,10 +395,17 @@ export function chatTabs(history: ChatHistoryAdapter, agent: Pick<HttpAgent, "is
       running = now;
       void check();
     },
+    setLoading(now) {
+      if (now) loadStarted = true;
+      else if (loadStarted && !loaded) {
+        loaded = true;
+        changed();
+      }
+    },
     claimDecision: (toolCallId, run) => history.claimDecision(toolCallId, run),
     decidingElsewhere: (toolCallId) => history.decidingElsewhere().has(toolCallId),
     composer() {
-      if (decisions > 0 || history.decidingElsewhere().size > 0) return "deciding";
+      if (decisions > 0 || undelivered() || history.decidingElsewhere().size > 0) return "deciding";
       if (!missed) return "open";
       return edits > 0 && !forced ? "behind" : "loading";
     },
@@ -391,10 +423,12 @@ export function chatTabs(history: ChatHistoryAdapter, agent: Pick<HttpAgent, "is
         void check(true);
       });
       const unwatch = history.onDecidingChange(changed);
+      flightListeners.add(changed);
       return () => {
         stopped = true;
         unsubscribe();
         unwatch();
+        flightListeners.delete(changed);
       };
     },
   };

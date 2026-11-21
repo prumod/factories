@@ -340,6 +340,106 @@ test("a card left during Approve's request and reopened before the response show
   expect(await runState(a, id)).toBe("IMPLEMENT");
 });
 
+test("a message cannot be sent while a returning chat loads over a decision, and the model never hears it cancelled", async ({ context }) => {
+  const id = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  const [a] = await twoTabs(context);
+  await ask(a, "Approve the plan");
+  await expect(card(a, "Approve the plan").getByRole("button", { name: "Approve" })).toBeEnabled();
+  const { release, responded } = await holdActions(a, "approve");
+  const sent: string[] = [];
+  context.on("request", (r) => modelRuns(r) && sent.push(r.postData() ?? ""));
+
+  await card(a, "Approve the plan").getByRole("button", { name: "Approve" }).click();
+  await a.getByRole("link", { name: "Runs", exact: true }).click();
+  await expect(a).toHaveURL(/\/runs$/);
+  // The conversation does not load until the test lets it.
+  let loadHistory!: () => void;
+  const historyHeld = new Promise<void>((r) => (loadHistory = r));
+  await a.route("**/api/dashboard/chat/history/*", async (route) => {
+    if (route.request().method() === "GET") await historyHeld;
+    await route.continue().catch(() => undefined);
+  });
+  await a.getByRole("link", { name: "New Chat", exact: true }).click();
+
+  // Refused while the request is on its way.
+  const message = a.getByRole("textbox", { name: "Message" });
+  await message.fill("sent while the chat loads");
+  await message.press("Enter");
+  await settle(a);
+  await expect(message).toHaveValue("sent while the chat loads");
+  // Still refused once the factory answered, until the card that takes the answer is back.
+  release();
+  await responded;
+  await settle(a);
+  await expect.soft(a.getByRole("button", { name: "Send" })).toBeDisabled();
+  await message.press("Enter");
+  await settle(a);
+  loadHistory();
+
+  await expect(card(a, "Plan approved")).toContainText("The run is now in IMPLEMENT.");
+  await expect(a.getByRole("region", { name: /^Not done/ })).toHaveCount(0);
+  await expect(a.getByText("Approved the plan of #7.")).toHaveCount(1);
+  await expect(message).toHaveValue("sent while the chat loads");
+  await expect(asked(a)).toHaveText(["Approve the plan"]);
+  expect(sent.join()).not.toContain("cancelled");
+  expect(await runState(a, id)).toBe("IMPLEMENT");
+  await a.reload();
+  await expect(card(a, "Plan approved")).toBeVisible();
+  await expect(a.getByRole("region", { name: /^Not done/ })).toHaveCount(0);
+});
+
+test("without Web Locks the chat opens and a card still decides, in each tab", async ({ context }) => {
+  // Browsers offer Web Locks only on a secure origin: this is the dashboard on plain http.
+  await context.addInitScript(() => {
+    delete (Navigator.prototype as { locks?: unknown }).locks;
+  });
+  const id = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  const [a, b] = await twoTabs(context);
+
+  await ask(a, "Approve the plan");
+  await expect(card(b, "Approve the plan").getByRole("button", { name: "Approve" })).toBeEnabled();
+  await card(a, "Approve the plan").getByRole("button", { name: "Approve" }).click();
+
+  for (const tab of [a, b]) await expect(card(tab, "Plan approved")).toContainText("The run is now in IMPLEMENT.");
+  expect(await runState(a, id)).toBe("IMPLEMENT");
+});
+
+test("a card reopened just as Approve's request ends gets its buttons back", async ({ context }) => {
+  // A real failure could not be made to land between a returning card's render and its effect.
+  // This ends the kept request at that point: the first read of it once the card is in the page
+  // (its effect's) finds the request over, as when it just failed.
+  await context.addInitScript(() => {
+    const armed = window as unknown as { endFlightInEffect?: boolean };
+    const get = Map.prototype.get;
+    Map.prototype.get = function (this: Map<unknown, unknown>, key: unknown) {
+      const value = get.call(this, key) as Record<string, unknown> | undefined;
+      if (!armed.endFlightInEffect || typeof key !== "string" || !key.startsWith("toolu_") || !value?.flight || !document.querySelector("[data-pending-action]")) return value;
+      armed.endFlightInEffect = false;
+      const { flight: _ended, ...rest } = value;
+      this.set(key, rest);
+      return rest;
+    };
+  });
+  const id = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  const [a] = await twoTabs(context);
+  await ask(a, "Approve the plan");
+  await expect(card(a, "Approve the plan").getByRole("button", { name: "Approve" })).toBeEnabled();
+  await holdActions(a, "approve");
+
+  await card(a, "Approve the plan").getByRole("button", { name: "Approve" }).click();
+  await a.getByRole("link", { name: "Runs", exact: true }).click();
+  await expect(a).toHaveURL(/\/runs$/);
+  await a.evaluate(() => {
+    (window as unknown as { endFlightInEffect?: boolean }).endFlightInEffect = true;
+  });
+  await a.getByRole("link", { name: "New Chat", exact: true }).click();
+
+  await expect(card(a, "Approve the plan").getByRole("button", { name: "Reject" })).toBeEnabled();
+  await expect(card(a, "Approve the plan").getByRole("button", { name: "Approve" })).toBeEnabled();
+  await expect(card(a, "Approve the plan").getByText("Approving")).toHaveCount(0);
+  expect(await runState(a, id)).toBe("AWAIT_PLAN_APPROVAL");
+});
+
 test("while one tab's Approve is on its way another tab cannot reject that card, and what the factory did stands", async ({ context }) => {
   const id = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
   const [a, b] = await twoTabs(context);

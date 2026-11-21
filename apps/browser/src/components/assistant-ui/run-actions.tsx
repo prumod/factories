@@ -203,6 +203,9 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
       addResult(kept.result);
     } else if (kept?.flight) {
       void follow(kept.flight);
+    } else {
+      // The request ended between this card's first render and now, without a result.
+      setDeciding(false);
     }
     return () => {
       mounted.current = false;
