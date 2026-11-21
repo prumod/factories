@@ -101,6 +101,13 @@ describe("definition", () => {
     expect([after.targetRepo, after.issueTriggers()]).toEqual([before.targetRepo, before.issueTriggers()]);
   });
 
+  test("outside production, every automation label names the environment", () => {
+    const prod = config.load(DEF).issueTriggers()[0]!.filter;
+    vi.stubEnv("FACTORY_ENVIRONMENT", "staging");
+    const staging = config.load(DEF).issueTriggers()[0]!.filter;
+    expect(staging).toEqual({ ...prod, labels: prod.labels.map((l: string) => `${l}@staging`) });
+  });
+
   test("test_issue_branch_name", () => {
     expect(issueBranch(12, "Add a palindrome helper!")).toBe("factory/issue-12-add-a-palindrome-helper");
     expect(issueBranch(3, "???")).toBe("factory/issue-3-change");
@@ -275,11 +282,22 @@ describe("definition: gaps the Python tests do not cover", () => {
 });
 
 describe("templates", () => {
-  test("the event table lists every text the factory needs: its comments, the PR body and step prompts", () => {
+  test("the chat's system prompt is the definition's chat-prompt template, rendered without a run for every factory", () => {
+    const d = copyDefinition();
+    write(join(d, "prompts/chat.tsx"), 'import type { On } from "factory";\nexport default (on: On) => on("chat-prompt", ({ factory, factories }) => <>{`You help with ${factory.targetRepo} among ${factories.map((f) => f.name).join(", ")}.`}</>);\n');
+    const cfg = config.load(d);
+    expect(cfg.chatPrompt([cfg, config.load(DEF)])).toBe(`You help with ${cfg.targetRepo} among ${cfg.name}, ${cfg.name}.`);
+  });
+
+  test("the chat runs on the definition's default model", () => {
+    expect(config.load(DEF).defaultModel).toBe("claude-sonnet-5-5");
+  });
+
+  test("the event table lists every text the factory needs: its comments, the PR body, step prompts and the chat prompt", () => {
     expect([...EVENTS].sort()).toEqual(
       [
-        "deliverable", "escalated", "needs-info", "plan-approval", "pr-body", "pr-opened", "rejected",
-        "triage-prompt", "plan-prompt", "implement-prompt", "goal-round-prompt", "verify-prompt", "grade-prompt",
+        "deliverable", "escalated", "needs-info", "operator-answer", "operator-retry", "plan-approval", "pr-body", "pr-opened", "rejected",
+        "triage-prompt", "plan-prompt", "implement-prompt", "goal-round-prompt", "verify-prompt", "grade-prompt", "chat-prompt",
       ].sort(),
     );
   });

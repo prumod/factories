@@ -48,13 +48,15 @@ const agent = { prompt: "# Agent\nDo the step." } as Agent;
 
 /** The event data for each message of this repo's definition (messages/<name>.tsx). */
 const PROMPT_EVENTS = ["triage-prompt", "plan-prompt", "implement-prompt", "goal-round-prompt", "verify-prompt", "grade-prompt"] as const;
-type MessageEvent = Exclude<EventName, (typeof PROMPT_EVENTS)[number]>;
+type MessageEvent = Exclude<EventName, (typeof PROMPT_EVENTS)[number] | "chat-prompt">;
 const MESSAGE_EVENTS: { [N in MessageEvent]: EventData[N][] } = {
   deliverable: [
     { deliverable: "A CSV button.", verification: "Click it." },
     { deliverable: "A CSV button.", verification: { run: "npm test -- csv" } },
   ],
   "needs-info": [{ questions: ["Include hidden columns?", "Is there a row limit?"] }],
+  "operator-answer": [{ answer: "Yes, include hidden columns." }],
+  "operator-retry": [{ note: "Use the v2 client." }],
   "plan-approval": [{}],
   "pr-opened": [{}],
   escalated: [{ reason: "timed out" }],
@@ -88,6 +90,8 @@ const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: [Config, Omit<EventD
 for (const [event, list] of Object.entries(PROMPT_DATA)) {
   list.forEach(([factory, data], i) => (TEMPLATES[`${event} #${i + 1}`] = (run) => handler(event as EventName)({ run, factory, agent, ...data } as never)));
 }
+// The chat prompt belongs to no run: every kind of run renders the same text.
+TEMPLATES["chat-prompt #1"] = () => handler("chat-prompt")({ factory: cfg, factories: [cfg, bare] });
 
 const PROBLEMS: [string, RegExp][] = [
   ["a leaked JavaScript value", /\b(undefined|null|NaN)\b|\[object Object\]/],

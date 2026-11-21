@@ -60,6 +60,22 @@ export interface RunList {
   runs: RunSummary[];
 }
 
+/**
+ * POST /api/dashboard/runs/:id/{answer,approve,retry}: an operator action, run through the engine.
+ * `run` is the run as it is after the action: the resumed run, or the new run a retry started.
+ * Refused with ApiError: 404 no such run, 409 the run is not in a state the action applies to,
+ * 400 a request body the action cannot take.
+ */
+export interface RunActionResult {
+  run: RunSummary;
+  /**
+   * Answer, and retry with a note: whether the operator's words were also posted on the issue, the
+   * record GitHub keeps. false: the action took effect but the post failed, so the issue lacks it.
+   * Absent for approve and for a retry without a note: nothing to record.
+   */
+  recorded?: boolean;
+}
+
 /** GET /api/dashboard/runs/:id: one run, for its page. 404 when there is no such run. */
 export interface RunDetail extends RunSummary {
   /** The repository the run works on, `owner/repo`. */
@@ -307,6 +323,39 @@ export interface PhaseStay {
   reason: string | null;
   /** The step's try this move started, when the engine recorded one. */
   attempt: number | null;
+}
+
+/** The body of POST /api/dashboard/runs/:id/answer: the answer to the run's NEEDS_INFO questions. */
+export interface AnswerRunRequest {
+  answer: string;
+}
+
+/** The body of POST /api/dashboard/runs/:id/retry: an optional note for the agents of the new run. */
+export interface RetryRunRequest {
+  note?: string;
+}
+
+/**
+ * One message of a chat thread, as assistant-ui's ThreadHistoryAdapter appends it
+ * (ExportedMessageRepositoryItem) in JSON: the body of POST /api/dashboard/chat/history/:threadId
+ * (204). `message` is a ThreadMessage with `createdAt` as an ISO string; the client revives it as a
+ * Date on load. Appending an id again replaces that message and keeps its place.
+ */
+export interface ChatHistoryItem {
+  message: { id: string; [key: string]: unknown };
+  parentId: string | null;
+  runConfig?: Record<string, unknown>;
+}
+
+/**
+ * GET /api/dashboard/chat/history/:threadId: what the ThreadHistoryAdapter's `load` returns
+ * (ExportedMessageRepository). Oldest first; `headId` is the last message's id, null for a thread
+ * with none. A thread belongs to the signed-in login. A thread id is 1 to 128 of [A-Za-z0-9_-]; any
+ * other answers 400.
+ */
+export interface ChatHistory {
+  headId: string | null;
+  messages: ChatHistoryItem[];
 }
 
 /** The body of every error response. */

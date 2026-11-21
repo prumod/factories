@@ -14,6 +14,7 @@ import { Route as NotAllowedRouteImport } from './routes/not-allowed'
 import { Route as SignedOutRouteImport } from './routes/signed-out'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppSplatRouteImport } from './routes/_app/$'
+import { Route as AppChatRouteImport } from './routes/_app/chat'
 import { Route as AppRunsRouteImport } from './routes/_app/runs'
 import { Route as AppRunsRunIdRouteImport } from './routes/_app/runs_.$runId'
 import { Route as AppFactoriesFactoryAgentsRouteImport } from './routes/_app/factories.$factory.agents'
@@ -45,6 +46,11 @@ const AppIndexRoute = AppIndexRouteImport.update({
 const AppSplatRoute = AppSplatRouteImport.update({
   id: '/$',
   path: '/$',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppChatRoute = AppChatRouteImport.update({
+  id: '/chat',
+  path: '/chat',
   getParentRoute: () => AppRoute,
 } as any)
 const AppRunsRoute = AppRunsRouteImport.update({
@@ -99,6 +105,7 @@ export interface FileRoutesByFullPath {
   '/not-allowed': typeof NotAllowedRoute
   '/signed-out': typeof SignedOutRoute
   '/$': typeof AppSplatRoute
+  '/chat': typeof AppChatRoute
   '/runs': typeof AppRunsRoute
   '/runs/$runId': typeof AppRunsRunIdRoute
   '/factories/$factory/agents': typeof AppFactoriesFactoryAgentsRoute
@@ -112,6 +119,7 @@ export interface FileRoutesByTo {
   '/not-allowed': typeof NotAllowedRoute
   '/signed-out': typeof SignedOutRoute
   '/$': typeof AppSplatRoute
+  '/chat': typeof AppChatRoute
   '/runs': typeof AppRunsRoute
   '/': typeof AppIndexRoute
   '/runs/$runId': typeof AppRunsRunIdRoute
@@ -128,6 +136,7 @@ export interface FileRoutesById {
   '/not-allowed': typeof NotAllowedRoute
   '/signed-out': typeof SignedOutRoute
   '/_app/$': typeof AppSplatRoute
+  '/_app/chat': typeof AppChatRoute
   '/_app/runs': typeof AppRunsRoute
   '/_app/': typeof AppIndexRoute
   '/_app/runs_/$runId': typeof AppRunsRunIdRoute
@@ -145,6 +154,7 @@ export interface FileRouteTypes {
     | '/not-allowed'
     | '/signed-out'
     | '/$'
+    | '/chat'
     | '/runs'
     | '/runs/$runId'
     | '/factories/$factory/agents'
@@ -158,6 +168,7 @@ export interface FileRouteTypes {
     | '/not-allowed'
     | '/signed-out'
     | '/$'
+    | '/chat'
     | '/runs'
     | '/'
     | '/runs/$runId'
@@ -173,6 +184,7 @@ export interface FileRouteTypes {
     | '/not-allowed'
     | '/signed-out'
     | '/_app/$'
+    | '/_app/chat'
     | '/_app/runs'
     | '/_app/'
     | '/_app/runs_/$runId'
@@ -225,6 +237,13 @@ declare module '@tanstack/react-router' {
       path: '/$'
       fullPath: '/$'
       preLoaderRoute: typeof AppSplatRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/chat': {
+      id: '/_app/chat'
+      path: '/chat'
+      fullPath: '/chat'
+      preLoaderRoute: typeof AppChatRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/runs': {
@@ -288,6 +307,7 @@ declare module '@tanstack/react-router' {
 
 interface AppRouteChildren {
   AppSplatRoute: typeof AppSplatRoute
+  AppChatRoute: typeof AppChatRoute
   AppRunsRoute: typeof AppRunsRoute
   AppIndexRoute: typeof AppIndexRoute
   AppRunsRunIdRoute: typeof AppRunsRunIdRoute
@@ -301,6 +321,7 @@ interface AppRouteChildren {
 
 const AppRouteChildren: AppRouteChildren = {
   AppSplatRoute: AppSplatRoute,
+  AppChatRoute: AppChatRoute,
   AppRunsRoute: AppRunsRoute,
   AppIndexRoute: AppIndexRoute,
   AppRunsRunIdRoute: AppRunsRunIdRoute,

@@ -4,10 +4,10 @@
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { readFile, realpath, stat } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 
-import type { AgentDetail, AgentLane, AgentList, AgentRecentTry, AgentSummary, AutomationList, AutomationSummary, AgentTry, CurrentUser, DeletedStakeHistory, FactoryList, PhaseKind, RunDetail, RunList, RunStakeAttachment, RunStateClass, RunSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, TimelinePhase, TryResult, TryToolCalls, TryTranscript, WorkspaceEvent } from "@factory/api";
+import type { AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, AutomationList, AutomationSummary, CurrentUser, DeletedStakeHistory, FactoryList, RetryRunRequest, RunActionResult, RunDetail, RunList, StakeGradeHistoryEntry, StakeList, StakeSummary, TryTranscript } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -18,18 +18,19 @@ import { HTTPException } from "hono/http-exception";
 import type { CookieOptions } from "hono/utils/cookie";
 
 import { listen } from "./api.js";
+import { chatRoutes, type ChatServices } from "./chat-routes.js";
 import { DATA_DIR, NoAgentError, REDACTION_POLICY, STATE_AGENT, type Agent, type Config } from "./config.js";
-import type { Db, Effect, Run, RunState, StakeAttachment, StakeGradeEntry, Step, StepOfRun } from "./db.js";
-import { PIPELINE, runPhase, TERMINAL, type RunPhase } from "./engine.js";
+import type { Db, StakeGradeEntry, StepOfRun } from "./db.js";
+import { RunActionError, type RunActionOutcome, type RunActions } from "./engine.js";
 import { definitionFile, definitionList, factorySettings, snapshotDefinition, type DefinitionSnapshot, type DefinitionSource, type SettingsSources } from "./dashboard-definition.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
+import { badRequest, jsonBody } from "./json.js";
 import { getLogger } from "./log.js";
 import { codepointCompare, repoRoot } from "./paths.js";
-import { redactJson, Redactor } from "./redact.js";
+import { Redactor } from "./redact.js";
+import { megabytes, recordedFiles, runViews, summary, ticketOf, tryResult, TRANSCRIPT_LIMIT_BYTES, type StoredFile } from "./run-views.js";
 import { sameSecret } from "./secrets-compare.js";
 import { redactStakeCheck, summarizeStakes } from "./stakes.js";
-import { toolCalls as transcriptToolCalls } from "./transcript-ticks.js";
-import { pullRequestOf, pushOf } from "./workspace-effects.js";
 
 const log = getLogger("factory.dashboard");
 
@@ -73,13 +74,6 @@ export interface DashboardSettings {
   /** The largest transcript or stderr file the dashboard reads (TRANSCRIPT_LIMIT_BYTES unless a test sets it). */
   transcriptLimitBytes?: number;
 }
-
-/**
- * The browser holds a whole transcript in memory to pair calls with results, and the Raw tab draws
- * every line, so a larger file is refused rather than streamed: streaming would not shrink what the
- * browser keeps. A step of 80 turns writes a few MB; this leaves room for long tool outputs.
- */
-export const TRANSCRIPT_LIMIT_BYTES = 16 * 1024 * 1024;
 
 export interface Deployment {
   env: NodeJS.ProcessEnv;
@@ -161,6 +155,8 @@ export function dashboardFromDeployment(cfgs: Config[], dep: Deployment): Dashbo
 
 /** Where the dashboard's JSON API lives. */
 export const DASHBOARD_API = "/api/dashboard";
+/** Where the chat's routes live: the AG-UI agent endpoint and the history. */
+export const CHAT_API = `${DASHBOARD_API}/chat`;
 /** The SPA's shell: TanStack Start's SPA build writes it next to the assets. */
 const SHELL = "_shell.html";
 /** How long a session lasts. */
@@ -226,209 +222,15 @@ export const DASHBOARD_PORT = 8081;
  * nothing else. The health check stays on the internal listener (api.ts), so a
  * tunnel to this port exposes only the dashboard.
  */
-export function serveDashboard(settings: DashboardSettings, db: DashboardDb, port = DASHBOARD_PORT, host = "0.0.0.0"): Promise<Server> {
-  return listen(createDashboardApp(settings, db), port, host);
+export function serveDashboard(settings: DashboardSettings, services: DashboardServices, port = DASHBOARD_PORT, host = "0.0.0.0"): Promise<Server> {
+  return listen(createDashboardApp(settings, services), port, host);
 }
 
 /** What the dashboard reads from the database. */
 export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun" | "recentSteps" | "attachmentsForRun" | "stakeSchedules" | "stakeGradeHistory">;
 
-/** The group of states a run's state belongs to, in the words the Runs list shows. */
-export function stateClass(run: Pick<Run, "state" | "pr">): RunStateClass {
-  const phase = runPhase(run);
-  if (phase === "waiting") return "waiting";
-  if (phase !== "done") return "running";
-  return run.state === "REJECTED" ? "rejected" : run.state === "ESCALATED" ? "escalated" : "succeeded";
-}
-
-/** The ticket fields the dashboard shows (intake.ts Ticket, stored as JSON on the run). */
-const ticketOf = (run: Pick<Run, "ticket">) => run.ticket as { repo: string; number: number; title: string; url: string };
-
-function summary(run: Run): RunSummary {
-  const ticket = ticketOf(run);
-  const klass = stateClass(run);
-  // A rejected or escalated run ended when it entered that state; a succeeded one when its PR was last updated.
-  const endedAt = TERMINAL.includes(run.state) ? run.state_entered_at : klass === "succeeded" ? run.updated_at : null;
-  const pr = run.pr && typeof run.pr.url === "string" && typeof run.pr.number === "number" ? { url: run.pr.url, number: run.pr.number } : null;
-  return {
-    id: run.id,
-    factory: run.factory,
-    issue: { ref: run.issue_ref, number: ticket.number, title: ticket.title, url: ticket.url },
-    state: run.state,
-    stateClass: klass,
-    startedAt: run.created_at.toISOString(),
-    endedAt: endedAt?.toISOString() ?? null,
-    fixAttempts: run.fix_attempts,
-    pr,
-  };
-}
-
-/** How the timeline draws a phase, by what a run in its state is doing (the engine's runPhase). */
-const PHASE_KIND: Record<Exclude<RunPhase, "done">, PhaseKind> = { queued: "queued", active: "work", waiting: "wait" };
-
-/** What the dashboard does to stored text before it leaves the factory, how it names agents, and what a try's transcript records. */
-interface Disclosure {
-  redact: (text: string) => string;
-  agentName: (role: string) => string;
-  /** The tool calls of a step's stored transcript (null: none, or too large to read). */
-  toolCalls: (stepId: string) => TryToolCalls | null;
-}
-
-function tryResult(step: Step): TryResult {
-  switch (step.status) {
-    case "pending":
-      return "queued";
-    case "running":
-      return "running";
-    case "failed":
-      return "failed";
-    case "interrupted":
-      return "interrupted";
-    default:
-      // A verifier's verdict that did not pass rejects the candidate.
-      return step.state === "VERIFY" && typeof step.outcome?.verdict === "string" && step.outcome.verdict !== "pass" ? "rejected" : "succeeded";
-  }
-}
-
-function agentTry(step: Step, position: number, { redact, toolCalls }: Disclosure): AgentTry {
-  return {
-    id: step.id,
-    position,
-    try: step.try,
-    model: step.model,
-    status: step.status,
-    result: tryResult(step),
-    startedAt: (step.started_at ?? step.created_at).toISOString(),
-    endedAt: step.finished_at?.toISOString() ?? null,
-    outcome: step.outcome === null ? null : redactJson(step.outcome, redact),
-    error: step.error && redact(step.error),
-    toolCalls: toolCalls(step.id),
-  };
-}
-
-/** The agent sub-lanes of each state: one per agent, ordered by first try. Steps without an agent (OPEN_PR) have none. */
-function agentLanes(steps: Step[], disclosure: Disclosure): Map<string, AgentLane[]> {
-  const byState = new Map<string, Map<string, AgentLane>>();
-  const ordered = [...steps].sort((a, b) => (a.started_at ?? a.created_at).getTime() - (b.started_at ?? b.created_at).getTime());
-  for (const step of ordered) {
-    if (!step.role) continue;
-    const agent = disclosure.agentName(step.role);
-    const lanes = byState.get(step.state) ?? new Map<string, AgentLane>();
-    const lane = lanes.get(agent) ?? { agent, models: [], tries: [] };
-    if (step.model && !lane.models.includes(step.model)) lane.models.push(step.model);
-    lane.tries.push(agentTry(step, lane.tries.length + 1, disclosure));
-    lanes.set(agent, lane);
-    byState.set(step.state, lanes);
-  }
-  return new Map([...byState].map(([state, lanes]) => [state, [...lanes.values()]]));
-}
-
-/**
- * The timeline's phases from the run's run_states rows: each row starts a stay that lasts until the
- * next row, or until `endedAt` (null: still there) for the last. A terminal state is no stay.
- * A state the engine does not know counts as a wait, as runPhase classifies it.
- */
-function timelinePhases(states: RunState[], steps: Step[], endedAt: string | null, disclosure: Disclosure): TimelinePhase[] {
-  const { redact } = disclosure;
-  const agents = agentLanes(steps, disclosure);
-  const phases = new Map<string, TimelinePhase>();
-  states.forEach((move, i) => {
-    const phase = runPhase({ state: move.state, pr: null });
-    if (phase === "done") return;
-    const next = states[i + 1];
-    const stay = { startedAt: move.at.toISOString(), endedAt: next ? next.at.toISOString() : endedAt, reason: move.reason && redact(move.reason), attempt: move.attempt };
-    const entry = phases.get(move.state) ?? { state: move.state, kind: PHASE_KIND[phase], stays: [], agents: agents.get(move.state) ?? [] };
-    entry.stays.push(stay);
-    phases.set(move.state, entry);
-  });
-  // A state the pipeline does not know goes last.
-  const order = (state: string) => (PIPELINE.includes(state) ? PIPELINE.indexOf(state) : PIPELINE.length);
-  return [...phases.values()].sort((a, b) => order(a.state) - order(b.state));
-}
-
-/**
- * The workspace lane's markers: the run branch's pushes, and the PR's opening, from the effects the
- * step handlers record (workspace-effects.ts). The PR marker links the run's PR. A run from before
- * those effects were recorded has none for its PR: its marker stands where the run first entered OPEN_PR.
- */
-function workspaceEvents(effects: Effect[], states: RunState[], repoUrl: string, pr: RunSummary["pr"], redact: (text: string) => string): WorkspaceEvent[] {
-  const events: WorkspaceEvent[] = [];
-  let prOpened: Date | null = null;
-  for (const e of effects) {
-    const push = pushOf(e);
-    if (push) events.push({ kind: "push", at: e.at.toISOString(), branch: redact(push.branch), sha: push.sha, url: `${repoUrl}/commit/${push.sha}` });
-    if (pr && pullRequestOf(e)?.number === pr.number) prOpened ??= e.at;
-  }
-  prOpened ??= states.find((s) => s.state === "OPEN_PR")?.at ?? null;
-  if (pr && prOpened) events.push({ kind: "pull_request", at: prOpened.toISOString(), number: pr.number, url: pr.url });
-  return events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-}
-
-interface StoredFile {
-  path: string;
-  size: number;
-  mtimeMs: number;
-}
-
-/**
- * The transcript and stderr files a step recorded in `steps.transcripts`, as they are on disk: only
- * a path that stays inside the run's own transcripts directory once symlinks are resolved. The
- * request names the try, never a path.
- */
-async function recordedFiles(dataDir: string, runId: string, step: Step): Promise<{ transcript?: StoredFile; stderr?: StoredFile }> {
-  const exists = (e: NodeJS.ErrnoException) => {
-    if (e.code === "ENOENT") return null;
-    throw e;
-  };
-  const dir = await realpath(resolve(dataDir, "runs", runId, "transcripts")).catch(exists);
-  if (!dir) return {};
-  const out: { transcript?: StoredFile; stderr?: StoredFile } = {};
-  for (const recorded of step.transcripts ?? []) {
-    const path = await realpath(resolve(recorded)).catch(exists);
-    if (!path) continue;
-    if (!path.startsWith(dir + sep)) {
-      log.warning(`dashboard: step ${step.id} records a transcript outside its run's directory; not served`);
-      continue;
-    }
-    const kind = path.endsWith(".stderr.txt") ? "stderr" : path.endsWith(".jsonl") ? "transcript" : null;
-    if (!kind) continue;
-    const st = await stat(path);
-    out[kind] = { path, size: st.size, mtimeMs: st.mtimeMs };
-  }
-  return out;
-}
-
-const megabytes = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-
-/** A transcript's tool calls by file and version: a stored transcript does not change, so each is read once. */
-const toolCallsCache = new Map<string, { key: string; value: TryToolCalls }>();
-const TOOL_CALLS_CACHE_SIZE = 1000;
-
-async function storedToolCalls(file: StoredFile | undefined, limit: number): Promise<TryToolCalls | null> {
-  if (!file || file.size > limit) return null;
-  const key = `${file.mtimeMs} ${file.size}`;
-  const cached = toolCallsCache.get(file.path);
-  if (cached?.key === key) return cached.value;
-  const value = transcriptToolCalls(await readFile(file.path, "utf-8"));
-  toolCallsCache.delete(file.path);
-  toolCallsCache.set(file.path, { key, value });
-  if (toolCallsCache.size > TOOL_CALLS_CACHE_SIZE) toolCallsCache.delete(toolCallsCache.keys().next().value!);
-  return value;
-}
-
-function runAttachment(a: StakeAttachment, redact: (text: string) => string): RunStakeAttachment {
-  return {
-    stake: a.stake,
-    kind: a.kind,
-    rule: redact(a.rule),
-    check: redactStakeCheck(a.stake_check, redact),
-    attachedAt: a.attached_at.toISOString(),
-    grade: a.grade,
-    violationCount: a.violation_count,
-    citedLines: (a.cited_lines ?? []).map((c) => ({ path: redact(c.path), line: c.line })),
-    reason: a.reason === null ? null : redact(a.reason),
-  };
-}
+/** The HTTP status of each kind of refused operator action. */
+const ACTION_REFUSAL = { not_found: 404, wrong_state: 409, invalid: 400 } as const satisfies Record<RunActionError["kind"], number>;
 
 function gradeEntry(entry: StakeGradeEntry, redact: (text: string) => string): StakeGradeHistoryEntry {
   const ticket = ticketOf(entry);
@@ -443,23 +245,12 @@ function gradeEntry(entry: StakeGradeEntry, redact: (text: string) => string): S
   };
 }
 
-/** Recorded reasons, outcomes and errors can hold agent text: they are redacted like everything else the factory shows. */
-function detail(run: Run, states: RunState[], steps: Step[], effects: Effect[], attachments: StakeAttachment[], disclosure: Disclosure): RunDetail {
-  const { redact } = disclosure;
-  const ticket = ticketOf(run);
-  // On the GitHub the issue lives on.
-  const repoUrl = `${new URL(ticket.url).origin}/${ticket.repo}`;
-  const last = states.at(-1);
-  const base = summary(run);
-  return {
-    ...base,
-    repo: ticket.repo,
-    branch: run.branch ? { name: redact(run.branch), url: `${repoUrl}/tree/${redact(run.branch)}` } : null,
-    end: TERMINAL.includes(run.state) && last?.state === run.state ? { state: last.state, at: last.at.toISOString(), reason: last.reason && redact(last.reason) } : null,
-    phases: timelinePhases(states, steps, base.endedAt, disclosure),
-    workspace: workspaceEvents(effects, states, repoUrl, base.pr, redact),
-    attachments: attachments.map((a) => runAttachment(a, redact)),
-  };
+/** What the dashboard reads and acts through. */
+export interface DashboardServices {
+  db: DashboardDb;
+  actions: RunActions;
+  /** The chat's backend; without it the chat's routes answer 404. */
+  chat?: ChatServices;
 }
 
 /** The states whose step an agent runs, in pipeline order. */
@@ -502,7 +293,7 @@ function recentTry(step: StepOfRun, redact: (text: string) => string): AgentRece
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
-export function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono {
+export function createDashboardApp(settings: DashboardSettings, { db, actions, chat }: DashboardServices): Hono {
   const app = new Hono({ strict: true });
   app.use("*", async (c, next) => {
     await next();
@@ -512,7 +303,7 @@ export function createDashboardApp(settings: DashboardSettings, db: DashboardDb)
 
   /** The signed-in user, or null: a valid signature, not expired, and still the allowed login. */
   async function session(c: Context): Promise<Session | null> {
-    const raw = await getSignedCookie(c, settings.sessionSecret, SESSION, "host");
+    const raw = await getSignedCookie(c, settings.sessionSecret, SESSION, HOST_PREFIX.prefix);
     if (!raw) return null;
     const s = decode<Session>(raw);
     // Both cookies share the secret: a sign-in cookie's value moved into the session cookie has no login.
@@ -522,27 +313,20 @@ export function createDashboardApp(settings: DashboardSettings, db: DashboardDb)
 
   const unauthorized = (c: Context) => c.json({ error: "sign in required" }, 401);
 
-  const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
-  const factories = new Map(settings.factories.map((f) => [f.name, f]));
-  // A run of a factory this process no longer loads: every loaded policy redacts its text.
-  const redactAll = (text: string) => settings.factories.reduce((t, f) => f.redactor.text(t), text);
-  /** How a run's text is shown: through its own factory's policy, with its agents named after its definition. */
-  function disclosureOf(factoryName: string): Omit<Disclosure, "toolCalls"> {
-    const factory = factories.get(factoryName);
-    if (!factory) return { redact: redactAll, agentName: (role) => role };
-    return {
-      redact: (text) => factory.redactor.text(text),
-      agentName: (role) => {
-        try {
-          return factory.definition.agentForRole(role)?.name ?? role;
-        } catch (e) {
-          // The definition has no agent for the role (any more): the step's own record names it.
-          if (e instanceof NoAgentError) return role;
-          throw e;
-        }
-      },
-    };
+  /** Run an operator action and answer with the run as it is now, or with the engine's refusal. */
+  async function act(c: Context, action: () => Promise<RunActionOutcome>) {
+    try {
+      const { run, recorded } = await action();
+      return c.json({ run: summary(run), ...(recorded === undefined ? {} : { recorded }) } satisfies RunActionResult);
+    } catch (e) {
+      if (e instanceof RunActionError) return c.json({ error: e.message }, ACTION_REFUSAL[e.kind]);
+      throw e;
+    }
   }
+
+  const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
+  const views = runViews(settings, db);
+  const factories = new Map(settings.factories.map((f) => [f.name, f]));
   /** The factory a /factories/:factory/... request names, or null. */
   const factoryOf = (c: Context) => factories.get(c.req.param("factory") ?? "") ?? null;
   const noFactory = (c: Context) => c.json({ error: "no such factory" }, 404);
@@ -602,6 +386,11 @@ export function createDashboardApp(settings: DashboardSettings, db: DashboardDb)
     return c.redirect("/signed-out", 303);
   });
 
+  // Every state-changing API route (the operator actions, the chat's history and agent endpoint): a form
+  // POST from another site carries the operator's cookie, so csrf() refuses one whose Origin is not ours.
+  // A JSON POST from another site needs a CORS preflight, which only this origin passes.
+  app.use(`${DASHBOARD_API}/*`, csrf({ origin: settings.publicUrl }));
+
   app.get(`${DASHBOARD_API}/me`, async (c) => {
     const s = await session(c);
     if (!s) return unauthorized(c);
@@ -637,17 +426,13 @@ export function createDashboardApp(settings: DashboardSettings, db: DashboardDb)
 
   app.get(`${DASHBOARD_API}/runs`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    return c.json({ runs: (await db.listRuns()).map(summary) } satisfies RunList);
+    return c.json({ runs: await views.runs() } satisfies RunList);
   });
 
   app.get(`${DASHBOARD_API}/runs/:id`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    const run = await db.getRun(c.req.param("id"));
-    if (!run) return c.json({ error: "no such run" }, 404);
-    const steps = await db.stepsForRun(run.id);
-    const calls = new Map(await Promise.all(steps.map(async (step) => [step.id, await storedToolCalls((await recordedFiles(settings.dataDir, run.id, step)).transcript, limit)] as const)));
-    const toolCalls = (id: string) => calls.get(id) ?? null;
-    return c.json(detail(run, await db.states(run.id), steps, await db.effectsForRun(run.id), await db.attachmentsForRun(run.id), { ...disclosureOf(run.factory), toolCalls }) satisfies RunDetail);
+    const run = await views.run(c.req.param("id"));
+    return run ? c.json(run satisfies RunDetail) : c.json({ error: "no such run" }, 404);
   });
 
   app.get(`${DASHBOARD_API}/runs/:id/tries/:tryId/transcript`, async (c) => {
@@ -665,6 +450,31 @@ export function createDashboardApp(settings: DashboardSettings, db: DashboardDb)
     const read = async (file: StoredFile | undefined) => (file ? readFile(file.path, "utf-8") : null);
     return c.json({ transcript: await read(files.transcript), stderr: await read(files.stderr) } satisfies TryTranscript);
   });
+
+  // Operator actions: the chat's approval cards call them once the operator clicks Approve.
+  app.post(`${DASHBOARD_API}/runs/:id/approve`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    return act(c, () => actions.approveRun(c.req.param("id")));
+  });
+
+  app.post(`${DASHBOARD_API}/runs/:id/answer`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const answer = ((await jsonBody(c)) as Partial<AnswerRunRequest> | null)?.answer;
+    if (typeof answer !== "string") return badRequest(c, "the body must be {\"answer\": string}");
+    return act(c, () => actions.answerRun(c.req.param("id"), answer));
+  });
+
+  app.post(`${DASHBOARD_API}/runs/:id/retry`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    // The note is optional: no body is no note.
+    const body = (await jsonBody(c, {})) as Partial<RetryRunRequest> | null;
+    const note = body?.note;
+    if (!body || (note !== undefined && typeof note !== "string")) return badRequest(c, "the body must be {\"note\"?: string}");
+    return act(c, () => actions.retryRun(c.req.param("id"), note));
+  });
+
+  // The chat: its history and its AG-UI agent endpoint (chat-routes.ts), behind the same sign-in.
+  if (chat) app.route("/", chatRoutes(CHAT_API, chat, { user: session, origin: settings.publicUrl }));
 
   app.get(`${F}/agents`, async (c) => {
     if (!(await session(c))) return unauthorized(c);

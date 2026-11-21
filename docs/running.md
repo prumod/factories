@@ -161,7 +161,7 @@ The App's permissions reach only the repos it is installed on. The key stays in 
 
 ### Dashboard (optional)
 
-The `factory` service also serves a read-only web dashboard (`apps/browser`, built into the image) on its
+The `factory` service also serves a web dashboard (`apps/browser`, built into the image) on its
 own listener (port 8081 in the container), published on the host at `127.0.0.1:8780` (`FACTORY_DASHBOARD_PORT`).
 That port serves only the dashboard: the health check stays on port 8080, which is reachable only on the
 compose network, so a tunnel to the dashboard's port exposes nothing else.
@@ -199,6 +199,71 @@ secrets volume and restart: `init` makes a new one.
 
 The session cookie is `Secure`, so browsers send it only over HTTPS (or to `localhost`). Put the dashboard
 behind HTTPS (the Cloudflare Tunnel below) and use that address as `FACTORY_PUBLIC_URL`.
+
+The dashboard's chat (`/api/dashboard/chat`, issue #48) runs Claude in the `factory` service through the
+Claude Agent SDK. One chat serves every factory: it runs on `CLAUDE_CODE_OAUTH_TOKEN` and the
+`agentDefaults.model` of the definition that sets `chat: true` in `factory.yaml` (or the only
+definition when one is loaded), and that definition's `prompts/chat.tsx` writes its system prompt,
+which names every factory. It has no Claude Code built-in tools:
+it reads the runs of every factory through its own read tools, each run redacted through its own factory's
+policy, and an action that changes a run runs only after the operator approves it in the chat; the approval
+calls the operator action routes, which go to the engine of the run's factory, need the dashboard session
+and refuse a request from another origin:
+`POST /api/dashboard/runs/:id/answer` (body `{"answer": "…"}`, for a NEEDS_INFO run),
+`POST /api/dashboard/runs/:id/approve` (an AWAIT_PLAN_APPROVAL run) and
+`POST /api/dashboard/runs/:id/retry` (an ESCALATED or REJECTED run; body `{"note": "…"}`, optional).
+An answer or a note is also posted on the issue; the response's `recorded` says whether that post worked.
+Without `CLAUDE_CODE_OAUTH_TOKEN` the chat stays off and the `factory` log says so. Its Claude Code keeps
+session transcripts in its own `CLAUDE_CONFIG_DIR`, `$FACTORY_DATA_DIR/chat/claude`, so a paused approval
+survives a restart. The chat's history and paused approvals are in Postgres. The factory turns CopilotKit's
+telemetry off.
+
+The chat has one conversation per browser: the dashboard keeps its id in the browser's local storage. Another
+browser, a private window, or this browser after its site data is cleared starts an empty conversation; the
+earlier one stays in Postgres, but the dashboard has no way to open it again. Tabs of one browser show the
+same conversation: when one tab stores a message or decides an approval card, the others load the conversation
+again, so a card decided in one tab shows decided in the others. A draft in the composer stays. A tab waits to
+load while its own reply runs, while a card's Approve request is on its way, and while a card holds an edited
+answer or note; it loads once that ends. Pressing Approve or Reject in a tab that is behind changes nothing yet:
+the tab loads first, keeps the edit, and the card asks the operator to check it and decide again. One reply runs
+at a time: a message sent from another tab meanwhile fails with "Thread already running"; send it again once the
+reply ends.
+
+Sending a message cancels the cards still waiting, so Send is off while a decision is on its way in any tab and
+while the tab is behind. Send also stays off when the chat is reopened during a decision, until the card has the
+factory's response. An Approve request that hangs keeps Send off in every tab until the request ends or the tab
+that sent it closes. A tab that an edit keeps behind offers **Load latest**, which keeps the edit and the
+draft. While one tab's Approve is on its way, the other tabs lock that card; a tab that closes gives the card
+back. A card left and reopened during its request shows it deciding and then shows the factory's response. The
+backend keeps an action's stored result: an old copy from another tab cannot replace it, and the factory's `done`
+replaces a stored Reject or cancel. Browsers offer the lock (Web Locks) only on a secure origin: on plain http to
+another host the chat works, but tabs do not lock each other's cards or wait for each other's decisions.
+
+A full page load or a closed tab during Approve still loses the response. The card can then show waiting although
+the factory acted, and Reject would record "Nothing changed" even though the action ran. Check before deciding.
+After an answer or a plan approval, the card shows the run's new state, and a second Approve is refused. A retry
+leaves its run in its old state: look for a newer run of the issue on the Runs page, or press Approve, which the
+factory refuses if a newer run exists. If a tab sends or rejects in the moment before it hears of another tab's
+decision, the model can be told the action did not happen, while the stored card shows what the factory did.
+
+The factory redacts the output of the chat's read tools at the source, and what it stores in Postgres (the chat history, the operator's answers and notes).
+It does not redact those session transcripts: they hold the operator's chat messages as typed. This is accepted
+for a single-operator dashboard on the factory host. Do not paste secrets into the chat.
+
+#### Check the chat with the real model
+
+`bun run e2e:live` runs the chat on the real model, with GitHub faked, seeded runs and a throwaway Postgres. It
+needs a subscription token, spends its usage (six conversations), and is not part of `bun run e2e` or CI:
+
+```sh
+CLAUDE_CODE_OAUTH_TOKEN="$(cat <file holding the token>)" bun run e2e:live
+```
+
+It checks the answers about runs, the card each action reaches, Reject, the read tools after a decision resumes
+the session, and a backend restart with one card decided and one waiting
+(`apps/browser/e2e-live/chat-live.spec.ts`). The backend's log is `apps/browser/test-results/live-server.log`;
+its `chat session init` lines name each session's tools and MCP server status. To debug the spec without a token, run it on the scripted agent:
+`LIVE_CHAT_SCRIPTED=1 apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e:live`.
 
 ### Expose the dashboard: Cloudflare Tunnel and Access
 
@@ -302,10 +367,35 @@ never reachable without it.
 - Try the sandbox: `scripts/sandbox-exec.sh -- id -u` (the first factory's runner), or `scripts/sandbox-exec.sh --factory cairn -- id -u`.
 - Logs: `docker compose -f deploy/docker-compose.yml logs -f factory`.
 
+## Staging
+
+Staging is a second factory on the same host, with production's secrets and definitions but its own
+containers (`factory-staging`), image (`factory:staging`), network, ports (dashboard `127.0.0.1:8782`), data
+(`deploy/data-staging/`) and agent tools volume. [`deploy/staging.env`](../deploy/staging.env) sets them.
+Both factories watch the same target repos; staging takes only issues whose label ends in `@staging`
+(`FACTORY_ENVIRONMENT=staging` turns each automation label `L` into `L@staging`), so it never picks up
+production's issues and production never picks up its issues.
+
+1. Once, create the staging labels:
+   `gh label create 'factory:Prumod@staging' -R prumod/factory-test --description "Staging factory picks this up"` and
+   `gh label create 'factory:Cairn@staging' -R prumod/cairn --description "Staging factory picks this up"`.
+2. Deploy a branch: check it out, then, from the repo root,
+   `docker compose -f deploy/docker-compose.yml --env-file deploy/.env --env-file deploy/staging.env up -d --build --wait`.
+   Production keeps running; `docker compose -f deploy/docker-compose.yml ps` (no staging env file) still lists only production.
+   In CI, `.github/workflows/deploy-staging.yml` deploys PR commits (and manual `workflow_dispatch` refs) from `/home/tiago/Desktop/repos/factory-staging` to `factory-staging.prumod.eu` (`127.0.0.1:8782`).
+3. Start a run: label an issue `factory:Prumod@staging` (or `factory:Cairn@staging`), then assign it as in "Use".
+4. Run the acceptance checks against staging:
+   `set -a; . deploy/.env; . deploy/staging.env; set +a; FACTORY_TRIGGER_LABEL='factory:Prumod@staging' docs/agents/verification/scripts/acceptance.sh <check>`.
+5. Expose the dashboard as in "Expose the dashboard", with the staging hostname (`factory-staging.prumod.eu`), `127.0.0.1:8782` as the
+   tunnel's service, and a Cloudflare Access application for that hostname. Add
+   `<staging URL>/auth/callback` to the GitHub App's callback URLs (an App has up to 10).
+6. Stop: the step 2 command with `down` instead of `up -d --build --wait`.
+
 ## Stop, restart, reset
 
 - Stop: `docker compose -f deploy/docker-compose.yml down`. Runs resume on the next start: an interrupted step is retried without counting as a fix attempt, and its sandbox is removed. Comments, pushes and the PR are not duplicated.
 - Reset all state: `docker compose -f deploy/docker-compose.yml down -v` and remove `deploy/data/`.
+- Continuous delivery: `.github/workflows/deploy.yml` runs on the host's self-hosted GitHub Actions runner (`[self-hosted, Linux, X64, factory-host]`) after `validate` succeeds on `main` (or on `workflow_dispatch`), updates `/home/tiago/Desktop/repos/factory` to the validated commit, runs `docker compose -f deploy/docker-compose.yml up -d --build --wait`, and checks the dashboard listener on `127.0.0.1:8780` (`factory.prumod.eu`). `.github/workflows/deploy-staging.yml` deploys pull requests (or a chosen ref via `workflow_dispatch`) from `/home/tiago/Desktop/repos/factory-staging` using `--env-file deploy/.env --env-file deploy/staging.env` and checks `127.0.0.1:8782` (`factory-staging.prumod.eu`).
 
 ## Security
 
@@ -313,7 +403,7 @@ never reachable without it.
 - Claude receives `CLAUDE_CODE_OAUTH_TOKEN` only in the environment of the one command that runs it. `ANTHROPIC_API_KEY` is unset; the factory refuses to start if it is set.
 - Sandboxes run as uid 1000 and reach only the core hosts in their definition's `policies/egress.yaml` and their runner's `egress` hosts. Each sandbox is destroyed after its step.
 - The dashboard is reached only through the Cloudflare Tunnel to `127.0.0.1:8780`, behind Cloudflare Access that allows one email. The health check (port 8080) is never published.
-- The dashboard is read-only. Every dashboard page and API request needs a session: a cookie signed with a deployment secret, `HttpOnly`, `Secure` and `SameSite`, issued only to `FACTORY_DASHBOARD_LOGIN`. Sign-in checks the OAuth `state`, returns only to paths on the dashboard, and keeps no GitHub user token. The App's client secret and the session secret never reach the browser or the logs.
+- The dashboard changes runs only through the operator actions (answer, approve, retry: `POST /api/dashboard/runs/:id/…`), which the chat calls after the operator approves them; each goes to the engine of the run's factory. Every dashboard page and API request needs a session: a cookie signed with a deployment secret, `HttpOnly`, `Secure` and `SameSite`, issued only to `FACTORY_DASHBOARD_LOGIN`. Sign-in checks the OAuth `state`, returns only to paths on the dashboard, and keeps no GitHub user token. The App's client secret and the session secret never reach the browser or the logs.
 - Docker publishes each sandbox's ports (its command API among them) only on the Docker host gateway address, never on the host's other interfaces (`deploy/opensandbox-start.sh`). Other containers on the host can still reach that address.
 
 ## Verify

@@ -1,5 +1,5 @@
 /** The command line (src/cli.ts): argument handling and the wiring of `serve`, with fakes for every outside service. */
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormatsModule, { type FormatsPlugin } from "ajv-formats";
@@ -8,7 +8,9 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import * as config from "../src/config.js";
 import { load, type Config } from "../src/config.js";
 import type { CommandResult, CreateSandbox, RunOptions } from "../src/ctx.js";
-import type { DashboardSettings } from "../src/dashboard.js";
+import { chatServices, FactoryChatAgent } from "../src/chat.js";
+import type { ChatServices } from "../src/chat-routes.js";
+import type { DashboardServices, DashboardSettings } from "../src/dashboard.js";
 import { cmdRunRecord, cmdSandboxExec, cmdServe, main, parseArgs, shellJoin, shellQuote, UsageError, type Io, type Services } from "../src/cli.js";
 import { FakeGitHub, LocalSandboxes, MemDb, tmp } from "./fakes.js";
 import { ROOT, DEF, DEFINITIONS } from "./helpers.js";
@@ -48,7 +50,14 @@ function captureIo(): Io & { out_: string[]; err_: string[] } {
 }
 
 const saved: Dict = {};
-const KEYS = ["ANTHROPIC_API_KEY", "FACTORY_SLACK_WEBHOOK_URL", "FACTORY_SECRETS_DIR"];
+const KEYS = [
+  "ANTHROPIC_API_KEY",
+  "FACTORY_SLACK_WEBHOOK_URL",
+  "FACTORY_SECRETS_DIR",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDE_CONFIG_DIR",
+  "COPILOTKIT_TELEMETRY_DISABLED",
+];
 let secrets: string;
 beforeEach(() => {
   for (const k of KEYS) saved[k] = process.env[k];
@@ -133,6 +142,7 @@ describe("serve", () => {
         return { notify: async () => undefined };
       },
       dashboard: () => ({ missing: ["FACTORY_PUBLIC_URL"] }),
+      chat: (cfgs, settings, db) => chatServices(cfgs, settings, db),
       dashboardServer: async () => {
         throw new Error("the dashboard is off in these tests");
       },
@@ -243,6 +253,76 @@ describe("serve", () => {
     await cmdServe(svc, abort.signal);
     expect(started).toEqual([settings]);
     expect(order).toEqual(["api", "dashboard", "recover", "dashboard closed", "api closed"]);
+  });
+
+  /** Serve once with the dashboard on, its data in `dataDir`; the services the dashboard got. */
+  async function servedDashboard(dataDir = tmp("factory-data-"), over: { db?: CliDb; cfgs?: Config[] } = {}): Promise<DashboardServices> {
+    const abort = new AbortController();
+    abort.abort();
+    const { svc } = services({ order: [], db: over.db ?? new CliDb(), abort, ...(over.cfgs ? { cfgs: over.cfgs } : {}) });
+    const got: DashboardServices[] = [];
+    svc.dashboard = () => ({ factories: [], dataDir }) as unknown as DashboardSettings;
+    svc.dashboardServer = async (_s, served) => {
+      got.push(served);
+      return { close: () => undefined } as any;
+    };
+    await cmdServe(svc, abort.signal);
+    return got[0]!;
+  }
+
+  test("the dashboard gets the engine's operator actions and the chat, which runs in its own Claude config dir in the data dir", async () => {
+    const dataDir = tmp("factory-data-");
+    const dir = join(dataDir, "chat", "claude");
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-x";
+    const served = await servedDashboard(dataDir);
+    expect(typeof served.actions.approveRun).toBe("function");
+    expect(served.chat?.agent).toBeInstanceOf(FactoryChatAgent);
+    expect(typeof served.chat?.history.load).toBe("function");
+    // Created, and set for the Agent SDK's in-process session reads.
+    expect(existsSync(dir)).toBe(true);
+    expect(process.env.CLAUDE_CONFIG_DIR).toBe(dir);
+  });
+
+  test("with several definitions, the dashboard's operator action goes to the engine of the run's own factory", async () => {
+    const cfgs = config.loadAll(DEFINITIONS);
+    expect(cfgs.length).toBeGreaterThan(1);
+    const second = cfgs[1]!;
+    const db = new CliDb();
+    db.addRun({ id: "run-second", factory: second.name, state: "AWAIT_PLAN_APPROVAL", waiting_since: new Date(), ticket: { ref: `${second.targetRepo}#5` } });
+    const served = await servedDashboard(tmp("factory-data-"), { db, cfgs });
+    const { run } = await served.actions.approveRun("run-second");
+    expect(run).toMatchObject({ id: "run-second", factory: second.name, state: "IMPLEMENT" });
+    expect(db.runs.get("run-second")!.state).toBe("IMPLEMENT");
+  });
+
+  test("the chat is the services' chat, so a test backend can serve one without a model", async () => {
+    const abort = new AbortController();
+    abort.abort();
+    const { svc } = services({ order: [], db: new CliDb(), abort });
+    const fake = { history: { load: async () => ({ headId: null, messages: [] }), append: async () => undefined }, agent: {} } as unknown as ChatServices;
+    const asked: unknown[] = [];
+    svc.dashboard = () => ({ factories: [], dataDir: tmp("factory-data-") }) as unknown as DashboardSettings;
+    svc.chat = (cfgs, _settings, db) => (asked.push([cfgs.map((c) => c.name), db]), fake);
+    const got: DashboardServices[] = [];
+    svc.dashboardServer = async (_s, served) => (got.push(served), { close: () => undefined } as any);
+    await cmdServe(svc, abort.signal);
+    expect(got[0]!.chat).toBe(fake);
+    // One chat for every factory the process runs.
+    expect(asked).toEqual([[[load(DEF).name], expect.anything()]]);
+  });
+
+  test("the chat's deployment sets CopilotKit's telemetry off, not its route factory", async () => {
+    delete process.env.COPILOTKIT_TELEMETRY_DISABLED;
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-x";
+    await servedDashboard();
+    expect(process.env.COPILOTKIT_TELEMETRY_DISABLED).toBe("true");
+  });
+
+  test("without the subscription token the dashboard runs without the chat", async () => {
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    const served = await servedDashboard();
+    expect(served.chat).toBeUndefined();
+    expect(typeof served.actions.retryRun).toBe("function");
   });
 
   test("a Slack webhook turns the notifier on", async () => {

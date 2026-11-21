@@ -6,6 +6,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, write
 import { basename, dirname, join } from "node:path";
 import { Ajv2020, type ErrorObject, type ValidateFunction } from "ajv/dist/2020.js";
 
+import { withOperatorComments } from "./adapters/intake.js";
 import * as claude from "./claude.js";
 import { DATA_DIR, STATE_AGENT, type Agent, type SandboxSpec } from "./config.js";
 import type { Clock, CommandResult, StepCtx } from "./ctx.js";
@@ -328,8 +329,9 @@ export class AgentSandbox {
   }
 }
 
+/** The ticket the agents read: the source's current ticket, with the operator's comments the run holds. */
 export async function ticket(ctx: StepCtx, run: Run): Promise<Dict> {
-  const t = await ctx.intake.get(run.issue_ref);
+  const t = withOperatorComments(await ctx.intake.get(run.issue_ref), run.ticket);
   await ctx.db.updateRun(run.id, { ticket: t as unknown as Dict });
   return t as unknown as Dict;
 }

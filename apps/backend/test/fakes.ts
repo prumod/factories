@@ -532,11 +532,14 @@ export class MemDb implements Partial<Db> {
     return true;
   }
   /** As PgDb.transition: every move bumps state_seq, and any move but OPEN_PR drops the run's grades. */
-  async transition(id: string, state: string, _reason: string | null = null, _attempt: number | null = null, fields: RunFields = {}): Promise<void> {
+  async transition(id: string, state: string, _reason: string | null = null, _attempt: number | null = null, fields: RunFields = {}, fromSeq?: number): Promise<boolean> {
     const r = this.runs.get(id)!;
-    Object.assign(r, structuredClone(fields), { state, state_seq: r.state_seq + 1 });
-    if (state === "OPEN_PR") return;
-    for (const a of this.attachments.filter((x) => x.run_id === id)) Object.assign(a, { grade: null, violation_count: null, cited_lines: null, reason: null });
+    if (fromSeq !== undefined && r.state_seq !== fromSeq) return false;
+    Object.assign(r, structuredClone(fields), { state, state_seq: r.state_seq + 1, state_entered_at: new Date() });
+    if (state !== "OPEN_PR") {
+      for (const a of this.attachments.filter((x) => x.run_id === id)) Object.assign(a, { grade: null, violation_count: null, cited_lines: null, reason: null });
+    }
+    return true;
   }
 
   lastHeartbeat: Date | null = null;

@@ -21,7 +21,7 @@ import type { Agent, Config } from "./config.js";
 import type { Run } from "./db.js";
 import { isDir } from "./paths.js";
 
-/** What every event carries: the run and the whole loaded definition (definitions/<name>/). */
+/** What every event carries: the run and the whole loaded definition (definitions/<name>/). An event of no run (RunlessEvent) carries only the definition. */
 export interface EventBase {
   run: Run;
   /** factory.yaml settings (e.g. `protectedPaths`, `testCommand`, `targetRepo`, `limit("max_fix_attempts")`, `raw`), agents and automations. */
@@ -72,6 +72,10 @@ export interface EventData {
   "plan-approval": None;
   /** Issue comment: the pull request (`run.pr`) is open. */
   "pr-opened": None;
+  /** Issue comment: the operator answered the run's questions through the dashboard; the run resumes. */
+  "operator-answer": { answer: string };
+  /** Issue comment: the operator retries the run through the dashboard, with a note for the agents. */
+  "operator-retry": { note: string };
   /** Issue comment: the run stops and needs a person. */
   escalated: { reason: string };
   /** Issue comment: the run is rejected; no work on the issue. */
@@ -90,11 +94,21 @@ export interface EventData {
   "verify-prompt": { agent: Agent };
   /** The GRADE agent's prompt. The rules it grades are in its input files, not here. */
   "grade-prompt": { agent: Agent };
+  /**
+   * The dashboard chat model's system prompt. A chat belongs to no run: the payload has no `run`.
+   * One chat serves every factory the process runs (`factories`, in definition order); the
+   * definition with `chat: true` (or the only definition) writes its prompt.
+   */
+  "chat-prompt": { factories: readonly Config[] };
 }
 
 export type EventName = keyof EventData;
+/** Events that belong to no run. */
+export type RunlessEvent = "chat-prompt";
+/** Events about one run: Config.emit renders them. */
+export type RunEvent = Exclude<EventName, RunlessEvent>;
 /** What a handler of event N receives. */
-export type EventPayload<N extends EventName> = EventBase & EventData[N];
+export type EventPayload<N extends EventName> = (N extends RunlessEvent ? Omit<EventBase, "run"> : EventBase) & EventData[N];
 /** A handler returns the event's text as Markdown (JSX). */
 export type Handler<N extends EventName> = (payload: EventPayload<N>) => string;
 /** Registers the handler of one event; a definition file's default export receives it. */
@@ -103,6 +117,8 @@ export type On = <N extends EventName>(event: N, handler: Handler<N>) => void;
 export const EVENTS: readonly EventName[] = [
   "deliverable",
   "needs-info",
+  "operator-answer",
+  "operator-retry",
   "plan-approval",
   "pr-opened",
   "escalated",
@@ -114,6 +130,7 @@ export const EVENTS: readonly EventName[] = [
   "goal-round-prompt",
   "verify-prompt",
   "grade-prompt",
+  "chat-prompt",
 ];
 
 /** The definition directories that hold template files. */

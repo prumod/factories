@@ -53,9 +53,11 @@ COPY packages/api /app/packages/api
 COPY apps/backend/src /app/apps/backend/src
 COPY apps/browser/tsconfig.json apps/browser/vite.config.ts /app/apps/browser/
 COPY apps/browser/src /app/apps/browser/src
-RUN bun run build && rm -rf node_modules apps/*/node_modules packages/*/node_modules \
-    apps/browser/src apps/browser/dist/server \
- && bun install --frozen-lockfile --production && bun pm cache rm
+# Build apps/backend/dist/ and the dashboard's static files (apps/browser/dist/client/), then drop
+# the browser app's sources and server bundle. Keeping node_modules in the earlier cached layer
+# avoids overlayfs delete+reinstall whiteouts on every source change.
+RUN --mount=type=tmpfs,target=/tmp \
+    bun run build && rm -rf apps/browser/src apps/browser/dist/server
 COPY apps/backend/schemas /app/apps/backend/schemas
 COPY deploy/init.sh /app/deploy/init.sh
 # The factory definitions, one per subdirectory, from the build context named "definitions"

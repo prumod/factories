@@ -18,7 +18,7 @@ import type { Run } from "./db.js";
 import { codepointCompare, defaultDefinitionsDir, findCoreDir, globStar, isDir, isFile, repoRoot } from "./paths.js";
 import { render } from "./template.js";
 import { loadStakes, type Stake } from "./stakes.js";
-import { loadHandlers, type EventData, type EventName, type Handler } from "./templates.js";
+import { loadHandlers, type EventData, type EventName, type Handler, type RunEvent } from "./templates.js";
 
 export type Dict = Record<string, any>;
 
@@ -225,6 +225,12 @@ export class Config {
   files: string[] = [];
   /** Names of the environment variables that may enter a sandbox (policies/agent-permissions.yaml). */
   sandboxSecrets: string[] = [];
+  /**
+   * The deployment's environment (FACTORY_ENVIRONMENT), e.g. "staging"; null for production. Factories
+   * in different environments share the target repo, so each automation label `L` becomes `L@<environment>`
+   * outside production: an issue reaches only the factory whose environment its label names.
+   */
+  environment: string | null = null;
 
   constructor(
     readonly raw: Dict,
@@ -252,7 +258,9 @@ export class Config {
       const a = this.automations.get(name)!;
       for (const t of a.triggers) {
         if (t.provider === TRIGGER[0] && t.event === TRIGGER[1]) {
-          out.push({ name, filter: t.filter, instruction: a.instruction });
+          const env = this.environment;
+          const filter = env === null ? t.filter : { ...t.filter, labels: (t.filter.labels ?? []).map((l: string) => `${l}@${env}`) };
+          out.push({ name, filter, instruction: a.instruction });
           break;
         }
       }
@@ -262,10 +270,22 @@ export class Config {
   }
 
   /** Emit `event` for `run` with its data; returns the text its handler renders. */
-  emit<N extends EventName>(event: N, run: Run, data: EventData[N]): string {
+  emit<N extends RunEvent>(event: N, run: Run, data: EventData[N]): string {
     const handler = this.handlers.get(event);
     if (handler === undefined) throw new Error(`no handler for event "${event}"`);
     return render(() => handler({ run, factory: this, ...data }));
+  }
+
+  /** The dashboard chat model's system prompt for a chat over `factories`: the chat-prompt event, which belongs to no run. */
+  chatPrompt(factories: readonly Config[]): string {
+    const handler = this.handlers.get("chat-prompt");
+    if (handler === undefined) throw new Error(`no handler for event "chat-prompt"`);
+    return render(() => handler({ factory: this, factories }));
+  }
+
+  /** The model agents run on unless their agent.md names another: agentDefaults.model. */
+  get defaultModel(): string {
+    return req(req(this.raw, "agentDefaults"), "model");
   }
 
   /** The issue_assigned trigger of one automation: its filter, and its instruction for the foreman. */
@@ -341,6 +361,11 @@ export class Config {
 
   get waitForChecks(): boolean {
     return truthy(this.raw.wait_for_ci_checks ?? true);
+  }
+
+  /** True when this definition supplies the dashboard chat's model and system prompt. */
+  get chat(): boolean {
+    return this.raw.chat === true;
   }
 
   agentForState(state: string): Agent {
@@ -443,6 +468,7 @@ export function loadAll(dir: string = DEFINITIONS_DIR, coreDir: string = HOME): 
 export function load(root: string, coreDir: string = HOME): Config {
   const raw = loadYaml(read(join(root, "factory.yaml"))) as Dict;
   const cfg = new Config(raw, root, coreDir, computeVersion(root, coreDir));
+  cfg.environment = process.env.FACTORY_ENVIRONMENT || null;
   const defaults = raw.agentDefaults;
 
   const agentsDir = join(root, "agents");

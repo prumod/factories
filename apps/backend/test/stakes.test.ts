@@ -99,7 +99,9 @@ async function inMemory(files: Record<string, string>, scheduler?: Dict): Promis
       const r = w.mem.runs.get(id)!;
       return w.mem.addStep(r, { id: `${id}-s${r.state_seq}-t${tryNo}`, try: tryNo });
     },
-    fixAttemptAfterCi: (id) => w.ctx.db.transition(id, "IMPLEMENT", "fix attempt 1: CI failed", 2, { fix_attempts: 1, feedback: { source: "ci", checks: [] } }),
+    fixAttemptAfterCi: async (id) => {
+      await w.ctx.db.transition(id, "IMPLEMENT", "fix attempt 1: CI failed", 2, { fix_attempts: 1, feedback: { source: "ci", checks: [] } });
+    },
     unaided: async (id, ...stakes) => {
       w.mem.stakesAttached.add(id);
       for (const name of stakes) {
@@ -132,7 +134,9 @@ function onPostgres(w: World, db: PgDb, dir: string): Staked {
       const r = (await db.getRun(id))!;
       return db.createStep(r, config.STATE_AGENT[r.state]?.[1] ?? null, "m", tryNo);
     },
-    fixAttemptAfterCi: (id) => db.transition(id, "IMPLEMENT", "fix attempt 1: CI failed", 2, { fix_attempts: 1, feedback: { source: "ci", checks: [] } }),
+    fixAttemptAfterCi: async (id) => {
+      await db.transition(id, "IMPLEMENT", "fix attempt 1: CI failed", 2, { fix_attempts: 1, feedback: { source: "ci", checks: [] } });
+    },
     unaided: async (id, ...stakes) => {
       const at = new Date(w.clock.now());
       await db.q("UPDATE runs SET stakes_attached_at = $2 WHERE id = $1", id, at);
@@ -1114,6 +1118,10 @@ const sessionCookiePromise: Promise<string> = (async () => {
   return res.headers.get("set-cookie")!.split(";")[0]!;
 })();
 
+const refuse = async (): Promise<never> => {
+  throw new Error("no operator actions in these tests");
+};
+
 /** Query the dashboard HTTP API for the factory's active stakes and deleted-stake grade history. */
 async function stakesApi(s: Staked): Promise<StakeList> {
   const cookie = await sessionCookiePromise;
@@ -1132,7 +1140,7 @@ async function stakesApi(s: Staked): Promise<StakeList> {
       notifierConfigured: false,
       dataDir: s.w.ctx.dataDir!,
     },
-    s.w.ctx.db,
+    { db: s.w.ctx.db, actions: { answerRun: refuse, approveRun: refuse, retryRun: refuse } },
   );
   const res = await app.request(`/api/dashboard/factories/${s.w.run.factory}/stakes`, { headers: { Cookie: cookie } });
   expect(res.status).toBe(200);

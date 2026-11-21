@@ -21,7 +21,7 @@ services:
   # copies the agent tools bundle. Idempotent.
   init:
     build: *agent-build
-    image: factory:local
+    image: ${FACTORY_IMAGE:-factory:local}
     user: "0:0"
     entrypoint: ["/app/deploy/init.sh"]
     restart: "no"
@@ -77,7 +77,7 @@ services:
   # The orchestrator: intake, state machine, push broker, run records.
   factory:
     build: *agent-build
-    image: factory:local
+    image: ${FACTORY_IMAGE:-factory:local}
     restart: unless-stopped
     logging: *logging
     depends_on:
@@ -86,7 +86,9 @@ services:
     environment:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?set CLAUDE_CODE_OAUTH_TOKEN in deploy/.env}
       # Named volume with the agent tools bundle; every agent sandbox mounts it read-only.
-      FACTORY_TOOLS_VOLUME: factory-agent-tools
+      FACTORY_TOOLS_VOLUME: ${FACTORY_TOOLS_VOLUME:-factory-agent-tools}
+      # Unset in production. Elsewhere (e.g. staging), automation labels gain "@<environment>".
+      FACTORY_ENVIRONMENT: ${FACTORY_ENVIRONMENT:-}
       FACTORY_SLACK_WEBHOOK_URL: ${FACTORY_SLACK_WEBHOOK_URL:-}
       FACTORY_SECRETS_DIR: /run/factory-secrets
       FACTORY_DATA_DIR: /var/lib/factory
@@ -126,6 +128,7 @@ volumes:
   secrets:
   postgres-data:
   opensandbox-data:
-  # Fixed name: OpenSandbox mounts it into sandboxes by name (no underscore allowed).
+  # Fixed name: OpenSandbox mounts it into sandboxes by name (no underscore allowed). Another
+  # environment on the same host sets its own FACTORY_TOOLS_VOLUME.
   agent-tools:
-    name: factory-agent-tools
+    name: ${FACTORY_TOOLS_VOLUME:-factory-agent-tools}

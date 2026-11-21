@@ -7,12 +7,18 @@
     "dev": "vite dev",
     "build": "vite build",
     "typecheck": "bun run --cwd ../backend build && tsc -p tsconfig.json",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "e2e:live": "playwright test -c playwright.live.config.ts"
   },
   "devDependencies": {
+    "@ag-ui/client": "1.0.5",
+    "@assistant-ui/react": "0.15.37",
+    "@assistant-ui/react-ag-ui": "0.1.11",
+    "@assistant-ui/react-streamdown": "0.3.23",
     "@factory/api": "workspace:*",
     "@pierre/diffs": "1.6.4",
     "@playwright/test": "1.65.1",
+    "@streamdown/code": "2.0.1",
     "@tailwindcss/vite": "4.3.5",
     "@tanstack/react-query": "5.108.0",
     "@tanstack/react-router": "1.170.46",
