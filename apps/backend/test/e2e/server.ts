@@ -71,7 +71,7 @@ const dir = (name: string) => {
 const definition = dir("definition");
 cpSync(join(repoRoot(), "definitions", "factory-test"), definition, { recursive: true });
 const factoryYaml = join(definition, "factory.yaml");
-writeFileSync(factoryYaml, readFileSync(factoryYaml, "utf-8").replace(/^name: .*$/m, `name: ${FACTORY_NAME}`).replace(/^(\s+model): .*$/m, "$1: claude-e2e-default"));
+writeFileSync(factoryYaml, `${readFileSync(factoryYaml, "utf-8").replace(/^name: .*$/m, `name: ${FACTORY_NAME}`).replace(/^(\s+model): .*$/m, "$1: claude-e2e-default").trimEnd()}\nchat: true\n`);
 const reviewer = join(definition, "agents", "reviewer", "agent.md");
 writeFileSync(reviewer, readFileSync(reviewer, "utf-8").replace(/^model: .*$/m, "model: claude-e2e-review"));
 const first = join(definition, "automations", "issue-assigned", "automation.md");

@@ -81,8 +81,8 @@ export interface EventData {
   "verify-prompt": { agent: Agent };
   /**
    * The dashboard chat model's system prompt. A chat belongs to no run: the payload has no `run`.
-   * One chat serves every factory the process runs (`factories`, in definition order); the first
-   * factory's handler writes its prompt.
+   * One chat serves every factory the process runs (`factories`, in definition order); the
+   * definition with `chat: true` (or the only definition) writes its prompt.
    */
   "chat-prompt": { factories: readonly Config[] };
 }

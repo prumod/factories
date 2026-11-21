@@ -186,11 +186,11 @@ export function readTools(views: RunViews): McpSdkServerConfigWithInstance {
   });
 }
 
-/** What the chat agent runs with: from the first definition (model, prompt) and the deployment (the rest). */
+/** What the chat agent runs with: from the chat definition (model, prompt) and the deployment (the rest). */
 export interface ChatAgentSettings {
-  /** The first definition's agentDefaults model. */
+  /** The chat definition's agentDefaults model. */
   model: string;
-  /** The first definition's chat-prompt template, rendered for every factory. */
+  /** The chat definition's chat-prompt template, rendered for every factory. */
   systemPrompt: string;
   /** The subscription token (CLAUDE_CODE_OAUTH_TOKEN): the only credential Claude Code gets. */
   oauthToken: string;
@@ -303,18 +303,32 @@ export function chatAgent(settings: ChatAgentSettings, views: RunViews, bindings
 }
 
 /**
+ * The definition that supplies the dashboard chat's model and system prompt: the one with
+ * `chat: true` in factory.yaml, or the sole definition when only one is loaded.
+ */
+export function chatDefinition(cfgs: readonly Config[]): Config {
+  if (cfgs.length === 0) throw new Error("the chat needs at least one factory definition");
+  const chosen = cfgs.filter((c) => c.chat);
+  if (chosen.length > 1) {
+    throw new Error(`at most one definition may set chat: true (found: ${chosen.map((c) => c.name).join(", ")})`);
+  }
+  if (chosen.length === 1) return chosen[0]!;
+  if (cfgs.length === 1) return cfgs[0]!;
+  throw new Error(`several definitions are loaded (${cfgs.map((c) => c.name).join(", ")}); set chat: true in one factory.yaml`);
+}
+
+/**
  * The chat agent's settings from the definitions and the deployment, or the names of the missing ones.
- * One chat serves every factory; the first definition (definition order, as sandbox-exec defaults to
- * it) gives its model and writes its prompt.
+ * One chat serves every factory; the definition with `chat: true` (or the only definition) gives its
+ * model and writes its prompt.
  *   CLAUDE_CODE_OAUTH_TOKEN   the subscription token (required)
  *   `dataDir`                 FACTORY_DATA_DIR: the chat's CLAUDE_CONFIG_DIR is <dataDir>/chat/claude
  */
 export function chatFromDeployment(cfgs: readonly Config[], env: NodeJS.ProcessEnv, dataDir: string): ChatAgentSettings | { missing: string[] } {
-  const first = cfgs[0];
-  if (!first) throw new Error("the chat needs at least one factory definition");
+  const cfg = chatDefinition(cfgs);
   const oauthToken = env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
   if (!oauthToken) return { missing: ["CLAUDE_CODE_OAUTH_TOKEN"] };
-  return { model: first.defaultModel, systemPrompt: first.chatPrompt(cfgs), oauthToken, claudeConfigDir: join(dataDir, "chat", "claude") };
+  return { model: cfg.defaultModel, systemPrompt: cfg.chatPrompt(cfgs), oauthToken, claudeConfigDir: join(dataDir, "chat", "claude") };
 }
 
 /**
