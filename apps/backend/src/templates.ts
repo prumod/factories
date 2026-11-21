@@ -43,6 +43,12 @@ export interface DoneCheck {
   of: number;
 }
 
+/** The rule of an enforced attachment, as the run took it. */
+export interface EnforcedRule {
+  stake: string;
+  rule: string;
+}
+
 /** No data beyond EventBase. */
 type None = Record<string, never>;
 
@@ -69,8 +75,8 @@ export interface EventData {
   "triage-prompt": { agent: Agent };
   /** The PLAN agent's prompt. */
   "plan-prompt": { agent: Agent };
-  /** The IMPLEMENT agent's prompt. `verification` is the accepted TRIAGE outcome's (null when there is none). */
-  "implement-prompt": { agent: Agent; verification: Verification | null };
+  /** The IMPLEMENT agent's prompt. `verification` is the accepted TRIAGE outcome's (null when there is none); `enforced` holds the rules of the run's enforced attachments. */
+  "implement-prompt": { agent: Agent; verification: Verification | null; enforced: EnforcedRule[] };
   /** The prompt of a `claude -p --continue` round in IMPLEMENT: the verification command still fails. */
   "goal-round-prompt": { agent: Agent; check: DoneCheck };
   /** The VERIFY agent's prompt. */

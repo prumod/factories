@@ -16,7 +16,7 @@ const maxThree = { limit: () => 3 };
 const message = <N extends EventName>(event: N, fields: Partial<Run>, data: EventData[N], over: Record<string, unknown> = maxThree) =>
   render(() => cfg.handlers.get(event)!({ run: runWith(fields), factory: factory(over), ...data }));
 const prompt = (step: "triage" | "plan" | "implement" | "verify", fields: Partial<Run>, agentPrompt = "", over: Record<string, unknown> = maxThree) =>
-  message(`${step}-prompt`, fields, { agent: { prompt: agentPrompt } as Agent }, over);
+  message(`${step}-prompt`, fields, { agent: { prompt: agentPrompt } as Agent, enforced: [] }, over);
 
 const verifierFeedback = {
   source: "verifier",
@@ -48,14 +48,14 @@ describe("the goal loop's prompts", () => {
   const agent = { prompt: "" } as Agent;
 
   it("the implement prompt names the verification command as the done check", () => {
-    const out = message("implement-prompt", { fix_attempts: 0 }, { agent, verification: { run: "npm test -- csv" } });
+    const out = message("implement-prompt", { fix_attempts: 0 }, { agent, verification: { run: "npm test -- csv" }, enforced: [] });
     expect(out).toContain(
       "## Done check\n\nWhen you finish, the factory runs `npm test -- csv` in /workspace/repo. The step is done only when it exits 0.",
     );
   });
 
   it("the implement prompt has no done check when the verification is a criterion", () => {
-    expect(message("implement-prompt", { fix_attempts: 0 }, { agent, verification: "Click it." })).not.toContain("Done check");
+    expect(message("implement-prompt", { fix_attempts: 0 }, { agent, verification: "Click it.", enforced: [] })).not.toContain("Done check");
   });
 
   it("a --continue round gives the round, the command, its exit code and its output", () => {

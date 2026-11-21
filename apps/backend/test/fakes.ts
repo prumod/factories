@@ -11,7 +11,8 @@ import { dirname, join } from "node:path";
 import type { GitHubApi, Params } from "../src/adapters/github.js";
 import { markerKey } from "../src/adapters/intake.js";
 import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo } from "../src/ctx.js";
-import type { Db, Effect, Run, RunFields, Step, StepFields } from "../src/db.js";
+import type { Db, Effect, Run, RunFields, RunState, StakeAttachment, Step, StepFields } from "../src/db.js";
+import type { Stake } from "../src/stakes.js";
 
 type Dict = Record<string, any>;
 
@@ -401,6 +402,32 @@ export class MemDb implements Partial<Db> {
   }
   async recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void> {
     if (!this.effects.has(key)) this.effects.set(key, { key, run_id: runId, kind, value, at: new Date() });
+  }
+
+  async states(_runId: string): Promise<RunState[]> {
+    return [];
+  }
+  async effectsForRun(runId: string, kind: string | null = null): Promise<Effect[]> {
+    return [...this.effects.values()].filter((e) => e.run_id === runId && (kind === null || e.kind === kind));
+  }
+
+  /** Due time by "factory/stake". */
+  schedules = new Map<string, Date>();
+  stakesAttached = new Set<string>();
+  attachments: StakeAttachment[] = [];
+  async attachStakes(run: Pick<Run, "id" | "factory">, stakes: Pick<Stake, "name" | "rule" | "check">[], _ease: number, at: Date): Promise<StakeAttachment[]> {
+    if (this.stakesAttached.has(run.id)) return this.attachmentsForRun(run.id);
+    this.stakesAttached.add(run.id);
+    for (const s of stakes) {
+      const key = `${run.factory}/${s.name}`;
+      if (!this.schedules.has(key)) this.schedules.set(key, at);
+      if (this.schedules.get(key)! > at) continue;
+      this.attachments.push({ run_id: run.id, stake: s.name, kind: "enforced", rule: s.rule, stake_check: s.check, grade: null, violation_count: null, reason: null, attached_at: at });
+    }
+    return this.attachmentsForRun(run.id);
+  }
+  async attachmentsForRun(runId: string): Promise<StakeAttachment[]> {
+    return this.attachments.filter((a) => a.run_id === runId).sort((a, b) => (a.stake < b.stake ? -1 : 1)).map((a) => structuredClone(a));
   }
 
   lastHeartbeat: Date | null = null;

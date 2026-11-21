@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import pg from "pg";
 
+import type { Stake, StakeCheck } from "./stakes.js";
+
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY,
@@ -24,6 +26,7 @@ CREATE TABLE IF NOT EXISTS runs (
   pr JSONB NOT NULL DEFAULT '{}',
   automation TEXT,
   waiting_since TIMESTAMPTZ,
+  stakes_attached_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -78,6 +81,33 @@ CREATE TABLE IF NOT EXISTS heartbeat (
 CREATE TABLE IF NOT EXISTS downtime (
   started_at TIMESTAMPTZ NOT NULL,
   ended_at TIMESTAMPTZ NOT NULL
+);
+-- When the run took its stakes, on first entering IMPLEMENT. Set even when it took none: later steps of the run take no more.
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS stakes_attached_at TIMESTAMPTZ;
+-- One row per (factory, stake): where the stake stands in its schedule. A stake whose file is gone keeps its row.
+CREATE TABLE IF NOT EXISTS stake_schedules (
+  factory TEXT NOT NULL,
+  stake TEXT NOT NULL,
+  phase TEXT NOT NULL DEFAULT 'learning' CHECK (phase IN ('learning', 'review', 'relearning')),
+  step_index INTEGER NOT NULL DEFAULT 0,
+  gap_days DOUBLE PRECISION NOT NULL DEFAULT 0,
+  ease_percent DOUBLE PRECISION NOT NULL,
+  lapses INTEGER NOT NULL DEFAULT 0,
+  due_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (factory, stake)
+);
+-- One row per stake attached to a run. The rule and check are the file's text when the run took the stake.
+CREATE TABLE IF NOT EXISTS stake_attachments (
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  stake TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('enforced', 'unaided')),
+  rule TEXT NOT NULL,
+  stake_check JSONB NOT NULL,
+  grade TEXT CHECK (grade IN ('again', 'hard', 'good', 'easy')),
+  violation_count INTEGER,
+  reason TEXT,
+  attached_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (run_id, stake)
 );
 `;
 
@@ -155,6 +185,19 @@ export interface Effect {
   at: Date;
 }
 
+/** One stake attached to one run. `rule` and `stake_check` do not follow later edits of the stake file. */
+export interface StakeAttachment {
+  run_id: string;
+  stake: string;
+  kind: "enforced" | "unaided";
+  rule: string;
+  stake_check: StakeCheck;
+  grade: "again" | "hard" | "good" | "easy" | null;
+  violation_count: number | null;
+  reason: string | null;
+  attached_at: Date;
+}
+
 /** Columns update_run may set (db.py takes them as keyword arguments). */
 export type RunFields = Partial<Omit<Run, "id" | "factory" | "created_at" | "updated_at">>;
 export type StepFields = Partial<Omit<Step, "id" | "run_id">>;
@@ -188,6 +231,13 @@ export interface Db {
   effect(key: string): Promise<Effect | null>;
   recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void>;
   effectsForRun(runId: string, kind?: string | null): Promise<Effect[]>;
+  /**
+   * The first call for a run starts a schedule for each new stake and attaches every given stake that is due at `at`.
+   * Later calls for the run change nothing. Returns the run's attachments.
+   */
+  attachStakes(run: Pick<Run, "id" | "factory">, stakes: Pick<Stake, "name" | "rule" | "check">[], startingEasePercent: number, at: Date): Promise<StakeAttachment[]>;
+  /** The run's attachments, by stake name. */
+  attachmentsForRun(runId: string): Promise<StakeAttachment[]>;
   /** The engine is running at `at`. A gap of more than `gapS` seconds since the last heartbeat is stored as downtime. */
   heartbeat(at: Date, gapS: number): Promise<void>;
   /** Seconds of stored downtime between `from` and `to`. */
@@ -415,6 +465,48 @@ export class PgDb implements Db {
   effectsForRun(runId: string, kind: string | null = null): Promise<Effect[]> {
     if (kind) return this.q<Effect>("SELECT * FROM effects WHERE run_id = $1 AND kind = $2 ORDER BY at", runId, kind);
     return this.q<Effect>("SELECT * FROM effects WHERE run_id = $1 ORDER BY at", runId);
+  }
+
+  // ---- stakes ----
+
+  async attachStakes(run: Pick<Run, "id" | "factory">, stakes: Pick<Stake, "name" | "rule" | "check">[], startingEasePercent: number, at: Date): Promise<StakeAttachment[]> {
+    const c = await this.pool.connect();
+    try {
+      await c.query("BEGIN");
+      const first = await c.query("UPDATE runs SET stakes_attached_at = $2 WHERE id = $1 AND stakes_attached_at IS NULL RETURNING id", [run.id, at]);
+      if (first.rowCount === 1) {
+        const names = stakes.map((s) => s.name);
+        await c.query(
+          `INSERT INTO stake_schedules (factory, stake, ease_percent, due_at)
+           SELECT $1::text, name, $3::float8, $4::timestamptz FROM unnest($2::text[]) AS name
+           ON CONFLICT DO NOTHING`,
+          [run.factory, names, startingEasePercent, at],
+        );
+        const due = await c.query<{ stake: string }>(
+          "SELECT stake FROM stake_schedules WHERE factory = $1 AND stake = ANY($2::text[]) AND due_at <= $3",
+          [run.factory, names, at],
+        );
+        const dueNames = new Set(due.rows.map((r) => r.stake));
+        for (const s of stakes.filter((x) => dueNames.has(x.name))) {
+          await c.query(
+            `INSERT INTO stake_attachments (run_id, stake, kind, rule, stake_check, attached_at)
+             VALUES ($1, $2, 'enforced', $3, $4, $5)`,
+            [run.id, s.name, s.rule, j(s.check), at],
+          );
+        }
+      }
+      await c.query("COMMIT");
+    } catch (e) {
+      await c.query("ROLLBACK").catch(() => undefined);
+      throw e;
+    } finally {
+      c.release();
+    }
+    return this.attachmentsForRun(run.id);
+  }
+
+  attachmentsForRun(runId: string): Promise<StakeAttachment[]> {
+    return this.q<StakeAttachment>(`SELECT * FROM stake_attachments WHERE run_id = $1 ORDER BY stake COLLATE "C"`, runId);
   }
 
   // ---- downtime ----

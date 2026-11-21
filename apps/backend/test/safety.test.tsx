@@ -73,9 +73,9 @@ const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: [Config, Omit<EventD
   "triage-prompt": [[cfg, {}]],
   "plan-prompt": [[cfg, {}]],
   "implement-prompt": [
-    [cfg, { verification: { run: "npm test -- csv" } }],
-    [bare, { verification: "Click it." }],
-    [bare, { verification: null }],
+    [cfg, { verification: { run: "npm test -- csv" }, enforced: [{ stake: "no-any", rule: "Never use `any`." }, { stake: "docs", rule: "Document it.\n\nEvery function." }] }],
+    [bare, { verification: "Click it.", enforced: [] }],
+    [bare, { verification: null, enforced: [] }],
   ],
   "goal-round-prompt": [[cfg, { check }], [cfg, { check: { ...check, output: "" } }]],
   "verify-prompt": [[cfg, {}]],
