@@ -73,7 +73,13 @@
           "$ref": "#/$defs/model"
         },
         "effort": {
-          "enum": ["low", "medium", "high", "xhigh", "max"]
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
         },
         "runner": {
           "$ref": "#/$defs/runnerName"
@@ -218,6 +224,99 @@
         "email": {
           "type": "string",
           "pattern": "^[^@\\s]+@[^@\\s]+$"
+        }
+      }
+    },
+    "scheduler": {
+      "description": "Stake scheduling. A setting left out takes Anki's default.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "learning_steps_minutes": {
+          "description": "Minutes between the reviews of a new stake, in order.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "default": [
+            1,
+            10
+          ]
+        },
+        "graduating_interval_days": {
+          "description": "Days until the next review after the last learning step.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        },
+        "easy_interval_days": {
+          "description": "Days until the next review after an easy answer on a new stake.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 4
+        },
+        "starting_ease_percent": {
+          "description": "Ease a stake starts with, in percent.",
+          "type": "integer",
+          "minimum": 130,
+          "default": 250
+        },
+        "easy_bonus_percent": {
+          "description": "Extra interval multiplier for an easy answer, in percent.",
+          "type": "integer",
+          "minimum": 100,
+          "default": 130
+        },
+        "hard_interval_percent": {
+          "description": "Interval multiplier for a hard answer, in percent.",
+          "type": "integer",
+          "minimum": 100,
+          "default": 120
+        },
+        "interval_modifier_percent": {
+          "description": "Multiplier applied to every interval, in percent.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 100
+        },
+        "relearning_steps_minutes": {
+          "description": "Minutes between the reviews of a lapsed stake, in order.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "default": [
+            10
+          ]
+        },
+        "new_interval_percent": {
+          "description": "Share of the old interval a lapsed stake keeps, in percent.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "maximum": 100
+        },
+        "minimum_interval_days": {
+          "description": "Shortest interval after a lapse, in days.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        },
+        "stuck_threshold_lapses": {
+          "description": "Lapses after which a stake counts as stuck.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 8
+        },
+        "max_gap_days": {
+          "description": "Largest gap in days before a stake is ready to throw out.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 60
         }
       }
     }

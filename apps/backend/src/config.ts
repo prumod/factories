@@ -174,6 +174,38 @@ function req(raw: Dict, key: string): any {
   return raw[key];
 }
 
+/** Stake scheduler settings (`scheduler` in factory.yaml), every one resolved. */
+export interface SchedulerSettings {
+  learning_steps_minutes: number[];
+  graduating_interval_days: number;
+  easy_interval_days: number;
+  starting_ease_percent: number;
+  easy_bonus_percent: number;
+  hard_interval_percent: number;
+  interval_modifier_percent: number;
+  relearning_steps_minutes: number[];
+  new_interval_percent: number;
+  minimum_interval_days: number;
+  stuck_threshold_lapses: number;
+  max_gap_days: number;
+}
+
+/** Anki's defaults: what a setting takes when `scheduler` leaves it out. */
+export const SCHEDULER_DEFAULTS: Readonly<SchedulerSettings> = {
+  learning_steps_minutes: [1, 10],
+  graduating_interval_days: 1,
+  easy_interval_days: 4,
+  starting_ease_percent: 250,
+  easy_bonus_percent: 130,
+  hard_interval_percent: 120,
+  interval_modifier_percent: 100,
+  relearning_steps_minutes: [10],
+  new_interval_percent: 0,
+  minimum_interval_days: 1,
+  stuck_threshold_lapses: 8,
+  max_gap_days: 60,
+};
+
 export class Config {
   agents = new Map<string, Agent>();
   /** by name */
@@ -255,6 +287,11 @@ export class Config {
 
   get testCommand(): string | null {
     return this.raw.test_command ?? null;
+  }
+
+  /** The stake scheduler settings: the `scheduler` block over Anki's defaults. */
+  get scheduler(): SchedulerSettings {
+    return { ...structuredClone(SCHEDULER_DEFAULTS), ...(this.raw.scheduler ?? {}) };
   }
 
   get pollIntervalS(): number {
