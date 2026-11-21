@@ -25,5 +25,5 @@ jobs:
           git fetch origin main
           git checkout main
           git reset --hard "$TARGET_SHA"
-          docker compose -f deploy/docker-compose.yml up -d --build --wait
-          curl -fsS -o /dev/null http://127.0.0.1:8780/auth/login
+          docker compose -f deploy/docker-compose.yml up -d --build --wait --remove-orphans
+          curl -fsS -o /dev/null http://127.0.0.1:8780/

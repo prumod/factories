@@ -26,5 +26,5 @@ jobs:
           cd /home/tiago/Desktop/repos/factory-staging
           git fetch origin
           git checkout --detach "$TARGET_REF"
-          FACTORY_PUBLIC_URL=https://factory-staging.prumod.eu docker compose -f deploy/docker-compose.yml --env-file deploy/.env --env-file deploy/staging.env up -d --build --wait
-          curl -fsS -o /dev/null http://127.0.0.1:8782/auth/login
+          FACTORY_PUBLIC_URL=https://factory-staging.prumod.eu docker compose -f deploy/docker-compose.yml --env-file deploy/.env --env-file deploy/staging.env up -d --build --wait --remove-orphans
+          curl -fsS -o /dev/null http://127.0.0.1:8782/
