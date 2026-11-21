@@ -145,7 +145,7 @@ export interface StakeSummary {
   gapDays: number;
   easePercent: number;
   lapses: number;
-  /** ISO 8601: next due time, or null when not yet scheduled (or pending a stuck reset) and due on the next run. */
+  /** ISO 8601: next due time, or null when stuck (waits until edited) or not yet scheduled (due on the next run). */
   dueAt: string | null;
   /** Graded unaided attachments of this stake, newest first. */
   grades: StakeGradeHistoryEntry[];

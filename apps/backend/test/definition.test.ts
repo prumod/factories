@@ -321,9 +321,15 @@ describe("stake scheduler settings", () => {
     expect(validate(withScheduler(block)).returncode).toBe(0);
   });
 
+  test("test_validation_accepts_sub_100_hard_interval_and_empty_relearning_steps", () => {
+    const r = validate(withScheduler("scheduler:\n  hard_interval_percent: 80\n  relearning_steps_minutes: []"));
+    expect(r.returncode, r.stderr).toBe(0);
+  });
+
   test.each([
     ["easy_interval_days", "easy_interval_days: soon"],
     ["starting_ease_percent", "starting_ease_percent: 100"],
+    ["hard_interval_percent", "hard_interval_percent: 0"],
     ["learning_steps_minutes", "learning_steps_minutes: [1, 0]"],
     ["stuck_threshold_lapses", "stuck_threshold_lapses: 0"],
     ["max_gap_days", "max_gap_days: -1"],

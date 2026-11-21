@@ -101,8 +101,7 @@ beforeEach(async () => {
     recentSteps: async () => [],
     attachmentsForRun: async (id: string) => stored.attachments.filter((a) => a.run_id === id),
     stakeSchedules: async (factory: string) => stored.schedules.filter((s) => s.factory === factory),
-    stakeGradeHistory: async (factory: string, stake?: string) =>
-      stored.grades.filter((g) => (stake === undefined || g.stake === stake) && factory === "f"),
+    stakeGradeHistory: async (factory: string) => stored.grades.filter(() => factory === "f"),
   };
   server = await serveDashboard(settings, db, port, "127.0.0.1");
   stderr = [];
@@ -483,7 +482,7 @@ describe("stakes and run attachments", () => {
       ["b-review", "review", 12, 250, 0, "2026-04-10T10:00:00.000Z"],
       ["c-relearning", "relearning", 2, 230, 1, "2026-04-01T10:10:00.000Z"],
       ["d-suspended", "suspended", 7, 250, 0, "2026-04-08T10:00:00.000Z"],
-      ["e-stuck", "stuck", 1, 130, 8, "2026-04-01T10:10:00.000Z"],
+      ["e-stuck", "stuck", 1, 130, 8, null],
       ["f-ready", "ready_to_throw_out", 60, 265, 0, "2026-06-01T10:00:00.000Z"],
     ]);
     expect(body.stakes[0]).toMatchObject({ rule: "Rule with [REDACTED]", check: "Check without [REDACTED]" });
@@ -515,6 +514,19 @@ describe("stakes and run attachments", () => {
         ],
       },
     ]);
+  });
+
+  test("GET /api/dashboard/factories/:factory/stakes keeps a seeded stuck row with null content_hash as stuck with null dueAt", async () => {
+    const due = new Date("2026-04-01T10:10:00Z");
+    stored.stakes = new Map([["legacy-stuck", { name: "legacy-stuck", check: "No any.", suspended: false, rule: "Avoid any." }]]);
+    stored.schedules = [
+      { factory: "f", stake: "legacy-stuck", phase: "relearning", step_index: 0, gap_days: 60, ease_percent: 210, lapses: 8, due_at: due, reviewed_at: due, content_hash: null },
+    ];
+    const session = await sessionCookie();
+    const r = await get("/api/dashboard/factories/f/stakes", session);
+    expect(r.status).toBe(200);
+    const body = (await r.json()) as { stakes: Array<{ name: string; state: string; lapses: number; dueAt: string | null }> };
+    expect(body.stakes).toEqual([expect.objectContaining({ name: "legacy-stuck", state: "stuck", lapses: 8, dueAt: null })]);
   });
 
   test("GET /api/dashboard/runs/:id returns redacted attachments and their grades", async () => {

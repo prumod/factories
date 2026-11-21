@@ -7,6 +7,7 @@ import type { SchedulerSettings } from "./config.js";
 
 export type Phase = "learning" | "review" | "relearning";
 export type Grade = "again" | "hard" | "good" | "easy";
+export type AttachmentKind = "enforced" | "unaided";
 
 export interface Schedule {
   phase: Phase;
@@ -27,7 +28,7 @@ const MINIMUM_EASE_PERCENT = 130;
 const EASE_DELTA: Readonly<Record<Grade, number>> = { again: -20, hard: -15, good: 0, easy: 15 };
 
 /** The attachment a due stake gets: enforced while it is learning or relearning, unaided (an active recall) in review. */
-export function attachmentKind(phase: Phase): "enforced" | "unaided" {
+export function attachmentKind(phase: Phase): AttachmentKind {
   return phase === "review" ? "unaided" : "enforced";
 }
 

@@ -1,6 +1,7 @@
 /** Run records: the JSON that scripts/run-record.sh prints (schemas/run-record.schema.json). */
 
 import { runPhase } from "./engine.js";
+import type { AttachmentKind, Grade } from "./schedule.js";
 
 type Instant = Date | string | null;
 type Json = unknown;
@@ -51,8 +52,8 @@ export interface EffectRow {
 export interface AttachmentRow {
   run_id: string;
   stake: string;
-  kind: string;
-  grade: string | null;
+  kind: AttachmentKind;
+  grade: Grade | null;
   violation_count: number | null;
   cited_lines: { path: string; line: number }[] | null;
   reason: string | null;

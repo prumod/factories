@@ -12,9 +12,9 @@ import type { GitHubApi, Params } from "../src/adapters/github.js";
 import { markerKey } from "../src/adapters/intake.js";
 import type { SchedulerSettings } from "../src/config.js";
 import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo } from "../src/ctx.js";
-import type { Db, Effect, Run, RunFields, RunState, StakeAttachment, StakeGrade, StakeGradeEntry, StakeScheduleRow, Step, StepFields } from "../src/db.js";
+import type { AttachableStake, Db, Effect, Run, RunFields, RunState, StakeAttachment, StakeGrade, StakeGradeEntry, StakeScheduleRow, Step, StepFields } from "../src/db.js";
+import { codepointCompare } from "../src/paths.js";
 import { attachmentKind, type Schedule } from "../src/schedule.js";
-import { stakeContentHash, type Stake } from "../src/stakes.js";
 
 type Dict = Record<string, any>;
 
@@ -420,15 +420,15 @@ export class MemDb implements Partial<Db> {
   attachments: StakeAttachment[] = [];
   async attachStakes(
     run: Pick<Run, "id" | "factory">,
-    stakes: Pick<Stake, "name" | "rule" | "check">[],
+    stakes: AttachableStake[],
     scheduler: Pick<SchedulerSettings, "starting_ease_percent" | "stuck_threshold_lapses">,
     at: Date,
   ): Promise<StakeAttachment[]> {
     if (this.stakesAttached.has(run.id)) return this.attachmentsForRun(run.id);
     this.stakesAttached.add(run.id);
-    for (const s of stakes) {
+    for (const s of [...stakes].sort((a, b) => codepointCompare(a.name, b.name))) {
       const key = `${run.factory}/${s.name}`;
-      const hash = stakeContentHash(s);
+      const hash = s.content_hash;
       if (!this.schedules.has(key)) {
         this.schedules.set(key, {
           phase: "learning",
@@ -494,11 +494,10 @@ export class MemDb implements Partial<Db> {
     return out.sort((a, b) => (a.stake < b.stake ? -1 : a.stake > b.stake ? 1 : 0));
   }
 
-  async stakeGradeHistory(factory: string, stake?: string): Promise<StakeGradeEntry[]> {
+  async stakeGradeHistory(factory: string): Promise<StakeGradeEntry[]> {
     const out: StakeGradeEntry[] = [];
     for (const a of this.attachments) {
       if (a.grade === null) continue;
-      if (stake !== undefined && a.stake !== stake) continue;
       const r = this.runs.get(a.run_id);
       if (!r || r.factory !== factory) continue;
       out.push(

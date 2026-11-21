@@ -16,6 +16,7 @@ import { SANDBOX_HOME, SandboxError } from "./opensandbox.js";
 import { redactJson } from "./redact.js";
 import * as schedule from "./schedule.js";
 import { codepointCompare, isDir, isFile } from "./paths.js";
+import { redactStakeCheck, stakeContentHash } from "./stakes.js";
 import * as tamper from "./tamper.js";
 import { TarWriter } from "./tar.js";
 import type { Lapse } from "./templates.js";
@@ -370,7 +371,15 @@ const ROUND_MIN_S = 420;
 /** The run's attachments. The first IMPLEMENT step takes every due stake that is not suspended or stuck; later steps reuse them. */
 async function runAttachments(ctx: StepCtx, run: Run, step: Step): Promise<StakeAttachment[]> {
   await ensureCurrent(ctx, step);
-  const stakes = [...ctx.cfg.stakes.values()].filter((s) => !s.suspended);
+  const redact = (text: string) => ctx.redactor.text(text);
+  const stakes = [...ctx.cfg.stakes.values()]
+    .filter((s) => !s.suspended)
+    .map((s) => ({
+      name: s.name,
+      rule: redact(s.rule),
+      check: redactStakeCheck(s.check, redact),
+      content_hash: stakeContentHash(s),
+    }));
   return ctx.db.attachStakes(run, stakes, ctx.cfg.scheduler, new Date(clock(ctx).now()));
 }
 

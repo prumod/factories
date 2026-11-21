@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { STATE_AGENT } from "../../src/config.js";
 import { j, PgDb, type CitedLine } from "../../src/db.js";
+import type { AttachmentKind, Grade, Phase } from "../../src/schedule.js";
 import type { StakeCheck } from "../../src/stakes.js";
 import { recordPullRequest, recordPush } from "../../src/workspace-effects.js";
 
@@ -79,11 +80,11 @@ export interface SeedRun {
 /** One stake attached to a seeded run. */
 export interface SeedStakeAttachment {
   stake: string;
-  kind: "enforced" | "unaided";
+  kind: AttachmentKind;
   rule: string;
   check: StakeCheck;
   attachedAt: Date;
-  grade?: "again" | "hard" | "good" | "easy";
+  grade?: Grade;
   violationCount?: number;
   citedLines?: CitedLine[];
   reason?: string;
@@ -93,7 +94,7 @@ export interface SeedStakeAttachment {
 export interface SeedStakeSchedule {
   factory?: string;
   stake: string;
-  phase: "learning" | "review" | "relearning";
+  phase: Phase;
   stepIndex?: number;
   gapDays: number;
   easePercent: number;

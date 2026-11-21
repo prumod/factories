@@ -16,7 +16,7 @@ import { YAMLParseError } from "yaml";
 
 import { FRONT_MATTER, loadYaml, type Dict } from "./config.js";
 import { findCoreDir, globStar, isDir, isFile } from "./paths.js";
-import { STAKES_DIR, STAKE_SCHEMA } from "./stakes.js";
+import { readStakes, STAKE_SCHEMA } from "./stakes.js";
 import { loadHandlers, TEMPLATE_DIRS } from "./templates.js";
 
 // ajv-formats is CommonJS: under NodeNext its default import is the module object.
@@ -289,16 +289,10 @@ export class Checker {
 
   /** stakes/<name>.md: front matter against stake.schema.json, and a body. The directory is optional. */
   stakes(): void {
-    const dir = join(this.root, STAKES_DIR);
-    for (const file of listDir(dir).sort()) {
-      const path = join(dir, file);
-      if (!file.endsWith(".md")) {
-        this.err(path, `not a stake: ${STAKES_DIR}/ holds only .md files`);
-        continue;
-      }
-      const [front] = this.frontMatter(path);
-      if (front !== null) this.check(path, front, STAKE_SCHEMA);
-    }
+    const { checked, ok, errors } = readStakes(this.root, CORE);
+    this.checked += checked.length;
+    for (const rel of ok) this.out(`ok ${rel} (${STAKE_SCHEMA})`);
+    this.errors.push(...errors);
   }
 
   /** messages/ and prompts/: every file compiles and registers known events, and every event has exactly one handler. */
