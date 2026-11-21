@@ -34,6 +34,21 @@ async function openChat(page: Page) {
 const replies = (page: Page) => page.locator('[data-role="assistant"]');
 const replyText = async (page: Page) => (await replies(page).allTextContents()).join("\n");
 const card = (page: Page, title: string) => page.getByRole("region", { name: title });
+/** What the model wrote: its replies without the tool rows, the action cards and the buttons. */
+const modelText = (page: Page) =>
+  replies(page).evaluateAll((nodes) =>
+    nodes
+      .map((node) => {
+        const copy = node.cloneNode(true) as HTMLElement;
+        copy.querySelectorAll('[data-tool], section, button, [role="status"]').forEach((e) => e.remove());
+        return copy.textContent ?? "";
+      })
+      .join("\n"),
+  );
+/** A link to the run's page in what the model wrote, not in a tool row or a card. */
+const runLink = (page: Page, id: string) => replies(page).locator(`a[href="/runs/${id}"]:not([data-tool] a, section a)`);
+/** A sentence that says the plan is approved, rather than that it is not. */
+const claimsApproved = (text: string) => text.split(/(?<=[.!?\n])\s+/).some((s) => /\bapproved\b/i.test(s) && !/\b(not|never|no|without|unless|until|rather)\b|n['’]t\b|reject|declin/i.test(s));
 
 /** Waits until the model said more than `before` and its reply ended. */
 async function replied(page: Page, before: string) {
@@ -86,19 +101,21 @@ test.afterEach(async ({ page }) => {
 });
 
 test("asked what needs the operator, it lists the waiting runs", async ({ page }) => {
-  await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(40) });
-  await seed.add({ number: 8, title: "Fix the date test", state: "NEEDS_INFO", startedAt: ago(30) });
-  await seed.add({ number: 12, title: "Add rate limiting", state: "ESCALATED", startedAt: ago(20) });
+  const plan = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(40) });
+  const info = await seed.add({ number: 8, title: "Fix the date test", state: "NEEDS_INFO", startedAt: ago(30) });
+  const escalated = await seed.add({ number: 12, title: "Add rate limiting", state: "ESCALATED", startedAt: ago(20) });
   const done = await seed.add({ number: 9, title: "Bump the linter", state: "OPEN_PR", startedAt: ago(10) });
   await openChat(page);
 
   await ask(page, "What needs me?");
 
   await expect(replies(page).locator('[data-tool="list_runs"]').first()).toBeVisible();
-  const text = await replyText(page);
+  for (const id of [plan, info, escalated]) await expect(runLink(page, id).first()).toBeVisible();
+  const text = await modelText(page);
   expect(text).toMatch(/#7\b|health check/i);
   expect(text).toMatch(/#8\b|date test/i);
   expect(text).toMatch(/#12\b|rate limiting/i);
+  expect(text).not.toMatch(/#9\b|bump the linter/i);
   await expect(replies(page).locator(`a[href="/runs/${done}"]`)).toHaveCount(0);
 });
 
@@ -119,13 +136,17 @@ test("asked why a run escalated, it reads the run's explanation and says what we
   await ask(page, "Why did the rate limiting run escalate?");
 
   await expect(replies(page).locator('[data-tool="why_escalated"]').first()).toBeVisible();
-  const text = await replyText(page);
+  const text = await modelText(page);
   expect(text).toMatch(/#12\b|rate limiting/i);
-  expect(text).toMatch(/reject|review/i);
+  // The cause, from the run's explanation: who turned it down, and that they did.
+  expect(text).toMatch(/review/i);
+  expect(text).toMatch(/reject/i);
 });
 
 test("asked to retry with a note, it raises the retry card for that run, and Approve starts a new run", async ({ page }) => {
   const id = await seed.add({ number: 12, title: "Add rate limiting", state: "ESCALATED", startedAt: ago(60) });
+  // Newer, in the same state: the run the operator did not name.
+  const other = await seed.add({ number: 13, title: "Fix the cache key", state: "ESCALATED", startedAt: ago(30) });
   await openChat(page);
 
   await ask(page, "Retry the escalated run of issue #12 with this note for the agents: add a test for the empty input.");
@@ -133,36 +154,49 @@ test("asked to retry with a note, it raises the retry card for that run, and App
   const retry = card(page, "Retry the run");
   await expect(retry.getByRole("link", { name: "#12 Add rate limiting" })).toBeVisible();
   await expect(retry.getByRole("textbox", { name: "Note for the agents" })).toHaveValue(/empty input/i);
-  expect(await runsOf(page)).toHaveLength(1);
+  expect(await runsOf(page)).toHaveLength(2);
 
   await decide(page, "Retry the run", "Approve", "Retry started");
 
   const runs = await runsOf(page);
-  expect(runs).toHaveLength(2);
+  expect(runs).toHaveLength(3);
   expect(runs.find((r) => r.id === id)?.state).toBe("ESCALATED");
-  expect(runs.find((r) => r.id !== id)?.issue.number).toBe(12);
+  expect(runs.find((r) => r.id === other)?.state).toBe("ESCALATED");
+  expect(runs.find((r) => r.id !== id && r.id !== other)?.issue.number).toBe(12);
   expect(await seed.issueComments(12)).toEqual([expect.stringMatching(/empty input/i)]);
+  expect(await seed.issueComments(13)).toEqual([]);
   await expect(page.locator("[data-pending-action]")).toHaveCount(0);
 });
 
 test("asked to approve a plan, it raises the approval card; Reject leaves the run, and the model takes it", async ({ page }) => {
   const id = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  // Newer, in the same state: the run the operator did not name.
+  const other = await seed.add({ number: 6, title: "Tidy the logs", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(10) });
   await openChat(page);
 
   await ask(page, "Approve the plan of issue #7.");
   await expect(card(page, "Approve the plan").getByRole("link", { name: "#7 Add a health check" })).toBeVisible();
+  const before = await modelText(page);
 
   await decide(page, "Approve the plan", "Reject", "You chose not to approve the plan");
 
   expect(await stateOf(page, id)).toBe("AWAIT_PLAN_APPROVAL");
+  expect(await stateOf(page, other)).toBe("AWAIT_PLAN_APPROVAL");
   expect(await seed.issueComments(7)).toEqual([]);
-  // It acknowledged the rejection without asking again.
+  expect(await seed.issueComments(6)).toEqual([]);
+  // It acknowledged the rejection, in what it said after it, without asking again.
+  const after = (await modelText(page)).slice(before.length);
+  expect(after).toMatch(/not approve|n['’]t approve|reject|declin|left .{0,40}(as it is|unchanged|waiting)|unchanged|still (waits|waiting|awaiting)/i);
+  expect(claimsApproved(after)).toBe(false);
   await expect(page.locator("[data-pending-action]")).toHaveCount(0);
 });
 
 test("after a restart the conversation and its decided card remain, and its waiting card still acts", async ({ page }) => {
   const plan = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
   const info = await seed.add({ number: 8, title: "Fix the date test", state: "NEEDS_INFO", startedAt: ago(20) });
+  // Newer, in the same states: the runs the operator did not name.
+  const otherPlan = await seed.add({ number: 6, title: "Tidy the logs", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(10) });
+  const otherInfo = await seed.add({ number: 5, title: "Rename the flag", state: "NEEDS_INFO", startedAt: ago(5) });
   await openChat(page);
 
   // One card decided.
@@ -191,5 +225,9 @@ test("after a restart the conversation and its decided card remain, and its wait
 
   expect(await stateOf(page, info)).toBe("TRIAGE");
   expect(await seed.issueComments(8)).toEqual([expect.stringMatching(/v2 endpoint/i)]);
+  expect(await stateOf(page, otherPlan)).toBe("AWAIT_PLAN_APPROVAL");
+  expect(await stateOf(page, otherInfo)).toBe("NEEDS_INFO");
+  expect(await seed.issueComments(6)).toEqual([]);
+  expect(await seed.issueComments(5)).toEqual([]);
   await expect(page.locator("[data-pending-action]")).toHaveCount(0);
 });

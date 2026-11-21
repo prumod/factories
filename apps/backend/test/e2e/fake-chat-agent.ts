@@ -12,7 +12,8 @@
  *   "approve"           approve_run for the newest AWAIT_PLAN_APPROVAL run
  *   "answer"            answer_run for the newest NEEDS_INFO run, with the text after "answer:"
  *   "retry"             retry_run for the newest ESCALATED or REJECTED run, with a note
- *                       (several of these: one call each, in this order, in one reply)
+ *                       (several of these: one call each, in this order, in one reply;
+ *                       a "#N" in the message picks that issue's run over the newest)
  *   "resume fails"      with an action word: the reply that resumes once its calls are decided
  *                       fails, as when the stored Claude session cannot be resumed
  *   anything else       a short reply
@@ -155,7 +156,12 @@ export function fakeChatAgent(views: RunViews, agentId: string): AbstractAgent {
         };
         const read = (tool: ReadToolName, args: Record<string, unknown>, result: unknown) => call(`${READ_TOOL_PREFIX}${tool}`, args, result);
         const act = (tool: ActionToolName, args: ActionToolArgs) => call(tool, { ...args });
-        const newest = async (states: string[]) => (await views.runs()).find((r) => states.includes(r.state));
+        /** The run in `states` the operator named ("#12"), else the newest one. */
+        const newest = async (states: string[]) => {
+          const runs = (await views.runs()).filter((r) => states.includes(r.state));
+          const named = /#(\d+)/.exec(text(input.messages.findLast((m) => m.role === "user")))?.[1];
+          return runs.find((r) => String(r.issue.number) === named) ?? runs[0];
+        };
         const page = (id: string) => `/runs/${id}`;
         /** The run an action is for, read first as the real model does; null when no run is in `states`. */
         const target = async (states: string[]): Promise<RunSummary | null> => {
