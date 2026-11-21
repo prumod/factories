@@ -23,11 +23,11 @@ import { loadHandlers, TEMPLATE_DIRS } from "./templates.js";
 const addFormats = (addFormatsModule as unknown as { default: FormatsPlugin }).default;
 const CORE = findCoreDir();
 // The engine runs exactly one FOREMAN (TRIAGE, and PLAN when there is no SPEC agent),
-// IMPLEMENT and REVIEW agent, and at most one SPEC agent (PLAN).
-const REQUIRED_AGENT_TYPES = ["FOREMAN", "IMPLEMENT", "REVIEW"];
+// IMPLEMENT, REVIEW and GRADER agent, and at most one SPEC agent (PLAN).
+const REQUIRED_AGENT_TYPES = ["FOREMAN", "IMPLEMENT", "REVIEW", "GRADER"];
 const OPTIONAL_AGENT_TYPES = ["SPEC"];
 // Each engine step follows the repo-wide skill of the same name.
-const STEP_SKILLS = ["triage", "plan", "implement", "verify"];
+const STEP_SKILLS = ["triage", "plan", "implement", "verify", "grade"];
 
 /** Python's str() of a value that may be None. */
 function py(v: unknown): string {

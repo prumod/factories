@@ -23,7 +23,7 @@ test("the Agents list shows the foreman first, then the step agents, each with i
   await open(page, "/factories/e2e-factory/agents", "Agents");
 
   const items = page.getByRole("list", { name: "Agents" }).getByRole("listitem");
-  await expect(items).toHaveCount(3);
+  await expect(items).toHaveCount(4);
   await expect(items.nth(0)).toContainText("foreman");
   await expect(items.nth(0)).toContainText("Checks assigned issues for scope");
   await expect(items.nth(0)).toContainText("FOREMAN");
@@ -36,6 +36,9 @@ test("the Agents list shows the foreman first, then the step agents, each with i
   await expect(items.nth(2)).toContainText("reviewer");
   await expect(items.nth(2)).toContainText("REVIEW");
   await expect(items.nth(2)).toContainText("VERIFY");
+  await expect(items.nth(3)).toContainText("grader");
+  await expect(items.nth(3)).toContainText("GRADER");
+  await expect(items.nth(3)).toContainText("GRADE");
 
   const link = page.getByRole("link", { name: /implementer/ });
   await expect(link).not.toHaveAttribute("aria-disabled");
@@ -89,13 +92,13 @@ test("an agent page shows model, effort, runner, skills, MCP servers and secret 
 
   // The agent's own skill replaces the repo-wide skill of its name.
   const skills = field("Skills").getByRole("listitem");
-  await expect(skills).toHaveCount(5);
+  await expect(skills).toHaveCount(6);
   await expect(skills.filter({ hasText: "local-check" })).toContainText("Only the implementer has this skill.");
   await expect(skills.filter({ has: page.getByText("plan", { exact: true }) })).toHaveCount(1);
   await expect(skills.filter({ has: page.getByText("plan", { exact: true }) })).toContainText("The implementer's own plan skill.");
   await expect(skills.filter({ has: page.getByText("plan", { exact: true }) })).toContainText("this agent only");
   await expect(field("Skills")).not.toContainText("Turn an accepted ticket into a short implementation plan");
-  for (const skill of ["triage", "implement", "verify"]) await expect(skills.filter({ has: page.getByText(skill, { exact: true }) })).toHaveCount(1);
+  for (const skill of ["triage", "implement", "verify", "grade"]) await expect(skills.filter({ has: page.getByText(skill, { exact: true }) })).toHaveCount(1);
 
   // The reviewer sets its own model, and uses the repo-wide plan skill.
   await page.goto("/factories/e2e-factory/agents/reviewer");

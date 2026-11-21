@@ -4,7 +4,7 @@ import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, CLIENT_SECRET, GITHUB_APP, LEAKED_TOKEN, SECRET_VALUE, SESSION_SECRET, SLACK_WEBHOOK } from "./world";
 
 // The fixture definition's agents, a repo-wide skill, an agent-local skill and both automations carry a token (apps/backend/test/e2e/server.ts).
-const AGENTS = ["foreman", "implementer", "reviewer"];
+const AGENTS = ["foreman", "grader", "implementer", "reviewer"];
 
 async function signIn(page: Page) {
   await page.goto("/factories/e2e-factory/agents");

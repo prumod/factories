@@ -105,10 +105,12 @@ CREATE TABLE IF NOT EXISTS stake_attachments (
   stake_check JSONB NOT NULL,
   grade TEXT CHECK (grade IN ('again', 'hard', 'good', 'easy')),
   violation_count INTEGER,
+  cited_lines JSONB,
   reason TEXT,
   attached_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (run_id, stake)
 );
+ALTER TABLE stake_attachments ADD COLUMN IF NOT EXISTS cited_lines JSONB;
 `;
 
 export const RUN_JSON: readonly string[] = ["ticket", "plan", "verdict", "verdict_history", "feedback", "pr"];
@@ -194,8 +196,24 @@ export interface StakeAttachment {
   stake_check: StakeCheck;
   grade: "again" | "hard" | "good" | "easy" | null;
   violation_count: number | null;
+  cited_lines: CitedLine[] | null;
   reason: string | null;
   attached_at: Date;
+}
+
+/** One line of the run's head commit that breaks a rule. */
+export interface CitedLine {
+  path: string;
+  line: number;
+}
+
+/** The grader's result for one unaided attachment. */
+export interface StakeGrade {
+  stake: string;
+  grade: "again" | "hard" | "good" | "easy";
+  violation_count: number;
+  cited_lines: CitedLine[];
+  reason: string;
 }
 
 /** Columns update_run may set (db.py takes them as keyword arguments). */
@@ -238,6 +256,8 @@ export interface Db {
   attachStakes(run: Pick<Run, "id" | "factory">, stakes: Pick<Stake, "name" | "rule" | "check">[], startingEasePercent: number, at: Date): Promise<StakeAttachment[]>;
   /** The run's attachments, by stake name. */
   attachmentsForRun(runId: string): Promise<StakeAttachment[]>;
+  /** Store the grades on the run's attachments, if the run is still in this GRADE state. False when it has moved on, and nothing is stored. */
+  recordGrades(run: Pick<Run, "id" | "state_seq">, grades: StakeGrade[]): Promise<boolean>;
   /** The engine is running at `at`. A gap of more than `gapS` seconds since the last heartbeat is stored as downtime. */
   heartbeat(at: Date, gapS: number): Promise<void>;
   /** Seconds of stored downtime between `from` and `to`. */
@@ -380,6 +400,10 @@ export class PgDb implements Db {
       await this.updateRunOn(c, runId, { state, state_entered_at: t, ...fields });
       await c.query("UPDATE runs SET state_seq = state_seq + 1 WHERE id = $1", [runId]);
       await c.query("INSERT INTO run_states (run_id, state, at, reason, attempt) VALUES ($1, $2, $3, $4, $5)", [runId, state, t, reason, attempt]);
+      // A grade holds for the commit that goes to the PR. Any other move drops it: a fix attempt is graded again, and an escalated or rejected run has none.
+      if (state !== "OPEN_PR") {
+        await c.query("UPDATE stake_attachments SET grade = NULL, violation_count = NULL, cited_lines = NULL, reason = NULL WHERE run_id = $1 AND grade IS NOT NULL", [runId]);
+      }
       await c.query("COMMIT");
     } catch (e) {
       await c.query("ROLLBACK").catch(() => undefined);
@@ -507,6 +531,30 @@ export class PgDb implements Db {
 
   attachmentsForRun(runId: string): Promise<StakeAttachment[]> {
     return this.q<StakeAttachment>(`SELECT * FROM stake_attachments WHERE run_id = $1 ORDER BY stake COLLATE "C"`, runId);
+  }
+
+  async recordGrades(run: Pick<Run, "id" | "state_seq">, grades: StakeGrade[]): Promise<boolean> {
+    const c = await this.pool.connect();
+    try {
+      await c.query("BEGIN");
+      // The row lock orders this against transition(), which drops grades when the run leaves.
+      const current = await c.query("SELECT 1 FROM runs WHERE id = $1 AND state = 'GRADE' AND state_seq = $2 FOR UPDATE", [run.id, run.state_seq]);
+      if (current.rowCount === 1) {
+        for (const g of grades) {
+          await c.query(
+            "UPDATE stake_attachments SET grade = $3, violation_count = $4, cited_lines = $5, reason = $6 WHERE run_id = $1 AND stake = $2 AND kind = 'unaided'",
+            [run.id, g.stake, g.grade, g.violation_count, j(g.cited_lines), g.reason],
+          );
+        }
+      }
+      await c.query("COMMIT");
+      return current.rowCount === 1;
+    } catch (e) {
+      await c.query("ROLLBACK").catch(() => undefined);
+      throw e;
+    } finally {
+      c.release();
+    }
   }
 
   // ---- downtime ----

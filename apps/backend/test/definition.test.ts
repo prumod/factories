@@ -33,7 +33,7 @@ describe("definition", () => {
     const cfg = config.load(DEF);
     const byState: Record<string, string> = {};
     for (const s of Object.keys(config.STATE_AGENT)) byState[s] = cfg.agentForState(s).agentType;
-    expect(byState).toEqual({ TRIAGE: "FOREMAN", PLAN: "FOREMAN", IMPLEMENT: "IMPLEMENT", VERIFY: "REVIEW" });
+    expect(byState).toEqual({ TRIAGE: "FOREMAN", PLAN: "FOREMAN", IMPLEMENT: "IMPLEMENT", VERIFY: "REVIEW", GRADE: "GRADER" });
     expect(cfg.agentForState("VERIFY").model).not.toBe(cfg.agentForState("IMPLEMENT").model);
     expect(cfg.agentForRole("coder")!.agentType).toBe("IMPLEMENT");
     expect(cfg.agentForRole("verifier")!.agentType).toBe("REVIEW");
@@ -279,7 +279,7 @@ describe("templates", () => {
     expect([...EVENTS].sort()).toEqual(
       [
         "deliverable", "escalated", "needs-info", "plan-approval", "pr-body", "pr-opened", "rejected",
-        "triage-prompt", "plan-prompt", "implement-prompt", "goal-round-prompt", "verify-prompt",
+        "triage-prompt", "plan-prompt", "implement-prompt", "goal-round-prompt", "verify-prompt", "grade-prompt",
       ].sort(),
     );
   });

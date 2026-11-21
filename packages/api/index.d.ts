@@ -234,7 +234,7 @@ export interface AgentSummary {
   description: string;
   /** FOREMAN, SPEC, IMPLEMENT, REVIEW... */
   agentType: string;
-  /** The states whose step this agent runs (TRIAGE, PLAN, IMPLEMENT, VERIFY), in pipeline order. */
+  /** The states whose step this agent runs (TRIAGE, PLAN, IMPLEMENT, VERIFY, GRADE), in pipeline order. */
   steps: string[];
 }
 
@@ -255,7 +255,7 @@ export interface AgentRecentTry {
   id: string;
   runId: string;
   issue: { number: number; title: string };
-  /** The state of the step: TRIAGE, PLAN, IMPLEMENT or VERIFY. */
+  /** The state of the step: TRIAGE, PLAN, IMPLEMENT, VERIFY or GRADE. */
   state: string;
   try: number;
   model: string | null;

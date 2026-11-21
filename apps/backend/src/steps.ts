@@ -9,7 +9,7 @@ import { Ajv2020, type ErrorObject, type ValidateFunction } from "ajv/dist/2020.
 import * as claude from "./claude.js";
 import { DATA_DIR, STATE_AGENT, type Agent, type SandboxSpec } from "./config.js";
 import type { Clock, CommandResult, StepCtx } from "./ctx.js";
-import { now, type Run, type StakeAttachment, type Step } from "./db.js";
+import { now, type Run, type StakeAttachment, type StakeGrade, type Step } from "./db.js";
 import { GitError, issueBranch, PolicyError, Workspace } from "./gitops.js";
 import { getLogger } from "./log.js";
 import { SANDBOX_HOME, SandboxError } from "./opensandbox.js";
@@ -17,6 +17,7 @@ import { redactJson } from "./redact.js";
 import { codepointCompare, isDir, isFile } from "./paths.js";
 import * as tamper from "./tamper.js";
 import { TarWriter } from "./tar.js";
+import type { Lapse } from "./templates.js";
 import { recordPullRequest, recordPush } from "./workspace-effects.js";
 
 const log = getLogger("factory.steps");
@@ -230,6 +231,33 @@ export class AgentSandbox {
         throw new StepFailure(`runner ${this.agent.runner} setup command failed (${r.exitCode}): ${tail(r.stderr, 400)}`);
       }
     }
+  }
+
+  /**
+   * Write files into /workspace/.factory after commands of the repo have run in the sandbox. Removes first what
+   * those commands may have left at these paths or as a result file, so the agent reads only the factory's inputs.
+   */
+  async putInputs(files: Record<string, string>): Promise<void> {
+    const paths = Object.keys(files).map((name) => `/workspace/.factory/${name}`);
+    const r = await this.sh(`rm -rf ${[...paths, claude.RESULT_FILE].join(" ")}`);
+    if (r.exitCode !== 0) throw new StepFailure(`could not clear the sandbox inputs: ${tail(r.stderr, 400)}`);
+    for (const [name, text] of Object.entries(files)) await this.ctx.sandboxes.upload(this.sid!, `/workspace/.factory/${name}`, Buffer.from(text));
+  }
+
+  /** Put /workspace/repo back at `sha`, without what a command changed or added (ignored files such as dependencies stay). */
+  async restoreRepo(sha: string): Promise<void> {
+    const r = await this.sh(`cd /workspace/repo && git checkout --quiet --force --detach ${sha} && git clean -fdq`);
+    if (r.exitCode !== 0) throw new StepFailure(`could not restore the checkout to ${sha}: ${tail(r.stderr, 400)}`);
+  }
+
+  /** Run a stake's command check at `sha`. Returns its exit code and redacted output; the raw output does not stay in the sandbox. */
+  async stakeCheck(command: string, sha: string, index: number): Promise<{ exitCode: number; output: string }> {
+    await this.restoreRepo(sha);
+    const path = `/workspace/.factory/evidence/stake-check-${index}.txt`;
+    const r = await this.sh(`cd /workspace/repo && (${command}) > ${path} 2>&1`, null, 900);
+    const output = this.ctx.redactor.text(((await this.fetch(path)) ?? Buffer.alloc(0)).toString("utf-8"));
+    await this.sh(`rm -f ${path}`);
+    return { exitCode: r.exitCode, output };
   }
 
   /** Seconds left of the step's state timeout. */
@@ -497,13 +525,93 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   return verdict;
 }
 
+/** The redacted transcript of the IMPLEMENT step that produced the run's head. */
+function implementTranscript(steps: Step[]): string {
+  const implement = steps.filter((s) => s.state === "IMPLEMENT" && s.status === "succeeded").at(-1);
+  const path = implement?.transcripts?.find((p) => p.endsWith(".jsonl"));
+  if (!path || !isFile(path)) throw new StepFailure("GRADE: the run has no IMPLEMENT transcript");
+  return readFileSync(path, "utf-8");
+}
+
+/** What the factory saw when it ran a stake's command check. */
+interface StakeCommand {
+  exit_code: number;
+  output: string;
+}
+
+/** Check the grader's result against the run's unaided attachments: exactly one result each. */
+function gradesFor(result: Dict, unaided: StakeAttachment[], commands: Map<string, StakeCommand>): StakeGrade[] {
+  const grades = result.grades as StakeGrade[];
+  const names = unaided.map((a) => a.stake).sort(codepointCompare);
+  const given = grades.map((g) => g.stake).sort(codepointCompare);
+  if (given.length !== names.length || given.some((g, i) => g !== names[i])) {
+    throw new StepFailure(`grade: expected one result each for ${names.join(", ")}; got ${given.join(", ")}`);
+  }
+  return grades.map((g) => {
+    const command = commands.get(g.stake);
+    if (command === undefined) {
+      if (g.grade === "again" && g.cited_lines.length === 0) throw new StepFailure(`grade: ${g.stake}: a criterion violation needs cited lines`);
+      return g;
+    }
+    // The factory's exit code decides a command check, in both directions.
+    if (command.exit_code === 0) {
+      if (g.grade === "again") throw new StepFailure(`grade: ${g.stake}: the command check passed, so its grade cannot be again`);
+      return g;
+    }
+    if (g.grade === "again") return g;
+    return { ...g, grade: "again", violation_count: 1, cited_lines: [], reason: `The command check exited ${command.exit_code}.` };
+  });
+}
+
+/** GRADE: grade the run's unaided attachments against its change. The grades go on the attachments. */
+export async function doGrade(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
+  const unaided = (await ctx.db.attachmentsForRun(run.id)).filter((a) => a.kind === "unaided");
+  if (unaided.length === 0) throw new StepFailure("GRADE: the run has no unaided attachment");
+  const ws = workspace(ctx, run);
+  const head = run.head_sha!;
+  await ws.checkout(head);
+  const base = await ws.mergeBase(head);
+  const diff = ctx.redactor.text(await ws.diff(base, head));
+  const transcript = implementTranscript(await ctx.db.stepsForRun(run.id));
+  const evidenceDir = runDir(ctx, run.id, "evidence", step.id);
+  const commands = new Map<string, StakeCommand>();
+  const result = await AgentSandbox.use(ctx, run, step, async (sb) => {
+    await sb.loadInputs(ws, {});
+    const stored: string[] = [];
+    for (const [i, a] of unaided.entries()) {
+      if (typeof a.stake_check === "string") continue;
+      const c = await sb.stakeCheck(a.stake_check.run, head, i);
+      commands.set(a.stake, { exit_code: c.exitCode, output: tail(c.output, 3000) });
+      const local = join(evidenceDir, `stake-check-${encodeURIComponent(a.stake)}.txt`);
+      writeFileSync(local, c.output);
+      stored.push(local);
+    }
+    await ctx.db.updateStep(step.id, { evidence: stored });
+    await sb.restoreRepo(head);
+    await sb.putInputs({
+      "grade-context.json": jsonIndent({
+        base_sha: base,
+        head_sha: head,
+        attachments: unaided.map((a) => ({ stake: a.stake, rule: a.rule, check: a.stake_check, command: commands.get(a.stake) ?? null })),
+      }),
+      "change.diff": diff,
+      "implement-transcript.jsonl": transcript,
+    });
+    return sb.claude(ctx.cfg.emit("grade-prompt", run, { agent: sb.agent }));
+  });
+  const grades = redactJson(gradesFor(result, unaided, commands), (text) => ctx.redactor.text(text)) as StakeGrade[];
+  if (!(await ctx.db.recordGrades(run, grades))) throw new Superseded(`run ${run.id} left GRADE`);
+  return { commit_sha: head, grades };
+}
+
 /** The PR description: plan, verdict, checks, evidence links and the test output tail; redacted. */
-export function prBody(ctx: StepCtx, run: Run, evidenceBranch: string | null, evidenceNames: string[]): string {
+export function prBody(ctx: StepCtx, run: Run, evidenceBranch: string | null, evidenceNames: string[], lapses: Lapse[]): string {
   const testOut = ((run.verdict?.evidence_files ?? []) as string[]).find((p) => p.endsWith("test-command-output.txt"));
   const body = ctx.cfg.emit("pr-body", run, {
     evidenceBranch,
     evidenceNames,
     testOutput: testOut && isFile(testOut) ? readFileSync(testOut).toString("utf-8") : "",
+    lapses,
   });
   return ctx.redactor.text(body);
 }
@@ -520,7 +628,10 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   const evidence = new Map<string, Buffer>();
   for (const p of (get(v, "evidence_files", []) as string[])) if (isFile(p)) evidence.set(basename(p), readFileSync(p));
   const evidenceBranch = await ws.pushEvidence(evidence);
-  const body = prBody(ctx, run, evidenceBranch, [...evidence.keys()].sort(codepointCompare));
+  const lapses = (await ctx.db.attachmentsForRun(run.id))
+    .filter((a) => a.grade === "again")
+    .map((a) => ({ stake: a.stake, violation_count: a.violation_count!, reason: a.reason! }));
+  const body = prBody(ctx, run, evidenceBranch, [...evidence.keys()].sort(codepointCompare), lapses);
   const repo = ctx.cfg.targetRepo;
   const owner = repo.split("/")[0]!;
   const title = ctx.redactor.text(`${run.ticket.title} (factory #${run.ticket.number})`);
@@ -584,6 +695,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
   PLAN: doPlan,
   IMPLEMENT: doImplement,
   VERIFY: doVerify,
+  GRADE: doGrade,
   OPEN_PR: doOpenPr,
 };
 

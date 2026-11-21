@@ -69,6 +69,7 @@
               "AWAIT_PLAN_APPROVAL",
               "IMPLEMENT",
               "VERIFY",
+              "GRADE",
               "OPEN_PR",
               "NEEDS_INFO",
               "REJECTED",
@@ -110,7 +111,8 @@
               "triage",
               "planner",
               "coder",
-              "verifier"
+              "verifier",
+              "grader"
             ]
           },
           "model": {
@@ -167,7 +169,7 @@
       "minimum": 0
     },
     "attachments": {
-      "description": "The stakes attached to this run.",
+      "description": "The stakes attached to this run, with the grade of each graded unaided attachment.",
       "type": "array",
       "items": {
         "type": "object",
@@ -190,6 +192,41 @@
               "enforced",
               "unaided"
             ]
+          },
+          "grade": {
+            "enum": [
+              "again",
+              "hard",
+              "good",
+              "easy"
+            ]
+          },
+          "violation_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cited_lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "line"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "reason": {
+            "type": "string"
           }
         }
       }

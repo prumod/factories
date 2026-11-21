@@ -150,7 +150,7 @@ describe("the PR body", () => {
         evidence_files: [testOut],
       },
     } as Run;
-    const body = prBody(w.ctx, run, "factory/issue-7-x-evidence", ["log.txt", "s.PNG"]);
+    const body = prBody(w.ctx, run, "factory/issue-7-x-evidence", ["log.txt", "s.PNG"], []);
     const repo = CFG.targetRepo;
     const tail = ("x".repeat(3000) + "\nend " + GH_TOKEN).slice(-2500).replace(GH_TOKEN, "[REDACTED]");
     expect(body).toBe(
@@ -197,7 +197,7 @@ describe("the PR body", () => {
 
   test("without a plan, a verdict or evidence, it is the header and the footer", async () => {
     const w = await world("OPEN_PR");
-    const body = prBody(w.ctx, { ...w.run, plan: null, verdict: null } as Run, null, []);
+    const body = prBody(w.ctx, { ...w.run, plan: null, verdict: null } as Run, null, [], []);
     expect(body).toBe("Factory run `run-1` for #7. Closes #7.\n\nA human reviews and merges this PR. The factory never merges.");
   });
 });

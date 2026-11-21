@@ -1,13 +1,15 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, test, vi } from "vitest";
 
 import * as config from "../src/config.js";
 import { PgDb, type Run, type Step } from "../src/db.js";
 import { build } from "../src/records.js";
-import { doImplement, doPlan, doTriage, doVerify } from "../src/steps.js";
-import { copyDefinition, validate, write } from "./helpers.js";
-import { implementResult, moveRun, PLAN_OK, stepFor, usePostgres, world, type World } from "./step-harness.js";
+import { doGrade, doImplement, doOpenPr, doPlan, doTriage, doVerify, execute } from "../src/steps.js";
+import type { AgentCall } from "./fakes.js";
+import { copyDefinition, read, ROOT, validate, write } from "./helpers.js";
+import { GH_TOKEN, implementResult, moveRun, PLAN_OK, stepFor, usePostgres, world, type Dict, type World } from "./step-harness.js";
 
 // These tests run several IMPLEMENT steps, each with real git work.
 vi.setConfig({ testTimeout: 30_000 });
@@ -92,6 +94,10 @@ interface Staked {
   fixAttempt(id: string): Promise<void>;
   /** The next try of the run's current step. */
   step(id: string, tryNo?: number): Promise<Step>;
+  /** The engine's move back to IMPLEMENT after CI failed on the PR. */
+  fixAttemptAfterCi(id: string): Promise<void>;
+  /** The run holds these stakes as unaided attachments before its first IMPLEMENT. Only #65 schedules this in production. */
+  unaided(id: string, ...stakes: string[]): Promise<void>;
 }
 
 /** Each implement session adds its own file, so every step has a change to push. */
@@ -117,6 +123,14 @@ async function inMemory(files: Record<string, string>): Promise<Staked> {
       const r = w.mem.runs.get(id)!;
       return w.mem.addStep(r, { id: `${id}-s${r.state_seq}-t${tryNo}`, try: tryNo });
     },
+    fixAttemptAfterCi: (id) => w.ctx.db.transition(id, "IMPLEMENT", "fix attempt 1: CI failed", 2, { fix_attempts: 1, feedback: { source: "ci", checks: [] } }),
+    unaided: async (id, ...stakes) => {
+      w.mem.stakesAttached.add(id);
+      for (const name of stakes) {
+        const { rule, check } = w.ctx.cfg.stakes.get(name)!;
+        w.mem.attachments.push({ run_id: id, stake: name, kind: "unaided", rule, stake_check: check, grade: null, violation_count: null, cited_lines: null, reason: null, attached_at: new Date(w.clock.now()) });
+      }
+    },
   };
 }
 
@@ -138,7 +152,19 @@ function onPostgres(w: World, db: PgDb, dir: string): Staked {
       const r = (await db.getRun(id))!;
       await db.transition(id, "IMPLEMENT", "fix", r.fix_attempts + 2, { fix_attempts: r.fix_attempts + 1, feedback: { source: "implement", reason: "again" } });
     },
-    step: async (id, tryNo = 1) => db.createStep((await db.getRun(id))!, "coder", "m", tryNo),
+    step: async (id, tryNo = 1) => {
+      const r = (await db.getRun(id))!;
+      return db.createStep(r, config.STATE_AGENT[r.state]?.[1] ?? null, "m", tryNo);
+    },
+    fixAttemptAfterCi: (id) => db.transition(id, "IMPLEMENT", "fix attempt 1: CI failed", 2, { fix_attempts: 1, feedback: { source: "ci", checks: [] } }),
+    unaided: async (id, ...stakes) => {
+      const at = new Date(w.clock.now());
+      await db.q("UPDATE runs SET stakes_attached_at = $2 WHERE id = $1", id, at);
+      for (const name of stakes) {
+        const { rule, check } = w.ctx.cfg.stakes.get(name)!;
+        await db.q("INSERT INTO stake_attachments (run_id, stake, kind, rule, stake_check, attached_at) VALUES ($1, $2, 'unaided', $3, $4, $5)", id, name, rule, JSON.stringify(check), at);
+      }
+    },
   };
 }
 
@@ -160,7 +186,7 @@ async function implement(s: Staked, id: string, tryNo = 1): Promise<string> {
   return s.w.agentCalls[before]!.command;
 }
 
-const attachmentsOf = async (s: Staked, id: string) => (await build((await s.w.ctx.db.getRun(id))!, s.w.ctx.db)).attachments;
+const attachmentsOf = async (s: Staked, id: string) => (await build((await s.w.ctx.db.getRun(id))!, s.w.ctx.db)).attachments as Dict[];
 const enforced = (id: string, ...stakes: string[]) => stakes.map((stake) => ({ run_id: id, stake, kind: "enforced" }));
 
 /** Replace the definition's stake files, as a maintainer's edit and a config reload do. */
@@ -243,6 +269,257 @@ describe("stakes: only the IMPLEMENT prompt carries an enforced rule", () => {
       ["implement", true],
       ["verify", false],
     ]);
+  });
+});
+
+/** Run the run's IMPLEMENT through the step executor, as the engine does; returns the prompt its agent received. */
+async function implemented(s: Staked, id: string): Promise<string> {
+  const before = s.w.agentCalls.length;
+  const step = await s.step(id);
+  await execute(s.w.ctx, step.id);
+  expect((await s.w.ctx.db.getStep(step.id))!.status).toBe("succeeded");
+  return s.w.agentCalls[before]!.command;
+}
+
+/** Move the run to GRADE and run one GRADE step. */
+async function grade(s: Staked, id: string): Promise<Dict> {
+  await s.w.ctx.db.transition(id, "GRADE", "verifier passed");
+  return doGrade(s.w.ctx, (await s.w.ctx.db.getRun(id))!, await s.step(id));
+}
+
+const good = (stake: string, over: Dict = {}): Dict => ({ stake, grade: "good", violation_count: 0, cited_lines: [], reason: "The change follows the rule.", ...over });
+const graderSays = (...grades: Dict[]) => (): Dict => ({ skill: "grade", grades });
+
+describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) => {
+  storeTest("the grader gets the change, the redacted IMPLEMENT transcript and the rule; its grade is stored with the attachment", async () => {
+    const s = await start({ "no-any.md": NEW_STAKE });
+    await s.unaided("run-1", "no-any");
+    expect(await implemented(s, "run-1")).not.toContain(RULE);
+
+    let seen: { context: Dict; diff: string; transcript: string; prompt: string } | null = null;
+    s.w.results.grade = (c: AgentCall) => {
+      seen = {
+        context: JSON.parse(read(join(c.root, "workspace/.factory/grade-context.json"))),
+        diff: read(join(c.root, "workspace/.factory/change.diff")),
+        transcript: read(join(c.root, "workspace/.factory/implement-transcript.jsonl")),
+        prompt: c.command,
+      };
+      return graderSays(good("no-any"))();
+    };
+    await grade(s, "run-1");
+
+    const { context, diff, transcript, prompt } = seen!;
+    expect(context.attachments).toEqual([{ stake: "no-any", rule: RULE, check: "No new any.", command: null }]);
+    expect(context.head_sha).toBe((await s.w.ctx.db.getRun("run-1"))!.head_sha);
+    expect(diff).toContain("src/change-1.js");
+    expect(transcript).toContain("[REDACTED]");
+    expect(transcript).not.toContain(GH_TOKEN);
+    expect(prompt).not.toContain(RULE);
+    expect(await attachmentsOf(s, "run-1")).toEqual([
+      { run_id: "run-1", stake: "no-any", kind: "unaided", grade: "good", violation_count: 0, cited_lines: [], reason: "The change follows the rule." },
+    ]);
+  });
+
+  storeTest("a failing command check runs at the head commit before the grader, is Again whatever the grader answers, and its output is stored redacted", async () => {
+    const command = `echo found ${GH_TOKEN}; test ! -f src/change-1.js`;
+    const s = await start({ "no-any.md": `---\ncheck:\n  run: "${command}"\nsuspended: false\n---\n${RULE}\n` });
+    await s.unaided("run-1", "no-any");
+    await implemented(s, "run-1");
+
+    let attachment: Dict = {};
+    s.w.results.grade = (c: AgentCall) => {
+      attachment = JSON.parse(read(join(c.root, "workspace/.factory/grade-context.json"))).attachments[0];
+      return graderSays(good("no-any"))();
+    };
+    await grade(s, "run-1");
+
+    expect(attachment.command.exit_code).not.toBe(0);
+    expect(attachment.command.output).toContain("found [REDACTED]");
+    expect(await attachmentsOf(s, "run-1")).toEqual([
+      expect.objectContaining({ grade: "again", violation_count: 1, cited_lines: [], reason: `The command check exited ${attachment.command.exit_code}.` }),
+    ]);
+    const steps = await s.w.ctx.db.stepsForRun("run-1");
+    const evidence = steps.at(-1)!.evidence!;
+    expect(evidence.map((p) => p.split("/").at(-1))).toEqual(["stake-check-no-any.txt"]);
+    expect(read(evidence[0]!)).toContain("found [REDACTED]");
+    expect(read(evidence[0]!)).not.toContain(GH_TOKEN);
+  });
+
+  storeTest("a passing command check keeps the grader's effort grade", async () => {
+    const s = await start({ "no-any.md": `---\ncheck:\n  run: test -f src/change-1.js\nsuspended: false\n---\n${RULE}\n` });
+    await s.unaided("run-1", "no-any");
+    await implemented(s, "run-1");
+    s.w.results.grade = graderSays(good("no-any", { grade: "easy", reason: "It held the rule." }));
+    await grade(s, "run-1");
+    expect(await attachmentsOf(s, "run-1")).toEqual([expect.objectContaining({ grade: "easy", violation_count: 0, reason: "It held the rule." })]);
+  });
+
+  storeTest("a command check that changes the checkout affects neither the next check nor the grader", async () => {
+    const s = await start({
+      "a-dirty.md": `---\ncheck:\n  run: "echo broken > src/index.js; echo untracked > stray.txt"\nsuspended: false\n---\nFirst rule.\n`,
+      "b-clean.md": `---\ncheck:\n  run: "grep -q 'a + b' src/index.js && test ! -f stray.txt"\nsuspended: false\n---\nSecond rule.\n`,
+    });
+    await s.unaided("run-1", "a-dirty", "b-clean");
+    await implemented(s, "run-1");
+    let index = "";
+    let exits: number[] = [];
+    s.w.results.grade = (c: AgentCall) => {
+      index = read(join(c.root, "workspace/repo/src/index.js"));
+      exits = JSON.parse(read(join(c.root, "workspace/.factory/grade-context.json"))).attachments.map((a: Dict) => a.command.exit_code);
+      return graderSays(good("a-dirty"), good("b-clean"))();
+    };
+    await grade(s, "run-1");
+    expect(exits).toEqual([0, 0]);
+    expect(index).toContain("a + b");
+  });
+
+  describe("a grader failure", () => {
+    const criterion = async () => {
+      const s = await start({ "no-any.md": NEW_STAKE, "docs.md": `---\ncheck: Every function has a doc comment.\nsuspended: false\n---\nDocument functions.\n` });
+      await s.unaided("run-1", "docs", "no-any");
+      await implemented(s, "run-1");
+      await s.w.ctx.db.transition("run-1", "GRADE", "verifier passed");
+      return s;
+    };
+    /** Run GRADE through the step executor; the step's status and error, and whether any grade was stored. */
+    const tryGrade = async (s: Staked) => {
+      const step = await s.step("run-1");
+      await execute(s.w.ctx, step.id);
+      const row = (await s.w.ctx.db.getStep(step.id))!;
+      const graded = (await s.w.ctx.db.attachmentsForRun("run-1")).filter((a) => a.grade !== null);
+      return { status: row.status, error: row.error, graded: graded.length };
+    };
+
+    const INVALID: [string, Dict, RegExp][] = [
+      ["a result that breaks the schema", { skill: "grade", grades: [{ stake: "docs", grade: "great" }] }, /does not match its schema/],
+      ["a passed grade with a violation", { skill: "grade", grades: [good("docs", { violation_count: 1 }), good("no-any")] }, /does not match its schema/],
+      ["a reason on two lines", { skill: "grade", grades: [good("docs", { reason: "One.\nTwo." }), good("no-any")] }, /does not match its schema/],
+      ["a missing attachment", { skill: "grade", grades: [good("docs")] }, /one result each/],
+      ["a stake the run does not carry", { skill: "grade", grades: [good("docs"), good("other")] }, /one result each/],
+      ["two results for one attachment", { skill: "grade", grades: [good("docs"), good("docs"), good("no-any")] }, /one result each/],
+      ["a criterion violation without cited lines", { skill: "grade", grades: [good("docs", { grade: "again", violation_count: 1 }), good("no-any")] }, /cited lines/],
+    ];
+    storeTest.each(INVALID)("%s fails the step and stores no grade", async (_name, answer, error) => {
+      const s = await criterion();
+      s.w.results.grade = () => answer;
+      const out = await tryGrade(s);
+      expect(out).toMatchObject({ status: "failed", graded: 0 });
+      expect(out.error).toMatch(error);
+    });
+
+    storeTest("no result file fails the step, even when a command check planted one", async () => {
+      const planted = JSON.stringify({ skill: "grade", grades: [good("no-any")] }).replaceAll('"', '\\"');
+      const s = await start({ "no-any.md": `---\ncheck:\n  run: 'echo "${planted}" > /workspace/.factory/result.json'\nsuspended: false\n---\n${RULE}\n` });
+      await s.unaided("run-1", "no-any");
+      await implemented(s, "run-1");
+      await s.w.ctx.db.transition("run-1", "GRADE", "verifier passed");
+      s.w.sb.agent = () => 0;
+      const out = await tryGrade(s);
+      expect(out).toMatchObject({ status: "failed", graded: 0 });
+      expect(out.error).toMatch(/no result file/);
+    });
+
+    storeTest("a passing command check graded Again fails the step", async () => {
+      const s = await start({ "no-any.md": `---\ncheck:\n  run: "true"\nsuspended: false\n---\n${RULE}\n` });
+      await s.unaided("run-1", "no-any");
+      await implemented(s, "run-1");
+      await s.w.ctx.db.transition("run-1", "GRADE", "verifier passed");
+      s.w.results.grade = graderSays(good("no-any", { grade: "again", violation_count: 1 }));
+      const out = await tryGrade(s);
+      expect(out).toMatchObject({ status: "failed", graded: 0 });
+      expect(out.error).toMatch(/passed/);
+    });
+
+    storeTest("a run that left GRADE while the grader worked stores no grade", async () => {
+      const s = await criterion();
+      s.w.results.grade = graderSays(good("docs"), good("no-any"));
+      const run = s.w.sb.run.bind(s.w.sb);
+      s.w.sb.run = async (id, command, opts) => {
+        if (command.startsWith("unset ANTHROPIC_API_KEY;")) await s.w.ctx.db.transition("run-1", "ESCALATED", "timed out");
+        return run(id, command, opts);
+      };
+      const out = await tryGrade(s);
+      expect(out).toMatchObject({ status: "interrupted", graded: 0 });
+    });
+  });
+});
+
+/** Two unaided attachments, graded: `docs` lapsed and `no-any` passed. The run is in GRADE. */
+async function gradedWithLapse(start: (files: Record<string, string>) => Promise<Staked>): Promise<Staked> {
+  const s = await start({ "no-any.md": NEW_STAKE, "docs.md": `---\ncheck: Every function has a doc comment.\nsuspended: false\n---\nDocument functions.\n` });
+  await s.unaided("run-1", "docs", "no-any");
+  await implemented(s, "run-1");
+  s.w.results.grade = graderSays(
+    good("docs", { grade: "again", violation_count: 2, cited_lines: [{ path: "src/change-1.js", line: 1 }], reason: `The new function has no doc comment ${GH_TOKEN}.` }),
+    good("no-any", { reason: "No new any appears." }),
+  );
+  await grade(s, "run-1");
+  return s;
+}
+
+/** Open the PR for the run's head; returns its body. */
+async function openPr(s: Staked): Promise<string> {
+  const { db } = s.w.ctx;
+  const head = (await db.getRun("run-1"))!.head_sha!;
+  await db.updateRun("run-1", { verdict: { verdict: "pass", commit_sha: head, model: "m", tamper_check: "clean", summary: "ok", checks: [] } });
+  await db.transition("run-1", "OPEN_PR", "graded");
+  await doOpenPr(s.w.ctx, (await db.getRun("run-1"))!, await s.step("run-1"));
+  return s.w.gh.pulls[0]!.body;
+}
+
+describe.each(STORES)("stakes: after the grades (%s)", (_store, storeTest, start) => {
+  storeTest("the PR body lists each lapse with its reason, and the PR still opens", async () => {
+    const s = await gradedWithLapse(start);
+    const body = await openPr(s);
+    expect(body).toContain("## Stake lapses");
+    expect(body).toContain("- `docs` (2 violations): The new function has no doc comment [REDACTED].");
+    expect(body).not.toContain("No new any appears.");
+    expect(body).not.toContain("Document functions.");
+    expect(s.w.gh.pulls).toHaveLength(1);
+  });
+
+  storeTest("a run without a lapse has no lapse section", async () => {
+    const s = await start({ "no-any.md": NEW_STAKE });
+    await s.unaided("run-1", "no-any");
+    await implemented(s, "run-1");
+    s.w.results.grade = graderSays(good("no-any"));
+    await grade(s, "run-1");
+    expect(await openPr(s)).not.toContain("Stake lapses");
+  });
+
+  storeTest.each(["ESCALATED", "REJECTED"])("a run that ends %s keeps no grades, even after it reached the PR", async (end) => {
+    const s = await gradedWithLapse(start);
+    await s.w.ctx.db.transition("run-1", "OPEN_PR", "graded");
+    expect((await attachmentsOf(s, "run-1")).map((a) => a.grade)).toEqual(["again", "good"]);
+    await s.w.ctx.db.transition("run-1", end, "stopped");
+    expect(await attachmentsOf(s, "run-1")).toEqual([
+      { run_id: "run-1", stake: "docs", kind: "unaided" },
+      { run_id: "run-1", stake: "no-any", kind: "unaided" },
+    ]);
+  });
+
+  storeTest("a fix attempt drops the old commit's grades, and the new commit is graded", async () => {
+    const s = await gradedWithLapse(start);
+    await s.w.ctx.db.transition("run-1", "OPEN_PR", "graded");
+    await s.fixAttemptAfterCi("run-1");
+    expect((await attachmentsOf(s, "run-1")).every((a) => a.grade === undefined)).toBe(true);
+    await implemented(s, "run-1");
+    s.w.results.grade = graderSays(good("docs", { grade: "hard" }), good("no-any"));
+    await grade(s, "run-1");
+    expect((await attachmentsOf(s, "run-1")).map((a) => a.grade)).toEqual(["hard", "good"]);
+  });
+});
+
+describe("stakes: the run record", () => {
+  dbTest("holds each grade and matches its schema", async () => {
+    const s = await gradedWithLapse(inPostgres);
+    const record = await build((await s.w.ctx.db.getRun("run-1"))!, s.w.ctx.db, s.w.ctx.cfg);
+    expect(record.attachments).toEqual([
+      { run_id: "run-1", stake: "docs", kind: "unaided", grade: "again", violation_count: 2, cited_lines: [{ path: "src/change-1.js", line: 1 }], reason: "The new function has no doc comment [REDACTED]." },
+      { run_id: "run-1", stake: "no-any", kind: "unaided", grade: "good", violation_count: 0, cited_lines: [], reason: "No new any appears." },
+    ]);
+    const check = new Ajv2020({ strict: false, validateFormats: false }).compile(JSON.parse(read(join(ROOT, "schemas/run-record.schema.json"))));
+    expect(check(JSON.parse(JSON.stringify(record))), JSON.stringify(check.errors)).toBe(true);
   });
 });
 

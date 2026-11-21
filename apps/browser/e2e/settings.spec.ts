@@ -29,7 +29,7 @@ test("Settings shows the factory's own settings from the definition", async ({ p
   await expect(field(page, "Runs", "Wait for CI checks")).toHaveText("Yes");
 
   const timeouts = page.getByRole("region", { name: "Timeouts" }).getByRole("listitem");
-  await expect(timeouts).toHaveCount(8);
+  await expect(timeouts).toHaveCount(9);
   await expect(field(page, "Timeouts", "TRIAGE")).toHaveText("15 min");
   await expect(field(page, "Timeouts", "IMPLEMENT")).toHaveText("40 min");
   await expect(field(page, "Timeouts", "NEEDS_INFO")).toHaveText("7 d");
