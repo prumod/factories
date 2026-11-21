@@ -227,17 +227,21 @@ at a time: a message sent from another tab meanwhile fails with "Thread already 
 reply ends.
 
 Sending a message cancels the cards still waiting, so Send is off while a decision is on its way in any tab and
-while the tab is behind. A tab that an edit keeps behind offers **Load latest**, which keeps the edit and the
+while the tab is behind. Send also stays off when the chat is reopened during a decision, until the card has the
+factory's response. An Approve request that hangs keeps Send off in every tab until the request ends or the tab
+that sent it closes. A tab that an edit keeps behind offers **Load latest**, which keeps the edit and the
 draft. While one tab's Approve is on its way, the other tabs lock that card; a tab that closes gives the card
 back. A card left and reopened during its request shows it deciding and then shows the factory's response. The
 backend keeps an action's stored result: an old copy from another tab cannot replace it, and the factory's `done`
-replaces a stored Reject or cancel.
+replaces a stored Reject or cancel. Browsers offer the lock (Web Locks) only on a secure origin: on plain http to
+another host the chat works, but tabs do not lock each other's cards or wait for each other's decisions.
 
 A full page load or a closed tab during Approve still loses the response. The card can then show waiting although
-the factory acted. Check the run's state on the card before deciding: Reject would record "Nothing changed" even
-though the action ran. A second Approve is refused when the run has moved on. If a tab sends or rejects in the
-moment before it hears of another tab's decision, the model can be told the action did not happen, while the
-stored card shows what the factory did.
+the factory acted, and Reject would record "Nothing changed" even though the action ran. Check before deciding.
+After an answer or a plan approval, the card shows the run's new state, and a second Approve is refused. A retry
+leaves its run in its old state: look for a newer run of the issue on the Runs page, or press Approve, which the
+factory refuses if a newer run exists. If a tab sends or rejects in the moment before it hears of another tab's
+decision, the model can be told the action did not happen, while the stored card shows what the factory did.
 
 The factory redacts the output of the chat's read tools at the source, and what it stores in Postgres (the chat history, the operator's answers and notes).
 It does not redact those session transcripts: they hold the operator's chat messages as typed. This is accepted
@@ -246,15 +250,16 @@ for a single-operator dashboard on the factory host. Do not paste secrets into t
 #### Check the chat with the real model
 
 `bun run e2e:live` runs the chat on the real model, with GitHub faked, seeded runs and a throwaway Postgres. It
-needs a subscription token, spends its usage (five conversations), and is not part of `bun run e2e` or CI:
+needs a subscription token, spends its usage (six conversations), and is not part of `bun run e2e` or CI:
 
 ```sh
 CLAUDE_CODE_OAUTH_TOKEN="$(cat <file holding the token>)" bun run e2e:live
 ```
 
-It checks the answers about runs, the card each action reaches, Reject, and a backend restart with one card
-decided and one waiting (`apps/browser/e2e-live/chat-live.spec.ts`). The backend's log is
-`apps/browser/test-results/live-server.log`. To debug the spec without a token, run it on the scripted agent:
+It checks the answers about runs, the card each action reaches, Reject, the read tools after a decision resumes
+the session, and a backend restart with one card decided and one waiting
+(`apps/browser/e2e-live/chat-live.spec.ts`). The backend's log is `apps/browser/test-results/live-server.log`;
+its `chat session init` lines name each session's tools and MCP server status. To debug the spec without a token, run it on the scripted agent:
 `LIVE_CHAT_SCRIPTED=1 apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e:live`.
 
 ### Expose the dashboard: Cloudflare Tunnel and Access
