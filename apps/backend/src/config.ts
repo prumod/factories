@@ -17,6 +17,7 @@ import { parse as parseYaml } from "yaml";
 import type { Run } from "./db.js";
 import { codepointCompare, defaultDefinitionsDir, findCoreDir, globStar, isDir, isFile, repoRoot } from "./paths.js";
 import { render } from "./template.js";
+import { loadStakes, type Stake } from "./stakes.js";
 import { loadHandlers, type EventData, type EventName, type Handler } from "./templates.js";
 
 export type Dict = Record<string, any>;
@@ -29,7 +30,7 @@ export const HOME: string = process.env.FACTORY_HOME ?? findCoreDir();
 export const DEFINITIONS_DIR: string = defaultDefinitionsDir();
 export const DATA_DIR: string = process.env.FACTORY_DATA_DIR ?? "/var/lib/factory";
 
-export const DEFINITION_FILES = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "prompts"];
+export const DEFINITION_FILES = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "prompts", "stakes"];
 // The TypeScript core (dist/ is built from src/) and what it runs on: the schemas and the dependencies,
 // locked in the repo root's bun.lock (LOCK_FILE).
 export const CORE_FILES = ["src", "schemas", "package.json"];
@@ -210,6 +211,8 @@ export class Config {
   agents = new Map<string, Agent>();
   /** by name */
   automations = new Map<string, Automation>();
+  /** stakes/<name>.md, by name */
+  stakes = new Map<string, Stake>();
   /** by name */
   runners = new Map<string, Dict>();
   /** event -> the handler a messages/ or prompts/ file registered for it */
@@ -469,6 +472,8 @@ export function load(root: string, coreDir: string = HOME): Config {
     if (front === null) throw new Error(`${path}: no front matter`);
     cfg.automations.set(basename(dirname(path)), { triggers: front.triggers, instruction: body.replace(HTML_COMMENT, "").trim() });
   }
+
+  cfg.stakes = loadStakes(root, coreDir);
 
   const loaded = loadHandlers(root);
   if (loaded.errors.length > 0) throw new Error(`templates: ${loaded.errors.join("; ")}`);

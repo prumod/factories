@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "stake.schema.json",
+  "title": "stakes/<name>.md front matter (our own extension: a rule plus a check; the body is the rule text)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "check",
+    "suspended"
+  ],
+  "properties": {
+    "check": {
+      "description": "How the factory checks a run's change against the rule, in the same two forms as a deliverable's verification: a command the factory runs (a non-zero exit is a violation), or a criterion the grader judges.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "run"
+          ],
+          "properties": {
+            "run": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "suspended": {
+      "description": "True pauses the stake: it keeps its schedule and attaches to no run.",
+      "type": "boolean"
+    }
+  }
+}
