@@ -119,12 +119,15 @@ export interface SkillInfo {
   description: string;
 }
 
+export type AgentProvider = "claude" | "agy";
+
 export interface Agent {
   name: string;
   description: string;
   agentType: string;
+  provider: AgentProvider;
   model: string;
-  /** Claude Code --effort; unset means Claude Code's default */
+  /** CLI --effort; unset means the CLI's default */
   effort?: string;
   runner: string;
   /** the agent.md body, without HTML comments (license notices) */
@@ -134,7 +137,7 @@ export interface Agent {
   /** The skills in skillsDir, by name. */
   skills: SkillInfo[];
   /** Which settings the agent takes from agentDefaults in factory.yaml (agent.md does not set them). */
-  inherits: { model: boolean; effort: boolean; runner: boolean };
+  inherits: { provider: boolean; model: boolean; effort: boolean; runner: boolean };
 }
 
 export interface Trigger {
@@ -511,13 +514,14 @@ export function load(root: string, coreDir: string = HOME): Config {
       name,
       description: String(front.description ?? "").trim(),
       agentType: front.agentType,
+      provider: (front.provider || defaults.provider || "claude") as AgentProvider,
       model: front.model || defaults.model,
       effort: front.effort || defaults.effort,
       runner: front.runner || defaults.runner,
       prompt: body.replace(HTML_COMMENT, "").trim(),
       skillsDir,
       skills: loadSkills(skillsDir),
-      inherits: { model: !front.model, effort: !front.effort, runner: !front.runner },
+      inherits: { provider: !front.provider, model: !front.model, effort: !front.effort, runner: !front.runner },
     });
   }
 

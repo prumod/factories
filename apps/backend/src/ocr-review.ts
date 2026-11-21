@@ -417,7 +417,8 @@ export async function runOcrReview(
   await sb.restoreRepo(headSha);
 
   // Stage auth token into the sandbox user's own $HOME with 0600 permissions, then always remove it.
-  await sb.upload(SANDBOX_AUTH_STAGE, tokenBytes, 0o644);
+  // OpenSandbox execd expects decimal-encoded octal (644), not JS octal (0o644 === 420).
+  await sb.upload(SANDBOX_AUTH_STAGE, tokenBytes, 644);
   const setupAuth = await sb.sh(
     `mkdir -p "$HOME/.gemini/antigravity-cli" ${shellQuote(SANDBOX_DIFF_DIR)} && ` +
       `cp ${shellQuote(SANDBOX_AUTH_STAGE)} "$HOME/${SANDBOX_AUTH_REL}" && ` +

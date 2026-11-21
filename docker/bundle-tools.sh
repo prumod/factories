@@ -13,7 +13,12 @@ mkdir -p "$T/bin" "$T/libexec" "$T/lib/node_modules" "$T/etc/ssl" "$T/etc/fonts"
 
 # Claude Code, Open Code Review (ocr), Antigravity CLI (agy), Node and Playwright with its headless Chromium.
 cp -L "$(readlink -f "$(command -v claude)")" "$T/libexec/claude"
-OCR_BIN="$(command -v ocr || command -v opencodereview)"
+# @alibaba-group/open-code-review's bin/ocr.js is a Node wrapper that requires ../scripts/platform;
+# bundle the real native Go binary from @alibaba-group/ocr-linux-*/bin/opencodereview instead.
+OCR_BIN="$(find /usr/local/lib/node_modules/@alibaba-group -path '*/bin/opencodereview' -type f 2>/dev/null | head -n1 || true)"
+if [ -z "$OCR_BIN" ]; then
+  OCR_BIN="$(command -v ocr || command -v opencodereview)"
+fi
 cp -L "$(readlink -f "$OCR_BIN")" "$T/libexec/ocr"
 AGY_BIN="$(command -v agy || echo "$HOME/.local/bin/agy")"
 cp -L "$(readlink -f "$AGY_BIN")" "$T/libexec/agy"
@@ -64,8 +69,8 @@ wrap() {  # wrap NAME 'ENV=... ' TARGET [ARGS...]
 }
 L='LD_LIBRARY_PATH="$T/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" '
 wrap claude '' '"$T/libexec/claude"'
-wrap ocr '' '"$T/libexec/ocr"'
-wrap agy '' '"$T/libexec/agy"'
+wrap ocr 'SSL_CERT_FILE="$T/etc/ssl/ca-certificates.crt" ' '"$T/libexec/ocr"'
+wrap agy 'SSL_CERT_FILE="$T/etc/ssl/ca-certificates.crt" ' '"$T/libexec/agy"'
 wrap git "export ${L}GIT_EXEC_PATH=\"\$T/libexec/git-core\" GIT_TEMPLATE_DIR=\"\$T/share/git-core/templates\" GIT_SSL_CAINFO=\"\$T/etc/ssl/ca-certificates.crt\"
 " '"$T/libexec/git-core/git"'
 wrap curl "${L}CURL_CA_BUNDLE=\"\$T/etc/ssl/ca-certificates.crt\" " '"$T/libexec/curl"'
