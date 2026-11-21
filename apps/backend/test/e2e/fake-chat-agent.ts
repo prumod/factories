@@ -102,10 +102,21 @@ export function fakeChatAgent(views: RunViews, agentId: string): AbstractAgent {
           if (!stop.signal.aborted) out.next(event as unknown as BaseEvent);
         };
         const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-        const messageId = randomUUID();
+        // As the real adapter: each model turn is its own message, and a read tool's result ends the turn.
+        const turnId = () => `msg_${randomUUID().replaceAll("-", "").slice(0, 24)}`;
+        let messageId = turnId();
         let textOpen = false;
         /** Action tool calls the run ends waiting on: the browser answers them (chat.ts, frontend tools). */
         const pending: string[] = [];
+        /** This run's messages, for the snapshot the real adapter ends a run with. */
+        const runMessages: Message[] = [];
+        const turn = (): Extract<Message, { role: "assistant" }> => {
+          const found = runMessages.find((m) => m.id === messageId);
+          if (found) return found as Extract<Message, { role: "assistant" }>;
+          const added: Extract<Message, { role: "assistant" }> = { id: messageId, role: "assistant" };
+          runMessages.push(added);
+          return added;
+        };
 
         const say = async (s: string, ms = 25) => {
           if (!textOpen) emit({ type: EventType.TEXT_MESSAGE_START, messageId, role: "assistant" });
@@ -113,6 +124,8 @@ export function fakeChatAgent(views: RunViews, agentId: string): AbstractAgent {
           for (const c of chunks(s)) {
             if (stop.signal.aborted) return;
             emit({ type: EventType.TEXT_MESSAGE_CONTENT, messageId, delta: c });
+            const current = turn();
+            current.content = `${current.content ?? ""}${c}`;
             await sleep(ms);
           }
         };
@@ -128,12 +141,17 @@ export function fakeChatAgent(views: RunViews, agentId: string): AbstractAgent {
           emit({ type: EventType.TOOL_CALL_START, toolCallId, toolCallName: name, parentMessageId: messageId });
           emit({ type: EventType.TOOL_CALL_ARGS, toolCallId, delta: JSON.stringify(args) });
           emit({ type: EventType.TOOL_CALL_END, toolCallId });
+          const current = turn();
+          current.toolCalls = [...(current.toolCalls ?? []), { id: toolCallId, type: "function", function: { name, arguments: JSON.stringify(args) } }];
           if (result === undefined) {
             pending.push(toolCallId);
             return;
           }
           await sleep(400);
-          emit({ type: EventType.TOOL_CALL_RESULT, messageId: `${toolCallId}-result`, toolCallId, content: typeof result === "string" ? result : JSON.stringify(result), role: "tool" });
+          const content = typeof result === "string" ? result : JSON.stringify(result);
+          emit({ type: EventType.TOOL_CALL_RESULT, messageId: `${toolCallId}-result`, toolCallId, content, role: "tool" });
+          runMessages.push({ id: `${toolCallId}-result`, role: "tool", toolCallId, content });
+          messageId = turnId();
         };
         const read = (tool: ReadToolName, args: Record<string, unknown>, result: unknown) => call(`${READ_TOOL_PREFIX}${tool}`, args, result);
         const act = (tool: ActionToolName, args: ActionToolArgs) => call(tool, { ...args });
@@ -148,12 +166,10 @@ export function fakeChatAgent(views: RunViews, agentId: string): AbstractAgent {
         };
 
         const script = async () => {
-          // The results of the last reply's tool calls: report each action call's.
-          const results = [];
-          for (const m of [...input.messages].reverse()) {
-            if (m.role !== "tool") break;
-            results.unshift(m);
-          }
+          // A run that resumes ends on a tool result. The reply's turns may alternate calls and results
+          // (the browser sends a joined reply back turn by turn): report every action call's since the operator's message.
+          const lastAsked = input.messages.findLastIndex((m) => m.role === "user");
+          const results = input.messages.at(-1)?.role === "tool" ? input.messages.slice(lastAsked + 1).filter((m) => m.role === "tool") : [];
           if (results.length > 0) {
             if (text([...input.messages].reverse().find((m) => m.role === "user")).toLowerCase().includes("resume fails")) throw new Error(RESUME_FAILS);
             const calls = input.messages.flatMap((m) => (m.role === "assistant" ? (m.toolCalls ?? []) : []));
@@ -210,6 +226,8 @@ export function fakeChatAgent(views: RunViews, agentId: string): AbstractAgent {
         script()
           .then(() => {
             endText();
+            // As the real adapter ends a run: a snapshot of the thread, under each turn's own message id.
+            if (runMessages.length > 0) emit({ type: EventType.MESSAGES_SNAPSHOT, messages: [...input.messages, ...runMessages] });
             // As the real adapter ends a run paused on a frontend tool: a success that names the calls it waits on.
             emit({ type: EventType.RUN_FINISHED, threadId: input.threadId, runId: input.runId, ...(pending.length ? { outcome: { type: "success", pendingToolCallIds: pending } } : {}) });
             out.complete();

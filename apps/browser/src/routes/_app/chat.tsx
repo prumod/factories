@@ -34,7 +34,9 @@ function Chat() {
 /** The conversation as loaded once from the backend, with the model's runtime. */
 function Conversation({ threadId, history, factories, onSavedElsewhere }: { threadId: string; history: ChatHistoryAdapter; factories: readonly string[]; onSavedElsewhere: () => void }) {
   const agent = useMemo(() => chatAgent(threadId), [threadId]);
-  const runtime = useAgUiRuntime({ agent, adapters: { history } });
+  // The agent streams each model turn as its own message and ends the run with a snapshot of them:
+  // joined into one reply, a tool call shows once (not once streamed and once from the snapshot).
+  const runtime = useAgUiRuntime({ agent, joinStrategy: "concat-content", joinAdjacentAssistantMessages: true, adapters: { history } });
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <ChatHistoryContext.Provider value={history}>
