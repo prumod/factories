@@ -16,10 +16,12 @@ import { cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, symlinkSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { EventType, type CustomEvent } from "@ag-ui/client";
 import { CHAT_AGENT } from "@factory/api/chat";
+import { tap } from "rxjs";
 
 import { serve } from "../../src/api.js";
-import { chatServices } from "../../src/chat.js";
+import { chatServices, FactoryChatAgent } from "../../src/chat.js";
 import { chatHistory } from "../../src/chat-store.js";
 import { cmdServe, type Services } from "../../src/cli.js";
 import { load } from "../../src/config.js";
@@ -68,6 +70,20 @@ const SECOND_FACTORY_NAME = need("E2E_SECOND_FACTORY_NAME");
 /** The real chat agent in place of the scripted one. */
 const LIVE_CHAT = process.env.FACTORY_E2E_LIVE_CHAT === "1";
 if (LIVE_CHAT && !process.env.CLAUDE_CODE_OAUTH_TOKEN?.trim()) throw new Error("FACTORY_E2E_LIVE_CHAT=1 needs CLAUDE_CODE_OAUTH_TOKEN");
+if (LIVE_CHAT) {
+  // The live check's record, in its server log, of what each Claude session started with: tool names and MCP status only.
+  const run = FactoryChatAgent.prototype.run;
+  FactoryChatAgent.prototype.run = function (this: FactoryChatAgent, input) {
+    return run.call(this, input).pipe(
+      tap((event) => {
+        if (event.type !== EventType.CUSTOM || (event as CustomEvent).name !== "system:init") return;
+        const { tools, mcp_servers } = (event as CustomEvent).value as { tools?: string[]; mcp_servers?: { name: string; status: string }[] };
+        const mcpServers = mcp_servers?.map(({ name, status }) => ({ name, status }));
+        console.log(`chat session init: ${JSON.stringify({ thread: input.threadId, afterDecision: input.messages.at(-1)?.role === "tool", tools, mcpServers })}`);
+      }),
+    );
+  };
+}
 const databaseUrl = process.env.FACTORY_TEST_DATABASE_URL;
 if (!databaseUrl) throw new Error("FACTORY_TEST_DATABASE_URL is not set: run under apps/backend/test/with-postgres.sh");
 

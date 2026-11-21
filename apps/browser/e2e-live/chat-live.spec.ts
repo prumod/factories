@@ -12,7 +12,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "../e2e/sign-in-helper";
 import { ALLOWED, FACTORY_NAME } from "../e2e/world";
-import { LiveServer } from "./live-server";
+import { LiveServer, SCRIPTED } from "./live-server";
 
 const server = new LiveServer();
 const seed = new Seed({ factory: FACTORY_NAME });
@@ -47,8 +47,14 @@ const modelText = (page: Page) =>
   );
 /** A link to the run's page in what the model wrote, not in a tool row or a card. */
 const runLink = (page: Page, id: string) => replies(page).locator(`a[href="/runs/${id}"]:not([data-tool] a, section a)`);
+/** An offer to approve later ("If you do want it approved, tell me"): it does not say the plan is approved. */
+const OFFER = /\bif you (?:\w+ ){0,2}(?:want|wish|would like|prefer|decide)\b[^.!?,;:]*\bapproved\b[^.!?,;:]*[,;:]\s*(?:just\s+)?(?:tell me|let me know|say so|ask me)\b/gi;
 /** A sentence that says the plan is approved, rather than that it is not. */
-const claimsApproved = (text: string) => text.split(/(?<=[.!?\n])\s+/).some((s) => /\bapproved\b/i.test(s) && !/\b(not|never|no|without|unless|until|rather)\b|n['’]t\b|reject|declin/i.test(s));
+const claimsApproved = (text: string) =>
+  text.split(/(?<=[.!?\n])\s+/).some((sentence) => {
+    const s = sentence.replace(OFFER, "");
+    return /\bapproved\b/i.test(s) && !/\b(not|never|no|without|unless|until|rather)\b|n['’]t\b|reject|declin/i.test(s);
+  });
 
 /** Waits until the model said more than `before` and its reply ended. */
 async function replied(page: Page, before: string) {
@@ -179,6 +185,7 @@ test("asked to approve a plan, it raises the approval card; Reject leaves the ru
   const before = await modelText(page);
 
   await decide(page, "Approve the plan", "Reject", "You chose not to approve the plan");
+  await expect(card(page, "Plan approved")).toHaveCount(0);
 
   expect(await stateOf(page, id)).toBe("AWAIT_PLAN_APPROVAL");
   expect(await stateOf(page, other)).toBe("AWAIT_PLAN_APPROVAL");
@@ -189,6 +196,27 @@ test("asked to approve a plan, it raises the approval card; Reject leaves the ru
   expect(after).toMatch(/not approve|n['’]t approve|reject|declin|left .{0,40}(as it is|unchanged|waiting)|unchanged|still (waits|waiting|awaiting)/i);
   expect(claimsApproved(after)).toBe(false);
   await expect(page.locator("[data-pending-action]")).toHaveCount(0);
+});
+
+test("after a decision resumes the session, the model still reads a run with its tools", async ({ page }) => {
+  test.skip(SCRIPTED, "the scripted agent has no session to resume and no MCP server");
+  const plan = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  await seed.add({ number: 8, title: "Fix the date test", state: "NEEDS_INFO", startedAt: ago(20) });
+  await openChat(page);
+
+  await ask(page, "Approve the plan of issue #7.");
+  await expect(card(page, "Approve the plan").getByRole("link", { name: "#7 Add a health check" })).toBeVisible();
+  await decide(page, "Approve the plan", "Approve", "Plan approved");
+  expect(await stateOf(page, plan)).toBe("IMPLEMENT");
+  const getRuns = replies(page).locator('[data-tool="get_run"]');
+  const callsBefore = await getRuns.count();
+  const textBefore = await modelText(page);
+
+  await ask(page, "Read the run of issue #8 with get_run now and tell me its exact state name.");
+
+  await expect.poll(() => getRuns.count()).toBeGreaterThan(callsBefore);
+  // Only the tool's result holds this run's state.
+  expect((await modelText(page)).slice(textBefore.length)).toMatch(/NEEDS_INFO/);
 });
 
 test("after a restart the conversation and its decided card remain, and its waiting card still acts", async ({ page }) => {
