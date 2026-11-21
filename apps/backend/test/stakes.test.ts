@@ -543,16 +543,20 @@ async function graduate(s: Staked): Promise<number> {
 }
 
 /** Take the stake unaided, grade it, and finish OPEN_PR; returns the clock time when OPEN_PR finished. */
-async function recalled(s: Staked, id: string, answer: "hard" | "good" | "easy"): Promise<number> {
+async function recalled(s: Staked, id: string, answer: "again" | "hard" | "good" | "easy", stake = "no-any"): Promise<number> {
   expect(await nextRun(s, id)).toEqual({ kinds: ["unaided"], ruleInPrompt: false });
-  s.w.results.grade = graderSays(good("no-any", { grade: answer }));
+  const graded =
+    answer === "again"
+      ? good(stake, { grade: "again", violation_count: 1, cited_lines: [{ path: "src/change-1.js", line: 1 }], reason: "The change broke the rule." })
+      : good(stake, { grade: answer });
+  s.w.results.grade = graderSays(graded);
   await grade(s, id);
   await openPr(s, id);
   return s.w.clock.now();
 }
 
 /** Assert the stake stays in its gap until `fromMs + days`, then comes back unaided and finishes OPEN_PR with `answer`. */
-async function dueAfter(s: Staked, fromMs: number, days: number, id: string, answer: "hard" | "good" | "easy"): Promise<number> {
+async function dueAfter(s: Staked, fromMs: number, days: number, id: string, answer: "again" | "hard" | "good" | "easy"): Promise<number> {
   s.w.clock.t = fromMs + days * DAY_MS - 1;
   expect(await nextRun(s, `${id}-early`)).toEqual({ kinds: [], ruleInPrompt: false });
   s.w.clock.t = fromMs + days * DAY_MS;
@@ -812,6 +816,244 @@ describe.each(STORES)("stakes: the gap (%s)", (_store, storeTest, start) => {
   });
 });
 
+describe.each(STORES)("stakes: lapses and relearning (%s)", (_store, storeTest, start) => {
+  storeTest("Again sends a stake to relearning as enforced, then returns it to review with a 1-day gap and 20 points less ease", async () => {
+    // Defaults: relearning_steps_minutes [10], new_interval_percent 0, minimum_interval_days 1, starting_ease_percent 250.
+    // Graduate at 10d -> lapse -> relearn after 10m (enforced) -> review at 1d (ease 230%) -> Good 3d -> Good 7d (not 8d at 250%).
+    const s = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1], graduating_interval_days: 10 });
+    let at = await graduate(s);
+    at = await dueAfter(s, at, 10, "lapse-1", "again");
+
+    s.w.clock.t = at + 10 * MINUTE_MS - 1;
+    expect(await nextRun(s, "relearn-early")).toEqual({ kinds: [], ruleInPrompt: false });
+
+    s.w.clock.t = at + 10 * MINUTE_MS;
+    at = await memorized(s, "relearn-1");
+
+    at = await dueAfter(s, at, 1, "rev-1", "good");
+    at = await dueAfter(s, at, 3, "rev-2", "good");
+    await dueAfter(s, at, 7, "rev-3", "good");
+  });
+
+  storeTest("multiple relearning steps each attach as enforced before returning to review", async () => {
+    const s = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1], relearning_steps_minutes: [5, 30] });
+    let at = await graduate(s);
+    at = await dueAfter(s, at, 1, "lapse-1", "again");
+
+    s.w.clock.t = at + 5 * MINUTE_MS - 1;
+    expect(await nextRun(s, "r1-early")).toEqual({ kinds: [], ruleInPrompt: false });
+    s.w.clock.t = at + 5 * MINUTE_MS;
+    at = await memorized(s, "r1");
+
+    s.w.clock.t = at + 30 * MINUTE_MS - 1;
+    expect(await nextRun(s, "r2-early")).toEqual({ kinds: [], ruleInPrompt: false });
+    s.w.clock.t = at + 30 * MINUTE_MS;
+    at = await memorized(s, "r2");
+
+    await dueAfter(s, at, 1, "rev-after", "good");
+  });
+
+  storeTest("new_interval_percent scales the old gap with a floor at minimum_interval_days, and ease floors at 130%", async () => {
+    // 20d * 50% = 10d -> 10d * 50% = 5d -> 5d * 50% = 3d -> 3d * 50% = 2d floored at minimum_interval_days (3d).
+    // Ease starts at 145%: lapse 1 -> 130% (not 125%), lapse 2 -> 130% (not 110%).
+    const s = await start(
+      { "no-any.md": NEW_STAKE },
+      {
+        learning_steps_minutes: [1],
+        graduating_interval_days: 20,
+        starting_ease_percent: 145,
+        relearning_steps_minutes: [10],
+        new_interval_percent: 50,
+        minimum_interval_days: 3,
+      },
+    );
+    let at = await graduate(s);
+    for (const [n, expectedGap] of [[1, 20], [2, 10], [3, 5], [4, 3]] as const) {
+      at = await dueAfter(s, at, expectedGap, `lapse-${n}`, "again");
+      s.w.clock.t = at + 10 * MINUTE_MS;
+      at = await memorized(s, `relearn-${n}`);
+    }
+    // After 4th lapse from 3d, gap is floored at 3d; Good from 3d at 130% ease:
+    // hard = max(round(3*1.2), 4) = 4; good = max(round(3*1.3)=4, hard+1=5) = 5d;
+    // then from 5d: hard = round(5*1.2)=6; good = max(round(5*1.3)=7, 7) = 7d;
+    // then from 7d: hard = round(7*1.2)=8; good = max(round(7*1.3)=9, 9) = 9d (at 110% would be 9, let's check at 20d!).
+    at = await dueAfter(s, at, 3, "after-floor", "good");
+
+    // Verify the 130% ease floor directly at 20d (145% -> 130% -> 130%, Good from 20d = 26d, not 25d or 22d).
+    const f = await start(
+      { "no-any.md": NEW_STAKE },
+      {
+        learning_steps_minutes: [1],
+        graduating_interval_days: 20,
+        starting_ease_percent: 145,
+        relearning_steps_minutes: [10],
+        new_interval_percent: 100,
+        minimum_interval_days: 1,
+      },
+    );
+    let fat = await graduate(f);
+    for (const n of [1, 2]) {
+      fat = await dueAfter(f, fat, 20, `ef-lapse-${n}`, "again");
+      f.w.clock.t = fat + 10 * MINUTE_MS;
+      fat = await memorized(f, `ef-relearn-${n}`);
+    }
+    fat = await dueAfter(f, fat, 20, "ef-good-1", "good");
+    await dueAfter(f, fat, 26, "ef-good-2", "good");
+  });
+
+  storeTest("empty relearning_steps_minutes returns a lapsed stake straight to review after its new gap", async () => {
+    const s = await start(
+      { "no-any.md": NEW_STAKE },
+      { learning_steps_minutes: [1], graduating_interval_days: 10, relearning_steps_minutes: [], new_interval_percent: 50, minimum_interval_days: 1 },
+    );
+    let at = await graduate(s);
+    at = await dueAfter(s, at, 10, "lapse-empty", "again");
+    await dueAfter(s, at, 5, "rev-empty", "good");
+  });
+});
+
+/** Graduate a single stake and lapse it `count` times, relearning between lapses; returns when the last lapse finished OPEN_PR. */
+async function lapseTimes(s: Staked, count: number, gapDays = s.w.ctx.cfg.scheduler.graduating_interval_days, prefix = "l"): Promise<number> {
+  const relearnMin = s.w.ctx.cfg.scheduler.relearning_steps_minutes[0]!;
+  let at = await graduate(s);
+  for (let i = 1; i <= count; i++) {
+    s.w.clock.t = at + (i === 1 ? gapDays : 1) * DAY_MS;
+    at = await recalled(s, `${prefix}-lapse-${i}`, "again");
+    if (i < count) {
+      s.w.clock.t = at + relearnMin * MINUTE_MS;
+      at = await memorized(s, `${prefix}-relearn-${i}`);
+    }
+  }
+  return at;
+}
+
+describe.each(STORES)("stakes: stuck stakes (%s)", (_store, storeTest, start) => {
+  storeTest("after 8 lapses (the default stuck threshold), a stake stops attaching", async () => {
+    const s = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1] });
+    const at = await lapseTimes(s, 8);
+
+    s.w.clock.t = at + 10 * MINUTE_MS;
+    expect(await nextRun(s, "stuck-relearn")).toEqual({ kinds: [], ruleInPrompt: false });
+    s.w.clock.t = at + 30 * DAY_MS;
+    expect(await nextRun(s, "stuck-later")).toEqual({ kinds: [], ruleInPrompt: false });
+  });
+
+  storeTest("toggling suspended alone does not restart a stuck stake, while editing its rule text restarts it at learning with ease and lapses cleared", async () => {
+    const s = await start(
+      { "no-any.md": NEW_STAKE },
+      { learning_steps_minutes: [1, 10], graduating_interval_days: 10, stuck_threshold_lapses: 2 },
+    );
+    const at = await lapseTimes(s, 2);
+
+    s.w.clock.t = at + 10 * MINUTE_MS;
+    expect(await nextRun(s, "stuck-1")).toEqual({ kinds: [], ruleInPrompt: false });
+
+    // Toggling suspended true -> false without changing rule or check leaves the stake stuck.
+    editStakes(s, { "no-any.md": NEW_STAKE.replace("suspended: false", "suspended: true") });
+    expect(await nextRun(s, "susp-on")).toEqual({ kinds: [], ruleInPrompt: false });
+    editStakes(s, { "no-any.md": NEW_STAKE });
+    s.w.clock.t += 10 * DAY_MS;
+    expect(await nextRun(s, "susp-off")).toEqual({ kinds: [], ruleInPrompt: false });
+
+    // Editing the rule text restarts the stake at learning immediately, with fresh learning steps, ease 250%, and 0 lapses.
+    const rewritten = "Use unknown instead of any in new code.";
+    editStakes(s, { "no-any.md": NEW_STAKE.replace(RULE, rewritten) });
+    await s.newRun("restarted-1");
+    const prompt = await implemented(s, "restarted-1");
+    expect(prompt).toContain(rewritten);
+    expect(await attachmentsOf(s, "restarted-1")).toEqual(enforced("restarted-1", "no-any"));
+    await openPr(s, "restarted-1");
+    const first = s.w.clock.now();
+
+    // Still has its 10-minute second learning step.
+    s.w.clock.t = first + 10 * MINUTE_MS - 1;
+    await s.newRun("restarted-early");
+    await implemented(s, "restarted-early");
+    expect(await attachmentsOf(s, "restarted-early")).toEqual([]);
+
+    s.w.clock.t = first + 10 * MINUTE_MS;
+    await s.newRun("restarted-2");
+    expect(await implemented(s, "restarted-2")).toContain(rewritten);
+    expect(await attachmentsOf(s, "restarted-2")).toEqual(enforced("restarted-2", "no-any"));
+    await openPr(s, "restarted-2");
+    const graduated = s.w.clock.now();
+
+    // Graduates to 10d with starting ease 250% (not 210% from the old lapses): Good -> 25d (not 21d).
+    const rev1 = await dueAfter(s, graduated, 10, "after-reset-1", "good");
+    // Lapse count was cleared: one lapse after reset still relearns; a second lapse makes it stuck again.
+    const l1 = await dueAfter(s, rev1, 25, "after-reset-lapse-1", "again");
+    s.w.clock.t = l1 + 10 * MINUTE_MS;
+    await s.newRun("after-reset-relearn-1");
+    expect(await implemented(s, "after-reset-relearn-1")).toContain(rewritten);
+    expect(await attachmentsOf(s, "after-reset-relearn-1")).toEqual(enforced("after-reset-relearn-1", "no-any"));
+    await openPr(s, "after-reset-relearn-1");
+    const relearned = s.w.clock.now();
+
+    const l2 = await dueAfter(s, relearned, 1, "after-reset-lapse-2", "again");
+    s.w.clock.t = l2 + 10 * MINUTE_MS;
+    expect(await nextRun(s, "stuck-again")).toEqual({ kinds: [], ruleInPrompt: false });
+  });
+
+  storeTest("editing a stuck stake's check (criterion or command) restarts it at learning", async () => {
+    // Criterion check edited.
+    const c = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1], stuck_threshold_lapses: 2 });
+    const cat = await lapseTimes(c, 2);
+    c.w.clock.t = cat + 10 * MINUTE_MS;
+    expect(await nextRun(c, "crit-stuck")).toEqual({ kinds: [], ruleInPrompt: false });
+
+    editStakes(c, { "no-any.md": `---\ncheck: Never write explicit any.\nsuspended: false\n---\n${RULE}\n` });
+    expect(await nextRun(c, "crit-reset")).toEqual({ kinds: ["enforced"], ruleInPrompt: true });
+
+    // Command check edited.
+    const cmd = await start(
+      { "no-any.md": `---\ncheck:\n  run: "false"\nsuspended: false\n---\n${RULE}\n` },
+      { learning_steps_minutes: [1], stuck_threshold_lapses: 2 },
+    );
+    let kat = await graduate(cmd);
+    for (const i of [1, 2]) {
+      cmd.w.clock.t = kat + DAY_MS;
+      expect(await nextRun(cmd, `cmd-lapse-${i}`)).toEqual({ kinds: ["unaided"], ruleInPrompt: false });
+      cmd.w.results.grade = graderSays(good("no-any"));
+      await grade(cmd, `cmd-lapse-${i}`);
+      await openPr(cmd, `cmd-lapse-${i}`);
+      kat = cmd.w.clock.now();
+      if (i === 1) {
+        cmd.w.clock.t = kat + 10 * MINUTE_MS;
+        kat = await memorized(cmd, "cmd-relearn-1");
+      }
+    }
+    cmd.w.clock.t = kat + 10 * MINUTE_MS;
+    expect(await nextRun(cmd, "cmd-stuck")).toEqual({ kinds: [], ruleInPrompt: false });
+
+    editStakes(cmd, { "no-any.md": `---\ncheck:\n  run: "true"\nsuspended: false\n---\n${RULE}\n` });
+    expect(await nextRun(cmd, "cmd-reset")).toEqual({ kinds: ["enforced"], ruleInPrompt: true });
+  });
+
+  storeTest("editing the rule text or check of a non-stuck stake keeps its schedule and still lets it become stuck at the threshold", async () => {
+    const s = await start(
+      { "no-any.md": NEW_STAKE },
+      { learning_steps_minutes: [1], graduating_interval_days: 10, stuck_threshold_lapses: 2 },
+    );
+    let at = await graduate(s);
+    // One lapse (not stuck yet): ease 230%, relearns -> review 1d -> Good -> review 3d.
+    at = await dueAfter(s, at, 10, "ns-lapse-1", "again");
+    s.w.clock.t = at + 10 * MINUTE_MS;
+    at = await memorized(s, "ns-relearn-1");
+    at = await dueAfter(s, at, 1, "ns-good-1", "good");
+
+    // Edit both rule text and check while in the 3-day review gap (non-stuck).
+    const reworded = "Avoid the any type everywhere.";
+    editStakes(s, { "no-any.md": `---\ncheck: Zero uses of any.\nsuspended: false\n---\n${reworded}\n` });
+
+    // Schedule is kept: stays in its 3-day gap (not restarted at learning), returns unaided, Good -> 7d at 230% ease.
+    at = await dueAfter(s, at, 3, "ns-good-2", "good");
+    // A second lapse reaches stuck_threshold_lapses (2) and sticks (the earlier non-stuck edit does not reset it).
+    at = await dueAfter(s, at, 7, "ns-lapse-2", "again");
+    s.w.clock.t = at + 10 * MINUTE_MS;
+    expect(await nextRun(s, "ns-stuck")).toEqual({ kinds: [], ruleInPrompt: false });
+  });
+});
+
 describe("stakes: the run record", () => {
   dbTest("holds each grade and matches its schema", async () => {
     const s = await gradedWithLapse(inPostgres);
@@ -853,6 +1095,27 @@ describe("stakes: the schedule survives a restart", () => {
       await r.newRun("run-3");
       expect(await implement(r, "run-3")).not.toContain(RULE);
       expect(await attachmentsOf(r, "run-3")).toEqual([{ run_id: "run-3", stake: "no-any", kind: "unaided" }]);
+    } finally {
+      await after.close();
+    }
+  });
+
+  dbTest("after a restart, a stuck stake stays stuck until its file changes", async () => {
+    const s = await inPostgres({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1], stuck_threshold_lapses: 2 });
+    const at = await lapseTimes(s, 2);
+
+    const after = new PgDb({ connectionString: s.url });
+    try {
+      await after.migrate();
+      const r = onPostgres(s.w, after, s.dir);
+      s.w.clock.t = at + 10 * MINUTE_MS;
+      expect(await nextRun(r, "after-restart-stuck")).toEqual({ kinds: [], ruleInPrompt: false });
+
+      const rewritten = "Use strict types instead of any.";
+      editStakes(r, { "no-any.md": NEW_STAKE.replace(RULE, rewritten) });
+      await r.newRun("after-restart-reset");
+      expect(await implemented(r, "after-restart-reset")).toContain(rewritten);
+      expect(await attachmentsOf(r, "after-restart-reset")).toEqual(enforced("after-restart-reset", "no-any"));
     } finally {
       await after.close();
     }

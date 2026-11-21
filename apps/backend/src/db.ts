@@ -3,8 +3,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import pg from "pg";
 
+import type { SchedulerSettings } from "./config.js";
 import { attachmentKind, type Phase, type Schedule } from "./schedule.js";
-import type { Stake, StakeCheck } from "./stakes.js";
+import { stakeContentHash, type Stake, type StakeCheck } from "./stakes.js";
 
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS runs (
@@ -97,6 +98,7 @@ CREATE TABLE IF NOT EXISTS stake_schedules (
   lapses INTEGER NOT NULL DEFAULT 0,
   due_at TIMESTAMPTZ NOT NULL,
   reviewed_at TIMESTAMPTZ,
+  content_hash TEXT,
   PRIMARY KEY (factory, stake)
 );
 -- One row per stake attached to a run. The rule and check are the file's text when the run took the stake.
@@ -118,6 +120,8 @@ ALTER TABLE stake_attachments ADD COLUMN IF NOT EXISTS cited_lines JSONB;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS stakes_scheduled_at TIMESTAMPTZ;
 -- When a run last moved the stake's schedule. A run that took the stake before then does not move it again.
 ALTER TABLE stake_schedules ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;
+-- Hash of the stake's rule text and check: changing either restarts a stuck stake at learning.
+ALTER TABLE stake_schedules ADD COLUMN IF NOT EXISTS content_hash TEXT;
 `;
 
 export const RUN_JSON: readonly string[] = ["ticket", "plan", "verdict", "verdict_history", "feedback", "pr"];
@@ -257,11 +261,17 @@ export interface Db {
   recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void>;
   effectsForRun(runId: string, kind?: string | null): Promise<Effect[]>;
   /**
-   * The first call for a run starts a schedule for each new stake and attaches every given stake that is due at `at`:
-   * enforced while the stake is learning or relearning, unaided in review. Later calls for the run change nothing.
+   * The first call for a run starts a schedule for each new stake, restarts any stuck stake whose rule or check
+   * changed at learning, skips stakes that are stuck, and attaches every remaining stake that is due at `at`:
+   * enforced while learning or relearning, unaided in review. Later calls for the run change nothing.
    * Returns the run's attachments.
    */
-  attachStakes(run: Pick<Run, "id" | "factory">, stakes: Pick<Stake, "name" | "rule" | "check">[], startingEasePercent: number, at: Date): Promise<StakeAttachment[]>;
+  attachStakes(
+    run: Pick<Run, "id" | "factory">,
+    stakes: Pick<Stake, "name" | "rule" | "check">[],
+    scheduler: Pick<SchedulerSettings, "starting_ease_percent" | "stuck_threshold_lapses">,
+    at: Date,
+  ): Promise<StakeAttachment[]>;
   /** The run's attachments, by stake name. */
   attachmentsForRun(runId: string): Promise<StakeAttachment[]>;
   /** Store the grades on the run's attachments, if the run is still in this GRADE state. False when it has moved on, and nothing is stored. */
@@ -507,29 +517,55 @@ export class PgDb implements Db {
 
   // ---- stakes ----
 
-  async attachStakes(run: Pick<Run, "id" | "factory">, stakes: Pick<Stake, "name" | "rule" | "check">[], startingEasePercent: number, at: Date): Promise<StakeAttachment[]> {
+  async attachStakes(
+    run: Pick<Run, "id" | "factory">,
+    stakes: Pick<Stake, "name" | "rule" | "check">[],
+    scheduler: Pick<SchedulerSettings, "starting_ease_percent" | "stuck_threshold_lapses">,
+    at: Date,
+  ): Promise<StakeAttachment[]> {
     const c = await this.pool.connect();
     try {
       await c.query("BEGIN");
       const first = await c.query("UPDATE runs SET stakes_attached_at = $2 WHERE id = $1 AND stakes_attached_at IS NULL RETURNING id", [run.id, at]);
       if (first.rowCount === 1) {
-        const names = stakes.map((s) => s.name);
-        await c.query(
-          `INSERT INTO stake_schedules (factory, stake, ease_percent, due_at)
-           SELECT $1::text, name, $3::float8, $4::timestamptz FROM unnest($2::text[]) AS name
-           ON CONFLICT DO NOTHING`,
-          [run.factory, names, startingEasePercent, at],
-        );
-        const due = await c.query<{ stake: string; phase: Phase }>(
-          "SELECT stake, phase FROM stake_schedules WHERE factory = $1 AND stake = ANY($2::text[]) AND due_at <= $3",
-          [run.factory, names, at],
-        );
-        const duePhases = new Map(due.rows.map((r) => [r.stake, r.phase]));
-        for (const s of stakes.filter((x) => duePhases.has(x.name))) {
+        // Lock stake_schedules in codepoint order to match scheduleStakes() and avoid lock-order deadlocks.
+        const ordered = [...stakes].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+        for (const s of ordered) {
+          const hash = stakeContentHash(s);
+          await c.query(
+            `INSERT INTO stake_schedules (factory, stake, ease_percent, due_at, content_hash)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT DO NOTHING`,
+            [run.factory, s.name, scheduler.starting_ease_percent, at, hash],
+          );
+          const found = await c.query<{ phase: Phase; lapses: number; due_at: Date; content_hash: string | null }>(
+            "SELECT phase, lapses, due_at, content_hash FROM stake_schedules WHERE factory = $1 AND stake = $2 FOR UPDATE",
+            [run.factory, s.name],
+          );
+          const row = found.rows[0]!;
+          let phase = row.phase;
+          let dueAt = row.due_at;
+          let lapses = row.lapses;
+          if (row.content_hash !== hash) {
+            if (row.content_hash !== null && row.lapses >= scheduler.stuck_threshold_lapses) {
+              await c.query(
+                `UPDATE stake_schedules
+                 SET phase = 'learning', step_index = 0, gap_days = 0, ease_percent = $3, lapses = 0, due_at = $4, reviewed_at = NULL, content_hash = $5
+                 WHERE factory = $1 AND stake = $2`,
+                [run.factory, s.name, scheduler.starting_ease_percent, at, hash],
+              );
+              phase = "learning";
+              dueAt = at;
+              lapses = 0;
+            } else {
+              await c.query("UPDATE stake_schedules SET content_hash = $3 WHERE factory = $1 AND stake = $2", [run.factory, s.name, hash]);
+            }
+          }
+          if (lapses >= scheduler.stuck_threshold_lapses || dueAt > at) continue;
           await c.query(
             `INSERT INTO stake_attachments (run_id, stake, kind, rule, stake_check, attached_at)
              VALUES ($1, $2, $3, $4, $5, $6)`,
-            [run.id, s.name, attachmentKind(duePhases.get(s.name)!), s.rule, j(s.check), at],
+            [run.id, s.name, attachmentKind(phase), s.rule, j(s.check), at],
           );
         }
       }

@@ -2,6 +2,7 @@
  * Stakes: stakes/<name>.md in a definition. The file name without extension is the stake's identity,
  * the front matter holds `check` and `suspended`, and the body is the rule text.
  */
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -18,6 +19,12 @@ export interface Stake {
   suspended: boolean;
   /** The body of the file: the rule as the agent reads it. */
   rule: string;
+}
+
+/** Content hash of a stake's rule text and check (ignoring `suspended` and YAML formatting). */
+export function stakeContentHash(stake: Pick<Stake, "rule" | "check">): string {
+  const check = typeof stake.check === "string" ? ["criterion", stake.check] : ["run", stake.check.run];
+  return createHash("sha256").update(JSON.stringify([stake.rule, check])).digest("hex");
 }
 
 export const STAKES_DIR = "stakes";
