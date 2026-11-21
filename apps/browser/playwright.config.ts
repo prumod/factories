@@ -10,7 +10,7 @@ import { defineConfig, devices } from "@playwright/test";
 import { BASE_URL, SERVER_ENV } from "./e2e/world";
 
 /** The specs that write runs into the suite's database (apps/backend/test/e2e/seed.ts). */
-const SEEDING = ["runs.spec.ts", "run-page.spec.ts", "run-lanes.spec.ts", "run-transcript.spec.ts", "agents.spec.ts", "automations.spec.ts", "contrast.spec.ts", "chat-approvals.spec.ts", "chat.spec.ts", "chat-tabs.spec.ts"];
+const SEEDING = ["runs.spec.ts", "run-page.spec.ts", "run-lanes.spec.ts", "run-transcript.spec.ts", "agents.spec.ts", "automations.spec.ts", "stakes.spec.ts", "contrast.spec.ts", "chat-approvals.spec.ts", "chat.spec.ts", "chat-tabs.spec.ts"];
 
 const backend = fileURLToPath(new URL("../backend", import.meta.url));
 

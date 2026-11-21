@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import type { AgentDetail, AnswerRunRequest, AgentList, AgentRecentTry, AgentSummary, AutomationList, AutomationSummary, CurrentUser, FactoryList, RunActionResult, RunDetail, RetryRunRequest, RunList, TryTranscript } from "@factory/api";
+import type { AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, AutomationList, AutomationSummary, CurrentUser, DeletedStakeHistory, FactoryList, RetryRunRequest, RunActionResult, RunDetail, RunList, StakeGradeHistoryEntry, StakeList, StakeSummary, TryTranscript } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -20,16 +20,17 @@ import type { CookieOptions } from "hono/utils/cookie";
 import { listen } from "./api.js";
 import { chatRoutes, type ChatServices } from "./chat-routes.js";
 import { DATA_DIR, NoAgentError, REDACTION_POLICY, STATE_AGENT, type Agent, type Config } from "./config.js";
-import type { Db, StepOfRun } from "./db.js";
+import type { Db, StakeGradeEntry, StepOfRun } from "./db.js";
 import { RunActionError, type RunActionOutcome, type RunActions } from "./engine.js";
 import { definitionFile, definitionList, factorySettings, snapshotDefinition, type DefinitionSnapshot, type DefinitionSource, type SettingsSources } from "./dashboard-definition.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
 import { badRequest, jsonBody } from "./json.js";
 import { getLogger } from "./log.js";
-import { repoRoot } from "./paths.js";
+import { codepointCompare, repoRoot } from "./paths.js";
 import { Redactor } from "./redact.js";
 import { megabytes, recordedFiles, runViews, summary, ticketOf, tryResult, TRANSCRIPT_LIMIT_BYTES, type StoredFile } from "./run-views.js";
 import { sameSecret } from "./secrets-compare.js";
+import { redactStakeCheck, summarizeStakes } from "./stakes.js";
 
 const log = getLogger("factory.dashboard");
 
@@ -39,8 +40,8 @@ export interface DashboardFactory {
   name: string;
   /** The definition's redaction policy: recorded text (state reasons, step outcomes and errors) passes through it before it leaves the factory. */
   redactor: Pick<Redactor, "text">;
-  /** The loaded definition: an agent sub-lane is named after the agent that has the step's role; the Agents and Automations screens show the rest. */
-  definition: Pick<Config, "agentForRole" | "agentForState" | "agents" | "automations" | "skills" | "sandboxSecrets"> & DefinitionSource & SettingsSources["definition"];
+  /** The loaded definition: an agent sub-lane is named after the agent that has the step's role; the Agents, Automations and Stakes screens show the rest. */
+  definition: Pick<Config, "agentForRole" | "agentForState" | "agents" | "automations" | "skills" | "sandboxSecrets" | "stakes" | "scheduler"> & DefinitionSource & SettingsSources["definition"];
   /** The definition's files, read and redacted when it loaded (snapshotDefinition). */
   definitionFiles: DefinitionSnapshot;
 }
@@ -226,10 +227,23 @@ export function serveDashboard(settings: DashboardSettings, services: DashboardS
 }
 
 /** What the dashboard reads from the database. */
-export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun" | "recentSteps">;
+export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun" | "recentSteps" | "attachmentsForRun" | "stakeSchedules" | "stakeGradeHistory">;
 
 /** The HTTP status of each kind of refused operator action. */
 const ACTION_REFUSAL = { not_found: 404, wrong_state: 409, invalid: 400 } as const satisfies Record<RunActionError["kind"], number>;
+
+function gradeEntry(entry: StakeGradeEntry, redact: (text: string) => string): StakeGradeHistoryEntry {
+  const ticket = ticketOf(entry);
+  return {
+    runId: entry.run_id,
+    issue: { ref: entry.issue_ref, number: ticket.number, title: ticket.title },
+    grade: entry.grade,
+    violationCount: entry.violation_count,
+    citedLines: entry.cited_lines.map((c) => ({ path: redact(c.path), line: c.line })),
+    reason: redact(entry.reason),
+    attachedAt: entry.attached_at.toISOString(),
+  };
+}
 
 /** What the dashboard reads and acts through. */
 export interface DashboardServices {
@@ -279,7 +293,7 @@ function recentTry(step: StepOfRun, redact: (text: string) => string): AgentRece
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
-function createDashboardApp(settings: DashboardSettings, { db, actions, chat }: DashboardServices): Hono {
+export function createDashboardApp(settings: DashboardSettings, { db, actions, chat }: DashboardServices): Hono {
   const app = new Hono({ strict: true });
   app.use("*", async (c, next) => {
     await next();
@@ -518,6 +532,38 @@ function createDashboardApp(settings: DashboardSettings, { db, actions, chat }: 
         };
       });
     return c.json({ automations } satisfies AutomationList);
+  });
+
+  app.get(`${F}/stakes`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const factory = factoryOf(c);
+    if (!factory) return noFactory(c);
+    const redact = (text: string) => factory.redactor.text(text);
+    const [schedules, history] = await Promise.all([db.stakeSchedules(factory.name), db.stakeGradeHistory(factory.name)]);
+    const gradesByStake = new Map<string, StakeGradeHistoryEntry[]>();
+    for (const entry of history) {
+      const list = gradesByStake.get(entry.stake) ?? [];
+      list.push(gradeEntry(entry, redact));
+      gradesByStake.set(entry.stake, list);
+    }
+    const summaries = summarizeStakes(factory.definition.stakes, schedules, factory.definition.scheduler);
+    const stakes: StakeSummary[] = summaries.map((s) => ({
+      name: s.name,
+      state: s.state,
+      rule: redact(s.rule),
+      check: redactStakeCheck(s.check, redact),
+      suspended: s.suspended,
+      gapDays: s.gap_days,
+      easePercent: s.ease_percent,
+      lapses: s.lapses,
+      dueAt: s.due_at ? s.due_at.toISOString() : null,
+      grades: gradesByStake.get(s.name) ?? [],
+    }));
+    const deletedStakes: DeletedStakeHistory[] = [...gradesByStake.entries()]
+      .filter(([name]) => !factory.definition.stakes.has(name))
+      .sort(([a], [b]) => codepointCompare(a, b))
+      .map(([name, grades]) => ({ name, grades }));
+    return c.json({ stakes, deletedStakes } satisfies StakeList);
   });
 
   app.all(`${DASHBOARD_API}/*`, async (c) => ((await session(c)) ? c.json({ error: "not found" }, 404) : unauthorized(c)));

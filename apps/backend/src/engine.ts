@@ -1,7 +1,7 @@
 /**
  * The run state machine (orchestrator/engine.py).
  *
- * RECEIVED -> TRIAGE -> PLAN -> IMPLEMENT -> VERIFY -> OPEN_PR, plus NEEDS_INFO,
+ * RECEIVED -> TRIAGE -> PLAN -> IMPLEMENT -> VERIFY -> [GRADE] -> OPEN_PR, plus NEEDS_INFO,
  * REJECTED, AWAIT_PLAN_APPROVAL and ESCALATED. One scheduler loop owns every
  * transition; step executions only write their own step row. All state is in Postgres,
  * so a restarted orchestrator resumes each run from its last completed state.
@@ -23,12 +23,12 @@ const log = getLogger("factory.engine");
 
 type Dict = Record<string, any>;
 
-export const STEP_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "OPEN_PR"];
-export const AGENT_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY"];
+export const STEP_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE", "OPEN_PR"];
+export const AGENT_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE"];
 export const WAIT_STATES: readonly string[] = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
 export const TERMINAL: readonly string[] = ["REJECTED", "ESCALATED"];
 /** Every non-terminal state in the order a run goes through them. */
-export const PIPELINE: readonly string[] = ["RECEIVED", "TRIAGE", "NEEDS_INFO", "PLAN", "AWAIT_PLAN_APPROVAL", "IMPLEMENT", "VERIFY", "OPEN_PR"];
+export const PIPELINE: readonly string[] = ["RECEIVED", "TRIAGE", "NEEDS_INFO", "PLAN", "AWAIT_PLAN_APPROVAL", "IMPLEMENT", "VERIFY", "GRADE", "OPEN_PR"];
 
 /**
  * Where a run is in its life: not started (queued), being worked on (active), waiting on a human,
@@ -483,7 +483,8 @@ export class Engine<C extends Ctx = Ctx> {
       const hist = [...(run.verdict_history || []), out];
       await this.db.updateRun(run.id, { verdict: out, verdict_history: hist });
       if (out.verdict === "pass") {
-        await this.move(run, "OPEN_PR", `verifier passed ${cut(out.commit_sha, 12)}`);
+        const recall = (await this.db.attachmentsForRun(run.id)).some((a) => a.kind === "unaided");
+        await this.move(run, recall ? "GRADE" : "OPEN_PR", `verifier passed ${cut(out.commit_sha, 12)}`);
       } else {
         await this.fixOrEscalate(
           run,
@@ -491,6 +492,8 @@ export class Engine<C extends Ctx = Ctx> {
           `verifier failed (tamper_check ${py(out.tamper_check)}): ${py(out.summary)}`,
         );
       }
+    } else if (s === "GRADE") {
+      await this.move(run, "OPEN_PR", `graded ${out.grades.length} unaided attachment(s)`);
     } else if (s === "OPEN_PR") {
       if (out.invalidated) {
         await this.reverifyOrEscalate(run, out);

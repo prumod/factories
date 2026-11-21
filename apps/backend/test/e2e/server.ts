@@ -150,6 +150,18 @@ writeFileSync(
 );
 leak(join(definition, "automations", "issue-assigned", "automation.md"), (t) => `${t.trimEnd()}\nThe deploy key is ${LEAKED}.\n`);
 
+// Six stakes covering every lifecycle state when the e2e suite seeds their schedules.
+const stakesDir = join(definition, "stakes");
+mkdirSync(stakesDir, { recursive: true });
+const writeStake = (name: string, check: string, suspended: boolean, rule: string) =>
+  writeFileSync(join(stakesDir, `${name}.md`), `---\ncheck: ${check}\nsuspended: ${suspended}\n---\n${rule}\n`);
+writeStake("learning-rule", `"Every exported handler validates its input before calling the store."`, false, `Validate request inputs at the handler boundary. See ${LEAKED}.`);
+writeStake("review-rule", `{ run: "npm run check:queries --token ${LEAKED}" }`, false, "Use parameterized queries for every database call.");
+writeStake("relearning-rule", `"Avoid silent catch blocks in async handlers."`, false, "Log or rethrow errors in every async catch block.");
+writeStake("suspended-rule", `"Use named exports instead of default exports."`, true, "Prefer named exports across modules.");
+writeStake("stuck-rule", `{ run: "npm run check:cycles" }`, false, "Keep module imports acyclic.");
+writeStake("throwout-rule", `"Keep helper functions under 40 lines."`, false, "Split long helpers into small composable units.");
+
 // Deployment secrets and the GitHub App's sign-in settings, as deploy/init.sh and scripts/setup.sh write them.
 const secrets = dir("secrets");
 writeFileSync(join(secrets, "dashboard-session-secret"), `${need("E2E_SESSION_SECRET")}\n`);

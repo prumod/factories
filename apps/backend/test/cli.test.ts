@@ -38,18 +38,8 @@ class CliDb extends MemDb {
   async runForIssue(ref: string) {
     return [...this.runs.values()].find((r) => r.issue_ref === ref) ?? null;
   }
-  async states(runId: string) {
+  override async states(runId: string) {
     return [{ state: "RECEIVED", at: new Date("2026-01-01T00:00:00Z"), reason: "labelled issue", attempt: null, run_id: runId }];
-  }
-  async effectsForRun() {
-    return [];
-  }
-  /** A state change, as PgDb.transition makes it: refused when the run moved since `fromSeq`. */
-  async transition(runId: string, state: string, _reason: string | null = null, _attempt: number | null = null, fields: Dict = {}, fromSeq?: number) {
-    const run = this.runs.get(runId)!;
-    if (fromSeq !== undefined && run.state_seq !== fromSeq) return false;
-    Object.assign(run, structuredClone(fields), { state, state_seq: run.state_seq + 1, state_entered_at: new Date() });
-    return true;
   }
 }
 

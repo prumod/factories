@@ -93,6 +93,9 @@ beforeEach(async () => {
     stepsForRun: async (id) => steps.filter((s) => s.run_id === id),
     effectsForRun: async () => [],
     recentSteps: async () => [],
+    attachmentsForRun: async () => [],
+    stakeSchedules: async () => [],
+    stakeGradeHistory: async () => [],
   };
   const factories = [
     { name: "app", redactor, definition: { agentForRole: (role: string) => (role === "verifier" ? ({ name: "reviewer" } as any) : null) } },

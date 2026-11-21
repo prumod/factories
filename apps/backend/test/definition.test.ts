@@ -33,7 +33,7 @@ describe("definition", () => {
     const cfg = config.load(DEF);
     const byState: Record<string, string> = {};
     for (const s of Object.keys(config.STATE_AGENT)) byState[s] = cfg.agentForState(s).agentType;
-    expect(byState).toEqual({ TRIAGE: "FOREMAN", PLAN: "FOREMAN", IMPLEMENT: "IMPLEMENT", VERIFY: "REVIEW" });
+    expect(byState).toEqual({ TRIAGE: "FOREMAN", PLAN: "FOREMAN", IMPLEMENT: "IMPLEMENT", VERIFY: "REVIEW", GRADE: "GRADER" });
     expect(cfg.agentForState("VERIFY").model).not.toBe(cfg.agentForState("IMPLEMENT").model);
     expect(cfg.agentForRole("coder")!.agentType).toBe("IMPLEMENT");
     expect(cfg.agentForRole("verifier")!.agentType).toBe("REVIEW");
@@ -297,8 +297,65 @@ describe("templates", () => {
     expect([...EVENTS].sort()).toEqual(
       [
         "deliverable", "escalated", "needs-info", "operator-answer", "operator-retry", "plan-approval", "pr-body", "pr-opened", "rejected",
-        "triage-prompt", "plan-prompt", "implement-prompt", "goal-round-prompt", "verify-prompt", "chat-prompt",
+        "triage-prompt", "plan-prompt", "implement-prompt", "goal-round-prompt", "verify-prompt", "grade-prompt", "chat-prompt",
       ].sort(),
     );
+  });
+});
+
+describe("stake scheduler settings", () => {
+  const ANKI = {
+    learning_steps_minutes: [1, 10],
+    graduating_interval_days: 1,
+    easy_interval_days: 4,
+    starting_ease_percent: 250,
+    easy_bonus_percent: 130,
+    hard_interval_percent: 120,
+    interval_modifier_percent: 100,
+    relearning_steps_minutes: [10],
+    new_interval_percent: 0,
+    minimum_interval_days: 1,
+    stuck_threshold_lapses: 8,
+    max_gap_days: 60,
+  };
+
+  function withScheduler(block: string | null): string {
+    const d = copyDefinition();
+    if (block !== null) write(join(d, "factory.yaml"), read(join(d, "factory.yaml")) + `\n${block}\n`);
+    return d;
+  }
+
+  test("test_without_a_scheduler_block_every_setting_takes_the_anki_default", () => {
+    expect(config.load(withScheduler(null)).scheduler).toEqual(ANKI);
+  });
+
+  test("test_a_setting_left_out_of_the_block_takes_its_default", () => {
+    const d = withScheduler("scheduler:\n  easy_interval_days: 7\n  learning_steps_minutes: [2, 20, 200]");
+    expect(config.load(d).scheduler).toEqual({ ...ANKI, easy_interval_days: 7, learning_steps_minutes: [2, 20, 200] });
+  });
+
+  test("test_the_shipped_definitions_validate_with_a_full_scheduler_block", () => {
+    const block = "scheduler:\n" + Object.entries(ANKI).map(([k, v]) => `  ${k}: ${JSON.stringify(v)}`).join("\n");
+    expect(validate(withScheduler(block)).returncode).toBe(0);
+  });
+
+  test("test_validation_accepts_sub_100_hard_interval_and_empty_relearning_steps", () => {
+    const r = validate(withScheduler("scheduler:\n  hard_interval_percent: 80\n  relearning_steps_minutes: []"));
+    expect(r.returncode, r.stderr).toBe(0);
+  });
+
+  test.each([
+    ["easy_interval_days", "easy_interval_days: soon"],
+    ["starting_ease_percent", "starting_ease_percent: 100"],
+    ["hard_interval_percent", "hard_interval_percent: 0"],
+    ["learning_steps_minutes", "learning_steps_minutes: [1, 0]"],
+    ["stuck_threshold_lapses", "stuck_threshold_lapses: 0"],
+    ["max_gap_days", "max_gap_days: -1"],
+    ["learning_steps_minutes", "learning_steps_minutes: 10"],
+    ["easy_ease", "easy_ease: 1"],
+  ])("test_validation_rejects_a_wrong_value_and_names_%s", (setting, line) => {
+    const r = validate(withScheduler(`scheduler:\n  ${line}`));
+    expect(r.returncode).not.toBe(0);
+    expect(r.stderr).toContain(setting);
   });
 });

@@ -7,7 +7,7 @@ import type { Config } from "./config.js";
 
 export const DEFINITION_FILE_LIMIT_BYTES = 1024 * 1024;
 
-const KINDS: readonly DefinitionKind[] = ["agents", "automations", "runners", "skills", "policies", "messages", "prompts"];
+const KINDS: readonly DefinitionKind[] = ["agents", "automations", "runners", "skills", "policies", "messages", "prompts", "stakes"];
 
 export type DefinitionSource = Pick<Config, "files" | "definitionDir" | "version">;
 

@@ -8,7 +8,7 @@ import { describe, expect, test } from "vitest";
 import type { Ticket } from "../src/adapters/intake.js";
 import { load } from "../src/config.js";
 import type { EngineCtx } from "../src/ctx.js";
-import type { Db, Run, Step } from "../src/db.js";
+import type { Db, Run, StakeAttachment, Step } from "../src/db.js";
 import { Engine } from "../src/engine.js";
 import { DEF } from "./helpers.js";
 
@@ -205,8 +205,20 @@ describe("on_success", () => {
     ]);
   });
 
+  test("VERIFY pass with an unaided attachment goes to GRADE", async () => {
+    const { eng, calls } = spyEngine({ attachmentsForRun: async () => [{ kind: "enforced" }, { kind: "unaided" }] as StakeAttachment[] });
+    await eng.onSuccess(run("VERIFY"), stepRow({ verdict: "pass", commit_sha: "abcdef0123456789" }));
+    expect(calls.moves).toEqual([["GRADE", "verifier passed abcdef012345", null, {}]]);
+  });
+
+  test("VERIFY pass with only enforced attachments skips GRADE", async () => {
+    const { eng, calls } = spyEngine({ attachmentsForRun: async () => [{ kind: "enforced" }] as StakeAttachment[] });
+    await eng.onSuccess(run("VERIFY"), stepRow({ verdict: "pass", commit_sha: "abcdef0123456789" }));
+    expect(calls.moves).toEqual([["OPEN_PR", "verifier passed abcdef012345", null, {}]]);
+  });
+
   test("VERIFY appends the verdict to the history and passes to OPEN_PR", async () => {
-    const { eng, calls, writes } = spyEngine();
+    const { eng, calls, writes } = spyEngine({ attachmentsForRun: async () => [] });
     const v = { verdict: "pass", commit_sha: "abcdef0123456789", tamper_check: "pass", summary: "good", checks: [] };
     await eng.onSuccess(run("VERIFY", { verdict_history: [{ verdict: "fail" }] }), stepRow(v));
     expect(writes).toContainEqual(["run", "r1", { verdict: v, verdict_history: [{ verdict: "fail" }, v] }]);

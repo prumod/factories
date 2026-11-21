@@ -9,11 +9,12 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { load } from "../src/config.js";
+import { load, SCHEDULER_DEFAULTS, type SchedulerSettings } from "../src/config.js";
 import { snapshotDefinition } from "../src/dashboard-definition.js";
 import { dashboardFromDeployment, safeNext, serveDashboard, SESSION_TTL_S, type DashboardSettings } from "../src/dashboard.js";
-import type { Run, Step } from "../src/db.js";
+import type { Run, StakeAttachment, StakeGradeEntry, StakeScheduleRow, Step } from "../src/db.js";
 import { Redactor } from "../src/redact.js";
+import { stakeContentHash, type Stake } from "../src/stakes.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
 import { tmpPath, DEF, REDACTION } from "./helpers.js";
 import type { HttpFake } from "./httpfake.js";
@@ -27,8 +28,16 @@ let server: Server;
 let base: string;
 let stderr: string[];
 let dataDir: string;
-/** What the dashboard's database holds: one run and its steps, or none. */
-let stored: { run: Run | null; steps: Step[] };
+/** What the dashboard's database holds: one run, its steps/attachments, and stake schedules/history. */
+let stored: {
+  run: Run | null;
+  steps: Step[];
+  attachments: StakeAttachment[];
+  schedules: StakeScheduleRow[];
+  grades: StakeGradeEntry[];
+  stakes: Map<string, Stake>;
+  scheduler: SchedulerSettings;
+};
 
 beforeEach(async () => {
   github = await startGitHubFake(APP, [{ login: "ada", name: "Ada" }]);
@@ -40,12 +49,33 @@ beforeEach(async () => {
   base = `http://127.0.0.1:${port}`;
   const staticDir = tmpPath();
   writeFileSync(join(staticDir, "_shell.html"), "<!doctype html><title>shell</title>");
+  stored = {
+    run: null,
+    steps: [],
+    attachments: [],
+    schedules: [],
+    grades: [],
+    stakes: new Map(),
+    scheduler: { ...SCHEDULER_DEFAULTS },
+  };
+  const def = Object.assign(load(DEF), {
+    agentForRole: () => null,
+    agentForState: () => { throw new Error("none"); },
+    agents: new Map(),
+    automations: new Map(),
+    skills: [],
+    sandboxSecrets: [],
+  });
+  Object.defineProperties(def, {
+    stakes: { get: () => stored.stakes },
+    scheduler: { get: () => stored.scheduler },
+  });
   const settings: DashboardSettings = {
     factories: [
       {
         name: "f",
         redactor: new Redactor(REDACTION),
-        definition: Object.assign(load(DEF), { agentForRole: () => null, agentForState: () => { throw new Error("none") }, agents: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] }),
+        definition: def,
         definitionFiles: snapshotDefinition(load(DEF), (t) => t),
       },
     ],
@@ -62,7 +92,6 @@ beforeEach(async () => {
     dataDir: (dataDir = tmpPath()),
     transcriptLimitBytes: TRANSCRIPT_LIMIT,
   };
-  stored = { run: null, steps: [] };
   const db = {
     listRuns: async () => [],
     getRun: async (id: string) => (stored.run?.id === id ? stored.run : null),
@@ -70,6 +99,9 @@ beforeEach(async () => {
     stepsForRun: async (id: string) => stored.steps.filter((s) => s.run_id === id),
     effectsForRun: async () => [],
     recentSteps: async () => [],
+    attachmentsForRun: async (id: string) => stored.attachments.filter((a) => a.run_id === id),
+    stakeSchedules: async (factory: string) => stored.schedules.filter((s) => s.factory === factory),
+    stakeGradeHistory: async (factory: string) => stored.grades.filter(() => factory === "f"),
   };
   const refuse = async (): Promise<never> => {
     throw new Error("no operator actions in these tests");
@@ -144,7 +176,7 @@ describe("sign-in", () => {
     const { callback } = await signIn("ada");
     const session = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
     expect(await (await get("/api/dashboard/factories", session)).json()).toEqual({ factories: [{ name: "f" }] });
-    for (const screen of ["agents", "automations", "settings", "definition"]) {
+    for (const screen of ["agents", "automations", "stakes", "settings", "definition"]) {
       expect((await get(`/api/dashboard/factories/f/${screen}`, session)).status, screen).toBe(200);
       expect(await (await get(`/api/dashboard/factories/nope/${screen}`, session)).json()).toEqual({ error: "no such factory" });
     }
@@ -249,7 +281,8 @@ describe("sign-out", () => {
 describe("a try's transcript", () => {
   /** A run with one step that recorded `transcripts`; returns the signed-in session cookie. */
   async function runWithStep(transcripts: string[]): Promise<string> {
-    stored = { run: { id: "run-1" } as Run, steps: [{ id: "step-1", run_id: "run-1", transcripts } as Step] };
+    stored.run = { id: "run-1" } as Run;
+    stored.steps = [{ id: "step-1", run_id: "run-1", transcripts } as Step];
     const { callback } = await signIn("ada");
     return cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
   }
@@ -382,5 +415,204 @@ describe("settings from the deployment", () => {
     const s = dashboardFromDeployment([load(DEF)], dep);
     expect(s).toEqual({ missing: ["FACTORY_DASHBOARD_LOGIN", expect.stringContaining("dashboard-session-secret")] });
     expect(JSON.stringify(s)).not.toContain("s3cret");
+  });
+});
+
+describe("stakes and run attachments", () => {
+  const SECRET = `ghp_${"Ab12Cd34Ef".repeat(4)}`;
+
+  async function sessionCookie(): Promise<string> {
+    const { callback } = await signIn("ada");
+    return cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
+  }
+
+  test("GET /api/dashboard/factories/:factory/stakes derives all 6 states, redacts text, and includes deleted stakes with grades", async () => {
+    const due = (iso: string) => new Date(iso);
+    const stuckStake: Stake = { name: "e-stuck", check: { run: `lint --token ${SECRET}` }, suspended: false, rule: `Never leak ${SECRET}.` };
+    const active: Stake[] = [
+      { name: "a-learning", check: `Check without ${SECRET}`, suspended: false, rule: `Rule with ${SECRET}` },
+      { name: "b-review", check: "No raw SQL", suspended: false, rule: "Use query builders." },
+      { name: "c-relearning", check: { run: "npm run check:docs" }, suspended: false, rule: "Update docs." },
+      { name: "d-suspended", check: "No default exports", suspended: true, rule: "Use named exports." },
+      stuckStake,
+      { name: "f-ready", check: "Keep functions short", suspended: false, rule: "Split long functions." },
+    ];
+    stored.stakes = new Map(active.map((s) => [s.name, s]));
+    stored.schedules = [
+      { factory: "f", stake: "b-review", phase: "review", step_index: 0, gap_days: 12, ease_percent: 250, lapses: 0, due_at: due("2026-04-10T10:00:00Z"), reviewed_at: due("2026-03-29T10:00:00Z"), content_hash: null },
+      { factory: "f", stake: "c-relearning", phase: "relearning", step_index: 0, gap_days: 2, ease_percent: 230, lapses: 1, due_at: due("2026-04-01T10:10:00Z"), reviewed_at: due("2026-04-01T10:00:00Z"), content_hash: null },
+      { factory: "f", stake: "d-suspended", phase: "review", step_index: 0, gap_days: 7, ease_percent: 250, lapses: 0, due_at: due("2026-04-08T10:00:00Z"), reviewed_at: due("2026-04-01T10:00:00Z"), content_hash: null },
+      { factory: "f", stake: "e-stuck", phase: "relearning", step_index: 0, gap_days: 1, ease_percent: 130, lapses: 8, due_at: due("2026-04-01T10:10:00Z"), reviewed_at: due("2026-04-01T10:00:00Z"), content_hash: stakeContentHash(stuckStake) },
+      { factory: "f", stake: "f-ready", phase: "review", step_index: 0, gap_days: 60, ease_percent: 265, lapses: 0, due_at: due("2026-06-01T10:00:00Z"), reviewed_at: due("2026-04-02T10:00:00Z"), content_hash: null },
+      // Deleted stake without grades: must not appear in stakes or deletedStakes.
+      { factory: "f", stake: "z-deleted-no-grades", phase: "learning", step_index: 0, gap_days: 0, ease_percent: 250, lapses: 0, due_at: due("2026-04-01T10:00:00Z"), reviewed_at: null, content_hash: null },
+    ];
+    stored.grades = [
+      {
+        run_id: "run-2",
+        stake: "b-review",
+        issue_ref: "example-org/example-repo#22",
+        ticket: { repo: "example-org/example-repo", number: 22, title: "Add search", url: "https://github.com/example-org/example-repo/issues/22" },
+        grade: "good",
+        violation_count: 0,
+        cited_lines: [],
+        reason: `Followed rule with ${SECRET}.`,
+        attached_at: due("2026-03-29T10:00:00Z"),
+      },
+      {
+        run_id: "run-1",
+        stake: "old-removed",
+        issue_ref: "example-org/example-repo#11",
+        ticket: { repo: "example-org/example-repo", number: 11, title: "Old change", url: "https://github.com/example-org/example-repo/issues/11" },
+        grade: "again",
+        violation_count: 2,
+        cited_lines: [{ path: `src/${SECRET}.ts`, line: 14 }],
+        reason: `Broke rule using ${SECRET}.`,
+        attached_at: due("2026-03-20T09:00:00Z"),
+      },
+    ];
+
+    expect((await get("/api/dashboard/factories/f/stakes")).status).toBe(401);
+    const session = await sessionCookie();
+    const r = await get("/api/dashboard/factories/f/stakes", session);
+    expect(r.status).toBe(200);
+    const raw = await r.text();
+    expect(raw).not.toContain(SECRET);
+    const body = JSON.parse(raw);
+
+    expect(body.stakes.map((s: any) => [s.name, s.state, s.gapDays, s.easePercent, s.lapses, s.dueAt])).toEqual([
+      ["a-learning", "learning", 0, 250, 0, null],
+      ["b-review", "review", 12, 250, 0, "2026-04-10T10:00:00.000Z"],
+      ["c-relearning", "relearning", 2, 230, 1, "2026-04-01T10:10:00.000Z"],
+      ["d-suspended", "suspended", 7, 250, 0, "2026-04-08T10:00:00.000Z"],
+      ["e-stuck", "stuck", 1, 130, 8, null],
+      ["f-ready", "ready_to_throw_out", 60, 265, 0, "2026-06-01T10:00:00.000Z"],
+    ]);
+    expect(body.stakes[0]).toMatchObject({ rule: "Rule with [REDACTED]", check: "Check without [REDACTED]" });
+    expect(body.stakes[4]).toMatchObject({ rule: "Never leak [REDACTED].", check: { run: "lint --token [REDACTED]" } });
+    expect(body.stakes[1].grades).toEqual([
+      {
+        runId: "run-2",
+        issue: { ref: "example-org/example-repo#22", number: 22, title: "Add search" },
+        grade: "good",
+        violationCount: 0,
+        citedLines: [],
+        reason: "Followed rule with [REDACTED].",
+        attachedAt: "2026-03-29T10:00:00.000Z",
+      },
+    ]);
+    expect(body.deletedStakes).toEqual([
+      {
+        name: "old-removed",
+        grades: [
+          {
+            runId: "run-1",
+            issue: { ref: "example-org/example-repo#11", number: 11, title: "Old change" },
+            grade: "again",
+            violationCount: 2,
+            citedLines: [{ path: "src/[REDACTED].ts", line: 14 }],
+            reason: "Broke rule using [REDACTED].",
+            attachedAt: "2026-03-20T09:00:00.000Z",
+          },
+        ],
+      },
+    ]);
+  });
+
+  test("GET /api/dashboard/factories/:factory/stakes keeps a seeded stuck row with null content_hash as stuck with null dueAt", async () => {
+    const due = new Date("2026-04-01T10:10:00Z");
+    stored.stakes = new Map([["legacy-stuck", { name: "legacy-stuck", check: "No any.", suspended: false, rule: "Avoid any." }]]);
+    stored.schedules = [
+      { factory: "f", stake: "legacy-stuck", phase: "relearning", step_index: 0, gap_days: 60, ease_percent: 210, lapses: 8, due_at: due, reviewed_at: due, content_hash: null },
+    ];
+    const session = await sessionCookie();
+    const r = await get("/api/dashboard/factories/f/stakes", session);
+    expect(r.status).toBe(200);
+    const body = (await r.json()) as { stakes: Array<{ name: string; state: string; lapses: number; dueAt: string | null }> };
+    expect(body.stakes).toEqual([expect.objectContaining({ name: "legacy-stuck", state: "stuck", lapses: 8, dueAt: null })]);
+  });
+
+  test("GET /api/dashboard/runs/:id returns redacted attachments and their grades", async () => {
+    const at = new Date("2026-04-01T10:00:00Z");
+    stored.run = {
+      id: "run-attach",
+      factory: "f",
+      issue_ref: "example-org/example-repo#55",
+      ticket: { repo: "example-org/example-repo", number: 55, title: "Refactor client", url: "https://github.com/example-org/example-repo/issues/55" },
+      state: "OPEN_PR",
+      state_seq: 5,
+      state_entered_at: at,
+      arrival_at: at,
+      factory_version: "v1",
+      fix_attempts: 0,
+      plan: null,
+      verdict: null,
+      verdict_history: [],
+      feedback: null,
+      branch: "factory/55-refactor",
+      head_sha: "abc123",
+      pr: { url: "https://github.com/example-org/example-repo/pull/99", number: 99, done: true },
+      automation: "issue-assigned",
+      waiting_since: null,
+      created_at: at,
+      updated_at: at,
+    };
+    stored.attachments = [
+      {
+        run_id: "run-attach",
+        stake: "alpha-enforced",
+        kind: "enforced",
+        rule: `Use client without ${SECRET}`,
+        stake_check: { run: `check --token ${SECRET}` },
+        grade: null,
+        violation_count: null,
+        cited_lines: null,
+        reason: null,
+        attached_at: at,
+      },
+      {
+        run_id: "run-attach",
+        stake: "beta-unaided",
+        kind: "unaided",
+        rule: "Keep imports sorted.",
+        stake_check: `Criterion ${SECRET}`,
+        grade: "again",
+        violation_count: 1,
+        cited_lines: [{ path: `src/${SECRET}.ts`, line: 7 }],
+        reason: `Unsorted import with ${SECRET}.`,
+        attached_at: at,
+      },
+    ];
+
+    const session = await sessionCookie();
+    const r = await get("/api/dashboard/runs/run-attach", session);
+    expect(r.status).toBe(200);
+    const raw = await r.text();
+    expect(raw).not.toContain(SECRET);
+    const body = JSON.parse(raw);
+    expect(body.attachments).toEqual([
+      {
+        stake: "alpha-enforced",
+        kind: "enforced",
+        rule: "Use client without [REDACTED]",
+        check: { run: "check --token [REDACTED]" },
+        attachedAt: at.toISOString(),
+        grade: null,
+        violationCount: null,
+        citedLines: [],
+        reason: null,
+      },
+      {
+        stake: "beta-unaided",
+        kind: "unaided",
+        rule: "Keep imports sorted.",
+        check: "Criterion [REDACTED]",
+        attachedAt: at.toISOString(),
+        grade: "again",
+        violationCount: 1,
+        citedLines: [{ path: "src/[REDACTED].ts", line: 7 }],
+        reason: "Unsorted import with [REDACTED].",
+      },
+    ]);
   });
 });

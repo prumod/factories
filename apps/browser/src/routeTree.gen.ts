@@ -21,6 +21,7 @@ import { Route as AppFactoriesFactoryAgentsRouteImport } from './routes/_app/fac
 import { Route as AppFactoriesFactoryAutomationsRouteImport } from './routes/_app/factories.$factory.automations'
 import { Route as AppFactoriesFactoryDefinitionRouteImport } from './routes/_app/factories.$factory.definition'
 import { Route as AppFactoriesFactorySettingsRouteImport } from './routes/_app/factories.$factory.settings'
+import { Route as AppFactoriesFactoryStakesRouteImport } from './routes/_app/factories.$factory.stakes'
 import { Route as AppFactoriesFactoryAgentsNameRouteImport } from './routes/_app/factories.$factory.agents_.$name'
 
 const AppRoute = AppRouteImport.update({
@@ -86,6 +87,12 @@ const AppFactoriesFactorySettingsRoute =
     path: '/factories/$factory/settings',
     getParentRoute: () => AppRoute,
   } as any)
+const AppFactoriesFactoryStakesRoute =
+  AppFactoriesFactoryStakesRouteImport.update({
+    id: '/factories/$factory/stakes',
+    path: '/factories/$factory/stakes',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppFactoriesFactoryAgentsNameRoute =
   AppFactoriesFactoryAgentsNameRouteImport.update({
     id: '/factories/$factory/agents_/$name',
@@ -105,6 +112,7 @@ export interface FileRoutesByFullPath {
   '/factories/$factory/automations': typeof AppFactoriesFactoryAutomationsRoute
   '/factories/$factory/definition': typeof AppFactoriesFactoryDefinitionRoute
   '/factories/$factory/settings': typeof AppFactoriesFactorySettingsRoute
+  '/factories/$factory/stakes': typeof AppFactoriesFactoryStakesRoute
   '/factories/$factory/agents/$name': typeof AppFactoriesFactoryAgentsNameRoute
 }
 export interface FileRoutesByTo {
@@ -119,6 +127,7 @@ export interface FileRoutesByTo {
   '/factories/$factory/automations': typeof AppFactoriesFactoryAutomationsRoute
   '/factories/$factory/definition': typeof AppFactoriesFactoryDefinitionRoute
   '/factories/$factory/settings': typeof AppFactoriesFactorySettingsRoute
+  '/factories/$factory/stakes': typeof AppFactoriesFactoryStakesRoute
   '/factories/$factory/agents/$name': typeof AppFactoriesFactoryAgentsNameRoute
 }
 export interface FileRoutesById {
@@ -135,6 +144,7 @@ export interface FileRoutesById {
   '/_app/factories/$factory/automations': typeof AppFactoriesFactoryAutomationsRoute
   '/_app/factories/$factory/definition': typeof AppFactoriesFactoryDefinitionRoute
   '/_app/factories/$factory/settings': typeof AppFactoriesFactorySettingsRoute
+  '/_app/factories/$factory/stakes': typeof AppFactoriesFactoryStakesRoute
   '/_app/factories/$factory/agents_/$name': typeof AppFactoriesFactoryAgentsNameRoute
 }
 export interface FileRouteTypes {
@@ -151,6 +161,7 @@ export interface FileRouteTypes {
     | '/factories/$factory/automations'
     | '/factories/$factory/definition'
     | '/factories/$factory/settings'
+    | '/factories/$factory/stakes'
     | '/factories/$factory/agents/$name'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -165,6 +176,7 @@ export interface FileRouteTypes {
     | '/factories/$factory/automations'
     | '/factories/$factory/definition'
     | '/factories/$factory/settings'
+    | '/factories/$factory/stakes'
     | '/factories/$factory/agents/$name'
   id:
     | '__root__'
@@ -180,6 +192,7 @@ export interface FileRouteTypes {
     | '/_app/factories/$factory/automations'
     | '/_app/factories/$factory/definition'
     | '/_app/factories/$factory/settings'
+    | '/_app/factories/$factory/stakes'
     | '/_app/factories/$factory/agents_/$name'
   fileRoutesById: FileRoutesById
 }
@@ -275,6 +288,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppFactoriesFactorySettingsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/factories/$factory/stakes': {
+      id: '/_app/factories/$factory/stakes'
+      path: '/factories/$factory/stakes'
+      fullPath: '/factories/$factory/stakes'
+      preLoaderRoute: typeof AppFactoriesFactoryStakesRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/factories/$factory/agents_/$name': {
       id: '/_app/factories/$factory/agents_/$name'
       path: '/factories/$factory/agents/$name'
@@ -295,6 +315,7 @@ interface AppRouteChildren {
   AppFactoriesFactoryAutomationsRoute: typeof AppFactoriesFactoryAutomationsRoute
   AppFactoriesFactoryDefinitionRoute: typeof AppFactoriesFactoryDefinitionRoute
   AppFactoriesFactorySettingsRoute: typeof AppFactoriesFactorySettingsRoute
+  AppFactoriesFactoryStakesRoute: typeof AppFactoriesFactoryStakesRoute
   AppFactoriesFactoryAgentsNameRoute: typeof AppFactoriesFactoryAgentsNameRoute
 }
 
@@ -308,6 +329,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppFactoriesFactoryAutomationsRoute: AppFactoriesFactoryAutomationsRoute,
   AppFactoriesFactoryDefinitionRoute: AppFactoriesFactoryDefinitionRoute,
   AppFactoriesFactorySettingsRoute: AppFactoriesFactorySettingsRoute,
+  AppFactoriesFactoryStakesRoute: AppFactoriesFactoryStakesRoute,
   AppFactoriesFactoryAgentsNameRoute: AppFactoriesFactoryAgentsNameRoute,
 }
 

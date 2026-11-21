@@ -1,15 +1,16 @@
 /**
  * The IMPLEMENT agent's prompt: its agent.md; on a fix attempt, what the last attempt got wrong;
- * always, the paths it must not edit, the test command and the run's verification command, when
+ * always, the rules of the run's enforced attachments, the paths it must not edit, the test command and the run's verification command, when
  * it has one. Also the prompt of each `--continue` round while that command still fails.
  */
-import { CommandOutput, FixAttempt, ProtectedPaths, TestCommand, type On } from "factory";
+import { CommandOutput, EnforcedRules, FixAttempt, ProtectedPaths, TestCommand, type On } from "factory";
 
 export default (on: On) => {
-  on("implement-prompt", ({ run, factory, agent, verification }) => (
+  on("implement-prompt", ({ run, factory, agent, verification, enforced }) => (
     <>
       {agent.prompt}
       <FixAttempt attempt={run.fix_attempts} of={factory.limit("max_fix_attempts")} feedback={run.feedback} />
+      <EnforcedRules rules={enforced} />
       <ProtectedPaths paths={factory.protectedPaths} />
       <TestCommand command={factory.testCommand} />
       {verification !== null && typeof verification === "object" ? (

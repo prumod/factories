@@ -1,8 +1,8 @@
-/** The pull request description: plan, verdict with its checks, evidence and the test output tail. */
-import { ChecksTable, Evidence, IssueRef, Plan, RunRef, TestOutput, type On } from "factory";
+/** The pull request description: plan, verdict with its checks, stake lapses, evidence and the test output tail. */
+import { ChecksTable, Evidence, IssueRef, Lapses, Plan, RunRef, TestOutput, type On } from "factory";
 
 export default (on: On) =>
-  on("pr-body", ({ run, factory, evidenceBranch, evidenceNames, testOutput }) => {
+  on("pr-body", ({ run, factory, evidenceBranch, evidenceNames, testOutput, lapses }) => {
     const verdict = run.verdict;
     const issue = run.ticket.number;
     const hasEvidence = evidenceBranch !== null && evidenceNames.length > 0;
@@ -28,6 +28,7 @@ export default (on: On) =>
             <ChecksTable checks={verdict.checks} />
           </>
         )}
+        <Lapses lapses={lapses} />
         {hasEvidence && <h2>Evidence</h2>}
         <Evidence repo={factory.targetRepo} branch={evidenceBranch} names={evidenceNames} />
         <TestOutput text={testOutput} />

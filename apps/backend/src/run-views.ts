@@ -7,13 +7,14 @@
 import { open, readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 
-import type { AgentLane, AgentTry, PhaseKind, RunDetail, RunStateClass, RunSummary, TimelinePhase, TryResult, TryToolCalls, WorkspaceEvent } from "@factory/api";
+import type { AgentLane, AgentTry, PhaseKind, RunDetail, RunStakeAttachment, RunStateClass, RunSummary, TimelinePhase, TryResult, TryToolCalls, WorkspaceEvent } from "@factory/api";
 
 import { NoAgentError, type Config } from "./config.js";
-import type { Db, Effect, Run, RunState, Step } from "./db.js";
+import type { Db, Effect, Run, RunState, StakeAttachment, Step } from "./db.js";
 import { PIPELINE, runPhase, TERMINAL, type RunPhase } from "./engine.js";
 import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
+import { redactStakeCheck } from "./stakes.js";
 import { toolCalls as transcriptToolCalls, transcriptEnd } from "./transcript-ticks.js";
 import { pullRequestOf, pushOf } from "./workspace-effects.js";
 
@@ -209,8 +210,22 @@ async function storedToolCalls(file: StoredFile | undefined, limit: number): Pro
   return value;
 }
 
+function runAttachment(a: StakeAttachment, redact: (text: string) => string): RunStakeAttachment {
+  return {
+    stake: a.stake,
+    kind: a.kind,
+    rule: redact(a.rule),
+    check: redactStakeCheck(a.stake_check, redact),
+    attachedAt: a.attached_at.toISOString(),
+    grade: a.grade,
+    violationCount: a.violation_count,
+    citedLines: (a.cited_lines ?? []).map((c) => ({ path: redact(c.path), line: c.line })),
+    reason: a.reason === null ? null : redact(a.reason),
+  };
+}
+
 /** Recorded reasons, outcomes and errors can hold agent text: they are redacted like everything else the factory shows. */
-function detail(run: Run, states: RunState[], steps: Step[], effects: Effect[], disclosure: Disclosure): RunDetail {
+function detail(run: Run, states: RunState[], steps: Step[], effects: Effect[], attachments: StakeAttachment[], disclosure: Disclosure): RunDetail {
   const { redact } = disclosure;
   const ticket = ticketOf(run);
   // On the GitHub the issue lives on.
@@ -224,6 +239,7 @@ function detail(run: Run, states: RunState[], steps: Step[], effects: Effect[], 
     end: TERMINAL.includes(run.state) && last?.state === run.state ? { state: last.state, at: last.at.toISOString(), reason: last.reason && redact(last.reason) } : null,
     phases: timelinePhases(states, steps, base.endedAt, disclosure),
     workspace: workspaceEvents(effects, states, repoUrl, base.pr, redact),
+    attachments: attachments.map((a) => runAttachment(a, redact)),
   };
 }
 
@@ -308,7 +324,7 @@ export function disclosureOf(settings: Pick<RunViewSettings, "factories">): (fac
 }
 
 /** The runs of every factory, each shown as its own factory's definition says. */
-export function runViews(settings: RunViewSettings, db: Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun">): RunViews {
+export function runViews(settings: RunViewSettings, db: Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun" | "attachmentsForRun">): RunViews {
   const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
   const disclosure = disclosureOf(settings);
   return {
@@ -319,7 +335,7 @@ export function runViews(settings: RunViewSettings, db: Pick<Db, "listRuns" | "g
       const steps = await db.stepsForRun(run.id);
       const calls = new Map(await Promise.all(steps.map(async (step) => [step.id, await storedToolCalls((await recordedFiles(settings.dataDir, run.id, step)).transcript, limit)] as const)));
       const toolCalls = (stepId: string) => calls.get(stepId) ?? null;
-      return detail(run, await db.states(run.id), steps, await db.effectsForRun(run.id), { ...disclosure(run.factory), toolCalls });
+      return detail(run, await db.states(run.id), steps, await db.effectsForRun(run.id), await db.attachmentsForRun(run.id), { ...disclosure(run.factory), toolCalls });
     },
     async transcriptEnd(runId, tryId) {
       const run = await db.getRun(runId);

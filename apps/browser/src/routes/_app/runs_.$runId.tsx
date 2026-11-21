@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { PageHeader } from "@/components/page-header";
+import { RunAttachments } from "@/components/run/run-attachments";
 import { RunSummary } from "@/components/run/run-summary";
 import { Timeline, tryBarId } from "@/components/run/timeline";
 import { findTry, TryPanel } from "@/components/run/try-panel";
@@ -48,6 +49,7 @@ function RunPage() {
               }}
             />
           )}
+          <RunAttachments factory={run.factory} attachments={run.attachments} />
         </>
       )}
     </>

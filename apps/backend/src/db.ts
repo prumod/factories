@@ -5,6 +5,11 @@ import pg from "pg";
 
 import type { ChatHistoryItem } from "@factory/api";
 
+import type { SchedulerSettings } from "./config.js";
+import { codepointCompare } from "./paths.js";
+import { attachmentKind, type AttachmentKind, type Grade, type Phase, type Schedule } from "./schedule.js";
+import type { StakeCheck } from "./stakes.js";
+
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY,
@@ -26,6 +31,8 @@ CREATE TABLE IF NOT EXISTS runs (
   pr JSONB NOT NULL DEFAULT '{}',
   automation TEXT,
   waiting_since TIMESTAMPTZ,
+  stakes_attached_at TIMESTAMPTZ,
+  stakes_scheduled_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -81,6 +88,43 @@ CREATE TABLE IF NOT EXISTS downtime (
   started_at TIMESTAMPTZ NOT NULL,
   ended_at TIMESTAMPTZ NOT NULL
 );
+-- When the run took its stakes, on first entering IMPLEMENT. Set even when it took none: later steps of the run take no more.
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS stakes_attached_at TIMESTAMPTZ;
+-- One row per (factory, stake): where the stake stands in its schedule. A stake whose file is gone keeps its row.
+CREATE TABLE IF NOT EXISTS stake_schedules (
+  factory TEXT NOT NULL,
+  stake TEXT NOT NULL,
+  phase TEXT NOT NULL DEFAULT 'learning' CHECK (phase IN ('learning', 'review', 'relearning')),
+  step_index INTEGER NOT NULL DEFAULT 0,
+  gap_days DOUBLE PRECISION NOT NULL DEFAULT 0,
+  ease_percent DOUBLE PRECISION NOT NULL,
+  lapses INTEGER NOT NULL DEFAULT 0,
+  due_at TIMESTAMPTZ NOT NULL,
+  reviewed_at TIMESTAMPTZ,
+  content_hash TEXT,
+  PRIMARY KEY (factory, stake)
+);
+-- One row per stake attached to a run. The rule and check are the file's text when the run took the stake.
+CREATE TABLE IF NOT EXISTS stake_attachments (
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  stake TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('enforced', 'unaided')),
+  rule TEXT NOT NULL,
+  stake_check JSONB NOT NULL,
+  grade TEXT CHECK (grade IN ('again', 'hard', 'good', 'easy')),
+  violation_count INTEGER,
+  cited_lines JSONB,
+  reason TEXT,
+  attached_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (run_id, stake)
+);
+ALTER TABLE stake_attachments ADD COLUMN IF NOT EXISTS cited_lines JSONB;
+-- When the run moved the schedules of the stakes it carried: once, when its PR finished.
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS stakes_scheduled_at TIMESTAMPTZ;
+-- When a run last moved the stake's schedule. A run that took the stake before then does not move it again.
+ALTER TABLE stake_schedules ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;
+-- Hash of the stake's rule text and check: changing either restarts a stuck stake at learning.
+ALTER TABLE stake_schedules ADD COLUMN IF NOT EXISTS content_hash TEXT;
 -- The dashboard chat. History: one row per message of a thread, in the order first appended (seq).
 -- message and run_config are the JSON the client's history adapter sends, kept as data.
 CREATE TABLE IF NOT EXISTS chat_messages (
@@ -174,6 +218,64 @@ export interface Effect {
   at: Date;
 }
 
+/** One stake ready to attach: `rule` and `check` are already redacted for storage; `content_hash` is from the raw file. */
+export interface AttachableStake {
+  name: string;
+  rule: string;
+  check: StakeCheck;
+  content_hash: string;
+}
+
+/** One stake attached to one run. `rule` and `stake_check` do not follow later edits of the stake file. */
+export interface StakeAttachment {
+  run_id: string;
+  stake: string;
+  kind: AttachmentKind;
+  rule: string;
+  stake_check: StakeCheck;
+  grade: Grade | null;
+  violation_count: number | null;
+  cited_lines: CitedLine[] | null;
+  reason: string | null;
+  attached_at: Date;
+}
+
+/** One line of the run's head commit that breaks a rule. */
+export interface CitedLine {
+  path: string;
+  line: number;
+}
+
+/** The grader's result for one unaided attachment. */
+export interface StakeGrade {
+  stake: string;
+  grade: Grade;
+  violation_count: number;
+  cited_lines: CitedLine[];
+  reason: string;
+}
+
+/** One row of `stake_schedules`: where a stake stands in its schedule (active or deleted). */
+export interface StakeScheduleRow extends Schedule {
+  factory: string;
+  stake: string;
+  reviewed_at: Date | null;
+  content_hash: string | null;
+}
+
+/** One graded unaided attachment of a factory, with the run that produced it (newest first). */
+export interface StakeGradeEntry {
+  run_id: string;
+  stake: string;
+  issue_ref: string;
+  ticket: Dict;
+  grade: Grade;
+  violation_count: number;
+  cited_lines: CitedLine[];
+  reason: string;
+  attached_at: Date;
+}
+
 /** Columns update_run may set (db.py takes them as keyword arguments). */
 export type RunFields = Partial<Omit<Run, "id" | "factory" | "created_at" | "updated_at">>;
 export type StepFields = Partial<Omit<Step, "id" | "run_id">>;
@@ -221,6 +323,32 @@ export interface Db {
   effect(key: string): Promise<Effect | null>;
   recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void>;
   effectsForRun(runId: string, kind?: string | null): Promise<Effect[]>;
+  /**
+   * The first call for a run starts a schedule for each new stake, restarts any stuck stake whose rule or check
+   * changed at learning, skips stakes that are stuck, and attaches every remaining stake that is due at `at`:
+   * enforced while learning or relearning, unaided in review. Later calls for the run change nothing.
+   * Returns the run's attachments.
+   */
+  attachStakes(
+    run: Pick<Run, "id" | "factory">,
+    stakes: AttachableStake[],
+    scheduler: Pick<SchedulerSettings, "starting_ease_percent" | "stuck_threshold_lapses">,
+    at: Date,
+  ): Promise<StakeAttachment[]>;
+  /** The run's attachments, by stake name. */
+  attachmentsForRun(runId: string): Promise<StakeAttachment[]>;
+  /** Every stored schedule row for a factory (including stakes whose file was deleted), by stake name. */
+  stakeSchedules(factory: string): Promise<StakeScheduleRow[]>;
+  /** Graded unaided attachments of a factory (including deleted stakes), newest first. */
+  stakeGradeHistory(factory: string): Promise<StakeGradeEntry[]>;
+  /** Store the grades on the run's attachments, if the run is still in this GRADE state. False when it has moved on, and nothing is stored. */
+  recordGrades(run: Pick<Run, "id" | "state_seq">, grades: StakeGrade[]): Promise<boolean>;
+  /**
+   * Move the schedule of each stake the run carries to `next(schedule, attachment)`, at `at`, if the run is still in
+   * this OPEN_PR state. A run moves schedules once: later calls change nothing. A stake whose schedule another run
+   * moved after this run took it keeps its schedule. False when the run has moved on, and nothing changes.
+   */
+  scheduleStakes(run: Pick<Run, "id" | "state_seq">, at: Date, next: (schedule: Schedule, attachment: StakeAttachment) => Schedule): Promise<boolean>;
   /**
    * Store a chat message, one save of a thread at a time; one with the same thread and message id is
    * replaced in place (it keeps its position). `merge` decides what is stored from the thread's stored
@@ -412,6 +540,10 @@ export class PgDb implements Db {
       await this.updateRunOn(c, runId, { state, state_entered_at: t, ...fields });
       await c.query("UPDATE runs SET state_seq = state_seq + 1 WHERE id = $1", [runId]);
       await c.query("INSERT INTO run_states (run_id, state, at, reason, attempt) VALUES ($1, $2, $3, $4, $5)", [runId, state, t, reason, attempt]);
+      // A grade holds for the commit that goes to the PR. Any other move drops it: a fix attempt is graded again, and an escalated or rejected run has none.
+      if (state !== "OPEN_PR") {
+        await c.query("UPDATE stake_attachments SET grade = NULL, violation_count = NULL, cited_lines = NULL, reason = NULL WHERE run_id = $1 AND grade IS NOT NULL", [runId]);
+      }
       await c.query("COMMIT");
       return true;
     } catch (e) {
@@ -498,6 +630,156 @@ export class PgDb implements Db {
   effectsForRun(runId: string, kind: string | null = null): Promise<Effect[]> {
     if (kind) return this.q<Effect>("SELECT * FROM effects WHERE run_id = $1 AND kind = $2 ORDER BY at", runId, kind);
     return this.q<Effect>("SELECT * FROM effects WHERE run_id = $1 ORDER BY at", runId);
+  }
+
+  // ---- stakes ----
+
+  async attachStakes(
+    run: Pick<Run, "id" | "factory">,
+    stakes: AttachableStake[],
+    scheduler: Pick<SchedulerSettings, "starting_ease_percent" | "stuck_threshold_lapses">,
+    at: Date,
+  ): Promise<StakeAttachment[]> {
+    const c = await this.pool.connect();
+    try {
+      await c.query("BEGIN");
+      const first = await c.query("UPDATE runs SET stakes_attached_at = $2 WHERE id = $1 AND stakes_attached_at IS NULL RETURNING id", [run.id, at]);
+      if (first.rowCount === 1) {
+        // Lock stake_schedules in codepoint order to match scheduleStakes() and avoid lock-order deadlocks.
+        const ordered = [...stakes].sort((a, b) => codepointCompare(a.name, b.name));
+        for (const s of ordered) {
+          const hash = s.content_hash;
+          await c.query(
+            `INSERT INTO stake_schedules (factory, stake, ease_percent, due_at, content_hash)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT DO NOTHING`,
+            [run.factory, s.name, scheduler.starting_ease_percent, at, hash],
+          );
+          const found = await c.query<{ phase: Phase; lapses: number; due_at: Date; content_hash: string | null }>(
+            "SELECT phase, lapses, due_at, content_hash FROM stake_schedules WHERE factory = $1 AND stake = $2 FOR UPDATE",
+            [run.factory, s.name],
+          );
+          const row = found.rows[0]!;
+          let phase = row.phase;
+          let dueAt = row.due_at;
+          let lapses = row.lapses;
+          if (row.content_hash !== hash) {
+            if (row.content_hash !== null && row.lapses >= scheduler.stuck_threshold_lapses) {
+              await c.query(
+                `UPDATE stake_schedules
+                 SET phase = 'learning', step_index = 0, gap_days = 0, ease_percent = $3, lapses = 0, due_at = $4, reviewed_at = NULL, content_hash = $5
+                 WHERE factory = $1 AND stake = $2`,
+                [run.factory, s.name, scheduler.starting_ease_percent, at, hash],
+              );
+              phase = "learning";
+              dueAt = at;
+              lapses = 0;
+            } else {
+              await c.query("UPDATE stake_schedules SET content_hash = $3 WHERE factory = $1 AND stake = $2", [run.factory, s.name, hash]);
+            }
+          }
+          if (lapses >= scheduler.stuck_threshold_lapses || dueAt > at) continue;
+          await c.query(
+            `INSERT INTO stake_attachments (run_id, stake, kind, rule, stake_check, attached_at)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+            [run.id, s.name, attachmentKind(phase), s.rule, j(s.check), at],
+          );
+        }
+      }
+      await c.query("COMMIT");
+    } catch (e) {
+      await c.query("ROLLBACK").catch(() => undefined);
+      throw e;
+    } finally {
+      c.release();
+    }
+    return this.attachmentsForRun(run.id);
+  }
+
+  attachmentsForRun(runId: string): Promise<StakeAttachment[]> {
+    return this.q<StakeAttachment>(`SELECT * FROM stake_attachments WHERE run_id = $1 ORDER BY stake COLLATE "C"`, runId);
+  }
+
+  stakeSchedules(factory: string): Promise<StakeScheduleRow[]> {
+    return this.q<StakeScheduleRow>(
+      `SELECT factory, stake, phase, step_index, gap_days, ease_percent, lapses, due_at, reviewed_at, content_hash
+       FROM stake_schedules WHERE factory = $1 ORDER BY stake COLLATE "C"`,
+      factory,
+    );
+  }
+
+  stakeGradeHistory(factory: string): Promise<StakeGradeEntry[]> {
+    return this.q<StakeGradeEntry>(
+      `SELECT sa.run_id, sa.stake, r.issue_ref, r.ticket, sa.grade, sa.violation_count,
+              COALESCE(sa.cited_lines, '[]'::jsonb) AS cited_lines, sa.reason, sa.attached_at
+       FROM stake_attachments sa JOIN runs r ON r.id = sa.run_id
+       WHERE r.factory = $1 AND sa.grade IS NOT NULL
+       ORDER BY sa.attached_at DESC, sa.run_id DESC, sa.stake COLLATE "C"`,
+      factory,
+    );
+  }
+
+  async recordGrades(run: Pick<Run, "id" | "state_seq">, grades: StakeGrade[]): Promise<boolean> {
+    const c = await this.pool.connect();
+    try {
+      await c.query("BEGIN");
+      // The row lock orders this against transition(), which drops grades when the run leaves.
+      const current = await c.query("SELECT 1 FROM runs WHERE id = $1 AND state = 'GRADE' AND state_seq = $2 FOR UPDATE", [run.id, run.state_seq]);
+      if (current.rowCount === 1) {
+        for (const g of grades) {
+          await c.query(
+            "UPDATE stake_attachments SET grade = $3, violation_count = $4, cited_lines = $5, reason = $6 WHERE run_id = $1 AND stake = $2 AND kind = 'unaided'",
+            [run.id, g.stake, g.grade, g.violation_count, j(g.cited_lines), g.reason],
+          );
+        }
+      }
+      await c.query("COMMIT");
+      return current.rowCount === 1;
+    } catch (e) {
+      await c.query("ROLLBACK").catch(() => undefined);
+      throw e;
+    } finally {
+      c.release();
+    }
+  }
+
+  async scheduleStakes(run: Pick<Run, "id" | "state_seq">, at: Date, next: (schedule: Schedule, attachment: StakeAttachment) => Schedule): Promise<boolean> {
+    const c = await this.pool.connect();
+    try {
+      await c.query("BEGIN");
+      const current = await c.query<{ factory: string; stakes_scheduled_at: Date | null }>(
+        "SELECT factory, stakes_scheduled_at FROM runs WHERE id = $1 AND state = 'OPEN_PR' AND state_seq = $2 FOR UPDATE",
+        [run.id, run.state_seq],
+      );
+      const row = current.rows[0];
+      if (row !== undefined && row.stakes_scheduled_at === null) {
+        await c.query("UPDATE runs SET stakes_scheduled_at = $2 WHERE id = $1", [run.id, at]);
+        const attachments = await c.query<StakeAttachment>(`SELECT * FROM stake_attachments WHERE run_id = $1 ORDER BY stake COLLATE "C"`, [run.id]);
+        for (const a of attachments.rows) {
+          const found = await c.query<Schedule & { reviewed_at: Date | null }>(
+            "SELECT phase, step_index, gap_days, ease_percent, lapses, due_at, reviewed_at FROM stake_schedules WHERE factory = $1 AND stake = $2 FOR UPDATE",
+            [row.factory, a.stake],
+          );
+          const old = found.rows[0];
+          if (old === undefined || (old.reviewed_at !== null && old.reviewed_at >= a.attached_at)) continue;
+          const { reviewed_at: _, ...schedule } = old;
+          const s = next(schedule, a);
+          if (s === schedule) continue;
+          await c.query(
+            `UPDATE stake_schedules SET phase = $3, step_index = $4, gap_days = $5, ease_percent = $6, lapses = $7, due_at = $8, reviewed_at = $9
+             WHERE factory = $1 AND stake = $2`,
+            [row.factory, a.stake, s.phase, s.step_index, s.gap_days, s.ease_percent, s.lapses, s.due_at, at],
+          );
+        }
+      }
+      await c.query("COMMIT");
+      return row !== undefined;
+    } catch (e) {
+      await c.query("ROLLBACK").catch(() => undefined);
+      throw e;
+    } finally {
+      c.release();
+    }
   }
 
   // ---- chat ----

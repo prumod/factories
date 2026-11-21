@@ -181,6 +181,59 @@ async function stateNames(db: PgDb, runId: string): Promise<string[]> {
   return (await db.states(runId)).map((s) => s.state);
 }
 
+describe("the GRADE step", () => {
+  /** A run through IMPLEMENT that took one unaided attachment; GRADE's results are the given ones. */
+  async function unaidedRun(db: PgDb, w: World, ...grades: Array<Dict | ((step: Step) => Promise<Dict>)>) {
+    const t = w.open(makeTicket());
+    w.plan("TRIAGE", { decision: "accept", summary: "ok", deliverable: "D", verification: "V" });
+    w.plan("PLAN", { summary: "S", steps: ["a"], files: ["f"], risk: "low" });
+    w.plan("IMPLEMENT", async (step) => {
+      await db.q("UPDATE runs SET stakes_attached_at = now() WHERE id = $1", step.run_id);
+      await db.q("INSERT INTO stake_attachments (run_id, stake, kind, rule, stake_check, attached_at) VALUES ($1, 'no-any', 'unaided', 'R', '\"C\"', now())", step.run_id);
+      return { ok: true, head_sha: "1111111111111111" };
+    });
+    w.plan("VERIFY", { verdict: "pass", commit_sha: "1111", tamper_check: "clean", summary: "ok", checks: [] });
+    w.plan("GRADE", ...grades);
+    w.plan("OPEN_PR", { ci: "success" });
+    return t;
+  }
+
+  dbTest("a run with an unaided attachment goes through GRADE to OPEN_PR", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = await unaidedRun(db, w, { commit_sha: "1111", grades: [] });
+    const run = await runUntil(eng, w, db, t.ref, "OPEN_PR");
+    expect((await stateNames(db, run.id)).slice(-3)).toEqual(["VERIFY", "GRADE", "OPEN_PR"]);
+  });
+
+  dbTest("a failed GRADE step retries only GRADE", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const fail = async (): Promise<Dict> => {
+      throw new Error("no result file");
+    };
+    const t = await unaidedRun(db, w, fail, { commit_sha: "1111", grades: [] });
+    const run = await runUntil(eng, w, db, t.ref, "OPEN_PR");
+    expect(w.executed).toEqual(["TRIAGE#1", "PLAN#1", "IMPLEMENT#1", "VERIFY#1", "GRADE#1", "GRADE#2", "OPEN_PR#1"]);
+    expect((await stateNames(db, run.id)).filter((s) => s === "GRADE")).toHaveLength(1);
+  });
+
+  dbTest("a GRADE step that keeps failing escalates the run", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const fail = async (): Promise<Dict> => {
+      throw new Error("no result file");
+    };
+    const t = await unaidedRun(db, w, fail, fail);
+    const run = await runUntil(eng, w, db, t.ref, "ESCALATED");
+    expect(w.executed.filter((e) => e.startsWith("GRADE"))).toEqual(["GRADE#1", "GRADE#2"]);
+    expect((await db.attachmentsForRun(run.id)).map((a) => a.grade)).toEqual([null]);
+  });
+});
+
 describe("store", () => {
   dbTest("migrate is idempotent and safe to run concurrently under the advisory lock", async () => {
     const { db, url } = await freshDb();
@@ -192,7 +245,7 @@ describe("store", () => {
     );
     const byTable: Record<string, string[]> = {};
     for (const c of cols) (byTable[c.table_name] ??= []).push(c.column_name);
-    expect(Object.keys(byTable).sort()).toEqual(["chat_messages", "chat_session_bindings", "downtime", "effects", "heartbeat", "run_states", "runs", "steps"]);
+    expect(Object.keys(byTable).sort()).toEqual(["chat_messages", "chat_session_bindings", "downtime", "effects", "heartbeat", "run_states", "runs", "stake_attachments", "stake_schedules", "steps"]);
     expect(byTable.runs).toContain("automation");
     // Every column of SCHEMA's CREATE TABLE statements exists.
     for (const [, table, body] of SCHEMA.matchAll(/CREATE TABLE IF NOT EXISTS (\w+) \(([\s\S]*?)\n\);/g)) {

@@ -6,10 +6,12 @@ export {
   Callout,
   ChecksTable,
   CommandOutput,
+  EnforcedRules,
   Evidence,
   FixAttempt,
   Frontmatter,
   IssueRef,
+  Lapses,
   Plan,
   ProtectedPaths,
   Questions,
@@ -21,4 +23,4 @@ export {
 export { Fragment, type Node } from "./template.js";
 export type { Agent, Config } from "./config.js";
 export type { Run } from "./db.js";
-export type { DoneCheck, EventBase, EventData, EventName, EventPayload, Handler, On, RunEvent, RunlessEvent, Verification } from "./templates.js";
+export type { DoneCheck, EnforcedRule, EventBase, EventData, EventName, EventPayload, Handler, Lapse, On, RunEvent, RunlessEvent, Verification } from "./templates.js";

@@ -6,8 +6,8 @@
  * which register a handler per event (src/templates.ts). The definition is the only input
  * that carries organization or person data; nothing here overrides it. The engine
  * runs one agent per agentType: FOREMAN for TRIAGE, SPEC for PLAN (the FOREMAN when
- * the definition has no SPEC agent), IMPLEMENT for IMPLEMENT and REVIEW for VERIFY.
- * Run records keep the role names triage, planner, coder and verifier.
+ * the definition has no SPEC agent), IMPLEMENT for IMPLEMENT, REVIEW for VERIFY and GRADER for GRADE.
+ * Run records keep the role names triage, planner, coder, verifier and grader.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -17,6 +17,7 @@ import { parse as parseYaml } from "yaml";
 import type { Run } from "./db.js";
 import { codepointCompare, defaultDefinitionsDir, findCoreDir, globStar, isDir, isFile, repoRoot } from "./paths.js";
 import { render } from "./template.js";
+import { loadStakes, type Stake } from "./stakes.js";
 import { loadHandlers, type EventData, type EventName, type Handler, type RunEvent } from "./templates.js";
 
 export type Dict = Record<string, any>;
@@ -29,7 +30,7 @@ export const HOME: string = process.env.FACTORY_HOME ?? findCoreDir();
 export const DEFINITIONS_DIR: string = defaultDefinitionsDir();
 export const DATA_DIR: string = process.env.FACTORY_DATA_DIR ?? "/var/lib/factory";
 
-export const DEFINITION_FILES = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "prompts"];
+export const DEFINITION_FILES = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "prompts", "stakes"];
 // The TypeScript core (dist/ is built from src/) and what it runs on: the schemas and the dependencies,
 // locked in the repo root's bun.lock (LOCK_FILE).
 export const CORE_FILES = ["src", "schemas", "package.json"];
@@ -44,6 +45,7 @@ export const STATE_AGENT: Readonly<Record<string, readonly [readonly string[], s
   PLAN: [["SPEC", "FOREMAN"], "planner", "plan"],
   IMPLEMENT: [["IMPLEMENT"], "coder", "implement"],
   VERIFY: [["REVIEW"], "verifier", "verify"],
+  GRADE: [["GRADER"], "grader", "grade"],
 };
 export const TRIGGER = ["github", "issue_assigned"] as const;
 
@@ -174,10 +176,44 @@ function req(raw: Dict, key: string): any {
   return raw[key];
 }
 
+/** Stake scheduler settings (`scheduler` in factory.yaml), every one resolved. */
+export interface SchedulerSettings {
+  learning_steps_minutes: number[];
+  graduating_interval_days: number;
+  easy_interval_days: number;
+  starting_ease_percent: number;
+  easy_bonus_percent: number;
+  hard_interval_percent: number;
+  interval_modifier_percent: number;
+  relearning_steps_minutes: number[];
+  new_interval_percent: number;
+  minimum_interval_days: number;
+  stuck_threshold_lapses: number;
+  max_gap_days: number;
+}
+
+/** Anki's defaults: what a setting takes when `scheduler` leaves it out. */
+export const SCHEDULER_DEFAULTS: Readonly<SchedulerSettings> = {
+  learning_steps_minutes: [1, 10],
+  graduating_interval_days: 1,
+  easy_interval_days: 4,
+  starting_ease_percent: 250,
+  easy_bonus_percent: 130,
+  hard_interval_percent: 120,
+  interval_modifier_percent: 100,
+  relearning_steps_minutes: [10],
+  new_interval_percent: 0,
+  minimum_interval_days: 1,
+  stuck_threshold_lapses: 8,
+  max_gap_days: 60,
+};
+
 export class Config {
   agents = new Map<string, Agent>();
   /** by name */
   automations = new Map<string, Automation>();
+  /** stakes/<name>.md, by name */
+  stakes = new Map<string, Stake>();
   /** by name */
   runners = new Map<string, Dict>();
   /** event -> the handler a messages/ or prompts/ file registered for it */
@@ -275,6 +311,11 @@ export class Config {
 
   get testCommand(): string | null {
     return this.raw.test_command ?? null;
+  }
+
+  /** The stake scheduler settings: the `scheduler` block over Anki's defaults. */
+  get scheduler(): SchedulerSettings {
+    return { ...structuredClone(SCHEDULER_DEFAULTS), ...(this.raw.scheduler ?? {}) };
   }
 
   get pollIntervalS(): number {
@@ -458,6 +499,8 @@ export function load(root: string, coreDir: string = HOME): Config {
     if (front === null) throw new Error(`${path}: no front matter`);
     cfg.automations.set(basename(dirname(path)), { triggers: front.triggers, instruction: body.replace(HTML_COMMENT, "").trim() });
   }
+
+  cfg.stakes = loadStakes(root, coreDir);
 
   const loaded = loadHandlers(root);
   if (loaded.errors.length > 0) throw new Error(`templates: ${loaded.errors.join("; ")}`);

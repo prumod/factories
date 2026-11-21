@@ -10,8 +10,11 @@ import { dirname, join } from "node:path";
 
 import type { GitHubApi, Params } from "../src/adapters/github.js";
 import { markerKey } from "../src/adapters/intake.js";
+import type { SchedulerSettings } from "../src/config.js";
 import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo } from "../src/ctx.js";
-import type { Db, Effect, Run, RunFields, Step, StepFields } from "../src/db.js";
+import type { AttachableStake, Db, Effect, Run, RunFields, RunState, StakeAttachment, StakeGrade, StakeGradeEntry, StakeScheduleRow, Step, StepFields } from "../src/db.js";
+import { codepointCompare } from "../src/paths.js";
+import { attachmentKind, type Schedule } from "../src/schedule.js";
 
 type Dict = Record<string, any>;
 
@@ -401,6 +404,142 @@ export class MemDb implements Partial<Db> {
   }
   async recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void> {
     if (!this.effects.has(key)) this.effects.set(key, { key, run_id: runId, kind, value, at: new Date() });
+  }
+
+  async states(_runId: string): Promise<RunState[]> {
+    return [];
+  }
+  async effectsForRun(runId: string, kind: string | null = null): Promise<Effect[]> {
+    return [...this.effects.values()].filter((e) => e.run_id === runId && (kind === null || e.kind === kind));
+  }
+
+  /** Schedule by "factory/stake". */
+  schedules = new Map<string, Schedule & { reviewed_at: Date | null; content_hash: string | null }>();
+  stakesAttached = new Set<string>();
+  stakesScheduled = new Set<string>();
+  attachments: StakeAttachment[] = [];
+  async attachStakes(
+    run: Pick<Run, "id" | "factory">,
+    stakes: AttachableStake[],
+    scheduler: Pick<SchedulerSettings, "starting_ease_percent" | "stuck_threshold_lapses">,
+    at: Date,
+  ): Promise<StakeAttachment[]> {
+    if (this.stakesAttached.has(run.id)) return this.attachmentsForRun(run.id);
+    this.stakesAttached.add(run.id);
+    for (const s of [...stakes].sort((a, b) => codepointCompare(a.name, b.name))) {
+      const key = `${run.factory}/${s.name}`;
+      const hash = s.content_hash;
+      if (!this.schedules.has(key)) {
+        this.schedules.set(key, {
+          phase: "learning",
+          step_index: 0,
+          gap_days: 0,
+          ease_percent: scheduler.starting_ease_percent,
+          lapses: 0,
+          due_at: at,
+          reviewed_at: null,
+          content_hash: hash,
+        });
+      }
+      let schedule = this.schedules.get(key)!;
+      if (schedule.content_hash !== hash) {
+        if (schedule.content_hash !== null && schedule.lapses >= scheduler.stuck_threshold_lapses) {
+          schedule = {
+            phase: "learning",
+            step_index: 0,
+            gap_days: 0,
+            ease_percent: scheduler.starting_ease_percent,
+            lapses: 0,
+            due_at: at,
+            reviewed_at: null,
+            content_hash: hash,
+          };
+          this.schedules.set(key, schedule);
+        } else {
+          schedule.content_hash = hash;
+        }
+      }
+      if (schedule.lapses >= scheduler.stuck_threshold_lapses || schedule.due_at > at) continue;
+      this.attachments.push({ run_id: run.id, stake: s.name, kind: attachmentKind(schedule.phase), rule: s.rule, stake_check: s.check, grade: null, violation_count: null, cited_lines: null, reason: null, attached_at: at });
+    }
+    return this.attachmentsForRun(run.id);
+  }
+  async scheduleStakes(run: Pick<Run, "id" | "state_seq">, at: Date, next: (schedule: Schedule, attachment: StakeAttachment) => Schedule): Promise<boolean> {
+    const r = this.runs.get(run.id)!;
+    if (r.state !== "OPEN_PR" || r.state_seq !== run.state_seq) return false;
+    if (this.stakesScheduled.has(run.id)) return true;
+    this.stakesScheduled.add(run.id);
+    for (const a of await this.attachmentsForRun(run.id)) {
+      const key = `${r.factory}/${a.stake}`;
+      const old = this.schedules.get(key);
+      if (old === undefined || (old.reviewed_at !== null && old.reviewed_at >= a.attached_at)) continue;
+      const { reviewed_at: _, content_hash, ...schedule } = structuredClone(old);
+      const s = next(schedule, a);
+      if (s === schedule) continue;
+      this.schedules.set(key, { ...s, reviewed_at: at, content_hash });
+    }
+    return true;
+  }
+  async attachmentsForRun(runId: string): Promise<StakeAttachment[]> {
+    return this.attachments.filter((a) => a.run_id === runId).sort((a, b) => (a.stake < b.stake ? -1 : 1)).map((a) => structuredClone(a));
+  }
+
+  async stakeSchedules(factory: string): Promise<StakeScheduleRow[]> {
+    const prefix = `${factory}/`;
+    const out: StakeScheduleRow[] = [];
+    for (const [key, s] of this.schedules) {
+      if (!key.startsWith(prefix)) continue;
+      out.push(structuredClone({ factory, stake: key.slice(prefix.length), ...s }));
+    }
+    return out.sort((a, b) => (a.stake < b.stake ? -1 : a.stake > b.stake ? 1 : 0));
+  }
+
+  async stakeGradeHistory(factory: string): Promise<StakeGradeEntry[]> {
+    const out: StakeGradeEntry[] = [];
+    for (const a of this.attachments) {
+      if (a.grade === null) continue;
+      const r = this.runs.get(a.run_id);
+      if (!r || r.factory !== factory) continue;
+      out.push(
+        structuredClone({
+          run_id: a.run_id,
+          stake: a.stake,
+          issue_ref: r.issue_ref,
+          ticket: r.ticket,
+          grade: a.grade,
+          violation_count: a.violation_count!,
+          cited_lines: a.cited_lines ?? [],
+          reason: a.reason!,
+          attached_at: a.attached_at,
+        }),
+      );
+    }
+    return out.sort(
+      (a, b) =>
+        b.attached_at.getTime() - a.attached_at.getTime() ||
+        (b.run_id < a.run_id ? -1 : b.run_id > a.run_id ? 1 : 0) ||
+        (a.stake < b.stake ? -1 : a.stake > b.stake ? 1 : 0),
+    );
+  }
+
+  async recordGrades(run: Pick<Run, "id" | "state_seq">, grades: StakeGrade[]): Promise<boolean> {
+    const r = this.runs.get(run.id)!;
+    if (r.state !== "GRADE" || r.state_seq !== run.state_seq) return false;
+    for (const g of grades) {
+      const a = this.attachments.find((x) => x.run_id === run.id && x.stake === g.stake && x.kind === "unaided");
+      if (a) Object.assign(a, structuredClone({ grade: g.grade, violation_count: g.violation_count, cited_lines: g.cited_lines, reason: g.reason }));
+    }
+    return true;
+  }
+  /** As PgDb.transition: every move bumps state_seq, and any move but OPEN_PR drops the run's grades. */
+  async transition(id: string, state: string, _reason: string | null = null, _attempt: number | null = null, fields: RunFields = {}, fromSeq?: number): Promise<boolean> {
+    const r = this.runs.get(id)!;
+    if (fromSeq !== undefined && r.state_seq !== fromSeq) return false;
+    Object.assign(r, structuredClone(fields), { state, state_seq: r.state_seq + 1, state_entered_at: new Date() });
+    if (state !== "OPEN_PR") {
+      for (const a of this.attachments.filter((x) => x.run_id === id)) Object.assign(a, { grade: null, violation_count: null, cited_lines: null, reason: null });
+    }
+    return true;
   }
 
   lastHeartbeat: Date | null = null;

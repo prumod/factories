@@ -37,7 +37,7 @@ const RUNS: Record<string, Record<string, unknown>> = {
   "verdict without checks": { ...base, plan, verdict: { ...verdict, checks: [] } },
 };
 
-const prData = { evidenceBranch: "factory/issue-7-evidence", evidenceNames: ["log.txt", "s.png"], testOutput: "1 failed" };
+const prData = { evidenceBranch: "factory/issue-7-evidence", evidenceNames: ["log.txt", "s.png"], testOutput: "1 failed", lapses: [] };
 
 const cfg = load(DEF);
 /** The definition with no protected paths and no test command. */
@@ -47,7 +47,7 @@ const bare: Config = new Proxy(cfg, {
 const agent = { prompt: "# Agent\nDo the step." } as Agent;
 
 /** The event data for each message of this repo's definition (messages/<name>.tsx). */
-const PROMPT_EVENTS = ["triage-prompt", "plan-prompt", "implement-prompt", "goal-round-prompt", "verify-prompt"] as const;
+const PROMPT_EVENTS = ["triage-prompt", "plan-prompt", "implement-prompt", "goal-round-prompt", "verify-prompt", "grade-prompt"] as const;
 type MessageEvent = Exclude<EventName, (typeof PROMPT_EVENTS)[number] | "chat-prompt">;
 const MESSAGE_EVENTS: { [N in MessageEvent]: EventData[N][] } = {
   deliverable: [
@@ -61,7 +61,11 @@ const MESSAGE_EVENTS: { [N in MessageEvent]: EventData[N][] } = {
   "pr-opened": [{}],
   escalated: [{ reason: "timed out" }],
   rejected: [{ reason: "out of scope" }],
-  "pr-body": [prData, { ...prData, evidenceBranch: null, evidenceNames: [], testOutput: "" }],
+  "pr-body": [
+    prData,
+    { ...prData, evidenceBranch: null, evidenceNames: [], testOutput: "" },
+    { ...prData, lapses: [{ stake: "no-any", violation_count: 1, reason: "It adds an any." }, { stake: "docs", violation_count: 3, reason: "Three functions lack docs." }] },
+  ],
 };
 
 /** Every template with every set of data, by the name the test reports. */
@@ -75,12 +79,13 @@ const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: [Config, Omit<EventD
   "triage-prompt": [[cfg, {}]],
   "plan-prompt": [[cfg, {}]],
   "implement-prompt": [
-    [cfg, { verification: { run: "npm test -- csv" } }],
-    [bare, { verification: "Click it." }],
-    [bare, { verification: null }],
+    [cfg, { verification: { run: "npm test -- csv" }, enforced: [{ stake: "no-any", rule: "Never use `any`." }, { stake: "docs", rule: "Document it.\n\nEvery function." }] }],
+    [bare, { verification: "Click it.", enforced: [] }],
+    [bare, { verification: null, enforced: [] }],
   ],
   "goal-round-prompt": [[cfg, { check }], [cfg, { check: { ...check, output: "" } }]],
   "verify-prompt": [[cfg, {}]],
+  "grade-prompt": [[cfg, {}]],
 };
 for (const [event, list] of Object.entries(PROMPT_DATA)) {
   list.forEach(([factory, data], i) => (TEMPLATES[`${event} #${i + 1}`] = (run) => handler(event as EventName)({ run, factory, agent, ...data } as never)));

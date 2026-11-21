@@ -96,7 +96,7 @@ describe("execute", () => {
     const s = stepFor(w);
     await execute(w.ctx, s.id);
     expect(w.mem.steps.get(s.id)).toMatchObject({ status: "failed", error: "Error: no handler for state RECEIVED" });
-    expect(Object.keys(HANDLERS)).toEqual(["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "OPEN_PR"]);
+    expect(Object.keys(HANDLERS)).toEqual(["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE", "OPEN_PR"]);
   });
 });
 

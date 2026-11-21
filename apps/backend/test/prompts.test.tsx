@@ -16,7 +16,7 @@ const maxThree = { limit: () => 3 };
 const message = <N extends EventName>(event: N, fields: Partial<Run>, data: EventData[N], over: Record<string, unknown> = maxThree) =>
   render(() => cfg.handlers.get(event)!({ run: runWith(fields), factory: factory(over), ...data }));
 const prompt = (step: "triage" | "plan" | "implement" | "verify", fields: Partial<Run>, agentPrompt = "", over: Record<string, unknown> = maxThree) =>
-  message(`${step}-prompt`, fields, { agent: { prompt: agentPrompt } as Agent }, over);
+  message(`${step}-prompt`, fields, { agent: { prompt: agentPrompt } as Agent, enforced: [] }, over);
 
 const verifierFeedback = {
   source: "verifier",
@@ -48,14 +48,14 @@ describe("the goal loop's prompts", () => {
   const agent = { prompt: "" } as Agent;
 
   it("the implement prompt names the verification command as the done check", () => {
-    const out = message("implement-prompt", { fix_attempts: 0 }, { agent, verification: { run: "npm test -- csv" } });
+    const out = message("implement-prompt", { fix_attempts: 0 }, { agent, verification: { run: "npm test -- csv" }, enforced: [] });
     expect(out).toContain(
       "## Done check\n\nWhen you finish, the factory runs `npm test -- csv` in /workspace/repo. The step is done only when it exits 0.",
     );
   });
 
   it("the implement prompt has no done check when the verification is a criterion", () => {
-    expect(message("implement-prompt", { fix_attempts: 0 }, { agent, verification: "Click it." })).not.toContain("Done check");
+    expect(message("implement-prompt", { fix_attempts: 0 }, { agent, verification: "Click it.", enforced: [] })).not.toContain("Done check");
   });
 
   it("a --continue round gives the round, the command, its exit code and its output", () => {
@@ -90,6 +90,7 @@ describe("the pull request body", () => {
     evidenceBranch: "factory/issue-7-x-evidence",
     evidenceNames: ["log.txt", "s.PNG"],
     testOutput: "1 failed",
+    lapses: [],
   };
   const acme = { targetRepo: "acme/api", agentForState: () => ({ model: "m-c" }) };
   const body = (fields: Partial<Run>, over: Partial<typeof event> = {}) => message("pr-body", fields, { ...event, ...over }, acme);
@@ -99,7 +100,7 @@ describe("the pull request body", () => {
   });
 
   it("is only the header and the footer when there is nothing else to show", () => {
-    const out = body({ id: "run-1", ticket: { number: 7 } } as never, { evidenceBranch: null, evidenceNames: [], testOutput: "" });
+    const out = body({ id: "run-1", ticket: { number: 7 } } as never, { evidenceBranch: null, evidenceNames: [], testOutput: "", lapses: [] });
     expect(out).toBe(golden("pr-body-minimal"));
   });
 });

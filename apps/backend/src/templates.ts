@@ -43,6 +43,19 @@ export interface DoneCheck {
   of: number;
 }
 
+/** The rule of an enforced attachment, as the run took it. */
+export interface EnforcedRule {
+  stake: string;
+  rule: string;
+}
+
+/** An unaided attachment graded Again, for the PR body. */
+export interface Lapse {
+  stake: string;
+  violation_count: number;
+  reason: string;
+}
+
 /** No data beyond EventBase. */
 type None = Record<string, never>;
 
@@ -67,18 +80,20 @@ export interface EventData {
   escalated: { reason: string };
   /** Issue comment: the run is rejected; no work on the issue. */
   rejected: { reason: string };
-  /** The pull request description: the evidence branch the factory pushed and the verifier's test output. */
-  "pr-body": { evidenceBranch: string | null; evidenceNames: string[]; testOutput: string };
+  /** The pull request description: the evidence branch the factory pushed, the verifier's test output and the run's lapses. */
+  "pr-body": { evidenceBranch: string | null; evidenceNames: string[]; testOutput: string; lapses: Lapse[] };
   /** The TRIAGE agent's prompt. `agent.prompt` is its agent.md body. */
   "triage-prompt": { agent: Agent };
   /** The PLAN agent's prompt. */
   "plan-prompt": { agent: Agent };
-  /** The IMPLEMENT agent's prompt. `verification` is the accepted TRIAGE outcome's (null when there is none). */
-  "implement-prompt": { agent: Agent; verification: Verification | null };
+  /** The IMPLEMENT agent's prompt. `verification` is the accepted TRIAGE outcome's (null when there is none); `enforced` holds the rules of the run's enforced attachments. */
+  "implement-prompt": { agent: Agent; verification: Verification | null; enforced: EnforcedRule[] };
   /** The prompt of a `claude -p --continue` round in IMPLEMENT: the verification command still fails. */
   "goal-round-prompt": { agent: Agent; check: DoneCheck };
   /** The VERIFY agent's prompt. */
   "verify-prompt": { agent: Agent };
+  /** The GRADE agent's prompt. The rules it grades are in its input files, not here. */
+  "grade-prompt": { agent: Agent };
   /**
    * The dashboard chat model's system prompt. A chat belongs to no run: the payload has no `run`.
    * One chat serves every factory the process runs (`factories`, in definition order); the
@@ -114,6 +129,7 @@ export const EVENTS: readonly EventName[] = [
   "implement-prompt",
   "goal-round-prompt",
   "verify-prompt",
+  "grade-prompt",
   "chat-prompt",
 ];
 
