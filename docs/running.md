@@ -365,11 +365,35 @@ never reachable without it.
 - Try the sandbox: `scripts/sandbox-exec.sh -- id -u` (the first factory's runner), or `scripts/sandbox-exec.sh --factory cairn -- id -u`.
 - Logs: `docker compose -f deploy/docker-compose.yml logs -f factory`.
 
+## Staging
+
+Staging is a second factory on the same host, with production's secrets and definitions but its own
+containers (`factory-staging`), image (`factory:staging`), network, ports (dashboard `127.0.0.1:8782`), data
+(`deploy/data-staging/`) and agent tools volume. [`deploy/staging.env`](../deploy/staging.env) sets them.
+Both factories watch the same target repos; staging takes only issues whose label ends in `@staging`
+(`FACTORY_ENVIRONMENT=staging` turns each automation label `L` into `L@staging`), so it never picks up
+production's issues and production never picks up its issues.
+
+1. Once, create the staging labels:
+   `gh label create 'factory:Prumod@staging' -R prumod/factory-test --description "Staging factory picks this up"` and
+   `gh label create 'factory:Cairn@staging' -R prumod/cairn --description "Staging factory picks this up"`.
+2. Deploy a branch: check it out, then, from the repo root,
+   `docker compose -f deploy/docker-compose.yml --env-file deploy/.env --env-file deploy/staging.env up -d --build --wait`.
+   Production keeps running; `docker compose -f deploy/docker-compose.yml ps` (no staging env file) still lists only production.
+   In CI, `.github/workflows/deploy-staging.yml` deploys PR commits (and manual `workflow_dispatch` refs) from `/home/tiago/Desktop/repos/factory-staging` to `factory-staging.prumod.eu` (`127.0.0.1:8782`).
+3. Start a run: label an issue `factory:Prumod@staging` (or `factory:Cairn@staging`), then assign it as in "Use".
+4. Run the acceptance checks against staging:
+   `set -a; . deploy/.env; . deploy/staging.env; set +a; FACTORY_TRIGGER_LABEL='factory:Prumod@staging' docs/agents/verification/scripts/acceptance.sh <check>`.
+5. Expose the dashboard as in "Expose the dashboard", with the staging hostname (`factory-staging.prumod.eu`), `127.0.0.1:8782` as the
+   tunnel's service, and a Cloudflare Access application for that hostname. Add
+   `<staging URL>/auth/callback` to the GitHub App's callback URLs (an App has up to 10).
+6. Stop: the step 2 command with `down` instead of `up -d --build --wait`.
+
 ## Stop, restart, reset
 
 - Stop: `docker compose -f deploy/docker-compose.yml down`. Runs resume on the next start: an interrupted step is retried without counting as a fix attempt, and its sandbox is removed. Comments, pushes and the PR are not duplicated.
 - Reset all state: `docker compose -f deploy/docker-compose.yml down -v` and remove `deploy/data/`.
-- Continuous delivery: `.github/workflows/deploy.yml` runs on the host's self-hosted GitHub Actions runner (`[self-hosted, Linux, X64, factory-host]`) after `validate` succeeds on `main` (or on `workflow_dispatch`), updates `/home/tiago/Desktop/repos/factory` to the validated commit, runs `docker compose -f deploy/docker-compose.yml up -d --build --wait`, and checks the dashboard listener on `127.0.0.1:8780`.
+- Continuous delivery: `.github/workflows/deploy.yml` runs on the host's self-hosted GitHub Actions runner (`[self-hosted, Linux, X64, factory-host]`) after `validate` succeeds on `main` (or on `workflow_dispatch`), updates `/home/tiago/Desktop/repos/factory` to the validated commit, runs `docker compose -f deploy/docker-compose.yml up -d --build --wait`, and checks the dashboard listener on `127.0.0.1:8780` (`factory.prumod.eu`). `.github/workflows/deploy-staging.yml` deploys pull requests (or a chosen ref via `workflow_dispatch`) from `/home/tiago/Desktop/repos/factory-staging` using `--env-file deploy/.env --env-file deploy/staging.env` and checks `127.0.0.1:8782` (`factory-staging.prumod.eu`).
 
 ## Security
 

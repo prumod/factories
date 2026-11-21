@@ -1,0 +1,30 @@
+name: deploy-staging
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or commit SHA to deploy to factory-staging"
+        required: false
+        default: "main"
+
+concurrency:
+  group: deploy-factory-staging
+  cancel-in-progress: true
+
+jobs:
+  deploy-staging:
+    runs-on: [self-hosted, Linux, X64, factory-host]
+    timeout-minutes: 20
+    steps:
+      - name: Deploy factory staging stack
+        env:
+          TARGET_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event.inputs.ref || github.sha }}
+        run: |
+          set -euo pipefail
+          cd /home/tiago/Desktop/repos/factory-staging
+          git fetch origin
+          git checkout --detach "$TARGET_REF"
+          FACTORY_PUBLIC_URL=https://factory-staging.prumod.eu docker compose -f deploy/docker-compose.yml --env-file deploy/.env --env-file deploy/staging.env up -d --build --wait
+          curl -fsS -o /dev/null http://127.0.0.1:8782/auth/login

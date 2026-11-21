@@ -189,6 +189,12 @@ export class Config {
   files: string[] = [];
   /** Names of the environment variables that may enter a sandbox (policies/agent-permissions.yaml). */
   sandboxSecrets: string[] = [];
+  /**
+   * The deployment's environment (FACTORY_ENVIRONMENT), e.g. "staging"; null for production. Factories
+   * in different environments share the target repo, so each automation label `L` becomes `L@<environment>`
+   * outside production: an issue reaches only the factory whose environment its label names.
+   */
+  environment: string | null = null;
 
   constructor(
     readonly raw: Dict,
@@ -216,7 +222,9 @@ export class Config {
       const a = this.automations.get(name)!;
       for (const t of a.triggers) {
         if (t.provider === TRIGGER[0] && t.event === TRIGGER[1]) {
-          out.push({ name, filter: t.filter, instruction: a.instruction });
+          const env = this.environment;
+          const filter = env === null ? t.filter : { ...t.filter, labels: (t.filter.labels ?? []).map((l: string) => `${l}@${env}`) };
+          out.push({ name, filter, instruction: a.instruction });
           break;
         }
       }
@@ -419,6 +427,7 @@ export function loadAll(dir: string = DEFINITIONS_DIR, coreDir: string = HOME): 
 export function load(root: string, coreDir: string = HOME): Config {
   const raw = loadYaml(read(join(root, "factory.yaml"))) as Dict;
   const cfg = new Config(raw, root, coreDir, computeVersion(root, coreDir));
+  cfg.environment = process.env.FACTORY_ENVIRONMENT || null;
   const defaults = raw.agentDefaults;
 
   const agentsDir = join(root, "agents");

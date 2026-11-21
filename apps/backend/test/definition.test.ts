@@ -101,6 +101,13 @@ describe("definition", () => {
     expect([after.targetRepo, after.issueTriggers()]).toEqual([before.targetRepo, before.issueTriggers()]);
   });
 
+  test("outside production, every automation label names the environment", () => {
+    const prod = config.load(DEF).issueTriggers()[0]!.filter;
+    vi.stubEnv("FACTORY_ENVIRONMENT", "staging");
+    const staging = config.load(DEF).issueTriggers()[0]!.filter;
+    expect(staging).toEqual({ ...prod, labels: prod.labels.map((l: string) => `${l}@staging`) });
+  });
+
   test("test_issue_branch_name", () => {
     expect(issueBranch(12, "Add a palindrome helper!")).toBe("factory/issue-12-add-a-palindrome-helper");
     expect(issueBranch(3, "???")).toBe("factory/issue-3-change");
