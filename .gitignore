@@ -16,3 +16,9 @@ reports/Factory dashboard references/
 # Playwright output (apps/browser).
 test-results/
 playwright-report/
+
+# Local code review replay reports.
+.review-replay/
+
+# Mounted agy OAuth token directory (mirrors deploy/github-app/).
+deploy/agy-auth/

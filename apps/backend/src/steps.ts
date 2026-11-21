@@ -13,6 +13,7 @@ import type { Clock, CommandResult, StepCtx } from "./ctx.js";
 import { now, type Run, type StakeAttachment, type StakeGrade, type Step } from "./db.js";
 import { GitError, issueBranch, PolicyError, Workspace } from "./gitops.js";
 import { getLogger } from "./log.js";
+import { runOcrReview, type ShadowReviewResult } from "./ocr-review.js";
 import { SANDBOX_HOME, SandboxError } from "./opensandbox.js";
 import { redactJson } from "./redact.js";
 import * as schedule from "./schedule.js";
@@ -471,6 +472,7 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   const check = doneCheckCommand(d);
   let testExit = null as number | null;
   let checkExit = null as number | null;
+  let shadowReview: ShadowReviewResult | null = null;
   const stored: string[] = [];
   const verdict = await AgentSandbox.use(ctx, run, step, async (sb) => {
     await sb.loadInputs(ws, {
@@ -501,6 +503,41 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
       const local = join(evidenceDir, name);
       writeFileSync(local, data);
       stored.push(local);
+    }
+    const reviewCfg = ctx.cfg.codeReview;
+    if (reviewCfg?.enabled) {
+      try {
+        shadowReview = await runOcrReview(
+          {
+            sh: (cmd, envs, timeoutS) => sb.sh(cmd, envs, timeoutS),
+            upload: (path, data, mode) => ctx.sandboxes.upload(sb.sid!, path, data, mode),
+            restoreRepo: (sha) => sb.restoreRepo(sha),
+            remainingS: () => sb.remainingS(),
+          },
+          {
+            cfg: reviewCfg,
+            baseSha: base,
+            headSha: head,
+            changedFiles: nameStatus.map(([, p]) => p),
+          },
+        );
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        log.warning(`step ${step.id}: shadow code review failed: ${cut(ctx.redactor.text(msg), 300)}`);
+        shadowReview = {
+          mode: reviewCfg.mode,
+          provider: reviewCfg.provider,
+          model: reviewCfg.model,
+          status: "error",
+          verdict: "error",
+          summary: `shadow review crashed: ${cut(msg, 200)}`,
+          checks: [],
+          batches: [],
+          duration_s: 0,
+          total_tokens: 0,
+          error: cut(msg, 500),
+        };
+      }
     }
     return verdict;
   });
@@ -534,6 +571,18 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   verdict.model = ctx.cfg.agentForState("VERIFY").model;
   verdict.step_id = step.id;
   verdict.evidence_files = stored;
+  if (shadowReview !== null) {
+    const redactedShadow = redactJson(shadowReview, (text) => ctx.redactor.text(text)) as ShadowReviewResult;
+    const shadowPath = runDir(ctx, run.id, "shadow-review", `${step.id}.json`);
+    writeFileSync(shadowPath, JSON.stringify({ run_id: run.id, step_id: step.id, head_sha: head, primary_verdict: verdict.verdict, shadow_review: redactedShadow }, null, 2));
+    verdict.shadow_review = redactedShadow;
+    if (redactedShadow.mode === "enforce" && redactedShadow.verdict === "fail") {
+      for (const c of redactedShadow.checks) {
+        if (c.result === "fail") checks.push(c);
+      }
+      verdict.verdict = "fail";
+    }
+  }
   return verdict;
 }
 

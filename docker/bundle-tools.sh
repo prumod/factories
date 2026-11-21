@@ -11,8 +11,12 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 rm -rf "$T"
 mkdir -p "$T/bin" "$T/libexec" "$T/lib/node_modules" "$T/etc/ssl" "$T/etc/fonts" "$T/share"
 
-# Claude Code (native binary), Node and Playwright with its headless Chromium.
+# Claude Code, Open Code Review (ocr), Antigravity CLI (agy), Node and Playwright with its headless Chromium.
 cp -L "$(readlink -f "$(command -v claude)")" "$T/libexec/claude"
+OCR_BIN="$(command -v ocr || command -v opencodereview)"
+cp -L "$(readlink -f "$OCR_BIN")" "$T/libexec/ocr"
+AGY_BIN="$(command -v agy || echo "$HOME/.local/bin/agy")"
+cp -L "$(readlink -f "$AGY_BIN")" "$T/libexec/agy"
 cp -L "$(command -v node)" "$T/libexec/node"
 cp -a /usr/local/lib/node_modules/playwright "$T/lib/node_modules/"
 [ ! -d /usr/local/lib/node_modules/playwright-core ] || cp -a /usr/local/lib/node_modules/playwright-core "$T/lib/node_modules/"
@@ -45,11 +49,13 @@ find "$T/libexec" "$T/ms-playwright" "$T/lib/node_modules" -type f -print0 \
 # NSS loads its crypto modules at runtime, so ldd does not list them.
 for d in /usr/lib/*-linux-gnu/nss; do [ -d "$d" ] && cp -Ln "$d"/*.so "$T/lib/" 2>/dev/null || true; done
 
-# Claude Code must need nothing beyond glibc: it runs without LD_LIBRARY_PATH, so the
+# Claude Code, ocr and agy must need nothing beyond glibc: they run without LD_LIBRARY_PATH, so the
 # agent's own commands never load the bundle's libraries.
-if ldd "$T/libexec/claude" 2>/dev/null | awk '/=> \//{print $3}' | grep -Evq "$glibc"; then
-  echo "bundle-tools.sh: claude needs libraries beyond glibc:" >&2; ldd "$T/libexec/claude" >&2; exit 1
-fi
+for bin in claude ocr agy; do
+  if ldd "$T/libexec/$bin" 2>/dev/null | awk '/=> \//{print $3}' | grep -Evq "$glibc"; then
+    echo "bundle-tools.sh: $bin needs libraries beyond glibc:" >&2; ldd "$T/libexec/$bin" >&2; exit 1
+  fi
+done
 
 wrap() {  # wrap NAME 'ENV=... ' TARGET [ARGS...]
   local name="$1" envs="$2"; shift 2
@@ -58,6 +64,8 @@ wrap() {  # wrap NAME 'ENV=... ' TARGET [ARGS...]
 }
 L='LD_LIBRARY_PATH="$T/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" '
 wrap claude '' '"$T/libexec/claude"'
+wrap ocr '' '"$T/libexec/ocr"'
+wrap agy '' '"$T/libexec/agy"'
 wrap git "export ${L}GIT_EXEC_PATH=\"\$T/libexec/git-core\" GIT_TEMPLATE_DIR=\"\$T/share/git-core/templates\" GIT_SSL_CAINFO=\"\$T/etc/ssl/ca-certificates.crt\"
 " '"$T/libexec/git-core/git"'
 wrap curl "${L}CURL_CA_BUNDLE=\"\$T/etc/ssl/ca-certificates.crt\" " '"$T/libexec/curl"'

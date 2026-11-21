@@ -12,6 +12,7 @@ FROM node:22-bookworm-slim
 
 ARG CLAUDE_CODE_VERSION=2.1.325
 ARG PLAYWRIGHT_VERSION=1.56.1
+ARG OCR_VERSION=1.14.0
 # Global packages land in /usr/local/lib/node_modules and their commands in /usr/local/bin.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     NODE_PATH=/usr/local/lib/node_modules \
@@ -24,9 +25,10 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 
-# --trust runs Claude Code's postinstall, which links its native binary.
-RUN bun add -g --trust "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "playwright@${PLAYWRIGHT_VERSION}" \
+# --trust runs Claude Code's and Open Code Review's postinstalls, which link their native binaries.
+RUN bun add -g --trust "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@alibaba-group/open-code-review@${OCR_VERSION}" "playwright@${PLAYWRIGHT_VERSION}" \
  && playwright install --with-deps --only-shell chromium \
+ && curl -fsSL https://antigravity.google/cli/install.sh | bash \
  && bun pm cache rm && rm -rf /var/lib/apt/lists/*
 
 COPY docker/bundle-tools.sh docker/factory-screenshot.cjs /usr/local/share/factory-tools-src/
