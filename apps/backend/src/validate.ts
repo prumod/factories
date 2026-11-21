@@ -2,7 +2,7 @@
  * Schema-check every file of a factory definition (Warp Factories v1alpha1 layout).
  *
  * Usage: node dist/src/validate.js DIR. DIR is one definition when it holds factory.yaml (with agents/,
- * automations/, runners/, skills/, policies/, messages/ and prompts/); otherwise every subdirectory of
+ * automations/, runners/, skills/, policies/, messages/, prompts/ and optional stakes/); otherwise every subdirectory of
  * DIR that holds factory.yaml is one, and their factory names must differ. The JSON Schemas are the
  * core's (schemas/ in the core directory). Prints one line per checked file to stdout and every
  * problem to stderr. Exit 0 when all files are valid, 1 otherwise, 2 on bad usage.
@@ -16,6 +16,7 @@ import { YAMLParseError } from "yaml";
 
 import { FRONT_MATTER, loadYaml, type Dict } from "./config.js";
 import { findCoreDir, globStar, isDir, isFile } from "./paths.js";
+import { STAKES_DIR, STAKE_SCHEMA } from "./stakes.js";
 import { loadHandlers, TEMPLATE_DIRS } from "./templates.js";
 
 // ajv-formats is CommonJS: under NodeNext its default import is the module object.
@@ -286,6 +287,20 @@ export class Checker {
     }
   }
 
+  /** stakes/<name>.md: front matter against stake.schema.json, and a body. The directory is optional. */
+  stakes(): void {
+    const dir = join(this.root, STAKES_DIR);
+    for (const file of listDir(dir).sort()) {
+      const path = join(dir, file);
+      if (!file.endsWith(".md")) {
+        this.err(path, `not a stake: ${STAKES_DIR}/ holds only .md files`);
+        continue;
+      }
+      const [front] = this.frontMatter(path);
+      if (front !== null) this.check(path, front, STAKE_SCHEMA);
+    }
+  }
+
   /** messages/ and prompts/: every file compiles and registers known events, and every event has exactly one handler. */
   templates(): void {
     for (const sub of TEMPLATE_DIRS) {
@@ -320,6 +335,7 @@ export class Checker {
     }
     this.policies();
     this.templates();
+    this.stakes();
     for (const e of this.errors) this.errOut(`INVALID ${e}`);
     this.out(`${this.checked} files checked, ${this.errors.length} problems`);
     return this.errors.length > 0 ? 1 : 0;
