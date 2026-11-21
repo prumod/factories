@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, test, vi } from "vitest";
@@ -6,6 +6,7 @@ import { describe, expect, test, vi } from "vitest";
 import * as config from "../src/config.js";
 import { PgDb, type Run, type Step } from "../src/db.js";
 import { build } from "../src/records.js";
+import { deriveStakeState, summarizeStakes, type StakeSummary } from "../src/stakes.js";
 import { doGrade, doImplement, doOpenPr, doPlan, doTriage, doVerify, execute, Superseded } from "../src/steps.js";
 import type { AgentCall } from "./fakes.js";
 import { copyDefinition, read, ROOT, validate, write } from "./helpers.js";
@@ -196,6 +197,20 @@ const enforced = (id: string, ...stakes: string[]) => stakes.map((stake) => ({ r
 /** Replace the definition's stake files, as a maintainer's edit and a config reload do. */
 function editStakes(s: Staked, files: Record<string, string>): void {
   for (const [name, text] of Object.entries(files)) write(join(s.dir, "stakes", name), text);
+  s.w.ctx.cfg = config.load(s.dir);
+}
+
+/** Delete a stake file and reload the definition, as a maintainer throwing out a stake does. */
+function deleteStake(s: Staked, file: string): void {
+  rmSync(join(s.dir, "stakes", file));
+  s.w.ctx.cfg = config.load(s.dir);
+}
+
+/** Rename a stake file (optionally updating its contents) and reload the definition. */
+function renameStake(s: Staked, from: string, to: string, text?: string): void {
+  const dest = join(s.dir, "stakes", to);
+  renameSync(join(s.dir, "stakes", from), dest);
+  if (text !== undefined) write(dest, text);
   s.w.ctx.cfg = config.load(s.dir);
 }
 
@@ -1054,6 +1069,385 @@ describe.each(STORES)("stakes: stuck stakes (%s)", (_store, storeTest, start) =>
   });
 });
 
+/** The current summaries of every active stake in the factory, derived from its definition and stored schedules. */
+async function summariesOf(s: Staked): Promise<StakeSummary[]> {
+  return summarizeStakes(s.w.ctx.cfg.stakes, await s.w.ctx.db.stakeSchedules(s.w.run.factory), s.w.ctx.cfg.scheduler);
+}
+
+/** The summary of one active stake in the factory. */
+async function summaryOf(s: Staked, name = "no-any"): Promise<StakeSummary> {
+  const found = (await summariesOf(s)).find((x) => x.name === name);
+  if (!found) throw new Error(`no summary for stake ${name}`);
+  return found;
+}
+
+describe.each(STORES)("stakes: ready to throw out (%s)", (_store, storeTest, start) => {
+  storeTest("a stake shows as ready_to_throw_out once its gap reaches 60 days (the default maximum), and leaves that state if it lapses", async () => {
+    // Defaults: starting ease 250%, max_gap_days 60.
+    // 1d -> Good 3d -> Good 8d -> Good 20d -> Good 50d (< 60: still review) -> Good 125d (>= 60: ready_to_throw_out).
+    const s = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1, 10] });
+    expect(await summaryOf(s)).toMatchObject({ state: "learning", gap_days: 0, ease_percent: 250, lapses: 0, due_at: null });
+
+    let at = await memorized(s, "run-1");
+    expect(await summaryOf(s)).toMatchObject({ state: "learning", step_index: 1, gap_days: 0, due_at: new Date(at + 10 * MINUTE_MS) });
+
+    s.w.clock.t = at + 10 * MINUTE_MS;
+    at = await memorized(s, "learn-2");
+    expect(await summaryOf(s)).toMatchObject({ state: "review", gap_days: 1, ease_percent: 250, lapses: 0, due_at: new Date(at + DAY_MS) });
+
+    for (const [id, wait, nextGap] of [
+      ["rev-1", 1, 3],
+      ["rev-2", 3, 8],
+      ["rev-3", 8, 20],
+      ["rev-4", 20, 50],
+    ] as const) {
+      at = await dueAfter(s, at, wait, id, "good");
+      expect(await summaryOf(s)).toMatchObject({ state: "review", gap_days: nextGap, due_at: new Date(at + nextGap * DAY_MS) });
+    }
+
+    at = await dueAfter(s, at, 50, "rev-5", "good");
+    expect(await summaryOf(s)).toMatchObject({ state: "ready_to_throw_out", phase: "review", gap_days: 125, ease_percent: 250, lapses: 0, due_at: new Date(at + 125 * DAY_MS) });
+
+    // A ready_to_throw_out stake still attaches unaided if its gap passes before the maintainer deletes it;
+    // a lapse moves it out of ready_to_throw_out into relearning and then back to review.
+    at = await dueAfter(s, at, 125, "rev-6-lapse", "again");
+    expect(await summaryOf(s)).toMatchObject({ state: "relearning", phase: "relearning", gap_days: 1, ease_percent: 230, lapses: 1 });
+
+    s.w.clock.t = at + 10 * MINUTE_MS;
+    at = await memorized(s, "relearn-after-ready");
+    expect(await summaryOf(s)).toMatchObject({ state: "review", phase: "review", gap_days: 1, ease_percent: 230, lapses: 1 });
+  });
+
+  storeTest("exact boundary at max_gap_days: 59 days is review, 60 days is ready_to_throw_out, and custom max_gap_days is respected", async () => {
+    // 24d at 250% ease -> Good = round(24 * 2.5) = 60d (exact default threshold).
+    const exact = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1], graduating_interval_days: 24 });
+    let at = await graduate(exact);
+    expect(await summaryOf(exact)).toMatchObject({ state: "review", gap_days: 24 });
+    at = await dueAfter(exact, at, 24, "hit-60", "good");
+    expect(await summaryOf(exact)).toMatchObject({ state: "ready_to_throw_out", gap_days: 60 });
+
+    // 59d stays review (graduating 59d < 60d), and custom max_gap_days: 10 marks 10d ready_to_throw_out.
+    const under = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1], graduating_interval_days: 59 });
+    await graduate(under);
+    expect(await summaryOf(under)).toMatchObject({ state: "review", gap_days: 59 });
+
+    const custom = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1], graduating_interval_days: 10, max_gap_days: 10 });
+    await graduate(custom);
+    expect(await summaryOf(custom)).toMatchObject({ state: "ready_to_throw_out", gap_days: 10 });
+  });
+
+  storeTest("derived state distinguishes stuck, pending stuck reset on file edit, and suspended", async () => {
+    const s = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1], stuck_threshold_lapses: 2 });
+    await lapseTimes(s, 2);
+    expect(await summaryOf(s)).toMatchObject({ state: "stuck", lapses: 2 });
+
+    // Suspending a stuck stake shows suspended; unsuspending without editing rule/check shows stuck again.
+    editStakes(s, { "no-any.md": NEW_STAKE.replace("suspended: false", "suspended: true") });
+    expect(await summaryOf(s)).toMatchObject({ state: "suspended", lapses: 2 });
+    editStakes(s, { "no-any.md": NEW_STAKE });
+    expect(await summaryOf(s)).toMatchObject({ state: "stuck", lapses: 2 });
+
+    // Editing the rule text immediately derives learning (restarted) even before the next run starts.
+    editStakes(s, { "no-any.md": NEW_STAKE.replace(RULE, "Prefer unknown over any.") });
+    expect(await summaryOf(s)).toMatchObject({ state: "learning", phase: "learning", step_index: 0, gap_days: 0, ease_percent: 250, lapses: 0, due_at: null });
+
+    // A seeded stuck row with content_hash === null still derives stuck (never resets on null hash).
+    const stake = s.w.ctx.cfg.stakes.get("no-any")!;
+    expect(
+      deriveStakeState(
+        stake,
+        { phase: "relearning", step_index: 0, gap_days: 60, ease_percent: 210, lapses: 2, due_at: new Date(s.w.clock.now()), content_hash: null },
+        s.w.ctx.cfg.scheduler,
+      ),
+    ).toBe("stuck");
+  });
+});
+
+describe.each(STORES)("stakes: suspend and resume (%s)", (_store, storeTest, start) => {
+  storeTest("suspending in learning keeps the learning step and due time; resuming continues where it stopped", async () => {
+    const s = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1, 10] });
+    // Finish step 0 -> waiting 10m for step 1.
+    const first = await memorized(s, "run-1");
+    expect(await summaryOf(s)).toMatchObject({ state: "learning", step_index: 1, due_at: new Date(first + 10 * MINUTE_MS) });
+
+    // Suspend: stops attaching and preserves schedule.
+    editStakes(s, { "no-any.md": NEW_STAKE.replace("suspended: false", "suspended: true") });
+    expect(await summaryOf(s)).toMatchObject({ state: "suspended", phase: "learning", step_index: 1, due_at: new Date(first + 10 * MINUTE_MS) });
+
+    // Resume BEFORE step 1 is due: still waits out the remaining learning step, then finishes step 1 (graduates, does not repeat step 0).
+    s.w.clock.t = first + 5 * MINUTE_MS;
+    expect(await nextRun(s, "while-suspended")).toEqual({ kinds: [], ruleInPrompt: false });
+    editStakes(s, { "no-any.md": NEW_STAKE });
+    expect(await summaryOf(s)).toMatchObject({ state: "learning", step_index: 1, due_at: new Date(first + 10 * MINUTE_MS) });
+
+    s.w.clock.t = first + 10 * MINUTE_MS - 1;
+    expect(await nextRun(s, "resumed-early")).toEqual({ kinds: [], ruleInPrompt: false });
+
+    s.w.clock.t = first + 10 * MINUTE_MS;
+    const graduated = await memorized(s, "resumed-step-1");
+    expect(await summaryOf(s)).toMatchObject({ state: "review", gap_days: 1, due_at: new Date(graduated + DAY_MS) });
+
+    // Now test suspending past the learning step due time on a second stake: resumes immediately at step 1 and graduates.
+    const s2 = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1, 10] });
+    const f2 = await memorized(s2, "run-1");
+    editStakes(s2, { "no-any.md": NEW_STAKE.replace("suspended: false", "suspended: true") });
+    s2.w.clock.t = f2 + 5 * DAY_MS;
+    expect(await nextRun(s2, "past-due-suspended")).toEqual({ kinds: [], ruleInPrompt: false });
+
+    editStakes(s2, { "no-any.md": NEW_STAKE });
+    const g2 = await memorized(s2, "past-due-resumed");
+    expect(await summaryOf(s2)).toMatchObject({ state: "review", gap_days: 1, due_at: new Date(g2 + DAY_MS) });
+  });
+
+  storeTest("suspending in review keeps gap, ease, and due time; resuming respects not-due and overdue timing", async () => {
+    const s = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1], graduating_interval_days: 4 });
+    const graduated = await graduate(s);
+    // Lower ease to 235% via Hard -> gap becomes round(4 * 1.2) = 5d.
+    const afterHard = await dueAfter(s, graduated, 4, "rev-hard", "hard");
+    expect(await summaryOf(s)).toMatchObject({ state: "review", gap_days: 5, ease_percent: 235, due_at: new Date(afterHard + 5 * DAY_MS) });
+
+    // Suspend at +1d, resume at +3d (still before +5d due time): waits until +5d, then attaches unaided.
+    s.w.clock.t = afterHard + DAY_MS;
+    editStakes(s, { "no-any.md": NEW_STAKE.replace("suspended: false", "suspended: true") });
+    expect(await summaryOf(s)).toMatchObject({ state: "suspended", phase: "review", gap_days: 5, ease_percent: 235, due_at: new Date(afterHard + 5 * DAY_MS) });
+
+    s.w.clock.t = afterHard + 3 * DAY_MS;
+    expect(await nextRun(s, "rev-susp-1")).toEqual({ kinds: [], ruleInPrompt: false });
+    editStakes(s, { "no-any.md": NEW_STAKE });
+    expect(await summaryOf(s)).toMatchObject({ state: "review", gap_days: 5, ease_percent: 235, due_at: new Date(afterHard + 5 * DAY_MS) });
+
+    // Good from 5d at 235% ease: round(5 * 2.35) = 12d.
+    const afterGood = await dueAfter(s, afterHard, 5, "rev-good", "good");
+    expect(await summaryOf(s)).toMatchObject({ state: "review", gap_days: 12, ease_percent: 235, due_at: new Date(afterGood + 12 * DAY_MS) });
+
+    // Suspend across the 12d due time: does not attach at +12d or +16d; resumes overdue at +16d (4 days late).
+    editStakes(s, { "no-any.md": NEW_STAKE.replace("suspended: false", "suspended: true") });
+    s.w.clock.t = afterGood + 12 * DAY_MS;
+    expect(await nextRun(s, "rev-susp-due")).toEqual({ kinds: [], ruleInPrompt: false });
+    s.w.clock.t = afterGood + 16 * DAY_MS;
+    expect(await nextRun(s, "rev-susp-overdue")).toEqual({ kinds: [], ruleInPrompt: false });
+
+    editStakes(s, { "no-any.md": NEW_STAKE });
+    const afterOverdue = await recalled(s, "rev-resumed-overdue", "good");
+    // Preserved gap 12d, ease 235%, 4 days late: round((12 + 4/2) * 2.35) = round(32.9) = 33d.
+    expect(await summaryOf(s)).toMatchObject({ state: "review", gap_days: 33, ease_percent: 235, due_at: new Date(afterOverdue + 33 * DAY_MS) });
+    await dueAfter(s, afterOverdue, 33, "rev-after-overdue", "good");
+  });
+
+  storeTest("suspending in relearning pauses relearning and resumes with the preserved post-lapse gap, ease, and lapses", async () => {
+    const s = await start(
+      { "no-any.md": NEW_STAKE },
+      { learning_steps_minutes: [1], graduating_interval_days: 10, relearning_steps_minutes: [10], new_interval_percent: 50, minimum_interval_days: 1 },
+    );
+    const graduated = await graduate(s);
+    const lapsed = await dueAfter(s, graduated, 10, "lapse-1", "again");
+    expect(await summaryOf(s)).toMatchObject({ state: "relearning", gap_days: 5, ease_percent: 230, lapses: 1 });
+
+    // Suspend while in relearning; runs past the 10m relearning step do not attach.
+    editStakes(s, { "no-any.md": NEW_STAKE.replace("suspended: false", "suspended: true") });
+    expect(await summaryOf(s)).toMatchObject({ state: "suspended", phase: "relearning", gap_days: 5, ease_percent: 230, lapses: 1 });
+
+    s.w.clock.t = lapsed + 2 * DAY_MS;
+    expect(await nextRun(s, "relearn-susp")).toEqual({ kinds: [], ruleInPrompt: false });
+
+    // Resume: finishes relearning as enforced and returns to review with the preserved 5d gap, 230% ease, 1 lapse.
+    editStakes(s, { "no-any.md": NEW_STAKE });
+    expect(await summaryOf(s)).toMatchObject({ state: "relearning", gap_days: 5, ease_percent: 230, lapses: 1 });
+    const relearned = await memorized(s, "relearn-resumed");
+    expect(await summaryOf(s)).toMatchObject({ state: "review", gap_days: 5, ease_percent: 230, lapses: 1, due_at: new Date(relearned + 5 * DAY_MS) });
+    await dueAfter(s, relearned, 5, "review-after-relearn-resume", "good");
+  });
+
+  storeTest("a stake created suspended stays suspended until resumed, then starts learning", async () => {
+    const s = await start({ "no-any.md": NEW_STAKE.replace("suspended: false", "suspended: true") }, { learning_steps_minutes: [1] });
+    expect(await summaryOf(s)).toMatchObject({ state: "suspended", gap_days: 0, ease_percent: 250, lapses: 0, due_at: null });
+    expect(await nextRun(s, "run-1")).toEqual({ kinds: [], ruleInPrompt: false });
+
+    editStakes(s, { "no-any.md": NEW_STAKE });
+    expect(await summaryOf(s)).toMatchObject({ state: "learning", due_at: null });
+    const graduated = await memorized(s, "run-2");
+    expect(await summaryOf(s)).toMatchObject({ state: "review", gap_days: 1, due_at: new Date(graduated + DAY_MS) });
+  });
+});
+
+describe.each(STORES)("stakes: file changes (%s)", (_store, storeTest, start) => {
+  storeTest("deleting a stake file stops its scheduling and keeps its grade history and schedule row", async () => {
+    const docsRule = "Document every exported function.";
+    const s = await start(
+      { "no-any.md": NEW_STAKE, "docs.md": `---\ncheck: Every exported function has a doc comment.\nsuspended: false\n---\n${docsRule}\n` },
+      { learning_steps_minutes: [1] },
+    );
+    await implemented(s, "run-1");
+    await openPr(s, "run-1");
+    let at = s.w.clock.now();
+
+    // First recall: both stakes pass (no-any good -> 3d, docs easy -> 4d).
+    s.w.clock.t = at + DAY_MS;
+    await s.newRun("rev-1");
+    await implemented(s, "rev-1");
+    s.w.results.grade = graderSays(good("docs", { grade: "easy" }), good("no-any", { grade: "good" }));
+    await grade(s, "rev-1");
+    await openPr(s, "rev-1");
+    at = s.w.clock.now();
+
+    // Second recall for no-any: lapses with 2 violations -> relearning (10m).
+    s.w.clock.t = at + 3 * DAY_MS;
+    await s.newRun("rev-2");
+    await implemented(s, "rev-2");
+    s.w.results.grade = graderSays(
+      good("no-any", {
+        grade: "again",
+        violation_count: 2,
+        cited_lines: [{ path: "src/change-1.js", line: 1 }],
+        reason: "Used any twice.",
+      }),
+    );
+    await grade(s, "rev-2");
+    await openPr(s, "rev-2");
+    const lapsedAt = s.w.clock.now();
+
+    // An escalated run for docs drops its grade and must not appear in grade history.
+    s.w.clock.t = at + 4 * DAY_MS;
+    await s.newRun("esc-docs");
+    await implemented(s, "esc-docs");
+    s.w.results.grade = graderSays(good("docs", { grade: "hard" }));
+    await grade(s, "esc-docs");
+    await s.w.ctx.db.transition("esc-docs", "ESCALATED", "timed out");
+
+    // Delete no-any.md: it stops scheduling, even past its relearning due time and far in the future.
+    deleteStake(s, "no-any.md");
+    s.w.clock.t = lapsedAt + 30 * DAY_MS;
+    await s.newRun("after-delete");
+    const prompt = await implemented(s, "after-delete");
+    expect(prompt).not.toContain(RULE);
+    expect((await attachmentsOf(s, "after-delete")).map((a) => [a.stake, a.kind])).toEqual([["docs", "unaided"]]);
+
+    // Active summaries list only active stakes; stored schedules and grade history keep no-any intact.
+    expect((await summariesOf(s)).map((x) => x.name)).toEqual(["docs"]);
+    expect((await s.w.ctx.db.stakeSchedules(s.w.run.factory)).map((x) => x.stake)).toEqual(["docs", "no-any"]);
+
+    // Grade history for the deleted stake stays intact (newest first), and factory-wide history includes active and deleted stakes.
+    const noAnyHistory = await s.w.ctx.db.stakeGradeHistory(s.w.run.factory, "no-any");
+    expect(noAnyHistory.map((h) => ({ run_id: h.run_id, stake: h.stake, grade: h.grade, violation_count: h.violation_count, reason: h.reason }))).toEqual([
+      { run_id: "rev-2", stake: "no-any", grade: "again", violation_count: 2, reason: "Used any twice." },
+      { run_id: "rev-1", stake: "no-any", grade: "good", violation_count: 0, reason: "The change follows the rule." },
+    ]);
+    expect(noAnyHistory[0]!.cited_lines).toEqual([{ path: "src/change-1.js", line: 1 }]);
+    expect(noAnyHistory[0]!.issue_ref).toBe(s.w.run.issue_ref);
+
+    const allHistory = await s.w.ctx.db.stakeGradeHistory(s.w.run.factory);
+    expect(allHistory.map((h) => [h.run_id, h.stake, h.grade])).toEqual([
+      ["rev-2", "no-any", "again"],
+      ["rev-1", "docs", "easy"],
+      ["rev-1", "no-any", "good"],
+    ]);
+
+    // Past run records still hold the deleted stake's grades.
+    expect((await attachmentsOf(s, "rev-2")).map((a) => [a.stake, a.grade, a.violation_count])).toEqual([["no-any", "again", 2]]);
+  });
+
+  storeTest("editing rule text keeps the schedule in learning and in review while delivering the updated text on future runs", async () => {
+    const s = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1, 10], graduating_interval_days: 4 });
+    // Finish learning step 0 -> waiting 10m for step 1.
+    const first = await memorized(s, "run-1");
+    const v2 = "Prefer unknown over any in every new module.";
+    editStakes(s, { "no-any.md": NEW_STAKE.replace(RULE, v2) });
+
+    // Schedule is kept: still waits out the 10-minute step, then attaches enforced with the new text and graduates.
+    s.w.clock.t = first + 10 * MINUTE_MS - 1;
+    expect(await nextRun(s, "edit-learn-early")).toEqual({ kinds: [], ruleInPrompt: false });
+
+    s.w.clock.t = first + 10 * MINUTE_MS;
+    await s.newRun("edit-learn-step-1");
+    const prompt = await implemented(s, "edit-learn-step-1");
+    expect(prompt).toContain(v2);
+    expect(prompt).not.toContain(RULE);
+    await openPr(s, "edit-learn-step-1");
+    const graduated = s.w.clock.now();
+    expect(await summaryOf(s)).toMatchObject({ state: "review", gap_days: 4, due_at: new Date(graduated + 4 * DAY_MS) });
+
+    // Edit rule text again while in review gap: schedule is kept and GRADE receives the updated text at due time.
+    const v3 = "Forbid explicit any types across src/.";
+    editStakes(s, { "no-any.md": NEW_STAKE.replace(RULE, v3) });
+    s.w.clock.t = graduated + 4 * DAY_MS - 1;
+    expect(await nextRun(s, "edit-rev-early")).toEqual({ kinds: [], ruleInPrompt: false });
+
+    s.w.clock.t = graduated + 4 * DAY_MS;
+    await s.newRun("edit-rev-due");
+    expect(await implemented(s, "edit-rev-due")).not.toContain(v3);
+    let gradedRule = "";
+    s.w.results.grade = (c: AgentCall) => {
+      gradedRule = JSON.parse(read(join(c.root, "workspace/.factory/grade-context.json"))).attachments[0].rule;
+      return graderSays(good("no-any", { grade: "good" }))();
+    };
+    await grade(s, "edit-rev-due");
+    await openPr(s, "edit-rev-due");
+    expect(gradedRule).toBe(v3);
+    // Schedule advanced from the kept 4d gap at 250% ease -> 10d (not restarted).
+    expect(await summaryOf(s)).toMatchObject({ state: "review", gap_days: 10, ease_percent: 250 });
+  });
+
+  storeTest("renaming a stake file starts a new schedule under the new name while old history stays under the old name", async () => {
+    const s = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1, 10], graduating_interval_days: 4 });
+    let at = await graduate(s);
+    // Recall 1: good (4d -> 10d, ease 250%). Recall 2: again (lapse -> relearning, ease 230%, lapses 1).
+    at = await dueAfter(s, at, 4, "old-good", "good");
+    at = await dueAfter(s, at, 10, "old-lapse", "again");
+
+    // Rename no-any.md -> strict-types.md (same rule text and check).
+    renameStake(s, "no-any.md", "strict-types.md");
+
+    // Active summaries now show only strict-types, starting fresh at learning (250% ease, 0 lapses, due_at null).
+    expect(await summariesOf(s)).toEqual([
+      expect.objectContaining({
+        name: "strict-types",
+        state: "learning",
+        phase: "learning",
+        step_index: 0,
+        gap_days: 0,
+        ease_percent: 250,
+        lapses: 0,
+        due_at: null,
+      }),
+    ]);
+
+    // Next run takes ONLY strict-types as enforced (learning step 0), NOT no-any.
+    s.w.clock.t = at + 10 * MINUTE_MS;
+    await s.newRun("renamed-learn-0");
+    expect(await implemented(s, "renamed-learn-0")).toContain(RULE);
+    expect(await attachmentsOf(s, "renamed-learn-0")).toEqual(enforced("renamed-learn-0", "strict-types"));
+    await openPr(s, "renamed-learn-0");
+    const step0At = s.w.clock.now();
+
+    // strict-types goes through its second learning step (10m) and graduates with fresh 250% ease (not 230%).
+    s.w.clock.t = step0At + 10 * MINUTE_MS;
+    await s.newRun("renamed-learn-1");
+    await implemented(s, "renamed-learn-1");
+    expect(await attachmentsOf(s, "renamed-learn-1")).toEqual(enforced("renamed-learn-1", "strict-types"));
+    await openPr(s, "renamed-learn-1");
+    const newGrad = s.w.clock.now();
+    expect(await summaryOf(s, "strict-types")).toMatchObject({ state: "review", gap_days: 4, ease_percent: 250, lapses: 0 });
+
+    // strict-types gets its own recall and grade history under the new name.
+    s.w.clock.t = newGrad + 4 * DAY_MS;
+    await s.newRun("new-recall");
+    await implemented(s, "new-recall");
+    expect((await attachmentsOf(s, "new-recall")).map((a) => [a.stake, a.kind])).toEqual([["strict-types", "unaided"]]);
+    s.w.results.grade = graderSays(good("strict-types", { grade: "easy" }));
+    await grade(s, "new-recall");
+    await openPr(s, "new-recall");
+
+    // Old history stays under no-any; new history lives under strict-types.
+    expect((await s.w.ctx.db.stakeGradeHistory(s.w.run.factory, "no-any")).map((h) => [h.run_id, h.stake, h.grade])).toEqual([
+      ["old-lapse", "no-any", "again"],
+      ["old-good", "no-any", "good"],
+    ]);
+    expect((await s.w.ctx.db.stakeGradeHistory(s.w.run.factory, "strict-types")).map((h) => [h.run_id, h.stake, h.grade])).toEqual([
+      ["new-recall", "strict-types", "easy"],
+    ]);
+  });
+});
+
 describe("stakes: the run record", () => {
   dbTest("holds each grade and matches its schema", async () => {
     const s = await gradedWithLapse(inPostgres);
@@ -1116,6 +1510,29 @@ describe("stakes: the schedule survives a restart", () => {
       await r.newRun("after-restart-reset");
       expect(await implemented(r, "after-restart-reset")).toContain(rewritten);
       expect(await attachmentsOf(r, "after-restart-reset")).toEqual(enforced("after-restart-reset", "no-any"));
+    } finally {
+      await after.close();
+    }
+  });
+
+  dbTest("after a restart, ready_to_throw_out state, suspended schedules, and deleted grade history persist", async () => {
+    const s = await inPostgres({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1], graduating_interval_days: 24 });
+    let at = await graduate(s);
+    at = await dueAfter(s, at, 24, "hit-60", "good");
+    editStakes(s, { "no-any.md": NEW_STAKE.replace("suspended: false", "suspended: true") });
+
+    const after = new PgDb({ connectionString: s.url });
+    try {
+      await after.migrate();
+      const r = onPostgres(s.w, after, s.dir);
+      expect(await summaryOf(r)).toMatchObject({ state: "suspended", phase: "review", gap_days: 60, ease_percent: 250 });
+
+      editStakes(r, { "no-any.md": NEW_STAKE });
+      expect(await summaryOf(r)).toMatchObject({ state: "ready_to_throw_out", phase: "review", gap_days: 60, ease_percent: 250 });
+
+      deleteStake(r, "no-any.md");
+      expect(await summariesOf(r)).toEqual([]);
+      expect((await after.stakeGradeHistory(s.w.run.factory, "no-any")).map((h) => [h.run_id, h.grade])).toEqual([["hit-60", "good"]]);
     } finally {
       await after.close();
     }

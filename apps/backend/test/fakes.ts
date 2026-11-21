@@ -12,7 +12,7 @@ import type { GitHubApi, Params } from "../src/adapters/github.js";
 import { markerKey } from "../src/adapters/intake.js";
 import type { SchedulerSettings } from "../src/config.js";
 import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo } from "../src/ctx.js";
-import type { Db, Effect, Run, RunFields, RunState, StakeAttachment, StakeGrade, Step, StepFields } from "../src/db.js";
+import type { Db, Effect, Run, RunFields, RunState, StakeAttachment, StakeGrade, StakeGradeEntry, StakeScheduleRow, Step, StepFields } from "../src/db.js";
 import { attachmentKind, type Schedule } from "../src/schedule.js";
 import { stakeContentHash, type Stake } from "../src/stakes.js";
 
@@ -482,6 +482,45 @@ export class MemDb implements Partial<Db> {
   }
   async attachmentsForRun(runId: string): Promise<StakeAttachment[]> {
     return this.attachments.filter((a) => a.run_id === runId).sort((a, b) => (a.stake < b.stake ? -1 : 1)).map((a) => structuredClone(a));
+  }
+
+  async stakeSchedules(factory: string): Promise<StakeScheduleRow[]> {
+    const prefix = `${factory}/`;
+    const out: StakeScheduleRow[] = [];
+    for (const [key, s] of this.schedules) {
+      if (!key.startsWith(prefix)) continue;
+      out.push(structuredClone({ factory, stake: key.slice(prefix.length), ...s }));
+    }
+    return out.sort((a, b) => (a.stake < b.stake ? -1 : a.stake > b.stake ? 1 : 0));
+  }
+
+  async stakeGradeHistory(factory: string, stake?: string): Promise<StakeGradeEntry[]> {
+    const out: StakeGradeEntry[] = [];
+    for (const a of this.attachments) {
+      if (a.grade === null) continue;
+      if (stake !== undefined && a.stake !== stake) continue;
+      const r = this.runs.get(a.run_id);
+      if (!r || r.factory !== factory) continue;
+      out.push(
+        structuredClone({
+          run_id: a.run_id,
+          stake: a.stake,
+          issue_ref: r.issue_ref,
+          ticket: r.ticket,
+          grade: a.grade,
+          violation_count: a.violation_count!,
+          cited_lines: a.cited_lines ?? [],
+          reason: a.reason!,
+          attached_at: a.attached_at,
+        }),
+      );
+    }
+    return out.sort(
+      (a, b) =>
+        b.attached_at.getTime() - a.attached_at.getTime() ||
+        (b.run_id < a.run_id ? -1 : b.run_id > a.run_id ? 1 : 0) ||
+        (a.stake < b.stake ? -1 : a.stake > b.stake ? 1 : 0),
+    );
   }
 
   async recordGrades(run: Pick<Run, "id" | "state_seq">, grades: StakeGrade[]): Promise<boolean> {
