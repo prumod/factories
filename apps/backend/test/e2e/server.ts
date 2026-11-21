@@ -100,7 +100,8 @@ cpSync(join(repoRoot(), "definitions", "factory-test"), definition, { recursive:
 const factoryYaml = join(definition, "factory.yaml");
 // The live chat runs on the definition's default model, a real one.
 const named = readFileSync(factoryYaml, "utf-8").replace(/^name: .*$/m, `name: ${FACTORY_NAME}`);
-writeFileSync(factoryYaml, LIVE_CHAT ? named : named.replace(/^(\s+model): .*$/m, "$1: claude-e2e-default"));
+const configured = LIVE_CHAT ? named : named.replace(/^(\s+model): .*$/m, "$1: claude-e2e-default");
+writeFileSync(factoryYaml, `${configured.trimEnd()}\nchat: true\n`);
 const reviewer = join(definition, "agents", "reviewer", "agent.md");
 writeFileSync(reviewer, readFileSync(reviewer, "utf-8").replace(/^model: .*$/m, "model: claude-e2e-review"));
 const first = join(definition, "automations", "issue-assigned", "automation.md");

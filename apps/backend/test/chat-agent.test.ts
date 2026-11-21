@@ -9,6 +9,7 @@
  * it is skipped.
  */
 import { randomBytes, randomUUID } from "node:crypto";
+import { join } from "node:path";
 import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
 import type { SessionBinding } from "@ag-ui/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -18,12 +19,12 @@ import { lastValueFrom, toArray } from "rxjs";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { ChatHistoryItem } from "@factory/api";
-import { chatAgent, chatServices, READ_TOOL_CALL_NAMES, type ChatAgentSettings } from "../src/chat.js";
+import { chatAgent, chatDefinition, chatFromDeployment, chatServices, READ_TOOL_CALL_NAMES, type ChatAgentSettings } from "../src/chat.js";
 import { sessionBindings, type ChatSessionBindings } from "../src/chat-store.js";
 import type { RunViews } from "../src/run-views.js";
-import { loadAll } from "../src/config.js";
+import { load, loadAll } from "../src/config.js";
 import { PgDb, type Db } from "../src/db.js";
-import { tmpPath, DEFINITIONS } from "./helpers.js";
+import { copyDefinition, edit, tmpPath, DEFINITIONS } from "./helpers.js";
 
 type Options = Record<string, any>;
 type Message = Record<string, any>;
@@ -370,6 +371,36 @@ describe("the chat's own text, which belongs to no one factory", () => {
     const stored = JSON.stringify(bindings.get("t-both"));
     expect(stored).toContain("[ALPHA] and [BETA]");
     expect(stored).not.toMatch(/alpha-secret-1|beta-secret-2/);
+  });
+
+  test("chatDefinition picks the definition with chat: true, or the sole definition", () => {
+    const first = copyDefinition();
+    edit(join(first, "factory.yaml"), "name: factory-test", "name: alpha");
+    const second = copyDefinition();
+    edit(join(second, "factory.yaml"), "name: factory-test", "name: beta");
+    edit(join(second, "factory.yaml"), "model: claude-sonnet-5-5", "model: claude-opus-5-5");
+    edit(join(second, "factory.yaml"), "wait_for_ci_checks: true", "wait_for_ci_checks: true\nchat: true");
+
+    const alpha = load(first);
+    const beta = load(second);
+    expect(chatDefinition([alpha])).toBe(alpha);
+    expect(chatDefinition([alpha, beta])).toBe(beta);
+    const settings = chatFromDeployment([alpha, beta], { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-test-token" }, tmpPath());
+    if ("missing" in settings) throw new Error("unexpected missing");
+    expect(settings.model).toBe("claude-opus-5-5");
+  });
+
+  test("chatDefinition refuses multiple definitions unless exactly one sets chat: true", () => {
+    const first = copyDefinition();
+    edit(join(first, "factory.yaml"), "name: factory-test", "name: alpha");
+    const second = copyDefinition();
+    edit(join(second, "factory.yaml"), "name: factory-test", "name: beta");
+
+    expect(() => chatDefinition([load(first), load(second)])).toThrow(/set chat: true in one factory\.yaml/);
+
+    edit(join(first, "factory.yaml"), "wait_for_ci_checks: true", "wait_for_ci_checks: true\nchat: true");
+    edit(join(second, "factory.yaml"), "wait_for_ci_checks: true", "wait_for_ci_checks: true\nchat: true");
+    expect(() => chatDefinition([load(first), load(second)])).toThrow(/at most one definition may set chat: true/);
   });
 });
 

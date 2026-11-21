@@ -314,6 +314,11 @@ export class Config {
     return truthy(this.raw.wait_for_ci_checks ?? true);
   }
 
+  /** True when this definition supplies the dashboard chat's model and system prompt. */
+  get chat(): boolean {
+    return this.raw.chat === true;
+  }
+
   agentForState(state: string): Agent {
     const entry = STATE_AGENT[state];
     if (!entry) throw new Error(`unknown state ${state}`);

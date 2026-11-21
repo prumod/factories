@@ -59,6 +59,9 @@ plan_approval:
 # Wait for the target repo's checks on the PR head before a run finishes.
 wait_for_ci_checks: true
 
+# This definition supplies the dashboard chat's model and system prompt.
+chat: true
+
 # Name and email on every commit and evidence branch the factory pushes.
 git_author:
   name: prumod-factory

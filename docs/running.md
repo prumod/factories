@@ -199,9 +199,10 @@ The session cookie is `Secure`, so browsers send it only over HTTPS (or to `loca
 behind HTTPS (the Cloudflare Tunnel below) and use that address as `FACTORY_PUBLIC_URL`.
 
 The dashboard's chat (`/api/dashboard/chat`, issue #48) runs Claude in the `factory` service through the
-Claude Agent SDK. One chat serves every factory: it runs on `CLAUDE_CODE_OAUTH_TOKEN` and the first
-definition's `agentDefaults.model` (definition order: by directory name), and that definition's
-`prompts/chat.tsx` writes its system prompt, which names every factory. It has no Claude Code built-in tools:
+Claude Agent SDK. One chat serves every factory: it runs on `CLAUDE_CODE_OAUTH_TOKEN` and the
+`agentDefaults.model` of the definition that sets `chat: true` in `factory.yaml` (or the only
+definition when one is loaded), and that definition's `prompts/chat.tsx` writes its system prompt,
+which names every factory. It has no Claude Code built-in tools:
 it reads the runs of every factory through its own read tools, each run redacted through its own factory's
 policy, and an action that changes a run runs only after the operator approves it in the chat; the approval
 calls the operator action routes, which go to the engine of the run's factory, need the dashboard session
