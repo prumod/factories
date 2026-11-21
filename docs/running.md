@@ -227,6 +227,20 @@ The factory redacts the output of the chat's read tools at the source, and what 
 It does not redact those session transcripts: they hold the operator's chat messages as typed. This is accepted
 for a single-operator dashboard on the factory host. Do not paste secrets into the chat.
 
+#### Check the chat with the real model
+
+`bun run e2e:live` runs the chat on the real model, with GitHub faked, seeded runs and a throwaway Postgres. It
+needs a subscription token, spends its usage (five conversations), and is not part of `bun run e2e` or CI:
+
+```sh
+CLAUDE_CODE_OAUTH_TOKEN="$(cat <file holding the token>)" bun run e2e:live
+```
+
+It checks the answers about runs, the card each action reaches, Reject, and a backend restart with one card
+decided and one waiting (`apps/browser/e2e-live/chat-live.spec.ts`). The backend's log is
+`apps/browser/test-results/live-server.log`. To debug the spec without a token, run it on the scripted agent:
+`LIVE_CHAT_SCRIPTED=1 apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e:live`.
+
 ### Expose the dashboard: Cloudflare Tunnel and Access
 
 A [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/)
