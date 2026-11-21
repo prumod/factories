@@ -6,7 +6,7 @@
 import { HttpAgent } from "@ag-ui/client";
 import type { ThreadHistoryAdapter, ThreadMessage, ToolCallMessagePart } from "@assistant-ui/react";
 import type { ChatHistory, ChatHistoryItem } from "@factory/api";
-import { ACTION_TOOLS, CHAT_AGENT } from "@factory/api/chat";
+import { ACTION_TOOLS, CHAT_AGENT, type ActionToolResult } from "@factory/api/chat";
 import { createContext } from "react";
 
 import { DASHBOARD_API, SignedOut } from "@/lib/api";
@@ -84,9 +84,14 @@ export interface ChatHistoryAdapter extends ThreadHistoryAdapter {
    * (one conversation per browser: chatThreadId). Returns the unsubscribe.
    */
   onSavedElsewhere(listener: () => void): () => void;
+  /** A save of this tab is on its way to the backend. */
+  isSaving(): boolean;
   /** Stops telling other tabs about this tab's saves. */
   close(): void;
 }
+
+/** A reply whose run failed before it said anything. */
+const isEmptyFailure = (m: Pick<ThreadMessage, "role" | "content" | "status">) => m.role === "assistant" && m.status?.type === "incomplete" && m.status.reason === "error" && m.content.length === 0;
 
 /**
  * The conversation as the backend stores it. `update` is `append` again: the backend replaces a
@@ -112,13 +117,23 @@ export function chatHistory(threadId: string): ChatHistoryAdapter {
   // The tabs of one browser share the conversation: each tells the others what it stored. A channel
   // does not hear its own posts, so this tab's own saves never reach its listeners.
   const tabs = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(`factory.chat.${threadId}`);
+  let saving = 0;
+  /** Another tab stored a message since this tab last loaded the conversation. */
+  let behind = false;
+  tabs?.addEventListener("message", () => (behind = true));
   const save = async (item: HistoryItem) => {
+    // The backend's head is the last message stored: a run that failed with nothing to show, in a tab
+    // that is behind, would hide what the other tab stored since.
+    if (behind && isEmptyFailure(item.message)) return;
     const undo = hold(item.message);
+    saving++;
     try {
       await send(threadId, item as unknown as ChatHistoryItem);
     } catch (e) {
       undo();
       throw e;
+    } finally {
+      saving--;
     }
     try {
       tabs?.postMessage("saved");
@@ -128,6 +143,7 @@ export function chatHistory(threadId: string): ChatHistoryAdapter {
   };
   return {
     async load() {
+      behind = false;
       const r = await fetch(`${CHAT_API}/history/${encodeURIComponent(threadId)}`, { credentials: "same-origin", headers: { Accept: "application/json" } });
       if (r.status === 401) throw new SignedOut();
       if (!r.ok) throw new Error(`loading the chat failed: ${r.status}`);
@@ -151,6 +167,7 @@ export function chatHistory(threadId: string): ChatHistoryAdapter {
       tabs?.addEventListener("message", heard);
       return () => tabs?.removeEventListener("message", heard);
     },
+    isSaving: () => saving > 0,
     close() {
       tabs?.close();
     },
@@ -159,6 +176,100 @@ export function chatHistory(threadId: string): ChatHistoryAdapter {
 
 /** The conversation's history, for the replies that hold action calls (kept-reply.tsx KeptReply). */
 export const ChatHistoryContext = createContext<ChatHistoryAdapter | null>(null);
+
+/** What a waiting card keeps while the conversation loads again under it. */
+export interface KeptCard {
+  /** The operator's edit of the action's text. */
+  edit?: string;
+  /** The operator pressed a button in a tab that was behind: nothing ran, and the card asks again. */
+  recheck?: boolean;
+  /** The factory's response to a decision, for the card to give its call once it is back. */
+  result?: ActionToolResult;
+}
+
+/** By tool call id. In memory: it outlives a reload of the conversation and a visit to another page, not a page load. */
+export const keptCards = new Map<string, KeptCard>();
+
+/** How a conversation follows the other tabs of this browser (chatTabs). */
+export interface ChatTabs {
+  /** Defers loading the conversation again until the returned function is called. */
+  hold(kind: "edit" | "decision"): () => void;
+  /** Another tab stored a message this tab has not loaded. */
+  behind(): boolean;
+  /** Loads the conversation again as soon as no decision or run is open, even over a held edit (keptCards keeps it). */
+  catchUp(): void;
+  setRunning(running: boolean): void;
+  /** Starts listening to the other tabs. Returns the stop. */
+  start(): () => void;
+}
+
+/** How often a pending reload checks that the run's stream closed and this tab's saves landed. */
+const SETTLE_MS = 50;
+
+/**
+ * Loads the conversation again when another tab stored a message, once that destroys nothing: not
+ * during this tab's run or a card's decision, and not over a card's edit unless the operator acts
+ * on a card (catchUp). It waits for the agent's stream to close and for this tab's saves, because the
+ * runtime stores the reply after it reports the run finished: a load before that would miss the reply.
+ */
+export function chatTabs(history: ChatHistoryAdapter, agent: Pick<HttpAgent, "isRunning">, reload: () => void): ChatTabs {
+  let missed = false;
+  let forced = false;
+  let running = false;
+  let edits = 0;
+  let decisions = 0;
+  let waiting = false;
+  let stopped = false;
+  const due = () => missed && !running && decisions === 0 && (edits === 0 || forced);
+  const pause = () => new Promise((r) => setTimeout(r, SETTLE_MS));
+  /** `idle`: nothing of this tab just ended, so a save it is about to start cannot be missed. */
+  const check = async (idle = false) => {
+    if (waiting || stopped || !due()) return;
+    waiting = true;
+    if (!idle) await pause();
+    while (!stopped && (agent.isRunning || history.isSaving())) await pause();
+    waiting = false;
+    if (!stopped && due()) reload();
+  };
+  return {
+    hold(kind) {
+      if (kind === "edit") edits++;
+      else decisions++;
+      let held = true;
+      return () => {
+        if (!held) return;
+        held = false;
+        if (kind === "edit") edits--;
+        else decisions--;
+        void check();
+      };
+    },
+    behind: () => missed,
+    catchUp() {
+      missed = true;
+      forced = true;
+      void check();
+    },
+    setRunning(now) {
+      running = now;
+      void check();
+    },
+    start() {
+      stopped = false;
+      const unsubscribe = history.onSavedElsewhere(() => {
+        missed = true;
+        void check(true);
+      });
+      return () => {
+        stopped = true;
+        unsubscribe();
+      };
+    },
+  };
+}
+
+/** The conversation's link to the other tabs, for the action cards (run-actions.tsx). */
+export const ChatTabsContext = createContext<ChatTabs | null>(null);
 
 const THREAD_KEY = "factory.chat.thread";
 

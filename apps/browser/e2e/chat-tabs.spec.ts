@@ -3,7 +3,7 @@
  * (lib/chat.ts chatThreadId). Each tab follows what the other stores (lib/chat.ts onSavedElsewhere).
  * The chat's model is the E2E backend's scripted agent (apps/backend/test/e2e/fake-chat-agent.ts).
  */
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page, type Request } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
@@ -112,4 +112,156 @@ test("a message sent in one tab while the other tab's reply runs is refused with
   await ask(a, "hello again from A");
   await expect(a.getByText(STAND_IN)).toHaveCount(1);
   await expect(asked(b)).toHaveText(["A long answer, please", "hello again from A"]);
+});
+
+/** Lets a save another tab just made reach this tab, and any reload it causes begin. */
+const settle = (page: Page) => page.evaluate(() => new Promise((r) => setTimeout(r, 600)));
+/** Requests that start a model run, from any tab. */
+const modelRuns = (r: Request) => r.method() === "POST" && /\/api\/dashboard\/chat\/agent\/[^/]+\/run$/.test(r.url());
+
+test("an answer edited in one tab survives another tab's save, and Approve posts the edit", async ({ context }) => {
+  await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  await seed.add({ number: 8, title: "Fix the date test", state: "NEEDS_INFO", startedAt: ago(20) });
+  const [a, b] = await twoTabs(context);
+  await ask(a, "Approve the plan, and answer: the model's answer");
+  await expect(card(b, "Answer the run's questions").getByRole("textbox", { name: "Answer" })).toHaveValue("the model's answer");
+  await card(b, "Answer the run's questions").getByRole("textbox", { name: "Answer" }).fill("the operator's edit");
+
+  // A decides the other card: its save reaches B, which holds an edit.
+  await card(a, "Approve the plan").getByRole("button", { name: "Approve" }).click();
+  await expect(card(a, "Plan approved")).toBeVisible();
+  await settle(b);
+  await expect(card(b, "Answer the run's questions").getByRole("textbox", { name: "Answer" })).toHaveValue("the operator's edit");
+
+  // B's first Approve only catches up with A's decision: the edit stays and nothing is posted yet.
+  await card(b, "Answer the run's questions").getByRole("button", { name: "Approve" }).click();
+  await expect(card(b, "Plan approved")).toBeVisible();
+  await expect(card(b, "Answer the run's questions").getByRole("textbox", { name: "Answer" })).toHaveValue("the operator's edit");
+  expect(await seed.issueComments(8)).toEqual([]);
+
+  await card(b, "Answer the run's questions").getByRole("button", { name: "Approve" }).click();
+  await expect(card(b, "Answer sent")).toBeVisible();
+  await expect(b.getByText("Answered the questions of #8.")).toBeVisible();
+  expect(await seed.issueComments(8)).toEqual([expect.stringContaining("the operator's edit")]);
+  expect((await seed.issueComments(8)).join()).not.toContain("the model's answer");
+});
+
+test("a tab holding an edit cannot overwrite the decision another tab made on the same card", async ({ context }) => {
+  const id = await seed.add({ number: 8, title: "Fix the date test", state: "NEEDS_INFO", startedAt: ago(20) });
+  const [a, b] = await twoTabs(context);
+  await ask(a, "answer: the model's answer");
+  await card(b, "Answer the run's questions").getByRole("textbox", { name: "Answer" }).fill("the operator's edit");
+
+  await card(a, "Answer the run's questions").getByRole("button", { name: "Approve" }).click();
+  await expect(a.getByText("Answered the questions of #8.")).toBeVisible();
+  await settle(b);
+
+  await card(b, "Answer the run's questions").getByRole("button", { name: "Reject" }).click();
+
+  await expect(card(b, "Answer sent")).toBeVisible();
+  await expect(b.getByRole("region", { name: "You chose not to answer the run's questions" })).toHaveCount(0);
+  await b.reload();
+  await expect(card(b, "Answer sent")).toBeVisible();
+  await expect(b.getByText("Understood: I left the run as it is.")).toHaveCount(0);
+  expect((await (await b.request.get("/api/dashboard/runs")).json()).runs.find((r: { id: string }) => r.id === id).state).toBe("TRIAGE");
+});
+
+test("another tab's save during Approve's request does not lose the result, and the model resumes once", async ({ context }) => {
+  await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  await seed.add({ number: 8, title: "Fix the date test", state: "NEEDS_INFO", startedAt: ago(20) });
+  const [a, b] = await twoTabs(context);
+  await ask(a, "Approve the plan, and answer: use the v2 endpoint");
+  await expect(card(b, "Approve the plan").getByRole("button", { name: "Approve" })).toBeEnabled();
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  await b.route("**/api/dashboard/runs/*/approve", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const runs: string[] = [];
+  context.on("request", (r) => modelRuns(r) && runs.push(r.url()));
+
+  await card(b, "Approve the plan").getByRole("button", { name: "Approve" }).click();
+  await expect(card(b, "Approve the plan").getByRole("button", { name: "Reject" })).toBeDisabled();
+  // A decides the other card while B's request is on its way.
+  await card(a, "Answer the run's questions").getByRole("button", { name: "Approve" }).click();
+  await expect(card(a, "Answer sent")).toBeVisible();
+  await settle(b);
+  // B has not reloaded under its own decision.
+  await expect(card(b, "Approve the plan").getByRole("button", { name: "Reject" })).toBeDisabled();
+  release();
+
+  await expect(card(b, "Plan approved")).toContainText("The run is now in IMPLEMENT.");
+  await expect(card(b, "Answer sent")).toBeVisible();
+  await expect(b.getByText("Approved the plan of #7.")).toHaveCount(1);
+  await expect(b.getByText("Answered the questions of #8.")).toHaveCount(1);
+  await expect(a.getByText("Approved the plan of #7.")).toHaveCount(1);
+  expect(runs).toHaveLength(1);
+
+  await b.reload();
+  await expect(card(b, "Plan approved")).toBeVisible();
+  await expect(card(b, "Answer sent")).toBeVisible();
+  await expect(b.locator("[data-pending-action]")).toHaveCount(0);
+});
+
+test("a decision that returns after the chat was left starts no model run until the chat is open again", async ({ context }) => {
+  await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  const [a] = await twoTabs(context);
+  await ask(a, "Approve the plan");
+  await expect(card(a, "Approve the plan").getByRole("button", { name: "Approve" })).toBeEnabled();
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let answered!: () => void;
+  const responded = new Promise<void>((r) => (answered = r));
+  await a.route("**/api/dashboard/runs/*/approve", async (route) => {
+    await held;
+    await route.continue();
+    answered();
+  });
+  const runs: string[] = [];
+  context.on("request", (r) => modelRuns(r) && runs.push(r.url()));
+
+  await card(a, "Approve the plan").getByRole("button", { name: "Approve" }).click();
+  await a.getByRole("link", { name: "Runs", exact: true }).click();
+  await expect(a).toHaveURL(/\/runs$/);
+  release();
+  await responded;
+  await settle(a);
+  expect(runs).toEqual([]);
+
+  await a.getByRole("link", { name: "New Chat", exact: true }).click();
+  await expect(card(a, "Plan approved")).toContainText("The run is now in IMPLEMENT.");
+  await expect(a.getByText("Approved the plan of #7.")).toHaveCount(1);
+  expect(runs).toHaveLength(1);
+});
+
+test("a tab that was running when another tab saved catches up when its run ends, and its next message follows the reply", async ({ context }) => {
+  const [a, b] = await twoTabs(context);
+  let fail!: () => void;
+  const held = new Promise<void>((r) => (fail = r));
+  await a.route("**/api/dashboard/chat/agent/*/run", async (route) => {
+    await held;
+    await route.abort();
+  });
+
+  await ask(a, "first from A");
+  await expect(asked(b)).toHaveText(["first from A"]);
+  // A's run is still open when B's message and reply are stored.
+  await ask(b, "hello from B");
+  await expect(b.getByText(STAND_IN)).toHaveCount(1);
+  await settle(a);
+  fail();
+
+  await expect(asked(a)).toHaveText(["first from A", "hello from B"]);
+  await expect(a.getByText(STAND_IN)).toHaveCount(1);
+  await a.unroute("**/api/dashboard/chat/agent/*/run");
+
+  await expect(a.getByRole("button", { name: "Send" })).toBeVisible();
+  await ask(a, "next from A");
+  await expect(a.getByText(STAND_IN)).toHaveCount(2);
+  for (const tab of [a, b]) {
+    await tab.reload();
+    await expect(asked(tab)).toHaveText(["first from A", "hello from B", "next from A"]);
+    await expect(tab.getByText(STAND_IN)).toHaveCount(2);
+  }
 });

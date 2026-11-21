@@ -219,9 +219,12 @@ The chat has one conversation per browser: the dashboard keeps its id in the bro
 browser, a private window, or this browser after its site data is cleared starts an empty conversation; the
 earlier one stays in Postgres, but the dashboard has no way to open it again. Tabs of one browser show the
 same conversation: when one tab stores a message or decides an approval card, the others load the conversation
-again (not while their own reply runs, and a draft in their composer is lost), so a card decided in one tab
-shows decided in the others. One reply runs at a time: a message sent from another tab meanwhile fails with
-"Thread already running"; send it again once the reply ends.
+again, so a card decided in one tab shows decided in the others. A draft in the composer is lost when that
+happens. A tab waits to load while its own reply runs, while a card's Approve request is on its way, and while a
+card holds an edited answer or note; it loads once that ends. Pressing Approve or Reject in a tab that is behind
+changes nothing yet: the tab loads first, keeps the edit, and the card asks the operator to check it and decide
+again. One reply runs at a time: a message sent from another tab meanwhile fails with "Thread already running";
+send it again once the reply ends.
 
 The factory redacts the output of the chat's read tools at the source, and what it stores in Postgres (the chat history, the operator's answers and notes).
 It does not redact those session transcripts: they hold the operator's chat messages as typed. This is accepted

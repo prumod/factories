@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { runActions } from "@/components/assistant-ui/run-actions";
 import { Thread } from "@/components/assistant-ui/thread";
 import { PageHeader } from "@/components/page-header";
-import { chatAgent, chatHistory, ChatHistoryContext, chatThreadId, type ChatHistoryAdapter } from "@/lib/chat";
+import { chatAgent, chatHistory, ChatHistoryContext, chatTabs, ChatTabsContext, chatThreadId, type ChatHistoryAdapter, type ChatTabs } from "@/lib/chat";
 
 export const Route = createFileRoute("/_app/chat")({ component: Chat });
 
@@ -34,27 +34,27 @@ function Chat() {
 /** The conversation as loaded once from the backend, with the model's runtime. */
 function Conversation({ threadId, history, factories, onSavedElsewhere }: { threadId: string; history: ChatHistoryAdapter; factories: readonly string[]; onSavedElsewhere: () => void }) {
   const agent = useMemo(() => chatAgent(threadId), [threadId]);
+  const tabs = useMemo(() => chatTabs(history, agent, onSavedElsewhere), [history, agent, onSavedElsewhere]);
+  useEffect(() => tabs.start(), [tabs]);
   // The agent streams each model turn as its own message and ends the run with a snapshot of them:
   // joined into one reply, a tool call shows once (not once streamed and once from the snapshot).
   const runtime = useAgUiRuntime({ agent, joinStrategy: "concat-content", joinAdjacentAssistantMessages: true, adapters: { history } });
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <ChatHistoryContext.Provider value={history}>
-        <OtherTabs history={history} onSaved={onSavedElsewhere} />
-        <ChatThread factories={factories} />
+        <ChatTabsContext.Provider value={tabs}>
+          <FollowRun tabs={tabs} />
+          <ChatThread factories={factories} />
+        </ChatTabsContext.Provider>
       </ChatHistoryContext.Provider>
     </AssistantRuntimeProvider>
   );
 }
 
-/**
- * Follows the other tabs of this browser, which show the same conversation: when one stores a
- * message, this one loads the conversation again, so it neither shows a card another tab decided
- * as still waiting nor sends a message after an outdated one. Not while this tab's own reply runs.
- */
-function OtherTabs({ history, onSaved }: { history: ChatHistoryAdapter; onSaved: () => void }) {
+/** Tells the link to the other tabs when this tab's reply runs: a reload waits for it (lib/chat.ts chatTabs). */
+function FollowRun({ tabs }: { tabs: ChatTabs }) {
   const running = useAuiState((s) => s.thread.isRunning);
-  useEffect(() => (running ? undefined : history.onSavedElsewhere(onSaved)), [running, history, onSaved]);
+  useEffect(() => tabs.setRunning(running), [tabs, running]);
   return null;
 }
 

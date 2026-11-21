@@ -17,10 +17,11 @@ import { Button } from "@ui-sdk/react/button";
 import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { Ban, CircleCheck, ClipboardCheck, LoaderCircle, MessageSquareReply, OctagonX, RotateCcw, TriangleAlert, type LucideIcon } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { RunStateBadge } from "@/components/run-state";
 import { api, NotFound, runAction, SignedOut, type RunActionResponse } from "@/lib/api";
+import { ChatTabsContext, keptCards } from "@/lib/chat";
 import { runPage } from "@/lib/paths";
 import { isRecord, parseToolResult } from "@/lib/tool-result";
 import { cn } from "@/lib/utils";
@@ -137,58 +138,116 @@ function OutcomeCard({ view, outcome }: { view: ActionView; outcome: ReadResult 
 const STOPPED: ReadResult = { status: "other", text: "Stopped before you decided." };
 
 /** An action call: its outcome once it has one, else the card that waits for the operator. */
-function ActionCall({ tool, args, status, result, addResult }: ToolCallMessagePartProps<ActionToolArgs, ActionToolResult> & { tool: ActionToolName }) {
+function ActionCall({ tool, toolCallId, args, status, result, addResult }: ToolCallMessagePartProps<ActionToolArgs, ActionToolResult> & { tool: ActionToolName }) {
+  // Decided, here or in another tab: what the card kept for its decision is over.
+  useEffect(() => {
+    if (result !== undefined) keptCards.delete(toolCallId);
+  }, [result, toolCallId]);
   if (result !== undefined) return <OutcomeCard view={VIEWS[tool]} outcome={readResult(result)} />;
   if (status.type === "incomplete") return <OutcomeCard view={VIEWS[tool]} outcome={STOPPED} />;
-  return <PendingCard tool={tool} args={args} streaming={status.type === "running"} addResult={addResult} />;
+  return <PendingCard tool={tool} toolCallId={toolCallId} args={args} streaming={status.type === "running"} addResult={addResult} />;
 }
 
-function PendingCard({ tool, args, streaming, addResult }: { tool: ActionToolName; args: Partial<ActionToolArgs>; streaming: boolean; addResult: (result: ActionToolResult) => void }) {
+function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: ActionToolName; toolCallId: string; args: Partial<ActionToolArgs>; streaming: boolean; addResult: (result: ActionToolResult) => void }) {
   const view = VIEWS[tool];
   const { action } = ACTION_TOOLS[tool];
   const accepts = ACTION_STATES[action];
   const runId = args.run_id;
   const { data: run, isLoading, error: runError } = useQuery({ queryKey: ["run", runId], queryFn: () => api.run(runId!), enabled: !!runId && !streaming });
-  const [edited, setEdited] = useState<string | null>(null);
+  const tabs = useContext(ChatTabsContext);
+  const [edited, setEdited] = useState<string | null>(() => keptCards.get(toolCallId)?.edit ?? null);
+  const [recheck] = useState(() => keptCards.get(toolCallId)?.recheck === true);
   const [error, setError] = useState<string | null>(null);
   // Approve's request is on its way: neither button may decide again. The ref holds it between renders.
   const [deciding, setDeciding] = useState(false);
   const decided = useRef(false);
+  const mounted = useRef(false);
 
   const issue = run ? `issue #${run.issue.number}` : "the issue";
   const text = view.text ? (edited ?? args[view.text.arg] ?? "") : "";
   const wrongState = run && !accepts.includes(run.state);
   const blocked = streaming || !runId || (view.text?.required && !text.trim());
+  const hasEdit = !!view.text && edited !== null && edited !== (args[view.text.arg] ?? "");
+
+  // An edit lives only in this card: the conversation does not load again under it.
+  useEffect(() => (hasEdit ? tabs?.hold("edit") : undefined), [hasEdit, tabs]);
+
+  useEffect(() => {
+    mounted.current = true;
+    const kept = keptCards.get(toolCallId);
+    if (kept?.recheck) keptCards.set(toolCallId, { ...kept, recheck: false });
+    // The factory answered while this card was away: its call gets the result now, on the live runtime.
+    if (kept?.result && !decided.current) {
+      decided.current = true;
+      keptCards.delete(toolCallId);
+      addResult(kept.result);
+    }
+    return () => {
+      mounted.current = false;
+    };
+  }, [toolCallId, addResult]);
 
   /** Gives the call its one result: a second decision is dropped. */
   function decide(result: ActionToolResult) {
     if (decided.current) return;
     decided.current = true;
+    keptCards.delete(toolCallId);
     addResult(result);
   }
 
-  async function approve() {
+  /** The factory's response, for a card that left or fell behind while it waited: the card that comes back gives it. */
+  function deliver(result: ActionToolResult) {
+    if (mounted.current && !tabs?.behind()) return decide(result);
     if (decided.current) return;
+    decided.current = true;
+    keptCards.set(toolCallId, { ...keptCards.get(toolCallId), result });
+    if (mounted.current) tabs?.catchUp();
+  }
+
+  /** Another tab stored something this one has not shown: load it first, so the operator decides on what is true now. */
+  function catchUpFirst(): boolean {
+    if (!tabs?.behind()) return false;
+    keptCards.set(toolCallId, { ...(edited === null ? {} : { edit: edited }), recheck: true });
+    tabs.catchUp();
+    return true;
+  }
+
+  function reject() {
+    if (!catchUpFirst()) decide(DECLINED);
+  }
+
+  async function approve() {
+    if (decided.current || catchUpFirst()) return;
     setError(null);
     setDeciding(true);
-    let response: RunActionResponse;
+    const release = tabs?.hold("decision");
     try {
-      const body = view.text && (view.text.required || text.trim()) ? { [view.text.arg]: text } : {};
-      response = await runAction(runId!, action, body);
-    } catch (e) {
-      // No decision reached the factory: the card stays, so the operator can try again.
-      setDeciding(false);
-      setError(e instanceof SignedOut ? "Your session ended. Reload the page to sign in again." : `The request failed: ${e instanceof Error ? e.message : String(e)}`);
-      return;
+      let response: RunActionResponse;
+      try {
+        const body = view.text && (view.text.required || text.trim()) ? { [view.text.arg]: text } : {};
+        response = await runAction(runId!, action, body);
+      } catch (e) {
+        // No decision reached the factory: the card stays, so the operator can try again.
+        setDeciding(false);
+        setError(e instanceof SignedOut ? "Your session ended. Reload the page to sign in again." : `The request failed: ${e instanceof Error ? e.message : String(e)}`);
+        return;
+      }
+      if (!response.ok) return deliver({ status: "refused", error: response.error });
+      const { run: after, recorded } = response.result;
+      deliver({
+        status: "done",
+        run: { id: after.id, state: after.state, issue: after.issue.number, page: `/runs/${after.id}` },
+        ...(text.trim() ? { text } : {}),
+        ...(recorded === undefined ? {} : { recorded }),
+      });
+    } finally {
+      release?.();
     }
-    if (!response.ok) return decide({ status: "refused", error: response.error });
-    const { run: after, recorded } = response.result;
-    decide({
-      status: "done",
-      run: { id: after.id, state: after.state, issue: after.issue.number, page: `/runs/${after.id}` },
-      ...(text.trim() ? { text } : {}),
-      ...(recorded === undefined ? {} : { recorded }),
-    });
+  }
+
+  function edit(value: string) {
+    setEdited(value);
+    keptCards.set(toolCallId, { ...keptCards.get(toolCallId), edit: value });
   }
 
   const Icon = view.icon;
@@ -210,7 +269,7 @@ function PendingCard({ tool, args, streaming, addResult }: { tool: ActionToolNam
         {view.text && (
           <Field name={view.text.arg}>
             <FieldLabel>{view.text.label}</FieldLabel>
-            <Textarea autoResize value={text} onValueChange={setEdited} disabled={streaming || deciding} className="max-h-64 min-h-16 bg-background/60 text-sm leading-relaxed" />
+            <Textarea autoResize value={text} onValueChange={edit} disabled={streaming || deciding} className="max-h-64 min-h-16 bg-background/60 text-sm leading-relaxed" />
             <FieldDescription>{view.text.description(issue)}</FieldDescription>
           </Field>
         )}
@@ -218,6 +277,11 @@ function PendingCard({ tool, args, streaming, addResult }: { tool: ActionToolNam
           <p className="flex items-start gap-1.5 text-amber-400">
             <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
             The run is in {run.state}; the factory takes this only in {accepts.join(" or ")}, so it will refuse.
+          </p>
+        )}
+        {recheck && !deciding && (
+          <p role="status" className="text-amber-400">
+            Another tab changed this conversation. Check this card, then decide again.
           </p>
         )}
         {error && (
@@ -228,7 +292,7 @@ function PendingCard({ tool, args, streaming, addResult }: { tool: ActionToolNam
       </div>
       <footer className="flex items-center gap-2 border-t bg-background/40 px-4 py-2.5">
         <p className="mr-auto text-xs text-muted-foreground">Nothing changes until you approve.</p>
-        <Button data-variant="ghost" disabled={streaming || deciding} onClick={() => decide(DECLINED)} className="h-8 text-muted-foreground hover:text-foreground">
+        <Button data-variant="ghost" disabled={streaming || deciding} onClick={reject} className="h-8 text-muted-foreground hover:text-foreground">
           Reject
         </Button>
         <Button data-variant="solid" disabled={blocked} onClick={approve} pendingAnnouncement="Approving" className="h-8 px-3.5">
