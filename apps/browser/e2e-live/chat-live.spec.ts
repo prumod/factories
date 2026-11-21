@@ -208,14 +208,14 @@ test("after a decision resumes the session, the model still reads a run with its
   await expect(card(page, "Approve the plan").getByRole("link", { name: "#7 Add a health check" })).toBeVisible();
   await decide(page, "Approve the plan", "Approve", "Plan approved");
   expect(await stateOf(page, plan)).toBe("IMPLEMENT");
-  const getRuns = replies(page).locator('[data-tool="get_run"]');
-  const callsBefore = await getRuns.count();
+  // A successful read shows the run's state on its row; a failed one shows "refused".
+  const reads = replies(page).locator('[data-tool="get_run"]', { hasText: "NEEDS_INFO" });
+  const readsBefore = await reads.count();
   const textBefore = await modelText(page);
 
   await ask(page, "Read the run of issue #8 with get_run now and tell me its exact state name.");
 
-  await expect.poll(() => getRuns.count()).toBeGreaterThan(callsBefore);
-  // Only the tool's result holds this run's state.
+  await expect.poll(() => reads.count()).toBeGreaterThan(readsBefore);
   expect((await modelText(page)).slice(textBefore.length)).toMatch(/NEEDS_INFO/);
 });
 
