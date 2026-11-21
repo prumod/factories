@@ -369,6 +369,7 @@ never reachable without it.
 
 - Stop: `docker compose -f deploy/docker-compose.yml down`. Runs resume on the next start: an interrupted step is retried without counting as a fix attempt, and its sandbox is removed. Comments, pushes and the PR are not duplicated.
 - Reset all state: `docker compose -f deploy/docker-compose.yml down -v` and remove `deploy/data/`.
+- Continuous delivery: `.github/workflows/deploy.yml` runs on the host's self-hosted GitHub Actions runner (`[self-hosted, Linux, X64, factory-host]`) after `validate` succeeds on `main` (or on `workflow_dispatch`), updates `/home/tiago/Desktop/repos/factory` to the validated commit, runs `docker compose -f deploy/docker-compose.yml up -d --build --wait`, and checks the dashboard listener on `127.0.0.1:8780`.
 
 ## Security
 
