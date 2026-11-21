@@ -21,9 +21,11 @@ import { Ready, serve as serveApi } from "./api.js";
 import * as config from "./config.js";
 import type { Config } from "./config.js";
 import type { EngineCtx, SandboxClient, StepCtx } from "./ctx.js";
-import { dashboardFromDeployment, serveDashboard, type DashboardSettings } from "./dashboard.js";
+import { chatServices } from "./chat.js";
+import type { ChatServices } from "./chat-routes.js";
+import { dashboardFromDeployment, serveDashboard, type DashboardServices, type DashboardSettings } from "./dashboard.js";
 import { PgDb, type Db } from "./db.js";
-import { Engine } from "./engine.js";
+import { Engine, routeRunActions } from "./engine.js";
 import { appCredentialsFromDir, appTokens, type TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
 import { OpenSandbox, SANDBOX_HOME } from "./opensandbox.js";
@@ -120,10 +122,15 @@ export interface Services {
   notifier(webhookUrl: string): Notifier;
   /** The dashboard's settings from the deployment (dashboard.ts), or the names of the missing ones. */
   dashboard(cfgs: Config[]): DashboardSettings | { missing: string[] };
+  /**
+   * The dashboard's chat (chat.ts): one for every factory, on the first factory's model and chat
+   * prompt; or the names of the deployment settings it lacks. A test backend swaps in a fake agent.
+   */
+  chat(cfgs: Config[], dashboard: DashboardSettings, db: Db): ChatServices | { missing: string[] };
   /** Start the health check (port 8080, internal); resolves when it listens. */
   api(db: Db, ready: Ready): Promise<Pick<Server, "close">>;
   /** Start the dashboard on its own listener (port 8081, published); resolves when it listens. */
-  dashboardServer(settings: DashboardSettings, db: Db): Promise<Pick<Server, "close">>;
+  dashboardServer(settings: DashboardSettings, services: DashboardServices): Promise<Pick<Server, "close">>;
 }
 
 export const realServices: Services = {
@@ -137,8 +144,9 @@ export const realServices: Services = {
     }),
   notifier: (url) => new SlackNotifier(url),
   dashboard: (cfgs) => dashboardFromDeployment(cfgs, { env: process.env }),
+  chat: (cfgs, dashboard, db) => chatServices(cfgs, dashboard, db),
   api: (db, ready) => serveApi(db, ready),
-  dashboardServer: (settings, db) => serveDashboard(settings, db),
+  dashboardServer: (settings, services) => serveDashboard(settings, services),
 };
 
 export interface Io {
@@ -190,7 +198,12 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     let dashboardServer: Pick<Server, "close"> | null = null;
     try {
       if ("missing" in dashboard) log.warning(`dashboard off: missing ${dashboard.missing.join(", ")}`);
-      else dashboardServer = await svc.dashboardServer(dashboard, db);
+      else {
+        const chat = svc.chat(cfgs, dashboard, db);
+        if ("missing" in chat) log.warning(`dashboard chat off: missing ${chat.missing.join(", ")}`);
+        // An operator action goes to the engine of the run's factory.
+        dashboardServer = await svc.dashboardServer(dashboard, { db, actions: routeRunActions(engines), ...("missing" in chat ? {} : { chat }) });
+      }
       for (const engine of engines) await engine.recover();
       ready.set();
       await Promise.all(engines.map((engine) => engine.loop(signal)));

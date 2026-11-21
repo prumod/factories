@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { serve } from "../../src/api.js";
+import { chatServices } from "../../src/chat.js";
 import { cmdServe, type Services } from "../../src/cli.js";
 import { load } from "../../src/config.js";
 import type { Config } from "../../src/config.js";
@@ -70,7 +71,7 @@ const dir = (name: string) => {
 const definition = dir("definition");
 cpSync(join(repoRoot(), "definitions", "factory-test"), definition, { recursive: true });
 const factoryYaml = join(definition, "factory.yaml");
-writeFileSync(factoryYaml, readFileSync(factoryYaml, "utf-8").replace(/^name: .*$/m, `name: ${FACTORY_NAME}`).replace(/^(\s+model): .*$/m, "$1: claude-e2e-default"));
+writeFileSync(factoryYaml, `${readFileSync(factoryYaml, "utf-8").replace(/^name: .*$/m, `name: ${FACTORY_NAME}`).replace(/^(\s+model): .*$/m, "$1: claude-e2e-default").trimEnd()}\nchat: true\n`);
 const reviewer = join(definition, "agents", "reviewer", "agent.md");
 writeFileSync(reviewer, readFileSync(reviewer, "utf-8").replace(/^model: .*$/m, "model: claude-e2e-review"));
 const first = join(definition, "automations", "issue-assigned", "automation.md");
@@ -170,7 +171,9 @@ const svc: Services = {
   dashboard: (c) => dashboardFromDeployment(c, { env: process.env, appDir }),
   // The health check on any free port: the suite reaches only the dashboard, as a browser through a tunnel would.
   api: (db, ready) => serve(db, ready, 0, "127.0.0.1"),
-  dashboardServer: (settings, db) => serveDashboard(settings, db, port, "127.0.0.1"),
+  // The real chat (off without CLAUDE_CODE_OAUTH_TOKEN; playwright.config.ts sets it). No spec here sends it a message, so no model runs.
+  chat: (cfgs, dashboard, db) => chatServices(cfgs, dashboard, db),
+  dashboardServer: (settings, services) => serveDashboard(settings, services, port, "127.0.0.1"),
 };
 
 const stop = new AbortController();

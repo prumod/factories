@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import pg from "pg";
 
+import type { ChatHistoryItem } from "@factory/api";
+
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY,
@@ -78,6 +80,23 @@ CREATE TABLE IF NOT EXISTS heartbeat (
 CREATE TABLE IF NOT EXISTS downtime (
   started_at TIMESTAMPTZ NOT NULL,
   ended_at TIMESTAMPTZ NOT NULL
+);
+-- The dashboard chat. History: one row per message of a thread, in the order first appended (seq).
+-- message and run_config are the JSON the client's history adapter sends, kept as data.
+CREATE TABLE IF NOT EXISTS chat_messages (
+  thread_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  seq BIGSERIAL NOT NULL,
+  parent_id TEXT,
+  message JSONB NOT NULL,
+  run_config JSONB,
+  PRIMARY KEY (thread_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS chat_messages_thread_seq ON chat_messages (thread_id, seq);
+-- The chat agent's session per thread, with its pending approval, so a paused approval survives a restart.
+CREATE TABLE IF NOT EXISTS chat_session_bindings (
+  thread_id TEXT PRIMARY KEY,
+  binding JSONB NOT NULL
 );
 `;
 
@@ -165,7 +184,11 @@ export interface Db {
   q<T = Dict>(sql: string, ...args: unknown[]): Promise<T[]>;
   one<T = Dict>(sql: string, ...args: unknown[]): Promise<T | null>;
   migrate(): Promise<void>;
-  createRun(runId: string, factory: string, ticket: Dict, version: string, automation: string): Promise<Run | null>;
+  /**
+   * Insert a RECEIVED run of `factory` for a ticket. With `after` (the id of the issue's latest run, or null for
+   * none) the run is created only if that is still the issue's latest run; null when another run came first.
+   */
+  createRun(runId: string, factory: string, ticket: Dict, version: string, automation: string, after?: string | null): Promise<Run | null>;
   getRun(runId: string): Promise<Run | null>;
   runForIssue(ref: string): Promise<Run | null>;
   /** The factory's runs that are not over, oldest first. */
@@ -173,7 +196,11 @@ export interface Db {
   /** Every run of every factory, newest first (the dashboard's Runs list). */
   listRuns(): Promise<Run[]>;
   updateRun(runId: string, fields: RunFields): Promise<void>;
-  transition(runId: string, state: string, reason?: string | null, attempt?: number | null, fields?: RunFields): Promise<void>;
+  /**
+   * Move a run to a new state. With `fromSeq` the move applies only if the run is still at that
+   * state_seq (no other move came first); false when it is not, with nothing changed.
+   */
+  transition(runId: string, state: string, reason?: string | null, attempt?: number | null, fields?: RunFields, fromSeq?: number): Promise<boolean>;
   states(runId: string): Promise<RunState[]>;
   currentStep(run: Pick<Run, "id" | "state_seq">): Promise<Step | null>;
   createStep(run: Pick<Run, "id" | "state" | "state_seq">, role: string | null, model: string | null, tryNo: number): Promise<Step>;
@@ -188,6 +215,16 @@ export interface Db {
   effect(key: string): Promise<Effect | null>;
   recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void>;
   effectsForRun(runId: string, kind?: string | null): Promise<Effect[]>;
+  /** Store a chat message; one with the same thread and message id is replaced in place (it keeps its position). */
+  appendChatMessage(threadId: string, item: ChatHistoryItem): Promise<void>;
+  /** A thread's chat messages, in the order they were first appended. */
+  chatMessages(threadId: string): Promise<ChatHistoryItem[]>;
+  /** The chat session binding of a thread (JSON), or null. */
+  loadChatSessionBinding(threadId: string): Promise<Dict | null>;
+  /** Store a thread's chat session binding, replacing the earlier one. */
+  saveChatSessionBinding(threadId: string, binding: Dict): Promise<void>;
+  /** Forget a thread's chat session binding. */
+  deleteChatSessionBinding(threadId: string): Promise<void>;
   /** The engine is running at `at`. A gap of more than `gapS` seconds since the last heartbeat is stored as downtime. */
   heartbeat(at: Date, gapS: number): Promise<void>;
   /** Seconds of stored downtime between `from` and `to`. */
@@ -269,16 +306,37 @@ export class PgDb implements Db {
 
   // ---- runs ----
 
-  /** Insert a RECEIVED run for a ticket; null when the issue already has a run. */
-  async createRun(runId: string, factory: string, ticket: Dict, version: string, automation: string): Promise<Run | null> {
+  async createRun(runId: string, factory: string, ticket: Dict, version: string, automation: string, after?: string | null): Promise<Run | null> {
     const t = now();
-    const rows = await this.q(
-      `INSERT INTO runs (id, factory, issue_ref, ticket, state, state_seq, state_entered_at, arrival_at, factory_version, automation)
-       VALUES ($1, $2, $3, $4, 'RECEIVED', 1, $5, $6, $7, $8) RETURNING id`,
-      runId, factory, ticket.ref, j(ticket), t, ticket.created_at, version, automation,
-    );
-    if (rows.length === 0) return null;
-    await this.q("INSERT INTO run_states (run_id, state, at, reason) VALUES ($1, 'RECEIVED', $2, 'labelled issue')", runId, t);
+    const c = await this.pool.connect();
+    try {
+      await c.query("BEGIN");
+      if (after !== undefined) {
+        // Runs for one issue are created one at a time, so two callers cannot both see the same latest run.
+        await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [ticket.ref]);
+        const latest = await this.exec<{ id: string }>(
+          c,
+          "SELECT id FROM runs WHERE issue_ref = $1 ORDER BY created_at DESC, arrival_at DESC LIMIT 1",
+          [ticket.ref],
+        );
+        if ((latest[0]?.id ?? null) !== after) {
+          await c.query("ROLLBACK");
+          return null;
+        }
+      }
+      await c.query(
+        `INSERT INTO runs (id, factory, issue_ref, ticket, state, state_seq, state_entered_at, arrival_at, factory_version, automation)
+         VALUES ($1, $2, $3, $4, 'RECEIVED', 1, $5, $6, $7, $8)`,
+        [runId, factory, ticket.ref, j(ticket), t, ticket.created_at, version, automation],
+      );
+      await c.query("INSERT INTO run_states (run_id, state, at, reason) VALUES ($1, 'RECEIVED', $2, 'labelled issue')", [runId, t]);
+      await c.query("COMMIT");
+    } catch (e) {
+      await c.query("ROLLBACK").catch(() => undefined);
+      throw e;
+    } finally {
+      c.release();
+    }
     return this.getRun(runId);
   }
 
@@ -322,15 +380,30 @@ export class PgDb implements Db {
   }
 
   /** Move a run to a new state. Every transition bumps state_seq; steps belong to one seq. */
-  async transition(runId: string, state: string, reason: string | null = null, attempt: number | null = null, fields: RunFields = {}): Promise<void> {
+  async transition(
+    runId: string,
+    state: string,
+    reason: string | null = null,
+    attempt: number | null = null,
+    fields: RunFields = {},
+    fromSeq?: number,
+  ): Promise<boolean> {
     const t = now();
     const c = await this.pool.connect();
     try {
       await c.query("BEGIN");
+      if (fromSeq !== undefined) {
+        const row = await this.exec<{ state_seq: number }>(c, "SELECT state_seq FROM runs WHERE id = $1 FOR UPDATE", [runId]);
+        if (row[0]?.state_seq !== fromSeq) {
+          await c.query("ROLLBACK");
+          return false;
+        }
+      }
       await this.updateRunOn(c, runId, { state, state_entered_at: t, ...fields });
       await c.query("UPDATE runs SET state_seq = state_seq + 1 WHERE id = $1", [runId]);
       await c.query("INSERT INTO run_states (run_id, state, at, reason, attempt) VALUES ($1, $2, $3, $4, $5)", [runId, state, t, reason, attempt]);
       await c.query("COMMIT");
+      return true;
     } catch (e) {
       await c.query("ROLLBACK").catch(() => undefined);
       throw e;
@@ -415,6 +488,39 @@ export class PgDb implements Db {
   effectsForRun(runId: string, kind: string | null = null): Promise<Effect[]> {
     if (kind) return this.q<Effect>("SELECT * FROM effects WHERE run_id = $1 AND kind = $2 ORDER BY at", runId, kind);
     return this.q<Effect>("SELECT * FROM effects WHERE run_id = $1 ORDER BY at", runId);
+  }
+
+  // ---- chat ----
+
+  async appendChatMessage(threadId: string, item: ChatHistoryItem): Promise<void> {
+    await this.q(
+      `INSERT INTO chat_messages (thread_id, message_id, parent_id, message, run_config) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (thread_id, message_id) DO UPDATE SET parent_id = EXCLUDED.parent_id, message = EXCLUDED.message, run_config = EXCLUDED.run_config`,
+      threadId, item.message.id, item.parentId, j(item.message), item.runConfig === undefined ? null : j(item.runConfig),
+    );
+  }
+
+  async chatMessages(threadId: string): Promise<ChatHistoryItem[]> {
+    const rows = await this.q<{ parent_id: string | null; message: ChatHistoryItem["message"]; run_config: Dict | null }>(
+      "SELECT parent_id, message, run_config FROM chat_messages WHERE thread_id = $1 ORDER BY seq", threadId,
+    );
+    return rows.map((r) => ({ parentId: r.parent_id, message: r.message, ...(r.run_config ? { runConfig: r.run_config } : {}) }));
+  }
+
+  async loadChatSessionBinding(threadId: string): Promise<Dict | null> {
+    return (await this.one<{ binding: Dict }>("SELECT binding FROM chat_session_bindings WHERE thread_id = $1", threadId))?.binding ?? null;
+  }
+
+  async saveChatSessionBinding(threadId: string, binding: Dict): Promise<void> {
+    await this.q(
+      `INSERT INTO chat_session_bindings (thread_id, binding) VALUES ($1, $2)
+       ON CONFLICT (thread_id) DO UPDATE SET binding = EXCLUDED.binding`,
+      threadId, j(binding),
+    );
+  }
+
+  async deleteChatSessionBinding(threadId: string): Promise<void> {
+    await this.q("DELETE FROM chat_session_bindings WHERE thread_id = $1", threadId);
   }
 
   // ---- downtime ----

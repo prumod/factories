@@ -1,0 +1,412 @@
+/**
+ * The dashboard's chat backend over HTTP (src/dashboard.ts, src/chat-routes.ts): the operator actions
+ * the chat's approval cards call, the chat history behind assistant-ui's ThreadHistoryAdapter, and
+ * the AG-UI agent endpoint, all behind sign-in. The engine, the stores and the agent are fakes; no
+ * model runs.
+ */
+import type { Server } from "node:http";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+
+import { AbstractAgent, EventType, type BaseEvent, type RunAgentInput } from "@ag-ui/client";
+import type { ChatHistoryItem, RunActionResult } from "@factory/api";
+import { Observable } from "rxjs";
+
+import { load } from "../src/config.js";
+import { snapshotDefinition } from "../src/dashboard-definition.js";
+import type { ChatHistoryStore } from "../src/chat-store.js";
+import { serveDashboard, type DashboardSettings } from "../src/dashboard.js";
+import type { Run } from "../src/db.js";
+import { RunActionError, type RunActions } from "../src/engine.js";
+import { Redactor } from "../src/redact.js";
+import { startGitHubFake } from "./e2e/github-fake.js";
+import { DEF, REDACTION, tmpPath } from "./helpers.js";
+import type { HttpFake } from "./httpfake.js";
+
+const APP = { clientId: "Iv23client", clientSecret: "client-secret-value" };
+const SESSION_SECRET = "session-secret-0123456789abcdef0123456789";
+
+let github: HttpFake;
+let base: string;
+/** The calls the fake engine received, in order. */
+let calls: [string, ...unknown[]][];
+/** What the fake engine does with the next action: return this run, or throw this error. */
+let engineReply: Run | Error;
+/** Whether the fake engine's next answer or retry recorded the operator's words on the issue (undefined: nothing to record). */
+let engineRecorded: boolean | undefined;
+
+function run(fields: Partial<Run> = {}): Run {
+  const at = new Date("2026-11-19T10:00:00Z");
+  return {
+    id: "run-1",
+    factory: "f",
+    issue_ref: "acme/app#12",
+    ticket: { repo: "acme/app", number: 12, title: "Export CSV", url: "https://github.com/acme/app/issues/12" },
+    state: "TRIAGE",
+    state_seq: 3,
+    state_entered_at: at,
+    arrival_at: at,
+    factory_version: "1",
+    fix_attempts: 0,
+    plan: null,
+    verdict: null,
+    verdict_history: null,
+    feedback: null,
+    branch: null,
+    head_sha: null,
+    pr: null,
+    automation: "issue-assigned",
+    waiting_since: null,
+    created_at: at,
+    updated_at: at,
+    ...fields,
+  };
+}
+
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((r) => probe.listen(0, "127.0.0.1", r));
+  const port = (probe.address() as { port: number }).port;
+  await new Promise((r) => probe.close(r));
+  return port;
+}
+
+/**
+ * An AG-UI agent that answers every run with one text message, and records the inputs it ran.
+ * Stands in for the Claude agent: no model runs.
+ */
+class EchoAgent extends AbstractAgent {
+  static runs: RunAgentInput[] = [];
+  run(input: RunAgentInput): Observable<BaseEvent> {
+    EchoAgent.runs.push(input);
+    return new Observable<BaseEvent>((sub) => {
+      const ids = { threadId: input.threadId, runId: input.runId };
+      sub.next({ type: EventType.RUN_STARTED, ...ids } as BaseEvent);
+      sub.next({ type: EventType.TEXT_MESSAGE_START, messageId: "a1", role: "assistant" } as BaseEvent);
+      sub.next({ type: EventType.TEXT_MESSAGE_CONTENT, messageId: "a1", delta: "Two runs need you." } as BaseEvent);
+      sub.next({ type: EventType.TEXT_MESSAGE_END, messageId: "a1" } as BaseEvent);
+      sub.next({ type: EventType.RUN_FINISHED, ...ids } as BaseEvent);
+      sub.complete();
+    });
+  }
+}
+
+/** History kept in memory, by the key the dashboard stores it under. */
+function memoryHistory(): ChatHistoryStore & { keys(): string[] } {
+  const threads = new Map<string, ChatHistoryItem[]>();
+  return {
+    keys: () => [...threads.keys()],
+    async load(threadId) {
+      const messages = threads.get(threadId) ?? [];
+      return { headId: messages.at(-1)?.message.id ?? null, messages };
+    },
+    async append(threadId, item) {
+      const messages = threads.get(threadId) ?? [];
+      const at = messages.findIndex((m) => m.message.id === item.message.id);
+      if (at >= 0) messages[at] = item;
+      else messages.push(item);
+      threads.set(threadId, messages);
+    },
+  };
+}
+
+interface Dashboard {
+  base: string;
+  server: Server;
+}
+const started: Dashboard[] = [];
+
+/** A dashboard that lets `allowedLogin` sign in; `history` lets two dashboards share one store. */
+async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() }: { allowedLogin?: string; history?: ChatHistoryStore } = {}): Promise<Dashboard> {
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const staticDir = tmpPath();
+  writeFileSync(join(staticDir, "_shell.html"), "<!doctype html><title>shell</title>");
+  const settings: DashboardSettings = {
+    factories: [
+      {
+        name: "f",
+        redactor: new Redactor(REDACTION),
+        definition: Object.assign(load(DEF), { agentForRole: () => null, agentForState: () => { throw new Error("none") }, agents: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] }),
+        definitionFiles: snapshotDefinition(load(DEF), (t) => t),
+      },
+    ],
+    publicUrl: base,
+    allowedLogin,
+    clientId: APP.clientId,
+    clientSecret: APP.clientSecret,
+    sessionSecret: SESSION_SECRET,
+    githubWebUrl: github.url,
+    githubApiUrl: github.url,
+    staticDir,
+    githubAppId: null,
+    notifierConfigured: false,
+    dataDir: tmpPath(),
+  };
+  const reply = async (name: string, ...args: unknown[]) => {
+    calls.push([name, ...args]);
+    if (engineReply instanceof Error) throw engineReply;
+    return { run: engineReply, ...(engineRecorded === undefined ? {} : { recorded: engineRecorded }) };
+  };
+  const actions: RunActions = {
+    answerRun: (id, answer) => reply("answer", id, answer),
+    approveRun: (id) => reply("approve", id),
+    retryRun: (id, note) => reply("retry", id, note),
+  };
+  const db = {
+    listRuns: async () => [],
+    getRun: async () => null,
+    states: async () => [],
+    stepsForRun: async () => [],
+    effectsForRun: async () => [],
+    recentSteps: async () => [],
+  };
+  const server = await serveDashboard(settings, { db, actions, chat: { history, agent: new EchoAgent() } }, port, "127.0.0.1");
+  const dashboard = { base, server };
+  started.push(dashboard);
+  return dashboard;
+}
+
+beforeEach(async () => {
+  github = await startGitHubFake(APP, [
+    { login: "ada", name: "Ada" },
+    { login: "bob", name: "Bob" },
+  ]);
+  calls = [];
+  EchoAgent.runs = [];
+  engineReply = run();
+  engineRecorded = undefined;
+  base = (await startDashboard()).base;
+});
+
+afterEach(async () => {
+  for (const { server } of started.splice(0)) {
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+  }
+  await github.stop();
+});
+
+/** A session cookie for `login`, through the real sign-in flow against the GitHub fake. */
+async function signIn(login = "ada", at = base): Promise<string> {
+  const start = await fetch(`${at}/auth/signin?next=/`, { redirect: "manual" });
+  const signinCookie = start.headers.getSetCookie()[0]!.split(";")[0]!;
+  const authorize = new URL(start.headers.get("location")!);
+  const grant = new URL(`${github.url}/login/oauth/authorize/grant`);
+  for (const k of ["client_id", "redirect_uri", "state"]) grant.searchParams.set(k, authorize.searchParams.get(k)!);
+  grant.searchParams.set("login", login);
+  const callbackUrl = (await fetch(grant, { redirect: "manual" })).headers.get("location")!;
+  const callback = await fetch(callbackUrl, { redirect: "manual", headers: { Cookie: signinCookie } });
+  return callback.headers.getSetCookie().find((c) => c.startsWith("__Host-factory_session="))!.split(";")[0]!;
+}
+
+const post = (path: string, body: unknown, cookie = "", at = base) =>
+  fetch(at + path, { method: "POST", headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) }, body: JSON.stringify(body) });
+
+describe("operator actions", () => {
+  test("approving a run's plan needs a session and leaves the run alone without one", async () => {
+    const r = await post("/api/dashboard/runs/run-1/approve", {});
+    expect(r.status).toBe(401);
+    expect(calls).toEqual([]);
+  });
+
+  test("approving moves the run through the engine and returns the run as it is now", async () => {
+    engineReply = run({ state: "IMPLEMENT" });
+    const r = await post("/api/dashboard/runs/run-1/approve", {}, await signIn());
+    expect(r.status).toBe(200);
+    expect(calls).toEqual([["approve", "run-1"]]);
+    const body = (await r.json()) as RunActionResult;
+    expect(body.run).toMatchObject({ id: "run-1", state: "IMPLEMENT", issue: { ref: "acme/app#12", number: 12 } });
+  });
+
+  test.each([
+    ["not_found", 404],
+    ["wrong_state", 409],
+    ["invalid", 400],
+  ] as const)("an engine refusal of kind %s answers %i with the engine's reason", async (kind, status) => {
+    engineReply = new RunActionError(kind, `refused: ${kind}`);
+    const r = await post("/api/dashboard/runs/run-1/approve", {}, await signIn());
+    expect(r.status).toBe(status);
+    expect(await r.json()).toEqual({ error: `refused: ${kind}` });
+  });
+
+  test("answering passes the operator's answer to the engine", async () => {
+    const r = await post("/api/dashboard/runs/run-1/answer", { answer: "Include hidden columns." }, await signIn());
+    expect(r.status).toBe(200);
+    expect(calls).toEqual([["answer", "run-1", "Include hidden columns."]]);
+  });
+
+  test("an answer that is not a string is refused before the engine sees it", async () => {
+    const cookie = await signIn();
+    for (const body of [{}, { answer: 42 }, "Include hidden columns."]) {
+      const r = await post("/api/dashboard/runs/run-1/answer", body, cookie);
+      expect(r.status).toBe(400);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  test("retrying passes the optional note to the engine and returns the new run", async () => {
+    engineReply = run({ id: "run-2", state: "RECEIVED" });
+    const cookie = await signIn();
+    const withNote = await post("/api/dashboard/runs/run-1/retry", { note: "Use the v2 client." }, cookie);
+    expect(withNote.status).toBe(200);
+    expect(((await withNote.json()) as RunActionResult).run).toMatchObject({ id: "run-2", state: "RECEIVED" });
+    expect((await post("/api/dashboard/runs/run-1/retry", {}, cookie)).status).toBe(200);
+    expect((await post("/api/dashboard/runs/run-1/retry", { note: 7 }, cookie)).status).toBe(400);
+    expect(calls).toEqual([
+      ["retry", "run-1", "Use the v2 client."],
+      ["retry", "run-1", undefined],
+    ]);
+  });
+
+  test("retrying without a body, or with an empty one, is a retry without a note", async () => {
+    const cookie = await signIn();
+    const bare = (headers: Record<string, string> = {}) => fetch(`${base}/api/dashboard/runs/run-1/retry`, { method: "POST", headers: { Cookie: cookie, Origin: base, ...headers } });
+    expect((await bare()).status).toBe(200);
+    expect((await bare({ "Content-Type": "application/json" })).status).toBe(200);
+    // A body that is there but is not an object is still refused.
+    const malformed = await fetch(`${base}/api/dashboard/runs/run-1/retry`, { method: "POST", headers: { Cookie: cookie, Origin: base, "Content-Type": "application/json" }, body: "[" });
+    expect(malformed.status).toBe(400);
+    expect(calls).toEqual([
+      ["retry", "run-1", undefined],
+      ["retry", "run-1", undefined],
+    ]);
+  });
+
+  test("the result says whether the operator's words were recorded on the issue, so the approval card can show a failed post", async () => {
+    const cookie = await signIn();
+    const recorded = async (path: string, body: unknown) => ((await (await post(path, body, cookie)).json()) as RunActionResult).recorded;
+    engineRecorded = false;
+    expect(await recorded("/api/dashboard/runs/run-1/answer", { answer: "x" })).toBe(false);
+    expect(await recorded("/api/dashboard/runs/run-1/retry", { note: "x" })).toBe(false);
+    engineRecorded = true;
+    expect(await recorded("/api/dashboard/runs/run-1/answer", { answer: "x" })).toBe(true);
+    // Nothing to record (approve, retry without a note): the field is absent.
+    engineRecorded = undefined;
+    expect(await recorded("/api/dashboard/runs/run-1/approve", {})).toBeUndefined();
+  });
+
+  test("answering and retrying need a session too", async () => {
+    expect((await post("/api/dashboard/runs/run-1/answer", { answer: "x" })).status).toBe(401);
+    expect((await post("/api/dashboard/runs/run-1/retry", {})).status).toBe(401);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("cross-site requests", () => {
+  /** What a hostile page's form can send: a simple cross-site POST, with the operator's cookie attached. */
+  const forged = (path: string, origin: string | null, cookie: string, type = "text/plain") =>
+    fetch(base + path, { method: "POST", headers: { "Content-Type": type, ...(origin ? { Origin: origin } : {}), Cookie: cookie }, body: JSON.stringify({ answer: "x", note: "x" }) });
+
+  test.each([
+    "/api/dashboard/runs/run-1/approve",
+    "/api/dashboard/runs/run-1/answer",
+    "/api/dashboard/runs/run-1/retry",
+    "/api/dashboard/chat/history/thread-1",
+    "/api/dashboard/chat/agent/factory/run",
+  ])("a cross-origin form POST to %s is refused and nothing runs", async (path) => {
+    const cookie = await signIn();
+    for (const type of ["text/plain", "application/x-www-form-urlencoded"]) {
+      expect((await forged(path, "https://evil.example", cookie, type)).status).toBe(403);
+    }
+    expect((await forged(path, null, cookie)).status).toBe(403);
+    expect(calls).toEqual([]);
+    expect(EchoAgent.runs).toEqual([]);
+  });
+
+  test("the dashboard's own origin is accepted", async () => {
+    const r = await fetch(`${base}/api/dashboard/runs/run-1/answer`, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain", Origin: base, Cookie: await signIn() },
+      body: JSON.stringify({ answer: "Include hidden columns." }),
+    });
+    expect(r.status).toBe(200);
+    expect(calls).toEqual([["answer", "run-1", "Include hidden columns."]]);
+  });
+});
+
+describe("chat history", () => {
+  const item = (id: string, text: string, parentId: string | null = null): ChatHistoryItem => ({
+    message: { id, role: "user", content: [{ type: "text", text }], createdAt: "2026-11-20T09:00:00.000Z" },
+    parentId,
+  });
+  const get = (path: string, cookie = "", at = base) => fetch(at + path, { headers: cookie ? { Cookie: cookie } : {} });
+
+  test("what the client appends to a thread loads back in order, with its head", async () => {
+    const cookie = await signIn();
+    expect((await post("/api/dashboard/chat/history/thread-1", item("m1", "What needs me?"), cookie)).status).toBe(204);
+    expect((await post("/api/dashboard/chat/history/thread-1", item("m2", "Retry run-1", "m1"), cookie)).status).toBe(204);
+    const r = await get("/api/dashboard/chat/history/thread-1", cookie);
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ headId: "m2", messages: [item("m1", "What needs me?"), item("m2", "Retry run-1", "m1")] });
+  });
+
+  test("a thread nothing was appended to loads empty", async () => {
+    expect(await (await get("/api/dashboard/chat/history/never-used", await signIn())).json()).toEqual({ headId: null, messages: [] });
+  });
+
+  test("reading and appending need a session", async () => {
+    expect((await get("/api/dashboard/chat/history/thread-1")).status).toBe(401);
+    expect((await post("/api/dashboard/chat/history/thread-1", item("m1", "hi"))).status).toBe(401);
+  });
+
+  test("an item without a message id, or a malformed thread id, is refused", async () => {
+    const cookie = await signIn();
+    expect((await post("/api/dashboard/chat/history/thread-1", { message: { role: "user" }, parentId: null }, cookie)).status).toBe(400);
+    expect((await post("/api/dashboard/chat/history/thread-1", { message: { id: "m1" }, parentId: 3 }, cookie)).status).toBe(400);
+    expect((await get(`/api/dashboard/chat/history/${"x".repeat(200)}`, cookie)).status).toBe(400);
+    expect((await get("/api/dashboard/chat/history/a%2Fb", cookie)).status).toBe(400);
+  });
+
+  test("a thread belongs to the login that wrote it: another allowed login's same thread id reads nothing", async () => {
+    // The operator changes FACTORY_DASHBOARD_LOGIN; the new login guesses the old thread id.
+    const history = memoryHistory();
+    const ada = await startDashboard({ allowedLogin: "ada", history });
+    await post("/api/dashboard/chat/history/thread-1", item("m1", "secret plans"), await signIn("ada", ada.base)).then((r) => expect(r.status).toBe(204));
+    const bob = await startDashboard({ allowedLogin: "bob", history });
+    const r = await get("/api/dashboard/chat/history/thread-1", await signIn("bob", bob.base), bob.base);
+    expect(await r.json()).toEqual({ headId: null, messages: [] });
+  });
+});
+
+describe("the chat agent endpoint", () => {
+  const input = (threadId: string) => ({
+    threadId,
+    runId: `run-${threadId}`,
+    messages: [{ id: "u1", role: "user", content: "What needs me?" }],
+    tools: [],
+    context: [],
+    state: {},
+    forwardedProps: {},
+  });
+  const runAgent = (threadId: string, cookie = "", at = base) =>
+    fetch(`${at}/api/dashboard/chat/agent/factory/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...(cookie ? { Cookie: cookie } : {}) },
+      body: JSON.stringify(input(threadId)),
+    });
+
+  test("streams the agent's answer to the signed-in operator", async () => {
+    const r = await runAgent("thread-a", await signIn());
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toContain("text/event-stream");
+    expect(await r.text()).toContain("Two runs need you.");
+    expect(EchoAgent.runs.map((i) => i.threadId)).toEqual(["thread-a"]);
+  });
+
+  test("without a session nothing runs, and no chat route answers", async () => {
+    expect((await runAgent("thread-a")).status).toBe(401);
+    expect((await fetch(`${base}/api/dashboard/chat/info`)).status).toBe(401);
+    expect(EchoAgent.runs).toEqual([]);
+  });
+
+  test("the operator's login owns the thread: the runtime lists it for them", async () => {
+    const cookie = await signIn();
+    await (await runAgent("thread-owned", cookie)).text();
+    const r = await fetch(`${base}/api/dashboard/chat/threads?agentId=factory`, { headers: { Cookie: cookie } });
+    expect(r.status).toBe(200);
+    expect(JSON.stringify(await r.json())).toContain("thread-owned");
+  });
+});

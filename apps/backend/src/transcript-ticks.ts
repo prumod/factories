@@ -7,9 +7,7 @@
  */
 import type { SubagentRun, ToolTick, TryToolCalls } from "@factory/api";
 
-type Json = Record<string, unknown>;
-
-const isObject = (v: unknown): v is Json => v !== null && typeof v === "object" && !Array.isArray(v);
+import { isObject, type Json } from "./json.js";
 const text = (v: unknown) => (typeof v === "string" ? v : "");
 
 /** Tools that start a subagent. */
@@ -86,4 +84,59 @@ export function toolCalls(transcript: string): TryToolCalls {
       calls: all.filter((d) => d.parent === c.id).map(tick),
     }));
   return { lines: lines.length, calls: top.map(tick), subagents };
+}
+
+/** The most text transcriptEnd gives: enough for the chat model to explain a try, small enough for a tool result. */
+export const TRANSCRIPT_END_CHARS = 4000;
+/** The most of one step (a message, a tool call, a tool error) the end of an unfinished try shows. */
+const STEP_CHARS = 1000;
+
+/** `text` cut to `max` characters, keeping its start (`end` false) or its end. */
+function cut(text: string, max: number, end: boolean): string {
+  if (text.length <= max) return text;
+  return end ? `…${text.slice(text.length - max + 1)}` : `${text.slice(0, max - 1)}…`;
+}
+
+/** A tool result's text: a string, or its text blocks. */
+function resultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  return Array.isArray(content) ? content.filter(isObject).map((b) => text(b.text)).join("\n") : "";
+}
+
+/**
+ * How a try's transcript ends, at most TRANSCRIPT_END_CHARS long. A try that finished has Claude
+ * Code's `result` line: its text (`finished`). A try that was killed or timed out has none: then the
+ * last things the agent said, the tool calls it made and the tool errors it got, oldest first, with
+ * the newest kept when they do not all fit. Subagents' lines are left out. Null when there is
+ * nothing to show. Lines that do not parse (a tail read from the middle of a line) are skipped.
+ */
+export function transcriptEnd(transcript: string): { finished: boolean; text: string } | null {
+  let result: string | null = null;
+  const steps: string[] = [];
+  for (const raw of transcript.split("\n")) {
+    let line: unknown;
+    try {
+      line = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    if (!isObject(line)) continue;
+    if (line.type === "result" && typeof line.result === "string") result = line.result;
+    if (!isObject(line.message) || !Array.isArray(line.message.content) || text(line.parent_tool_use_id)) continue;
+    for (const block of line.message.content.filter(isObject)) {
+      if (line.type === "assistant" && block.type === "text" && text(block.text).trim()) steps.push(text(block.text).trim());
+      else if (line.type === "assistant" && block.type === "tool_use") steps.push(`[tool call] ${label(text(block.name) || "tool", isObject(block.input) ? block.input : {})}`);
+      else if (line.type === "user" && block.type === "tool_result" && block.is_error === true) steps.push(`[tool error] ${resultText(block.content)}`);
+    }
+  }
+  if (result !== null) return { finished: true, text: cut(result, TRANSCRIPT_END_CHARS, false) };
+  const kept: string[] = [];
+  let size = 0;
+  for (const step of steps.reverse()) {
+    const shown = cut(step, Math.min(STEP_CHARS, TRANSCRIPT_END_CHARS - size), true);
+    if (size > 0 && size + shown.length + 1 > TRANSCRIPT_END_CHARS) break;
+    kept.unshift(shown);
+    size += shown.length + 1;
+  }
+  return kept.length ? { finished: false, text: kept.join("\n") } : null;
 }

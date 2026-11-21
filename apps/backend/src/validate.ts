@@ -304,11 +304,14 @@ export class Checker {
 
   /** `name` in factory.yaml, once run() has read it. */
   factoryName: string | null = null;
+  /** `chat` in factory.yaml, once run() has read it. */
+  chat = false;
 
   run(): number {
     this.schemas();
     const factory = this.factory();
     this.factoryName = typeof factory?.name === "string" ? factory.name : null;
+    this.chat = factory?.chat === true;
     const runners = this.runners();
     this.agents(factory, runners);
     this.automations(factory);
@@ -343,10 +346,13 @@ export function main(argv: string[], io: Io = { out: (l) => void process.stdout.
   if (defs.length === 0) return new Checker(dir, io.out, io.err).run();
   let code = 0;
   const names = new Map<string, string>();
+  const chatDefs: string[] = [];
   for (const def of defs) {
-    io.out(`definition ${relative(dir, def)}`);
+    const rel = relative(dir, def);
+    io.out(`definition ${rel}`);
     const checker = new Checker(def, io.out, io.err);
     code = Math.max(code, checker.run());
+    if (checker.chat) chatDefs.push(rel);
     const name = checker.factoryName;
     if (name === null) continue;
     const other = names.get(name);
@@ -355,6 +361,15 @@ export function main(argv: string[], io: Io = { out: (l) => void process.stdout.
       code = 1;
     }
     names.set(name, def);
+  }
+  if (defs.length > 1) {
+    if (chatDefs.length === 0) {
+      io.err("INVALID no definition sets chat: true; set it in one factory.yaml");
+      code = 1;
+    } else if (chatDefs.length > 1) {
+      io.err(`INVALID more than one definition sets chat: true (${chatDefs.join(", ")}); set it in only one factory.yaml`);
+      code = 1;
+    }
   }
   return code;
 }

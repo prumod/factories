@@ -53,9 +53,11 @@ COPY packages/api /app/packages/api
 COPY apps/backend/src /app/apps/backend/src
 COPY apps/browser/tsconfig.json apps/browser/vite.config.ts /app/apps/browser/
 COPY apps/browser/src /app/apps/browser/src
+# copyfile: the cache sits in an earlier layer, and hard-linking from it makes overlayfs copy each
+# file up with an fsync, which takes most of an hour on a busy disk.
 RUN bun run build && rm -rf node_modules apps/*/node_modules packages/*/node_modules \
     apps/browser/src apps/browser/dist/server \
- && bun install --frozen-lockfile --production && bun pm cache rm
+ && bun install --frozen-lockfile --production --backend=copyfile && bun pm cache rm
 COPY apps/backend/schemas /app/apps/backend/schemas
 COPY deploy/init.sh /app/deploy/init.sh
 # The factory definitions, one per subdirectory, from the build context named "definitions"

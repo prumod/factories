@@ -29,8 +29,8 @@ test("the Definition screen lists every file of the definition, grouped by kind"
   await expect(files("Runners")).toHaveText(["linux-small.yaml"]);
   await expect(files("Skills")).toHaveText(["implement/SKILL.md", "plan/SKILL.md", "triage/SKILL.md", "verify/SKILL.md"]);
   await expect(files("Policies")).toHaveText(["agent-permissions.yaml", "egress.yaml", "large-notes.txt", "redaction.yaml", "stray-link.yaml"]);
-  await expect(files("Messages")).toHaveCount(7);
-  await expect(files("Prompts")).toHaveText(["implement.tsx", "plan.tsx", "triage.tsx", "verify.tsx"]);
+  await expect(files("Messages")).toHaveCount(9);
+  await expect(files("Prompts")).toHaveText(["chat.tsx", "implement.tsx", "plan.tsx", "triage.tsx", "verify.tsx"]);
 });
 
 test("opening a file shows its content with syntax highlighting, and its URL names it", async ({ page }) => {

@@ -36,7 +36,8 @@ else
   url="postgres://postgres@127.0.0.1:$port/postgres"
 fi
 
-for _ in $(seq 1 60); do
+# Up to 120s: a loaded machine can take over a minute to start the server.
+for _ in $(seq 1 120); do
   if psql "$url" -qAtc 'SELECT 1' >/dev/null 2>&1; then break; fi
   sleep 1
 done
