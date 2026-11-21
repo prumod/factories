@@ -1,5 +1,6 @@
 deploy/.env
 deploy/*.env
+!deploy/staging.env
 deploy/data/
 deploy/data-*/
 __pycache__/
