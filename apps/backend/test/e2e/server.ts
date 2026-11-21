@@ -3,7 +3,9 @@
  * command, with the real step and dashboard server, a real Postgres (FACTORY_TEST_DATABASE_URL, from
  * test/with-postgres.sh) and a fixture definition directory. GitHub is replaced by an HTTP fake
  * (OAuth and API); the services the engine loop talks to are in-memory fakes, and the chat's model is
- * a scripted AG-UI agent (fake-chat-agent.ts).
+ * a scripted AG-UI agent (fake-chat-agent.ts). With FACTORY_E2E_LIVE_CHAT=1 the chat is the real one
+ * (chat.ts chatServices: Claude on CLAUDE_CODE_OAUTH_TOKEN, the fixture definition's own model) and the
+ * rest stays fake: the live check, apps/browser/playwright.live.config.ts.
  *
  * apps/browser/playwright.config.ts starts it and sets the E2E_* variables (apps/browser/e2e/world.ts).
  *
@@ -17,6 +19,7 @@ import { join } from "node:path";
 import { CHAT_AGENT } from "@factory/api/chat";
 
 import { serve } from "../../src/api.js";
+import { chatServices } from "../../src/chat.js";
 import { chatHistory } from "../../src/chat-store.js";
 import { cmdServe, type Services } from "../../src/cli.js";
 import { load } from "../../src/config.js";
@@ -62,6 +65,9 @@ const OTHER = user("E2E_OTHER");
 const FACTORY_NAME = need("E2E_FACTORY_NAME");
 /** factory.yaml `name` of the second fixture definition: the dashboard lists both. */
 const SECOND_FACTORY_NAME = need("E2E_SECOND_FACTORY_NAME");
+/** The real chat agent in place of the scripted one. */
+const LIVE_CHAT = process.env.FACTORY_E2E_LIVE_CHAT === "1";
+if (LIVE_CHAT && !process.env.CLAUDE_CODE_OAUTH_TOKEN?.trim()) throw new Error("FACTORY_E2E_LIVE_CHAT=1 needs CLAUDE_CODE_OAUTH_TOKEN");
 const databaseUrl = process.env.FACTORY_TEST_DATABASE_URL;
 if (!databaseUrl) throw new Error("FACTORY_TEST_DATABASE_URL is not set: run under apps/backend/test/with-postgres.sh");
 
@@ -76,7 +82,9 @@ const dir = (name: string) => {
 const definition = dir("definition");
 cpSync(join(repoRoot(), "definitions", "factory-test"), definition, { recursive: true });
 const factoryYaml = join(definition, "factory.yaml");
-writeFileSync(factoryYaml, readFileSync(factoryYaml, "utf-8").replace(/^name: .*$/m, `name: ${FACTORY_NAME}`).replace(/^(\s+model): .*$/m, "$1: claude-e2e-default"));
+// The live chat runs on the definition's default model, a real one.
+const named = readFileSync(factoryYaml, "utf-8").replace(/^name: .*$/m, `name: ${FACTORY_NAME}`);
+writeFileSync(factoryYaml, LIVE_CHAT ? named : named.replace(/^(\s+model): .*$/m, "$1: claude-e2e-default"));
 const reviewer = join(definition, "agents", "reviewer", "agent.md");
 writeFileSync(reviewer, readFileSync(reviewer, "utf-8").replace(/^model: .*$/m, "model: claude-e2e-review"));
 const first = join(definition, "automations", "issue-assigned", "automation.md");
@@ -216,8 +224,9 @@ const svc: Services = {
   dashboard: (c) => dashboardFromDeployment(c, { env: process.env, appDir }),
   // The health check on any free port: the suite reaches only the dashboard, as a browser through a tunnel would.
   api: (db, ready) => serve(db, ready, 0, "127.0.0.1"),
-  // The real history store, and a scripted AG-UI agent in place of the model (fake-chat-agent.ts).
-  chat: (_cfgs, dashboard, db) => ({ history: chatHistory(db, { text: redactAll(dashboard) }), agent: fakeChatAgent(runViews(dashboard, db), CHAT_AGENT) }),
+  // The real history store, and a scripted AG-UI agent in place of the model (fake-chat-agent.ts); live, the real chat.
+  chat: (chatCfgs, dashboard, db) =>
+    LIVE_CHAT ? chatServices(chatCfgs, dashboard, db) : { history: chatHistory(db, { text: redactAll(dashboard) }), agent: fakeChatAgent(runViews(dashboard, db), CHAT_AGENT) },
   dashboardServer: (settings, services) => serveDashboard(settings, services, port, "127.0.0.1"),
 };
 

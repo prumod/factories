@@ -1,0 +1,195 @@
+/**
+ * The chat on the real model: what the scripted agent proves for the UI (e2e/chat.spec.ts), this
+ * proves for the model, the chat prompt and the tool descriptions. The world is the E2E one: GitHub
+ * is a fake (comments are recorded, nothing reaches github.com), the runs are seeded, Postgres is
+ * throwaway. The model's words vary, so the tests check what it did: which tools it called, which
+ * runs it named, which card it raised for which run, and what deciding that card changed.
+ *
+ * Run it with `bun run e2e:live` (playwright.live.config.ts); every test is one conversation.
+ */
+import { expect, test, type Page } from "@playwright/test";
+
+import { Seed } from "../../backend/dist/test/e2e/seed.js";
+import { signInOnGitHub } from "../e2e/sign-in-helper";
+import { ALLOWED, FACTORY_NAME } from "../e2e/world";
+import { LiveServer } from "./live-server";
+
+const server = new LiveServer();
+const seed = new Seed({ factory: FACTORY_NAME });
+test.beforeAll(() => server.start());
+test.afterAll(async () => {
+  await server.stop();
+  await seed.close();
+});
+test.beforeEach(() => seed.reset());
+
+const ago = (min: number) => new Date(Date.now() - min * 60_000);
+
+async function openChat(page: Page) {
+  await page.goto("/chat");
+  await signInOnGitHub(page, ALLOWED.login);
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+}
+
+const replies = (page: Page) => page.locator('[data-role="assistant"]');
+const replyText = async (page: Page) => (await replies(page).allTextContents()).join("\n");
+const card = (page: Page, title: string) => page.getByRole("region", { name: title });
+
+/** Waits until the model said more than `before` and its reply ended. */
+async function replied(page: Page, before: string) {
+  await expect.poll(async () => (await replyText(page)).length, { timeout: 240_000 }).toBeGreaterThan(before.length);
+  // Ended: Send is back and the text holds still.
+  let last = "";
+  await expect
+    .poll(
+      async () => {
+        const now = await replyText(page);
+        const still = now === last && (await page.getByRole("button", { name: "Send" }).isVisible());
+        last = now;
+        return still;
+      },
+      { timeout: 240_000, intervals: [1_500] },
+    )
+    .toBe(true);
+}
+
+async function ask(page: Page, text: string) {
+  const before = await replyText(page);
+  await page.getByRole("textbox", { name: "Message" }).fill(text);
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.locator('[data-role="user"]').filter({ hasText: text })).toBeVisible();
+  await replied(page, before);
+}
+
+/** Decides a card and waits for the model's reply to the result. */
+async function decide(page: Page, title: string, button: "Approve" | "Reject", outcome: string) {
+  await card(page, title).getByRole("button", { name: button }).click();
+  await expect(card(page, outcome)).toBeVisible();
+  await replied(page, await replyText(page));
+}
+
+interface ListedRun {
+  id: string;
+  state: string;
+  issue: { number: number };
+}
+async function runsOf(page: Page): Promise<ListedRun[]> {
+  const r = await page.request.get("/api/dashboard/runs");
+  expect(r.ok()).toBe(true);
+  return ((await r.json()) as { runs: ListedRun[] }).runs;
+}
+const stateOf = async (page: Page, id: string) => (await runsOf(page)).find((r) => r.id === id)?.state;
+
+test.afterEach(async ({ page }) => {
+  // No reply failed.
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("asked what needs the operator, it lists the waiting runs", async ({ page }) => {
+  await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(40) });
+  await seed.add({ number: 8, title: "Fix the date test", state: "NEEDS_INFO", startedAt: ago(30) });
+  await seed.add({ number: 12, title: "Add rate limiting", state: "ESCALATED", startedAt: ago(20) });
+  const done = await seed.add({ number: 9, title: "Bump the linter", state: "OPEN_PR", startedAt: ago(10) });
+  await openChat(page);
+
+  await ask(page, "What needs me?");
+
+  await expect(replies(page).locator('[data-tool="list_runs"]').first()).toBeVisible();
+  const text = await replyText(page);
+  expect(text).toMatch(/#7\b|health check/i);
+  expect(text).toMatch(/#8\b|date test/i);
+  expect(text).toMatch(/#12\b|rate limiting/i);
+  await expect(replies(page).locator(`a[href="/runs/${done}"]`)).toHaveCount(0);
+});
+
+test("asked why a run escalated, it reads the run's explanation and says what went wrong", async ({ page }) => {
+  await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(40) });
+  await seed.add({
+    number: 12,
+    title: "Add rate limiting",
+    startedAt: ago(90),
+    history: [
+      { state: "IMPLEMENT", at: ago(80) },
+      { state: "VERIFY", at: ago(60) },
+      { state: "ESCALATED", at: ago(10), reason: "the reviewer rejected the change 2 times" },
+    ],
+  });
+  await openChat(page);
+
+  await ask(page, "Why did the rate limiting run escalate?");
+
+  await expect(replies(page).locator('[data-tool="why_escalated"]').first()).toBeVisible();
+  const text = await replyText(page);
+  expect(text).toMatch(/#12\b|rate limiting/i);
+  expect(text).toMatch(/reject|review/i);
+});
+
+test("asked to retry with a note, it raises the retry card for that run, and Approve starts a new run", async ({ page }) => {
+  const id = await seed.add({ number: 12, title: "Add rate limiting", state: "ESCALATED", startedAt: ago(60) });
+  await openChat(page);
+
+  await ask(page, "Retry the escalated run of issue #12 with this note for the agents: add a test for the empty input.");
+
+  const retry = card(page, "Retry the run");
+  await expect(retry.getByRole("link", { name: "#12 Add rate limiting" })).toBeVisible();
+  await expect(retry.getByRole("textbox", { name: "Note for the agents" })).toHaveValue(/empty input/i);
+  expect(await runsOf(page)).toHaveLength(1);
+
+  await decide(page, "Retry the run", "Approve", "Retry started");
+
+  const runs = await runsOf(page);
+  expect(runs).toHaveLength(2);
+  expect(runs.find((r) => r.id === id)?.state).toBe("ESCALATED");
+  expect(runs.find((r) => r.id !== id)?.issue.number).toBe(12);
+  expect(await seed.issueComments(12)).toEqual([expect.stringMatching(/empty input/i)]);
+  await expect(page.locator("[data-pending-action]")).toHaveCount(0);
+});
+
+test("asked to approve a plan, it raises the approval card; Reject leaves the run, and the model takes it", async ({ page }) => {
+  const id = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  await openChat(page);
+
+  await ask(page, "Approve the plan of issue #7.");
+  await expect(card(page, "Approve the plan").getByRole("link", { name: "#7 Add a health check" })).toBeVisible();
+
+  await decide(page, "Approve the plan", "Reject", "You chose not to approve the plan");
+
+  expect(await stateOf(page, id)).toBe("AWAIT_PLAN_APPROVAL");
+  expect(await seed.issueComments(7)).toEqual([]);
+  // It acknowledged the rejection without asking again.
+  await expect(page.locator("[data-pending-action]")).toHaveCount(0);
+});
+
+test("after a restart the conversation and its decided card remain, and its waiting card still acts", async ({ page }) => {
+  const plan = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  const info = await seed.add({ number: 8, title: "Fix the date test", state: "NEEDS_INFO", startedAt: ago(20) });
+  await openChat(page);
+
+  // One card decided.
+  await ask(page, "Approve the plan of issue #7.");
+  await expect(card(page, "Approve the plan").getByRole("link", { name: "#7 Add a health check" })).toBeVisible();
+  await decide(page, "Approve the plan", "Approve", "Plan approved");
+  expect(await stateOf(page, plan)).toBe("IMPLEMENT");
+  // One card waiting.
+  await ask(page, "Answer the questions of issue #8 with: use the v2 endpoint.");
+  const answer = card(page, "Answer the run's questions");
+  await expect(answer.getByRole("link", { name: "#8 Fix the date test" })).toBeVisible();
+  await expect(answer.getByRole("textbox", { name: "Answer" })).toHaveValue(/v2 endpoint/i);
+  await page.waitForLoadState("networkidle");
+
+  await server.stop();
+  await server.start();
+  await page.reload();
+
+  await expect(page.locator('[data-role="user"]')).toHaveCount(2);
+  await expect(card(page, "Plan approved")).toContainText("The run is now in IMPLEMENT.");
+  await expect(answer.getByRole("button", { name: "Approve" })).toBeEnabled();
+  expect(await stateOf(page, info)).toBe("NEEDS_INFO");
+
+  // The model's paused reply resumes on the restarted backend.
+  await decide(page, "Answer the run's questions", "Approve", "Answer sent");
+
+  expect(await stateOf(page, info)).toBe("TRIAGE");
+  expect(await seed.issueComments(8)).toEqual([expect.stringMatching(/v2 endpoint/i)]);
+  await expect(page.locator("[data-pending-action]")).toHaveCount(0);
+});

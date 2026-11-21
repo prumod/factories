@@ -16,6 +16,7 @@
     "build": "bun run --cwd apps/backend build && bun run --cwd apps/browser build",
     "typecheck": "bun run --cwd packages/api typecheck && bun run --cwd apps/backend typecheck && bun run --cwd apps/browser typecheck",
     "test": "bun run --cwd apps/backend test",
-    "e2e": "bun run build && apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e"
+    "e2e": "bun run build && apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e",
+    "e2e:live": "bun run build && apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e:live"
   }
 }
