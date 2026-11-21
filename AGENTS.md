@@ -36,7 +36,7 @@ Workspaces and the rest of the core (paths relative to the repo root):
 | `apps/backend/test/` | Unit tests (vitest). `test/e2e/`: the backend the Playwright suite drives (`server.ts`: the real `serve` command with a fixture definition and fakes) and the GitHub OAuth fake. |
 | `apps/browser/` | The dashboard: Vite + React + TanStack Start in SPA mode (TanStack Router and Query), ui-sdk components (`@ui-sdk/react`, themed in `src/styles.css`) with Tailwind, `lucide-react` icons, dark only. `bun run build` writes static files to `apps/browser/dist/client/`; the backend serves them (`apps/backend/src/dashboard.ts`, with sign-in and the JSON API under `/api/dashboard`). `e2e/`: the Playwright suite, the dashboard's only tests. |
 | `.agents/skills/` | Skills for agents working on this repo (installed with `npx skills add`, pinned in `skills-lock.json`). Not the factory's own agent skills, which live in `definitions/<name>/skills/` and `definitions/<name>/agents/<agent>/skills/`. |
-| `packages/` | Code more than one app uses. `packages/api`: the dashboard API's response types (types only, `index.d.ts`). |
+| `packages/` | Code more than one app uses. `packages/api`: the dashboard API's response types (types only, `index.d.ts`) and the dashboard chat's tool contract (`chat.js`, types in `chat.d.ts`): a runtime module the backend and browser import for the tool names, their parameters and the states each run action accepts. |
 
 # ui-sdk
 Before using ui-sdk, follow the ui-sdk skill if it is installed, and read node_modules/@ui-sdk/react/docs/llms.txt. To build a new component, also search node_modules/@ui-sdk/react/docs/core.md by heading, and read rendering.md next to it.

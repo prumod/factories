@@ -5,7 +5,7 @@ import { ALLOWED, FACTORY_NAME, SECOND_FACTORY_NAME } from "./world";
 
 const WORKSPACE = ["New Chat", "Inbox", "Runs", "MCPs", "Secrets"];
 const FACTORY_SCREENS = ["Agents", "Automations", "Scorers", "Self-improvement", "Benchmarks", "Definition", "Settings"];
-const BUILT = ["Runs", "Agents", "Automations", "Definition", "Settings"];
+const BUILT = ["New Chat", "Runs", "Agents", "Automations", "Definition", "Settings"];
 /** The path of each built factory screen, below /factories/<name>. */
 const SCREEN_PATH: Record<string, string> = { Agents: "agents", Automations: "automations", Definition: "definition", Settings: "settings" };
 

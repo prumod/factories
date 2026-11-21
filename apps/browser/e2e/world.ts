@@ -27,3 +27,20 @@ export const SLACK_WEBHOOK = "https://hooks.slack.example/services/T0E2E/B0E2E/e
 export const VERSION_FILE = join(DATA_DIR, "factory-version");
 /** Where the server writes the path of its fixture definition directory, so a test can change a file there after the definition loaded. */
 export const DEFINITION_DIR_FILE = join(DATA_DIR, "definition-dir");
+
+/** The backend harness's environment, as both Playwright configs start it (playwright.config.ts, playwright.live.config.ts). */
+export const SERVER_ENV: Record<string, string> = {
+  E2E_PORT: String(PORT),
+  E2E_FACTORY_NAME: FACTORY_NAME,
+  E2E_SECOND_FACTORY_NAME: SECOND_FACTORY_NAME,
+  E2E_ALLOWED: `${ALLOWED.login}:${ALLOWED.name}`,
+  E2E_OTHER: `${OTHER.login}:${OTHER.name}`,
+  FACTORY_DATA_DIR: DATA_DIR,
+  CLAUDE_CODE_OAUTH_TOKEN: SECRET_VALUE,
+  E2E_LEAKED_TOKEN: LEAKED_TOKEN,
+  E2E_GITHUB_APP_ID: GITHUB_APP.id,
+  E2E_GITHUB_APP_PRIVATE_KEY: GITHUB_APP.privateKey,
+  E2E_CLIENT_SECRET: CLIENT_SECRET,
+  E2E_SESSION_SECRET: SESSION_SECRET,
+  FACTORY_SLACK_WEBHOOK_URL: SLACK_WEBHOOK,
+};

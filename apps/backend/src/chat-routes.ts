@@ -7,14 +7,12 @@ import type { AbstractAgent } from "@ag-ui/client";
 import { CopilotRuntime } from "@copilotkit/runtime/v2";
 import { createCopilotHonoHandler } from "@copilotkit/runtime/v2/hono";
 import type { ChatHistory, ChatHistoryItem, CurrentUser } from "@factory/api";
+import { CHAT_AGENT } from "@factory/api/chat";
 import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 
 import type { ChatHistoryStore } from "./chat-store.js";
 import { badRequest, isObject, jsonBody } from "./json.js";
-
-/** The chat agent's id in the AG-UI routes. */
-export const CHAT_AGENT = "factory";
 
 export interface ChatServices {
   history: ChatHistoryStore;
@@ -75,7 +73,8 @@ export function chatRoutes(base: string, chat: ChatServices, access: ChatAccess)
     const item = await jsonBody(c);
     if (!isHistoryItem(item)) return badRequest(c, "the body must be {message: {id: string, ...}, parentId: string | null}");
     const { message, parentId, runConfig } = item;
-    await chat.history.append(historyKey(c.var.user.login, id), { message, parentId, ...(runConfig ? { runConfig } : {}) });
+    const kept = await chat.history.append(historyKey(c.var.user.login, id), { message, parentId, ...(runConfig ? { runConfig } : {}) });
+    if (!kept) return c.json({ error: "this message already has a different action result; load the conversation again" }, 409);
     return c.body(null, 204);
   });
 

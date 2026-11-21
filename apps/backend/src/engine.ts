@@ -9,6 +9,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
+import { ACTION_STATES, type RunAction } from "@factory/api/chat";
 import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
 
 import { operatorComment, withOperatorComments, type Ticket } from "./adapters/intake.js";
@@ -26,14 +27,6 @@ export const STEP_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "V
 export const AGENT_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY"];
 export const WAIT_STATES: readonly string[] = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
 export const TERMINAL: readonly string[] = ["REJECTED", "ESCALATED"];
-/** The states each operator action (the dashboard chat) accepts a run in. */
-export const ACTION_STATES = {
-  answer: ["NEEDS_INFO"],
-  approve: ["AWAIT_PLAN_APPROVAL"],
-  retry: TERMINAL,
-} as const satisfies Record<string, readonly string[]>;
-/** An operator action: the names of ACTION_STATES. */
-export type RunAction = keyof typeof ACTION_STATES;
 /** Every non-terminal state in the order a run goes through them. */
 export const PIPELINE: readonly string[] = ["RECEIVED", "TRIAGE", "NEEDS_INFO", "PLAN", "AWAIT_PLAN_APPROVAL", "IMPLEMENT", "VERIFY", "OPEN_PR"];
 
@@ -283,9 +276,9 @@ export class Engine<C extends Ctx = Ctx> {
     return run;
   }
 
-  /** The run, if it is in a state `action` accepts (ACTION_STATES); otherwise a RunActionError. */
+  /** The run, if it is in a state `action` accepts (@factory/api/chat ACTION_STATES); otherwise a RunActionError. */
   private async loadRunInState(runId: string, action: RunAction): Promise<Run> {
-    const states: readonly string[] = ACTION_STATES[action];
+    const states = ACTION_STATES[action];
     const run = await this.loadRun(runId);
     if (!states.includes(run.state)) {
       throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it is in ${run.state}, not ${states.join(" or ")}`);

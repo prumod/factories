@@ -178,6 +178,12 @@ export interface Effect {
 export type RunFields = Partial<Omit<Run, "id" | "factory" | "created_at" | "updated_at">>;
 export type StepFields = Partial<Omit<Step, "id" | "run_id">>;
 
+/** What one save of a chat message writes: the message (null: nothing) and new content for other stored messages. */
+export type ChatMessageMerge = (
+  stored: ChatHistoryItem["message"][],
+  incoming: ChatHistoryItem["message"],
+) => { message: ChatHistoryItem["message"] | null; rewrite: ChatHistoryItem["message"][] };
+
 /** Every database operation the engine and the step handlers use; one method per db.py function. */
 export interface Db {
   /** Run one statement ($1, $2... placeholders); its rows, or [] when it returns none. */
@@ -215,8 +221,12 @@ export interface Db {
   effect(key: string): Promise<Effect | null>;
   recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void>;
   effectsForRun(runId: string, kind?: string | null): Promise<Effect[]>;
-  /** Store a chat message; one with the same thread and message id is replaced in place (it keeps its position). */
-  appendChatMessage(threadId: string, item: ChatHistoryItem): Promise<void>;
+  /**
+   * Store a chat message, one save of a thread at a time; one with the same thread and message id is
+   * replaced in place (it keeps its position). `merge` decides what is stored from the thread's stored
+   * messages; null stores `item` as it is, without reading them.
+   */
+  appendChatMessage(threadId: string, item: ChatHistoryItem, merge: ChatMessageMerge | null): Promise<void>;
   /** A thread's chat messages, in the order they were first appended. */
   chatMessages(threadId: string): Promise<ChatHistoryItem[]>;
   /** The chat session binding of a thread (JSON), or null. */
@@ -492,12 +502,35 @@ export class PgDb implements Db {
 
   // ---- chat ----
 
-  async appendChatMessage(threadId: string, item: ChatHistoryItem): Promise<void> {
-    await this.q(
-      `INSERT INTO chat_messages (thread_id, message_id, parent_id, message, run_config) VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT (thread_id, message_id) DO UPDATE SET parent_id = EXCLUDED.parent_id, message = EXCLUDED.message, run_config = EXCLUDED.run_config`,
-      threadId, item.message.id, item.parentId, j(item.message), item.runConfig === undefined ? null : j(item.runConfig),
-    );
+  async appendChatMessage(threadId: string, item: ChatHistoryItem, merge: ChatMessageMerge | null): Promise<void> {
+    const c = await this.pool.connect();
+    try {
+      await c.query("BEGIN");
+      // One save of a thread at a time, also when the message has no row yet: `merge` reads what the last one stored.
+      await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`chat:${threadId}`]);
+      let message: ChatHistoryItem["message"] | null = item.message;
+      let rewrite: ChatHistoryItem["message"][] = [];
+      if (merge) {
+        const rows = await this.exec<{ message: ChatHistoryItem["message"] }>(c, "SELECT message FROM chat_messages WHERE thread_id = $1 ORDER BY seq", [threadId]);
+        ({ message, rewrite } = merge(rows.map((r) => r.message), item.message));
+      }
+      for (const m of rewrite) {
+        await c.query("UPDATE chat_messages SET message = $3 WHERE thread_id = $1 AND message_id = $2", [threadId, m.id, j(m)]);
+      }
+      if (message) {
+        await c.query(
+          `INSERT INTO chat_messages (thread_id, message_id, parent_id, message, run_config) VALUES ($1, $2, $3, $4, $5)
+           ON CONFLICT (thread_id, message_id) DO UPDATE SET parent_id = EXCLUDED.parent_id, message = EXCLUDED.message, run_config = EXCLUDED.run_config`,
+          [threadId, item.message.id, item.parentId, j(message), item.runConfig === undefined ? null : j(item.runConfig)],
+        );
+      }
+      await c.query("COMMIT");
+    } catch (e) {
+      await c.query("ROLLBACK").catch(() => undefined);
+      throw e;
+    } finally {
+      c.release();
+    }
   }
 
   async chatMessages(threadId: string): Promise<ChatHistoryItem[]> {

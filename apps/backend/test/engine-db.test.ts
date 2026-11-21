@@ -4,6 +4,7 @@
  * gets its own fresh database. Without the variable every test here is skipped.
  */
 import { createHash, randomBytes } from "node:crypto";
+import { ACTION_STATES } from "@factory/api/chat";
 import pg from "pg";
 import { afterEach, describe, expect, test } from "vitest";
 
@@ -11,7 +12,7 @@ import { marker, type Ticket, type TicketComment } from "../src/adapters/intake.
 import { load } from "../src/config.js";
 import type { EngineCtx, SandboxInfo, StepCtx, StepExecutor } from "../src/ctx.js";
 import { PgDb, SCHEMA, type Run, type Step } from "../src/db.js";
-import { ACTION_STATES, Engine, PIPELINE, RunActionError, routeRunActions, TERMINAL } from "../src/engine.js";
+import { Engine, PIPELINE, RunActionError, routeRunActions, TERMINAL } from "../src/engine.js";
 import { ticket as ticketForAgent } from "../src/steps.js";
 import { DEF } from "./helpers.js";
 
