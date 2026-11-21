@@ -4,10 +4,10 @@ import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, FACTORY_NAME, SECOND_FACTORY_NAME } from "./world";
 
 const WORKSPACE = ["New Chat", "Inbox", "Runs", "MCPs", "Secrets"];
-const FACTORY_SCREENS = ["Agents", "Automations", "Scorers", "Self-improvement", "Benchmarks", "Definition", "Settings"];
-const BUILT = ["Runs", "Agents", "Automations", "Definition", "Settings"];
+const FACTORY_SCREENS = ["Agents", "Automations", "Stakes", "Scorers", "Self-improvement", "Benchmarks", "Definition", "Settings"];
+const BUILT = ["Runs", "Agents", "Automations", "Stakes", "Definition", "Settings"];
 /** The path of each built factory screen, below /factories/<name>. */
-const SCREEN_PATH: Record<string, string> = { Agents: "agents", Automations: "automations", Definition: "definition", Settings: "settings" };
+const SCREEN_PATH: Record<string, string> = { Agents: "agents", Automations: "automations", Stakes: "stakes", Definition: "definition", Settings: "settings" };
 
 test("the sidebar shows every item, only built ones are clickable, and the user's name and avatar are bottom-left", async ({ page }) => {
   await page.goto("/runs");

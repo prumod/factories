@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, DEFINITION_DIR_FILE, VERSION_FILE } from "./world";
 
-const KINDS = ["Factory", "Agents", "Automations", "Runners", "Skills", "Policies", "Messages", "Prompts"];
+const KINDS = ["Factory", "Agents", "Automations", "Runners", "Skills", "Policies", "Messages", "Prompts", "Stakes"];
 
 async function open(page: Page, path = "/factories/e2e-factory/definition") {
   await page.goto(path);
@@ -31,6 +31,7 @@ test("the Definition screen lists every file of the definition, grouped by kind"
   await expect(files("Policies")).toHaveText(["agent-permissions.yaml", "egress.yaml", "large-notes.txt", "redaction.yaml", "stray-link.yaml"]);
   await expect(files("Messages")).toHaveCount(7);
   await expect(files("Prompts")).toHaveText(["grade.tsx", "implement.tsx", "plan.tsx", "triage.tsx", "verify.tsx"]);
+  await expect(files("Stakes")).toHaveText(["learning-rule.md", "relearning-rule.md", "review-rule.md", "stuck-rule.md", "suspended-rule.md", "throwout-rule.md"]);
 });
 
 test("opening a file shows its content with syntax highlighting, and its URL names it", async ({ page }) => {

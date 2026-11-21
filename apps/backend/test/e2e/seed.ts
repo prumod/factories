@@ -7,7 +7,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { STATE_AGENT } from "../../src/config.js";
-import { PgDb } from "../../src/db.js";
+import { j, PgDb, type CitedLine } from "../../src/db.js";
+import type { StakeCheck } from "../../src/stakes.js";
 import { recordPullRequest, recordPush } from "../../src/workspace-effects.js";
 
 export const REPO = "example-org/example-repo";
@@ -71,6 +72,35 @@ export interface SeedRun {
   pushes?: { sha: string; at: Date }[];
   /** When the factory opened the PR (`prUrl`), as the OPEN_PR step records it. */
   prOpenedAt?: Date;
+  /** Stakes attached to the run (enforced or unaided), optionally with grades. */
+  attachments?: SeedStakeAttachment[];
+}
+
+/** One stake attached to a seeded run. */
+export interface SeedStakeAttachment {
+  stake: string;
+  kind: "enforced" | "unaided";
+  rule: string;
+  check: StakeCheck;
+  attachedAt: Date;
+  grade?: "again" | "hard" | "good" | "easy";
+  violationCount?: number;
+  citedLines?: CitedLine[];
+  reason?: string;
+}
+
+/** One stored schedule row in stake_schedules. */
+export interface SeedStakeSchedule {
+  factory?: string;
+  stake: string;
+  phase: "learning" | "review" | "relearning";
+  stepIndex?: number;
+  gapDays: number;
+  easePercent: number;
+  lapses: number;
+  dueAt: Date;
+  reviewedAt?: Date | null;
+  contentHash?: string | null;
 }
 
 export class Seed {
@@ -90,10 +120,10 @@ export class Seed {
     this.factory = factory;
   }
 
-  /** Remove every run, as a fresh factory has none. */
+  /** Remove every run and stake schedule, as a fresh factory has none. */
   async reset(): Promise<void> {
     await this.db.migrate();
-    for (const table of ["effects", "steps", "run_states", "runs"]) await this.db.q(`DELETE FROM ${table}`);
+    for (const table of ["stake_attachments", "stake_schedules", "effects", "steps", "run_states", "runs"]) await this.db.q(`DELETE FROM ${table}`);
   }
 
   /** Insert a run that went through `run.history` (or straight to `run.state`); returns its id. */
@@ -135,7 +165,50 @@ export class Seed {
       await this.stampEffect(await recordPullRequest(this.db, id, pr.number!, run.prUrl), run.prOpenedAt);
     }
     await this.db.q("UPDATE runs SET created_at = $2, arrival_at = $2, state_entered_at = $3, updated_at = $3 WHERE id = $1", id, run.startedAt, enteredAt);
+    for (const a of run.attachments ?? []) {
+      await this.db.q(
+        `INSERT INTO stake_attachments (run_id, stake, kind, rule, stake_check, grade, violation_count, cited_lines, reason, attached_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        id,
+        a.stake,
+        a.kind,
+        a.rule,
+        j(a.check),
+        a.grade ?? null,
+        a.violationCount ?? null,
+        a.citedLines ? j(a.citedLines) : null,
+        a.reason ?? null,
+        a.attachedAt,
+      );
+    }
     return id;
+  }
+
+  /** Insert or update one stake's stored schedule row. */
+  async stakeSchedule(s: SeedStakeSchedule): Promise<void> {
+    await this.db.q(
+      `INSERT INTO stake_schedules (factory, stake, phase, step_index, gap_days, ease_percent, lapses, due_at, reviewed_at, content_hash)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       ON CONFLICT (factory, stake) DO UPDATE SET
+         phase = EXCLUDED.phase,
+         step_index = EXCLUDED.step_index,
+         gap_days = EXCLUDED.gap_days,
+         ease_percent = EXCLUDED.ease_percent,
+         lapses = EXCLUDED.lapses,
+         due_at = EXCLUDED.due_at,
+         reviewed_at = EXCLUDED.reviewed_at,
+         content_hash = EXCLUDED.content_hash`,
+      s.factory ?? this.factory,
+      s.stake,
+      s.phase,
+      s.stepIndex ?? 0,
+      s.gapDays,
+      s.easePercent,
+      s.lapses,
+      s.dueAt,
+      s.reviewedAt ?? null,
+      s.contentHash ?? null,
+    );
   }
 
   /** What the engine does to a run: move it to `state` now. */

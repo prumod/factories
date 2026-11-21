@@ -38,6 +38,12 @@ test("the definition's text is redacted in every endpoint", async ({ page }) => 
   const automations = await body(page, "/api/dashboard/factories/e2e-factory/automations");
   expect(automations).not.toContain(LEAKED_TOKEN);
   for (const a of (JSON.parse(automations) as { automations: { name: string; instruction: string }[] }).automations) expect(a.instruction, a.name).toContain("The deploy key is [REDACTED].");
+
+  const stakes = await body(page, "/api/dashboard/factories/e2e-factory/stakes");
+  expect(stakes).not.toContain(LEAKED_TOKEN);
+  const parsedStakes = (JSON.parse(stakes) as { stakes: { name: string; rule: string; check: string | { run: string } }[] }).stakes;
+  expect(parsedStakes.find((s) => s.name === "learning-rule")!.rule).toContain("See [REDACTED].");
+  expect(parsedStakes.find((s) => s.name === "review-rule")!.check).toEqual({ run: "npm run check:queries --token [REDACTED]" });
 });
 
 test("the definition's text is redacted on every screen and tab", async ({ page }) => {
@@ -68,6 +74,12 @@ test("the definition's text is redacted on every screen and tab", async ({ page 
   await page.goto("/factories/e2e-factory/automations");
   await expect(page.getByRole("heading", { name: "Automations", level: 1 })).toBeVisible();
   for (const name of ["issue-assigned", "label-bug"]) await expect(page.getByRole("region", { name })).toContainText("The deploy key is [REDACTED].");
+  expect(await page.content()).not.toContain(LEAKED_TOKEN);
+
+  await page.goto("/factories/e2e-factory/stakes");
+  await expect(page.getByRole("heading", { name: "Stakes", level: 1 })).toBeVisible();
+  await expect(page.getByRole("region", { name: "learning-rule", exact: true })).toContainText("See [REDACTED].");
+  await expect(page.getByRole("region", { name: "review-rule", exact: true })).toContainText("npm run check:queries --token [REDACTED]");
   expect(await page.content()).not.toContain(LEAKED_TOKEN);
 });
 

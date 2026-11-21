@@ -22,6 +22,7 @@ const KINDS: { kind: DefinitionKind; label: string }[] = [
   { kind: "policies", label: "Policies" },
   { kind: "messages", label: "Messages" },
   { kind: "prompts", label: "Prompts" },
+  { kind: "stakes", label: "Stakes" },
 ];
 
 const branch = (kind: DefinitionKind) => `kind:${kind}`;
