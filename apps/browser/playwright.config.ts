@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { defineConfig, devices } from "@playwright/test";
 
-import { ALLOWED, BASE_URL, CLIENT_SECRET, DATA_DIR, FACTORY_NAME, GITHUB_APP, LEAKED_TOKEN, OTHER, PORT, SECRET_VALUE, SESSION_SECRET, SLACK_WEBHOOK } from "./e2e/world";
+import { ALLOWED, BASE_URL, CLIENT_SECRET, DATA_DIR, FACTORY_NAME, SECOND_FACTORY_NAME, GITHUB_APP, LEAKED_TOKEN, OTHER, PORT, SECRET_VALUE, SESSION_SECRET, SLACK_WEBHOOK } from "./e2e/world";
 
 /** The specs that write runs into the suite's database (apps/backend/test/e2e/seed.ts). */
 const SEEDING = ["runs.spec.ts", "run-page.spec.ts", "run-lanes.spec.ts", "run-transcript.spec.ts", "agents.spec.ts", "automations.spec.ts", "contrast.spec.ts"];
@@ -36,6 +36,7 @@ export default defineConfig({
     env: {
       E2E_PORT: String(PORT),
       E2E_FACTORY_NAME: FACTORY_NAME,
+      E2E_SECOND_FACTORY_NAME: SECOND_FACTORY_NAME,
       E2E_ALLOWED: `${ALLOWED.login}:${ALLOWED.name}`,
       E2E_OTHER: `${OTHER.login}:${OTHER.name}`,
       FACTORY_DATA_DIR: DATA_DIR,

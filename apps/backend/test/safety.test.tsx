@@ -47,10 +47,13 @@ const bare: Config = new Proxy(cfg, {
 const agent = { prompt: "# Agent\nDo the step." } as Agent;
 
 /** The event data for each message of this repo's definition (messages/<name>.tsx). */
-const PROMPT_EVENTS = ["triage-prompt", "plan-prompt", "implement-prompt", "verify-prompt"] as const;
+const PROMPT_EVENTS = ["triage-prompt", "plan-prompt", "implement-prompt", "goal-round-prompt", "verify-prompt"] as const;
 type MessageEvent = Exclude<EventName, (typeof PROMPT_EVENTS)[number] | "chat-prompt">;
 const MESSAGE_EVENTS: { [N in MessageEvent]: EventData[N][] } = {
-  deliverable: [{ deliverable: "A CSV button.", verification: "Click it." }],
+  deliverable: [
+    { deliverable: "A CSV button.", verification: "Click it." },
+    { deliverable: "A CSV button.", verification: { run: "npm test -- csv" } },
+  ],
   "needs-info": [{ questions: ["Include hidden columns?", "Is there a row limit?"] }],
   "operator-answer": [{ answer: "Yes, include hidden columns." }],
   "operator-retry": [{ note: "Use the v2 client." }],
@@ -59,9 +62,6 @@ const MESSAGE_EVENTS: { [N in MessageEvent]: EventData[N][] } = {
   escalated: [{ reason: "timed out" }],
   rejected: [{ reason: "out of scope" }],
   "pr-body": [prData, { ...prData, evidenceBranch: null, evidenceNames: [], testOutput: "" }],
-  "work-order": [{}],
-  plan: [{}],
-  verdict: [{}],
 };
 
 /** Every template with every set of data, by the name the test reports. */
@@ -70,10 +70,23 @@ const handler = (event: EventName) => cfg.handlers.get(event)!;
 for (const [event, list] of Object.entries(MESSAGE_EVENTS)) {
   list.forEach((data, i) => (TEMPLATES[`${event} #${i + 1}`] = (run) => handler(event as EventName)({ run, factory: cfg, ...data })));
 }
-for (const event of PROMPT_EVENTS) TEMPLATES[`${event} #1`] = (run) => handler(event)({ run, factory: cfg, agent });
+const check = { command: "npm test -- csv", exitCode: 1, output: "1 failed\n", round: 2, of: 3 };
+const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: [Config, Omit<EventData[N], "agent">][] } = {
+  "triage-prompt": [[cfg, {}]],
+  "plan-prompt": [[cfg, {}]],
+  "implement-prompt": [
+    [cfg, { verification: { run: "npm test -- csv" } }],
+    [bare, { verification: "Click it." }],
+    [bare, { verification: null }],
+  ],
+  "goal-round-prompt": [[cfg, { check }], [cfg, { check: { ...check, output: "" } }]],
+  "verify-prompt": [[cfg, {}]],
+};
+for (const [event, list] of Object.entries(PROMPT_DATA)) {
+  list.forEach(([factory, data], i) => (TEMPLATES[`${event} #${i + 1}`] = (run) => handler(event as EventName)({ run, factory, agent, ...data } as never)));
+}
 // The chat prompt belongs to no run: every kind of run renders the same text.
-TEMPLATES["chat-prompt #1"] = () => handler("chat-prompt")({ factory: cfg });
-TEMPLATES["implement-prompt #2"] = (run) => handler("implement-prompt")({ run, factory: bare, agent });
+TEMPLATES["chat-prompt #1"] = () => handler("chat-prompt")({ factory: cfg, factories: [cfg, bare] });
 
 const PROBLEMS: [string, RegExp][] = [
   ["a leaked JavaScript value", /\b(undefined|null|NaN)\b|\[object Object\]/],

@@ -5,6 +5,7 @@
 export {
   Callout,
   ChecksTable,
+  CommandOutput,
   Evidence,
   FixAttempt,
   Frontmatter,
@@ -20,4 +21,4 @@ export {
 export { Fragment, type Node } from "./template.js";
 export type { Agent, Config } from "./config.js";
 export type { Run } from "./db.js";
-export type { EventBase, EventData, EventName, EventPayload, Handler, On, RunEvent, RunlessEvent } from "./templates.js";
+export type { DoneCheck, EventBase, EventData, EventName, EventPayload, Handler, On, RunEvent, RunlessEvent, Verification } from "./templates.js";

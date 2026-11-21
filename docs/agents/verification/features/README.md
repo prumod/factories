@@ -2,9 +2,9 @@
 
 | Check | Issue #1 acceptance criterion | Proven by |
 |---|---|---|
-| `compose` | Clean host: SuperPlane, OpenSandbox and Postgres healthy | `up -d --wait` exit 0; each service `healthy` in `docker compose ps` |
+| `compose` | Clean host: OpenSandbox and Postgres healthy | `up -d --wait` exit 0; each service `healthy` in `docker compose ps` |
 | `validate` | A malformed `factory.yaml` or schema-failing file fails CI | `validate.sh` passes on the repo and fails on a corrupted copy; a workflow under `.github/workflows/` runs it |
-| `happy` | Labelled issue assigned to the factory → PR with plan, verdict and evidence; example 12 "Test the factory" results | PR on the target repo whose body has `run_id`, Plan, Verifier verdict, Evidence, `Closes #n` and a test output block; branch `factory/issue-<n>-<slug>`; PR carries the routing label; a "Deliverable: …" comment on the issue before the PR and a comment linking the PR after it; run record has a SuperPlane work order; verdict `pass`; coder and verifier models recorded |
+| `happy` | Labelled issue assigned to the factory → PR with plan, verdict and evidence; example 12 "Test the factory" results | PR on the target repo whose body has `run_id`, Plan, Verifier verdict, Evidence, `Closes #n` and a test output block; branch `factory/issue-<n>-<slug>`; PR carries the routing label; a "Deliverable: …" comment on the issue before the PR and a comment linking the PR after it; run record names its factory; verdict `pass`; coder and verifier models recorded |
 | `needs_info` | Unclear issue gets a question comment; run waits | Exactly one factory comment on the issue; run record's last state `NEEDS_INFO`; no PR; no `factory/issue-<n>-*` branch |
 | `intake_filter` | An assignment that misses the routing label starts nothing (example 12) | Unlabelled issue assigned to the factory's login: after `ACCEPT_INTAKE_WAIT_S`, `run-record.sh` exits 3, no comment, no branch |
 | `escalate` | Deliberately failing test → at most `max_fix_attempts` retries → ESCALATED + Slack notice | Run record last state `ESCALATED`; IMPLEMENT attempts ≤ `max_fix_attempts`; a captured webhook payload naming the `run_id` |

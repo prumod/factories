@@ -44,6 +44,31 @@ describe("the implement step's prompt, after the agent's own prompt", () => {
   });
 });
 
+describe("the goal loop's prompts", () => {
+  const agent = { prompt: "" } as Agent;
+
+  it("the implement prompt names the verification command as the done check", () => {
+    const out = message("implement-prompt", { fix_attempts: 0 }, { agent, verification: { run: "npm test -- csv" } });
+    expect(out).toContain(
+      "## Done check\n\nWhen you finish, the factory runs `npm test -- csv` in /workspace/repo. The step is done only when it exits 0.",
+    );
+  });
+
+  it("the implement prompt has no done check when the verification is a criterion", () => {
+    expect(message("implement-prompt", { fix_attempts: 0 }, { agent, verification: "Click it." })).not.toContain("Done check");
+  });
+
+  it("a --continue round gives the round, the command, its exit code and its output", () => {
+    const check = { command: "npm test -- csv", exitCode: 1, output: "1 failed\n", round: 2, of: 3 };
+    expect(message("goal-round-prompt", {}, { agent, check })).toBe(
+      "## Done check failed: round 2 of 3\n\n" +
+        "The factory ran `npm test -- csv` in /workspace/repo after your last session. It exited 1. Its output ends with:\n\n" +
+        "```\n1 failed\n```\n\n" +
+        "Continue the same task until that command passes. Make it pass by doing the deliverable, never by changing the check. Then write the result file again.",
+    );
+  });
+});
+
 describe("the pull request body", () => {
   const run = {
     id: "run-1",
@@ -79,22 +104,6 @@ describe("the pull request body", () => {
   });
 });
 
-describe("the SuperPlane work order body", () => {
-  const ticket = { url: "https://github.com/o/r/issues/42", body: "Add a CSV button.\n\nKeep filters." };
-
-  it("is the issue URL, the run and the issue text", () => {
-    expect(message("work-order", { id: "r-7f3a", ticket } as never, {})).toBe(
-      "https://github.com/o/r/issues/42\n\nFactory run `r-7f3a`.\n\nAdd a CSV button.\n\nKeep filters.",
-    );
-  });
-
-  it("leaves out an empty issue text", () => {
-    expect(message("work-order", { id: "r-7f3a", ticket: { ...ticket, body: "" } } as never, {})).toBe(
-      "https://github.com/o/r/issues/42\n\nFactory run `r-7f3a`.",
-    );
-  });
-});
-
 describe("the triage step's prompt", () => {
   it("is the agent's prompt, then the automation's instruction", () => {
     const out = prompt("triage", { automation: "issue-assigned" }, "# Foreman\nScope the issue.", {
@@ -108,6 +117,12 @@ describe("the issue comments", () => {
   it("restate the deliverable with the run", () => {
     expect(message("deliverable", { id: "r-1" }, { deliverable: "A CSV button.", verification: "Click it." })).toBe(
       "**Deliverable:** A CSV button.\n\n**Verification:** Click it.\n\nThe factory is working on this issue (run `r-1`).",
+    );
+  });
+
+  it("restate a verification command as the command that must exit 0", () => {
+    expect(message("deliverable", { id: "r-1" }, { deliverable: "A CSV button.", verification: { run: "npm test -- csv" } })).toBe(
+      "**Deliverable:** A CSV button.\n\n**Verification:** `npm test -- csv` exits 0.\n\nThe factory is working on this issue (run `r-1`).",
     );
   });
 

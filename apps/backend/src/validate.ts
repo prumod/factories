@@ -1,10 +1,11 @@
 /**
  * Schema-check every file of a factory definition (Warp Factories v1alpha1 layout).
  *
- * Usage: node dist/src/validate.js DIR. DIR holds factory.yaml, agents/, automations/,
- * runners/, skills/, policies/, messages/ and prompts/. The JSON Schemas are the core's (schemas/ in the
- * core directory). Prints one line per checked file to stdout and every problem to
- * stderr. Exit 0 when all files are valid, 1 otherwise, 2 on bad usage.
+ * Usage: node dist/src/validate.js DIR. DIR is one definition when it holds factory.yaml (with agents/,
+ * automations/, runners/, skills/, policies/, messages/ and prompts/); otherwise every subdirectory of
+ * DIR that holds factory.yaml is one, and their factory names must differ. The JSON Schemas are the
+ * core's (schemas/ in the core directory). Prints one line per checked file to stdout and every
+ * problem to stderr. Exit 0 when all files are valid, 1 otherwise, 2 on bad usage.
  */
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -301,9 +302,13 @@ export class Checker {
     }
   }
 
+  /** `name` in factory.yaml, once run() has read it. */
+  factoryName: string | null = null;
+
   run(): number {
     this.schemas();
     const factory = this.factory();
+    this.factoryName = typeof factory?.name === "string" ? factory.name : null;
     const runners = this.runners();
     this.agents(factory, runners);
     this.automations(factory);
@@ -332,7 +337,26 @@ export function main(argv: string[], io: Io = { out: (l) => void process.stdout.
     io.err("usage: validate DIR");
     return 2;
   }
-  return new Checker(resolve(argv[0]!), io.out, io.err).run();
+  const dir = resolve(argv[0]!);
+  const defs = isFile(join(dir, "factory.yaml")) ? [] : globStar(dir, listDir(dir), (n) => isFile(join(dir, n, "factory.yaml")));
+  // One definition, or a directory without any: the checker reports what is missing.
+  if (defs.length === 0) return new Checker(dir, io.out, io.err).run();
+  let code = 0;
+  const names = new Map<string, string>();
+  for (const def of defs) {
+    io.out(`definition ${relative(dir, def)}`);
+    const checker = new Checker(def, io.out, io.err);
+    code = Math.max(code, checker.run());
+    const name = checker.factoryName;
+    if (name === null) continue;
+    const other = names.get(name);
+    if (other) {
+      io.err(`INVALID ${def}: factory name '${name}' is also used by ${other}`);
+      code = 1;
+    }
+    names.set(name, def);
+  }
+  return code;
 }
 
 function isMain(): boolean {

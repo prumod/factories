@@ -10,8 +10,12 @@ import { main } from "../src/validate.js";
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** The repo root: the bun workspace root, which holds the definition, scripts/ and deploy/. */
 export const REPO = resolve(ROOT, "..", "..");
-/** This repo's factory definition. */
-export const DEF = join(REPO, "config");
+/** This repo's factory definitions, one per subdirectory. */
+export const DEFINITIONS = join(REPO, "definitions");
+/** The factory-test definition: the one most tests load. */
+export const DEF = join(DEFINITIONS, "factory-test");
+/** Its redaction policy (new Redactor(REDACTION)). */
+export const REDACTION = join(DEF, "policies", "redaction.yaml");
 export const DEFINITION = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "prompts"];
 export const AUTOMATION = "automations/issue-assigned/automation.md";
 

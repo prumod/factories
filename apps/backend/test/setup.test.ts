@@ -43,7 +43,7 @@ function world(): World {
   w.github.repos = [cfg.targetRepo];
   w.host = {
     root,
-    cfg: () => cfg,
+    cfgs: () => [cfg],
     exec: async (cmd, args) => {
       const line = [cmd, ...args].join(" ");
       w.calls.push(line);
@@ -108,7 +108,7 @@ describe("pure helpers", () => {
   });
   test("requiredImages: the runner image and the ones the sandbox config names", () => {
     const images = requiredImages(w.host);
-    expect(images).toContain(w.host.cfg().runner(w.host.cfg().defaultRunner).image);
+    expect(images).toContain(w.host.cfgs()[0]!.runner(w.host.cfgs()[0]!.defaultRunner).image);
     expect(images).toEqual(expect.arrayContaining(["exec:1", "egress:1"]));
   });
 });
@@ -311,7 +311,7 @@ describe("github-app create", () => {
     await clickCreate(page);
     expect(await exit).toBe(0);
     expect(posted).toHaveLength(1);
-    expect(posted[0]!.owner).toBe(w.host.cfg().targetRepo.split("/")[0]);
+    expect(posted[0]!.owner).toBe(w.host.cfgs()[0]!.targetRepo.split("/")[0]);
     const m = posted[0]!.manifest;
     expect(m.name).toBe("Acme factory");
     expect(m.default_permissions).toEqual({ actions: "read", contents: "write", issues: "write", pull_requests: "write" });
@@ -528,7 +528,7 @@ describe("doctor", () => {
     writeFileSync(join(dir, "installation-id"), "7\n");
     writeFileSync(join(dir, "private-key.pem"), KEY);
     writeFileSync(join(w.root, "deploy", ".env"), `CLAUDE_CODE_OAUTH_TOKEN=t\nFACTORY_GITHUB_APP_DIR=${dir}\n`);
-    const labels = JSON.stringify(w.host.cfg().issueTriggers().flatMap((t) => t.filter.labels).map((name: string) => ({ name })));
+    const labels = JSON.stringify(w.host.cfgs()[0]!.issueTriggers().flatMap((t) => t.filter.labels as string[]).map((name: string) => ({ name })));
     w.exec.set("gh label list", { code: 0, stdout: labels, stderr: "" });
   }
 
@@ -564,7 +564,7 @@ describe("doctor", () => {
     expect(await main(["doctor"], w.host)).toBe(1);
     const out = text(w.out);
     expect(out).toContain("missing actions: read");
-    expect(out).toContain(`✗ GitHub App reaches ${w.host.cfg().targetRepo}`);
+    expect(out).toContain(`✗ GitHub App reaches ${w.host.cfgs()[0]!.targetRepo}`);
     expect(out).toContain("not pulled");
   });
 
@@ -586,7 +586,7 @@ describe("doctor", () => {
     const dir = join(w.root, "deploy", "github-app");
     unlinkSync(join(dir, "installation-id"));
     expect(await main(["doctor"], w.host)).toBe(1);
-    expect(text(w.out)).toContain(`Next: GitHub App files → install the App on ${w.host.cfg().targetRepo}, then scripts/setup.sh github-app --key ${join(dir, "private-key.pem")}`);
+    expect(text(w.out)).toContain(`Next: GitHub App files → install the App on ${w.host.cfgs()[0]!.targetRepo}, then scripts/setup.sh github-app --key ${join(dir, "private-key.pem")}`);
   });
 
   test.each(["localhost:8780", "http://factory.example.test"])("flags the public URL %s, which is not https", async (bad) => {
@@ -634,8 +634,8 @@ describe("prepare", () => {
     w.exec.set("docker image inspect exec:1", { code: 1, stdout: "", stderr: "" });
     w.exec.set("docker image inspect egress:1", { code: 1, stdout: "", stderr: "" });
     expect(await main(["prepare"], w.host)).toBe(0);
-    const label = w.host.cfg().issueTriggers()[0]!.filter.labels[0];
-    expect(w.calls).toContain(`gh label create ${label} -R ${w.host.cfg().targetRepo} --description Factory picks this up --force`);
+    const label = w.host.cfgs()[0]!.issueTriggers()[0]!.filter.labels[0];
+    expect(w.calls).toContain(`gh label create ${label} -R ${w.host.cfgs()[0]!.targetRepo} --description Factory picks this up --force`);
     expect(w.calls).toContain("docker pull exec:1");
     expect(w.calls).toContain("docker pull egress:1");
     expect(w.calls.filter((c) => c.startsWith("docker pull")).length).toBe(2);

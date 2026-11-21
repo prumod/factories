@@ -5,16 +5,19 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import pg from "pg";
-import { afterAll, afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 
 import { marker, type Ticket, type TicketComment } from "../src/adapters/intake.js";
 import { load } from "../src/config.js";
 import type { EngineCtx, SandboxInfo, StepCtx, StepExecutor } from "../src/ctx.js";
 import { PgDb, SCHEMA, type Run, type Step } from "../src/db.js";
-import { ACTION_STATES, Engine, MAX_DISPATCHES, PIPELINE, RunActionError, TERMINAL } from "../src/engine.js";
+import { ACTION_STATES, Engine, PIPELINE, RunActionError, routeRunActions, TERMINAL } from "../src/engine.js";
 import { ticket as ticketForAgent } from "../src/steps.js";
+import { DEF } from "./helpers.js";
 
 type Dict = Record<string, any>;
+/** The factory the test definition (DEF) names. */
+const F = "factory-test";
 
 const ADMIN_URL = process.env.FACTORY_TEST_DATABASE_URL;
 if (!ADMIN_URL) {
@@ -41,16 +44,18 @@ async function freshDb(): Promise<{ db: PgDb; url: string }> {
   return { db, url: u.toString() };
 }
 
+/** Drop the test's databases once their pools are closed: one test's few at a time, not every test's at the end, which outlasts a hook's timeout. */
 afterEach(async () => {
   for (const db of opened.splice(0)) await db.close();
-});
-
-afterAll(async () => {
-  if (!ADMIN_URL || created.length === 0) return;
+  const names = created.splice(0);
+  if (!ADMIN_URL || names.length === 0) return;
   const admin = new pg.Client({ connectionString: ADMIN_URL });
   await admin.connect();
-  for (const name of created) await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-  await admin.end();
+  try {
+    for (const name of names) await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+  } finally {
+    await admin.end();
+  }
 });
 
 let issueNo = 0;
@@ -73,7 +78,7 @@ function makeTicket(over: Partial<Ticket> = {}): Ticket {
   };
 }
 
-/** The outside world: GitHub issues, the SuperPlane board, Slack, OpenSandbox and the step handlers. */
+/** The outside world: GitHub issues, Slack, OpenSandbox and the step handlers. */
 class World {
   tickets = new Map<string, Ticket>();
   automation = new Map<string, string>();
@@ -83,12 +88,6 @@ class World {
   /** GitHub is slow to show a new comment: it is posted, but a read right after does not list it. */
   lagging = false;
   notices: [string, string, string][] = [];
-  workOrders: string[] = [];
-  /** Dispatches SuperPlane has not yet answered with a start callback. */
-  pendingStarts: [string, string][] = [];
-  dispatches: [string, string][] = [];
-  mirrored: [string, string][] = [];
-  woClosed: [string, string][] = [];
   sandboxes: SandboxInfo[] = [];
   deletedSandboxes: string[] = [];
   /** Scripted step results per state, used in order; a function result may also hang or fail. */
@@ -127,7 +126,7 @@ class World {
       }
     };
     return {
-      cfg: load(),
+      cfg: load(DEF),
       db,
       execute,
       redactor: { text: (s) => s.replaceAll("tok-secret", "[REDACTED]") },
@@ -147,19 +146,6 @@ class World {
         },
       },
       notifier: { notify: async (event, runId, _ref, _url, message) => void w.notices.push([event, runId, message]) },
-      superplane: {
-        createWorkOrder: async () => {
-          w.workOrders.push(`wo-${w.workOrders.length + 1}`);
-          return w.workOrders.at(-1)!;
-        },
-        dispatch: async (wo, state) => {
-          w.dispatches.push([wo, state]);
-          w.pendingStarts.push([wo, state]);
-        },
-        comment: async (wo, body) => void w.mirrored.push([wo, body]),
-        artifact: async (wo, _kind, data) => void w.mirrored.push([wo, `artifact: ${data.title}`]),
-        close: async (wo, result) => void w.woClosed.push([wo, result]),
-      },
       sandboxes: {
         list: async () => w.sandboxes,
         delete: async (id) => void w.deletedSandboxes.push(id),
@@ -167,14 +153,13 @@ class World {
     };
   }
 
-  /** SuperPlane's lines call the factory back for every dispatch; wait for the started steps. */
+  /** Wait for the steps the engine started. */
   async deliver(eng: Engine): Promise<void> {
-    for (const [wo, state] of this.pendingStarts.splice(0)) await eng.startFromSuperplane(wo, state);
     await Promise.all([...eng.inflight]);
   }
 }
 
-/** One scheduler tick with intake due, then SuperPlane's callbacks and the steps they start. */
+/** One scheduler tick with intake due, then the steps it started. */
 async function cycle(eng: Engine, w: World): Promise<void> {
   eng.lastIntake = 0;
   await eng.tick();
@@ -239,13 +224,13 @@ describe("store", () => {
   dbTest("runs: the latest per issue, JSONB round trip, transitions bump state_seq and write run_states", async () => {
     const { db } = await freshDb();
     const t = makeTicket();
-    const run = (await db.createRun("run-a", t, "v1", "issue-assigned"))!;
+    const run = (await db.createRun("run-a", F, t, "v1", "issue-assigned"))!;
     expect(run).toMatchObject({ id: "run-a", issue_ref: t.ref, state: "RECEIVED", state_seq: 1, automation: "issue-assigned", fix_attempts: 0, verdict_history: [], pr: {} });
     expect(run.ticket).toEqual(t);
     expect(run.state_entered_at).toBeInstanceOf(Date);
     expect(run.arrival_at.toISOString()).toBe(t.created_at);
     expect(await db.runForIssue(t.ref)).toMatchObject({ id: "run-a" });
-    expect(await db.createRun("run-b", t, "v1", "issue-assigned")).toMatchObject({ id: "run-b", issue_ref: t.ref });
+    expect(await db.createRun("run-b", F, t, "v1", "issue-assigned")).toMatchObject({ id: "run-b", issue_ref: t.ref });
     expect(await db.runForIssue(t.ref)).toMatchObject({ id: "run-b" });
 
     await db.updateRun("run-a", { verdict_history: [{ a: 1 }, { b: [2] }], feedback: null, pr: { url: "u" }, branch: "b" });
@@ -274,25 +259,25 @@ describe("store", () => {
     const t2 = makeTicket({ created_at: "2026-01-01T00:00:00Z" });
     const t3 = makeTicket();
     const t4 = makeTicket();
-    for (const [id, t] of [["a", t1], ["b", t2], ["c", t3], ["d", t4]] as const) await db.createRun(id, t, "v", "x");
+    for (const [id, t] of [["a", t1], ["b", t2], ["c", t3], ["d", t4]] as const) await db.createRun(id, F, t, "v", "x");
     await db.transition("c", "ESCALATED", "x");
     await db.transition("d", "OPEN_PR", "x", null, { pr: { done: true } });
-    expect((await db.openRuns()).map((r) => r.id)).toEqual(["b", "a"]);
+    expect((await db.openRuns(F)).map((r) => r.id)).toEqual(["b", "a"]);
     await db.updateRun("d", { pr: { done: false } });
-    expect((await db.openRuns()).map((r) => r.id)).toEqual(["b", "a", "d"]);
+    expect((await db.openRuns(F)).map((r) => r.id)).toEqual(["b", "a", "d"]);
   });
 
   dbTest("steps: one per (seq, try), claimed once, JSONB lists stay lists", async () => {
     const { db } = await freshDb();
-    const run = (await db.createRun("r", makeTicket(), "v", "x"))!;
+    const run = (await db.createRun("r", F, makeTicket(), "v", "x"))!;
     const s = await db.createStep(run, "triage", "m", 1);
-    expect(s).toMatchObject({ id: "r-s1-t1", state: "RECEIVED", state_seq: 1, try: 1, status: "pending", dispatches: 0, models_used: [] });
+    expect(s).toMatchObject({ id: "r-s1-t1", state: "RECEIVED", state_seq: 1, try: 1, status: "pending", models_used: [] });
     expect(await db.createStep(run, "other", null, 1)).toMatchObject({ role: "triage" }); // ON CONFLICT DO NOTHING
     await db.createStep(run, "triage", "m", 2);
     expect((await db.currentStep(run))!.id).toBe("r-s1-t2");
     expect(await db.claimStep("r-s1-t2")).toBe(true);
     expect(await db.claimStep("r-s1-t2")).toBe(false);
-    expect((await db.runningSteps()).map((x) => x.id)).toEqual(["r-s1-t2"]);
+    expect((await db.runningSteps(F)).map((x) => x.id)).toEqual(["r-s1-t2"]);
     await db.updateStep("r-s1-t1", { models_used: ["a", "b"], transcripts: ["t"], outcome: { k: [1] }, error: "e" });
     expect(await db.getStep("r-s1-t1")).toMatchObject({ models_used: ["a", "b"], transcripts: ["t"], outcome: { k: [1] }, error: "e" });
     expect((await db.stepsForRun("r")).map((x) => x.try)).toEqual([1, 2]);
@@ -354,18 +339,12 @@ describe("engine on Postgres", () => {
     ]);
     expect((await db.states(run.id)).map((s) => s.attempt)).toEqual([null, null, null, null, null, null, 1, null, 2, null, null]);
     expect(w.executed).toEqual(["TRIAGE#1", "TRIAGE#1", "PLAN#1", "IMPLEMENT#1", "VERIFY#1", "IMPLEMENT#1", "VERIFY#1", "OPEN_PR#1"]);
-    expect(w.workOrders).toEqual(["wo-1"]);
-    expect(w.mirrored.filter(([, b]) => b.includes("→")).map(([, b]) => b.split(":")[0])).toEqual([
-      "RECEIVED → TRIAGE", "TRIAGE → NEEDS_INFO", "NEEDS_INFO → TRIAGE", "TRIAGE → PLAN", "PLAN → AWAIT_PLAN_APPROVAL",
-      "AWAIT_PLAN_APPROVAL → IMPLEMENT", "IMPLEMENT → VERIFY", "VERIFY → IMPLEMENT", "IMPLEMENT → VERIFY", "VERIFY → OPEN_PR",
-    ]);
+    expect(run.factory).toBe(F);
     // A finished run leaves the scheduler.
-    expect(await db.openRuns()).toEqual([]);
-    const [code, body] = await eng.stepStatus("wo-1", "OPEN_PR");
-    expect([code, body.status, body.run_state]).toEqual([200, "succeeded", "OPEN_PR"]);
+    expect(await db.openRuns(F)).toEqual([]);
   });
 
-  dbTest("triage rejects: REJECTED, the reason posted, the issue left open, the work order closed", async () => {
+  dbTest("triage rejects: REJECTED, the reason posted, the issue left open", async () => {
     const { db } = await freshDb();
     const w = new World();
     const eng = new Engine(w.ctx(db));
@@ -374,7 +353,6 @@ describe("engine on Postgres", () => {
     const run = await runUntil(eng, w, db, t.ref, "REJECTED");
     expect(w.tickets.get(t.ref)!.state).toBe("open");
     expect(w.comments.get(`${run.id}:rejected`)!.body).toContain("out of scope");
-    expect(w.woClosed).toEqual([["wo-1", "rejected"]]);
     expect(await stateNames(db, run.id)).toEqual(["RECEIVED", "TRIAGE", "REJECTED"]);
   });
 
@@ -383,12 +361,18 @@ describe("engine on Postgres", () => {
     const w = new World();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
-    await cycle(eng, w); // RECEIVED -> TRIAGE; the TRIAGE step is dispatched next tick
-    await eng.tick();
+    w.plan("TRIAGE", () => new Promise<Dict>(() => undefined)); // still working when the issue closes
+    // Ticks without waiting for steps: the TRIAGE step never finishes.
+    const tick = async () => {
+      eng.lastIntake = 0;
+      await eng.tick();
+    };
+    await tick(); // RECEIVED -> TRIAGE
+    await tick(); // the TRIAGE step starts
     const run = (await db.runForIssue(t.ref))!;
-    expect((await db.currentStep(run))!.status).toBe("dispatched");
+    expect((await db.currentStep(run))!.status).toBe("running");
     w.tickets.get(t.ref)!.state = "closed";
-    await cycle(eng, w);
+    await tick();
     expect((await db.getRun(run.id))!.state).toBe("REJECTED");
     expect((await db.states(run.id)).at(-1)!.reason).toBe("issue closed by a person");
     expect(w.comments.size).toBe(0);
@@ -422,7 +406,6 @@ describe("engine on Postgres", () => {
     expect(names.filter((s) => s === "IMPLEMENT")).toHaveLength(limit + 1);
     expect((await db.states(run.id)).at(-1)!.reason).toBe(`implement: broken ${limit} (after ${limit} fix attempts)`);
     expect(w.notices.map((n) => n[0])).toEqual(["ESCALATED"]);
-    expect(w.woClosed).toEqual([["wo-1", "failed"]]);
     expect(w.comments.get(`${run.id}:escalated`)!.body).toContain("after 2 fix attempts");
   });
 
@@ -456,8 +439,7 @@ describe("engine on Postgres", () => {
     });
     await cycle(eng, w); // RECEIVED -> TRIAGE
     eng.lastIntake = 0;
-    await eng.tick(); // dispatch
-    for (const [wo, state] of w.pendingStarts.splice(0)) await eng.startFromSuperplane(wo, state);
+    await eng.tick(); // starts the step
     await new Promise((r) => setTimeout(r, 50));
     const run = (await db.runForIssue(t.ref))!;
     expect((await db.currentStep(run))!.status).toBe("running");
@@ -470,28 +452,7 @@ describe("engine on Postgres", () => {
     await Promise.all([...eng.inflight]);
     // The late result lands on its own step row only; the run stays ESCALATED.
     expect((await db.getRun(run.id))!.state).toBe("ESCALATED");
-    expect(await db.openRuns()).toEqual([]);
-  });
-
-  dbTest("SuperPlane that never starts the step: dispatched again after the grace, then the step fails", async () => {
-    const { db } = await freshDb();
-    const w = new World();
-    const eng = new Engine(w.ctx(db));
-    const t = w.open(makeTicket());
-    await cycle(eng, w); // RECEIVED -> TRIAGE
-    w.pendingStarts.length = 0;
-    eng.lastIntake = 0;
-    await eng.tick();
-    const run = (await db.runForIssue(t.ref))!;
-    const back = () => db.q("UPDATE steps SET dispatched_at = now() - interval '5 minutes' WHERE run_id = $1", run.id);
-    for (let i = 0; i < 3; i++) {
-      await back();
-      eng.lastIntake = 0;
-      await eng.tick();
-    }
-    const step = (await db.currentStep(run))!;
-    expect(step).toMatchObject({ try: 1, status: "failed", dispatches: 3, error: "SuperPlane did not start the step after 3 dispatches" });
-    expect(w.dispatches).toHaveLength(MAX_DISPATCHES); // the first dispatch and two after the grace
+    expect(await db.openRuns(F)).toEqual([]);
   });
 
   dbTest("recover after a restart: running steps are interrupted, run again uncounted, leftover sandboxes deleted", async () => {
@@ -503,21 +464,23 @@ describe("engine on Postgres", () => {
     await cycle(eng, w); // RECEIVED -> TRIAGE
     eng.lastIntake = 0;
     await eng.tick();
-    for (const [wo, state] of w.pendingStarts.splice(0)) await eng.startFromSuperplane(wo, state);
     const run = (await db.runForIssue(t.ref))!;
     expect((await db.currentStep(run))!.status).toBe("running");
 
     // A new process: a new pool and a new engine on the same database.
     const db2 = new PgDb({ connectionString: url });
     opened.push(db2);
-    w.sandboxes = [{ id: "sb-old", metadata: { factory: "1" } }, { id: "sb-other", metadata: {} }, { id: "sb-none" }];
+    w.sandboxes = [
+      { id: "sb-old", metadata: { factory: w.ctx(db2).cfg.name } },
+      { id: "sb-sibling", metadata: { factory: "another-factory" } },
+      { id: "sb-other", metadata: {} },
+      { id: "sb-none" },
+    ];
     w.plan("TRIAGE", { decision: "accept", summary: "ok", deliverable: "D", verification: "V" });
     const eng2 = new Engine(w.ctx(db2));
     await eng2.recover();
     expect(await db2.getStep(`${run.id}-s2-t1`)).toMatchObject({ status: "interrupted", error: "orchestrator restarted" });
     expect(w.deletedSandboxes).toEqual(["sb-old"]);
-    const [code, body] = await eng2.stepStatus(run.work_order_id!, "TRIAGE");
-    expect([code, body.status]).toEqual([202, "interrupted"]); // not done: the run will run it again
     await runUntil(eng2, w, db2, t.ref, "PLAN");
     expect(w.executed).toEqual(["TRIAGE#1", "TRIAGE#2"]);
     expect((await db2.stepsForRun(run.id)).filter((s) => s.state === "TRIAGE").map((s) => s.status)).toEqual(["interrupted", "succeeded"]);
@@ -540,7 +503,7 @@ describe("engine on Postgres", () => {
     const t = w.open(makeTicket());
     w.plan("TRIAGE", { decision: "needs_info", summary: "?", questions: ["Q"] });
     await cycle(eng, w); // RECEIVED -> TRIAGE
-    await cycle(eng, w); // dispatch, step succeeds
+    await cycle(eng, w); // the step starts and succeeds
     const realMove = eng.move.bind(eng);
     let fail = true;
     eng.move = async (...a) => {
@@ -561,22 +524,33 @@ describe("engine on Postgres", () => {
     expect((await db.effectsForRun(run.id, "notification")).map((e) => e.key)).toEqual([`${run.id}:notify:NEEDS_INFO:2`]);
   });
 
-  dbTest("start_from_superplane: unknown work order, wrong state, and a second start of the same step", async () => {
+  dbTest("each engine sees only its own factory's runs and running steps", async () => {
+    const { db } = await freshDb();
+    await db.createRun("mine", F, makeTicket(), "v", "x");
+    await db.createRun("theirs", "other-factory", makeTicket(), "v", "x");
+    expect((await db.openRuns(F)).map((r) => r.id)).toEqual(["mine"]);
+    expect((await db.openRuns("other-factory")).map((r) => r.id)).toEqual(["theirs"]);
+    const theirs = (await db.getRun("theirs"))!;
+    const step = await db.createStep(theirs, "triage", "m", 1);
+    await db.claimStep(step.id);
+    expect(await db.runningSteps(F)).toEqual([]);
+    expect((await db.runningSteps("other-factory")).map((s) => s.id)).toEqual([step.id]);
+    expect((await db.listRuns()).map((r) => r.id).sort()).toEqual(["mine", "theirs"]);
+  });
+
+  dbTest("a step is claimed once: a second start of the same step does not run it again", async () => {
     const { db } = await freshDb();
     const w = new World();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     w.plan("TRIAGE", () => new Promise<Dict>(() => undefined));
-    expect(await eng.startFromSuperplane("wo-x", "TRIAGE")).toEqual([404, { error: "unknown work order" }]);
     await cycle(eng, w);
     eng.lastIntake = 0;
     await eng.tick();
     const run = (await db.runForIssue(t.ref))!;
-    expect(await eng.startFromSuperplane("wo-1", "PLAN")).toEqual([409, { error: "run is in TRIAGE, not PLAN" }]);
-    expect(await eng.startFromSuperplane("wo-1", "TRIAGE")).toEqual([202, { step_id: `${run.id}-s2-t1`, status: "running" }]);
-    expect(await eng.startFromSuperplane("wo-1", "TRIAGE")).toEqual([202, { step_id: `${run.id}-s2-t1`, status: "running" }]);
+    const step = (await db.currentStep(run))!;
+    await eng.start(step);
     expect(w.executed).toEqual(["TRIAGE#1"]);
-    expect(await eng.stepStatus("wo-1", "PLAN")).toEqual([202, { status: "none" }]);
   });
 
   dbTest("an invalid ticket stops intake before any run is created", async () => {
@@ -585,7 +559,7 @@ describe("engine on Postgres", () => {
     const eng = new Engine(w.ctx(db));
     w.open({ ...makeTicket(), number: 0 });
     await expect(eng.intake()).rejects.toThrow(/ticket.schema.json/);
-    expect(await db.openRuns()).toEqual([]);
+    expect(await db.openRuns(F)).toEqual([]);
   });
 });
 
@@ -593,7 +567,7 @@ describe("operator actions: answer, approve, retry", () => {
   /** A run of a new ticket, put in `state` as the engine would leave it. */
   async function seed(db: PgDb, w: World, state: string, over: Partial<Ticket> = {}): Promise<Run> {
     const t = w.open(makeTicket(over));
-    const run = (await db.createRun(`run-${t.number}`, t, "v", "issue-assigned"))!;
+    const run = (await db.createRun(`run-${t.number}`, F, t, "v", "issue-assigned"))!;
     await db.transition(run.id, state, "seeded", null, ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"].includes(state) ? { waiting_since: new Date() } : {});
     return (await db.getRun(run.id))!;
   }
@@ -663,7 +637,6 @@ describe("operator actions: answer, approve, retry", () => {
     expect(fresh.id).not.toBe(old.id);
     expect((await db.getRun(old.id))!.state).toBe(state);
     expect((await db.runForIssue(old.issue_ref))!.id).toBe(fresh.id);
-    expect(w.workOrders).toHaveLength(1);
     expect([...w.comments.keys()]).toEqual([]); // no note, no comment
     // The scheduler works the new run, and intake does not start another one.
     await cycle(eng, w);
@@ -684,6 +657,24 @@ describe("operator actions: answer, approve, retry", () => {
     expect(posted).toHaveLength(1);
     expect(posted[0]![1].body).toContain("use the v2 client");
     expect(fresh.ticket.comments.map((c: Dict) => c.body).join("\n")).toContain("use the v2 client");
+  });
+
+  dbTest("each action goes to the engine of the run's factory; an engine refuses another factory's run as missing", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const ours = new Engine(w.ctx(db));
+    const otherCtx = w.ctx(db);
+    otherCtx.cfg = Object.assign(Object.create(Object.getPrototypeOf(otherCtx.cfg)), otherCtx.cfg, { raw: { ...otherCtx.cfg.raw, name: "other-factory" } });
+    const theirs = new Engine(otherCtx);
+    const t = w.open(makeTicket());
+    const created = (await db.createRun("run-theirs", "other-factory", t, "v", "issue-assigned"))!;
+    await db.transition(created.id, "AWAIT_PLAN_APPROVAL", "seeded", null, { waiting_since: new Date() });
+
+    await expect(ours.approveRun(created.id)).rejects.toMatchObject({ kind: "not_found" });
+    const actions = routeRunActions([ours, theirs]);
+    expect((await actions.approveRun(created.id)).run).toMatchObject({ id: created.id, factory: "other-factory", state: "IMPLEMENT" });
+    await expect(routeRunActions([ours]).approveRun(created.id)).rejects.toMatchObject({ kind: "not_found" });
+    await expect(actions.answerRun("no-such-run", "yes")).rejects.toMatchObject({ kind: "not_found" });
   });
 
   dbTest("the operator's answer and note are redacted before the run stores them, as before they are posted", async () => {

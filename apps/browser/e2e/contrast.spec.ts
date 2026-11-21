@@ -8,11 +8,11 @@ import { expect, test, type Page } from "@playwright/test";
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { measureFocus, measureStatic, type Finding } from "./contrast-page";
 import { seedFixture, signIn, signedInScreens, signedOutScreens, type Fixture } from "./screens";
-import { BASE_URL, DATA_DIR } from "./world";
+import { BASE_URL, DATA_DIR, FACTORY_NAME } from "./world";
 
 test.use({ timezoneId: "UTC", locale: "en-US" });
 
-const seed = new Seed({ dataDir: DATA_DIR });
+const seed = new Seed({ dataDir: DATA_DIR, factory: FACTORY_NAME });
 test.afterAll(() => seed.close());
 
 /** A row of each kind that lights up under the pointer. */

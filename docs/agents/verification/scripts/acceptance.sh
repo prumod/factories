@@ -81,7 +81,7 @@ ensure_up() {
 
 max_fix_attempts() {
   local v
-  v="$(grep -E '^[[:space:]]*max_fix_attempts:' "$REPO_ROOT/config/factory.yaml" 2>/dev/null | head -1 | awk '{print $2}')"
+  v="$(grep -E '^[[:space:]]*max_fix_attempts:' "$REPO_ROOT/definitions/factory-test/factory.yaml" 2>/dev/null | head -1 | awk '{print $2}')"
   echo "${v:-3}"
 }
 
@@ -149,7 +149,7 @@ check_compose() {
   ensure_up || { fail compose "compose up --wait failed (see $EVID/compose-up.log)"; return; }
   compose ps --format json >"$d/ps.json"
   jq -se 'flatten | all(.Health == "healthy")' "$d/ps.json" >/dev/null || { fail compose "not every service is healthy"; return; }
-  for s in superplane opensandbox postgres; do
+  for s in opensandbox postgres; do
     jq -se --arg s "$s" 'flatten | any(.Service | ascii_downcase | contains($s))' "$d/ps.json" >/dev/null ||
       { fail compose "no service named like '$s'"; return; }
   done
@@ -208,9 +208,9 @@ check_happy() {
          | ($c | length) > 0 and ($v | length) > 0' \
     "$d/record.json" >/dev/null || { fail happy "coder and verifier models are not both recorded"; return; }
   jq -e '.states | all(.state != "AUTO_MERGE")' "$d/record.json" >/dev/null || { fail happy "run auto-merged; base must leave merging to a human"; return; }
-  # Example 12 "Test the factory": work item, restatement, branch, PR shape, closing comment.
-  jq -e '.superplane_work_order_id | type == "string" and length > 0' "$d/record.json" >/dev/null ||
-    { fail happy "run record has no SuperPlane work order (dashboard work item)"; return; }
+  # Example 12 "Test the factory": the run's factory, restatement, branch, PR shape, closing comment.
+  jq -e '.factory | type == "string" and length > 0' "$d/record.json" >/dev/null ||
+    { fail happy "run record names no factory (the dashboard lists runs by factory)"; return; }
   gh pr view "$url" --json number,headRefName,labels,createdAt >"$d/pr.json"
   jq -e --arg re "^factory/issue-$n-[a-z0-9][a-z0-9-]*$" '.headRefName | test($re)' "$d/pr.json" >/dev/null ||
     { fail happy "PR branch $(jq -r .headRefName "$d/pr.json") is not factory/issue-$n-<slug>"; return; }

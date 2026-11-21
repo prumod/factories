@@ -1,6 +1,6 @@
 /**
- * HTTP API: health for compose and the step endpoints SuperPlane's factory apps call (orchestrator/api.py).
- * It listens on the compose network only; the dashboard has its own listener (dashboard.ts).
+ * The health check for compose (GET /healthz). It listens on the compose network only; the
+ * dashboard has its own listener (dashboard.ts).
  */
 import type { Server } from "node:http";
 
@@ -10,18 +10,9 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 import type { Db } from "./db.js";
 import { getLogger } from "./log.js";
-import { sameSecret } from "./secrets-compare.js";
 
 const log = getLogger("factory.api");
 
-type Dict = Record<string, any>;
-
-/** The engine calls the API makes (Engine.startFromSuperplane, Engine.stepStatus) and its store. */
-export interface StepApi {
-  ctx: { db: Pick<Db, "one"> };
-  startFromSuperplane(workOrderId: string, state: string): Promise<[number, Dict]>;
-  stepStatus(workOrderId: string, state: string): Promise<[number, Dict]>;
-}
 
 /** threading.Event: set once recovery has finished. */
 export class Ready {
@@ -43,51 +34,23 @@ function send(c: Context, code: number, body: unknown): Response {
   return c.body(dumps(body), code as ContentfulStatusCode, { "Content-Type": "application/json" });
 }
 
-/** The routes and their guards; serve() mounts them on a port. */
-function createApp(engine: StepApi, stepToken: string, ready: Ready): Hono {
-  const authorized = (c: Context): boolean => sameSecret(c.req.header("x-factory-step-token") ?? "", stepToken);
+/** The routes; serve() mounts them on a port. */
+function createApp(db: Pick<Db, "one">, ready: Ready): Hono {
   const app = new Hono({ strict: true });
 
   app.use("*", async (c, next) => {
     await next();
     log.debug(`api: ${c.req.method} ${c.req.path} ${c.res.status}`);
   });
-  app.use("*", async (c, next) => {
-    const { method } = c.req;
-    if (method !== "GET" && method !== "POST") return send(c, 501, { error: "unsupported method" });
-    // Until recovery has finished, a start could claim a step that recover() then
-    // marks interrupted; SuperPlane's app retries the call.
-    if (!ready.isSet() && (method === "POST" || c.req.path.startsWith("/api/"))) return send(c, 503, { error: "factory is starting" });
-    await next();
-  });
 
+  // Healthy once every engine has recovered and the database answers.
   app.get("/healthz", async (c) => {
     try {
-      await engine.ctx.db.one("SELECT 1 AS ok");
+      await db.one("SELECT 1 AS ok");
     } catch (e) {
       return send(c, 503, { ok: false, error: e instanceof Error ? e.name : "Error" });
     }
     return send(c, ready.isSet() ? 200 : 503, { ok: ready.isSet() });
-  });
-
-  app.get("/api/steps/status", async (c) => {
-    if (!authorized(c)) return send(c, 401, { error: "unauthorized" });
-    const [code, body] = await engine.stepStatus(c.req.query("work_order_id") ?? "", c.req.query("state") ?? "");
-    return send(c, code, body);
-  });
-
-  app.post("/api/steps/start", async (c) => {
-    if (!authorized(c)) return send(c, 401, { error: "unauthorized" });
-    const raw = await c.req.text();
-    let body: any;
-    try {
-      body = JSON.parse(raw.length > 0 ? raw : "{}");
-    } catch {
-      return send(c, 400, { error: "invalid JSON" });
-    }
-    if (body === null || typeof body !== "object" || Array.isArray(body)) return send(c, 400, { error: "invalid JSON" });
-    const [code, out] = await engine.startFromSuperplane(String(body.work_order_id ?? ""), String(body.state ?? ""));
-    return send(c, code, out);
   });
 
   app.notFound((c) => send(c, 404, { error: "not found" }));
@@ -98,9 +61,9 @@ function createApp(engine: StepApi, stepToken: string, ready: Ready): Hono {
   return app;
 }
 
-/** The API server, listening on host:port (port 0 picks a free one). */
-export function serve(engine: StepApi, stepTokenValue: string, ready: Ready, port = 8080, host = "0.0.0.0"): Promise<Server> {
-  return listen(createApp(engine, stepTokenValue, ready), port, host);
+/** The health server, listening on host:port (port 0 picks a free one). */
+export function serve(db: Pick<Db, "one">, ready: Ready, port = 8080, host = "0.0.0.0"): Promise<Server> {
+  return listen(createApp(db, ready), port, host);
 }
 
 /** Serve a Hono app on host:port; resolves once it listens. */

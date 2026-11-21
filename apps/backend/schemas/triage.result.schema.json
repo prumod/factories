@@ -39,8 +39,26 @@
       "minLength": 1
     },
     "verification": {
-      "type": "string",
-      "minLength": 1
+      "description": "The evidence that proves the deliverable is done: a command the factory runs (exit 0 means done), or a criterion the reviewer judges.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "run"
+          ],
+          "properties": {
+            "run": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
     }
   },
   "allOf": [

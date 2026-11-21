@@ -1,7 +1,7 @@
 /**
  * The chat model's read tools (src/chat.ts readTools), called the way the model calls them: an MCP
  * client on the in-process server. They read the same run data as the dashboard API (runViews over
- * a fake database), redacted the same way.
+ * a fake database), redacted the same way: every factory's runs, each through its own factory's policy.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,6 +18,9 @@ import { tmpPath } from "./helpers.js";
 
 const SECRET = "ghs_secret-token-value";
 const redactor = { text: (s: string) => s.replaceAll(SECRET, "[REDACTED]") };
+/** A second factory, whose policy redacts its own secret only. */
+const OTHER_SECRET = "other-factory-secret";
+const otherRedactor = { text: (s: string) => s.replaceAll(OTHER_SECRET, "[OTHER]") };
 
 /** The largest transcript the dashboard reads whole, in these tests. */
 const TRANSCRIPT_LIMIT = 4096;
@@ -27,6 +30,7 @@ const at = (minute: number) => new Date(Date.UTC(2026, 10, 19, 10, minute));
 function run(id: string, issue: number, state: string, minute: number, fields: Partial<Run> = {}): Run {
   return {
     id,
+    factory: "app",
     issue_ref: `acme/app#${issue}`,
     ticket: { repo: "acme/app", number: issue, title: `Issue ${issue}`, url: `https://github.com/acme/app/issues/${issue}` },
     state,
@@ -42,7 +46,6 @@ function run(id: string, issue: number, state: string, minute: number, fields: P
     branch: null,
     head_sha: null,
     pr: null,
-    work_order_id: null,
     automation: "issue-assigned",
     waiting_since: null,
     created_at: at(minute),
@@ -58,9 +61,7 @@ function step(fields: Partial<Step> & Pick<Step, "id" | "run_id" | "state">): St
     role: null,
     model: "claude-sonnet-5-5",
     status: "succeeded",
-    dispatches: 1,
     created_at: at(1),
-    dispatched_at: at(1),
     started_at: at(1),
     finished_at: at(2),
     outcome: null,
@@ -93,7 +94,11 @@ beforeEach(async () => {
     effectsForRun: async () => [],
     recentSteps: async () => [],
   };
-  const views = runViews({ redactor, definition: { agentForRole: (role) => (role === "verifier" ? ({ name: "reviewer" } as any) : null) }, dataDir, transcriptLimitBytes: TRANSCRIPT_LIMIT }, db);
+  const factories = [
+    { name: "app", redactor, definition: { agentForRole: (role: string) => (role === "verifier" ? ({ name: "reviewer" } as any) : null) } },
+    { name: "web", redactor: otherRedactor, definition: { agentForRole: () => null } },
+  ];
+  const views = runViews({ factories, dataDir, transcriptLimitBytes: TRANSCRIPT_LIMIT }, db);
   const server = readTools(views);
   const [ours, theirs] = InMemoryTransport.createLinkedPair();
   await server.instance.connect(theirs);
@@ -130,10 +135,18 @@ describe("list_runs", () => {
     ];
   });
 
-  test("lists every run, newest first, each with its dashboard page", async () => {
+  test("lists every run, newest first, each with its factory and dashboard page", async () => {
     const { runs: listed } = await call("list_runs");
     expect(listed.map((r: any) => r.id)).toEqual(["r-busy", "r-retried", "r-old-stuck", "r-stuck", "r-plan", "r-question"]);
-    expect(listed[0]).toMatchObject({ id: "r-busy", state: "VERIFY", page: "/runs/r-busy", issue: { number: 5, url: "https://github.com/acme/app/issues/5" } });
+    expect(listed[0]).toMatchObject({ id: "r-busy", factory: "app", state: "VERIFY", page: "/runs/r-busy", issue: { number: 5, url: "https://github.com/acme/app/issues/5" } });
+  });
+
+  test("lists the runs of every factory; with factory, only that factory's", async () => {
+    runs.push(run("r-web", 1, "NEEDS_INFO", 7, { factory: "web", issue_ref: "acme/web#1", ticket: { repo: "acme/web", number: 1, title: "Issue 1", url: "https://github.com/acme/web/issues/1" } }));
+    expect((await call("list_runs")).runs[0]).toMatchObject({ id: "r-web", factory: "web" });
+    expect((await call("list_runs", { factory: "web" })).runs.map((r: any) => r.id)).toEqual(["r-web"]);
+    // Issue #1 of each repository is its own issue: both wait for the operator.
+    expect((await call("list_runs", { needs_me: true })).runs.map((r: any) => r.id)).toEqual(["r-web", "r-stuck", "r-plan", "r-question"]);
   });
 
   test("what needs me: questions to answer, plans to approve, and escalations no newer run of the issue replaced", async () => {
@@ -174,6 +187,22 @@ describe("get_run", () => {
 
   test("by pull request number: the run that opened it", async () => {
     expect(await call("get_run", { pr: 40 })).toMatchObject({ id: "r-second" });
+  });
+
+  test("each run's text goes through its own factory's policy", async () => {
+    runs.push(run("r-web", 3, "TRIAGE", 4, { factory: "web", issue_ref: "acme/web#3", ticket: { repo: "acme/web", number: 3, title: "Issue 3", url: "https://github.com/acme/web/issues/3" } }));
+    states.set("r-web", [{ state: "TRIAGE", at: at(4), reason: `${OTHER_SECRET} and ${SECRET}`, attempt: 1 }]);
+    const r = await call("get_run", { run_id: "r-web" });
+    expect(r).toMatchObject({ id: "r-web", factory: "web" });
+    expect(r.phases[0].stays[0].reason).toBe(`[OTHER] and ${SECRET}`);
+  });
+
+  test("an issue number two factories share needs the factory; with it, that factory's run", async () => {
+    runs.push(run("r-web-7", 7, "TRIAGE", 4, { factory: "web", issue_ref: "acme/web#7", ticket: { repo: "acme/web", number: 7, title: "Issue 7", url: "https://github.com/acme/web/issues/7" } }));
+    expect(await call("get_run", { issue: 7 })).toEqual({ error: expect.stringContaining("give the factory too") });
+    expect(await call("get_run", { issue: 7, factory: "web" })).toMatchObject({ id: "r-web-7", factory: "web" });
+    expect(await call("get_run", { issue: 7, factory: "app" })).toMatchObject({ id: "r-second", factory: "app" });
+    expect(await call("get_run", { run_id: "r-web-7", factory: "app" })).toEqual({ error: expect.stringContaining("belongs to the factory web") });
   });
 
   test("no such run, or not exactly one way to find it, is an error the model reads", async () => {
