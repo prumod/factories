@@ -75,6 +75,93 @@ export interface RunDetail extends RunSummary {
   phases: TimelinePhase[];
   /** What left the sandbox for GitHub, oldest first: the run branch's pushes and the PR's opening. */
   workspace: WorkspaceEvent[];
+  /** The stakes attached to this run (enforced or unaided), by stake name, with grades once graded. */
+  attachments: RunStakeAttachment[];
+}
+
+/** A stake's derived lifecycle state. */
+export type StakeState = "learning" | "review" | "relearning" | "suspended" | "stuck" | "ready_to_throw_out";
+
+/** The result of an unaided attachment. */
+export type StakeGrade = "again" | "hard" | "good" | "easy";
+
+/** How a stake attaches to a run. */
+export type StakeAttachmentKind = "enforced" | "unaided";
+
+/** A stake's check: a criterion for the grader (string) or a command (`{ run }`). */
+export type StakeCheck = string | { run: string };
+
+/** One line of a run's head commit that breaks a rule. */
+export interface StakeCitedLine {
+  path: string;
+  line: number;
+}
+
+/** One stake attached to a run, as recorded when the run took it. */
+export interface RunStakeAttachment {
+  stake: string;
+  kind: StakeAttachmentKind;
+  /** The rule text when the run took the stake, redacted. */
+  rule: string;
+  /** The stake's check when the run took the stake, redacted. */
+  check: StakeCheck;
+  /** ISO 8601: when the run took the stake. */
+  attachedAt: string;
+  /** The grader's grade for an unaided attachment; null on enforced attachments or before grading. */
+  grade: StakeGrade | null;
+  violationCount: number | null;
+  citedLines: StakeCitedLine[];
+  reason: string | null;
+}
+
+/** One graded unaided attachment in a stake's history, newest first. */
+export interface StakeGradeHistoryEntry {
+  runId: string;
+  issue: {
+    /** `owner/repo#12` */
+    ref: string;
+    number: number;
+    title: string;
+  };
+  grade: StakeGrade;
+  violationCount: number;
+  citedLines: StakeCitedLine[];
+  reason: string;
+  /** ISO 8601: when the run took the stake. */
+  attachedAt: string;
+}
+
+/** One active stake of a factory, with its derived state, schedule and grade history. */
+export interface StakeSummary {
+  /** The file name under stakes/ without `.md`. */
+  name: string;
+  state: StakeState;
+  /** The rule text from the stake file, redacted. */
+  rule: string;
+  /** The stake's check, redacted. */
+  check: StakeCheck;
+  suspended: boolean;
+  /** In review (or carried into relearning): the gap in whole days. */
+  gapDays: number;
+  easePercent: number;
+  lapses: number;
+  /** ISO 8601: next due time, or null when not yet scheduled (or pending a stuck reset) and due on the next run. */
+  dueAt: string | null;
+  /** Graded unaided attachments of this stake, newest first. */
+  grades: StakeGradeHistoryEntry[];
+}
+
+/** A stake whose file was removed from the definition, keeping its past grades. */
+export interface DeletedStakeHistory {
+  name: string;
+  /** Graded unaided attachments of this stake, newest first. */
+  grades: StakeGradeHistoryEntry[];
+}
+
+/** GET /api/dashboard/factories/:factory/stakes: active stakes with schedules and grades, plus deleted stakes that have grade history. */
+export interface StakeList {
+  stakes: StakeSummary[];
+  deletedStakes: DeletedStakeHistory[];
 }
 
 /** A marker on the timeline's workspace lane. */
@@ -314,7 +401,7 @@ export interface AutomationList {
 }
 
 /** The kinds the Definition screen groups files by, in display order: the top of each file's path. */
-export type DefinitionKind = "factory" | "agents" | "automations" | "runners" | "skills" | "policies" | "messages" | "prompts";
+export type DefinitionKind = "factory" | "agents" | "automations" | "runners" | "skills" | "policies" | "messages" | "prompts" | "stakes";
 
 export interface DefinitionFile {
   /** Relative to the definition directory, with `/`. Also the file's id. */

@@ -68,7 +68,17 @@ export async function seedFixture(seed: Seed): Promise<Fixture> {
       { state: "VERIFY", at: after(15 * MIN), reason: "candidate commit 0123456789ab", tries: [{ status: "succeeded", startedAt: after(15 * MIN), finishedAt: after(18 * MIN), outcome: { verdict: "pass" } }] },
       { state: "OPEN_PR", at: after(20 * MIN), reason: "verified" },
     ],
+    attachments: [
+      { stake: "learning-rule", kind: "enforced", rule: "Validate request inputs at the handler boundary.", check: "Every exported handler validates its input.", attachedAt: after(10 * MIN) },
+      { stake: "review-rule", kind: "unaided", rule: "Use parameterized queries for every database call.", check: { run: "npm run check:queries" }, attachedAt: after(10 * MIN), grade: "good", violationCount: 0, citedLines: [], reason: "All queries used placeholders." },
+      { stake: "relearning-rule", kind: "unaided", rule: "Log or rethrow errors in every async catch block.", check: "Avoid silent catch blocks in async handlers.", attachedAt: after(10 * MIN), grade: "again", violationCount: 1, citedLines: [{ path: "src/upload.ts", line: 18 }], reason: "Empty catch block swallowed error." },
+    ],
   });
+  await seed.stakeSchedule({ stake: "review-rule", phase: "review", gapDays: 14, easePercent: 250, lapses: 0, dueAt: new Date("2026-03-18T09:00:00Z") });
+  await seed.stakeSchedule({ stake: "relearning-rule", phase: "relearning", gapDays: 2, easePercent: 230, lapses: 1, dueAt: new Date("2026-03-04T09:20:00Z") });
+  await seed.stakeSchedule({ stake: "suspended-rule", phase: "review", gapDays: 7, easePercent: 250, lapses: 0, dueAt: new Date("2026-03-11T09:00:00Z") });
+  await seed.stakeSchedule({ stake: "stuck-rule", phase: "relearning", gapDays: 1, easePercent: 130, lapses: 8, dueAt: new Date("2026-03-04T09:20:00Z") });
+  await seed.stakeSchedule({ stake: "throwout-rule", phase: "review", gapDays: 60, easePercent: 265, lapses: 0, dueAt: new Date("2026-05-03T09:00:00Z") });
   await seed.add({ number: 302, title: "Retry flaky uploads", startedAt: after(1 * MIN), state: "IMPLEMENT", enteredAt: after(2 * MIN) });
   await seed.add({
     number: 303,
@@ -204,6 +214,14 @@ export function signedInScreens({ runId }: Fixture): Screen[] {
         await page.goto("/factories/e2e-factory/automations");
         await heading(page, "Automations");
         await expect(page.getByRole("region").first()).toBeVisible();
+      },
+    },
+    {
+      name: "stakes",
+      open: async (page) => {
+        await page.goto("/factories/e2e-factory/stakes");
+        await heading(page, "Stakes");
+        await expect(page.getByRole("region", { name: "review-rule" })).toBeVisible();
       },
     },
     {
