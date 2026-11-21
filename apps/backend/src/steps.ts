@@ -367,11 +367,11 @@ export const COMMIT_AND_BUNDLE =
 /** Seconds a `--continue` round needs at least: Claude Code's minimum plus the margin `claude()` keeps. */
 const ROUND_MIN_S = 420;
 
-/** The run's attachments. The first IMPLEMENT step takes every due stake that is not suspended; later steps reuse them. */
+/** The run's attachments. The first IMPLEMENT step takes every due stake that is not suspended or stuck; later steps reuse them. */
 async function runAttachments(ctx: StepCtx, run: Run, step: Step): Promise<StakeAttachment[]> {
   await ensureCurrent(ctx, step);
   const stakes = [...ctx.cfg.stakes.values()].filter((s) => !s.suspended);
-  return ctx.db.attachStakes(run, stakes, ctx.cfg.scheduler.starting_ease_percent, new Date(clock(ctx).now()));
+  return ctx.db.attachStakes(run, stakes, ctx.cfg.scheduler, new Date(clock(ctx).now()));
 }
 
 export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
@@ -672,7 +672,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
 
 /**
  * The run's change reached its PR: move the schedule of each stake it carried, once per run. An enforced attachment
- * passes its learning step as Good; an unaided attachment moves its stake by its grade.
+ * passes its learning or relearning step as Good; an unaided attachment moves its stake by its grade.
  */
 async function scheduleStakes(ctx: StepCtx, run: Run, step: Step): Promise<void> {
   const settings = ctx.cfg.scheduler;

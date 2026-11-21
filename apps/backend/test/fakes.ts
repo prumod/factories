@@ -10,10 +10,11 @@ import { dirname, join } from "node:path";
 
 import type { GitHubApi, Params } from "../src/adapters/github.js";
 import { markerKey } from "../src/adapters/intake.js";
+import type { SchedulerSettings } from "../src/config.js";
 import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo } from "../src/ctx.js";
 import type { Db, Effect, Run, RunFields, RunState, StakeAttachment, StakeGrade, Step, StepFields } from "../src/db.js";
 import { attachmentKind, type Schedule } from "../src/schedule.js";
-import type { Stake } from "../src/stakes.js";
+import { stakeContentHash, type Stake } from "../src/stakes.js";
 
 type Dict = Record<string, any>;
 
@@ -413,18 +414,52 @@ export class MemDb implements Partial<Db> {
   }
 
   /** Schedule by "factory/stake". */
-  schedules = new Map<string, Schedule & { reviewed_at: Date | null }>();
+  schedules = new Map<string, Schedule & { reviewed_at: Date | null; content_hash: string | null }>();
   stakesAttached = new Set<string>();
   stakesScheduled = new Set<string>();
   attachments: StakeAttachment[] = [];
-  async attachStakes(run: Pick<Run, "id" | "factory">, stakes: Pick<Stake, "name" | "rule" | "check">[], ease: number, at: Date): Promise<StakeAttachment[]> {
+  async attachStakes(
+    run: Pick<Run, "id" | "factory">,
+    stakes: Pick<Stake, "name" | "rule" | "check">[],
+    scheduler: Pick<SchedulerSettings, "starting_ease_percent" | "stuck_threshold_lapses">,
+    at: Date,
+  ): Promise<StakeAttachment[]> {
     if (this.stakesAttached.has(run.id)) return this.attachmentsForRun(run.id);
     this.stakesAttached.add(run.id);
     for (const s of stakes) {
       const key = `${run.factory}/${s.name}`;
-      if (!this.schedules.has(key)) this.schedules.set(key, { phase: "learning", step_index: 0, gap_days: 0, ease_percent: ease, lapses: 0, due_at: at, reviewed_at: null });
-      const schedule = this.schedules.get(key)!;
-      if (schedule.due_at > at) continue;
+      const hash = stakeContentHash(s);
+      if (!this.schedules.has(key)) {
+        this.schedules.set(key, {
+          phase: "learning",
+          step_index: 0,
+          gap_days: 0,
+          ease_percent: scheduler.starting_ease_percent,
+          lapses: 0,
+          due_at: at,
+          reviewed_at: null,
+          content_hash: hash,
+        });
+      }
+      let schedule = this.schedules.get(key)!;
+      if (schedule.content_hash !== hash) {
+        if (schedule.content_hash !== null && schedule.lapses >= scheduler.stuck_threshold_lapses) {
+          schedule = {
+            phase: "learning",
+            step_index: 0,
+            gap_days: 0,
+            ease_percent: scheduler.starting_ease_percent,
+            lapses: 0,
+            due_at: at,
+            reviewed_at: null,
+            content_hash: hash,
+          };
+          this.schedules.set(key, schedule);
+        } else {
+          schedule.content_hash = hash;
+        }
+      }
+      if (schedule.lapses >= scheduler.stuck_threshold_lapses || schedule.due_at > at) continue;
       this.attachments.push({ run_id: run.id, stake: s.name, kind: attachmentKind(schedule.phase), rule: s.rule, stake_check: s.check, grade: null, violation_count: null, cited_lines: null, reason: null, attached_at: at });
     }
     return this.attachmentsForRun(run.id);
@@ -438,10 +473,10 @@ export class MemDb implements Partial<Db> {
       const key = `${r.factory}/${a.stake}`;
       const old = this.schedules.get(key);
       if (old === undefined || (old.reviewed_at !== null && old.reviewed_at >= a.attached_at)) continue;
-      const { reviewed_at: _, ...schedule } = structuredClone(old);
+      const { reviewed_at: _, content_hash, ...schedule } = structuredClone(old);
       const s = next(schedule, a);
       if (s === schedule) continue;
-      this.schedules.set(key, { ...s, reviewed_at: at });
+      this.schedules.set(key, { ...s, reviewed_at: at, content_hash });
     }
     return true;
   }

@@ -24,7 +24,7 @@ const DAY_MS = 86_400_000;
 /** Anki's floor on ease. */
 const MINIMUM_EASE_PERCENT = 130;
 /** Ease change per grade in a review, in percentage points. */
-const EASE_DELTA: Readonly<Record<"hard" | "good" | "easy", number>> = { hard: -15, good: 0, easy: 15 };
+const EASE_DELTA: Readonly<Record<Grade, number>> = { again: -20, hard: -15, good: 0, easy: 15 };
 
 /** The attachment a due stake gets: enforced while it is learning or relearning, unaided (an active recall) in review. */
 export function attachmentKind(phase: Phase): "enforced" | "unaided" {
@@ -34,8 +34,8 @@ export function attachmentKind(phase: Phase): "enforced" | "unaided" {
 /** The schedule after `grade`, answered at `at`. */
 export function next(s: Schedule, grade: Grade, settings: SchedulerSettings, at: Date): Schedule {
   if (s.phase === "learning" && (grade === "good" || grade === "easy")) return learn(s, grade, settings, at);
-  if (s.phase === "review" && grade !== "again") return review(s, grade, settings, at);
-  // Lapses and relearning belong to ticket #66; until then they leave the schedule as it is.
+  if (s.phase === "review") return grade === "again" ? lapse(s, settings, at) : review(s, grade, settings, at);
+  if (s.phase === "relearning" && grade === "good") return relearn(s, settings, at);
   return s;
 }
 
@@ -74,4 +74,26 @@ function review(s: Schedule, grade: "hard" | "good" | "easy", settings: Schedule
     ease_percent: Math.max(MINIMUM_EASE_PERCENT, s.ease_percent + EASE_DELTA[grade]),
     due_at: new Date(at.getTime() + gap_days * DAY_MS),
   };
+}
+
+/** A stake in review lapsed (graded Again): drop ease, compute the post-relearning gap, and enter relearning. */
+function lapse(s: Schedule, settings: SchedulerSettings, at: Date): Schedule {
+  const gap_days = Math.max(Math.round(s.gap_days * (settings.new_interval_percent / 100)), settings.minimum_interval_days, 1);
+  const ease_percent = Math.max(MINIMUM_EASE_PERCENT, s.ease_percent + EASE_DELTA.again);
+  const lapses = s.lapses + 1;
+  const steps = settings.relearning_steps_minutes;
+  if (steps.length === 0) {
+    return { ...s, phase: "review", step_index: 0, gap_days, ease_percent, lapses, due_at: new Date(at.getTime() + gap_days * DAY_MS) };
+  }
+  return { ...s, phase: "relearning", step_index: 0, gap_days, ease_percent, lapses, due_at: new Date(at.getTime() + steps[0]! * MINUTE_MS) };
+}
+
+/** A stake on its relearning steps: advance to the next step, or return to review with the lapsed gap. */
+function relearn(s: Schedule, settings: SchedulerSettings, at: Date): Schedule {
+  const steps = settings.relearning_steps_minutes;
+  const i = Math.min(s.step_index, steps.length - 1);
+  if (i + 1 < steps.length) {
+    return { ...s, step_index: i + 1, due_at: new Date(at.getTime() + steps[i + 1]! * MINUTE_MS) };
+  }
+  return { ...s, phase: "review", step_index: 0, due_at: new Date(at.getTime() + s.gap_days * DAY_MS) };
 }
