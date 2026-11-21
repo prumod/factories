@@ -6,7 +6,7 @@ import { describe, expect, test, vi } from "vitest";
 import * as config from "../src/config.js";
 import { PgDb, type Run, type Step } from "../src/db.js";
 import { build } from "../src/records.js";
-import { doGrade, doImplement, doOpenPr, doPlan, doTriage, doVerify, execute } from "../src/steps.js";
+import { doGrade, doImplement, doOpenPr, doPlan, doTriage, doVerify, execute, Superseded } from "../src/steps.js";
 import type { AgentCall } from "./fakes.js";
 import { copyDefinition, read, ROOT, validate, write } from "./helpers.js";
 import { GH_TOKEN, implementResult, moveRun, PLAN_OK, stepFor, usePostgres, world, type Dict, type World } from "./step-harness.js";
@@ -14,11 +14,15 @@ import { GH_TOKEN, implementResult, moveRun, PLAN_OK, stepFor, usePostgres, worl
 // These tests run several IMPLEMENT steps, each with real git work.
 vi.setConfig({ testTimeout: 30_000 });
 
-/** A definition copy with the given files under stakes/. */
-function withStakes(files: Record<string, string>): string {
+/** A definition copy with the given files under stakes/ and optional `scheduler` overrides in factory.yaml. */
+function withStakes(files: Record<string, string>, scheduler?: Dict): string {
   const d = copyDefinition();
   mkdirSync(join(d, "stakes"));
   for (const [name, text] of Object.entries(files)) write(join(d, "stakes", name), text);
+  if (scheduler) {
+    const f = join(d, "factory.yaml");
+    write(f, `${read(f)}\nscheduler:\n${Object.entries(scheduler).map(([k, v]) => `  ${k}: ${JSON.stringify(v)}`).join("\n")}\n`);
+  }
   return d;
 }
 
@@ -89,7 +93,7 @@ interface Staked {
   w: World;
   dir: string;
   /** A run of the same factory that has just entered IMPLEMENT. */
-  newRun(id: string): Promise<Run>;
+  newRun(id: string, ticket?: Dict): Promise<Run>;
   /** The run goes back to IMPLEMENT for a fix attempt. */
   fixAttempt(id: string): Promise<void>;
   /** The next try of the run's current step. */
@@ -106,15 +110,15 @@ function changingAgent(w: World): void {
   w.results.implement = (c) => implementResult(c, (repo) => writeFileSync(join(repo, `src/change-${++n}.js`), "module.exports = 1;\n"));
 }
 
-async function inMemory(files: Record<string, string>): Promise<Staked> {
+async function inMemory(files: Record<string, string>, scheduler?: Dict): Promise<Staked> {
   const w = await world("IMPLEMENT", { plan: PLAN_OK });
-  const dir = withStakes(files);
+  const dir = withStakes(files, scheduler);
   w.ctx.cfg = config.load(dir);
   changingAgent(w);
   return {
     w,
     dir,
-    newRun: async (id) => w.mem.addRun({ id, ticket: w.run.ticket, state: "IMPLEMENT", plan: PLAN_OK }),
+    newRun: async (id, ticket = w.run.ticket) => w.mem.addRun({ id, ticket, state: "IMPLEMENT", plan: PLAN_OK }),
     fixAttempt: async (id) => {
       const r = w.mem.runs.get(id)!;
       Object.assign(r, { state_seq: r.state_seq + 1, fix_attempts: r.fix_attempts + 1, feedback: { source: "implement", reason: "again" } });
@@ -139,8 +143,8 @@ const { dbTest, freshDb } = usePostgres("stakes.test.ts");
 /** The same moves on a real database, through the calls the engine makes. */
 function onPostgres(w: World, db: PgDb, dir: string): Staked {
   w.ctx.db = db;
-  const newRun = async (id: string) => {
-    await db.createRun(id, w.run.factory, w.run.ticket, "v", w.run.automation!);
+  const newRun = async (id: string, ticket = w.run.ticket) => {
+    await db.createRun(id, w.run.factory, ticket, "v", w.run.automation!);
     await db.transition(id, "IMPLEMENT", "plan ready", 1, { plan: PLAN_OK });
     return (await db.getRun(id))!;
   };
@@ -168,9 +172,9 @@ function onPostgres(w: World, db: PgDb, dir: string): Staked {
   };
 }
 
-async function inPostgres(files: Record<string, string>): Promise<Staked & { url: string }> {
+async function inPostgres(files: Record<string, string>, scheduler?: Dict): Promise<Staked & { url: string }> {
   const w = await world("IMPLEMENT", { plan: PLAN_OK });
-  const dir = withStakes(files);
+  const dir = withStakes(files, scheduler);
   w.ctx.cfg = config.load(dir);
   changingAgent(w);
   const { db, url } = await freshDb();
@@ -195,7 +199,7 @@ function editStakes(s: Staked, files: Record<string, string>): void {
   s.w.ctx.cfg = config.load(s.dir);
 }
 
-const STORES: [string, typeof test.skip, (files: Record<string, string>) => Promise<Staked>][] = [
+const STORES: [string, typeof test.skip, (files: Record<string, string>, scheduler?: Dict) => Promise<Staked>][] = [
   ["in memory", test, inMemory],
   ["Postgres", dbTest, inPostgres],
 ];
@@ -458,13 +462,14 @@ async function gradedWithLapse(start: (files: Record<string, string>) => Promise
 }
 
 /** Open the PR for the run's head; returns its body. */
-async function openPr(s: Staked): Promise<string> {
+async function openPr(s: Staked, id = "run-1"): Promise<string> {
   const { db } = s.w.ctx;
-  const head = (await db.getRun("run-1"))!.head_sha!;
-  await db.updateRun("run-1", { verdict: { verdict: "pass", commit_sha: head, model: "m", tamper_check: "clean", summary: "ok", checks: [] } });
-  await db.transition("run-1", "OPEN_PR", "graded");
-  await doOpenPr(s.w.ctx, (await db.getRun("run-1"))!, await s.step("run-1"));
-  return s.w.gh.pulls[0]!.body;
+  const head = (await db.getRun(id))!.head_sha!;
+  await db.updateRun(id, { verdict: { verdict: "pass", commit_sha: head, model: "m", tamper_check: "clean", summary: "ok", checks: [] } });
+  await db.transition(id, "OPEN_PR", "graded");
+  await doOpenPr(s.w.ctx, (await db.getRun(id))!, await s.step(id));
+  const pr = (await db.getRun(id))!.pr!;
+  return s.w.gh.pulls.find((p) => p.number === pr.number)!.body;
 }
 
 describe.each(STORES)("stakes: after the grades (%s)", (_store, storeTest, start) => {
@@ -510,6 +515,303 @@ describe.each(STORES)("stakes: after the grades (%s)", (_store, storeTest, start
   });
 });
 
+const MINUTE_MS = 60_000;
+
+/** Enter IMPLEMENT on the run (creating it if it is not run-1): its attachment kinds and whether RULE is in its prompt. */
+async function nextRun(s: Staked, id: string): Promise<{ kinds: string[]; ruleInPrompt: boolean }> {
+  if (id !== "run-1") await s.newRun(id);
+  const prompt = await implemented(s, id);
+  return { kinds: (await attachmentsOf(s, id)).map((a) => a.kind), ruleInPrompt: prompt.includes(RULE) };
+}
+
+/** Take the stake enforced and finish OPEN_PR; returns the clock time when OPEN_PR finished. */
+async function memorized(s: Staked, id: string): Promise<number> {
+  expect(await nextRun(s, id)).toEqual({ kinds: ["enforced"], ruleInPrompt: true });
+  await openPr(s, id);
+  return s.w.clock.now();
+}
+
+/** Graduate a single stake through its configured learning steps; returns when the graduating OPEN_PR finished. */
+async function graduate(s: Staked): Promise<number> {
+  const steps = s.w.ctx.cfg.scheduler.learning_steps_minutes;
+  let at = await memorized(s, "run-1");
+  for (let i = 1; i < steps.length; i++) {
+    s.w.clock.t = at + steps[i]! * MINUTE_MS;
+    at = await memorized(s, `learn-${i}`);
+  }
+  return at;
+}
+
+/** Take the stake unaided, grade it, and finish OPEN_PR; returns the clock time when OPEN_PR finished. */
+async function recalled(s: Staked, id: string, answer: "hard" | "good" | "easy"): Promise<number> {
+  expect(await nextRun(s, id)).toEqual({ kinds: ["unaided"], ruleInPrompt: false });
+  s.w.results.grade = graderSays(good("no-any", { grade: answer }));
+  await grade(s, id);
+  await openPr(s, id);
+  return s.w.clock.now();
+}
+
+/** Assert the stake stays in its gap until `fromMs + days`, then comes back unaided and finishes OPEN_PR with `answer`. */
+async function dueAfter(s: Staked, fromMs: number, days: number, id: string, answer: "hard" | "good" | "easy"): Promise<number> {
+  s.w.clock.t = fromMs + days * DAY_MS - 1;
+  expect(await nextRun(s, `${id}-early`)).toEqual({ kinds: [], ruleInPrompt: false });
+  s.w.clock.t = fromMs + days * DAY_MS;
+  return recalled(s, id, answer);
+}
+
+describe.each(STORES)("stakes: the gap (%s)", (_store, storeTest, start) => {
+  storeTest("a new stake stays enforced through its learning steps, then waits out the graduating interval and comes back unaided", async () => {
+    const s = await start({ "no-any.md": NEW_STAKE });
+    // Anki's defaults: learning steps 1 and 10 minutes, graduating interval 1 day.
+    const first = await memorized(s, "run-1");
+    s.w.clock.t = first + 10 * MINUTE_MS - 1;
+    expect(await nextRun(s, "run-2")).toEqual({ kinds: [], ruleInPrompt: false });
+
+    s.w.clock.t = first + 10 * MINUTE_MS;
+    const graduated = await memorized(s, "run-3");
+
+    s.w.clock.t = graduated + DAY_MS - 1;
+    expect(await nextRun(s, "run-4")).toEqual({ kinds: [], ruleInPrompt: false });
+
+    s.w.clock.t = graduated + DAY_MS;
+    expect(await nextRun(s, "run-5")).toEqual({ kinds: ["unaided"], ruleInPrompt: false });
+  });
+
+  storeTest("Good and Hard grow the gap and Hard lowers ease by 15 points", async () => {
+    // Default ease 250%: 1d -> Good 3d -> Good 8d -> Hard 10d (ease 235%) -> Good 24d (not 25d).
+    const s = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1] });
+    let at = await graduate(s);
+    at = await dueAfter(s, at, 1, "rev-1", "good");
+    at = await dueAfter(s, at, 3, "rev-2", "good");
+    at = await dueAfter(s, at, 8, "rev-3", "hard");
+    at = await dueAfter(s, at, 10, "rev-4", "good");
+    await dueAfter(s, at, 24, "rev-5", "good");
+  });
+
+  storeTest("Hard at 1 day floors at 2 days, and Easy grows by the easy bonus and raises ease by 15 points", async () => {
+    // Hard from 1d: round(1 * 1.2) = 1, floored at current + 1 = 2d.
+    const h = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1] });
+    let hat = await graduate(h);
+    hat = await dueAfter(h, hat, 1, "hard-1", "hard");
+    await dueAfter(h, hat, 2, "hard-2", "good");
+
+    // Easy from 1d: round(1 * 2.5 * 1.3) = 3, floored at good + 1 = 4d, ease 265% -> Good 11d -> Easy 38d.
+    const e = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1] });
+    let eat = await graduate(e);
+    eat = await dueAfter(e, eat, 1, "easy-1", "easy");
+    eat = await dueAfter(e, eat, 4, "easy-2", "good");
+    eat = await dueAfter(e, eat, 11, "easy-3", "easy");
+    await dueAfter(e, eat, 38, "easy-4", "good");
+  });
+
+  storeTest("ease stops dropping at the 130% floor", async () => {
+    // Starting 140% on 20d -> Hard 24d (130%) -> Hard 29d (stays 130%, not 115%) -> Good 38d (not 36d).
+    const s = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1], graduating_interval_days: 20, starting_ease_percent: 140 });
+    let at = await graduate(s);
+    at = await dueAfter(s, at, 20, "floor-1", "hard");
+    at = await dueAfter(s, at, 24, "floor-2", "hard");
+    at = await dueAfter(s, at, 29, "floor-3", "good");
+    await dueAfter(s, at, 38, "floor-4", "good");
+  });
+
+  storeTest("an idle factory waits for the next run, and overdue reviews widen Good and Easy (not Hard) by Anki's arithmetic", async () => {
+    const s = await start(
+      { "a-hard.md": NEW_STAKE, "b-good.md": NEW_STAKE, "c-easy.md": NEW_STAKE },
+      { learning_steps_minutes: [1], graduating_interval_days: 4 },
+    );
+    await implemented(s, "run-1");
+    await openPr(s, "run-1");
+    const graduated = s.w.clock.now();
+
+    // Factory stays idle 10 days past the 4-day gap (14 days total); all three wait in the queue for the next run.
+    s.w.clock.t = graduated + 14 * DAY_MS;
+    await s.newRun("overdue");
+    expect(await implemented(s, "overdue")).not.toContain(RULE);
+    expect((await attachmentsOf(s, "overdue")).map((a) => [a.stake, a.kind])).toEqual([
+      ["a-hard", "unaided"],
+      ["b-good", "unaided"],
+      ["c-easy", "unaided"],
+    ]);
+    s.w.results.grade = graderSays(good("a-hard", { grade: "hard" }), good("b-good", { grade: "good" }), good("c-easy", { grade: "easy" }));
+    await grade(s, "overdue");
+    await openPr(s, "overdue");
+    const at = s.w.clock.now();
+
+    // With gap 4d, ease 250%, 10 days late: Hard = round(4 * 1.2) = 5d; Good = round((4 + 5) * 2.5) = 23d; Easy = round((4 + 10) * 2.5 * 1.3) = 46d.
+    const dueAt = async (id: string, ms: number) => {
+      s.w.clock.t = ms;
+      await s.newRun(id);
+      await implemented(s, id);
+      return (await attachmentsOf(s, id)).map((a) => a.stake);
+    };
+    expect(await dueAt("p-1", at + 5 * DAY_MS - 1)).toEqual([]);
+    expect(await dueAt("p-2", at + 5 * DAY_MS)).toEqual(["a-hard"]);
+    expect(await dueAt("p-3", at + 23 * DAY_MS - 1)).toEqual(["a-hard"]);
+    expect(await dueAt("p-4", at + 23 * DAY_MS)).toEqual(["a-hard", "b-good"]);
+    expect(await dueAt("p-5", at + 46 * DAY_MS - 1)).toEqual(["a-hard", "b-good"]);
+    expect(await dueAt("p-6", at + 46 * DAY_MS)).toEqual(["a-hard", "b-good", "c-easy"]);
+  });
+
+  storeTest("scheduler settings (hard interval, easy bonus, interval modifier) govern the gaps", async () => {
+    const s = await start(
+      { "a-hard.md": NEW_STAKE, "b-good.md": NEW_STAKE, "c-easy.md": NEW_STAKE },
+      { learning_steps_minutes: [1], graduating_interval_days: 10, hard_interval_percent: 100, easy_bonus_percent: 150, interval_modifier_percent: 80 },
+    );
+    await implemented(s, "run-1");
+    await openPr(s, "run-1");
+    s.w.clock.t += 10 * DAY_MS;
+
+    await s.newRun("rev");
+    await implemented(s, "rev");
+    s.w.results.grade = graderSays(good("a-hard", { grade: "hard" }), good("b-good", { grade: "good" }), good("c-easy", { grade: "easy" }));
+    await grade(s, "rev");
+    await openPr(s, "rev");
+    const at = s.w.clock.now();
+
+    // hardFactor=1.0 -> no current+1 floor: Hard = round(10 * 1.0 * 0.8) = 8d; Good = round(10 * 2.5 * 0.8) = 20d; Easy = round(10 * 2.5 * 1.5 * 0.8) = 30d.
+    const dueAt = async (id: string, ms: number) => {
+      s.w.clock.t = ms;
+      await s.newRun(id);
+      await implemented(s, id);
+      return (await attachmentsOf(s, id)).map((a) => a.stake);
+    };
+    expect(await dueAt("m-1", at + 8 * DAY_MS - 1)).toEqual([]);
+    expect(await dueAt("m-2", at + 8 * DAY_MS)).toEqual(["a-hard"]);
+    expect(await dueAt("m-3", at + 20 * DAY_MS - 1)).toEqual(["a-hard"]);
+    expect(await dueAt("m-4", at + 20 * DAY_MS)).toEqual(["a-hard", "b-good"]);
+    expect(await dueAt("m-5", at + 30 * DAY_MS - 1)).toEqual(["a-hard", "b-good"]);
+    expect(await dueAt("m-6", at + 30 * DAY_MS)).toEqual(["a-hard", "b-good", "c-easy"]);
+  });
+
+  storeTest("one run carries enforced and unaided stakes at once, prompts only the enforced rule, and advances both at OPEN_PR", async () => {
+    const secondRule = "Document every exported function.";
+    const s = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1, 10] });
+    const graduated = await graduate(s);
+    editStakes(s, { "docs.md": `---\ncheck: Every exported function has a doc comment.\nsuspended: false\n---\n${secondRule}\n` });
+
+    s.w.clock.t = graduated + DAY_MS;
+    await s.newRun("mixed");
+    const prompt = await implemented(s, "mixed");
+    expect(prompt).toContain(secondRule);
+    expect(prompt).not.toContain(RULE);
+    expect((await attachmentsOf(s, "mixed")).map((a) => [a.stake, a.kind])).toEqual([
+      ["docs", "enforced"],
+      ["no-any", "unaided"],
+    ]);
+
+    s.w.results.grade = graderSays(good("no-any", { grade: "good" }));
+    await grade(s, "mixed");
+    await openPr(s, "mixed");
+    const at = s.w.clock.now();
+
+    // `docs` waits its 10-minute learning step; `no-any` waits its 3-day review gap.
+    s.w.clock.t = at + 10 * MINUTE_MS - 1;
+    await s.newRun("p-1");
+    await implemented(s, "p-1");
+    expect(await attachmentsOf(s, "p-1")).toEqual([]);
+    s.w.clock.t = at + 10 * MINUTE_MS;
+    await s.newRun("p-2");
+    await implemented(s, "p-2");
+    expect((await attachmentsOf(s, "p-2")).map((a) => [a.stake, a.kind])).toEqual([["docs", "enforced"]]);
+    s.w.clock.t = at + 3 * DAY_MS - 1;
+    await s.newRun("p-3");
+    await implemented(s, "p-3");
+    expect((await attachmentsOf(s, "p-3")).map((a) => [a.stake, a.kind])).toEqual([["docs", "enforced"]]);
+    s.w.clock.t = at + 3 * DAY_MS;
+    await s.newRun("p-4");
+    await implemented(s, "p-4");
+    expect((await attachmentsOf(s, "p-4")).map((a) => [a.stake, a.kind])).toEqual([
+      ["docs", "enforced"],
+      ["no-any", "unaided"],
+    ]);
+  });
+
+  storeTest("an escalated or rejected run does not move the schedule, even after GRADE", async () => {
+    const s = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1] });
+    const graduated = await graduate(s);
+
+    s.w.clock.t = graduated + DAY_MS;
+    expect(await nextRun(s, "esc")).toEqual({ kinds: ["unaided"], ruleInPrompt: false });
+    s.w.results.grade = graderSays(good("no-any", { grade: "easy" }));
+    await grade(s, "esc");
+    await s.w.ctx.db.transition("esc", "ESCALATED", "stopped");
+
+    // Still due at once on the next run: the schedule never moved.
+    expect(await nextRun(s, "after-esc")).toEqual({ kinds: ["unaided"], ruleInPrompt: false });
+    s.w.results.grade = graderSays(good("no-any", { grade: "good" }));
+    await grade(s, "after-esc");
+    await s.w.ctx.db.transition("after-esc", "REJECTED", "closed");
+
+    expect(await nextRun(s, "after-rej")).toEqual({ kinds: ["unaided"], ruleInPrompt: false });
+  });
+
+  storeTest("CI failure on OPEN_PR does not move the schedule; a fix attempt's new grade moves it when CI passes", async () => {
+    const s = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1] });
+    const graduated = await graduate(s);
+
+    s.w.clock.t = graduated + DAY_MS;
+    expect(await nextRun(s, "ci-run")).toEqual({ kinds: ["unaided"], ruleInPrompt: false });
+    s.w.results.grade = graderSays(good("no-any", { grade: "easy" }));
+    await grade(s, "ci-run");
+
+    // First OPEN_PR hits CI failure: schedule must stay untouched.
+    s.w.gh.workflowRuns = async () => [{ name: "ci", status: "completed", conclusion: "failure", html_url: "https://ci.example.test/fail" }];
+    await openPr(s, "ci-run");
+
+    // Fix attempt drops old grades, re-grades as Hard (2d, not Easy's 4d), then CI passes.
+    await s.fixAttemptAfterCi("ci-run");
+    await implemented(s, "ci-run");
+    s.w.results.grade = graderSays(good("no-any", { grade: "hard" }));
+    await grade(s, "ci-run");
+    s.w.gh.workflowRuns = async () => [{ name: "ci", status: "completed", conclusion: "success", html_url: "https://ci.example.test/ok" }];
+    await openPr(s, "ci-run");
+    const at = s.w.clock.now();
+
+    await dueAfter(s, at, 2, "after-ci", "good");
+  });
+
+  storeTest("retrying OPEN_PR and concurrent runs do not double-advance a stake's schedule", async () => {
+    const s = await start({ "no-any.md": NEW_STAKE });
+    // Two runs for separate issues enter IMPLEMENT concurrently while the stake is at learning step 0.
+    expect(await nextRun(s, "run-1")).toEqual({ kinds: ["enforced"], ruleInPrompt: true });
+    s.w.gh.issue(8, { title: "Second feature", labels: s.w.run.ticket.labels });
+    const ticket8 = (await s.w.ctx.intake.get(`${s.w.ctx.cfg.targetRepo}#8`)) as unknown as Dict;
+    await s.newRun("concurrent", ticket8);
+    expect(await implemented(s, "concurrent")).toContain(RULE);
+    expect((await attachmentsOf(s, "concurrent")).map((a) => a.kind)).toEqual(["enforced"]);
+
+    // run-1 finishes OPEN_PR (moves stake to step 1, due in 10m), then retries OPEN_PR on the same state_seq.
+    await openPr(s, "run-1");
+    const first = s.w.clock.now();
+    await doOpenPr(s.w.ctx, (await s.w.ctx.db.getRun("run-1"))!, await s.step("run-1", 2));
+    // concurrent run also finishes OPEN_PR after run-1 already moved the stake.
+    await openPr(s, "concurrent");
+
+    // At +10m, the stake is still at step 1 (enforced), not graduated to review.
+    s.w.clock.t = first + 10 * MINUTE_MS;
+    expect(await nextRun(s, "after")).toEqual({ kinds: ["enforced"], ruleInPrompt: true });
+  });
+
+  storeTest("a run that leaves OPEN_PR while waiting for CI throws Superseded and does not move the schedule", async () => {
+    const s = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1] });
+    expect(await nextRun(s, "run-1")).toEqual({ kinds: ["enforced"], ruleInPrompt: true });
+    const { db } = s.w.ctx;
+    const head = (await db.getRun("run-1"))!.head_sha!;
+    await db.updateRun("run-1", { verdict: { verdict: "pass", commit_sha: head, model: "m", tamper_check: "clean", summary: "ok", checks: [] } });
+    await db.transition("run-1", "OPEN_PR", "verified");
+    const run = (await db.getRun("run-1"))!;
+    const step = await s.step("run-1");
+    s.w.gh.workflowRuns = async () => {
+      await db.transition("run-1", "ESCALATED", "timed out");
+      return [{ name: "ci", status: "completed", conclusion: "success", html_url: "https://ci.example.test/ok" }];
+    };
+    await expect(doOpenPr(s.w.ctx, run, step)).rejects.toBeInstanceOf(Superseded);
+
+    // Still enforced on the next run: never graduated.
+    expect(await nextRun(s, "after")).toEqual({ kinds: ["enforced"], ruleInPrompt: true });
+  });
+});
+
 describe("stakes: the run record", () => {
   dbTest("holds each grade and matches its schema", async () => {
     const s = await gradedWithLapse(inPostgres);
@@ -525,18 +827,23 @@ describe("stakes: the run record", () => {
 
 describe("stakes: the schedule survives a restart", () => {
   dbTest("after a restart, a run's attachments stand and a stake still waits out its stored due time", async () => {
-    const s = await inPostgres({ "no-any.md": NEW_STAKE });
-    await implement(s, "run-1");
-    const dueMs = s.w.clock.now() + 5 * DAY_MS;
-    // No grade can move a schedule yet (ticket #65), so the test stores a due time as a graded stake would have one.
-    await (s.w.ctx.db as PgDb).q("UPDATE stake_schedules SET due_at = $1 WHERE stake = 'no-any'", new Date(dueMs));
+    const s = await inPostgres({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1] });
+    const graduated = await graduate(s);
+    s.w.clock.t = graduated + DAY_MS;
+    const reviewed = await recalled(s, "rev-1", "good");
+    const dueMs = reviewed + 3 * DAY_MS;
+    // Start a run in flight before the restart so its attachments (none while in the gap) must stand across it.
+    s.w.clock.t = dueMs - 1;
+    await s.newRun("in-flight");
+    expect(await implement(s, "in-flight")).not.toContain(RULE);
 
     const after = new PgDb({ connectionString: s.url });
     try {
       await after.migrate();
       const r = onPostgres(s.w, after, s.dir);
-      await r.fixAttempt("run-1");
-      expect(await implement(r, "run-1")).toContain(RULE);
+      await r.fixAttempt("in-flight");
+      expect(await implement(r, "in-flight")).not.toContain(RULE);
+      expect(await attachmentsOf(r, "in-flight")).toEqual([]);
 
       await r.newRun("run-2");
       expect(await implement(r, "run-2")).not.toContain(RULE);
@@ -544,7 +851,8 @@ describe("stakes: the schedule survives a restart", () => {
 
       s.w.clock.t = dueMs;
       await r.newRun("run-3");
-      expect(await implement(r, "run-3")).toContain(RULE);
+      expect(await implement(r, "run-3")).not.toContain(RULE);
+      expect(await attachmentsOf(r, "run-3")).toEqual([{ run_id: "run-3", stake: "no-any", kind: "unaided" }]);
     } finally {
       await after.close();
     }

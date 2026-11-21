@@ -12,6 +12,7 @@ import type { GitHubApi, Params } from "../src/adapters/github.js";
 import { markerKey } from "../src/adapters/intake.js";
 import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo } from "../src/ctx.js";
 import type { Db, Effect, Run, RunFields, RunState, StakeAttachment, StakeGrade, Step, StepFields } from "../src/db.js";
+import { attachmentKind, type Schedule } from "../src/schedule.js";
 import type { Stake } from "../src/stakes.js";
 
 type Dict = Record<string, any>;
@@ -411,20 +412,38 @@ export class MemDb implements Partial<Db> {
     return [...this.effects.values()].filter((e) => e.run_id === runId && (kind === null || e.kind === kind));
   }
 
-  /** Due time by "factory/stake". */
-  schedules = new Map<string, Date>();
+  /** Schedule by "factory/stake". */
+  schedules = new Map<string, Schedule & { reviewed_at: Date | null }>();
   stakesAttached = new Set<string>();
+  stakesScheduled = new Set<string>();
   attachments: StakeAttachment[] = [];
-  async attachStakes(run: Pick<Run, "id" | "factory">, stakes: Pick<Stake, "name" | "rule" | "check">[], _ease: number, at: Date): Promise<StakeAttachment[]> {
+  async attachStakes(run: Pick<Run, "id" | "factory">, stakes: Pick<Stake, "name" | "rule" | "check">[], ease: number, at: Date): Promise<StakeAttachment[]> {
     if (this.stakesAttached.has(run.id)) return this.attachmentsForRun(run.id);
     this.stakesAttached.add(run.id);
     for (const s of stakes) {
       const key = `${run.factory}/${s.name}`;
-      if (!this.schedules.has(key)) this.schedules.set(key, at);
-      if (this.schedules.get(key)! > at) continue;
-      this.attachments.push({ run_id: run.id, stake: s.name, kind: "enforced", rule: s.rule, stake_check: s.check, grade: null, violation_count: null, cited_lines: null, reason: null, attached_at: at });
+      if (!this.schedules.has(key)) this.schedules.set(key, { phase: "learning", step_index: 0, gap_days: 0, ease_percent: ease, lapses: 0, due_at: at, reviewed_at: null });
+      const schedule = this.schedules.get(key)!;
+      if (schedule.due_at > at) continue;
+      this.attachments.push({ run_id: run.id, stake: s.name, kind: attachmentKind(schedule.phase), rule: s.rule, stake_check: s.check, grade: null, violation_count: null, cited_lines: null, reason: null, attached_at: at });
     }
     return this.attachmentsForRun(run.id);
+  }
+  async scheduleStakes(run: Pick<Run, "id" | "state_seq">, at: Date, next: (schedule: Schedule, attachment: StakeAttachment) => Schedule): Promise<boolean> {
+    const r = this.runs.get(run.id)!;
+    if (r.state !== "OPEN_PR" || r.state_seq !== run.state_seq) return false;
+    if (this.stakesScheduled.has(run.id)) return true;
+    this.stakesScheduled.add(run.id);
+    for (const a of await this.attachmentsForRun(run.id)) {
+      const key = `${r.factory}/${a.stake}`;
+      const old = this.schedules.get(key);
+      if (old === undefined || (old.reviewed_at !== null && old.reviewed_at >= a.attached_at)) continue;
+      const { reviewed_at: _, ...schedule } = structuredClone(old);
+      const s = next(schedule, a);
+      if (s === schedule) continue;
+      this.schedules.set(key, { ...s, reviewed_at: at });
+    }
+    return true;
   }
   async attachmentsForRun(runId: string): Promise<StakeAttachment[]> {
     return this.attachments.filter((a) => a.run_id === runId).sort((a, b) => (a.stake < b.stake ? -1 : 1)).map((a) => structuredClone(a));

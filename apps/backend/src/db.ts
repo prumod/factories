@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import pg from "pg";
 
+import { attachmentKind, type Phase, type Schedule } from "./schedule.js";
 import type { Stake, StakeCheck } from "./stakes.js";
 
 export const SCHEMA = `
@@ -27,6 +28,7 @@ CREATE TABLE IF NOT EXISTS runs (
   automation TEXT,
   waiting_since TIMESTAMPTZ,
   stakes_attached_at TIMESTAMPTZ,
+  stakes_scheduled_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -94,6 +96,7 @@ CREATE TABLE IF NOT EXISTS stake_schedules (
   ease_percent DOUBLE PRECISION NOT NULL,
   lapses INTEGER NOT NULL DEFAULT 0,
   due_at TIMESTAMPTZ NOT NULL,
+  reviewed_at TIMESTAMPTZ,
   PRIMARY KEY (factory, stake)
 );
 -- One row per stake attached to a run. The rule and check are the file's text when the run took the stake.
@@ -111,6 +114,10 @@ CREATE TABLE IF NOT EXISTS stake_attachments (
   PRIMARY KEY (run_id, stake)
 );
 ALTER TABLE stake_attachments ADD COLUMN IF NOT EXISTS cited_lines JSONB;
+-- When the run moved the schedules of the stakes it carried: once, when its PR finished.
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS stakes_scheduled_at TIMESTAMPTZ;
+-- When a run last moved the stake's schedule. A run that took the stake before then does not move it again.
+ALTER TABLE stake_schedules ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;
 `;
 
 export const RUN_JSON: readonly string[] = ["ticket", "plan", "verdict", "verdict_history", "feedback", "pr"];
@@ -250,14 +257,21 @@ export interface Db {
   recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void>;
   effectsForRun(runId: string, kind?: string | null): Promise<Effect[]>;
   /**
-   * The first call for a run starts a schedule for each new stake and attaches every given stake that is due at `at`.
-   * Later calls for the run change nothing. Returns the run's attachments.
+   * The first call for a run starts a schedule for each new stake and attaches every given stake that is due at `at`:
+   * enforced while the stake is learning or relearning, unaided in review. Later calls for the run change nothing.
+   * Returns the run's attachments.
    */
   attachStakes(run: Pick<Run, "id" | "factory">, stakes: Pick<Stake, "name" | "rule" | "check">[], startingEasePercent: number, at: Date): Promise<StakeAttachment[]>;
   /** The run's attachments, by stake name. */
   attachmentsForRun(runId: string): Promise<StakeAttachment[]>;
   /** Store the grades on the run's attachments, if the run is still in this GRADE state. False when it has moved on, and nothing is stored. */
   recordGrades(run: Pick<Run, "id" | "state_seq">, grades: StakeGrade[]): Promise<boolean>;
+  /**
+   * Move the schedule of each stake the run carries to `next(schedule, attachment)`, at `at`, if the run is still in
+   * this OPEN_PR state. A run moves schedules once: later calls change nothing. A stake whose schedule another run
+   * moved after this run took it keeps its schedule. False when the run has moved on, and nothing changes.
+   */
+  scheduleStakes(run: Pick<Run, "id" | "state_seq">, at: Date, next: (schedule: Schedule, attachment: StakeAttachment) => Schedule): Promise<boolean>;
   /** The engine is running at `at`. A gap of more than `gapS` seconds since the last heartbeat is stored as downtime. */
   heartbeat(at: Date, gapS: number): Promise<void>;
   /** Seconds of stored downtime between `from` and `to`. */
@@ -506,16 +520,16 @@ export class PgDb implements Db {
            ON CONFLICT DO NOTHING`,
           [run.factory, names, startingEasePercent, at],
         );
-        const due = await c.query<{ stake: string }>(
-          "SELECT stake FROM stake_schedules WHERE factory = $1 AND stake = ANY($2::text[]) AND due_at <= $3",
+        const due = await c.query<{ stake: string; phase: Phase }>(
+          "SELECT stake, phase FROM stake_schedules WHERE factory = $1 AND stake = ANY($2::text[]) AND due_at <= $3",
           [run.factory, names, at],
         );
-        const dueNames = new Set(due.rows.map((r) => r.stake));
-        for (const s of stakes.filter((x) => dueNames.has(x.name))) {
+        const duePhases = new Map(due.rows.map((r) => [r.stake, r.phase]));
+        for (const s of stakes.filter((x) => duePhases.has(x.name))) {
           await c.query(
             `INSERT INTO stake_attachments (run_id, stake, kind, rule, stake_check, attached_at)
-             VALUES ($1, $2, 'enforced', $3, $4, $5)`,
-            [run.id, s.name, s.rule, j(s.check), at],
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+            [run.id, s.name, attachmentKind(duePhases.get(s.name)!), s.rule, j(s.check), at],
           );
         }
       }
@@ -549,6 +563,45 @@ export class PgDb implements Db {
       }
       await c.query("COMMIT");
       return current.rowCount === 1;
+    } catch (e) {
+      await c.query("ROLLBACK").catch(() => undefined);
+      throw e;
+    } finally {
+      c.release();
+    }
+  }
+
+  async scheduleStakes(run: Pick<Run, "id" | "state_seq">, at: Date, next: (schedule: Schedule, attachment: StakeAttachment) => Schedule): Promise<boolean> {
+    const c = await this.pool.connect();
+    try {
+      await c.query("BEGIN");
+      const current = await c.query<{ factory: string; stakes_scheduled_at: Date | null }>(
+        "SELECT factory, stakes_scheduled_at FROM runs WHERE id = $1 AND state = 'OPEN_PR' AND state_seq = $2 FOR UPDATE",
+        [run.id, run.state_seq],
+      );
+      const row = current.rows[0];
+      if (row !== undefined && row.stakes_scheduled_at === null) {
+        await c.query("UPDATE runs SET stakes_scheduled_at = $2 WHERE id = $1", [run.id, at]);
+        const attachments = await c.query<StakeAttachment>(`SELECT * FROM stake_attachments WHERE run_id = $1 ORDER BY stake COLLATE "C"`, [run.id]);
+        for (const a of attachments.rows) {
+          const found = await c.query<Schedule & { reviewed_at: Date | null }>(
+            "SELECT phase, step_index, gap_days, ease_percent, lapses, due_at, reviewed_at FROM stake_schedules WHERE factory = $1 AND stake = $2 FOR UPDATE",
+            [row.factory, a.stake],
+          );
+          const old = found.rows[0];
+          if (old === undefined || (old.reviewed_at !== null && old.reviewed_at >= a.attached_at)) continue;
+          const { reviewed_at: _, ...schedule } = old;
+          const s = next(schedule, a);
+          if (s === schedule) continue;
+          await c.query(
+            `UPDATE stake_schedules SET phase = $3, step_index = $4, gap_days = $5, ease_percent = $6, lapses = $7, due_at = $8, reviewed_at = $9
+             WHERE factory = $1 AND stake = $2`,
+            [row.factory, a.stake, s.phase, s.step_index, s.gap_days, s.ease_percent, s.lapses, s.due_at, at],
+          );
+        }
+      }
+      await c.query("COMMIT");
+      return row !== undefined;
     } catch (e) {
       await c.query("ROLLBACK").catch(() => undefined);
       throw e;

@@ -14,6 +14,7 @@ import { GitError, issueBranch, PolicyError, Workspace } from "./gitops.js";
 import { getLogger } from "./log.js";
 import { SANDBOX_HOME, SandboxError } from "./opensandbox.js";
 import { redactJson } from "./redact.js";
+import * as schedule from "./schedule.js";
 import { codepointCompare, isDir, isFile } from "./paths.js";
 import * as tamper from "./tamper.js";
 import { TarWriter } from "./tar.js";
@@ -665,7 +666,22 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   await ctx.db.updateRun(run.id, { pr: info });
   await ctx.intake.comment(run.issue_ref, `${run.id}:pr`, ctx.redactor.text(ctx.cfg.emit("pr-opened", { ...run, pr: info }, {})));
   const [ci, detail] = ctx.cfg.waitForChecks ? await waitForChecks(ctx, run.head_sha!) : (["none", []] as [string, Dict[]]);
+  if (ci !== "failure") await scheduleStakes(ctx, run, step);
   return { pr_url: pr.html_url, pr_number: pr.number, ci, ci_detail: detail };
+}
+
+/**
+ * The run's change reached its PR: move the schedule of each stake it carried, once per run. An enforced attachment
+ * passes its learning step as Good; an unaided attachment moves its stake by its grade.
+ */
+async function scheduleStakes(ctx: StepCtx, run: Run, step: Step): Promise<void> {
+  const settings = ctx.cfg.scheduler;
+  const at = new Date(clock(ctx).now());
+  const moved = await ctx.db.scheduleStakes({ id: run.id, state_seq: step.state_seq }, at, (s, a) => {
+    const grade = a.kind === "enforced" ? "good" : a.grade;
+    return grade === null ? s : schedule.next(s, grade, settings, at);
+  });
+  if (!moved) throw new Superseded(`run ${run.id} left OPEN_PR`);
 }
 
 export async function waitForChecks(ctx: StepCtx, sha: string): Promise<[string, Dict[]]> {
