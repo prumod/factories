@@ -210,6 +210,29 @@ describe("an action call's stored result (a card decides once)", () => {
     await Promise.all([store.append("thread-1", reply(DONE)), store.append("thread-1", reply(DECLINED)), store.append("thread-1", reply(CANCELLED))]);
     expect((await storedCall(store)).result).toEqual(DONE);
   });
+
+  dbTest("a save that starts during another save's transaction waits, and reads what that save stored", async () => {
+    const { connect } = await freshDatabase();
+    const db = connect();
+    const store = chatHistory(db, redactor);
+    // The other save, stopped before its commit, holding the thread's lock as appendChatMessage does.
+    const other = await db.pool.connect();
+    await other.query("BEGIN");
+    await other.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["chat:thread-1"]);
+    const { parentId, message } = reply(DONE);
+    await other.query("INSERT INTO chat_messages (thread_id, message_id, parent_id, message) VALUES ($1, $2, $3, $4)", ["thread-1", message.id, parentId, JSON.stringify(message)]);
+
+    // With the lock it waits before it reads. Without it, it reads no row, waits on the insert, then overwrites the done.
+    const declined = store.append("thread-1", reply(DECLINED));
+    await expect
+      .poll(async () => (await db.q<{ n: number }>("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"))[0]!.n)
+      .toBe(1);
+    await other.query("COMMIT");
+    other.release();
+
+    expect(await declined).toBe(false);
+    expect((await storedCall(store)).result).toEqual(DONE);
+  });
 });
 
 describe("redaction (nothing stored holds a token)", () => {

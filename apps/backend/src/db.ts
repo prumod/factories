@@ -221,9 +221,12 @@ export interface Db {
   effect(key: string): Promise<Effect | null>;
   recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void>;
   effectsForRun(runId: string, kind?: string | null): Promise<Effect[]>;
-  /** Store a chat message; one with the same thread and message id is replaced in place (it keeps its position). */
-  /** Store a message as `merge` decides from the thread's stored messages, one save of a thread at a time. */
-  appendChatMessage(threadId: string, item: ChatHistoryItem, merge: ChatMessageMerge): Promise<void>;
+  /**
+   * Store a chat message, one save of a thread at a time; one with the same thread and message id is
+   * replaced in place (it keeps its position). `merge` decides what is stored from the thread's stored
+   * messages; null stores `item` as it is, without reading them.
+   */
+  appendChatMessage(threadId: string, item: ChatHistoryItem, merge: ChatMessageMerge | null): Promise<void>;
   /** A thread's chat messages, in the order they were first appended. */
   chatMessages(threadId: string): Promise<ChatHistoryItem[]>;
   /** The chat session binding of a thread (JSON), or null. */
@@ -499,14 +502,18 @@ export class PgDb implements Db {
 
   // ---- chat ----
 
-  async appendChatMessage(threadId: string, item: ChatHistoryItem, merge: ChatMessageMerge): Promise<void> {
+  async appendChatMessage(threadId: string, item: ChatHistoryItem, merge: ChatMessageMerge | null): Promise<void> {
     const c = await this.pool.connect();
     try {
       await c.query("BEGIN");
       // One save of a thread at a time, also when the message has no row yet: `merge` reads what the last one stored.
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`chat:${threadId}`]);
-      const rows = await this.exec<{ message: ChatHistoryItem["message"] }>(c, "SELECT message FROM chat_messages WHERE thread_id = $1 ORDER BY seq", [threadId]);
-      const { message, rewrite } = merge(rows.map((r) => r.message), item.message);
+      let message: ChatHistoryItem["message"] | null = item.message;
+      let rewrite: ChatHistoryItem["message"][] = [];
+      if (merge) {
+        const rows = await this.exec<{ message: ChatHistoryItem["message"] }>(c, "SELECT message FROM chat_messages WHERE thread_id = $1 ORDER BY seq", [threadId]);
+        ({ message, rewrite } = merge(rows.map((r) => r.message), item.message));
+      }
       for (const m of rewrite) {
         await c.query("UPDATE chat_messages SET message = $3 WHERE thread_id = $1 AND message_id = $2", [threadId, m.id, j(m)]);
       }

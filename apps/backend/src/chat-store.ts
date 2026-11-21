@@ -9,7 +9,7 @@ import type { ChatHistory, ChatHistoryItem } from "@factory/api";
 import { ACTION_TOOLS } from "@factory/api/chat";
 
 import type { TextRedactor } from "./ctx.js";
-import type { Db } from "./db.js";
+import type { ChatMessageMerge, Db } from "./db.js";
 import { isObject } from "./json.js";
 import { redactJson } from "./redact.js";
 
@@ -130,11 +130,17 @@ export function chatHistory(db: Db, redactor: TextRedactor): ChatHistoryStore {
     },
     async append(threadId, item) {
       let refused = false;
-      await db.appendChatMessage(threadId, redacted(item, redactor), (stored, incoming) => {
-        const merge = keepActionResults(stored, incoming);
-        refused = merge.refused;
-        return merge;
-      });
+      const clean = redacted(item, redactor);
+      // keepActionResults changes only action calls: a message without any needs no read of the thread.
+      const merge: ChatMessageMerge | null =
+        actionCalls(clean.message).length === 0
+          ? null
+          : (stored, incoming) => {
+              const merged = keepActionResults(stored, incoming);
+              refused = merged.refused;
+              return merged;
+            };
+      await db.appendChatMessage(threadId, clean, merge);
       return !refused;
     },
   };
