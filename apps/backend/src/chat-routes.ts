@@ -73,7 +73,8 @@ export function chatRoutes(base: string, chat: ChatServices, access: ChatAccess)
     const item = await jsonBody(c);
     if (!isHistoryItem(item)) return badRequest(c, "the body must be {message: {id: string, ...}, parentId: string | null}");
     const { message, parentId, runConfig } = item;
-    await chat.history.append(historyKey(c.var.user.login, id), { message, parentId, ...(runConfig ? { runConfig } : {}) });
+    const kept = await chat.history.append(historyKey(c.var.user.login, id), { message, parentId, ...(runConfig ? { runConfig } : {}) });
+    if (!kept) return c.json({ error: "this message already has a different action result; load the conversation again" }, 409);
     return c.body(null, 204);
   });
 

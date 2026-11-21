@@ -219,12 +219,25 @@ The chat has one conversation per browser: the dashboard keeps its id in the bro
 browser, a private window, or this browser after its site data is cleared starts an empty conversation; the
 earlier one stays in Postgres, but the dashboard has no way to open it again. Tabs of one browser show the
 same conversation: when one tab stores a message or decides an approval card, the others load the conversation
-again, so a card decided in one tab shows decided in the others. A draft in the composer is lost when that
-happens. A tab waits to load while its own reply runs, while a card's Approve request is on its way, and while a
-card holds an edited answer or note; it loads once that ends. Pressing Approve or Reject in a tab that is behind
-changes nothing yet: the tab loads first, keeps the edit, and the card asks the operator to check it and decide
-again. One reply runs at a time: a message sent from another tab meanwhile fails with "Thread already running";
-send it again once the reply ends.
+again, so a card decided in one tab shows decided in the others. A draft in the composer stays. A tab waits to
+load while its own reply runs, while a card's Approve request is on its way, and while a card holds an edited
+answer or note; it loads once that ends. Pressing Approve or Reject in a tab that is behind changes nothing yet:
+the tab loads first, keeps the edit, and the card asks the operator to check it and decide again. One reply runs
+at a time: a message sent from another tab meanwhile fails with "Thread already running"; send it again once the
+reply ends.
+
+Sending a message cancels the cards still waiting, so Send is off while a decision is on its way in any tab and
+while the tab is behind. A tab that an edit keeps behind offers **Load latest**, which keeps the edit and the
+draft. While one tab's Approve is on its way, the other tabs lock that card; a tab that closes gives the card
+back. A card left and reopened during its request shows it deciding and then shows the factory's response. The
+backend keeps an action's stored result: an old copy from another tab cannot replace it, and the factory's `done`
+replaces a stored Reject or cancel.
+
+A full page load or a closed tab during Approve still loses the response. The card can then show waiting although
+the factory acted. Check the run's state on the card before deciding: Reject would record "Nothing changed" even
+though the action ran. A second Approve is refused when the run has moved on. If a tab sends or rejects in the
+moment before it hears of another tab's decision, the model can be told the action did not happen, while the
+stored card shows what the factory did.
 
 The factory redacts the output of the chat's read tools at the source, and what it stores in Postgres (the chat history, the operator's answers and notes).
 It does not redact those session transcripts: they hold the operator's chat messages as typed. This is accepted

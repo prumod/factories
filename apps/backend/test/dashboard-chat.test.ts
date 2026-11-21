@@ -108,6 +108,7 @@ function memoryHistory(): ChatHistoryStore & { keys(): string[] } {
       if (at >= 0) messages[at] = item;
       else messages.push(item);
       threads.set(threadId, messages);
+      return true;
     },
   };
 }
@@ -333,6 +334,13 @@ describe("chat history", () => {
     parentId,
   });
   const get = (path: string, cookie = "", at = base) => fetch(at + path, { headers: cookie ? { Cookie: cookie } : {} });
+
+  test("a save the store refuses answers 409, so the tab loads what is stored", async () => {
+    const refusing = (await startDashboard({ history: { ...memoryHistory(), append: async () => false } })).base;
+    const r = await post("/api/dashboard/chat/history/thread-1", item("m1", "hi"), await signIn("ada", refusing), refusing);
+    expect(r.status).toBe(409);
+    expect(((await r.json()) as { error: string }).error).toContain("different action result");
+  });
 
   test("what the client appends to a thread loads back in order, with its head", async () => {
     const cookie = await signIn();

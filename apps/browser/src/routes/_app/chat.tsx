@@ -6,7 +6,7 @@
 import { AssistantRuntimeProvider, AuiConfig, AuiProvider, Tools, useAui, useAuiState } from "@assistant-ui/react";
 import { useAgUiRuntime } from "@assistant-ui/react-ag-ui";
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { runActions } from "@/components/assistant-ui/run-actions";
 import { Thread } from "@/components/assistant-ui/thread";
@@ -23,16 +23,18 @@ function Chat() {
   // Another tab of this browser stored a message: load the conversation again, as the backend holds it.
   const [loads, setLoads] = useState(0);
   const reload = useCallback(() => setLoads((n) => n + 1), []);
+  // What the operator is typing outlives a load of the conversation.
+  const draft = useRef("");
   return (
     <div className="flex h-full flex-col">
       <PageHeader title="Chat" />
-      <Conversation key={loads} threadId={threadId} history={history} factories={factories} onSavedElsewhere={reload} />
+      <Conversation key={loads} threadId={threadId} history={history} factories={factories} onSavedElsewhere={reload} draft={draft} />
     </div>
   );
 }
 
 /** The conversation as loaded once from the backend, with the model's runtime. */
-function Conversation({ threadId, history, factories, onSavedElsewhere }: { threadId: string; history: ChatHistoryAdapter; factories: readonly string[]; onSavedElsewhere: () => void }) {
+function Conversation({ threadId, history, factories, onSavedElsewhere, draft }: { threadId: string; history: ChatHistoryAdapter; factories: readonly string[]; onSavedElsewhere: () => void; draft: RefObject<string> }) {
   const agent = useMemo(() => chatAgent(threadId), [threadId]);
   const tabs = useMemo(() => chatTabs(history, agent, onSavedElsewhere), [history, agent, onSavedElsewhere]);
   useEffect(() => tabs.start(), [tabs]);
@@ -44,6 +46,7 @@ function Conversation({ threadId, history, factories, onSavedElsewhere }: { thre
       <ChatHistoryContext.Provider value={history}>
         <ChatTabsContext.Provider value={tabs}>
           <FollowRun tabs={tabs} />
+          <KeepDraft draft={draft} />
           <ChatThread factories={factories} />
         </ChatTabsContext.Provider>
       </ChatHistoryContext.Provider>
@@ -55,6 +58,22 @@ function Conversation({ threadId, history, factories, onSavedElsewhere }: { thre
 function FollowRun({ tabs }: { tabs: ChatTabs }) {
   const running = useAuiState((s) => s.thread.isRunning);
   useEffect(() => tabs.setRunning(running), [tabs, running]);
+  return null;
+}
+
+/** Puts the composer's text back after a load of the conversation, and remembers it for the next one. */
+function KeepDraft({ draft }: { draft: RefObject<string> }) {
+  const aui = useAui();
+  const text = useAuiState((s) => s.composer.text);
+  const restored = useRef(false);
+  useEffect(() => {
+    if (restored.current) {
+      draft.current = text;
+      return;
+    }
+    restored.current = true;
+    if (draft.current) aui.composer().setText(draft.current);
+  }, [aui, draft, text]);
   return null;
 }
 

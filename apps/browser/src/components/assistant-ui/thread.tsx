@@ -8,11 +8,12 @@
 import { ActionBarPrimitive, AuiIf, ComposerPrimitive, ErrorPrimitive, MessagePrimitive, ThreadPrimitive, useAui, useAuiState, type AssistantState } from "@assistant-ui/react";
 import { Button } from "@ui-sdk/react/button";
 import { ArrowDown, ArrowUp, Check, Copy, Factory, Inbox, OctagonAlert, Square, Zap, type LucideIcon } from "lucide-react";
-import type { FC } from "react";
+import { useContext, useSyncExternalStore, type FC } from "react";
 
 import { KeptReply } from "@/components/assistant-ui/kept-reply";
 import { MarkdownText } from "@/components/assistant-ui/markdown-text";
 import { ToolCallRow } from "@/components/assistant-ui/tool-call";
+import { ChatTabsContext } from "@/lib/chat";
 import { cn } from "@/lib/utils";
 
 /** No message yet, and none loading: the welcome shows. */
@@ -152,10 +153,22 @@ function ScrollToBottom() {
   );
 }
 
+const noSubscribe = () => () => undefined;
+
+/** What the composer's footer says while a message may not be sent (lib/chat.ts ChatTabs.composer). */
+const COMPOSER_HINT = {
+  deciding: "A decision is on its way. You can send once it is done.",
+  behind: "Another tab changed this conversation. Load it to send.",
+  loading: "Loading what another tab changed…",
+};
+
 function Composer() {
   const running = useAuiState((s) => s.thread.isRunning);
+  const tabs = useContext(ChatTabsContext);
+  const state = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, () => tabs?.composer() ?? "open");
+  const locked = state !== "open";
   return (
-    <ComposerPrimitive.Root className="relative">
+    <ComposerPrimitive.Root onSubmit={(e) => locked && e.preventDefault()} className="relative">
       <div className="flex flex-col rounded-lg border bg-card shadow-lg shadow-black/20 transition-colors focus-within:border-ring/70">
         <ComposerPrimitive.Input
           rows={1}
@@ -165,10 +178,17 @@ function Composer() {
           className="max-h-48 min-h-12 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-sm leading-6 outline-none placeholder:text-muted-foreground/70"
         />
         <div className="flex items-center gap-2 px-2.5 pb-2.5">
-          <p className="mr-auto pl-1 text-xs text-muted-foreground/80">{running ? "The factory is answering…" : "Enter to send, Shift+Enter for a new line"}</p>
+          <p role={locked && !running ? "status" : undefined} className="mr-auto pl-1 text-xs text-muted-foreground/80">
+            {running ? "The factory is answering…" : state !== "open" ? COMPOSER_HINT[state] : "Enter to send, Shift+Enter for a new line"}
+          </p>
+          {state === "behind" && !running && (
+            <Button data-variant="ghost" onClick={() => tabs?.catchUp()} className="h-8 px-2.5 text-xs">
+              Load latest
+            </Button>
+          )}
           <AuiIf condition={(s) => !s.thread.isRunning}>
             <ComposerPrimitive.Send asChild>
-              <Button data-variant="solid" aria-label="Send" title="Send" className="size-8 [&_svg]:size-4">
+              <Button data-variant="solid" aria-label="Send" title="Send" disabled={locked} className="size-8 [&_svg]:size-4">
                 <ArrowUp aria-hidden />
               </Button>
             </ComposerPrimitive.Send>

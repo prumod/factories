@@ -113,6 +113,105 @@ describe("session bindings (the paused approval survives a restart)", () => {
   });
 });
 
+describe("an action call's stored result (a card decides once)", () => {
+  const DONE = { status: "done", run: { id: "r-1", state: "IMPLEMENT", issue: 7, page: "/runs/r-1" } };
+  const DECLINED = { status: "declined" };
+  const CANCELLED = { error: "Tool call cancelled by user" };
+  const reply = (result?: unknown, status: Record<string, unknown> = { type: "requires-action", reason: "tool-calls" }, extra: Record<string, unknown> = {}): ChatHistoryItem => ({
+    parentId: "u1",
+    message: {
+      id: "m1",
+      role: "assistant",
+      createdAt: "2026-11-20T10:00:00.000Z",
+      status,
+      content: [{ type: "tool-call", toolCallId: "t1", toolName: "approve_run", args: { run_id: "r-1" }, ...(result === undefined ? {} : { result }), ...extra }],
+    },
+  });
+  const storedCall = async (store: ReturnType<typeof chatHistory>) => {
+    const { messages } = await store.load("thread-1");
+    return (messages[0]!.message.content as Record<string, unknown>[])[0]!;
+  };
+
+  dbTest("a stale tab's cancel does not replace the factory's outcome, and its sender is told", async () => {
+    const { connect } = await freshDatabase();
+    const store = chatHistory(connect(), redactor);
+    expect(await store.append("thread-1", reply(DONE, { type: "complete", reason: "unknown" }))).toBe(true);
+
+    expect(await store.append("thread-1", reply(CANCELLED, { type: "complete", reason: "unknown" }, { isError: true }))).toBe(false);
+
+    const call = await storedCall(store);
+    expect(call.result).toEqual(DONE);
+    expect(call.isError).toBeUndefined();
+  });
+
+  dbTest("a save without the result keeps it, and the reply stays decided", async () => {
+    const { connect } = await freshDatabase();
+    const store = chatHistory(connect(), redactor);
+    await store.append("thread-1", reply(DONE, { type: "complete", reason: "unknown" }));
+
+    expect(await store.append("thread-1", reply())).toBe(true);
+
+    expect((await storedCall(store)).result).toEqual(DONE);
+    expect((await store.load("thread-1")).messages[0]!.message.status).toEqual({ type: "complete", reason: "unknown" });
+  });
+
+  dbTest("the factory's done replaces a stored Reject or cancel, and nothing replaces a done", async () => {
+    const { connect } = await freshDatabase();
+    const store = chatHistory(connect(), redactor);
+    await store.append("thread-1", reply(DECLINED));
+    expect(await store.append("thread-1", reply(DONE))).toBe(true);
+    expect((await storedCall(store)).result).toEqual(DONE);
+
+    expect(await store.append("thread-1", reply(DECLINED))).toBe(false);
+    expect((await storedCall(store)).result).toEqual(DONE);
+  });
+
+  dbTest("the same result as JSON text is not a different one", async () => {
+    const { connect } = await freshDatabase();
+    const store = chatHistory(connect(), redactor);
+    await store.append("thread-1", reply(DONE));
+    expect(await store.append("thread-1", reply(JSON.stringify(DONE)))).toBe(true);
+  });
+
+  /** The reply that resumes after a decision: a new message holding the same call, as the runtime stores it. */
+  const resumed = (id: string, result: unknown, text: string): ChatHistoryItem => {
+    const { message, parentId } = reply(result, { type: "complete", reason: "unknown" });
+    return { parentId, message: { ...message, id, content: [...(message.content as unknown[]), { type: "text", text }] } };
+  };
+
+  dbTest("a stale tab's resumed reply, under a new id, is not stored over the factory's outcome", async () => {
+    const { connect } = await freshDatabase();
+    const store = chatHistory(connect(), redactor);
+    await store.append("thread-1", reply(DONE, { type: "complete", reason: "unknown" }));
+    await store.append("thread-1", resumed("m2", DONE, "Approved."));
+
+    expect(await store.append("thread-1", resumed("m3", DECLINED, "I left the run as it is."))).toBe(false);
+
+    const { headId, messages } = await store.load("thread-1");
+    expect(headId).toBe("m2");
+    expect(messages.map((m) => m.message.id)).toEqual(["m1", "m2"]);
+  });
+
+  dbTest("the factory's done corrects every stored copy of the call", async () => {
+    const { connect } = await freshDatabase();
+    const store = chatHistory(connect(), redactor);
+    await store.append("thread-1", reply(DECLINED, { type: "complete", reason: "unknown" }));
+    await store.append("thread-1", resumed("m2", DECLINED, "I left the run as it is."));
+
+    expect(await store.append("thread-1", reply(DONE, { type: "complete", reason: "unknown" }))).toBe(true);
+
+    const { messages } = await store.load("thread-1");
+    for (const { message } of messages) expect((message.content as Record<string, unknown>[])[0]!.result).toEqual(DONE);
+  });
+
+  dbTest("two saves at once cannot both win: the done stays", async () => {
+    const { connect } = await freshDatabase();
+    const store = chatHistory(connect(), redactor);
+    await Promise.all([store.append("thread-1", reply(DONE)), store.append("thread-1", reply(DECLINED)), store.append("thread-1", reply(CANCELLED))]);
+    expect((await storedCall(store)).result).toEqual(DONE);
+  });
+});
+
 describe("redaction (nothing stored holds a token)", () => {
   dbTest("a token in a message, a tool call's args or result, or the run config is stored redacted", async () => {
     const { connect } = await freshDatabase();

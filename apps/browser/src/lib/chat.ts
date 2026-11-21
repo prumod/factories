@@ -10,6 +10,7 @@ import { ACTION_TOOLS, CHAT_AGENT, type ActionToolResult } from "@factory/api/ch
 import { createContext } from "react";
 
 import { DASHBOARD_API, SignedOut } from "@/lib/api";
+import { isRecord, parseToolResult } from "@/lib/tool-result";
 
 const CHAT_API = `${DASHBOARD_API}/chat`;
 
@@ -34,7 +35,8 @@ export function chatAgent(threadId: string): HttpAgent {
   return new StoppableAgent({ url: `${CHAT_API}/agent/${CHAT_AGENT}/run`, threadId, headers: { Accept: "text/event-stream" } });
 }
 
-async function send(threadId: string, item: ChatHistoryItem): Promise<void> {
+/** False when the backend kept the action result it holds over a different one in `item` (chat-store.ts). */
+async function send(threadId: string, item: ChatHistoryItem): Promise<boolean> {
   const r = await fetch(`${CHAT_API}/history/${encodeURIComponent(threadId)}`, {
     method: "POST",
     credentials: "same-origin",
@@ -42,7 +44,9 @@ async function send(threadId: string, item: ChatHistoryItem): Promise<void> {
     body: JSON.stringify(item),
   });
   if (r.status === 401) throw new SignedOut();
+  if (r.status === 409) return false;
   if (!r.ok) throw new Error(`saving the chat failed: ${r.status}`);
+  return true;
 }
 
 type HistoryItem = Parameters<ThreadHistoryAdapter["append"]>[0];
@@ -51,16 +55,21 @@ type HistoryItem = Parameters<ThreadHistoryAdapter["append"]>[0];
 export interface ActionCallsState {
   /** Every call has its result. */
   decided: boolean;
-  /** The ids of the calls that have their result, in the reply's order. */
+  /** The calls that have their result, each as "id:status", in the reply's order: a changed outcome is a new state. */
   answered: readonly string[];
 }
+
+const resultStatus = (result: unknown) => {
+  const v = parseToolResult(result);
+  return isRecord(v) && typeof v.status === "string" ? v.status : "other";
+};
 
 /** Where a reply stands on its action calls; null for a message without action calls. */
 export function actionCallsState(message: Pick<ThreadMessage, "role" | "content">): ActionCallsState | null {
   if (message.role !== "assistant") return null;
   const calls = message.content.filter((p): p is ToolCallMessagePart => p.type === "tool-call" && Object.hasOwn(ACTION_TOOLS, p.toolName));
   if (calls.length === 0) return null;
-  const answered = calls.filter((c) => c.result !== undefined).map((c) => c.toolCallId);
+  const answered = calls.filter((c) => c.result !== undefined).map((c) => `${c.toolCallId}:${resultStatus(c.result)}`);
   return { decided: answered.length === calls.length, answered };
 }
 
@@ -81,9 +90,20 @@ export interface ChatHistoryAdapter extends ThreadHistoryAdapter {
   keepReply(parentId: string | null, message: ThreadMessage): Promise<void>;
   /**
    * Calls `listener` each time another tab of this browser stored a message of this conversation
-   * (one conversation per browser: chatThreadId). Returns the unsubscribe.
+   * (one conversation per browser: chatThreadId), and with `overruled` when the backend kept what it
+   * holds over this tab's save, so this tab shows an outcome that is not true. Returns the unsubscribe.
    */
-  onSavedElsewhere(listener: () => void): () => void;
+  onSavedElsewhere(listener: (overruled: boolean) => void): () => void;
+  /**
+   * Runs `run` holding the card's decision across this browser's tabs, and tells the other tabs. A
+   * Web Lock: it is atomic, and a tab that closes gives it back. Resolves to null, without running,
+   * when another tab holds it.
+   */
+  claimDecision<T>(toolCallId: string, run: () => Promise<T>): Promise<T | null>;
+  /** The cards another tab of this browser is deciding. */
+  decidingElsewhere(): ReadonlySet<string>;
+  /** Calls `listener` when decidingElsewhere changes. Returns the unsubscribe. */
+  onDecidingChange(listener: () => void): () => void;
   /** A save of this tab is on its way to the backend. */
   isSaving(): boolean;
   /** Stops telling other tabs about this tab's saves. */
@@ -120,26 +140,66 @@ export function chatHistory(threadId: string): ChatHistoryAdapter {
   let saving = 0;
   /** Another tab stored a message since this tab last loaded the conversation. */
   let behind = false;
-  tabs?.addEventListener("message", () => (behind = true));
+  const savedListeners = new Set<(overruled: boolean) => void>();
+  const post = (data: unknown) => {
+    try {
+      tabs?.postMessage(data);
+    } catch {
+      // Closed: this page left the chat.
+    }
+  };
+  const lockName = (toolCallId: string) => `${DECISION_LOCK}${threadId}.${toolCallId}`;
+  const elsewhere = new Set<string>();
+  const decidingListeners = new Set<() => void>();
+  const decidingChanged = () => {
+    for (const listener of decidingListeners) listener();
+  };
+  /** Marks the card as decided elsewhere until the other tab gives its lock back and its save had time to land. */
+  const watchDecision = (toolCallId: string) => {
+    if (elsewhere.has(toolCallId)) return;
+    elsewhere.add(toolCallId);
+    decidingChanged();
+    void navigator.locks.request(lockName(toolCallId), { mode: "shared" }, () => {
+      setTimeout(() => {
+        elsewhere.delete(toolCallId);
+        decidingChanged();
+      }, DECISION_SETTLE_MS);
+    });
+  };
+  tabs?.addEventListener("message", (event: MessageEvent<unknown>) => {
+    if (isRecord(event.data) && typeof event.data.deciding === "string") return watchDecision(event.data.deciding);
+    behind = true;
+    for (const listener of savedListeners) listener(false);
+  });
+  // A decision that began before this page opened, in another tab. This page's own stay in keptCards.
+  const prefix = lockName("");
+  void navigator.locks.query().then(({ held = [] }) => {
+    for (const { name } of held) {
+      if (!name?.startsWith(prefix)) continue;
+      const toolCallId = name.slice(prefix.length);
+      if (!keptCards.get(toolCallId)?.flight) watchDecision(toolCallId);
+    }
+  });
   const save = async (item: HistoryItem) => {
     // The backend's head is the last message stored: a run that failed with nothing to show, in a tab
     // that is behind, would hide what the other tab stored since.
     if (behind && isEmptyFailure(item.message)) return;
     const undo = hold(item.message);
     saving++;
+    let kept: boolean;
     try {
-      await send(threadId, item as unknown as ChatHistoryItem);
+      kept = await send(threadId, item as unknown as ChatHistoryItem);
     } catch (e) {
       undo();
       throw e;
     } finally {
       saving--;
     }
-    try {
-      tabs?.postMessage("saved");
-    } catch {
-      // Closed: this page left the chat.
-    }
+    post("saved");
+    if (kept) return;
+    undo();
+    behind = true;
+    for (const listener of savedListeners) listener(true);
   };
   return {
     async load() {
@@ -163,9 +223,20 @@ export function chatHistory(threadId: string): ChatHistoryAdapter {
       return save({ parentId, message: { id, createdAt, role, content, metadata, status } as ThreadMessage });
     },
     onSavedElsewhere(listener) {
-      const heard = () => listener();
-      tabs?.addEventListener("message", heard);
-      return () => tabs?.removeEventListener("message", heard);
+      savedListeners.add(listener);
+      return () => savedListeners.delete(listener);
+    },
+    claimDecision<T>(toolCallId: string, run: () => Promise<T>) {
+      return navigator.locks.request(lockName(toolCallId), { ifAvailable: true }, async (lock): Promise<T | null> => {
+        if (!lock) return null;
+        post({ deciding: toolCallId });
+        return run();
+      }) as Promise<T | null>;
+    },
+    decidingElsewhere: () => elsewhere,
+    onDecidingChange(listener) {
+      decidingListeners.add(listener);
+      return () => decidingListeners.delete(listener);
     },
     isSaving: () => saving > 0,
     close() {
@@ -185,10 +256,30 @@ export interface KeptCard {
   recheck?: boolean;
   /** The factory's response to a decision, for the card to give its call once it is back. */
   result?: ActionToolResult;
+  /** The decision's request while it is on its way: a card that comes back awaits this same one. */
+  flight?: Promise<DecisionEnd>;
 }
+
+/** How a decision's request ended: the factory's response, no answer from it, or another tab held the card. */
+export type DecisionEnd = { result: ActionToolResult } | { failed: string } | { taken: true };
 
 /** By tool call id. In memory: it outlives a reload of the conversation and a visit to another page, not a page load. */
 export const keptCards = new Map<string, KeptCard>();
+
+/**
+ * Sends a card's decision under its lock (claimDecision). What it ends with stays in keptCards, so
+ * it outlives the card that pressed the button: the card that comes back reads it.
+ */
+export function startDecision(toolCallId: string, tabs: Pick<ChatTabs, "claimDecision">, run: () => Promise<DecisionEnd>): Promise<DecisionEnd> {
+  const flight = tabs.claimDecision(toolCallId, run).then((end): DecisionEnd => {
+    const { flight: _done, ...kept } = keptCards.get(toolCallId) ?? {};
+    const ended = end ?? { taken: true as const };
+    keptCards.set(toolCallId, "result" in ended ? { ...kept, result: ended.result } : kept);
+    return ended;
+  });
+  keptCards.set(toolCallId, { ...keptCards.get(toolCallId), flight });
+  return flight;
+}
 
 /** How a conversation follows the other tabs of this browser (chatTabs). */
 export interface ChatTabs {
@@ -199,12 +290,30 @@ export interface ChatTabs {
   /** Loads the conversation again as soon as no decision or run is open, even over a held edit (keptCards keeps it). */
   catchUp(): void;
   setRunning(running: boolean): void;
+  /** See ChatHistoryAdapter.claimDecision. */
+  claimDecision<T>(toolCallId: string, run: () => Promise<T>): Promise<T | null>;
+  /** Another tab is deciding this card. */
+  decidingElsewhere(toolCallId: string): boolean;
+  /**
+   * Whether a message may be sent. Sending cancels every waiting card, so it waits for a decision
+   * on its way ("deciding") and for what another tab stored: "behind" until the operator loads it
+   * over a held edit, "loading" while it loads by itself.
+   */
+  composer(): ComposerState;
+  /** Calls `listener` when composer() or decidingElsewhere() may have changed. Returns the unsubscribe. */
+  subscribe(listener: () => void): () => void;
   /** Starts listening to the other tabs. Returns the stop. */
   start(): () => void;
 }
 
+export type ComposerState = "open" | "deciding" | "behind" | "loading";
+
 /** How often a pending reload checks that the run's stream closed and this tab's saves landed. */
 const SETTLE_MS = 50;
+/** The Web Lock of one card's decision: this prefix, the thread id, the tool call id. */
+const DECISION_LOCK = "factory.chat.decision.";
+/** How long a card stays locked after another tab's decision ended, for that tab's save to arrive. */
+const DECISION_SETTLE_MS = 1_000;
 
 /**
  * Loads the conversation again when another tab stored a message, once that destroys nothing: not
@@ -221,6 +330,10 @@ export function chatTabs(history: ChatHistoryAdapter, agent: Pick<HttpAgent, "is
   let waiting = false;
   let stopped = false;
   const due = () => missed && !running && decisions === 0 && (edits === 0 || forced);
+  const listeners = new Set<() => void>();
+  const changed = () => {
+    for (const listener of listeners) listener();
+  };
   const pause = () => new Promise((r) => setTimeout(r, SETTLE_MS));
   /** `idle`: nothing of this tab just ended, so a save it is about to start cannot be missed. */
   const check = async (idle = false) => {
@@ -235,12 +348,14 @@ export function chatTabs(history: ChatHistoryAdapter, agent: Pick<HttpAgent, "is
     hold(kind) {
       if (kind === "edit") edits++;
       else decisions++;
+      changed();
       let held = true;
       return () => {
         if (!held) return;
         held = false;
         if (kind === "edit") edits--;
         else decisions--;
+        changed();
         void check();
       };
     },
@@ -248,21 +363,38 @@ export function chatTabs(history: ChatHistoryAdapter, agent: Pick<HttpAgent, "is
     catchUp() {
       missed = true;
       forced = true;
+      changed();
       void check();
     },
     setRunning(now) {
       running = now;
       void check();
     },
+    claimDecision: (toolCallId, run) => history.claimDecision(toolCallId, run),
+    decidingElsewhere: (toolCallId) => history.decidingElsewhere().has(toolCallId),
+    composer() {
+      if (decisions > 0 || history.decidingElsewhere().size > 0) return "deciding";
+      if (!missed) return "open";
+      return edits > 0 && !forced ? "behind" : "loading";
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     start() {
       stopped = false;
-      const unsubscribe = history.onSavedElsewhere(() => {
+      const unsubscribe = history.onSavedElsewhere((overruled) => {
         missed = true;
+        // What this tab shows is not what the backend holds: an edit does not keep it on screen.
+        if (overruled) forced = true;
+        changed();
         void check(true);
       });
+      const unwatch = history.onDecidingChange(changed);
       return () => {
         stopped = true;
         unsubscribe();
+        unwatch();
       };
     },
   };

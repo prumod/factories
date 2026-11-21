@@ -235,6 +235,193 @@ test("a decision that returns after the chat was left starts no model run until 
   expect(runs).toHaveLength(1);
 });
 
+/** Holds `page`'s action requests until `release`; `responded` settles once the factory's response is back. */
+async function holdActions(page: Page, action: "approve" | "answer") {
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let answered!: () => void;
+  const responded = new Promise<void>((r) => (answered = r));
+  await page.route(`**/api/dashboard/runs/*/${action}`, async (route) => {
+    await held;
+    await route.continue().catch(() => undefined);
+    answered();
+  });
+  return { release, responded };
+}
+
+const runState = async (page: Page, id: string) => (await (await page.request.get("/api/dashboard/runs")).json()).runs.find((r: { id: string }) => r.id === id).state;
+
+test("a tab behind another tab's decision cannot send over it: it loads the latest, keeps the draft, then sends", async ({ context }) => {
+  const id = await seed.add({ number: 8, title: "Fix the date test", state: "NEEDS_INFO", startedAt: ago(20) });
+  const [a, b] = await twoTabs(context);
+  await ask(a, "answer: the model's answer");
+  await card(b, "Answer the run's questions").getByRole("textbox", { name: "Answer" }).fill("the operator's edit");
+
+  // A decides the card B holds an edit of, so B does not load it.
+  await card(a, "Answer the run's questions").getByRole("button", { name: "Approve" }).click();
+  await expect(a.getByText("Answered the questions of #8.")).toBeVisible();
+  await settle(b);
+
+  const message = b.getByRole("textbox", { name: "Message" });
+  await message.fill("a later question");
+  await message.press("Enter");
+  await settle(b);
+
+  // The factory acted: no tab may say otherwise, as shown or as stored.
+  await a.reload();
+  await expect(card(a, "Answer sent")).toBeVisible();
+  await expect(a.getByRole("region", { name: /^Not done/ })).toHaveCount(0);
+  expect(await runState(a, id)).toBe("TRIAGE");
+
+  await expect(b.getByRole("button", { name: "Send" })).toBeDisabled();
+  await expect(message).toHaveValue("a later question");
+  await expect(asked(a)).toHaveText(["answer: the model's answer"]);
+
+  await b.getByRole("button", { name: "Load latest" }).click();
+  await expect(card(b, "Answer sent")).toBeVisible();
+  await expect(message).toHaveValue("a later question");
+  await message.press("Enter");
+  await expect(asked(b)).toHaveText(["answer: the model's answer", "a later question"]);
+  await expect(card(b, "Answer sent")).toBeVisible();
+});
+
+test("a message cannot be sent while Approve's request is on its way, and the card shows what the factory did", async ({ context }) => {
+  const id = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  const [a] = await twoTabs(context);
+  await ask(a, "Approve the plan");
+  await expect(card(a, "Approve the plan").getByRole("button", { name: "Approve" })).toBeEnabled();
+  const { release } = await holdActions(a, "approve");
+
+  await card(a, "Approve the plan").getByRole("button", { name: "Approve" }).click();
+  await expect(card(a, "Approve the plan").getByRole("button", { name: "Reject" })).toBeDisabled();
+  const message = a.getByRole("textbox", { name: "Message" });
+  await message.fill("sent during the decision");
+  await message.press("Enter");
+  await settle(a);
+  release();
+
+  await expect(card(a, "Plan approved")).toContainText("The run is now in IMPLEMENT.");
+  await expect(a.getByText("Approved the plan of #7.")).toHaveCount(1);
+  expect(await runState(a, id)).toBe("IMPLEMENT");
+  await expect(message).toHaveValue("sent during the decision");
+  await a.reload();
+  await expect(card(a, "Plan approved")).toBeVisible();
+  await expect(a.getByRole("region", { name: /^Not done/ })).toHaveCount(0);
+});
+
+test("a card left during Approve's request and reopened before the response shows it deciding, then what the factory did", async ({ context }) => {
+  const id = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  const [a] = await twoTabs(context);
+  await ask(a, "Approve the plan");
+  await expect(card(a, "Approve the plan").getByRole("button", { name: "Approve" })).toBeEnabled();
+  const { release, responded } = await holdActions(a, "approve");
+  const runs: string[] = [];
+  context.on("request", (r) => modelRuns(r) && runs.push(r.url()));
+
+  await card(a, "Approve the plan").getByRole("button", { name: "Approve" }).click();
+  await a.getByRole("link", { name: "Runs", exact: true }).click();
+  await expect(a).toHaveURL(/\/runs$/);
+  await a.getByRole("link", { name: "New Chat", exact: true }).click();
+  const reject = card(a, "Approve the plan").getByRole("button", { name: "Reject" });
+  await expect(reject).toBeVisible();
+  await expect.soft(reject).toBeDisabled({ timeout: 2_000 });
+  await expect.soft(card(a, "Approve the plan").getByRole("button", { name: "Approve" })).toBeDisabled({ timeout: 2_000 });
+
+  release();
+  await responded;
+  await settle(a);
+  // The operator's Reject after the factory answered must not undo what it did.
+  if ((await reject.count()) > 0 && (await reject.isEnabled())) await reject.click();
+
+  await expect(card(a, "Plan approved")).toContainText("The run is now in IMPLEMENT.");
+  await expect(a.getByRole("region", { name: "You chose not to approve the plan" })).toHaveCount(0);
+  await expect(a.getByText("Approved the plan of #7.")).toHaveCount(1);
+  expect(runs).toHaveLength(1);
+  expect(await runState(a, id)).toBe("IMPLEMENT");
+});
+
+test("while one tab's Approve is on its way another tab cannot reject that card, and what the factory did stands", async ({ context }) => {
+  const id = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  const [a, b] = await twoTabs(context);
+  await ask(a, "Approve the plan");
+  await expect(card(b, "Approve the plan").getByRole("button", { name: "Approve" })).toBeEnabled();
+  const { release, responded } = await holdActions(a, "approve");
+
+  await card(a, "Approve the plan").getByRole("button", { name: "Approve" }).click();
+  await expect(card(a, "Approve the plan").getByRole("button", { name: "Reject" })).toBeDisabled();
+  const rejectB = card(b, "Approve the plan").getByRole("button", { name: "Reject" });
+  await expect.soft(rejectB).toBeDisabled({ timeout: 2_000 });
+  if (await rejectB.isEnabled()) await rejectB.click();
+  await settle(b);
+
+  release();
+  await responded;
+  for (const tab of [a, b]) {
+    await expect(card(tab, "Plan approved")).toContainText("The run is now in IMPLEMENT.");
+    await tab.reload();
+    await expect(card(tab, "Plan approved")).toContainText("The run is now in IMPLEMENT.");
+    await expect(tab.getByRole("region", { name: "You chose not to approve the plan" })).toHaveCount(0);
+  }
+  expect(await runState(a, id)).toBe("IMPLEMENT");
+});
+
+test("a Reject whose save lands after another tab's Approve loses to what the factory did, as shown and as stored", async ({ context }) => {
+  const id = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  const [a, b] = await twoTabs(context);
+  await ask(a, "Approve the plan");
+  await expect(card(b, "Approve the plan").getByRole("button", { name: "Reject" })).toBeEnabled();
+  // B's save is still on its way when A decides, so A has not heard of B's Reject.
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  await b.route("**/api/dashboard/chat/history/*", async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.continue().catch(() => undefined);
+  });
+
+  await card(b, "Approve the plan").getByRole("button", { name: "Reject" }).click();
+  await expect(card(b, "You chose not to approve the plan")).toBeVisible();
+  await expect(card(a, "Approve the plan").getByRole("button", { name: "Approve" })).toBeEnabled();
+  await card(a, "Approve the plan").getByRole("button", { name: "Approve" }).click();
+  await expect(card(a, "Plan approved")).toContainText("The run is now in IMPLEMENT.");
+  // A's reply and its saves are over: B's old copy is the last thing the backend receives.
+  await expect(a.getByText("Approved the plan of #7.")).toBeVisible();
+  await expect(a.getByRole("button", { name: "Send" })).toBeVisible();
+  await settle(a);
+  const staleSave = b.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/chat/history/"));
+  release();
+  await staleSave;
+  await settle(b);
+
+  await expect(card(b, "Plan approved")).toContainText("The run is now in IMPLEMENT.");
+  for (const tab of [a, b]) {
+    await tab.reload();
+    await expect(card(tab, "Plan approved")).toContainText("The run is now in IMPLEMENT.");
+    await expect(tab.getByRole("region", { name: "You chose not to approve the plan" })).toHaveCount(0);
+  }
+  expect(await runState(a, id)).toBe("IMPLEMENT");
+});
+
+test("a tab closed during Approve's request gives the card back to the other tabs", async ({ context }) => {
+  await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  const [a, b] = await twoTabs(context);
+  await ask(a, "Approve the plan");
+  await expect(card(b, "Approve the plan").getByRole("button", { name: "Approve" })).toBeEnabled();
+  await holdActions(a, "approve");
+
+  await card(a, "Approve the plan").getByRole("button", { name: "Approve" }).click();
+  const rejectB = card(b, "Approve the plan").getByRole("button", { name: "Reject" });
+  await expect(rejectB).toBeDisabled();
+  await expect(card(b, "Approve the plan").getByRole("status").filter({ hasText: "Another tab is deciding this card." })).toBeVisible();
+  await expect(b.getByRole("button", { name: "Send" })).toBeDisabled();
+
+  await a.close();
+
+  await expect(rejectB).toBeEnabled();
+  await expect(card(b, "Approve the plan").getByRole("status").filter({ hasText: "Another tab is deciding this card." })).toHaveCount(0);
+  await rejectB.click();
+  await expect(card(b, "You chose not to approve the plan")).toBeVisible();
+});
+
 test("a tab that was running when another tab saved catches up when its run ends, and its next message follows the reply", async ({ context }) => {
   const [a, b] = await twoTabs(context);
   let fail!: () => void;
