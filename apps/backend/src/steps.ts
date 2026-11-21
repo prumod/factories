@@ -9,7 +9,7 @@ import { Ajv2020, type ErrorObject, type ValidateFunction } from "ajv/dist/2020.
 import * as claude from "./claude.js";
 import { DATA_DIR, STATE_AGENT, type Agent, type SandboxSpec } from "./config.js";
 import type { Clock, CommandResult, StepCtx } from "./ctx.js";
-import { now, type Run, type Step } from "./db.js";
+import { now, type Run, type StakeAttachment, type Step } from "./db.js";
 import { GitError, issueBranch, PolicyError, Workspace } from "./gitops.js";
 import { getLogger } from "./log.js";
 import { SANDBOX_HOME, SandboxError } from "./opensandbox.js";
@@ -338,7 +338,16 @@ export const COMMIT_AND_BUNDLE =
 /** Seconds a `--continue` round needs at least: Claude Code's minimum plus the margin `claude()` keeps. */
 const ROUND_MIN_S = 420;
 
+/** The run's attachments. The first IMPLEMENT step takes every due stake that is not suspended; later steps reuse them. */
+async function runAttachments(ctx: StepCtx, run: Run, step: Step): Promise<StakeAttachment[]> {
+  await ensureCurrent(ctx, step);
+  const stakes = [...ctx.cfg.stakes.values()].filter((s) => !s.suspended);
+  return ctx.db.attachStakes(run, stakes, ctx.cfg.scheduler.starting_ease_percent, new Date(clock(ctx).now()));
+}
+
 export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
+  const attachments = await runAttachments(ctx, run, step);
+  const enforced = attachments.filter((a) => a.kind === "enforced").map((a) => ({ stake: a.stake, rule: a.rule }));
   const ws = workspace(ctx, run);
   const start = await ws.checkoutWorkBranch();
   const d = await deliverable(ctx, run);
@@ -354,7 +363,7 @@ export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<D
   let failing: { exitCode: number; output: string } | null = null;
   const bundle = await AgentSandbox.use(ctx, run, step, async (sb): Promise<Buffer | null | "NO_CHANGES"> => {
     await sb.loadInputs(ws, inputs);
-    result = await sb.claude(ctx.cfg.emit("implement-prompt", run, { agent: sb.agent, verification: d.verification ?? null }));
+    result = await sb.claude(ctx.cfg.emit("implement-prompt", run, { agent: sb.agent, verification: d.verification ?? null, enforced }));
     if (check !== null) {
       // The goal loop: continue the session while the verification command fails, up to max_goal_rounds sessions.
       const of = ctx.cfg.limit("max_goal_rounds");

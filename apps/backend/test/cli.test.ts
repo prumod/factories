@@ -36,11 +36,8 @@ class CliDb extends MemDb {
   async runForIssue(ref: string) {
     return [...this.runs.values()].find((r) => r.issue_ref === ref) ?? null;
   }
-  async states(runId: string) {
+  override async states(runId: string) {
     return [{ state: "RECEIVED", at: new Date("2026-01-01T00:00:00Z"), reason: "labelled issue", attempt: null, run_id: runId }];
-  }
-  async effectsForRun() {
-    return [];
   }
 }
 

@@ -14,6 +14,7 @@
     "states",
     "agents",
     "verdicts",
+    "attachments",
     "pr",
     "transcripts",
     "evidence",
@@ -164,6 +165,34 @@
     "fix_attempts": {
       "type": "integer",
       "minimum": 0
+    },
+    "attachments": {
+      "description": "The stakes attached to this run.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "run_id",
+          "stake",
+          "kind"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "stake": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "enum": [
+              "enforced",
+              "unaided"
+            ]
+          }
+        }
+      }
     },
     "pr": {
       "type": "object",

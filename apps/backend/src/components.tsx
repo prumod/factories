@@ -175,6 +175,12 @@ export function ProtectedPaths(props: { paths: string[] }) {
   );
 }
 
+/** The rules of the run's enforced attachments, one section per stake. */
+export function EnforcedRules(props: { rules: { stake: string; rule: string }[] }): string {
+  if (props.rules.length === 0) return "";
+  return ["## Rules for this run", ...props.rules.map((r) => `### ${r.stake}\n\n${r.rule}`)].join("\n\n");
+}
+
 /** "Factory run `id`": names a run. */
 export function RunRef(props: { id: string }): string {
   return `Factory run \`${props.id}\``;

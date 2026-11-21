@@ -48,11 +48,18 @@ export interface EffectRow {
   value: Json;
 }
 
-/** The three database reads a run record needs (db.steps_for_run, db.states, db.effects_for_run). */
+export interface AttachmentRow {
+  run_id: string;
+  stake: string;
+  kind: string;
+}
+
+/** The database reads a run record needs. */
 export interface RecordStore {
   stepsForRun(runId: string): Promise<StepRow[]>;
   states(runId: string): Promise<RunStateRow[]>;
   effectsForRun(runId: string, kind: string): Promise<EffectRow[]>;
+  attachmentsForRun(runId: string): Promise<AttachmentRow[]>;
 }
 
 /** The part of Config a run record uses (Config.agent_for_role). */
@@ -91,6 +98,7 @@ export async function build(run: RunRow, store: RecordStore, cfg?: AgentLookup |
   const status = runPhase(run);
   const states = await store.states(run.id);
   const notifications = await store.effectsForRun(run.id, "notification");
+  const attachments = await store.attachmentsForRun(run.id);
   return {
     run_id: run.id,
     factory: run.factory,
@@ -103,6 +111,7 @@ export async function build(run: RunRow, store: RecordStore, cfg?: AgentLookup |
     plan: run.plan,
     verdicts: { verifier: run.verdict, history: run.verdict_history || [] },
     fix_attempts: run.fix_attempts,
+    attachments: attachments.map((a) => ({ run_id: a.run_id, stake: a.stake, kind: a.kind })),
     pr: {
       url: pr.url ?? null,
       number: pr.number ?? null,

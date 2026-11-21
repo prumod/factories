@@ -46,6 +46,7 @@ function store(steps: StepRow[], notifications: EffectRow[] = []): RecordStore {
     stepsForRun: async () => steps,
     states: async () => [{ state: "RECEIVED", at: T, reason: null, attempt: null }, { state: "TRIAGE", at: T, reason: "go", attempt: 1 }],
     effectsForRun: async (_id, kind) => (kind === "notification" ? notifications : []),
+    attachmentsForRun: async () => [],
   };
 }
 
@@ -54,7 +55,7 @@ describe("run record", () => {
     const rec = await build(run(), store([]));
     expect(Object.keys(rec)).toEqual([
       "run_id", "factory", "issue", "ticket", "factory_version", "status", "states", "agents", "plan",
-      "verdicts", "fix_attempts", "pr", "steps", "transcripts", "evidence", "notifications", "created_at", "updated_at",
+      "verdicts", "fix_attempts", "attachments", "pr", "steps", "transcripts", "evidence", "notifications", "created_at", "updated_at",
     ]);
     expect(rec.pr).toEqual({ url: null, number: null, branch: null, head_sha: null, merged_at: null, ci: null });
     expect(rec.verdicts).toEqual({ verifier: null, history: [] });
