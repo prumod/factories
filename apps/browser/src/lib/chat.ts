@@ -79,6 +79,13 @@ export interface ChatHistoryAdapter extends ThreadHistoryAdapter {
    * nothing changed; rejects when the backend did not store it.
    */
   keepReply(parentId: string | null, message: ThreadMessage): Promise<void>;
+  /**
+   * Calls `listener` each time another tab of this browser stored a message of this conversation
+   * (one conversation per browser: chatThreadId). Returns the unsubscribe.
+   */
+  onSavedElsewhere(listener: () => void): () => void;
+  /** Stops telling other tabs about this tab's saves. */
+  close(): void;
 }
 
 /**
@@ -102,6 +109,9 @@ export function chatHistory(threadId: string): ChatHistoryAdapter {
       else held.set(message.id, before);
     };
   };
+  // The tabs of one browser share the conversation: each tells the others what it stored. A channel
+  // does not hear its own posts, so this tab's own saves never reach its listeners.
+  const tabs = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(`factory.chat.${threadId}`);
   const save = async (item: HistoryItem) => {
     const undo = hold(item.message);
     try {
@@ -109,6 +119,11 @@ export function chatHistory(threadId: string): ChatHistoryAdapter {
     } catch (e) {
       undo();
       throw e;
+    }
+    try {
+      tabs?.postMessage("saved");
+    } catch {
+      // Closed: this page left the chat.
     }
   };
   return {
@@ -130,6 +145,14 @@ export function chatHistory(threadId: string): ChatHistoryAdapter {
       const { id, createdAt, role, content, metadata } = message;
       const status = state.decided ? ({ type: "complete", reason: "unknown" } as const) : message.status;
       return save({ parentId, message: { id, createdAt, role, content, metadata, status } as ThreadMessage });
+    },
+    onSavedElsewhere(listener) {
+      const heard = () => listener();
+      tabs?.addEventListener("message", heard);
+      return () => tabs?.removeEventListener("message", heard);
+    },
+    close() {
+      tabs?.close();
     },
   };
 }
