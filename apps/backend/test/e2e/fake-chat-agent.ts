@@ -13,6 +13,8 @@
  *   "answer"            answer_run for the newest NEEDS_INFO run, with the text after "answer:"
  *   "retry"             retry_run for the newest ESCALATED or REJECTED run, with a note
  *                       (several of these: one call each, in this order, in one reply)
+ *   "resume fails"      with an action word: the reply that resumes once its calls are decided
+ *                       fails, as when the stored Claude session cannot be resumed
  *   anything else       a short reply
  * After action tools' results it reports each one. An action tool the browser did not offer
  * (input.tools) fails the reply.
@@ -74,6 +76,9 @@ export async function withRetry<T>(fn: () => Promise<T>, tries = 3): Promise<T> 
 }
 \`\`\`
 `;
+
+/** The error a resume fails with ("resume fails"): what the real adapter reports when Claude Code cannot resume the session. */
+export const RESUME_FAILS = "Claude Code process exited with code 1: the stored session could not be resumed";
 
 const text = (m: Message | undefined) => (typeof m?.content === "string" ? m.content : Array.isArray(m?.content) ? m.content.map((c) => ("text" in c ? c.text : "")).join("") : "");
 
@@ -150,6 +155,7 @@ export function fakeChatAgent(views: RunViews, agentId: string): AbstractAgent {
             results.unshift(m);
           }
           if (results.length > 0) {
+            if (text([...input.messages].reverse().find((m) => m.role === "user")).toLowerCase().includes("resume fails")) throw new Error(RESUME_FAILS);
             const calls = input.messages.flatMap((m) => (m.role === "assistant" ? (m.toolCalls ?? []) : []));
             for (const r of results) {
               const tool = calls.find((c) => c.id === r.toolCallId)?.function.name;

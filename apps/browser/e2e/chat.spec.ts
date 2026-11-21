@@ -7,6 +7,7 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 
+import { RESUME_FAILS } from "../../backend/dist/test/e2e/fake-chat-agent.js";
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, FACTORY_NAME, SECOND_FACTORY_NAME } from "./world";
@@ -221,6 +222,32 @@ test("Stop ends a streaming reply, and the next message works", async ({ page })
   await ask(page, "hello");
   await expect(page.getByText("I am the E2E suite's stand-in for the chat model.")).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("a reply that cannot resume after an approval shows the error, and the next message works", async ({ page }) => {
+  const id = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  await openChat(page);
+  await ask(page, "Approve the plan (resume fails)");
+
+  await card(page, "Approve the plan").getByRole("button", { name: "Approve" }).click();
+
+  // The action ran: the card shows its outcome, and the model's resumed reply failed.
+  await expect(card(page, "Plan approved")).toContainText("The run is now in IMPLEMENT.");
+  expect(await stateOf(page, id)).toBe("IMPLEMENT");
+  await expect(page.getByRole("alert").filter({ hasText: RESUME_FAILS })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+
+  await ask(page, "hello");
+  const last = page.locator('[data-role="assistant"]').last();
+  await expect(last.getByText("I am the E2E suite's stand-in for the chat model.")).toBeVisible();
+  await expect(last.getByRole("alert")).toHaveCount(0);
+  // The decided card stays decided: nothing waits on the operator, after a reload too.
+  await expect(page.locator("[data-pending-action]")).toHaveCount(0);
+  await page.waitForLoadState("networkidle");
+  await page.reload();
+  await expect(card(page, "Plan approved")).toContainText("The run is now in IMPLEMENT.");
+  await expect(page.getByText("I am the E2E suite's stand-in for the chat model.")).toBeVisible();
+  await expect(page.locator("[data-pending-action]")).toHaveCount(0);
 });
 
 test("after a reload the conversation is still there, with the decided approval card", async ({ page }) => {
