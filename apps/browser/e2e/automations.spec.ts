@@ -2,11 +2,11 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
-import { ALLOWED, SECRET_VALUE } from "./world";
+import { ALLOWED, SECRET_VALUE, FACTORY_NAME } from "./world";
 
 test.describe.configure({ mode: "serial" });
 
-const seed = new Seed();
+const seed = new Seed({ factory: FACTORY_NAME });
 test.beforeEach(() => seed.reset());
 test.afterAll(() => seed.close());
 
@@ -14,7 +14,7 @@ const ago = (ms: number) => new Date(Date.now() - ms);
 const HOUR = 3_600_000;
 
 async function open(page: Page) {
-  await page.goto("/automations");
+  await page.goto("/factories/e2e-factory/automations");
   await signInOnGitHub(page, ALLOWED.login);
   await expect(page.getByRole("heading", { name: "Automations", level: 1 })).toBeVisible();
 }
@@ -24,7 +24,7 @@ const automation = (page: Page, name: string) => page.getByRole("region", { name
 test("each automation shows its trigger, its filters and the instruction the foreman receives", async ({ page }) => {
   const bodies: string[] = [];
   page.on("response", async (r) => {
-    if (r.url().includes("/api/dashboard/automations")) bodies.push(await r.text());
+    if (r.url().includes("/api/dashboard/factories/e2e-factory/automations")) bodies.push(await r.text());
   });
   await open(page);
 
@@ -90,8 +90,8 @@ test("an automation that started no run says so", async ({ page }) => {
 
 test("the Automations item in the sidebar is the current page and every route needs a session", async ({ page, request }) => {
   await open(page);
-  await expect(page.getByRole("navigation").getByRole("link", { name: "Automations", exact: true })).toHaveAttribute("aria-current", "page");
-  for (const path of ["/api/dashboard/agents", "/api/dashboard/agents/implementer", "/api/dashboard/automations"]) {
+  await expect(page.getByRole("navigation").getByRole("list", { name: FACTORY_NAME }).getByRole("link", { name: "Automations", exact: true })).toHaveAttribute("aria-current", "page");
+  for (const path of ["/api/dashboard/factories/e2e-factory/agents", "/api/dashboard/factories/e2e-factory/agents/implementer", "/api/dashboard/factories/e2e-factory/automations"]) {
     expect((await request.get(path)).status()).toBe(401);
   }
 });

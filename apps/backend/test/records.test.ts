@@ -7,11 +7,11 @@ const T = new Date("2026-01-02T03:04:05.000Z");
 function run(over: Partial<RunRow> = {}): RunRow {
   return {
     id: "run-1",
+    factory: "f",
     issue_ref: "o/r#1",
     ticket: { ref: "o/r#1" },
     factory_version: "v",
     state: "TRIAGE",
-    work_order_id: "wo-1",
     plan: null,
     verdict: null,
     verdict_history: null,
@@ -53,7 +53,7 @@ describe("run record", () => {
   test("a fresh run has the schema's fields, nulls for missing values and no undefined", async () => {
     const rec = await build(run(), store([]));
     expect(Object.keys(rec)).toEqual([
-      "run_id", "issue", "ticket", "factory_version", "status", "superplane_work_order_id", "states", "agents", "plan",
+      "run_id", "factory", "issue", "ticket", "factory_version", "status", "states", "agents", "plan",
       "verdicts", "fix_attempts", "pr", "steps", "transcripts", "evidence", "notifications", "created_at", "updated_at",
     ]);
     expect(rec.pr).toEqual({ url: null, number: null, branch: null, head_sha: null, merged_at: null, ci: null });

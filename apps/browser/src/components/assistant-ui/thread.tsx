@@ -1,13 +1,13 @@
 /**
  * The chat thread, rebuilt from assistant-ui's registry `thread` on its primitives with the
- * dashboard's look: the operator's messages as quiet bubbles on the right, the factory's replies as
+ * dashboard's look: the operator's messages as quiet bubbles on the right, the assistant's replies as
  * text under its badge, tool calls as compact rows and action approvals as cards between them, and
  * a composer docked at the bottom. The viewport follows the stream and stays put once the reader
  * scrolls up.
  */
 import { ActionBarPrimitive, AuiIf, ComposerPrimitive, ErrorPrimitive, MessagePrimitive, ThreadPrimitive, useAui, useAuiState, type AssistantState } from "@assistant-ui/react";
 import { Button } from "@ui-sdk/react/button";
-import { ArrowDown, ArrowUp, Check, Copy, Inbox, OctagonAlert, Square, Zap, type LucideIcon } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Copy, Factory, Inbox, OctagonAlert, Square, Zap, type LucideIcon } from "lucide-react";
 import type { FC } from "react";
 
 import { KeptReply } from "@/components/assistant-ui/kept-reply";
@@ -18,16 +18,17 @@ import { cn } from "@/lib/utils";
 /** No message yet, and none loading: the welcome shows. */
 const isEmpty = (s: AssistantState) => s.thread.messages.length === 0 && !s.thread.isLoading;
 
-export function Thread({ factoryName }: { factoryName: string }) {
+/** `factories`: the names of every factory the chat serves (the welcome names them). */
+export function Thread({ factories }: { factories: readonly string[] }) {
   return (
     <ThreadPrimitive.Root className="flex h-full min-h-0 flex-col">
       <ThreadPrimitive.Viewport turnAnchor="top" className="relative flex min-h-0 flex-1 flex-col overflow-y-auto scroll-smooth [scrollbar-gutter:stable_both-edges]">
         <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-6 pt-8">
           <AuiIf condition={isEmpty}>
-            <Welcome factoryName={factoryName} />
+            <Welcome factories={factories} />
           </AuiIf>
           <div className="mb-10 flex flex-col gap-7 empty:hidden">
-            <ThreadPrimitive.Messages>{({ message }) => (message.role === "user" ? <UserMessage /> : <AssistantMessage factoryName={factoryName} />)}</ThreadPrimitive.Messages>
+            <ThreadPrimitive.Messages>{({ message }) => (message.role === "user" ? <UserMessage /> : <AssistantMessage />)}</ThreadPrimitive.Messages>
           </div>
           <ThreadPrimitive.ViewportFooter className="sticky bottom-0 mt-auto flex flex-col gap-2 bg-background pb-5">
             <ScrollToBottom />
@@ -39,11 +40,11 @@ export function Thread({ factoryName }: { factoryName: string }) {
   );
 }
 
-/** The factory's badge, as the sidebar draws it: its initial on the accent. */
-function FactoryBadge({ factoryName, className }: { factoryName: string; className?: string }) {
+/** The assistant's badge: one chat serves every factory, so it has no factory's initial. */
+function AssistantBadge({ className }: { className?: string }) {
   return (
-    <span aria-hidden className={cn("flex shrink-0 items-center justify-center rounded-md bg-primary/25 font-semibold text-primary-text", className)}>
-      {factoryName.slice(0, 1).toUpperCase()}
+    <span aria-hidden className={cn("flex shrink-0 items-center justify-center rounded-md bg-primary/25 text-primary-text [&_svg]:size-[60%]", className)}>
+      <Factory />
     </span>
   );
 }
@@ -54,14 +55,14 @@ const STARTERS: { icon: LucideIcon; title: string; prompt: string }[] = [
   { icon: Zap, title: "What ran lately?", prompt: "Summarize the ten newest runs." },
 ];
 
-function Welcome({ factoryName }: { factoryName: string }) {
+function Welcome({ factories }: { factories: readonly string[] }) {
   const aui = useAui();
   return (
     <div className="my-auto flex flex-col items-center pb-10 text-center">
-      <FactoryBadge factoryName={factoryName} className="size-10 text-lg" />
-      <h2 className="mt-5 text-xl font-semibold tracking-tight">Ask {factoryName}</h2>
+      <AssistantBadge className="size-10" />
+      <h2 className="mt-5 text-xl font-semibold tracking-tight">{factories.length === 1 ? `Ask ${factories[0]}` : "Ask your factories"}</h2>
       <p className="mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">
-        Ask about runs, find out why one escalated, or answer, approve and retry runs. Anything that changes a run waits for your approval.
+        Ask about the runs of {factories.join(", ")}, find out why one escalated, or answer, approve and retry runs. Anything that changes a run waits for your approval.
       </p>
       <ul className="mt-8 grid w-full max-w-xl gap-2 sm:grid-cols-3">
         {STARTERS.map(({ icon: Icon, title, prompt }) => (
@@ -103,10 +104,10 @@ function Working() {
   );
 }
 
-const AssistantMessage: FC<{ factoryName: string }> = ({ factoryName }) => {
+const AssistantMessage: FC = () => {
   return (
     <MessagePrimitive.Root data-role="assistant" className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-3.5">
-      <FactoryBadge factoryName={factoryName} className="mt-0.5 size-6 text-xs" />
+      <AssistantBadge className="mt-0.5 size-6" />
       <div className="min-w-0">
         <MessagePrimitive.Parts components={{ Text: MarkdownText, Empty: Working, tools: { Fallback: ToolCallRow } }} />
         <KeptReply />

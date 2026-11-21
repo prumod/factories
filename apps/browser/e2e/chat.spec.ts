@@ -9,12 +9,12 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
-import { ALLOWED } from "./world";
+import { ALLOWED, FACTORY_NAME, SECOND_FACTORY_NAME } from "./world";
 
 // The runs share one database: this file's tests take turns.
 test.describe.configure({ mode: "serial" });
 
-const seed = new Seed();
+const seed = new Seed({ factory: FACTORY_NAME });
 test.beforeEach(() => seed.reset());
 test.afterAll(() => seed.close());
 
@@ -66,6 +66,20 @@ test("asking what needs me lists the waiting runs, with a link to each run's pag
   // The link opens the run.
   await reply.getByRole("link", { name: "#7 Add a health check" }).last().click();
   await expect(page).toHaveURL(`/runs/${plan}`);
+});
+
+test("the runs a read tool found name their factory, for every factory's runs", async ({ page }) => {
+  await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  await seed.add({ number: 8, title: "Rename the CLI flag", factory: SECOND_FACTORY_NAME, state: "NEEDS_INFO", startedAt: ago(20) });
+  await openChat(page);
+
+  await ask(page, "What needs me?");
+
+  await expect(page.getByText("2 runs need you:")).toBeVisible();
+  const found = page.locator('[data-role="assistant"] [data-tool="list_runs"]');
+  await found.getByRole("button").click();
+  await expect(found.getByRole("listitem").filter({ hasText: "Add a health check" })).toContainText(FACTORY_NAME);
+  await expect(found.getByRole("listitem").filter({ hasText: "Rename the CLI flag" })).toContainText(SECOND_FACTORY_NAME);
 });
 
 test("asking why a run escalated explains it from the run's history", async ({ page }) => {

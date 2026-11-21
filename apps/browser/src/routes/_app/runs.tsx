@@ -16,8 +16,17 @@ import { useNow } from "@/lib/use-now";
 /** ?state= : show only runs of one class of state. Anything else shows every run. */
 const isClass = (v: unknown): v is RunStateClass => typeof v === "string" && v in RUN_STATE_CLASSES;
 
+interface RunsSearch {
+  state?: RunStateClass;
+  /** ?factory= : show only one factory's runs. */
+  factory?: string;
+}
+
 export const Route = createFileRoute("/_app/runs")({
-  validateSearch: (search: Record<string, unknown>): { state?: RunStateClass } => (isClass(search.state) ? { state: search.state } : {}),
+  validateSearch: (search: Record<string, unknown>): RunsSearch => ({
+    ...(isClass(search.state) ? { state: search.state } : {}),
+    ...(typeof search.factory === "string" && search.factory ? { factory: search.factory } : {}),
+  }),
   component: Runs,
 });
 
@@ -49,6 +58,7 @@ const columns = [
       </div>
     ),
   }),
+  column.accessor("factory", { header: "Factory", cell: (cell) => <span className="truncate text-muted-foreground">{cell.getValue()}</span> }),
   column.accessor("state", { header: "State", cell: ({ row: { original: r } }) => <RunStateBadge stateClass={r.stateClass} state={r.state} /> }),
   column.accessor("startedAt", {
     header: "Started",
@@ -72,10 +82,11 @@ function Duration({ run }: { run: RunSummary }) {
 
 function Runs() {
   const { data } = useQuery({ queryKey: ["runs"], queryFn: api.runs, refetchInterval: POLL_MS });
-  const { state: filter } = Route.useSearch();
+  const { state: filter, factory } = Route.useSearch();
+  const { factories } = Route.useRouteContext();
   const navigate = useNavigate({ from: Route.fullPath });
   // useReactTable needs `data` to keep its identity between renders.
-  const runs = useMemo(() => (data?.runs ?? []).filter((r) => !filter || r.stateClass === filter), [data, filter]);
+  const runs = useMemo(() => (data?.runs ?? []).filter((r) => (!filter || r.stateClass === filter) && (!factory || r.factory === factory)), [data, filter, factory]);
   const table = useReactTable({ data: runs, columns, getCoreRowModel: getCoreRowModel() });
 
   return (
@@ -83,9 +94,22 @@ function Runs() {
       <PageHeader title="Runs" />
       <div className="px-6 py-4">
         <select
+          aria-label="Filter by factory"
+          value={factory ?? ""}
+          onChange={(e) => void navigate({ search: { state: filter, factory: e.target.value || undefined } })}
+          className="mr-2 mb-3 h-8 rounded-md border border-input bg-card px-2 text-sm"
+        >
+          <option value="">All factories</option>
+          {factories.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
+        <select
           aria-label="Filter by state"
           value={filter ?? ""}
-          onChange={(e) => void navigate({ search: isClass(e.target.value) ? { state: e.target.value } : {} })}
+          onChange={(e) => void navigate({ search: { state: isClass(e.target.value) ? e.target.value : undefined, factory } })}
           className="mb-3 h-8 rounded-md border border-input bg-card px-2 text-sm"
         >
           <option value="">All states</option>
@@ -98,9 +122,9 @@ function Runs() {
         {data && runs.length === 0 && (
           <div className="flex flex-col items-center gap-2 py-24 text-center">
             <Zap aria-hidden className="size-6 text-muted-foreground" />
-            <p className="text-sm font-medium">{data.runs.length === 0 ? "No runs yet" : "No runs in this state"}</p>
+            <p className="text-sm font-medium">{data.runs.length === 0 ? "No runs yet" : "No runs match"}</p>
             <p className="text-sm text-muted-foreground">
-              {data.runs.length === 0 ? "A run starts when a labelled issue is assigned to the factory." : "Pick another state to see more runs."}
+              {data.runs.length === 0 ? "A run starts when a labelled issue is assigned to the factory." : "Pick another factory or state to see more runs."}
             </p>
           </div>
         )}

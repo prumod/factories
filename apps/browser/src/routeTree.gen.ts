@@ -14,14 +14,14 @@ import { Route as NotAllowedRouteImport } from './routes/not-allowed'
 import { Route as SignedOutRouteImport } from './routes/signed-out'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppSplatRouteImport } from './routes/_app/$'
-import { Route as AppAgentsRouteImport } from './routes/_app/agents'
-import { Route as AppAutomationsRouteImport } from './routes/_app/automations'
 import { Route as AppChatRouteImport } from './routes/_app/chat'
-import { Route as AppDefinitionRouteImport } from './routes/_app/definition'
 import { Route as AppRunsRouteImport } from './routes/_app/runs'
-import { Route as AppSettingsRouteImport } from './routes/_app/settings'
-import { Route as AppAgentsNameRouteImport } from './routes/_app/agents_.$name'
 import { Route as AppRunsRunIdRouteImport } from './routes/_app/runs_.$runId'
+import { Route as AppFactoriesFactoryAgentsRouteImport } from './routes/_app/factories.$factory.agents'
+import { Route as AppFactoriesFactoryAutomationsRouteImport } from './routes/_app/factories.$factory.automations'
+import { Route as AppFactoriesFactoryDefinitionRouteImport } from './routes/_app/factories.$factory.definition'
+import { Route as AppFactoriesFactorySettingsRouteImport } from './routes/_app/factories.$factory.settings'
+import { Route as AppFactoriesFactoryAgentsNameRouteImport } from './routes/_app/factories.$factory.agents_.$name'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -47,24 +47,9 @@ const AppSplatRoute = AppSplatRouteImport.update({
   path: '/$',
   getParentRoute: () => AppRoute,
 } as any)
-const AppAgentsRoute = AppAgentsRouteImport.update({
-  id: '/agents',
-  path: '/agents',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppAutomationsRoute = AppAutomationsRouteImport.update({
-  id: '/automations',
-  path: '/automations',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppChatRoute = AppChatRouteImport.update({
   id: '/chat',
   path: '/chat',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppDefinitionRoute = AppDefinitionRouteImport.update({
-  id: '/definition',
-  path: '/definition',
   getParentRoute: () => AppRoute,
 } as any)
 const AppRunsRoute = AppRunsRouteImport.update({
@@ -72,49 +57,69 @@ const AppRunsRoute = AppRunsRouteImport.update({
   path: '/runs',
   getParentRoute: () => AppRoute,
 } as any)
-const AppSettingsRoute = AppSettingsRouteImport.update({
-  id: '/settings',
-  path: '/settings',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppAgentsNameRoute = AppAgentsNameRouteImport.update({
-  id: '/agents_/$name',
-  path: '/agents/$name',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppRunsRunIdRoute = AppRunsRunIdRouteImport.update({
   id: '/runs_/$runId',
   path: '/runs/$runId',
   getParentRoute: () => AppRoute,
 } as any)
+const AppFactoriesFactoryAgentsRoute =
+  AppFactoriesFactoryAgentsRouteImport.update({
+    id: '/factories/$factory/agents',
+    path: '/factories/$factory/agents',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppFactoriesFactoryAutomationsRoute =
+  AppFactoriesFactoryAutomationsRouteImport.update({
+    id: '/factories/$factory/automations',
+    path: '/factories/$factory/automations',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppFactoriesFactoryDefinitionRoute =
+  AppFactoriesFactoryDefinitionRouteImport.update({
+    id: '/factories/$factory/definition',
+    path: '/factories/$factory/definition',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppFactoriesFactorySettingsRoute =
+  AppFactoriesFactorySettingsRouteImport.update({
+    id: '/factories/$factory/settings',
+    path: '/factories/$factory/settings',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppFactoriesFactoryAgentsNameRoute =
+  AppFactoriesFactoryAgentsNameRouteImport.update({
+    id: '/factories/$factory/agents_/$name',
+    path: '/factories/$factory/agents/$name',
+    getParentRoute: () => AppRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/not-allowed': typeof NotAllowedRoute
   '/signed-out': typeof SignedOutRoute
   '/$': typeof AppSplatRoute
-  '/agents': typeof AppAgentsRoute
-  '/automations': typeof AppAutomationsRoute
   '/chat': typeof AppChatRoute
-  '/definition': typeof AppDefinitionRoute
   '/runs': typeof AppRunsRoute
-  '/settings': typeof AppSettingsRoute
-  '/agents/$name': typeof AppAgentsNameRoute
   '/runs/$runId': typeof AppRunsRunIdRoute
+  '/factories/$factory/agents': typeof AppFactoriesFactoryAgentsRoute
+  '/factories/$factory/automations': typeof AppFactoriesFactoryAutomationsRoute
+  '/factories/$factory/definition': typeof AppFactoriesFactoryDefinitionRoute
+  '/factories/$factory/settings': typeof AppFactoriesFactorySettingsRoute
+  '/factories/$factory/agents/$name': typeof AppFactoriesFactoryAgentsNameRoute
 }
 export interface FileRoutesByTo {
   '/not-allowed': typeof NotAllowedRoute
   '/signed-out': typeof SignedOutRoute
   '/$': typeof AppSplatRoute
-  '/agents': typeof AppAgentsRoute
-  '/automations': typeof AppAutomationsRoute
   '/chat': typeof AppChatRoute
-  '/definition': typeof AppDefinitionRoute
   '/runs': typeof AppRunsRoute
-  '/settings': typeof AppSettingsRoute
   '/': typeof AppIndexRoute
-  '/agents/$name': typeof AppAgentsNameRoute
   '/runs/$runId': typeof AppRunsRunIdRoute
+  '/factories/$factory/agents': typeof AppFactoriesFactoryAgentsRoute
+  '/factories/$factory/automations': typeof AppFactoriesFactoryAutomationsRoute
+  '/factories/$factory/definition': typeof AppFactoriesFactoryDefinitionRoute
+  '/factories/$factory/settings': typeof AppFactoriesFactorySettingsRoute
+  '/factories/$factory/agents/$name': typeof AppFactoriesFactoryAgentsNameRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -122,15 +127,15 @@ export interface FileRoutesById {
   '/not-allowed': typeof NotAllowedRoute
   '/signed-out': typeof SignedOutRoute
   '/_app/$': typeof AppSplatRoute
-  '/_app/agents': typeof AppAgentsRoute
-  '/_app/automations': typeof AppAutomationsRoute
   '/_app/chat': typeof AppChatRoute
-  '/_app/definition': typeof AppDefinitionRoute
   '/_app/runs': typeof AppRunsRoute
-  '/_app/settings': typeof AppSettingsRoute
   '/_app/': typeof AppIndexRoute
-  '/_app/agents_/$name': typeof AppAgentsNameRoute
   '/_app/runs_/$runId': typeof AppRunsRunIdRoute
+  '/_app/factories/$factory/agents': typeof AppFactoriesFactoryAgentsRoute
+  '/_app/factories/$factory/automations': typeof AppFactoriesFactoryAutomationsRoute
+  '/_app/factories/$factory/definition': typeof AppFactoriesFactoryDefinitionRoute
+  '/_app/factories/$factory/settings': typeof AppFactoriesFactorySettingsRoute
+  '/_app/factories/$factory/agents_/$name': typeof AppFactoriesFactoryAgentsNameRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -139,43 +144,43 @@ export interface FileRouteTypes {
     | '/not-allowed'
     | '/signed-out'
     | '/$'
-    | '/agents'
-    | '/automations'
     | '/chat'
-    | '/definition'
     | '/runs'
-    | '/settings'
-    | '/agents/$name'
     | '/runs/$runId'
+    | '/factories/$factory/agents'
+    | '/factories/$factory/automations'
+    | '/factories/$factory/definition'
+    | '/factories/$factory/settings'
+    | '/factories/$factory/agents/$name'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/not-allowed'
     | '/signed-out'
     | '/$'
-    | '/agents'
-    | '/automations'
     | '/chat'
-    | '/definition'
     | '/runs'
-    | '/settings'
     | '/'
-    | '/agents/$name'
     | '/runs/$runId'
+    | '/factories/$factory/agents'
+    | '/factories/$factory/automations'
+    | '/factories/$factory/definition'
+    | '/factories/$factory/settings'
+    | '/factories/$factory/agents/$name'
   id:
     | '__root__'
     | '/_app'
     | '/not-allowed'
     | '/signed-out'
     | '/_app/$'
-    | '/_app/agents'
-    | '/_app/automations'
     | '/_app/chat'
-    | '/_app/definition'
     | '/_app/runs'
-    | '/_app/settings'
     | '/_app/'
-    | '/_app/agents_/$name'
     | '/_app/runs_/$runId'
+    | '/_app/factories/$factory/agents'
+    | '/_app/factories/$factory/automations'
+    | '/_app/factories/$factory/definition'
+    | '/_app/factories/$factory/settings'
+    | '/_app/factories/$factory/agents_/$name'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -221,32 +226,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSplatRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/agents': {
-      id: '/_app/agents'
-      path: '/agents'
-      fullPath: '/agents'
-      preLoaderRoute: typeof AppAgentsRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/automations': {
-      id: '/_app/automations'
-      path: '/automations'
-      fullPath: '/automations'
-      preLoaderRoute: typeof AppAutomationsRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/_app/chat': {
       id: '/_app/chat'
       path: '/chat'
       fullPath: '/chat'
       preLoaderRoute: typeof AppChatRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/definition': {
-      id: '/_app/definition'
-      path: '/definition'
-      fullPath: '/definition'
-      preLoaderRoute: typeof AppDefinitionRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/runs': {
@@ -256,20 +240,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppRunsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/settings': {
-      id: '/_app/settings'
-      path: '/settings'
-      fullPath: '/settings'
-      preLoaderRoute: typeof AppSettingsRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/agents_/$name': {
-      id: '/_app/agents_/$name'
-      path: '/agents/$name'
-      fullPath: '/agents/$name'
-      preLoaderRoute: typeof AppAgentsNameRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/_app/runs_/$runId': {
       id: '/_app/runs_/$runId'
       path: '/runs/$runId'
@@ -277,33 +247,68 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppRunsRunIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/factories/$factory/agents': {
+      id: '/_app/factories/$factory/agents'
+      path: '/factories/$factory/agents'
+      fullPath: '/factories/$factory/agents'
+      preLoaderRoute: typeof AppFactoriesFactoryAgentsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/factories/$factory/automations': {
+      id: '/_app/factories/$factory/automations'
+      path: '/factories/$factory/automations'
+      fullPath: '/factories/$factory/automations'
+      preLoaderRoute: typeof AppFactoriesFactoryAutomationsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/factories/$factory/definition': {
+      id: '/_app/factories/$factory/definition'
+      path: '/factories/$factory/definition'
+      fullPath: '/factories/$factory/definition'
+      preLoaderRoute: typeof AppFactoriesFactoryDefinitionRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/factories/$factory/settings': {
+      id: '/_app/factories/$factory/settings'
+      path: '/factories/$factory/settings'
+      fullPath: '/factories/$factory/settings'
+      preLoaderRoute: typeof AppFactoriesFactorySettingsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/factories/$factory/agents_/$name': {
+      id: '/_app/factories/$factory/agents_/$name'
+      path: '/factories/$factory/agents/$name'
+      fullPath: '/factories/$factory/agents/$name'
+      preLoaderRoute: typeof AppFactoriesFactoryAgentsNameRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
 interface AppRouteChildren {
   AppSplatRoute: typeof AppSplatRoute
-  AppAgentsRoute: typeof AppAgentsRoute
-  AppAutomationsRoute: typeof AppAutomationsRoute
   AppChatRoute: typeof AppChatRoute
-  AppDefinitionRoute: typeof AppDefinitionRoute
   AppRunsRoute: typeof AppRunsRoute
-  AppSettingsRoute: typeof AppSettingsRoute
   AppIndexRoute: typeof AppIndexRoute
-  AppAgentsNameRoute: typeof AppAgentsNameRoute
   AppRunsRunIdRoute: typeof AppRunsRunIdRoute
+  AppFactoriesFactoryAgentsRoute: typeof AppFactoriesFactoryAgentsRoute
+  AppFactoriesFactoryAutomationsRoute: typeof AppFactoriesFactoryAutomationsRoute
+  AppFactoriesFactoryDefinitionRoute: typeof AppFactoriesFactoryDefinitionRoute
+  AppFactoriesFactorySettingsRoute: typeof AppFactoriesFactorySettingsRoute
+  AppFactoriesFactoryAgentsNameRoute: typeof AppFactoriesFactoryAgentsNameRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppSplatRoute: AppSplatRoute,
-  AppAgentsRoute: AppAgentsRoute,
-  AppAutomationsRoute: AppAutomationsRoute,
   AppChatRoute: AppChatRoute,
-  AppDefinitionRoute: AppDefinitionRoute,
   AppRunsRoute: AppRunsRoute,
-  AppSettingsRoute: AppSettingsRoute,
   AppIndexRoute: AppIndexRoute,
-  AppAgentsNameRoute: AppAgentsNameRoute,
   AppRunsRunIdRoute: AppRunsRunIdRoute,
+  AppFactoriesFactoryAgentsRoute: AppFactoriesFactoryAgentsRoute,
+  AppFactoriesFactoryAutomationsRoute: AppFactoriesFactoryAutomationsRoute,
+  AppFactoriesFactoryDefinitionRoute: AppFactoriesFactoryDefinitionRoute,
+  AppFactoriesFactorySettingsRoute: AppFactoriesFactorySettingsRoute,
+  AppFactoriesFactoryAgentsNameRoute: AppFactoriesFactoryAgentsNameRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

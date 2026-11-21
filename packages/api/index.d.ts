@@ -13,8 +13,13 @@ export interface CurrentUser {
 
 /** GET /api/dashboard/factory: the loaded factory definition's identity. */
 export interface FactorySummary {
-  /** `name` in factory.yaml. */
+  /** `name` in factory.yaml: the factory's key in URLs and on its runs. */
   name: string;
+}
+
+/** Every factory the dashboard's process runs (GET /factories). */
+export interface FactoryList {
+  factories: FactorySummary[];
 }
 
 /** What a run is doing, in the words the Runs list shows: the machine's states grouped by what the operator should do. */
@@ -23,6 +28,8 @@ export type RunStateClass = "running" | "waiting" | "succeeded" | "rejected" | "
 /** One row of the Runs list. */
 export interface RunSummary {
   id: string;
+  /** The factory (`name` in factory.yaml) whose engine owns the run. */
+  factory: string;
   issue: {
     /** `owner/repo#12` */
     ref: string;
@@ -143,7 +150,7 @@ export interface AgentTry {
   try: number;
   /** The model the step ran on. */
   model: string | null;
-  /** The step's status: pending, dispatched, running, succeeded, failed or interrupted. */
+  /** The step's status: pending, running, succeeded, failed or interrupted. */
   status: string;
   result: TryResult;
   /** ISO 8601: when it started, or when it was created if it has not started yet. */

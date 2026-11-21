@@ -9,9 +9,10 @@
  * session's transcript from the chat's own CLAUDE_CONFIG_DIR, in the persistent data dir. The HTTP
  * routes that serve the agent are chat-routes.ts.
  *
- * The read tools are an in-process MCP server (createSdkMcpServer) over the same run data the
- * dashboard API serves (run-views.ts runViews), so the model sees what the run page shows, redacted
- * the same way. Actions that change a run (answer, approve, retry) are not here: they are frontend
+ * One chat serves every factory the process runs. The read tools are an in-process MCP server
+ * (createSdkMcpServer) over the same run data the dashboard API serves (run-views.ts runViews): every
+ * factory's runs, each redacted through its own factory's policy, so the model sees what the run page
+ * shows. Actions that change a run (answer, approve, retry) are not here: they are frontend
  * tools the chat declares, and run only after the operator approves them in the browser.
  */
 import { EventType, type AbstractAgent, type BaseEvent, type RunAgentInput } from "@ag-ui/client";
@@ -31,7 +32,7 @@ import type { Config } from "./config.js";
 import type { TextRedactor } from "./ctx.js";
 import type { Db } from "./db.js";
 import { getLogger } from "./log.js";
-import { runViews, type RunViews, type RunViewSettings } from "./run-views.js";
+import { redactAll, runViews, type RunViews, type RunViewSettings } from "./run-views.js";
 
 const log = getLogger("factory.chat");
 
@@ -67,11 +68,14 @@ const PROBLEM_RESULTS: readonly AgentTry["result"][] = ["failed", "rejected", "i
 const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }] });
 const refuse = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
 
-/** How a tool names one run: by exactly one of these. */
+const FACTORY = z.string().optional().describe("The factory's name (`factory` on each run). An issue or PR number names a run only within one factory's repository.");
+
+/** How a tool names one run: by exactly one of run_id, issue or pr; `factory` narrows an issue or PR number to its repository. */
 const RUN_REF = {
   run_id: z.string().optional().describe("The run's id."),
-  issue: z.number().int().optional().describe("The issue number in the target repository: its latest run."),
-  pr: z.number().int().optional().describe("The pull request number in the target repository: the run that opened it."),
+  issue: z.number().int().optional().describe("The issue number in the factory's repository: its latest run."),
+  pr: z.number().int().optional().describe("The pull request number in the factory's repository: the run that opened it."),
+  factory: FACTORY,
 };
 type RunRef = z.infer<z.ZodObject<typeof RUN_REF>>;
 
@@ -81,17 +85,25 @@ async function findRun(views: RunViews, ref: RunRef): Promise<RunDetail | string
   if (given.length !== 1) return "give exactly one of run_id, issue or pr";
   let id = ref.run_id;
   if (id === undefined) {
+    const what = ref.issue !== undefined ? `issue #${ref.issue}` : `pull request #${ref.pr}`;
+    const matches = (await views.runs()).filter(
+      (r) => (ref.factory === undefined || r.factory === ref.factory) && (ref.issue !== undefined ? r.issue.number === ref.issue : r.pr?.number === ref.pr),
+    );
+    const factories = [...new Set(matches.map((r) => r.factory))];
+    if (factories.length > 1) return `${what} has runs in the factories ${factories.join(", ")}: give the factory too`;
     // Newest first: an issue's first match is its latest run.
-    const match = (await views.runs()).find((r) => (ref.issue !== undefined ? r.issue.number === ref.issue : r.pr?.number === ref.pr));
-    if (!match) return `no run for ${ref.issue !== undefined ? `issue #${ref.issue}` : `pull request #${ref.pr}`}`;
+    const match = matches[0];
+    if (!match) return `no run for ${what}${ref.factory === undefined ? "" : ` in the factory ${ref.factory}`}`;
     id = match.id;
   }
-  return (await views.run(id)) ?? `no run ${id}`;
+  const run = await views.run(id);
+  if (!run) return `no run ${id}`;
+  return ref.factory === undefined || run.factory === ref.factory ? run : `run ${id} belongs to the factory ${run.factory}, not ${ref.factory}`;
 }
 
 function summaryOf(run: RunDetail): RunSummary & { page: string } {
-  const { id, issue, state, stateClass, startedAt, endedAt, fixAttempts, pr } = run;
-  return { id, issue, state, stateClass, startedAt, endedAt, fixAttempts, pr, page: runPageUrl(id) };
+  const { id, factory, issue, state, stateClass, startedAt, endedAt, fixAttempts, pr } = run;
+  return { id, factory, issue, state, stateClass, startedAt, endedAt, fixAttempts, pr, page: runPageUrl(id) };
 }
 
 /** The run page's data without the tool-call ticks, which only the timeline draws. */
@@ -140,17 +152,18 @@ export function readTools(views: RunViews): McpSdkServerConfigWithInstance {
     tools: [
       tool(
         "list_runs" satisfies ReadToolName,
-        "List the factory's runs, newest first, each with its dashboard page. With needs_me, only the runs that wait for the operator: " +
+        "List the runs of every factory (each names its `factory`), newest first, each with its dashboard page. With factory, only that factory's runs. " +
+          "With needs_me, only the runs that wait for the operator: " +
           "NEEDS_INFO (questions to answer), AWAIT_PLAN_APPROVAL (a plan to approve) and ESCALATED (to retry; only when no newer run of the issue replaced it). " +
           "`needs` names what the operator would do.",
-        { needs_me: z.boolean().optional().describe("Only the runs that wait for the operator.") },
-        async ({ needs_me }) => json({ runs: listRuns(await views.runs(), needs_me === true) }),
+        { needs_me: z.boolean().optional().describe("Only the runs that wait for the operator."), factory: FACTORY },
+        async ({ needs_me, factory }) => json({ runs: listRuns((await views.runs()).filter((r) => factory === undefined || r.factory === factory), needs_me === true) }),
         readOnly,
       ),
       tool(
         "get_run" satisfies ReadToolName,
         "One run's details, as its dashboard page shows them: its state, issue, PR, branch, how it ended, and its timeline of phases with each agent try's status, outcome and error. " +
-          "Name the run by exactly one of run_id, issue (its latest run) or pr.",
+          "Name the run by exactly one of run_id, issue (its latest run) or pr, and give its factory with an issue or pr.",
         RUN_REF,
         async (ref) => {
           const run = await findRun(views, ref);
@@ -162,7 +175,8 @@ export function readTools(views: RunViews): McpSdkServerConfigWithInstance {
         "why_escalated" satisfies ReadToolName,
         "Why a run ended ESCALATED or REJECTED, or why it is stuck: its state history with the engine's reasons, and every agent try that did not succeed, " +
           "with its error, its outcome (a verifier's verdict), its failed tool calls and how its transcript ends: the agent's final message when it finished (finished: true), " +
-          "or, for a try that was killed or timed out, the last things it said, the tool calls it made and the tool errors it got. Name the run by exactly one of run_id, issue or pr.",
+          "or, for a try that was killed or timed out, the last things it said, the tool calls it made and the tool errors it got. " +
+          "Name the run by exactly one of run_id, issue or pr, and give its factory with an issue or pr.",
         RUN_REF,
         async (ref) => {
           const run = await findRun(views, ref);
@@ -174,11 +188,11 @@ export function readTools(views: RunViews): McpSdkServerConfigWithInstance {
   });
 }
 
-/** What the chat agent runs with: from the definition (model, prompt) and the deployment (the rest). */
+/** What the chat agent runs with: from the first definition (model, prompt) and the deployment (the rest). */
 export interface ChatAgentSettings {
-  /** The definition's agentDefaults model. */
+  /** The first definition's agentDefaults model. */
   model: string;
-  /** The definition's chat-prompt template, rendered. */
+  /** The first definition's chat-prompt template, rendered for every factory. */
   systemPrompt: string;
   /** The subscription token (CLAUDE_CODE_OAUTH_TOKEN): the only credential Claude Code gets. */
   oauthToken: string;
@@ -291,34 +305,40 @@ export function chatAgent(settings: ChatAgentSettings, views: RunViews, bindings
 }
 
 /**
- * The chat agent's settings from the definition and the deployment, or the names of the missing ones.
+ * The chat agent's settings from the definitions and the deployment, or the names of the missing ones.
+ * One chat serves every factory; the first definition (definition order, as sandbox-exec defaults to
+ * it) gives its model and writes its prompt.
  *   CLAUDE_CODE_OAUTH_TOKEN   the subscription token (required)
  *   `dataDir`                 FACTORY_DATA_DIR: the chat's CLAUDE_CONFIG_DIR is <dataDir>/chat/claude
  */
-export function chatFromDeployment(cfg: Pick<Config, "defaultModel" | "chatPrompt">, env: NodeJS.ProcessEnv, dataDir: string): ChatAgentSettings | { missing: string[] } {
+export function chatFromDeployment(cfgs: readonly Config[], env: NodeJS.ProcessEnv, dataDir: string): ChatAgentSettings | { missing: string[] } {
+  const first = cfgs[0];
+  if (!first) throw new Error("the chat needs at least one factory definition");
   const oauthToken = env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
   if (!oauthToken) return { missing: ["CLAUDE_CODE_OAUTH_TOKEN"] };
-  return { model: cfg.defaultModel, systemPrompt: cfg.chatPrompt(), oauthToken, claudeConfigDir: join(dataDir, "chat", "claude") };
+  return { model: first.defaultModel, systemPrompt: first.chatPrompt(cfgs), oauthToken, claudeConfigDir: join(dataDir, "chat", "claude") };
 }
 
 /**
  * The dashboard's chat on the factory's database: the history, and the agent with its paused
  * approvals. Creates the chat's CLAUDE_CONFIG_DIR. Nothing else in this process runs Claude Code:
- * agent steps run in sandboxes with their own environment.
+ * agent steps run in sandboxes with their own environment. A chat's own text (its history, paused
+ * calls and logs) belongs to no one factory, so every factory's policy redacts it.
  */
-export function chatServices(cfg: Pick<Config, "defaultModel" | "chatPrompt">, dashboard: RunViewSettings, db: Db, env: NodeJS.ProcessEnv = process.env): ChatServices | { missing: string[] } {
-  const settings = chatFromDeployment(cfg, env, dashboard.dataDir);
+export function chatServices(cfgs: readonly Config[], dashboard: RunViewSettings, db: Db, env: NodeJS.ProcessEnv = process.env): ChatServices | { missing: string[] } {
+  const settings = chatFromDeployment(cfgs, env, dashboard.dataDir);
   if ("missing" in settings) return settings;
   mkdirSync(settings.claudeConfigDir, { recursive: true });
   // The Agent SDK's getSessionInfo/getSessionMessages, which the adapter calls in this process to resume, read process.env.CLAUDE_CONFIG_DIR.
   env.CLAUDE_CONFIG_DIR = settings.claudeConfigDir;
   // A fixed policy, not a setting: CopilotKit's runtime (chat-routes.ts) sends no telemetry, in compose or not.
   env.COPILOTKIT_TELEMETRY_DISABLED = "true";
+  const redactor = { text: redactAll(dashboard) };
   return {
-    history: chatHistory(db, dashboard.redactor),
+    history: chatHistory(db, redactor),
     // The adapter ships CommonJS typings (no `exports`), so its AbstractAgent is @ag-ui/client's
     // CommonJS declaration and the runtime's is the ESM one: the same class to TypeScript's eyes
     // only through this cast. The runtime calls agents by their methods, not by instanceof.
-    agent: chatAgent(settings, runViews(dashboard, db), sessionBindings(db, dashboard.redactor), dashboard.redactor) as unknown as AbstractAgent,
+    agent: chatAgent(settings, runViews(dashboard, db), sessionBindings(db, redactor), redactor) as unknown as AbstractAgent,
   };
 }

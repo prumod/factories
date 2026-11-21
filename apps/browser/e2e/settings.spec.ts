@@ -4,7 +4,7 @@ import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, GITHUB_APP } from "./world";
 
 async function open(page: Page) {
-  await page.goto("/settings");
+  await page.goto("/factories/e2e-factory/settings");
   await signInOnGitHub(page, ALLOWED.login);
   await expect(page.getByRole("heading", { name: "Settings", exact: true, level: 1 })).toBeVisible();
 }

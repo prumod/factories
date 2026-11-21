@@ -47,6 +47,8 @@ export interface SeedTry {
 export interface SeedRun {
   /** The issue's number in REPO. */
   number: number;
+  /** The factory the run belongs to (runs.factory); the Seed's factory when unset. */
+  factory?: string;
   /** The automation that started the run (runs.automation); "e2e" when unset. */
   automation?: string;
   title: string;
@@ -74,15 +76,18 @@ export interface SeedRun {
 export class Seed {
   private readonly db: PgDb;
   private readonly dataDir: string | undefined;
+  private readonly factory: string;
 
   /**
    * Connects to the suite's database: FACTORY_TEST_DATABASE_URL, set by test/with-postgres.sh.
    * `dataDir` is the server's FACTORY_DATA_DIR: tries with a transcript store it there.
+   * `factory` is the factory runs belong to unless a run names its own.
    */
-  constructor({ databaseUrl = process.env.FACTORY_TEST_DATABASE_URL, dataDir }: { databaseUrl?: string; dataDir?: string } = {}) {
+  constructor({ databaseUrl = process.env.FACTORY_TEST_DATABASE_URL, dataDir, factory }: { databaseUrl?: string; dataDir?: string; factory: string }) {
     if (!databaseUrl) throw new Error("FACTORY_TEST_DATABASE_URL is not set: run under apps/backend/test/with-postgres.sh");
     this.db = new PgDb({ connectionString: databaseUrl });
     this.dataDir = dataDir;
+    this.factory = factory;
   }
 
   /** Remove every run, as a fresh factory has none. */
@@ -110,7 +115,7 @@ export class Seed {
       created_at: run.startedAt.toISOString(),
       comments: [],
     };
-    await this.db.createRun(id, ticket, "e2e", run.automation ?? "e2e");
+    await this.db.createRun(id, run.factory ?? this.factory, ticket, "e2e", run.automation ?? "e2e");
     await this.stampLatestState(id, run.startedAt);
     for (const move of history) {
       if (move.state === "RECEIVED") continue;

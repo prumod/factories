@@ -1,4 +1,4 @@
-/** The core loads any organization's definition from FACTORY_DEFINITION_DIR, and only from it. */
+/** The core loads any organization's definition from its directory, and only from it. */
 import { mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -179,7 +179,7 @@ describe("definition: gaps the Python tests do not cover", () => {
 
   test("scalar settings come from factory.yaml", () => {
     const cfg = config.load(DEF);
-    expect(cfg.name).toBe("github-assigned-issue");
+    expect(cfg.name).toBe("factory-test");
     expect(cfg.description).toBe(cfg.description.trim());
     expect(cfg.baseBranch).toBe("main");
     expect(cfg.protectedPaths.length).toBeGreaterThan(0);
@@ -275,21 +275,22 @@ describe("definition: gaps the Python tests do not cover", () => {
 });
 
 describe("templates", () => {
-  test("the chat's system prompt is the definition's chat-prompt template, rendered without a run", () => {
+  test("the chat's system prompt is the definition's chat-prompt template, rendered without a run for every factory", () => {
     const d = copyDefinition();
-    write(join(d, "prompts/chat.tsx"), 'import type { On } from "factory";\nexport default (on: On) => on("chat-prompt", ({ factory }) => <>{`You help with ${factory.targetRepo}.`}</>);\n');
-    expect(config.load(d).chatPrompt()).toBe(`You help with ${config.load(d).targetRepo}.`);
+    write(join(d, "prompts/chat.tsx"), 'import type { On } from "factory";\nexport default (on: On) => on("chat-prompt", ({ factory, factories }) => <>{`You help with ${factory.targetRepo} among ${factories.map((f) => f.name).join(", ")}.`}</>);\n');
+    const cfg = config.load(d);
+    expect(cfg.chatPrompt([cfg, config.load(DEF)])).toBe(`You help with ${cfg.targetRepo} among ${cfg.name}, ${cfg.name}.`);
   });
 
   test("the chat runs on the definition's default model", () => {
     expect(config.load(DEF).defaultModel).toBe("claude-sonnet-5-5");
   });
 
-  test("the event table lists every text the factory needs: its comments, the PR body, SuperPlane texts and step prompts", () => {
+  test("the event table lists every text the factory needs: its comments, the PR body, step prompts and the chat prompt", () => {
     expect([...EVENTS].sort()).toEqual(
       [
-        "deliverable", "escalated", "needs-info", "operator-answer", "operator-retry", "plan", "plan-approval", "pr-body", "pr-opened", "rejected", "verdict", "work-order",
-        "triage-prompt", "plan-prompt", "implement-prompt", "verify-prompt", "chat-prompt",
+        "deliverable", "escalated", "needs-info", "operator-answer", "operator-retry", "plan-approval", "pr-body", "pr-opened", "rejected",
+        "triage-prompt", "plan-prompt", "implement-prompt", "goal-round-prompt", "verify-prompt", "chat-prompt",
       ].sort(),
     );
   });

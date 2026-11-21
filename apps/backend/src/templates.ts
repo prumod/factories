@@ -1,6 +1,6 @@
 /**
  * The definition's templates, as events: at each moment the factory needs text (an issue comment,
- * the PR body, a SuperPlane text, a step's prompt), the core emits an event and the handler the
+ * the PR body, a step's prompt), the core emits an event and the handler the
  * definition registered for it returns Markdown.
  *
  * The event map below is the contract both sides share. The core's code paths emit an event with
@@ -21,11 +21,26 @@ import type { Agent, Config } from "./config.js";
 import type { Run } from "./db.js";
 import { isDir } from "./paths.js";
 
-/** What every event carries: the run and the whole loaded definition (config/). An event of no run (RunlessEvent) carries only the definition. */
+/** What every event carries: the run and the whole loaded definition (definitions/<name>/). An event of no run (RunlessEvent) carries only the definition. */
 export interface EventBase {
   run: Run;
   /** factory.yaml settings (e.g. `protectedPaths`, `testCommand`, `targetRepo`, `limit("max_fix_attempts")`, `raw`), agents and automations. */
   factory: Config;
+}
+
+/** How a run proves its deliverable is done: a command the factory runs (exit 0 means done), or a criterion the reviewer judges. */
+export type Verification = string | { run: string };
+
+/** One run of the verification command in IMPLEMENT that failed, before a `--continue` round. */
+export interface DoneCheck {
+  command: string;
+  exitCode: number;
+  /** The tail of the command's combined output. */
+  output: string;
+  /** The round that comes next, counting the first session as round 1. */
+  round: number;
+  /** `max_goal_rounds`. */
+  of: number;
 }
 
 /** No data beyond EventBase. */
@@ -37,7 +52,7 @@ type None = Record<string, never>;
  */
 export interface EventData {
   /** Issue comment: TRIAGE accepted the issue and restates the deliverable. */
-  deliverable: { deliverable: string; verification: string };
+  deliverable: { deliverable: string; verification: Verification };
   /** Issue comment: TRIAGE needs answers before it can start. */
   "needs-info": { questions: string[] };
   /** Issue comment: the plan (`run.plan`) waits for `/factory approve`. */
@@ -54,22 +69,22 @@ export interface EventData {
   rejected: { reason: string };
   /** The pull request description: the evidence branch the factory pushed and the verifier's test output. */
   "pr-body": { evidenceBranch: string | null; evidenceNames: string[]; testOutput: string };
-  /** The SuperPlane work order body. */
-  "work-order": None;
-  /** The SuperPlane artifact for a new plan (`run.plan`). */
-  plan: None;
-  /** The SuperPlane artifact for a new verdict (`run.verdict`). */
-  verdict: None;
   /** The TRIAGE agent's prompt. `agent.prompt` is its agent.md body. */
   "triage-prompt": { agent: Agent };
   /** The PLAN agent's prompt. */
   "plan-prompt": { agent: Agent };
-  /** The IMPLEMENT agent's prompt. */
-  "implement-prompt": { agent: Agent };
+  /** The IMPLEMENT agent's prompt. `verification` is the accepted TRIAGE outcome's (null when there is none). */
+  "implement-prompt": { agent: Agent; verification: Verification | null };
+  /** The prompt of a `claude -p --continue` round in IMPLEMENT: the verification command still fails. */
+  "goal-round-prompt": { agent: Agent; check: DoneCheck };
   /** The VERIFY agent's prompt. */
   "verify-prompt": { agent: Agent };
-  /** The dashboard chat model's system prompt. A chat belongs to no run: the payload has no `run`. */
-  "chat-prompt": None;
+  /**
+   * The dashboard chat model's system prompt. A chat belongs to no run: the payload has no `run`.
+   * One chat serves every factory the process runs (`factories`, in definition order); the first
+   * factory's handler writes its prompt.
+   */
+  "chat-prompt": { factories: readonly Config[] };
 }
 
 export type EventName = keyof EventData;
@@ -94,12 +109,10 @@ export const EVENTS: readonly EventName[] = [
   "escalated",
   "rejected",
   "pr-body",
-  "work-order",
-  "plan",
-  "verdict",
   "triage-prompt",
   "plan-prompt",
   "implement-prompt",
+  "goal-round-prompt",
   "verify-prompt",
   "chat-prompt",
 ];

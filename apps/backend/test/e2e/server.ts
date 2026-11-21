@@ -20,11 +20,12 @@ import { serve } from "../../src/api.js";
 import { chatHistory } from "../../src/chat-store.js";
 import { cmdServe, type Services } from "../../src/cli.js";
 import { load } from "../../src/config.js";
+import type { Config } from "../../src/config.js";
 import { dashboardFromDeployment, serveDashboard } from "../../src/dashboard.js";
 import { PgDb } from "../../src/db.js";
 import { repoRoot } from "../../src/paths.js";
-import { runViews } from "../../src/run-views.js";
-import { FakeGitHub, FakeSuperPlane, LocalSandboxes } from "../fakes.js";
+import { redactAll, runViews } from "../../src/run-views.js";
+import { FakeGitHub, LocalSandboxes } from "../fakes.js";
 import { fakeChatAgent } from "./fake-chat-agent.js";
 import { startGitHubFake } from "./github-fake.js";
 
@@ -39,9 +40,16 @@ function user(name: string): { login: string; name: string } {
   return { login: login!, name: display.join(":") };
 }
 
+/** One fake repository's issues; the other factories' repositories have none. */
+class OneRepoGitHub extends FakeGitHub {
+  override async paged(path: string, params?: Parameters<FakeGitHub["paged"]>[1]): Promise<any[]> {
+    return path.startsWith(`/repos/${this.repo}/`) ? super.paged(path, params) : [];
+  }
+}
+
 /** The engine sees no open runs: the suite writes runs into the database (seed.ts) and owns their state. */
 class SeededDb extends PgDb {
-  override async openRuns(): Promise<[]> {
+  override async openRuns(_factory: string): Promise<[]> {
     return [];
   }
 }
@@ -52,6 +60,8 @@ const ALLOWED = user("E2E_ALLOWED");
 const OTHER = user("E2E_OTHER");
 /** factory.yaml `name` of the fixture definition. */
 const FACTORY_NAME = need("E2E_FACTORY_NAME");
+/** factory.yaml `name` of the second fixture definition: the dashboard lists both. */
+const SECOND_FACTORY_NAME = need("E2E_SECOND_FACTORY_NAME");
 const databaseUrl = process.env.FACTORY_TEST_DATABASE_URL;
 if (!databaseUrl) throw new Error("FACTORY_TEST_DATABASE_URL is not set: run under apps/backend/test/with-postgres.sh");
 
@@ -64,7 +74,7 @@ const dir = (name: string) => {
 
 // The fixture definition: this repo's, renamed.
 const definition = dir("definition");
-cpSync(join(repoRoot(), "config"), definition, { recursive: true });
+cpSync(join(repoRoot(), "definitions", "factory-test"), definition, { recursive: true });
 const factoryYaml = join(definition, "factory.yaml");
 writeFileSync(factoryYaml, readFileSync(factoryYaml, "utf-8").replace(/^name: .*$/m, `name: ${FACTORY_NAME}`).replace(/^(\s+model): .*$/m, "$1: claude-e2e-default"));
 const reviewer = join(definition, "agents", "reviewer", "agent.md");
@@ -117,7 +127,6 @@ leak(join(definition, "automations", "issue-assigned", "automation.md"), (t) => 
 
 // Deployment secrets and the GitHub App's sign-in settings, as deploy/init.sh and scripts/setup.sh write them.
 const secrets = dir("secrets");
-writeFileSync(join(secrets, "factory-step-token"), "e2e-step-token\n");
 writeFileSync(join(secrets, "dashboard-session-secret"), `${need("E2E_SESSION_SECRET")}\n`);
 const app = { clientId: "Iv23e2eclient", clientSecret: need("E2E_CLIENT_SECRET") };
 const appDir = dir("github-app");
@@ -148,23 +157,34 @@ const env = {
 };
 Object.assign(process.env, env);
 
+// The second factory: this repo's definition for another repository, untouched but for its name.
+const secondDefinition = dir("second-definition");
+cpSync(join(repoRoot(), "definitions", "factory-test"), secondDefinition, { recursive: true });
+const secondYaml = join(secondDefinition, "factory.yaml");
+writeFileSync(secondYaml, readFileSync(secondYaml, "utf-8").replace(/^name: .*$/m, `name: ${SECOND_FACTORY_NAME}`).replace(/^(\s+)name: factory-test$/m, "$1name: second-repo").replace(/^(\s+)- owner: .*$/m, "$1- owner: example-org"));
+
 const cfg = load(definition);
+const cfgs: Config[] = [cfg, load(secondDefinition)];
 mkdirSync(need("FACTORY_DATA_DIR"), { recursive: true });
 writeFileSync(join(need("FACTORY_DATA_DIR"), "definition-dir"), definition);
 writeFileSync(join(need("FACTORY_DATA_DIR"), "factory-version"), cfg.version);
 /**
- * GitHub's issues for the runs the suite seeded: each meets the first automation's trigger, so a
- * retry (chat.spec.ts) finds its issue. Only issues that have a run are listed, so the engine's
- * intake starts no run of its own. The comments it receives are kept in the database for the suite.
+ * GitHub's issues for the runs the suite seeded for the fixture factory: each meets the first
+ * automation's trigger, so a retry (chat.spec.ts) finds its issue. Only issues that have a run are
+ * listed, so the engine's intake starts no run of its own. The comments it receives are kept in the
+ * database for the suite.
  */
-class RunsIssues extends FakeGitHub {
+class RunsIssues extends OneRepoGitHub {
   private readonly db = new PgDb({ connectionString: databaseUrl });
 
   override async json(method: string, path: string, opts: { params?: Record<string, unknown>; json?: unknown } = {}): Promise<any> {
-    if (method === "GET" && path.endsWith("/issues")) {
+    if (method === "GET" && path === `/repos/${this.repo}/issues`) {
       const at = new Date(Date.now() - 86_400_000).toISOString();
-      for (const { issue_ref } of await this.db.q<{ issue_ref: string }>("SELECT DISTINCT issue_ref FROM runs")) {
-        const n = Number(issue_ref.split("#")[1]);
+      const rows = await this.db.q<{ issue_ref: string }>("SELECT DISTINCT issue_ref FROM runs WHERE factory = $1", FACTORY_NAME);
+      const withRuns = new Set(rows.map(({ issue_ref }) => Number(issue_ref.split("#")[1])));
+      // A test's reset removes its runs: their issues go too, or the intake would start runs of them.
+      for (const n of [...this.issues.keys()]) if (!withRuns.has(n)) this.issues.delete(n);
+      for (const n of withRuns) {
         if (this.issues.has(n)) continue;
         this.issue(n, {
           labels: ["e2e-label"],
@@ -186,20 +206,18 @@ class RunsIssues extends FakeGitHub {
   }
 }
 const githubApi = new RunsIssues(cfg.targetRepo);
-const superplane = Object.assign(new FakeSuperPlane(), { bootstrap: async () => undefined });
 const svc: Services = {
-  config: () => cfg,
+  configs: () => cfgs,
   db: () => new SeededDb({ connectionString: databaseUrl }),
   githubTokens: () => async () => "ghs_e2e_installation_token",
   github: () => githubApi,
   sandboxes: () => new LocalSandboxes(() => undefined),
   notifier: () => ({ notify: async () => undefined }),
-  superplane: () => superplane,
   dashboard: (c) => dashboardFromDeployment(c, { env: process.env, appDir }),
-  // The step API on any free port: the suite reaches only the dashboard, as a browser through a tunnel would.
-  api: (engine, token, ready) => serve(engine, token, ready, 0, "127.0.0.1"),
+  // The health check on any free port: the suite reaches only the dashboard, as a browser through a tunnel would.
+  api: (db, ready) => serve(db, ready, 0, "127.0.0.1"),
   // The real history store, and a scripted AG-UI agent in place of the model (fake-chat-agent.ts).
-  chat: (_c, dashboard, db) => ({ history: chatHistory(db, dashboard.redactor), agent: fakeChatAgent(runViews(dashboard, db), CHAT_AGENT) }),
+  chat: (_cfgs, dashboard, db) => ({ history: chatHistory(db, { text: redactAll(dashboard) }), agent: fakeChatAgent(runViews(dashboard, db), CHAT_AGENT) }),
   dashboardServer: (settings, services) => serveDashboard(settings, services, port, "127.0.0.1"),
 };
 

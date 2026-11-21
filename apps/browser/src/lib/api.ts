@@ -1,5 +1,5 @@
 /** The dashboard API client. Every call sends the session cookie; a 401 means "no session". */
-import type { AgentDetail, AgentList, AnswerRunRequest, ApiError, AutomationList, CurrentUser, DefinitionFileContent, DefinitionList, FactorySettings, FactorySummary, RetryRunRequest, RunActionResult, RunDetail, RunList, TryTranscript } from "@factory/api";
+import type { AgentDetail, AgentList, AnswerRunRequest, ApiError, AutomationList, CurrentUser, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RetryRunRequest, RunActionResult, RunDetail, RunList, TryTranscript } from "@factory/api";
 import type { RunAction } from "@factory/api/chat";
 
 export const DASHBOARD_API = "/api/dashboard";
@@ -31,17 +31,20 @@ async function get<T>(path: string): Promise<T> {
   return (await r.json()) as T;
 }
 
+/** The API path of one factory's screens. */
+const of = (factory: string) => `/factories/${encodeURIComponent(factory)}`;
+
 export const api = {
   me: () => get<CurrentUser>("/me"),
-  factory: () => get<FactorySummary>("/factory"),
+  factories: () => get<FactoryList>("/factories"),
   runs: () => get<RunList>("/runs"),
   run: (id: string) => get<RunDetail>(`/runs/${encodeURIComponent(id)}`),
-  agents: () => get<AgentList>("/agents"),
-  agent: (name: string) => get<AgentDetail>(`/agents/${encodeURIComponent(name)}`),
-  automations: () => get<AutomationList>("/automations"),
-  definition: () => get<DefinitionList>("/definition"),
-  definitionFile: (path: string) => get<DefinitionFileContent>(`/definition/file?path=${encodeURIComponent(path)}`),
-  settings: () => get<FactorySettings>("/settings"),
+  agents: (factory: string) => get<AgentList>(`${of(factory)}/agents`),
+  agent: (factory: string, name: string) => get<AgentDetail>(`${of(factory)}/agents/${encodeURIComponent(name)}`),
+  automations: (factory: string) => get<AutomationList>(`${of(factory)}/automations`),
+  definition: (factory: string) => get<DefinitionList>(`${of(factory)}/definition`),
+  definitionFile: (factory: string, path: string) => get<DefinitionFileContent>(`${of(factory)}/definition/file?path=${encodeURIComponent(path)}`),
+  settings: (factory: string) => get<FactorySettings>(`${of(factory)}/settings`),
   transcript: (runId: string, tryId: string) => get<TryTranscript>(`/runs/${encodeURIComponent(runId)}/tries/${encodeURIComponent(tryId)}/transcript`),
 };
 

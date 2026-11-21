@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { REDACTED, redactJson, Redactor } from "../src/redact.js";
+import { REDACTION } from "./helpers.js";
 
 const NAMES = ["CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_SLACK_WEBHOOK_URL"];
 let saved: Record<string, string | undefined>;
@@ -27,7 +28,7 @@ test("env values and patterns are redacted", () => {
   const oauth = "oauth-value-" + "x".repeat(24);
   const gh = "gho_" + "A1b2".repeat(8);
   process.env.CLAUDE_CODE_OAUTH_TOKEN = oauth;
-  const r = new Redactor();
+  const r = new Redactor(REDACTION);
   const out = r.text(`token=${oauth} other=${gh} keep=this`);
   expect(out).not.toContain(oauth);
   expect(out).not.toContain(gh);
@@ -37,13 +38,13 @@ test("env values and patterns are redacted", () => {
 
 test("short env values are ignored", () => {
   process.env.CLAUDE_CODE_OAUTH_TOKEN = "abc";
-  expect(new Redactor().text("abc def")).toBe("abc def");
+  expect(new Redactor(REDACTION).text("abc def")).toBe("abc def");
 });
 
 test("bytes redaction", () => {
   const value = "y".repeat(32);
   process.env.CLAUDE_CODE_OAUTH_TOKEN = value;
-  expect(new Redactor().bytes(Buffer.from(`a ${value} b`)).includes(Buffer.from(value))).toBe(false);
+  expect(new Redactor(REDACTION).bytes(Buffer.from(`a ${value} b`)).includes(Buffer.from(value))).toBe(false);
 });
 
 describe("gaps", () => {
@@ -51,12 +52,12 @@ describe("gaps", () => {
     expect(() => new Redactor("/nonexistent/redaction.yaml")).toThrow();
   });
 
-  test("the default policy loads with FACTORY_DEFINITION_DIR unset", () => {
-    expect(new Redactor().patterns.length).toBeGreaterThan(0);
+  test("the definition's policy loads", () => {
+    expect(new Redactor(REDACTION).patterns.length).toBeGreaterThan(0);
   });
 
   test("the authorization pattern is case-insensitive", () => {
-    expect(new Redactor().text("AUTHORIZATION: Bearer abc")).toBe(REDACTED);
+    expect(new Redactor(REDACTION).text("AUTHORIZATION: Bearer abc")).toBe(REDACTED);
   });
 });
 
@@ -492,7 +493,7 @@ describe("matches the Python redactor", () => {
       r = new Redactor(path);
       rmSync(dir, { recursive: true });
     } else {
-      r = new Redactor();
+      r = new Redactor(REDACTION);
     }
     if (c.kind !== "bytes") {
       expect(r.text(c.input)).toBe(c.expected);

@@ -2,12 +2,12 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { issueUrl, prUrl, Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
-import { ALLOWED } from "./world";
+import { ALLOWED, FACTORY_NAME, SECOND_FACTORY_NAME } from "./world";
 
 // The runs share one database: this file's tests take turns.
 test.describe.configure({ mode: "serial" });
 
-const seed = new Seed();
+const seed = new Seed({ factory: FACTORY_NAME });
 test.beforeEach(() => seed.reset());
 test.afterAll(() => seed.close());
 
@@ -104,6 +104,26 @@ test("filtering by each state class shows only matching runs, and the filter is 
 
   await select.selectOption({ label: "All states" });
   await expect(rows).toHaveCount(runs.length);
+});
+
+test("runs of every factory share the list; each row names its factory, and the factory filter is in the URL", async ({ page }) => {
+  await seed.add({ number: 31, title: "First factory run", state: "IMPLEMENT", startedAt: ago(20 * MIN) });
+  await seed.add({ number: 32, title: "Second factory run", factory: SECOND_FACTORY_NAME, state: "TRIAGE", startedAt: ago(10 * MIN) });
+
+  await openRuns(page);
+  const rows = page.getByRole("row").filter({ has: page.getByRole("cell") });
+  await expect(rows).toHaveCount(2);
+  await expect(row(page, "First factory run")).toContainText(FACTORY_NAME);
+  await expect(row(page, "Second factory run")).toContainText(SECOND_FACTORY_NAME);
+
+  await page.getByRole("combobox", { name: "Filter by factory" }).selectOption(SECOND_FACTORY_NAME);
+  await expect(page).toHaveURL(new RegExp(`/runs\\?factory=${SECOND_FACTORY_NAME}$`));
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("Second factory run");
+
+  await page.reload();
+  await expect(rows).toHaveCount(1);
+  await expect(page.getByRole("combobox", { name: "Filter by factory" })).toHaveValue(SECOND_FACTORY_NAME);
 });
 
 test("issue and PR links point at GitHub", async ({ page }) => {

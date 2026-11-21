@@ -45,6 +45,7 @@ export function summary(run: Run): RunSummary {
   const pr = run.pr && typeof run.pr.url === "string" && typeof run.pr.number === "number" ? { url: run.pr.url, number: run.pr.number } : null;
   return {
     id: run.id,
+    factory: run.factory,
     issue: { ref: run.issue_ref, number: ticket.number, title: ticket.title, url: ticket.url },
     state: run.state,
     stateClass: klass,
@@ -69,7 +70,6 @@ interface Disclosure {
 export function tryResult(step: Step): TryResult {
   switch (step.status) {
     case "pending":
-    case "dispatched":
       return "queued";
     case "running":
       return "running";
@@ -256,40 +256,61 @@ async function tail(path: string, size: number, bytes: number): Promise<string> 
   }
 }
 
-/** What the views need of the dashboard's settings. */
-export interface RunViewSettings {
-  /** Recorded text passes through it before it leaves the factory. */
+/** One loaded factory as the views need it. */
+export interface RunViewFactory {
+  /** `name` in factory.yaml: the `factory` its runs carry. */
+  name: string;
+  /** The definition's redaction policy: its runs' recorded text passes through it before it leaves the factory. */
   redactor: { text(text: string): string };
-  /** The run data root (FACTORY_DATA_DIR): a try's transcripts live in <dataDir>/runs/<run>/transcripts. */
-  dataDir: string;
-  /** The largest transcript or stderr file read (TRANSCRIPT_LIMIT_BYTES unless a test sets it). */
-  transcriptLimitBytes?: number;
   /** An agent sub-lane is named after the agent that has the step's role. */
   definition: Pick<Config, "agentForRole">;
 }
 
-/** How stored text is shown: redacted, with each step's role named after its agent. */
-export function disclosureOf(settings: Pick<RunViewSettings, "redactor" | "definition">): Omit<Disclosure, "toolCalls"> {
-  return {
-    redact: (text) => settings.redactor.text(text),
-    agentName: (role) => {
-      try {
-        return settings.definition.agentForRole(role)?.name ?? role;
-      } catch (e) {
-        // The definition has no agent for the role (any more): the step's own record names it.
-        if (e instanceof NoAgentError) return role;
-        throw e;
-      }
-    },
+/** What the views need of the dashboard's settings. */
+export interface RunViewSettings {
+  /** Every factory the process runs. */
+  factories: readonly RunViewFactory[];
+  /** The run data root (FACTORY_DATA_DIR): a try's transcripts live in <dataDir>/runs/<run>/transcripts. */
+  dataDir: string;
+  /** The largest transcript or stderr file read (TRANSCRIPT_LIMIT_BYTES unless a test sets it). */
+  transcriptLimitBytes?: number;
+}
+
+/** Text that belongs to no one factory (or to one this process no longer loads): every loaded policy redacts it. */
+export function redactAll(settings: Pick<RunViewSettings, "factories">): (text: string) => string {
+  return (text) => settings.factories.reduce((t, f) => f.redactor.text(t), text);
+}
+
+/**
+ * How a run's stored text is shown: redacted through its own factory's policy, with each step's role
+ * named after its definition's agent. A run of a factory this process no longer loads goes through
+ * every policy, and its roles keep their names.
+ */
+export function disclosureOf(settings: Pick<RunViewSettings, "factories">): (factory: string) => Omit<Disclosure, "toolCalls"> {
+  const factories = new Map(settings.factories.map((f) => [f.name, f]));
+  const unknown = { redact: redactAll(settings), agentName: (role: string) => role };
+  return (name) => {
+    const factory = factories.get(name);
+    if (!factory) return unknown;
+    return {
+      redact: (text) => factory.redactor.text(text),
+      agentName: (role) => {
+        try {
+          return factory.definition.agentForRole(role)?.name ?? role;
+        } catch (e) {
+          // The definition has no agent for the role (any more): the step's own record names it.
+          if (e instanceof NoAgentError) return role;
+          throw e;
+        }
+      },
+    };
   };
 }
 
-export function runViews(
-  settings: RunViewSettings,
-  db: Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun">,
-  disclosure: Omit<Disclosure, "toolCalls"> = disclosureOf(settings),
-): RunViews {
+/** The runs of every factory, each shown as its own factory's definition says. */
+export function runViews(settings: RunViewSettings, db: Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun">): RunViews {
   const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
+  const disclosure = disclosureOf(settings);
   return {
     runs: async () => (await db.listRuns()).map(summary),
     async run(id) {
@@ -298,15 +319,16 @@ export function runViews(
       const steps = await db.stepsForRun(run.id);
       const calls = new Map(await Promise.all(steps.map(async (step) => [step.id, await storedToolCalls((await recordedFiles(settings.dataDir, run.id, step)).transcript, limit)] as const)));
       const toolCalls = (stepId: string) => calls.get(stepId) ?? null;
-      return detail(run, await db.states(run.id), steps, await db.effectsForRun(run.id), { ...disclosure, toolCalls });
+      return detail(run, await db.states(run.id), steps, await db.effectsForRun(run.id), { ...disclosure(run.factory), toolCalls });
     },
     async transcriptEnd(runId, tryId) {
-      const step = (await db.stepsForRun(runId)).find((s) => s.id === tryId);
+      const run = await db.getRun(runId);
+      const step = run && (await db.stepsForRun(runId)).find((s) => s.id === tryId);
       const file = step && (await recordedFiles(settings.dataDir, runId, step)).transcript;
-      if (!file) return null;
+      if (!run || !file) return null;
       // A tail that starts mid-line: transcriptEnd skips the partial first line.
       const end = transcriptEnd(await tail(file.path, file.size, TRANSCRIPT_TAIL_BYTES));
-      return end && { finished: end.finished, text: disclosure.redact(end.text) };
+      return end && { finished: end.finished, text: disclosure(run.factory).redact(end.text) };
     },
   };
 }

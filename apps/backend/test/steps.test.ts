@@ -1,7 +1,7 @@
 /**
  * The step handlers (src/steps.ts) with a real local git remote, a real Redactor and real
  * definition, and fakes for OpenSandbox (commands run in a local directory), Claude Code,
- * GitHub and SuperPlane. No Python test covers these paths.
+ * and GitHub. No Python test covers these paths.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
@@ -35,7 +35,6 @@ import {
 import {
   cannedAgent,
   FakeGitHub,
-  FakeSuperPlane,
   LocalSandboxes,
   makeRemote,
   MemDb,
@@ -46,6 +45,7 @@ import {
   writeIn,
   type AgentCall,
 } from "./fakes.js";
+import { DEF, REDACTION } from "./helpers.js";
 
 type Dict = Record<string, any>;
 
@@ -68,7 +68,7 @@ afterAll(() => {
 
 let CFG: Config;
 beforeAll(() => {
-  CFG = load();
+  CFG = load(DEF);
 });
 
 function fakeClock(): Clock & { slept: number[]; t: number } {
@@ -116,7 +116,6 @@ interface World {
   mem: MemDb;
   gh: FakeGitHub;
   sb: LocalSandboxes;
-  sp: FakeSuperPlane;
   clock: ReturnType<typeof fakeClock>;
   remote: string;
   base: string;
@@ -137,7 +136,7 @@ async function world(state = "TRIAGE", runOver: Partial<Run> = {}): Promise<Worl
   const intake = new GitHubIntake(gh, repo, [[trig.name, trig.filter.assignees, trig.filter.labels]]);
   const mem = new MemDb();
   const ticket = await intake.get(`${repo}#7`);
-  const run = mem.addRun({ id: "run-1", ticket, state, automation: trig.name, work_order_id: "wo-1", ...runOver });
+  const run = mem.addRun({ id: "run-1", ticket, state, automation: trig.name, ...runOver });
   const agentCalls: AgentCall[] = [];
   const results: Record<string, (call: AgentCall) => Dict> = {
     triage: () => TRIAGE_OK,
@@ -150,15 +149,13 @@ async function world(state = "TRIAGE", runOver: Partial<Run> = {}): Promise<Worl
     agentCalls.push(call);
     return agent(call);
   });
-  const sp = new FakeSuperPlane();
   const clock = fakeClock();
   const ctx: StepCtx = {
     cfg,
     db: mem.asDb(),
     intake,
     notifier: new NullNotifier(),
-    redactor: new Redactor(),
-    superplane: sp,
+    redactor: new Redactor(REDACTION),
     sandboxes: sb,
     gh,
     githubToken: async () => GH_TOKEN,
@@ -166,7 +163,7 @@ async function world(state = "TRIAGE", runOver: Partial<Run> = {}): Promise<Worl
     gitRemote: () => remote,
     clock,
   };
-  return { ctx, mem, gh, sb, sp, clock, remote, base, run, branch: issueBranch(7, "Add subtraction"), agentCalls, results };
+  return { ctx, mem, gh, sb, clock, remote, base, run, branch: issueBranch(7, "Add subtraction"), agentCalls, results };
 }
 
 function stepFor(w: World, over: Partial<Step> = {}): Step {
@@ -218,7 +215,7 @@ describe("TRIAGE", () => {
         uid: CFG.sandboxUser[0],
         gid: CFG.sandboxUser[1],
         home: SANDBOX_HOME,
-        metadata: { factory: "1", "factory-run": "run-1", "factory-step": step.id },
+        metadata: { factory: CFG.name, "factory-run": "run-1", "factory-step": step.id },
         egressAllow: spec.egress,
         cpu: spec.cpu,
         memory: spec.memory,
@@ -450,6 +447,93 @@ describe("IMPLEMENT and the push broker", () => {
   });
 });
 
+describe("IMPLEMENT: the goal loop on a verification command", () => {
+  /** An accepted TRIAGE whose verification is `command`. */
+  function withCheck(w: World, command: string): void {
+    const old = { ...w.run, state: "TRIAGE", state_seq: 0 } as Run;
+    w.mem.addStep(old, { id: "run-1-s0-t1", state: "TRIAGE", status: "succeeded", outcome: { decision: "accept", deliverable: "subtract", verification: { run: command } } });
+  }
+  const DONE = (repo: string) => writeFileSync(join(repo, "done.txt"), "ok\n");
+
+  test("a failing check gets a --continue round with its output; the step is ok once it passes", async () => {
+    const w = await world("IMPLEMENT", { plan: PLAN_OK });
+    withCheck(w, "test -f done.txt || { echo 'done.txt is missing'; exit 3; }");
+    let calls = 0;
+    w.results.implement = (c) => (++calls === 1 ? implementResult(c) : implementResult(c, DONE));
+    const step = stepFor(w);
+    const out = await doImplement(w.ctx, w.run, step);
+    expect(w.agentCalls.map((c) => c.command.includes("claude -p --continue "))).toEqual([false, true]);
+    expect(w.agentCalls[0]!.command).toContain("## Done check");
+    expect(w.agentCalls[1]!.command).toContain("## Done check failed: round 2 of 3");
+    expect(w.agentCalls[1]!.command).toContain("It exited 3.");
+    expect(w.agentCalls[1]!.command).toContain("done.txt is missing");
+    expect(out).toMatchObject({ ok: true, done_check: { command: "test -f done.txt || { echo 'done.txt is missing'; exit 3; }", rounds: [{ round: 1, exit_code: 3 }, { round: 2, exit_code: 0 }] } });
+    expect(sh(w.remote, `git show ${out.head_sha}:done.txt`)).toBe("ok");
+    // Both sessions are in the step's one transcript, in order.
+    const transcripts = w.mem.steps.get(step.id)!.transcripts ?? [];
+    expect(transcripts.map((p) => p.split("/").pop())).toEqual([`${step.id}-coder.jsonl`]);
+    expect(readFileSync(transcripts[0]!, "utf-8").split("\n").filter((l) => l.includes('"type":"result"'))).toHaveLength(2);
+    expect(w.sb.created).toHaveLength(1); // one sandbox for every round
+  });
+
+  test("a check that still fails after max_goal_rounds sessions: not ok, with the check as the reason", async () => {
+    const w = await world("IMPLEMENT", { plan: PLAN_OK });
+    withCheck(w, "test -f done.txt");
+    const out = await doImplement(w.ctx, w.run, stepFor(w));
+    expect(w.agentCalls).toHaveLength(CFG.limit("max_goal_rounds"));
+    expect(out.ok).toBe(false);
+    expect(out.reason).toBe(`done check \`test -f done.txt\` still exits 1 after ${CFG.limit("max_goal_rounds")} round(s): `);
+    expect(remoteSha(w.remote, `refs/heads/${w.branch}`)).toBe(out.head_sha); // the work is kept for the fix attempt
+  });
+
+  test("a blocked agent gets no --continue round", async () => {
+    const w = await world("IMPLEMENT", { plan: PLAN_OK });
+    withCheck(w, "test -f done.txt");
+    w.results.implement = (c) => ({ ...implementResult(c), status: "blocked", notes: "needs a decision" });
+    const out = await doImplement(w.ctx, w.run, stepFor(w));
+    expect(w.agentCalls).toHaveLength(1);
+    expect(out).toMatchObject({ ok: false, reason: "needs a decision", done_check: { rounds: [{ round: 1, exit_code: 1 }] } });
+  });
+
+  test("no round starts when too little of the state's timeout is left", async () => {
+    const w = await world("IMPLEMENT", { plan: PLAN_OK });
+    withCheck(w, "test -f done.txt");
+    w.results.implement = (c) => {
+      w.clock.t += (CFG.timeoutS("IMPLEMENT") - 60) * 1000;
+      return implementResult(c);
+    };
+    const out = await doImplement(w.ctx, w.run, stepFor(w));
+    expect(w.agentCalls).toHaveLength(1);
+    expect(out.ok).toBe(false);
+  });
+
+  test("a criterion as verification: one session, no check", async () => {
+    const w = await world("IMPLEMENT", { plan: PLAN_OK });
+    const out = await doImplement(w.ctx, w.run, stepFor(w));
+    expect(w.agentCalls).toHaveLength(1);
+    expect(w.agentCalls[0]!.command).not.toContain("Done check");
+    expect(out).not.toHaveProperty("done_check");
+  });
+
+  test("VERIFY runs the check too: a failing check fails the verdict whatever the reviewer says", async () => {
+    const w = await world("IMPLEMENT", { plan: PLAN_OK });
+    withCheck(w, "test -f src/sub.js && echo present");
+    await doImplement(w.ctx, w.run, stepFor(w));
+    moveRun(w, "VERIFY", { head_sha: w.mem.runs.get("run-1")!.head_sha });
+    const step = stepFor(w);
+    const v = await doVerify(w.ctx, structuredClone(w.mem.runs.get("run-1")!), step);
+    expect(v.verdict).toBe("pass");
+    expect(v.checks).toContainEqual({ name: "factory done check", result: "pass", detail: "`test -f src/sub.js && echo present` exited 0" });
+    expect(readFileSync(join(w.ctx.dataDir!, "runs", "run-1", "evidence", step.id, "done-check-output.txt"), "utf-8")).toBe("present\n");
+
+    w.sb.before.push((_id, cmd) => (cmd.includes("(test -f src/sub.js && echo present)") ? { exitCode: 1, stdout: "", stderr: "" } : undefined));
+    moveRun(w, "VERIFY");
+    const v2 = await doVerify(w.ctx, structuredClone(w.mem.runs.get("run-1")!), stepFor(w));
+    expect(v2.verdict).toBe("fail");
+    expect(v2.checks).toContainEqual({ name: "factory done check", result: "fail", detail: "`test -f src/sub.js && echo present` exited 1" });
+  });
+});
+
 describe("VERIFY", () => {
   async function implemented(edit?: (repo: string) => void): Promise<World> {
     const w = await world("IMPLEMENT", { plan: PLAN_OK });
@@ -562,7 +646,6 @@ describe("OPEN_PR", () => {
     const opened = () => [...w.mem.effects.values()].filter((e) => e.kind === "pull_request");
     expect(opened().map((e) => e.value)).toEqual([{ number: pr.number, url: pr.html_url }]);
     expect(w.gh.comments[0]!.body).toContain(CFG.emit("pr-opened", { ...run, pr: { url: pr.html_url } }, {}));
-    expect(w.sp.prs).toEqual([["wo-1", CFG.targetRepo, pr.number, pr.html_url, "Add subtraction (factory #7)"]]);
     expect(w.clock.slept).toEqual([1500]); // the link comment lands a second after the PR
 
     // Evidence branch: an orphan commit by the factory's git author holding the evidence files.
@@ -609,12 +692,9 @@ describe("OPEN_PR", () => {
     expect(remoteSha(w.remote, `refs/heads/${w.branch}-evidence`)).toBeNull();
   });
 
-  test("CI failure is reported with each failing workflow run; SuperPlane mirror failure does not fail the step", async () => {
+  test("CI failure is reported with each failing workflow run", async () => {
     const w = await verified();
     const run = structuredClone(w.mem.runs.get("run-1")!);
-    w.sp.pullRequest = async () => {
-      throw new Error("SuperPlane down");
-    };
     w.gh.workflowRuns = async () => [
       { name: "lint", status: "completed", conclusion: "success", html_url: "u1" },
       { name: "test", status: "completed", conclusion: "failure", html_url: "u2" },

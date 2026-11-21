@@ -1,5 +1,5 @@
 /**
- * The chat: talk to the factory about its runs, and act on them. The model streams over AG-UI from
+ * The chat: talk to the factories about their runs, and act on them. The model streams over AG-UI from
  * the backend's chat agent; its action tools (answer, approve, retry) render as approval cards here
  * and run only when the operator approves. v1 has one conversation, kept on the backend.
  */
@@ -16,7 +16,7 @@ import { chatAgent, chatHistory, ChatHistoryContext, chatThreadId } from "@/lib/
 export const Route = createFileRoute("/_app/chat")({ component: Chat });
 
 function Chat() {
-  const { factory } = Route.useRouteContext();
+  const { factories } = Route.useRouteContext();
   const threadId = useMemo(chatThreadId, []);
   const agent = useMemo(() => chatAgent(threadId), [threadId]);
   const history = useMemo(() => chatHistory(threadId), [threadId]);
@@ -26,7 +26,7 @@ function Chat() {
       <PageHeader title="Chat" />
       <AssistantRuntimeProvider runtime={runtime}>
         <ChatHistoryContext.Provider value={history}>
-          <ChatThread factoryName={factory.name} />
+          <ChatThread factories={factories} />
         </ChatHistoryContext.Provider>
       </AssistantRuntimeProvider>
     </div>
@@ -34,12 +34,12 @@ function Chat() {
 }
 
 /** The thread, with the action tools offered to the model and their calls rendered as approval cards. */
-function ChatThread({ factoryName }: { factoryName: string }) {
+function ChatThread({ factories }: { factories: readonly string[] }) {
   const aui = useAui();
   return (
     <AuiProvider extends={aui} config={AuiConfig({ tools: Tools({ toolkit: runActions }) })}>
       <div className="min-h-0 flex-1">
-        <Thread factoryName={factoryName} />
+        <Thread factories={factories} />
       </div>
     </AuiProvider>
   );

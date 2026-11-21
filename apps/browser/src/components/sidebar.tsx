@@ -1,5 +1,5 @@
 /**
- * The shell's sidebar, laid out like Warp Factories': the workspace screens with icons, then the
+ * The shell's sidebar, laid out like Warp Factories': the workspace screens with icons, then each
  * factory as a collapsible group (initial badge, name, chevron) whose screens are indented and have
  * no icons, and the signed-in user at the bottom.
  */
@@ -13,12 +13,14 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react
 import { Chevron } from "@/components/chevron";
 import { cn } from "@/lib/utils";
 
+type FactoryScreen = "/factories/$factory/agents" | "/factories/$factory/automations" | "/factories/$factory/definition" | "/factories/$factory/settings";
+
 interface Item {
   label: string;
   /** Workspace screens have one; the factory's screens do not (as in Warp). */
   icon?: LucideIcon;
   /** The route of a built screen. Items without one are shown greyed out and are not links. */
-  to?: "/chat" | "/runs" | "/agents" | "/automations" | "/definition" | "/settings";
+  to?: "/chat" | "/runs" | FactoryScreen;
 }
 
 const WORKSPACE: Item[] = [
@@ -30,18 +32,20 @@ const WORKSPACE: Item[] = [
 ];
 
 const FACTORY: Item[] = [
-  { label: "Agents", to: "/agents" },
-  { label: "Automations", to: "/automations" },
+  { label: "Agents", to: "/factories/$factory/agents" },
+  { label: "Automations", to: "/factories/$factory/automations" },
   { label: "Scorers" },
   { label: "Self-improvement" },
   { label: "Benchmarks" },
-  { label: "Definition", to: "/definition" },
-  { label: "Settings", to: "/settings" },
+  { label: "Definition", to: "/factories/$factory/definition" },
+  { label: "Settings", to: "/factories/$factory/settings" },
 ];
 
 const row = "flex h-8 items-center gap-2.5 rounded-md text-sm [&_svg]:size-4 [&_svg]:shrink-0";
 
-function NavItem({ item, nested = false }: { item: Item; nested?: boolean }) {
+/** `factory` fills the $factory parameter of a factory's screens. */
+function NavItem({ item, factory }: { item: Item; factory?: string }) {
+  const nested = factory !== undefined;
   const Icon = item.icon;
   if (!item.to) {
     return (
@@ -57,6 +61,7 @@ function NavItem({ item, nested = false }: { item: Item; nested?: boolean }) {
     <li>
       <Link
         to={item.to}
+        params={factory === undefined ? {} : { factory }}
         className={cn(row, "border border-transparent px-[7px]", nested && "pl-[35px]", "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[status=active]:border-ring")}
         activeProps={{ className: "bg-sidebar-accent font-medium text-sidebar-accent-foreground", "aria-current": "page" }}
       >
@@ -76,7 +81,7 @@ function initials(name: string): string {
     .join("");
 }
 
-export function Sidebar({ factoryName, user }: { factoryName: string; user: CurrentUser }) {
+export function Sidebar({ factories, user }: { factories: string[]; user: CurrentUser }) {
   return (
     <aside className="flex h-dvh w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
       <nav aria-label="Dashboard" className="flex-1 overflow-y-auto px-2 pt-4 pb-2">
@@ -85,23 +90,25 @@ export function Sidebar({ factoryName, user }: { factoryName: string; user: Curr
             <NavItem key={i.label} item={i} />
           ))}
         </ul>
-        <p className="mt-6 mb-1 px-2 text-xs font-medium text-sidebar-muted-foreground">Factory</p>
-        <Collapsible defaultOpen>
-          <CollapsibleTrigger className={cn(row, "px-2 font-medium text-sidebar-foreground hover:bg-sidebar-accent")}>
-            <span aria-hidden className="flex size-5 items-center justify-center rounded bg-primary/25 text-[11px] font-semibold text-primary-text">
-              {factoryName.slice(0, 1).toUpperCase()}
-            </span>
-            <span className="truncate">{factoryName}</span>
-            <Chevron className="ml-auto text-sidebar-muted-foreground" />
-          </CollapsibleTrigger>
-          <CollapsiblePanel>
-            <ul className="mt-0.5 space-y-0.5">
-              {FACTORY.map((i) => (
-                <NavItem key={i.label} item={i} nested />
-              ))}
-            </ul>
-          </CollapsiblePanel>
-        </Collapsible>
+        <p className="mt-6 mb-1 px-2 text-xs font-medium text-sidebar-muted-foreground">{factories.length === 1 ? "Factory" : "Factories"}</p>
+        {factories.map((factory) => (
+          <Collapsible key={factory} defaultOpen>
+            <CollapsibleTrigger className={cn(row, "px-2 font-medium text-sidebar-foreground hover:bg-sidebar-accent")}>
+              <span aria-hidden className="flex size-5 items-center justify-center rounded bg-primary/25 text-[11px] font-semibold text-primary-text">
+                {factory.slice(0, 1).toUpperCase()}
+              </span>
+              <span className="truncate">{factory}</span>
+              <Chevron className="ml-auto text-sidebar-muted-foreground" />
+            </CollapsibleTrigger>
+            <CollapsiblePanel>
+              <ul aria-label={factory} className="mt-0.5 space-y-0.5">
+                {FACTORY.map((i) => (
+                  <NavItem key={i.label} item={i} factory={factory} />
+                ))}
+              </ul>
+            </CollapsiblePanel>
+          </Collapsible>
+        ))}
       </nav>
       <div className="flex items-center gap-2.5 border-t border-sidebar-border px-3 py-3" aria-label="Signed in as">
         <Avatar className="size-7 rounded-full bg-muted text-xs text-sidebar-foreground">

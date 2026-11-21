@@ -29,10 +29,11 @@ function refusal(result: unknown, isError: boolean | undefined): string | null {
   return null;
 }
 
-/** How a call names its run: run_id, issue or pr (chat.ts RUN_REF). */
+/** How a call names its run: run_id, issue or pr, with the factory an issue or pr is in (chat.ts RUN_REF). */
 function runRef(args: Record<string, unknown>): string {
-  if (typeof args.issue === "number") return `issue #${args.issue}`;
-  if (typeof args.pr === "number") return `PR #${args.pr}`;
+  const of = typeof args.factory === "string" ? ` of ${args.factory}` : "";
+  if (typeof args.issue === "number") return `issue #${args.issue}${of}`;
+  if (typeof args.pr === "number") return `PR #${args.pr}${of}`;
   if (typeof args.run_id === "string") return args.run_id;
   return "a run";
 }
@@ -44,7 +45,8 @@ function RunLine({ run }: { run: FoundRun }) {
       <Link {...runPage(run.id)} className="min-w-0 truncate hover:underline">
         <span className="text-muted-foreground">#{run.issue.number}</span> {run.issue.title}
       </Link>
-      {run.needs && <span className="ml-auto shrink-0 text-xs text-amber-400">to {run.needs}</span>}
+      <span className="ml-auto shrink-0 text-xs text-muted-foreground">{run.factory}</span>
+      {run.needs && <span className="shrink-0 text-xs text-amber-400">to {run.needs}</span>}
     </li>
   );
 }

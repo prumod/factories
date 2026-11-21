@@ -17,12 +17,12 @@ import { Observable } from "rxjs";
 import { load } from "../src/config.js";
 import { snapshotDefinition } from "../src/dashboard-definition.js";
 import type { ChatHistoryStore } from "../src/chat-store.js";
-import { serveDashboard, type DashboardSettings, type RunActions } from "../src/dashboard.js";
+import { serveDashboard, type DashboardSettings } from "../src/dashboard.js";
 import type { Run } from "../src/db.js";
-import { RunActionError } from "../src/engine.js";
+import { RunActionError, type RunActions } from "../src/engine.js";
 import { Redactor } from "../src/redact.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
-import { tmpPath } from "./helpers.js";
+import { DEF, REDACTION, tmpPath } from "./helpers.js";
 import type { HttpFake } from "./httpfake.js";
 
 const APP = { clientId: "Iv23client", clientSecret: "client-secret-value" };
@@ -41,6 +41,7 @@ function run(fields: Partial<Run> = {}): Run {
   const at = new Date("2026-11-19T10:00:00Z");
   return {
     id: "run-1",
+    factory: "f",
     issue_ref: "acme/app#12",
     ticket: { repo: "acme/app", number: 12, title: "Export CSV", url: "https://github.com/acme/app/issues/12" },
     state: "TRIAGE",
@@ -56,7 +57,6 @@ function run(fields: Partial<Run> = {}): Run {
     branch: null,
     head_sha: null,
     pr: null,
-    work_order_id: null,
     automation: "issue-assigned",
     waiting_since: null,
     created_at: at,
@@ -125,7 +125,14 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
   const staticDir = tmpPath();
   writeFileSync(join(staticDir, "_shell.html"), "<!doctype html><title>shell</title>");
   const settings: DashboardSettings = {
-    factoryName: "f",
+    factories: [
+      {
+        name: "f",
+        redactor: new Redactor(REDACTION),
+        definition: Object.assign(load(DEF), { agentForRole: () => null, agentForState: () => { throw new Error("none") }, agents: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] }),
+        definitionFiles: snapshotDefinition(load(DEF), (t) => t),
+      },
+    ],
     publicUrl: base,
     allowedLogin,
     clientId: APP.clientId,
@@ -134,9 +141,6 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
     githubWebUrl: github.url,
     githubApiUrl: github.url,
     staticDir,
-    redactor: new Redactor(),
-    definition: Object.assign(load(), { agentForRole: () => null, agentForState: () => { throw new Error("none") }, agents: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] }),
-    definitionFiles: snapshotDefinition(load(), (t) => t),
     githubAppId: null,
     notifierConfigured: false,
     dataDir: tmpPath(),

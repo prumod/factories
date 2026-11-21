@@ -42,8 +42,6 @@ export function runPhase(run: { state: string; pr: { done?: boolean } | null }):
   if (run.state === "RECEIVED") return "queued";
   return AGENT_STATES.includes(run.state) || run.state === "OPEN_PR" ? "active" : "waiting";
 }
-export const DISPATCH_GRACE_MS = 4 * 60 * 1000;
-export const MAX_DISPATCHES = 3;
 export const TICK_INTERVAL_MS = 5000;
 /**
  * A gap between two ticks longer than this means the engine was not running (host suspended
@@ -109,6 +107,29 @@ function digest(text: string): string {
   return createHash("sha256").update(text).digest("hex").slice(0, 12);
 }
 
+/** The operator actions an engine offers (the dashboard and its chat call them). */
+export type RunActions = Pick<Engine, "answerRun" | "approveRun" | "retryRun">;
+
+/**
+ * The operator actions of every factory's engine: each goes to the engine of the run's factory, which
+ * alone may move it. A run of no loaded factory is refused as missing.
+ */
+export function routeRunActions<C extends Ctx>(engines: readonly Engine<C>[]): RunActions {
+  const byName = new Map(engines.map((e) => [e.ctx.cfg.name, e]));
+  const db = engines[0]?.ctx.db;
+  async function engineOf(runId: string): Promise<Engine<C>> {
+    const run = db && (await db.getRun(runId));
+    const engine = run && byName.get(run.factory);
+    if (!engine) throw new RunActionError("not_found", `no run ${runId}`);
+    return engine;
+  }
+  return {
+    answerRun: async (runId, answer) => (await engineOf(runId)).answerRun(runId, answer),
+    approveRun: async (runId) => (await engineOf(runId)).approveRun(runId),
+    retryRun: async (runId, note) => (await engineOf(runId)).retryRun(runId, note),
+  };
+}
+
 export class Engine<C extends Ctx = Ctx> {
   lastIntake = 0;
   readonly validateTicket: ValidateFunction;
@@ -129,13 +150,14 @@ export class Engine<C extends Ctx = Ctx> {
 
   /** After a restart: steps that were running died with the old process. */
   async recover(): Promise<void> {
-    for (const s of await this.db.runningSteps()) {
+    for (const s of await this.db.runningSteps(this.ctx.cfg.name)) {
       await this.db.updateStep(s.id, { status: "interrupted", error: "orchestrator restarted", finished_at: now() });
       log.info(`step ${s.id} interrupted by restart; it will run again`);
     }
     try {
+      // Only this factory's: another factory on the same Docker host may list the same sandboxes.
       for (const sb of await this.ctx.sandboxes.list()) {
-        if ((sb.metadata || {}).factory === "1") {
+        if ((sb.metadata || {}).factory === this.ctx.cfg.name) {
           await this.ctx.sandboxes.delete(sb.id);
           log.info(`deleted leftover sandbox ${sb.id}`);
         }
@@ -175,7 +197,7 @@ export class Engine<C extends Ctx = Ctx> {
       this.lastIntake = Date.now() / 1000;
       await this.intake();
     }
-    for (const run of await this.db.openRuns()) {
+    for (const run of await this.db.openRuns(this.ctx.cfg.name)) {
       try {
         await this.advance(run);
       } catch (e) {
@@ -195,7 +217,7 @@ export class Engine<C extends Ctx = Ctx> {
       if (last && !(TERMINAL.includes(last.state) && reassignedAfter(t, last))) continue;
       await this.startRun(t, automation, last?.id ?? null);
     }
-    for (const run of await this.db.openRuns()) {
+    for (const run of await this.db.openRuns(this.ctx.cfg.name)) {
       if (run.state === "OPEN_PR") continue;
       try {
         if (!openRefs.has(run.issue_ref)) {
@@ -214,8 +236,8 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /**
-   * A RECEIVED run for the ticket, with its work order. `after` is the issue's latest run as the
-   * caller saw it; null when another run for the issue came first.
+   * A RECEIVED run of this factory for the ticket. `after` is the issue's latest run as the caller
+   * saw it; null when another run for the issue came first.
    */
   private async startRun(t: Ticket, automation: string, after: string | null): Promise<Run | null> {
     if (!(this.validateTicket(t) as boolean)) {
@@ -223,11 +245,8 @@ export class Engine<C extends Ctx = Ctx> {
     }
     const d = now().toISOString();
     const runId = `run-${d.slice(0, 4)}${d.slice(5, 7)}${d.slice(8, 10)}-${randomBytes(3).toString("hex")}`;
-    const run = await this.db.createRun(runId, t, this.ctx.cfg.version, automation, after);
-    if (run) {
-      log.info(`new run ${runId} for ${t.ref}`);
-      await this.ensureWorkOrder(run);
-    }
+    const run = await this.db.createRun(runId, this.ctx.cfg.name, t, this.ctx.cfg.version, automation, after);
+    if (run) log.info(`new run ${runId} for ${t.ref}`);
     return run;
   }
 
@@ -250,9 +269,10 @@ export class Engine<C extends Ctx = Ctx> {
 
   // ---- operator actions (the dashboard chat) ----
 
+  /** One of this factory's runs: another factory's run is another engine's to act on. */
   private async loadRun(runId: string): Promise<Run> {
     const run = await this.db.getRun(runId);
-    if (!run) throw new RunActionError("not_found", `no run ${runId}`);
+    if (!run || run.factory !== this.ctx.cfg.name) throw new RunActionError("not_found", `no run ${runId}`);
     return run;
   }
 
@@ -347,7 +367,6 @@ export class Engine<C extends Ctx = Ctx> {
   async move(run: Run, state: string, reason: string, attempt: number | null = null, fields: RunFields = {}): Promise<void> {
     if (!(await this.db.transition(run.id, state, reason, attempt, fields, run.state_seq))) throw new RunChangedError(run);
     log.info(`run ${run.id}: ${run.state} -> ${state} (${reason})`);
-    await this.mirrorComment(run, `${run.state} → ${state}: ${reason}`);
   }
 
   /** Seconds the factory has been running since the run entered its state: wall time minus downtime. */
@@ -359,7 +378,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   async activeRuns(): Promise<number> {
-    return (await this.db.openRuns()).filter((r) => AGENT_STATES.includes(r.state)).length;
+    return (await this.db.openRuns(this.ctx.cfg.name)).filter((r) => AGENT_STATES.includes(r.state)).length;
   }
 
   async advance(run: Run): Promise<void> {
@@ -390,20 +409,7 @@ export class Engine<C extends Ctx = Ctx> {
     }
     const st = step.status;
     if (st === "pending") {
-      await this.dispatch(run, step);
-    } else if (st === "dispatched") {
-      if (now().getTime() - step.dispatched_at!.getTime() > DISPATCH_GRACE_MS) {
-        if (step.dispatches < MAX_DISPATCHES) {
-          log.warning(`step ${step.id} not started by SuperPlane; dispatching again`);
-          await this.dispatch(run, step);
-        } else {
-          await this.db.updateStep(step.id, {
-            status: "failed",
-            finished_at: now(),
-            error: `SuperPlane did not start the step after ${MAX_DISPATCHES} dispatches`,
-          });
-        }
-      }
+      await this.start(step);
     } else if (st === "interrupted") {
       await this.retry(run, step, false);
     } else if (st === "failed") {
@@ -421,50 +427,12 @@ export class Engine<C extends Ctx = Ctx> {
   async retry(run: Run, step: Step, count: boolean): Promise<void> {
     const fresh = await this.db.createStep(run, step.role, step.model, step.try + 1);
     log.info(`run ${run.id}: ${run.state} step retry ${fresh.id} (${count ? "counted" : "after interruption"})`);
-    await this.dispatch(run, fresh);
+    await this.start(fresh);
   }
 
-  /** Every step runs through SuperPlane: the state's line starts it by calling back (api). */
-  async dispatch(run: Run, step: Pick<Step, "id">): Promise<void> {
-    const wo = await this.ensureWorkOrder(run);
-    if (!wo) return;
-    try {
-      await this.ctx.superplane.dispatch(wo, run.state);
-    } catch (e) {
-      log.warning(`dispatch of ${step.id} to SuperPlane failed: ${errText(e)}`);
-      return;
-    }
-    await this.db.q(
-      "UPDATE steps SET status = CASE WHEN status = 'pending' THEN 'dispatched' ELSE status END, " +
-        "dispatched_at = now(), dispatches = dispatches + 1 WHERE id = $1",
-      step.id,
-    );
-  }
-
-  /** SuperPlane calls back here (api) when the line's app starts the step. */
-  async startFromSuperplane(workOrderId: string, state: string): Promise<[number, Dict]> {
-    const run = await this.db.runForWorkOrder(workOrderId);
-    if (!run) return [404, { error: "unknown work order" }];
-    const step = await this.db.currentStep(run);
-    if (!step || run.state !== state) return [409, { error: `run is in ${run.state}, not ${state}` }];
-    if (await this.db.claimStep(step.id)) {
-      this.startStep(step.id);
-      return [202, { step_id: step.id, status: "running" }];
-    }
-    return [202, { step_id: step.id, status: step.status }];
-  }
-
-  async stepStatus(workOrderId: string, state: string): Promise<[number, Dict]> {
-    const run = await this.db.runForWorkOrder(workOrderId);
-    if (!run) return [404, { error: "unknown work order" }];
-    const steps = (await this.db.stepsForRun(run.id)).filter((s) => s.state === state);
-    if (steps.length === 0) return [202, { status: "none" }];
-    const s = steps[steps.length - 1]!;
-    const done =
-      ["succeeded", "failed", "interrupted"].includes(s.status) &&
-      !(s.status === "interrupted" && run.state === state && s.state_seq === run.state_seq);
-    const body = { step_id: s.id, status: s.status, run_state: run.state };
-    return [done ? 200 : 202, body];
+  /** Claim a pending step and run it in the background; the next tick reads its result. */
+  async start(step: Pick<Step, "id">): Promise<void> {
+    if (await this.db.claimStep(step.id)) this.startStep(step.id);
   }
 
   // ---- outcomes ----
@@ -491,7 +459,6 @@ export class Engine<C extends Ctx = Ctx> {
       }
     } else if (s === "PLAN") {
       await this.db.updateRun(run.id, { plan: out });
-      await this.mirrorArtifact(run, "Plan", this.markdown("plan", run, { plan: out }, {}));
       if (this.ctx.cfg.planApprovalRisks.includes(out.risk)) {
         await this.comment(
           run,
@@ -515,7 +482,6 @@ export class Engine<C extends Ctx = Ctx> {
     } else if (s === "VERIFY") {
       const hist = [...(run.verdict_history || []), out];
       await this.db.updateRun(run.id, { verdict: out, verdict_history: hist });
-      await this.mirrorArtifact(run, `Verdict (${out.verdict})`, this.markdown("verdict", run, { verdict: out }, {}));
       if (out.verdict === "pass") {
         await this.move(run, "OPEN_PR", `verifier passed ${cut(out.commit_sha, 12)}`);
       } else {
@@ -569,7 +535,6 @@ export class Engine<C extends Ctx = Ctx> {
     await this.notify(run, "ESCALATED", reason);
     await this.killCurrentSandbox(run);
     await this.move(run, "ESCALATED", cut(reason, 1000));
-    await this.closeWorkOrder(run, "failed");
   }
 
   /** End the run. With `explain`, post the reason on the issue; the issue stays open for the maintainer. */
@@ -577,12 +542,11 @@ export class Engine<C extends Ctx = Ctx> {
     if (explain) await this.comment(run, `${run.id}:rejected`, this.ctx.cfg.emit("rejected", run, { reason }));
     await this.killCurrentSandbox(run);
     await this.move(run, state, cut(reason, 1000));
-    await this.closeWorkOrder(run, "rejected");
   }
 
   async killCurrentSandbox(run: Run): Promise<void> {
     const step = await this.db.currentStep(run);
-    if (step && ["running", "dispatched", "pending"].includes(step.status)) {
+    if (step && ["running", "pending"].includes(step.status)) {
       if (step.sandbox_id) await this.ctx.sandboxes.delete(step.sandbox_id);
       await this.db.updateStep(step.id, { status: "interrupted", error: "run left the state", finished_at: now() });
     }
@@ -604,61 +568,13 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  async ensureWorkOrder(run: Run): Promise<string | null> {
-    if (run.work_order_id) return run.work_order_id;
-    let wo: string;
-    try {
-      const t = run.ticket;
-      wo = await this.ctx.superplane.createWorkOrder(
-        cut(`${t.ref}: ${t.title}`, 200),
-        cut(this.markdown("work-order", run, {}, {}), 8000),
-      );
-    } catch (e) {
-      log.warning(`could not create SuperPlane work order for ${run.id}: ${errText(e)}`);
-      return null;
-    }
-    await this.db.updateRun(run.id, { work_order_id: wo });
-    run.work_order_id = wo;
-    return wo;
-  }
-
   /** Post on the issue once per key. Agent text is redacted before it leaves the factory. */
   async comment(run: Pick<Run, "issue_ref">, key: string, body: string): Promise<void> {
     await this.ctx.intake.comment(run.issue_ref, key, this.ctx.redactor.text(body));
   }
 
-  async mirrorComment(run: Run, body: string): Promise<void> {
-    if (run.work_order_id) {
-      try {
-        await this.ctx.superplane.comment(run.work_order_id, this.ctx.redactor.text(body));
-      } catch (e) {
-        log.debug(`SuperPlane comment failed: ${errText(e)}`);
-      }
-    }
-  }
-
   /** Emit `event` for this run, with the fields the step just produced (they are not on `run` yet). */
   markdown<N extends RunEvent>(event: N, run: Run, fields: Partial<Run>, data: EventData[N]): string {
     return this.ctx.cfg.emit(event, { ...run, ...fields }, data);
-  }
-
-  async mirrorArtifact(run: Run, title: string, body: string): Promise<void> {
-    if (run.work_order_id) {
-      try {
-        await this.ctx.superplane.artifact(run.work_order_id, "markdown", { title, body: this.ctx.redactor.text(body) });
-      } catch (e) {
-        log.debug(`SuperPlane artifact failed: ${errText(e)}`);
-      }
-    }
-  }
-
-  async closeWorkOrder(run: Run, result: string): Promise<void> {
-    if (run.work_order_id) {
-      try {
-        await this.ctx.superplane.close(run.work_order_id, result);
-      } catch (e) {
-        log.debug(`SuperPlane close failed: ${errText(e)}`);
-      }
-    }
   }
 }
