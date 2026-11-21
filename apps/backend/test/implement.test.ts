@@ -1,0 +1,99 @@
+/** IMPLEMENT and the push broker (doImplement in src/steps.ts). The world they run in is in step-harness.ts. */
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+
+import { doImplement, execute, Superseded } from "../src/steps.js";
+import { remoteSha, sh } from "./fakes.js";
+import { CFG, expectNoGitHubToken, implementResult, moveRun, PLAN_OK, stepFor, world } from "./step-harness.js";
+
+describe("IMPLEMENT and the push broker", () => {
+  test("the agent's commit comes back as a bundle and is pushed to the run branch with the factory's git author", async () => {
+    const w = await world("IMPLEMENT", { plan: PLAN_OK });
+    const step = stepFor(w);
+    const out = await doImplement(w.ctx, w.run, step);
+    const head = remoteSha(w.remote, `refs/heads/${w.branch}`);
+    expect(head).toMatch(/^[0-9a-f]{40}$/);
+    expect(out).toEqual({ ok: true, head_sha: head, branch: w.branch, reason: "added subtract", implement: { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "" } });
+    expect(w.mem.runs.get("run-1")).toMatchObject({ head_sha: head, branch: w.branch });
+    // The push is recorded for the dashboard's workspace lane.
+    expect([...w.mem.effects.values()].filter((e) => e.kind === "push").map((e) => e.value)).toEqual([{ branch: w.branch, sha: head }]);
+    const a = CFG.raw.git_author;
+    expect(sh(w.remote, `git log -1 --format='%an <%ae>|%cn <%ce>|%s|%P' ${head}`)).toBe(`${a.name} <${a.email}>|${a.name} <${a.email}>|Add subtract|${w.base}`);
+    expect(remoteSha(w.remote, "refs/heads/main")).toBe(w.base); // never the base branch
+    const files = w.sb.extracted[0]!;
+    expect(files).toContain("workspace/.factory/plan.json");
+    expect(files).not.toContain("workspace/.factory/feedback.json");
+    expectNoGitHubToken(w);
+  });
+
+  test("a fix attempt continues the run branch and gets the feedback", async () => {
+    const w = await world("IMPLEMENT", { plan: PLAN_OK });
+    await doImplement(w.ctx, w.run, stepFor(w));
+    const first = remoteSha(w.remote, `refs/heads/${w.branch}`)!;
+    const run = moveRun(w, "IMPLEMENT", { fix_attempts: 1, feedback: { source: "verifier", verdict: { summary: "missing test" } } });
+    w.results.implement = (c) => implementResult(c, (repo) => writeFileSync(join(repo, "test/sub.test.js"), "test('sub', () => {});\n"));
+    const out = await doImplement(w.ctx, run, stepFor(w));
+    const head = remoteSha(w.remote, `refs/heads/${w.branch}`)!;
+    expect(out.head_sha).toBe(head);
+    expect(sh(w.remote, `git rev-parse ${head}^`)).toBe(first);
+    expect(w.sb.extracted[1]).toContain("workspace/.factory/feedback.json");
+    expect(w.agentCalls[1]!.command).toContain("## Fix attempt 1 of 2");
+    expect(w.agentCalls[1]!.command).toContain("Full feedback: /workspace/.factory/feedback.json");
+    expect(w.agentCalls[0]!.command).not.toContain("Fix attempt");
+  });
+
+  test("no changes: not ok, nothing pushed", async () => {
+    const w = await world("IMPLEMENT");
+    w.results.implement = (c) => implementResult(c, () => undefined);
+    const out = await doImplement(w.ctx, w.run, stepFor(w));
+    expect(out).toMatchObject({ ok: false, reason: "the coder made no changes" });
+    expect(remoteSha(w.remote, `refs/heads/${w.branch}`)).toBeNull();
+    expect(w.sb.deleted).toEqual(["sb-1"]);
+  });
+
+  test("blocked: pushed, but not ok, with the agent's notes as the reason", async () => {
+    const w = await world("IMPLEMENT");
+    w.results.implement = (c) => ({ ...implementResult(c), status: "blocked", notes: "needs a decision" });
+    const out = await doImplement(w.ctx, w.run, stepFor(w));
+    expect(out).toMatchObject({ ok: false, reason: "needs a decision" });
+    expect(remoteSha(w.remote, `refs/heads/${w.branch}`)).toBe(out.head_sha);
+  });
+
+  test("the push broker refuses a change to a protected path; the remote is untouched", async () => {
+    const w = await world("IMPLEMENT");
+    w.results.implement = (c) => implementResult(c, (repo) => writeFileSync(join(repo, ".github/workflows/ci.yml"), "on: pull_request\n"));
+    const out = await doImplement(w.ctx, w.run, stepFor(w));
+    expect(out).toMatchObject({ ok: false, reason: "policy: change touches protected paths: .github/workflows/ci.yml" });
+    expect(remoteSha(w.remote, `refs/heads/${w.branch}`)).toBeNull();
+    expect(w.mem.runs.get("run-1")!.head_sha).toBeNull();
+  });
+
+  test("a commit that fails in the sandbox fails the step", async () => {
+    const w = await world("IMPLEMENT");
+    w.sb.before.push((_id, cmd) => (cmd.startsWith("cd /workspace/repo && git add -A") ? { exitCode: 1, stdout: "", stderr: "fatal: no" } : undefined));
+    await expect(doImplement(w.ctx, w.run, stepFor(w))).rejects.toThrow("could not commit the agent's changes: fatal: no");
+  });
+
+  test("ensure_current: a run that moved on while the agent worked drops the step's push", async () => {
+    const w = await world("IMPLEMENT");
+    const step = stepFor(w);
+    w.results.implement = (c) => {
+      moveRun(w, "ESCALATED"); // e.g. the state timed out meanwhile
+      return implementResult(c);
+    };
+    await expect(doImplement(w.ctx, w.run, step)).rejects.toBeInstanceOf(Superseded);
+    expect(remoteSha(w.remote, `refs/heads/${w.branch}`)).toBeNull();
+    expect(w.mem.runs.get("run-1")!.head_sha).toBeNull();
+    // Through execute: the step is interrupted, with no outcome.
+    const w2 = await world("IMPLEMENT");
+    const s2 = stepFor(w2);
+    w2.results.implement = (c) => {
+      moveRun(w2, "IMPLEMENT"); // left and re-entered: a new state_seq
+      return implementResult(c);
+    };
+    await execute(w2.ctx, s2.id);
+    expect(w2.mem.steps.get(s2.id)).toMatchObject({ status: "interrupted", error: "run run-1 moved to IMPLEMENT", outcome: null });
+    expect(remoteSha(w2.remote, `refs/heads/${w2.branch}`)).toBeNull();
+  });
+});
