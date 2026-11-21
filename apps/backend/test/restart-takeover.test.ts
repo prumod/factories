@@ -7,11 +7,9 @@
  * the PR exists and its link is posted. A new process then takes the run over from the
  * database. Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
  */
-import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import pg from "pg";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { describe, expect } from "vitest";
 
 import { GitHubIntake } from "../src/adapters/github.js";
 import { NullNotifier } from "../src/adapters/notify.js";
@@ -24,65 +22,13 @@ import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
 import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, remoteSha, sh, tmp, walkFiles, writeIn, type AgentCall } from "./fakes.js";
 import { DEF, REDACTION } from "./helpers.js";
+import { GH_TOKEN, OAUTH, usePostgres, type Dict } from "./step-harness.js";
 
-type Dict = Record<string, any>;
+const { dbTest, freshDb, opened } = usePostgres("restart-takeover.test.ts");
 
-const ADMIN_URL = process.env.FACTORY_TEST_DATABASE_URL;
-if (!ADMIN_URL) {
-  console.warn("full-run.test.ts: FACTORY_TEST_DATABASE_URL is not set; the full run is skipped (run test/with-postgres.sh).");
-}
-const dbTest = ADMIN_URL ? test : test.skip;
-
-const GH_TOKEN = "ghp_" + "A1b2C3d4".repeat(5);
-const OAUTH = "sk-ant-oat01-" + "Zz9".repeat(12);
 const ISSUE = 7;
 const TITLE = "Add subtraction";
 const CI_OK = [{ name: "ci", status: "completed", conclusion: "success", html_url: "https://ci.example.test/1" }];
-
-const saved: Dict = {};
-beforeAll(() => {
-  for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]) saved[k] = process.env[k];
-  process.env.CLAUDE_CODE_OAUTH_TOKEN = OAUTH;
-  process.env.ANTHROPIC_API_KEY = "must-never-reach-a-sandbox";
-});
-afterAll(() => {
-  for (const [k, v] of Object.entries(saved)) {
-    if (v === undefined) delete process.env[k];
-    else process.env[k] = v;
-  }
-});
-
-// ---- the database: a fresh one per test, dropped at the end ----
-
-const opened: PgDb[] = [];
-const created: string[] = [];
-
-async function freshDb(): Promise<{ db: PgDb; url: string }> {
-  const name = `factory_fr_${randomBytes(6).toString("hex")}`;
-  const admin = new pg.Client({ connectionString: ADMIN_URL });
-  await admin.connect();
-  await admin.query(`CREATE DATABASE ${name}`);
-  await admin.end();
-  created.push(name);
-  const u = new URL(ADMIN_URL!);
-  u.pathname = `/${name}`;
-  const db = new PgDb({ connectionString: u.toString() });
-  opened.push(db);
-  await db.migrate();
-  return { db, url: u.toString() };
-}
-
-afterEach(async () => {
-  for (const db of opened.splice(0)) await db.close().catch(() => undefined);
-});
-
-afterAll(async () => {
-  if (!ADMIN_URL || created.length === 0) return;
-  const admin = new pg.Client({ connectionString: ADMIN_URL });
-  await admin.connect();
-  for (const name of created) await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-  await admin.end();
-});
 
 // ---- the agent's work, as Claude Code would leave it in the sandbox ----
 
