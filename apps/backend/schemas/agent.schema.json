@@ -8,7 +8,8 @@
   "properties": {
     "description": {"type": "string", "minLength": 10},
     "agentType": {"enum": ["FOREMAN", "TRIAGE", "SPEC", "IMPLEMENT", "REVIEW", "GRADER", "CUSTOM"]},
-    "model": {"type": "string", "pattern": "^claude-[a-z0-9.-]+$"},
+    "provider": {"enum": ["claude", "agy"]},
+    "model": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]+$"},
     "effort": {"enum": ["low", "medium", "high", "xhigh", "max"]},
     "runner": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"}
   }

@@ -85,8 +85,9 @@ hits="$( { git grep --untracked -n -I -E "$static" -- "${code[@]}" "${skip[@]}" 
 #   the dashboard's deployment settings (apps/backend/src/dashboard.ts): PUBLIC_URL, its public
 #   address; DASHBOARD_LOGIN, the one GitHub login the operator lets sign in (who may see this
 #   deployment, not what the factory does); GITHUB_WEB_URL and GITHUB_API_URL, GitHub's addresses;
-#   ENVIRONMENT, the deployment's environment name (staging), which only suffixes the definition's labels.
-allowed_env='FACTORY_(GITHUB_TOKEN|SLACK_WEBHOOK_URL|HOME|DATA_DIR|DEFINITIONS_DIR|DATABASE_URL|SECRETS_DIR|TOOLS_VOLUME|SUBNET|PUBLIC_URL|DASHBOARD_LOGIN|GITHUB_WEB_URL|GITHUB_API_URL|ENVIRONMENT)'
+#   ENVIRONMENT, the deployment's environment name (staging), which only suffixes the definition's labels;
+#   AGY_AUTH_FILE, the deployment path to the mounted agy OAuth token file for VERIFY code_review.
+allowed_env='FACTORY_(GITHUB_TOKEN|SLACK_WEBHOOK_URL|HOME|DATA_DIR|DEFINITIONS_DIR|DATABASE_URL|SECRETS_DIR|TOOLS_VOLUME|SUBNET|PUBLIC_URL|DASHBOARD_LOGIN|GITHUB_WEB_URL|GITHUB_API_URL|ENVIRONMENT|AGY_AUTH_FILE)'
 #   TypeScript (apps/, packages/): process.env.FACTORY_*, process.env["FACTORY_*"], env.FACTORY_* (an env
 #   object passed in) and env("FACTORY_*") (config.env).
 #   Shell (scripts/, docker/, deploy/*.sh, Dockerfile): $FACTORY_* or ${FACTORY_*.

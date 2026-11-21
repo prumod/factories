@@ -119,12 +119,15 @@ export interface SkillInfo {
   description: string;
 }
 
+export type AgentProvider = "claude" | "agy";
+
 export interface Agent {
   name: string;
   description: string;
   agentType: string;
+  provider: AgentProvider;
   model: string;
-  /** Claude Code --effort; unset means Claude Code's default */
+  /** CLI --effort; unset means the CLI's default */
   effort?: string;
   runner: string;
   /** the agent.md body, without HTML comments (license notices) */
@@ -134,7 +137,7 @@ export interface Agent {
   /** The skills in skillsDir, by name. */
   skills: SkillInfo[];
   /** Which settings the agent takes from agentDefaults in factory.yaml (agent.md does not set them). */
-  inherits: { model: boolean; effort: boolean; runner: boolean };
+  inherits: { provider: boolean; model: boolean; effort: boolean; runner: boolean };
 }
 
 export interface Trigger {
@@ -154,6 +157,18 @@ export interface SandboxSpec {
   memory: string;
   setup: string[];
   egress: string[];
+}
+
+export interface CodeReviewConfig {
+  enabled: boolean;
+  mode: "shadow" | "enforce";
+  provider: "agy-ocr";
+  model: string;
+  maxFilesPerBatch: number;
+  maxLinesPerBatch: number;
+  batchConcurrency: number;
+  batchTimeoutS: number;
+  ruleFile: string;
 }
 
 /** Python's int(): numbers truncate, integer strings parse, anything else throws. */
@@ -316,6 +331,23 @@ export class Config {
   /** The stake scheduler settings: the `scheduler` block over Anki's defaults. */
   get scheduler(): SchedulerSettings {
     return { ...structuredClone(SCHEDULER_DEFAULTS), ...(this.raw.scheduler ?? {}) };
+  }
+
+  /** Optional secondary code review pass inside VERIFY (factory.yaml `code_review`). */
+  get codeReview(): CodeReviewConfig | null {
+    const cr = this.raw.code_review;
+    if (!cr || cr.enabled !== true) return null;
+    return {
+      enabled: true,
+      mode: cr.mode === "enforce" ? "enforce" : "shadow",
+      provider: cr.provider,
+      model: String(cr.model),
+      maxFilesPerBatch: toInt(cr.max_files_per_batch ?? 4),
+      maxLinesPerBatch: toInt(cr.max_lines_per_batch ?? 400),
+      batchConcurrency: toInt(cr.batch_concurrency ?? 3),
+      batchTimeoutS: toInt(cr.batch_timeout_seconds ?? 180),
+      ruleFile: String(cr.rule_file ?? ".opencodereview/rule.json"),
+    };
   }
 
   get pollIntervalS(): number {
@@ -482,13 +514,14 @@ export function load(root: string, coreDir: string = HOME): Config {
       name,
       description: String(front.description ?? "").trim(),
       agentType: front.agentType,
+      provider: (front.provider || defaults.provider || "claude") as AgentProvider,
       model: front.model || defaults.model,
       effort: front.effort || defaults.effort,
       runner: front.runner || defaults.runner,
       prompt: body.replace(HTML_COMMENT, "").trim(),
       skillsDir,
       skills: loadSkills(skillsDir),
-      inherits: { model: !front.model, effort: !front.effort, runner: !front.runner },
+      inherits: { provider: !front.provider, model: !front.model, effort: !front.effort, runner: !front.runner },
     });
   }
 

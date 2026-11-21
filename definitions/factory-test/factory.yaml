@@ -60,6 +60,18 @@ plan_approval:
 # Wait for the target repo's checks on the PR head before a run finishes.
 wait_for_ci_checks: true
 
+# Batched Open Code Review + agy pass inside VERIFY. Starts in shadow mode:
+# records findings on the step outcome without affecting the verdict or PR body.
+code_review:
+  enabled: true
+  mode: shadow
+  provider: agy-ocr
+  model: gemini-4-neon-medium
+  max_files_per_batch: 4
+  max_lines_per_batch: 400
+  batch_concurrency: 3
+  batch_timeout_seconds: 180
+
 # Name and email on every commit and evidence branch the factory pushes.
 git_author:
   name: prumod-factory

@@ -99,6 +99,9 @@ services:
       FACTORY_DASHBOARD_LOGIN: ${FACTORY_DASHBOARD_LOGIN:-}
       FACTORY_GITHUB_WEB_URL: ${FACTORY_GITHUB_WEB_URL:-}
       FACTORY_GITHUB_API_URL: ${FACTORY_GITHUB_API_URL:-}
+      # Optional: path inside the container to the agy OAuth token file for VERIFY code_review.
+      # Mount your host's ~/.gemini/antigravity-cli/antigravity-oauth-token read-only at this path.
+      FACTORY_AGY_AUTH_FILE: ${FACTORY_AGY_AUTH_FILE:-/run/factory-agy-auth/antigravity-oauth-token}
     # The dashboard's own listener (8081), on the host's loopback only: put a tunnel or proxy in front.
     # /healthz listens on 8080, which stays on the compose network and is not published.
     ports:
@@ -108,6 +111,7 @@ services:
       # The GitHub App's settings (apps/backend/src/github-app.ts): app-id, installation-id, private-key.pem,
       # and for dashboard sign-in client-id and client-secret.
       - ${FACTORY_GITHUB_APP_DIR:?set FACTORY_GITHUB_APP_DIR in deploy/.env (a host directory with the App's files)}:/run/factory-github-app:ro
+      - ${FACTORY_AGY_AUTH_DIR:-./agy-auth}:/run/factory-agy-auth:ro
       - ${FACTORY_DATA_DIR:-./data}:/var/lib/factory
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [factory]

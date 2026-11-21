@@ -7,12 +7,14 @@ import { basename, dirname, join } from "node:path";
 import { Ajv2020, type ErrorObject, type ValidateFunction } from "ajv/dist/2020.js";
 
 import { withOperatorComments } from "./adapters/intake.js";
+import * as agy from "./agy.js";
 import * as claude from "./claude.js";
 import { DATA_DIR, STATE_AGENT, type Agent, type SandboxSpec } from "./config.js";
 import type { Clock, CommandResult, StepCtx } from "./ctx.js";
 import { now, type Run, type StakeAttachment, type StakeGrade, type Step } from "./db.js";
 import { GitError, issueBranch, PolicyError, Workspace } from "./gitops.js";
 import { getLogger } from "./log.js";
+import { runOcrReview, type ShadowReviewResult } from "./ocr-review.js";
 import { SANDBOX_HOME, SandboxError } from "./opensandbox.js";
 import { redactJson } from "./redact.js";
 import * as schedule from "./schedule.js";
@@ -280,20 +282,55 @@ export class AgentSandbox {
     return r.exitCode === 0 ? this.ctx.sandboxes.download(this.sid!, path) : null;
   }
 
-  /** Run the step's agent in Claude Code; store the redacted transcript; return the validated result. */
+  /** Run the step's agent (Claude Code or `agy`); store the redacted transcript; return the validated result. */
   /** `prompt` is the step's rendered prompts/<step>.tsx; the core adds the step protocol. */
-  /** `round` > 1 continues the sandbox's last Claude Code session (`--continue`) and needs a fresh result file. */
+  /** `round` > 1 continues the sandbox's last session (`--continue`) and needs a fresh result file. */
   async claude(prompt: string, round = 1): Promise<Dict> {
     const [, role, skill] = STATE_AGENT[this.step.state]!;
     const model = this.agent.model;
-    const token = process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "";
-    if (!token) throw new StepFailure("CLAUDE_CODE_OAUTH_TOKEN is not set");
+    const provider = this.agent.provider;
     const resume = round > 1;
     if (resume) await this.sh(`rm -f ${claude.RESULT_FILE}`);
-    const timeout = this.remainingS() - 120;
-    const r = await this.sh(claude.command(claude.prompt(prompt, skill), model, undefined, this.agent.effort, resume), claude.env(token), Math.max(300, timeout));
-    const transcript = this.ctx.redactor.bytes((await this.fetch(claude.TRANSCRIPT_FILE)) ?? Buffer.alloc(0));
-    const stderr = this.ctx.redactor.bytes((await this.fetch(claude.STDERR_FILE)) ?? Buffer.alloc(0));
+    const timeout = Math.max(300, this.remainingS() - 120);
+    const fullPrompt = claude.prompt(prompt, skill);
+
+    let r: CommandResult;
+    let transcriptFile: string;
+    let stderrFile: string;
+    if (provider === "agy") {
+      const authPath = agy.resolveAuthFile();
+      if (!existsSync(authPath)) {
+        throw new StepFailure(`agy OAuth token file not found at ${authPath} (set FACTORY_AGY_AUTH_FILE)`);
+      }
+      await this.ctx.sandboxes.upload(this.sid!, agy.SANDBOX_AUTH_STAGE, readFileSync(authPath), 644);
+      const staged = await this.sh(
+        `mkdir -p "$HOME/.gemini/antigravity-cli" && ` +
+          `cp ${claude.shellQuote(agy.SANDBOX_AUTH_STAGE)} "$HOME/${agy.SANDBOX_AUTH_REL}" && ` +
+          `chmod 600 "$HOME/${agy.SANDBOX_AUTH_REL}" && rm -f ${claude.shellQuote(agy.SANDBOX_AUTH_STAGE)}`,
+        null,
+        60,
+      );
+      if (staged.exitCode !== 0) {
+        await this.sh(`rm -f ${claude.shellQuote(agy.SANDBOX_AUTH_STAGE)} "$HOME/${agy.SANDBOX_AUTH_REL}"`, null, 30).catch(() => undefined);
+        throw new StepFailure(`${skill}: failed to stage agy auth: ${tail(staged.stderr, 300)}`);
+      }
+      try {
+        r = await this.sh(agy.command(fullPrompt, model, this.agent.effort, resume), agy.env(), timeout);
+      } finally {
+        await this.sh(`rm -f ${claude.shellQuote(agy.SANDBOX_AUTH_STAGE)} "$HOME/${agy.SANDBOX_AUTH_REL}"`, null, 30).catch(() => undefined);
+      }
+      transcriptFile = agy.TRANSCRIPT_FILE;
+      stderrFile = agy.STDERR_FILE;
+    } else {
+      const token = process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "";
+      if (!token) throw new StepFailure("CLAUDE_CODE_OAUTH_TOKEN is not set");
+      r = await this.sh(claude.command(fullPrompt, model, undefined, this.agent.effort, resume), claude.env(token), timeout);
+      transcriptFile = claude.TRANSCRIPT_FILE;
+      stderrFile = claude.STDERR_FILE;
+    }
+
+    const transcript = this.ctx.redactor.bytes((await this.fetch(transcriptFile)) ?? Buffer.alloc(0));
+    const stderr = this.ctx.redactor.bytes((await this.fetch(stderrFile)) ?? Buffer.alloc(0));
     // Every session of the step goes to one transcript (and one stderr file), in order: the dashboard shows a step's
     // single transcript, with a "Finished" line after each session.
     const tpath = runDir(this.ctx, this.run.id, "transcripts", `${this.step.id}-${role}.jsonl`);
@@ -302,13 +339,14 @@ export class AgentSandbox {
     if (stderr.toString("latin1").trim()) (resume && existsSync(spath) ? appendFileSync : writeFileSync)(spath, stderr);
     const paths = existsSync(spath) ? [tpath, spath] : [tpath];
     const text = transcript.toString("utf-8");
-    for (const m of claude.modelsUsed(text)) this.models.add(m);
+    const used = provider === "agy" ? agy.modelsUsed(text) : claude.modelsUsed(text);
+    for (const m of used) this.models.add(m);
     await this.ctx.db.updateStep(this.step.id, { transcripts: paths, models_used: [...this.models].sort(codepointCompare) });
     const raw = await this.fetch(claude.RESULT_FILE);
     if (raw === null) {
-      const fr = claude.finalResult(text) || {};
+      const fr = (provider === "agy" ? agy.finalResult(text) : claude.finalResult(text)) || {};
       throw new StepFailure(
-        `${skill}: no result file (claude exit ${r.exitCode}; ${get(fr, "subtype", "")} ${cut(py(get(fr, "result", "")), 200)}; ` +
+        `${skill}: no result file (${provider} exit ${r.exitCode}; ${get(fr, "subtype", "")} ${cut(py(get(fr, "result", "")), 200)}; ` +
           `stderr: ${tail(stderr.toString("utf-8"), 300)})`,
       );
     }
@@ -471,6 +509,7 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   const check = doneCheckCommand(d);
   let testExit = null as number | null;
   let checkExit = null as number | null;
+  let shadowReview: ShadowReviewResult | null = null;
   const stored: string[] = [];
   const verdict = await AgentSandbox.use(ctx, run, step, async (sb) => {
     await sb.loadInputs(ws, {
@@ -501,6 +540,41 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
       const local = join(evidenceDir, name);
       writeFileSync(local, data);
       stored.push(local);
+    }
+    const reviewCfg = ctx.cfg.codeReview;
+    if (reviewCfg?.enabled) {
+      try {
+        shadowReview = await runOcrReview(
+          {
+            sh: (cmd, envs, timeoutS) => sb.sh(cmd, envs, timeoutS),
+            upload: (path, data, mode) => ctx.sandboxes.upload(sb.sid!, path, data, mode),
+            restoreRepo: (sha) => sb.restoreRepo(sha),
+            remainingS: () => sb.remainingS(),
+          },
+          {
+            cfg: reviewCfg,
+            baseSha: base,
+            headSha: head,
+            changedFiles: nameStatus.map(([, p]) => p),
+          },
+        );
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        log.warning(`step ${step.id}: shadow code review failed: ${cut(ctx.redactor.text(msg), 300)}`);
+        shadowReview = {
+          mode: reviewCfg.mode,
+          provider: reviewCfg.provider,
+          model: reviewCfg.model,
+          status: "error",
+          verdict: "error",
+          summary: `shadow review crashed: ${cut(msg, 200)}`,
+          checks: [],
+          batches: [],
+          duration_s: 0,
+          total_tokens: 0,
+          error: cut(msg, 500),
+        };
+      }
     }
     return verdict;
   });
@@ -534,6 +608,18 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   verdict.model = ctx.cfg.agentForState("VERIFY").model;
   verdict.step_id = step.id;
   verdict.evidence_files = stored;
+  if (shadowReview !== null) {
+    const redactedShadow = redactJson(shadowReview, (text) => ctx.redactor.text(text)) as ShadowReviewResult;
+    const shadowPath = runDir(ctx, run.id, "shadow-review", `${step.id}.json`);
+    writeFileSync(shadowPath, JSON.stringify({ run_id: run.id, step_id: step.id, head_sha: head, primary_verdict: verdict.verdict, shadow_review: redactedShadow }, null, 2));
+    verdict.shadow_review = redactedShadow;
+    if (redactedShadow.mode === "enforce" && redactedShadow.verdict === "fail") {
+      for (const c of redactedShadow.checks) {
+        if (c.result === "fail") checks.push(c);
+      }
+      verdict.verdict = "fail";
+    }
+  }
   return verdict;
 }
 

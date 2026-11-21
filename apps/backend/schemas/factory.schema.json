@@ -69,6 +69,12 @@
         "runner"
       ],
       "properties": {
+        "provider": {
+          "enum": [
+            "claude",
+            "agy"
+          ]
+        },
         "model": {
           "$ref": "#/$defs/model"
         },
@@ -323,12 +329,72 @@
           "default": 60
         }
       }
+    },
+    "code_review": {
+      "description": "Optional secondary code review pass run inside VERIFY (shadow mode records findings without changing the verdict; enforce fails VERIFY on failing findings).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "provider",
+        "model"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "mode": {
+          "enum": [
+            "shadow",
+            "enforce"
+          ],
+          "default": "shadow"
+        },
+        "provider": {
+          "enum": [
+            "agy-ocr"
+          ]
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9.-]+$"
+        },
+        "max_files_per_batch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "default": 4
+        },
+        "max_lines_per_batch": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 5000,
+          "default": 400
+        },
+        "batch_concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8,
+          "default": 3
+        },
+        "batch_timeout_seconds": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 600,
+          "default": 180
+        },
+        "rule_file": {
+          "type": "string",
+          "minLength": 1,
+          "default": ".opencodereview/rule.json"
+        }
+      }
     }
   },
   "$defs": {
     "model": {
       "type": "string",
-      "pattern": "^claude-[a-z0-9.-]+$"
+      "pattern": "^[a-z0-9][a-z0-9.-]+$"
     },
     "runnerName": {
       "type": "string",

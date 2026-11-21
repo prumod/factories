@@ -282,7 +282,7 @@ export class LocalSandboxes implements SandboxClient {
       this.extracted.push(walkFiles(root).map((f) => f.slice(root.length + 1)).sort());
       return { exitCode: r.status ?? 1, stdout: r.stdout, stderr: r.stderr };
     }
-    if (command.startsWith("unset ANTHROPIC_API_KEY;")) {
+    if (command.startsWith("unset ANTHROPIC_API_KEY;") || command.startsWith("cd /workspace/repo && agy -p ")) {
       const skill = /`([a-z]+)` step\. Follow the/.exec(command)?.[1] ?? "?";
       const code = this.agent({ skill, root, command, envs, sandbox: id }) ?? 0;
       return { exitCode: code, stdout: "", stderr: "" };
