@@ -170,21 +170,21 @@ export function expectNoGitHubToken(w: World): void {
 
 // ---- Postgres: a fresh database per test, dropped at the end ----
 
-/**
- * Registers the file's Postgres hooks and returns `dbTest` (a `test` that is skipped without
- * FACTORY_TEST_DATABASE_URL, see test/with-postgres.sh), `freshDb` (a new, migrated database,
- * dropped after the file's tests) and `opened` (the connections closed after each test).
- */
 export interface Postgres {
   dbTest: typeof test.skip;
   freshDb: () => Promise<{ db: PgDb; url: string }>;
   opened: PgDb[];
 }
 
+/**
+ * Registers the file's Postgres hooks and returns `dbTest` (a `test` that is skipped without
+ * FACTORY_TEST_DATABASE_URL, see test/with-postgres.sh), `freshDb` (a new, migrated database,
+ * dropped after the file's tests) and `opened` (the connections closed after each test).
+ */
 export function usePostgres(file: string): Postgres {
   const ADMIN_URL = process.env.FACTORY_TEST_DATABASE_URL;
   if (!ADMIN_URL) {
-    console.warn(`${file}: FACTORY_TEST_DATABASE_URL is not set; the full run is skipped (run test/with-postgres.sh).`);
+    console.warn(`${file}: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).`);
   }
   const dbTest: typeof test.skip = ADMIN_URL ? test : test.skip;
 
