@@ -5,7 +5,8 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { Ajv2020 } from "ajv/dist/2020.js";
+import { Ajv2020, type ErrorObject, type ValidateFunction } from "ajv/dist/2020.js";
+import { YAMLParseError } from "yaml";
 
 import { FRONT_MATTER, loadYaml, type Dict, type SchedulerSettings } from "./config.js";
 import { codepointCompare, findCoreDir, isDir } from "./paths.js";
@@ -13,6 +14,11 @@ import type { Phase, Schedule } from "./schedule.js";
 
 /** A stake's check, in the same two forms as a deliverable's verification: a command or a criterion. */
 export type StakeCheck = string | { run: string };
+
+/** Redact secrets from a stake's check (criterion text or command string). */
+export function redactStakeCheck(check: StakeCheck, redact: (text: string) => string): StakeCheck {
+  return typeof check === "string" ? redact(check) : { run: redact(check.run) };
+}
 
 export interface Stake {
   name: string;
@@ -48,7 +54,7 @@ export interface StakeSummary {
   gap_days: number;
   ease_percent: number;
   lapses: number;
-  /** Next due time, or null when the stake has not been scheduled yet (or is pending a stuck reset) and attaches on the next run. */
+  /** Next due time, or null when the stake is stuck (waits until edited) or has not been scheduled yet (attaches on the next run). */
   due_at: Date | null;
 }
 
@@ -96,7 +102,7 @@ export function stakeSummary(
     gap_days: effective?.gap_days ?? 0,
     ease_percent: effective?.ease_percent ?? settings.starting_ease_percent,
     lapses: effective?.lapses ?? 0,
-    due_at: effective?.due_at ?? null,
+    due_at: state === "stuck" ? null : (effective?.due_at ?? null),
   };
 }
 
@@ -115,43 +121,106 @@ export function summarizeStakes(
 export const STAKES_DIR = "stakes";
 export const STAKE_SCHEMA = "stake.schema.json";
 
-/** Load every stakes/<name>.md under a definition directory; throws one error that names each bad file. */
-export function loadStakes(definitionDir: string, coreDir: string = findCoreDir()): Map<string, Stake> {
+const stakeValidators = new Map<string, ValidateFunction>();
+
+function stakeValidator(coreDir: string): ValidateFunction {
+  const path = join(coreDir, "schemas", STAKE_SCHEMA);
+  let validate = stakeValidators.get(path);
+  if (validate === undefined) {
+    validate = new Ajv2020({ allErrors: true, strict: false }).compile(JSON.parse(readFileSync(path, "utf-8")) as Dict);
+    stakeValidators.set(path, validate);
+  }
+  return validate;
+}
+
+function pathSegments(e: ErrorObject): string[] {
+  return e.instancePath
+    .split("/")
+    .slice(1)
+    .map((s) => s.replace(/~1/g, "/").replace(/~0/g, "~"));
+}
+
+function compareSegments(a: string[], b: string[]): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    const nx = /^\d+$/.test(x);
+    const ny = /^\d+$/.test(y);
+    const d = nx && ny ? Number(x) - Number(y) : x < y ? -1 : x > y ? 1 : 0;
+    if (d !== 0) return d;
+  }
+  return a.length - b.length;
+}
+
+function describeSchemaError(e: ErrorObject): string {
+  const p = e.params as Record<string, unknown>;
+  if (e.keyword === "required") return `'${p.missingProperty}' is a required property`;
+  if (e.keyword === "additionalProperties") return `additional property '${p.additionalProperty}' is not allowed`;
+  return e.message ?? e.keyword;
+}
+
+export interface ReadStakesResult {
+  stakes: Map<string, Stake>;
+  /** Relative paths (`stakes/<file>`) of files whose front matter was schema-checked. */
+  checked: string[];
+  /** Relative paths (`stakes/<file>`) of files whose front matter passed schema validation. */
+  ok: string[];
+  /** Errors formatted as `stakes/<file>: <message>`. */
+  errors: string[];
+}
+
+/** Walk and validate every file under stakes/ in a definition directory. Shared by config loading and validate.ts. */
+export function readStakes(definitionDir: string, coreDir: string = findCoreDir()): ReadStakesResult {
   const dir = join(definitionDir, STAKES_DIR);
   const stakes = new Map<string, Stake>();
-  if (!isDir(dir)) return stakes;
-  const validate = new Ajv2020({ allErrors: true, strict: false }).compile(
-    JSON.parse(readFileSync(join(coreDir, "schemas", STAKE_SCHEMA), "utf-8")) as Dict,
-  );
-  const problems: string[] = [];
-  for (const file of readdirSync(dir).sort()) {
+  const checked: string[] = [];
+  const ok: string[] = [];
+  const errors: string[] = [];
+  if (!isDir(dir)) return { stakes, checked, ok, errors };
+  const validate = stakeValidator(coreDir);
+  for (const file of readdirSync(dir).sort(codepointCompare)) {
     const where = `${STAKES_DIR}/${file}`;
     if (!file.endsWith(".md")) {
-      problems.push(`${where}: not a stake: ${STAKES_DIR}/ holds only .md files`);
+      errors.push(`${where}: not a stake: ${STAKES_DIR}/ holds only .md files`);
       continue;
     }
     const m = FRONT_MATTER.exec(readFileSync(join(dir, file), "utf-8"));
     if (!m) {
-      problems.push(`${where}: missing YAML front matter between --- lines`);
+      errors.push(`${where}: missing YAML front matter between --- lines`);
       continue;
     }
     let front: unknown;
     try {
       front = loadYaml(m[1]!);
     } catch (e) {
-      problems.push(`${where}: front matter is not valid YAML: ${(e as Error).message}`);
+      if (!(e instanceof YAMLParseError)) throw e;
+      errors.push(`${where}: front matter is not valid YAML: ${e.message}`);
       continue;
     }
-    const before = problems.length;
-    if (!m[2]!.trim()) problems.push(`${where}: body is empty`);
-    if (!validate(front)) {
-      for (const e of validate.errors ?? []) problems.push(`${where}: ${e.instancePath || "(root)"} ${e.message} [schema ${STAKE_SCHEMA}]`);
+    const before = errors.length;
+    if (!m[2]!.trim()) errors.push(`${where}: body is empty`);
+    checked.push(where);
+    const doc = front ?? null;
+    if (validate(doc)) {
+      ok.push(where);
+    } else {
+      const sorted = [...(validate.errors ?? [])].sort((a, b) => compareSegments(pathSegments(a), pathSegments(b)));
+      for (const e of sorted) {
+        const at = pathSegments(e).join("/") || "(root)";
+        errors.push(`${where}: ${at}: ${describeSchemaError(e)} [schema ${STAKE_SCHEMA}]`);
+      }
     }
-    if (problems.length > before) continue;
-    const f = front as Dict;
+    if (errors.length > before) continue;
+    const f = doc as Dict;
     const name = basename(file, ".md");
     stakes.set(name, { name, check: f.check, suspended: f.suspended, rule: m[2]!.trim() });
   }
-  if (problems.length > 0) throw new Error(`stakes: ${problems.join("; ")}`);
+  return { stakes, checked, ok, errors };
+}
+
+/** Load every stakes/<name>.md under a definition directory; throws one error that names each bad file. */
+export function loadStakes(definitionDir: string, coreDir: string = findCoreDir()): Map<string, Stake> {
+  const { stakes, errors } = readStakes(definitionDir, coreDir);
+  if (errors.length > 0) throw new Error(`stakes: ${errors.join("; ")}`);
   return stakes;
 }

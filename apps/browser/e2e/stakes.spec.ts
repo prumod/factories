@@ -125,6 +125,8 @@ test("the Stakes page shows all six states with schedule fields, grade history l
   await expect(stuck).toContainText("1 day");
   await expect(stuck).toContainText("130%");
   await expect(stuck).toContainText("8");
+  await expect(stuck).toContainText("Until edited");
+  await expect(stuck.locator("time")).toHaveCount(0);
 
   const throwout = page.getByRole("region", { name: "throwout-rule", exact: true });
   await expect(throwout).toContainText("Ready to throw out");

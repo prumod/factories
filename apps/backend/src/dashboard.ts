@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 
-import type { AgentDetail, AgentLane, AgentList, AgentRecentTry, AgentSummary, AutomationList, AutomationSummary, AgentTry, CurrentUser, DeletedStakeHistory, FactoryList, PhaseKind, RunDetail, RunList, RunStakeAttachment, RunStateClass, RunSummary, StakeCheck, StakeGradeHistoryEntry, StakeList, StakeSummary, TimelinePhase, TryResult, TryToolCalls, TryTranscript, WorkspaceEvent } from "@factory/api";
+import type { AgentDetail, AgentLane, AgentList, AgentRecentTry, AgentSummary, AutomationList, AutomationSummary, AgentTry, CurrentUser, DeletedStakeHistory, FactoryList, PhaseKind, RunDetail, RunList, RunStakeAttachment, RunStateClass, RunSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, TimelinePhase, TryResult, TryToolCalls, TryTranscript, WorkspaceEvent } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -27,7 +27,7 @@ import { getLogger } from "./log.js";
 import { codepointCompare, repoRoot } from "./paths.js";
 import { redactJson, Redactor } from "./redact.js";
 import { sameSecret } from "./secrets-compare.js";
-import { summarizeStakes } from "./stakes.js";
+import { redactStakeCheck, summarizeStakes } from "./stakes.js";
 import { toolCalls as transcriptToolCalls } from "./transcript-ticks.js";
 import { pullRequestOf, pushOf } from "./workspace-effects.js";
 
@@ -416,16 +416,12 @@ async function storedToolCalls(file: StoredFile | undefined, limit: number): Pro
   return value;
 }
 
-function redactCheck(check: StakeCheck, redact: (text: string) => string): StakeCheck {
-  return typeof check === "string" ? redact(check) : { run: redact(check.run) };
-}
-
 function runAttachment(a: StakeAttachment, redact: (text: string) => string): RunStakeAttachment {
   return {
     stake: a.stake,
     kind: a.kind,
     rule: redact(a.rule),
-    check: redactCheck(a.stake_check, redact),
+    check: redactStakeCheck(a.stake_check, redact),
     attachedAt: a.attached_at.toISOString(),
     grade: a.grade,
     violationCount: a.violation_count,
@@ -506,7 +502,7 @@ function recentTry(step: StepOfRun, redact: (text: string) => string): AgentRece
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
-function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono {
+export function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono {
   const app = new Hono({ strict: true });
   app.use("*", async (c, next) => {
     await next();
@@ -745,7 +741,7 @@ function createDashboardApp(settings: DashboardSettings, db: DashboardDb): Hono 
       name: s.name,
       state: s.state,
       rule: redact(s.rule),
-      check: redactCheck(s.check, redact),
+      check: redactStakeCheck(s.check, redact),
       suspended: s.suspended,
       gapDays: s.gap_days,
       easePercent: s.ease_percent,

@@ -4,8 +4,9 @@ import { join } from "node:path";
 import pg from "pg";
 
 import type { SchedulerSettings } from "./config.js";
-import { attachmentKind, type Grade, type Phase, type Schedule } from "./schedule.js";
-import { stakeContentHash, type Stake, type StakeCheck } from "./stakes.js";
+import { codepointCompare } from "./paths.js";
+import { attachmentKind, type AttachmentKind, type Grade, type Phase, type Schedule } from "./schedule.js";
+import type { StakeCheck } from "./stakes.js";
 
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS runs (
@@ -198,14 +199,22 @@ export interface Effect {
   at: Date;
 }
 
+/** One stake ready to attach: `rule` and `check` are already redacted for storage; `content_hash` is from the raw file. */
+export interface AttachableStake {
+  name: string;
+  rule: string;
+  check: StakeCheck;
+  content_hash: string;
+}
+
 /** One stake attached to one run. `rule` and `stake_check` do not follow later edits of the stake file. */
 export interface StakeAttachment {
   run_id: string;
   stake: string;
-  kind: "enforced" | "unaided";
+  kind: AttachmentKind;
   rule: string;
   stake_check: StakeCheck;
-  grade: "again" | "hard" | "good" | "easy" | null;
+  grade: Grade | null;
   violation_count: number | null;
   cited_lines: CitedLine[] | null;
   reason: string | null;
@@ -221,7 +230,7 @@ export interface CitedLine {
 /** The grader's result for one unaided attachment. */
 export interface StakeGrade {
   stake: string;
-  grade: "again" | "hard" | "good" | "easy";
+  grade: Grade;
   violation_count: number;
   cited_lines: CitedLine[];
   reason: string;
@@ -289,7 +298,7 @@ export interface Db {
    */
   attachStakes(
     run: Pick<Run, "id" | "factory">,
-    stakes: Pick<Stake, "name" | "rule" | "check">[],
+    stakes: AttachableStake[],
     scheduler: Pick<SchedulerSettings, "starting_ease_percent" | "stuck_threshold_lapses">,
     at: Date,
   ): Promise<StakeAttachment[]>;
@@ -297,8 +306,8 @@ export interface Db {
   attachmentsForRun(runId: string): Promise<StakeAttachment[]>;
   /** Every stored schedule row for a factory (including stakes whose file was deleted), by stake name. */
   stakeSchedules(factory: string): Promise<StakeScheduleRow[]>;
-  /** Graded unaided attachments of a factory (including deleted stakes), newest first; optionally filtered to one stake. */
-  stakeGradeHistory(factory: string, stake?: string): Promise<StakeGradeEntry[]>;
+  /** Graded unaided attachments of a factory (including deleted stakes), newest first. */
+  stakeGradeHistory(factory: string): Promise<StakeGradeEntry[]>;
   /** Store the grades on the run's attachments, if the run is still in this GRADE state. False when it has moved on, and nothing is stored. */
   recordGrades(run: Pick<Run, "id" | "state_seq">, grades: StakeGrade[]): Promise<boolean>;
   /**
@@ -544,7 +553,7 @@ export class PgDb implements Db {
 
   async attachStakes(
     run: Pick<Run, "id" | "factory">,
-    stakes: Pick<Stake, "name" | "rule" | "check">[],
+    stakes: AttachableStake[],
     scheduler: Pick<SchedulerSettings, "starting_ease_percent" | "stuck_threshold_lapses">,
     at: Date,
   ): Promise<StakeAttachment[]> {
@@ -554,9 +563,9 @@ export class PgDb implements Db {
       const first = await c.query("UPDATE runs SET stakes_attached_at = $2 WHERE id = $1 AND stakes_attached_at IS NULL RETURNING id", [run.id, at]);
       if (first.rowCount === 1) {
         // Lock stake_schedules in codepoint order to match scheduleStakes() and avoid lock-order deadlocks.
-        const ordered = [...stakes].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+        const ordered = [...stakes].sort((a, b) => codepointCompare(a.name, b.name));
         for (const s of ordered) {
-          const hash = stakeContentHash(s);
+          const hash = s.content_hash;
           await c.query(
             `INSERT INTO stake_schedules (factory, stake, ease_percent, due_at, content_hash)
              VALUES ($1, $2, $3, $4, $5)
@@ -616,18 +625,7 @@ export class PgDb implements Db {
     );
   }
 
-  stakeGradeHistory(factory: string, stake?: string): Promise<StakeGradeEntry[]> {
-    if (stake !== undefined) {
-      return this.q<StakeGradeEntry>(
-        `SELECT sa.run_id, sa.stake, r.issue_ref, r.ticket, sa.grade, sa.violation_count,
-                COALESCE(sa.cited_lines, '[]'::jsonb) AS cited_lines, sa.reason, sa.attached_at
-         FROM stake_attachments sa JOIN runs r ON r.id = sa.run_id
-         WHERE r.factory = $1 AND sa.stake = $2 AND sa.grade IS NOT NULL
-         ORDER BY sa.attached_at DESC, sa.run_id DESC`,
-        factory,
-        stake,
-      );
-    }
+  stakeGradeHistory(factory: string): Promise<StakeGradeEntry[]> {
     return this.q<StakeGradeEntry>(
       `SELECT sa.run_id, sa.stake, r.issue_ref, r.ticket, sa.grade, sa.violation_count,
               COALESCE(sa.cited_lines, '[]'::jsonb) AS cited_lines, sa.reason, sa.attached_at

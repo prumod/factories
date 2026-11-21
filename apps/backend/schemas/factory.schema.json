@@ -273,7 +273,7 @@
         "hard_interval_percent": {
           "description": "Interval multiplier for a hard answer, in percent.",
           "type": "integer",
-          "minimum": 100,
+          "minimum": 1,
           "default": 120
         },
         "interval_modifier_percent": {
@@ -285,7 +285,6 @@
         "relearning_steps_minutes": {
           "description": "Minutes between the reviews of a lapsed stake, in order.",
           "type": "array",
-          "minItems": 1,
           "items": {
             "type": "integer",
             "minimum": 1

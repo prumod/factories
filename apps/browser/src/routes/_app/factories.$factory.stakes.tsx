@@ -90,7 +90,9 @@ function StakeCard({ stake }: { stake: StakeSummary }) {
         <Fact term="Ease">{Math.round(stake.easePercent)}%</Fact>
         <Fact term="Lapses">{stake.lapses}</Fact>
         <Fact term="Next due">
-          {stake.dueAt ? (
+          {stake.state === "stuck" ? (
+            <span className="text-muted-foreground">Until edited</span>
+          ) : stake.dueAt ? (
             <time dateTime={stake.dueAt}>{startTime(stake.dueAt)}</time>
           ) : stake.suspended ? (
             <span className="text-muted-foreground">Not scheduled</span>
