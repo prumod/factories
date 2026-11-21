@@ -15,7 +15,10 @@ fast=(-c fsync=off -c synchronous_commit=off -c full_page_writes=off)
 
 if docker info >/dev/null 2>&1; then
   name="factory-test-pg-$port"
-  docker run -d --rm --name "$name" -e POSTGRES_PASSWORD="$password" -p "127.0.0.1:$port:5432" postgres:16 "${fast[@]}" >/dev/null
+  # The data directory lives in memory: on a busy disk, initdb's flush of a new data directory alone outlasts the wait
+  # below.
+  docker run -d --rm --name "$name" --tmpfs /var/lib/postgresql/data -e POSTGRES_PASSWORD="$password" \
+    -p "127.0.0.1:$port:5432" postgres:16 "${fast[@]}" >/dev/null
   trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
   url="postgres://postgres:$password@127.0.0.1:$port/postgres"
 else
