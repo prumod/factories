@@ -17,10 +17,13 @@ import pg from "pg";
 import { lastValueFrom, toArray } from "rxjs";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { chatAgent, READ_TOOL_CALL_NAMES, type ChatAgentSettings } from "../src/chat.js";
+import type { ChatHistoryItem } from "@factory/api";
+import { chatAgent, chatServices, READ_TOOL_CALL_NAMES, type ChatAgentSettings } from "../src/chat.js";
 import { sessionBindings, type ChatSessionBindings } from "../src/chat-store.js";
 import type { RunViews } from "../src/run-views.js";
-import { PgDb } from "../src/db.js";
+import { loadAll } from "../src/config.js";
+import { PgDb, type Db } from "../src/db.js";
+import { tmpPath, DEFINITIONS } from "./helpers.js";
 
 type Options = Record<string, any>;
 type Message = Record<string, any>;
@@ -112,17 +115,17 @@ const APPROVE_TOOL = {
 const TOOL_USE = { id: "toolu_approve_1", name: "mcp__ag_ui__approve_run", input: { run_id: "run-7" } };
 const RESULT = "Approved: run-7 is in IMPLEMENT.";
 
-/** The fake model's first turn: it asks to approve run-7's plan; the adapter defers the call to the operator. */
-function asksToApprove(seen: { sessionId?: string; decision?: string }) {
+/** The fake model's first turn: it asks to approve run-7's plan (`toolUse`); the adapter defers the call to the operator. */
+function asksToApprove(seen: { sessionId?: string; decision?: string }, toolUse: { id: string; name: string; input: Record<string, unknown> } = TOOL_USE) {
   return async function* (call: QueryCall): AsyncGenerator<Message> {
     const sessionId = randomUUID();
     seen.sessionId = sessionId;
     yield { type: "system", subtype: "init", session_id: sessionId };
-    const assistant = { type: "assistant", session_id: sessionId, parent_tool_use_id: null, message: { id: "msg_1", role: "assistant", content: [{ type: "tool_use", ...TOOL_USE }] } };
+    const assistant = { type: "assistant", session_id: sessionId, parent_tool_use_id: null, message: { id: "msg_1", role: "assistant", content: [{ type: "tool_use", ...toolUse }] } };
     yield assistant;
-    seen.decision = await preToolUse(call, sessionId, TOOL_USE);
+    seen.decision = await preToolUse(call, sessionId, toolUse);
     sdk.transcripts.set(sessionId, [{ type: "user", message: { role: "user", content: [{ type: "text", text: "Approve run-7's plan" }] } }, assistant]);
-    yield { type: "result", subtype: "success", is_error: false, result: "", session_id: sessionId, stop_reason: "tool_deferred", deferred_tool_use: TOOL_USE };
+    yield { type: "result", subtype: "success", is_error: false, result: "", session_id: sessionId, stop_reason: "tool_deferred", deferred_tool_use: toolUse };
   };
 }
 
@@ -321,6 +324,52 @@ describe("a pending approval", () => {
     expect(ofType(next, "TEXT_MESSAGE_CONTENT").map((e) => e.delta).join("")).toBe("Shall I approve run-7's plan again?");
     // A new Claude session: the failed one is not resumed again.
     expect(sdk.calls[2]!.options.resume).toBeUndefined();
+  });
+});
+
+describe("the chat's own text, which belongs to no one factory", () => {
+  /** Two factories, each with its own redaction policy, and each policy redacts only its own secret. */
+  const factories = [
+    { name: "alpha", redactor: { text: (s: string) => s.replaceAll("alpha-secret-1", "[ALPHA]") }, definition: { agentForRole: () => null } },
+    { name: "beta", redactor: { text: (s: string) => s.replaceAll("beta-secret-2", "[BETA]") }, definition: { agentForRole: () => null } },
+  ];
+  const BOTH = "alpha-secret-1 and beta-secret-2";
+
+  /** The chat's stores in memory: what chatServices writes to the database. */
+  function chatDb() {
+    const messages = new Map<string, ChatHistoryItem[]>();
+    const bindings = new Map<string, Record<string, unknown>>();
+    const db = {
+      appendChatMessage: async (id: string, item: ChatHistoryItem) => void messages.set(id, [...(messages.get(id) ?? []), structuredClone(item)]),
+      chatMessages: async (id: string) => structuredClone(messages.get(id) ?? []),
+      loadChatSessionBinding: async (id: string) => structuredClone(bindings.get(id) ?? null),
+      saveChatSessionBinding: async (id: string, b: Record<string, unknown>) => void bindings.set(id, structuredClone(b)),
+      deleteChatSessionBinding: async (id: string) => void bindings.delete(id),
+    };
+    return { db: db as unknown as Db, bindings };
+  }
+
+  test("every factory's policy redacts the chat's history and its paused approvals", async () => {
+    const { db, bindings } = chatDb();
+    const env: NodeJS.ProcessEnv = { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-test-token" };
+    const chat = chatServices(loadAll(DEFINITIONS), { factories, dataDir: tmpPath() }, db, env);
+    if ("missing" in chat) throw new Error(`chat off: missing ${chat.missing.join(", ")}`);
+
+    await chat.history.append("t-both", {
+      parentId: null,
+      message: { id: "m1", role: "user", createdAt: "2026-11-20T10:00:00.000Z", content: [{ type: "text", text: BOTH }], attachments: [], metadata: { custom: {} } },
+    });
+    const history = JSON.stringify(await chat.history.load("t-both"));
+    expect(history).toContain("[ALPHA] and [BETA]");
+    expect(history).not.toMatch(/alpha-secret-1|beta-secret-2/);
+
+    const toolUse = { ...TOOL_USE, input: { run_id: "run-7", note: BOTH } };
+    sdk.scripts.push(asksToApprove({}, toolUse));
+    const paused = await runToEnd((chat.agent as unknown as ReturnType<typeof chatAgent>).clone(), input("t-both", "r1", [ask]));
+    expect(ofType(paused, "RUN_FINISHED")).toEqual([expect.objectContaining({ outcome: { type: "success", pendingToolCallIds: [TOOL_USE.id] } })]);
+    const stored = JSON.stringify(bindings.get("t-both"));
+    expect(stored).toContain("[ALPHA] and [BETA]");
+    expect(stored).not.toMatch(/alpha-secret-1|beta-secret-2/);
   });
 });
 
