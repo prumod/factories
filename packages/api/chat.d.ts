@@ -14,7 +14,7 @@ export declare const ACTION_STATES: { readonly [A in RunAction]: readonly string
 export declare const RUN_THREAD_FACTORY_HEADER: "X-Run-Thread-Factory";
 /** The states in which a run waits at a gate. */
 export type RunThreadGateState = "NEEDS_INFO" | "AWAIT_PLAN_APPROVAL";
-export declare const RUN_THREAD_GATES: readonly RunThreadGateState[];
+export declare const RUN_THREAD_GATES: readonly string[];
 export declare function isRunThreadGate(state: string): state is RunThreadGateState;
 export type ActionToolName = "answer_run" | "approve_run" | "request_changes_run" | "retry_run";
 
