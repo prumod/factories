@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import type { RunThreadDetail, RunThreadLookup, RunThreadSummary } from "@factory/api";
 
 import type { Db, RunThread } from "./db.js";
-import { disclosureOf, runMilestones, summary, type RunViewSettings } from "./run-views.js";
+import { disclosureOf, runMilestones, runPrompt, summary, type RunViewSettings } from "./run-views.js";
 
 export interface RunThreads {
   /** The factory's threads, newest first. */
@@ -35,7 +35,7 @@ function threadSummary(thread: RunThread, redact: (text: string) => string): Run
   };
 }
 
-export function runThreads(settings: Pick<RunViewSettings, "factories">, db: Pick<Db, "getRun" | "runThreads" | "runThread" | "runThreadOfRun" | "getOrCreateRunThread" | "states" | "effectsForRun">): RunThreads {
+export function runThreads(settings: Pick<RunViewSettings, "factories">, db: Pick<Db, "getRun" | "runThreads" | "runThread" | "runThreadOfRun" | "getOrCreateRunThread" | "states" | "stepsForRun" | "effectsForRun">): RunThreads {
   const disclosure = disclosureOf(settings);
   const view = (thread: RunThread) => threadSummary(thread, disclosure(thread.run.factory).redact);
   return {
@@ -43,8 +43,9 @@ export function runThreads(settings: Pick<RunViewSettings, "factories">, db: Pic
     async read(factory, threadId) {
       const thread = await db.runThread(factory, threadId);
       if (!thread) return null;
-      const [states, effects] = await Promise.all([db.states(thread.run.id), db.effectsForRun(thread.run.id)]);
-      return { ...view(thread), milestones: runMilestones(thread.run, states, effects, disclosure(factory).redact) };
+      const [states, steps, effects] = await Promise.all([db.states(thread.run.id), db.stepsForRun(thread.run.id), db.effectsForRun(thread.run.id)]);
+      const { redact } = disclosure(factory);
+      return { ...view(thread), milestones: runMilestones(thread.run, states, effects, redact), prompt: runPrompt(thread.run, states, steps, redact) };
     },
     async ofRun(factory, runId) {
       const run = await db.getRun(runId);

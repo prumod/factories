@@ -113,6 +113,18 @@ export type RunMilestone =
       url: string;
     };
 
+/**
+ * What a run needs from a person right now, derived from its records whenever its thread is read:
+ * the questions TRIAGE asked, the plan waiting for approval, or why the run escalated. All text is redacted.
+ */
+export type RunThreadPrompt =
+  | { kind: "needs_info"; questions: string[] }
+  | {
+      kind: "plan_approval";
+      plan: { summary: string; steps: string[]; files: string[]; tests: string[]; risk: string; riskReason: string | null };
+    }
+  | { kind: "escalation"; reason: string };
+
 /** A Run Thread: the one conversation (0..1) bound to a run of a factory. */
 export interface RunThreadSummary {
   id: string;
@@ -130,6 +142,8 @@ export interface RunThreadList {
 /** GET /api/dashboard/factories/:factory/threads/:threadId: a thread with its run's milestones. 404 when the factory has no such thread. */
 export interface RunThreadDetail extends RunThreadSummary {
   milestones: RunMilestone[];
+  /** The gate the run waits at (NEEDS_INFO, AWAIT_PLAN_APPROVAL) or its escalation; null in any other state. */
+  prompt: RunThreadPrompt | null;
 }
 
 /** GET /api/dashboard/factories/:factory/runs/:runId/thread: the run's thread, if it has one. 404 when the factory has no such run. */

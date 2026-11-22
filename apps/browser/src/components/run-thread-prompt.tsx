@@ -1,0 +1,40 @@
+/** What a run asks of a person in its Run Thread: the questions, the plan to approve, or why it escalated. */
+import type { RunThreadPrompt } from "@factory/api";
+
+const TITLES: Record<RunThreadPrompt["kind"], string> = { needs_info: "Questions for you", plan_approval: "Plan awaiting approval", escalation: "Why the run escalated" };
+
+function List({ label, items }: { label: string; items: string[] }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="mt-2">
+      <h3 className="text-xs font-medium text-muted-foreground">{label}</h3>
+      <ul className="list-disc pl-5">
+        {items.map((item, i) => (
+          <li key={i}>{item}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function RunThreadPromptCard({ prompt }: { prompt: RunThreadPrompt }) {
+  return (
+    <section aria-label="Prompt" className="mt-6 rounded-md border px-4 py-3 text-sm">
+      <h2 className="font-medium">{TITLES[prompt.kind]}</h2>
+      {prompt.kind === "needs_info" && <List label="Questions" items={prompt.questions} />}
+      {prompt.kind === "plan_approval" && (
+        <>
+          <p className="mt-2">{prompt.plan.summary}</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Risk: {prompt.plan.risk}
+            {prompt.plan.riskReason ? ` (${prompt.plan.riskReason})` : ""}
+          </p>
+          <List label="Steps" items={prompt.plan.steps} />
+          <List label="Files" items={prompt.plan.files} />
+          <List label="Tests" items={prompt.plan.tests} />
+        </>
+      )}
+      {prompt.kind === "escalation" && <p className="mt-2">{prompt.reason}</p>}
+    </section>
+  );
+}

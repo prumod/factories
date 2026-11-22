@@ -1,0 +1,82 @@
+/** What a Run Thread shows of the gate a run waits at, or of why it escalated: derived on every read, redacted. */
+import { describe, expect, test } from "vitest";
+
+import type { Run, RunState, RunThread, Step } from "../src/db.js";
+import { runThreads } from "../src/run-threads.js";
+
+const at = (iso: string) => new Date(iso);
+const SECRET = "tok-secret";
+
+function setup(run: Partial<Run>, states: RunState[], steps: Partial<Step>[] = []) {
+  const full = {
+    id: "r1",
+    factory: "f",
+    issue_ref: "o/r#1",
+    ticket: { repo: "o/r", number: 1, title: "t", url: "u" },
+    state: "TRIAGE",
+    state_seq: 3,
+    plan: null,
+    pr: null,
+    fix_attempts: 0,
+    created_at: at("2026-03-04T09:00:00Z"),
+    updated_at: at("2026-03-04T09:00:00Z"),
+    state_entered_at: at("2026-03-04T09:00:00Z"),
+    ...run,
+  } as unknown as Run;
+  const thread: RunThread = { id: "t1", created_at: at("2026-03-04T09:30:00Z"), run: full };
+  const db = {
+    getRun: async () => full,
+    runThreads: async () => [thread],
+    runThread: async () => thread,
+    runThreadOfRun: async () => thread,
+    getOrCreateRunThread: async () => thread,
+    states: async () => states,
+    effectsForRun: async () => [],
+    stepsForRun: async () => steps as Step[],
+  };
+  const settings = { factories: [{ name: "f", redactor: { text: (s: string) => s.replaceAll(SECRET, "[REDACTED]") }, definition: { agentForRole: () => undefined } }] };
+  return runThreads(settings as never, db as never);
+}
+
+const move = (state: string, time: string, reason: string | null = null): RunState => ({ state, at: at(time), reason, attempt: null });
+const triage = (state_seq: number, outcome: Record<string, unknown>): Partial<Step> => ({ state: "TRIAGE", state_seq, status: "succeeded", outcome });
+
+describe("the prompt of a Run Thread", () => {
+  test("a run waiting for answers shows the questions TRIAGE asked, redacted", async () => {
+    const threads = setup(
+      { state: "NEEDS_INFO", state_seq: 3 },
+      [move("TRIAGE", "2026-03-04T09:01:00Z"), move("NEEDS_INFO", "2026-03-04T09:02:00Z", "unclear")],
+      [triage(2, { decision: "needs_info", summary: "unclear", questions: ["Which endpoint?", `Is ${SECRET} the key?`] })],
+    );
+    const thread = await threads.read("f", "t1");
+    expect(thread?.prompt).toEqual({ kind: "needs_info", questions: ["Which endpoint?", "Is [REDACTED] the key?"] });
+  });
+
+  test("the questions are the latest TRIAGE step's, not an earlier round's", async () => {
+    const threads = setup(
+      { state: "NEEDS_INFO", state_seq: 7 },
+      [move("TRIAGE", "2026-03-04T09:01:00Z"), move("NEEDS_INFO", "2026-03-04T09:02:00Z")],
+      [triage(2, { decision: "needs_info", questions: ["first round"] }), triage(6, { decision: "needs_info", questions: ["second round"] })],
+    );
+    expect((await threads.read("f", "t1"))?.prompt).toEqual({ kind: "needs_info", questions: ["second round"] });
+  });
+
+  test("a run waiting for plan approval shows the plan, redacted", async () => {
+    const plan = { skill: "plan", summary: `Add the route, key ${SECRET}`, steps: ["write it", "test it"], files: ["a.ts"], tests: ["a.test.ts"], risk: "high", risk_reason: "touches auth" };
+    const threads = setup({ state: "AWAIT_PLAN_APPROVAL", plan }, [move("AWAIT_PLAN_APPROVAL", "2026-03-04T09:02:00Z", "high risk plan")]);
+    expect((await threads.read("f", "t1"))?.prompt).toEqual({
+      kind: "plan_approval",
+      plan: { summary: "Add the route, key [REDACTED]", steps: ["write it", "test it"], files: ["a.ts"], tests: ["a.test.ts"], risk: "high", riskReason: "touches auth" },
+    });
+  });
+
+  test("an escalated run shows why it escalated, redacted", async () => {
+    const threads = setup({ state: "ESCALATED" }, [move("TRIAGE", "2026-03-04T09:01:00Z"), move("ESCALATED", "2026-03-04T09:02:00Z", `VERIFY step failed: ${SECRET}`)]);
+    expect((await threads.read("f", "t1"))?.prompt).toEqual({ kind: "escalation", reason: "VERIFY step failed: [REDACTED]" });
+  });
+
+  test("a run that needs no one has no prompt", async () => {
+    const threads = setup({ state: "IMPLEMENT" }, [move("IMPLEMENT", "2026-03-04T09:02:00Z")], [triage(2, { decision: "needs_info", questions: ["old"] })]);
+    expect((await threads.read("f", "t1"))?.prompt).toBeNull();
+  });
+});
