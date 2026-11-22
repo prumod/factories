@@ -316,6 +316,12 @@ describe("why_escalated", () => {
     expect(problem.transcriptEnd.text).toMatch(/the last words$/);
   });
 
+  test("each text block of a turn is bounded on its own, so a long block does not crowd out the one before it", async () => {
+    const [first, second] = ["A".repeat(900), "B".repeat(900)];
+    const problem = await crashedTry([{ type: "assistant", message: { id: "turn-1", content: [{ type: "text", text: first }, { type: "text", text: second }] } }]);
+    expect(problem.transcriptEnd).toEqual({ finished: false, text: `${first}\n${second}` });
+  });
+
   test("a transcript with nothing the agent said or did has no end to show", async () => {
     expect((await crashedTry(["not json", { type: "system", subtype: "init" }])).transcriptEnd).toBeNull();
   });

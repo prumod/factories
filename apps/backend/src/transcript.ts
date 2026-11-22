@@ -20,6 +20,8 @@ export interface Transcript {
   models: string[];
   /** Failed tool results whose call is not in the text, as in a tail read from the middle of a file. */
   unmatchedErrors: { text: string; line: number; parentId: string | null }[];
+  /** The text blocks a merged message came from, in order: transcriptEnd bounds each one on its own. */
+  textBlocks: Map<TranscriptMessage, { text: string; line: number }[]>;
 }
 
 type ParsedLine = { index: number; value: Json };
@@ -77,6 +79,7 @@ function readClaude(lines: ParsedLine[]): Adapted {
   const times = new Map<number, number>();
   // A turn's next text block joins its message only while nothing came between them.
   const turnOf = new WeakMap<TranscriptMessage, string>();
+  const textBlocks: Transcript["textBlocks"] = new Map();
   const containerOf = (parent: string | null) => (parent && calls.get(parent)?.activity) || events;
 
   for (const { index, value: line } of lines) {
@@ -92,10 +95,14 @@ function readClaude(lines: ParsedLine[]): Adapted {
         if (block.type === "text" && str(block.text)) {
           const container = containerOf(parentId);
           const last = container.at(-1);
-          if (last?.kind === "message" && turnOf.get(last) === turn) last.text += `\n\n${block.text as string}`;
-          else {
-            const m: TranscriptMessage = { kind: "message", id: `${turn}@${index}`, text: block.text as string, line: index, parentId };
+          const piece = { text: block.text as string, line: index };
+          if (last?.kind === "message" && turnOf.get(last) === turn) {
+            last.text += `\n\n${piece.text}`;
+            textBlocks.get(last)!.push(piece);
+          } else {
+            const m: TranscriptMessage = { kind: "message", id: `${turn}@${index}`, text: piece.text, line: index, parentId };
             turnOf.set(m, turn);
+            textBlocks.set(m, [piece]);
             container.push(m);
           }
         } else if (block.type === "tool_use" && str(block.id)) {
@@ -137,7 +144,7 @@ function readClaude(lines: ParsedLine[]): Adapted {
   for (const call of calls.values()) {
     if (SUBAGENT_TOOLS.has(call.name) || call.activity.length > 0) call.subagent = { type: text(call.input.subagent_type) || "subagent", description: text(call.input.description) };
   }
-  return { events, models, unmatchedErrors };
+  return { events, models, unmatchedErrors, textBlocks };
 }
 
 /**
@@ -159,8 +166,10 @@ function readAgy(lines: ParsedLine[]): Adapted {
       if (!subagentCalls.has(conversation)) session++;
       if (isObject(line.init) && str(line.init.model)) models.push(line.init.model as string);
     } else if (line.event === "result" && isObject(line.result)) {
+      // A subagent's own result ends the subagent, not the session: its parent call is still running.
+      const subagent = subagentCalls.get(text(line.conversation_id));
       const seconds = num(line.result.duration_seconds);
-      events.push({
+      (subagent?.activity ?? events).push({
         kind: "finish",
         subtype: str(line.result.status),
         isError: line.result.status === "ERROR",
@@ -170,7 +179,7 @@ function readAgy(lines: ParsedLine[]): Adapted {
         costUsd: null,
         line: index,
       });
-      session++;
+      if (!subagent) session++;
     } else if (line.event === "step_update" && isObject(line.step_update)) {
       const update = line.step_update;
       const conversation = str(update.conversation_id) ?? text(line.conversation_id);
@@ -215,7 +224,7 @@ function readAgy(lines: ParsedLine[]): Adapted {
       }
     }
   }
-  return { events, models, unmatchedErrors: [] };
+  return { events, models, unmatchedErrors: [], textBlocks: new Map() };
 }
 
 /**
@@ -280,7 +289,9 @@ export function transcriptEnd(transcript: Transcript): { finished: boolean; text
   for (const event of transcript.events) {
     if (event.kind === "finish" || event.parentId !== null) continue;
     if (event.kind === "message") {
-      if (event.text.trim()) steps.push({ line: event.line, text: event.text.trim() });
+      for (const block of transcript.textBlocks.get(event) ?? [event]) {
+        if (block.text.trim()) steps.push({ line: block.line, text: block.text.trim() });
+      }
       continue;
     }
     steps.push({ line: event.line, text: `[tool call] ${toolLabel(event)}` });

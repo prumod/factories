@@ -454,6 +454,32 @@ describe("the run detail's tool calls", () => {
     });
   });
 
+  test("an agy subagent's own result line is its activity: one call, and no finish for the agent", async () => {
+    const transcript = jsonl([
+      { event: "init", conversation_id: "main", init: { model: "gemini-4-neon-medium" } },
+      update(0, "ACTIVE", "subagent", { subagent_info: worker }),
+      { event: "init", conversation_id: "child", init: { model: "gemini-4-neon-medium" } },
+      update(0, "DONE", "tool", { tool_name: "grep_search", tool_info: { ...grep, output: "src/export.ts" } }, "child"),
+      { event: "result", conversation_id: "child", result: { status: "SUCCESS", response: "found it" } },
+      update(0, "DONE", "subagent", { duration_seconds: 4, subagent_info: worker }),
+      { event: "result", conversation_id: "main", result: { status: "SUCCESS", response: "done" } },
+    ]);
+    expect(await toolCallsOf(transcript, "agy")).toEqual({
+      lines: 7,
+      calls: [{ label: "subagent: Find the exporter", line: 1, failed: false }],
+      subagents: [{ id: expect.any(String), type: "researcher", description: "Find the exporter", line: 1, endLine: 5, durationMs: 4000, failed: false, calls: [{ label: "grep_search: export", line: 3, failed: false }] }],
+    });
+    const { events } = await responseOf(transcript, "agy");
+    expect(events).toMatchObject([
+      { kind: "tool", name: "subagent", activity: [{ kind: "tool", name: "grep_search" }, { kind: "finish", text: "found it", line: 4 }] },
+      { kind: "finish", text: "done", line: 6 },
+    ]);
+  });
+
+  test.each(["codex", "constructor"])("a step with the unknown stored provider %s still reads as Claude", async (provider) => {
+    expect(await toolCallsOf(jsonl(CLAUDE), provider as Step["provider"])).toEqual(CLAUDE_TICKS);
+  });
+
   const CLAUDE_EVENTS = jsonl([
     { type: "system", subtype: "init", model: "m" },
     { type: "assistant", message: { id: "turn-1", content: [{ type: "text", text: "First." }] } },
