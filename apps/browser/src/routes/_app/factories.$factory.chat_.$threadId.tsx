@@ -1,6 +1,6 @@
 /** A Run Thread inside its factory's chat: its Foreman conversation with the run's milestones between the messages, or an Events-only log. */
 import type { RunMilestone } from "@factory/api";
-import { RUN_THREAD_GATES } from "@factory/api/chat";
+import { isRunThreadGate } from "@factory/api/chat";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
@@ -13,8 +13,6 @@ import { RunThreadPromptCard } from "@/components/run-thread-prompt";
 import { api, NotFound } from "@/lib/api";
 import { startTime } from "@/lib/format";
 import { runPage } from "@/lib/paths";
-
-type GateState = Parameters<typeof RunThreadGate>[0]["target"]["state"];
 
 export const Route = createFileRoute("/_app/factories/$factory/chat_/$threadId")({ component: RunThreadPage });
 
@@ -119,11 +117,11 @@ function RunThreadPage() {
               issue: thread.run.issue.number,
               milestones: thread.milestones,
               renderMilestones,
-              ...(RUN_THREAD_GATES.includes(thread.run.state)
+              ...(isRunThreadGate(thread.run.state)
                 ? {
                     closed: "This run is waiting at a gate.",
                     // Keyed by the run's moves: a gate that comes back after a revised plan gets new controls.
-                    gate: <RunThreadGate key={thread.run.stateSeq} target={{ factory, threadId: thread.id, runId: thread.runId, stateSeq: thread.run.stateSeq, state: thread.run.state as GateState }} />,
+                    gate: <RunThreadGate key={thread.run.stateSeq} target={{ factory, threadId: thread.id, runId: thread.runId, stateSeq: thread.run.stateSeq, state: thread.run.state }} />,
                   }
                 : {}),
             }}
