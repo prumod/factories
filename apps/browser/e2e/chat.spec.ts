@@ -62,7 +62,7 @@ test("asking what needs me lists the waiting runs, with a link to each run's pag
   await expect(reply.getByRole("link", { name: "#7 Add a health check" }).first()).toHaveAttribute("href", `/runs/${plan}`);
   await expect(reply.getByRole("link", { name: "#8 Fix the date test" }).first()).toHaveAttribute("href", `/runs/${info}`);
   await expect(reply.getByRole("link", { name: /Bump the linter/ })).toHaveCount(0);
-  await expect(reply.getByText("waits in AWAIT_PLAN_APPROVAL: approve it.")).toBeVisible();
+  await expect(reply.getByText("waits in AWAIT_PLAN_APPROVAL: approve or request-changes it.")).toBeVisible();
 
   // The link opens the run.
   await reply.getByRole("link", { name: "#7 Add a health check" }).last().click();

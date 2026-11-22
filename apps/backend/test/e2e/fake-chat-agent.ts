@@ -203,7 +203,7 @@ export function fakeChatAgent(allViews: RunViews, agentId: string, scopes: RunTh
             await read("list_runs", { needs_me: true }, { runs });
             if (runs.length === 0) return say("Nothing waits for you right now.");
             await say(`${runs.length === 1 ? "One run needs" : `${runs.length} runs need`} you:\n\n`);
-            for (const r of runs) await say(`- [#${r.issue.number} ${r.issue.title}](${r.page}) waits in ${r.state}: ${r.needs} it.\n`);
+            for (const r of runs) await say(`- [#${r.issue.number} ${r.issue.title}](${r.page}) waits in ${r.state}: ${(r.needs ?? []).join(" or ")} it.\n`);
             return;
           }
           if (ask.includes("why")) {
