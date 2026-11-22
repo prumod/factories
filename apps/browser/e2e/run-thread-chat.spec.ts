@@ -33,7 +33,7 @@ async function threadOf(page: Page, factory: string, runId: string): Promise<str
 async function openThread(page: Page, factory: string, runId: string): Promise<string> {
   const id = await threadOf(page, factory, runId);
   await page.goto(`/factories/${factory}/chat/${id}`);
-  await expect(page.getByRole("list", { name: "Run milestones" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Run milestones" }).first()).toBeVisible();
   return id;
 }
 
@@ -157,6 +157,68 @@ test("a thread's action route acts only on the thread's own run", async ({ page 
   expect(wrongFactory.status()).toBe(404);
 
   expect(await runCount(page)).toBe(before);
+});
+
+/** What Conversation View shows, top to bottom: "m" for a milestone divider, "u" and "a" for messages. */
+const timeline = (page: Page) =>
+  page.locator('[role="separator"], [data-role="user"], [data-role="assistant"]').evaluateAll((els) => els.map((e) => (e.getAttribute("role") === "separator" ? `m:${/[A-Z_]+(?= ·|$)/.exec(e.querySelector(".font-mono")?.textContent ?? "")?.[0] ?? ""}` : (e.getAttribute("data-role") ?? "").charAt(0))));
+
+test("Conversation View places milestones between messages by time, and a new move follows the reply", async ({ page }) => {
+  const id = await seed.add({ number: 313, title: "Interleaved", startedAt: ago(60), history: [{ state: "TRIAGE", at: ago(50), reason: "labelled issue" }] });
+  const threadId = await openThread(page, FACTORY_NAME, id);
+  await ask(page, "Hello");
+  await expect(page.getByText(/stand-in for the chat model/)).toBeVisible();
+  await expect.poll(() => timeline(page)).toEqual(["m:RECEIVED", "m:TRIAGE", "u", "a"]);
+  // The reply is finished and stored before the run moves on.
+  await expect.poll(() => seed.chatMessageCount(threadId)).toBe(2);
+
+  await seed.move(id, "PLAN", "triage accepted");
+
+  await expect.poll(() => timeline(page), { timeout: 15_000 }).toEqual(["m:RECEIVED", "m:TRIAGE", "u", "a", "m:PLAN"]);
+  await page.reload();
+  await expect.poll(() => timeline(page)).toEqual(["m:RECEIVED", "m:TRIAGE", "u", "a", "m:PLAN"]);
+});
+
+test("milestones keep the API's order around a message, even when a clock stepped back", async ({ page }) => {
+  const future = new Date(Date.now() + 3_600_000);
+  const id = await seed.add({
+    number: 314,
+    title: "Clock stepped back",
+    startedAt: ago(60),
+    history: [
+      { state: "TRIAGE", at: ago(50), reason: "labelled issue" },
+      { state: "PLAN", at: future, reason: "stamped ahead" },
+      { state: "IMPLEMENT", at: ago(40), reason: "stamped behind", attempt: 1 },
+    ],
+  });
+  await openThread(page, FACTORY_NAME, id);
+
+  await ask(page, "Hello");
+  await expect(page.getByText(/stand-in for the chat model/)).toBeVisible();
+
+  await expect.poll(() => timeline(page)).toEqual(["m:RECEIVED", "m:TRIAGE", "u", "a", "m:PLAN", "m:IMPLEMENT"]);
+});
+
+test("Events-only hides the conversation and keeps the draft; Conversation View brings both back", async ({ page }) => {
+  const id = await seed.add({ number: 315, title: "Toggle with talk", state: "ESCALATED", startedAt: ago(30) });
+  await openThread(page, FACTORY_NAME, id);
+  await ask(page, "Hello");
+  const reply = page.getByText(/stand-in for the chat model/);
+  await expect(reply).toBeVisible();
+  await page.getByRole("textbox", { name: "Message" }).fill("an unsent draft");
+  const toggle = page.getByRole("button", { name: "Events only" });
+
+  await toggle.click();
+
+  await expect(page.getByRole("list", { name: "Run events" }).getByRole("listitem").first()).toBeVisible();
+  await expect(reply).toBeHidden();
+  await expect(page.getByText("Hello", { exact: true })).toBeHidden();
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+
+  await toggle.click();
+
+  await expect(reply).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("an unsent draft");
 });
 
 for (const state of ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"]) {

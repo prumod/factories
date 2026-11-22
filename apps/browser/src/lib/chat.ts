@@ -5,7 +5,7 @@
  */
 import { HttpAgent } from "@ag-ui/client";
 import type { ThreadHistoryAdapter, ThreadMessage, ToolCallMessagePart } from "@assistant-ui/react";
-import type { ChatHistory, ChatHistoryItem } from "@factory/api";
+import type { ChatHistory, ChatHistoryItem, RunMilestone } from "@factory/api";
 import { ACTION_TOOLS, CHAT_AGENT, RUN_THREAD_FACTORY_HEADER, type ActionToolResult } from "@factory/api/chat";
 import { createContext } from "react";
 
@@ -192,7 +192,12 @@ export function chatHistory(threadId: string, factory?: string): ChatHistoryAdap
       if (!keptCards.get(toolCallId)?.flight) watchDecision(toolCallId);
     }
   });
-  const save = async (item: HistoryItem) => {
+  /** Each message's first createdAt: the runtime can stamp a message anew when it saves it again, and a Run Thread places milestones by this time. */
+  const firstCreatedAt = new Map<string, Date>();
+  const save = async (saved: HistoryItem) => {
+    const createdAt = firstCreatedAt.get(saved.message.id) ?? saved.message.createdAt;
+    firstCreatedAt.set(saved.message.id, createdAt);
+    const item = { ...saved, message: { ...saved.message, createdAt } };
     // The backend's head is the last message stored: a run that failed with nothing to show, in a tab
     // that is behind, would hide what the other tab stored since.
     if (behind && isEmptyFailure(item.message)) return;
@@ -222,7 +227,10 @@ export function chatHistory(threadId: string, factory?: string): ChatHistoryAdap
       const history = (await r.json()) as ChatHistory;
       // JSON has no dates: assistant-ui needs createdAt as one.
       const messages = history.messages.map(({ parentId, message }) => ({ parentId, message: { ...message, createdAt: new Date(message.createdAt as string) } as unknown as ThreadMessage }));
-      for (const { message } of messages) hold(message);
+      for (const { message } of messages) {
+        hold(message);
+        firstCreatedAt.set(message.id, message.createdAt);
+      }
       return { headId: history.headId, messages };
     },
     append: save,
@@ -441,6 +449,21 @@ export function chatTabs(history: ChatHistoryAdapter, agent: Pick<HttpAgent, "is
       };
     },
   };
+}
+
+/**
+ * Places a run's milestones between a conversation's messages: entry i holds those before message i,
+ * and the last entry those after every message. Milestones keep the API's order, which is final: one
+ * stamped later than a message holds back every milestone behind it, even after a clock stepped back.
+ */
+export function milestonesBetween(milestones: readonly RunMilestone[], messageTimes: readonly Date[]): RunMilestone[][] {
+  let next = 0;
+  const groups = messageTimes.map((time) => {
+    const from = next;
+    while (next < milestones.length && Date.parse(milestones[next]!.at) <= time.getTime()) next++;
+    return milestones.slice(from, next);
+  });
+  return [...groups, milestones.slice(next)];
 }
 
 /** The Run Thread this conversation is, for the action cards; null in the global chat. */

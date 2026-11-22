@@ -1,8 +1,9 @@
-/** A Run Thread inside its factory's chat: the run's milestones so far, and the conversation with its Foreman. */
+/** A Run Thread inside its factory's chat: its Foreman conversation with the run's milestones between the messages, or an Events-only log. */
 import type { RunMilestone } from "@factory/api";
 import { RUN_THREAD_GATES } from "@factory/api/chat";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useCallback, useState } from "react";
 
 import { ChatConversation } from "@/components/assistant-ui/conversation";
 import { PageHeader } from "@/components/page-header";
@@ -13,36 +14,70 @@ import { runPage } from "@/lib/paths";
 
 export const Route = createFileRoute("/_app/factories/$factory/chat_/$threadId")({ component: RunThreadPage });
 
-function Milestone({ milestone }: { milestone: RunMilestone }) {
+function milestoneText(milestone: RunMilestone) {
+  return milestone.kind === "state" ? (milestone.from ? `${milestone.from} → ${milestone.to}` : milestone.to) : `PR #${milestone.number} opened`;
+}
+
+/** Conversation View: a horizontal divider between the thread's messages. */
+function Divider({ milestone }: { milestone: RunMilestone }) {
   return (
-    <li className="flex items-baseline gap-3 border-t py-2.5 text-sm first:border-t-0">
-      {milestone.kind === "state" ? (
-        <>
-          <span className="font-mono text-xs">{milestone.from ? `${milestone.from} → ${milestone.to}` : milestone.to}</span>
-          {milestone.reason && <span className="min-w-0 truncate text-muted-foreground">{milestone.reason}</span>}
-        </>
-      ) : (
-        <a href={milestone.url} target="_blank" rel="noreferrer" className="hover:underline">
-          PR #{milestone.number} opened
-        </a>
-      )}
-      <time dateTime={milestone.at} className="ml-auto shrink-0 text-xs text-muted-foreground">
-        {startTime(milestone.at)}
-      </time>
+    <li className="py-2 text-xs text-muted-foreground">
+      <div role="separator" className="flex items-center gap-3">
+        <span className="h-px flex-1 bg-border" />
+        <span className="max-w-[70%] truncate">
+          {milestone.kind === "state" ? (
+            <>
+              <span className="font-mono">{milestoneText(milestone)}</span>
+              {milestone.reason && <span> · {milestone.reason}</span>}
+            </>
+          ) : (
+            <a href={milestone.url} target="_blank" rel="noreferrer" className="hover:underline">
+              {milestoneText(milestone)}
+            </a>
+          )}
+        </span>
+        <time dateTime={milestone.at} className="shrink-0">
+          {startTime(milestone.at)}
+        </time>
+        <span className="h-px flex-1 bg-border" />
+      </div>
     </li>
+  );
+}
+
+/** Events-only: one plain text line per milestone. */
+function EventLine({ milestone }: { milestone: RunMilestone }) {
+  return (
+    <li className="font-mono text-xs leading-6">
+      <time dateTime={milestone.at}>{startTime(milestone.at)}</time> {milestoneText(milestone)}
+      {milestone.kind === "state" && milestone.reason ? ` — ${milestone.reason}` : ""}
+    </li>
+  );
+}
+
+/** One stretch of Conversation View's dividers, between two messages. */
+function Dividers({ milestones }: { milestones: readonly RunMilestone[] }) {
+  return (
+    <ol aria-label="Run milestones">
+      {milestones.map((m, i) => (
+        <Divider key={`${m.kind}-${m.at}-${i}`} milestone={m} />
+      ))}
+    </ol>
   );
 }
 
 function RunThreadPage() {
   const { factory, threadId } = Route.useParams();
-  const { data: thread, error } = useQuery({ queryKey: ["thread", factory, threadId], queryFn: () => api.thread(factory, threadId) });
+  const { data: thread, error } = useQuery({ queryKey: ["thread", factory, threadId], queryFn: () => api.thread(factory, threadId), refetchInterval: 5_000 });
+  const [eventsOnly, setEventsOnly] = useState(false);
   const { factories } = Route.useRouteContext();
+  const renderMilestones = useCallback((milestones: readonly RunMilestone[]) => <Dividers milestones={milestones} />, []);
   return (
     <div className="flex h-full flex-col">
       <PageHeader factory={factory} parent={{ label: "Chat", to: "/factories/$factory/chat", params: { factory } }} title={thread ? `#${thread.run.issue.number}` : "Thread"} heading={false} />
       {error && <div className="px-6 py-10 text-sm text-muted-foreground">{error instanceof NotFound ? "This factory has no such thread." : "The thread could not be loaded."}</div>}
       {thread && (
-        <div className="max-h-[40%] shrink-0 overflow-y-auto border-b px-6 py-5">
+        <div className="shrink-0 border-b px-6 py-4">
           <div className="flex items-start justify-between gap-4">
             <h1 className="text-lg font-semibold">
               {thread.run.issue.title} <span className="font-normal text-muted-foreground">#{thread.run.issue.number}</span>
@@ -52,15 +87,31 @@ function RunThreadPage() {
           <Link {...runPage(thread.runId)} className="mt-1 inline-block text-sm text-muted-foreground hover:text-foreground hover:underline">
             View run
           </Link>
-          <h2 className="mt-6 mb-1 text-sm font-medium">Milestones</h2>
-          <ol aria-label="Run milestones">
-            {thread.milestones.map((m, i) => (
-              <Milestone key={`${m.kind}-${m.at}-${i}`} milestone={m} />
-            ))}
-          </ol>
+          <div className="mt-3 flex items-center justify-between">
+            <h2 className="text-sm font-medium">Milestones</h2>
+            <button type="button" aria-pressed={eventsOnly} onClick={() => setEventsOnly(!eventsOnly)} className="rounded-md border px-2 py-1 text-xs aria-pressed:bg-accent">
+              Events only
+            </button>
+          </div>
         </div>
       )}
-      {thread && <ChatConversation threadId={thread.id} factories={factories} runThread={{ factory, issue: thread.run.issue.number, ...(RUN_THREAD_GATES.includes(thread.run.state) ? { closed: "This run is waiting at a gate." } : {}) }} />}
+      {thread && eventsOnly && (
+        <ol aria-label="Run events" className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+          {thread.milestones.map((m, i) => (
+            <EventLine key={`${m.kind}-${m.at}-${i}`} milestone={m} />
+          ))}
+        </ol>
+      )}
+      {/* Hidden, not unmounted: a reply that is streaming and the operator's draft outlive the toggle. */}
+      {thread && (
+        <div className={eventsOnly ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
+          <ChatConversation
+            threadId={thread.id}
+            factories={factories}
+            runThread={{ factory, issue: thread.run.issue.number, milestones: thread.milestones, renderMilestones, ...(RUN_THREAD_GATES.includes(thread.run.state) ? { closed: "This run is waiting at a gate." } : {}) }}
+          />
+        </div>
+      )}
     </div>
   );
 }

@@ -231,3 +231,41 @@ test("the database refuses a second thread for a run, and a thread under another
   await expect(seed.bindThread("second-thread", FACTORY_NAME, id)).rejects.toThrow(/unique/i);
   await expect(seed.bindThread("wrong-factory", SECOND_FACTORY_NAME, other)).rejects.toThrow(/foreign key/i);
 });
+
+test("Conversation View draws each milestone as a divider; Events-only swaps them for a plain text log", async ({ page }) => {
+  const id = await seed.add(shippedRun(220, "Toggle the view"));
+  await openRun(page, id);
+  await page.getByRole("button", { name: "Create Thread" }).click();
+
+  const toggle = page.getByRole("button", { name: "Events only" });
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("separator")).toHaveCount(6);
+  await expect(page.getByRole("list", { name: "Run events" })).toHaveCount(0);
+
+  await toggle.click();
+
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("separator")).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Run milestones" })).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Run events" }).getByRole("listitem")).toHaveText([
+    /^Mar 4, 09:00 RECEIVED — labelled issue$/,
+    /^Mar 4, 09:01 .*RECEIVED → TRIAGE.*labelled issue/,
+    /^Mar 4, 09:03 .*TRIAGE → PLAN/,
+    /^Mar 4, 09:10 .*PLAN → IMPLEMENT/,
+    /^Mar 4, 09:29 .*IMPLEMENT → OPEN_PR/,
+    /^Mar 4, 09:30 .*PR #140 opened/,
+  ]);
+  await toggle.click();
+  await expect(page.getByRole("separator")).toHaveCount(6);
+});
+
+test("an open thread shows a new move without a reload", async ({ page }) => {
+  const id = await seed.add({ number: 221, title: "Live moves", startedAt: START, history: [{ state: "TRIAGE", at: after(1 * MIN), reason: "labelled issue" }] });
+  await openRun(page, id);
+  await page.getByRole("button", { name: "Create Thread" }).click();
+  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → TRIAGE/]);
+
+  await seed.move(id, "PLAN", "triage accepted");
+
+  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → TRIAGE/, /^TRIAGE → PLAN/], { timeout: 15_000 });
+});

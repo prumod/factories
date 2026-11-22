@@ -8,12 +8,13 @@
 import { ActionBarPrimitive, AuiIf, ComposerPrimitive, ErrorPrimitive, MessagePrimitive, ThreadPrimitive, useAui, useAuiState, type AssistantState } from "@assistant-ui/react";
 import { Button } from "@ui-sdk/react/button";
 import { ArrowDown, ArrowUp, Check, Copy, Factory, Inbox, OctagonAlert, Square, Zap, type LucideIcon } from "lucide-react";
-import { useContext, useSyncExternalStore, type FC } from "react";
+import type { RunMilestone } from "@factory/api";
+import { useContext, useMemo, useRef, useSyncExternalStore, type FC, type ReactNode } from "react";
 
 import { KeptReply } from "@/components/assistant-ui/kept-reply";
 import { MarkdownText } from "@/components/assistant-ui/markdown-text";
 import { ToolCallRow } from "@/components/assistant-ui/tool-call";
-import { ChatTabsContext } from "@/lib/chat";
+import { ChatTabsContext, milestonesBetween } from "@/lib/chat";
 import { cn } from "@/lib/utils";
 
 /** No message yet, and none loading: the welcome shows. */
@@ -25,20 +26,32 @@ export interface RunThreadView {
   issue: number;
   /** Why no message may be sent now; the composer is replaced by this. */
   closed?: string;
+  /** The run's milestones in the API's order, drawn between the messages. */
+  milestones: readonly RunMilestone[];
+  renderMilestones: (milestones: readonly RunMilestone[]) => ReactNode;
 }
 
 /** `factories`: the names of every factory the chat serves (the welcome names them). `runThread`: this conversation is one run's. */
 export function Thread({ factories, runThread }: { factories: readonly string[]; runThread?: RunThreadView }) {
+  const messageTimes = useRef(new Map<string, Date>());
   return (
     <ThreadPrimitive.Root className="flex h-full min-h-0 flex-col">
       <ThreadPrimitive.Viewport turnAnchor="top" className="relative flex min-h-0 flex-1 flex-col overflow-y-auto scroll-smooth [scrollbar-gutter:stable_both-edges]">
         <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-6 pt-8">
+          <div className="mb-10 flex flex-col gap-7 empty:hidden">
+            <ThreadPrimitive.Messages>
+              {({ message }) => (
+                <>
+                  {runThread && <MilestonesBefore messageId={message.id} view={runThread} times={messageTimes.current} />}
+                  {message.role === "user" ? <UserMessage /> : <AssistantMessage />}
+                </>
+              )}
+            </ThreadPrimitive.Messages>
+            {runThread && <MilestonesBefore messageId={null} view={runThread} times={messageTimes.current} />}
+          </div>
           <AuiIf condition={isEmpty}>
             {runThread ? <RunThreadWelcome issue={runThread.issue} /> : <Welcome factories={factories} />}
           </AuiIf>
-          <div className="mb-10 flex flex-col gap-7 empty:hidden">
-            <ThreadPrimitive.Messages>{({ message }) => (message.role === "user" ? <UserMessage /> : <AssistantMessage />)}</ThreadPrimitive.Messages>
-          </div>
           <ThreadPrimitive.ViewportFooter className="sticky bottom-0 mt-auto flex flex-col gap-2 bg-background pb-5">
             <ScrollToBottom />
             {runThread?.closed ? <p role="status" className="rounded-lg border bg-card px-3.5 py-3 text-sm text-muted-foreground">{runThread.closed}</p> : <Composer />}
@@ -88,6 +101,30 @@ function Welcome({ factories }: { factories: readonly string[] }) {
       </ul>
     </div>
   );
+}
+
+/**
+ * The milestones that come before this message; `messageId` null: those after the last one. `times`
+ * keeps each message's first createdAt: the runtime can stamp a live message anew when it converts it,
+ * which would pull later milestones above it.
+ */
+function MilestonesBefore({ messageId, view, times }: { messageId: string | null; view: RunThreadView; times: Map<string, Date> }) {
+  const messages = useAuiState((s) => s.thread.messages);
+  const { milestones, renderMilestones } = view;
+  const between = useMemo(
+    () =>
+      milestonesBetween(
+        milestones,
+        messages.map((m) => {
+          if (!times.has(m.id)) times.set(m.id, m.createdAt);
+          return times.get(m.id)!;
+        }),
+      ),
+    [milestones, messages, times],
+  );
+  const index = messageId === null ? messages.length : messages.findIndex((m) => m.id === messageId);
+  const here = between[index];
+  return here?.length ? renderMilestones(here) : null;
 }
 
 function RunThreadWelcome({ issue }: { issue: number }) {

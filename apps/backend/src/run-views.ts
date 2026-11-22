@@ -176,8 +176,15 @@ export function runMilestones(run: Run, states: RunState[], effects: Effect[], r
   }
   const { pr } = summary(run);
   const opened = pullRequestOpenedAt(effects, states, pr);
-  if (pr && opened) milestones.push({ kind: "pull_request", at: opened.toISOString(), number: pr.number, url: redact(pr.url) });
-  return milestones.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  if (pr && opened) {
+    const milestone: RunMilestone = { kind: "pull_request", at: opened.toISOString(), number: pr.number, url: redact(pr.url) };
+    // State moves keep their recorded order: a clock that stepped back must not reorder them. The PR
+    // follows the move into OPEN_PR; a run without one places it by time.
+    const into = states.findLastIndex((s) => s.state === "OPEN_PR");
+    const index = into >= 0 ? into + 1 : states.findIndex((s) => s.at > opened);
+    milestones.splice(index < 0 ? milestones.length : index, 0, milestone);
+  }
+  return milestones;
 }
 
 export interface StoredFile {
