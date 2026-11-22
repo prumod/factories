@@ -13,5 +13,5 @@ The target repo's agents follow that repo's own AGENTS.md and standards.
   - Claude runs only on `CLAUDE_CODE_OAUTH_TOKEN`. Never set `ANTHROPIC_API_KEY`; never use `--bare`.
 - Every external side effect (comment, PR, push, notification) is idempotent: record it in the `effects` table or find it by its marker before you repeat it.
 - State changes go through `Engine.move` so each one lands in `run_states`.
-- Tests: `bun run test` for pure logic; `docs/agents/verification/scripts/acceptance.sh` for behaviour. Never weaken either to make a change pass.
+- Tests follow `docs/testing.md`: which suite proves which change, and what to fake. Never weaken a test or `docs/agents/verification/scripts/acceptance.sh` to make a change pass.
 - Shell scripts start with `set -euo pipefail` and pass `bash -n`.

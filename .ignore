@@ -1,0 +1,4 @@
+# Read by ripgrep (and so by agents' search tools): keep archived research out of code searches.
+# Open these files by path when a task needs them.
+research_notes/
+reports/

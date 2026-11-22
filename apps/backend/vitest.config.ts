@@ -22,6 +22,7 @@ export default defineConfig({
   },
   test: {
     include: ["test/**/*.test.{ts,tsx}"],
+    globalSetup: ["test/require-db-in-ci.ts"],
     server: { deps: { inline: [/@ag-ui\/claude-agent-sdk/] } },
   },
 });

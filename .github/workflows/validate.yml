@@ -17,14 +17,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bun run build
-      - run: bun run typecheck
-      - run: bun run test
-      - name: Schema-check every factory definition file
-        run: scripts/validate.sh
-      - name: Core holds no organization-specific values
-        run: scripts/check-core.sh
-      - name: Dashboard end-to-end tests (Playwright, against a throwaway Postgres in Docker)
-        run: |
-          bunx --cwd apps/browser playwright install --with-deps --only-shell chromium
-          bun run e2e
+      - run: bunx --cwd apps/browser playwright install --with-deps --only-shell chromium
+      # build, typecheck, unit and database tests (throwaway Postgres in Docker), scripts/validate.sh,
+      # scripts/check-core.sh, then the Playwright suite: see the root package.json.
+      - run: bun run ci
