@@ -26,6 +26,8 @@ Templates are event handlers. When a code path needs text, the core emits an eve
 
 Workspaces and the rest of the core (paths relative to the repo root):
 
+Packages are deep modules: see [packages/README.md](./packages/README.md) before adding or importing one.
+
 | Path | Holds |
 |---|---|
 | `package.json` | The bun workspace root (`apps/*`, `packages/*`), the bun version, and the `build`, `typecheck`, `test` and `e2e` scripts. One `bun.lock` for every workspace. |
