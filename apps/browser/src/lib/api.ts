@@ -58,8 +58,9 @@ export type RunActionResponse = { ok: true; result: RunActionResult } | { ok: fa
 /**
  * Run an action with its body (answer: AnswerRunRequest, approve: ApproveRunRequest, request-changes: RequestChangesRunRequest, retry: RetryRunRequest);
  * throws on anything but its outcome or a refusal (no session, a server error).
+ *
+ * @param thread the Run Thread the action comes from; the backend then acts only on that thread's own run.
  */
-/** `thread`: the Run Thread the action comes from; the backend then acts only on that thread's own run. */
 export async function runAction(id: string, action: RunAction, body: Partial<AnswerRunRequest & ApproveRunRequest & RequestChangesRunRequest & RetryRunRequest> = {}, thread?: { factory: string; threadId: string }): Promise<RunActionResponse> {
   const scope = thread ? `${of(thread.factory)}/threads/${encodeURIComponent(thread.threadId)}` : "";
   const r = await fetch(`${DASHBOARD_API}${scope}/runs/${encodeURIComponent(id)}/${action}`, {

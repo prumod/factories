@@ -11,6 +11,8 @@ import { Textarea } from "@ui-sdk/react/textarea";
 import { LoaderCircle } from "lucide-react";
 import { useRef, useState } from "react";
 
+import type { RunThreadGateState } from "@factory/api/chat";
+
 import { runAction, SignedOut } from "@/lib/api";
 import { invalidateAfterRunAction } from "@/lib/run-action-cache";
 
@@ -22,7 +24,7 @@ export interface GateTarget {
   /** The run's `stateSeq` as the thread showed it: Approve and Request changes decide the plan of this gate, and no newer one. */
   stateSeq: number;
   /** The gate the run is at. */
-  state: "NEEDS_INFO" | "AWAIT_PLAN_APPROVAL";
+  state: RunThreadGateState;
 }
 
 type Action = "answer" | "approve" | "request-changes";

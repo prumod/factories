@@ -232,11 +232,11 @@ export function serveDashboard(settings: DashboardSettings, services: DashboardS
 /** What the dashboard reads from the database. */
 export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun" | "recentSteps" | "attachmentsForRun" | "stakeSchedules" | "stakeGradeHistory" | "runThreads" | "runThread" | "runThreadById" | "runThreadOfRun" | "getOrCreateRunThread">;
 
-/** The HTTP status of each kind of refused operator action. */
 /** What approving or requesting changes names: the gate (`stateSeq` of the run) whose plan the operator saw. */
 const isGate = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
 const GATE_BODY = 'it must carry "stateSeq", the run\'s stateSeq when the operator saw the plan';
 
+/** The HTTP status of each kind of refused operator action. */
 const ACTION_REFUSAL = { not_found: 404, wrong_state: 409, invalid: 400 } as const satisfies Record<RunActionError["kind"], number>;
 
 function gradeEntry(entry: StakeGradeEntry, redact: (text: string) => string): StakeGradeHistoryEntry {
