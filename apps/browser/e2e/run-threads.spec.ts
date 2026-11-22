@@ -248,7 +248,7 @@ test("Conversation View draws each milestone as a divider; Events-only swaps the
   await expect(page.getByRole("separator")).toHaveCount(0);
   await expect(page.getByRole("list", { name: "Run milestones" })).toHaveCount(0);
   await expect(page.getByRole("list", { name: "Run events" }).getByRole("listitem")).toHaveText([
-    /^Mar 4, 09:00 .*RECEIVED$/,
+    /^Mar 4, 09:00 RECEIVED — labelled issue$/,
     /^Mar 4, 09:01 .*RECEIVED → TRIAGE.*labelled issue/,
     /^Mar 4, 09:03 .*TRIAGE → PLAN/,
     /^Mar 4, 09:10 .*PLAN → IMPLEMENT/,
