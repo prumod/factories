@@ -631,6 +631,138 @@ describe("engine on Postgres", () => {
   });
 });
 
+describe("Run Threads for runs that need a person", () => {
+  const threadOf = async (db: PgDb, runId: string) => db.runThreadOfRun(F, runId);
+
+  dbTest("a run that enters NEEDS_INFO or AWAIT_PLAN_APPROVAL gets a thread; runs that move on normally get none", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const ctx = w.ctx(db);
+    ctx.cfg.raw.plan_approval = { required_for_risk: ["high"] };
+    const eng = new Engine(ctx);
+    const t = w.open(makeTicket());
+    w.plan("TRIAGE", { decision: "needs_info", summary: "unclear", questions: ["Which endpoint?"] });
+    w.plan("TRIAGE", { decision: "accept", summary: "clear now", deliverable: "D", verification: "V" });
+    w.plan("PLAN", { summary: "S", steps: ["a"], files: ["f"], risk: "high" });
+
+    const run = await runUntil(eng, w, db, t.ref, "NEEDS_INFO");
+    expect(await threadOf(db, run.id)).not.toBeNull();
+    const threadId = (await threadOf(db, run.id))!.id;
+
+    w.say(t.ref, "the /users one");
+    await runUntil(eng, w, db, t.ref, "AWAIT_PLAN_APPROVAL");
+    expect(await db.runThreads(F)).toHaveLength(1); // the gate that follows reuses the run's thread
+    expect((await threadOf(db, run.id))!.id).toBe(threadId);
+  });
+
+  dbTest("a run that never needs a person has no thread when it is done", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    w.plan("TRIAGE", { decision: "accept", summary: "ok", deliverable: "D", verification: "V" });
+    w.plan("PLAN", { summary: "S", steps: ["a"], files: ["f"], risk: "low" });
+    w.plan("IMPLEMENT", { ok: true, head_sha: "1111111111111111" });
+    w.plan("VERIFY", { verdict: "pass", commit_sha: "1111", tamper_check: "pass", summary: "ok", checks: [] });
+    w.plan("OPEN_PR", { ci: "success" });
+    await runUntil(eng, w, db, t.ref, "OPEN_PR");
+    expect(await db.runThreads(F)).toEqual([]);
+  });
+
+  dbTest("a run that escalates gets a thread", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const fail = async (): Promise<Dict> => {
+      throw new Error("no result file");
+    };
+    w.plan("TRIAGE", fail, fail, fail, fail, fail);
+    const run = await runUntil(eng, w, db, t.ref, "ESCALATED");
+    expect(await threadOf(db, run.id)).not.toBeNull();
+  });
+});
+
+describe("a Run Thread that cannot be created", () => {
+  /** The store refuses to create threads until `heal()` is called. */
+  function breakThreads(db: PgDb): { heal: () => void; attempts: () => number } {
+    const create = db.getOrCreateRunThread.bind(db);
+    let broken = true;
+    let attempts = 0;
+    db.getOrCreateRunThread = async (...args) => {
+      attempts++;
+      if (broken) throw new Error("thread store is down");
+      return create(...args);
+    };
+    return { heal: () => void (broken = false), attempts: () => attempts };
+  }
+
+  dbTest("does not fail the move into NEEDS_INFO; a restarted engine gives the waiting run its thread", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const t = w.open(makeTicket());
+    w.plan("TRIAGE", { decision: "needs_info", summary: "unclear", questions: ["Which endpoint?"] });
+    const threads = breakThreads(db);
+
+    const run = await runUntil(new Engine(w.ctx(db)), w, db, t.ref, "NEEDS_INFO");
+
+    expect(threads.attempts()).toBeGreaterThan(0);
+    expect(await stateNames(db, run.id)).toEqual(["RECEIVED", "TRIAGE", "NEEDS_INFO"]);
+    expect(await db.runThreadOfRun(F, run.id)).toBeNull();
+
+    threads.heal();
+    const restarted = new Engine(w.ctx(db));
+    await restarted.recover();
+    await cycle(restarted, w);
+    expect(await db.runThreadOfRun(F, run.id)).not.toBeNull();
+    expect((await db.getRun(run.id))!.state).toBe("NEEDS_INFO");
+  });
+
+  dbTest("does not fail the escalation, which no scheduler sweep of open runs revisits; a restarted engine gives it its thread", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const t = w.open(makeTicket());
+    const fail = async (): Promise<Dict> => {
+      throw new Error("no result file");
+    };
+    w.plan("TRIAGE", fail, fail, fail, fail, fail);
+    const threads = breakThreads(db);
+
+    const run = await runUntil(new Engine(w.ctx(db)), w, db, t.ref, "ESCALATED");
+
+    expect(await stateNames(db, run.id)).toEqual(["RECEIVED", "TRIAGE", "ESCALATED"]);
+    expect(await db.openRuns(F)).toEqual([]);
+    expect(await db.runThreadOfRun(F, run.id)).toBeNull();
+
+    threads.heal();
+    const restarted = new Engine(w.ctx(db));
+    await restarted.recover();
+    await cycle(restarted, w);
+    expect(await db.runThreadOfRun(F, run.id)).not.toBeNull();
+  });
+
+  dbTest("is tried again on every tick until it works, and never twice for a run that has one", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const run = (await db.createRun("run-escalated", F, w.open(makeTicket()), "v", "issue-assigned"))!;
+    await db.transition(run.id, "ESCALATED", "gave up");
+    const threads = breakThreads(db);
+
+    await cycle(eng, w);
+    await cycle(eng, w);
+    expect(threads.attempts()).toBe(2);
+    expect(await db.runThreadOfRun(F, run.id)).toBeNull();
+
+    threads.heal();
+    await cycle(eng, w);
+    const before = threads.attempts();
+    await cycle(eng, w);
+    expect(threads.attempts()).toBe(before);
+    expect(await db.runThreads(F)).toHaveLength(1);
+  });
+});
+
 describe("operator actions: answer, approve, retry", () => {
   /** A run of a new ticket, put in `state` as the engine would leave it. */
   async function seed(db: PgDb, w: World, state: string, over: Partial<Ticket> = {}): Promise<Run> {

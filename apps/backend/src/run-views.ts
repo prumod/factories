@@ -7,7 +7,7 @@
 import { open, readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 
-import type { AgentLane, AgentTry, PhaseKind, RunDetail, RunMilestone, RunStakeAttachment, RunStateClass, RunSummary, TimelinePhase, TryResult, TryToolCalls, WorkspaceEvent } from "@factory/api";
+import type { AgentLane, AgentTry, PhaseKind, RunDetail, RunMilestone, RunStakeAttachment, RunStateClass, RunSummary, RunThreadPrompt, TimelinePhase, TryResult, TryToolCalls, WorkspaceEvent } from "@factory/api";
 
 import { NoAgentError, type AgentProvider, type Config } from "./config.js";
 import type { Db, Effect, Run, RunState, StakeAttachment, Step } from "./db.js";
@@ -186,6 +186,44 @@ export function runMilestones(run: Run, states: RunState[], effects: Effect[], r
     milestones.splice(index < 0 ? milestones.length : index, 0, milestone);
   }
   return milestones;
+}
+
+const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
+
+/**
+ * What the run needs from a person in its current state, from what the engine stored when it entered
+ * it: TRIAGE's questions (the latest TRIAGE step's result), the plan, or the escalation's reason (the
+ * ESCALATED move's). Null in any other state. Not stored with the thread: read again each time.
+ */
+export function runPrompt(run: Run, states: RunState[], steps: Step[], redact: (text: string) => string): RunThreadPrompt | null {
+  switch (run.state) {
+    case "NEEDS_INFO": {
+      const asked = steps
+        .filter((s) => s.state === "TRIAGE" && s.status === "succeeded" && s.outcome?.decision === "needs_info")
+        .sort((a, b) => b.state_seq - a.state_seq)[0];
+      return { kind: "needs_info", questions: strings(asked?.outcome?.questions).map(redact) };
+    }
+    case "AWAIT_PLAN_APPROVAL": {
+      const plan = (run.plan ?? {}) as Record<string, unknown>;
+      return {
+        kind: "plan_approval",
+        plan: {
+          summary: redact(typeof plan.summary === "string" ? plan.summary : ""),
+          steps: strings(plan.steps).map(redact),
+          files: strings(plan.files).map(redact),
+          tests: strings(plan.tests).map(redact),
+          risk: typeof plan.risk === "string" ? plan.risk : "",
+          riskReason: typeof plan.risk_reason === "string" ? redact(plan.risk_reason) : null,
+        },
+      };
+    }
+    case "ESCALATED": {
+      const reason = states.findLast((s) => s.state === "ESCALATED")?.reason;
+      return { kind: "escalation", reason: reason ? redact(reason) : "" };
+    }
+    default:
+      return null;
+  }
 }
 
 export interface StoredFile {

@@ -6,7 +6,7 @@
  * transition; step executions only write their own step row. All state is in Postgres,
  * so a restarted orchestrator resumes each run from its last completed state.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ACTION_STATES, type RunAction } from "@factory/api/chat";
@@ -27,6 +27,8 @@ export const STEP_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "V
 export const AGENT_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE"];
 export const WAIT_STATES: readonly string[] = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
 export const TERMINAL: readonly string[] = ["REJECTED", "ESCALATED"];
+/** The states a run needs a person in: each has a Run Thread (run-threads.ts) from the moment the run enters it. */
+export const ATTENTION_STATES: readonly string[] = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL", "ESCALATED"];
 /** Every non-terminal state in the order a run goes through them. */
 export const PIPELINE: readonly string[] = ["RECEIVED", "TRIAGE", "NEEDS_INFO", "PLAN", "AWAIT_PLAN_APPROVAL", "IMPLEMENT", "VERIFY", "GRADE", "OPEN_PR"];
 
@@ -197,6 +199,7 @@ export class Engine<C extends Ctx = Ctx> {
       this.lastIntake = Date.now() / 1000;
       await this.intake();
     }
+    await this.repairThreads();
     for (const run of await this.db.openRuns(this.ctx.cfg.name)) {
       try {
         await this.advance(run);
@@ -367,6 +370,32 @@ export class Engine<C extends Ctx = Ctx> {
   async move(run: Run, state: string, reason: string, attempt: number | null = null, fields: RunFields = {}): Promise<void> {
     if (!(await this.db.transition(run.id, state, reason, attempt, fields, run.state_seq))) throw new RunChangedError(run);
     log.info(`run ${run.id}: ${run.state} -> ${state} (${reason})`);
+    if (ATTENTION_STATES.includes(state)) await this.openThread(run.id);
+  }
+
+  /**
+   * Give every run that needs a person a thread, whatever went wrong when it entered its state (a
+   * failed create, a restart between the move and the create). It looks at the states themselves,
+   * not at open runs: ESCALATED is terminal, so no other sweep revisits it.
+   */
+  async repairThreads(): Promise<void> {
+    try {
+      for (const runId of await this.db.runsWithoutThread(this.ctx.cfg.name, ATTENTION_STATES)) await this.openThread(runId);
+    } catch (e) {
+      log.warning(`could not look for runs without a thread: ${errText(e)}`);
+    }
+  }
+
+  /**
+   * The run's Run Thread, created when it has none. It runs after the move has committed and never
+   * fails it: a failure is logged, and the tick's repairThreads tries again until the thread exists.
+   */
+  private async openThread(runId: string): Promise<void> {
+    try {
+      await this.db.getOrCreateRunThread(this.ctx.cfg.name, runId, randomUUID());
+    } catch (e) {
+      log.warning(`could not create the thread of run ${runId}: ${errText(e)}`);
+    }
   }
 
   /** Seconds the factory has been running since the run entered its state: wall time minus downtime. */

@@ -8,6 +8,7 @@ import { useCallback, useState } from "react";
 import { ChatConversation } from "@/components/assistant-ui/conversation";
 import { PageHeader } from "@/components/page-header";
 import { RunStateBadge } from "@/components/run-state";
+import { RunThreadPromptCard } from "@/components/run-thread-prompt";
 import { api, NotFound } from "@/lib/api";
 import { startTime } from "@/lib/format";
 import { runPage } from "@/lib/paths";
@@ -87,7 +88,8 @@ function RunThreadPage() {
           <Link {...runPage(thread.runId)} className="mt-1 inline-block text-sm text-muted-foreground hover:text-foreground hover:underline">
             View run
           </Link>
-          <div className="mt-3 flex items-center justify-between">
+          {thread.prompt && <RunThreadPromptCard prompt={thread.prompt} />}
+          <div className="mt-6 mb-1 flex items-center justify-between">
             <h2 className="text-sm font-medium">Milestones</h2>
             <button type="button" aria-pressed={eventsOnly} onClick={() => setEventsOnly(!eventsOnly)} className="rounded-md border px-2 py-1 text-xs aria-pressed:bg-accent">
               Events only
