@@ -7,7 +7,6 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll } from "vitest";
 
 import type { GitHubApi, Params } from "../src/adapters/github.js";
 import { markerKey } from "../src/adapters/intake.js";
@@ -16,21 +15,13 @@ import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxIn
 import type { AttachableStake, Db, Effect, Run, RunFields, RunState, StakeAttachment, StakeGrade, StakeGradeEntry, StakeScheduleRow, Step, StepFields } from "../src/db.js";
 import { codepointCompare } from "../src/paths.js";
 import { attachmentKind, type Schedule } from "../src/schedule.js";
+import { trackTmpDir } from "./tmp-dirs.js";
 
 type Dict = Record<string, any>;
 
-const tmpDirs: string[] = [];
-
-// Runs once the test file that imported this module has finished (it was registered first, so it runs last).
-afterAll(() => {
-  for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-
-/** A fresh temp directory, removed when the test file ends. */
+/** A fresh temp directory, removed when the test file ends (remove-tmp-dirs.ts). */
 export function tmp(prefix = "factory-test-"): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  tmpDirs.push(dir);
-  return dir;
+  return trackTmpDir(mkdtempSync(join(tmpdir(), prefix)));
 }
 
 export function sh(cwd: string, cmd: string, env: NodeJS.ProcessEnv = {}): string {
