@@ -8,13 +8,17 @@
     "node": ">=22",
     "bun": ">=1.4"
   },
+  "devDependencies": {
+    "dependency-cruiser": "18.8.0"
+  },
   "workspaces": [
     "apps/*",
     "packages/*"
   ],
   "scripts": {
     "build": "bun run --cwd apps/backend build && bun run --cwd apps/browser build",
-    "typecheck": "bun run --cwd packages/api typecheck && bun run --cwd apps/backend typecheck && bun run --cwd apps/browser typecheck",
+    "lint:boundaries": "depcruise packages",
+    "typecheck": "bun run --cwd packages/api typecheck && bun run --cwd apps/backend typecheck && bun run --cwd apps/browser typecheck && bun run lint:boundaries",
     "test": "bun run --cwd apps/backend test",
     "e2e": "bun run build && apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e",
     "e2e:live": "bun run build && apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e:live"
