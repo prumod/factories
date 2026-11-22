@@ -61,6 +61,20 @@ describe("the prompt of a Run Thread", () => {
     expect((await threads.read("f", "t1"))?.prompt).toEqual({ kind: "needs_info", questions: ["second round"] });
   });
 
+  test("a gate whose TRIAGE step is missing shows the redacted reason it was entered with", async () => {
+    const threads = setup({ state: "NEEDS_INFO" }, [move("TRIAGE", "2026-03-04T09:01:00Z"), move("NEEDS_INFO", "2026-03-04T09:02:00Z", `unclear, see ${SECRET}`)]);
+    expect((await threads.read("f", "t1"))?.prompt).toEqual({ kind: "needs_info", questions: ["unclear, see [REDACTED]"] });
+  });
+
+  test("a gate whose TRIAGE step asked nothing shows the reason, not an empty list", async () => {
+    const threads = setup(
+      { state: "NEEDS_INFO", state_seq: 3 },
+      [move("TRIAGE", "2026-03-04T09:01:00Z"), move("NEEDS_INFO", "2026-03-04T09:02:00Z", "the ticket is vague")],
+      [triage(2, { decision: "needs_info", summary: "the ticket is vague", questions: [] })],
+    );
+    expect((await threads.read("f", "t1"))?.prompt).toEqual({ kind: "needs_info", questions: ["the ticket is vague"] });
+  });
+
   test("a run waiting for plan approval shows the plan, redacted", async () => {
     const plan = { skill: "plan", summary: `Add the route, key ${SECRET}`, steps: ["write it", "test it"], files: ["a.ts"], tests: ["a.test.ts"], risk: "high", risk_reason: "touches auth" };
     const threads = setup({ state: "AWAIT_PLAN_APPROVAL", plan }, [move("AWAIT_PLAN_APPROVAL", "2026-03-04T09:02:00Z", "high risk plan")]);

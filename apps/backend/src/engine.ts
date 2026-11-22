@@ -196,11 +196,14 @@ export class Engine<C extends Ctx = Ctx> {
 
   async tick(): Promise<void> {
     await this.db.heartbeat(now(), DOWNTIME_GAP_S);
-    if (Date.now() / 1000 - this.lastIntake >= this.ctx.cfg.pollIntervalS) {
-      this.lastIntake = Date.now() / 1000;
-      await this.intake();
+    try {
+      if (Date.now() / 1000 - this.lastIntake >= this.ctx.cfg.pollIntervalS) {
+        this.lastIntake = Date.now() / 1000;
+        await this.intake();
+      }
+    } finally {
+      await this.repairThreads(); // logs its own failure: a failed intake must not leave runs without a thread
     }
-    await this.repairThreads();
     for (const run of await this.db.openRuns(this.ctx.cfg.name)) {
       try {
         await this.advance(run);
@@ -405,7 +408,8 @@ export class Engine<C extends Ctx = Ctx> {
   /**
    * Give every run that needs a person a thread, whatever went wrong when it entered its state (a
    * failed create, a restart between the move and the create). It looks at the states themselves,
-   * not at open runs: ESCALATED is terminal, so no other sweep revisits it.
+   * not at open runs: ESCALATED is terminal, so no other sweep revisits it. A run that a newer run
+   * of its issue replaced gets none.
    */
   async repairThreads(): Promise<void> {
     try {

@@ -900,19 +900,26 @@ export class PgDb implements Db {
   }
 
   /**
-   * The run's thread, created under `id` when it has none; null when `factory` has no such run. Two
-   * statements: after waiting on a concurrent insert, only a new statement can see that row.
+   * The runs of `factory` in `states` that have no thread, oldest first. A run that a newer run of
+   * the same issue replaced (a retry) is not listed: the issue's latest run is the one that needs a person.
    */
   async runsWithoutThread(factory: string, states: readonly string[]): Promise<string[]> {
     const rows = await this.q<{ id: string }>(
       `SELECT r.id FROM runs r LEFT JOIN run_threads t ON t.run_id = r.id
-        WHERE r.factory = $1 AND r.state = ANY($2) AND t.id IS NULL ORDER BY r.arrival_at, r.created_at`,
+        WHERE r.factory = $1 AND r.state = ANY($2) AND t.id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.factory = r.factory AND n.issue_ref = r.issue_ref
+                            AND (n.created_at, n.arrival_at) > (r.created_at, r.arrival_at))
+        ORDER BY r.arrival_at, r.created_at`,
       factory,
       states,
     );
     return rows.map((r) => r.id);
   }
 
+  /**
+   * The run's thread, created under `id` when it has none; null when `factory` has no such run. Two
+   * statements: after waiting on a concurrent insert, only a new statement can see that row.
+   */
   async getOrCreateRunThread(factory: string, runId: string, id: string): Promise<RunThread | null> {
     await this.q(
       `INSERT INTO run_threads (id, factory, run_id)

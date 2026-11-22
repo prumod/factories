@@ -193,7 +193,7 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
 
 /**
  * What the run needs from a person in its current state, from what the engine stored when it entered
- * it: TRIAGE's questions (the latest TRIAGE step's result), the plan, or the escalation's reason (the
+ * it: TRIAGE's questions (the latest TRIAGE step's result, else the NEEDS_INFO move's reason), the plan, or the escalation's reason (the
  * ESCALATED move's). Null in any other state. Not stored with the thread: read again each time.
  */
 export function runPrompt(run: Run, states: RunState[], steps: Step[], redact: (text: string) => string): RunThreadPrompt | null {
@@ -202,7 +202,11 @@ export function runPrompt(run: Run, states: RunState[], steps: Step[], redact: (
       const asked = steps
         .filter((s) => s.state === "TRIAGE" && s.status === "succeeded" && s.outcome?.decision === "needs_info")
         .sort((a, b) => b.state_seq - a.state_seq)[0];
-      return { kind: "needs_info", questions: strings(asked?.outcome?.questions).map(redact) };
+      const questions = strings(asked?.outcome?.questions).map(redact);
+      if (questions.length > 0) return { kind: "needs_info", questions };
+      // No recorded question: the reason the run entered NEEDS_INFO still says what it waits for.
+      const reason = states.findLast((s) => s.state === "NEEDS_INFO")?.reason;
+      return { kind: "needs_info", questions: [reason ? redact(reason) : "The run is waiting for more information."] };
     }
     case "AWAIT_PLAN_APPROVAL": {
       const plan = (run.plan ?? {}) as Record<string, unknown>;

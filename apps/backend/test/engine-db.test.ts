@@ -763,6 +763,44 @@ describe("a Run Thread that cannot be created", () => {
   });
 });
 
+describe("Run Threads on first deploy and on a failing intake", () => {
+  dbTest("an escalated run that a newer run of its issue replaced gets no thread; the replacement does", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const old = (await db.createRun("run-old", F, t, "v", "issue-assigned"))!;
+    await db.transition(old.id, "ESCALATED", "gave up");
+    const retry = (await db.createRun("run-retry", F, t, "v", "issue-assigned", old.id))!;
+    await db.transition(retry.id, "NEEDS_INFO", "unclear");
+    const other = (await db.createRun("run-other", F, w.open(makeTicket({ number: 2 })), "v", "issue-assigned"))!;
+    await db.transition(other.id, "ESCALATED", "gave up");
+
+    await eng.repairThreads();
+
+    expect(await db.runThreadOfRun(F, old.id)).toBeNull();
+    expect(await db.runThreadOfRun(F, retry.id)).not.toBeNull();
+    expect(await db.runThreadOfRun(F, other.id)).not.toBeNull(); // the latest run of its issue
+  });
+
+  dbTest("a tick whose intake fails still gives the waiting run its thread", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const ctx = w.ctx(db);
+    ctx.intake.poll = async () => {
+      throw new Error("GitHub is down");
+    };
+    const eng = new Engine(ctx);
+    const run = (await db.createRun("run-escalated", F, w.open(makeTicket()), "v", "issue-assigned"))!;
+    await db.transition(run.id, "ESCALATED", "gave up");
+
+    eng.lastIntake = 0;
+    await expect(eng.tick()).rejects.toThrow("GitHub is down");
+
+    expect(await db.runThreadOfRun(F, run.id)).not.toBeNull();
+  });
+});
+
 describe("operator actions: answer, approve, request changes, retry", () => {
   /** A run of a new ticket, put in `state` as the engine would leave it. */
   async function seed(db: PgDb, w: World, state: string, over: Partial<Ticket> = {}): Promise<Run> {
