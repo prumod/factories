@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 
 import { main } from "../src/validate.js";
+import { trackTmpDir } from "./tmp-dirs.js";
 
 /** The core directory (apps/backend). */
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -21,7 +22,7 @@ export const AUTOMATION = "automations/issue-assigned/automation.md";
 
 /** A fresh empty directory (the equivalent of pytest's tmp_path). */
 export function tmpPath(): string {
-  return mkdtempSync(join(tmpdir(), "factory-test-"));
+  return trackTmpDir(mkdtempSync(join(tmpdir(), "factory-test-")));
 }
 
 export function copyDefinition(dest: string = tmpPath()): string {
