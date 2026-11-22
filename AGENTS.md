@@ -14,7 +14,7 @@
 
 ## Commands
 
-- Before a push or a claim that a change works: `bun run check`. `bun run ci` adds dashboard E2E and is what CI runs. `bun install` installs the pre-push hook that runs `check`.
+- Before a push or a claim that a change works: `bun run check`. `bun run ci` adds dashboard E2E and is what CI runs. `bun install` installs the lefthook pre-push hook (`lefthook.yml`) that runs `check`; skip it once with `LEFTHOOK=0 git push`.
 - `bun run test` starts a throwaway Postgres. Without a database: `bun run --cwd apps/backend test`. Test paths are relative to `apps/backend`.
 - One E2E file without rebuilding: `apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e e2e/shell.spec.ts`. First time on a machine: `bunx --cwd apps/browser playwright install --only-shell chromium`.
 - `scripts/validate.sh [DIR]` validates definitions; it uses `apps/backend/dist/` and rebuilds it when missing or stale.

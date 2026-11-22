@@ -15,11 +15,13 @@ import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxIn
 import type { AttachableStake, Db, Effect, Run, RunFields, RunState, StakeAttachment, StakeGrade, StakeGradeEntry, StakeScheduleRow, Step, StepFields } from "../src/db.js";
 import { codepointCompare } from "../src/paths.js";
 import { attachmentKind, type Schedule } from "../src/schedule.js";
+import { trackTmpDir } from "./tmp-dirs.js";
 
 type Dict = Record<string, any>;
 
+/** A fresh temp directory, removed when the test file ends (remove-tmp-dirs.ts). */
 export function tmp(prefix = "factory-test-"): string {
-  return mkdtempSync(join(tmpdir(), prefix));
+  return trackTmpDir(mkdtempSync(join(tmpdir(), prefix)));
 }
 
 export function sh(cwd: string, cmd: string, env: NodeJS.ProcessEnv = {}): string {

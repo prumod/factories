@@ -1,0 +1,6 @@
+# Git hooks. `bun install` installs them (the root prepare script runs `lefthook install`).
+# Skip once with `LEFTHOOK=0 git push`.
+pre-push:
+  commands:
+    check:
+      run: bun run check

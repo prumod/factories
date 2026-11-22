@@ -23,6 +23,7 @@ export default defineConfig({
   test: {
     include: ["test/**/*.test.{ts,tsx}"],
     globalSetup: ["test/require-db-in-ci.ts"],
+    setupFiles: ["test/clear-git-env.ts", "test/remove-tmp-dirs.ts"],
     server: { deps: { inline: [/@ag-ui\/claude-agent-sdk/] } },
   },
 });
