@@ -22,6 +22,7 @@ import { codepointCompare, isDir, isFile } from "./paths.js";
 import { redactStakeCheck, stakeContentHash } from "./stakes.js";
 import * as tamper from "./tamper.js";
 import { TarWriter } from "./tar.js";
+import { finalResult, readTranscript } from "./transcript.js";
 import type { Lapse } from "./templates.js";
 import { recordPullRequest, recordPush } from "./workspace-effects.js";
 
@@ -339,14 +340,14 @@ export class AgentSandbox {
     if (stderr.toString("latin1").trim()) (resume && existsSync(spath) ? appendFileSync : writeFileSync)(spath, stderr);
     const paths = existsSync(spath) ? [tpath, spath] : [tpath];
     const text = transcript.toString("utf-8");
-    const used = provider === "agy" ? agy.modelsUsed(text) : claude.modelsUsed(text);
-    for (const m of used) this.models.add(m);
-    await this.ctx.db.updateStep(this.step.id, { transcripts: paths, models_used: [...this.models].sort(codepointCompare) });
+    const read = readTranscript(provider, text);
+    for (const m of read.models) this.models.add(m);
+    await this.ctx.db.updateStep(this.step.id, { provider, transcripts: paths, models_used: [...this.models].sort(codepointCompare) });
     const raw = await this.fetch(claude.RESULT_FILE);
     if (raw === null) {
-      const fr = (provider === "agy" ? agy.finalResult(text) : claude.finalResult(text)) || {};
+      const fr = finalResult(read);
       throw new StepFailure(
-        `${skill}: no result file (${provider} exit ${r.exitCode}; ${get(fr, "subtype", "")} ${cut(py(get(fr, "result", "")), 200)}; ` +
+        `${skill}: no result file (${provider} exit ${r.exitCode}; ${fr?.subtype ?? ""} ${cut(fr?.result ?? "", 200)}; ` +
           `stderr: ${tail(stderr.toString("utf-8"), 300)})`,
       );
     }

@@ -13,7 +13,7 @@ import { READ_TOOL_CALL_NAMES, readTools } from "../src/chat.js";
 import type { DashboardDb } from "../src/dashboard.js";
 import { runViews } from "../src/run-views.js";
 import type { Run, RunState, Step } from "../src/db.js";
-import { TRANSCRIPT_END_CHARS } from "../src/transcript-ticks.js";
+import { TRANSCRIPT_END_CHARS } from "../src/transcript.js";
 import { tmpPath } from "./helpers.js";
 
 const SECRET = "ghs_secret-token-value";
@@ -60,6 +60,7 @@ function step(fields: Partial<Step> & Pick<Step, "id" | "run_id" | "state">): St
     try: 1,
     role: null,
     model: "claude-sonnet-5-5",
+    provider: "claude",
     status: "succeeded",
     created_at: at(1),
     started_at: at(1),

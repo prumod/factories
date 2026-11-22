@@ -7,7 +7,6 @@
  */
 import { StepProtocol } from "./components.js";
 import { SANDBOX_HOME } from "./opensandbox.js";
-import { codepointCompare } from "./paths.js";
 
 export const RESULT_FILE = "/workspace/.factory/result.json";
 export const TRANSCRIPT_FILE = "/workspace/.factory/transcript.jsonl";
@@ -50,48 +49,4 @@ export function env(oauthTokenValue: string): Record<string, string> {
 /** The step's prompt (prompts/<step>.tsx) followed by the step protocol: which skill, where inputs and the result go. */
 export function prompt(body: string, skill: string): string {
   return [body.trim(), StepProtocol({ skill })].filter((part) => part !== "").join("\n\n");
-}
-
-/** Python's str.splitlines(). */
-export function splitLines(s: string): string[] {
-  const lines = s.split(/\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/);
-  if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
-  return lines;
-}
-
-type Dict = Record<string, any>;
-
-function events(transcript: string): Dict[] {
-  const out: Dict[] = [];
-  for (const line of splitLines(transcript)) {
-    let ev: unknown;
-    try {
-      ev = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (ev !== null && typeof ev === "object" && !Array.isArray(ev)) out.push(ev as Dict);
-  }
-  return out;
-}
-
-/** Models named in a stream-json transcript (init message and final usage). */
-export function modelsUsed(transcript: string): string[] {
-  const found: string[] = [];
-  for (const ev of events(transcript)) {
-    if (ev.type === "system" && ev.model) found.push(ev.model);
-    if (ev.type === "assistant") {
-      const m = (ev.message || {}).model;
-      if (m) found.push(m);
-    }
-    if (ev.type === "result") found.push(...Object.keys(ev.modelUsage || {}));
-  }
-  return [...new Set(found)].sort(codepointCompare);
-}
-
-/** The final 'result' event of a stream-json transcript, if any. */
-export function finalResult(transcript: string): Dict | null {
-  let last: Dict | null = null;
-  for (const ev of events(transcript)) if (ev.type === "result") last = ev;
-  return last;
 }

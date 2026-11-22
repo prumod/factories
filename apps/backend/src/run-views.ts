@@ -9,13 +9,13 @@ import { join, resolve, sep } from "node:path";
 
 import type { AgentLane, AgentTry, PhaseKind, RunDetail, RunStakeAttachment, RunStateClass, RunSummary, TimelinePhase, TryResult, TryToolCalls, WorkspaceEvent } from "@factory/api";
 
-import { NoAgentError, type Config } from "./config.js";
+import { NoAgentError, type AgentProvider, type Config } from "./config.js";
 import type { Db, Effect, Run, RunState, StakeAttachment, Step } from "./db.js";
 import { PIPELINE, runPhase, TERMINAL, type RunPhase } from "./engine.js";
 import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
 import { redactStakeCheck } from "./stakes.js";
-import { toolCalls as transcriptToolCalls, transcriptEnd } from "./transcript-ticks.js";
+import { readTranscript, toolCalls as transcriptToolCalls, transcriptEnd } from "./transcript.js";
 import { pullRequestOf, pushOf } from "./workspace-effects.js";
 
 const log = getLogger("factory.dashboard");
@@ -198,12 +198,12 @@ export const megabytes = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1
 const toolCallsCache = new Map<string, { key: string; value: TryToolCalls }>();
 const TOOL_CALLS_CACHE_SIZE = 1000;
 
-async function storedToolCalls(file: StoredFile | undefined, limit: number): Promise<TryToolCalls | null> {
+async function storedToolCalls(file: StoredFile | undefined, provider: AgentProvider, limit: number): Promise<TryToolCalls | null> {
   if (!file || file.size > limit) return null;
-  const key = `${file.mtimeMs} ${file.size}`;
+  const key = `${provider} ${file.mtimeMs} ${file.size}`;
   const cached = toolCallsCache.get(file.path);
   if (cached?.key === key) return cached.value;
-  const value = transcriptToolCalls(await readFile(file.path, "utf-8"));
+  const value = transcriptToolCalls(readTranscript(provider, await readFile(file.path, "utf-8")));
   toolCallsCache.delete(file.path);
   toolCallsCache.set(file.path, { key, value });
   if (toolCallsCache.size > TOOL_CALLS_CACHE_SIZE) toolCallsCache.delete(toolCallsCache.keys().next().value!);
@@ -252,7 +252,7 @@ export interface RunViews {
   runs(): Promise<RunSummary[]>;
   /** One run with its timeline; null when there is no such run. */
   run(id: string): Promise<RunDetail | null>;
-  /** How a try's stored transcript ends (transcript-ticks.ts transcriptEnd), redacted; null without a transcript. */
+  /** How a try's stored transcript ends (transcript.ts transcriptEnd), redacted; null without a transcript. */
   transcriptEnd(runId: string, tryId: string): Promise<{ finished: boolean; text: string } | null>;
 }
 
@@ -333,7 +333,7 @@ export function runViews(settings: RunViewSettings, db: Pick<Db, "listRuns" | "g
       const run = await db.getRun(id);
       if (!run) return null;
       const steps = await db.stepsForRun(run.id);
-      const calls = new Map(await Promise.all(steps.map(async (step) => [step.id, await storedToolCalls((await recordedFiles(settings.dataDir, run.id, step)).transcript, limit)] as const)));
+      const calls = new Map(await Promise.all(steps.map(async (step) => [step.id, await storedToolCalls((await recordedFiles(settings.dataDir, run.id, step)).transcript, step.provider, limit)] as const)));
       const toolCalls = (stepId: string) => calls.get(stepId) ?? null;
       return detail(run, await db.states(run.id), steps, await db.effectsForRun(run.id), await db.attachmentsForRun(run.id), { ...disclosure(run.factory), toolCalls });
     },
@@ -343,7 +343,7 @@ export function runViews(settings: RunViewSettings, db: Pick<Db, "listRuns" | "g
       const file = step && (await recordedFiles(settings.dataDir, runId, step)).transcript;
       if (!run || !file) return null;
       // A tail that starts mid-line: transcriptEnd skips the partial first line.
-      const end = transcriptEnd(await tail(file.path, file.size, TRANSCRIPT_TAIL_BYTES));
+      const end = transcriptEnd(readTranscript(step.provider, await tail(file.path, file.size, TRANSCRIPT_TAIL_BYTES)));
       return end && { finished: end.finished, text: disclosure(run.factory).redact(end.text) };
     },
   };

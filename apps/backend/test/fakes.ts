@@ -368,6 +368,7 @@ export class MemDb implements Partial<Db> {
       try: 1,
       role: null,
       model: null,
+      provider: "claude",
       status: "running",
       created_at: new Date(Date.now() + this.steps.size),
       started_at: new Date(),

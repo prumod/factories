@@ -231,7 +231,7 @@ export class Seed {
   private async addTry(id: string, tryNo: number, t: SeedTry): Promise<void> {
     const run = (await this.db.getRun(id))!;
     const role = t.role ?? STATE_AGENT[run.state]?.[1] ?? null;
-    const step = await this.db.createStep(run, role, t.model ?? "e2e-model-small", tryNo);
+    const step = await this.db.createStep(run, role, t.model ?? "e2e-model-small", tryNo, "claude");
     await this.db.updateStep(step.id, {
       status: t.status,
       created_at: t.startedAt,

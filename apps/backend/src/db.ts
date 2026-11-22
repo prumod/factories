@@ -5,7 +5,7 @@ import pg from "pg";
 
 import type { ChatHistoryItem } from "@factory/api";
 
-import type { SchedulerSettings } from "./config.js";
+import type { AgentProvider, SchedulerSettings } from "./config.js";
 import { codepointCompare } from "./paths.js";
 import { attachmentKind, type AttachmentKind, type Grade, type Phase, type Schedule } from "./schedule.js";
 import type { StakeCheck } from "./stakes.js";
@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS steps (
   models_used JSONB NOT NULL DEFAULT '[]',
   transcripts JSONB NOT NULL DEFAULT '[]',
   evidence JSONB NOT NULL DEFAULT '[]',
+  provider TEXT NOT NULL DEFAULT 'claude',
   UNIQUE (run_id, state_seq, try)
 );
 CREATE TABLE IF NOT EXISTS effects (
@@ -72,6 +73,8 @@ CREATE TABLE IF NOT EXISTS effects (
   at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS automation TEXT;
+-- The Agent provider that wrote a step's transcript: it picks how the transcript is read.
+ALTER TABLE steps ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'claude';
 -- The factory (definition name) a run belongs to: one process runs every definition's engine.
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS factory TEXT;
 CREATE INDEX IF NOT EXISTS runs_factory ON runs (factory, arrival_at);
@@ -185,6 +188,7 @@ export interface Step {
   try: number;
   role: string | null;
   model: string | null;
+  provider: AgentProvider;
   status: string;
   created_at: Date;
   started_at: Date | null;
@@ -311,7 +315,7 @@ export interface Db {
   transition(runId: string, state: string, reason?: string | null, attempt?: number | null, fields?: RunFields, fromSeq?: number): Promise<boolean>;
   states(runId: string): Promise<RunState[]>;
   currentStep(run: Pick<Run, "id" | "state_seq">): Promise<Step | null>;
-  createStep(run: Pick<Run, "id" | "state" | "state_seq">, role: string | null, model: string | null, tryNo: number): Promise<Step>;
+  createStep(run: Pick<Run, "id" | "state" | "state_seq">, role: string | null, model: string | null, tryNo: number, provider: AgentProvider): Promise<Step>;
   getStep(stepId: string): Promise<Step | null>;
   updateStep(stepId: string, fields: StepFields): Promise<void>;
   claimStep(stepId: string): Promise<boolean>;
@@ -564,12 +568,12 @@ export class PgDb implements Db {
     return this.one<Step>("SELECT * FROM steps WHERE run_id = $1 AND state_seq = $2 ORDER BY try DESC LIMIT 1", run.id, run.state_seq);
   }
 
-  async createStep(run: Pick<Run, "id" | "state" | "state_seq">, role: string | null, model: string | null, tryNo: number): Promise<Step> {
+  async createStep(run: Pick<Run, "id" | "state" | "state_seq">, role: string | null, model: string | null, tryNo: number, provider: AgentProvider): Promise<Step> {
     const sid = `${run.id}-s${run.state_seq}-t${tryNo}`;
     await this.q(
-      `INSERT INTO steps (id, run_id, state, state_seq, try, role, model, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending') ON CONFLICT DO NOTHING`,
-      sid, run.id, run.state, run.state_seq, tryNo, role, model,
+      `INSERT INTO steps (id, run_id, state, state_seq, try, role, model, provider, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending') ON CONFLICT DO NOTHING`,
+      sid, run.id, run.state, run.state_seq, tryNo, role, model, provider,
     );
     return (await this.getStep(sid))!;
   }
