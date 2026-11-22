@@ -1,3 +1,110 @@
 # factory
 
-Self-hosted software factory: GitHub issues become verified, risk-gated pull requests. See the [issues](https://github.com/prumod/factory/issues).
+Self-hosted software factory: GitHub issues become verified, risk-gated pull requests. It runs on one host under Docker Compose.
+
+## Why use it
+
+- **Isolated agents.** Each agent step runs in a fresh sandbox with deny-by-default network access.
+- **Independent review.** The implementing and reviewing agents must run on different models.
+- **Evidence before a PR.** A red test run or a tamper finding fails verification.
+- **Human escalation.** When fix attempts run out, the factory comments on the issue and sends a Slack notice.
+
+## How it works
+
+A run starts when an issue that carries a factory's routing label is assigned to a login listed in that factory's automation.
+
+```
+RECEIVED → TRIAGE → PLAN → [AWAIT_PLAN_APPROVAL] → IMPLEMENT → VERIFY → [GRADE] → OPEN_PR
+              ↓                                        ↑  fail     ↓
+          NEEDS_INFO                                    └──────────┘ (max_fix_attempts)
+                                                                   → ESCALATED
+```
+
+Triage restates the deliverable on the issue, or asks a question when the issue is unclear. Steps in brackets run only when they apply. After the PR opens, the factory waits for its GitHub Actions runs and sends red CI back to IMPLEMENT.
+
+## Core and definitions
+
+The core in `apps/backend` is generic and holds nothing specific to one organization. Each directory in `definitions/` configures one factory: its target repository, agents, automations, sandbox runners, skills, policies and messages.
+
+| Definition | Target repository | Routing label |
+|---|---|---|
+| `definitions/factory-test/` | prumod/factory-test | `factory:Prumod` |
+| `definitions/cairn/` | prumod/cairn | `factory:Cairn` |
+
+To add a factory, add a definition directory and rebuild. Do not change the core.
+
+## Quick start
+
+You need Docker Engine with Compose 2.17 or later, `gh`, `jq`, Node 22 or later, and Bun.
+
+1. Install dependencies:
+
+   ```sh
+   bun install
+   ```
+
+2. Create the GitHub App:
+
+   ```sh
+   scripts/setup.sh github-app create --public-url https://<dashboard hostname>
+   ```
+
+3. Install the App on the target repository, then connect its key:
+
+   ```sh
+   scripts/setup.sh github-app --key deploy/github-app/private-key.pem
+   ```
+
+4. Create a Claude token and write `deploy/.env`:
+
+   ```sh
+   claude setup-token
+   scripts/setup.sh env
+   ```
+
+5. Create the routing labels and pull the container images:
+
+   ```sh
+   scripts/setup.sh prepare
+   ```
+
+6. Confirm that setup is complete. The command prints anything still missing and the next action:
+
+   ```sh
+   scripts/setup.sh doctor
+   ```
+
+7. Start the stack:
+
+   ```sh
+   bun run server
+   ```
+
+To start a run, open an issue on a target repository, add its routing label, then assign it to a login listed in the definition's `automations/issue-assigned/automation.md`. Add the label first: assigning before labelling does not start a run.
+
+See [Running the factory](docs/running.md) for manual setup, the dashboard, staging and security.
+
+## Development
+
+```sh
+bun install    # Install dependencies and the pre-push hook
+bun run check  # Build, typecheck, test, and validate definitions and the core
+bun run ci     # Run check and the dashboard E2E tests, as CI does
+```
+
+## Documentation
+
+| Read | When you need to |
+|---|---|
+| [Running the factory](docs/running.md) | Set up, operate or troubleshoot a deployment |
+| [Layout](docs/layout.md) | Change definition files, templates or the core |
+| [Testing](docs/testing.md) | Add or run tests |
+| [Coding standards](CODING_STANDARDS.md) | Write code for this repository |
+| [Glossary](GLOSSARY.md) | Check a domain term |
+| [Packages](packages/README.md) | Add or import a shared package |
+| [Agent guidance](AGENTS.md) | Work on this repository as a coding agent |
+| [Issues](https://github.com/prumod/factory/issues) | Find or file work |
+
+## License
+
+This is a private repository and no project license has been granted. Third-party notices are in [`LICENSES/`](LICENSES/).
