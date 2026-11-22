@@ -7,6 +7,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { afterAll } from "vitest";
 
 import type { GitHubApi, Params } from "../src/adapters/github.js";
 import { markerKey } from "../src/adapters/intake.js";
@@ -18,8 +19,18 @@ import { attachmentKind, type Schedule } from "../src/schedule.js";
 
 type Dict = Record<string, any>;
 
+const tmpDirs: string[] = [];
+
+// Runs once the test file that imported this module has finished (it was registered first, so it runs last).
+afterAll(() => {
+  for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+/** A fresh temp directory, removed when the test file ends. */
 export function tmp(prefix = "factory-test-"): string {
-  return mkdtempSync(join(tmpdir(), prefix));
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tmpDirs.push(dir);
+  return dir;
 }
 
 export function sh(cwd: string, cmd: string, env: NodeJS.ProcessEnv = {}): string {
