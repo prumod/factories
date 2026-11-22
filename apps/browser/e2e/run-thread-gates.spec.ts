@@ -174,15 +174,122 @@ test("a stale action is refused and changes nothing; a thread acts only on its o
   await seed.move(asking, "TRIAGE", "answered elsewhere");
   const stale = await page.request.post(actionUrl(askingThread, asking, "answer"), { data: { answer: "late" } });
   expect(stale.status()).toBe(409);
-  expect((await page.request.post(actionUrl(askingThread, asking, "request-changes"), { data: { feedback: "late" } })).status()).toBe(409);
+  expect((await page.request.post(actionUrl(askingThread, asking, "request-changes"), { data: { stateSeq: 1, feedback: "late" } })).status()).toBe(409);
   expect(await stateOf(page, asking)).toBe("TRIAGE");
   expect(await seed.ticketComments(asking)).toEqual([]);
 
   // Another run's id through this thread is refused, and that run is untouched.
-  const foreign = await page.request.post(actionUrl(askingThread, planning, "request-changes"), { data: { feedback: "not yours" } });
+  const foreign = await page.request.post(actionUrl(askingThread, planning, "request-changes"), { data: { stateSeq: 1, feedback: "not yours" } });
   expect(foreign.status()).toBe(404);
   expect(await stateOf(page, planning)).toBe("AWAIT_PLAN_APPROVAL");
   expect(await seed.ticketComments(planning)).toEqual([]);
   // A feedback body without feedback is refused before the engine.
   expect((await page.request.post(actionUrl(askingThread, asking, "request-changes"), { data: {} })).status()).toBe(400);
+});
+
+/** The run's current `stateSeq`, as the dashboard API serves it. */
+const seqOf = async (page: Page, id: string) => ((await (await page.request.get(`/api/dashboard/runs/${id}`)).json()) as { stateSeq: number }).stateSeq;
+
+/** Another tab asks for changes, and the planner's next plan reaches the gate: the run is at a new gate. */
+async function revise(page: Page, id: string, summary: string) {
+  const response = await page.request.post(`/api/dashboard/runs/${id}/request-changes`, { data: { stateSeq: await seqOf(page, id), feedback: "from another tab" } });
+  expect(response.status()).toBe(200);
+  await seed.setPlan(id, plan(summary));
+  await seed.move(id, "AWAIT_PLAN_APPROVAL", "high risk plan");
+}
+
+/** Keeps the page showing the thread it already has: a tab that has not read the run's newer plan yet. */
+async function freezeThread(page: Page, threadId: string) {
+  await page.route(`**/api/dashboard/factories/${FACTORY_NAME}/threads/${threadId}`, (route) => route.abort());
+}
+
+test("a tab that still shows plan 1 cannot approve plan 2: it is refused, and plan 2 still waits", async ({ page }) => {
+  const id = await seed.add(planRun(507, "Stale approve"));
+  const threadId = await openThread(page, id);
+  const review = gate(page, "Review the plan");
+  await expect(page.getByRole("region", { name: "Prompt" })).toContainText("First plan");
+  await freezeThread(page, threadId);
+  await revise(page, id, "Second plan the operator never saw");
+
+  await review.getByRole("button", { name: "Approve" }).click();
+
+  await expect(review.getByRole("alert")).toContainText("plan changed");
+  expect(await stateOf(page, id)).toBe("AWAIT_PLAN_APPROVAL");
+  // Once the tab reads the run again it shows plan 2, and Approve then decides plan 2.
+  await page.unroute(`**/api/dashboard/factories/${FACTORY_NAME}/threads/${threadId}`);
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Prompt" })).toContainText("Second plan the operator never saw");
+  await gate(page, "Review the plan").getByRole("button", { name: "Approve" }).click();
+  await expect(milestones(page).last()).toHaveText(/AWAIT_PLAN_APPROVAL → IMPLEMENT/, { timeout: 15_000 });
+});
+
+test("feedback typed about plan 1 does not send plan 2 back: it is refused and not stored", async ({ page }) => {
+  const id = await seed.add(planRun(508, "Stale feedback"));
+  const threadId = await openThread(page, id);
+  const review = gate(page, "Review the plan");
+  await review.getByRole("textbox", { name: "Reply" }).fill("about the first plan");
+  await freezeThread(page, threadId);
+  await revise(page, id, "Second plan");
+
+  await review.getByRole("button", { name: "Request changes" }).click();
+
+  await expect(review.getByRole("alert")).toContainText("plan changed");
+  expect(await stateOf(page, id)).toBe("AWAIT_PLAN_APPROVAL");
+  expect((await seed.ticketComments(id)).map((c) => c.body)).toEqual(["from another tab"]);
+});
+
+test("the plan's decisions carry the gate they are about: a request without it is refused", async ({ page }) => {
+  const id = await seed.add(planRun(509, "No gate named"));
+  const threadId = await openThread(page, id);
+  expect((await page.request.post(actionUrl(threadId, id, "approve"), { data: {} })).status()).toBe(400);
+  expect((await page.request.post(`/api/dashboard/runs/${id}/approve`, { data: {} })).status()).toBe(400);
+  expect((await page.request.post(actionUrl(threadId, id, "request-changes"), { data: { feedback: "x" } })).status()).toBe(400);
+  expect(await stateOf(page, id)).toBe("AWAIT_PLAN_APPROVAL");
+  // A newer gate than the one named is refused on the global route too.
+  await revise(page, id, "Second plan");
+  expect((await page.request.post(`/api/dashboard/runs/${id}/approve`, { data: { stateSeq: 1 } })).status()).toBe(409);
+  expect(await stateOf(page, id)).toBe("AWAIT_PLAN_APPROVAL");
+});
+
+test("Approve is off while a reply is typed, so approving never drops the reply", async ({ page }) => {
+  const id = await seed.add(planRun(510, "Typed then approve"));
+  await openThread(page, id);
+  const review = gate(page, "Review the plan");
+  await expect(review.getByRole("button", { name: "Approve" })).toBeEnabled();
+
+  await review.getByRole("textbox", { name: "Reply" }).fill("do not touch the billing table");
+  await expect(review.getByRole("button", { name: "Approve" })).toBeDisabled();
+  await expect(review.getByRole("button", { name: "Request changes" })).toBeEnabled();
+
+  await review.getByRole("textbox", { name: "Reply" }).fill("");
+  await expect(review.getByRole("button", { name: "Approve" })).toBeEnabled();
+});
+
+test("a gate that comes back after a revised plan is a new set of controls, even when the page never saw the run leave the gate", async ({ page }) => {
+  const id = await seed.add(planRun(511, "Fresh controls"));
+  const threadId = await openThread(page, id);
+  // The page reads the thread again only once the revised plan is already at the gate.
+  let hold = false;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(`**/api/dashboard/factories/${FACTORY_NAME}/threads/${threadId}`, async (route) => {
+    if (hold) await held;
+    await route.continue();
+  });
+  const first = gate(page, "Review the plan");
+  await first.getByRole("textbox", { name: "Reply" }).fill("split the migration");
+  hold = true;
+  await first.getByRole("button", { name: "Request changes" }).click();
+  await expect.poll(() => stateOf(page, id)).toBe("PLAN");
+  await seed.setPlan(id, plan("Second plan"));
+  await seed.move(id, "AWAIT_PLAN_APPROVAL", "high risk plan");
+  release();
+
+  await expect(page.getByRole("region", { name: "Prompt" })).toContainText("Second plan", { timeout: 30_000 });
+  const again = gate(page, "Review the plan");
+  await expect(again.getByRole("textbox", { name: "Reply" })).toHaveValue("");
+  await expect(again.getByRole("textbox", { name: "Reply" })).toBeEnabled();
+  await expect(again.getByRole("button", { name: "Approve" })).toBeEnabled();
+  await again.getByRole("button", { name: "Approve" }).click();
+  await expect(milestones(page).last()).toHaveText(/AWAIT_PLAN_APPROVAL → IMPLEMENT/, { timeout: 15_000 });
 });

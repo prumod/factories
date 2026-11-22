@@ -273,6 +273,8 @@ export const ChatHistoryContext = createContext<ChatHistoryAdapter | null>(null)
 export interface KeptCard {
   /** The operator's edit of the action's text. */
   edit?: string;
+  /** The run's `stateSeq` the card first showed: Approve and Request changes decide that gate's plan, and no newer one. */
+  stateSeq?: number;
   /** The operator pressed a button in a tab that was behind: nothing ran, and the card asks again. */
   recheck?: boolean;
   /** The factory's response to a decision, for the card to give its call once it is back. */

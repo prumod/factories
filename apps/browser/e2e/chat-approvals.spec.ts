@@ -102,3 +102,20 @@ test("a reply the chat could not save says so under it", async ({ page }) => {
   await expect(card(page, "Approve the plan")).toBeVisible();
   await expect(page.getByRole("alert").filter({ hasText: "could not save this reply" })).toBeVisible();
 });
+
+test("a card opened for one plan cannot approve a newer plan of the run: the factory refuses, and the run still waits", async ({ page }) => {
+  const id = await seed.add({ number: 9, title: "Add a retry", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  await openChat(page);
+  await ask(page, "Approve the plan");
+  const approval = card(page, "Approve the plan");
+  await expect(approval.getByRole("button", { name: "Approve" })).toBeEnabled();
+
+  // The run goes back to the planner and returns to the gate with a new plan, while the card waits.
+  await seed.move(id, "PLAN", "the operator asked for changes to the plan");
+  await seed.move(id, "AWAIT_PLAN_APPROVAL", "high risk plan");
+  await approval.getByRole("button", { name: "Approve" }).click();
+
+  await expect(page.getByRole("region", { name: "The factory refused to approve the plan" })).toContainText("plan changed");
+  const run = (await (await page.request.get(`/api/dashboard/runs/${id}`)).json()) as { state: string };
+  expect(run.state).toBe("AWAIT_PLAN_APPROVAL");
+});

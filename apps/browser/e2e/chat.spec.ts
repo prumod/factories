@@ -64,6 +64,12 @@ test("asking what needs me lists the waiting runs, with a link to each run's pag
   await expect(reply.getByRole("link", { name: /Bump the linter/ })).toHaveCount(0);
   await expect(reply.getByText("waits in AWAIT_PLAN_APPROVAL: approve or request-changes it.")).toBeVisible();
 
+  // The row says what the operator could do, each action as a word of its own.
+  await reply.getByRole("button", { name: /runs/i }).first().click();
+  const row = reply.getByRole("listitem").filter({ hasText: "Add a health check" }).first();
+  await expect(row).toContainText("to approve or request-changes");
+  await expect(row).not.toContainText("approverequest-changes");
+
   // The link opens the run.
   await reply.getByRole("link", { name: "#7 Add a health check" }).last().click();
   await expect(page).toHaveURL(`/runs/${plan}`);

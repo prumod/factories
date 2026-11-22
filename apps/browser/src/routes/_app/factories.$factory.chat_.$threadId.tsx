@@ -123,7 +123,7 @@ function RunThreadPage() {
                 ? {
                     closed: "This run is waiting at a gate.",
                     // Keyed by the run's moves: a gate that comes back after a revised plan gets new controls.
-                    gate: <RunThreadGate key={`${thread.run.state}:${thread.milestones.length}`} target={{ factory, threadId: thread.id, runId: thread.runId, state: thread.run.state as GateState }} />,
+                    gate: <RunThreadGate key={thread.run.stateSeq} target={{ factory, threadId: thread.id, runId: thread.runId, stateSeq: thread.run.stateSeq, state: thread.run.state as GateState }} />,
                   }
                 : {}),
             }}

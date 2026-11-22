@@ -18,6 +18,8 @@ export interface GateTarget {
   factory: string;
   threadId: string;
   runId: string;
+  /** The run's `stateSeq` as the thread showed it: Approve and Request changes decide the plan of this gate, and no newer one. */
+  stateSeq: number;
   /** The gate the run is at. */
   state: "NEEDS_INFO" | "AWAIT_PLAN_APPROVAL";
 }
@@ -27,11 +29,11 @@ type Action = "answer" | "approve" | "request-changes";
 const REGIONS = { NEEDS_INFO: "Answer the run's questions", AWAIT_PLAN_APPROVAL: "Review the plan" } as const;
 
 /**
- * Mount it with a key that changes whenever the run moves (the thread's state and milestone count): a
+ * Mount it with a key that changes whenever the run moves (its `stateSeq`): a
  * gate that comes back after a revised plan is then a new set of controls, not the submitted one.
  */
 export function RunThreadGate({ target }: { target: GateTarget }) {
-  const { factory, threadId, runId, state } = target;
+  const { factory, threadId, runId, stateSeq, state } = target;
   const queryClient = useQueryClient();
   const [text, setText] = useState("");
   const [sending, setSending] = useState<Action | null>(null);
@@ -46,7 +48,7 @@ export function RunThreadGate({ target }: { target: GateTarget }) {
     setSending(action);
     setError(null);
     try {
-      const body = action === "answer" ? { answer: text } : action === "request-changes" ? { feedback: text } : {};
+      const body = action === "answer" ? { answer: text } : action === "request-changes" ? { stateSeq, feedback: text } : { stateSeq };
       const response = await runAction(runId, action, body, { factory, threadId });
       if (!response.ok) {
         // The run is not at this gate any more (or the request was refused): show why, and read the run again.
@@ -89,7 +91,8 @@ export function RunThreadGate({ target }: { target: GateTarget }) {
               {sending === "request-changes" && <LoaderCircle aria-hidden className="size-3.5 animate-spin" />}
               Request changes
             </Button>
-            <Button data-variant="solid" disabled={busy} onClick={() => void submit("approve")} className="h-8 px-3.5">
+            {/* Approve sends no text: a reply left in the box would be lost, so it is sent back or cleared first. */}
+            <Button data-variant="solid" disabled={busy || !empty} title={empty ? undefined : "Clear the reply to approve, or send it with Request changes"} onClick={() => void submit("approve")} className="h-8 px-3.5">
               {sending === "approve" && <LoaderCircle aria-hidden className="size-3.5 animate-spin" />}
               Approve
             </Button>
