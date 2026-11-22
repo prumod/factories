@@ -110,7 +110,7 @@ export function onPostgres(w: World, db: PgDb, dir: string): Staked {
     },
     step: async (id, tryNo = 1) => {
       const r = (await db.getRun(id))!;
-      return db.createStep(r, config.STATE_AGENT[r.state]?.[1] ?? null, "m", tryNo);
+      return db.createStep(r, config.STATE_AGENT[r.state]?.[1] ?? null, "m", tryNo, "claude");
     },
     fixAttemptAfterCi: async (id) => {
       await db.transition(id, "IMPLEMENT", "fix attempt 1: CI failed", 2, { fix_attempts: 1, feedback: { source: "ci", checks: [] } });

@@ -4,6 +4,14 @@ An automated software factory: agents take issues on a target repository and del
 
 ## Language
 
+**Agent provider**:
+The tool that runs an agent for a step, such as Claude or `agy`. Each one writes its Transcript in its own line format.
+_Avoid_: Provider (alone), runner, backend
+
+**Transcript**:
+The record an Agent provider keeps of one step run, stored as one file of lines. A resumed step appends each session's output to the same file.
+_Avoid_: Log, session file
+
 **Rule**:
 A pattern to follow or a constraint to respect in agent work. A rule says nothing about how long it applies.
 _Avoid_: Imposition, enforcement

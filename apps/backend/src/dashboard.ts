@@ -29,6 +29,7 @@ import { getLogger } from "./log.js";
 import { codepointCompare, repoRoot } from "./paths.js";
 import { Redactor } from "./redact.js";
 import { megabytes, recordedFiles, runViews, summary, ticketOf, tryResult, TRANSCRIPT_LIMIT_BYTES, type StoredFile } from "./run-views.js";
+import { readTranscript } from "./transcript.js";
 import { sameSecret } from "./secrets-compare.js";
 import { redactStakeCheck, summarizeStakes } from "./stakes.js";
 
@@ -448,7 +449,10 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
       }
     }
     const read = async (file: StoredFile | undefined) => (file ? readFile(file.path, "utf-8") : null);
-    return c.json({ transcript: await read(files.transcript), stderr: await read(files.stderr) } satisfies TryTranscript);
+    const transcript = await read(files.transcript);
+    // The events come from the text this response carries: the stored, already-redacted file.
+    const { events, lineCount } = transcript === null ? { events: [], lineCount: 0 } : readTranscript(step.provider, transcript);
+    return c.json({ transcript, stderr: await read(files.stderr), events, lineCount } satisfies TryTranscript);
   });
 
   // Operator actions: the chat's approval cards call them once the operator clicks Approve.

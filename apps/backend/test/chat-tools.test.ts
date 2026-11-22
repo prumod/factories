@@ -13,7 +13,7 @@ import { READ_TOOL_CALL_NAMES, readTools } from "../src/chat.js";
 import type { DashboardDb } from "../src/dashboard.js";
 import { runViews } from "../src/run-views.js";
 import type { Run, RunState, Step } from "../src/db.js";
-import { TRANSCRIPT_END_CHARS } from "../src/transcript-ticks.js";
+import { TRANSCRIPT_END_CHARS } from "../src/transcript.js";
 import { tmpPath } from "./helpers.js";
 
 const SECRET = "ghs_secret-token-value";
@@ -60,6 +60,7 @@ function step(fields: Partial<Step> & Pick<Step, "id" | "run_id" | "state">): St
     try: 1,
     role: null,
     model: "claude-sonnet-5-5",
+    provider: "claude",
     status: "succeeded",
     created_at: at(1),
     started_at: at(1),
@@ -313,6 +314,12 @@ describe("why_escalated", () => {
     const problem = await crashedTry([said(`${"y".repeat(50_000)} the last words`)]);
     expect(problem.transcriptEnd.text.length).toBeLessThanOrEqual(TRANSCRIPT_END_CHARS);
     expect(problem.transcriptEnd.text).toMatch(/the last words$/);
+  });
+
+  test("each text block of a turn is bounded on its own, so a long block does not crowd out the one before it", async () => {
+    const [first, second] = ["A".repeat(900), "B".repeat(900)];
+    const problem = await crashedTry([{ type: "assistant", message: { id: "turn-1", content: [{ type: "text", text: first }, { type: "text", text: second }] } }]);
+    expect(problem.transcriptEnd).toEqual({ finished: false, text: `${first}\n${second}` });
   });
 
   test("a transcript with nothing the agent said or did has no end to show", async () => {

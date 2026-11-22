@@ -15,7 +15,7 @@ import { createContext, Fragment, useContext, useLayoutEffect, useRef, useState,
 import { Chevron } from "@/components/chevron";
 import { phaseLook, TRY_RESULTS, type PhaseLook } from "@/components/run/phases";
 import { RUN_STATE_CLASSES } from "@/components/run-state";
-import { duration, startTime } from "@/lib/format";
+import { duration, startTime, subagentName } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** Width of the label column. */
@@ -221,8 +221,6 @@ function subagentSpans(t: AgentTry, now: number): SubagentSpan[] {
     return { run, tryId: t.id, from: new Date(from).toISOString(), to: new Date(to).toISOString(), lastLine: run.endLine ?? calls.lines - 1 };
   });
 }
-
-const subagentName = (run: SubagentRun) => `${run.type} subagent${run.description ? `: ${run.description}` : ""}`;
 
 function SubagentLanes({ lane, onSelect }: { lane: AgentLane; onSelect: (id: string) => void }) {
   const { now } = useTimeline();

@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { load, SCHEDULER_DEFAULTS, type SchedulerSettings } from "../src/config.js";
 import { snapshotDefinition } from "../src/dashboard-definition.js";
 import { dashboardFromDeployment, safeNext, serveDashboard, SESSION_TTL_S, type DashboardSettings } from "../src/dashboard.js";
-import type { Run, StakeAttachment, StakeGradeEntry, StakeScheduleRow, Step } from "../src/db.js";
+import type { Run, RunState, StakeAttachment, StakeGradeEntry, StakeScheduleRow, Step } from "../src/db.js";
 import { Redactor } from "../src/redact.js";
 import { stakeContentHash, type Stake } from "../src/stakes.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
@@ -21,7 +21,7 @@ import type { HttpFake } from "./httpfake.js";
 
 const APP = { clientId: "Iv23client", clientSecret: "client-secret-value" };
 const SESSION_SECRET = "session-secret-0123456789abcdef0123456789";
-const TRANSCRIPT_LIMIT = 1024;
+const TRANSCRIPT_LIMIT = 4096;
 
 let github: HttpFake;
 let server: Server;
@@ -31,6 +31,7 @@ let dataDir: string;
 /** What the dashboard's database holds: one run, its steps/attachments, and stake schedules/history. */
 let stored: {
   run: Run | null;
+  states: RunState[];
   steps: Step[];
   attachments: StakeAttachment[];
   schedules: StakeScheduleRow[];
@@ -51,6 +52,7 @@ beforeEach(async () => {
   writeFileSync(join(staticDir, "_shell.html"), "<!doctype html><title>shell</title>");
   stored = {
     run: null,
+    states: [],
     steps: [],
     attachments: [],
     schedules: [],
@@ -95,7 +97,7 @@ beforeEach(async () => {
   const db = {
     listRuns: async () => [],
     getRun: async (id: string) => (stored.run?.id === id ? stored.run : null),
-    states: async () => [],
+    states: async () => stored.states,
     stepsForRun: async (id: string) => stored.steps.filter((s) => s.run_id === id),
     effectsForRun: async () => [],
     recentSteps: async () => [],
@@ -301,7 +303,7 @@ describe("a try's transcript", () => {
     const session = await runWithStep([join(dir(), "step-1-implementer.jsonl"), join(dir(), "step-1-implementer.stderr.txt")]);
     const r = await get("/api/dashboard/runs/run-1/tries/step-1/transcript", session);
     expect(r.status).toBe(200);
-    expect(await r.json()).toEqual({ transcript: lines, stderr: "boom\n" });
+    expect(await r.json()).toMatchObject({ transcript: lines, stderr: "boom\n", lineCount: 2 });
     expect((await get("/api/dashboard/runs/run-1/tries/step-2/transcript", session)).status).toBe(404);
     expect((await get("/api/dashboard/runs/run-2/tries/step-1/transcript", session)).status).toBe(404);
   });
@@ -330,7 +332,7 @@ describe("a try's transcript", () => {
     symlinkSync(outside, join(dir(), "step-1-implementer.jsonl"));
     const session = await runWithStep([join(dir(), "step-1-implementer.jsonl")]);
     const r = await get("/api/dashboard/runs/run-1/tries/step-1/transcript", session);
-    expect(await r.json()).toEqual({ transcript: null, stderr: null });
+    expect(await r.json()).toEqual({ transcript: null, stderr: null, events: [], lineCount: 0 });
   });
 
   test("serves no recorded path outside the run's transcripts directory", async () => {
@@ -341,7 +343,219 @@ describe("a try's transcript", () => {
     writeFileSync(otherRun, "other run\n");
     const session = await runWithStep([outside, otherRun, join(dir(), "..", "..", "..", "secret.jsonl")]);
     const r = await get("/api/dashboard/runs/run-1/tries/step-1/transcript", session);
-    expect(await r.json()).toEqual({ transcript: null, stderr: null });
+    expect(await r.json()).toEqual({ transcript: null, stderr: null, events: [], lineCount: 0 });
+  });
+});
+
+describe("the run detail's tool calls", () => {
+  const at = (minute: number) => new Date(Date.UTC(2026, 10, 19, 10, minute));
+  const jsonl = (lines: unknown[]) => lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n") + "\n";
+
+  /** A run with one IMPLEMENT try that stored `transcript`; returns the signed-in session cookie. */
+  async function seedTry(transcript: string, provider?: Step["provider"]): Promise<string> {
+    const dir = join(dataDir, "runs", "run-1", "transcripts");
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, "step-1-implementer.jsonl");
+    writeFileSync(path, transcript);
+    stored.run = {
+      id: "run-1",
+      factory: "f",
+      issue_ref: "acme/app#7",
+      ticket: { repo: "acme/app", number: 7, title: "Export", url: "https://github.com/acme/app/issues/7" },
+      state: "IMPLEMENT",
+      state_entered_at: at(0),
+      fix_attempts: 0,
+      branch: null,
+      pr: null,
+      created_at: at(0),
+      updated_at: at(0),
+    } as unknown as Run;
+    stored.states = [{ state: "IMPLEMENT", at: at(0), reason: "plan ready", attempt: 1 }];
+    // A step from before the provider column has none.
+    stored.steps = [{ id: "step-1", run_id: "run-1", state: "IMPLEMENT", try: 1, role: "implementer", model: "m", ...(provider ? { provider } : {}), status: "succeeded", created_at: at(0), started_at: at(0), finished_at: at(1), outcome: null, error: null, transcripts: [path] } as Step];
+    const { callback } = await signIn("ada");
+    return cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
+  }
+
+  /** The tool calls the try's run detail reports. */
+  async function toolCallsOf(transcript: string, provider?: Step["provider"]) {
+    const session = await seedTry(transcript, provider);
+    const detail = (await (await get("/api/dashboard/runs/run-1", session)).json()) as any;
+    return detail.phases[0].agents[0].tries[0].toolCalls;
+  }
+
+  /** The try's transcript response. */
+  async function responseOf(transcript: string, provider?: Step["provider"]) {
+    const session = await seedTry(transcript, provider);
+    const r = await get("/api/dashboard/runs/run-1/tries/step-1/transcript", session);
+    expect(r.status).toBe(200);
+    return (await r.json()) as any;
+  }
+
+  const claudeCall = (id: string, name: string, input: unknown, parent?: string) => ({ type: "assistant", parent_tool_use_id: parent ?? null, message: { content: [{ type: "tool_use", id, name, input }] } });
+  const claudeResult = (id: string, fields: object = {}, output?: unknown) => ({ type: "user", ...(output ? { tool_use_result: output } : {}), message: { content: [{ type: "tool_result", tool_use_id: id, content: "out", ...fields }] } });
+  const CLAUDE = [
+    { type: "system", subtype: "init", model: "claude-opus-5-5" },
+    claudeCall("t1", "Edit", { file_path: "/workspace/repo/src/export.ts" }),
+    claudeResult("t1"),
+    claudeCall("t2", "Task", { subagent_type: "Explore", description: "Find the exporter" }),
+    claudeCall("t3", "Bash", { command: "npm test" }, "t2"),
+    claudeResult("t3", { is_error: true }),
+    claudeResult("t2", {}, { totalDurationMs: 4000 }),
+    { type: "result", subtype: "success", result: "done" },
+  ];
+  const CLAUDE_TICKS = {
+    lines: 8,
+    calls: [
+      { label: "Edit: src/export.ts", line: 1, failed: false },
+      { label: "Task: Find the exporter", line: 3, failed: false },
+    ],
+    subagents: [{ id: "t2", type: "Explore", description: "Find the exporter", line: 3, endLine: 6, durationMs: 4000, failed: false, calls: [{ label: "Bash: npm test", line: 4, failed: true }] }],
+  };
+
+  const update = (step_index: number, state: string, step_type: string, fields: object = {}, conversation_id = "main") => ({ event: "step_update", conversation_id, step_update: { conversation_id, step_index, state, step_type, ...fields } });
+  const bash = { name: "run_command", parameters: { command: "npm test" } };
+  const grep = { name: "grep_search", parameters: { pattern: "export" } };
+  const worker = { subagents: [{ type_name: "researcher", role: "research", initial_prompt: "Find the exporter\nand report back", conversation_id: "child" }] };
+  const AGY = jsonl([
+    { event: "init", conversation_id: "main", init: { model: "gemini-4-neon-medium" } },
+    update(0, "ACTIVE", "agent_response", { text_delta: "Running the tests." }),
+    update(1, "ACTIVE", "tool", { tool_name: "run_command", tool_info: bash }),
+    update(1, "ERROR", "tool", { tool_name: "run_command", duration_seconds: 1.5, tool_info: { ...bash, output: "1 failing", error: { type: "exit", message: "exit 1" } } }),
+    update(2, "ACTIVE", "subagent", { subagent_info: worker }),
+    update(0, "DONE", "tool", { tool_name: "grep_search", tool_info: { ...grep, output: "src/export.ts" } }, "child"),
+    update(2, "DONE", "subagent", { duration_seconds: 4, subagent_info: worker }),
+    { event: "result", conversation_id: "main", result: { status: "SUCCESS", response: "done" } },
+  ]);
+
+  test("a Claude transcript gives its ticks and subagents", async () => {
+    expect(await toolCallsOf(jsonl(CLAUDE), "claude")).toEqual(CLAUDE_TICKS);
+  });
+
+  test("a step with no stored provider reads as Claude", async () => {
+    expect(await toolCallsOf(jsonl(CLAUDE))).toEqual(CLAUDE_TICKS);
+  });
+
+  test("a raw U+2028 inside a JSON string does not move a tick", async () => {
+    const withSeparator = CLAUDE.map((l, i) => (i === 2 ? claudeResult("t1", { content: "before after" }) : l));
+    const text = jsonl(withSeparator);
+    expect(text).toContain(" ");
+    expect(await toolCallsOf(text, "claude")).toEqual(CLAUDE_TICKS);
+  });
+
+  test("an agy transcript gives its ticks and subagents", async () => {
+    expect(await toolCallsOf(AGY, "agy")).toEqual({
+      lines: 8,
+      calls: [
+        { label: "run_command: npm test", line: 2, failed: true },
+        { label: "subagent: Find the exporter", line: 4, failed: false },
+      ],
+      subagents: [{ id: expect.any(String), type: "researcher", description: "Find the exporter", line: 4, endLine: 6, durationMs: 4000, failed: false, calls: [{ label: "grep_search: export", line: 5, failed: false }] }],
+    });
+  });
+
+  test("an agy subagent's own result line is its activity: one call, and no finish for the agent", async () => {
+    const transcript = jsonl([
+      { event: "init", conversation_id: "main", init: { model: "gemini-4-neon-medium" } },
+      update(0, "ACTIVE", "subagent", { subagent_info: worker }),
+      { event: "init", conversation_id: "child", init: { model: "gemini-4-neon-medium" } },
+      update(0, "DONE", "tool", { tool_name: "grep_search", tool_info: { ...grep, output: "src/export.ts" } }, "child"),
+      { event: "result", conversation_id: "child", result: { status: "SUCCESS", response: "found it" } },
+      update(0, "DONE", "subagent", { duration_seconds: 4, subagent_info: worker }),
+      { event: "result", conversation_id: "main", result: { status: "SUCCESS", response: "done" } },
+    ]);
+    expect(await toolCallsOf(transcript, "agy")).toEqual({
+      lines: 7,
+      calls: [{ label: "subagent: Find the exporter", line: 1, failed: false }],
+      subagents: [{ id: expect.any(String), type: "researcher", description: "Find the exporter", line: 1, endLine: 5, durationMs: 4000, failed: false, calls: [{ label: "grep_search: export", line: 3, failed: false }] }],
+    });
+    const { events } = await responseOf(transcript, "agy");
+    expect(events).toMatchObject([
+      { kind: "tool", name: "subagent", activity: [{ kind: "tool", name: "grep_search" }, { kind: "finish", text: "found it", line: 4 }] },
+      { kind: "finish", text: "done", line: 6 },
+    ]);
+  });
+
+  test.each(["codex", "constructor"])("a step with the unknown stored provider %s still reads as Claude", async (provider) => {
+    expect(await toolCallsOf(jsonl(CLAUDE), provider as Step["provider"])).toEqual(CLAUDE_TICKS);
+  });
+
+  const CLAUDE_EVENTS = jsonl([
+    { type: "system", subtype: "init", model: "m" },
+    { type: "assistant", message: { id: "turn-1", content: [{ type: "text", text: "First." }] } },
+    { type: "assistant", message: { id: "turn-1", content: [{ type: "text", text: "Second." }] } },
+    { ...claudeCall("t1", "Edit", { file_path: "/workspace/repo/src/export.ts" }), timestamp: "2026-11-19T10:00:00.000Z" },
+    { ...claudeResult("t1"), timestamp: "2026-11-19T10:00:12.000Z" },
+    claudeCall("t2", "Task", { subagent_type: "Explore", description: "Find the exporter" }),
+    claudeCall("t3", "Bash", { command: "npm test" }, "t2"),
+    claudeResult("t3", { is_error: true }),
+    claudeResult("t2", {}, { totalDurationMs: 4000 }),
+    { type: "result", num_turns: 3, duration_ms: 9000, total_cost_usd: 0.5, result: "done" },
+  ]);
+  const CLAUDE_RESPONSE = {
+    transcript: CLAUDE_EVENTS,
+    lineCount: 10,
+    events: [
+      { kind: "message", text: "First.\n\nSecond.", line: 1 },
+      { kind: "tool", id: "t1", name: "Edit", summary: "src/export.ts", path: "src/export.ts", durationMs: 12000, line: 3, subagent: null, result: { isError: false, line: 4 } },
+      {
+        kind: "tool",
+        id: "t2",
+        name: "Task",
+        summary: "Find the exporter",
+        durationMs: 4000,
+        subagent: { type: "Explore", description: "Find the exporter" },
+        activity: [{ kind: "tool", id: "t3", name: "Bash", summary: "npm test", result: { isError: true, line: 7 } }],
+      },
+      { kind: "finish", subtype: null, isError: false, turns: 3, durationMs: 9000, costUsd: 0.5, line: 9 },
+    ],
+  };
+
+  test("the transcript response carries a Claude transcript's raw text and its events", async () => {
+    expect(await responseOf(CLAUDE_EVENTS, "claude")).toMatchObject(CLAUDE_RESPONSE);
+  });
+
+  test("the transcript response reads a step with no stored provider as Claude", async () => {
+    expect(await responseOf(CLAUDE_EVENTS)).toMatchObject(CLAUDE_RESPONSE);
+  });
+
+  test("the transcript response carries an agy transcript's events", async () => {
+    expect(await responseOf(AGY, "agy")).toMatchObject({
+      transcript: AGY,
+      lineCount: 8,
+      events: [
+        { kind: "message", text: "Running the tests.", line: 1 },
+        { kind: "tool", name: "run_command", summary: "npm test", durationMs: 1500, line: 2, result: { isError: true, line: 3 } },
+        { kind: "tool", name: "subagent", subagent: { type: "researcher", description: "Find the exporter" }, durationMs: 4000, activity: [{ kind: "tool", name: "grep_search", summary: "export", line: 5 }] },
+        { kind: "finish", subtype: "SUCCESS", isError: false, line: 7 },
+      ],
+    });
+  });
+
+  test("a raw U+2028 inside a JSON string leaves the response's line count equal to the ticks' and the raw view's", async () => {
+    const text = jsonl(CLAUDE.map((l, i) => (i === 2 ? claudeResult("t1", { content: "before after" }) : l)));
+    expect(text).toContain(" ");
+    const response = await responseOf(text, "claude");
+    expect(response.lineCount).toBe(8);
+    expect(response.transcript.split("\n").length - 1).toBe(8);
+    expect(response.events[0]).toMatchObject({ kind: "tool", result: { text: "before after", line: 2 } });
+    expect((await toolCallsOf(text, "claude")).lines).toBe(8);
+  });
+
+  test.each([
+    ["claude", (text: string) => [{ type: "assistant", message: { content: [{ type: "text", text }] } }, { type: "result", subtype: "success", result: text }]],
+    ["agy", (text: string) => [{ event: "init", init: { model: "m" } }, { event: "result", result: { status: "SUCCESS", response: text } }]],
+  ] as const)("a %s transcript of several sessions has a finish event for every result line", async (provider, session) => {
+    const response = await responseOf(jsonl([...session("one"), ...session("two"), ...session("three")]), provider);
+    expect(response.events.filter((e: { kind: string }) => e.kind === "finish").map((e: { line: number }) => e.line)).toEqual([1, 3, 5]);
+  });
+
+  test("the size limit applies to the stored file, not to the response with its events", async () => {
+    const transcript = jsonl([claudeCall("t1", "Bash", { command: "x".repeat(TRANSCRIPT_LIMIT - 400) }), claudeResult("t1")]);
+    expect(Buffer.byteLength(transcript)).toBeLessThanOrEqual(TRANSCRIPT_LIMIT);
+    const response = await responseOf(transcript, "claude");
+    expect(JSON.stringify(response).length).toBeGreaterThan(TRANSCRIPT_LIMIT);
+    expect(response.events).toHaveLength(1);
   });
 });
 

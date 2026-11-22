@@ -321,13 +321,27 @@ describe("store", () => {
     expect((await db.openRuns(F)).map((r) => r.id)).toEqual(["b", "a", "d"]);
   });
 
+  dbTest("a step records its Agent provider; a row from before the column reads as Claude", async () => {
+    const { db, url } = await freshDb();
+    const run = (await db.createRun("r", F, makeTicket(), "v", "x"))!;
+    expect(await db.createStep(run, "triage", "m", 1, "agy")).toMatchObject({ provider: "agy" });
+    const client = new pg.Client({ connectionString: url });
+    await client.connect();
+    try {
+      await client.query("INSERT INTO steps (id, run_id, state, state_seq, try, status) VALUES ('old', 'r', 'TRIAGE', 9, 1, 'succeeded')");
+    } finally {
+      await client.end();
+    }
+    expect(await db.getStep("old")).toMatchObject({ provider: "claude" });
+  });
+
   dbTest("steps: one per (seq, try), claimed once, JSONB lists stay lists", async () => {
     const { db } = await freshDb();
     const run = (await db.createRun("r", F, makeTicket(), "v", "x"))!;
-    const s = await db.createStep(run, "triage", "m", 1);
+    const s = await db.createStep(run, "triage", "m", 1, "claude");
     expect(s).toMatchObject({ id: "r-s1-t1", state: "RECEIVED", state_seq: 1, try: 1, status: "pending", models_used: [] });
-    expect(await db.createStep(run, "other", null, 1)).toMatchObject({ role: "triage" }); // ON CONFLICT DO NOTHING
-    await db.createStep(run, "triage", "m", 2);
+    expect(await db.createStep(run, "other", null, 1, "claude")).toMatchObject({ role: "triage" }); // ON CONFLICT DO NOTHING
+    await db.createStep(run, "triage", "m", 2, "claude");
     expect((await db.currentStep(run))!.id).toBe("r-s1-t2");
     expect(await db.claimStep("r-s1-t2")).toBe(true);
     expect(await db.claimStep("r-s1-t2")).toBe(false);
@@ -585,7 +599,7 @@ describe("engine on Postgres", () => {
     expect((await db.openRuns(F)).map((r) => r.id)).toEqual(["mine"]);
     expect((await db.openRuns("other-factory")).map((r) => r.id)).toEqual(["theirs"]);
     const theirs = (await db.getRun("theirs"))!;
-    const step = await db.createStep(theirs, "triage", "m", 1);
+    const step = await db.createStep(theirs, "triage", "m", 1, "claude");
     await db.claimStep(step.id);
     expect(await db.runningSteps(F)).toEqual([]);
     expect((await db.runningSteps("other-factory")).map((s) => s.id)).toEqual([step.id]);

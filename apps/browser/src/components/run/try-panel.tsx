@@ -102,9 +102,9 @@ function TranscriptTab({ runId, selected }: { runId: string; selected: SelectedT
   const stderr = query.data?.stderr;
   return (
     <div className="space-y-4">
-      {query.normalised ? (
+      {query.data && query.data.lineCount > 0 ? (
         <Suspense fallback={<p className="py-6 text-center text-sm text-muted-foreground">Loading the transcript…</p>}>
-          <TranscriptEvents events={query.normalised.events} />
+          <TranscriptEvents events={query.data.events} />
         </Suspense>
       ) : (
         <TranscriptState query={query} ended={selected.try.endedAt !== null} />
@@ -121,7 +121,7 @@ function TranscriptTab({ runId, selected }: { runId: string; selected: SelectedT
 
 function RawTab({ runId, selected }: { runId: string; selected: SelectedTry }) {
   const query = useTranscript(runId, selected.try);
-  return query.data?.transcript && query.normalised ? <RawLines text={query.data.transcript} /> : <TranscriptState query={query} ended={selected.try.endedAt !== null} />;
+  return query.data?.transcript && query.data.lineCount > 0 ? <RawLines text={query.data.transcript} /> : <TranscriptState query={query} ended={selected.try.endedAt !== null} />;
 }
 
 export function TryPanel({ runId, selected, now, onClose }: { runId: string; selected: SelectedTry; now: number; onClose: () => void }) {

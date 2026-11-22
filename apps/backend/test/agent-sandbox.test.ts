@@ -20,6 +20,28 @@ describe("Claude result handling", () => {
     expect(w.sb.deleted).toEqual(["sb-1"]); // the sandbox goes even when the step fails
   });
 
+  test("a raw U+2028 inside the final result's text does not lose the result", async () => {
+    const w = await world();
+    w.sb.agent = (call) => {
+      writeIn(call.root, "workspace/.factory/transcript.jsonl", JSON.stringify({ type: "result", subtype: "error_during_execution", result: "first second" }) + "\n");
+      return 1;
+    };
+    await expect(doTriage(w.ctx, w.run, stepFor(w))).rejects.toThrow("error_during_execution first second;");
+  });
+
+  test("records each model once, sorted by code point, skipping lines that are not messages", async () => {
+    const w = await world();
+    w.sb.agent = (call) => {
+      const lines = ["[1,2]", "null", "not json", { type: "system", model: "b" }, { type: "system", model: "" }, { type: "assistant", message: null }, { type: "assistant", message: { model: "B" } }, { type: "result", modelUsage: null }, { type: "result", modelUsage: { b: {}, a: {} } }];
+      writeIn(call.root, "workspace/.factory/transcript.jsonl", lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n") + "\n");
+      writeIn(call.root, "workspace/.factory/result.json", JSON.stringify(TRIAGE_OK));
+      return 0;
+    };
+    const step = stepFor(w);
+    await doTriage(w.ctx, w.run, step);
+    expect(w.mem.steps.get(step.id)!.models_used).toEqual(["B", "a", "b"]);
+  });
+
   test("a result that is not JSON or does not match its schema fails the step", async () => {
     const w = await world();
     w.sb.agent = (call) => writeIn(call.root, "workspace/.factory/result.json", "{nope");

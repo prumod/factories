@@ -402,9 +402,10 @@ export class Engine<C extends Ctx = Ctx> {
     if (step === null) {
       const agent = STATE_AGENT[run.state];
       if (agent) {
-        step = await this.db.createStep(run, agent[1], this.ctx.cfg.agentForState(run.state).model, 1);
+        const { model, provider } = this.ctx.cfg.agentForState(run.state);
+        step = await this.db.createStep(run, agent[1], model, 1, provider);
       } else {
-        step = await this.db.createStep(run, null, null, 1);
+        step = await this.db.createStep(run, null, null, 1, "claude");
       }
     }
     const st = step.status;
@@ -425,7 +426,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   async retry(run: Run, step: Step, count: boolean): Promise<void> {
-    const fresh = await this.db.createStep(run, step.role, step.model, step.try + 1);
+    const fresh = await this.db.createStep(run, step.role, step.model, step.try + 1, step.provider);
     log.info(`run ${run.id}: ${run.state} step retry ${fresh.id} (${count ? "counted" : "after interruption"})`);
     await this.start(fresh);
   }

@@ -30,32 +30,6 @@ describe("agy runner", () => {
     expect(e.CI).toBe("1");
   });
 
-  it("extracts modelsUsed and finalResult from agy stream-json transcripts", () => {
-    const transcript = [
-      JSON.stringify({ event: "init", init: { model: "gemini-4-neon-medium" } }),
-      "not json at all",
-      JSON.stringify({ event: "step_update", step_update: { step_type: "agent_response", text_delta: "done" } }),
-      JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "Wrote result.json" } }),
-    ].join("\n");
-
-    expect(agy.modelsUsed(transcript)).toEqual(["gemini-4-neon-medium"]);
-    expect(agy.finalResult(transcript)).toEqual({
-      subtype: "SUCCESS",
-      result: "Wrote result.json",
-    });
-  });
-
-  it("extracts error text when agy result has no response", () => {
-    const transcript = JSON.stringify({
-      event: "result",
-      result: { status: "ERROR", response: "", error: "quota exceeded" },
-    });
-    expect(agy.finalResult(transcript)).toEqual({
-      subtype: "ERROR",
-      result: "quota exceeded",
-    });
-  });
-
   describe("StepSandbox integration", () => {
     const savedAuth = process.env.FACTORY_AGY_AUTH_FILE;
     afterEach(() => {
@@ -106,6 +80,43 @@ describe("agy runner", () => {
       } finally {
         foreman.provider = prevProvider;
         foreman.model = prevModel;
+      }
+    });
+
+    it("stores the provider that ran the step", async () => {
+      const authFile = join(tmp("agy-auth-"), "antigravity-oauth-token");
+      writeFileSync(authFile, JSON.stringify({ token: "fake-token" }));
+      process.env.FACTORY_AGY_AUTH_FILE = authFile;
+      const w = await world("TRIAGE");
+      const foreman = w.ctx.cfg.agentForState("TRIAGE");
+      const prevProvider = foreman.provider;
+      foreman.provider = "agy";
+      try {
+        w.sb.agent = (call) => writeIn(call.root, "workspace/.factory/result.json", JSON.stringify(TRIAGE_OK));
+        const step = stepFor(w);
+        await doTriage(w.ctx, w.run, step);
+        expect(w.mem.steps.get(step.id)!.provider).toBe("agy");
+      } finally {
+        foreman.provider = prevProvider;
+      }
+    });
+
+    it("reports agy's error text when the step writes no result file", async () => {
+      const authFile = join(tmp("agy-auth-"), "antigravity-oauth-token");
+      writeFileSync(authFile, JSON.stringify({ token: "fake-token" }));
+      process.env.FACTORY_AGY_AUTH_FILE = authFile;
+      const w = await world("TRIAGE");
+      const foreman = w.ctx.cfg.agentForState("TRIAGE");
+      const prevProvider = foreman.provider;
+      foreman.provider = "agy";
+      try {
+        w.sb.agent = (call) => {
+          writeIn(call.root, "workspace/.factory/transcript.jsonl", JSON.stringify({ event: "result", result: { status: "ERROR", response: "", error: "quota exceeded" } }) + "\n");
+          return 3;
+        };
+        await expect(doTriage(w.ctx, w.run, stepFor(w))).rejects.toThrow("no result file (agy exit 3; ERROR quota exceeded;");
+      } finally {
+        foreman.provider = prevProvider;
       }
     });
 

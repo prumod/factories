@@ -337,7 +337,7 @@ describe("drive_step", () => {
     const updates: [string, Dict][] = [];
     const db: Partial<Db> = {
       currentStep: async () => ({ id: "s1", try: 1, role: "triage", model: "m", state_seq: 2, ...step }) as Step,
-      createStep: async (_r, role, model, tryNo) => ({ id: `s${tryNo}`, try: tryNo, role, model, status: "pending" }) as Step,
+      createStep: async (_r, role, model, tryNo, provider) => ({ id: `s${tryNo}`, try: tryNo, role, model, provider, status: "pending" }) as Step,
       stepsForRun: async () => steps as Step[],
       updateStep: async (id, f) => void updates.push([id, f]),
     };
