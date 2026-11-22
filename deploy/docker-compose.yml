@@ -20,7 +20,6 @@ services:
   # One-shot: generates internal secrets into the secrets volume, fixes volume ownership and
   # copies the agent tools bundle. Idempotent.
   init:
-    build: *agent-build
     image: ${FACTORY_IMAGE:-factory:local}
     user: "0:0"
     entrypoint: ["/app/deploy/init.sh"]
