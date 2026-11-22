@@ -171,9 +171,9 @@ describe("list_runs", () => {
   test("what needs me: questions to answer, plans to approve, and escalations no newer run of the issue replaced", async () => {
     const { runs: listed } = await call("list_runs", { needs_me: true });
     expect(listed.map((r: any) => [r.id, r.needs])).toEqual([
-      ["r-stuck", "retry"],
-      ["r-plan", "approve"],
-      ["r-question", "answer"],
+      ["r-stuck", ["retry"]],
+      ["r-plan", ["approve", "request-changes"]],
+      ["r-question", ["answer"]],
     ]);
     expect(listed.every((r: any) => r.page === `/runs/${r.id}`)).toBe(true);
   });

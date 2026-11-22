@@ -22,6 +22,7 @@ export const READ_TOOL_PREFIX = `mcp__${READ_TOOL_SERVER}__`;
 export const ACTION_STATES = {
   answer: ["NEEDS_INFO"],
   approve: ["AWAIT_PLAN_APPROVAL"],
+  "request-changes": ["AWAIT_PLAN_APPROVAL"],
   retry: ["ESCALATED", "REJECTED"],
 };
 
@@ -43,6 +44,10 @@ export const ACTION_TOOLS = {
   approve_run: {
     action: "approve",
     parameters: { type: "object", properties: { run_id: { type: "string" } }, required: ["run_id"] },
+  },
+  request_changes_run: {
+    action: "request-changes",
+    parameters: { type: "object", properties: { run_id: { type: "string" }, feedback: { type: "string" } }, required: ["run_id", "feedback"] },
   },
   retry_run: {
     action: "retry",

@@ -24,8 +24,10 @@ const isEmpty = (s: AssistantState) => s.thread.messages.length === 0 && !s.thre
 export interface RunThreadView {
   /** The issue the run works on: the welcome names it. */
   issue: number;
-  /** Why no message may be sent now; the composer is replaced by this. */
+  /** Why no message may be sent to the Foreman now; the composer is replaced by this. */
   closed?: string;
+  /** What resolves the gate that closed the composer, shown under the notice. */
+  gate?: ReactNode;
   /** The run's milestones in the API's order, drawn between the messages. */
   milestones: readonly RunMilestone[];
   renderMilestones: (milestones: readonly RunMilestone[]) => ReactNode;
@@ -54,7 +56,14 @@ export function Thread({ factories, runThread }: { factories: readonly string[];
           </AuiIf>
           <ThreadPrimitive.ViewportFooter className="sticky bottom-0 mt-auto flex flex-col gap-2 bg-background pb-5">
             <ScrollToBottom />
-            {runThread?.closed ? <p role="status" className="rounded-lg border bg-card px-3.5 py-3 text-sm text-muted-foreground">{runThread.closed}</p> : <Composer />}
+            {runThread?.closed ? (
+              <>
+                <p role="status" className="rounded-lg border bg-card px-3.5 py-3 text-sm text-muted-foreground">{runThread.closed}</p>
+                {runThread.gate}
+              </>
+            ) : (
+              <Composer />
+            )}
           </ThreadPrimitive.ViewportFooter>
         </div>
       </ThreadPrimitive.Viewport>

@@ -222,6 +222,16 @@ export class Seed {
     await this.db.transition(id, state, reason);
   }
 
+  /** The comments of the run's ticket as the run stores them: the operator's answers and feedback are in here. */
+  async ticketComments(id: string): Promise<{ author: string; body: string; from_factory: boolean }[]> {
+    return ((await this.db.getRun(id))!.ticket.comments ?? []) as { author: string; body: string; from_factory: boolean }[];
+  }
+
+  /** What the planner does when it writes a new plan: the run's plan is replaced. */
+  async setPlan(id: string, plan: Record<string, unknown>): Promise<void> {
+    await this.db.updateRun(id, { plan });
+  }
+
   /** The bodies of the comments the factory posted on the issue, in order (the E2E server's GitHub keeps them). */
   async issueComments(issue: number): Promise<string[]> {
     const rows = await this.db.q<{ value: { body: string } }>("SELECT value FROM effects WHERE run_id = $1 AND kind = 'e2e-issue-comment' ORDER BY at, key", `issue#${issue}`);

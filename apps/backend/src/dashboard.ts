@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import type { AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, AutomationList, AutomationSummary, CurrentUser, DeletedStakeHistory, FactoryList, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, TryTranscript } from "@factory/api";
+import type { AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, AutomationList, AutomationSummary, CurrentUser, DeletedStakeHistory, FactoryList, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, TryTranscript } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -466,6 +466,11 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
       const answer = ((await jsonBody(c)) as Partial<AnswerRunRequest> | null)?.answer;
       if (typeof answer !== "string") return badRequest(c, "the body must be {\"answer\": string}");
       return act(c, () => actions.answerRun(id, answer));
+    },
+    "request-changes": async (c, id) => {
+      const feedback = ((await jsonBody(c)) as Partial<RequestChangesRunRequest> | null)?.feedback;
+      if (typeof feedback !== "string") return badRequest(c, "the body must be {\"feedback\": string}");
+      return act(c, () => actions.requestChangesRun(id, feedback));
     },
     retry: async (c, id) => {
       // The note is optional: no body is no note.

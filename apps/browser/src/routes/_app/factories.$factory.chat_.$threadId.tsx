@@ -8,10 +8,13 @@ import { useCallback, useState } from "react";
 import { ChatConversation } from "@/components/assistant-ui/conversation";
 import { PageHeader } from "@/components/page-header";
 import { RunStateBadge } from "@/components/run-state";
+import { RunThreadGate } from "@/components/run-thread-gate";
 import { RunThreadPromptCard } from "@/components/run-thread-prompt";
 import { api, NotFound } from "@/lib/api";
 import { startTime } from "@/lib/format";
 import { runPage } from "@/lib/paths";
+
+type GateState = Parameters<typeof RunThreadGate>[0]["target"]["state"];
 
 export const Route = createFileRoute("/_app/factories/$factory/chat_/$threadId")({ component: RunThreadPage });
 
@@ -110,7 +113,20 @@ function RunThreadPage() {
           <ChatConversation
             threadId={thread.id}
             factories={factories}
-            runThread={{ factory, runId: thread.runId, issue: thread.run.issue.number, milestones: thread.milestones, renderMilestones, ...(RUN_THREAD_GATES.includes(thread.run.state) ? { closed: "This run is waiting at a gate." } : {}) }}
+            runThread={{
+              factory,
+              runId: thread.runId,
+              issue: thread.run.issue.number,
+              milestones: thread.milestones,
+              renderMilestones,
+              ...(RUN_THREAD_GATES.includes(thread.run.state)
+                ? {
+                    closed: "This run is waiting at a gate.",
+                    // Keyed by the run's moves: a gate that comes back after a revised plan gets new controls.
+                    gate: <RunThreadGate key={`${thread.run.state}:${thread.milestones.length}`} target={{ factory, threadId: thread.id, runId: thread.runId, state: thread.run.state as GateState }} />,
+                  }
+                : {}),
+            }}
           />
         </div>
       )}

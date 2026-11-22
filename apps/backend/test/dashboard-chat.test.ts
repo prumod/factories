@@ -154,6 +154,7 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
   const actions: RunActions = {
     answerRun: (id, answer) => reply("answer", id, answer),
     approveRun: (id) => reply("approve", id),
+    requestChangesRun: (id, feedback) => reply("request-changes", id, feedback),
     retryRun: (id, note) => reply("retry", id, note),
   };
   const db = {
@@ -256,6 +257,17 @@ describe("operator actions", () => {
     expect(calls).toEqual([]);
   });
 
+  test("requesting changes passes the operator's feedback to the engine, and refuses a body without it", async () => {
+    engineReply = run({ state: "PLAN" });
+    const cookie = await signIn();
+    const r = await post("/api/dashboard/runs/run-1/request-changes", { feedback: "Split the migration." }, cookie);
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as RunActionResult).run).toMatchObject({ id: "run-1", state: "PLAN" });
+    for (const body of [{}, { feedback: 42 }, "Split the migration."]) expect((await post("/api/dashboard/runs/run-1/request-changes", body, cookie)).status).toBe(400);
+    expect((await post("/api/dashboard/runs/run-1/request-changes", { feedback: "x" })).status).toBe(401);
+    expect(calls).toEqual([["request-changes", "run-1", "Split the migration."]]);
+  });
+
   test("retrying passes the optional note to the engine and returns the new run", async () => {
     engineReply = run({ id: "run-2", state: "RECEIVED" });
     const cookie = await signIn();
@@ -313,6 +325,7 @@ describe("cross-site requests", () => {
     "/api/dashboard/runs/run-1/approve",
     "/api/dashboard/runs/run-1/answer",
     "/api/dashboard/runs/run-1/retry",
+    "/api/dashboard/runs/run-1/request-changes",
     "/api/dashboard/chat/history/thread-1",
     "/api/dashboard/chat/agent/factory/run",
   ])("a cross-origin form POST to %s is refused and nothing runs", async (path) => {

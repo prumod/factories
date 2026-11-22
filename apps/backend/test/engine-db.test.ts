@@ -763,7 +763,7 @@ describe("a Run Thread that cannot be created", () => {
   });
 });
 
-describe("operator actions: answer, approve, retry", () => {
+describe("operator actions: answer, approve, request changes, retry", () => {
   /** A run of a new ticket, put in `state` as the engine would leave it. */
   async function seed(db: PgDb, w: World, state: string, over: Partial<Ticket> = {}): Promise<Run> {
     const t = w.open(makeTicket(over));
@@ -823,6 +823,71 @@ describe("operator actions: answer, approve, retry", () => {
     expect([last!.state, last!.attempt]).toEqual(["IMPLEMENT", 1]);
     expect([last!.state, last!.attempt]).toEqual([lastViaComment!.state, lastViaComment!.attempt]);
     expect(last!.reason).toBe("plan approved by the operator");
+  });
+
+  dbTest("request changes sends an AWAIT_PLAN_APPROVAL run back to PLAN with the redacted feedback as the operator's comment on its ticket", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const run = await seed(db, w, "AWAIT_PLAN_APPROVAL");
+
+    const { run: back } = await eng.requestChangesRun(run.id, "split the migration, and use tok-secret for the API");
+
+    expect(back).toMatchObject({ id: run.id, state: "PLAN" });
+    expect((await db.states(run.id)).at(-1)).toMatchObject({ state: "PLAN", reason: "the operator asked for changes to the plan" });
+    const stored = (await db.getRun(run.id))!.ticket.comments as TicketComment[];
+    expect(stored).toEqual([expect.objectContaining({ author: "operator", from_factory: false, body: "split the migration, and use [REDACTED] for the API" })]);
+    expect(JSON.stringify(await db.getRun(run.id))).not.toContain("tok-secret");
+    // The planner's ticket carries it as a person's words.
+    const seen = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, back)).comments as TicketComment[];
+    expect(seen.filter((c) => c.body.includes("split the migration"))).toHaveLength(1);
+  });
+
+  dbTest("request changes is refused outside AWAIT_PLAN_APPROVAL, without feedback, and when repeated", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const waiting = await seed(db, w, "AWAIT_PLAN_APPROVAL");
+    const asking = await seed(db, w, "NEEDS_INFO", { number: 8 });
+
+    await expect(eng.requestChangesRun(asking.id, "no")).rejects.toMatchObject({ kind: "wrong_state" });
+    await expect(eng.requestChangesRun(waiting.id, "  ")).rejects.toMatchObject({ kind: "invalid" });
+    expect((await db.getRun(waiting.id))!.state).toBe("AWAIT_PLAN_APPROVAL");
+    await eng.requestChangesRun(waiting.id, "again please");
+    await expect(eng.requestChangesRun(waiting.id, "again please")).rejects.toMatchObject({ kind: "wrong_state" });
+    await expect(eng.approveRun(waiting.id)).rejects.toMatchObject({ kind: "wrong_state" });
+    expect(((await db.getRun(waiting.id))!.ticket.comments as TicketComment[]).filter((c) => c.body === "again please")).toHaveLength(1);
+    expect(await stateNamesOf(db, waiting.id)).toEqual(["RECEIVED", "AWAIT_PLAN_APPROVAL", "PLAN"]);
+  });
+
+  dbTest("a revised plan that still needs approval returns to the gate in the same thread, with its own approval comment and the new plan", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const ctx = w.ctx(db);
+    ctx.cfg.raw.plan_approval = { required_for_risk: ["high"] };
+    const eng = new Engine(ctx);
+    const t = w.open(makeTicket());
+    w.plan("TRIAGE", { decision: "accept", summary: "ok", deliverable: "D", verification: "V" });
+    w.plan("PLAN", { summary: "first", steps: ["a"], files: ["f"], risk: "high" }, { summary: "second", steps: ["a", "b"], files: ["f"], risk: "high" });
+    const first = await runUntil(eng, w, db, t.ref, "AWAIT_PLAN_APPROVAL");
+    const thread = (await db.runThreadOfRun(F, first.id))!;
+
+    await eng.requestChangesRun(first.id, "also cover b");
+    const second = await runUntil(eng, w, db, t.ref, "AWAIT_PLAN_APPROVAL");
+
+    expect(second.id).toBe(first.id);
+    expect(second.plan).toMatchObject({ summary: "second" });
+    expect(second.state_seq).toBeGreaterThan(first.state_seq);
+    expect(second.waiting_since!.getTime()).toBeGreaterThanOrEqual(first.waiting_since!.getTime());
+    expect((await db.runThreadOfRun(F, first.id))!.id).toBe(thread.id);
+    expect(await db.runThreads(F)).toHaveLength(1);
+    // The second gate posts its own approval request: the first one's key does not suppress it.
+    const approvals = [...w.comments.keys()].filter((k) => k.startsWith(`${first.id}:approval:`));
+    expect(approvals).toHaveLength(2);
+    expect(await stateNames(db, first.id)).toEqual(["RECEIVED", "TRIAGE", "PLAN", "AWAIT_PLAN_APPROVAL", "PLAN", "AWAIT_PLAN_APPROVAL"]);
+    // The second gate takes the operator's approval.
+    await eng.approveRun(second.id);
+    expect((await db.getRun(second.id))!.state).toBe("IMPLEMENT");
   });
 
   dbTest.each(["ESCALATED", "REJECTED"])("retry starts a new run for the issue of a %s run, as unassigning and reassigning does", async (state) => {

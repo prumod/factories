@@ -49,15 +49,16 @@ const runPageUrl = (id: string) => `/runs/${id}`;
  * ACTION_STATES), except REJECTED. The engine accepts a retry there (the operator may overrule a
  * triage rejection), but a REJECTED run waits for nobody: it is a decision, not a stop.
  */
-const NEEDS: Record<string, RunAction> = Object.fromEntries(
-  (Object.keys(ACTION_STATES) as RunAction[]).flatMap((action) => ACTION_STATES[action].filter((state) => state !== "REJECTED").map((state) => [state, action])),
-);
+const NEEDS: Record<string, RunAction[]> = {};
+for (const action of Object.keys(ACTION_STATES) as RunAction[]) {
+  for (const state of ACTION_STATES[action].filter((s) => s !== "REJECTED")) (NEEDS[state] ??= []).push(action);
+}
 
 /**
  * What list_runs answers: every run, newest first, or with `needsMe` only the latest run of each
- * issue that waits for the operator. `needs` names what the operator would do, on the latest runs.
+ * issue that waits for the operator. `needs` lists what the operator could do, on the latest runs.
  */
-export function listRuns(runs: RunSummary[], needsMe: boolean): (RunSummary & { page: string; needs?: RunAction })[] {
+export function listRuns(runs: RunSummary[], needsMe: boolean): (RunSummary & { page: string; needs?: RunAction[] })[] {
   const seen = new Set<string>();
   const latest = runs.filter((r) => !seen.has(r.issue.ref) && seen.add(r.issue.ref));
   const listed = needsMe ? latest.filter((r) => NEEDS[r.state]) : runs;
@@ -157,7 +158,7 @@ export function readTools(views: RunViews): McpSdkServerConfigWithInstance {
         "List the runs of every factory (each names its `factory`), newest first, each with its dashboard page. With factory, only that factory's runs. " +
           "With needs_me, only the runs that wait for the operator: " +
           "NEEDS_INFO (questions to answer), AWAIT_PLAN_APPROVAL (a plan to approve) and ESCALATED (to retry; only when no newer run of the issue replaced it). " +
-          "`needs` names what the operator would do.",
+          "`needs` lists what the operator could do: for a plan, approve or request-changes.",
         { needs_me: z.boolean().optional().describe("Only the runs that wait for the operator."), factory: FACTORY },
         async ({ needs_me, factory }) => json({ runs: listRuns((await views.runs()).filter((r) => factory === undefined || r.factory === factory), needs_me === true) }),
         readOnly,

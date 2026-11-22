@@ -444,6 +444,11 @@ export interface AnswerRunRequest {
   answer: string;
 }
 
+/** The body of POST /api/dashboard/runs/:id/request-changes: what the operator wants changed in the plan of an AWAIT_PLAN_APPROVAL run. */
+export interface RequestChangesRunRequest {
+  feedback: string;
+}
+
 /** The body of POST /api/dashboard/runs/:id/retry: an optional note for the agents of the new run. */
 export interface RetryRunRequest {
   note?: string;

@@ -1,5 +1,5 @@
 /**
- * The chat's action tools: answer_run, approve_run and retry_run. The model calls them; nothing runs
+ * The chat's action tools: answer_run, approve_run, request_changes_run and retry_run. The model calls them; nothing runs
  * until the operator decides on the card each call renders. The card says exactly what the action
  * will do; Approve runs it through the dashboard API (POST /api/dashboard/runs/:id/<action>), and
  * the outcome, a refusal or the operator's Reject goes back to the model as the call's result.
@@ -16,7 +16,7 @@ import { Link } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";
 import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
 import { Textarea } from "@ui-sdk/react/textarea";
-import { Ban, CircleCheck, ClipboardCheck, LoaderCircle, MessageSquareReply, OctagonX, RotateCcw, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Ban, CircleCheck, ClipboardCheck, ClipboardPen, LoaderCircle, MessageSquareReply, OctagonX, RotateCcw, TriangleAlert, type LucideIcon } from "lucide-react";
 import { useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { RunStateBadge } from "@/components/run-state";
@@ -36,7 +36,7 @@ interface ActionView {
    * The operator's words the action carries, which they may edit before approving: the action's
    * body field of the same name. An optional one is sent only when it is not blank.
    */
-  text?: { arg: "answer" | "note"; label: string; description: (issue: string) => string; required: boolean };
+  text?: { arg: "answer" | "feedback" | "note"; label: string; description: (issue: string) => string; required: boolean };
   /** The card's line once done. */
   doneTitle: string;
   /** The action in a phrase: "approve the plan". */
@@ -62,6 +62,14 @@ const VIEWS: Record<ActionToolName, ActionView> = {
     ),
     doneTitle: "Plan approved",
     verb: "approve the plan",
+  },
+  request_changes_run: {
+    title: "Request changes to the plan",
+    icon: ClipboardPen,
+    effect: (issue) => <>Sends the plan back to PLAN with your feedback, which the planner reads. A revised plan that still needs approval returns to this gate. The feedback is kept on the run, not posted on {issue}.</>,
+    text: { arg: "feedback", label: "Feedback", description: () => "What the new plan should change.", required: true },
+    doneTitle: "Changes requested",
+    verb: "request changes to the plan",
   },
   retry_run: {
     title: "Retry the run",
@@ -378,5 +386,6 @@ function actionTool(name: ActionToolName) {
 export const runActions = defineToolkit({
   answer_run: actionTool("answer_run"),
   approve_run: actionTool("approve_run"),
+  request_changes_run: actionTool("request_changes_run"),
   retry_run: actionTool("retry_run"),
 });

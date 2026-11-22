@@ -8,12 +8,12 @@ export declare const READ_TOOL_NAMES: readonly ReadToolName[];
 export declare const READ_TOOL_PREFIX: "mcp__factory__";
 
 /** An operator action on a run: POST /api/dashboard/runs/:id/<action>. */
-export type RunAction = "answer" | "approve" | "retry";
+export type RunAction = "answer" | "approve" | "request-changes" | "retry";
 /** The states each action accepts a run in. */
 export declare const ACTION_STATES: { readonly [A in RunAction]: readonly string[] };
 export declare const RUN_THREAD_FACTORY_HEADER: "X-Run-Thread-Factory";
 export declare const RUN_THREAD_GATES: readonly string[];
-export type ActionToolName = "answer_run" | "approve_run" | "retry_run";
+export type ActionToolName = "answer_run" | "approve_run" | "request_changes_run" | "retry_run";
 
 /** An action tool's parameters as JSON Schema: an object of string properties. */
 export interface ActionToolParameters {
@@ -25,6 +25,7 @@ export interface ActionToolParameters {
 export declare const ACTION_TOOLS: {
   readonly answer_run: { readonly action: "answer"; readonly parameters: ActionToolParameters };
   readonly approve_run: { readonly action: "approve"; readonly parameters: ActionToolParameters };
+  readonly request_changes_run: { readonly action: "request-changes"; readonly parameters: ActionToolParameters };
   readonly retry_run: { readonly action: "retry"; readonly parameters: ActionToolParameters };
 };
 
@@ -33,6 +34,8 @@ export interface ActionToolArgs {
   run_id: string;
   /** answer_run: the answer to the run's questions. */
   answer?: string;
+  /** request_changes_run: what the operator wants changed in the plan. */
+  feedback?: string;
   /** retry_run: an optional note for the new run's agents. */
   note?: string;
 }

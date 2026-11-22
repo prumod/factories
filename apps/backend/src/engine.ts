@@ -110,7 +110,7 @@ function digest(text: string): string {
 }
 
 /** The operator actions an engine offers (the dashboard and its chat call them). */
-export type RunActions = Pick<Engine, "answerRun" | "approveRun" | "retryRun">;
+export type RunActions = Pick<Engine, "answerRun" | "approveRun" | "requestChangesRun" | "retryRun">;
 
 /**
  * The operator actions of every factory's engine: each goes to the engine of the run's factory, which
@@ -128,6 +128,7 @@ export function routeRunActions<C extends Ctx>(engines: readonly Engine<C>[]): R
   return {
     answerRun: async (runId, answer) => (await engineOf(runId)).answerRun(runId, answer),
     approveRun: async (runId) => (await engineOf(runId)).approveRun(runId),
+    requestChangesRun: async (runId, feedback) => (await engineOf(runId)).requestChangesRun(runId, feedback),
     retryRun: async (runId, note) => (await engineOf(runId)).retryRun(runId, note),
   };
 }
@@ -359,6 +360,20 @@ export class Engine<C extends Ctx = Ctx> {
   async approveRun(runId: string): Promise<RunActionOutcome> {
     const run = await this.loadRunInState(runId, "approve");
     return { run: await this.moveForOperator(run, "approve", "IMPLEMENT", "plan approved by the operator", 1) };
+  }
+
+  /**
+   * Send the plan of an AWAIT_PLAN_APPROVAL run back to PLAN with the operator's feedback. The
+   * redacted feedback goes into the run's ticket as the operator's comment, which the planner reads
+   * in ticket.json; the plan that follows returns to the gate when it still needs approval.
+   */
+  async requestChangesRun(runId: string, feedback: string): Promise<RunActionOutcome> {
+    const run = await this.loadRunInState(runId, "request-changes");
+    if (feedback.trim() === "") throw new RunActionError("invalid", "the feedback is empty");
+    const text = this.ctx.redactor.text(feedback);
+    const key = `${run.id}:request-changes:${run.state_seq}:${digest(text)}`;
+    const comments = [...(run.ticket.comments ?? []), operatorComment(key, text, now())];
+    return { run: await this.moveForOperator(run, "request-changes", "PLAN", "the operator asked for changes to the plan", null, { ticket: { ...run.ticket, comments } as Dict }) };
   }
 
   // ---- transitions ----

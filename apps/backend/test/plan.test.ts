@@ -26,3 +26,29 @@ describe("PLAN", () => {
     expect(w.agentCalls[0]!.command).toContain(`--model ${CFG.agentForState("PLAN").model}`);
   });
 });
+
+describe("PLAN after the operator asked for changes", () => {
+  const feedback = "split the migration into its own step";
+  const asked = { id: "run-1:request-changes:5:abc", author: "operator", body: feedback, created_at: "2026-11-22T10:00:00.000Z", from_factory: false };
+
+  test("the planner's input ticket.json carries the operator's feedback, and what the planner is given says to act on it", async () => {
+    const w = await world("PLAN", { state_seq: 6 });
+    w.run.ticket = { ...w.run.ticket, comments: [asked] };
+    w.run.plan = PLAN_OK;
+    let ticketJson: Dict = {};
+    w.results.plan = (call) => {
+      ticketJson = JSON.parse(readFileSync(join(call.root, "workspace/.factory/ticket.json"), "utf-8"));
+      return PLAN_OK;
+    };
+
+    await doPlan(w.ctx, w.run, stepFor(w));
+
+    expect(ticketJson.comments).toEqual([expect.objectContaining({ author: "operator", from_factory: false, body: feedback })]);
+    // The prompt (the message the planner starts from) names the comments as feedback on the earlier plan.
+    expect(w.agentCalls[0]!.command).toContain("The operator asked for changes");
+    expect(w.agentCalls[0]!.command).toContain("/workspace/.factory/ticket.json");
+    // And so does the skill it follows.
+    const skill = readFileSync(join(w.agentCalls[0]!.root, "home/agent/.claude/skills/plan/SKILL.md"), "utf-8");
+    expect(skill).toMatch(/operator's: when you already wrote a plan/);
+  });
+});
