@@ -38,16 +38,17 @@ export function stateClass(run: Pick<Run, "state" | "pr">): RunStateClass {
 /** The ticket fields the dashboard shows (intake.ts Ticket, stored as JSON on the run). */
 export const ticketOf = (run: Pick<Run, "ticket">) => run.ticket as { repo: string; number: number; title: string; url: string };
 
-export function summary(run: Run): RunSummary {
+/** A run as the dashboard shows it. The ticket and the PR link are agent- and issue-authored text: they pass through `redact` here, so no route that lists or acts on a run can leak them. */
+export function summary(run: Run, redact: (text: string) => string): RunSummary {
   const ticket = ticketOf(run);
   const klass = stateClass(run);
   // A rejected or escalated run ended when it entered that state; a succeeded one when its PR was last updated.
   const endedAt = TERMINAL.includes(run.state) ? run.state_entered_at : klass === "succeeded" ? run.updated_at : null;
-  const pr = run.pr && typeof run.pr.url === "string" && typeof run.pr.number === "number" ? { url: run.pr.url, number: run.pr.number } : null;
+  const pr = run.pr && typeof run.pr.url === "string" && typeof run.pr.number === "number" ? { url: redact(run.pr.url), number: run.pr.number } : null;
   return {
     id: run.id,
     factory: run.factory,
-    issue: { ref: run.issue_ref, number: ticket.number, title: ticket.title, url: ticket.url },
+    issue: { ref: redact(run.issue_ref), number: ticket.number, title: redact(ticket.title), url: redact(ticket.url) },
     state: run.state,
     stateClass: klass,
     startedAt: run.created_at.toISOString(),
@@ -174,10 +175,10 @@ export function runMilestones(run: Run, states: RunState[], effects: Effect[], r
     milestones.push({ kind: "state", at: move.at.toISOString(), from, to: move.state, reason: move.reason && redact(move.reason) });
     from = move.state;
   }
-  const { pr } = summary(run);
+  const { pr } = summary(run, redact);
   const opened = pullRequestOpenedAt(effects, states, pr);
   if (pr && opened) {
-    const milestone: RunMilestone = { kind: "pull_request", at: opened.toISOString(), number: pr.number, url: redact(pr.url) };
+    const milestone: RunMilestone = { kind: "pull_request", at: opened.toISOString(), number: pr.number, url: pr.url };
     // State moves keep their recorded order: a clock that stepped back must not reorder them. The PR
     // follows the move into OPEN_PR; a run without one places it by time.
     const into = states.findLastIndex((s) => s.state === "OPEN_PR");
@@ -260,7 +261,7 @@ function detail(run: Run, states: RunState[], steps: Step[], effects: Effect[], 
   // On the GitHub the issue lives on.
   const repoUrl = `${new URL(ticket.url).origin}/${ticket.repo}`;
   const last = states.at(-1);
-  const base = summary(run);
+  const base = summary(run, redact);
   return {
     ...base,
     repo: ticket.repo,
@@ -357,7 +358,7 @@ export function runViews(settings: RunViewSettings, db: Pick<Db, "listRuns" | "g
   const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
   const disclosure = disclosureOf(settings);
   return {
-    runs: async () => (await db.listRuns()).map(summary),
+    runs: async () => (await db.listRuns()).map((run) => summary(run, disclosure(run.factory).redact)),
     async run(id) {
       const run = await db.getRun(id);
       if (!run) return null;

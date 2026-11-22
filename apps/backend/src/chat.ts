@@ -32,6 +32,7 @@ import type { Config } from "./config.js";
 import type { TextRedactor } from "./ctx.js";
 import type { Db } from "./db.js";
 import { getLogger } from "./log.js";
+import { redactJson } from "./redact.js";
 import { runThreadScopes, type RunThreadScope, type RunThreadScopes } from "./run-threads.js";
 import { redactAll, runViews, type RunViews, type RunViewSettings } from "./run-views.js";
 
@@ -253,9 +254,12 @@ export class FactoryChatAgent extends ClaudeAgentAdapter {
   override run(input: RunAgentInput): Observable<BaseEvent> {
     // A refusal ("a run is already active") comes without RUN_STARTED: that thread's run goes on.
     let started = false;
+    // The browser sends the whole conversation, including the operator's words in an action's result:
+    // the model reads them redacted, as the stored history does.
+    const safe: RunAgentInput = { ...input, messages: redactJson(input.messages, (t) => this.redactor.text(t)) as RunAgentInput["messages"] };
     // A scope that cannot be read fails the turn: it never runs with every factory's runs.
     return from(this.scopes(input.threadId)).pipe(
-      switchMap((scope) => super.run(scope ? ({ ...input, [SCOPE]: scope } as ScopedInput) : input)),
+      switchMap((scope) => super.run(scope ? ({ ...safe, [SCOPE]: scope } as ScopedInput) : safe)),
       concatMap(async (event) => {
         if (event.type === EventType.RUN_STARTED) started = true;
         else if (event.type === EventType.RUN_ERROR && started) await this.forgetPausedCall(input.threadId);

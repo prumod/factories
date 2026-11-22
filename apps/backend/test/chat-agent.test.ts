@@ -225,6 +225,21 @@ describe("what the agent runs Claude Code with", () => {
   });
 });
 
+describe("what the operator's decision carries to the model", () => {
+  test("a secret in the operator's note is redacted before the model reads the action's result", async () => {
+    const seen: { sessionId?: string; decision?: string; resumed?: string; toolResult?: string } = {};
+    sdk.scripts.push(asksToApprove(seen));
+    sdk.scripts.push(resumesApproval(seen));
+    const agent = chatAgent(settings, views, memoryStore(), redactor);
+    await runToEnd(agent.clone(), input("t-note", "r1", [ask]));
+    const noted = JSON.stringify({ status: "done", run: { id: "run-7", state: "IMPLEMENT" }, text: `use ${settings.oauthToken} for the retry` });
+    await runToEnd(agent.clone(), input("t-note", "r2", [ask, approved[1]!, { id: "tool-1", role: "tool", toolCallId: TOOL_USE.id, content: noted }]));
+
+    expect(seen.toolResult).toContain("use [REDACTED] for the retry");
+    expect(seen.toolResult).not.toContain(settings.oauthToken);
+  });
+});
+
 describe("in a Run Thread", () => {
   const summary = (id: string, number: number) => ({ id, factory: "f", issue: { ref: `acme/app#${number}`, number, title: id, url: "" }, state: "ESCALATED", stateClass: "escalated", startedAt: "2026-11-19T10:00:00Z", endedAt: null, fixAttempts: 0, pr: null });
   const twoRuns = { ...views, runs: async () => [summary("other", 2), summary("mine", 1)], run: async (id: string) => ({ ...summary(id, 1), phases: [], end: null }) } as unknown as RunViews;

@@ -150,6 +150,16 @@ describe("list_runs", () => {
     expect(listed[0]).toMatchObject({ id: "r-busy", factory: "app", state: "VERIFY", page: "/runs/r-busy", issue: { number: 5, url: "https://github.com/acme/app/issues/5" } });
   });
 
+  test("an issue title or PR link with a secret reaches the model redacted, by its own factory's policy", async () => {
+    runs.push(run("r-leak", 6, "OPEN_PR", 7, { ticket: { repo: "acme/app", number: 6, title: `Fix ${SECRET}`, url: `https://github.com/acme/app/issues/6?t=${SECRET}` }, pr: { url: `https://github.com/acme/app/pull/9?t=${SECRET}`, number: 9, done: false } }));
+    runs.push(run("r-leak-web", 7, "OPEN_PR", 8, { factory: "web", ticket: { repo: "acme/web", number: 7, title: `Fix ${OTHER_SECRET}`, url: "https://github.com/acme/web/issues/7" } }));
+    const { runs: listed } = await call("list_runs");
+    expect(JSON.stringify(listed)).not.toContain(SECRET);
+    expect(JSON.stringify(listed)).not.toContain(OTHER_SECRET);
+    expect(listed.find((r: any) => r.id === "r-leak").issue.title).toBe("Fix [REDACTED]");
+    expect(listed.find((r: any) => r.id === "r-leak-web").issue.title).toBe("Fix [OTHER]");
+  });
+
   test("lists the runs of every factory; with factory, only that factory's", async () => {
     runs.push(run("r-web", 1, "NEEDS_INFO", 7, { factory: "web", issue_ref: "acme/web#1", ticket: { repo: "acme/web", number: 1, title: "Issue 1", url: "https://github.com/acme/web/issues/1" } }));
     expect((await call("list_runs")).runs[0]).toMatchObject({ id: "r-web", factory: "web" });

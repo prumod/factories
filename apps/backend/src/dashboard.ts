@@ -30,7 +30,7 @@ import { getLogger } from "./log.js";
 import { codepointCompare, repoRoot } from "./paths.js";
 import { Redactor } from "./redact.js";
 import { runThreads } from "./run-threads.js";
-import { megabytes, recordedFiles, runViews, summary, ticketOf, tryResult, TRANSCRIPT_LIMIT_BYTES, type StoredFile } from "./run-views.js";
+import { disclosureOf, megabytes, recordedFiles, runViews, summary, ticketOf, tryResult, TRANSCRIPT_LIMIT_BYTES, type StoredFile } from "./run-views.js";
 import { readTranscript } from "./transcript.js";
 import { sameSecret } from "./secrets-compare.js";
 import { redactStakeCheck, summarizeStakes } from "./stakes.js";
@@ -239,7 +239,7 @@ function gradeEntry(entry: StakeGradeEntry, redact: (text: string) => string): S
   const ticket = ticketOf(entry);
   return {
     runId: entry.run_id,
-    issue: { ref: entry.issue_ref, number: ticket.number, title: ticket.title },
+    issue: { ref: redact(entry.issue_ref), number: ticket.number, title: redact(ticket.title) },
     grade: entry.grade,
     violationCount: entry.violation_count,
     citedLines: entry.cited_lines.map((c) => ({ path: redact(c.path), line: c.line })),
@@ -283,7 +283,7 @@ function recentTry(step: StepOfRun, redact: (text: string) => string): AgentRece
   return {
     id: step.id,
     runId: step.run_id,
-    issue: { number: ticket.number, title: ticket.title },
+    issue: { number: ticket.number, title: redact(ticket.title) },
     state: step.state,
     try: step.try,
     model: step.model,
@@ -320,7 +320,7 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
   async function act(c: Context, action: () => Promise<RunActionOutcome>) {
     try {
       const { run, recorded } = await action();
-      return c.json({ run: summary(run), ...(recorded === undefined ? {} : { recorded }) } satisfies RunActionResult);
+      return c.json({ run: summary(run, disclosure(run.factory).redact), ...(recorded === undefined ? {} : { recorded }) } satisfies RunActionResult);
     } catch (e) {
       if (e instanceof RunActionError) return c.json({ error: e.message }, ACTION_REFUSAL[e.kind]);
       throw e;
@@ -329,6 +329,7 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
 
   const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
   const views = runViews(settings, db);
+  const disclosure = disclosureOf(settings);
   const threads = runThreads(settings, db);
   const factories = new Map(settings.factories.map((f) => [f.name, f]));
   /** The factory a /factories/:factory/... request names, or null. */
@@ -583,7 +584,7 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
           event: String(trigger.event ?? ""),
           filter: { repositories: strings(filter.repos), assignees: strings(filter.assignees), labels: strings(filter.labels) },
           instruction: factory.redactor.text(a.instruction),
-          runs: runs.filter((r) => r.automation === name).map(summary),
+          runs: runs.filter((r) => r.automation === name).map((r) => summary(r, (text) => factory.redactor.text(text))),
         };
       });
     return c.json({ automations } satisfies AutomationList);

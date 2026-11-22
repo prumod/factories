@@ -51,17 +51,12 @@ export function runThreadScopes(cfgs: readonly Config[], views: RunViews, db: Pi
 }
 
 function threadSummary(thread: RunThread, redact: (text: string) => string): RunThreadSummary {
-  const run = summary(thread.run);
   return {
     id: thread.id,
     factory: thread.run.factory,
     runId: thread.run.id,
     createdAt: thread.created_at.toISOString(),
-    run: {
-      ...run,
-      issue: { ...run.issue, title: redact(run.issue.title), url: redact(run.issue.url) },
-      pr: run.pr && { ...run.pr, url: redact(run.pr.url) },
-    },
+    run: summary(thread.run, redact),
   };
 }
 
