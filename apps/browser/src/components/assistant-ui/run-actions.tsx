@@ -11,7 +11,7 @@
 import { defineToolkit, type ToolCallMessagePartComponent, type ToolCallMessagePartProps } from "@assistant-ui/react";
 import type { RunDetail, RunStateClass } from "@factory/api";
 import { ACTION_STATES, ACTION_TOOLS, type ActionToolArgs, type ActionToolName, type ActionToolResult } from "@factory/api/chat";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";
 import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
@@ -23,6 +23,7 @@ import { RunStateBadge } from "@/components/run-state";
 import { api, NotFound, runAction, SignedOut, type RunActionResponse } from "@/lib/api";
 import { ChatTabsContext, keptCards, RunThreadContext, startDecision, type DecisionEnd } from "@/lib/chat";
 import { runPage } from "@/lib/paths";
+import { invalidateAfterRunAction } from "@/lib/run-action-cache";
 import { isRecord, parseToolResult } from "@/lib/tool-result";
 import { cn } from "@/lib/utils";
 
@@ -181,6 +182,7 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
   const runId = args.run_id;
   const tabs = useContext(ChatTabsContext);
   const runThread = useContext(RunThreadContext);
+  const queryClient = useQueryClient();
   // The model's word is not the thread's scope: a call for another run is neither loaded nor offered.
   const foreign = runThread !== null && !!runId && runId !== runThread.runId;
   const { data: run, isLoading, error: runError } = useQuery({ queryKey: ["run", runId], queryFn: () => api.run(runId!), enabled: !!runId && !streaming && !foreign });
@@ -295,6 +297,9 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
           response = await runAction(runId!, action, body, runThread ?? undefined);
         } catch (e) {
           return { failed: e instanceof SignedOut ? "Your session ended. Reload the page to sign in again." : `The request failed: ${e instanceof Error ? e.message : String(e)}` };
+        } finally {
+          // Done or refused, the factory has the action's outcome: the copies of the run are read again.
+          void invalidateAfterRunAction(queryClient, runId!, runThread ?? undefined);
         }
         if (!response.ok) return { result: { status: "refused", error: response.error } };
         const { run: after, recorded } = response.result;

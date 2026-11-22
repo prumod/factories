@@ -119,3 +119,18 @@ test("a card opened for one plan cannot approve a newer plan of the run: the fac
   const run = (await (await page.request.get(`/api/dashboard/runs/${id}`)).json()) as { state: string };
   expect(run.state).toBe("AWAIT_PLAN_APPROVAL");
 });
+
+test("after a chat card's action, the card's run is fetched again", async ({ page }) => {
+  const id = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  await openChat(page);
+  await ask(page, "Approve the plan");
+  const approval = card(page, "Approve the plan");
+  await expect(approval.getByRole("button", { name: "Approve" })).toBeEnabled();
+
+  const runReads: string[] = [];
+  page.on("request", (r) => r.method() === "GET" && r.url().endsWith(`/api/dashboard/runs/${id}`) && runReads.push(r.url()));
+  await approval.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByRole("region", { name: "Plan approved" })).toBeVisible();
+
+  await expect.poll(() => runReads.length).toBeGreaterThan(0);
+});

@@ -12,6 +12,7 @@ import { LoaderCircle } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { runAction, SignedOut } from "@/lib/api";
+import { invalidateAfterRunAction } from "@/lib/run-action-cache";
 
 /** What the controls act on: the thread, and the run it is bound to. */
 export interface GateTarget {
@@ -60,7 +61,7 @@ export function RunThreadGate({ target }: { target: GateTarget }) {
       setError(e instanceof SignedOut ? "Your session ended. Reload the page to sign in again." : `The request failed: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setSending(null);
-      await queryClient.invalidateQueries({ queryKey: ["thread", factory, threadId] });
+      await invalidateAfterRunAction(queryClient, runId, { factory, threadId });
     }
   }
 
