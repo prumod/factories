@@ -127,8 +127,8 @@ export function routeRunActions<C extends Ctx>(engines: readonly Engine<C>[]): R
   }
   return {
     answerRun: async (runId, answer) => (await engineOf(runId)).answerRun(runId, answer),
-    approveRun: async (runId) => (await engineOf(runId)).approveRun(runId),
-    requestChangesRun: async (runId, feedback) => (await engineOf(runId)).requestChangesRun(runId, feedback),
+    approveRun: async (runId, stateSeq) => (await engineOf(runId)).approveRun(runId, stateSeq),
+    requestChangesRun: async (runId, stateSeq, feedback) => (await engineOf(runId)).requestChangesRun(runId, stateSeq, feedback),
     retryRun: async (runId, note) => (await engineOf(runId)).retryRun(runId, note),
   };
 }
@@ -260,15 +260,17 @@ export class Engine<C extends Ctx = Ctx> {
     const human = t.comments.filter((c) => !c.from_factory && c.created_at > since.slice(0, 19));
     if (run.state === "NEEDS_INFO" && human.length > 0) {
       await this.resumeTriage(run, t, "the author answered");
-    } else if (run.state === "AWAIT_PLAN_APPROVAL" && human.some((c) => c.body.includes("/factory approve"))) {
+    } else if (run.state === "AWAIT_PLAN_APPROVAL" && run.waiting_since && human.some((c) => c.body.includes("/factory approve") && Date.parse(c.created_at) > run.waiting_since!.getTime())) {
+      // Strictly after this gate opened: GitHub stamps whole seconds, so a comment of the gate's own
+      // second may belong to an earlier plan.
       await this.move(run, "IMPLEMENT", "plan approved", 1);
     }
   }
 
   /** NEEDS_INFO -> TRIAGE: the ticket now holds the answer (and the operator's earlier comments). */
   private async resumeTriage(run: Run, ticket: Ticket, reason: string): Promise<void> {
-    await this.db.updateRun(run.id, { ticket: withOperatorComments(ticket, run.ticket) as unknown as Dict });
-    await this.move(run, "TRIAGE", reason);
+    // The ticket moves with the run: a run that changed since it was read keeps what it has (the operator's answer).
+    await this.move(run, "TRIAGE", reason, null, { ticket: withOperatorComments(ticket, run.ticket) as unknown as Dict });
   }
 
   // ---- operator actions (the dashboard chat) ----
@@ -286,6 +288,15 @@ export class Engine<C extends Ctx = Ctx> {
     const run = await this.loadRun(runId);
     if (!states.includes(run.state)) {
       throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it is in ${run.state}, not ${states.join(" or ")}`);
+    }
+    return run;
+  }
+
+  /** Like loadRunInState, for a decision on the plan the operator saw: the run must still be at the gate `stateSeq` names. */
+  private async loadGate(runId: string, action: "approve" | "request-changes", stateSeq: number): Promise<Run> {
+    const run = await this.loadRunInState(runId, action);
+    if (run.state_seq !== stateSeq) {
+      throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: its plan changed since you saw it (a new plan is waiting); read it again`);
     }
     return run;
   }
@@ -356,9 +367,12 @@ export class Engine<C extends Ctx = Ctx> {
     return { run: fresh, ...(text ? { recorded: await this.postRecord(run, key, "operator-retry", { note: text }) } : {}) };
   }
 
-  /** Approve the plan of an AWAIT_PLAN_APPROVAL run: the same move as a `/factory approve` comment. */
-  async approveRun(runId: string): Promise<RunActionOutcome> {
-    const run = await this.loadRunInState(runId, "approve");
+  /**
+   * Approve the plan of an AWAIT_PLAN_APPROVAL run: the same move as a `/factory approve` comment.
+   * `stateSeq` is the gate the operator saw: a run that has a newer plan refuses.
+   */
+  async approveRun(runId: string, stateSeq: number): Promise<RunActionOutcome> {
+    const run = await this.loadGate(runId, "approve", stateSeq);
     return { run: await this.moveForOperator(run, "approve", "IMPLEMENT", "plan approved by the operator", 1) };
   }
 
@@ -367,8 +381,8 @@ export class Engine<C extends Ctx = Ctx> {
    * redacted feedback goes into the run's ticket as the operator's comment, which the planner reads
    * in ticket.json; the plan that follows returns to the gate when it still needs approval.
    */
-  async requestChangesRun(runId: string, feedback: string): Promise<RunActionOutcome> {
-    const run = await this.loadRunInState(runId, "request-changes");
+  async requestChangesRun(runId: string, stateSeq: number, feedback: string): Promise<RunActionOutcome> {
+    const run = await this.loadGate(runId, "request-changes", stateSeq);
     if (feedback.trim() === "") throw new RunActionError("invalid", "the feedback is empty");
     const text = this.ctx.redactor.text(feedback);
     const key = `${run.id}:request-changes:${run.state_seq}:${digest(text)}`;

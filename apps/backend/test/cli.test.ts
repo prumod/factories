@@ -290,7 +290,7 @@ describe("serve", () => {
     const db = new CliDb();
     db.addRun({ id: "run-second", factory: second.name, state: "AWAIT_PLAN_APPROVAL", waiting_since: new Date(), ticket: { ref: `${second.targetRepo}#5` } });
     const served = await servedDashboard(tmp("factory-data-"), { db, cfgs });
-    const { run } = await served.actions.approveRun("run-second");
+    const { run } = await served.actions.approveRun("run-second", db.runs.get("run-second")!.state_seq);
     expect(run).toMatchObject({ id: "run-second", factory: second.name, state: "IMPLEMENT" });
     expect(db.runs.get("run-second")!.state).toBe("IMPLEMENT");
   });

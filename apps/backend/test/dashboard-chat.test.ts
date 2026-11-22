@@ -153,8 +153,8 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
   };
   const actions: RunActions = {
     answerRun: (id, answer) => reply("answer", id, answer),
-    approveRun: (id) => reply("approve", id),
-    requestChangesRun: (id, feedback) => reply("request-changes", id, feedback),
+    approveRun: (id, stateSeq) => reply("approve", id, stateSeq),
+    requestChangesRun: (id, stateSeq, feedback) => reply("request-changes", id, stateSeq, feedback),
     retryRun: (id, note) => reply("retry", id, note),
   };
   const db = {
@@ -217,16 +217,16 @@ const post = (path: string, body: unknown, cookie = "", at = base) =>
 
 describe("operator actions", () => {
   test("approving a run's plan needs a session and leaves the run alone without one", async () => {
-    const r = await post("/api/dashboard/runs/run-1/approve", {});
+    const r = await post("/api/dashboard/runs/run-1/approve", { stateSeq: 3 });
     expect(r.status).toBe(401);
     expect(calls).toEqual([]);
   });
 
   test("approving moves the run through the engine and returns the run as it is now", async () => {
     engineReply = run({ state: "IMPLEMENT" });
-    const r = await post("/api/dashboard/runs/run-1/approve", {}, await signIn());
+    const r = await post("/api/dashboard/runs/run-1/approve", { stateSeq: 3 }, await signIn());
     expect(r.status).toBe(200);
-    expect(calls).toEqual([["approve", "run-1"]]);
+    expect(calls).toEqual([["approve", "run-1", 3]]);
     const body = (await r.json()) as RunActionResult;
     expect(body.run).toMatchObject({ id: "run-1", state: "IMPLEMENT", issue: { ref: "acme/app#12", number: 12 } });
   });
@@ -237,7 +237,7 @@ describe("operator actions", () => {
     ["invalid", 400],
   ] as const)("an engine refusal of kind %s answers %i with the engine's reason", async (kind, status) => {
     engineReply = new RunActionError(kind, `refused: ${kind}`);
-    const r = await post("/api/dashboard/runs/run-1/approve", {}, await signIn());
+    const r = await post("/api/dashboard/runs/run-1/approve", { stateSeq: 3 }, await signIn());
     expect(r.status).toBe(status);
     expect(await r.json()).toEqual({ error: `refused: ${kind}` });
   });
@@ -246,6 +246,16 @@ describe("operator actions", () => {
     const r = await post("/api/dashboard/runs/run-1/answer", { answer: "Include hidden columns." }, await signIn());
     expect(r.status).toBe(200);
     expect(calls).toEqual([["answer", "run-1", "Include hidden columns."]]);
+  });
+
+  test("approving and requesting changes must name the plan's gate: a body without a whole-number stateSeq is refused before the engine sees it", async () => {
+    const cookie = await signIn();
+    for (const stateSeq of [undefined, "3", 3.5, -1, null]) {
+      expect((await post("/api/dashboard/runs/run-1/approve", { stateSeq }, cookie)).status).toBe(400);
+      expect((await post("/api/dashboard/runs/run-1/request-changes", { stateSeq, feedback: "x" }, cookie)).status).toBe(400);
+    }
+    expect((await post("/api/dashboard/runs/run-1/approve", {}, cookie)).status).toBe(400);
+    expect(calls).toEqual([]);
   });
 
   test("an answer that is not a string is refused before the engine sees it", async () => {
@@ -260,12 +270,12 @@ describe("operator actions", () => {
   test("requesting changes passes the operator's feedback to the engine, and refuses a body without it", async () => {
     engineReply = run({ state: "PLAN" });
     const cookie = await signIn();
-    const r = await post("/api/dashboard/runs/run-1/request-changes", { feedback: "Split the migration." }, cookie);
+    const r = await post("/api/dashboard/runs/run-1/request-changes", { stateSeq: 3, feedback: "Split the migration." }, cookie);
     expect(r.status).toBe(200);
     expect(((await r.json()) as RunActionResult).run).toMatchObject({ id: "run-1", state: "PLAN" });
-    for (const body of [{}, { feedback: 42 }, "Split the migration."]) expect((await post("/api/dashboard/runs/run-1/request-changes", body, cookie)).status).toBe(400);
-    expect((await post("/api/dashboard/runs/run-1/request-changes", { feedback: "x" })).status).toBe(401);
-    expect(calls).toEqual([["request-changes", "run-1", "Split the migration."]]);
+    for (const body of [{ stateSeq: 3 }, { stateSeq: 3, feedback: 42 }, "Split the migration."]) expect((await post("/api/dashboard/runs/run-1/request-changes", body, cookie)).status).toBe(400);
+    expect((await post("/api/dashboard/runs/run-1/request-changes", { stateSeq: 3, feedback: "x" })).status).toBe(401);
+    expect(calls).toEqual([["request-changes", "run-1", 3, "Split the migration."]]);
   });
 
   test("retrying passes the optional note to the engine and returns the new run", async () => {
@@ -306,7 +316,7 @@ describe("operator actions", () => {
     expect(await recorded("/api/dashboard/runs/run-1/answer", { answer: "x" })).toBe(true);
     // Nothing to record (approve, retry without a note): the field is absent.
     engineRecorded = undefined;
-    expect(await recorded("/api/dashboard/runs/run-1/approve", {})).toBeUndefined();
+    expect(await recorded("/api/dashboard/runs/run-1/approve", { stateSeq: 3 })).toBeUndefined();
   });
 
   test("answering and retrying need a session too", async () => {

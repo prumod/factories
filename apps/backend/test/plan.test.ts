@@ -3,8 +3,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
+import { loadAll } from "../src/config.js";
 import type { Run } from "../src/db.js";
 import { doPlan } from "../src/steps.js";
+import { DEFINITIONS } from "./helpers.js";
 import { CFG, PLAN_OK, stepFor, world, type Dict } from "./step-harness.js";
 
 describe("PLAN", () => {
@@ -50,5 +52,28 @@ describe("PLAN after the operator asked for changes", () => {
     // And so does the skill it follows.
     const skill = readFileSync(join(w.agentCalls[0]!.root, "home/agent/.claude/skills/plan/SKILL.md"), "utf-8");
     expect(skill).toMatch(/operator's: when you already wrote a plan/);
+  });
+});
+
+// Every definition owns its plan prompt and skill: each must tell the planner what the operator's feedback is.
+describe.each(loadAll(DEFINITIONS).map((cfg) => [cfg.name, cfg] as const))("the plan prompt and skill of %s", (name, cfg) => {
+  const asPlanned = (plan: unknown) => cfg.emit("plan-prompt", { id: "run-1", plan } as unknown as Run, { agent: { prompt: "AGENT PROMPT" } } as never);
+
+  test("the first plan's prompt is the agent's own: it does not say the operator sent a plan back", () => {
+    const first = asPlanned(null);
+    expect(first).toContain("AGENT PROMPT");
+    expect(first).not.toMatch(/asked for changes|sent it back/);
+  });
+
+  test("a revised plan's prompt says the operator sent the earlier plan back and where their feedback is", () => {
+    const revised = asPlanned(PLAN_OK);
+    expect(revised).toContain("AGENT PROMPT");
+    expect(revised).toContain("The operator asked for changes");
+    expect(revised).toContain("/workspace/.factory/ticket.json");
+  });
+
+  test("the skill tells the planner to address the operator's feedback", () => {
+    const skill = readFileSync(join(DEFINITIONS, name, "skills/plan/SKILL.md"), "utf-8");
+    expect(skill).toMatch(/operator's: when you already wrote a plan for this run, it is their feedback on that plan, and your new plan must address it/);
   });
 });

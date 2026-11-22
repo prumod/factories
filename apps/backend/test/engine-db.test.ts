@@ -815,7 +815,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     w.say(viaComment.issue_ref, "/factory approve");
     await eng.checkWaiting(viaComment);
 
-    const { run: approved } = await eng.approveRun(run.id);
+    const { run: approved } = await eng.approveRun(run.id, run.state_seq);
 
     expect(approved).toMatchObject({ id: run.id, state: "IMPLEMENT" });
     const [last] = (await db.states(run.id)).slice(-1);
@@ -831,7 +831,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     const eng = new Engine(w.ctx(db));
     const run = await seed(db, w, "AWAIT_PLAN_APPROVAL");
 
-    const { run: back } = await eng.requestChangesRun(run.id, "split the migration, and use tok-secret for the API");
+    const { run: back } = await eng.requestChangesRun(run.id, run.state_seq, "split the migration, and use tok-secret for the API");
 
     expect(back).toMatchObject({ id: run.id, state: "PLAN" });
     expect((await db.states(run.id)).at(-1)).toMatchObject({ state: "PLAN", reason: "the operator asked for changes to the plan" });
@@ -850,12 +850,12 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     const waiting = await seed(db, w, "AWAIT_PLAN_APPROVAL");
     const asking = await seed(db, w, "NEEDS_INFO", { number: 8 });
 
-    await expect(eng.requestChangesRun(asking.id, "no")).rejects.toMatchObject({ kind: "wrong_state" });
-    await expect(eng.requestChangesRun(waiting.id, "  ")).rejects.toMatchObject({ kind: "invalid" });
+    await expect(eng.requestChangesRun(asking.id, asking.state_seq, "no")).rejects.toMatchObject({ kind: "wrong_state" });
+    await expect(eng.requestChangesRun(waiting.id, waiting.state_seq, "  ")).rejects.toMatchObject({ kind: "invalid" });
     expect((await db.getRun(waiting.id))!.state).toBe("AWAIT_PLAN_APPROVAL");
-    await eng.requestChangesRun(waiting.id, "again please");
-    await expect(eng.requestChangesRun(waiting.id, "again please")).rejects.toMatchObject({ kind: "wrong_state" });
-    await expect(eng.approveRun(waiting.id)).rejects.toMatchObject({ kind: "wrong_state" });
+    await eng.requestChangesRun(waiting.id, waiting.state_seq, "again please");
+    await expect(eng.requestChangesRun(waiting.id, waiting.state_seq, "again please")).rejects.toMatchObject({ kind: "wrong_state" });
+    await expect(eng.approveRun(waiting.id, waiting.state_seq)).rejects.toMatchObject({ kind: "wrong_state" });
     expect(((await db.getRun(waiting.id))!.ticket.comments as TicketComment[]).filter((c) => c.body === "again please")).toHaveLength(1);
     expect(await stateNamesOf(db, waiting.id)).toEqual(["RECEIVED", "AWAIT_PLAN_APPROVAL", "PLAN"]);
   });
@@ -872,13 +872,13 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     const first = await runUntil(eng, w, db, t.ref, "AWAIT_PLAN_APPROVAL");
     const thread = (await db.runThreadOfRun(F, first.id))!;
 
-    await eng.requestChangesRun(first.id, "also cover b");
+    await eng.requestChangesRun(first.id, first.state_seq, "also cover b");
     const second = await runUntil(eng, w, db, t.ref, "AWAIT_PLAN_APPROVAL");
 
     expect(second.id).toBe(first.id);
     expect(second.plan).toMatchObject({ summary: "second" });
     expect(second.state_seq).toBeGreaterThan(first.state_seq);
-    expect(second.waiting_since!.getTime()).toBeGreaterThanOrEqual(first.waiting_since!.getTime());
+    expect(second.waiting_since!.getTime()).toBeGreaterThan(first.waiting_since!.getTime());
     expect((await db.runThreadOfRun(F, first.id))!.id).toBe(thread.id);
     expect(await db.runThreads(F)).toHaveLength(1);
     // The second gate posts its own approval request: the first one's key does not suppress it.
@@ -886,7 +886,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     expect(approvals).toHaveLength(2);
     expect(await stateNames(db, first.id)).toEqual(["RECEIVED", "TRIAGE", "PLAN", "AWAIT_PLAN_APPROVAL", "PLAN", "AWAIT_PLAN_APPROVAL"]);
     // The second gate takes the operator's approval.
-    await eng.approveRun(second.id);
+    await eng.approveRun(second.id, second.state_seq);
     expect((await db.getRun(second.id))!.state).toBe("IMPLEMENT");
   });
 
@@ -935,10 +935,10 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     const created = (await db.createRun("run-theirs", "other-factory", t, "v", "issue-assigned"))!;
     await db.transition(created.id, "AWAIT_PLAN_APPROVAL", "seeded", null, { waiting_since: new Date() });
 
-    await expect(ours.approveRun(created.id)).rejects.toMatchObject({ kind: "not_found" });
+    await expect(ours.approveRun(created.id, 2)).rejects.toMatchObject({ kind: "not_found" });
     const actions = routeRunActions([ours, theirs]);
-    expect((await actions.approveRun(created.id)).run).toMatchObject({ id: created.id, factory: "other-factory", state: "IMPLEMENT" });
-    await expect(routeRunActions([ours]).approveRun(created.id)).rejects.toMatchObject({ kind: "not_found" });
+    expect((await actions.approveRun(created.id, (await db.getRun(created.id))!.state_seq)).run).toMatchObject({ id: created.id, factory: "other-factory", state: "IMPLEMENT" });
+    await expect(routeRunActions([ours]).approveRun(created.id, 2)).rejects.toMatchObject({ kind: "not_found" });
     await expect(actions.answerRun("no-such-run", "yes")).rejects.toMatchObject({ kind: "not_found" });
   });
 
@@ -981,7 +981,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     // Nothing to record: no note.
     expect((await eng.retryRun(plain.id)).recorded).toBeUndefined();
     ctx.intake.comment = post;
-    expect((await eng.approveRun((await seed(db, w, "AWAIT_PLAN_APPROVAL", { number: 11 })).id)).recorded).toBeUndefined();
+    expect((await eng.approveRun(...(await gateOf(await seed(db, w, "AWAIT_PLAN_APPROVAL", { number: 11 }))))).recorded).toBeUndefined();
   });
 
   /** Run `during` once, right after the first read of a run by `db.getRun`: the engine tick got in between. */
@@ -1021,7 +1021,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
       const run = await seed(db, w, "AWAIT_PLAN_APPROVAL");
       interleaveAfterRead(db, (id) => db.transition(id, "REJECTED", "issue closed by a person"));
 
-      await expect(eng.approveRun(run.id)).rejects.toMatchObject({ kind: "wrong_state" });
+      await expect(eng.approveRun(run.id, run.state_seq)).rejects.toMatchObject({ kind: "wrong_state" });
 
       expect(await stateNamesOf(db, run.id)).toEqual(["RECEIVED", "AWAIT_PLAN_APPROVAL", "REJECTED"]);
     });
@@ -1160,7 +1160,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
   describe("each action is refused when the run is in the wrong state", () => {
     const actions: [string, readonly string[], (eng: Engine, id: string) => Promise<unknown>][] = [
       ["answer", ACTION_STATES.answer, (eng, id) => eng.answerRun(id, "an answer")],
-      ["approve", ACTION_STATES.approve, (eng, id) => eng.approveRun(id)],
+      ["approve", ACTION_STATES.approve, (eng, id) => eng.approveRun(id, 1)],
       ["retry", ACTION_STATES.retry, (eng, id) => eng.retryRun(id, "a note")],
     ];
     const states = [...PIPELINE, ...TERMINAL];
@@ -1212,6 +1212,144 @@ describe("operator actions: answer, approve, request changes, retry", () => {
   });
 });
 
+/** [id, state_seq] of a run: what an approve names. */
+async function gateOf(run: Run): Promise<[string, number]> {
+  return [run.id, run.state_seq];
+}
+
 async function stateNamesOf(db: PgDb, runId: string): Promise<string[]> {
   return (await db.states(runId)).map((s) => s.state);
 }
+
+describe("a gate decision names the plan it decides", () => {
+  const accepted = { decision: "accept", summary: "ok", deliverable: "D", verification: "V" };
+  const planOf = (summary: string, risk = "high") => ({ summary, steps: ["a"], files: ["f"], risk });
+  /** A world whose factory asks for approval of high-risk plans. */
+  function approving(db: PgDb) {
+    const w = new World();
+    const ctx = w.ctx(db);
+    ctx.cfg.raw.plan_approval = { required_for_risk: ["high"] };
+    return { w, ctx, eng: new Engine(ctx) };
+  }
+  const operatorsWords = (run: Run) => (run.ticket.comments as TicketComment[]).filter((c) => c.author === "operator" && !c.from_factory);
+
+  dbTest("approve of plan 1 is refused once plan 2 is at the gate, and plan 2 still waits", async () => {
+    const { db } = await freshDb();
+    const { w, eng } = approving(db);
+    const t = w.open(makeTicket());
+    w.plan("TRIAGE", accepted);
+    w.plan("PLAN", planOf("first"), planOf("second, never seen"));
+    const first = await runUntil(eng, w, db, t.ref, "AWAIT_PLAN_APPROVAL");
+    await eng.requestChangesRun(first.id, first.state_seq, "revise");
+    await runUntil(eng, w, db, t.ref, "AWAIT_PLAN_APPROVAL");
+
+    await expect(eng.approveRun(first.id, first.state_seq)).rejects.toMatchObject({ kind: "wrong_state" });
+
+    expect(await db.getRun(first.id)).toMatchObject({ state: "AWAIT_PLAN_APPROVAL", plan: { summary: "second, never seen" } });
+  });
+
+  dbTest("feedback written about plan 1 is refused once plan 2 is at the gate, and is not stored", async () => {
+    const { db } = await freshDb();
+    const { w, eng } = approving(db);
+    const t = w.open(makeTicket());
+    w.plan("TRIAGE", accepted);
+    w.plan("PLAN", planOf("first"), planOf("second"));
+    const first = await runUntil(eng, w, db, t.ref, "AWAIT_PLAN_APPROVAL");
+    await eng.requestChangesRun(first.id, first.state_seq, "from another tab");
+    await runUntil(eng, w, db, t.ref, "AWAIT_PLAN_APPROVAL");
+
+    await expect(eng.requestChangesRun(first.id, first.state_seq, "about the first plan")).rejects.toMatchObject({ kind: "wrong_state" });
+
+    const run = (await db.getRun(first.id))!;
+    expect(run.state).toBe("AWAIT_PLAN_APPROVAL");
+    expect(operatorsWords(run).map((c) => c.body)).toEqual(["from another tab"]);
+  });
+
+  dbTest("of concurrent approvals and requests for changes that name the gate, exactly one wins", async () => {
+    const { db } = await freshDb();
+    const { w, eng } = approving(db);
+    for (let round = 0; round < 8; round++) {
+      const t = w.open(makeTicket());
+      const run = (await db.createRun(`run-${t.number}`, F, t, "v", "issue-assigned"))!;
+      await db.transition(run.id, "AWAIT_PLAN_APPROVAL", "seeded", null, { waiting_since: new Date() });
+      const at = (await db.getRun(run.id))!.state_seq;
+      const results = await Promise.allSettled([eng.approveRun(run.id, at), eng.requestChangesRun(run.id, at, "a"), eng.requestChangesRun(run.id, at, "b"), eng.approveRun(run.id, at)]);
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      const after = (await db.getRun(run.id))!;
+      expect(operatorsWords(after)).toHaveLength(after.state === "PLAN" ? 1 : 0);
+      expect(await stateNamesOf(db, run.id)).toHaveLength(3);
+    }
+  });
+
+  dbTest("a /factory approve comment made before the current gate opened, in the same second, does not approve it", async () => {
+    const { db } = await freshDb();
+    const { w, eng } = approving(db);
+    const t = w.open(makeTicket());
+    w.plan("TRIAGE", accepted);
+    w.plan("PLAN", planOf("first"), planOf("second"));
+    const first = await runUntil(eng, w, db, t.ref, "AWAIT_PLAN_APPROVAL");
+    await eng.requestChangesRun(first.id, first.state_seq, "revise");
+    const second = await runUntil(eng, w, db, t.ref, "AWAIT_PLAN_APPROVAL");
+    // GitHub stamps whole seconds: a comment of this second is at or before the gate's own time.
+    const sameSecond = `${second.waiting_since!.toISOString().slice(0, 19)}Z`;
+    expect(Date.parse(sameSecond)).toBeLessThanOrEqual(second.waiting_since!.getTime());
+    w.tickets.get(t.ref)!.comments.push({ id: 9001, author: "alice", body: "/factory approve", created_at: sameSecond, from_factory: false });
+
+    await eng.checkWaiting(second);
+
+    expect((await db.getRun(first.id))!.state).toBe("AWAIT_PLAN_APPROVAL");
+
+    // One made after the gate opened approves it.
+    const later = `${new Date(second.waiting_since!.getTime() + 2000).toISOString().slice(0, 19)}Z`;
+    w.tickets.get(t.ref)!.comments.push({ id: 9002, author: "alice", body: "/factory approve", created_at: later, from_factory: false });
+    await eng.checkWaiting(second);
+    expect((await db.getRun(first.id))!.state).toBe("IMPLEMENT");
+  });
+
+  dbTest("a second gate has its own waiting time, later than the first's", async () => {
+    const { db } = await freshDb();
+    const { w, eng } = approving(db);
+    const t = w.open(makeTicket());
+    w.plan("TRIAGE", accepted);
+    w.plan("PLAN", planOf("first"), planOf("second"));
+    const first = await runUntil(eng, w, db, t.ref, "AWAIT_PLAN_APPROVAL");
+    await eng.requestChangesRun(first.id, first.state_seq, "revise");
+    const second = await runUntil(eng, w, db, t.ref, "AWAIT_PLAN_APPROVAL");
+    expect(second.waiting_since!.getTime()).toBeGreaterThan(first.waiting_since!.getTime());
+  });
+
+  dbTest("the operator's answer survives a tick that read the run before it", async () => {
+    const { db } = await freshDb();
+    const { w, ctx, eng } = approving(db);
+    const t = w.open(makeTicket());
+    const run = (await db.createRun(`run-${t.number}`, F, t, "v", "issue-assigned"))!;
+    await db.transition(run.id, "NEEDS_INFO", "seeded", null, { waiting_since: new Date(Date.now() - 60_000) });
+    const waiting = (await db.getRun(run.id))!;
+    w.say(t.ref, "a person also replied on GitHub");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let reading!: () => void;
+    const entered = new Promise<void>((resolve) => (reading = resolve));
+    const read = ctx.intake.get;
+    let first = true;
+    ctx.intake.get = async (ref) => {
+      const out = await read(ref);
+      if (first) {
+        first = false;
+        reading();
+        await held;
+      }
+      return out;
+    };
+    const tick = eng.checkWaiting(waiting);
+    await entered;
+    await eng.answerRun(run.id, "the operator's answer");
+    release();
+    await tick.catch(() => undefined);
+
+    const after = (await db.getRun(run.id))!;
+    expect(after.state).toBe("TRIAGE");
+    expect(operatorsWords(after).map((c) => c.body)).toEqual(["the operator's answer"]);
+  });
+
+});

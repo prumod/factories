@@ -40,6 +40,11 @@ export interface RunSummary {
   };
   /** The state machine's state, e.g. IMPLEMENT. */
   state: string;
+  /**
+   * How many moves the run has made: a gate (a plan waiting for approval) is named by it. Approve and
+   * request-changes carry the `stateSeq` the operator saw, so a decision never lands on a newer plan.
+   */
+  stateSeq: number;
   stateClass: RunStateClass;
   /** ISO 8601. */
   startedAt: string;
@@ -444,8 +449,21 @@ export interface AnswerRunRequest {
   answer: string;
 }
 
-/** The body of POST /api/dashboard/runs/:id/request-changes: what the operator wants changed in the plan of an AWAIT_PLAN_APPROVAL run. */
+/**
+ * The body of POST /api/dashboard/runs/:id/approve: the gate whose plan the operator saw. `stateSeq` is
+ * the run's `stateSeq` as the page showed it; a run that has moved since (a newer plan at the gate)
+ * refuses with 409, and nothing changes.
+ */
+export interface ApproveRunRequest {
+  stateSeq: number;
+}
+
+/**
+ * The body of POST /api/dashboard/runs/:id/request-changes: what the operator wants changed in the plan
+ * of an AWAIT_PLAN_APPROVAL run, and the gate (`stateSeq`, as for approve) of the plan it is about.
+ */
 export interface RequestChangesRunRequest {
+  stateSeq: number;
   feedback: string;
 }
 

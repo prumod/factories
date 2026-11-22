@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import type { AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, AutomationList, AutomationSummary, CurrentUser, DeletedStakeHistory, FactoryList, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, TryTranscript } from "@factory/api";
+import type { AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, CurrentUser, DeletedStakeHistory, FactoryList, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, TryTranscript } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -233,6 +233,10 @@ export function serveDashboard(settings: DashboardSettings, services: DashboardS
 export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun" | "recentSteps" | "attachmentsForRun" | "stakeSchedules" | "stakeGradeHistory" | "runThreads" | "runThread" | "runThreadById" | "runThreadOfRun" | "getOrCreateRunThread">;
 
 /** The HTTP status of each kind of refused operator action. */
+/** What approving or requesting changes names: the gate (`stateSeq` of the run) whose plan the operator saw. */
+const isGate = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
+const GATE_BODY = 'it must carry "stateSeq", the run\'s stateSeq when the operator saw the plan';
+
 const ACTION_REFUSAL = { not_found: 404, wrong_state: 409, invalid: 400 } as const satisfies Record<RunActionError["kind"], number>;
 
 function gradeEntry(entry: StakeGradeEntry, redact: (text: string) => string): StakeGradeHistoryEntry {
@@ -461,16 +465,22 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
 
   // Operator actions: the chat's approval cards call them once the operator clicks Approve.
   const runActions: Record<RunAction, (c: Context, id: string) => Promise<Response>> = {
-    approve: (c, id) => act(c, () => actions.approveRun(id)),
+    approve: async (c, id) => {
+      const stateSeq = ((await jsonBody(c)) as Partial<ApproveRunRequest> | null)?.stateSeq;
+      if (!isGate(stateSeq)) return badRequest(c, GATE_BODY);
+      return act(c, () => actions.approveRun(id, stateSeq));
+    },
     answer: async (c, id) => {
       const answer = ((await jsonBody(c)) as Partial<AnswerRunRequest> | null)?.answer;
       if (typeof answer !== "string") return badRequest(c, "the body must be {\"answer\": string}");
       return act(c, () => actions.answerRun(id, answer));
     },
     "request-changes": async (c, id) => {
-      const feedback = ((await jsonBody(c)) as Partial<RequestChangesRunRequest> | null)?.feedback;
-      if (typeof feedback !== "string") return badRequest(c, "the body must be {\"feedback\": string}");
-      return act(c, () => actions.requestChangesRun(id, feedback));
+      const body = (await jsonBody(c)) as Partial<RequestChangesRunRequest> | null;
+      const stateSeq = body?.stateSeq;
+      const feedback = body?.feedback;
+      if (!isGate(stateSeq) || typeof feedback !== "string") return badRequest(c, `the body must be {"stateSeq": number, "feedback": string}: ${GATE_BODY}`);
+      return act(c, () => actions.requestChangesRun(id, stateSeq, feedback));
     },
     retry: async (c, id) => {
       // The note is optional: no body is no note.

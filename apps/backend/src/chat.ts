@@ -105,8 +105,8 @@ async function findRun(views: RunViews, ref: RunRef): Promise<RunDetail | string
 }
 
 function summaryOf(run: RunDetail): RunSummary & { page: string } {
-  const { id, factory, issue, state, stateClass, startedAt, endedAt, fixAttempts, pr } = run;
-  return { id, factory, issue, state, stateClass, startedAt, endedAt, fixAttempts, pr, page: runPageUrl(id) };
+  const { id, factory, issue, state, stateSeq, stateClass, startedAt, endedAt, fixAttempts, pr } = run;
+  return { id, factory, issue, state, stateSeq, stateClass, startedAt, endedAt, fixAttempts, pr, page: runPageUrl(id) };
 }
 
 /** The run page's data without the tool-call ticks, which only the timeline draws. */

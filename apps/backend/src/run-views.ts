@@ -50,6 +50,7 @@ export function summary(run: Run, redact: (text: string) => string): RunSummary 
     factory: run.factory,
     issue: { ref: redact(run.issue_ref), number: ticket.number, title: redact(ticket.title), url: redact(ticket.url) },
     state: run.state,
+    stateSeq: run.state_seq,
     stateClass: klass,
     startedAt: run.created_at.toISOString(),
     endedAt: endedAt?.toISOString() ?? null,

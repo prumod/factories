@@ -779,7 +779,7 @@ describe("stakes and run attachments", () => {
     const session = await sessionCookie();
     const list = await (await get("/api/dashboard/runs", session)).text();
     const detail = await (await get("/api/dashboard/runs/run-leak", session)).text();
-    const action = await fetch(`${base}/api/dashboard/runs/run-leak/approve`, { method: "POST", headers: { Cookie: session, "Content-Type": "application/json" }, body: "{}" });
+    const action = await fetch(`${base}/api/dashboard/runs/run-leak/approve`, { method: "POST", headers: { Cookie: session, "Content-Type": "application/json" }, body: JSON.stringify({ stateSeq: 1 }) });
     expect(action.status).toBe(200);
     const acted = await action.text();
     for (const [name, raw] of [["runs list", list], ["run page", detail], ["action response", acted]]) expect(raw, name).not.toContain(SECRET);

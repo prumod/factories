@@ -394,8 +394,9 @@ describe("waiting", () => {
     const t = ticket([{ created_at: "2026-03-04T05:07:00Z", body: "here" }]);
     const { eng, calls, writes } = waitingEngine(t);
     await eng.checkWaiting(runRow({ state: "NEEDS_INFO", waiting_since: since, issue_ref: "acme/api#1" }));
-    expect(writes).toContainEqual(["run", "r1", { ticket: t }]);
-    expect(calls.moves).toEqual([["TRIAGE", "the author answered", null, {}]]);
+    // The refreshed ticket moves with the run, so a run that changed since it was read keeps its own.
+    expect(writes).toEqual([]);
+    expect(calls.moves).toEqual([["TRIAGE", "the author answered", null, { ticket: t }]]);
   });
 
   test("factory comments and comments before waiting_since do not count", async () => {
