@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { STATE_AGENT } from "../../src/config.js";
+import { STATE_AGENT, type AgentProvider } from "../../src/config.js";
 import { j, PgDb, type CitedLine } from "../../src/db.js";
 import type { AttachmentKind, Grade, Phase } from "../../src/schedule.js";
 import type { StakeCheck } from "../../src/stakes.js";
@@ -40,7 +40,9 @@ export interface SeedTry {
   /** Defaults to the state's agent role (config.ts STATE_AGENT). */
   role?: string;
   model?: string;
-  /** The try's stored transcript (Claude Code stream-json lines), as the IMPLEMENT/VERIFY/... step writes it into the run's data directory. */
+  /** The Agent provider that ran it; "claude" when unset. */
+  provider?: AgentProvider;
+  /** The try's stored transcript (the provider's stream-json lines), as the IMPLEMENT/VERIFY/... step writes it into the run's data directory. */
   transcript?: string;
   /** Claude Code's stderr, stored next to the transcript when there was any. */
   stderr?: string;
@@ -231,7 +233,7 @@ export class Seed {
   private async addTry(id: string, tryNo: number, t: SeedTry): Promise<void> {
     const run = (await this.db.getRun(id))!;
     const role = t.role ?? STATE_AGENT[run.state]?.[1] ?? null;
-    const step = await this.db.createStep(run, role, t.model ?? "e2e-model-small", tryNo, "claude");
+    const step = await this.db.createStep(run, role, t.model ?? "e2e-model-small", tryNo, t.provider ?? "claude");
     await this.db.updateStep(step.id, {
       status: t.status,
       created_at: t.startedAt,

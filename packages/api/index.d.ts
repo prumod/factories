@@ -289,16 +289,74 @@ export interface SubagentRun {
   calls: ToolTick[];
 }
 
+export interface TranscriptMessage {
+  kind: "message";
+  id: string;
+  text: string;
+  /** The line it starts on (0-based). */
+  line: number;
+  /** The id of the subagent call it belongs to, as its line names it; null for the agent's own. */
+  parentId: string | null;
+}
+
+export interface TranscriptToolResult {
+  text: string;
+  isError: boolean;
+  /** The Agent provider's structured output for the call, when it recorded one. */
+  output: Record<string, unknown> | null;
+  line: number;
+}
+
+export interface TranscriptToolCall {
+  kind: "tool";
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+  /** What the call did, in one line, with paths relative to the repository: "npm test", "src/a.ts". */
+  summary: string;
+  /** The file it worked on, relative to the repository; null when it named none. */
+  path: string | null;
+  result: TranscriptToolResult | null;
+  durationMs: number | null;
+  line: number;
+  parentId: string | null;
+  /** What a subagent did: its messages and calls, in order. */
+  activity: TranscriptEvent[];
+  /** Set when this call started a subagent. */
+  subagent: { type: string; description: string } | null;
+}
+
+/** The end of one session: a resumed step's file holds one per session. */
+export interface TranscriptFinish {
+  kind: "finish";
+  /** How the session ended, as the Agent provider names it; null when it recorded none. */
+  subtype: string | null;
+  isError: boolean;
+  /** The session's final text; null when the provider recorded none. */
+  text: string | null;
+  turns: number | null;
+  durationMs: number | null;
+  costUsd: number | null;
+  line: number;
+}
+
+export type TranscriptEvent = TranscriptMessage | TranscriptToolCall | TranscriptFinish;
+
 /**
- * GET /api/dashboard/runs/:id/tries/:tryId/transcript: what Claude Code wrote during one try, as the
- * factory stored it (already redacted). The files are written when the try ends, so a running try has none yet.
+ * GET /api/dashboard/runs/:id/tries/:tryId/transcript: what the agent wrote during one try, as the
+ * factory stored it (already redacted), and the events the backend read from it. The files are written
+ * when the try ends, so a running try has none yet. The size limit applies to the stored file.
  * 404 when the run has no such try.
  */
 export interface TryTranscript {
-  /** The stream-json lines (one JSON message per line), unchanged; null when the try stored no transcript. */
+  /** The Agent provider's lines (one JSON message per line), unchanged; null when the try stored no transcript. */
   transcript: string | null;
-  /** Claude Code's stderr, unchanged; null when it wrote none. */
+  /** The agent's stderr, unchanged; null when it wrote none. */
   stderr: string | null;
+  /** The agent's own events, in order; a subagent's are nested in its call's `activity`. Empty without a transcript. */
+  events: TranscriptEvent[];
+  /** How many lines the transcript has: the count the raw view and the ticks share. */
+  lineCount: number;
 }
 
 /** The terminal move that ended a run. */

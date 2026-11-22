@@ -1,3 +1,4 @@
+import type { TranscriptEvent, TranscriptFinish, TranscriptMessage, TranscriptToolCall as ToolCall } from "@factory/api";
 import { parseDiffFromFile } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
@@ -7,11 +8,12 @@ import { defaultRemarkPlugins, Streamdown, type Components } from "streamdown";
 
 import { Chevron } from "@/components/chevron";
 import { Code } from "@/components/code";
-import { duration } from "@/lib/format";
-import { isObject, repoPath, startsSubagent, subagentName, text as str, toolSummary, type Finish, type Message, type ToolCall, type TranscriptEvent } from "@/lib/transcript";
+import { duration, subagentName } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const firstLine = (s: string) => s.split("\n", 1)[0]!;
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 // Streamdown draws bold as a styled span; screen readers should hear it as strong text.
 
 const MARKDOWN_COMPONENTS: Components = { strong: ({ children }) => <strong className="font-semibold">{children}</strong> };
@@ -85,7 +87,7 @@ function editedFile(call: ToolCall): { before: string; after: string } {
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 function EditDiff({ call }: { call: ToolCall }) {
-  const path = repoPath(str(call.input.file_path));
+  const path = call.path ?? "";
   const { before, after } = editedFile(call);
   const diff = useMemo(() => parseDiffFromFile({ name: path, contents: before }, { name: path, contents: after }), [path, before, after]);
   const added = diff.hunks.reduce((n, h) => n + h.additionLines, 0);
@@ -102,10 +104,10 @@ function EditDiff({ call }: { call: ToolCall }) {
   );
 }
 
-function SubagentActivity({ call }: { call: ToolCall }) {
+function SubagentActivity({ call, subagent }: { call: ToolCall; subagent: NonNullable<ToolCall["subagent"]> }) {
   return (
     <div className="space-y-3">
-      <div role="group" aria-label={subagentName(call)} className="border-l-2 border-violet-400/40 pl-3">
+      <div role="group" aria-label={subagentName(subagent)} className="border-l-2 border-violet-400/40 pl-3">
         {call.activity.length > 0 ? <TranscriptEvents events={call.activity} /> : <p className="text-xs text-muted-foreground">The transcript records nothing the subagent did.</p>}
       </div>
       {call.result && (
@@ -128,7 +130,7 @@ function fileContents(call: ToolCall): string {
 }
 
 function FileView({ call }: { call: ToolCall }) {
-  const path = repoPath(str(call.input.file_path));
+  const path = call.path ?? "";
   return (
     <section aria-label={`Contents of ${path}`}>
       {call.result?.isError ? <Pre>{call.result.text}</Pre> : <Code path={path} code={fileContents(call)} className="max-h-96" />}
@@ -137,7 +139,7 @@ function FileView({ call }: { call: ToolCall }) {
 }
 
 function ToolBody({ call }: { call: ToolCall }) {
-  if (startsSubagent(call)) return <SubagentActivity call={call} />;
+  if (call.subagent) return <SubagentActivity call={call} subagent={call.subagent} />;
   if (call.name === "Bash") return <BashOutput call={call} />;
   if (call.name === "Edit" || call.name === "MultiEdit") return <EditDiff call={call} />;
   if (call.name === "Read" || call.name === "Write") return <FileView call={call} />;
@@ -150,7 +152,6 @@ function ToolBody({ call }: { call: ToolCall }) {
 }
 
 function ToolRow({ call }: { call: ToolCall }) {
-  const summary = toolSummary(call);
   const failed = call.result?.isError === true;
   return (
     <Collapsible className={cn("rounded-md border", failed && "border-red-400/50 bg-red-500/10")}>
@@ -158,7 +159,7 @@ function ToolRow({ call }: { call: ToolCall }) {
         <Chevron className="text-muted-foreground" />
         {failed && <CircleX aria-hidden className="size-4 shrink-0 text-red-300" />}
         <span className="shrink-0 font-medium">{call.name}</span>
-        <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{summary}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{call.summary}</span>
         {failed && <span className="shrink-0 rounded bg-red-500/20 px-1.5 py-0.5 text-xs font-medium text-red-200">failed</span>}
         {call.durationMs !== null && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{duration(call.durationMs)}</span>}
       </CollapsibleTrigger>
@@ -169,7 +170,7 @@ function ToolRow({ call }: { call: ToolCall }) {
   );
 }
 
-function MessageItem({ message }: { message: Message }) {
+function MessageItem({ message }: { message: TranscriptMessage }) {
   return (
     <div className="px-1">
       <Markdown text={message.text} />
@@ -177,9 +178,9 @@ function MessageItem({ message }: { message: Message }) {
   );
 }
 
-function FinishItem({ finish }: { finish: Finish }) {
+function FinishItem({ finish }: { finish: TranscriptFinish }) {
   const parts = [
-    `${finish.isError ? "Ended with an error" : "Finished"}: ${finish.subtype}`,
+    `${finish.isError ? "Ended with an error" : "Finished"}: ${finish.subtype ?? "unknown"}`,
     finish.turns !== null && `${finish.turns} turn${finish.turns === 1 ? "" : "s"}`,
     finish.durationMs !== null && duration(finish.durationMs),
     finish.costUsd !== null && `$${finish.costUsd.toFixed(2)}`,

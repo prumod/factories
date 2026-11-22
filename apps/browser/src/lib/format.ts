@@ -8,6 +8,11 @@ export function duration(ms: number): string {
   return `${s}s`;
 }
 
+/** "Explore subagent: Find the callers": how the run page names a subagent. */
+export function subagentName(subagent: { type: string; description: string }): string {
+  return `${subagent.type} subagent${subagent.description ? `: ${subagent.description}` : ""}`;
+}
+
 /** "Nov 17, 14:03" in the viewer's time zone. */
 export function startTime(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });

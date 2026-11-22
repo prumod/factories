@@ -5,61 +5,11 @@
  * agree with the raw view, and a raw U+2028 inside a JSON string stays inside its line. The text read
  * here is the stored file, which the step runner has already redacted.
  */
-import type { SubagentRun, ToolTick, TryToolCalls } from "@factory/api";
+import type { SubagentRun, ToolTick, TranscriptEvent, TranscriptFinish, TranscriptMessage, TranscriptToolCall, TryToolCalls } from "@factory/api";
 
 import type { AgentProvider } from "./config.js";
 import { isObject, type Json } from "./json.js";
 import { codepointCompare } from "./paths.js";
-
-export interface TranscriptMessage {
-  kind: "message";
-  id: string;
-  text: string;
-  /** The line it starts on (0-based). */
-  line: number;
-  /** The id of the subagent call it belongs to, as its line names it; null for the agent's own. */
-  parentId: string | null;
-}
-
-export interface TranscriptToolResult {
-  text: string;
-  isError: boolean;
-  /** The provider's structured output for the call, when it recorded one. */
-  output: Json | null;
-  line: number;
-}
-
-export interface TranscriptToolCall {
-  kind: "tool";
-  id: string;
-  name: string;
-  input: Json;
-  /** The tool and what it did, in one line: "Bash: npm test". */
-  label: string;
-  result: TranscriptToolResult | null;
-  durationMs: number | null;
-  line: number;
-  parentId: string | null;
-  /** What a subagent did: its messages and calls, in order. */
-  activity: TranscriptEvent[];
-  /** Set when this call started a subagent. */
-  subagent: { type: string; description: string } | null;
-}
-
-/** The end of one session: a resumed step's file holds one per session. */
-export interface TranscriptFinish {
-  kind: "finish";
-  subtype: string | null;
-  isError: boolean;
-  /** The session's final text; null when the provider recorded none. */
-  text: string | null;
-  turns: number | null;
-  durationMs: number | null;
-  costUsd: number | null;
-  line: number;
-}
-
-export type TranscriptEvent = TranscriptMessage | TranscriptToolCall | TranscriptFinish;
 
 export interface Transcript {
   /** The agent's own events, in order. A subagent's events are nested in its call's `activity`. */
@@ -86,18 +36,27 @@ const SUBAGENT_TOOLS = new Set(["Task", "Agent"]);
 /** Where the agent's repository sits in its sandbox: paths are shown relative to it. */
 const REPO = "/workspace/repo/";
 
-function label(name: string, input: Json): string {
+/** The file a call's input names, relative to the repository; "" when it names none. */
+function repoFile(input: Json): string {
   const path = text(input.file_path) || text(input.notebook_path) || text(input.path);
+  return path.startsWith(REPO) ? path.slice(REPO.length) : path;
+}
+
+/** What a call did, in one line. */
+function summarise(input: Json): string {
   const what =
     text(input.command) ||
-    (path.startsWith(REPO) ? path.slice(REPO.length) : path) ||
+    repoFile(input) ||
     text(input.pattern) ||
     text(input.description) ||
     text(input.url) ||
     text(input.query) ||
     text(Object.values(input).find((v) => typeof v === "string"));
-  return `${name}: ${firstLine(what)}`;
+  return firstLine(what);
 }
+
+/** The tool and what it did, in one line: "Bash: npm test". */
+const toolLabel = (c: TranscriptToolCall) => `${c.name}: ${c.summary}`;
 
 /** A tool result's text: a string, or its blocks. */
 function resultText(content: unknown): string {
@@ -142,7 +101,7 @@ function readClaude(lines: ParsedLine[]): Adapted {
         } else if (block.type === "tool_use" && str(block.id)) {
           const name = str(block.name) || "tool";
           const input = isObject(block.input) ? block.input : {};
-          const call: TranscriptToolCall = { kind: "tool", id: block.id as string, name, input, label: label(name, input), result: null, durationMs: null, line: index, parentId, activity: [], subagent: null };
+          const call: TranscriptToolCall = { kind: "tool", id: block.id as string, name, input, summary: summarise(input), path: repoFile(input) || null, result: null, durationMs: null, line: index, parentId, activity: [], subagent: null };
           containerOf(parentId).push(call);
           calls.set(call.id, call);
         }
@@ -233,7 +192,7 @@ function readAgy(lines: ParsedLine[]): Adapted {
       } else if (update.step_type === "tool" || update.step_type === "subagent" || info || str(update.tool_name) || started.length > 0) {
         let call = calls.get(key);
         if (!call) {
-          call = { kind: "tool", id: key, name: "tool", input: {}, label: "", result: null, durationMs: null, line: index, parentId: parent?.id ?? null, activity: [], subagent: null };
+          call = { kind: "tool", id: key, name: "tool", input: {}, summary: "", path: null, result: null, durationMs: null, line: index, parentId: parent?.id ?? null, activity: [], subagent: null };
           calls.set(key, call);
           container.push(call);
         }
@@ -245,7 +204,8 @@ function readAgy(lines: ParsedLine[]): Adapted {
           if (Object.keys(call.input).length === 0 && call.subagent.description) call.input = { description: call.subagent.description };
           for (const s of started) if (str(s.conversation_id)) subagentCalls.set(s.conversation_id as string, call);
         }
-        call.label = label(call.name, call.input);
+        call.summary = summarise(call.input);
+        call.path = repoFile(call.input) || null;
         if (update.state === "DONE" || update.state === "ERROR") {
           const error = isObject(info?.error) ? info.error : null;
           call.result = { text: [str(error?.message), str(info?.output)].filter(Boolean).join("\n"), isError: update.state === "ERROR" || error !== null, output: info, line: index };
@@ -280,7 +240,7 @@ export function readTranscript(provider: AgentProvider, stored: string): Transcr
 
 /** The run timeline's ticks and subagent lanes. */
 export function toolCalls(transcript: Transcript): TryToolCalls {
-  const tick = (c: TranscriptToolCall): ToolTick => ({ label: c.label, line: c.line, failed: c.result?.isError === true });
+  const tick = (c: TranscriptToolCall): ToolTick => ({ label: toolLabel(c), line: c.line, failed: c.result?.isError === true });
   const top = transcript.events.filter(isToolCall);
   const subagents: SubagentRun[] = top.flatMap((c) =>
     c.subagent
@@ -323,7 +283,7 @@ export function transcriptEnd(transcript: Transcript): { finished: boolean; text
       if (event.text.trim()) steps.push({ line: event.line, text: event.text.trim() });
       continue;
     }
-    steps.push({ line: event.line, text: `[tool call] ${event.label}` });
+    steps.push({ line: event.line, text: `[tool call] ${toolLabel(event)}` });
     if (event.result?.isError) steps.push({ line: event.result.line, text: `[tool error] ${event.result.text}` });
   }
   for (const error of transcript.unmatchedErrors) if (error.parentId === null) steps.push({ line: error.line, text: `[tool error] ${error.text}` });
