@@ -1,0 +1,52 @@
+/**
+ * Run Threads: the one conversation (0..1) bound to a run of a factory. The store holds only the
+ * binding; a thread's milestones are derived from the run's records each time it is read.
+ */
+import { randomUUID } from "node:crypto";
+
+import type { RunThreadDetail, RunThreadLookup, RunThreadSummary } from "@factory/api";
+
+import type { Db, RunThread } from "./db.js";
+import { disclosureOf, runMilestones, summary, type RunViewSettings } from "./run-views.js";
+
+export interface RunThreads {
+  /** The factory's threads, newest first. */
+  list(factory: string): Promise<RunThreadSummary[]>;
+  /** One thread of the factory with its run's milestones; null when the factory has no such thread. */
+  read(factory: string, threadId: string): Promise<RunThreadDetail | null>;
+  /** Whether the run has a thread; null when the factory has no such run. */
+  ofRun(factory: string, runId: string): Promise<RunThreadLookup | null>;
+  /** The run's thread, created when it has none; null when the factory has no such run. */
+  getOrCreate(factory: string, runId: string): Promise<RunThreadSummary | null>;
+}
+
+const threadSummary = (thread: RunThread): RunThreadSummary => ({
+  id: thread.id,
+  factory: thread.run.factory,
+  runId: thread.run.id,
+  createdAt: thread.created_at.toISOString(),
+  run: summary(thread.run),
+});
+
+export function runThreads(settings: Pick<RunViewSettings, "factories">, db: Pick<Db, "getRun" | "runThreads" | "runThread" | "runThreadOfRun" | "getOrCreateRunThread" | "states" | "effectsForRun">): RunThreads {
+  const disclosure = disclosureOf(settings);
+  return {
+    list: async (factory) => (await db.runThreads(factory)).map(threadSummary),
+    async read(factory, threadId) {
+      const thread = await db.runThread(factory, threadId);
+      if (!thread) return null;
+      const [states, effects] = await Promise.all([db.states(thread.run.id), db.effectsForRun(thread.run.id)]);
+      return { ...threadSummary(thread), milestones: runMilestones(thread.run, states, effects, disclosure(factory).redact) };
+    },
+    async ofRun(factory, runId) {
+      const run = await db.getRun(runId);
+      if (run?.factory !== factory) return null;
+      const thread = await db.runThreadOfRun(factory, runId);
+      return { thread: thread && threadSummary(thread) };
+    },
+    async getOrCreate(factory, runId) {
+      const thread = await db.getOrCreateRunThread(factory, runId, randomUUID());
+      return thread && threadSummary(thread);
+    },
+  };
+}

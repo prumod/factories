@@ -13,7 +13,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react
 import { Chevron } from "@/components/chevron";
 import { cn } from "@/lib/utils";
 
-type FactoryScreen = "/factories/$factory/agents" | "/factories/$factory/automations" | "/factories/$factory/stakes" | "/factories/$factory/definition" | "/factories/$factory/settings";
+type FactoryScreen = "/factories/$factory/chat" | "/factories/$factory/agents" | "/factories/$factory/automations" | "/factories/$factory/stakes" | "/factories/$factory/definition" | "/factories/$factory/settings";
 
 interface Item {
   label: string;
@@ -32,6 +32,7 @@ const WORKSPACE: Item[] = [
 ];
 
 const FACTORY: Item[] = [
+  { label: "Chat", to: "/factories/$factory/chat" },
   { label: "Agents", to: "/factories/$factory/agents" },
   { label: "Automations", to: "/factories/$factory/automations" },
   { label: "Stakes", to: "/factories/$factory/stakes" },

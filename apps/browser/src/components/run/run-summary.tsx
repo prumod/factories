@@ -28,15 +28,18 @@ function ExternalLink({ href, label, icon: Icon, children }: { href: string; lab
 
 const fixAttempts = (n: number) => (n === 0 ? "No fix attempts" : n === 1 ? "1 fix attempt" : `${n} fix attempts`);
 
-export function RunSummary({ run }: { run: RunDetail }) {
+export function RunSummary({ run, action }: { run: RunDetail; action?: ReactNode }) {
   const now = useNow();
   const total = (run.endedAt ? Date.parse(run.endedAt) : now) - Date.parse(run.startedAt);
   const { icon: ReasonIcon, tone } = RUN_STATE_CLASSES[run.stateClass];
   return (
     <section aria-label="Run summary" className="border-b px-6 py-5">
-      <h2 className="text-lg font-semibold">
-        {run.issue.title} <span className="font-normal text-muted-foreground">#{run.issue.number}</span>
-      </h2>
+      <div className="flex items-start justify-between gap-4">
+        <h2 className="text-lg font-semibold">
+          {run.issue.title} <span className="font-normal text-muted-foreground">#{run.issue.number}</span>
+        </h2>
+        {action}
+      </div>
       <p className="mt-0.5 font-mono text-xs text-muted-foreground">{run.repo}</p>
       <dl className="mt-4 grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-3 lg:grid-cols-5">
         <Fact label="State">

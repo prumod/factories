@@ -19,10 +19,12 @@ import { Route as AppRunsRouteImport } from './routes/_app/runs'
 import { Route as AppRunsRunIdRouteImport } from './routes/_app/runs_.$runId'
 import { Route as AppFactoriesFactoryAgentsRouteImport } from './routes/_app/factories.$factory.agents'
 import { Route as AppFactoriesFactoryAutomationsRouteImport } from './routes/_app/factories.$factory.automations'
+import { Route as AppFactoriesFactoryChatRouteImport } from './routes/_app/factories.$factory.chat'
 import { Route as AppFactoriesFactoryDefinitionRouteImport } from './routes/_app/factories.$factory.definition'
 import { Route as AppFactoriesFactorySettingsRouteImport } from './routes/_app/factories.$factory.settings'
 import { Route as AppFactoriesFactoryStakesRouteImport } from './routes/_app/factories.$factory.stakes'
 import { Route as AppFactoriesFactoryAgentsNameRouteImport } from './routes/_app/factories.$factory.agents_.$name'
+import { Route as AppFactoriesFactoryChatThreadIdRouteImport } from './routes/_app/factories.$factory.chat_.$threadId'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -75,6 +77,11 @@ const AppFactoriesFactoryAutomationsRoute =
     path: '/factories/$factory/automations',
     getParentRoute: () => AppRoute,
   } as any)
+const AppFactoriesFactoryChatRoute = AppFactoriesFactoryChatRouteImport.update({
+  id: '/factories/$factory/chat',
+  path: '/factories/$factory/chat',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppFactoriesFactoryDefinitionRoute =
   AppFactoriesFactoryDefinitionRouteImport.update({
     id: '/factories/$factory/definition',
@@ -99,6 +106,12 @@ const AppFactoriesFactoryAgentsNameRoute =
     path: '/factories/$factory/agents/$name',
     getParentRoute: () => AppRoute,
   } as any)
+const AppFactoriesFactoryChatThreadIdRoute =
+  AppFactoriesFactoryChatThreadIdRouteImport.update({
+    id: '/factories/$factory/chat_/$threadId',
+    path: '/factories/$factory/chat/$threadId',
+    getParentRoute: () => AppRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -110,10 +123,12 @@ export interface FileRoutesByFullPath {
   '/runs/$runId': typeof AppRunsRunIdRoute
   '/factories/$factory/agents': typeof AppFactoriesFactoryAgentsRoute
   '/factories/$factory/automations': typeof AppFactoriesFactoryAutomationsRoute
+  '/factories/$factory/chat': typeof AppFactoriesFactoryChatRoute
   '/factories/$factory/definition': typeof AppFactoriesFactoryDefinitionRoute
   '/factories/$factory/settings': typeof AppFactoriesFactorySettingsRoute
   '/factories/$factory/stakes': typeof AppFactoriesFactoryStakesRoute
   '/factories/$factory/agents/$name': typeof AppFactoriesFactoryAgentsNameRoute
+  '/factories/$factory/chat/$threadId': typeof AppFactoriesFactoryChatThreadIdRoute
 }
 export interface FileRoutesByTo {
   '/not-allowed': typeof NotAllowedRoute
@@ -125,10 +140,12 @@ export interface FileRoutesByTo {
   '/runs/$runId': typeof AppRunsRunIdRoute
   '/factories/$factory/agents': typeof AppFactoriesFactoryAgentsRoute
   '/factories/$factory/automations': typeof AppFactoriesFactoryAutomationsRoute
+  '/factories/$factory/chat': typeof AppFactoriesFactoryChatRoute
   '/factories/$factory/definition': typeof AppFactoriesFactoryDefinitionRoute
   '/factories/$factory/settings': typeof AppFactoriesFactorySettingsRoute
   '/factories/$factory/stakes': typeof AppFactoriesFactoryStakesRoute
   '/factories/$factory/agents/$name': typeof AppFactoriesFactoryAgentsNameRoute
+  '/factories/$factory/chat/$threadId': typeof AppFactoriesFactoryChatThreadIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -142,10 +159,12 @@ export interface FileRoutesById {
   '/_app/runs_/$runId': typeof AppRunsRunIdRoute
   '/_app/factories/$factory/agents': typeof AppFactoriesFactoryAgentsRoute
   '/_app/factories/$factory/automations': typeof AppFactoriesFactoryAutomationsRoute
+  '/_app/factories/$factory/chat': typeof AppFactoriesFactoryChatRoute
   '/_app/factories/$factory/definition': typeof AppFactoriesFactoryDefinitionRoute
   '/_app/factories/$factory/settings': typeof AppFactoriesFactorySettingsRoute
   '/_app/factories/$factory/stakes': typeof AppFactoriesFactoryStakesRoute
   '/_app/factories/$factory/agents_/$name': typeof AppFactoriesFactoryAgentsNameRoute
+  '/_app/factories/$factory/chat_/$threadId': typeof AppFactoriesFactoryChatThreadIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -159,10 +178,12 @@ export interface FileRouteTypes {
     | '/runs/$runId'
     | '/factories/$factory/agents'
     | '/factories/$factory/automations'
+    | '/factories/$factory/chat'
     | '/factories/$factory/definition'
     | '/factories/$factory/settings'
     | '/factories/$factory/stakes'
     | '/factories/$factory/agents/$name'
+    | '/factories/$factory/chat/$threadId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/not-allowed'
@@ -174,10 +195,12 @@ export interface FileRouteTypes {
     | '/runs/$runId'
     | '/factories/$factory/agents'
     | '/factories/$factory/automations'
+    | '/factories/$factory/chat'
     | '/factories/$factory/definition'
     | '/factories/$factory/settings'
     | '/factories/$factory/stakes'
     | '/factories/$factory/agents/$name'
+    | '/factories/$factory/chat/$threadId'
   id:
     | '__root__'
     | '/_app'
@@ -190,10 +213,12 @@ export interface FileRouteTypes {
     | '/_app/runs_/$runId'
     | '/_app/factories/$factory/agents'
     | '/_app/factories/$factory/automations'
+    | '/_app/factories/$factory/chat'
     | '/_app/factories/$factory/definition'
     | '/_app/factories/$factory/settings'
     | '/_app/factories/$factory/stakes'
     | '/_app/factories/$factory/agents_/$name'
+    | '/_app/factories/$factory/chat_/$threadId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -274,6 +299,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppFactoriesFactoryAutomationsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/factories/$factory/chat': {
+      id: '/_app/factories/$factory/chat'
+      path: '/factories/$factory/chat'
+      fullPath: '/factories/$factory/chat'
+      preLoaderRoute: typeof AppFactoriesFactoryChatRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/factories/$factory/definition': {
       id: '/_app/factories/$factory/definition'
       path: '/factories/$factory/definition'
@@ -302,6 +334,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppFactoriesFactoryAgentsNameRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/factories/$factory/chat_/$threadId': {
+      id: '/_app/factories/$factory/chat_/$threadId'
+      path: '/factories/$factory/chat/$threadId'
+      fullPath: '/factories/$factory/chat/$threadId'
+      preLoaderRoute: typeof AppFactoriesFactoryChatThreadIdRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
@@ -313,10 +352,12 @@ interface AppRouteChildren {
   AppRunsRunIdRoute: typeof AppRunsRunIdRoute
   AppFactoriesFactoryAgentsRoute: typeof AppFactoriesFactoryAgentsRoute
   AppFactoriesFactoryAutomationsRoute: typeof AppFactoriesFactoryAutomationsRoute
+  AppFactoriesFactoryChatRoute: typeof AppFactoriesFactoryChatRoute
   AppFactoriesFactoryDefinitionRoute: typeof AppFactoriesFactoryDefinitionRoute
   AppFactoriesFactorySettingsRoute: typeof AppFactoriesFactorySettingsRoute
   AppFactoriesFactoryStakesRoute: typeof AppFactoriesFactoryStakesRoute
   AppFactoriesFactoryAgentsNameRoute: typeof AppFactoriesFactoryAgentsNameRoute
+  AppFactoriesFactoryChatThreadIdRoute: typeof AppFactoriesFactoryChatThreadIdRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -327,10 +368,12 @@ const AppRouteChildren: AppRouteChildren = {
   AppRunsRunIdRoute: AppRunsRunIdRoute,
   AppFactoriesFactoryAgentsRoute: AppFactoriesFactoryAgentsRoute,
   AppFactoriesFactoryAutomationsRoute: AppFactoriesFactoryAutomationsRoute,
+  AppFactoriesFactoryChatRoute: AppFactoriesFactoryChatRoute,
   AppFactoriesFactoryDefinitionRoute: AppFactoriesFactoryDefinitionRoute,
   AppFactoriesFactorySettingsRoute: AppFactoriesFactorySettingsRoute,
   AppFactoriesFactoryStakesRoute: AppFactoriesFactoryStakesRoute,
   AppFactoriesFactoryAgentsNameRoute: AppFactoriesFactoryAgentsNameRoute,
+  AppFactoriesFactoryChatThreadIdRoute: AppFactoriesFactoryChatThreadIdRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

@@ -1,5 +1,5 @@
 /** The dashboard API client. Every call sends the session cookie; a 401 means "no session". */
-import type { AgentDetail, AgentList, AnswerRunRequest, ApiError, AutomationList, CurrentUser, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RetryRunRequest, RunActionResult, RunDetail, RunList, StakeList, TryTranscript } from "@factory/api";
+import type { AgentDetail, AgentList, AnswerRunRequest, ApiError, AutomationList, CurrentUser, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeList, TryTranscript } from "@factory/api";
 import type { RunAction } from "@factory/api/chat";
 
 export const DASHBOARD_API = "/api/dashboard";
@@ -46,6 +46,9 @@ export const api = {
   definition: (factory: string) => get<DefinitionList>(`${of(factory)}/definition`),
   definitionFile: (factory: string, path: string) => get<DefinitionFileContent>(`${of(factory)}/definition/file?path=${encodeURIComponent(path)}`),
   settings: (factory: string) => get<FactorySettings>(`${of(factory)}/settings`),
+  threads: (factory: string) => get<RunThreadList>(`${of(factory)}/threads`),
+  thread: (factory: string, id: string) => get<RunThreadDetail>(`${of(factory)}/threads/${encodeURIComponent(id)}`),
+  runThread: (factory: string, runId: string) => get<RunThreadLookup>(`${of(factory)}/runs/${encodeURIComponent(runId)}/thread`),
   transcript: (runId: string, tryId: string) => get<TryTranscript>(`/runs/${encodeURIComponent(runId)}/tries/${encodeURIComponent(tryId)}/transcript`),
 };
 
@@ -67,6 +70,14 @@ export async function runAction(id: string, action: RunAction, body: Partial<Ans
   if (r.status === 400 || r.status === 404 || r.status === 409) return { ok: false, status: r.status, error: ((await r.json()) as ApiError).error };
   if (!r.ok) throw new Error(`the factory answered ${r.status}`);
   return { ok: true, result: (await r.json()) as RunActionResult };
+}
+
+/** The run's thread, created when it has none. Calling it again answers with the same thread. */
+export async function getOrCreateRunThread(factory: string, runId: string): Promise<RunThreadSummary> {
+  const r = await fetch(`${DASHBOARD_API}${of(factory)}/runs/${encodeURIComponent(runId)}/thread`, { method: "POST", credentials: "same-origin", headers: { Accept: "application/json" } });
+  if (r.status === 401) throw new SignedOut();
+  if (!r.ok) throw new Error(`the factory answered ${r.status}`);
+  return (await r.json()) as RunThreadSummary;
 }
 
 /** Start the GitHub sign-in; afterwards the backend returns the browser to `next` (a path on this site). */

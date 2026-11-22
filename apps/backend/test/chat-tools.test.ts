@@ -97,6 +97,10 @@ beforeEach(async () => {
     attachmentsForRun: async () => [],
     stakeSchedules: async () => [],
     stakeGradeHistory: async () => [],
+    runThreads: async () => [],
+    runThread: async () => null,
+    runThreadOfRun: async () => null,
+    getOrCreateRunThread: async () => null,
   };
   const factories = [
     { name: "app", redactor, definition: { agentForRole: (role: string) => (role === "verifier" ? ({ name: "reviewer" } as any) : null) } },

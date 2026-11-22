@@ -104,6 +104,10 @@ beforeEach(async () => {
     attachmentsForRun: async (id: string) => stored.attachments.filter((a) => a.run_id === id),
     stakeSchedules: async (factory: string) => stored.schedules.filter((s) => s.factory === factory),
     stakeGradeHistory: async (factory: string) => stored.grades.filter(() => factory === "f"),
+    runThreads: async () => [],
+    runThread: async () => null,
+    runThreadOfRun: async () => null,
+    getOrCreateRunThread: async () => null,
   };
   const refuse = async (): Promise<never> => {
     throw new Error("no operator actions in these tests");

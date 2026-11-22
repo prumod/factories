@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import type { AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, AutomationList, AutomationSummary, CurrentUser, DeletedStakeHistory, FactoryList, RetryRunRequest, RunActionResult, RunDetail, RunList, StakeGradeHistoryEntry, StakeList, StakeSummary, TryTranscript } from "@factory/api";
+import type { AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, AutomationList, AutomationSummary, CurrentUser, DeletedStakeHistory, FactoryList, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, TryTranscript } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -28,6 +28,7 @@ import { badRequest, jsonBody } from "./json.js";
 import { getLogger } from "./log.js";
 import { codepointCompare, repoRoot } from "./paths.js";
 import { Redactor } from "./redact.js";
+import { runThreads } from "./run-threads.js";
 import { megabytes, recordedFiles, runViews, summary, ticketOf, tryResult, TRANSCRIPT_LIMIT_BYTES, type StoredFile } from "./run-views.js";
 import { readTranscript } from "./transcript.js";
 import { sameSecret } from "./secrets-compare.js";
@@ -228,7 +229,7 @@ export function serveDashboard(settings: DashboardSettings, services: DashboardS
 }
 
 /** What the dashboard reads from the database. */
-export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun" | "recentSteps" | "attachmentsForRun" | "stakeSchedules" | "stakeGradeHistory">;
+export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun" | "recentSteps" | "attachmentsForRun" | "stakeSchedules" | "stakeGradeHistory" | "runThreads" | "runThread" | "runThreadOfRun" | "getOrCreateRunThread">;
 
 /** The HTTP status of each kind of refused operator action. */
 const ACTION_REFUSAL = { not_found: 404, wrong_state: 409, invalid: 400 } as const satisfies Record<RunActionError["kind"], number>;
@@ -327,6 +328,7 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
 
   const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
   const views = runViews(settings, db);
+  const threads = runThreads(settings, db);
   const factories = new Map(settings.factories.map((f) => [f.name, f]));
   /** The factory a /factories/:factory/... request names, or null. */
   const factoryOf = (c: Context) => factories.get(c.req.param("factory") ?? "") ?? null;
@@ -479,6 +481,38 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
 
   // The chat: its history and its AG-UI agent endpoint (chat-routes.ts), behind the same sign-in.
   if (chat) app.route("/", chatRoutes(CHAT_API, chat, { user: session, origin: settings.publicUrl }));
+
+  app.get(`${F}/threads`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const factory = factoryOf(c);
+    if (!factory) return noFactory(c);
+    return c.json({ threads: await threads.list(factory.name) } satisfies RunThreadList);
+  });
+
+  app.get(`${F}/threads/:threadId`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const factory = factoryOf(c);
+    if (!factory) return noFactory(c);
+    const thread = await threads.read(factory.name, c.req.param("threadId"));
+    return thread ? c.json(thread satisfies RunThreadDetail) : c.json({ error: "no such thread" }, 404);
+  });
+
+  app.get(`${F}/runs/:runId/thread`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const factory = factoryOf(c);
+    if (!factory) return noFactory(c);
+    const lookup = await threads.ofRun(factory.name, c.req.param("runId"));
+    return lookup ? c.json(lookup satisfies RunThreadLookup) : c.json({ error: "no such run" }, 404);
+  });
+
+  // Idempotent: a run has at most one thread, so this answers with the existing one when there is one.
+  app.post(`${F}/runs/:runId/thread`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const factory = factoryOf(c);
+    if (!factory) return noFactory(c);
+    const thread = await threads.getOrCreate(factory.name, c.req.param("runId"));
+    return thread ? c.json(thread satisfies RunThreadSummary) : c.json({ error: "no such run" }, 404);
+  });
 
   app.get(`${F}/agents`, async (c) => {
     if (!(await session(c))) return unauthorized(c);

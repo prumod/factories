@@ -7,7 +7,7 @@
 import { open, readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 
-import type { AgentLane, AgentTry, PhaseKind, RunDetail, RunStakeAttachment, RunStateClass, RunSummary, TimelinePhase, TryResult, TryToolCalls, WorkspaceEvent } from "@factory/api";
+import type { AgentLane, AgentTry, PhaseKind, RunDetail, RunMilestone, RunStakeAttachment, RunStateClass, RunSummary, TimelinePhase, TryResult, TryToolCalls, WorkspaceEvent } from "@factory/api";
 
 import { NoAgentError, type AgentProvider, type Config } from "./config.js";
 import type { Db, Effect, Run, RunState, StakeAttachment, Step } from "./db.js";
@@ -147,15 +147,38 @@ function timelinePhases(states: RunState[], steps: Step[], endedAt: string | nul
  */
 function workspaceEvents(effects: Effect[], states: RunState[], repoUrl: string, pr: RunSummary["pr"], redact: (text: string) => string): WorkspaceEvent[] {
   const events: WorkspaceEvent[] = [];
-  let prOpened: Date | null = null;
   for (const e of effects) {
     const push = pushOf(e);
     if (push) events.push({ kind: "push", at: e.at.toISOString(), branch: redact(push.branch), sha: push.sha, url: `${repoUrl}/commit/${push.sha}` });
-    if (pr && pullRequestOf(e)?.number === pr.number) prOpened ??= e.at;
   }
-  prOpened ??= states.find((s) => s.state === "OPEN_PR")?.at ?? null;
+  const prOpened = pullRequestOpenedAt(effects, states, pr);
   if (pr && prOpened) events.push({ kind: "pull_request", at: prOpened.toISOString(), number: pr.number, url: pr.url });
   return events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
+/** When the run's PR opened: its recorded effect, or where a run from before those effects first entered OPEN_PR. */
+function pullRequestOpenedAt(effects: Effect[], states: RunState[], pr: RunSummary["pr"]): Date | null {
+  if (!pr) return null;
+  return effects.find((e) => pullRequestOf(e)?.number === pr.number)?.at ?? states.find((s) => s.state === "OPEN_PR")?.at ?? null;
+}
+
+/**
+ * A run's curated milestones, oldest first, derived on every read from its run_states rows and PR
+ * record: each change of state and the PR's opening. A re-entry of the same state (a new try) is no
+ * milestone. Nothing here is stored with the thread.
+ */
+export function runMilestones(run: Run, states: RunState[], effects: Effect[], redact: (text: string) => string): RunMilestone[] {
+  const milestones: RunMilestone[] = [];
+  let from: string | null = null;
+  for (const move of states) {
+    if (move.state === from) continue;
+    milestones.push({ kind: "state", at: move.at.toISOString(), from, to: move.state, reason: move.reason && redact(move.reason) });
+    from = move.state;
+  }
+  const { pr } = summary(run);
+  const opened = pullRequestOpenedAt(effects, states, pr);
+  if (pr && opened) milestones.push({ kind: "pull_request", at: opened.toISOString(), number: pr.number, url: redact(pr.url) });
+  return milestones.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
 export interface StoredFile {

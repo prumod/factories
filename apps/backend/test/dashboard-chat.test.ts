@@ -166,6 +166,10 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
     attachmentsForRun: async () => [],
     stakeSchedules: async () => [],
     stakeGradeHistory: async () => [],
+    runThreads: async () => [],
+    runThread: async () => null,
+    runThreadOfRun: async () => null,
+    getOrCreateRunThread: async () => null,
   };
   const server = await serveDashboard(settings, { db, actions, chat: { history, agent: new EchoAgent() } }, port, "127.0.0.1");
   const dashboard = { base, server };
