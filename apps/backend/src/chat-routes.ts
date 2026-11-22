@@ -7,7 +7,7 @@ import type { AbstractAgent } from "@ag-ui/client";
 import { CopilotRuntime } from "@copilotkit/runtime/v2";
 import { createCopilotHonoHandler } from "@copilotkit/runtime/v2/hono";
 import type { ChatHistory, ChatHistoryItem, CurrentUser } from "@factory/api";
-import { CHAT_AGENT } from "@factory/api/chat";
+import { CHAT_AGENT, RUN_THREAD_FACTORY_HEADER, RUN_THREAD_GATES } from "@factory/api/chat";
 import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 
@@ -24,6 +24,8 @@ export interface ChatServices {
 export interface ChatAccess {
   /** The signed-in user of a request, or null. */
   user(c: Context): Promise<CurrentUser | null>;
+  /** The factory and run state of a Run Thread; null for a conversation that is no Run Thread. */
+  runThread(threadId: string): Promise<{ factory: string; state: string } | null>;
   /** The dashboard's public origin: the one origin the agent endpoint accepts credentials from. */
   origin: string;
 }
@@ -62,9 +64,43 @@ export function chatRoutes(base: string, chat: ChatServices, access: ChatAccess)
     return THREAD_ID.test(id) ? id : null;
   };
 
+  /**
+   * Why a request may not use this conversation, or null. A Run Thread answers only through the
+   * factory that holds it, and a factory scope only on a Run Thread. `asking`: the request gives the
+   * Foreman a message, which a run waiting at a gate does not take.
+   */
+  const refusal = async (c: Context, id: string | null, asking: boolean): Promise<Response | null> => {
+    const scope = c.req.header(RUN_THREAD_FACTORY_HEADER) ?? null;
+    const bound = id === null ? null : await access.runThread(id);
+    if (bound ? bound.factory !== scope : scope !== null) return c.json({ error: "no such thread" }, 404);
+    if (asking && bound && RUN_THREAD_GATES.includes(bound.state)) return c.json({ error: "this run is waiting at a gate" }, 423);
+    return null;
+  };
+
+  // Before the runtime: the thread of a run or stop request is in its path or body.
+  app.use(`${base}/agent/*`, async (c, next) => {
+    const stopped = /\/stop\/([^/]+)\/?$/.exec(c.req.path)?.[1];
+    let id: string | null = null;
+    if (stopped !== undefined) {
+      try {
+        id = decodeURIComponent(stopped);
+      } catch {
+        return badRequest(c, "malformed thread id");
+      }
+    } else if (c.req.method === "POST") {
+      const body: unknown = await c.req.raw.clone().json().catch(() => null);
+      if (isObject(body) && typeof body.threadId === "string") id = body.threadId;
+    }
+    const refused = await refusal(c, id, stopped === undefined && c.req.method === "POST" && !/\/connect\/?$/.test(c.req.path));
+    if (refused) return refused;
+    await next();
+  });
+
   app.get(`${base}/history/:threadId`, async (c) => {
     const id = thread(c);
     if (!id) return badRequest(c, "malformed thread id");
+    const refused = await refusal(c, id, false);
+    if (refused) return refused;
     return c.json((await chat.history.load(historyKey(c.var.user.login, id))) satisfies ChatHistory);
   });
   app.post(`${base}/history/:threadId`, async (c) => {
@@ -72,6 +108,8 @@ export function chatRoutes(base: string, chat: ChatServices, access: ChatAccess)
     if (!id) return badRequest(c, "malformed thread id");
     const item = await jsonBody(c);
     if (!isHistoryItem(item)) return badRequest(c, "the body must be {message: {id: string, ...}, parentId: string | null}");
+    const refused = await refusal(c, id, item.message.role === "user");
+    if (refused) return refused;
     const { message, parentId, runConfig } = item;
     const kept = await chat.history.append(historyKey(c.var.user.login, id), { message, parentId, ...(runConfig ? { runConfig } : {}) });
     if (!kept) return c.json({ error: "this message already has a different action result; load the conversation again" }, 409);

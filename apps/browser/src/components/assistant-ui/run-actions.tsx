@@ -21,7 +21,7 @@ import { useContext, useEffect, useRef, useState, useSyncExternalStore, type Rea
 
 import { RunStateBadge } from "@/components/run-state";
 import { api, NotFound, runAction, SignedOut, type RunActionResponse } from "@/lib/api";
-import { ChatTabsContext, keptCards, startDecision, type DecisionEnd } from "@/lib/chat";
+import { ChatTabsContext, keptCards, RunThreadContext, startDecision, type DecisionEnd } from "@/lib/chat";
 import { runPage } from "@/lib/paths";
 import { isRecord, parseToolResult } from "@/lib/tool-result";
 import { cn } from "@/lib/utils";
@@ -173,6 +173,7 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
   const runId = args.run_id;
   const { data: run, isLoading, error: runError } = useQuery({ queryKey: ["run", runId], queryFn: () => api.run(runId!), enabled: !!runId && !streaming });
   const tabs = useContext(ChatTabsContext);
+  const runThread = useContext(RunThreadContext);
   const [edited, setEdited] = useState<string | null>(() => keptCards.get(toolCallId)?.edit ?? null);
   const [recheck] = useState(() => keptCards.get(toolCallId)?.recheck === true);
   const [error, setError] = useState<string | null>(null);
@@ -271,7 +272,7 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
       startDecision(toolCallId, tabs, async () => {
         let response: RunActionResponse;
         try {
-          response = await runAction(runId!, action, body);
+          response = await runAction(runId!, action, body, runThread ?? undefined);
         } catch (e) {
           return { failed: e instanceof SignedOut ? "Your session ended. Reload the page to sign in again." : `The request failed: ${e instanceof Error ? e.message : String(e)}` };
         }

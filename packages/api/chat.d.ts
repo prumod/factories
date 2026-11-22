@@ -11,6 +11,8 @@ export declare const READ_TOOL_PREFIX: "mcp__factory__";
 export type RunAction = "answer" | "approve" | "retry";
 /** The states each action accepts a run in. */
 export declare const ACTION_STATES: { readonly [A in RunAction]: readonly string[] };
+export declare const RUN_THREAD_FACTORY_HEADER: "X-Run-Thread-Factory";
+export declare const RUN_THREAD_GATES: readonly string[];
 export type ActionToolName = "answer_run" | "approve_run" | "retry_run";
 
 /** An action tool's parameters as JSON Schema: an object of string properties. */

@@ -61,6 +61,7 @@ const MESSAGE_EVENTS: { [N in MessageEvent]: EventData[N][] } = {
   "pr-opened": [{}],
   escalated: [{ reason: "timed out" }],
   rejected: [{ reason: "out of scope" }],
+  "run-thread-prompt": [{}],
   "pr-body": [
     prData,
     { ...prData, evidenceBranch: null, evidenceNames: [], testOutput: "" },

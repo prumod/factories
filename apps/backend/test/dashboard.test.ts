@@ -106,6 +106,7 @@ beforeEach(async () => {
     stakeGradeHistory: async (factory: string) => stored.grades.filter(() => factory === "f"),
     runThreads: async () => [],
     runThread: async () => null,
+    runThreadById: async () => null,
     runThreadOfRun: async () => null,
     getOrCreateRunThread: async () => null,
   };

@@ -18,6 +18,7 @@ import { HTTPException } from "hono/http-exception";
 import type { CookieOptions } from "hono/utils/cookie";
 
 import { listen } from "./api.js";
+import type { RunAction } from "@factory/api/chat";
 import { chatRoutes, type ChatServices } from "./chat-routes.js";
 import { DATA_DIR, NoAgentError, REDACTION_POLICY, STATE_AGENT, type Agent, type Config } from "./config.js";
 import type { Db, StakeGradeEntry, StepOfRun } from "./db.js";
@@ -229,7 +230,7 @@ export function serveDashboard(settings: DashboardSettings, services: DashboardS
 }
 
 /** What the dashboard reads from the database. */
-export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun" | "recentSteps" | "attachmentsForRun" | "stakeSchedules" | "stakeGradeHistory" | "runThreads" | "runThread" | "runThreadOfRun" | "getOrCreateRunThread">;
+export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun" | "recentSteps" | "attachmentsForRun" | "stakeSchedules" | "stakeGradeHistory" | "runThreads" | "runThread" | "runThreadById" | "runThreadOfRun" | "getOrCreateRunThread">;
 
 /** The HTTP status of each kind of refused operator action. */
 const ACTION_REFUSAL = { not_found: 404, wrong_state: 409, invalid: 400 } as const satisfies Record<RunActionError["kind"], number>;
@@ -458,29 +459,45 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
   });
 
   // Operator actions: the chat's approval cards call them once the operator clicks Approve.
-  app.post(`${DASHBOARD_API}/runs/:id/approve`, async (c) => {
-    if (!(await session(c))) return unauthorized(c);
-    return act(c, () => actions.approveRun(c.req.param("id")));
-  });
-
-  app.post(`${DASHBOARD_API}/runs/:id/answer`, async (c) => {
-    if (!(await session(c))) return unauthorized(c);
-    const answer = ((await jsonBody(c)) as Partial<AnswerRunRequest> | null)?.answer;
-    if (typeof answer !== "string") return badRequest(c, "the body must be {\"answer\": string}");
-    return act(c, () => actions.answerRun(c.req.param("id"), answer));
-  });
-
-  app.post(`${DASHBOARD_API}/runs/:id/retry`, async (c) => {
-    if (!(await session(c))) return unauthorized(c);
-    // The note is optional: no body is no note.
-    const body = (await jsonBody(c, {})) as Partial<RetryRunRequest> | null;
-    const note = body?.note;
-    if (!body || (note !== undefined && typeof note !== "string")) return badRequest(c, "the body must be {\"note\"?: string}");
-    return act(c, () => actions.retryRun(c.req.param("id"), note));
-  });
+  const runActions: Record<RunAction, (c: Context, id: string) => Promise<Response>> = {
+    approve: (c, id) => act(c, () => actions.approveRun(id)),
+    answer: async (c, id) => {
+      const answer = ((await jsonBody(c)) as Partial<AnswerRunRequest> | null)?.answer;
+      if (typeof answer !== "string") return badRequest(c, "the body must be {\"answer\": string}");
+      return act(c, () => actions.answerRun(id, answer));
+    },
+    retry: async (c, id) => {
+      // The note is optional: no body is no note.
+      const body = (await jsonBody(c, {})) as Partial<RetryRunRequest> | null;
+      const note = body?.note;
+      if (!body || (note !== undefined && typeof note !== "string")) return badRequest(c, "the body must be {\"note\"?: string}");
+      return act(c, () => actions.retryRun(id, note));
+    },
+  };
+  for (const [action, run] of Object.entries(runActions)) {
+    app.post(`${DASHBOARD_API}/runs/:id/${action}`, async (c) => {
+      if (!(await session(c))) return unauthorized(c);
+      return run(c, c.req.param("id"));
+    });
+    // A Run Thread's cards: the action reaches only the run the thread is bound to.
+    app.post(`${F}/threads/:threadId/runs/:runId/${action}`, async (c) => {
+      if (!(await session(c))) return unauthorized(c);
+      const factory = factoryOf(c);
+      if (!factory) return noFactory(c);
+      const thread = await db.runThread(factory.name, c.req.param("threadId"));
+      if (thread?.run.id !== c.req.param("runId")) return c.json({ error: "this thread can act only on its own run" }, 404);
+      return run(c, thread.run.id);
+    });
+  }
 
   // The chat: its history and its AG-UI agent endpoint (chat-routes.ts), behind the same sign-in.
-  if (chat) app.route("/", chatRoutes(CHAT_API, chat, { user: session, origin: settings.publicUrl }));
+  if (chat) {
+    const runThread = async (id: string) => {
+      const thread = await db.runThreadById(id);
+      return thread && { factory: thread.run.factory, state: thread.run.state };
+    };
+    app.route("/", chatRoutes(CHAT_API, chat, { user: session, runThread, origin: settings.publicUrl }));
+  }
 
   app.get(`${F}/threads`, async (c) => {
     if (!(await session(c))) return unauthorized(c);

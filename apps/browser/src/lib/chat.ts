@@ -6,7 +6,7 @@
 import { HttpAgent } from "@ag-ui/client";
 import type { ThreadHistoryAdapter, ThreadMessage, ToolCallMessagePart } from "@assistant-ui/react";
 import type { ChatHistory, ChatHistoryItem } from "@factory/api";
-import { ACTION_TOOLS, CHAT_AGENT, type ActionToolResult } from "@factory/api/chat";
+import { ACTION_TOOLS, CHAT_AGENT, RUN_THREAD_FACTORY_HEADER, type ActionToolResult } from "@factory/api/chat";
 import { createContext } from "react";
 
 import { DASHBOARD_API, SignedOut } from "@/lib/api";
@@ -20,27 +20,36 @@ const CHAT_API = `${DASHBOARD_API}/chat`;
  * already running" (issue #48, Scope).
  */
 class StoppableAgent extends HttpAgent {
+  /** The factory a Run Thread is used through, on the stop request too. */
+  scopeHeaders: Record<string, string> = {};
+
   override abortRun(): void {
     void fetch(`${CHAT_API}/agent/${CHAT_AGENT}/stop/${encodeURIComponent(this.threadId)}`, {
       method: "POST",
       credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...this.scopeHeaders },
       body: "{}",
     }).catch(() => undefined);
     super.abortRun();
   }
 }
 
-export function chatAgent(threadId: string): HttpAgent {
-  return new StoppableAgent({ url: `${CHAT_API}/agent/${CHAT_AGENT}/run`, threadId, headers: { Accept: "text/event-stream" } });
+/** The request header of a Run Thread's factory; none for the global chat. */
+const scopeHeaders = (factory?: string): Record<string, string> => (factory ? { [RUN_THREAD_FACTORY_HEADER]: factory } : {});
+
+/** `factory`: the factory that holds this Run Thread; none for the global chat. */
+export function chatAgent(threadId: string, factory?: string): HttpAgent {
+  const agent = new StoppableAgent({ url: `${CHAT_API}/agent/${CHAT_AGENT}/run`, threadId, headers: { Accept: "text/event-stream", ...scopeHeaders(factory) } });
+  agent.scopeHeaders = scopeHeaders(factory);
+  return agent;
 }
 
 /** False when the backend kept the action result it holds over a different one in `item` (chat-store.ts). */
-async function send(threadId: string, item: ChatHistoryItem): Promise<boolean> {
+async function send(threadId: string, item: ChatHistoryItem, factory?: string): Promise<boolean> {
   const r = await fetch(`${CHAT_API}/history/${encodeURIComponent(threadId)}`, {
     method: "POST",
     credentials: "same-origin",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...scopeHeaders(factory) },
     body: JSON.stringify(item),
   });
   if (r.status === 401) throw new SignedOut();
@@ -119,7 +128,7 @@ const isEmptyFailure = (m: Pick<ThreadMessage, "role" | "content" | "status">) =
  * message it holds by its id, so a turn paused on an approval is stored, then stored again once
  * the operator decides.
  */
-export function chatHistory(threadId: string): ChatHistoryAdapter {
+export function chatHistory(threadId: string, factory?: string): ChatHistoryAdapter {
   /** What the backend holds of each reply with action calls (actionCallsState), by message id: loaded, or sent. */
   const held = new Map<string, ActionCallsState>();
   /** Records that the backend holds `message` (when it has action calls); returns what it held before, to undo. */
@@ -191,7 +200,7 @@ export function chatHistory(threadId: string): ChatHistoryAdapter {
     saving++;
     let kept: boolean;
     try {
-      kept = await send(threadId, item as unknown as ChatHistoryItem);
+      kept = await send(threadId, item as unknown as ChatHistoryItem, factory);
     } catch (e) {
       undo();
       throw e;
@@ -207,7 +216,7 @@ export function chatHistory(threadId: string): ChatHistoryAdapter {
   return {
     async load() {
       behind = false;
-      const r = await fetch(`${CHAT_API}/history/${encodeURIComponent(threadId)}`, { credentials: "same-origin", headers: { Accept: "application/json" } });
+      const r = await fetch(`${CHAT_API}/history/${encodeURIComponent(threadId)}`, { credentials: "same-origin", headers: { Accept: "application/json", ...scopeHeaders(factory) } });
       if (r.status === 401) throw new SignedOut();
       if (!r.ok) throw new Error(`loading the chat failed: ${r.status}`);
       const history = (await r.json()) as ChatHistory;
@@ -433,6 +442,9 @@ export function chatTabs(history: ChatHistoryAdapter, agent: Pick<HttpAgent, "is
     },
   };
 }
+
+/** The Run Thread this conversation is, for the action cards; null in the global chat. */
+export const RunThreadContext = createContext<{ factory: string; threadId: string } | null>(null);
 
 /** The conversation's link to the other tabs, for the action cards (run-actions.tsx). */
 export const ChatTabsContext = createContext<ChatTabs | null>(null);

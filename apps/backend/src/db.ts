@@ -317,6 +317,8 @@ export interface Db {
   runThreads(factory: string): Promise<RunThread[]>;
   /** One thread of `factory`; null when it has no such thread. */
   runThread(factory: string, threadId: string): Promise<RunThread | null>;
+  /** A thread by its id alone, whichever factory holds it; null when there is none. */
+  runThreadById(threadId: string): Promise<RunThread | null>;
   /** The thread bound to a run of `factory`, if any. */
   runThreadOfRun(factory: string, runId: string): Promise<RunThread | null>;
   /** The run's thread, created under `id` when it has none; null when `factory` has no such run. */
@@ -885,6 +887,10 @@ export class PgDb implements Db {
 
   async runThread(factory: string, threadId: string): Promise<RunThread | null> {
     return (await this.runThreadRows("t.factory = $1 AND t.id = $2", factory, threadId))[0] ?? null;
+  }
+
+  async runThreadById(threadId: string): Promise<RunThread | null> {
+    return (await this.runThreadRows("t.id = $1", threadId))[0] ?? null;
   }
 
   async runThreadOfRun(factory: string, runId: string): Promise<RunThread | null> {

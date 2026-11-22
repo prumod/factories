@@ -25,6 +25,12 @@ export const ACTION_STATES = {
   retry: ["ESCALATED", "REJECTED"],
 };
 
+/** The request header that names the factory a Run Thread is used through (chat-routes.ts). */
+export const RUN_THREAD_FACTORY_HEADER = "X-Run-Thread-Factory";
+
+/** The states in which a run waits at a gate: a Run Thread's messages do not go to the Foreman there. */
+export const RUN_THREAD_GATES = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
+
 /**
  * The action tools, which the browser declares and runs after the operator approves: each one's
  * dashboard action (POST /api/dashboard/runs/:id/<action>) and parameters (JSON Schema).

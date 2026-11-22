@@ -6,8 +6,9 @@ import { randomUUID } from "node:crypto";
 
 import type { RunThreadDetail, RunThreadLookup, RunThreadSummary } from "@factory/api";
 
+import type { Config } from "./config.js";
 import type { Db, RunThread } from "./db.js";
-import { disclosureOf, runMilestones, summary, type RunViewSettings } from "./run-views.js";
+import { disclosureOf, runMilestones, summary, type RunViews, type RunViewSettings } from "./run-views.js";
 
 export interface RunThreads {
   /** The factory's threads, newest first. */
@@ -18,6 +19,35 @@ export interface RunThreads {
   ofRun(factory: string, runId: string): Promise<RunThreadLookup | null>;
   /** The run's thread, created when it has none; null when the factory has no such run. */
   getOrCreate(factory: string, runId: string): Promise<RunThreadSummary | null>;
+}
+
+/** What a chat turn in a Run Thread is limited to: the run's views, and the prompt that says so. */
+export interface RunThreadScope {
+  views: RunViews;
+  prompt: string;
+}
+
+/** The scope of a chat thread; null for a conversation that is no Run Thread. */
+export type RunThreadScopes = (threadId: string) => Promise<RunThreadScope | null>;
+
+/** `views` that see only the run `runId`. */
+export function viewsOfRun(views: RunViews, runId: string): RunViews {
+  return {
+    runs: async () => (await views.runs()).filter((r) => r.id === runId),
+    run: async (id) => (id === runId ? views.run(id) : null),
+    transcriptEnd: async (id, tryId) => (id === runId ? views.transcriptEnd(id, tryId) : null),
+  };
+}
+
+/** Reads a thread's scope from the database on each turn: the client's word is not part of it. */
+export function runThreadScopes(cfgs: readonly Config[], views: RunViews, db: Pick<Db, "runThreadById">): RunThreadScopes {
+  return async (threadId) => {
+    const thread = await db.runThreadById(threadId);
+    if (!thread) return null;
+    const cfg = cfgs.find((c) => c.name === thread.run.factory);
+    if (!cfg) throw new Error(`run thread ${threadId} belongs to the factory ${thread.run.factory}, which is not loaded`);
+    return { views: viewsOfRun(views, thread.run.id), prompt: cfg.emit("run-thread-prompt", thread.run, {}) };
+  };
 }
 
 function threadSummary(thread: RunThread, redact: (text: string) => string): RunThreadSummary {

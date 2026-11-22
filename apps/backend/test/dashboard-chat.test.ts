@@ -168,6 +168,7 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
     stakeGradeHistory: async () => [],
     runThreads: async () => [],
     runThread: async () => null,
+    runThreadById: async () => null,
     runThreadOfRun: async () => null,
     getOrCreateRunThread: async () => null,
   };

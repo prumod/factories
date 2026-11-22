@@ -19,21 +19,29 @@ import { cn } from "@/lib/utils";
 /** No message yet, and none loading: the welcome shows. */
 const isEmpty = (s: AssistantState) => s.thread.messages.length === 0 && !s.thread.isLoading;
 
-/** `factories`: the names of every factory the chat serves (the welcome names them). */
-export function Thread({ factories }: { factories: readonly string[] }) {
+/** What a Run Thread's conversation shows in place of the global chat's welcome and composer. */
+export interface RunThreadView {
+  /** The issue the run works on: the welcome names it. */
+  issue: number;
+  /** Why no message may be sent now; the composer is replaced by this. */
+  closed?: string;
+}
+
+/** `factories`: the names of every factory the chat serves (the welcome names them). `runThread`: this conversation is one run's. */
+export function Thread({ factories, runThread }: { factories: readonly string[]; runThread?: RunThreadView }) {
   return (
     <ThreadPrimitive.Root className="flex h-full min-h-0 flex-col">
       <ThreadPrimitive.Viewport turnAnchor="top" className="relative flex min-h-0 flex-1 flex-col overflow-y-auto scroll-smooth [scrollbar-gutter:stable_both-edges]">
         <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-6 pt-8">
           <AuiIf condition={isEmpty}>
-            <Welcome factories={factories} />
+            {runThread ? <RunThreadWelcome issue={runThread.issue} /> : <Welcome factories={factories} />}
           </AuiIf>
           <div className="mb-10 flex flex-col gap-7 empty:hidden">
             <ThreadPrimitive.Messages>{({ message }) => (message.role === "user" ? <UserMessage /> : <AssistantMessage />)}</ThreadPrimitive.Messages>
           </div>
           <ThreadPrimitive.ViewportFooter className="sticky bottom-0 mt-auto flex flex-col gap-2 bg-background pb-5">
             <ScrollToBottom />
-            <Composer />
+            {runThread?.closed ? <p role="status" className="rounded-lg border bg-card px-3.5 py-3 text-sm text-muted-foreground">{runThread.closed}</p> : <Composer />}
           </ThreadPrimitive.ViewportFooter>
         </div>
       </ThreadPrimitive.Viewport>
@@ -78,6 +86,16 @@ function Welcome({ factories }: { factories: readonly string[] }) {
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+function RunThreadWelcome({ issue }: { issue: number }) {
+  return (
+    <div className="my-auto flex flex-col items-center pb-10 text-center">
+      <AssistantBadge className="size-10" />
+      <h2 className="mt-5 text-xl font-semibold tracking-tight">Ask about #{issue}</h2>
+      <p className="mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">The Foreman answers about this run and can offer actions on it. Anything that changes the run waits for your approval.</p>
     </div>
   );
 }

@@ -1,8 +1,10 @@
-/** A Run Thread inside its factory's chat: the run's milestones so far. */
+/** A Run Thread inside its factory's chat: the run's milestones so far, and the conversation with its Foreman. */
 import type { RunMilestone } from "@factory/api";
+import { RUN_THREAD_GATES } from "@factory/api/chat";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 
+import { ChatConversation } from "@/components/assistant-ui/conversation";
 import { PageHeader } from "@/components/page-header";
 import { RunStateBadge } from "@/components/run-state";
 import { api, NotFound } from "@/lib/api";
@@ -34,12 +36,13 @@ function Milestone({ milestone }: { milestone: RunMilestone }) {
 function RunThreadPage() {
   const { factory, threadId } = Route.useParams();
   const { data: thread, error } = useQuery({ queryKey: ["thread", factory, threadId], queryFn: () => api.thread(factory, threadId) });
+  const { factories } = Route.useRouteContext();
   return (
-    <>
+    <div className="flex h-full flex-col">
       <PageHeader factory={factory} parent={{ label: "Chat", to: "/factories/$factory/chat", params: { factory } }} title={thread ? `#${thread.run.issue.number}` : "Thread"} heading={false} />
       {error && <div className="px-6 py-10 text-sm text-muted-foreground">{error instanceof NotFound ? "This factory has no such thread." : "The thread could not be loaded."}</div>}
       {thread && (
-        <div className="px-6 py-5">
+        <div className="max-h-[40%] shrink-0 overflow-y-auto border-b px-6 py-5">
           <div className="flex items-start justify-between gap-4">
             <h1 className="text-lg font-semibold">
               {thread.run.issue.title} <span className="font-normal text-muted-foreground">#{thread.run.issue.number}</span>
@@ -57,6 +60,7 @@ function RunThreadPage() {
           </ol>
         </div>
       )}
-    </>
+      {thread && <ChatConversation threadId={thread.id} factories={factories} runThread={{ factory, issue: thread.run.issue.number, ...(RUN_THREAD_GATES.includes(thread.run.state) ? { closed: "This run is waiting at a gate." } : {}) }} />}
+    </div>
   );
 }

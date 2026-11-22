@@ -23,7 +23,7 @@ import { join } from "node:path";
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance, type Query } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentTry, RunDetail, RunSummary } from "@factory/api";
 import { ACTION_STATES, CHAT_AGENT, READ_TOOL_NAMES, READ_TOOL_PREFIX, READ_TOOL_SERVER, type ReadToolName, type RunAction } from "@factory/api/chat";
-import { concatMap, type Observable } from "rxjs";
+import { concatMap, from, switchMap, type Observable } from "rxjs";
 import { z } from "zod";
 
 import { chatHistory, sessionBindings, type ChatSessionBindings } from "./chat-store.js";
@@ -32,6 +32,7 @@ import type { Config } from "./config.js";
 import type { TextRedactor } from "./ctx.js";
 import type { Db } from "./db.js";
 import { getLogger } from "./log.js";
+import { runThreadScopes, type RunThreadScope, type RunThreadScopes } from "./run-threads.js";
 import { redactAll, runViews, type RunViews, type RunViewSettings } from "./run-views.js";
 
 const log = getLogger("factory.chat");
@@ -206,6 +207,10 @@ export interface ChatAgentSettings {
 /** The trusted execution profile every chat session runs under; a binding naming another is refused. */
 const PROFILE = "chat";
 
+/** Carries a turn's Run Thread scope on its input: the adapter copies the input before buildOptions reads it. */
+const SCOPE = Symbol("run thread scope");
+type ScopedInput = RunAgentInput & { [SCOPE]?: RunThreadScope };
+
 /**
  * ClaudeAgentAdapter with a Stop, and a thread that recovers from a failed resume.
  *
@@ -221,11 +226,13 @@ const PROFILE = "chat";
 export class FactoryChatAgent extends ClaudeAgentAdapter {
   private store: ChatSessionBindings;
   private redactor: TextRedactor;
+  private scopes: RunThreadScopes;
 
-  constructor(config: ConstructorParameters<typeof ClaudeAgentAdapter>[0] & { sessionRecovery: { store: ChatSessionBindings } }, redactor: TextRedactor) {
+  constructor(config: ConstructorParameters<typeof ClaudeAgentAdapter>[0] & { sessionRecovery: { store: ChatSessionBindings } }, redactor: TextRedactor, scopes: RunThreadScopes) {
     super(config);
     this.store = config.sessionRecovery.store;
     this.redactor = redactor;
+    this.scopes = scopes;
   }
 
   /** The runtime runs a clone per request; AbstractAgent.clone() skips constructors and field initializers. */
@@ -233,6 +240,7 @@ export class FactoryChatAgent extends ClaudeAgentAdapter {
     const cloned = super.clone() as FactoryChatAgent;
     cloned.store = this.store;
     cloned.redactor = this.redactor;
+    cloned.scopes = this.scopes;
     return cloned;
   }
 
@@ -245,13 +253,23 @@ export class FactoryChatAgent extends ClaudeAgentAdapter {
   override run(input: RunAgentInput): Observable<BaseEvent> {
     // A refusal ("a run is already active") comes without RUN_STARTED: that thread's run goes on.
     let started = false;
-    return super.run(input).pipe(
+    // A scope that cannot be read fails the turn: it never runs with every factory's runs.
+    return from(this.scopes(input.threadId)).pipe(
+      switchMap((scope) => super.run(scope ? ({ ...input, [SCOPE]: scope } as ScopedInput) : input)),
       concatMap(async (event) => {
         if (event.type === EventType.RUN_STARTED) started = true;
         else if (event.type === EventType.RUN_ERROR && started) await this.forgetPausedCall(input.threadId);
         return event;
       }),
     );
+  }
+
+  /** In a Run Thread: the read tools see only its run, and the prompt says so. */
+  override buildOptions(...[input, profileOptions, resolveFrontendResult]: Parameters<ClaudeAgentAdapter["buildOptions"]>): ReturnType<ClaudeAgentAdapter["buildOptions"]> {
+    const scope = (input as ScopedInput)[SCOPE];
+    if (!scope) return super.buildOptions(input, profileOptions, resolveFrontendResult);
+    const options = super.buildOptions(input, { ...profileOptions, mcpServers: { ...profileOptions?.mcpServers, [READ_TOOL_SERVER]: readTools(scope.views) } }, resolveFrontendResult);
+    return { ...options, systemPrompt: `${options.systemPrompt as string}\n\n${scope.prompt}` };
   }
 
   private async forgetPausedCall(threadId: string): Promise<void> {
@@ -279,7 +297,7 @@ function claudeEnv(settings: ChatAgentSettings): Record<string, string> {
 }
 
 /** The chat's agent: the read tools, no built-in tools, paused approvals kept in `bindings`, and what it logs redacted. */
-export function chatAgent(settings: ChatAgentSettings, views: RunViews, bindings: ChatSessionBindings, redactor: TextRedactor): FactoryChatAgent {
+export function chatAgent(settings: ChatAgentSettings, views: RunViews, bindings: ChatSessionBindings, redactor: TextRedactor, scopes: RunThreadScopes = async () => null): FactoryChatAgent {
   return new FactoryChatAgent({
     agentId: CHAT_AGENT,
     description: "Answers questions about the factory's runs, and proposes actions the operator approves.",
@@ -301,7 +319,7 @@ export function chatAgent(settings: ChatAgentSettings, views: RunViews, bindings
         return { mcpServers: { [READ_TOOL_SERVER]: readTools(views) } };
       },
     },
-  }, redactor);
+  }, redactor, scopes);
 }
 
 /**
@@ -348,11 +366,12 @@ export function chatServices(cfgs: readonly Config[], dashboard: RunViewSettings
   // A fixed policy, not a setting: CopilotKit's runtime (chat-routes.ts) sends no telemetry, in compose or not.
   env.COPILOTKIT_TELEMETRY_DISABLED = "true";
   const redactor = { text: redactAll(dashboard) };
+  const views = runViews(dashboard, db);
   return {
     history: chatHistory(db, redactor),
     // The adapter ships CommonJS typings (no `exports`), so its AbstractAgent is @ag-ui/client's
     // CommonJS declaration and the runtime's is the ESM one: the same class to TypeScript's eyes
     // only through this cast. The runtime calls agents by their methods, not by instanceof.
-    agent: chatAgent(settings, runViews(dashboard, db), sessionBindings(db, redactor), redactor) as unknown as AbstractAgent,
+    agent: chatAgent(settings, views, sessionBindings(db, redactor), redactor, runThreadScopes(cfgs, views, db)) as unknown as AbstractAgent,
   };
 }
