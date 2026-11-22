@@ -54,3 +54,13 @@ Before using ui-sdk, follow the ui-sdk skill if it is installed, and read node_m
 - Start: `docker compose -f deploy/docker-compose.yml up -d --build --wait`
 - Logs: `docker compose -f deploy/docker-compose.yml logs -f factory`
 - One acceptance check: `set -a; . deploy/.env; set +a; docs/agents/verification/scripts/acceptance.sh <check>`
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in this repo’s GitHub Issues. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context: read the root `GLOSSARY.md` and relevant ADRs in `docs/adr/`. See `docs/agents/domain.md`.
