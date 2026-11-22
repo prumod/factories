@@ -22,8 +22,18 @@ export const READ_TOOL_PREFIX = `mcp__${READ_TOOL_SERVER}__`;
 export const ACTION_STATES = {
   answer: ["NEEDS_INFO"],
   approve: ["AWAIT_PLAN_APPROVAL"],
+  "request-changes": ["AWAIT_PLAN_APPROVAL"],
   retry: ["ESCALATED", "REJECTED"],
 };
+
+/** The request header that names the factory a Run Thread is used through (chat-routes.ts). */
+export const RUN_THREAD_FACTORY_HEADER = "X-Run-Thread-Factory";
+
+/** The states in which a run waits at a gate: a Run Thread's messages do not go to the Foreman there. */
+export const RUN_THREAD_GATES = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
+
+/** Whether a run state is one of RUN_THREAD_GATES. */
+export const isRunThreadGate = (state) => RUN_THREAD_GATES.includes(state);
 
 /**
  * The action tools, which the browser declares and runs after the operator approves: each one's
@@ -37,6 +47,10 @@ export const ACTION_TOOLS = {
   approve_run: {
     action: "approve",
     parameters: { type: "object", properties: { run_id: { type: "string" } }, required: ["run_id"] },
+  },
+  request_changes_run: {
+    action: "request-changes",
+    parameters: { type: "object", properties: { run_id: { type: "string" }, feedback: { type: "string" } }, required: ["run_id", "feedback"] },
   },
   retry_run: {
     action: "retry",

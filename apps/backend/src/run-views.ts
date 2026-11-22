@@ -7,7 +7,7 @@
 import { open, readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 
-import type { AgentLane, AgentTry, PhaseKind, RunDetail, RunStakeAttachment, RunStateClass, RunSummary, TimelinePhase, TryResult, TryToolCalls, WorkspaceEvent } from "@factory/api";
+import type { AgentLane, AgentTry, PhaseKind, RunDetail, RunMilestone, RunStakeAttachment, RunStateClass, RunSummary, RunThreadPrompt, TimelinePhase, TryResult, TryToolCalls, WorkspaceEvent } from "@factory/api";
 
 import { NoAgentError, type AgentProvider, type Config } from "./config.js";
 import type { Db, Effect, Run, RunState, StakeAttachment, Step } from "./db.js";
@@ -38,17 +38,19 @@ export function stateClass(run: Pick<Run, "state" | "pr">): RunStateClass {
 /** The ticket fields the dashboard shows (intake.ts Ticket, stored as JSON on the run). */
 export const ticketOf = (run: Pick<Run, "ticket">) => run.ticket as { repo: string; number: number; title: string; url: string };
 
-export function summary(run: Run): RunSummary {
+/** A run as the dashboard shows it. The ticket and the PR link are agent- and issue-authored text: they pass through `redact` here, so no route that lists or acts on a run can leak them. */
+export function summary(run: Run, redact: (text: string) => string): RunSummary {
   const ticket = ticketOf(run);
   const klass = stateClass(run);
   // A rejected or escalated run ended when it entered that state; a succeeded one when its PR was last updated.
   const endedAt = TERMINAL.includes(run.state) ? run.state_entered_at : klass === "succeeded" ? run.updated_at : null;
-  const pr = run.pr && typeof run.pr.url === "string" && typeof run.pr.number === "number" ? { url: run.pr.url, number: run.pr.number } : null;
+  const pr = run.pr && typeof run.pr.url === "string" && typeof run.pr.number === "number" ? { url: redact(run.pr.url), number: run.pr.number } : null;
   return {
     id: run.id,
     factory: run.factory,
-    issue: { ref: run.issue_ref, number: ticket.number, title: ticket.title, url: ticket.url },
+    issue: { ref: redact(run.issue_ref), number: ticket.number, title: redact(ticket.title), url: redact(ticket.url) },
     state: run.state,
+    stateSeq: run.state_seq,
     stateClass: klass,
     startedAt: run.created_at.toISOString(),
     endedAt: endedAt?.toISOString() ?? null,
@@ -147,15 +149,86 @@ function timelinePhases(states: RunState[], steps: Step[], endedAt: string | nul
  */
 function workspaceEvents(effects: Effect[], states: RunState[], repoUrl: string, pr: RunSummary["pr"], redact: (text: string) => string): WorkspaceEvent[] {
   const events: WorkspaceEvent[] = [];
-  let prOpened: Date | null = null;
   for (const e of effects) {
     const push = pushOf(e);
     if (push) events.push({ kind: "push", at: e.at.toISOString(), branch: redact(push.branch), sha: push.sha, url: `${repoUrl}/commit/${push.sha}` });
-    if (pr && pullRequestOf(e)?.number === pr.number) prOpened ??= e.at;
   }
-  prOpened ??= states.find((s) => s.state === "OPEN_PR")?.at ?? null;
+  const prOpened = pullRequestOpenedAt(effects, states, pr);
   if (pr && prOpened) events.push({ kind: "pull_request", at: prOpened.toISOString(), number: pr.number, url: pr.url });
   return events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
+/** When the run's PR opened: its recorded effect, or where a run from before those effects first entered OPEN_PR. */
+function pullRequestOpenedAt(effects: Effect[], states: RunState[], pr: RunSummary["pr"]): Date | null {
+  if (!pr) return null;
+  return effects.find((e) => pullRequestOf(e)?.number === pr.number)?.at ?? states.find((s) => s.state === "OPEN_PR")?.at ?? null;
+}
+
+/**
+ * A run's curated milestones, oldest first, derived on every read from its run_states rows and PR
+ * record: every recorded move, including a fix attempt that re-enters IMPLEMENT with its failure
+ * reason, and the PR's opening. Nothing here is stored with the thread.
+ */
+export function runMilestones(run: Run, states: RunState[], effects: Effect[], redact: (text: string) => string): RunMilestone[] {
+  const milestones: RunMilestone[] = [];
+  let from: string | null = null;
+  for (const move of states) {
+    milestones.push({ kind: "state", at: move.at.toISOString(), from, to: move.state, reason: move.reason && redact(move.reason) });
+    from = move.state;
+  }
+  const { pr } = summary(run, redact);
+  const opened = pullRequestOpenedAt(effects, states, pr);
+  if (pr && opened) {
+    const milestone: RunMilestone = { kind: "pull_request", at: opened.toISOString(), number: pr.number, url: pr.url };
+    // State moves keep their recorded order: a clock that stepped back must not reorder them. The PR
+    // follows the move into OPEN_PR; a run without one places it by time.
+    const into = states.findLastIndex((s) => s.state === "OPEN_PR");
+    const index = into >= 0 ? into + 1 : states.findIndex((s) => s.at > opened);
+    milestones.splice(index < 0 ? milestones.length : index, 0, milestone);
+  }
+  return milestones;
+}
+
+const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
+
+/**
+ * What the run needs from a person in its current state, from what the engine stored when it entered
+ * it: TRIAGE's questions (the latest TRIAGE step's result, else the NEEDS_INFO move's reason), the plan, or the escalation's reason (the
+ * ESCALATED move's). Null in any other state. Not stored with the thread: read again each time.
+ */
+export function runPrompt(run: Run, states: RunState[], steps: Step[], redact: (text: string) => string): RunThreadPrompt | null {
+  switch (run.state) {
+    case "NEEDS_INFO": {
+      const asked = steps
+        .filter((s) => s.state === "TRIAGE" && s.status === "succeeded" && s.outcome?.decision === "needs_info")
+        .sort((a, b) => b.state_seq - a.state_seq)[0];
+      const questions = strings(asked?.outcome?.questions).map(redact);
+      if (questions.length > 0) return { kind: "needs_info", questions };
+      // No recorded question: the reason the run entered NEEDS_INFO still says what it waits for.
+      const reason = states.findLast((s) => s.state === "NEEDS_INFO")?.reason;
+      return { kind: "needs_info", questions: [reason ? redact(reason) : "The run is waiting for more information."] };
+    }
+    case "AWAIT_PLAN_APPROVAL": {
+      const plan = (run.plan ?? {}) as Record<string, unknown>;
+      return {
+        kind: "plan_approval",
+        plan: {
+          summary: redact(typeof plan.summary === "string" ? plan.summary : ""),
+          steps: strings(plan.steps).map(redact),
+          files: strings(plan.files).map(redact),
+          tests: strings(plan.tests).map(redact),
+          risk: typeof plan.risk === "string" ? plan.risk : "",
+          riskReason: typeof plan.risk_reason === "string" ? redact(plan.risk_reason) : null,
+        },
+      };
+    }
+    case "ESCALATED": {
+      const reason = states.findLast((s) => s.state === "ESCALATED")?.reason;
+      return { kind: "escalation", reason: reason ? redact(reason) : "" };
+    }
+    default:
+      return null;
+  }
 }
 
 export interface StoredFile {
@@ -231,7 +304,7 @@ function detail(run: Run, states: RunState[], steps: Step[], effects: Effect[], 
   // On the GitHub the issue lives on.
   const repoUrl = `${new URL(ticket.url).origin}/${ticket.repo}`;
   const last = states.at(-1);
-  const base = summary(run);
+  const base = summary(run, redact);
   return {
     ...base,
     repo: ticket.repo,
@@ -328,7 +401,7 @@ export function runViews(settings: RunViewSettings, db: Pick<Db, "listRuns" | "g
   const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
   const disclosure = disclosureOf(settings);
   return {
-    runs: async () => (await db.listRuns()).map(summary),
+    runs: async () => (await db.listRuns()).map((run) => summary(run, disclosure(run.factory).redact)),
     async run(id) {
       const run = await db.getRun(id);
       if (!run) return null;

@@ -3,8 +3,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
+import { loadAll } from "../src/config.js";
 import type { Run } from "../src/db.js";
 import { doPlan } from "../src/steps.js";
+import { DEFINITIONS } from "./helpers.js";
 import { CFG, PLAN_OK, stepFor, world, type Dict } from "./step-harness.js";
 
 describe("PLAN", () => {
@@ -24,5 +26,54 @@ describe("PLAN", () => {
     expect(out).toEqual(PLAN_OK);
     expect(seen).toEqual({ deliverable: "new", verification: "v2" });
     expect(w.agentCalls[0]!.command).toContain(`--model ${CFG.agentForState("PLAN").model}`);
+  });
+});
+
+describe("PLAN after the operator asked for changes", () => {
+  const feedback = "split the migration into its own step";
+  const asked = { id: "run-1:request-changes:5:abc", author: "operator", body: feedback, created_at: "2026-11-22T10:00:00.000Z", from_factory: false };
+
+  test("the planner's input ticket.json carries the operator's feedback, and what the planner is given says to act on it", async () => {
+    const w = await world("PLAN", { state_seq: 6 });
+    w.run.ticket = { ...w.run.ticket, comments: [asked] };
+    w.run.plan = PLAN_OK;
+    let ticketJson: Dict = {};
+    w.results.plan = (call) => {
+      ticketJson = JSON.parse(readFileSync(join(call.root, "workspace/.factory/ticket.json"), "utf-8"));
+      return PLAN_OK;
+    };
+
+    await doPlan(w.ctx, w.run, stepFor(w));
+
+    expect(ticketJson.comments).toEqual([expect.objectContaining({ author: "operator", from_factory: false, body: feedback })]);
+    // The prompt (the message the planner starts from) names the comments as feedback on the earlier plan.
+    expect(w.agentCalls[0]!.command).toContain("The operator asked for changes");
+    expect(w.agentCalls[0]!.command).toContain("/workspace/.factory/ticket.json");
+    // And so does the skill it follows.
+    const skill = readFileSync(join(w.agentCalls[0]!.root, "home/agent/.claude/skills/plan/SKILL.md"), "utf-8");
+    expect(skill).toMatch(/operator's: when you already wrote a plan/);
+  });
+});
+
+// Every definition owns its plan prompt and skill: each must tell the planner what the operator's feedback is.
+describe.each(loadAll(DEFINITIONS).map((cfg) => [cfg.name, cfg] as const))("the plan prompt and skill of %s", (name, cfg) => {
+  const asPlanned = (plan: unknown) => cfg.emit("plan-prompt", { id: "run-1", plan } as unknown as Run, { agent: { prompt: "AGENT PROMPT" } } as never);
+
+  test("the first plan's prompt is the agent's own: it does not say the operator sent a plan back", () => {
+    const first = asPlanned(null);
+    expect(first).toContain("AGENT PROMPT");
+    expect(first).not.toMatch(/asked for changes|sent it back/);
+  });
+
+  test("a revised plan's prompt says the operator sent the earlier plan back and where their feedback is", () => {
+    const revised = asPlanned(PLAN_OK);
+    expect(revised).toContain("AGENT PROMPT");
+    expect(revised).toContain("The operator asked for changes");
+    expect(revised).toContain("/workspace/.factory/ticket.json");
+  });
+
+  test("the skill tells the planner to address the operator's feedback", () => {
+    const skill = readFileSync(join(DEFINITIONS, name, "skills/plan/SKILL.md"), "utf-8");
+    expect(skill).toMatch(/operator's: when you already wrote a plan for this run, it is their feedback on that plan, and your new plan must address it/);
   });
 });

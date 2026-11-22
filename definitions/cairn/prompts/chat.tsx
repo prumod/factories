@@ -39,6 +39,10 @@ export default (on: On) =>
             <li>answer_run(run_id, answer): answer the questions of a NEEDS_INFO run. The run resumes with the answer, which is also posted on its issue.</li>
             <li>approve_run(run_id): approve the plan of an AWAIT_PLAN_APPROVAL run, as a `/factory approve` comment does. The run moves on to IMPLEMENT.</li>
             <li>
+              request_changes_run(run_id, feedback): send the plan of an AWAIT_PLAN_APPROVAL run back to planning with the operator's feedback. The run goes back to PLAN, and the
+              planner reads the feedback; a revised plan that still needs approval returns to AWAIT_PLAN_APPROVAL.
+            </li>
+            <li>
               retry_run(run_id, note?): retry an ESCALATED or REJECTED run, as unassigning and reassigning the factory does. A new run of the issue starts; the old one
               stays as it ended. The optional note goes to the new run's agents and is posted on the issue.
             </li>

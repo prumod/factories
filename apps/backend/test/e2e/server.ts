@@ -29,6 +29,7 @@ import type { Config } from "../../src/config.js";
 import { dashboardFromDeployment, serveDashboard } from "../../src/dashboard.js";
 import { PgDb } from "../../src/db.js";
 import { repoRoot } from "../../src/paths.js";
+import { runThreadScopes } from "../../src/run-threads.js";
 import { redactAll, runViews } from "../../src/run-views.js";
 import { FakeGitHub, LocalSandboxes } from "../fakes.js";
 import { fakeChatAgent } from "./fake-chat-agent.js";
@@ -254,8 +255,11 @@ const svc: Services = {
   // The health check on any free port: the suite reaches only the dashboard, as a browser through a tunnel would.
   api: (db, ready) => serve(db, ready, 0, "127.0.0.1"),
   // The real history store, and a scripted AG-UI agent in place of the model (fake-chat-agent.ts); live, the real chat.
-  chat: (chatCfgs, dashboard, db) =>
-    LIVE_CHAT ? chatServices(chatCfgs, dashboard, db) : { history: chatHistory(db, { text: redactAll(dashboard) }), agent: fakeChatAgent(runViews(dashboard, db), CHAT_AGENT) },
+  chat: (chatCfgs, dashboard, db) => {
+    if (LIVE_CHAT) return chatServices(chatCfgs, dashboard, db);
+    const views = runViews(dashboard, db);
+    return { history: chatHistory(db, { text: redactAll(dashboard) }), agent: fakeChatAgent(views, CHAT_AGENT, runThreadScopes(chatCfgs, views, db)) };
+  },
   dashboardServer: (settings, services) => serveDashboard(settings, services, port, "127.0.0.1"),
 };
 

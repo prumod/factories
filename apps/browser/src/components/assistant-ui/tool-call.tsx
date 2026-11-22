@@ -19,7 +19,7 @@ import { isRecord, parseToolResult } from "@/lib/tool-result";
 import { cn } from "@/lib/utils";
 
 /** A run as list_runs finds it: `needs` is what the operator would do (chat.ts listRuns). */
-type FoundRun = RunSummary & { needs?: RunAction };
+type FoundRun = RunSummary & { needs?: RunAction[] };
 
 /** The refusal text of a failed call, or null. A refusal comes back as `{error: true, content}`. */
 function refusal(result: unknown, isError: boolean | undefined): string | null {
@@ -46,7 +46,7 @@ function RunLine({ run }: { run: FoundRun }) {
         <span className="text-muted-foreground">#{run.issue.number}</span> {run.issue.title}
       </Link>
       <span className="ml-auto shrink-0 text-xs text-muted-foreground">{run.factory}</span>
-      {run.needs && <span className="shrink-0 text-xs text-amber-400">to {run.needs}</span>}
+      {run.needs && <span className="shrink-0 text-xs text-amber-400">to {run.needs.join(" or ")}</span>}
     </li>
   );
 }

@@ -17,7 +17,7 @@ content in the result file instead. Nobody answers questions during the step.
 
 ## Inputs
 
-- `/workspace/.factory/ticket.json`: the ticket.
+- `/workspace/.factory/ticket.json`: the ticket. Its `comments` hold what people wrote. A comment with `from_factory` false and `author` `operator` is the operator's: when you already wrote a plan for this run, it is their feedback on that plan, and your new plan must address it. Say in `summary` what you changed because of it.
 - `/workspace/.factory/deliverable.json`: the restated deliverable and its verification. Plan that deliverable, not a broader reading of the ticket.
 - `/workspace/repo`: the target repository. Read AGENTS.md, the README and the code the ticket touches. Find the test framework and the command that runs the tests.
 

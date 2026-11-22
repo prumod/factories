@@ -95,7 +95,7 @@ beforeEach(async () => {
     transcriptLimitBytes: TRANSCRIPT_LIMIT,
   };
   const db = {
-    listRuns: async () => [],
+    listRuns: async () => (stored.run ? [stored.run] : []),
     getRun: async (id: string) => (stored.run?.id === id ? stored.run : null),
     states: async () => stored.states,
     stepsForRun: async (id: string) => stored.steps.filter((s) => s.run_id === id),
@@ -104,11 +104,16 @@ beforeEach(async () => {
     attachmentsForRun: async (id: string) => stored.attachments.filter((a) => a.run_id === id),
     stakeSchedules: async (factory: string) => stored.schedules.filter((s) => s.factory === factory),
     stakeGradeHistory: async (factory: string) => stored.grades.filter(() => factory === "f"),
+    runThreads: async () => [],
+    runThread: async () => null,
+    runThreadById: async () => null,
+    runThreadOfRun: async () => null,
+    getOrCreateRunThread: async () => null,
   };
   const refuse = async (): Promise<never> => {
     throw new Error("no operator actions in these tests");
   };
-  server = await serveDashboard(settings, { db, actions: { answerRun: refuse, approveRun: refuse, retryRun: refuse } }, port, "127.0.0.1");
+  server = await serveDashboard(settings, { db, actions: { answerRun: refuse, approveRun: async () => ({ run: stored.run! }), requestChangesRun: refuse, retryRun: refuse } }, port, "127.0.0.1");
   stderr = [];
   const write = process.stderr.write.bind(process.stderr);
   vi.spyOn(process.stderr, "write").mockImplementation((chunk: any, ...rest: any[]) => {
@@ -666,7 +671,7 @@ describe("stakes and run attachments", () => {
         run_id: "run-2",
         stake: "b-review",
         issue_ref: "example-org/example-repo#22",
-        ticket: { repo: "example-org/example-repo", number: 22, title: "Add search", url: "https://github.com/example-org/example-repo/issues/22" },
+        ticket: { repo: "example-org/example-repo", number: 22, title: `Add ${SECRET} search`, url: "https://github.com/example-org/example-repo/issues/22" },
         grade: "good",
         violation_count: 0,
         cited_lines: [],
@@ -707,7 +712,7 @@ describe("stakes and run attachments", () => {
     expect(body.stakes[1].grades).toEqual([
       {
         runId: "run-2",
-        issue: { ref: "example-org/example-repo#22", number: 22, title: "Add search" },
+        issue: { ref: "example-org/example-repo#22", number: 22, title: "Add [REDACTED] search" },
         grade: "good",
         violationCount: 0,
         citedLines: [],
@@ -744,6 +749,43 @@ describe("stakes and run attachments", () => {
     expect(r.status).toBe(200);
     const body = (await r.json()) as { stakes: Array<{ name: string; state: string; lapses: number; dueAt: string | null }> };
     expect(body.stakes).toEqual([expect.objectContaining({ name: "legacy-stuck", state: "stuck", lapses: 8, dueAt: null })]);
+  });
+
+  test("a secret in a run's issue title or PR link never leaves through the runs list, the run page or an action's response", async () => {
+    const at = new Date("2026-04-01T10:00:00Z");
+    stored.run = {
+      id: "run-leak",
+      factory: "f",
+      issue_ref: "example-org/example-repo#56",
+      ticket: { repo: "example-org/example-repo", number: 56, title: `Fix ${SECRET} leak`, url: `https://github.com/example-org/example-repo/issues/56?t=${SECRET}` },
+      state: "AWAIT_PLAN_APPROVAL",
+      state_seq: 2,
+      state_entered_at: at,
+      arrival_at: at,
+      factory_version: "v1",
+      fix_attempts: 0,
+      plan: null,
+      verdict: null,
+      verdict_history: [],
+      feedback: null,
+      branch: null,
+      head_sha: null,
+      pr: { url: `https://github.com/example-org/example-repo/pull/99?token=${SECRET}`, number: 99, done: false },
+      automation: "issue-assigned",
+      waiting_since: null,
+      created_at: at,
+      updated_at: at,
+    };
+    const session = await sessionCookie();
+    const list = await (await get("/api/dashboard/runs", session)).text();
+    const detail = await (await get("/api/dashboard/runs/run-leak", session)).text();
+    const action = await fetch(`${base}/api/dashboard/runs/run-leak/approve`, { method: "POST", headers: { Cookie: session, "Content-Type": "application/json" }, body: JSON.stringify({ stateSeq: 1 }) });
+    expect(action.status).toBe(200);
+    const acted = await action.text();
+    for (const [name, raw] of [["runs list", list], ["run page", detail], ["action response", acted]]) expect(raw, name).not.toContain(SECRET);
+    expect(JSON.parse(list).runs[0].issue.title).toBe("Fix [REDACTED] leak");
+    expect(JSON.parse(detail).issue.title).toBe("Fix [REDACTED] leak");
+    expect(JSON.parse(acted).run.issue.title).toBe("Fix [REDACTED] leak");
   });
 
   test("GET /api/dashboard/runs/:id returns redacted attachments and their grades", async () => {

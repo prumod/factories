@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import type { AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, AutomationList, AutomationSummary, CurrentUser, DeletedStakeHistory, FactoryList, RetryRunRequest, RunActionResult, RunDetail, RunList, StakeGradeHistoryEntry, StakeList, StakeSummary, TryTranscript } from "@factory/api";
+import type { AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, CurrentUser, DeletedStakeHistory, FactoryList, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, TryTranscript } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -18,6 +18,7 @@ import { HTTPException } from "hono/http-exception";
 import type { CookieOptions } from "hono/utils/cookie";
 
 import { listen } from "./api.js";
+import type { RunAction } from "@factory/api/chat";
 import { chatRoutes, type ChatServices } from "./chat-routes.js";
 import { DATA_DIR, NoAgentError, REDACTION_POLICY, STATE_AGENT, type Agent, type Config } from "./config.js";
 import type { Db, StakeGradeEntry, StepOfRun } from "./db.js";
@@ -28,7 +29,8 @@ import { badRequest, jsonBody } from "./json.js";
 import { getLogger } from "./log.js";
 import { codepointCompare, repoRoot } from "./paths.js";
 import { Redactor } from "./redact.js";
-import { megabytes, recordedFiles, runViews, summary, ticketOf, tryResult, TRANSCRIPT_LIMIT_BYTES, type StoredFile } from "./run-views.js";
+import { runThreads } from "./run-threads.js";
+import { disclosureOf, megabytes, recordedFiles, runViews, summary, ticketOf, tryResult, TRANSCRIPT_LIMIT_BYTES, type StoredFile } from "./run-views.js";
 import { readTranscript } from "./transcript.js";
 import { sameSecret } from "./secrets-compare.js";
 import { redactStakeCheck, summarizeStakes } from "./stakes.js";
@@ -228,7 +230,11 @@ export function serveDashboard(settings: DashboardSettings, services: DashboardS
 }
 
 /** What the dashboard reads from the database. */
-export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun" | "recentSteps" | "attachmentsForRun" | "stakeSchedules" | "stakeGradeHistory">;
+export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun" | "recentSteps" | "attachmentsForRun" | "stakeSchedules" | "stakeGradeHistory" | "runThreads" | "runThread" | "runThreadById" | "runThreadOfRun" | "getOrCreateRunThread">;
+
+/** What approving or requesting changes names: the gate (`stateSeq` of the run) whose plan the operator saw. */
+const isGate = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
+const GATE_BODY = 'it must carry "stateSeq", the run\'s stateSeq when the operator saw the plan';
 
 /** The HTTP status of each kind of refused operator action. */
 const ACTION_REFUSAL = { not_found: 404, wrong_state: 409, invalid: 400 } as const satisfies Record<RunActionError["kind"], number>;
@@ -237,7 +243,7 @@ function gradeEntry(entry: StakeGradeEntry, redact: (text: string) => string): S
   const ticket = ticketOf(entry);
   return {
     runId: entry.run_id,
-    issue: { ref: entry.issue_ref, number: ticket.number, title: ticket.title },
+    issue: { ref: redact(entry.issue_ref), number: ticket.number, title: redact(ticket.title) },
     grade: entry.grade,
     violationCount: entry.violation_count,
     citedLines: entry.cited_lines.map((c) => ({ path: redact(c.path), line: c.line })),
@@ -281,7 +287,7 @@ function recentTry(step: StepOfRun, redact: (text: string) => string): AgentRece
   return {
     id: step.id,
     runId: step.run_id,
-    issue: { number: ticket.number, title: ticket.title },
+    issue: { number: ticket.number, title: redact(ticket.title) },
     state: step.state,
     try: step.try,
     model: step.model,
@@ -318,7 +324,7 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
   async function act(c: Context, action: () => Promise<RunActionOutcome>) {
     try {
       const { run, recorded } = await action();
-      return c.json({ run: summary(run), ...(recorded === undefined ? {} : { recorded }) } satisfies RunActionResult);
+      return c.json({ run: summary(run, disclosure(run.factory).redact), ...(recorded === undefined ? {} : { recorded }) } satisfies RunActionResult);
     } catch (e) {
       if (e instanceof RunActionError) return c.json({ error: e.message }, ACTION_REFUSAL[e.kind]);
       throw e;
@@ -327,6 +333,8 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
 
   const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
   const views = runViews(settings, db);
+  const disclosure = disclosureOf(settings);
+  const threads = runThreads(settings, db);
   const factories = new Map(settings.factories.map((f) => [f.name, f]));
   /** The factory a /factories/:factory/... request names, or null. */
   const factoryOf = (c: Context) => factories.get(c.req.param("factory") ?? "") ?? null;
@@ -456,29 +464,88 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
   });
 
   // Operator actions: the chat's approval cards call them once the operator clicks Approve.
-  app.post(`${DASHBOARD_API}/runs/:id/approve`, async (c) => {
-    if (!(await session(c))) return unauthorized(c);
-    return act(c, () => actions.approveRun(c.req.param("id")));
-  });
-
-  app.post(`${DASHBOARD_API}/runs/:id/answer`, async (c) => {
-    if (!(await session(c))) return unauthorized(c);
-    const answer = ((await jsonBody(c)) as Partial<AnswerRunRequest> | null)?.answer;
-    if (typeof answer !== "string") return badRequest(c, "the body must be {\"answer\": string}");
-    return act(c, () => actions.answerRun(c.req.param("id"), answer));
-  });
-
-  app.post(`${DASHBOARD_API}/runs/:id/retry`, async (c) => {
-    if (!(await session(c))) return unauthorized(c);
-    // The note is optional: no body is no note.
-    const body = (await jsonBody(c, {})) as Partial<RetryRunRequest> | null;
-    const note = body?.note;
-    if (!body || (note !== undefined && typeof note !== "string")) return badRequest(c, "the body must be {\"note\"?: string}");
-    return act(c, () => actions.retryRun(c.req.param("id"), note));
-  });
+  const runActions: Record<RunAction, (c: Context, id: string) => Promise<Response>> = {
+    approve: async (c, id) => {
+      const stateSeq = ((await jsonBody(c)) as Partial<ApproveRunRequest> | null)?.stateSeq;
+      if (!isGate(stateSeq)) return badRequest(c, GATE_BODY);
+      return act(c, () => actions.approveRun(id, stateSeq));
+    },
+    answer: async (c, id) => {
+      const answer = ((await jsonBody(c)) as Partial<AnswerRunRequest> | null)?.answer;
+      if (typeof answer !== "string") return badRequest(c, "the body must be {\"answer\": string}");
+      return act(c, () => actions.answerRun(id, answer));
+    },
+    "request-changes": async (c, id) => {
+      const body = (await jsonBody(c)) as Partial<RequestChangesRunRequest> | null;
+      const stateSeq = body?.stateSeq;
+      const feedback = body?.feedback;
+      if (!isGate(stateSeq) || typeof feedback !== "string") return badRequest(c, `the body must be {"stateSeq": number, "feedback": string}: ${GATE_BODY}`);
+      return act(c, () => actions.requestChangesRun(id, stateSeq, feedback));
+    },
+    retry: async (c, id) => {
+      // The note is optional: no body is no note.
+      const body = (await jsonBody(c, {})) as Partial<RetryRunRequest> | null;
+      const note = body?.note;
+      if (!body || (note !== undefined && typeof note !== "string")) return badRequest(c, "the body must be {\"note\"?: string}");
+      return act(c, () => actions.retryRun(id, note));
+    },
+  };
+  for (const [action, run] of Object.entries(runActions)) {
+    app.post(`${DASHBOARD_API}/runs/:id/${action}`, async (c) => {
+      if (!(await session(c))) return unauthorized(c);
+      return run(c, c.req.param("id"));
+    });
+    // A Run Thread's cards: the action reaches only the run the thread is bound to.
+    app.post(`${F}/threads/:threadId/runs/:runId/${action}`, async (c) => {
+      if (!(await session(c))) return unauthorized(c);
+      const factory = factoryOf(c);
+      if (!factory) return noFactory(c);
+      const thread = await db.runThread(factory.name, c.req.param("threadId"));
+      if (thread?.run.id !== c.req.param("runId")) return c.json({ error: "this thread can act only on its own run" }, 404);
+      return run(c, thread.run.id);
+    });
+  }
 
   // The chat: its history and its AG-UI agent endpoint (chat-routes.ts), behind the same sign-in.
-  if (chat) app.route("/", chatRoutes(CHAT_API, chat, { user: session, origin: settings.publicUrl }));
+  if (chat) {
+    const runThread = async (id: string) => {
+      const thread = await db.runThreadById(id);
+      return thread && { factory: thread.run.factory, state: thread.run.state };
+    };
+    app.route("/", chatRoutes(CHAT_API, chat, { user: session, runThread, origin: settings.publicUrl }));
+  }
+
+  app.get(`${F}/threads`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const factory = factoryOf(c);
+    if (!factory) return noFactory(c);
+    return c.json({ threads: await threads.list(factory.name) } satisfies RunThreadList);
+  });
+
+  app.get(`${F}/threads/:threadId`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const factory = factoryOf(c);
+    if (!factory) return noFactory(c);
+    const thread = await threads.read(factory.name, c.req.param("threadId"));
+    return thread ? c.json(thread satisfies RunThreadDetail) : c.json({ error: "no such thread" }, 404);
+  });
+
+  app.get(`${F}/runs/:runId/thread`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const factory = factoryOf(c);
+    if (!factory) return noFactory(c);
+    const lookup = await threads.ofRun(factory.name, c.req.param("runId"));
+    return lookup ? c.json(lookup satisfies RunThreadLookup) : c.json({ error: "no such run" }, 404);
+  });
+
+  // Idempotent: a run has at most one thread, so this answers with the existing one when there is one.
+  app.post(`${F}/runs/:runId/thread`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const factory = factoryOf(c);
+    if (!factory) return noFactory(c);
+    const thread = await threads.getOrCreate(factory.name, c.req.param("runId"));
+    return thread ? c.json(thread satisfies RunThreadSummary) : c.json({ error: "no such run" }, 404);
+  });
 
   app.get(`${F}/agents`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
@@ -532,7 +599,7 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
           event: String(trigger.event ?? ""),
           filter: { repositories: strings(filter.repos), assignees: strings(filter.assignees), labels: strings(filter.labels) },
           instruction: factory.redactor.text(a.instruction),
-          runs: runs.filter((r) => r.automation === name).map(summary),
+          runs: runs.filter((r) => r.automation === name).map((r) => summary(r, (text) => factory.redactor.text(text))),
         };
       });
     return c.json({ automations } satisfies AutomationList);

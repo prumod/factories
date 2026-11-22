@@ -30,7 +30,7 @@ test("the Definition screen lists every file of the definition, grouped by kind"
   await expect(files("Skills")).toHaveText(["grade/SKILL.md", "implement/SKILL.md", "plan/SKILL.md", "triage/SKILL.md", "verify/SKILL.md"]);
   await expect(files("Policies")).toHaveText(["agent-permissions.yaml", "egress.yaml", "large-notes.txt", "redaction.yaml", "stray-link.yaml"]);
   await expect(files("Messages")).toHaveCount(9);
-  await expect(files("Prompts")).toHaveText(["chat.tsx", "grade.tsx", "implement.tsx", "plan.tsx", "triage.tsx", "verify.tsx"]);
+  await expect(files("Prompts")).toHaveText(["chat.tsx", "grade.tsx", "implement.tsx", "plan.tsx", "run-thread.tsx", "triage.tsx", "verify.tsx"]);
   await expect(files("Stakes")).toHaveText(["learning-rule.md", "relearning-rule.md", "review-rule.md", "stuck-rule.md", "suspended-rule.md", "throwout-rule.md"]);
 });
 

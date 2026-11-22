@@ -40,6 +40,11 @@ export interface RunSummary {
   };
   /** The state machine's state, e.g. IMPLEMENT. */
   state: string;
+  /**
+   * How many moves the run has made: a gate (a plan waiting for approval) is named by it. Approve and
+   * request-changes carry the `stateSeq` the operator saw, so a decision never lands on a newer plan.
+   */
+  stateSeq: number;
   stateClass: RunStateClass;
   /** ISO 8601. */
   startedAt: string;
@@ -93,6 +98,62 @@ export interface RunDetail extends RunSummary {
   workspace: WorkspaceEvent[];
   /** The stakes attached to this run (enforced or unaided), by stake name, with grades once graded. */
   attachments: RunStakeAttachment[];
+}
+
+/** One curated event of a run, derived from its recorded states and PR whenever its thread is read. */
+export type RunMilestone =
+  | {
+      kind: "state";
+      at: string;
+      /** The state the run left; null for the state it started in. */
+      from: string | null;
+      to: string;
+      /** Why the run moved, as the engine recorded it (redacted). */
+      reason: string | null;
+    }
+  | {
+      kind: "pull_request";
+      at: string;
+      number: number;
+      url: string;
+    };
+
+/**
+ * What a run needs from a person right now, derived from its records whenever its thread is read:
+ * the questions TRIAGE asked, the plan waiting for approval, or why the run escalated. All text is redacted.
+ */
+export type RunThreadPrompt =
+  | { kind: "needs_info"; questions: string[] }
+  | {
+      kind: "plan_approval";
+      plan: { summary: string; steps: string[]; files: string[]; tests: string[]; risk: string; riskReason: string | null };
+    }
+  | { kind: "escalation"; reason: string };
+
+/** A Run Thread: the one conversation (0..1) bound to a run of a factory. */
+export interface RunThreadSummary {
+  id: string;
+  factory: string;
+  runId: string;
+  createdAt: string;
+  run: RunSummary;
+}
+
+/** GET /api/dashboard/factories/:factory/threads: the factory's Run Threads, newest first. */
+export interface RunThreadList {
+  threads: RunThreadSummary[];
+}
+
+/** GET /api/dashboard/factories/:factory/threads/:threadId: a thread with its run's milestones. 404 when the factory has no such thread. */
+export interface RunThreadDetail extends RunThreadSummary {
+  milestones: RunMilestone[];
+  /** The gate the run waits at (NEEDS_INFO, AWAIT_PLAN_APPROVAL) or its escalation; null in any other state. */
+  prompt: RunThreadPrompt | null;
+}
+
+/** GET /api/dashboard/factories/:factory/runs/:runId/thread: the run's thread, if it has one. 404 when the factory has no such run. */
+export interface RunThreadLookup {
+  thread: RunThreadSummary | null;
 }
 
 /** A stake's derived lifecycle state. */
@@ -386,6 +447,24 @@ export interface PhaseStay {
 /** The body of POST /api/dashboard/runs/:id/answer: the answer to the run's NEEDS_INFO questions. */
 export interface AnswerRunRequest {
   answer: string;
+}
+
+/**
+ * The body of POST /api/dashboard/runs/:id/approve: the gate whose plan the operator saw. `stateSeq` is
+ * the run's `stateSeq` as the page showed it; a run that has moved since (a newer plan at the gate)
+ * refuses with 409, and nothing changes.
+ */
+export interface ApproveRunRequest {
+  stateSeq: number;
+}
+
+/**
+ * The body of POST /api/dashboard/runs/:id/request-changes: what the operator wants changed in the plan
+ * of an AWAIT_PLAN_APPROVAL run, and the gate (`stateSeq`, as for approve) of the plan it is about.
+ */
+export interface RequestChangesRunRequest {
+  stateSeq: number;
+  feedback: string;
 }
 
 /** The body of POST /api/dashboard/runs/:id/retry: an optional note for the agents of the new run. */

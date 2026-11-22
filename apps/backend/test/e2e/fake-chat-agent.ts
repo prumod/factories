@@ -27,12 +27,14 @@ import { ACTION_TOOLS, READ_TOOL_PREFIX, type ActionToolArgs, type ActionToolNam
 import { Observable } from "rxjs";
 
 import { listRuns } from "../../src/chat.js";
+import type { RunThreadScopes } from "../../src/run-threads.js";
 import type { RunViews } from "../../src/run-views.js";
 
 /** What the fake says of a done action, by tool. */
 const DONE: Record<ActionToolName, (issue: number) => string> = {
   answer_run: (n) => `Answered the questions of #${n}.`,
   approve_run: (n) => `Approved the plan of #${n}.`,
+  request_changes_run: (n) => `Asked for changes to the plan of #${n}.`,
   retry_run: (n) => `Retried #${n}.`,
 };
 
@@ -89,7 +91,7 @@ const chunks = (s: string) => s.match(/\S+\s*|\s+/g) ?? [];
 /** The running reply of each thread, so a Stop (on another clone of the agent) can end it. */
 const running = new Map<string, AbortController>();
 
-export function fakeChatAgent(views: RunViews, agentId: string): AbstractAgent {
+export function fakeChatAgent(allViews: RunViews, agentId: string, scopes: RunThreadScopes): AbstractAgent {
   class FakeChatAgent extends AbstractAgent {
     override abortRun(): void {
       running.get(this.threadId)?.abort();
@@ -99,6 +101,8 @@ export function fakeChatAgent(views: RunViews, agentId: string): AbstractAgent {
       return new Observable<BaseEvent>((out) => {
         const stop = new AbortController();
         running.set(input.threadId, stop);
+        /** What this turn may read: in a Run Thread, only its run, as the real agent. */
+        let views = allViews;
         const emit = (event: Record<string, unknown>) => {
           if (!stop.signal.aborted) out.next(event as unknown as BaseEvent);
         };
@@ -172,6 +176,7 @@ export function fakeChatAgent(views: RunViews, agentId: string): AbstractAgent {
         };
 
         const script = async () => {
+          views = (await scopes(input.threadId))?.views ?? allViews;
           // A run that resumes ends on a tool result. The reply's turns may alternate calls and results
           // (the browser sends a joined reply back turn by turn): report every action call's since the operator's message.
           const lastAsked = input.messages.findLastIndex((m) => m.role === "user");
@@ -198,7 +203,7 @@ export function fakeChatAgent(views: RunViews, agentId: string): AbstractAgent {
             await read("list_runs", { needs_me: true }, { runs });
             if (runs.length === 0) return say("Nothing waits for you right now.");
             await say(`${runs.length === 1 ? "One run needs" : `${runs.length} runs need`} you:\n\n`);
-            for (const r of runs) await say(`- [#${r.issue.number} ${r.issue.title}](${r.page}) waits in ${r.state}: ${r.needs} it.\n`);
+            for (const r of runs) await say(`- [#${r.issue.number} ${r.issue.title}](${r.page}) waits in ${r.state}: ${(r.needs ?? []).join(" or ")} it.\n`);
             return;
           }
           if (ask.includes("why")) {

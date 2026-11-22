@@ -67,6 +67,8 @@ export interface SeedRun {
   /** The run's branch on REPO. */
   branch?: string;
   fixAttempts?: number;
+  /** The run's plan (runs.plan), as the PLAN step's result is stored on the run. */
+  plan?: Record<string, unknown>;
   /** The PR's URL, once one is open. */
   prUrl?: string;
   /** For OPEN_PR: the PR's CI has finished (`pr.done`), so the run succeeded. */
@@ -126,7 +128,8 @@ export class Seed {
   /** Remove every run and stake schedule, as a fresh factory has none. */
   async reset(): Promise<void> {
     await this.db.migrate();
-    for (const table of ["stake_attachments", "stake_schedules", "effects", "steps", "run_states", "runs"]) await this.db.q(`DELETE FROM ${table}`);
+    // One statement: the server's engine opens threads for runs that need a person, and a thread opened between two deletes would still reference its run.
+    await this.db.q("TRUNCATE run_threads, stake_attachments, stake_schedules, effects, steps, run_states, runs");
   }
 
   /** Insert a run that went through `run.history` (or straight to `run.state`); returns its id. */
@@ -157,7 +160,7 @@ export class Seed {
       for (const [i, t] of (move.tries ?? []).entries()) await this.addTry(id, i + 1, t);
     }
     const pr: { url?: string; number?: number; done?: boolean } = run.prUrl ? { url: run.prUrl, number: Number(run.prUrl.split("/").pop()), done: run.done ?? false } : {};
-    await this.db.updateRun(id, { fix_attempts: run.fixAttempts ?? 0, pr, branch: run.branch ?? null });
+    await this.db.updateRun(id, { fix_attempts: run.fixAttempts ?? 0, pr, branch: run.branch ?? null, ...(run.plan ? { plan: run.plan } : {}) });
     const enteredAt = history.at(-1)!.state === "RECEIVED" ? run.startedAt : history.at(-1)!.at;
     for (const push of run.pushes ?? []) {
       if (!run.branch) throw new Error("seed: a push needs the run's branch");
@@ -219,10 +222,31 @@ export class Seed {
     await this.db.transition(id, state, reason);
   }
 
+  /** The comments of the run's ticket as the run stores them: the operator's answers and feedback are in here. */
+  async ticketComments(id: string): Promise<{ author: string; body: string; from_factory: boolean }[]> {
+    return ((await this.db.getRun(id))!.ticket.comments ?? []) as { author: string; body: string; from_factory: boolean }[];
+  }
+
+  /** What the planner does when it writes a new plan: the run's plan is replaced. */
+  async setPlan(id: string, plan: Record<string, unknown>): Promise<void> {
+    await this.db.updateRun(id, { plan });
+  }
+
   /** The bodies of the comments the factory posted on the issue, in order (the E2E server's GitHub keeps them). */
   async issueComments(issue: number): Promise<string[]> {
     const rows = await this.db.q<{ value: { body: string } }>("SELECT value FROM effects WHERE run_id = $1 AND kind = 'e2e-issue-comment' ORDER BY at, key", `issue#${issue}`);
     return rows.map((r) => r.value.body);
+  }
+
+  /** How many chat messages are stored for a thread, under any login's history key. */
+  async chatMessageCount(threadId: string): Promise<number> {
+    const row = await this.db.one<{ n: number }>("SELECT count(*)::int AS n FROM chat_messages WHERE thread_id LIKE '%:' || $1", threadId);
+    return row!.n;
+  }
+
+  /** A raw thread row, past the app's get-or-create: what the database's own constraints must refuse. */
+  async bindThread(id: string, factory: string, runId: string): Promise<void> {
+    await this.db.q("INSERT INTO run_threads (id, factory, run_id) VALUES ($1, $2, $3)", id, factory, runId);
   }
 
   async close(): Promise<void> {

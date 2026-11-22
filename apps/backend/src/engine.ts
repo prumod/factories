@@ -6,7 +6,7 @@
  * transition; step executions only write their own step row. All state is in Postgres,
  * so a restarted orchestrator resumes each run from its last completed state.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ACTION_STATES, type RunAction } from "@factory/api/chat";
@@ -27,6 +27,8 @@ export const STEP_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "V
 export const AGENT_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE"];
 export const WAIT_STATES: readonly string[] = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
 export const TERMINAL: readonly string[] = ["REJECTED", "ESCALATED"];
+/** The states a run needs a person in: each has a Run Thread (run-threads.ts) from the moment the run enters it. */
+export const ATTENTION_STATES: readonly string[] = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL", "ESCALATED"];
 /** Every non-terminal state in the order a run goes through them. */
 export const PIPELINE: readonly string[] = ["RECEIVED", "TRIAGE", "NEEDS_INFO", "PLAN", "AWAIT_PLAN_APPROVAL", "IMPLEMENT", "VERIFY", "GRADE", "OPEN_PR"];
 
@@ -108,7 +110,7 @@ function digest(text: string): string {
 }
 
 /** The operator actions an engine offers (the dashboard and its chat call them). */
-export type RunActions = Pick<Engine, "answerRun" | "approveRun" | "retryRun">;
+export type RunActions = Pick<Engine, "answerRun" | "approveRun" | "requestChangesRun" | "retryRun">;
 
 /**
  * The operator actions of every factory's engine: each goes to the engine of the run's factory, which
@@ -125,7 +127,8 @@ export function routeRunActions<C extends Ctx>(engines: readonly Engine<C>[]): R
   }
   return {
     answerRun: async (runId, answer) => (await engineOf(runId)).answerRun(runId, answer),
-    approveRun: async (runId) => (await engineOf(runId)).approveRun(runId),
+    approveRun: async (runId, stateSeq) => (await engineOf(runId)).approveRun(runId, stateSeq),
+    requestChangesRun: async (runId, stateSeq, feedback) => (await engineOf(runId)).requestChangesRun(runId, stateSeq, feedback),
     retryRun: async (runId, note) => (await engineOf(runId)).retryRun(runId, note),
   };
 }
@@ -193,9 +196,13 @@ export class Engine<C extends Ctx = Ctx> {
 
   async tick(): Promise<void> {
     await this.db.heartbeat(now(), DOWNTIME_GAP_S);
-    if (Date.now() / 1000 - this.lastIntake >= this.ctx.cfg.pollIntervalS) {
-      this.lastIntake = Date.now() / 1000;
-      await this.intake();
+    try {
+      if (Date.now() / 1000 - this.lastIntake >= this.ctx.cfg.pollIntervalS) {
+        this.lastIntake = Date.now() / 1000;
+        await this.intake();
+      }
+    } finally {
+      await this.repairThreads(); // logs its own failure: a failed intake must not leave runs without a thread
     }
     for (const run of await this.db.openRuns(this.ctx.cfg.name)) {
       try {
@@ -256,15 +263,17 @@ export class Engine<C extends Ctx = Ctx> {
     const human = t.comments.filter((c) => !c.from_factory && c.created_at > since.slice(0, 19));
     if (run.state === "NEEDS_INFO" && human.length > 0) {
       await this.resumeTriage(run, t, "the author answered");
-    } else if (run.state === "AWAIT_PLAN_APPROVAL" && human.some((c) => c.body.includes("/factory approve"))) {
+    } else if (run.state === "AWAIT_PLAN_APPROVAL" && run.waiting_since && human.some((c) => c.body.includes("/factory approve") && Date.parse(c.created_at) > run.waiting_since!.getTime())) {
+      // Strictly after this gate opened: GitHub stamps whole seconds, so a comment of the gate's own
+      // second may belong to an earlier plan.
       await this.move(run, "IMPLEMENT", "plan approved", 1);
     }
   }
 
   /** NEEDS_INFO -> TRIAGE: the ticket now holds the answer (and the operator's earlier comments). */
   private async resumeTriage(run: Run, ticket: Ticket, reason: string): Promise<void> {
-    await this.db.updateRun(run.id, { ticket: withOperatorComments(ticket, run.ticket) as unknown as Dict });
-    await this.move(run, "TRIAGE", reason);
+    // The ticket moves with the run: a run that changed since it was read keeps what it has (the operator's answer).
+    await this.move(run, "TRIAGE", reason, null, { ticket: withOperatorComments(ticket, run.ticket) as unknown as Dict });
   }
 
   // ---- operator actions (the dashboard chat) ----
@@ -282,6 +291,15 @@ export class Engine<C extends Ctx = Ctx> {
     const run = await this.loadRun(runId);
     if (!states.includes(run.state)) {
       throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it is in ${run.state}, not ${states.join(" or ")}`);
+    }
+    return run;
+  }
+
+  /** Like loadRunInState, for a decision on the plan the operator saw: the run must still be at the gate `stateSeq` names. */
+  private async loadGate(runId: string, action: "approve" | "request-changes", stateSeq: number): Promise<Run> {
+    const run = await this.loadRunInState(runId, action);
+    if (run.state_seq !== stateSeq) {
+      throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: its plan changed since you saw it (a new plan is waiting); read it again`);
     }
     return run;
   }
@@ -352,10 +370,27 @@ export class Engine<C extends Ctx = Ctx> {
     return { run: fresh, ...(text ? { recorded: await this.postRecord(run, key, "operator-retry", { note: text }) } : {}) };
   }
 
-  /** Approve the plan of an AWAIT_PLAN_APPROVAL run: the same move as a `/factory approve` comment. */
-  async approveRun(runId: string): Promise<RunActionOutcome> {
-    const run = await this.loadRunInState(runId, "approve");
+  /**
+   * Approve the plan of an AWAIT_PLAN_APPROVAL run: the same move as a `/factory approve` comment.
+   * `stateSeq` is the gate the operator saw: a run that has a newer plan refuses.
+   */
+  async approveRun(runId: string, stateSeq: number): Promise<RunActionOutcome> {
+    const run = await this.loadGate(runId, "approve", stateSeq);
     return { run: await this.moveForOperator(run, "approve", "IMPLEMENT", "plan approved by the operator", 1) };
+  }
+
+  /**
+   * Send the plan of an AWAIT_PLAN_APPROVAL run back to PLAN with the operator's feedback. The
+   * redacted feedback goes into the run's ticket as the operator's comment, which the planner reads
+   * in ticket.json; the plan that follows returns to the gate when it still needs approval.
+   */
+  async requestChangesRun(runId: string, stateSeq: number, feedback: string): Promise<RunActionOutcome> {
+    const run = await this.loadGate(runId, "request-changes", stateSeq);
+    if (feedback.trim() === "") throw new RunActionError("invalid", "the feedback is empty");
+    const text = this.ctx.redactor.text(feedback);
+    const key = `${run.id}:request-changes:${run.state_seq}:${digest(text)}`;
+    const comments = [...(run.ticket.comments ?? []), operatorComment(key, text, now())];
+    return { run: await this.moveForOperator(run, "request-changes", "PLAN", "the operator asked for changes to the plan", null, { ticket: { ...run.ticket, comments } as Dict }) };
   }
 
   // ---- transitions ----
@@ -367,6 +402,33 @@ export class Engine<C extends Ctx = Ctx> {
   async move(run: Run, state: string, reason: string, attempt: number | null = null, fields: RunFields = {}): Promise<void> {
     if (!(await this.db.transition(run.id, state, reason, attempt, fields, run.state_seq))) throw new RunChangedError(run);
     log.info(`run ${run.id}: ${run.state} -> ${state} (${reason})`);
+    if (ATTENTION_STATES.includes(state)) await this.openThread(run.id);
+  }
+
+  /**
+   * Give every run that needs a person a thread, whatever went wrong when it entered its state (a
+   * failed create, a restart between the move and the create). It looks at the states themselves,
+   * not at open runs: ESCALATED is terminal, so no other sweep revisits it. A run that a newer run
+   * of its issue replaced gets none.
+   */
+  async repairThreads(): Promise<void> {
+    try {
+      for (const runId of await this.db.runsWithoutThread(this.ctx.cfg.name, ATTENTION_STATES)) await this.openThread(runId);
+    } catch (e) {
+      log.warning(`could not look for runs without a thread: ${errText(e)}`);
+    }
+  }
+
+  /**
+   * The run's Run Thread, created when it has none. It runs after the move has committed and never
+   * fails it: a failure is logged, and the tick's repairThreads tries again until the thread exists.
+   */
+  private async openThread(runId: string): Promise<void> {
+    try {
+      await this.db.getOrCreateRunThread(this.ctx.cfg.name, runId, randomUUID());
+    } catch (e) {
+      log.warning(`could not create the thread of run ${runId}: ${errText(e)}`);
+    }
   }
 
   /** Seconds the factory has been running since the run entered its state: wall time minus downtime. */

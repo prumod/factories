@@ -5,6 +5,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { PageHeader } from "@/components/page-header";
 import { RunAttachments } from "@/components/run/run-attachments";
 import { RunSummary } from "@/components/run/run-summary";
+import { RunThreadAction } from "@/components/run/run-thread-action";
 import { Timeline, tryBarId } from "@/components/run/timeline";
 import { findTry, TryPanel } from "@/components/run/try-panel";
 import { api, NotFound } from "@/lib/api";
@@ -35,7 +36,7 @@ function RunPage() {
       {error && !run && <div className="px-6 py-10 text-sm text-muted-foreground">{error instanceof NotFound ? "There is no run with this id." : "The run could not be loaded. Retrying…"}</div>}
       {run && (
         <>
-          <RunSummary run={run} />
+          <RunSummary run={run} action={<RunThreadAction run={run} />} />
           <Timeline run={run} now={now} selected={tryId} onSelect={(id) => navigate({ search: { try: id } })} />
           {selected && (
             <TryPanel

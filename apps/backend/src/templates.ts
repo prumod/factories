@@ -100,6 +100,8 @@ export interface EventData {
    * definition with `chat: true` (or the only definition) writes its prompt.
    */
   "chat-prompt": { factories: readonly Config[] };
+  /** What the chat model is told, after its system prompt, in the Run Thread of `run`. */
+  "run-thread-prompt": Record<string, never>;
 }
 
 export type EventName = keyof EventData;
@@ -131,6 +133,7 @@ export const EVENTS: readonly EventName[] = [
   "verify-prompt",
   "grade-prompt",
   "chat-prompt",
+  "run-thread-prompt",
 ];
 
 /** The definition directories that hold template files. */

@@ -145,6 +145,16 @@ CREATE TABLE IF NOT EXISTS chat_session_bindings (
   thread_id TEXT PRIMARY KEY,
   binding JSONB NOT NULL
 );
+-- A run's thread (0..1): the run's conversation with the operator. Its milestones are read from run_states and the run's PR, never stored.
+CREATE UNIQUE INDEX IF NOT EXISTS runs_id_factory ON runs (id, factory);
+CREATE TABLE IF NOT EXISTS run_threads (
+  id TEXT PRIMARY KEY,
+  factory TEXT NOT NULL,
+  run_id TEXT NOT NULL UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  FOREIGN KEY (run_id, factory) REFERENCES runs (id, factory)
+);
+CREATE INDEX IF NOT EXISTS run_threads_factory ON run_threads (factory, created_at DESC);
 `;
 
 export const RUN_JSON: readonly string[] = ["ticket", "plan", "verdict", "verdict_history", "feedback", "pr"];
@@ -290,12 +300,31 @@ export type ChatMessageMerge = (
   incoming: ChatHistoryItem["message"],
 ) => { message: ChatHistoryItem["message"] | null; rewrite: ChatHistoryItem["message"][] };
 
+/** A run's thread, with the run it is bound to. */
+export interface RunThread {
+  id: string;
+  created_at: Date;
+  run: Run;
+}
+
 /** Every database operation the engine and the step handlers use; one method per db.py function. */
 export interface Db {
   /** Run one statement ($1, $2... placeholders); its rows, or [] when it returns none. */
   q<T = Dict>(sql: string, ...args: unknown[]): Promise<T[]>;
   one<T = Dict>(sql: string, ...args: unknown[]): Promise<T | null>;
   migrate(): Promise<void>;
+  /** The threads of `factory`, newest first. */
+  runThreads(factory: string): Promise<RunThread[]>;
+  /** One thread of `factory`; null when it has no such thread. */
+  runThread(factory: string, threadId: string): Promise<RunThread | null>;
+  /** A thread by its id alone, whichever factory holds it; null when there is none. */
+  runThreadById(threadId: string): Promise<RunThread | null>;
+  /** The thread bound to a run of `factory`, if any. */
+  runThreadOfRun(factory: string, runId: string): Promise<RunThread | null>;
+  /** The run's thread, created under `id` when it has none; null when `factory` has no such run. */
+  getOrCreateRunThread(factory: string, runId: string, id: string): Promise<RunThread | null>;
+  /** The ids of `factory`'s runs now in one of `states` that have no thread, oldest first. */
+  runsWithoutThread(factory: string, states: readonly string[]): Promise<string[]>;
   /**
    * Insert a RECEIVED run of `factory` for a ticket. With `after` (the id of the issue's latest run, or null for
    * none) the run is created only if that is still the issue's latest run; null when another run came first.
@@ -840,6 +869,65 @@ export class PgDb implements Db {
 
   async deleteChatSessionBinding(threadId: string): Promise<void> {
     await this.q("DELETE FROM chat_session_bindings WHERE thread_id = $1", threadId);
+  }
+
+  // ---- run threads ----
+
+  private async runThreadRows(where: string, ...args: unknown[]): Promise<RunThread[]> {
+    const rows = await this.q<Run & { thread_id: string; thread_created_at: Date }>(
+      `SELECT t.id AS thread_id, t.created_at AS thread_created_at, r.*
+       FROM run_threads t JOIN runs r ON r.id = t.run_id
+       WHERE ${where} ORDER BY t.created_at DESC, t.id`,
+      ...args,
+    );
+    return rows.map(({ thread_id, thread_created_at, ...run }) => ({ id: thread_id, created_at: thread_created_at, run }));
+  }
+
+  runThreads(factory: string): Promise<RunThread[]> {
+    return this.runThreadRows("t.factory = $1", factory);
+  }
+
+  async runThread(factory: string, threadId: string): Promise<RunThread | null> {
+    return (await this.runThreadRows("t.factory = $1 AND t.id = $2", factory, threadId))[0] ?? null;
+  }
+
+  async runThreadById(threadId: string): Promise<RunThread | null> {
+    return (await this.runThreadRows("t.id = $1", threadId))[0] ?? null;
+  }
+
+  async runThreadOfRun(factory: string, runId: string): Promise<RunThread | null> {
+    return (await this.runThreadRows("t.factory = $1 AND t.run_id = $2", factory, runId))[0] ?? null;
+  }
+
+  /**
+   * The runs of `factory` in `states` that have no thread, oldest first. A run that a newer run of
+   * the same issue replaced (a retry) is not listed: the issue's latest run is the one that needs a person.
+   */
+  async runsWithoutThread(factory: string, states: readonly string[]): Promise<string[]> {
+    const rows = await this.q<{ id: string }>(
+      `SELECT r.id FROM runs r LEFT JOIN run_threads t ON t.run_id = r.id
+        WHERE r.factory = $1 AND r.state = ANY($2) AND t.id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.factory = r.factory AND n.issue_ref = r.issue_ref
+                            AND (n.created_at, n.arrival_at) > (r.created_at, r.arrival_at))
+        ORDER BY r.arrival_at, r.created_at`,
+      factory,
+      states,
+    );
+    return rows.map((r) => r.id);
+  }
+
+  /**
+   * The run's thread, created under `id` when it has none; null when `factory` has no such run. Two
+   * statements: after waiting on a concurrent insert, only a new statement can see that row.
+   */
+  async getOrCreateRunThread(factory: string, runId: string, id: string): Promise<RunThread | null> {
+    await this.q(
+      `INSERT INTO run_threads (id, factory, run_id)
+       SELECT $1, factory, id FROM runs WHERE id = $2 AND factory = $3
+       ON CONFLICT (run_id) DO NOTHING`,
+      id, runId, factory,
+    );
+    return this.runThreadOfRun(factory, runId);
   }
 
   // ---- downtime ----

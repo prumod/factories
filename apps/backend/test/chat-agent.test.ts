@@ -13,6 +13,7 @@ import { join } from "node:path";
 import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
 import type { SessionBinding } from "@ag-ui/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import pg from "pg";
 import { lastValueFrom, toArray } from "rxjs";
@@ -21,6 +22,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vit
 import type { ChatHistoryItem } from "@factory/api";
 import { chatAgent, chatDefinition, chatFromDeployment, chatServices, READ_TOOL_CALL_NAMES, type ChatAgentSettings } from "../src/chat.js";
 import { sessionBindings, type ChatSessionBindings } from "../src/chat-store.js";
+import { viewsOfRun } from "../src/run-threads.js";
 import type { RunViews } from "../src/run-views.js";
 import { load, loadAll } from "../src/config.js";
 import { PgDb, type Db } from "../src/db.js";
@@ -223,6 +225,68 @@ describe("what the agent runs Claude Code with", () => {
   });
 });
 
+describe("what the operator's decision carries to the model", () => {
+  test("a secret in the operator's note is redacted before the model reads the action's result", async () => {
+    const seen: { sessionId?: string; decision?: string; resumed?: string; toolResult?: string } = {};
+    sdk.scripts.push(asksToApprove(seen));
+    sdk.scripts.push(resumesApproval(seen));
+    const agent = chatAgent(settings, views, memoryStore(), redactor);
+    await runToEnd(agent.clone(), input("t-note", "r1", [ask]));
+    const noted = JSON.stringify({ status: "done", run: { id: "run-7", state: "IMPLEMENT" }, text: `use ${settings.oauthToken} for the retry` });
+    await runToEnd(agent.clone(), input("t-note", "r2", [ask, approved[1]!, { id: "tool-1", role: "tool", toolCallId: TOOL_USE.id, content: noted }]));
+
+    expect(seen.toolResult).toContain("use [REDACTED] for the retry");
+    expect(seen.toolResult).not.toContain(settings.oauthToken);
+  });
+});
+
+describe("in a Run Thread", () => {
+  const summary = (id: string, number: number) => ({ id, factory: "f", issue: { ref: `acme/app#${number}`, number, title: id, url: "" }, state: "ESCALATED", stateClass: "escalated", startedAt: "2026-11-19T10:00:00Z", endedAt: null, fixAttempts: 0, pr: null });
+  const twoRuns = { ...views, runs: async () => [summary("other", 2), summary("mine", 1)], run: async (id: string) => ({ ...summary(id, 1), phases: [], end: null }) } as unknown as RunViews;
+
+  async function callTool(server: { instance: { connect(t: unknown): Promise<void> } }, name: string, args: Record<string, unknown>) {
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await server.instance.connect(serverSide);
+    const client = new Client({ name: "test", version: "1" });
+    await client.connect(clientSide);
+    const r = (await client.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean };
+    await client.close();
+    return { text: r.content.map((c) => c.text).join(""), isError: r.isError === true };
+  }
+
+  test("Claude Code gets read tools that see only the thread's run, and the thread's prompt", async () => {
+    sdk.scripts.push(async function* () {
+      yield { type: "result", subtype: "success", is_error: false, result: "", session_id: randomUUID(), stop_reason: "end_turn" };
+    });
+    const scopes = async (id: string) => (id === "t-run" ? { views: viewsOfRun(twoRuns, "mine"), prompt: "Only run mine." } : null);
+    await runToEnd(chatAgent(settings, twoRuns, memoryStore(), redactor, scopes), input("t-run", "r1", [ask]));
+
+    const { options } = sdk.calls[0]!;
+    expect(options.systemPrompt).toContain("Only run mine.");
+    const listed = await callTool(options.mcpServers.factory, "list_runs", {});
+    expect((JSON.parse(listed.text) as { runs: { id: string }[] }).runs.map((r) => r.id)).toEqual(["mine"]);
+  });
+
+  test("a read tool refuses another run by id", async () => {
+    sdk.scripts.push(async function* () {
+      yield { type: "result", subtype: "success", is_error: false, result: "", session_id: randomUUID(), stop_reason: "end_turn" };
+    });
+    await runToEnd(chatAgent(settings, twoRuns, memoryStore(), redactor, async () => ({ views: viewsOfRun(twoRuns, "mine"), prompt: "p" })), input("t-run", "r1", [ask]));
+
+    const read = await callTool(sdk.calls[0]!.options.mcpServers.factory, "get_run", { run_id: "other" });
+    expect(read.isError).toBe(true);
+    expect(read.text).toContain("no run other");
+  });
+
+  test("a scope that cannot be read fails the turn: Claude Code never starts with every run", async () => {
+    const scopes = async () => {
+      throw new Error("the database is down");
+    };
+    await expect(runToEnd(chatAgent(settings, twoRuns, memoryStore(), redactor, scopes), input("t-run", "r1", [ask]))).rejects.toThrow("the database is down");
+    expect(sdk.calls).toHaveLength(0);
+  });
+});
+
 describe("stop", () => {
   test("abortRun interrupts the thread's query, the run ends, and the thread takes the next message", async () => {
     sdk.scripts.push(async function* (call) {
@@ -346,6 +410,7 @@ describe("the chat's own text, which belongs to no one factory", () => {
       loadChatSessionBinding: async (id: string) => structuredClone(bindings.get(id) ?? null),
       saveChatSessionBinding: async (id: string, b: Record<string, unknown>) => void bindings.set(id, structuredClone(b)),
       deleteChatSessionBinding: async (id: string) => void bindings.delete(id),
+      runThreadById: async () => null,
     };
     return { db: db as unknown as Db, bindings };
   }

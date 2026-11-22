@@ -333,7 +333,7 @@ export async function stakesApi(s: Staked): Promise<StakeList> {
       notifierConfigured: false,
       dataDir: s.w.ctx.dataDir!,
     },
-    { db: s.w.ctx.db, actions: { answerRun: refuse, approveRun: refuse, retryRun: refuse } },
+    { db: s.w.ctx.db, actions: { answerRun: refuse, approveRun: refuse, requestChangesRun: refuse, retryRun: refuse } },
   );
   const res = await app.request(`/api/dashboard/factories/${s.w.run.factory}/stakes`, { headers: { Cookie: cookie } });
   expect(res.status).toBe(200);
