@@ -42,7 +42,7 @@ export interface SeedTry {
   model?: string;
   /** The Agent provider that ran it; "claude" when unset. */
   provider?: AgentProvider;
-  /** The try's stored transcript (the provider's stream-json lines), as the IMPLEMENT/VERIFY/... step writes it into the run's data directory. */
+  /** The try's stored transcript (the Agent provider's stream-json lines), as the IMPLEMENT/VERIFY/... step writes it into the run's data directory. */
   transcript?: string;
   /** Claude Code's stderr, stored next to the transcript when there was any. */
   stderr?: string;

@@ -332,7 +332,7 @@ export interface TranscriptFinish {
   /** How the session ended, as the Agent provider names it; null when it recorded none. */
   subtype: string | null;
   isError: boolean;
-  /** The session's final text; null when the provider recorded none. */
+  /** The session's final text; null when the Agent provider recorded none. */
   text: string | null;
   turns: number | null;
   durationMs: number | null;

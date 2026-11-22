@@ -1,9 +1,9 @@
 /**
  * Reads a stored Transcript, for every backend consumer: the run timeline's ticks and subagents, the
  * chat's end-of-run text, and the step runner's models used and final result. One function per Agent
- * provider turns that provider's lines into the same events. Lines split on `\n` only, so line numbers
- * agree with the raw view, and a raw U+2028 inside a JSON string stays inside its line. The text read
- * here is the stored file, which the step runner has already redacted.
+ * provider turns its lines into the same events. Lines split on `\n` only, so line numbers agree with
+ * the raw view, and a raw U+2028 inside a JSON string stays inside its line. The text read here is the
+ * stored file, which the step runner has already redacted.
  */
 import type { SubagentRun, ToolTick, TranscriptEvent, TranscriptFinish, TranscriptMessage, TranscriptToolCall, TryToolCalls } from "@factory/api";
 
@@ -27,9 +27,13 @@ export interface Transcript {
 type ParsedLine = { index: number; value: Json };
 type Adapted = Omit<Transcript, "lineCount">;
 
-const str = (v: unknown) => (typeof v === "string" ? v : null);
+const stringOrNull = (v: unknown) => (typeof v === "string" ? v : null);
 const text = (v: unknown) => (typeof v === "string" ? v : "");
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+function msFromSeconds(v: unknown): number | null {
+  const seconds = num(v);
+  return seconds === null ? null : seconds * 1000;
+}
 const firstLine = (s: string) => s.split("\n", 1)[0]!;
 const isToolCall = (e: TranscriptEvent): e is TranscriptToolCall => e.kind === "tool";
 
@@ -60,6 +64,11 @@ function summarise(input: Json): string {
 /** The tool and what it did, in one line: "Bash: npm test". */
 const toolLabel = (c: TranscriptToolCall) => `${c.name}: ${c.summary}`;
 
+/** A call that has no result yet. */
+function newToolCall(id: string, name: string, input: Json, line: number, parentId: string | null): TranscriptToolCall {
+  return { kind: "tool", id, name, input, summary: summarise(input), path: repoFile(input) || null, result: null, durationMs: null, line, parentId, activity: [], subagent: null };
+}
+
 /** A tool result's text: a string, or its blocks. */
 function resultText(content: unknown): string {
   if (typeof content === "string") return content;
@@ -83,16 +92,16 @@ function readClaude(lines: ParsedLine[]): Adapted {
   const containerOf = (parent: string | null) => (parent && calls.get(parent)?.activity) || events;
 
   for (const { index, value: line } of lines) {
-    const at = str(line.timestamp);
+    const at = stringOrNull(line.timestamp);
     if (at && !Number.isNaN(Date.parse(at))) times.set(index, Date.parse(at));
-    const parentId = str(line.parent_tool_use_id) || null;
+    const parentId = stringOrNull(line.parent_tool_use_id) || null;
     const message = isObject(line.message) ? line.message : null;
-    if (line.type === "system" && str(line.model)) models.push(line.model as string);
-    if (line.type === "assistant" && str(message?.model)) models.push(message!.model as string);
+    if (line.type === "system" && stringOrNull(line.model)) models.push(line.model as string);
+    if (line.type === "assistant" && stringOrNull(message?.model)) models.push(message!.model as string);
     if (line.type === "assistant" && message && Array.isArray(message.content)) {
-      const turn = str(message.id) ?? `line-${index}`;
+      const turn = stringOrNull(message.id) ?? `line-${index}`;
       for (const block of message.content.filter(isObject)) {
-        if (block.type === "text" && str(block.text)) {
+        if (block.type === "text" && stringOrNull(block.text)) {
           const container = containerOf(parentId);
           const last = container.at(-1);
           const piece = { text: block.text as string, line: index };
@@ -105,10 +114,8 @@ function readClaude(lines: ParsedLine[]): Adapted {
             textBlocks.set(m, [piece]);
             container.push(m);
           }
-        } else if (block.type === "tool_use" && str(block.id)) {
-          const name = str(block.name) || "tool";
-          const input = isObject(block.input) ? block.input : {};
-          const call: TranscriptToolCall = { kind: "tool", id: block.id as string, name, input, summary: summarise(input), path: repoFile(input) || null, result: null, durationMs: null, line: index, parentId, activity: [], subagent: null };
+        } else if (block.type === "tool_use" && stringOrNull(block.id)) {
+          const call = newToolCall(block.id as string, stringOrNull(block.name) || "tool", isObject(block.input) ? block.input : {}, index, parentId);
           containerOf(parentId).push(call);
           calls.set(call.id, call);
         }
@@ -131,9 +138,9 @@ function readClaude(lines: ParsedLine[]): Adapted {
       if (isObject(line.modelUsage)) models.push(...Object.keys(line.modelUsage));
       events.push({
         kind: "finish",
-        subtype: str(line.subtype),
+        subtype: stringOrNull(line.subtype),
         isError: line.is_error === true,
-        text: str(line.result),
+        text: stringOrNull(line.result),
         turns: num(line.num_turns),
         durationMs: num(line.duration_ms),
         costUsd: num(line.total_cost_usd),
@@ -164,32 +171,31 @@ function readAgy(lines: ParsedLine[]): Adapted {
     if (line.event === "init") {
       const conversation = text(line.conversation_id);
       if (!subagentCalls.has(conversation)) session++;
-      if (isObject(line.init) && str(line.init.model)) models.push(line.init.model as string);
+      if (isObject(line.init) && stringOrNull(line.init.model)) models.push(line.init.model as string);
     } else if (line.event === "result" && isObject(line.result)) {
       // A subagent's own result ends the subagent, not the session: its parent call is still running.
       const subagent = subagentCalls.get(text(line.conversation_id));
-      const seconds = num(line.result.duration_seconds);
       (subagent?.activity ?? events).push({
         kind: "finish",
-        subtype: str(line.result.status),
+        subtype: stringOrNull(line.result.status),
         isError: line.result.status === "ERROR",
-        text: str(line.result.response) || str(line.result.error) || null,
+        text: stringOrNull(line.result.response) || stringOrNull(line.result.error) || null,
         turns: num(line.result.num_turns),
-        durationMs: seconds === null ? null : seconds * 1000,
+        durationMs: msFromSeconds(line.result.duration_seconds),
         costUsd: null,
         line: index,
       });
       if (!subagent) session++;
     } else if (line.event === "step_update" && isObject(line.step_update)) {
       const update = line.step_update;
-      const conversation = str(update.conversation_id) ?? text(line.conversation_id);
+      const conversation = stringOrNull(update.conversation_id) ?? text(line.conversation_id);
       const key = `${session}:${conversation}:${String(update.step_index)}`;
       const parent = subagentCalls.get(conversation) ?? null;
       const container = parent?.activity ?? events;
       const info = isObject(update.tool_info) ? update.tool_info : null;
       const started = isObject(update.subagent_info) && Array.isArray(update.subagent_info.subagents) ? update.subagent_info.subagents.filter(isObject) : [];
       if (update.step_type === "agent_response") {
-        const delta = str(update.text_delta);
+        const delta = stringOrNull(update.text_delta);
         if (!delta) continue;
         const message = messages.get(key);
         if (message) message.text += delta;
@@ -198,28 +204,27 @@ function readAgy(lines: ParsedLine[]): Adapted {
           messages.set(key, m);
           container.push(m);
         }
-      } else if (update.step_type === "tool" || update.step_type === "subagent" || info || str(update.tool_name) || started.length > 0) {
+      } else if (update.step_type === "tool" || update.step_type === "subagent" || info || stringOrNull(update.tool_name) || started.length > 0) {
         let call = calls.get(key);
         if (!call) {
-          call = { kind: "tool", id: key, name: "tool", input: {}, summary: "", path: null, result: null, durationMs: null, line: index, parentId: parent?.id ?? null, activity: [], subagent: null };
+          call = newToolCall(key, "tool", {}, index, parent?.id ?? null);
           calls.set(key, call);
           container.push(call);
         }
-        call.name = str(info?.name) || str(update.tool_name) || (update.step_type === "subagent" ? "subagent" : call.name);
+        call.name = stringOrNull(info?.name) || stringOrNull(update.tool_name) || (update.step_type === "subagent" ? "subagent" : call.name);
         if (isObject(info?.parameters)) call.input = info.parameters;
         if (started.length > 0 || update.step_type === "subagent") {
           const first = started[0];
           call.subagent = { type: text(first?.type_name) || call.subagent?.type || "subagent", description: firstLine(text(first?.initial_prompt)) || call.subagent?.description || "" };
           if (Object.keys(call.input).length === 0 && call.subagent.description) call.input = { description: call.subagent.description };
-          for (const s of started) if (str(s.conversation_id)) subagentCalls.set(s.conversation_id as string, call);
+          for (const s of started) if (stringOrNull(s.conversation_id)) subagentCalls.set(s.conversation_id as string, call);
         }
         call.summary = summarise(call.input);
         call.path = repoFile(call.input) || null;
         if (update.state === "DONE" || update.state === "ERROR") {
           const error = isObject(info?.error) ? info.error : null;
-          call.result = { text: [str(error?.message), str(info?.output)].filter(Boolean).join("\n"), isError: update.state === "ERROR" || error !== null, output: info, line: index };
-          const seconds = num(update.duration_seconds);
-          call.durationMs = seconds === null ? null : seconds * 1000;
+          call.result = { text: [stringOrNull(error?.message), stringOrNull(info?.output)].filter(Boolean).join("\n"), isError: update.state === "ERROR" || error !== null, output: info, line: index };
+          call.durationMs = msFromSeconds(update.duration_seconds);
         }
       }
     }
@@ -227,9 +232,13 @@ function readAgy(lines: ParsedLine[]): Adapted {
   return { events, models, unmatchedErrors: [], textBlocks: new Map() };
 }
 
+/** The adapter of each Agent provider: a new one is a type error until it has an adapter here. */
+const ADAPTERS: Record<AgentProvider, (lines: ParsedLine[]) => Adapted> = { claude: readClaude, agy: readAgy };
+
 /**
- * The events of a stored transcript. The step's provider picks the adapter; a step with no stored
- * provider is a Claude step. A line that is not a JSON object still counts as a line.
+ * The events of a stored transcript. The step's Agent provider picks the adapter; a step with none
+ * stored, or with a value this version does not know, is a Claude step. A line that is not a JSON
+ * object still counts as a line.
  */
 export function readTranscript(provider: AgentProvider, stored: string): Transcript {
   const raw = stored.split("\n");
@@ -243,7 +252,7 @@ export function readTranscript(provider: AgentProvider, stored: string): Transcr
       // Not a JSON line, or a tail that starts mid-line.
     }
   });
-  const adapted = provider === "agy" ? readAgy(lines) : readClaude(lines);
+  const adapted = (Object.hasOwn(ADAPTERS, provider) ? ADAPTERS[provider] : ADAPTERS.claude)(lines);
   return { ...adapted, lineCount: raw.length, models: [...new Set(adapted.models)].sort(codepointCompare) };
 }
 
