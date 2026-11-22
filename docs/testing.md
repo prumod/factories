@@ -24,7 +24,8 @@ Verification of the running factory (acceptance checks) is in [agents/verificati
 
 ## Gates
 
-- **Pull request** (`.github/workflows/validate.yml`): `bun run ci`, which is `bun run check` (build, typecheck, `bun run test`, `scripts/validate.sh`, `scripts/check-core.sh`) and then `bun run e2e`. `bun install` sets up a lefthook pre-push hook (`lefthook.yml`) that runs `bun run check`.
+- **Pull request** (`.github/workflows/validate.yml`): two parallel jobs. `typescript` runs `bun run check` (build, typecheck, `bun run test`, `scripts/validate.sh`, `scripts/check-core.sh`); `e2e` runs `bun run e2e`. `bun run ci` runs both in order on your machine.
+- **Pre-push** (`lefthook.yml`, installed by `bun install`): `bun run typecheck`, then `scripts/validate.sh` and `scripts/check-core.sh`. It takes about 30 seconds and does not run the tests, which CI runs.
 - **A CI test run without `FACTORY_TEST_DATABASE_URL` fails** (`apps/backend/test/require-db-in-ci.ts`), so the database tests cannot be skipped there.
 - **Before you claim a change works:** run `bun run check`, and the suite row above that matches the change if it is not in `check`. Name any row you did not run.
 
