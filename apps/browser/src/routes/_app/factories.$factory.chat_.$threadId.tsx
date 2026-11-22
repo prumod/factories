@@ -108,7 +108,7 @@ function RunThreadPage() {
           <ChatConversation
             threadId={thread.id}
             factories={factories}
-            runThread={{ factory, issue: thread.run.issue.number, milestones: thread.milestones, renderMilestones, ...(RUN_THREAD_GATES.includes(thread.run.state) ? { closed: "This run is waiting at a gate." } : {}) }}
+            runThread={{ factory, runId: thread.runId, issue: thread.run.issue.number, milestones: thread.milestones, renderMilestones, ...(RUN_THREAD_GATES.includes(thread.run.state) ? { closed: "This run is waiting at a gate." } : {}) }}
           />
         </div>
       )}

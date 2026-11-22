@@ -171,9 +171,11 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
   const { action } = ACTION_TOOLS[tool];
   const accepts = ACTION_STATES[action];
   const runId = args.run_id;
-  const { data: run, isLoading, error: runError } = useQuery({ queryKey: ["run", runId], queryFn: () => api.run(runId!), enabled: !!runId && !streaming });
   const tabs = useContext(ChatTabsContext);
   const runThread = useContext(RunThreadContext);
+  // The model's word is not the thread's scope: a call for another run is neither loaded nor offered.
+  const foreign = runThread !== null && !!runId && runId !== runThread.runId;
+  const { data: run, isLoading, error: runError } = useQuery({ queryKey: ["run", runId], queryFn: () => api.run(runId!), enabled: !!runId && !streaming && !foreign });
   const [edited, setEdited] = useState<string | null>(() => keptCards.get(toolCallId)?.edit ?? null);
   const [recheck] = useState(() => keptCards.get(toolCallId)?.recheck === true);
   const [error, setError] = useState<string | null>(null);
@@ -187,7 +189,8 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
   const issue = run ? `issue #${run.issue.number}` : "the issue";
   const text = view.text ? (edited ?? args[view.text.arg] ?? "") : "";
   const wrongState = run && !accepts.includes(run.state);
-  const blocked = streaming || !runId || (view.text?.required && !text.trim());
+  const atGate = runThread?.gated === true;
+  const blocked = streaming || !runId || foreign || (view.text?.required && !text.trim());
   const hasEdit = !!view.text && edited !== null && edited !== (args[view.text.arg] ?? "");
 
   // An edit lives only in this card: the conversation does not load again under it.
@@ -309,7 +312,7 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
         </span>
       </header>
       <div className="space-y-3 px-4 py-3.5 text-sm">
-        <RunHeader runId={runId} run={run} loading={streaming || isLoading} missing={runError instanceof NotFound} />
+        {foreign ? <p className="text-red-400">This thread can act only on its own run, not on run {runId}.</p> : <RunHeader runId={runId} run={run} loading={streaming || isLoading} missing={runError instanceof NotFound} />}
         <p className="leading-relaxed text-muted-foreground">{view.effect(issue)}</p>
         {view.text && (
           <Field name={view.text.arg}>
@@ -317,6 +320,12 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
             <Textarea autoResize value={text} onValueChange={edit} disabled={streaming || deciding || elsewhere} className="max-h-64 min-h-16 bg-background/60 text-sm leading-relaxed" />
             <FieldDescription>{view.text.description(issue)}</FieldDescription>
           </Field>
+        )}
+        {atGate && (
+          <p className="flex items-start gap-1.5 text-amber-400">
+            <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+            The run is at a gate: resolve it first, and this card waits.
+          </p>
         )}
         {wrongState && (
           <p className="flex items-start gap-1.5 text-amber-400">
@@ -342,10 +351,10 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
       </div>
       <footer className="flex items-center gap-2 border-t bg-background/40 px-4 py-2.5">
         <p className="mr-auto text-xs text-muted-foreground">Nothing changes until you approve.</p>
-        <Button data-variant="ghost" disabled={streaming || deciding || elsewhere} onClick={reject} className="h-8 text-muted-foreground hover:text-foreground">
+        <Button data-variant="ghost" disabled={streaming || deciding || elsewhere || atGate} onClick={reject} className="h-8 text-muted-foreground hover:text-foreground">
           Reject
         </Button>
-        <Button data-variant="solid" disabled={blocked || deciding || elsewhere} aria-busy={deciding} onClick={approve} className="h-8 px-3.5">
+        <Button data-variant="solid" disabled={blocked || deciding || elsewhere || atGate} aria-busy={deciding} onClick={approve} className="h-8 px-3.5">
           {deciding && <LoaderCircle aria-hidden className="size-3.5 animate-spin" />}
           {deciding && (
             <span role="status" className="sr-only">

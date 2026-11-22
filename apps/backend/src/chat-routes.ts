@@ -111,6 +111,12 @@ export function chatRoutes(base: string, chat: ChatServices, access: ChatAccess)
     const refused = await refusal(c, id, item.message.role === "user");
     if (refused) return refused;
     const { message, parentId, runConfig } = item;
+    // A reply saved after its question was refused (a run that entered a gate in between) would
+    // leave a message whose parent does not exist: the history would not load as a conversation.
+    if (parentId !== null) {
+      const { messages } = await chat.history.load(historyKey(c.var.user.login, id));
+      if (!messages.some((m) => m.message.id === message.id || m.message.id === parentId)) return c.json({ error: "its parent message is not stored; load the conversation again" }, 409);
+    }
     const kept = await chat.history.append(historyKey(c.var.user.login, id), { message, parentId, ...(runConfig ? { runConfig } : {}) });
     if (!kept) return c.json({ error: "this message already has a different action result; load the conversation again" }, 409);
     return c.body(null, 204);

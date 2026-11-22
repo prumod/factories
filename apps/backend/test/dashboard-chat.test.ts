@@ -359,6 +359,18 @@ describe("chat history", () => {
     expect(await r.json()).toEqual({ headId: "m2", messages: [item("m1", "What needs me?"), item("m2", "Retry run-1", "m1")] });
   });
 
+  test("a message whose parent was never stored is refused, so a thread holds no orphan", async () => {
+    const cookie = await signIn();
+    const reply = { ...item("a1", "an answer", "u-lost"), message: { id: "a1", role: "assistant", content: [{ type: "text", text: "an answer" }], createdAt: "2026-11-20T09:00:01.000Z" } };
+    const r = await post("/api/dashboard/chat/history/thread-1", reply, cookie);
+    expect(r.status).toBe(409);
+    expect(((await r.json()) as { error: string }).error).toContain("parent");
+    expect(await (await get("/api/dashboard/chat/history/thread-1", cookie)).json()).toEqual({ headId: null, messages: [] });
+    // Its parent stored, the same reply is kept.
+    expect((await post("/api/dashboard/chat/history/thread-1", item("u-lost", "a question"), cookie)).status).toBe(204);
+    expect((await post("/api/dashboard/chat/history/thread-1", reply, cookie)).status).toBe(204);
+  });
+
   test("a thread nothing was appended to loads empty", async () => {
     expect(await (await get("/api/dashboard/chat/history/never-used", await signIn())).json()).toEqual({ headId: null, messages: [] });
   });

@@ -298,6 +298,9 @@ const flightChanged = () => {
  * it outlives the card that pressed the button: the card that comes back reads it.
  */
 export function startDecision(toolCallId: string, tabs: Pick<ChatTabs, "claimDecision">, run: () => Promise<DecisionEnd>): Promise<DecisionEnd> {
+  // A second press while the first is on its way is the same decision: a second flight would end first and strip the one the card follows.
+  const sent = keptCards.get(toolCallId)?.flight;
+  if (sent) return sent;
   const flight = tabs
     .claimDecision(toolCallId, run)
     // Always ends: Send stays off until it does.
@@ -466,8 +469,12 @@ export function milestonesBetween(milestones: readonly RunMilestone[], messageTi
   return [...groups, milestones.slice(next)];
 }
 
-/** The Run Thread this conversation is, for the action cards; null in the global chat. */
-export const RunThreadContext = createContext<{ factory: string; threadId: string } | null>(null);
+/**
+ * The Run Thread this conversation is, for the action cards; null in the global chat. A card acts
+ * only on `runId`, and none is decided while the run waits at a gate (`gated`): the Foreman does not
+ * take the decision there.
+ */
+export const RunThreadContext = createContext<{ factory: string; threadId: string; runId: string; gated: boolean } | null>(null);
 
 /** The conversation's link to the other tabs, for the action cards (run-actions.tsx). */
 export const ChatTabsContext = createContext<ChatTabs | null>(null);

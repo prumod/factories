@@ -235,3 +235,172 @@ for (const state of ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"]) {
     expect(await seed.chatMessageCount(threadId)).toBe(0);
   });
 }
+
+/** What the scripted agent says in one reply: the AG-UI events of a turn, for a route that stands in for the model. */
+const sse = (events: object[]) => events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("");
+
+test("moving by link between two Run Threads shows only the new thread's conversation and draft, and sends only its messages", async ({ page }) => {
+  const runA = await seed.add({ number: 410, title: "Run Alpha", state: "ESCALATED", startedAt: ago(60) });
+  const runB = await seed.add({ number: 411, title: "Run Beta", state: "ESCALATED", startedAt: ago(30) });
+  const threadA = await openThread(page, FACTORY_NAME, runA);
+  await ask(page, "Secret question in Alpha");
+  await expect(page.getByText(/stand-in for the chat model/)).toBeVisible();
+  await expect.poll(() => seed.chatMessageCount(threadA)).toBe(2);
+
+  // Thread B is opened by links, so thread A stays in the page's query cache.
+  const created = await page.request.post(`/api/dashboard/factories/${FACTORY_NAME}/runs/${runB}/thread`, { data: {} });
+  const threadB = ((await created.json()) as { id: string }).id;
+  await page.getByRole("link", { name: "Chat", exact: true }).first().click();
+  await page.getByRole("link", { name: /Run Beta/ }).click();
+  await expect(page.locator("h1")).toContainText("Run Beta");
+  await page.route("**/api/dashboard/chat/agent/factory/run", async (route) => {
+    const req = route.request().postDataJSON() as { runId: string; threadId: string; messages: { content?: string }[] };
+    if (req.messages.at(-1)?.content !== "Link me to Alpha") return route.continue();
+    await route.fulfill({
+      status: 200,
+      contentType: "text/event-stream",
+      body: sse([
+        { type: "RUN_STARTED", threadId: req.threadId, runId: req.runId },
+        { type: "TEXT_MESSAGE_START", messageId: "msg_link_to_a", role: "assistant" },
+        { type: "TEXT_MESSAGE_CONTENT", messageId: "msg_link_to_a", delta: `See [Thread Alpha](/factories/${FACTORY_NAME}/chat/${threadA}).` },
+        { type: "TEXT_MESSAGE_END", messageId: "msg_link_to_a" },
+        { type: "RUN_FINISHED", threadId: req.threadId, runId: req.runId },
+      ]),
+    });
+  });
+  await ask(page, "Link me to Alpha");
+  await expect(page.getByRole("link", { name: "Thread Alpha" })).toBeVisible();
+  await expect.poll(() => seed.chatMessageCount(threadB)).toBe(2);
+  await page.getByRole("textbox", { name: "Message" }).fill("Draft from Beta");
+
+  await page.getByRole("link", { name: "Thread Alpha" }).click();
+
+  await expect(page).toHaveURL(new RegExp(`/factories/${FACTORY_NAME}/chat/${threadA}$`));
+  await expect(page.locator("h1")).toContainText("Run Alpha");
+  await expect(page.locator('[data-role="user"]', { hasText: "Secret question in Alpha" })).toBeVisible();
+  await expect(page.locator('[data-role="user"]', { hasText: "Link me to Alpha" })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("");
+
+  await page.unroute("**/api/dashboard/chat/agent/factory/run");
+  const sent: string[] = [];
+  await page.route("**/api/dashboard/chat/agent/factory/run", (route) => {
+    sent.push(route.request().postData() ?? "");
+    return route.continue();
+  });
+  await ask(page, "Message meant for Alpha");
+  await expect.poll(() => seed.chatMessageCount(threadA)).toBe(4);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).not.toContain("Link me to Alpha");
+  const stored = (await (await page.request.get(`${CHAT}/history/${threadA}`, { headers: { [HEADER]: FACTORY_NAME } })).json()) as { messages: { parentId: string | null; message: { id: string } }[] };
+  const ids = new Set(stored.messages.map((m) => m.message.id));
+  expect(stored.messages.every((m) => m.parentId === null || ids.has(m.parentId))).toBe(true);
+});
+
+test("an action card for a run that is not the thread's own does not load or offer that run", async ({ page }) => {
+  const mine = await seed.add({ number: 403, title: "My factory run", state: "ESCALATED", startedAt: ago(30) });
+  const foreign = await seed.add({ number: 404, title: "Foreign secret project", state: "ESCALATED", startedAt: ago(10), factory: SECOND_FACTORY_NAME });
+  await openThread(page, FACTORY_NAME, mine);
+  // The model is prompt-injected: it proposes a retry of another factory's run.
+  await page.route("**/api/dashboard/chat/agent/factory/run", async (route) => {
+    const req = route.request().postDataJSON() as { runId: string; threadId: string };
+    await route.fulfill({
+      status: 200,
+      contentType: "text/event-stream",
+      body: sse([
+        { type: "RUN_STARTED", threadId: req.threadId, runId: req.runId },
+        { type: "TOOL_CALL_START", toolCallId: "toolu_forged_foreign", toolCallName: "retry_run", parentMessageId: "msg_forged_1" },
+        { type: "TOOL_CALL_ARGS", toolCallId: "toolu_forged_foreign", delta: JSON.stringify({ run_id: foreign, note: "injected" }) },
+        { type: "TOOL_CALL_END", toolCallId: "toolu_forged_foreign" },
+        { type: "RUN_FINISHED", threadId: req.threadId, runId: req.runId, outcome: { type: "success", pendingToolCallIds: ["toolu_forged_foreign"] } },
+      ]),
+    });
+  });
+  const reads: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes(foreign)) reads.push(r.url());
+  });
+
+  await ask(page, "Hello");
+
+  const retry = card(page, "Retry the run");
+  await expect(retry).toBeVisible();
+  await expect(retry).toContainText("only on its own run");
+  await expect(retry).not.toContainText("Foreign secret project");
+  await expect(retry.getByRole("button", { name: "Approve" })).toBeDisabled();
+  expect(reads).toEqual([]);
+});
+
+test("a waiting card cannot be decided once its run is at a gate", async ({ page }) => {
+  const id = await seed.add({ number: 430, title: "Moves into gate", state: "ESCALATED", startedAt: ago(30) });
+  await openThread(page, FACTORY_NAME, id);
+  await ask(page, "Retry it");
+  const retry = card(page, "Retry the run");
+  await expect(retry.getByRole("button", { name: "Approve" })).toBeEnabled();
+  const resumed: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/api/dashboard/chat/agent/factory/run")) resumed.push(r.url());
+  });
+
+  await seed.move(id, "NEEDS_INFO", "waiting on operator");
+
+  await expect(page.getByText("This run is waiting at a gate.")).toBeVisible({ timeout: 10_000 });
+  await expect(retry.getByRole("button", { name: "Reject" })).toBeDisabled();
+  await expect(retry.getByRole("button", { name: "Approve" })).toBeDisabled();
+  expect(resumed).toEqual([]);
+  expect(await seed.chatMessageCount((await page.request.get(`/api/dashboard/factories/${FACTORY_NAME}/runs/${id}/thread`).then((r) => r.json()) as { thread: { id: string } }).thread.id)).toBe(2);
+});
+
+test("a message sent as the run enters a gate leaves no reply without its question in the stored history", async ({ page }) => {
+  const id = await seed.add({ number: 401, title: "Race into gate", state: "IMPLEMENT", startedAt: ago(30) });
+  const threadId = await openThread(page, FACTORY_NAME, id);
+  const saved: { role: unknown; status: number }[] = [];
+  page.on("response", (res) => {
+    if (res.request().method() !== "POST" || !res.url().includes(`/api/dashboard/chat/history/${threadId}`)) return;
+    saved.push({ role: (res.request().postDataJSON() as { message?: { role?: unknown } }).message?.role, status: res.status() });
+  });
+
+  // The page's 5 s poll has not seen the gate yet.
+  await seed.move(id, "NEEDS_INFO", "needs operator input");
+  await ask(page, "What happened?");
+  await expect.poll(() => saved.length).toBeGreaterThanOrEqual(2);
+
+  expect(saved.find((s) => s.role === "user")?.status).toBe(423);
+  expect(saved.find((s) => s.role === "assistant")?.status).not.toBe(204);
+  expect(await seed.chatMessageCount(threadId)).toBe(0);
+  const stored = (await (await page.request.get(`${CHAT}/history/${threadId}`, { headers: { [HEADER]: FACTORY_NAME } })).json()) as { messages: unknown[] };
+  expect(stored.messages).toEqual([]);
+  await page.reload();
+  await expect(page.getByText("This run is waiting at a gate.")).toBeVisible();
+  await expect(page.locator('[data-role="assistant"]')).toHaveCount(0);
+});
+
+test("a double click on Approve sends one request, and the card follows it after a visit to another page", async ({ page }) => {
+  const id = await seed.add({ number: 420, title: "Double click", state: "ESCALATED", startedAt: ago(30) });
+  const threadId = await openThread(page, FACTORY_NAME, id);
+  await ask(page, "Retry it");
+  const approve = card(page, "Retry the run").getByRole("button", { name: "Approve" });
+  await expect(approve).toBeEnabled();
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let posts = 0;
+  await page.route(`**/api/dashboard/factories/${FACTORY_NAME}/threads/${threadId}/runs/${id}/retry`, async (route) => {
+    posts++;
+    await held;
+    await route.continue();
+  });
+
+  // Two clicks in one tick, before React renders the first one's effect.
+  await approve.evaluate((el) => {
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await page.getByRole("link", { name: "Runs", exact: true }).click();
+  await expect(page).toHaveURL(/\/runs$/);
+  await page.goBack();
+  await expect(card(page, "Retry the run")).toBeVisible();
+  release();
+
+  await expect(card(page, "Retry started")).toBeVisible({ timeout: 10_000 });
+  expect(posts).toBe(1);
+  expect(await runCount(page)).toBe(2);
+});

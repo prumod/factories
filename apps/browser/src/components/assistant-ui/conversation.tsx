@@ -11,8 +11,15 @@ import { runActions } from "@/components/assistant-ui/run-actions";
 import { Thread, type RunThreadView } from "@/components/assistant-ui/thread";
 import { chatAgent, chatHistory, ChatHistoryContext, chatTabs, ChatTabsContext, RunThreadContext, type ChatHistoryAdapter, type ChatTabs } from "@/lib/chat";
 
-/** `runThread`: this conversation is the Run Thread of a run of `factory`; without it, the global chat. */
-export function ChatConversation({ threadId, factories, runThread }: { threadId: string; factories: readonly string[]; runThread?: RunThreadView & { factory: string } }) {
+type RunThreadProps = RunThreadView & { factory: string; runId: string };
+
+/** `runThread`: this conversation is the Run Thread of run `runId` of `factory`; without it, the global chat. */
+export function ChatConversation(props: { threadId: string; factories: readonly string[]; runThread?: RunThreadProps }) {
+  // One conversation per thread: moving to another thread (a link inside a reply) starts a new one, with no messages, draft or load count of the last.
+  return <ThreadConversation key={props.threadId} {...props} />;
+}
+
+function ThreadConversation({ threadId, factories, runThread }: { threadId: string; factories: readonly string[]; runThread?: RunThreadProps }) {
   const factory = runThread?.factory;
   const history = useMemo(() => chatHistory(threadId, factory), [threadId, factory]);
   useEffect(() => () => history.close(), [history]);
@@ -21,7 +28,9 @@ export function ChatConversation({ threadId, factories, runThread }: { threadId:
   const reload = useCallback(() => setLoads((n) => n + 1), []);
   // What the operator is typing outlives a load of the conversation.
   const draft = useRef("");
-  const scope = useMemo(() => (factory ? { factory, threadId } : null), [factory, threadId]);
+  const runId = runThread?.runId;
+  const gated = runThread?.closed !== undefined;
+  const scope = useMemo(() => (factory && runId ? { factory, threadId, runId, gated } : null), [factory, threadId, runId, gated]);
   return (
     <RunThreadContext.Provider value={scope}>
       <Conversation key={loads} threadId={threadId} factory={factory} history={history} factories={factories} runThread={runThread} onSavedElsewhere={reload} draft={draft} />
