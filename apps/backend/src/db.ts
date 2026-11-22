@@ -300,7 +300,6 @@ export type ChatMessageMerge = (
   incoming: ChatHistoryItem["message"],
 ) => { message: ChatHistoryItem["message"] | null; rewrite: ChatHistoryItem["message"][] };
 
-/** Every database operation the engine and the step handlers use; one method per db.py function. */
 /** A run's thread, with the run it is bound to. */
 export interface RunThread {
   id: string;
@@ -308,6 +307,7 @@ export interface RunThread {
   run: Run;
 }
 
+/** Every database operation the engine and the step handlers use; one method per db.py function. */
 export interface Db {
   /** Run one statement ($1, $2... placeholders); its rows, or [] when it returns none. */
   q<T = Dict>(sql: string, ...args: unknown[]): Promise<T[]>;

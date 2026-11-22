@@ -164,14 +164,13 @@ function pullRequestOpenedAt(effects: Effect[], states: RunState[], pr: RunSumma
 
 /**
  * A run's curated milestones, oldest first, derived on every read from its run_states rows and PR
- * record: each change of state and the PR's opening. A re-entry of the same state (a new try) is no
- * milestone. Nothing here is stored with the thread.
+ * record: every recorded move, including a fix attempt that re-enters IMPLEMENT with its failure
+ * reason, and the PR's opening. Nothing here is stored with the thread.
  */
 export function runMilestones(run: Run, states: RunState[], effects: Effect[], redact: (text: string) => string): RunMilestone[] {
   const milestones: RunMilestone[] = [];
   let from: string | null = null;
   for (const move of states) {
-    if (move.state === from) continue;
     milestones.push({ kind: "state", at: move.at.toISOString(), from, to: move.state, reason: move.reason && redact(move.reason) });
     from = move.state;
   }

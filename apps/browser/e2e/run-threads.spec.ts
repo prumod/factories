@@ -123,11 +123,65 @@ test("a thread or run of another factory is not reachable through this factory",
   await openRun(page, theirs);
   const threadId = await createThread(page, SECOND_FACTORY_NAME, theirs);
 
-  const status = await page.evaluate(async ({ factory, runId }) => (await fetch(`/api/dashboard/factories/${factory}/runs/${runId}/thread`, { method: "POST" })).status, { factory: FACTORY_NAME, runId: theirs });
-  expect(status).toBe(404);
+  const threadless = await seed.add(shippedRun(212, "Other factory's run without a thread", SECOND_FACTORY_NAME));
+
+  const results = await page.evaluate(
+    async ({ mine, other, theirs, threadless }) => {
+      const url = (factory: string, runId: string) => `/api/dashboard/factories/${factory}/runs/${runId}/thread`;
+      const created = await fetch(url(mine, threadless), { method: "POST" });
+      const looked = await fetch(url(mine, theirs));
+      const owner = (await (await fetch(url(other, threadless))).json()) as { thread: unknown };
+      return { created: created.status, looked: looked.status, ownerThread: owner.thread };
+    },
+    { mine: FACTORY_NAME, other: SECOND_FACTORY_NAME, theirs, threadless },
+  );
+  expect(results).toEqual({ created: 404, looked: 404, ownerThread: null });
 
   await page.goto(`/factories/${FACTORY_NAME}/chat/${threadId}`);
   await expect(page.getByText("This factory has no such thread.")).toBeVisible();
+});
+
+test("a thread's responses redact secrets in the issue title and PR URL", async ({ page }) => {
+  const id = await seed.add({ ...shippedRun(213, `Rotate ${LEAKED_TOKEN}`), prUrl: `https://github.com/acme/${LEAKED_TOKEN}/pull/140` });
+  await openRun(page, id);
+  const threadId = await createThread(page, FACTORY_NAME, id);
+
+  const bodies = await page.evaluate(
+    async ({ factory, runId, threadId }) => {
+      const base = `/api/dashboard/factories/${factory}`;
+      return Promise.all([`${base}/threads`, `${base}/threads/${threadId}`, `${base}/runs/${runId}/thread`].map(async (url) => (await fetch(url)).text()));
+    },
+    { factory: FACTORY_NAME, runId: id, threadId },
+  );
+  for (const body of bodies) expect(body).not.toContain(LEAKED_TOKEN);
+});
+
+test("milestones keep a repeated plan gate and a fix attempt with its reason", async ({ page }) => {
+  const id = await seed.add({
+    number: 214,
+    title: "Second plan",
+    startedAt: START,
+    history: [
+      { state: "PLAN", at: after(1 * MIN), reason: "triage accepted" },
+      { state: "AWAIT_PLAN_APPROVAL", at: after(2 * MIN), reason: "plan needs approval" },
+      { state: "PLAN", at: after(3 * MIN), reason: "changes requested" },
+      { state: "AWAIT_PLAN_APPROVAL", at: after(4 * MIN), reason: "revised plan needs approval" },
+      { state: "IMPLEMENT", at: after(5 * MIN), reason: "approved", attempt: 1 },
+      { state: "IMPLEMENT", at: after(6 * MIN), reason: "fix attempt 1: tests failed", attempt: 2 },
+    ],
+  });
+  await openRun(page, id);
+  await page.getByRole("button", { name: "Create Thread" }).click();
+
+  await expect(milestones(page)).toHaveText([
+    /^RECEIVED/,
+    /^RECEIVED → PLAN/,
+    /^PLAN → AWAIT_PLAN_APPROVAL/,
+    /^AWAIT_PLAN_APPROVAL → PLAN/,
+    /^PLAN → AWAIT_PLAN_APPROVAL/,
+    /^AWAIT_PLAN_APPROVAL → IMPLEMENT/,
+    /^IMPLEMENT → IMPLEMENT.*fix attempt 1: tests failed/,
+  ]);
 });
 
 test("a thread created after the factory's chat was opened is in its list right away", async ({ page }) => {
@@ -145,7 +199,7 @@ test("a thread created after the factory's chat was opened is in its list right 
   await expect(page.getByRole("list", { name: "Run Threads" }).getByRole("listitem")).toHaveText([/Fresh thread/]);
 });
 
-test("milestones are derived on each read: new moves appear, a retried state is one milestone, secrets are redacted, nothing is stored in the chat", async ({ page }) => {
+test("milestones are derived on each read: new moves appear, secrets are redacted, nothing is stored in the chat", async ({ page }) => {
   const id = await seed.add({
     number: 209,
     title: "Derived milestones",
@@ -153,7 +207,6 @@ test("milestones are derived on each read: new moves appear, a retried state is 
     history: [
       { state: "TRIAGE", at: after(1 * MIN), reason: `saw ${LEAKED_TOKEN} in the issue` },
       { state: "IMPLEMENT", at: after(2 * MIN), reason: "plan ready", attempt: 1 },
-      { state: "IMPLEMENT", at: after(3 * MIN), reason: "second try", attempt: 2 },
     ],
   });
   await openRun(page, id);

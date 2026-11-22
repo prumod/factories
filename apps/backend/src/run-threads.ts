@@ -20,33 +20,41 @@ export interface RunThreads {
   getOrCreate(factory: string, runId: string): Promise<RunThreadSummary | null>;
 }
 
-const threadSummary = (thread: RunThread): RunThreadSummary => ({
-  id: thread.id,
-  factory: thread.run.factory,
-  runId: thread.run.id,
-  createdAt: thread.created_at.toISOString(),
-  run: summary(thread.run),
-});
+function threadSummary(thread: RunThread, redact: (text: string) => string): RunThreadSummary {
+  const run = summary(thread.run);
+  return {
+    id: thread.id,
+    factory: thread.run.factory,
+    runId: thread.run.id,
+    createdAt: thread.created_at.toISOString(),
+    run: {
+      ...run,
+      issue: { ...run.issue, title: redact(run.issue.title), url: redact(run.issue.url) },
+      pr: run.pr && { ...run.pr, url: redact(run.pr.url) },
+    },
+  };
+}
 
 export function runThreads(settings: Pick<RunViewSettings, "factories">, db: Pick<Db, "getRun" | "runThreads" | "runThread" | "runThreadOfRun" | "getOrCreateRunThread" | "states" | "effectsForRun">): RunThreads {
   const disclosure = disclosureOf(settings);
+  const view = (thread: RunThread) => threadSummary(thread, disclosure(thread.run.factory).redact);
   return {
-    list: async (factory) => (await db.runThreads(factory)).map(threadSummary),
+    list: async (factory) => (await db.runThreads(factory)).map(view),
     async read(factory, threadId) {
       const thread = await db.runThread(factory, threadId);
       if (!thread) return null;
       const [states, effects] = await Promise.all([db.states(thread.run.id), db.effectsForRun(thread.run.id)]);
-      return { ...threadSummary(thread), milestones: runMilestones(thread.run, states, effects, disclosure(factory).redact) };
+      return { ...view(thread), milestones: runMilestones(thread.run, states, effects, disclosure(factory).redact) };
     },
     async ofRun(factory, runId) {
       const run = await db.getRun(runId);
       if (run?.factory !== factory) return null;
       const thread = await db.runThreadOfRun(factory, runId);
-      return { thread: thread && threadSummary(thread) };
+      return { thread: thread && view(thread) };
     },
     async getOrCreate(factory, runId) {
       const thread = await db.getOrCreateRunThread(factory, runId, randomUUID());
-      return thread && threadSummary(thread);
+      return thread && view(thread);
     },
   };
 }
