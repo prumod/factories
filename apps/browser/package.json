@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite dev",
     "build": "vite build",
-    "typecheck": "bun run --cwd ../backend build && tsc -p tsconfig.json",
+    "typecheck": "bun run --cwd ../backend build && bun run typecheck:built",
+    "typecheck:built": "tsc -p tsconfig.json",
     "e2e": "playwright test",
     "e2e:live": "playwright test -c playwright.live.config.ts"
   },

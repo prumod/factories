@@ -292,6 +292,52 @@ its `chat session init` lines name each session's tools and MCP server status. T
 
 ### Expose the dashboard: Cloudflare Tunnel and Access
 
+**Declarative alternative (Alchemy v2).** `deploy/cloudflare/alchemy.run.ts` manages, for production
+(`127.0.0.1:8780`) and, if set, staging (`127.0.0.1:8782`): one tunnel of its own (`factory-dashboard`, remotely
+managed ingress), the proxied DNS records, the `factory operator` Access policy, one Access application that
+covers every dashboard hostname, and the routing labels on the target repos (read from each automation's
+trigger `filter` in `definitions/`, so a new factory needs no change; the `gh label create` commands in "Setup"
+and "Staging" are then not needed). It replaces steps 2 to 6 below. Its state lives in a Cloudflare Worker
+(`factory-state`, Alchemy's `Cloudflare.state()`); all of it fits the Cloudflare free plan.
+
+Sign in once with all OAuth scopes (the default scopes cannot manage tunnels, Access or DNS). In a terminal
+(Alchemy refuses interactive prompts under an agent): `cd deploy/cloudflare && bun install &&
+bunx alchemy profile edit --reconfigure Cloudflare`, choose **All Scopes**, approve the printed URL. Then:
+
+```sh
+cd deploy/cloudflare
+export FACTORY_OPERATOR_EMAIL=you@example.com FACTORY_HOSTNAME=factory.example.com \
+  FACTORY_STAGING_HOSTNAME=factory-staging.example.com  # staging optional; the zone is example.com
+export GITHUB_TOKEN="$(gh auth token)"      # `repo` scope: for the labels
+bunx alchemy plan   --stage prod --adopt    # review
+bunx alchemy deploy --stage prod --adopt    # --adopt takes over an existing policy, Access app or DNS record
+```
+
+`--adopt` makes a hand-made setup (steps 2 to 6) the stack's own instead of failing on it. DNS is the switch that
+moves traffic, and a record the stack stops declaring is deleted, so the stack always declares each
+hostname's record. To migrate hostnames that are on another tunnel, hold their records back with
+`FACTORY_DNS_HOLD`, then release one id at a time after the new tunnel's connector runs:
+
+1. Deploy with `FACTORY_DNS_HOLD=Prod,Staging` (creates the tunnel, adopts Access, creates the labels).
+2. Run the connector as a second service next to any existing one: put the tunnel's token (Cloudflare dashboard →
+   Zero Trust → Networks → Connectors, or `GET /accounts/<id>/cfd_tunnel/<id>/token`) in `/etc/cloudflared/factory-token`
+   (mode 0600), and run `cloudflared --no-autoupdate tunnel run --token-file /etc/cloudflared/factory-token` as a
+   systemd unit (copy `/etc/systemd/system/cloudflared.service`).
+3. Deploy with `FACTORY_DNS_HOLD=Prod`, open the staging dashboard, then deploy with no hold and open production.
+   Never hold a record the stack already manages: it would be deleted. `Prod` and `Staging` are the ids in `environments` of `alchemy.run.ts`.
+4. If the hostnames were on another tunnel (for example one shared with ssh), delete their ingress rules there.
+   Rollback before that step: point the DNS record back at the old tunnel.
+
+**Continuous delivery.** The `deploy-cloudflare` workflow runs the stack from GitHub Actions (manual: Actions →
+deploy-cloudflare → Run workflow, on `main`). Run it with `mode: plan` first, read the output, then run it again
+with `mode: deploy`; it then checks that every hostname still redirects to Cloudflare Access. It does not deploy
+the factory application: `deploy` and `deploy-staging` do that on the host. It needs the GitHub environment
+`production` with the secrets `CLOUDFLARE_API_TOKEN` and `LABELS_TOKEN` and the variable
+`FACTORY_OPERATOR_EMAIL`; the workflow's header lists the token scopes, and the account id and hostnames sit in the
+workflow (change them there for another account). Do the first migration from a hand-made setup from a terminal (above), not from CI.
+
+The manual steps below stay valid if you do not use Alchemy. Why the dashboard is not moved onto Workers: issue #103.
+
 A [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/)
 carries one public hostname to the dashboard's port, `127.0.0.1:8780`, and to nothing else.
 [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)

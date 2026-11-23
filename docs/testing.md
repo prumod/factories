@@ -24,7 +24,8 @@ Verification of the running factory (acceptance checks) is in [agents/verificati
 
 ## Gates
 
-- **Pull request** (`.github/workflows/validate.yml`): two parallel jobs. `typescript` runs `bun run check` (build, typecheck, `bun run test`, `scripts/validate.sh`, `scripts/check-core.sh`); `e2e` runs `bun run e2e`. `bun run ci` runs both in order on your machine.
+- **Pull request** (`.github/workflows/validate.yml`): two parallel jobs. `typescript` runs `bun run check` (build, typecheck, `bun run test`, `scripts/validate.sh`, `scripts/check-core.sh`); `e2e` runs `bun run e2e`. `bun run ci` runs both in order on your machine, building once.
+- **Speed:** `bun run check` runs typecheck, the tests and the definition checks in parallel after one build (`scripts/parallel.sh`). `bun run e2e` runs the Playwright suite once with one server and one database per worker (`apps/browser/playwright.config.ts`; `apps/browser/e2e/world.ts`). The seeded specs write to their worker's database, so they run in parallel across workers. Workers default to `min(8, max(4, CPU cores))`; `E2E_WORKERS` sets them. Every run starts one server per worker, even for one spec: for a quick run, set `E2E_WORKERS=2`. One spec: the command in `AGENTS.md`.
 - **Pre-push** (`lefthook.yml`, installed by `bun install`): `bun run typecheck`, then `scripts/validate.sh` and `scripts/check-core.sh`. It takes about 30 seconds and does not run the tests, which CI runs.
 - **A CI test run without `FACTORY_TEST_DATABASE_URL` fails** (`apps/backend/test/require-db-in-ci.ts`), so the database tests cannot be skipped there.
 - **Before you claim a change works:** run `bun run check`, and the suite row above that matches the change if it is not in `check`. Name any row you did not run.

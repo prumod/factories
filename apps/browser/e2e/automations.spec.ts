@@ -2,11 +2,12 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
-import { ALLOWED, SECRET_VALUE, FACTORY_NAME } from "./world";
+import { ALLOWED, SECRET_VALUE, FACTORY_NAME, workerBaseUrl, workerDatabaseUrl } from "./world";
 
 test.describe.configure({ mode: "serial" });
 
-const seed = new Seed({ factory: FACTORY_NAME });
+test.use({ baseURL: workerBaseUrl() });
+const seed = new Seed({ databaseUrl: workerDatabaseUrl(), factory: FACTORY_NAME });
 test.beforeEach(() => seed.reset());
 test.afterAll(() => seed.close());
 

@@ -7,12 +7,13 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
-import { ALLOWED, FACTORY_NAME, LEAKED_TOKEN, SECOND_FACTORY_NAME } from "./world";
+import { ALLOWED, FACTORY_NAME, LEAKED_TOKEN, SECOND_FACTORY_NAME, workerBaseUrl, workerDatabaseUrl } from "./world";
 
 // The runs share one database: this file's tests take turns.
 test.describe.configure({ mode: "serial" });
 
-const seed = new Seed({ factory: FACTORY_NAME });
+test.use({ baseURL: workerBaseUrl() });
+const seed = new Seed({ databaseUrl: workerDatabaseUrl(), factory: FACTORY_NAME });
 test.beforeEach(() => seed.reset());
 test.afterAll(() => seed.close());
 

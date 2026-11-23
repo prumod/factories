@@ -18,6 +18,7 @@ import { join } from "node:path";
 
 import { EventType, type CustomEvent } from "@ag-ui/client";
 import { CHAT_AGENT } from "@factory/api/chat";
+import pg from "pg";
 import { tap } from "rxjs";
 
 import { serve } from "../../src/api.js";
@@ -87,6 +88,27 @@ if (LIVE_CHAT) {
 }
 const databaseUrl = process.env.FACTORY_TEST_DATABASE_URL;
 if (!databaseUrl) throw new Error("FACTORY_TEST_DATABASE_URL is not set: run under apps/backend/test/with-postgres.sh");
+
+/**
+ * Creates the database the URL names, unless it exists. Each Playwright worker has its own server and database
+ * (apps/browser/e2e/world.ts), and the config starts the servers before anything else runs, so each creates its own.
+ */
+async function createDatabase(url: string): Promise<void> {
+  const maintenance = new URL(url);
+  const name = maintenance.pathname.slice(1);
+  maintenance.pathname = "/postgres";
+  const client = new pg.Client({ connectionString: maintenance.toString() });
+  await client.connect();
+  try {
+    await client.query(`CREATE DATABASE "${name}"`);
+  } catch (error) {
+    // 42P04: duplicate_database.
+    if ((error as { code?: string }).code !== "42P04") throw error;
+  } finally {
+    await client.end();
+  }
+}
+await createDatabase(databaseUrl);
 
 const scratch = mkdtempSync(join(tmpdir(), "factory-e2e-"));
 const dir = (name: string) => {
