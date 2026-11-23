@@ -72,7 +72,9 @@ JS
 #   Dockerfile FROM line             the factory's own build base (Node: the core's runtime,
 #                                    Claude Code and Playwright). It builds the tools bundle;
 #                                    agent steps never run in it (they use runners/*.yaml dockerImage).
-allow='^(Dockerfile:[0-9]+:FROM [^ ]+$)'
+#   deploy/docker-compose.yml        the default folder of the definitions repo, .prumod-factory, in the
+#   FACTORY_DEFINITIONS_PATH line   deployment's compose file. deploy/.env overrides it; the core code holds no default.
+allow='^(Dockerfile:[0-9]+:FROM [^ ]+$|deploy/docker-compose\.yml:[0-9]+: +FACTORY_DEFINITIONS_PATH: \$\{FACTORY_DEFINITIONS_PATH:-\.prumod-factory\}$)'
 
 hits="$( { git grep --untracked -n -I -E "$static" -- "${code[@]}" "${skip[@]}" || true
           [ -z "$literals" ] || git grep --untracked -n -I -w -F -f <(printf '%s\n' "$literals") -- "${code[@]}" "${skip[@]}" || true

@@ -40,7 +40,7 @@ Instead of the definitions in the image, the factory can load them from a GitHub
 |---|---|
 | `FACTORY_DEFINITIONS_REPO` | `owner/name` of the definitions repo. Unset: the factory loads the definitions in the image, as before. |
 | `FACTORY_DEFINITIONS_BRANCH` | Branch to follow. Default `main`. |
-| `FACTORY_DEFINITIONS_PATH` | Optional subfolder of the repo that holds the definitions (one factory when it holds `factory.yaml` itself; otherwise one subdirectory per factory, as `definitions/`). Default: the repo root. |
+| `FACTORY_DEFINITIONS_PATH` | Optional subfolder of the repo that holds the definitions (one factory when it holds `factory.yaml` itself; otherwise one subdirectory per factory, as `definitions/`). Default: the repo root; `deploy/docker-compose.yml` sets `.prumod-factory` when `deploy/.env` does not set it. |
 | `FACTORY_DEFINITIONS_POLL_SECONDS` | How often the factory checks the branch. Default 60. |
 
 Whoever can push to the definitions repo can run code in the factory process, because templates are compiled and run in-process. Grant push access to that repo accordingly.
