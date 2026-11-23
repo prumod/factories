@@ -73,29 +73,52 @@ export interface Connector {
    * the URL is the draft's opaque id, as `state`. Rejects when GitHub cannot name the App.
    */
   start(ownerLogin: string): Promise<string>;
+  /**
+   * Keeps a draft for `ownerLogin` and returns the local URL that syncs installations the owner
+   * already has on GitHub (for accounts where the App is already installed).
+   */
+  startSync(ownerLogin: string): Promise<string>;
   /** The draft, unless `id` is unknown or has expired. */
   draft(id: string): Promise<ConnectionDraft | null>;
   /** Stores the connection to `installationId` (an installation already stored keeps its row) and deletes the draft. */
   complete(draft: ConnectionDraft, installationId: number): Promise<CodeHostConnection>;
+  /** Stores a connection for each installation (existing rows are kept) and deletes the draft. */
+  completeAll(draft: ConnectionDraft, installationIds: number[]): Promise<CodeHostConnection[]>;
   /** Deletes the draft without storing anything. */
   discard(draft: ConnectionDraft): Promise<void>;
 }
 
 export function createConnector({ db, app, webUrl, now = () => new Date() }: { db: RegistryStore; app: GitHubApp; webUrl: string; now?: () => Date }): Connector {
+  const createDraft = async (owner_login: string) => {
+    const id = randomBytes(24).toString("base64url");
+    await db.addConnectionDraft({ id, owner_login, expires_at: new Date(now().getTime() + DRAFT_TTL_MS) });
+    return id;
+  };
+  const storeConnection = async (installation_id: number) =>
+    db.addCodeHostConnection({ kind: "github", installation_id, account_name: await lookUpAccountName(app, installation_id) });
   return {
     async start(owner_login) {
       const slug = await app.slug();
-      const id = randomBytes(24).toString("base64url");
-      await db.addConnectionDraft({ id, owner_login, expires_at: new Date(now().getTime() + DRAFT_TTL_MS) });
+      const id = await createDraft(owner_login);
       const url = new URL(`${webUrl}/apps/${encodeURIComponent(slug)}/installations/new`);
       url.searchParams.set("state", id);
       return url.toString();
     },
+    async startSync(owner_login) {
+      const id = await createDraft(owner_login);
+      return `/auth/github-app/sync?state=${encodeURIComponent(id)}`;
+    },
     draft: (id) => db.connectionDraft(id, now()),
     async complete(draft, installation_id) {
-      const connection = await db.addCodeHostConnection({ kind: "github", installation_id, account_name: await lookUpAccountName(app, installation_id) });
+      const connection = await storeConnection(installation_id);
       await db.deleteConnectionDraft(draft.id);
       return connection;
+    },
+    async completeAll(draft, installationIds) {
+      const connections: CodeHostConnection[] = [];
+      for (const installation_id of installationIds) connections.push(await storeConnection(installation_id));
+      await db.deleteConnectionDraft(draft.id);
+      return connections;
     },
     discard: (draft) => db.deleteConnectionDraft(draft.id),
   };

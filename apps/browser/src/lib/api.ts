@@ -67,6 +67,14 @@ export async function startConnect(): Promise<string> {
   return ((await r.json()) as ConnectStarted).url;
 }
 
+/** Sync GitHub accounts where the App is already installed: the local URL that starts the GitHub check. Throws `Refused` or `SignedOut`. */
+export async function syncConnections(): Promise<string> {
+  const r = await fetch(`${DASHBOARD_API}/connections/sync`, { method: "POST", credentials: "same-origin", headers: { Accept: "application/json" } });
+  if (r.status === 401) throw new SignedOut();
+  if (!r.ok) throw new Refused(r.status, ((await r.json().catch(() => ({ error: r.statusText }))) as ApiError).error);
+  return ((await r.json()) as ConnectStarted).url;
+}
+
 /** Approve or deny a pending access request; throws `Refused` with the factory's reason or `SignedOut`. */
 export async function decideAccessRequest(login: string, action: "approve" | "deny"): Promise<AccessRequest> {
   const r = await fetch(`${DASHBOARD_API}/access-requests/${encodeURIComponent(login)}/${action}`, {

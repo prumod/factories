@@ -75,9 +75,9 @@ export interface RepositoryList {
   connections: number;
 }
 
-/** POST /connections: the owner starts connecting a GitHub account. */
+/** POST /connections and POST /connections/sync: the owner starts connecting or syncing GitHub accounts. */
 export interface ConnectStarted {
-  /** The App's install page on GitHub, to send the browser to. */
+  /** The URL to send the browser to (GitHub's install page, or the local sync sign-in). */
   url: string;
 }
 

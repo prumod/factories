@@ -6,7 +6,7 @@ import { Button } from "@ui-sdk/react/button";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@ui-sdk/react/dialog";
 import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
 
-import { api, registerRepository, SignedOut, startConnect } from "@/lib/api";
+import { api, registerRepository, SignedOut, startConnect, syncConnections } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : "something went wrong");
@@ -14,18 +14,30 @@ const message = (e: unknown) => (e instanceof Error ? e.message : "something wen
 /** What the dashboard says about the connect flow that just returned (`?connect=` in its URL). */
 const CONNECT_NOTICE: Record<string, { ok: boolean; text: string }> = {
   done: { ok: true, text: "GitHub is connected." },
+  none: { ok: false, text: "GitHub lists no installation of the App for your account yet. Use the Connect button below to install it." },
   expired: { ok: false, text: "That connect link expired or is unknown, so nothing was connected. Choose Connect GitHub to start again." },
-  refused: { ok: false, text: "GitHub does not list that installation for your account, so nothing was connected." },
+  refused: { ok: false, text: "The GitHub account that signed in cannot connect this factory, so nothing was connected." },
   error: { ok: false, text: "GitHub could not confirm the installation, so nothing was connected. Try again." },
 };
 
-/** Sends the owner to the App's install page on GitHub, where they choose the account and the repositories the App may see. */
-function ConnectButton({ connected, onError }: { connected: boolean; onError: (e: unknown) => void }) {
+/** Starts a redirect flow (GitHub's install page, or syncing existing installations) and stays pending while the browser leaves. */
+function RedirectButton({
+  label,
+  start,
+  variant,
+  onError,
+}: {
+  label: string;
+  start: () => Promise<string>;
+  variant?: "ghost";
+  onError: (e: unknown) => void;
+}) {
   return (
     <Button
+      data-variant={variant}
       onClick={async () => {
         try {
-          window.location.assign(await startConnect());
+          window.location.assign(await start());
           // Stay pending while the browser leaves for GitHub.
           await new Promise(() => undefined);
         } catch (e) {
@@ -34,7 +46,7 @@ function ConnectButton({ connected, onError }: { connected: boolean; onError: (e
         }
       }}
     >
-      {connected ? "Connect another GitHub account" : "Connect GitHub"}
+      {label}
     </Button>
   );
 }
@@ -74,7 +86,12 @@ function RepositoryPicker({ onRegistered }: { onRegistered: () => void }) {
           ))}
         </Listbox>
       )}
-      {list.data && <ConnectButton connected={list.data.connections > 0} onError={setConnectFailure} />}
+      {list.data && (
+        <div className="flex flex-wrap items-center gap-2">
+          <RedirectButton label={list.data.connections > 0 ? "Connect another GitHub account" : "Connect GitHub"} start={startConnect} onError={setConnectFailure} />
+          <RedirectButton label="Sync from GitHub" start={syncConnections} variant="ghost" onError={setConnectFailure} />
+        </div>
+      )}
     </div>
   );
 }

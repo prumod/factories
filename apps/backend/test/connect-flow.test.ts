@@ -64,4 +64,31 @@ describe("the connect flow", () => {
     expect(await flow.draft(draft.id)).toBeNull();
     expect(await db.codeHostConnections()).toEqual([]);
   });
+
+  test("the sync URL carries only the draft's opaque id as state", async () => {
+    const { connector: flow } = connector();
+    const url = new URL(await flow.startSync("the-owner"), "https://factory.example");
+
+    expect(url.pathname).toBe("/auth/github-app/sync");
+    expect([...url.searchParams.keys()]).toEqual(["state"]);
+    expect(url.searchParams.get("state")).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect(url.toString()).not.toContain("the-owner");
+    expect(await flow.draft(url.searchParams.get("state")!)).toMatchObject({ owner_login: "the-owner" });
+  });
+
+  test("completing a sync stores every installation without duplicating existing ones and deletes the draft", async () => {
+    const names: Record<number, string> = { 4242: "example-org", 4243: "other-org" };
+    const { db, connector: flow } = connector({ accountName: async (id) => names[id]! });
+    await db.addCodeHostConnection({ kind: "github", installation_id: 4242, account_name: "stale-name" });
+    const draft = (await flow.draft(new URL(await flow.startSync("the-owner"), "https://factory.example").searchParams.get("state")!))!;
+
+    const connections = await flow.completeAll(draft, [4242, 4243]);
+
+    expect(connections).toHaveLength(2);
+    expect((await db.codeHostConnections()).map((c) => [c.installation_id, c.account_name])).toEqual([
+      [4242, "stale-name"],
+      [4243, "other-org"],
+    ]);
+    expect(await flow.draft(draft.id)).toBeNull();
+  });
 });

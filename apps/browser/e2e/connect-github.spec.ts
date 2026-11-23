@@ -126,7 +126,7 @@ test.describe("connecting a GitHub account from the dashboard", () => {
     await signInOnGitHub(page, ALLOWED.login);
 
     const dialog = page.getByRole("dialog", { name: "Add a factory" });
-    await expect(dialog.getByRole("alert")).toContainText("does not list that installation for your account");
+    await expect(dialog.getByRole("alert")).toContainText("cannot connect this factory, so nothing was connected");
     await expect(dialog.getByRole("option")).toHaveCount(0);
     expect(await deployment.seed.connections()).toEqual([]);
     // The draft is single-use: replaying the same return finds nothing.
@@ -171,6 +171,7 @@ test.describe("connecting a GitHub account from the dashboard", () => {
     await signInOnGitHub(page, OTHER.login);
     await expect(page).toHaveURL(/\/awaiting-approval$/);
     expect((await page.request.post(`${deployment.url}/api/dashboard/connections`, { headers: { Origin: deployment.url } })).status()).toBe(401);
+    expect((await page.request.post(`${deployment.url}/api/dashboard/connections/sync`, { headers: { Origin: deployment.url } })).status()).toBe(401);
 
     const owner = await (await browser.newContext()).newPage();
     await owner.goto(`${deployment.url}/access`);
@@ -183,6 +184,60 @@ test.describe("connecting a GitHub account from the dashboard", () => {
     await signInOnGitHub(page, OTHER.login);
     await expect(page).toHaveURL(/\/runs$/);
     expect((await page.request.post(`${deployment.url}/api/dashboard/connections`, { headers: { Origin: deployment.url } })).status()).toBe(403);
+    expect((await page.request.post(`${deployment.url}/api/dashboard/connections/sync`, { headers: { Origin: deployment.url } })).status()).toBe(403);
     expect(await deployment.seed.drafts()).toEqual([]);
+  });
+
+  test("Sync from GitHub connects accounts where the App is already installed without visiting the install page", async ({ page }) => {
+    deployment.setGitHub({
+      installations: { [ACME]: ["acme/api", "acme/web"], [GLOBEX]: ["globex/secret"] },
+      accounts: { [ACME]: { name: "acme" }, [GLOBEX]: { name: "globex", owners: ["mallory"] } },
+    });
+    const installPages: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().includes("/installations/new")) installPages.push(request.url());
+    });
+    await signIn(page);
+    const dialog = await openDialog(page);
+    await expect(dialog.getByRole("option")).toHaveCount(0);
+
+    await dialog.getByRole("button", { name: "Sync from GitHub" }).click();
+    await signInOnGitHub(page, ALLOWED.login);
+
+    const reopened = page.getByRole("dialog", { name: "Add a factory" });
+    await expect(reopened).toBeVisible();
+    await expect(reopened.getByRole("status")).toContainText("GitHub is connected.");
+    await expect(reopened.getByRole("option")).toHaveText(["acme/api", "acme/web"]);
+    expect(installPages).toEqual([]);
+    expect(await deployment.seed.connections()).toEqual([expect.objectContaining({ kind: "github", installation_id: ACME, account_name: "acme" })]);
+    expect(await deployment.seed.drafts()).toEqual([]);
+  });
+
+  test("Sync from GitHub when the owner has no installation shows a clear message and stores nothing", async ({ page }) => {
+    deployment.setGitHub({
+      installations: { [GLOBEX]: ["globex/secret"] },
+      accounts: { [GLOBEX]: { name: "globex", owners: ["mallory"] } },
+    });
+    await signIn(page);
+    const dialog = await openDialog(page);
+
+    await dialog.getByRole("button", { name: "Sync from GitHub" }).click();
+    await signInOnGitHub(page, ALLOWED.login);
+
+    const reopened = page.getByRole("dialog", { name: "Add a factory" });
+    await expect(reopened.getByRole("alert")).toContainText("lists no installation");
+    expect(await deployment.seed.connections()).toEqual([]);
+    expect(await deployment.seed.drafts()).toEqual([]);
+  });
+
+  test("an unknown sync draft shows a clear message and stores nothing", async ({ page }) => {
+    deployment.setGitHub({ installations: { [ACME]: ["acme/api"] }, accounts: { [ACME]: { name: "acme" } } });
+    await signIn(page);
+
+    await page.goto(`${deployment.url}/auth/github-app/sync?state=unknown-draft`);
+
+    const dialog = page.getByRole("dialog", { name: "Add a factory" });
+    await expect(dialog.getByRole("alert")).toContainText("expired or is unknown");
+    expect(await deployment.seed.connections()).toEqual([]);
   });
 });

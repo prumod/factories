@@ -969,6 +969,7 @@ describe("access requests and owner-only administration", () => {
       ["GET", "/api/dashboard/repositories", undefined],
       ["POST", "/api/dashboard/repositories", { repo: "acme/api" }],
       ["POST", "/api/dashboard/connections", {}],
+      ["POST", "/api/dashboard/connections/sync", {}],
     ] as const) {
       const unauth = method === "GET" ? await get(path) : await post(path, body);
       expect(unauth.status, `unauth ${method} ${path}`).toBe(401);

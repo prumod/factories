@@ -213,12 +213,14 @@ interface Session extends CurrentUser {
   exp: number;
 }
 
+type PendingConnect = { kind: "install"; draft: string; installation: number } | { kind: "sync"; draft: string };
+
 interface SignIn {
   state: string;
   next: string;
   exp: number;
-  /** Set when GitHub returned the owner from the install page: the sign-in also proves who owns `installation`. */
-  connect?: { draft: string; installation: number };
+  /** Set when returning from GitHub's install page or syncing existing installations: the sign-in proves who owns them. */
+  connect?: PendingConnect;
 }
 
 /** The dashboard's own port in the container; compose publishes it (FACTORY_DASHBOARD_PORT). The health check keeps 8080. */
@@ -394,7 +396,15 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       await connector.discard(draft);
       return c.redirect(connectResult("refused"), 302);
     }
-    return beginSignIn(c, connectResult("done"), { draft: draft.id, installation });
+    return beginSignIn(c, connectResult("done"), { kind: "install", draft: draft.id, installation });
+  });
+
+  // Sync accounts where the App is already installed on GitHub (when GitHub's install page redirects to existing settings).
+  app.get("/auth/github-app/sync", async (c) => {
+    if (!connector) return c.text("not found", 404);
+    const draft = await connector.draft(c.req.query("state") ?? "");
+    if (!draft) return c.redirect(connectResult("expired"), 302);
+    return beginSignIn(c, connectResult("done"), { kind: "sync", draft: draft.id });
   });
 
   app.get("/auth/callback", async (c) => {
@@ -436,9 +446,11 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     log.info(`sign-in: ${user.login} (${role})`);
     if (pending.connect && connector) {
       if (!isOwner) return c.redirect(connectResult("refused"), 302);
-      const { draft: id, installation } = pending.connect;
-      if (typeof id !== "string" || !Number.isSafeInteger(installation)) return c.redirect(connectResult("refused"), 302);
-      return c.redirect(connectResult(await finishConnect(connector, id, installation, user.login, userToken)), 302);
+      const { connect } = pending;
+      if (typeof connect.draft !== "string") return c.redirect(connectResult("refused"), 302);
+      if (connect.kind === "install" && !Number.isSafeInteger(connect.installation)) return c.redirect(connectResult("refused"), 302);
+      if (connect.kind !== "install" && connect.kind !== "sync") return c.redirect(connectResult("refused"), 302);
+      return c.redirect(connectResult(await finishConnect(connector, connect, user.login, userToken)), 302);
     }
     return c.redirect(safeNext(pending.next, settings.publicUrl), 302);
   });
@@ -460,9 +472,9 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     return c.json({ login: s.login, name: s.name, avatarUrl: s.avatarUrl, role: s.role } satisfies CurrentUser);
   });
 
-  /** Store the connection when GitHub lists `installation` for the signed-in owner who started the draft; the draft is single-use. */
-  async function finishConnect(connector: Connector, draftId: string, installation: number, login: string, userToken: string): Promise<ConnectResult> {
-    const draft = await connector.draft(draftId);
+  /** Store the connection(s) that GitHub lists for the signed-in owner who started the draft; the draft is single-use. */
+  async function finishConnect(connector: Connector, connect: PendingConnect, login: string, userToken: string): Promise<ConnectResult> {
+    const draft = await connector.draft(connect.draft);
     if (!draft) return "expired";
     if (!sameLogin(draft.owner_login, login)) {
       await connector.discard(draft);
@@ -476,17 +488,32 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       await connector.discard(draft);
       return "error";
     }
-    if (!accessible.includes(installation)) {
-      log.warning(`connect refused: ${login} cannot access installation ${installation}`);
-      await connector.discard(draft);
-      return "refused";
+    if (connect.kind === "install") {
+      if (!accessible.includes(connect.installation)) {
+        log.warning(`connect refused: ${login} cannot access installation ${connect.installation}`);
+        await connector.discard(draft);
+        return "refused";
+      }
+      await connector.complete(draft, connect.installation);
+      log.info(`connect: ${login} connected installation ${connect.installation}`);
+      return "done";
     }
-    await connector.complete(draft, installation);
-    log.info(`connect: ${login} connected installation ${installation}`);
+    if (accessible.length === 0) {
+      await connector.discard(draft);
+      return "none";
+    }
+    try {
+      await connector.completeAll(draft, accessible);
+    } catch (e) {
+      log.warning(`connect: could not store ${login}'s installations: ${e instanceof Error ? e.message : "error"}`);
+      await connector.discard(draft);
+      return "error";
+    }
+    log.info(`connect: ${login} synced installations [${accessible.join(", ")}]`);
     return "done";
   }
 
-  // Starting a connect is the owner's; a member is refused with 403.
+  // Starting a connect or sync is the owner's; a member is refused with 403.
   app.post(`${DASHBOARD_API}/connections`, async (c) => {
     const auth = await ownerSession(c);
     if ("response" in auth) return auth.response;
@@ -497,6 +524,13 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       log.warning(`connect: could not start: ${e instanceof Error ? e.message : "error"}`);
       return c.json({ error: "GitHub could not be reached to start connecting. Try again." }, 502);
     }
+  });
+
+  app.post(`${DASHBOARD_API}/connections/sync`, async (c) => {
+    const auth = await ownerSession(c);
+    if ("response" in auth) return auth.response;
+    if (!connector) return c.json({ error: "connecting GitHub is not available" }, 404);
+    return c.json({ url: await connector.startSync(auth.session.login) } satisfies ConnectStarted, 201);
   });
 
   app.get(`${DASHBOARD_API}/factories`, async (c) => {
@@ -829,7 +863,7 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
 const callbackUrl = (settings: DashboardSettings) => `${settings.publicUrl}/auth/callback`;
 
 /** How the connect flow ended; the dashboard opens with the add dialog showing it (`?connect=`). */
-type ConnectResult = "done" | "expired" | "refused" | "error";
+type ConnectResult = "done" | "none" | "expired" | "refused" | "error";
 const connectResult = (result: ConnectResult) => `/runs?connect=${result}`;
 
 const GITHUB_HEADERS = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "factory-dashboard" } as const;
