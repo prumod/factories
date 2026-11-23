@@ -6,7 +6,7 @@
  * reads every response as text): the branch's ref, the commit's tree, then one blob per file.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -137,12 +137,8 @@ export function recordCurrent(source: DefinitionSource, sha: string): void {
   renameSync(tmp, pointer(source));
 }
 
-/**
- * The branch's latest commit, downloaded to a new folder, or null when it is the commit already
- * loaded (`loadedSha`) or already rejected (`rejectedSha`): then nothing else is requested. The folder
- * holds the repo's files under the source's subfolder, at its root.
- */
-export async function fetchDefinitions(gh: GitHubApi, source: DefinitionSource, loadedSha: string | null, rejectedSha: string | null = null): Promise<FetchedDefinitions | null> {
+/** The head commit of the source's branch. Throws when GitHub names none. */
+export async function branchCommit(gh: GitHubApi, source: DefinitionSource): Promise<string> {
   const { repo, branch } = source;
   let sha: string;
   try {
@@ -154,8 +150,26 @@ export async function fetchDefinitions(gh: GitHubApi, source: DefinitionSource, 
     throw e;
   }
   if (!isSha(sha)) throw new DefinitionsError(`definitions repo ${repo}: GitHub returned no commit for branch ${branch}`);
-  if (sha === loadedSha || sha === rejectedSha) return null;
+  return sha;
+}
 
+/**
+ * The branch's latest commit, downloaded to a new folder, or null when it is the commit already
+ * loaded (`loadedSha`) or already rejected (`rejectedSha`): then nothing else is requested. The folder
+ * holds the repo's files under the source's subfolder, at its root.
+ */
+export async function fetchDefinitions(gh: GitHubApi, source: DefinitionSource, loadedSha: string | null, rejectedSha: string | null = null): Promise<FetchedDefinitions | null> {
+  const sha = await branchCommit(gh, source);
+  if (sha === loadedSha || sha === rejectedSha) return null;
+  return downloadCommit(gh, source, sha, definitionFolder(source, sha));
+}
+
+/**
+ * Commit `sha`'s files under the source's subfolder, downloaded into `dir` (replaced when it exists).
+ * Throws NoFilesError when the subfolder holds no file.
+ */
+export async function downloadCommit(gh: GitHubApi, source: DefinitionSource, sha: string, dir: string): Promise<FetchedDefinitions> {
+  const { repo } = source;
   const listing = await gh.json("GET", `/repos/${repo}/git/trees/${sha}`, { params: { recursive: 1 } });
   if (listing?.truncated) throw new DefinitionsError(`definitions repo ${repo}: the tree of ${sha} is too large for GitHub to list in one call`);
   const prefix = source.path === "" ? "" : `${source.path}/`;
@@ -164,7 +178,6 @@ export async function fetchDefinitions(gh: GitHubApi, source: DefinitionSource, 
     .map((e: any) => ({ path: e.path.slice(prefix.length), sha: e.sha }));
   if (files.length === 0) throw new NoFilesError(`definitions repo ${repo}: no files under ${source.path || "the repo root"} at ${sha}`);
 
-  const dir = definitionFolder(source, sha);
   const partial = `${dir}.partial`;
   rmSync(partial, { recursive: true, force: true });
   try {
@@ -184,6 +197,20 @@ export async function fetchDefinitions(gh: GitHubApi, source: DefinitionSource, 
     throw e;
   }
   return { dir, sha };
+}
+
+/**
+ * Downloads commit `sha` into a scratch folder, calls `use` with it and removes the folder. The watch's
+ * folder (definitionFolder) is never written here, so a check cannot race the watch's own download.
+ */
+export async function withScratchCommit<T>(gh: GitHubApi, source: DefinitionSource, sha: string, use: (from: FetchedDefinitions) => T): Promise<T> {
+  mkdirSync(root(source), { recursive: true });
+  const scratch = mkdtempSync(join(root(source), ".check-"));
+  try {
+    return use(await downloadCommit(gh, source, sha, join(scratch, "folder")));
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 /** The definitions validator, in this process: null when `dir` is valid, else its output. */

@@ -194,7 +194,7 @@ function loadOne(svc: Services, from: FetchedDefinitions): Config {
 }
 
 /** Why `cfg` cannot join the factories that `running` holds by name or by chat role: a newcomer never takes either from a running factory. Null when it can. */
-function clash(running: readonly Config[], cfg: Config): string | null {
+export function clash(running: readonly Config[], cfg: Config): string | null {
   if (running.some((c) => c.name === cfg.name)) return `the factory name ${cfg.name} is already used by a running factory`;
   const chatting = running.find((c) => c.chat);
   if (cfg.chat && chatting) return `chat: true is already set by the running factory ${chatting.name}`;

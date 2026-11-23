@@ -19,9 +19,10 @@ import pg from "pg";
 import { lastValueFrom, toArray } from "rxjs";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import type { ChatHistoryItem } from "@factory/api";
+import type { ChatHistoryItem, CurrentUser } from "@factory/api";
 import { chatAgent, chatDefinition, chatFromDeployment, chatServices, READ_TOOL_CALL_NAMES, type ChatAgentSettings } from "../src/chat.js";
-import { sessionBindings, type ChatSessionBindings } from "../src/chat-store.js";
+import { chatRoutes, type ChatAccess, type ChatServices } from "../src/chat-routes.js";
+import { sessionBindings, type ChatHistoryStore, type ChatSessionBindings } from "../src/chat-store.js";
 import { viewsOfRun } from "../src/run-threads.js";
 import type { RunViews } from "../src/run-views.js";
 import { load, loadAll } from "../src/config.js";
@@ -343,6 +344,35 @@ describe("stop", () => {
     const agent = chatAgent(settings, views, memoryStore(), redactor).clone();
     agent.threadId = "t-idle";
     expect(() => agent.abortRun()).not.toThrow();
+  });
+
+  test("a stop through routes built on a new chat interrupts the run the earlier chat started", async () => {
+    sdk.scripts.push(async function* (call) {
+      yield { type: "system", subtype: "init", session_id: randomUUID() };
+      yield* textMessage("Let me look at every run");
+      // A long answer: it goes on until Claude Code is interrupted.
+      await call.whenInterrupted;
+    });
+    const access: ChatAccess = { user: async () => ({ login: "ada", name: "Ada" }) as CurrentUser, runThread: async () => null, origin: "http://localhost" };
+    const history = { load: async () => ({ messages: [] }), append: async () => true } as unknown as ChatHistoryStore;
+    const routesFor = (agent: ReturnType<typeof chatAgent>) => chatRoutes("/api/dashboard/chat", { history, agent: agent as unknown as ChatServices["agent"] }, access);
+    const headers = { "Content-Type": "application/json", Accept: "text/event-stream" };
+    const started = routesFor(chatAgent(settings, views, memoryStore(), redactor)).request("/api/dashboard/chat/agent/factory/run", {
+      method: "POST",
+      headers,
+      body: JSON.stringify(input("t-rebuilt", "r1", [ask])),
+    });
+    await vi.waitFor(() => expect(sdk.calls).toHaveLength(1));
+
+    // The dashboard builds a new chat each time a factory starts (cli.ts refreshDashboard).
+    const stopped = await routesFor(chatAgent(settings, views, memoryStore(), redactor)).request("/api/dashboard/chat/agent/factory/stop/t-rebuilt", {
+      method: "POST",
+      headers,
+      body: "{}",
+    });
+    expect(stopped.status).toBe(200);
+    expect(sdk.calls[0]!.interrupted).toBe(true);
+    await (await started).text();
   });
 });
 

@@ -16,7 +16,7 @@ import type { GitHubApi } from "./adapters/github.js";
 import type { Config } from "./config.js";
 import { connectionTokens } from "./connections.js";
 import type { CodeHostConnection, RegistryStore } from "./db.js";
-import { currentFetched, errorMessage, fetchDefinitions, NoFilesError, recordCurrent, validationProblems, type DefinitionSource, type FetchedDefinitions } from "./definition-source.js";
+import { branchCommit, currentFetched, errorMessage, fetchDefinitions, NoFilesError, recordCurrent, validationProblems, withScratchCommit, type DefinitionSource, type FetchedDefinitions } from "./definition-source.js";
 import type { GitHubApp, TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
 
@@ -81,8 +81,8 @@ const invalid = (reason: string): RegistrationState => ({ status: "invalid_confi
 
 export function createRegistryPoller({ db, app, github, folder, pollSeconds, dataDir, host }: RegistryPollerDeps): RegistryPoller {
   const states = new Map<string, RegistrationState>();
-  /** The repositories whose factory runs. */
-  const running = new Set<string>();
+  /** The repositories whose factory runs, and the commit each runs. */
+  const running = new Map<string, string>();
   /** The commit of each repository's folder that was turned down, and why: it is not fetched again until the branch moves. */
   const turnedDown = new Map<string, { sha: string; state: RegistrationState }>();
   /** One client per connection, so each keeps its cached token. */
@@ -104,8 +104,9 @@ export function createRegistryPoller({ db, app, github, folder, pollSeconds, dat
   async function check(repo: string, key: string, client: { gh: GitHubApi; tokens: TokenSource }): Promise<RegistrationState> {
     const { gh, tokens } = client;
     const { default_branch } = await gh.json("GET", `/repos/${repo}`);
-    if (running.has(key)) return RUNNING;
     const source: DefinitionSource = { repo, branch: default_branch, path: folder, pollSeconds, dataDir };
+    const runningSha = running.get(key);
+    if (runningSha !== undefined) return checkRunning(gh, source, key, runningSha);
     const earlier = turnedDown.get(key);
     let fetched: FetchedDefinitions | null;
     try {
@@ -124,15 +125,18 @@ export function createRegistryPoller({ db, app, github, folder, pollSeconds, dat
     if (!existsSync(join(fetched.dir, "factory.yaml"))) return turnDown(fetched, NO_CONFIGURATION);
 
     let candidate = fetched;
+    /** The head's verdict when it is broken but a last good commit starts in its place. */
+    let broken: RegistrationState | null = null;
     const problems = validationProblems(fetched.dir);
     if (problems !== null) {
       const reason = firstReason(problems, fetched.dir, folder);
-      // A factory that ran before keeps running on its last good configuration.
+      // A factory that ran before keeps running on its last good configuration, and the head shows the reason.
       const lastGood = currentFetched(source);
       if (lastGood === null) return turnDown(fetched, invalid(reason));
       log.warning(`${repo}: commit ${fetched.sha} of its factory folder is invalid (${reason}); starting its last good commit ${lastGood.sha}`);
       discard(source, fetched);
       candidate = lastGood;
+      broken = invalid(reason);
     }
 
     let cfg: Config;
@@ -145,15 +149,43 @@ export function createRegistryPoller({ db, app, github, folder, pollSeconds, dat
     if (refusal !== null) return turnDown(candidate, invalid(refusal));
 
     recordCurrent(source, candidate.sha);
-    running.add(key);
+    running.set(key, candidate.sha);
     try {
       await host.start({ cfg, source, sha: candidate.sha, gh, tokens });
     } catch (e) {
       running.delete(key);
       throw e;
     }
+    if (broken !== null) {
+      turnedDown.set(key, { sha: fetched.sha, state: broken });
+      return broken;
+    }
     turnedDown.delete(key);
     return RUNNING;
+  }
+
+  /**
+   * A running factory keeps running on its commit. When the branch has moved, the new head is checked in a
+   * scratch folder and its verdict is reported; the watch restarts the factory on a valid head, not this poll.
+   */
+  async function checkRunning(gh: GitHubApi, source: DefinitionSource, key: string, runningSha: string): Promise<RegistrationState> {
+    const head = await branchCommit(gh, source);
+    if (head === runningSha) return RUNNING;
+    const earlier = turnedDown.get(key);
+    if (earlier?.sha === head) return earlier.state;
+    let state: RegistrationState;
+    try {
+      state = await withScratchCommit(gh, source, head, (from) => {
+        if (!existsSync(join(from.dir, "factory.yaml"))) return NO_CONFIGURATION;
+        const problems = validationProblems(from.dir);
+        return problems === null ? RUNNING : invalid(firstReason(problems, from.dir, folder));
+      });
+    } catch (e) {
+      if (!(e instanceof NoFilesError)) throw e;
+      state = NO_CONFIGURATION;
+    }
+    turnedDown.set(key, { sha: head, state });
+    return state;
   }
 
   async function pass(): Promise<void> {

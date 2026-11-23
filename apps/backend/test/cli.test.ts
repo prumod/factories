@@ -768,6 +768,25 @@ describe("serve", () => {
         expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${firstSha}`);
       });
 
+      test("a restart whose recorded commit no longer loads falls back to the last good commit, and turns the bad one down once", async () => {
+        const { svc, gh, firstSha, loaded } = await booted();
+        const bad = gh.pushDefinitions(REPO, "main", changed());
+        expect((await serveToExit(svc)).code).toBe(RESTART); // the valid commit is recorded for the restart
+        const load = svc.configs;
+        svc.configs = (from) => {
+          if (from?.some((f) => f.sha === bad)) throw new Error("cannot load these definitions");
+          return load(from);
+        };
+        const before = polls(gh);
+        const { code, log } = await serveUntil(svc, () => expect(polls(gh)).toBeGreaterThanOrEqual(before + 3));
+        expect(code).toBe(0);
+        expect(log).toContain(`commit ${bad} cannot load (cannot load these definitions); falling back to commit ${firstSha}`);
+        expect(log.split(`commit ${bad} rejected`).length - 1).toBe(1);
+        expect(loaded.at(-1)!.sha).toBe(firstSha);
+        expect(downloads(gh)).toBe(3); // the first boot, the valid commit, and the bad one once more in this process
+        expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${firstSha}`);
+      });
+
       test("a chat prompt that cannot render is rejected like an invalid push: the factory keeps running", async () => {
         process.env.CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-x";
         const { svc, gh, dataDir, firstSha } = await booted();

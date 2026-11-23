@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { FACTORY_FOLDER, folderWithoutFactory, invalidFactoryFolder, validFactoryFolder } from "../../backend/dist/test/e2e/factory-folder.js";
+import { FACTORY_FOLDER, folderWithoutFactory, INVALID_FIRST_REASON, invalidFactoryFolder, validFactoryFolder } from "../../backend/dist/test/e2e/factory-folder.js";
 import { Deployment } from "./deployment";
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, FACTORY_NAME, INSTALLATION_ID, SECOND_FACTORY_NAME } from "./world";
@@ -118,8 +118,10 @@ test.describe("a registered repository becomes a running factory", () => {
     await page.waitForTimeout(4_000);
     await page.reload();
 
+    // The broken folder is shown, and the factory keeps running on its last good commit (no restart).
     await expect(factoryButton(page, "acme-steady")).toBeVisible();
-    await expect(registration(page, "acme/steady")).toContainText("running");
+    await expect(registration(page, "acme/steady")).toContainText("invalid configuration");
+    await expect(registration(page, "acme/steady")).toContainText(INVALID_FIRST_REASON);
     expect(deployment.alive()).toBe(true);
   });
 
