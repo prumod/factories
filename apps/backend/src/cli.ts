@@ -21,7 +21,7 @@ import { Ready, serve as serveApi } from "./api.js";
 import * as config from "./config.js";
 import type { Config } from "./config.js";
 import type { EngineCtx, SandboxClient, StepCtx } from "./ctx.js";
-import { chatServices } from "./chat.js";
+import { chatFromDeployment, chatServices } from "./chat.js";
 import type { ChatServices } from "./chat-routes.js";
 import { dashboardFromDeployment, serveDashboard, type DashboardServices, type DashboardSettings } from "./dashboard.js";
 import { PgDb, type Db } from "./db.js";
@@ -164,11 +164,29 @@ export const processIo: Io = {
 };
 
 /**
+ * What a start derives from the definitions `cfgs` beyond the engines: the dashboard's settings and,
+ * when the deployment sets them, the chat's system prompt, which renders a template that validation
+ * does not type-check. Startup, first boot and the poller's build all call this, so a folder is
+ * accepted only if a start can build everything from it. It throws when the definitions cannot
+ * build them. It has no side effects: building the chat itself (svc.chat) also creates its config
+ * dir and sets environment variables, so a poll checks only the prompt, which that build renders.
+ */
+function deriveStart(svc: Services, cfgs: Config[]): DashboardSettings | { missing: string[] } {
+  const dashboard = svc.dashboard(cfgs);
+  if (!("missing" in dashboard)) chatFromDeployment(cfgs, process.env, dashboard.dataDir);
+  return dashboard;
+}
+
+/**
  * The definitions to run: the folder in the image, or, with a definitions repo set, the newest folder
  * fetched from it. On first boot (no fetched folder yet) the config is fetched, validated and loaded
- * before the factory starts, and recorded only once it has loaded. Null means refuse to start.
+ * before the factory starts, and recorded only once it has loaded and a start can derive the dashboard
+ * and chat from it (deriveStart). Null means refuse to start.
  */
-async function startingConfigs(svc: Services, gh: GitHubApi): Promise<{ cfgs: Config[]; fetched: { source: DefinitionSource; sha: string } | null } | null> {
+async function startingConfigs(
+  svc: Services,
+  gh: GitHubApi,
+): Promise<{ cfgs: Config[]; dashboard: DashboardSettings | { missing: string[] }; fetched: { source: DefinitionSource; sha: string } | null } | null> {
   const log = getLogger("factory");
   let source: DefinitionSource | null;
   try {
@@ -178,7 +196,10 @@ async function startingConfigs(svc: Services, gh: GitHubApi): Promise<{ cfgs: Co
     return null;
   }
   // No definitions repo: the folder in the image loads as before, and its errors propagate as they always did.
-  if (source === null) return { cfgs: svc.configs(), fetched: null };
+  if (source === null) {
+    const cfgs = svc.configs();
+    return { cfgs, dashboard: deriveStart(svc, cfgs), fetched: null };
+  }
   try {
     let from = currentFetched(source);
     const firstBoot = from === null;
@@ -189,9 +210,10 @@ async function startingConfigs(svc: Services, gh: GitHubApi): Promise<{ cfgs: Co
     }
     if (from === null) throw new Error(`no definitions fetched from ${source.repo}`);
     const cfgs = svc.configs(from);
+    const dashboard = deriveStart(svc, cfgs);
     if (firstBoot) recordCurrent(source, from.sha);
     log.info(`definitions ${source.repo}@${source.branch} commit ${from.sha}`);
-    return { cfgs, fetched: { source, sha: from.sha } };
+    return { cfgs, dashboard, fetched: { source, sha: from.sha } };
   } catch (e) {
     log.error(`cannot start: ${e instanceof Error ? e.message : String(e)}. Refusing to start.`);
     return null;
@@ -211,7 +233,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
   const gh = svc.github(githubToken);
   const starting = await startingConfigs(svc, gh);
   if (starting === null) return 2;
-  const { cfgs, fetched } = starting;
+  const { cfgs, dashboard, fetched } = starting;
   const db = svc.db();
   try {
     await db.migrate();
@@ -242,7 +264,6 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     });
     const ready = new Ready();
     const server = await svc.api(db, ready);
-    const dashboard = svc.dashboard(cfgs);
     let dashboardServer: Pick<Server, "close"> | null = null;
     let newConfigReady = false;
     try {
@@ -259,7 +280,11 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       const stop = new AbortController();
       const running = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
       const watch = fetched
-        ? watchDefinitions(gh, fetched.source, fetched.sha, (from) => void svc.configs(from).map(engineFor), running).then((ready) => {
+        ? watchDefinitions(gh, fetched.source, fetched.sha, (from) => {
+            const next = svc.configs(from);
+            next.map(engineFor);
+            deriveStart(svc, next);
+          }, running).then((ready) => {
             if (ready) stop.abort();
             return ready;
           })

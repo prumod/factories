@@ -12,7 +12,7 @@ import { chatServices, FactoryChatAgent } from "../src/chat.js";
 import type { ChatServices } from "../src/chat-routes.js";
 import type { DashboardServices, DashboardSettings } from "../src/dashboard.js";
 import { GitHubError } from "../src/adapters/github.js";
-import { definitionFolder } from "../src/definition-source.js";
+import { currentFetched, definitionFolder } from "../src/definition-source.js";
 import { cmdRunRecord, cmdSandboxExec, cmdServe, main, parseArgs, shellJoin, shellQuote, UsageError, type Io, type Services } from "../src/cli.js";
 import { FakeGitHub, LocalSandboxes, MemDb, tmp, walkFiles } from "./fakes.js";
 import { ROOT, DEF, DEFINITIONS } from "./helpers.js";
@@ -406,6 +406,14 @@ describe("serve", () => {
       expect(calls.apis[0].ready.isSet()).toBe(true);
     });
 
+    /** The chat prompt with a typo that validation does not see: templates are not type-checked. */
+    const brokenChatPrompt = () => {
+      const path = "factory-test/prompts/chat.tsx";
+      const text = definitionsRepoFiles()[path]!;
+      expect(text).toContain("{f.targetRepo}");
+      return { [path]: text.replace("{f.targetRepo}", '{f.targetRepos.join(", ")}') };
+    };
+
     /** What `cmdServe` logged to stderr while `run` ran. */
     async function logged(run: () => Promise<unknown>): Promise<string> {
       const lines: string[] = [];
@@ -474,6 +482,21 @@ describe("serve", () => {
       const calls = gh.calls.length;
       expect(await cmdServe(svc, abort.signal)).toBe(0);
       expect(gh.calls.length).toBeGreaterThan(calls); // fetched again
+    });
+
+    test("first-boot definitions whose chat prompt cannot render refuse to start and are not kept", async () => {
+      const { svc, gh, abort, dataDir, loaded } = fetchedServices();
+      process.env.CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-x";
+      svc.dashboard = () => ({ factories: [], dataDir }) as unknown as DashboardSettings;
+      svc.dashboardServer = async () => ({ close: () => undefined }) as any;
+      gh.pushDefinitions(REPO, "main", { ...definitionsRepoFiles(), ...brokenChatPrompt() });
+      let code = -1;
+      const log = await logged(async () => void (code = await cmdServe(svc, abort.signal)));
+      expect(code).toBe(2);
+      expect(log).toContain("cannot start");
+      expect(log).toContain("reading 'join'");
+      expect(currentFetched(svc.definitionSource()!)).toBeNull();
+      expect(loaded).toHaveLength(1); // loaded once, never recorded
     });
 
     test("the next start loads the fetched folder without another download", async () => {
@@ -644,6 +667,21 @@ describe("serve", () => {
         expect(log).toContain("cannot load these definitions");
         expect(log).not.toContain("INVALID");
         expect(downloads(gh)).toBe(2); // no retry of the same commit, so no restart loop
+        expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${firstSha}`);
+      });
+
+      test("a chat prompt that cannot render is rejected like an invalid push: the factory keeps running", async () => {
+        process.env.CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-x";
+        const { svc, gh, dataDir, firstSha } = await booted();
+        svc.dashboard = () => ({ factories: [], dataDir }) as unknown as DashboardSettings;
+        svc.dashboardServer = async () => ({ close: () => undefined }) as any;
+        const bad = gh.pushDefinitions(REPO, "main", { ...definitionsRepoFiles(), ...brokenChatPrompt() });
+        const before = polls(gh);
+        const { code, log } = await serveUntil(svc, () => expect(polls(gh)).toBeGreaterThanOrEqual(before + 3));
+        expect(code).toBe(0);
+        expect(log).toContain(`commit ${bad} rejected`);
+        expect(log).toContain("reading 'join'");
+        expect(downloads(gh)).toBe(2); // the first boot and the bad commit, once
         expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${firstSha}`);
       });
 
