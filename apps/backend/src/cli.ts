@@ -25,7 +25,7 @@ import { chatServices } from "./chat.js";
 import type { ChatServices } from "./chat-routes.js";
 import { dashboardFromDeployment, serveDashboard, type DashboardServices, type DashboardSettings } from "./dashboard.js";
 import { PgDb, type Db } from "./db.js";
-import { currentFetched, definitionSourceFromEnv, fetchDefinitions, recordCurrent, validationProblems, type DefinitionSource, type FetchedDefinitions } from "./definition-source.js";
+import { currentFetched, definitionSourceFromEnv, fetchDefinitions, recordCurrent, validationProblems, watchDefinitions, type DefinitionSource, type FetchedDefinitions } from "./definition-source.js";
 import { Engine, routeRunActions } from "./engine.js";
 import { appCredentialsFromDir, appTokens, type TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
@@ -168,11 +168,11 @@ export const processIo: Io = {
  * fetched from it. On first boot (no fetched folder yet) the config is fetched, validated and loaded
  * before the factory starts, and recorded only once it has loaded. Null means refuse to start.
  */
-async function startingConfigs(svc: Services, gh: GitHubApi): Promise<Config[] | null> {
+async function startingConfigs(svc: Services, gh: GitHubApi): Promise<{ cfgs: Config[]; fetched: { source: DefinitionSource; sha: string } | null } | null> {
   const log = getLogger("factory");
   try {
     const source = svc.definitionSource();
-    if (source === null) return svc.configs();
+    if (source === null) return { cfgs: svc.configs(), fetched: null };
     let from = currentFetched(source);
     const firstBoot = from === null;
     if (from === null) {
@@ -184,12 +184,15 @@ async function startingConfigs(svc: Services, gh: GitHubApi): Promise<Config[] |
     const cfgs = svc.configs(from);
     if (firstBoot) recordCurrent(source, from.sha);
     log.info(`definitions ${source.repo}@${source.branch} commit ${from.sha}`);
-    return cfgs;
+    return { cfgs, fetched: { source, sha: from.sha } };
   } catch (e) {
     log.error(`cannot start: ${e instanceof Error ? e.message : String(e)}. Refusing to start.`);
     return null;
   }
 }
+
+/** `serve`'s exit code when a new config is recorded: Docker restarts the container, which loads it. */
+export const RESTART_EXIT_CODE = 75;
 
 export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<number> {
   const log = getLogger("factory");
@@ -199,8 +202,9 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
   }
   const githubToken = svc.githubTokens();
   const gh = svc.github(githubToken);
-  const cfgs = await startingConfigs(svc, gh);
-  if (cfgs === null) return 2;
+  const starting = await startingConfigs(svc, gh);
+  if (starting === null) return 2;
+  const { cfgs, fetched } = starting;
   const db = svc.db();
   try {
     await db.migrate();
@@ -209,9 +213,9 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     const notifier = hook ? svc.notifier(hook) : new NullNotifier();
     // One engine per factory: each polls its own repo and drives its own runs; they share the
     // database, GitHub App, sandboxes and notifier.
-    const engines = cfgs.map((cfg) => {
+    const engineFor = (cfg: Config): Engine<StepCtx> => {
       const triggers: Trigger[] = cfg.issueTriggers().map((t) => [t.name, t.filter.assignees, t.filter.labels]);
-      const ctx: EngineCtx<StepCtx> = {
+      return new Engine<StepCtx>({
         cfg,
         db,
         gh,
@@ -221,14 +225,19 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         redactor: new Redactor(cfg.definitionPath(config.REDACTION_POLICY)),
         notifier,
         execute,
-      };
-      log.info(`factory ${cfg.name} ${cfg.version} for ${cfg.targetRepo} (issue_assigned automations: ${triggers.map(([n, , l]) => `${n} labels [${l.join(", ")}]`).join(", ")})`);
-      return new Engine<StepCtx>(ctx);
+      });
+    };
+    const engines = cfgs.map((cfg) => {
+      const engine = engineFor(cfg);
+      const automations = cfg.issueTriggers().map((t) => `${t.name} labels [${t.filter.labels.join(", ")}]`);
+      log.info(`factory ${cfg.name} ${cfg.version} for ${cfg.targetRepo} (issue_assigned automations: ${automations.join(", ")})`);
+      return engine;
     });
     const ready = new Ready();
     const server = await svc.api(db, ready);
     const dashboard = svc.dashboard(cfgs);
     let dashboardServer: Pick<Server, "close"> | null = null;
+    let newConfigReady = false;
     try {
       if ("missing" in dashboard) log.warning(`dashboard off: missing ${dashboard.missing.join(", ")}`);
       else {
@@ -239,12 +248,26 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       }
       for (const engine of engines) await engine.recover();
       ready.set();
-      await Promise.all(engines.map((engine) => engine.loop(signal)));
+      // The engines stop when the caller stops the factory or when a new config is ready to run.
+      const stop = new AbortController();
+      const running = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+      const watch = fetched
+        ? watchDefinitions(gh, fetched.source, fetched.sha, (from) => void svc.configs(from).map(engineFor), running).then((ready) => {
+            if (ready) stop.abort();
+            return ready;
+          })
+        : Promise.resolve(false);
+      try {
+        await Promise.all(engines.map((engine) => engine.loop(running)));
+      } finally {
+        stop.abort();
+      }
+      newConfigReady = await watch;
     } finally {
       dashboardServer?.close();
       server.close();
     }
-    return 0;
+    return newConfigReady ? RESTART_EXIT_CODE : 0;
   } finally {
     await db.close();
   }
@@ -339,7 +362,8 @@ function isMain(): boolean {
 
 if (isMain()) {
   main(process.argv.slice(2)).then(
-    (code) => void (process.exitCode = code),
+    // Steps still running would keep the process alive, so a restart exits now; they run again after it.
+    (code) => (code === RESTART_EXIT_CODE ? process.exit(code) : void (process.exitCode = code)),
     (e) => {
       getLogger("factory").exception("factory failed", e);
       process.exitCode = 1;

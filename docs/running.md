@@ -49,6 +49,13 @@ config to load on later starts. If the fetch, the validation or the load fails, 
 A missing App installation is reported as an error that names the repo. The commit SHA is logged
 (`definitions <repo>@<branch> commit <sha>`) and is the part after `@` in the factory version (log, run records, dashboard).
 
+While it runs, the factory asks GitHub for the branch's latest commit every `FACTORY_DEFINITIONS_POLL_SECONDS`:
+
+- **Same commit:** nothing happens. There is no download and no validation.
+- **New commit that validates and loads:** the factory records it, keeps only that folder and the previous one, and exits with code 75. Docker restarts the container, which runs the new config. Steps in progress are interrupted and run again from the start.
+- **New commit that fails validation or fails to load:** the factory logs `commit <sha> rejected` with the reason, keeps running the old config and does not restart. It does not try that commit again until the factory next starts. Push a fix to apply a new commit.
+- **GitHub error (network, rate limit, auth):** the factory logs a warning, keeps the old config and retries on the next poll.
+
 ## What runs
 
 | Service | Role |

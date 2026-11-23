@@ -548,6 +548,181 @@ describe("serve", () => {
       expect(await cmdServe(svc, abort.signal)).toBe(0);
       expect(names.sort()).toEqual(["factory-test", "second"]);
     });
+
+    describe("when a commit lands on the branch while it runs", { timeout: 30_000 }, () => {
+      /** The exit code Docker sees for "a new config is ready". */
+      const RESTART = 75;
+      const POLL_SECONDS = 0.01;
+
+      /** A factory that has booted once on the branch's first commit. */
+      async function booted(settings: Partial<typeof SETTINGS> = {}) {
+        const f = fetchedServices({ settings: { pollSeconds: POLL_SECONDS, ...settings } });
+        const firstSha = f.gh.pushDefinitions(REPO, "main", definitionsRepoFiles());
+        expect(await cmdServe(f.svc, f.abort.signal)).toBe(0);
+        return { ...f, firstSha };
+      }
+
+      /** Serve until `cmdServe` returns by itself; a factory that never does is stopped after 15 seconds. */
+      async function serveToExit(svc: Services): Promise<{ code: number; log: string }> {
+        const stop = new AbortController();
+        const timer = setTimeout(() => stop.abort(), 15_000);
+        let code = -1;
+        const log = await logged(async () => void (code = await cmdServe(svc, stop.signal)));
+        clearTimeout(timer);
+        return { code, log };
+      }
+
+      /** What the next start reports it runs: the log lines an operator reads. */
+      async function nextStart(svc: Services): Promise<string> {
+        const stopped = new AbortController();
+        stopped.abort();
+        return logged(() => cmdServe(svc, stopped.signal));
+      }
+
+      const changed = () => ({ ...definitionsRepoFiles(), "factory-test/NOTE.md": "a new config" });
+
+      test("a valid push makes serve return the restart code, and the next start runs the new config", async () => {
+        const { svc, gh } = await booted();
+        const pushed = gh.pushDefinitions(REPO, "main", changed());
+        expect((await serveToExit(svc)).code).toBe(RESTART);
+        const log = await nextStart(svc);
+        expect(log).toContain(`definitions ${REPO}@main commit ${pushed}`);
+        expect(log).toMatch(new RegExp(`factory factory-test \\S+@${pushed.slice(0, 12)} for`));
+      });
+
+      const downloads = (gh: FakeGitHub) => gh.calls.filter((c) => c.includes(`/repos/${REPO}/git/trees/`)).length;
+      const polls = (gh: FakeGitHub) => gh.calls.filter((c) => c.endsWith(`/repos/${REPO}/git/ref/heads/main`)).length;
+
+      /** Serve until `until` holds, then stop the factory as an operator would. */
+      async function serveUntil(svc: Services, until: () => void): Promise<{ code: number; log: string }> {
+        const stop = new AbortController();
+        let code = -1;
+        const log = await logged(async () => {
+          const serving = cmdServe(svc, stop.signal).then((c) => void (code = c));
+          try {
+            await vi.waitFor(until, { timeout: 15_000, interval: 5 });
+          } finally {
+            stop.abort();
+          }
+          await serving;
+        });
+        return { code, log };
+      }
+
+      test("an invalid push keeps the old config, logs the validation errors once, and is not downloaded again", async () => {
+        const { svc, gh, firstSha } = await booted();
+        const bad = gh.pushDefinitions(REPO, "main", { ...definitionsRepoFiles(), "factory-test/factory.yaml": "schemaVersion: v1alpha1\nname: broken\n" });
+        const before = polls(gh);
+        const { code, log } = await serveUntil(svc, () => expect(polls(gh)).toBeGreaterThanOrEqual(before + 4));
+        expect(code).toBe(0);
+        expect(log).toContain(bad);
+        expect(log.match(/INVALID/g)?.length ?? 0).toBeGreaterThan(0);
+        expect(log.split(`commit ${bad} rejected`).length - 1).toBe(1);
+        expect(downloads(gh)).toBe(2); // the first boot and the bad commit, once
+        expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${firstSha}`);
+      });
+
+      test.each([
+        ["fails to load", (): Config[] => { throw new Error("cannot load these definitions"); }],
+        ["loads but cannot build its engine", (cfgs: Config[]) => {
+          cfgs[0]!.issueTriggers = () => { throw new Error("cannot load these definitions"); };
+          return cfgs;
+        }],
+      ])("a config that passes validation but %s is rejected and the factory keeps running", async (_name, breakIt) => {
+        const { svc, gh, firstSha } = await booted();
+        const bad = gh.pushDefinitions(REPO, "main", changed());
+        const load = svc.configs;
+        svc.configs = (from) => (from?.sha === bad ? breakIt(load(from)) : load(from));
+        const before = polls(gh);
+        const { code, log } = await serveUntil(svc, () => expect(polls(gh)).toBeGreaterThanOrEqual(before + 3));
+        expect(code).toBe(0);
+        expect(log).toContain(`commit ${bad} rejected`);
+        expect(log).toContain("cannot load these definitions");
+        expect(log).not.toContain("INVALID");
+        expect(downloads(gh)).toBe(2); // no retry of the same commit, so no restart loop
+        expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${firstSha}`);
+      });
+
+      test("a fixed push after a rejected one is applied", async () => {
+        const { svc, gh } = await booted();
+        gh.pushDefinitions(REPO, "main", { ...definitionsRepoFiles(), "factory-test/factory.yaml": "schemaVersion: v1alpha1\nname: broken\n" });
+        const before = polls(gh);
+        await serveUntil(svc, () => expect(polls(gh)).toBeGreaterThanOrEqual(before + 2));
+        const fixed = gh.pushDefinitions(REPO, "main", changed());
+        expect((await serveToExit(svc)).code).toBe(RESTART);
+        expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${fixed}`);
+      });
+
+      test("an unchanged commit costs one ref call per poll: no download and no validation", async () => {
+        const { svc, gh, firstSha } = await booted();
+        const before = gh.calls.length;
+        const beforePolls = polls(gh);
+        const { code, log } = await serveUntil(svc, () => expect(polls(gh)).toBeGreaterThanOrEqual(beforePolls + 3));
+        expect(code).toBe(0);
+        const definitionCalls = gh.calls.slice(before).filter((c) => c.includes(`/repos/${REPO}/`));
+        expect(new Set(definitionCalls)).toEqual(new Set([`GET /repos/${REPO}/git/ref/heads/main`]));
+        expect(log).not.toContain(" rejected, still running");
+        expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${firstSha}`);
+      });
+
+      test("the poll interval comes from the settings", async () => {
+        const { svc, gh } = await booted({ pollSeconds: 3600 });
+        const before = polls(gh);
+        const stop = new AbortController();
+        const serving = cmdServe(svc, stop.signal);
+        await new Promise((r) => setTimeout(r, 100));
+        stop.abort();
+        expect(await serving).toBe(0);
+        expect(polls(gh)).toBe(before);
+      });
+
+      test("a GitHub error while polling keeps the config, and the next poll applies the push", async () => {
+        const { svc, gh, firstSha } = await booted();
+        const pushed = gh.pushDefinitions(REPO, "main", changed());
+        gh.definitionsError = new GitHubError(`GET /repos/${REPO}/git/ref/heads/main: HTTP 503: unavailable`, 503);
+        const failing = gh.calls.length;
+        const outage = await serveUntil(svc, () => expect(gh.calls.slice(failing).filter((c) => c.endsWith("/git/ref/heads/main")).length).toBeGreaterThanOrEqual(3));
+        expect(outage.code).toBe(0);
+        expect(outage.log).toContain("HTTP 503");
+        expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${firstSha}`);
+        gh.definitionsError = null;
+        expect((await serveToExit(svc)).code).toBe(RESTART);
+        expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${pushed}`);
+      });
+
+      test("a download that fails partway leaves no folder behind and is retried", async () => {
+        const { svc, gh, dataDir } = await booted();
+        const pushed = gh.pushDefinitions(REPO, "main", changed());
+        const json = gh.json.bind(gh);
+        let blobs = 0;
+        gh.json = async (...args: Parameters<typeof json>) => {
+          if (args[1].includes("/git/blobs/") && ++blobs === 2) throw new GitHubError(`${args[1]}: HTTP 502: bad gateway`, 502);
+          return json(...args);
+        };
+        const { code, log } = await serveToExit(svc);
+        expect(code).toBe(RESTART);
+        expect(log).toContain("HTTP 502");
+        expect(readdirSync(join(dataDir, "definitions")).filter((n) => n.endsWith(".partial"))).toEqual([]);
+        expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${pushed}`);
+      });
+
+      test("old fetched folders are pruned: the latest and the previous one stay", async () => {
+        const { svc, gh, dataDir, firstSha } = await booted();
+        const folders = () => readdirSync(join(dataDir, "definitions")).filter((n) => n !== "current.json").sort();
+        const second = gh.pushDefinitions(REPO, "main", { ...definitionsRepoFiles(), "factory-test/NOTE.md": "second" });
+        expect((await serveToExit(svc)).code).toBe(RESTART);
+        expect(folders()).toEqual([firstSha, second].sort());
+        const third = gh.pushDefinitions(REPO, "main", { ...definitionsRepoFiles(), "factory-test/NOTE.md": "third" });
+        expect((await serveToExit(svc)).code).toBe(RESTART);
+        expect(folders()).toEqual([second, third].sort());
+        // A rejected commit's folder does not stay either.
+        gh.pushDefinitions(REPO, "main", { ...definitionsRepoFiles(), "factory-test/factory.yaml": "schemaVersion: v1alpha1\nname: broken\n" });
+        const before = polls(gh);
+        await serveUntil(svc, () => expect(polls(gh)).toBeGreaterThanOrEqual(before + 2));
+        expect(folders()).toEqual([second, third].sort());
+        expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${third}`);
+      });
+    });
   });
 });
 

@@ -5,10 +5,12 @@
  * latest folder the factory accepted is recorded by name. It makes only JSON calls (the GitHub client
  * reads every response as text): the branch's ref, the commit's tree, then one blob per file.
  */
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { GitHubError, type GitHubApi } from "./adapters/github.js";
+import { getLogger } from "./log.js";
 import { main as validate } from "./validate.js";
 
 /** The deployment's settings for the definitions repo. */
@@ -78,10 +80,10 @@ export function recordCurrent(source: DefinitionSource, sha: string): void {
 
 /**
  * The branch's latest commit, downloaded to a new folder, or null when it is the commit already
- * loaded (`loadedSha`): then nothing else is requested. The folder holds the repo's files under the
- * source's subfolder, at its root.
+ * loaded (`loadedSha`) or already rejected (`rejectedSha`): then nothing else is requested. The folder
+ * holds the repo's files under the source's subfolder, at its root.
  */
-export async function fetchDefinitions(gh: GitHubApi, source: DefinitionSource, loadedSha: string | null): Promise<FetchedDefinitions | null> {
+export async function fetchDefinitions(gh: GitHubApi, source: DefinitionSource, loadedSha: string | null, rejectedSha: string | null = null): Promise<FetchedDefinitions | null> {
   const { repo, branch } = source;
   let sha: string;
   try {
@@ -93,7 +95,7 @@ export async function fetchDefinitions(gh: GitHubApi, source: DefinitionSource, 
     throw e;
   }
   if (typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) throw new DefinitionsError(`definitions repo ${repo}: GitHub returned no commit for branch ${branch}`);
-  if (sha === loadedSha) return null;
+  if (sha === loadedSha || sha === rejectedSha) return null;
 
   const listing = await gh.json("GET", `/repos/${repo}/git/trees/${sha}`, { params: { recursive: 1 } });
   if (listing?.truncated) throw new DefinitionsError(`definitions repo ${repo}: the tree of ${sha} is too large for GitHub to list in one call`);
@@ -106,17 +108,22 @@ export async function fetchDefinitions(gh: GitHubApi, source: DefinitionSource, 
   const dir = join(root(source), sha);
   const partial = `${dir}.partial`;
   rmSync(partial, { recursive: true, force: true });
-  for (const file of files) {
-    const target = resolve(partial, file.path);
-    if (!target.startsWith(resolve(partial) + sep)) throw new DefinitionsError(`definitions repo ${repo}: unsafe path ${JSON.stringify(file.path)}`);
-    const blob = await gh.json("GET", `/repos/${repo}/git/blobs/${file.sha}`);
-    if (blob?.encoding !== "base64" || typeof blob.content !== "string") throw new DefinitionsError(`definitions repo ${repo}: blob of ${file.path} is not base64 content`);
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, Buffer.from(blob.content, "base64"));
+  try {
+    for (const file of files) {
+      const target = resolve(partial, file.path);
+      if (!target.startsWith(resolve(partial) + sep)) throw new DefinitionsError(`definitions repo ${repo}: unsafe path ${JSON.stringify(file.path)}`);
+      const blob = await gh.json("GET", `/repos/${repo}/git/blobs/${file.sha}`);
+      if (blob?.encoding !== "base64" || typeof blob.content !== "string") throw new DefinitionsError(`definitions repo ${repo}: blob of ${file.path} is not base64 content`);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, Buffer.from(blob.content, "base64"));
+    }
+    writeFileSync(join(partial, ".fetched"), sha);
+    rmSync(dir, { recursive: true, force: true });
+    renameSync(partial, dir);
+  } catch (e) {
+    rmSync(partial, { recursive: true, force: true });
+    throw e;
   }
-  writeFileSync(join(partial, ".fetched"), sha);
-  rmSync(dir, { recursive: true, force: true });
-  renameSync(partial, dir);
   return { dir, sha };
 }
 
@@ -125,4 +132,56 @@ export function validationProblems(dir: string): string | null {
   const lines: string[] = [];
   const code = validate([dir], { out: (l) => void lines.push(l), err: (l) => void lines.push(l) });
   return code === 0 ? null : lines.join("\n");
+}
+
+/**
+ * Check the branch every `pollSeconds` until a new commit is ready to run. `build` does what a start
+ * does with a folder and throws when it cannot. Resolves true once the new commit is recorded for the
+ * next start, false when `signal` stops the watch.
+ */
+export async function watchDefinitions(gh: GitHubApi, source: DefinitionSource, runningSha: string, build: (from: FetchedDefinitions) => void, signal: AbortSignal): Promise<boolean> {
+  const log = getLogger("factory");
+  let rejectedSha: string | null = null;
+  for (;;) {
+    try {
+      await sleep(source.pollSeconds * 1000, undefined, { signal });
+    } catch {
+      return false;
+    }
+    try {
+      const fetched = await fetchDefinitions(gh, source, runningSha, rejectedSha);
+      if (fetched === null) continue;
+      const problem = whyRejected(fetched, build);
+      if (problem !== null) {
+        log.error(`definitions ${source.repo}@${source.branch} commit ${fetched.sha} rejected, still running commit ${runningSha}:\n${problem}`);
+        rejectedSha = fetched.sha;
+        rmSync(fetched.dir, { recursive: true, force: true });
+        continue;
+      }
+      recordCurrent(source, fetched.sha);
+      pruneFetched(source, [fetched.sha, runningSha]);
+      return true;
+    } catch (e) {
+      log.warning(`definitions poll of ${source.repo}@${source.branch} failed, still running commit ${runningSha}; retrying on the next poll: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+}
+
+/** Remove every fetched folder, finished or partial, except the commits in `keep`. */
+function pruneFetched(source: DefinitionSource, keep: readonly string[]): void {
+  for (const name of readdirSync(root(source))) {
+    if (/^[0-9a-f]{40}(\.partial)?$/.test(name) && !keep.includes(name)) rmSync(join(root(source), name), { recursive: true, force: true });
+  }
+}
+
+/** Why this folder must not run: the validator's output or the load error. Null when it can run. */
+function whyRejected(from: FetchedDefinitions, build: (from: FetchedDefinitions) => void): string | null {
+  try {
+    const problems = validationProblems(from.dir);
+    if (problems !== null) return problems;
+    build(from);
+    return null;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
 }
