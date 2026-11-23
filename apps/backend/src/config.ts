@@ -487,9 +487,16 @@ export function definitionDirs(dir: string = DEFINITIONS_DIR): string[] {
 
 /** Load every definition under `dir` (default FACTORY_DEFINITIONS_DIR). Factory names must be unique. */
 export function loadAll(dir: string = DEFINITIONS_DIR, coreDir: string = HOME, definitionsSha: string | null = null): Config[] {
-  const dirs = definitionDirs(dir);
-  if (dirs.length === 0) throw new Error(`no factory definition (factory.yaml in it, or in a subdirectory) in ${dir}`);
-  const cfgs = dirs.map((d) => load(d, coreDir, definitionsSha));
+  return loadFolders([{ dir, sha: definitionsSha }], coreDir);
+}
+
+/** Load every definition under each folder, each folder fetched at its commit `sha` (null: not fetched). Factory names must be unique across all of them. */
+export function loadFolders(folders: ReadonlyArray<{ dir: string; sha: string | null }>, coreDir: string = HOME): Config[] {
+  const cfgs = folders.flatMap(({ dir, sha }) => {
+    const dirs = definitionDirs(dir);
+    if (dirs.length === 0) throw new Error(`no factory definition (factory.yaml in it, or in a subdirectory) in ${dir}`);
+    return dirs.map((d) => load(d, coreDir, sha));
+  });
   const seen = new Map<string, string>();
   for (const c of cfgs) {
     const other = seen.get(c.name);

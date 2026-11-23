@@ -28,7 +28,7 @@ import { chatFromDeployment, chatServices } from "./chat.js";
 import type { ChatServices } from "./chat-routes.js";
 import { dashboardFromDeployment, serveDashboard, type DashboardServices, type DashboardSettings } from "./dashboard.js";
 import { PgDb, type Db } from "./db.js";
-import { currentFetched, earlierFetched, errorMessage, definitionSourceFromEnv, fetchDefinitions, recordCurrent, validationProblems, watchDefinitions, type DefinitionSource, type FetchedDefinitions } from "./definition-source.js";
+import { currentFetched, pruneUnusedSources, earlierFetched, errorMessage, definitionSourcesFromEnv, fetchDefinitions, recordCurrent, validationProblems, watchDefinitions, type DefinitionSource, type FetchedDefinitions } from "./definition-source.js";
 import { Engine, routeRunActions } from "./engine.js";
 import { appCredentialsFromDir, appTokens, type TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
@@ -117,9 +117,9 @@ function readSecret(path: string): string {
 /** The outside world the commands connect to. Tests replace these with fakes. */
 export interface Services {
   /** Every factory definition (config.loadAll): from the folder in the image, or from `from`, a fetched definitions folder. */
-  configs(from?: FetchedDefinitions): Config[];
+  configs(from?: readonly FetchedDefinitions[]): Config[];
   /** The definitions repo the deployment names (definition-source.ts), or null: load the folder in the image. */
-  definitionSource(): DefinitionSource | null;
+  definitionSources(): DefinitionSource[];
   db(): Db & { close(): Promise<void> };
   /** The factory's GitHub App installation tokens (github-app.ts). */
   githubTokens(): TokenSource;
@@ -141,8 +141,8 @@ export interface Services {
 }
 
 export const realServices: Services = {
-  configs: (from) => (from ? config.loadAll(from.dir, undefined, from.sha) : config.loadAll()),
-  definitionSource: () => definitionSourceFromEnv(process.env, config.DATA_DIR),
+  configs: (from) => (from ? config.loadFolders(from.map((f) => ({ dir: f.dir, sha: f.sha }))) : config.loadAll()),
+  definitionSources: () => definitionSourcesFromEnv(process.env, config.DATA_DIR),
   db: () => new PgDb(),
   githubTokens: () => appTokens(appCredentialsFromDir()),
   github: (tokens) => new GitHub(tokens),
@@ -182,62 +182,94 @@ function deriveStart(svc: Services, cfgs: Config[]): DashboardSettings | { missi
   return dashboard;
 }
 
+/** A definitions source and the commit of it that runs. */
+type RunningSource = { source: DefinitionSource; sha: string };
+
 /**
- * The definitions to run: the folder in the image, or, with a definitions repo set, the newest folder
- * fetched from it. On first boot (no fetched folder yet) the config is fetched, validated and loaded
- * before the factory starts, and recorded only once it has loaded and a start can derive the dashboard
- * and chat from it (deriveStart). Null means refuse to start.
+ * The definitions to run: the folder in the image, or, with definitions repos set, the newest folder
+ * fetched from each. On first boot (no fetched folder for a repo yet) its config is fetched, validated
+ * and loaded before the factory starts, and recorded only once every repo's folders have loaded together
+ * and a start can derive the dashboard and chat from them (deriveStart). Null means refuse to start.
  */
 async function startingConfigs(
   svc: Services,
   gh: GitHubApi,
-): Promise<{ cfgs: Config[]; dashboard: DashboardSettings | { missing: string[] }; fetched: { source: DefinitionSource; sha: string } | null } | null> {
+): Promise<{ cfgs: Config[]; dashboard: DashboardSettings | { missing: string[] }; fetched: Array<RunningSource & { dir: string }> } | null> {
   const log = getLogger("factory");
-  let source: DefinitionSource | null;
+  let sources: DefinitionSource[];
   try {
-    source = svc.definitionSource();
+    sources = svc.definitionSources();
   } catch (e) {
     log.error(`cannot start: ${errorMessage(e)}. Refusing to start.`);
     return null;
   }
   // No definitions repo: the folder in the image loads as before, and its errors propagate as they always did.
-  if (source === null) {
+  if (sources.length === 0) {
     const cfgs = svc.configs();
-    return { cfgs, dashboard: deriveStart(svc, cfgs), fetched: null };
+    return { cfgs, dashboard: deriveStart(svc, cfgs), fetched: [] };
   }
-  const loadFetched = (from: FetchedDefinitions) => {
-    const cfgs = svc.configs(from);
-    const dashboard = deriveStart(svc, cfgs);
-    log.info(`definitions ${source.repo}@${source.branch} commit ${from.sha}`);
-    return { cfgs, dashboard, fetched: { source, sha: from.sha } };
-  };
   try {
-    const recorded = currentFetched(source);
-    if (recorded === null) {
+    // Each source's candidate folders, best first: a fresh fetch (first boot), or the recorded folder and
+    // then the previous fetched ones. A recorded folder that will not load falls back to the previous
+    // one: exiting would make Docker restart the container into the same failure forever.
+    const candidates: FetchedDefinitions[][] = [];
+    const recordedShas: Array<string | null> = [];
+    for (const source of sources) {
+      const recorded = currentFetched(source);
+      recordedShas.push(recorded?.sha ?? null);
+      if (recorded !== null) {
+        candidates.push([recorded, ...earlierFetched(source, recorded.sha)]);
+        continue;
+      }
       const from = await fetchDefinitions(gh, source, null);
       if (from === null) throw new Error(`no definitions fetched from ${source.repo}`);
       const problems = validationProblems(from.dir);
       if (problems) throw new Error(`the definitions of ${source.repo} at ${from.sha} are invalid:\n${problems}`);
-      const started = loadFetched(from);
-      recordCurrent(source, from.sha);
-      return started;
+      candidates.push([from]);
     }
-    // If the recorded folder will not load, fall back to the previous fetched folder. Exiting would
-    // make Docker restart the container into the same failure forever.
+    const choice = sources.map(() => 0);
+    const chosen = () => candidates.map((list, i) => list[choice[i]!]!);
+    const start = (folders: FetchedDefinitions[]) => {
+      const cfgs = svc.configs(folders);
+      return { cfgs, dashboard: deriveStart(svc, cfgs) };
+    };
     let failure: unknown;
-    for (const from of [recorded, ...earlierFetched(source, recorded.sha)]) {
+    let started: ReturnType<typeof start>;
+    for (;;) {
       try {
-        const started = loadFetched(from);
-        if (from !== recorded) {
-          log.warning(`definitions ${source.repo}@${source.branch} commit ${recorded.sha} cannot load (${errorMessage(failure)}); falling back to commit ${from.sha}`);
-          recordCurrent(source, from.sha);
-        }
-        return started;
+        started = start(chosen());
+        break;
       } catch (e) {
         failure ??= e;
+        // Fall back only the sources whose own folder will not load; a clash between sources cannot be fixed by falling back.
+        const broken = sources.flatMap((_, i) => {
+          if (sources.length === 1) return [i];
+          try {
+            start([chosen()[i]!]);
+            return [];
+          } catch {
+            return [i];
+          }
+        });
+        if (broken.length === 0 || broken.some((i) => choice[i]! + 1 >= candidates[i]!.length)) throw failure;
+        for (const i of broken) choice[i] = choice[i]! + 1;
       }
     }
-    throw failure;
+    const folders = chosen();
+    sources.forEach((source, i) => {
+      const from = folders[i]!;
+      if (from.sha !== recordedShas[i]) {
+        if (recordedShas[i] !== null) log.warning(`definitions ${source.repo}@${source.branch} commit ${recordedShas[i]} cannot load (${errorMessage(failure)}); falling back to commit ${from.sha}`);
+        recordCurrent(source, from.sha);
+      }
+      log.info(`definitions ${source.repo}@${source.branch} commit ${from.sha}`);
+    });
+    try {
+      pruneUnusedSources(sources);
+    } catch (e) {
+      log.warning(`could not prune unused definitions folders: ${errorMessage(e)}`);
+    }
+    return { ...started, fetched: sources.map((source, i) => ({ source, sha: folders[i]!.sha, dir: folders[i]!.dir })) };
   } catch (e) {
     log.error(`cannot start: ${errorMessage(e)}. Refusing to start.`);
     return null;
@@ -335,22 +367,24 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       // The engines stop when the caller stops the factory or when a new config is ready to run.
       const stop = new AbortController();
       const running = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
-      const watch = fetched
-        ? watchDefinitions(gh, fetched.source, fetched.sha, (from) => {
-            const next = svc.configs(from);
-            next.map(engineFor);
-            deriveStart(svc, next);
-          }, running).then((ready) => {
-            if (ready) stop.abort();
-            return ready;
-          })
-        : Promise.resolve(false);
+      // One watch per definitions repo; a new commit of any of them, built together with the others'
+      // running folders, restarts the factory.
+      const watches = fetched.map((current) =>
+        watchDefinitions(gh, current.source, current.sha, (from) => {
+          const next = svc.configs(fetched.map((f) => (f === current ? from : { dir: f.dir, sha: f.sha })));
+          next.map(engineFor);
+          deriveStart(svc, next);
+        }, running).then((ready) => {
+          if (ready) stop.abort();
+          return ready;
+        }),
+      );
       try {
         await Promise.all(engines.map((engine) => engine.loop(running)));
       } finally {
         stop.abort();
       }
-      newConfigReady = await watch;
+      newConfigReady = (await Promise.all(watches)).some(Boolean);
     } finally {
       dashboardServer?.close();
       server.close();
