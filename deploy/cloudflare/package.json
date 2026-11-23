@@ -1,0 +1,19 @@
+{
+  "name": "factory-cloudflare",
+  "private": true,
+  "type": "module",
+  "description": "Alchemy v2 stack for the dashboard's Cloudflare edge: Tunnel, DNS and Access (docs/running.md \"Expose the dashboard\"). Not a workspace member; run it from this directory.",
+  "scripts": {
+    "plan": "alchemy plan",
+    "deploy": "alchemy deploy",
+    "destroy": "alchemy destroy"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.87",
+    "alchemy": "2.0.0-beta.87",
+    "effect": "4.1.5"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

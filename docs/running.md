@@ -267,6 +267,25 @@ its `chat session init` lines name each session's tools and MCP server status. T
 
 ### Expose the dashboard: Cloudflare Tunnel and Access
 
+**Declarative alternative (Alchemy v2).** `deploy/cloudflare/alchemy.run.ts` creates the tunnel (remotely
+managed ingress), the proxied DNS record, the One-time PIN provider, the `factory operator` policy and the
+Access application for production (`127.0.0.1:8780`) and, if set, staging (`127.0.0.1:8782`). It replaces
+steps 2 to 6 below and the `config.yml` of step 4. Alchemy keeps its state in a Cloudflare Worker
+(`Cloudflare.state()`); all of it fits the Cloudflare free plan.
+
+```sh
+cd deploy/cloudflare && bun install
+export CLOUDFLARE_ZONE=example.com FACTORY_OPERATOR_EMAIL=you@example.com \
+  FACTORY_HOSTNAME=factory.example.com FACTORY_STAGING_HOSTNAME=factory-staging.example.com  # staging optional
+bun run plan      # review
+bun run deploy    # prints tunnelToken
+```
+
+Then run the connector on the host with the token instead of step 7's config file:
+`sudo cloudflared service install <token>` (one tunnel carries production and staging). The first deploy asks you to configure Cloudflare credentials (`alchemy configure`). The
+manual steps below stay valid if you do not use Alchemy. Why the dashboard is not moved onto Workers:
+issue #103.
+
 A [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/)
 carries one public hostname to the dashboard's port, `127.0.0.1:8780`, and to nothing else.
 [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)
