@@ -1,10 +1,11 @@
 /**
  * Where the factory's config comes from when it is not baked into the image: a definitions repo on
  * GitHub, read with the factory's own App installation. The fetcher turns "the branch's latest
- * commit" into a folder of definition files on the data volume, one folder per commit SHA, and the
+ * commit" into a folder of definition files on the data volume, one folder per source and commit SHA, and the
  * latest folder the factory accepted is recorded by name. It makes only JSON calls (the GitHub client
  * reads every response as text): the branch's ref, the commit's tree, then one blob per file.
  */
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 
@@ -44,24 +45,37 @@ export const DEFAULT_POLL_SECONDS = 60;
 export function definitionSourceFromEnv(env: Record<string, string | undefined>, dataDir: string): DefinitionSource | null {
   const repo = env.FACTORY_DEFINITIONS_REPO?.trim();
   if (!repo) return null;
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new DefinitionsError(`FACTORY_DEFINITIONS_REPO must be owner/name, not ${JSON.stringify(repo)}`);
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split("/").some((part) => part === "." || part === "..")) {
+    throw new DefinitionsError(`FACTORY_DEFINITIONS_REPO must be owner/name, not ${JSON.stringify(repo)}`);
+  }
   const path = (env.FACTORY_DEFINITIONS_PATH ?? "").trim().replace(/^\/+|\/+$/g, "");
   if (path.split("/").some((part) => part === "..")) throw new DefinitionsError(`FACTORY_DEFINITIONS_PATH must stay inside the repo: ${JSON.stringify(path)}`);
   const raw = env.FACTORY_DEFINITIONS_POLL_SECONDS?.trim();
   const pollSeconds = raw ? Number(raw) : DEFAULT_POLL_SECONDS;
   if (!Number.isInteger(pollSeconds) || pollSeconds <= 0) throw new DefinitionsError(`FACTORY_DEFINITIONS_POLL_SECONDS must be a positive integer, not ${JSON.stringify(raw)}`);
-  return { repo, branch: env.FACTORY_DEFINITIONS_BRANCH?.trim() || DEFAULT_BRANCH, path, pollSeconds, dataDir };
+  const branch = env.FACTORY_DEFINITIONS_BRANCH?.trim() || DEFAULT_BRANCH;
+  if (!/^[\w/.-]+$/.test(branch) || branch.includes("..")) throw new DefinitionsError(`FACTORY_DEFINITIONS_BRANCH must be a branch name, not ${JSON.stringify(branch)}`);
+  return { repo, branch, path, pollSeconds, dataDir };
 }
 
 const root = (source: DefinitionSource): string => join(source.dataDir, "definitions");
 const pointer = (source: DefinitionSource): string => join(root(source), "current.json");
+
+/**
+ * The folder holding one commit of one source. The source is part of the path, so a fetch that is
+ * rejected can never replace the folder another source (or another subfolder at the same commit) has recorded.
+ */
+export function definitionFolder(source: DefinitionSource, sha: string): string {
+  const key = createHash("sha256").update(JSON.stringify([source.repo, source.branch, source.path])).digest("hex").slice(0, 16);
+  return join(root(source), key, sha);
+}
 
 /** The newest fetched folder the factory accepted for this source, or null (first boot, or another source was fetched). */
 export function currentFetched(source: DefinitionSource): FetchedDefinitions | null {
   try {
     const rec = JSON.parse(readFileSync(pointer(source), "utf-8")) as Record<string, unknown>;
     if (rec.repo !== source.repo || rec.branch !== source.branch || rec.path !== source.path || typeof rec.sha !== "string" || !/^[0-9a-f]{40}$/.test(rec.sha)) return null;
-    const dir = join(root(source), rec.sha);
+    const dir = definitionFolder(source, rec.sha);
     readFileSync(join(dir, ".fetched"));
     return { dir, sha: rec.sha };
   } catch {
@@ -103,7 +117,7 @@ export async function fetchDefinitions(gh: GitHubApi, source: DefinitionSource, 
     .map((e: any) => ({ path: e.path.slice(prefix.length), sha: e.sha }));
   if (files.length === 0) throw new DefinitionsError(`definitions repo ${repo}: no files under ${source.path || "the repo root"} at ${sha}`);
 
-  const dir = join(root(source), sha);
+  const dir = definitionFolder(source, sha);
   const partial = `${dir}.partial`;
   rmSync(partial, { recursive: true, force: true });
   for (const file of files) {
