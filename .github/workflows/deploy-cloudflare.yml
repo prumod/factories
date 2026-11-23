@@ -1,0 +1,78 @@
+name: deploy-cloudflare
+# The dashboard's Cloudflare edge and the routing labels (deploy/cloudflare/alchemy.run.ts; docs/running.md
+# "Expose the dashboard"). Not the factory application: `deploy` and `deploy-staging` do that on the host.
+# Manual on purpose: this changes who can reach the dashboard and which tunnel a hostname uses. Run `plan`
+# first, read it, then `deploy`.
+#
+# GitHub environment `production` (the only setup):
+#   secrets   CLOUDFLARE_API_TOKEN   token scoped to the account and zone (Cloudflare Tunnel, Access apps and
+#                                    policies, DNS, Workers scripts and Secrets Store: edit)
+#             LABELS_TOKEN           GitHub token with `repo` scope on the target repos (the workflow's own
+#                                    GITHUB_TOKEN cannot touch other repos)
+#   variable  FACTORY_OPERATOR_EMAIL the one email Access lets in (kept out of git)
+# The account id and hostnames are not secret and sit in `env` below, as in deploy-staging.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "plan shows the changes; deploy applies them"
+        type: choice
+        options: [plan, deploy]
+        default: plan
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-cloudflare
+  cancel-in-progress: false
+
+jobs:
+  cloudflare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+        working-directory: deploy/cloudflare
+      - name: Alchemy ${{ inputs.mode }}
+        working-directory: deploy/cloudflare
+        env:
+          CI: "true"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 07e5c1652b02918c719474468f8e5664
+          GITHUB_TOKEN: ${{ secrets.LABELS_TOKEN }}
+          FACTORY_OPERATOR_EMAIL: ${{ vars.FACTORY_OPERATOR_EMAIL }}
+          FACTORY_HOSTNAME: factory.prumod.eu
+          FACTORY_STAGING_HOSTNAME: factory-staging.prumod.eu
+          MODE: ${{ inputs.mode }}
+        run: |
+          if [[ "$MODE" == deploy ]]; then
+            bunx alchemy deploy --stage prod --yes
+          else
+            bunx alchemy plan --stage prod
+          fi
+      # Access must still answer on every hostname (a redirect to the Access login, not an error).
+      - name: Verify the dashboards are still behind Access
+        if: inputs.mode == 'deploy'
+        env:
+          HOSTS: factory.prumod.eu factory-staging.prumod.eu
+        run: |
+          for host in $HOSTS; do
+            for attempt in {1..12}; do
+              out=$(curl -sI --max-time 10 "https://$host" || true)
+              if grep -qi '^location: https://[^ ]*cloudflareaccess.com/' <<<"$out"; then echo "$host: behind Access"; break; fi
+              if [[ "$attempt" -eq 12 ]]; then echo "$host: not behind Access"; echo "$out"; exit 1; fi
+              sleep 10
+            done
+          done
