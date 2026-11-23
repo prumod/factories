@@ -61,17 +61,37 @@ export interface GitHubApp {
   tokens(installationId: number): TokenSource;
   /** The name of the account that holds the installation. Rejects when GitHub cannot tell it. */
   accountName(installationId: number): Promise<string>;
+  /** The repositories (`owner/name`) the installation can see, as GitHub lists them now. Rejects when GitHub cannot list them. */
+  installationRepositories(installationId: number): Promise<string[]>;
 }
 
-/** How long a start waits for GitHub to name an installation's account. */
+/** GitHub's largest page. */
+const LISTING_PAGE_SIZE = 100;
+
+/** How long one of the App's own calls (naming an installation's account, listing its repositories) waits for GitHub. */
 const ACCOUNT_LOOKUP_TIMEOUT_MS = 10_000;
 
 /** The App from its settings directory. `request` replaces the HTTP client in tests. */
 export function gitHubAppFromDir(dir: string = GITHUB_APP_DIR, request: typeof defaultRequest = defaultRequest, lookupTimeoutMs = ACCOUNT_LOOKUP_TIMEOUT_MS): GitHubApp {
   const identity = appIdentityFromDir(dir);
+  const tokens = (installationId: number) => appTokens({ ...identity, installationId }, request);
   return {
     fileInstallation: () => (existsSync(join(dir, "installation-id")) ? readInstallation(dir) : null),
-    tokens: (installationId) => appTokens({ ...identity, installationId }, request),
+    tokens,
+    installationRepositories: async (installationId) => {
+      const token = await tokens(installationId)();
+      const names: string[] = [];
+      for (let page = 1; ; page++) {
+        const { data } = await request("GET /installation/repositories", {
+          per_page: LISTING_PAGE_SIZE,
+          page,
+          headers: { authorization: `bearer ${token}` },
+          request: { signal: AbortSignal.timeout(lookupTimeoutMs) },
+        });
+        names.push(...data.repositories.map((repository) => repository.full_name));
+        if (data.repositories.length < LISTING_PAGE_SIZE) return names;
+      }
+    },
     accountName: async (installationId) => {
       const { token } = await createAppAuth({ ...identity, request })({ type: "app" });
       const { data } = await request("GET /app/installations/{installation_id}", {

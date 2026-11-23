@@ -16,6 +16,7 @@ Read this before adding or changing a test, or before choosing how to verify a c
 - **Replace only what the factory does not own.** GitHub, OpenSandbox, Claude (and `agy`) and Slack are fake in the PR suites. Postgres, `git` and the filesystem are real in any test that proves their behavior (advisory locks, `state_seq`, transactions, pushed refs).
 - **Test at the highest boundary that can expose the failure.** A step's outcome, a transition or a dashboard behavior is an application test (`world()` and `usePostgres()` in `apps/backend/test/step-harness.ts`, the Playwright suite). A parser, a policy or a formatter is a unit test.
 - **Seed dashboard state through `apps/backend/test/e2e/seed.ts`.** Do not fake a run by editing the DOM.
+- **Set what GitHub holds through the fake's world file.** A spec that registers repositories or changes what an installation can see starts its own factory with `Deployment` (`apps/browser/e2e/deployment.ts`) and calls `setGitHub` (`FakeWorld` in `apps/backend/test/e2e/github-fake.ts`); the fake reads the file on every request. `repositoryWrites()` lists any request that would have changed a repository.
 - **Assert behavior a user or operator sees.** A model's judgment is checked by a deterministic override (the verifier's `test_command` and `tamper.ts` over an agent's "pass"; `check.run` over a grader's "easy"), not by comparing model text.
 
 ## Gates

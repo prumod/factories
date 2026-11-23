@@ -36,6 +36,7 @@ import { getLogger } from "./log.js";
 import { OpenSandbox, SANDBOX_HOME } from "./opensandbox.js";
 import { Redactor } from "./redact.js";
 import * as records from "./records.js";
+import { createRegistry } from "./registry.js";
 import { execute } from "./steps.js";
 
 export const USAGE = `usage: factory <command>
@@ -286,7 +287,8 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     log.error("ANTHROPIC_API_KEY is set; the factory runs Claude only on the subscription token. Refusing to start.");
     return 2;
   }
-  const connections = connectOnDemand(() => svc.db(), svc.githubApp());
+  const app = svc.githubApp();
+  const connections = connectOnDemand(() => svc.db(), app);
   const githubToken = connections.tokens;
   const gh = svc.github(githubToken);
   try {
@@ -356,12 +358,15 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     let dashboardServer: Pick<Server, "close"> | null = null;
     let newConfigReady = false;
     try {
+      // The folder of a factory repo that holds its factory: the deployment names it (compose defaults it).
+      const registryFolder = process.env.FACTORY_DEFINITIONS_PATH?.trim().replace(/^\/+|\/+$/g, "");
+      if (!registryFolder) log.warning("repository registry off: FACTORY_DEFINITIONS_PATH is not set");
       if ("missing" in dashboard) log.warning(`dashboard off: missing ${dashboard.missing.join(", ")}`);
       else {
         const chat = svc.chat(cfgs, dashboard, db);
         if ("missing" in chat) log.warning(`dashboard chat off: missing ${chat.missing.join(", ")}`);
         // An operator action goes to the engine of the run's factory.
-        dashboardServer = await svc.dashboardServer(dashboard, { db, actions: routeRunActions(engines), ...("missing" in chat ? {} : { chat }) });
+        dashboardServer = await svc.dashboardServer(dashboard, { db, actions: routeRunActions(engines), ...(registryFolder ? { registry: createRegistry({ db, app, github: svc.github, folder: registryFolder }) } : {}), ...("missing" in chat ? {} : { chat }) });
       }
       for (const engine of engines) await engine.recover();
       ready.set();

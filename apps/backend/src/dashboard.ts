@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import type { AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, CurrentUser, DeletedStakeHistory, FactoryList, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, TryTranscript } from "@factory/api";
+import type { AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, CurrentUser, DeletedStakeHistory, FactoryList, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, TryTranscript } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -29,6 +29,7 @@ import { badRequest, jsonBody } from "./json.js";
 import { getLogger } from "./log.js";
 import { codepointCompare, repoRoot } from "./paths.js";
 import { Redactor } from "./redact.js";
+import { ListingError, type Registry } from "./registry.js";
 import { runThreads } from "./run-threads.js";
 import { disclosureOf, megabytes, recordedFiles, runViews, summary, ticketOf, tryResult, TRANSCRIPT_LIMIT_BYTES, type StoredFile } from "./run-views.js";
 import { readTranscript } from "./transcript.js";
@@ -258,6 +259,8 @@ export interface DashboardServices {
   actions: RunActions;
   /** The chat's backend; without it the chat's routes answer 404. */
   chat?: ChatServices;
+  /** The owner's registry of repositories; without it the registry's routes answer 404. */
+  registry?: Registry;
 }
 
 /** The states whose step an agent runs, in pipeline order. */
@@ -300,7 +303,7 @@ function recentTry(step: StepOfRun, redact: (text: string) => string): AgentRece
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
-export function createDashboardApp(settings: DashboardSettings, { db, actions, chat }: DashboardServices): Hono {
+export function createDashboardApp(settings: DashboardSettings, { db, actions, chat, registry }: DashboardServices): Hono {
   const app = new Hono({ strict: true });
   app.use("*", async (c, next) => {
     await next();
@@ -408,7 +411,35 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
 
   app.get(`${DASHBOARD_API}/factories`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    return c.json({ factories: settings.factories.map((f) => ({ name: f.name })) } satisfies FactoryList);
+    return c.json({ factories: settings.factories.map((f) => ({ name: f.name })), registrations: (await registry?.registered()) ?? [] } satisfies FactoryList);
+  });
+
+  // The registry's routes are the owner's: the one signed-in person is the owner (sign-in refuses every other login).
+  app.get(`${DASHBOARD_API}/repositories`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    if (!registry) return c.json({ error: "the registry is not available" }, 404);
+    try {
+      return c.json({ repositories: await registry.repositories() } satisfies RepositoryList);
+    } catch (e) {
+      if (e instanceof ListingError) return c.json({ error: e.message }, 502);
+      throw e;
+    }
+  });
+
+  app.post(`${DASHBOARD_API}/repositories`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    if (!registry) return c.json({ error: "the registry is not available" }, 404);
+    const repo = ((await jsonBody(c)) as Partial<RegisterRepositoryRequest> | null)?.repo;
+    if (typeof repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return badRequest(c, 'the body must be {"repo": "owner/name"}');
+    try {
+      const outcome = await registry.register(repo);
+      if (outcome.kind === "not_visible") return c.json({ error: `no connected GitHub account lets the factory see ${repo}` }, 404);
+      if (outcome.kind === "already_registered") return c.json({ error: `${repo} is already registered` }, 409);
+      return c.json({ repo: outcome.repo }, 201);
+    } catch (e) {
+      if (e instanceof ListingError) return c.json({ error: e.message }, 502);
+      throw e;
+    }
   });
 
   app.get(`${F}/definition`, async (c) => {

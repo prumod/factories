@@ -3,14 +3,17 @@
  * factory as a collapsible group (initial badge, name, chevron) whose screens are indented and have
  * no icons, and the signed-in user at the bottom.
  */
-import type { CurrentUser } from "@factory/api";
+import type { CurrentUser, RegisteredRepository } from "@factory/api";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Blocks, Inbox, KeyRound, LogOut, SquarePen, Zap, type LucideIcon } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@ui-sdk/react/avatar";
 import { Button } from "@ui-sdk/react/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 
+import { AddFactoryDialog } from "@/components/add-factory-dialog";
 import { Chevron } from "@/components/chevron";
+import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 type FactoryScreen = "/factories/$factory/chat" | "/factories/$factory/agents" | "/factories/$factory/automations" | "/factories/$factory/stakes" | "/factories/$factory/definition" | "/factories/$factory/settings";
@@ -83,7 +86,27 @@ function initials(name: string): string {
     .join("");
 }
 
+const STATUS_LABEL: Record<RegisteredRepository["status"], string> = {
+  no_configuration: "no configuration",
+  invalid_configuration: "invalid configuration",
+  valid_configuration: "valid configuration",
+  unreachable: "unreachable",
+};
+
+/** A registered repository with the state of its factory folder. */
+function Registration({ repo, status, reason }: RegisteredRepository) {
+  return (
+    <li className="px-2 py-1 text-sm">
+      <span className="block truncate font-medium text-sidebar-foreground">{repo}</span>
+      <span className="block text-xs text-sidebar-muted-foreground">{STATUS_LABEL[status]}</span>
+      {reason && <span className="block text-xs break-words text-sidebar-muted-foreground">{reason}</span>}
+    </li>
+  );
+}
+
 export function Sidebar({ factories, user }: { factories: string[]; user: CurrentUser }) {
+  const { data } = useQuery({ queryKey: ["factories"], queryFn: api.factories });
+  const registrations = data?.registrations ?? [];
   return (
     <aside className="flex h-dvh w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
       <nav aria-label="Dashboard" className="flex-1 overflow-y-auto px-2 pt-4 pb-2">
@@ -92,7 +115,10 @@ export function Sidebar({ factories, user }: { factories: string[]; user: Curren
             <NavItem key={i.label} item={i} />
           ))}
         </ul>
-        <p className="mt-6 mb-1 px-2 text-xs font-medium text-sidebar-muted-foreground">{factories.length === 1 ? "Factory" : "Factories"}</p>
+        <div className="group/heading mt-6 mb-1 flex items-center px-2">
+          <p className="text-xs font-medium text-sidebar-muted-foreground">{factories.length === 1 ? "Factory" : "Factories"}</p>
+          <AddFactoryDialog />
+        </div>
         {factories.map((factory) => (
           <Collapsible key={factory} defaultOpen>
             <CollapsibleTrigger className={cn(row, "px-2 font-medium text-sidebar-foreground hover:bg-sidebar-accent")}>
@@ -111,6 +137,13 @@ export function Sidebar({ factories, user }: { factories: string[]; user: Curren
             </CollapsiblePanel>
           </Collapsible>
         ))}
+        {registrations.length > 0 && (
+          <ul aria-label="Registered repositories" className="mt-1 space-y-0.5">
+            {registrations.map((r) => (
+              <Registration key={r.repo} {...r} />
+            ))}
+          </ul>
+        )}
       </nav>
       <div className="flex items-center gap-2.5 border-t border-sidebar-border px-3 py-3" aria-label="Signed in as">
         <Avatar className="size-7 rounded-full bg-muted text-xs text-sidebar-foreground">

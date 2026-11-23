@@ -182,7 +182,7 @@ describe("sign-in", () => {
   test("lists the factories; a factory's screens answer under its name, and 404 for a factory it does not run", async () => {
     const { callback } = await signIn("ada");
     const session = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
-    expect(await (await get("/api/dashboard/factories", session)).json()).toEqual({ factories: [{ name: "f" }] });
+    expect(await (await get("/api/dashboard/factories", session)).json()).toEqual({ factories: [{ name: "f" }], registrations: [] });
     for (const screen of ["agents", "automations", "stakes", "settings", "definition"]) {
       expect((await get(`/api/dashboard/factories/f/${screen}`, session)).status, screen).toBe(200);
       expect(await (await get(`/api/dashboard/factories/nope/${screen}`, session)).json()).toEqual({ error: "no such factory" });

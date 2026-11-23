@@ -166,4 +166,31 @@ describe("gitHubAppFromDir", () => {
       })) as any;
     await expect(gitHubAppFromDir(appDir(), request, 5).accountName(678)).rejects.toThrow();
   });
+
+  test("lists every repository the installation can see, page by page, with the installation's own token", async () => {
+    const all = Array.from({ length: 250 }, (_, i) => `acme/repo-${String(i).padStart(3, "0")}`);
+    const calls: Array<[string, Record<string, any>]> = [];
+    const request = (async (route: string, params: Record<string, any>) => {
+      calls.push([route, params]);
+      if (route.startsWith("POST /app/installations/")) {
+        return { data: { token: "ghs_installation", expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(), permissions: {}, repository_selection: "selected" } };
+      }
+      const page = all.slice((params.page - 1) * params.per_page, params.page * params.per_page);
+      return { data: { total_count: all.length, repositories: page.map((full_name) => ({ full_name })) } };
+    }) as any;
+
+    expect(await gitHubAppFromDir(appDir(), request).installationRepositories(678)).toEqual(all);
+
+    const listings = calls.filter(([route]) => route === "GET /installation/repositories");
+    expect(listings.map(([, params]) => params.page)).toEqual([1, 2, 3]);
+    expect(listings.every(([, params]) => params.headers.authorization === "bearer ghs_installation")).toBe(true);
+  });
+
+  test("a listing GitHub refuses fails", async () => {
+    const request = (async (route: string) => {
+      if (route.startsWith("POST ")) return { data: { token: "ghs_installation", expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(), permissions: {}, repository_selection: "selected" } };
+      throw new Error("Server Error");
+    }) as any;
+    await expect(gitHubAppFromDir(appDir(), request).installationRepositories(678)).rejects.toThrow("Server Error");
+  });
 });

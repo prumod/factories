@@ -17,9 +17,41 @@ export interface FactorySummary {
   name: string;
 }
 
-/** Every factory the dashboard's process runs (GET /factories). */
+/** Every factory the dashboard's process runs, and every repository the owner registered (GET /factories). */
 export interface FactoryList {
   factories: FactorySummary[];
+  registrations: RegisteredRepository[];
+}
+
+/**
+ * What a registered repository's factory folder, read from its default branch, is:
+ * `no_configuration` when `factory.yaml` is missing, `invalid_configuration` when the folder fails validation
+ * (`reason` is the first problem), `valid_configuration` when it passes, and `unreachable` when GitHub could not be asked.
+ */
+export type RegistrationStatus = "no_configuration" | "invalid_configuration" | "valid_configuration" | "unreachable";
+
+/** One registered repository (`owner/name`) and its status; `reason` is set for `invalid_configuration` and `unreachable`. */
+export interface RegisteredRepository {
+  repo: string;
+  status: RegistrationStatus;
+  reason: string | null;
+}
+
+/** One repository the connected GitHub accounts let the factory see. */
+export interface RepositoryChoice {
+  repo: string;
+  /** Already registered: it cannot be chosen again. */
+  registered: boolean;
+}
+
+/** Every repository the connected GitHub accounts let the factory see, read from GitHub now (GET /repositories). */
+export interface RepositoryList {
+  repositories: RepositoryChoice[];
+}
+
+/** POST /repositories: register one of the listed repositories. */
+export interface RegisterRepositoryRequest {
+  repo: string;
 }
 
 /** What a run is doing, in the words the Runs list shows: the machine's states grouped by what the operator should do. */

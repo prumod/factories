@@ -23,6 +23,7 @@ import { request } from "@octokit/request";
 import pg from "pg";
 import { tap } from "rxjs";
 
+import { GitHub } from "../../src/adapters/github.js";
 import { serve } from "../../src/api.js";
 import { chatServices, FactoryChatAgent } from "../../src/chat.js";
 import { chatHistory } from "../../src/chat-store.js";
@@ -36,6 +37,7 @@ import { repoRoot } from "../../src/paths.js";
 import { runThreadScopes } from "../../src/run-threads.js";
 import { redactAll, runViews } from "../../src/run-views.js";
 import { FakeGitHub, LocalSandboxes } from "../fakes.js";
+import { FACTORY_FOLDER } from "./factory-folder.js";
 import { fakeChatAgent } from "./fake-chat-agent.js";
 import { startGitHubFake } from "./github-fake.js";
 
@@ -223,13 +225,14 @@ const github = await startGitHubFake({ ...app, callbackUrl: `http://127.0.0.1:${
   accountName: process.env.E2E_ACCOUNT_LOOKUP === "fail" ? null : "e2e-account",
   // Where the suite reads which installation the factory's GitHub calls used.
   onTokenMinted: (installationId) => appendFileSync(join(need("FACTORY_DATA_DIR"), "token-installations"), `${installationId}\n`),
-});
+}, { worldFile: join(need("FACTORY_DATA_DIR"), "github-world.json"), dataDir: need("FACTORY_DATA_DIR") });
 const env = {
   FACTORY_SECRETS_DIR: secrets,
   FACTORY_PUBLIC_URL: `http://127.0.0.1:${port}`,
   FACTORY_DASHBOARD_LOGIN: ALLOWED.login,
   FACTORY_GITHUB_WEB_URL: github.url,
   FACTORY_GITHUB_API_URL: github.url,
+  FACTORY_DEFINITIONS_PATH: FACTORY_FOLDER,
   // As chat.ts chatServices sets it for the real chat: the runtime sends no telemetry.
   COPILOTKIT_TELEMETRY_DISABLED: "true",
 };
@@ -290,9 +293,17 @@ const svc: Services = {
   definitionSources: () => [],
   db: () => new SeededDb({ connectionString: databaseUrl }),
   githubApp: () => gitHubAppFromDir(signingAppDir, request.defaults({ baseUrl: github.url })),
+  // The fixture factory's repository is in memory; any other repository (a registered one) is on the HTTP fake.
   github: (tokens) => {
-    githubApi.tokens = tokens;
-    return githubApi;
+    const remote = new GitHub(tokens, { apiUrl: github.url });
+    const inMemory = () => {
+      githubApi.tokens = tokens;
+      return githubApi;
+    };
+    return {
+      paged: (path, params) => inMemory().paged(path, params),
+      json: (method, path, opts) => (path.startsWith(`/repos/${githubApi.repo}/`) ? inMemory().json(method, path, opts as never) : remote.json(method, path, opts)),
+    };
   },
   sandboxes: () => new LocalSandboxes(() => undefined),
   notifier: () => ({ notify: async () => undefined }),

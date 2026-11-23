@@ -230,6 +230,21 @@ steps 1 and 2.
    Enterprise Server).
 4. Restart: `docker compose -f deploy/docker-compose.yml up -d --build --wait`.
 
+#### Registering a repository
+
+The owner (the allowed login) registers a repository from the dashboard. In the sidebar, point at the "Factories" heading and click the **+** button at its right (it is always shown on touch screens and when it has keyboard focus). The dialog lists the repositories that the stored Code host connections let the factory see. It reads them from GitHub each time it opens. A repository that is already registered is greyed out and marked "registered". Choosing one registers it: the factory records the repository and its connection in the database, and writes nothing to the repository. If GitHub cannot list the repositories, the dialog shows the error and the rest of the dashboard keeps working.
+
+The sidebar lists each registered repository with the state of its factory folder on its default branch. The folder is the one `FACTORY_DEFINITIONS_PATH` names (`deploy/docker-compose.yml` defaults it to `.prumod-factory`); without it the registry is off and its routes answer 404. The factory reads it from GitHub when the dashboard loads and after each registration. Reloading the dashboard after a push shows the new state.
+
+| Sidebar | Meaning |
+|---|---|
+| no configuration | The default branch has no `factory.yaml` in the factory folder. |
+| invalid configuration | The folder fails validation (same checks as `scripts/validate.sh`). The first problem is shown under it. |
+| valid configuration | The folder passes validation. This release does not start the factory yet. |
+| unreachable | GitHub could not be asked (the repository is gone from the App's access, or GitHub failed). The reason is shown under it. |
+
+Registering needs a Code host connection. Without one the picker is empty: see "The `installation-id` file and Code host connections" above. Validating a folder compiles its templates inside the factory process, so register only repositories you trust. Another login cannot sign in, so every registry route answers 401 without the owner's session. Nothing removes a registration yet: delete its row from the `registrations` table by hand.
+
 The `init` service generates the session cookie's signing secret (`dashboard-session-secret` in the secrets
 volume). Sessions last 7 days or until sign-out. To end every session at once, delete that file from the
 secrets volume and restart: `init` makes a new one.

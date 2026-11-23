@@ -1,10 +1,15 @@
 /**
- * GitHub's OAuth web flow, the one API call sign-in makes (GET /user) and the App's installation
- * routes (a token, the account name), on the test HTTP fake.
+ * GitHub's OAuth web flow, the one API call sign-in makes (GET /user), the App's installation
+ * routes (a token, the account name, the repositories it can see) and the repositories' default
+ * branch, tree and files, on the test HTTP fake. A suite sets what GitHub holds in a world file
+ * (`FakeWorld`), which the fake reads on every request, so a spec in another process changes it.
  * Its authorize page asks for a username, the way GitHub's sign-in page does, so a browser test
  * chooses who signs in. One server stands in for both github.com and api.github.com.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import type { ServerResponse } from "node:http";
+import { join } from "node:path";
 
 import { HttpFake, json, type Seen } from "../httpfake.js";
 
@@ -33,10 +38,34 @@ export interface FakeInstallations {
   onTokenMinted(installationId: number): void;
 }
 
-export async function startGitHubFake(app: FakeApp, users: FakeUser[], installations: FakeInstallations = { accountName: "example-account", onTokenMinted: () => undefined }): Promise<HttpFake> {
+/** What GitHub holds, as a suite sets it. */
+export interface FakeWorld {
+  /** The repositories (`owner/name`) each installation can see, by installation id. */
+  installations?: Record<string, string[]>;
+  /** The installation's repository listing answers 500. */
+  listingFails?: boolean;
+  /** The files of a repository's default branch, by repository. */
+  repos?: Record<string, { defaultBranch?: string; files: Record<string, string> }>;
+}
+
+/** Where the fake appends one line per request that would change a repository (any method but GET). */
+export const WRITES_FILE = "github-writes";
+
+const sha1 = (text: string) => createHash("sha1").update(text).digest("hex");
+
+export async function startGitHubFake(
+  app: FakeApp,
+  users: FakeUser[],
+  installations: FakeInstallations = { accountName: "example-account", onTokenMinted: () => undefined },
+  /** The world file and the directory the fake records writes in. */
+  state?: { worldFile: string; dataDir: string },
+): Promise<HttpFake> {
   const fake = new HttpFake();
   const codes = new Map<string, { login: string; redirectUri: string }>();
   const tokens = new Map<string, string>();
+  /** The installation each token the fake minted belongs to. */
+  const installationOf = new Map<string, number>();
+  const world = (): FakeWorld => (state && existsSync(state.worldFile) ? (JSON.parse(readFileSync(state.worldFile, "utf-8")) as FakeWorld) : {});
   const known = (login: string): FakeUser => users.find((u) => u.login === login) ?? { login, name: null };
 
   fake.on("GET", /^\/login\/oauth\/authorize$/, (req, res) => {
@@ -88,8 +117,11 @@ export async function startGitHubFake(app: FakeApp, users: FakeUser[], installat
 
   fake.on("POST", /^\/app\/installations\/\d+\/access_tokens$/, (req, res) => {
     if (!signedByApp(req)) return json(res, 401, { message: "A JSON web token could not be decoded" });
-    installations.onTokenMinted(Number(req.path.split("/")[3]));
-    json(res, 201, { token: `ghs_${randomBytes(12).toString("hex")}`, expires_at: new Date(Date.now() + 3_600_000).toISOString(), permissions: {}, repository_selection: "selected" });
+    const installationId = Number(req.path.split("/")[3]);
+    installations.onTokenMinted(installationId);
+    const token = `ghs_${randomBytes(12).toString("hex")}`;
+    installationOf.set(token, installationId);
+    json(res, 201, { token, expires_at: new Date(Date.now() + 3_600_000).toISOString(), permissions: {}, repository_selection: "selected" });
   });
 
   fake.on("GET", /^\/app\/installations\/\d+$/, (req, res) => {
@@ -97,6 +129,79 @@ export async function startGitHubFake(app: FakeApp, users: FakeUser[], installat
     if (installations.accountName === null) return json(res, 500, { message: "Server Error" });
     json(res, 200, { id: Number(req.path.split("/")[3]), account: { login: installations.accountName } });
   });
+
+  /** The installation whose token the request carries, and what it can see; null after answering 401. */
+  const asInstallation = (req: Seen, res: ServerResponse) => {
+    const id = installationOf.get((req.headers.authorization ?? "").replace(/^bearer /i, ""));
+    if (id === undefined) {
+      json(res, 401, { message: "Bad credentials" });
+      return null;
+    }
+    return { id, visible: world().installations?.[String(id)] ?? [] };
+  };
+
+  fake.on("GET", /^\/installation\/repositories$/, (req, res) => {
+    const installation = asInstallation(req, res);
+    if (!installation) return;
+    if (world().listingFails) return json(res, 500, { message: "Server Error" });
+    const perPage = Number(req.query.get("per_page") ?? 30);
+    const page = Number(req.query.get("page") ?? 1);
+    const all = installation.visible;
+    json(res, 200, {
+      total_count: all.length,
+      repositories: all.slice((page - 1) * perPage, page * perPage).map((full_name) => ({ full_name, name: full_name.split("/")[1], owner: { login: full_name.split("/")[0] }, default_branch: world().repos?.[full_name]?.defaultBranch ?? "main" })),
+    });
+  });
+
+  /** A repository the installation can see, with its files; null after answering 404 or 401. */
+  const repository = (req: Seen, res: ServerResponse) => {
+    const installation = asInstallation(req, res);
+    if (!installation) return null;
+    const [, , owner, name] = req.path.split("/");
+    const full = `${owner}/${name}`;
+    const repo = world().repos?.[full];
+    if (!repo || !installation.visible.includes(full)) {
+      json(res, 404, { message: "Not Found" });
+      return null;
+    }
+    const files = Object.entries(repo.files).sort(([a], [b]) => (a < b ? -1 : 1));
+    return { full, defaultBranch: repo.defaultBranch ?? "main", files, commit: sha1(JSON.stringify(files)) };
+  };
+
+  fake.on("GET", /^\/repos\/[^/]+\/[^/]+$/, (req, res) => {
+    const repo = repository(req, res);
+    if (repo) json(res, 200, { full_name: repo.full, default_branch: repo.defaultBranch });
+  });
+
+  fake.on("GET", /^\/repos\/[^/]+\/[^/]+\/git\/ref\/heads\/.+$/, (req, res) => {
+    const repo = repository(req, res);
+    if (!repo) return;
+    if (req.path.split("/").slice(7).join("/") !== repo.defaultBranch) return json(res, 404, { message: "Not Found" });
+    json(res, 200, { object: { sha: repo.commit } });
+  });
+
+  fake.on("GET", /^\/repos\/[^/]+\/[^/]+\/git\/trees\/[0-9a-f]{40}$/, (req, res) => {
+    const repo = repository(req, res);
+    if (!repo) return;
+    if (req.path.split("/")[6] !== repo.commit) return json(res, 404, { message: "Not Found" });
+    json(res, 200, { sha: repo.commit, truncated: false, tree: repo.files.map(([path, content]) => ({ path, type: "blob", sha: sha1(content) })) });
+  });
+
+  fake.on("GET", /^\/repos\/[^/]+\/[^/]+\/git\/blobs\/[0-9a-f]{40}$/, (req, res) => {
+    const repo = repository(req, res);
+    if (!repo) return;
+    const file = repo.files.find(([, content]) => sha1(content) === req.path.split("/")[6]);
+    if (!file) return json(res, 404, { message: "Not Found" });
+    json(res, 200, { sha: sha1(file[1]), encoding: "base64", content: Buffer.from(file[1]).toString("base64") });
+  });
+
+  // Registering must write nothing to a repository: the suite reads what lands here.
+  for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+    fake.on(method, /^\/repos\//, (req, res) => {
+      if (state) appendFileSync(join(state.dataDir, WRITES_FILE), `${req.method} ${req.path}\n`);
+      json(res, 403, { message: "the fake accepts no writes" });
+    });
+  }
 
   fake.on("GET", /^\/avatars\/[^/]+\.png$/, (_req, res) => {
     res.writeHead(200, { "Content-Type": "image/png" }).end(AVATAR);

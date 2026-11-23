@@ -37,6 +37,11 @@ export class DefinitionsError extends Error {
   override name = "DefinitionsError";
 }
 
+/** The source's folder holds no file at the commit. */
+export class NoFilesError extends DefinitionsError {
+  override name = "NoFilesError";
+}
+
 export const DEFAULT_BRANCH = "main";
 export const DEFAULT_POLL_SECONDS = 60;
 
@@ -151,7 +156,7 @@ export async function fetchDefinitions(gh: GitHubApi, source: DefinitionSource, 
   const files: Array<{ path: string; sha: string }> = (listing?.tree ?? [])
     .filter((e: any) => e.type === "blob" && typeof e.path === "string" && e.path.startsWith(prefix))
     .map((e: any) => ({ path: e.path.slice(prefix.length), sha: e.sha }));
-  if (files.length === 0) throw new DefinitionsError(`definitions repo ${repo}: no files under ${source.path || "the repo root"} at ${sha}`);
+  if (files.length === 0) throw new NoFilesError(`definitions repo ${repo}: no files under ${source.path || "the repo root"} at ${sha}`);
 
   const dir = definitionFolder(source, sha);
   const partial = `${dir}.partial`;

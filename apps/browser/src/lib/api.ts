@@ -1,5 +1,5 @@
 /** The dashboard API client. Every call sends the session cookie; a 401 means "no session". */
-import type { AgentDetail, AgentList, AnswerRunRequest, ApiError, ApproveRunRequest, AutomationList, CurrentUser, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeList, TryTranscript } from "@factory/api";
+import type { AgentDetail, AgentList, AnswerRunRequest, ApiError, ApproveRunRequest, AutomationList, CurrentUser, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeList, TryTranscript } from "@factory/api";
 import type { RunAction } from "@factory/api/chat";
 
 export const DASHBOARD_API = "/api/dashboard";
@@ -31,11 +31,40 @@ async function get<T>(path: string): Promise<T> {
   return (await r.json()) as T;
 }
 
+/** The factory refused a request: `message` is its own words, fit to show the owner. */
+export class Refused extends Error {
+  override name = "Refused";
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+/** Like `get`, but any other refusal throws `Refused` with the factory's message. */
+async function getOrRefuse<T>(path: string): Promise<T> {
+  const r = await fetch(`${DASHBOARD_API}${path}`, { credentials: "same-origin", headers: { Accept: "application/json" } });
+  if (r.status === 401) throw new SignedOut();
+  if (!r.ok) throw new Refused(r.status, ((await r.json().catch(() => ({ error: r.statusText }))) as ApiError).error);
+  return (await r.json()) as T;
+}
+
+/** Register `repo`; throws `Refused` with the factory's reason (not listed, already registered) or `SignedOut`. */
+export async function registerRepository(repo: string): Promise<void> {
+  const r = await fetch(`${DASHBOARD_API}/repositories`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({ repo } satisfies RegisterRepositoryRequest),
+  });
+  if (r.status === 401) throw new SignedOut();
+  if (!r.ok) throw new Refused(r.status, ((await r.json().catch(() => ({ error: r.statusText }))) as ApiError).error);
+}
+
 /** The API path of one factory's screens. */
 const of = (factory: string) => `/factories/${encodeURIComponent(factory)}`;
 
 export const api = {
   me: () => get<CurrentUser>("/me"),
+  repositories: () => getOrRefuse<RepositoryList>("/repositories"),
   factories: () => get<FactoryList>("/factories"),
   runs: () => get<RunList>("/runs"),
   run: (id: string) => get<RunDetail>(`/runs/${encodeURIComponent(id)}`),
