@@ -91,6 +91,12 @@ services:
       FACTORY_SLACK_WEBHOOK_URL: ${FACTORY_SLACK_WEBHOOK_URL:-}
       FACTORY_SECRETS_DIR: /run/factory-secrets
       FACTORY_DATA_DIR: /var/lib/factory
+      # Where the factory's definitions come from at runtime (apps/backend/src/definition-source.ts;
+      # docs/running.md "Definitions from a repo"). Without a repo, it loads the definitions baked into the image.
+      FACTORY_DEFINITIONS_REPO: ${FACTORY_DEFINITIONS_REPO:-}
+      FACTORY_DEFINITIONS_BRANCH: ${FACTORY_DEFINITIONS_BRANCH:-}
+      FACTORY_DEFINITIONS_PATH: ${FACTORY_DEFINITIONS_PATH:-}
+      FACTORY_DEFINITIONS_POLL_SECONDS: ${FACTORY_DEFINITIONS_POLL_SECONDS:-}
       OPENSANDBOX_URL: http://opensandbox:8090
       # The dashboard (apps/backend/src/dashboard.ts; docs/running.md "Dashboard"). Without the public
       # URL, the allowed login and the App's client-id and client-secret, the dashboard stays off.

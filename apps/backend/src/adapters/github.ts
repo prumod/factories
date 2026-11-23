@@ -7,6 +7,10 @@ const API = "https://api.github.com";
 
 export class GitHubError extends Error {
   override name = "GitHubError";
+  /** The HTTP status, when the error is an unexpected response. */
+  constructor(message: string, readonly status?: number) {
+    super(message);
+  }
 }
 
 export type Params = Record<string, string | number>;
@@ -94,7 +98,7 @@ export class GitHub implements GitHubApi {
     const ok = opts.ok ?? [200, 201];
     const r = await this.request(method, path, opts);
     if (!ok.includes(r.status)) {
-      throw new GitHubError(`${method} ${path}: HTTP ${r.status}: ${head(r.text, 300)}`);
+      throw new GitHubError(`${method} ${path}: HTTP ${r.status}: ${head(r.text, 300)}`, r.status);
     }
     return r.text.length > 0 ? JSON.parse(r.text) : null;
   }

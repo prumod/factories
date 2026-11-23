@@ -5,10 +5,11 @@
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { GitHubApi, Params } from "../src/adapters/github.js";
+import { GitHubError, type GitHubApi, type Params } from "../src/adapters/github.js";
 import { markerKey } from "../src/adapters/intake.js";
 import type { SchedulerSettings } from "../src/config.js";
 import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo } from "../src/ctx.js";
@@ -69,6 +70,16 @@ export interface FakeIssue {
   events: Dict[];
 }
 
+interface FakeDefinitionsRepo {
+  branches: Map<string, string>;
+  commits: Map<string, Array<{ path: string; sha: string }>>;
+  blobs: Map<string, string>;
+}
+
+function sha1(text: string): string {
+  return createHash("sha1").update(text).digest("hex");
+}
+
 /** GitHub REST on one repository, in memory. Answers only the routes the factory calls. */
 export class FakeGitHub implements GitHubApi {
   issues = new Map<number, FakeIssue>();
@@ -78,8 +89,60 @@ export class FakeGitHub implements GitHubApi {
   /** Actions workflow runs per head sha; a function may hang (a process that dies mid-wait). */
   workflowRuns: (sha: string) => Promise<Dict[]> = async () => [{ name: "ci", status: "completed", conclusion: "success", html_url: "https://ci.example.test/1" }];
   private nextId = 100;
+  /** Definitions repos the App is installed on, by `owner/name`. Any other repo answers 404, as GitHub does for an uninstalled App. */
+  private repos = new Map<string, FakeDefinitionsRepo>();
+  /** When set, every definitions-repo call fails with it (an outage, a rate limit). */
+  definitionsError: GitHubError | null = null;
 
   constructor(readonly repo: string) {}
+
+  /** Commit `files` (path -> text) to `branch` of a definitions repo the App is installed on; returns the commit SHA. */
+  pushDefinitions(repo: string, branch: string, files: Record<string, string>): string {
+    const r = this.repos.get(repo) ?? { branches: new Map(), commits: new Map(), blobs: new Map() };
+    this.repos.set(repo, r);
+    const tree = Object.entries(files).map(([path, text]) => {
+      const sha = sha1(`blob ${text}`);
+      r.blobs.set(sha, text);
+      return { path, sha };
+    });
+    const sha = sha1(`commit ${repo} ${branch} ${JSON.stringify(tree)} ${r.commits.size}`);
+    r.commits.set(sha, tree);
+    r.branches.set(branch, sha);
+    return sha;
+  }
+
+  private definitionsRoute(method: string, path: string, p: Params): any | undefined {
+    const m = /^\/repos\/([^/]+\/[^/]+)\/git\/(.*)$/.exec(path);
+    if (!m || method !== "GET" || m[1] === this.repo) return undefined;
+    if (this.definitionsError) throw this.definitionsError;
+    const r = this.repos.get(m[1]!);
+    if (!r) throw new GitHubError(`${method} ${path}: HTTP 404: {"message":"Not Found"}`, 404);
+    const missing = () => new GitHubError(`${method} ${path}: HTTP 404: {"message":"Not Found"}`, 404);
+    let g: RegExpExecArray | null;
+    if ((g = /^ref\/heads\/(.+)$/.exec(m[2]!))) {
+      const sha = r.branches.get(g[1]!);
+      if (!sha) throw missing();
+      return { ref: `refs/heads/${g[1]}`, object: { sha, type: "commit" } };
+    }
+    if ((g = /^trees\/([0-9a-f]{40})$/.exec(m[2]!))) {
+      const tree = r.commits.get(g[1]!);
+      if (!tree || String(p.recursive) !== "1") throw missing();
+      return {
+        sha: g[1],
+        truncated: false,
+        tree: [
+          ...tree.map((f) => ({ path: f.path, mode: "100644", type: "blob", sha: f.sha, size: r.blobs.get(f.sha)!.length })),
+          { path: "ignored-submodule", mode: "160000", type: "commit", sha: "0".repeat(40) },
+        ],
+      };
+    }
+    if ((g = /^blobs\/([0-9a-f]{40})$/.exec(m[2]!))) {
+      const text = r.blobs.get(g[1]!);
+      if (text === undefined) throw missing();
+      return { sha: g[1], size: text.length, encoding: "base64", content: Buffer.from(text).toString("base64").replace(/(.{60})/g, "$1\n") };
+    }
+    return undefined;
+  }
 
   issue(n: number, over: Partial<FakeIssue> = {}): FakeIssue {
     const i: FakeIssue = {
@@ -126,6 +189,8 @@ export class FakeGitHub implements GitHubApi {
 
   async json(method: string, path: string, opts: { params?: Params; json?: any } = {}): Promise<any> {
     this.calls.push(`${method} ${path}`);
+    const defs = this.definitionsRoute(method, path, opts.params ?? {});
+    if (defs !== undefined) return defs;
     const base = `/repos/${this.repo}`;
     if (!path.startsWith(base)) throw new Error(`unexpected repo in ${path}`);
     const rest = path.slice(base.length);

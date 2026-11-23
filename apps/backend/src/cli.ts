@@ -24,10 +24,11 @@ import { Ready, serve as serveApi } from "./api.js";
 import * as config from "./config.js";
 import type { Config } from "./config.js";
 import type { EngineCtx, SandboxClient, StepCtx } from "./ctx.js";
-import { chatServices } from "./chat.js";
+import { chatFromDeployment, chatServices } from "./chat.js";
 import type { ChatServices } from "./chat-routes.js";
 import { dashboardFromDeployment, serveDashboard, type DashboardServices, type DashboardSettings } from "./dashboard.js";
 import { PgDb, type Db } from "./db.js";
+import { currentFetched, earlierFetched, errorMessage, definitionSourceFromEnv, fetchDefinitions, recordCurrent, validationProblems, watchDefinitions, type DefinitionSource, type FetchedDefinitions } from "./definition-source.js";
 import { Engine, routeRunActions } from "./engine.js";
 import { appCredentialsFromDir, appTokens, type TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
@@ -115,8 +116,10 @@ function readSecret(path: string): string {
 
 /** The outside world the commands connect to. Tests replace these with fakes. */
 export interface Services {
-  /** Every factory definition (config.loadAll). */
-  configs(): Config[];
+  /** Every factory definition (config.loadAll): from the folder in the image, or from `from`, a fetched definitions folder. */
+  configs(from?: FetchedDefinitions): Config[];
+  /** The definitions repo the deployment names (definition-source.ts), or null: load the folder in the image. */
+  definitionSource(): DefinitionSource | null;
   db(): Db & { close(): Promise<void> };
   /** The factory's GitHub App installation tokens (github-app.ts). */
   githubTokens(): TokenSource;
@@ -138,7 +141,8 @@ export interface Services {
 }
 
 export const realServices: Services = {
-  configs: () => config.loadAll(),
+  configs: (from) => (from ? config.loadAll(from.dir, undefined, from.sha) : config.loadAll()),
+  definitionSource: () => definitionSourceFromEnv(process.env, config.DATA_DIR),
   db: () => new PgDb(),
   githubTokens: () => appTokens(appCredentialsFromDir()),
   github: (tokens) => new GitHub(tokens),
@@ -164,18 +168,99 @@ export const processIo: Io = {
   err: (t) => void process.stderr.write(t),
 };
 
+/**
+ * What a start derives from the definitions `cfgs` beyond the engines: the dashboard's settings and,
+ * when the deployment sets them, the chat's system prompt, which renders a template that validation
+ * does not type-check. Startup, first boot and the poller's build all call this, so a folder is
+ * accepted only if a start can build everything from it. It throws when the definitions cannot
+ * build them. It has no side effects: building the chat itself (svc.chat) also creates its config
+ * dir and sets environment variables, so a poll checks only the prompt, which that build renders.
+ */
+function deriveStart(svc: Services, cfgs: Config[]): DashboardSettings | { missing: string[] } {
+  const dashboard = svc.dashboard(cfgs);
+  if (!("missing" in dashboard)) chatFromDeployment(cfgs, process.env, dashboard.dataDir);
+  return dashboard;
+}
+
+/**
+ * The definitions to run: the folder in the image, or, with a definitions repo set, the newest folder
+ * fetched from it. On first boot (no fetched folder yet) the config is fetched, validated and loaded
+ * before the factory starts, and recorded only once it has loaded and a start can derive the dashboard
+ * and chat from it (deriveStart). Null means refuse to start.
+ */
+async function startingConfigs(
+  svc: Services,
+  gh: GitHubApi,
+): Promise<{ cfgs: Config[]; dashboard: DashboardSettings | { missing: string[] }; fetched: { source: DefinitionSource; sha: string } | null } | null> {
+  const log = getLogger("factory");
+  let source: DefinitionSource | null;
+  try {
+    source = svc.definitionSource();
+  } catch (e) {
+    log.error(`cannot start: ${errorMessage(e)}. Refusing to start.`);
+    return null;
+  }
+  // No definitions repo: the folder in the image loads as before, and its errors propagate as they always did.
+  if (source === null) {
+    const cfgs = svc.configs();
+    return { cfgs, dashboard: deriveStart(svc, cfgs), fetched: null };
+  }
+  const loadFetched = (from: FetchedDefinitions) => {
+    const cfgs = svc.configs(from);
+    const dashboard = deriveStart(svc, cfgs);
+    log.info(`definitions ${source.repo}@${source.branch} commit ${from.sha}`);
+    return { cfgs, dashboard, fetched: { source, sha: from.sha } };
+  };
+  try {
+    const recorded = currentFetched(source);
+    if (recorded === null) {
+      const from = await fetchDefinitions(gh, source, null);
+      if (from === null) throw new Error(`no definitions fetched from ${source.repo}`);
+      const problems = validationProblems(from.dir);
+      if (problems) throw new Error(`the definitions of ${source.repo} at ${from.sha} are invalid:\n${problems}`);
+      const started = loadFetched(from);
+      recordCurrent(source, from.sha);
+      return started;
+    }
+    // If the recorded folder will not load, fall back to the previous fetched folder. Exiting would
+    // make Docker restart the container into the same failure forever.
+    let failure: unknown;
+    for (const from of [recorded, ...earlierFetched(source, recorded.sha)]) {
+      try {
+        const started = loadFetched(from);
+        if (from !== recorded) {
+          log.warning(`definitions ${source.repo}@${source.branch} commit ${recorded.sha} cannot load (${errorMessage(failure)}); falling back to commit ${from.sha}`);
+          recordCurrent(source, from.sha);
+        }
+        return started;
+      } catch (e) {
+        failure ??= e;
+      }
+    }
+    throw failure;
+  } catch (e) {
+    log.error(`cannot start: ${errorMessage(e)}. Refusing to start.`);
+    return null;
+  }
+}
+
+/** `serve`'s exit code when a new config is recorded: Docker restarts the container, which loads it. */
+export const RESTART_EXIT_CODE = 75;
+
 export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<number> {
   const log = getLogger("factory");
   if (process.env.ANTHROPIC_API_KEY) {
     log.error("ANTHROPIC_API_KEY is set; the factory runs Claude only on the subscription token. Refusing to start.");
     return 2;
   }
-  const cfgs = svc.configs();
+  const githubToken = svc.githubTokens();
+  const gh = svc.github(githubToken);
+  const starting = await startingConfigs(svc, gh);
+  if (starting === null) return 2;
+  const { cfgs, dashboard, fetched } = starting;
   const db = svc.db();
   try {
     await db.migrate();
-    const githubToken = svc.githubTokens();
-    const gh = svc.github(githubToken);
     const sandboxes = svc.sandboxes();
     const hook = process.env.FACTORY_SLACK_WEBHOOK_URL ?? "";
     const boardIntakeChannel = process.env.BOARD_INTAKE_CHANNEL ?? "";
@@ -203,7 +288,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
 
     // One engine per factory: each polls its own repo and drives its own runs; they share the
     // database, GitHub App, sandboxes and notifier.
-    const engines = cfgs.map((cfg) => {
+    const engineFor = (cfg: Config): Engine<StepCtx> => {
       const triggers: Trigger[] = cfg.issueTriggers().map((t) => [t.name, t.filter.assignees, t.filter.labels]);
       const ghIntake = new GitHubIntake(gh, cfg.targetRepo, triggers);
       const intake: IntakeAdapter =
@@ -225,13 +310,18 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         threadSync,
         execute,
       };
-      log.info(`factory ${cfg.name} ${cfg.version} for ${cfg.targetRepo} (issue_assigned automations: ${triggers.map(([n, , l]) => `${n} labels [${l.join(", ")}]`).join(", ")})`);
       return new Engine<StepCtx>(ctx);
+    };
+    const engines = cfgs.map((cfg) => {
+      const engine = engineFor(cfg);
+      const automations = cfg.issueTriggers().map((t) => `${t.name} labels [${t.filter.labels.join(", ")}]`);
+      log.info(`factory ${cfg.name} ${cfg.version} for ${cfg.targetRepo} (issue_assigned automations: ${automations.join(", ")})`);
+      return engine;
     });
     const ready = new Ready();
     const server = await svc.api(db, ready);
-    const dashboard = svc.dashboard(cfgs);
     let dashboardServer: Pick<Server, "close"> | null = null;
+    let newConfigReady = false;
     try {
       if ("missing" in dashboard) log.warning(`dashboard off: missing ${dashboard.missing.join(", ")}`);
       else {
@@ -242,12 +332,30 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       }
       for (const engine of engines) await engine.recover();
       ready.set();
-      await Promise.all(engines.map((engine) => engine.loop(signal)));
+      // The engines stop when the caller stops the factory or when a new config is ready to run.
+      const stop = new AbortController();
+      const running = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+      const watch = fetched
+        ? watchDefinitions(gh, fetched.source, fetched.sha, (from) => {
+            const next = svc.configs(from);
+            next.map(engineFor);
+            deriveStart(svc, next);
+          }, running).then((ready) => {
+            if (ready) stop.abort();
+            return ready;
+          })
+        : Promise.resolve(false);
+      try {
+        await Promise.all(engines.map((engine) => engine.loop(running)));
+      } finally {
+        stop.abort();
+      }
+      newConfigReady = await watch;
     } finally {
       dashboardServer?.close();
       server.close();
     }
-    return 0;
+    return newConfigReady ? RESTART_EXIT_CODE : 0;
   } finally {
     await db.close();
   }
@@ -342,7 +450,8 @@ function isMain(): boolean {
 
 if (isMain()) {
   main(process.argv.slice(2)).then(
-    (code) => void (process.exitCode = code),
+    // Steps still running would keep the process alive, so a restart exits now; they run again after it.
+    (code) => (code === RESTART_EXIT_CODE ? process.exit(code) : void (process.exitCode = code)),
     (e) => {
       getLogger("factory").exception("factory failed", e);
       process.exitCode = 1;
