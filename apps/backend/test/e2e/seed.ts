@@ -254,6 +254,11 @@ export class Seed {
     return this.db.codeHostConnections();
   }
 
+  /** The status of every step try, oldest first. */
+  async stepStatuses(): Promise<string[]> {
+    return (await this.db.q<{ status: string }>("SELECT status FROM steps ORDER BY created_at, id")).map((r) => r.status);
+  }
+
   /** The repositories registered, oldest first. */
   registrations(): Promise<Registration[]> {
     return this.db.registrations();

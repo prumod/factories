@@ -28,7 +28,7 @@ import { serve } from "../../src/api.js";
 import { chatServices, FactoryChatAgent } from "../../src/chat.js";
 import { chatHistory } from "../../src/chat-store.js";
 import { cmdServe, type Services } from "../../src/cli.js";
-import { load } from "../../src/config.js";
+import { load, loadFolders } from "../../src/config.js";
 import type { Config } from "../../src/config.js";
 import { dashboardFromDeployment, serveDashboard } from "../../src/dashboard.js";
 import { PgDb } from "../../src/db.js";
@@ -233,6 +233,8 @@ const env = {
   FACTORY_GITHUB_WEB_URL: github.url,
   FACTORY_GITHUB_API_URL: github.url,
   FACTORY_DEFINITIONS_PATH: FACTORY_FOLDER,
+  // The registry's poll, so a spec waits seconds for a registered factory to start.
+  FACTORY_DEFINITIONS_POLL_SECONDS: "1",
   // As chat.ts chatServices sets it for the real chat: the runtime sends no telemetry.
   COPILOTKIT_TELEMETRY_DISABLED: "true",
 };
@@ -289,7 +291,8 @@ class RunsIssues extends OneRepoGitHub {
 }
 const githubApi = new RunsIssues(cfg.targetRepo);
 const svc: Services = {
-  configs: () => cfgs,
+  // The fixture factories at start (none with E2E_NO_FACTORIES: a fresh deployment); a fetched folder (a registered repository) loads for real.
+  configs: (from) => (from ? loadFolders(from.map((f) => ({ dir: f.dir, sha: f.sha }))) : process.env.E2E_NO_FACTORIES ? [] : cfgs),
   definitionSources: () => [],
   db: () => new SeededDb({ connectionString: databaseUrl }),
   githubApp: () => gitHubAppFromDir(signingAppDir, request.defaults({ baseUrl: github.url })),

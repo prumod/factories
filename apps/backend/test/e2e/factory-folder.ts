@@ -16,9 +16,15 @@ function filesOf(dir: string, prefix = ""): Record<string, string> {
   );
 }
 
-/** A valid factory folder (this repo's fixture definition). */
-export function validFactoryFolder(): Record<string, string> {
-  return Object.fromEntries(Object.entries(filesOf(join(repoRoot(), "definitions", "factory-test"))).map(([path, text]) => [`${FACTORY_FOLDER}/${path}`, text]));
+/**
+ * A valid factory folder (this repo's fixture definition). `name` is the factory's `name`; `chat` makes it the
+ * factory that writes the dashboard chat's prompt.
+ */
+export function validFactoryFolder({ name = "factory-test", chat = false }: { name?: string; chat?: boolean } = {}): Record<string, string> {
+  const files = Object.fromEntries(Object.entries(filesOf(join(repoRoot(), "definitions", "factory-test"))).map(([path, text]) => [`${FACTORY_FOLDER}/${path}`, text]));
+  const yaml = `${FACTORY_FOLDER}/factory.yaml`;
+  files[yaml] = `${files[yaml]!.replace(/^name: .*$/m, `name: ${name}`).trimEnd()}${chat ? "\nchat: true" : ""}\n`;
+  return files;
 }
 
 /** The same folder with a `factory.yaml` that fails validation; its first reason is `INVALID_FIRST_REASON`. */

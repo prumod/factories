@@ -38,10 +38,10 @@ Instead of the definitions in the image, the factory can load them from a GitHub
 
 | Variable | Meaning |
 |---|---|
-| `FACTORY_DEFINITIONS_REPO` | `owner/name` of the definitions repo, or a comma-separated list of them (`owner/one,owner/two`), one factory repo each. The branch, subfolder and interval below apply to every repo. Unset: the factory loads the definitions in the image, as before. |
+| `FACTORY_DEFINITIONS_REPO` | `owner/name` of the definitions repo, or a comma-separated list of them (`owner/one,owner/two`), one factory repo each. The branch, subfolder and interval below apply to every repo. It pins the list and ignores the registry (see "Registering a repository"). Unset: the factory loads the definitions in the image, as before, and runs the repositories the owner registered. |
 | `FACTORY_DEFINITIONS_BRANCH` | Branch to follow. Default `main`. |
 | `FACTORY_DEFINITIONS_PATH` | Optional subfolder of the repo that holds the definitions (one factory when it holds `factory.yaml` itself; otherwise one subdirectory per factory, as `definitions/`). Default: the repo root; `deploy/docker-compose.yml` sets `.prumod-factory` when `deploy/.env` does not set it. |
-| `FACTORY_DEFINITIONS_POLL_SECONDS` | How often the factory checks the branch. Default 60. |
+| `FACTORY_DEFINITIONS_POLL_SECONDS` | How often the factory checks the branch, or, with the registry in use, the registered repositories. Default 60. |
 
 Whoever can push to a definitions repo can run code in the factory process, because templates are compiled and run in-process. Grant push access to that repo accordingly.
 
@@ -234,16 +234,23 @@ steps 1 and 2.
 
 The owner (the allowed login) registers a repository from the dashboard. In the sidebar, point at the "Factories" heading and click the **+** button at its right (it is always shown on touch screens and when it has keyboard focus). The dialog lists the repositories that the stored Code host connections let the factory see. It reads them from GitHub each time it opens. A repository that is already registered is greyed out and marked "registered". Choosing one registers it: the factory records the repository and its connection in the database, and writes nothing to the repository. If GitHub cannot list the repositories, the dialog shows the error and the rest of the dashboard keeps working.
 
-The sidebar lists each registered repository with the state of its factory folder on its default branch. The folder is the one `FACTORY_DEFINITIONS_PATH` names (`deploy/docker-compose.yml` defaults it to `.prumod-factory`); without it the registry is off and its routes answer 404. The factory reads it from GitHub when the dashboard loads and after each registration. Reloading the dashboard after a push shows the new state.
+The sidebar lists each registered repository with the state of its factory folder on its default branch. The folder is the one `FACTORY_DEFINITIONS_PATH` names (`deploy/docker-compose.yml` defaults it to `.prumod-factory`); without it the registry is off and its routes answer 404. With `FACTORY_DEFINITIONS_REPO` set, the registry is ignored: the pinned list runs, and the registry's routes answer 404.
+
+**The registry poller.** Every `FACTORY_DEFINITIONS_POLL_SECONDS`, and once right after each registration, the factory reads the registrations, oldest first, and fetches and validates each default branch's folder with the same fetcher and checks as a definitions repo. A valid folder starts that factory's engine inside the running process, with the token of the connection that holds the repository. No other factory stops or restarts, and no step in progress is interrupted. A repository that shows "no configuration" and then gains a valid folder starts at the next poll, with no click. The dashboard's factory list and the chat's settings follow the factories that run, with no page reload (the sidebar asks every 3 seconds).
+
+The factory may start with nothing registered, and with no definition in the image: it then runs only the dashboard, with an empty "Factories" list and the **+** button, and the chat is off until the first factory starts. (Without the registry, an image with no definition still refuses to start.)
+
+A new factory is refused, and its repository shows "invalid configuration" naming the clash, when its `name` equals a running factory's name, or when it sets `chat: true` while a running factory already does (and when the several factories would leave the chat's factory undecided). The factory already running keeps its name and chat role. Registration order decides: the image's definitions first, then registrations oldest first. A running registered factory keeps today's restart rule: a changed definition that validates restarts the process (exit code 75) on the new commit; a later broken push is rejected and the last good configuration keeps running; after a restart a broken latest commit starts the last good commit the factory recorded. Nothing stops a factory whose registration is deleted from the database until the process restarts.
 
 | Sidebar | Meaning |
 |---|---|
+| checking | The factory has not looked at the repository yet (a registration made by hand in the database). |
 | no configuration | The default branch has no `factory.yaml` in the factory folder. |
-| invalid configuration | The folder fails validation (same checks as `scripts/validate.sh`). The first problem is shown under it. |
-| valid configuration | The folder passes validation. This release does not start the factory yet. |
-| unreachable | GitHub could not be asked (the repository is gone from the App's access, or GitHub failed). The reason is shown under it. |
+| invalid configuration | The folder fails validation (same checks as `scripts/validate.sh`), loads badly, or clashes with a running factory's name or `chat: true`. The first problem is shown under it. |
+| running | The factory runs in the process. |
+| unreachable | GitHub could not be asked (the repository is gone from the App's access, or GitHub failed). The reason is shown under it. Other factories are not affected. |
 
-Registering needs a Code host connection. Without one the picker is empty: see "The `installation-id` file and Code host connections" above. Validating a folder compiles its templates inside the factory process, so register only repositories you trust. Another login cannot sign in, so every registry route answers 401 without the owner's session. Nothing removes a registration yet: delete its row from the `registrations` table by hand.
+Registering needs a Code host connection. Without one the picker is empty: see "The `installation-id` file and Code host connections" above. Validating a folder compiles its templates inside the factory process, so register only repositories you trust. Another login cannot sign in, so every registry route answers 401 without the owner's session. A registered repository's templates run with the factory's secrets once its factory starts. Nothing removes a registration yet: delete its row from the `registrations` table by hand.
 
 The `init` service generates the session cookie's signing secret (`dashboard-session-secret` in the secrets
 volume). Sessions last 7 days or until sign-out. To end every session at once, delete that file from the

@@ -376,10 +376,10 @@ export function redactAll(settings: Pick<RunViewSettings, "factories">): (text: 
  * every policy, and its roles keep their names.
  */
 export function disclosureOf(settings: Pick<RunViewSettings, "factories">): (factory: string) => Omit<Disclosure, "toolCalls"> {
-  const factories = new Map(settings.factories.map((f) => [f.name, f]));
   const unknown = { redact: redactAll(settings), agentName: (role: string) => role };
   return (name) => {
-    const factory = factories.get(name);
+    // Read live: a factory that starts while the process runs joins settings.factories.
+    const factory = settings.factories.find((f) => f.name === name);
     if (!factory) return unknown;
     return {
       redact: (text) => factory.redactor.text(text),

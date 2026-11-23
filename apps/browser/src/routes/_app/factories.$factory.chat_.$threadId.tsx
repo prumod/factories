@@ -11,6 +11,7 @@ import { RunStateBadge } from "@/components/run-state";
 import { RunThreadGate } from "@/components/run-thread-gate";
 import { RunThreadPromptCard } from "@/components/run-thread-prompt";
 import { api, NotFound } from "@/lib/api";
+import { useFactoryList } from "@/lib/factories";
 import { startTime } from "@/lib/format";
 import { runPage } from "@/lib/paths";
 
@@ -72,7 +73,7 @@ function RunThreadPage() {
   const { factory, threadId } = Route.useParams();
   const { data: thread, error } = useQuery({ queryKey: ["thread", factory, threadId], queryFn: () => api.thread(factory, threadId), refetchInterval: 5_000 });
   const [eventsOnly, setEventsOnly] = useState(false);
-  const { factories } = Route.useRouteContext();
+  const { factories } = useFactoryList();
   const renderMilestones = useCallback((milestones: readonly RunMilestone[]) => <Dividers milestones={milestones} />, []);
   return (
     <div className="flex h-full flex-col">

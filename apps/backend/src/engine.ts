@@ -128,11 +128,10 @@ export type RunActions = Pick<Engine, "answerRun" | "approveRun" | "requestChang
  * alone may move it. A run of no loaded factory is refused as missing.
  */
 export function routeRunActions<C extends Ctx>(engines: readonly Engine<C>[]): RunActions {
-  const byName = new Map(engines.map((e) => [e.ctx.cfg.name, e]));
-  const db = engines[0]?.ctx.db;
+  // Read live: `engines` grows when a factory starts while the process runs.
   async function engineOf(runId: string): Promise<Engine<C>> {
-    const run = db && (await db.getRun(runId));
-    const engine = run && byName.get(run.factory);
+    const run = engines[0] && (await engines[0].ctx.db.getRun(runId));
+    const engine = run && engines.find((e) => e.ctx.cfg.name === run.factory);
     if (!engine) throw new RunActionError("not_found", `no run ${runId}`);
     return engine;
   }

@@ -24,11 +24,12 @@ export interface FactoryList {
 }
 
 /**
- * What a registered repository's factory folder, read from its default branch, is:
- * `no_configuration` when `factory.yaml` is missing, `invalid_configuration` when the folder fails validation
- * (`reason` is the first problem), `valid_configuration` when it passes, and `unreachable` when GitHub could not be asked.
+ * What a registered repository is: `pending` until the factory has looked at it, `no_configuration` when its default
+ * branch's `factory.yaml` is missing, `invalid_configuration` when the folder fails validation or clashes with a running
+ * factory's name or chat role (`reason` is the first problem), `running` when its factory runs in the process, and
+ * `unreachable` when GitHub could not be asked.
  */
-export type RegistrationStatus = "no_configuration" | "invalid_configuration" | "valid_configuration" | "unreachable";
+export type RegistrationStatus = "pending" | "no_configuration" | "invalid_configuration" | "running" | "unreachable";
 
 /** One registered repository (`owner/name`) and its status; `reason` is set for `invalid_configuration` and `unreachable`. */
 export interface RegisteredRepository {

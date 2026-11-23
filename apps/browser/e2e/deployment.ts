@@ -40,7 +40,7 @@ export class Deployment {
   }
 
   /** Start the factory's real `serve` command; resolves when the dashboard answers. */
-  async start({ installationFile = true, accountLookup = "ok" }: { installationFile?: boolean; accountLookup?: "ok" | "fail" } = {}): Promise<void> {
+  async start({ installationFile = true, accountLookup = "ok", factories = true }: { installationFile?: boolean; accountLookup?: "ok" | "fail"; factories?: boolean } = {}): Promise<void> {
     const port = await freePort();
     this.url = `http://127.0.0.1:${port}`;
     const { E2E_INSTALLATION_ID: _file, ...env } = SERVER_ENV;
@@ -56,6 +56,7 @@ export class Deployment {
         FACTORY_TEST_DATABASE_URL: this.databaseUrl,
         E2E_ACCOUNT_LOOKUP: accountLookup,
         ...(installationFile && { E2E_INSTALLATION_ID: String(INSTALLATION_ID) }),
+        ...(!factories && { E2E_NO_FACTORIES: "1" }),
       },
     });
     this.server = server;
@@ -70,6 +71,16 @@ export class Deployment {
         { timeout: 30_000 },
       )
       .toBe(200);
+  }
+
+  /** Whether the factory's process is still the one that started: a restart would have ended it. */
+  alive(): boolean {
+    return this.server !== null && this.server.exitCode === null && this.server.signalCode === null;
+  }
+
+  /** The factory process's exit code, or null while it runs. */
+  exitCode(): number | null {
+    return this.server?.exitCode ?? null;
   }
 
   async stop(): Promise<void> {

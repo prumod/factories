@@ -257,7 +257,7 @@ function gradeEntry(entry: StakeGradeEntry, redact: (text: string) => string): S
 export interface DashboardServices {
   db: DashboardDb;
   actions: RunActions;
-  /** The chat's backend; without it the chat's routes answer 404. */
+  /** The chat's backend; without it the chat's routes answer 404. Read on every request: the process replaces it when a factory starts (cli.ts). */
   chat?: ChatServices;
   /** The owner's registry of repositories; without it the registry's routes answer 404. */
   registry?: Registry;
@@ -303,7 +303,8 @@ function recentTry(step: StepOfRun, redact: (text: string) => string): AgentRece
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
-export function createDashboardApp(settings: DashboardSettings, { db, actions, chat, registry }: DashboardServices): Hono {
+export function createDashboardApp(settings: DashboardSettings, services: DashboardServices): Hono {
+  const { db, actions, registry } = services;
   const app = new Hono({ strict: true });
   app.use("*", async (c, next) => {
     await next();
@@ -338,9 +339,8 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
   const views = runViews(settings, db);
   const disclosure = disclosureOf(settings);
   const threads = runThreads(settings, db);
-  const factories = new Map(settings.factories.map((f) => [f.name, f]));
-  /** The factory a /factories/:factory/... request names, or null. */
-  const factoryOf = (c: Context) => factories.get(c.req.param("factory") ?? "") ?? null;
+  /** The factory a /factories/:factory/... request names, or null. Read live: a factory that starts while the process runs joins settings.factories. */
+  const factoryOf = (c: Context) => settings.factories.find((f) => f.name === c.req.param("factory")) ?? null;
   const noFactory = (c: Context) => c.json({ error: "no such factory" }, 404);
   const F = `${DASHBOARD_API}/factories/:factory`;
 
@@ -537,14 +537,19 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
     });
   }
 
-  // The chat: its history and its AG-UI agent endpoint (chat-routes.ts), behind the same sign-in.
-  if (chat) {
-    const runThread = async (id: string) => {
-      const thread = await db.runThreadById(id);
-      return thread && { factory: thread.run.factory, state: thread.run.state };
-    };
-    app.route("/", chatRoutes(CHAT_API, chat, { user: session, runThread, origin: settings.publicUrl }));
-  }
+  // The chat: its history and its AG-UI agent endpoint (chat-routes.ts), behind the same sign-in. The routes
+  // follow services.chat: the process builds a new chat when a factory starts, and a request meets the current one.
+  const runThread = async (id: string) => {
+    const thread = await db.runThreadById(id);
+    return thread && { factory: thread.run.factory, state: thread.run.state };
+  };
+  let mounted: { chat: ChatServices; routes: { fetch(request: Request): Response | Promise<Response> } } | undefined;
+  app.use(`${CHAT_API}/*`, async (c, next) => {
+    const chat = services.chat;
+    if (!chat) return next();
+    if (mounted?.chat !== chat) mounted = { chat, routes: chatRoutes(CHAT_API, chat, { user: session, runThread, origin: settings.publicUrl }) };
+    return mounted.routes.fetch(c.req.raw);
+  });
 
   app.get(`${F}/threads`, async (c) => {
     if (!(await session(c))) return unauthorized(c);

@@ -45,6 +45,14 @@ export class NoFilesError extends DefinitionsError {
 export const DEFAULT_BRANCH = "main";
 export const DEFAULT_POLL_SECONDS = 60;
 
+/** How often a definitions repo, and the registry, are checked: FACTORY_DEFINITIONS_POLL_SECONDS, default a minute. */
+export function pollSecondsFromEnv(env: Record<string, string | undefined>): number {
+  const raw = env.FACTORY_DEFINITIONS_POLL_SECONDS?.trim();
+  const pollSeconds = raw ? Number(raw) : DEFAULT_POLL_SECONDS;
+  if (!Number.isInteger(pollSeconds) || pollSeconds <= 0) throw new DefinitionsError(`FACTORY_DEFINITIONS_POLL_SECONDS must be a positive integer, not ${JSON.stringify(raw)}`);
+  return pollSeconds;
+}
+
 /**
  * The definitions repos from the deployment's environment: FACTORY_DEFINITIONS_REPO is one `owner/name` or a
  * comma-separated list of them, and _BRANCH, _PATH and _POLL_SECONDS apply to every repo. An empty list
@@ -62,9 +70,7 @@ export function definitionSourcesFromEnv(env: Record<string, string | undefined>
   if (duplicate) throw new DefinitionsError(`FACTORY_DEFINITIONS_REPO lists ${duplicate} twice`);
   const path = (env.FACTORY_DEFINITIONS_PATH ?? "").trim().replace(/^\/+|\/+$/g, "");
   if (path.split("/").some((part) => part === "..")) throw new DefinitionsError(`FACTORY_DEFINITIONS_PATH must stay inside the repo: ${JSON.stringify(path)}`);
-  const raw = env.FACTORY_DEFINITIONS_POLL_SECONDS?.trim();
-  const pollSeconds = raw ? Number(raw) : DEFAULT_POLL_SECONDS;
-  if (!Number.isInteger(pollSeconds) || pollSeconds <= 0) throw new DefinitionsError(`FACTORY_DEFINITIONS_POLL_SECONDS must be a positive integer, not ${JSON.stringify(raw)}`);
+  const pollSeconds = pollSecondsFromEnv(env);
   const branch = env.FACTORY_DEFINITIONS_BRANCH?.trim() || DEFAULT_BRANCH;
   if (!/^[\w/.-]+$/.test(branch) || branch.includes("..")) throw new DefinitionsError(`FACTORY_DEFINITIONS_BRANCH must be a branch name, not ${JSON.stringify(branch)}`);
   return repos.map((repo) => ({ repo, branch, path, pollSeconds, dataDir }));

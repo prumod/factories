@@ -78,7 +78,7 @@ test.describe("registering a repository", () => {
     expect(registrations).toEqual([
       { repo: "acme/api", status: "no_configuration", reason: null },
       { repo: "acme/web", status: "invalid_configuration", reason: INVALID_FIRST_REASON },
-      { repo: "acme/docs", status: "valid_configuration", reason: null },
+      { repo: "acme/docs", status: "running", reason: null },
       { repo: "acme/site", status: "no_configuration", reason: null },
     ]);
     expect(deployment.repositoryWrites()).toEqual([]);
