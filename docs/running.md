@@ -267,27 +267,42 @@ its `chat session init` lines name each session's tools and MCP server status. T
 
 ### Expose the dashboard: Cloudflare Tunnel and Access
 
-**Declarative alternative (Alchemy v2).** `deploy/cloudflare/alchemy.run.ts` creates the tunnel (remotely
-managed ingress), the proxied DNS record, the One-time PIN provider, the `factory operator` policy and the
-Access application for production (`127.0.0.1:8780`) and, if set, staging (`127.0.0.1:8782`). It replaces
-steps 2 to 6 below and the `config.yml` of step 4. It also creates the routing labels on the target repos
-(`factory:Prumod`, `factory:Cairn`, and their `@staging` forms when staging is set), so the `gh label create`
-commands in "Setup" and "Staging" are not needed; it reads them from each automation's trigger `filter` (`repos` and `labels`) in `definitions/`, so a new
-factory needs no change there. The GitHub login Alchemy finds (`gh auth`, or `GITHUB_TOKEN`) needs `repo` scope. Alchemy keeps its state in a Cloudflare Worker
-(`Cloudflare.state()`); all of it fits the Cloudflare free plan.
+**Declarative alternative (Alchemy v2).** `deploy/cloudflare/alchemy.run.ts` manages, for production
+(`127.0.0.1:8780`) and, if set, staging (`127.0.0.1:8782`): one tunnel of its own (`factory-dashboard`, remotely
+managed ingress), the proxied DNS records, the `factory operator` Access policy, one Access application that
+covers every dashboard hostname, and the routing labels on the target repos (read from each automation's
+trigger `filter` in `definitions/`, so a new factory needs no change; the `gh label create` commands in "Setup"
+and "Staging" are then not needed). It replaces steps 2 to 6 below. Its state lives in a Cloudflare Worker
+(`factory-state`, Alchemy's `Cloudflare.state()`); all of it fits the Cloudflare free plan.
+
+Sign in once with all OAuth scopes (the default scopes cannot manage tunnels, Access or DNS). In a terminal
+(Alchemy refuses interactive prompts under an agent): `cd deploy/cloudflare && bun install &&
+bunx alchemy profile edit --reconfigure Cloudflare`, choose **All Scopes**, approve the printed URL. Then:
 
 ```sh
-cd deploy/cloudflare && bun install
+cd deploy/cloudflare
 export CLOUDFLARE_ZONE=example.com FACTORY_OPERATOR_EMAIL=you@example.com \
   FACTORY_HOSTNAME=factory.example.com FACTORY_STAGING_HOSTNAME=factory-staging.example.com  # staging optional
-bun run plan      # review
-bun run deploy    # prints tunnelToken
+export GITHUB_TOKEN="$(gh auth token)"      # `repo` scope: for the labels
+bunx alchemy plan   --stage prod --adopt    # review
+bunx alchemy deploy --stage prod --adopt    # --adopt takes over an existing policy, Access app or DNS record
 ```
 
-Then run the connector on the host with the token instead of step 7's config file:
-`sudo cloudflared service install <token>` (one tunnel carries production and staging). The first deploy asks you to configure Cloudflare credentials (`alchemy configure`). The
-manual steps below stay valid if you do not use Alchemy. Why the dashboard is not moved onto Workers:
-issue #103.
+`--adopt` makes a hand-made setup (steps 2 to 6) the stack's own instead of failing on it. DNS is the switch that
+moves traffic, so the stack changes a hostname's record only when its id is in `FACTORY_DNS_CUTOVER`.
+Move one hostname at a time, after the new tunnel's connector runs:
+
+1. Deploy without `FACTORY_DNS_CUTOVER` (creates the tunnel, adopts Access, creates the labels).
+2. Run the connector as a second service next to any existing one: put the tunnel's token (Cloudflare dashboard →
+   Zero Trust → Networks → Connectors, or `GET /accounts/<id>/cfd_tunnel/<id>/token`) in `/etc/cloudflared/factory-token`
+   (mode 0600), and run `cloudflared --no-autoupdate tunnel run --token-file /etc/cloudflared/factory-token` as a
+   systemd unit (copy `/etc/systemd/system/cloudflared.service`).
+3. Deploy with `FACTORY_DNS_CUTOVER=Staging`, open the staging dashboard, then with `FACTORY_DNS_CUTOVER=Staging,Prod`
+   and open production. `Prod` and `Staging` are the ids in `environments` of `alchemy.run.ts`.
+4. If the hostnames were on another tunnel (for example one shared with ssh), delete their ingress rules there.
+   Rollback before that step: point the DNS record back at the old tunnel.
+
+The manual steps below stay valid if you do not use Alchemy. Why the dashboard is not moved onto Workers: issue #103.
 
 A [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/)
 carries one public hostname to the dashboard's port, `127.0.0.1:8780`, and to nothing else.

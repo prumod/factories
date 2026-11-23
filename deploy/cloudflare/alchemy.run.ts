@@ -14,13 +14,15 @@ import { parse } from "yaml";
  * The dashboard's Cloudflare edge, declared once: one Tunnel carries each public hostname to its
  * factory's dashboard port on the host (and to nothing else), a proxied CNAME points the hostname at
  * the tunnel, and Access lets only the operator's email through. The factory itself (Postgres,
- * OpenSandbox, the engine) stays on the host. It also declares each factory's GitHub routing labels: see docs/running.md "Expose the dashboard" and issue #103.
+ * OpenSandbox, the engine) stays on the host. It also declares each factory's GitHub routing labels: see
+ * docs/running.md "Expose the dashboard" and issue #103.
  *
  * Environment (read at deploy time):
  *   CLOUDFLARE_ZONE        the zone, for example example.com
  *   FACTORY_OPERATOR_EMAIL the one email Access lets in
  *   FACTORY_HOSTNAME       production dashboard hostname, for example factory.example.com
  *   FACTORY_STAGING_HOSTNAME  optional staging hostname
+ *   FACTORY_DNS_CUTOVER    ids (Prod, Staging) whose DNS record this deploy points at the tunnel; default none
  */
 /**
  * Each factory's routing labels, read from the definitions (the only place that names an organization:
@@ -59,20 +61,21 @@ export default Alchemy.Stack(
   "factory-cloudflare",
   {
     providers: Layer.mergeAll(Cloudflare.providers(), GitHub.providers()),
-    state: Cloudflare.state(),
+    state: Cloudflare.state({ workerName: "factory-state" }),
   },
   Effect.gen(function* () {
     const zoneName = yield* Config.String("CLOUDFLARE_ZONE");
     const operator = yield* Config.String("FACTORY_OPERATOR_EMAIL");
     const zone = Cloudflare.Zone.Zone.lookup({ name: zoneName });
 
-    // One policy: Access denies everyone no Allow policy matches.
+    // The operator policy and Access application already exist when this stack is first deployed
+    // (made by hand, docs/running.md): `adopt` takes them over instead of creating duplicates.
     const policy = yield* Cloudflare.Access.Policy("FactoryOperator", {
       name: "factory operator",
       decision: "allow",
       include: [{ email: operator }],
+      adopt: true,
     });
-    const pin = yield* Cloudflare.Access.IdentityProvider("Pin", { type: "onetimepin" });
 
     const dashboards: { id: string; host: string; port: number }[] = [];
     for (const env of environments) {
@@ -80,19 +83,23 @@ export default Alchemy.Stack(
       if (hostname._tag === "Some") dashboards.push({ id: env.id, host: hostname.value, port: env.port });
     }
 
-    // Access first, so a hostname is never reachable without it.
-    for (const d of dashboards) {
-      yield* Cloudflare.Access.Application(`${d.id}Dashboard`, {
-        type: "self_hosted",
-        domain: d.host,
-        sessionDuration: "24h",
-        allowedIdps: [pin.identityProviderId],
-        policies: [policy],
-      });
-    }
+    // One Access application covers every dashboard hostname. Access comes before the tunnel and DNS,
+    // so a hostname is never reachable without it. No `allowedIdps`: it keeps whatever login methods
+    // the Zero Trust organization has.
+    yield* Cloudflare.Access.Application("Dashboard", {
+      type: "self_hosted",
+      name: "factory",
+      domain: dashboards[0]!.host,
+      destinations: dashboards.map((d) => ({ type: "public" as const, uri: d.host })),
+      sessionDuration: "24h",
+      policies: [policy],
+      adopt: true,
+    });
 
-    // One tunnel for the host (cloudflared allows one service per host): one rule per dashboard port.
+    // A tunnel of its own for the factory: it never touches the shared tunnel that carries ssh, rdp
+    // and other hosts. One rule per dashboard port; run its connector as a second cloudflared service.
     const tunnel = yield* Cloudflare.Tunnel.Tunnel("FactoryTunnel", {
+      name: "factory-dashboard",
       configSrc: "cloudflare",
       ingress: [
         ...dashboards.map((d) => ({ hostname: d.host, service: `http://127.0.0.1:${d.port}` })),
@@ -100,7 +107,12 @@ export default Alchemy.Stack(
       ],
     });
 
-    for (const d of dashboards) {
+    // DNS points a hostname at a tunnel, so it is the switch that moves traffic. A hostname that
+    // already has a record (the cutover) is moved only when listed in FACTORY_DNS_CUTOVER, for example
+    // "Staging" first and then "Staging,Prod", after the new tunnel's connector is running. Deploy with
+    // `--adopt` to take over a record that already exists.
+    const cutover = (yield* Config.String("FACTORY_DNS_CUTOVER").pipe(Config.withDefault(""))).split(",");
+    for (const d of dashboards.filter((d) => cutover.includes(d.id))) {
       yield* Cloudflare.DNS.Record(`${d.id}Dns`, {
         zoneId: zone.zoneId,
         name: d.host,
