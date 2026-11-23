@@ -145,6 +145,8 @@ test("the Definition file endpoint serves only files the definition lists, and n
 });
 
 test("the Definition screen shows every file redacted and no secret", async ({ page }) => {
+  // One full page load per file: on a loaded CI runner the default 30 s test budget runs out first.
+  test.setTimeout(120_000);
   await signInOn(page, "/factories/e2e-factory/definition", "Definition");
 
   const files = (JSON.parse(await body(page, "/api/dashboard/factories/e2e-factory/definition")) as { files: { path: string }[] }).files.map((f) => f.path);
