@@ -170,9 +170,16 @@ export const processIo: Io = {
  */
 async function startingConfigs(svc: Services, gh: GitHubApi): Promise<{ cfgs: Config[]; fetched: { source: DefinitionSource; sha: string } | null } | null> {
   const log = getLogger("factory");
+  let source: DefinitionSource | null;
   try {
-    const source = svc.definitionSource();
-    if (source === null) return { cfgs: svc.configs(), fetched: null };
+    source = svc.definitionSource();
+  } catch (e) {
+    log.error(`cannot start: ${e instanceof Error ? e.message : String(e)}. Refusing to start.`);
+    return null;
+  }
+  // No definitions repo: the folder in the image loads as before, and its errors propagate as they always did.
+  if (source === null) return { cfgs: svc.configs(), fetched: null };
+  try {
     let from = currentFetched(source);
     const firstBoot = from === null;
     if (from === null) {

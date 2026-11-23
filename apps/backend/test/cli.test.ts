@@ -1,6 +1,6 @@
 /** The command line (src/cli.ts): argument handling and the wiring of `serve`, with fakes for every outside service. */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormatsModule, { type FormatsPlugin } from "ajv-formats";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -12,6 +12,7 @@ import { chatServices, FactoryChatAgent } from "../src/chat.js";
 import type { ChatServices } from "../src/chat-routes.js";
 import type { DashboardServices, DashboardSettings } from "../src/dashboard.js";
 import { GitHubError } from "../src/adapters/github.js";
+import { definitionFolder } from "../src/definition-source.js";
 import { cmdRunRecord, cmdSandboxExec, cmdServe, main, parseArgs, shellJoin, shellQuote, UsageError, type Io, type Services } from "../src/cli.js";
 import { FakeGitHub, LocalSandboxes, MemDb, tmp, walkFiles } from "./fakes.js";
 import { ROOT, DEF, DEFINITIONS } from "./helpers.js";
@@ -581,6 +582,9 @@ describe("serve", () => {
 
       const changed = () => ({ ...definitionsRepoFiles(), "factory-test/NOTE.md": "a new config" });
 
+      /** The names in the running source's folder of fetched commits. */
+      const fetchedFolders = (svc: Services) => readdirSync(dirname(definitionFolder(svc.definitionSource()!, "0".repeat(40)))).sort();
+
       test("a valid push makes serve return the restart code, and the next start runs the new config", async () => {
         const { svc, gh } = await booted();
         const pushed = gh.pushDefinitions(REPO, "main", changed());
@@ -691,7 +695,7 @@ describe("serve", () => {
       });
 
       test("a download that fails partway leaves no folder behind and is retried", async () => {
-        const { svc, gh, dataDir } = await booted();
+        const { svc, gh } = await booted();
         const pushed = gh.pushDefinitions(REPO, "main", changed());
         const json = gh.json.bind(gh);
         let blobs = 0;
@@ -702,13 +706,13 @@ describe("serve", () => {
         const { code, log } = await serveToExit(svc);
         expect(code).toBe(RESTART);
         expect(log).toContain("HTTP 502");
-        expect(readdirSync(join(dataDir, "definitions")).filter((n) => n.endsWith(".partial"))).toEqual([]);
+        expect(fetchedFolders(svc).filter((n) => n.endsWith(".partial"))).toEqual([]);
         expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${pushed}`);
       });
 
       test("old fetched folders are pruned: the latest and the previous one stay", async () => {
-        const { svc, gh, dataDir, firstSha } = await booted();
-        const folders = () => readdirSync(join(dataDir, "definitions")).filter((n) => n !== "current.json").sort();
+        const { svc, gh, firstSha } = await booted();
+        const folders = () => fetchedFolders(svc);
         const second = gh.pushDefinitions(REPO, "main", { ...definitionsRepoFiles(), "factory-test/NOTE.md": "second" });
         expect((await serveToExit(svc)).code).toBe(RESTART);
         expect(folders()).toEqual([firstSha, second].sort());
@@ -721,6 +725,33 @@ describe("serve", () => {
         await serveUntil(svc, () => expect(polls(gh)).toBeGreaterThanOrEqual(before + 2));
         expect(folders()).toEqual([second, third].sort());
         expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${third}`);
+      });
+
+      test("the folders of a definitions source no longer in use are pruned", async () => {
+        const { svc, gh, firstSha } = await booted();
+        const oldFolder = definitionFolder(svc.definitionSource()!, firstSha);
+        expect(existsSync(oldFolder)).toBe(true);
+        const was = svc.definitionSource;
+        svc.definitionSource = () => ({ ...was()!, repo: "acme/other" });
+        gh.pushDefinitions("acme/other", "main", definitionsRepoFiles());
+        await nextStart(svc);
+        gh.pushDefinitions("acme/other", "main", changed());
+        expect((await serveToExit(svc)).code).toBe(RESTART);
+        expect(existsSync(oldFolder)).toBe(false);
+      });
+
+      test("a folder that cannot be pruned does not stop the restart", async () => {
+        const { svc, gh, dataDir } = await booted();
+        const stuck = join(dataDir, "definitions", "0123456789abcdef");
+        mkdirSync(join(stuck, "locked"), { recursive: true });
+        chmodSync(stuck, 0o555);
+        try {
+          const pushed = gh.pushDefinitions(REPO, "main", changed());
+          expect((await serveToExit(svc)).code).toBe(RESTART);
+          expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${pushed}`);
+        } finally {
+          chmodSync(stuck, 0o755);
+        }
       });
     });
   });

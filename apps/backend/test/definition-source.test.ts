@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { GitHub } from "../src/adapters/github.js";
-import { currentFetched, definitionSourceFromEnv, DefinitionsError, fetchDefinitions, recordCurrent, type DefinitionSource } from "../src/definition-source.js";
+import { currentFetched, definitionFolder, definitionSourceFromEnv, DefinitionsError, fetchDefinitions, recordCurrent, type DefinitionSource } from "../src/definition-source.js";
 import { tmp } from "./fakes.js";
 import { HttpFake, json } from "./httpfake.js";
 
@@ -85,7 +85,7 @@ describe("fetching definitions through the real GitHub client", () => {
   test("downloads a recursive tree's blobs into a folder named by the commit, under the subfolder", async () => {
     serveCommit();
     const got = await fetchDefinitions(client(), source({ path: "config" }), null);
-    expect(got).toEqual({ dir: join(dataDir, "definitions", COMMIT), sha: COMMIT });
+    expect(got).toEqual({ dir: definitionFolder(source({ path: "config" }), COMMIT), sha: COMMIT });
     // Base64 with line wraps decodes to the exact text; directories and submodules are not files; the subfolder is the root.
     expect(readFileSync(join(got!.dir, "acme/factory.yaml"), "utf-8")).toBe("name: acme\n");
     expect(readFileSync(join(got!.dir, "acme/agents/foreman.md"), "utf-8")).toBe(LONG_PROMPT);
@@ -121,14 +121,14 @@ describe("fetching definitions through the real GitHub client", () => {
     serveCommit();
     github.on("GET", new RegExp(`^/repos/acme/definitions/git/trees/${COMMIT}$`), (_req, res) => json(res, 200, { sha: TREE, truncated: true, tree: [] }));
     await expect(fetchDefinitions(client(), source(), null)).rejects.toThrow(/too large/);
-    expect(existsSync(join(dataDir, "definitions", COMMIT))).toBe(false);
+    expect(existsSync(definitionFolder(source(), COMMIT))).toBe(false);
   });
 
   test("a failed download leaves no folder behind", async () => {
     serveCommit();
     github.on("GET", new RegExp(`^/repos/acme/definitions/git/blobs/${BLOB_PROMPT}$`), (_req, res) => json(res, 404, { message: "Not Found" }));
     await expect(fetchDefinitions(client(), source({ path: "config" }), null)).rejects.toThrow(/HTTP 404/);
-    expect(existsSync(join(dataDir, "definitions", COMMIT))).toBe(false);
+    expect(existsSync(definitionFolder(source({ path: "config" }), COMMIT))).toBe(false);
     expect(currentFetched(source({ path: "config" }))).toBeNull();
   });
 });
@@ -144,6 +144,17 @@ describe("the recorded folder", () => {
     expect(currentFetched({ ...src, branch: "other" })).toBeNull();
     expect(currentFetched({ ...src, repo: "acme/else" })).toBeNull();
     expect(currentFetched({ ...src, path: "" })).toBeNull();
+  });
+
+  test("a fetch of another subfolder at the same commit cannot replace the folder recorded for this one", async () => {
+    serveCommit();
+    const subfolder = source({ path: "config" });
+    const accepted = (await fetchDefinitions(client(), subfolder, null))!;
+    recordCurrent(subfolder, accepted.sha);
+    await fetchDefinitions(client(), source(), null); // the same commit, the whole repo
+    expect(currentFetched(subfolder)).toEqual(accepted);
+    expect(readFileSync(join(accepted.dir, "acme/factory.yaml"), "utf-8")).toBe("name: acme\n");
+    expect(existsSync(join(accepted.dir, "README.md"))).toBe(false);
   });
 });
 
@@ -168,6 +179,8 @@ describe("the deployment's settings", () => {
     [{ FACTORY_DEFINITIONS_REPO: "acme/definitions", FACTORY_DEFINITIONS_PATH: "../up" }, /inside the repo/],
     [{ FACTORY_DEFINITIONS_REPO: "acme/definitions", FACTORY_DEFINITIONS_POLL_SECONDS: "soon" }, /POLL_SECONDS/],
     [{ FACTORY_DEFINITIONS_REPO: "acme/definitions", FACTORY_DEFINITIONS_POLL_SECONDS: "0" }, /POLL_SECONDS/],
+    [{ FACTORY_DEFINITIONS_REPO: "../.." }, /owner\/name/],
+    [{ FACTORY_DEFINITIONS_REPO: "acme/definitions", FACTORY_DEFINITIONS_BRANCH: "a#b" }, /branch name/],
   ])("%j is refused", (env, message) => {
     expect(() => definitionSourceFromEnv(env, "/data")).toThrow(message);
   });
