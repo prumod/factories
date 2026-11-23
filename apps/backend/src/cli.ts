@@ -26,7 +26,7 @@ import { NoDefinitionsError, type Config } from "./config.js";
 import type { EngineCtx, SandboxClient, StepCtx } from "./ctx.js";
 import { chatFromDeployment, chatServices } from "./chat.js";
 import type { ChatServices } from "./chat-routes.js";
-import { connectOnDemand } from "./connections.js";
+import { connectOnDemand, createConnector } from "./connections.js";
 import { dashboardFromDeployment, serveDashboard, type DashboardServices, type DashboardSettings } from "./dashboard.js";
 import { PgDb, type Db } from "./db.js";
 import { currentFetched, pruneUnusedSources, earlierFetched, errorMessage, definitionSourcesFromEnv, fetchDefinitions, pollSecondsFromEnv, recordCurrent, validationProblems, watchDefinitions, type DefinitionSource, type FetchedDefinitions } from "./definition-source.js";
@@ -420,7 +420,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         }),
       );
     try {
-      const services: DashboardServices = { db, actions: routeRunActions(engines) };
+      const services: DashboardServices = { db, actions: routeRunActions(engines), ...("missing" in dashboard ? {} : { connector: createConnector({ db, app, webUrl: dashboard.githubWebUrl }) }) };
       let poller: RegistryPoller | null = null;
       if (registryOn) {
         poller = createRegistryPoller({

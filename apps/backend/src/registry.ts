@@ -3,7 +3,7 @@
  * factory see, registering one, and what each registered repository's factory folder is.
  * Registering writes only to the database, never to the repository.
  */
-import type { RegisteredRepository, RepositoryChoice } from "@factory/api";
+import type { RegisteredRepository, RepositoryList } from "@factory/api";
 
 import type { CodeHostConnection, RegistryStore } from "./db.js";
 import { errorMessage } from "./definition-source.js";
@@ -17,8 +17,8 @@ export class ListingError extends Error {
 export type RegisterOutcome = { kind: "registered"; repo: string } | { kind: "already_registered" } | { kind: "not_visible" };
 
 export interface Registry {
-  /** Every repository the stored connections can see, read from GitHub now, each flagged when registered. Throws ListingError when GitHub cannot list one. */
-  repositories(): Promise<RepositoryChoice[]>;
+  /** Every repository the stored connections can see, read from GitHub now, each flagged when registered, and how many connections there are. Throws ListingError when GitHub cannot list one. */
+  repositories(): Promise<RepositoryList>;
   /** Register `repo` on the connection that can see it. */
   register(repo: string): Promise<RegisterOutcome>;
   /** Every registered repository, oldest first, with what the poller (registry-poller.ts) last found: `pending` until it has looked. */
@@ -53,8 +53,12 @@ export function createRegistry({ db, app, states, afterRegister }: RegistryDeps)
   return {
     async repositories() {
       const registered = (await db.registrations()).map((r) => r.repo);
-      const choices = (await visible()).flatMap(({ repos }) => repos);
-      return [...new Set(choices)].sort((a, b) => a.localeCompare(b)).map((repo) => ({ repo, registered: registered.some((r) => sameRepo(r, repo)) }));
+      const seen = await visible();
+      const choices = seen.flatMap(({ repos }) => repos);
+      return {
+        connections: seen.length,
+        repositories: [...new Set(choices)].sort((a, b) => a.localeCompare(b)).map((repo) => ({ repo, registered: registered.some((r) => sameRepo(r, repo)) })),
+      };
     },
 
     async register(repo) {

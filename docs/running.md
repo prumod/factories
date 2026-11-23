@@ -161,7 +161,7 @@ The factory takes its GitHub token from a stored Code host connection ([ADR 0001
 - **Later starts:** the factory uses the stored connection and does not read the file again. Changing or removing the file has no effect. After you move to another App or installation, update `installation_id` in the `code_host_connections` table and restart.
 - **Start without the file and with no connection:** the factory starts and imports nothing, but every GitHub call fails with `no GitHub connection` until a connection exists. With `FACTORY_DEFINITIONS_REPO` set and no fetched folder yet, it refuses to start, because it cannot fetch the definitions.
 
-`scripts/setup.sh doctor` still reports a missing `installation-id`, because the dashboard cannot connect a GitHub account yet.
+`scripts/setup.sh doctor` still reports a missing `installation-id`. The owner can now connect a GitHub account from the dashboard instead ("Connecting a GitHub account" below), so a deployment without the file is complete once an account is connected.
 
 1. Create `deploy/.env` (it is gitignored; never commit it):
 
@@ -230,6 +230,36 @@ steps 1 and 2.
    Enterprise Server).
 4. Restart: `docker compose -f deploy/docker-compose.yml up -d --build --wait`.
 
+#### Connecting a GitHub account
+
+The owner connects a GitHub account from the same dialog, so no host edit is needed to give the factory access to more repositories. With no connection, the dialog offers **Connect GitHub**; with one or more, it lists their repositories and offers **Connect another GitHub account** (factories can live under several accounts or organizations).
+
+1. **Connect GitHub** sends the owner to the App's install page on GitHub. The factory keeps a draft (who started the connect, and when it expires after 15 minutes) in its database and sends only the draft's opaque id as `state`: no login, name or other value is in the URL.
+2. On GitHub the owner chooses the account and which repositories the App may see: all of them, or a selection.
+3. GitHub sends the owner to the App's Setup URL (`<dashboard address>/auth/github-app/setup`). The factory finds the draft, then signs the owner in with GitHub again (a silent redirect when the owner has already authorized the App) and asks GitHub which installations that user can access (`GET /user/installations`). Only if the installation named in the return is among them does it store the connection. The draft is deleted either way, so a return cannot be replayed. A forged `installation_id` for an installation the signed-in user cannot access is refused and stores nothing.
+4. The dashboard opens with the dialog reopened. It then lists exactly the repositories the owner allowed, across every connected account.
+
+An expired or unknown draft, an installation GitHub does not list for the owner, and a GitHub outage while checking each show a clear message in the reopened dialog; nothing is stored. A GitHub outage while listing shows the error in the dialog without breaking the sidebar.
+
+**The owner's one-time setup of the App on GitHub** (the factory cannot do this for them). On the App's settings page:
+
+1. Under "Post installation", set the **Setup URL** to the dashboard's setup callback, `https://factory.example.com/auth/github-app/setup` (the dashboard's public address followed by `/auth/github-app/setup`). Do not tick "Redirect on update".
+2. Under "Identifying and authorizing users", **turn off "Request user authorization (OAuth) during installation"**. While it is on, GitHub ignores the Setup URL and sends the owner to the Callback URL instead.
+3. Under "Permissions", confirm **Metadata: Read-only** (GitHub adds it itself). Listing an installation's repositories and finding its account name need no more.
+4. `scripts/setup.sh github-app create` sets neither the Setup URL nor the OAuth option: do steps 1 and 2 on an App made that way too.
+
+**Live check against the real App** (manual, once per change to the connect flow, after a staging deploy: the E2E suite covers the flow against a fake and cannot show what GitHub really answers). On staging, with the App's settings from above on the staging App:
+
+- [ ] **The setup-URL redirect with `state`.** Start from **Connect GitHub**. The browser reaches `https://github.com/apps/<slug>/installations/new?state=<id>` with `state` as the only query parameter (check the address bar, and that the `<slug>` is the App's). After choosing an account, GitHub redirects to `<staging address>/auth/github-app/setup` with `installation_id`, `setup_action=install` and the same `state`. If it goes to `/auth/callback` instead, "Request user authorization during installation" is still on.
+- [ ] **The sign-in on return.** The hop through GitHub's authorize page is silent when the App is already authorized. The dialog reopens with "GitHub is connected." If GitHub shows an authorize page, accept it and check the dialog still reopens.
+- [ ] **The user's installation list.** `GET /user/installations` with the user token lists the installation just made, including one on an organization the user owns or belongs to. A connect of an installation on an account the signed-in user cannot access is refused with "GitHub does not list that installation for your account" (try the setup URL with another account's `installation_id` and a fresh `state`).
+- [ ] **The account-name lookup.** The new row in `code_host_connections` has `account_name` set to the account's login (the App's own credentials, `GET /app/installations/{id}`); a user account, an organization and, if available, an enterprise each give a name. The dialog's listing error names this account.
+- [ ] **The App's slug.** `GET /app` with the App's credentials returns the slug the install URL uses (the staging address bar above shows it).
+- [ ] **The installation's repository list.** The picker lists exactly the repositories allowed on GitHub: allow all and check all appear; change the installation to two repositories on GitHub, reopen the dialog and check only those two appear. With two accounts connected, check both accounts' repositories appear.
+- [ ] **Single use.** Press Back to the setup URL in the browser and reload it: the dashboard reopens the dialog with "expired or is unknown" and stores nothing.
+
+Record the date, the staging commit and the result of each item in the pull request.
+
 #### Registering a repository
 
 The owner (the allowed login) registers a repository from the dashboard. In the sidebar, point at the "Factories" heading and click the **+** button at its right (it is always shown on touch screens and when it has keyboard focus). The dialog lists the repositories that the stored Code host connections let the factory see. It reads them from GitHub each time it opens. A repository that is already registered is greyed out and marked "registered". Choosing one registers it: the factory records the repository and its connection in the database, and writes nothing to the repository. If GitHub cannot list the repositories, the dialog shows the error and the rest of the dashboard keeps working.
@@ -250,7 +280,7 @@ A new factory is refused, and its repository shows "invalid configuration" namin
 | running | The factory runs in the process. |
 | unreachable | GitHub could not be asked (the repository is gone from the App's access, or GitHub failed). The reason is shown under it. Other factories are not affected. |
 
-Registering needs a Code host connection. Without one the picker is empty: see "The `installation-id` file and Code host connections" above. Validating a folder compiles its templates inside the factory process, so register only repositories you trust. Another login cannot sign in, so every registry route answers 401 without the owner's session. A registered repository's templates run with the factory's secrets once its factory starts. Nothing removes a registration yet: delete its row from the `registrations` table by hand.
+Registering needs a Code host connection: connect one from the dialog ("Connecting a GitHub account" above) or import the `installation-id` file ("The `installation-id` file and Code host connections"). Validating a folder compiles its templates inside the factory process, so register only repositories you trust. Another login cannot sign in, so every registry route answers 401 without the owner's session. A registered repository's templates run with the factory's secrets once its factory starts. Nothing removes a registration yet: delete its row from the `registrations` table by hand.
 
 The `init` service generates the session cookie's signing secret (`dashboard-session-secret` in the secrets
 volume). Sessions last 7 days or until sign-out. To end every session at once, delete that file from the
@@ -506,5 +536,5 @@ production's issues and production never picks up its issues.
 - Claude receives `CLAUDE_CODE_OAUTH_TOKEN` only in the environment of the one command that runs it. `ANTHROPIC_API_KEY` is unset; the factory refuses to start if it is set.
 - Sandboxes run as uid 1000 and reach only the core hosts in their definition's `policies/egress.yaml` and their runner's `egress` hosts. Each sandbox is destroyed after its step.
 - The dashboard is reached only through the Cloudflare Tunnel to `127.0.0.1:8780`, behind Cloudflare Access that allows one email. The health check (port 8080) is never published.
-- The dashboard changes runs only through the operator actions (answer, approve, retry: `POST /api/dashboard/runs/:id/…`), which the chat calls after the operator approves them; each goes to the engine of the run's factory. Every dashboard page and API request needs a session: a cookie signed with a deployment secret, `HttpOnly`, `Secure` and `SameSite`, issued only to `FACTORY_DASHBOARD_LOGIN`. Sign-in checks the OAuth `state`, returns only to paths on the dashboard, and keeps no GitHub user token. The App's client secret and the session secret never reach the browser or the logs.
+- The dashboard changes runs only through the operator actions (answer, approve, retry: `POST /api/dashboard/runs/:id/…`), which the chat calls after the operator approves them; each goes to the engine of the run's factory. Every dashboard page and API request needs a session: a cookie signed with a deployment secret, `HttpOnly`, `Secure` and `SameSite`, issued only to `FACTORY_DASHBOARD_LOGIN`. Sign-in checks the OAuth `state`, returns only to paths on the dashboard, and keeps no GitHub user token (the connect flow uses it once, to ask GitHub which installations the user can access, and drops it). The App's client secret and the session secret never reach the browser or the logs.
 - Docker publishes each sandbox's ports (its command API among them) only on the Docker host gateway address, never on the host's other interfaces (`deploy/opensandbox-start.sh`). Other containers on the host can still reach that address.

@@ -134,7 +134,7 @@ describe("serve", () => {
       configs: () => over.cfgs ?? [load(DEF)],
       definitionSources: () => [],
       db: () => over.db as unknown as ReturnType<Services["db"]>,
-      githubApp: () => ({ fileInstallation: () => 678, tokens: () => appToken, accountName: async () => "example-org", installationRepositories: async () => [] }),
+      githubApp: () => ({ fileInstallation: () => 678, tokens: () => appToken, accountName: async () => "example-org", slug: async () => "example-app", installationRepositories: async () => [] }),
       github: (tokens) => {
         calls.github.push(tokens);
         return gh;
@@ -932,7 +932,7 @@ describe("the repository registry", () => {
       configs: over.cfgs,
       definitionSources: () => [],
       db: () => db as unknown as ReturnType<Services["db"]>,
-      githubApp: () => ({ fileInstallation: () => null, tokens: () => async () => "t", accountName: async () => "example-org", installationRepositories: async () => [] }),
+      githubApp: () => ({ slug: async () => "example-app", fileInstallation: () => null, tokens: () => async () => "t", accountName: async () => "example-org", installationRepositories: async () => [] }),
       github: () => gh,
       sandboxes: () => new LocalSandboxes(() => undefined),
       notifier: () => ({ notify: async () => undefined }),
@@ -980,7 +980,7 @@ describe("the repository registry", () => {
       configs: (from) => (from ? config.loadFolders(from.map((f) => ({ dir: f.dir, sha: f.sha }))) : [load(DEF)]),
       definitionSources: () => [{ repo: "acme/definitions", branch: "main", path: "", pollSeconds: 60, dataDir }],
       db: () => db as unknown as ReturnType<Services["db"]>,
-      githubApp: () => ({ fileInstallation: () => 678, tokens: () => async () => "t", accountName: async () => "example-org", installationRepositories: async () => [] }),
+      githubApp: () => ({ slug: async () => "example-app", fileInstallation: () => 678, tokens: () => async () => "t", accountName: async () => "example-org", installationRepositories: async () => [] }),
       github: () => gh,
       sandboxes: () => new LocalSandboxes(() => undefined),
       notifier: () => ({ notify: async () => undefined }),

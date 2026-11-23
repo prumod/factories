@@ -1,8 +1,23 @@
 /** The factory's Code host connections at start: the one-time import of the installation-id file, and each connection's token. */
-import type { CodeHostConnection, RegistryStore } from "./db.js";
+import { randomBytes } from "node:crypto";
+
+import type { CodeHostConnection, ConnectionDraft, RegistryStore } from "./db.js";
 import { errorMessage } from "./definition-source.js";
 import type { GitHubApp, TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
+
+/**
+ * The account name of `installationId`, or null when GitHub cannot tell it. A failed lookup never
+ * stops a start or a connect.
+ */
+async function lookUpAccountName(app: GitHubApp, installationId: number): Promise<string | null> {
+  try {
+    return await app.accountName(installationId);
+  } catch (e) {
+    getLogger("factory").warning(`could not look up the account of installation ${installationId}: ${errorMessage(e)}`);
+    return null;
+  }
+}
 
 /**
  * With no stored connection, stores the installation in the installation-id file as the first one.
@@ -14,13 +29,7 @@ export async function importInstallationFile(db: RegistryStore, app: GitHubApp):
   if (stored.length > 0) return stored;
   const installation_id = app.fileInstallation();
   if (installation_id === null) return [];
-  let account_name: string | null = null;
-  try {
-    account_name = await app.accountName(installation_id);
-  } catch (e) {
-    getLogger("factory").warning(`could not look up the account of installation ${installation_id}: ${errorMessage(e)}`);
-  }
-  await db.addCodeHostConnection({ kind: "github", installation_id, account_name });
+  await db.addCodeHostConnection({ kind: "github", installation_id, account_name: await lookUpAccountName(app, installation_id) });
   return db.codeHostConnections();
 }
 
@@ -51,5 +60,43 @@ export function connectOnDemand<D extends RegistryStore & { migrate(): Promise<v
     tokens: (async () => (await connect()).tokens()) satisfies TokenSource,
     db: async () => (await connect()).db,
     close: async () => void (await db?.close()),
+  };
+}
+
+/** How long the owner may take on GitHub's install page before the draft expires. */
+export const DRAFT_TTL_MS = 15 * 60_000;
+
+/** The owner's connect flow: a draft the factory keeps while the owner is on GitHub, and the connection it ends in. */
+export interface Connector {
+  /**
+   * Keeps a draft for `ownerLogin` and returns the URL of the App's install page. The only value in
+   * the URL is the draft's opaque id, as `state`. Rejects when GitHub cannot name the App.
+   */
+  start(ownerLogin: string): Promise<string>;
+  /** The draft, unless `id` is unknown or has expired. */
+  draft(id: string): Promise<ConnectionDraft | null>;
+  /** Stores the connection to `installationId` (an installation already stored keeps its row) and deletes the draft. */
+  complete(draft: ConnectionDraft, installationId: number): Promise<CodeHostConnection>;
+  /** Deletes the draft without storing anything. */
+  discard(draft: ConnectionDraft): Promise<void>;
+}
+
+export function createConnector({ db, app, webUrl, now = () => new Date() }: { db: RegistryStore; app: GitHubApp; webUrl: string; now?: () => Date }): Connector {
+  return {
+    async start(owner_login) {
+      const slug = await app.slug();
+      const id = randomBytes(24).toString("base64url");
+      await db.addConnectionDraft({ id, owner_login, expires_at: new Date(now().getTime() + DRAFT_TTL_MS) });
+      const url = new URL(`${webUrl}/apps/${encodeURIComponent(slug)}/installations/new`);
+      url.searchParams.set("state", id);
+      return url.toString();
+    },
+    draft: (id) => db.connectionDraft(id, now()),
+    async complete(draft, installation_id) {
+      const connection = await db.addCodeHostConnection({ kind: "github", installation_id, account_name: await lookUpAccountName(app, installation_id) });
+      await db.deleteConnectionDraft(draft.id);
+      return connection;
+    },
+    discard: (draft) => db.deleteConnectionDraft(draft.id),
   };
 }

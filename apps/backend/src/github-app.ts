@@ -61,6 +61,8 @@ export interface GitHubApp {
   tokens(installationId: number): TokenSource;
   /** The name of the account that holds the installation. Rejects when GitHub cannot tell it. */
   accountName(installationId: number): Promise<string>;
+  /** The App's slug, the name in the URL of its install page. Rejects when GitHub cannot tell it. */
+  slug(): Promise<string>;
   /** The repositories (`owner/name`) the installation can see, as GitHub lists them now. Rejects when GitHub cannot list them. */
   installationRepositories(installationId: number): Promise<string[]>;
 }
@@ -91,6 +93,12 @@ export function gitHubAppFromDir(dir: string = GITHUB_APP_DIR, request: typeof d
         names.push(...data.repositories.map((repository) => repository.full_name));
         if (data.repositories.length < LISTING_PAGE_SIZE) return names;
       }
+    },
+    slug: async () => {
+      const { token } = await createAppAuth({ ...identity, request })({ type: "app" });
+      const { data } = await request("GET /app", { headers: { authorization: `bearer ${token}` }, request: { signal: AbortSignal.timeout(lookupTimeoutMs) } });
+      if (!data?.slug) throw new Error("GitHub names no slug for the App");
+      return data.slug;
     },
     accountName: async (installationId) => {
       const { token } = await createAppAuth({ ...identity, request })({ type: "app" });

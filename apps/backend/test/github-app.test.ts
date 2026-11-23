@@ -154,6 +154,22 @@ describe("gitHubAppFromDir", () => {
     expect(params.headers.authorization).toMatch(/^bearer ey/);
   });
 
+  test("names the App's slug with the App's own JWT, for the URL of its install page", async () => {
+    const calls: Array<[string, Record<string, any>]> = [];
+    const request = (async (route: string, params: Record<string, any>) => {
+      calls.push([route, params]);
+      return { data: { slug: "example-app" } };
+    }) as any;
+    expect(await gitHubAppFromDir(appDir(), request).slug()).toBe("example-app");
+    expect(calls[0]![0]).toBe("GET /app");
+    expect(calls[0]![1].headers.authorization).toMatch(/^bearer ey/);
+  });
+
+  test("a slug GitHub does not name fails", async () => {
+    const request = (async () => ({ data: {} })) as any;
+    await expect(gitHubAppFromDir(appDir(), request).slug()).rejects.toThrow("no slug");
+  });
+
   test("an enterprise installation's account name is its slug", async () => {
     const request = (async () => ({ data: { account: { slug: "example-enterprise" } } })) as any;
     expect(await gitHubAppFromDir(appDir(), request).accountName(678)).toBe("example-enterprise");
