@@ -134,7 +134,7 @@ describe("serve", () => {
       configs: () => over.cfgs ?? [load(DEF)],
       definitionSources: () => [],
       db: () => over.db as unknown as ReturnType<Services["db"]>,
-      githubApp: () => ({ fileInstallation: () => 678, tokens: () => appToken, accountName: async () => "example-org", installationRepositories: async () => [] }),
+      githubApp: () => ({ fileInstallation: () => 678, tokens: () => appToken, accountName: async () => "example-org", slug: async () => "example-app", installationRepositories: async () => [] }),
       github: (tokens) => {
         calls.github.push(tokens);
         return gh;

@@ -7,7 +7,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { STATE_AGENT, type AgentProvider } from "../../src/config.js";
-import { j, PgDb, type CitedLine, type CodeHostConnection, type Registration } from "../../src/db.js";
+import { j, PgDb, type CitedLine, type CodeHostConnection, type ConnectionDraft, type Registration } from "../../src/db.js";
 import type { AttachmentKind, Grade, Phase } from "../../src/schedule.js";
 import type { StakeCheck } from "../../src/stakes.js";
 import { recordPullRequest, recordPush } from "../../src/workspace-effects.js";
@@ -257,6 +257,16 @@ export class Seed {
   /** The repositories registered, oldest first. */
   registrations(): Promise<Registration[]> {
     return this.db.registrations();
+  }
+
+  /** The connect flows in progress: a draft the factory keeps while the owner is on GitHub. */
+  drafts(): Promise<ConnectionDraft[]> {
+    return this.db.q<ConnectionDraft>("SELECT id, owner_login, expires_at FROM connection_drafts ORDER BY id");
+  }
+
+  /** A draft the owner started, expiring at `expiresAt`. */
+  async addDraft(id: string, ownerLogin: string, expiresAt: Date): Promise<void> {
+    await this.db.addConnectionDraft({ id, owner_login: ownerLogin, expires_at: expiresAt });
   }
 
   /** Unregister every repository, as the owner (by hand in the database, for now) would. */

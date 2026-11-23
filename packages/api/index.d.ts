@@ -47,6 +47,14 @@ export interface RepositoryChoice {
 /** Every repository the connected GitHub accounts let the factory see, read from GitHub now (GET /repositories). */
 export interface RepositoryList {
   repositories: RepositoryChoice[];
+  /** How many GitHub accounts are connected. With none, the owner connects one first. */
+  connections: number;
+}
+
+/** POST /connections: the owner starts connecting a GitHub account. */
+export interface ConnectStarted {
+  /** The App's install page on GitHub, to send the browser to. */
+  url: string;
 }
 
 /** POST /repositories: register one of the listed repositories. */

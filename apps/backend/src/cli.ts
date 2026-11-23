@@ -26,7 +26,7 @@ import type { Config } from "./config.js";
 import type { EngineCtx, SandboxClient, StepCtx } from "./ctx.js";
 import { chatFromDeployment, chatServices } from "./chat.js";
 import type { ChatServices } from "./chat-routes.js";
-import { connectOnDemand } from "./connections.js";
+import { connectOnDemand, createConnector } from "./connections.js";
 import { dashboardFromDeployment, serveDashboard, type DashboardServices, type DashboardSettings } from "./dashboard.js";
 import { PgDb, type Db } from "./db.js";
 import { currentFetched, pruneUnusedSources, earlierFetched, errorMessage, definitionSourcesFromEnv, fetchDefinitions, recordCurrent, validationProblems, watchDefinitions, type DefinitionSource, type FetchedDefinitions } from "./definition-source.js";
@@ -366,7 +366,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         const chat = svc.chat(cfgs, dashboard, db);
         if ("missing" in chat) log.warning(`dashboard chat off: missing ${chat.missing.join(", ")}`);
         // An operator action goes to the engine of the run's factory.
-        dashboardServer = await svc.dashboardServer(dashboard, { db, actions: routeRunActions(engines), ...(registryFolder ? { registry: createRegistry({ db, app, github: svc.github, folder: registryFolder }) } : {}), ...("missing" in chat ? {} : { chat }) });
+        dashboardServer = await svc.dashboardServer(dashboard, { db, actions: routeRunActions(engines), connector: createConnector({ db, app, webUrl: dashboard.githubWebUrl }), ...(registryFolder ? { registry: createRegistry({ db, app, github: svc.github, folder: registryFolder }) } : {}), ...("missing" in chat ? {} : { chat }) });
       }
       for (const engine of engines) await engine.recover();
       ready.set();

@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { RegisteredRepository, RepositoryChoice } from "@factory/api";
+import type { RegisteredRepository, RepositoryList } from "@factory/api";
 
 import type { GitHubApi } from "./adapters/github.js";
 import { connectionTokens } from "./connections.js";
@@ -23,8 +23,8 @@ export class ListingError extends Error {
 export type RegisterOutcome = { kind: "registered"; repo: string } | { kind: "already_registered" } | { kind: "not_visible" };
 
 export interface Registry {
-  /** Every repository the stored connections can see, read from GitHub now, each flagged when registered. Throws ListingError when GitHub cannot list one. */
-  repositories(): Promise<RepositoryChoice[]>;
+  /** Every repository the stored connections can see, read from GitHub now, each flagged when registered, and how many connections there are. Throws ListingError when GitHub cannot list one. */
+  repositories(): Promise<RepositoryList>;
   /** Register `repo` on the connection that can see it. */
   register(repo: string): Promise<RegisterOutcome>;
   /** Every registered repository with the state of its folder; a repository GitHub cannot be asked about is `unreachable`. */
@@ -91,8 +91,12 @@ export function createRegistry({ db, app, github, folder }: RegistryDeps): Regis
   return {
     async repositories() {
       const registered = (await db.registrations()).map((r) => r.repo);
-      const choices = (await visible()).flatMap(({ repos }) => repos);
-      return [...new Set(choices)].sort((a, b) => a.localeCompare(b)).map((repo) => ({ repo, registered: registered.some((r) => sameRepo(r, repo)) }));
+      const seen = await visible();
+      const choices = seen.flatMap(({ repos }) => repos);
+      return {
+        connections: seen.length,
+        repositories: [...new Set(choices)].sort((a, b) => a.localeCompare(b)).map((repo) => ({ repo, registered: registered.some((r) => sameRepo(r, repo)) })),
+      };
     },
 
     async register(repo) {

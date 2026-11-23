@@ -42,6 +42,7 @@ test.describe("registering a repository", () => {
     const listing = await page.request.get(`${deployment.url}${API}/repositories`);
     expect(listing.status()).toBe(200);
     expect(await listing.json()).toEqual({
+      connections: 1,
       repositories: [
         { repo: "acme/api", registered: false },
         { repo: "acme/web", registered: false },

@@ -1,5 +1,5 @@
 /** The dashboard API client. Every call sends the session cookie; a 401 means "no session". */
-import type { AgentDetail, AgentList, AnswerRunRequest, ApiError, ApproveRunRequest, AutomationList, CurrentUser, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeList, TryTranscript } from "@factory/api";
+import type { AgentDetail, AgentList, AnswerRunRequest, ApiError, ApproveRunRequest, AutomationList, ConnectStarted, CurrentUser, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeList, TryTranscript } from "@factory/api";
 import type { RunAction } from "@factory/api/chat";
 
 export const DASHBOARD_API = "/api/dashboard";
@@ -57,6 +57,14 @@ export async function registerRepository(repo: string): Promise<void> {
   });
   if (r.status === 401) throw new SignedOut();
   if (!r.ok) throw new Refused(r.status, ((await r.json().catch(() => ({ error: r.statusText }))) as ApiError).error);
+}
+
+/** Start connecting a GitHub account: the URL of the App's install page on GitHub. Throws `Refused` with the factory's reason or `SignedOut`. */
+export async function startConnect(): Promise<string> {
+  const r = await fetch(`${DASHBOARD_API}/connections`, { method: "POST", credentials: "same-origin", headers: { Accept: "application/json" } });
+  if (r.status === 401) throw new SignedOut();
+  if (!r.ok) throw new Refused(r.status, ((await r.json().catch(() => ({ error: r.statusText }))) as ApiError).error);
+  return ((await r.json()) as ConnectStarted).url;
 }
 
 /** The API path of one factory's screens. */

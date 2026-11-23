@@ -221,7 +221,7 @@ writeFileSync(join(signingAppDir, "private-key.pem"), generateKeyPairSync("rsa",
 if (process.env.E2E_INSTALLATION_ID) writeFileSync(join(signingAppDir, "installation-id"), `${process.env.E2E_INSTALLATION_ID}\n`);
 
 mkdirSync(need("FACTORY_DATA_DIR"), { recursive: true });
-const github = await startGitHubFake({ ...app, callbackUrl: `http://127.0.0.1:${port}/auth/callback` }, [ALLOWED, OTHER], {
+const github = await startGitHubFake({ ...app, callbackUrl: `http://127.0.0.1:${port}/auth/callback`, setupUrl: `http://127.0.0.1:${port}/auth/github-app/setup` }, [ALLOWED, OTHER], {
   accountName: process.env.E2E_ACCOUNT_LOOKUP === "fail" ? null : "e2e-account",
   // Where the suite reads which installation the factory's GitHub calls used.
   onTokenMinted: (installationId) => appendFileSync(join(need("FACTORY_DATA_DIR"), "token-installations"), `${installationId}\n`),

@@ -28,7 +28,12 @@ export interface FakeApp {
   clientId: string;
   clientSecret: string;
   callbackUrl?: string;
+  /** The App's Setup URL: where GitHub sends the browser after an installation, with `installation_id` and the `state` it was given. */
+  setupUrl?: string;
 }
+
+/** The App's slug: the name in its install page's URL. */
+export const APP_SLUG = "e2e-app";
 
 /** The App's installations as GitHub answers for them. */
 export interface FakeInstallations {
@@ -42,8 +47,16 @@ export interface FakeInstallations {
 export interface FakeWorld {
   /** The repositories (`owner/name`) each installation can see, by installation id. */
   installations?: Record<string, string[]>;
+  /**
+   * The account behind each installation: its name, and the logins that own it (who GitHub lists it
+   * for, `GET /user/installations`; unset: every login). An installation without an entry is named
+   * by the fake's default account name.
+   */
+  accounts?: Record<string, { name: string; owners?: string[] }>;
   /** The installation's repository listing answers 500. */
   listingFails?: boolean;
+  /** The user's installation list, which the return from the install page is checked against, answers 500. */
+  userInstallationsFail?: boolean;
   /** The files of a repository's default branch, by repository. */
   repos?: Record<string, { defaultBranch?: string; files: Record<string, string> }>;
 }
@@ -127,7 +140,55 @@ export async function startGitHubFake(
   fake.on("GET", /^\/app\/installations\/\d+$/, (req, res) => {
     if (!signedByApp(req)) return json(res, 401, { message: "A JSON web token could not be decoded" });
     if (installations.accountName === null) return json(res, 500, { message: "Server Error" });
-    json(res, 200, { id: Number(req.path.split("/")[3]), account: { login: installations.accountName } });
+    const id = Number(req.path.split("/")[3]);
+    json(res, 200, { id, account: { login: world().accounts?.[String(id)]?.name ?? installations.accountName } });
+  });
+
+  fake.on("GET", /^\/app$/, (req, res) => {
+    if (!signedByApp(req)) return json(res, 401, { message: "A JSON web token could not be decoded" });
+    json(res, 200, { slug: APP_SLUG, name: "Factory e2e" });
+  });
+
+  // GitHub's install page: the owner chooses an account (and, there, which repositories the App may see), then GitHub
+  // sends the browser to the App's Setup URL with the installation and the `state` it was given. The App's
+  // "Request user authorization during installation" is off, so no OAuth code comes with it.
+  fake.on("GET", new RegExp(`^/apps/${APP_SLUG}/installations/new$`), (req, res) => {
+    const options = Object.keys(world().installations ?? {})
+      .map((id) => `<option value="${escape(id)}">${escape(world().accounts?.[id]?.name ?? installations.accountName ?? id)}</option>`)
+      .join("");
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(
+      `<!doctype html><title>Install the factory's GitHub App</title><h1>Install the factory's GitHub App</h1>
+       <form method="get" action="/apps/${APP_SLUG}/installations/install">
+       <input type="hidden" name="state" value="${escape(req.query.get("state") ?? "")}">
+       <label>Account <select name="installation_id">${options}</select></label>
+       <button type="submit">Install</button></form>`,
+    );
+  });
+
+  fake.on("GET", new RegExp(`^/apps/${APP_SLUG}/installations/install$`), (req, res) => {
+    if (!app.setupUrl) return void res.writeHead(404).end("the App has no Setup URL");
+    const to = new URL(app.setupUrl);
+    to.searchParams.set("installation_id", req.query.get("installation_id") ?? "");
+    to.searchParams.set("setup_action", "install");
+    if (req.query.get("state")) to.searchParams.set("state", req.query.get("state")!);
+    res.writeHead(302, { Location: to.toString() }).end();
+  });
+
+  // The installations the signed-in user can access: the user-to-server token the OAuth sign-in gives.
+  fake.on("GET", /^\/user\/installations$/, (req, res) => {
+    const login = tokens.get((req.headers.authorization ?? "").replace(/^bearer /i, ""));
+    if (!login) return json(res, 401, { message: "Bad credentials" });
+    if (world().userInstallationsFail) return json(res, 500, { message: "Server Error" });
+    const mine = Object.keys(world().installations ?? {}).filter((id) => {
+      const owners = world().accounts?.[id]?.owners;
+      return !owners || owners.includes(login);
+    });
+    const perPage = Number(req.query.get("per_page") ?? 30);
+    const page = Number(req.query.get("page") ?? 1);
+    json(res, 200, {
+      total_count: mine.length,
+      installations: mine.slice((page - 1) * perPage, page * perPage).map((id) => ({ id: Number(id), account: { login: world().accounts?.[id]?.name ?? installations.accountName } })),
+    });
   });
 
   /** The installation whose token the request carries, and what it can see; null after answering 401. */
