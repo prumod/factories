@@ -25,7 +25,7 @@ import { chatFromDeployment, chatServices } from "./chat.js";
 import type { ChatServices } from "./chat-routes.js";
 import { dashboardFromDeployment, serveDashboard, type DashboardServices, type DashboardSettings } from "./dashboard.js";
 import { PgDb, type Db } from "./db.js";
-import { currentFetched, definitionSourceFromEnv, fetchDefinitions, recordCurrent, validationProblems, watchDefinitions, type DefinitionSource, type FetchedDefinitions } from "./definition-source.js";
+import { currentFetched, earlierFetched, errorMessage, definitionSourceFromEnv, fetchDefinitions, recordCurrent, validationProblems, watchDefinitions, type DefinitionSource, type FetchedDefinitions } from "./definition-source.js";
 import { Engine, routeRunActions } from "./engine.js";
 import { appCredentialsFromDir, appTokens, type TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
@@ -192,7 +192,7 @@ async function startingConfigs(
   try {
     source = svc.definitionSource();
   } catch (e) {
-    log.error(`cannot start: ${e instanceof Error ? e.message : String(e)}. Refusing to start.`);
+    log.error(`cannot start: ${errorMessage(e)}. Refusing to start.`);
     return null;
   }
   // No definitions repo: the folder in the image loads as before, and its errors propagate as they always did.
@@ -200,22 +200,41 @@ async function startingConfigs(
     const cfgs = svc.configs();
     return { cfgs, dashboard: deriveStart(svc, cfgs), fetched: null };
   }
-  try {
-    let from = currentFetched(source);
-    const firstBoot = from === null;
-    if (from === null) {
-      from = await fetchDefinitions(gh, source, null);
-      const problems = from && validationProblems(from.dir);
-      if (problems) throw new Error(`the definitions of ${source.repo} at ${from!.sha} are invalid:\n${problems}`);
-    }
-    if (from === null) throw new Error(`no definitions fetched from ${source.repo}`);
+  const loadFetched = (from: FetchedDefinitions) => {
     const cfgs = svc.configs(from);
     const dashboard = deriveStart(svc, cfgs);
-    if (firstBoot) recordCurrent(source, from.sha);
     log.info(`definitions ${source.repo}@${source.branch} commit ${from.sha}`);
     return { cfgs, dashboard, fetched: { source, sha: from.sha } };
+  };
+  try {
+    const recorded = currentFetched(source);
+    if (recorded === null) {
+      const from = await fetchDefinitions(gh, source, null);
+      if (from === null) throw new Error(`no definitions fetched from ${source.repo}`);
+      const problems = validationProblems(from.dir);
+      if (problems) throw new Error(`the definitions of ${source.repo} at ${from.sha} are invalid:\n${problems}`);
+      const started = loadFetched(from);
+      recordCurrent(source, from.sha);
+      return started;
+    }
+    // If the recorded folder will not load, fall back to the previous fetched folder. Exiting would
+    // make Docker restart the container into the same failure forever.
+    let failure: unknown;
+    for (const from of [recorded, ...earlierFetched(source, recorded.sha)]) {
+      try {
+        const started = loadFetched(from);
+        if (from !== recorded) {
+          log.warning(`definitions ${source.repo}@${source.branch} commit ${recorded.sha} cannot load (${errorMessage(failure)}); falling back to commit ${from.sha}`);
+          recordCurrent(source, from.sha);
+        }
+        return started;
+      } catch (e) {
+        failure ??= e;
+      }
+    }
+    throw failure;
   } catch (e) {
-    log.error(`cannot start: ${e instanceof Error ? e.message : String(e)}. Refusing to start.`);
+    log.error(`cannot start: ${errorMessage(e)}. Refusing to start.`);
     return null;
   }
 }

@@ -12,7 +12,7 @@ import { chatServices, FactoryChatAgent } from "../src/chat.js";
 import type { ChatServices } from "../src/chat-routes.js";
 import type { DashboardServices, DashboardSettings } from "../src/dashboard.js";
 import { GitHubError } from "../src/adapters/github.js";
-import { currentFetched, definitionFolder } from "../src/definition-source.js";
+import { currentFetched, definitionFolder, fetchDefinitions, recordCurrent } from "../src/definition-source.js";
 import { cmdRunRecord, cmdSandboxExec, cmdServe, main, parseArgs, shellJoin, shellQuote, UsageError, type Io, type Services } from "../src/cli.js";
 import { FakeGitHub, LocalSandboxes, MemDb, tmp, walkFiles } from "./fakes.js";
 import { ROOT, DEF, DEFINITIONS } from "./helpers.js";
@@ -512,6 +512,40 @@ describe("serve", () => {
       expect(loaded[1]).toEqual(loaded[0]);
     });
 
+    test("a start whose recorded folder no longer loads falls back to the previous folder instead of exiting", async () => {
+      const { svc, gh, abort, loaded } = fetchedServices();
+      const source = svc.definitionSource()!;
+      const shaA = gh.pushDefinitions(REPO, "main", definitionsRepoFiles());
+      const a = await fetchDefinitions(gh, source, null);
+      recordCurrent(source, shaA);
+      const shaB = gh.pushDefinitions(REPO, "main", { ...definitionsRepoFiles(), "factory-test/NOTE.md": "newer" });
+      const b = await fetchDefinitions(gh, source, shaA);
+      recordCurrent(source, shaB);
+      expect(a!.sha).toBe(shaA);
+      writeFileSync(join(b!.dir, "factory-test", "factory.yaml"), "schemaVersion: v1alpha1\nname: broken\n");
+      let code = -1;
+      const log = await logged(async () => void (code = await cmdServe(svc, abort.signal)));
+      expect(code).toBe(0);
+      expect(loaded.at(-1)!.sha).toBe(shaA);
+      expect(log).toContain(`commit ${shaB} cannot load`);
+      expect(log).toContain(`falling back to commit ${shaA}`);
+      expect(log).toContain(`definitions ${REPO}@main commit ${shaA}`);
+      expect(currentFetched(source)?.sha).toBe(shaA);
+    });
+
+    test("a start with no folder that loads refuses to start", async () => {
+      const { svc, gh, abort } = fetchedServices();
+      const source = svc.definitionSource()!;
+      const sha = gh.pushDefinitions(REPO, "main", definitionsRepoFiles());
+      const folder = await fetchDefinitions(gh, source, null);
+      recordCurrent(source, sha);
+      writeFileSync(join(folder!.dir, "factory-test", "factory.yaml"), "schemaVersion: v1alpha1\nname: broken\n");
+      let code = -1;
+      const log = await logged(async () => void (code = await cmdServe(svc, abort.signal)));
+      expect(code).toBe(2);
+      expect(log).toContain("Refusing to start");
+    });
+
     test("a different definitions repo is not served from the folder of the previous one", async () => {
       const { svc, gh, abort, loaded } = fetchedServices();
       gh.pushDefinitions(REPO, "main", definitionsRepoFiles());
@@ -573,7 +607,7 @@ describe("serve", () => {
       expect(names.sort()).toEqual(["factory-test", "second"]);
     });
 
-    describe("when a commit lands on the branch while it runs", { timeout: 30_000 }, () => {
+    describe("when a commit lands on the branch while it runs", () => {
       /** The exit code Docker sees for "a new config is ready". */
       const RESTART = 75;
       const POLL_SECONDS = 0.01;
@@ -586,13 +620,10 @@ describe("serve", () => {
         return { ...f, firstSha };
       }
 
-      /** Serve until `cmdServe` returns by itself; a factory that never does is stopped after 15 seconds. */
+      /** Serve until `cmdServe` returns by itself; the test's own time budget stops a factory that never does. */
       async function serveToExit(svc: Services): Promise<{ code: number; log: string }> {
-        const stop = new AbortController();
-        const timer = setTimeout(() => stop.abort(), 15_000);
         let code = -1;
-        const log = await logged(async () => void (code = await cmdServe(svc, stop.signal)));
-        clearTimeout(timer);
+        const log = await logged(async () => void (code = await cmdServe(svc, new AbortController().signal)));
         return { code, log };
       }
 
@@ -627,7 +658,7 @@ describe("serve", () => {
         const log = await logged(async () => {
           const serving = cmdServe(svc, stop.signal).then((c) => void (code = c));
           try {
-            await vi.waitFor(until, { timeout: 15_000, interval: 5 });
+            await vi.waitFor(until, { interval: 5 });
           } finally {
             stop.abort();
           }
@@ -708,11 +739,12 @@ describe("serve", () => {
       });
 
       test("the poll interval comes from the settings", async () => {
-        const { svc, gh } = await booted({ pollSeconds: 3600 });
+        const { svc, gh, calls } = await booted({ pollSeconds: 3600 });
         const before = polls(gh);
         const stop = new AbortController();
         const serving = cmdServe(svc, stop.signal);
-        await new Promise((r) => setTimeout(r, 100));
+        // Ready is set in the same tick that starts the watch, so the watch is already waiting out its interval.
+        await vi.waitFor(() => expect(calls.apis[1]?.ready.isSet()).toBe(true), { interval: 5 });
         stop.abort();
         expect(await serving).toBe(0);
         expect(polls(gh)).toBe(before);

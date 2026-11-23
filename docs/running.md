@@ -43,9 +43,11 @@ Instead of the definitions in the image, the factory can load them from a GitHub
 | `FACTORY_DEFINITIONS_PATH` | Optional subfolder of the repo that holds the definitions (one subdirectory per factory, as `definitions/`). Default: the repo root. |
 | `FACTORY_DEFINITIONS_POLL_SECONDS` | How often the factory checks the branch. Default 60. |
 
+Whoever can push to the definitions repo can run code in the factory process, because templates are compiled and run in-process. Grant push access to that repo accordingly.
+
 On start with no fetched config, the factory downloads the branch's latest commit into a folder per source and commit under `<data dir>/definitions/`
 (`/var/lib/factory` in the container), validates it with the same checks as `scripts/validate.sh`, loads it, and records it as the
-config to load on later starts. If the fetch, the validation or the load fails, the factory exits with code 2 and does not start.
+config to load on later starts. If the recorded folder later fails to load, the factory logs a warning naming that commit and falls back to the previous fetched folder that loads, and records it. If no folder loads, it exits with code 2. If the first-boot fetch, the validation or the load fails, the factory exits with code 2 and does not start.
 A missing App installation is reported as an error that names the repo. The commit SHA is logged
 (`definitions <repo>@<branch> commit <sha>`) and is the part after `@` in the factory version (log, run records, dashboard).
 

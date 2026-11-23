@@ -6,7 +6,7 @@
  * reads every response as text): the branch's ref, the commit's tree, then one blob per file.
  */
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -60,6 +60,18 @@ export function definitionSourceFromEnv(env: Record<string, string | undefined>,
   return { repo, branch, path, pollSeconds, dataDir };
 }
 
+const SHA = /^[0-9a-f]{40}$/;
+const isSha = (value: unknown): value is string => typeof value === "string" && SHA.test(value);
+
+/** The message of a thrown value. */
+export const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** What names a source: the repo, the branch and the subfolder. */
+const sourceIdentity = (source: DefinitionSource) => ({ repo: source.repo, branch: source.branch, path: source.path });
+
+/** The name of the folder that holds every fetched commit of one source. */
+const sourceKey = (source: DefinitionSource): string => createHash("sha256").update(JSON.stringify(Object.values(sourceIdentity(source)))).digest("hex").slice(0, 16);
+
 const root = (source: DefinitionSource): string => join(source.dataDir, "definitions");
 const pointer = (source: DefinitionSource): string => join(root(source), "current.json");
 
@@ -68,15 +80,15 @@ const pointer = (source: DefinitionSource): string => join(root(source), "curren
  * rejected can never replace the folder another source (or another subfolder at the same commit) has recorded.
  */
 export function definitionFolder(source: DefinitionSource, sha: string): string {
-  const key = createHash("sha256").update(JSON.stringify([source.repo, source.branch, source.path])).digest("hex").slice(0, 16);
-  return join(root(source), key, sha);
+  return join(root(source), sourceKey(source), sha);
 }
 
 /** The newest fetched folder the factory accepted for this source, or null (first boot, or another source was fetched). */
 export function currentFetched(source: DefinitionSource): FetchedDefinitions | null {
   try {
     const rec = JSON.parse(readFileSync(pointer(source), "utf-8")) as Record<string, unknown>;
-    if (rec.repo !== source.repo || rec.branch !== source.branch || rec.path !== source.path || typeof rec.sha !== "string" || !/^[0-9a-f]{40}$/.test(rec.sha)) return null;
+    const identity: Record<string, unknown> = sourceIdentity(source);
+    if (Object.keys(identity).some((k) => rec[k] !== identity[k]) || !isSha(rec.sha)) return null;
     const dir = definitionFolder(source, rec.sha);
     readFileSync(join(dir, ".fetched"));
     return { dir, sha: rec.sha };
@@ -85,10 +97,26 @@ export function currentFetched(source: DefinitionSource): FetchedDefinitions | n
   }
 }
 
+/**
+ * The other finished folders fetched for this source (not `exceptSha`), newest first: what a start
+ * falls back to when the recorded folder will not load.
+ */
+export function earlierFetched(source: DefinitionSource, exceptSha: string): FetchedDefinitions[] {
+  const own = join(root(source), sourceKey(source));
+  if (!existsSync(own)) return [];
+  const found: Array<FetchedDefinitions & { at: number }> = [];
+  for (const sha of readdirSync(own)) {
+    const marker = join(own, sha, ".fetched");
+    if (sha === exceptSha || !isSha(sha) || !existsSync(marker)) continue;
+    found.push({ dir: join(own, sha), sha, at: statSync(marker).mtimeMs });
+  }
+  return found.sort((a, b) => b.at - a.at).map(({ dir, sha }) => ({ dir, sha }));
+}
+
 /** Record `sha`'s folder as the one the next start loads. Call it once the folder has loaded. */
 export function recordCurrent(source: DefinitionSource, sha: string): void {
   const tmp = `${pointer(source)}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ repo: source.repo, branch: source.branch, path: source.path, sha }));
+  writeFileSync(tmp, JSON.stringify({ ...sourceIdentity(source), sha }));
   renameSync(tmp, pointer(source));
 }
 
@@ -108,7 +136,7 @@ export async function fetchDefinitions(gh: GitHubApi, source: DefinitionSource, 
     }
     throw e;
   }
-  if (typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) throw new DefinitionsError(`definitions repo ${repo}: GitHub returned no commit for branch ${branch}`);
+  if (!isSha(sha)) throw new DefinitionsError(`definitions repo ${repo}: GitHub returned no commit for branch ${branch}`);
   if (sha === loadedSha || sha === rejectedSha) return null;
 
   const listing = await gh.json("GET", `/repos/${repo}/git/trees/${sha}`, { params: { recursive: 1 } });
@@ -176,11 +204,11 @@ export async function watchDefinitions(gh: GitHubApi, source: DefinitionSource, 
       try {
         pruneFetched(source, [fetched.sha, runningSha]);
       } catch (e) {
-        log.warning(`could not prune old definitions folders: ${e instanceof Error ? e.message : String(e)}`);
+        log.warning(`could not prune old definitions folders: ${errorMessage(e)}`);
       }
       return true;
     } catch (e) {
-      log.warning(`definitions poll of ${source.repo}@${source.branch} failed, still running commit ${runningSha}; retrying on the next poll: ${e instanceof Error ? e.message : String(e)}`);
+      log.warning(`definitions poll of ${source.repo}@${source.branch} failed, still running commit ${runningSha}; retrying on the next poll: ${errorMessage(e)}`);
     }
   }
 }
@@ -188,7 +216,7 @@ export async function watchDefinitions(gh: GitHubApi, source: DefinitionSource, 
 /** Remove every fetched folder, finished or partial, except this source's commits in `keep`. */
 function pruneFetched(source: DefinitionSource, keep: readonly [string, ...string[]]): void {
   const kept = keep.map((sha) => definitionFolder(source, sha));
-  const own = dirname(kept[0]!);
+  const own = join(root(source), sourceKey(source));
   for (const name of readdirSync(root(source))) {
     const path = join(root(source), name);
     if (/^[0-9a-f]{16}$/.test(name) && path !== own) rmSync(path, { recursive: true, force: true });
@@ -207,6 +235,6 @@ function whyRejected(from: FetchedDefinitions, build: (from: FetchedDefinitions)
     build(from);
     return null;
   } catch (e) {
-    return e instanceof Error ? e.message : String(e);
+    return errorMessage(e);
   }
 }
