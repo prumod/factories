@@ -12,12 +12,14 @@
  *   E2E_PORT=4173 E2E_FACTORY_NAME=... E2E_ALLOWED=login:Name E2E_OTHER=login:Name \
  *     FACTORY_TEST_DATABASE_URL=postgres://... node dist/test/e2e/server.js
  */
-import { cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { generateKeyPairSync } from "node:crypto";
+import { appendFileSync, cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { EventType, type CustomEvent } from "@ag-ui/client";
 import { CHAT_AGENT } from "@factory/api/chat";
+import { request } from "@octokit/request";
 import pg from "pg";
 import { tap } from "rxjs";
 
@@ -29,6 +31,7 @@ import { load } from "../../src/config.js";
 import type { Config } from "../../src/config.js";
 import { dashboardFromDeployment, serveDashboard } from "../../src/dashboard.js";
 import { PgDb } from "../../src/db.js";
+import { gitHubAppFromDir, type TokenSource } from "../../src/github-app.js";
 import { repoRoot } from "../../src/paths.js";
 import { runThreadScopes } from "../../src/run-threads.js";
 import { redactAll, runViews } from "../../src/run-views.js";
@@ -49,7 +52,11 @@ function user(name: string): { login: string; name: string } {
 
 /** One fake repository's issues; the other factories' repositories have none. */
 class OneRepoGitHub extends FakeGitHub {
+  /** The factory's token source: like the real adapter, each request asks it for a token. */
+  tokens: TokenSource = async () => "";
+
   override async paged(path: string, params?: Parameters<FakeGitHub["paged"]>[1]): Promise<any[]> {
+    await this.tokens();
     return path.startsWith(`/repos/${this.repo}/`) ? super.paged(path, params) : [];
   }
 }
@@ -205,7 +212,18 @@ writeFileSync(join(definition, "policies", "large-notes.txt"), `${"a line of not
 // A file that links out of the definition to a deployment secret: the dashboard must not follow it.
 symlinkSync(join(secrets, "dashboard-session-secret"), join(definition, "policies", "stray-link.yaml"));
 
-const github = await startGitHubFake({ ...app, callbackUrl: `http://127.0.0.1:${port}/auth/callback` }, [ALLOWED, OTHER]);
+// The App as the factory reads it, with a key that can sign: the key above is a marker the redaction specs look for.
+const signingAppDir = dir("github-app-signing");
+writeFileSync(join(signingAppDir, "app-id"), `${need("E2E_GITHUB_APP_ID")}\n`);
+writeFileSync(join(signingAppDir, "private-key.pem"), generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs1", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } }).privateKey);
+if (process.env.E2E_INSTALLATION_ID) writeFileSync(join(signingAppDir, "installation-id"), `${process.env.E2E_INSTALLATION_ID}\n`);
+
+mkdirSync(need("FACTORY_DATA_DIR"), { recursive: true });
+const github = await startGitHubFake({ ...app, callbackUrl: `http://127.0.0.1:${port}/auth/callback` }, [ALLOWED, OTHER], {
+  accountName: process.env.E2E_ACCOUNT_LOOKUP === "fail" ? null : "e2e-account",
+  // Where the suite reads which installation the factory's GitHub calls used.
+  onTokenMinted: (installationId) => appendFileSync(join(need("FACTORY_DATA_DIR"), "token-installations"), `${installationId}\n`),
+});
 const env = {
   FACTORY_SECRETS_DIR: secrets,
   FACTORY_PUBLIC_URL: `http://127.0.0.1:${port}`,
@@ -239,7 +257,8 @@ class RunsIssues extends OneRepoGitHub {
 
   override async json(method: string, path: string, opts: { params?: Record<string, unknown>; json?: unknown } = {}): Promise<any> {
     if (method === "GET" && path === `/repos/${this.repo}/issues`) {
-      const at = new Date(Date.now() - 86_400_000).toISOString();
+      // Before every seeded run: an assignment after a finished run would make the intake start a new run of the issue.
+      const at = "2020-01-01T00:00:00.000Z";
       const rows = await this.db.q<{ issue_ref: string }>("SELECT DISTINCT issue_ref FROM runs WHERE factory = $1", FACTORY_NAME);
       const withRuns = new Set(rows.map(({ issue_ref }) => Number(issue_ref.split("#")[1])));
       // A test's reset removes its runs: their issues go too, or the intake would start runs of them.
@@ -270,8 +289,11 @@ const svc: Services = {
   configs: () => cfgs,
   definitionSources: () => [],
   db: () => new SeededDb({ connectionString: databaseUrl }),
-  githubTokens: () => async () => "ghs_e2e_installation_token",
-  github: () => githubApi,
+  githubApp: () => gitHubAppFromDir(signingAppDir, request.defaults({ baseUrl: github.url })),
+  github: (tokens) => {
+    githubApi.tokens = tokens;
+    return githubApi;
+  },
   sandboxes: () => new LocalSandboxes(() => undefined),
   notifier: () => ({ notify: async () => undefined }),
   dashboard: (c) => dashboardFromDeployment(c, { env: process.env, appDir }),

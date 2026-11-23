@@ -7,7 +7,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { STATE_AGENT, type AgentProvider } from "../../src/config.js";
-import { j, PgDb, type CitedLine } from "../../src/db.js";
+import { j, PgDb, type CitedLine, type CodeHostConnection } from "../../src/db.js";
 import type { AttachmentKind, Grade, Phase } from "../../src/schedule.js";
 import type { StakeCheck } from "../../src/stakes.js";
 import { recordPullRequest, recordPush } from "../../src/workspace-effects.js";
@@ -247,6 +247,11 @@ export class Seed {
   /** A raw thread row, past the app's get-or-create: what the database's own constraints must refuse. */
   async bindThread(id: string, factory: string, runId: string): Promise<void> {
     await this.db.q("INSERT INTO run_threads (id, factory, run_id) VALUES ($1, $2, $3)", id, factory, runId);
+  }
+
+  /** The Code host connections the factory holds. */
+  connections(): Promise<CodeHostConnection[]> {
+    return this.db.codeHostConnections();
   }
 
   async close(): Promise<void> {

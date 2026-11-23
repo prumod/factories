@@ -53,3 +53,23 @@ _Avoid_: Leech, failing stake
 **Suspended stake**:
 A stake a human has paused: it attaches to no run until a human resumes it. It says nothing about how well the stake was holding.
 _Avoid_: Paused stake, stuck stake (for a pause by choice)
+
+**Code host**:
+The service that holds the code. GitHub is the first one.
+_Avoid_: Git provider, forge
+
+**Code host connection**:
+One GitHub account that has allowed the factory's App to see its repositories, stored in the database. Each connection has its own GitHub token.
+_Avoid_: Installation (for the stored record), integration
+
+**Factory repo**:
+A registered repository whose default branch holds `.prumod-factory/factory.yaml`.
+_Avoid_: Definitions repo (for a registered repository)
+
+**Registration**:
+The owner's act of adding a repository to the factory, and the stored record of it. It writes nothing to the repository.
+_Avoid_: Onboarding, import
+
+**Owner**:
+The one signed-in person the deployment's allowed login names. Only the owner administers the factory.
+_Avoid_: Admin, operator (for this role)

@@ -26,11 +26,12 @@ import type { Config } from "./config.js";
 import type { EngineCtx, SandboxClient, StepCtx } from "./ctx.js";
 import { chatFromDeployment, chatServices } from "./chat.js";
 import type { ChatServices } from "./chat-routes.js";
+import { connectOnDemand } from "./connections.js";
 import { dashboardFromDeployment, serveDashboard, type DashboardServices, type DashboardSettings } from "./dashboard.js";
 import { PgDb, type Db } from "./db.js";
 import { currentFetched, pruneUnusedSources, earlierFetched, errorMessage, definitionSourcesFromEnv, fetchDefinitions, recordCurrent, validationProblems, watchDefinitions, type DefinitionSource, type FetchedDefinitions } from "./definition-source.js";
 import { Engine, routeRunActions } from "./engine.js";
-import { appCredentialsFromDir, appTokens, type TokenSource } from "./github-app.js";
+import { gitHubAppFromDir, type GitHubApp, type TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
 import { OpenSandbox, SANDBOX_HOME } from "./opensandbox.js";
 import { Redactor } from "./redact.js";
@@ -121,8 +122,8 @@ export interface Services {
   /** The definitions repo the deployment names (definition-source.ts), or null: load the folder in the image. */
   definitionSources(): DefinitionSource[];
   db(): Db & { close(): Promise<void> };
-  /** The factory's GitHub App installation tokens (github-app.ts). */
-  githubTokens(): TokenSource;
+  /** The factory's GitHub App (github-app.ts). */
+  githubApp(): GitHubApp;
   github(tokens: TokenSource): GitHubApi;
   sandboxes(): SandboxClient;
   notifier(webhookUrl: string): Notifier;
@@ -144,7 +145,7 @@ export const realServices: Services = {
   configs: (from) => (from ? config.loadFolders(from.map((f) => ({ dir: f.dir, sha: f.sha }))) : config.loadAll()),
   definitionSources: () => definitionSourcesFromEnv(process.env, config.DATA_DIR),
   db: () => new PgDb(),
-  githubTokens: () => appTokens(appCredentialsFromDir()),
+  githubApp: () => gitHubAppFromDir(),
   github: (tokens) => new GitHub(tokens),
   sandboxes: () =>
     new OpenSandbox(config.env("OPENSANDBOX_URL", "http://opensandbox:8090"), readSecret(secretFile("opensandbox-api-key")), {
@@ -285,14 +286,14 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     log.error("ANTHROPIC_API_KEY is set; the factory runs Claude only on the subscription token. Refusing to start.");
     return 2;
   }
-  const githubToken = svc.githubTokens();
+  const connections = connectOnDemand(() => svc.db(), svc.githubApp());
+  const githubToken = connections.tokens;
   const gh = svc.github(githubToken);
-  const starting = await startingConfigs(svc, gh);
-  if (starting === null) return 2;
-  const { cfgs, dashboard, fetched } = starting;
-  const db = svc.db();
   try {
-    await db.migrate();
+    const starting = await startingConfigs(svc, gh);
+    if (starting === null) return 2;
+    const { cfgs, dashboard, fetched } = starting;
+    const db = await connections.db();
     const sandboxes = svc.sandboxes();
     const hook = process.env.FACTORY_SLACK_WEBHOOK_URL ?? "";
     const boardIntakeChannel = process.env.BOARD_INTAKE_CHANNEL ?? "";
@@ -391,7 +392,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     }
     return newConfigReady ? RESTART_EXIT_CODE : 0;
   } finally {
-    await db.close();
+    await connections.close();
   }
 }
 

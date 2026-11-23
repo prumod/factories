@@ -153,6 +153,16 @@ Create the App in the owner's settings. For `prumod`: Organization settings → 
 
 The App's permissions reach only the repos it is installed on. The key stays in the `factory` service, mounted read-only at `/run/factory-github-app`; no sandbox gets it.
 
+#### The `installation-id` file and Code host connections
+
+The factory takes its GitHub token from a stored Code host connection ([ADR 0001](adr/0001-registry-lives-in-the-database.md)). `app-id` and `private-key.pem` are required. `installation-id` is optional.
+
+- **First start with the file:** when the database holds no connection, the factory stores the file's installation as the first connection. It asks GitHub for the account name with the App's credentials. If that lookup fails, the connection is stored with no name and the start continues.
+- **Later starts:** the factory uses the stored connection and does not read the file again. Changing or removing the file has no effect. After you move to another App or installation, update `installation_id` in the `code_host_connections` table and restart.
+- **Start without the file and with no connection:** the factory starts and imports nothing, but every GitHub call fails with `no GitHub connection` until a connection exists. With `FACTORY_DEFINITIONS_REPO` set and no fetched folder yet, it refuses to start, because it cannot fetch the definitions.
+
+`scripts/setup.sh doctor` still reports a missing `installation-id`, because the dashboard cannot connect a GitHub account yet.
+
 1. Create `deploy/.env` (it is gitignored; never commit it):
 
    ```sh

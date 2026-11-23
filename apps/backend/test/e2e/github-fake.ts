@@ -1,11 +1,12 @@
 /**
- * GitHub's OAuth web flow and the one API call sign-in makes (GET /user), on the test HTTP fake.
+ * GitHub's OAuth web flow, the one API call sign-in makes (GET /user) and the App's installation
+ * routes (a token, the account name), on the test HTTP fake.
  * Its authorize page asks for a username, the way GitHub's sign-in page does, so a browser test
  * chooses who signs in. One server stands in for both github.com and api.github.com.
  */
 import { randomBytes } from "node:crypto";
 
-import { HttpFake, json } from "../httpfake.js";
+import { HttpFake, json, type Seen } from "../httpfake.js";
 
 export interface FakeUser {
   login: string;
@@ -24,7 +25,15 @@ export interface FakeApp {
   callbackUrl?: string;
 }
 
-export async function startGitHubFake(app: FakeApp, users: FakeUser[]): Promise<HttpFake> {
+/** The App's installations as GitHub answers for them. */
+export interface FakeInstallations {
+  /** The account name GitHub gives for an installation; null makes the lookup fail. */
+  accountName: string | null;
+  /** Called with each installation a token is minted for. */
+  onTokenMinted(installationId: number): void;
+}
+
+export async function startGitHubFake(app: FakeApp, users: FakeUser[], installations: FakeInstallations = { accountName: "example-account", onTokenMinted: () => undefined }): Promise<HttpFake> {
   const fake = new HttpFake();
   const codes = new Map<string, { login: string; redirectUri: string }>();
   const tokens = new Map<string, string>();
@@ -72,6 +81,21 @@ export async function startGitHubFake(app: FakeApp, users: FakeUser[]): Promise<
     if (!login) return json(res, 401, { message: "Bad credentials" });
     const u = known(login);
     json(res, 200, { login: u.login, name: u.name, avatar_url: `${fake.url}/avatars/${u.login}.png` });
+  });
+
+  /** GitHub accepts only the App's own JWT on its /app routes. */
+  const signedByApp = (req: Seen) => /^bearer ey/i.test(req.headers.authorization ?? "");
+
+  fake.on("POST", /^\/app\/installations\/\d+\/access_tokens$/, (req, res) => {
+    if (!signedByApp(req)) return json(res, 401, { message: "A JSON web token could not be decoded" });
+    installations.onTokenMinted(Number(req.path.split("/")[3]));
+    json(res, 201, { token: `ghs_${randomBytes(12).toString("hex")}`, expires_at: new Date(Date.now() + 3_600_000).toISOString(), permissions: {}, repository_selection: "selected" });
+  });
+
+  fake.on("GET", /^\/app\/installations\/\d+$/, (req, res) => {
+    if (!signedByApp(req)) return json(res, 401, { message: "A JSON web token could not be decoded" });
+    if (installations.accountName === null) return json(res, 500, { message: "Server Error" });
+    json(res, 200, { id: Number(req.path.split("/")[3]), account: { login: installations.accountName } });
   });
 
   fake.on("GET", /^\/avatars\/[^/]+\.png$/, (_req, res) => {

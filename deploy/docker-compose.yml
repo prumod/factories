@@ -113,8 +113,9 @@ services:
       - "127.0.0.1:${FACTORY_DASHBOARD_PORT:-8780}:8081"
     volumes:
       - secrets:/run/factory-secrets:ro
-      # The GitHub App's settings (apps/backend/src/github-app.ts): app-id, installation-id, private-key.pem,
-      # and for dashboard sign-in client-id and client-secret.
+      # The GitHub App's settings (apps/backend/src/github-app.ts): app-id, private-key.pem, the optional
+      # installation-id (imported once as the first Code host connection), and for dashboard sign-in
+      # client-id and client-secret.
       - ${FACTORY_GITHUB_APP_DIR:?set FACTORY_GITHUB_APP_DIR in deploy/.env (a host directory with the App's files)}:/run/factory-github-app:ro
       - ${FACTORY_AGY_AUTH_DIR:-./agy-auth}:/run/factory-agy-auth:ro
       - ${FACTORY_DATA_DIR:-./data}:/var/lib/factory
