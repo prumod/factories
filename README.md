@@ -29,7 +29,8 @@ The core in `apps/backend` is generic and holds nothing specific to one organiza
 | Definition | Target repository | Routing label |
 |---|---|---|
 | `definitions/factory-test/` | prumod/factory-test | `factory:Prumod` |
-| `definitions/cairn/` | prumod/cairn | `factory:Cairn` |
+
+The prumod/cairn factory (`factory:Cairn`) comes from prumod/cairn's `.prumod-factory/` folder, not from this repo.
 
 To add a factory, add a definition directory and rebuild. Do not change the core.
 

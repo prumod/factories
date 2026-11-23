@@ -604,7 +604,7 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     if (!(await session(c))) return unauthorized(c);
     const factory = factoryOf(c);
     if (!factory) return noFactory(c);
-    return c.json(definitionList(factory.definition));
+    return c.json(definitionList(factory.definition, settings.githubWebUrl));
   });
 
   app.get(`${F}/definition/file`, async (c) => {

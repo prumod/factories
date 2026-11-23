@@ -89,11 +89,23 @@ function Definition() {
       <PageHeader factory={factory} title="Definition" />
       <div className="px-6 py-6">
         {data && (
-          <dl className="mb-6 flex items-baseline gap-3 text-sm">
-            <dt className="text-muted-foreground">Factory version</dt>
-            <dd>
-              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{data.version}</code>
-            </dd>
+          <dl className="mb-6 flex flex-wrap items-baseline gap-x-6 gap-y-2 text-sm">
+            <div className="flex items-baseline gap-3">
+              <dt className="text-muted-foreground">Factory version</dt>
+              <dd>
+                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{data.version}</code>
+              </dd>
+            </div>
+            {data.folderUrl !== null && (
+              <div className="flex min-w-0 items-baseline gap-3">
+                <dt className="text-muted-foreground">Folder on GitHub</dt>
+                <dd className="min-w-0 break-all">
+                  <a href={data.folderUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">
+                    {data.folderUrl}
+                  </a>
+                </dd>
+              </div>
+            )}
           </dl>
         )}
         <div className="grid grid-cols-[18rem_1fr] gap-6">

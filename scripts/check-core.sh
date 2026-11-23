@@ -72,7 +72,7 @@ JS
 #   Dockerfile FROM line             the factory's own build base (Node: the core's runtime,
 #                                    Claude Code and Playwright). It builds the tools bundle;
 #                                    agent steps never run in it (they use runners/*.yaml dockerImage).
-#   deploy/docker-compose.yml        the default folder of the definitions repo, .prumod-factory, in the
+#   deploy/docker-compose.yml        the default folder in each registered repository, .prumod-factory, in the
 #   FACTORY_DEFINITIONS_PATH line   deployment's compose file. deploy/.env overrides it; the core code holds no default.
 allow='^(Dockerfile:[0-9]+:FROM [^ ]+$|deploy/docker-compose\.yml:[0-9]+: +FACTORY_DEFINITIONS_PATH: \$\{FACTORY_DEFINITIONS_PATH:-\.prumod-factory\}$)'
 
@@ -89,9 +89,10 @@ hits="$( { git grep --untracked -n -I -E "$static" -- "${code[@]}" "${skip[@]}" 
 #   deployment, not what the factory does); GITHUB_WEB_URL and GITHUB_API_URL, GitHub's addresses;
 #   ENVIRONMENT, the deployment's environment name (staging), which only suffixes the definition's labels;
 #   AGY_AUTH_FILE, the deployment path to the mounted agy OAuth token file for VERIFY code_review;
-#   DEFINITIONS_REPO, DEFINITIONS_BRANCH, DEFINITIONS_PATH and DEFINITIONS_POLL_SECONDS, where the
-#   deployment's definitions come from when they are fetched at runtime (apps/backend/src/definition-source.ts).
-allowed_env='FACTORY_(DEFINITIONS_REPO|DEFINITIONS_BRANCH|DEFINITIONS_PATH|DEFINITIONS_POLL_SECONDS|GITHUB_TOKEN|SLACK_WEBHOOK_URL|HOME|DATA_DIR|DEFINITIONS_DIR|DATABASE_URL|SECRETS_DIR|TOOLS_VOLUME|SUBNET|PUBLIC_URL|DASHBOARD_LOGIN|GITHUB_WEB_URL|GITHUB_API_URL|ENVIRONMENT|AGY_AUTH_FILE)'
+#   DEFINITIONS_PATH, the folder in each registered repository that holds its factory (setting it turns
+#   the registry on), and DEFINITIONS_POLL_SECONDS, how often the registry checks them
+#   (apps/backend/src/cli.ts, apps/backend/src/definition-source.ts).
+allowed_env='FACTORY_(DEFINITIONS_PATH|DEFINITIONS_POLL_SECONDS|GITHUB_TOKEN|SLACK_WEBHOOK_URL|HOME|DATA_DIR|DEFINITIONS_DIR|DATABASE_URL|SECRETS_DIR|TOOLS_VOLUME|SUBNET|PUBLIC_URL|DASHBOARD_LOGIN|GITHUB_WEB_URL|GITHUB_API_URL|ENVIRONMENT|AGY_AUTH_FILE)'
 #   TypeScript (apps/, packages/): process.env.FACTORY_*, process.env["FACTORY_*"], env.FACTORY_* (an env
 #   object passed in) and env("FACTORY_*") (config.env).
 #   Shell (scripts/, docker/, deploy/*.sh, Dockerfile): $FACTORY_* or ${FACTORY_*.

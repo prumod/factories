@@ -292,8 +292,7 @@ class RunsIssues extends OneRepoGitHub {
 const githubApi = new RunsIssues(cfg.targetRepo);
 const svc: Services = {
   // The fixture factories at start (none with E2E_NO_FACTORIES: a fresh deployment); a fetched folder (a registered repository) loads for real.
-  configs: (from) => (from ? loadFolders(from.map((f) => ({ dir: f.dir, sha: f.sha }))) : process.env.E2E_NO_FACTORIES ? [] : cfgs),
-  definitionSources: () => [],
+  configs: (from) => (from ? loadFolders(from.map(({ dir, ...githubFolder }) => ({ dir, githubFolder }))) : process.env.E2E_NO_FACTORIES ? [] : cfgs),
   db: () => new SeededDb({ connectionString: databaseUrl }),
   githubApp: () => gitHubAppFromDir(signingAppDir, request.defaults({ baseUrl: github.url })),
   // The fixture factory's repository is in memory; any other repository (a registered one) is on the HTTP fake.

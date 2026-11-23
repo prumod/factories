@@ -29,7 +29,7 @@ import type { ChatServices } from "./chat-routes.js";
 import { connectOnDemand, createConnector } from "./connections.js";
 import { dashboardFromDeployment, serveDashboard, type DashboardServices, type DashboardSettings } from "./dashboard.js";
 import { PgDb, type Db } from "./db.js";
-import { currentFetched, pruneUnusedSources, earlierFetched, errorMessage, definitionSourcesFromEnv, fetchDefinitions, pollSecondsFromEnv, recordCurrent, validationProblems, watchDefinitions, type DefinitionSource, type FetchedDefinitions } from "./definition-source.js";
+import { errorMessage, pollSecondsFromEnv, watchDefinitions, type DefinitionSource, type FetchedDefinitions } from "./definition-source.js";
 import { Engine, routeRunActions } from "./engine.js";
 import { gitHubAppFromDir, type GitHubApp, type TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
@@ -121,8 +121,6 @@ function readSecret(path: string): string {
 export interface Services {
   /** Every factory definition (config.loadAll): from the folder in the image, or from `from`, a fetched definitions folder. */
   configs(from?: readonly FetchedDefinitions[]): Config[];
-  /** The definitions repo the deployment names (definition-source.ts), or null: load the folder in the image. */
-  definitionSources(): DefinitionSource[];
   db(): Db & { close(): Promise<void> };
   /** The factory's GitHub App (github-app.ts). */
   githubApp(): GitHubApp;
@@ -144,8 +142,7 @@ export interface Services {
 }
 
 export const realServices: Services = {
-  configs: (from) => (from ? config.loadFolders(from.map((f) => ({ dir: f.dir, sha: f.sha }))) : config.loadAll()),
-  definitionSources: () => definitionSourcesFromEnv(process.env, config.DATA_DIR),
+  configs: (from) => (from ? config.loadFolders(from.map(({ dir, ...githubFolder }) => ({ dir, githubFolder }))) : config.loadAll()),
   db: () => new PgDb(),
   githubApp: () => gitHubAppFromDir(),
   github: (tokens) => new GitHub(tokens),
@@ -201,106 +198,20 @@ export function clash(running: readonly Config[], cfg: Config): string | null {
   return null;
 }
 
-/** A definitions source and the commit of it that runs. */
-type RunningSource = { source: DefinitionSource; sha: string };
-
 /**
- * The definitions to run: the folder in the image, or, with definitions repos set, the newest folder
- * fetched from each. On first boot (no fetched folder for a repo yet) its config is fetched, validated
- * and loaded before the factory starts, and recorded only once every repo's folders have loaded together
- * and a start can derive the dashboard and chat from them (deriveStart). Null means refuse to start.
+ * The factories to run: the definitions folder in the image, which loads as it always did, its errors
+ * included. With the registry on (`noneIsFine`) the folder may hold no factory: the registered
+ * repositories bring them. The dashboard's settings are derived here, so a start that cannot build them throws.
  */
-async function startingConfigs(
-  svc: Services,
-  gh: GitHubApi,
-  /** The registry is in use: a folder in the image with no factory is no failure, the registered repositories bring the factories. */
-  noneIsFine: boolean,
-): Promise<{ cfgs: Config[]; dashboard: DashboardSettings | { missing: string[] }; fetched: Array<RunningSource & { dir: string }> } | null> {
-  const log = getLogger("factory");
-  let sources: DefinitionSource[];
+function startingConfigs(svc: Services, noneIsFine: boolean): { cfgs: Config[]; dashboard: DashboardSettings | { missing: string[] } } {
+  let cfgs: Config[];
   try {
-    sources = svc.definitionSources();
+    cfgs = svc.configs();
   } catch (e) {
-    log.error(`cannot start: ${errorMessage(e)}. Refusing to start.`);
-    return null;
+    if (!noneIsFine || !(e instanceof NoDefinitionsError)) throw e;
+    cfgs = [];
   }
-  // No definitions repo: the folder in the image loads as before, and its errors propagate as they always did.
-  if (sources.length === 0) {
-    let cfgs: Config[];
-    try {
-      cfgs = svc.configs();
-    } catch (e) {
-      if (!noneIsFine || !(e instanceof NoDefinitionsError)) throw e;
-      cfgs = [];
-    }
-    return { cfgs, dashboard: deriveStart(svc, cfgs), fetched: [] };
-  }
-  try {
-    // Each source's candidate folders, best first: a fresh fetch (first boot), or the recorded folder and
-    // then the previous fetched ones. A recorded folder that will not load falls back to the previous
-    // one: exiting would make Docker restart the container into the same failure forever.
-    const candidates: FetchedDefinitions[][] = [];
-    const recordedShas: Array<string | null> = [];
-    for (const source of sources) {
-      const recorded = currentFetched(source);
-      recordedShas.push(recorded?.sha ?? null);
-      if (recorded !== null) {
-        candidates.push([recorded, ...earlierFetched(source, recorded.sha)]);
-        continue;
-      }
-      const from = await fetchDefinitions(gh, source, null);
-      if (from === null) throw new Error(`no definitions fetched from ${source.repo}`);
-      const problems = validationProblems(from.dir);
-      if (problems) throw new Error(`the definitions of ${source.repo} at ${from.sha} are invalid:\n${problems}`);
-      candidates.push([from]);
-    }
-    const choice = sources.map(() => 0);
-    const chosen = () => candidates.map((list, i) => list[choice[i]!]!);
-    const start = (folders: FetchedDefinitions[]) => {
-      const cfgs = svc.configs(folders);
-      return { cfgs, dashboard: deriveStart(svc, cfgs) };
-    };
-    let failure: unknown;
-    let started: ReturnType<typeof start>;
-    for (;;) {
-      try {
-        started = start(chosen());
-        break;
-      } catch (e) {
-        failure ??= e;
-        // Fall back only the sources whose own folder will not load; a clash between sources cannot be fixed by falling back.
-        const broken = sources.flatMap((_, i) => {
-          if (sources.length === 1) return [i];
-          try {
-            start([chosen()[i]!]);
-            return [];
-          } catch {
-            return [i];
-          }
-        });
-        if (broken.length === 0 || broken.some((i) => choice[i]! + 1 >= candidates[i]!.length)) throw failure;
-        for (const i of broken) choice[i] = choice[i]! + 1;
-      }
-    }
-    const folders = chosen();
-    sources.forEach((source, i) => {
-      const from = folders[i]!;
-      if (from.sha !== recordedShas[i]) {
-        if (recordedShas[i] !== null) log.warning(`definitions ${source.repo}@${source.branch} commit ${recordedShas[i]} cannot load (${errorMessage(failure)}); falling back to commit ${from.sha}`);
-        recordCurrent(source, from.sha);
-      }
-      log.info(`definitions ${source.repo}@${source.branch} commit ${from.sha}`);
-    });
-    try {
-      pruneUnusedSources(sources);
-    } catch (e) {
-      log.warning(`could not prune unused definitions folders: ${errorMessage(e)}`);
-    }
-    return { ...started, fetched: sources.map((source, i) => ({ source, sha: folders[i]!.sha, dir: folders[i]!.dir })) };
-  } catch (e) {
-    log.error(`cannot start: ${errorMessage(e)}. Refusing to start.`);
-    return null;
-  }
+  return { cfgs, dashboard: deriveStart(svc, cfgs) };
 }
 
 /** `serve`'s exit code when a new config is recorded: Docker restarts the container, which loads it. */
@@ -318,12 +229,9 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
   const gh = svc.github(githubToken);
   // The folder of a factory repo that holds its factory: the deployment names it (compose defaults it).
   const registryFolder = process.env.FACTORY_DEFINITIONS_PATH?.trim().replace(/^\/+|\/+$/g, "") ?? "";
+  const registryOn = registryFolder !== "";
   try {
-    const starting = await startingConfigs(svc, gh, registryFolder !== "");
-    if (starting === null) return 2;
-    const { cfgs, dashboard, fetched } = starting;
-    // FACTORY_DEFINITIONS_REPO pins the repositories and ignores the registry.
-    const registryOn = registryFolder !== "" && fetched.length === 0;
+    const { cfgs, dashboard } = startingConfigs(svc, registryOn);
     let pollSeconds = 0;
     if (registryOn) {
       try {
@@ -410,7 +318,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       loops.add(p);
       p.then(() => loops.delete(p), () => loops.delete(p));
     };
-    /** One watch per definitions repo (a pinned repo or a registered one); a new commit of any of them restarts the factory. */
+    /** One watch per registered repository; a new commit of any of them restarts the factory. */
     const watches: Promise<boolean>[] = [];
     const watch = (source: DefinitionSource, sha: string, github: GitHubApi, build: (from: FetchedDefinitions) => void) =>
       watches.push(
@@ -464,8 +372,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
           },
         });
         services.registry = createRegistry({ db, app, states: () => poller!.states, afterRegister: poller.sync });
-      } else if (registryFolder === "") log.warning("repository registry off: FACTORY_DEFINITIONS_PATH is not set");
-      else log.info("repository registry ignored: FACTORY_DEFINITIONS_REPO pins the repositories");
+      } else log.warning("repository registry off: FACTORY_DEFINITIONS_PATH is not set");
       /** The dashboard's factory list and the chat's settings, derived again from the factories that run. */
       function refreshDashboard(): void {
         if ("missing" in dashboard) return;
@@ -491,13 +398,6 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       ready.set();
       for (const engine of [...engines]) track(engine.loop(running));
       if (poller) track(poller.run(running));
-      fetched.forEach((current) =>
-        watch(current.source, current.sha, gh, (from) => {
-          const next = svc.configs(fetched.map((f) => (f === current ? from : { dir: f.dir, sha: f.sha })));
-          next.map((c) => engineFor(c));
-          deriveStart(svc, next);
-        }),
-      );
       try {
         await new Promise<void>((resolve) => (running.aborted ? resolve() : running.addEventListener("abort", () => resolve(), { once: true })));
         while (loops.size > 0) await Promise.all([...loops]);

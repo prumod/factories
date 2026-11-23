@@ -20,6 +20,13 @@ import { render } from "./template.js";
 import { loadStakes, type Stake } from "./stakes.js";
 import { loadHandlers, type EventData, type EventName, type Handler, type RunEvent } from "./templates.js";
 
+/** A folder of a GitHub repo at one commit: where a fetched definition came from. `path` is the folder in the repo, "" for the root. */
+export interface GitHubFolder {
+  repo: string;
+  path: string;
+  sha: string;
+}
+
 export type Dict = Record<string, any>;
 
 // The core (this code and schemas/: apps/backend in the repo) lives in FACTORY_HOME. The factory
@@ -252,8 +259,8 @@ export class Config {
     readonly definitionDir: string,
     readonly coreDir: string = HOME,
     readonly version: string = "",
-    /** The commit of the definitions repo this definition was fetched at; null when it was loaded from a local folder. */
-    readonly definitionsSha: string | null = null,
+    /** The GitHub folder this definition was fetched from, at its commit; null when it was loaded from a local folder. */
+    readonly githubFolder: GitHubFolder | null = null,
   ) {}
 
   get name(): string {
@@ -491,16 +498,23 @@ export function definitionDirs(dir: string = DEFINITIONS_DIR): string[] {
 }
 
 /** Load every definition under `dir` (default FACTORY_DEFINITIONS_DIR). Factory names must be unique. */
-export function loadAll(dir: string = DEFINITIONS_DIR, coreDir: string = HOME, definitionsSha: string | null = null): Config[] {
-  return loadFolders([{ dir, sha: definitionsSha }], coreDir);
+export function loadAll(dir: string = DEFINITIONS_DIR, coreDir: string = HOME): Config[] {
+  return loadFolders([{ dir, githubFolder: null }], coreDir);
 }
 
-/** Load every definition under each folder, each folder fetched at its commit `sha` (null: not fetched). Factory names must be unique across all of them. */
-export function loadFolders(folders: ReadonlyArray<{ dir: string; sha: string | null }>, coreDir: string = HOME): Config[] {
-  const cfgs = folders.flatMap(({ dir, sha }) => {
+/** The GitHub folder of the definition at `d`, found under `dir` (which was fetched from `githubFolder`): the subfolder of `dir` that holds `d`. */
+function factoryFolder(dir: string, d: string, githubFolder: GitHubFolder | null): GitHubFolder | null {
+  const rel = relative(dir, d).split(sep).join("/");
+  if (githubFolder === null || rel === "") return githubFolder;
+  return { ...githubFolder, path: [...githubFolder.path.split("/"), rel].filter((s) => s !== "").join("/") };
+}
+
+/** Load every definition under each folder, each folder fetched from its `githubFolder` (null: not fetched). Factory names must be unique across all of them. */
+export function loadFolders(folders: ReadonlyArray<{ dir: string; githubFolder: GitHubFolder | null }>, coreDir: string = HOME): Config[] {
+  const cfgs = folders.flatMap(({ dir, githubFolder }) => {
     const dirs = definitionDirs(dir);
     if (dirs.length === 0) throw new NoDefinitionsError(`no factory definition (factory.yaml in it, or in a subdirectory) in ${dir}`);
-    return dirs.map((d) => load(d, coreDir, sha));
+    return dirs.map((d) => load(d, coreDir, factoryFolder(dir, d, githubFolder)));
   });
   const seen = new Map<string, string>();
   for (const c of cfgs) {
@@ -511,11 +525,11 @@ export function loadFolders(folders: ReadonlyArray<{ dir: string; sha: string | 
   return cfgs;
 }
 
-/** Load the definition in root. `definitionsSha` is the definitions repo commit it was fetched at: the version carries it. */
-export function load(root: string, coreDir: string = HOME, definitionsSha: string | null = null): Config {
+/** Load the definition in root. `githubFolder` is the GitHub folder it was fetched from: the version carries its commit. */
+export function load(root: string, coreDir: string = HOME, githubFolder: GitHubFolder | null = null): Config {
   const raw = loadYaml(read(join(root, "factory.yaml"))) as Dict;
   const version = computeVersion(root, coreDir);
-  const cfg = new Config(raw, root, coreDir, definitionsSha === null ? version : `${version}@${definitionsSha.slice(0, 12)}`, definitionsSha);
+  const cfg = new Config(raw, root, coreDir, githubFolder === null ? version : `${version}@${githubFolder.sha.slice(0, 12)}`, githubFolder);
   cfg.environment = process.env.FACTORY_ENVIRONMENT || null;
   const defaults = raw.agentDefaults;
 

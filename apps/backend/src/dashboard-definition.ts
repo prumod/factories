@@ -3,13 +3,13 @@ import { resolve, sep } from "node:path";
 
 import type { DefinitionFile, DefinitionFileContent, DefinitionKind, DefinitionList, FactorySettings } from "@factory/api";
 
-import type { Config } from "./config.js";
+import type { Config, GitHubFolder } from "./config.js";
 
 export const DEFINITION_FILE_LIMIT_BYTES = 1024 * 1024;
 
 const KINDS: readonly DefinitionKind[] = ["agents", "automations", "runners", "skills", "policies", "messages", "prompts", "stakes"];
 
-export type DefinitionSource = Pick<Config, "files" | "definitionDir" | "version">;
+export type DefinitionSource = Pick<Config, "files" | "definitionDir" | "version" | "githubFolder">;
 
 function kindOf(path: string): DefinitionKind | null {
   if (path === "factory.yaml") return "factory";
@@ -17,12 +17,19 @@ function kindOf(path: string): DefinitionKind | null {
   return KINDS.find((k) => k === top) ?? null;
 }
 
-export function definitionList(definition: DefinitionSource): DefinitionList {
+export function definitionList(definition: DefinitionSource, githubWebUrl: string): DefinitionList {
   const files = definition.files.flatMap((path): DefinitionFile[] => {
     const kind = kindOf(path);
     return kind ? [{ path, kind }] : [];
   });
-  return { version: definition.version, files };
+  const folderUrl = definition.githubFolder === null ? null : folderPageUrl(definition.githubFolder, githubWebUrl);
+  return { version: definition.version, files, folderUrl };
+}
+
+/** The GitHub page of a folder at its commit: `<github>/<owner>/<name>/tree/<sha>/<path>`, every segment encoded. */
+export function folderPageUrl({ repo, path, sha }: GitHubFolder, githubWebUrl: string): string {
+  const segments = [...repo.split("/"), "tree", sha, ...path.split("/").filter((s) => s !== "")];
+  return [githubWebUrl, ...segments.map(encodeURIComponent)].join("/");
 }
 
 export type FileResult = { file: DefinitionFileContent } | { status: 404 | 413; error: string };
