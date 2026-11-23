@@ -457,12 +457,10 @@ production's issues and production never picks up its issues.
    Production keeps running; `docker compose -f deploy/docker-compose.yml ps` (no staging env file) still lists only production.
    In CI, `.github/workflows/deploy-staging.yml` deploys PR commits (and manual `workflow_dispatch` refs) from `/home/tiago/Desktop/repos/factory-staging` to `factory-staging.prumod.eu` (`127.0.0.1:8782`).
 3. Start a run: label an issue `factory:Prumod@staging` (or `factory:Cairn@staging`), then assign it as in "Use".
-4. Run the acceptance checks against staging:
-   `set -a; . deploy/.env; . deploy/staging.env; set +a; FACTORY_TRIGGER_LABEL='factory:Prumod@staging' docs/agents/verification/scripts/acceptance.sh <check>`.
-5. Expose the dashboard as in "Expose the dashboard", with the staging hostname (`factory-staging.prumod.eu`), `127.0.0.1:8782` as the
+4. Expose the dashboard as in "Expose the dashboard", with the staging hostname (`factory-staging.prumod.eu`), `127.0.0.1:8782` as the
    tunnel's service, and a Cloudflare Access application for that hostname. Add
    `<staging URL>/auth/callback` to the GitHub App's callback URLs (an App has up to 10).
-6. Stop: the step 2 command with `down` instead of `up -d --build --wait`.
+5. Stop: the step 2 command with `down` instead of `up -d --build --wait`.
 
 ## Stop, restart, reset
 
@@ -478,8 +476,3 @@ production's issues and production never picks up its issues.
 - The dashboard is reached only through the Cloudflare Tunnel to `127.0.0.1:8780`, behind Cloudflare Access that allows one email. The health check (port 8080) is never published.
 - The dashboard changes runs only through the operator actions (answer, approve, retry: `POST /api/dashboard/runs/:id/…`), which the chat calls after the operator approves them; each goes to the engine of the run's factory. Every dashboard page and API request needs a session: a cookie signed with a deployment secret, `HttpOnly`, `Secure` and `SameSite`, issued only to `FACTORY_DASHBOARD_LOGIN`. Sign-in checks the OAuth `state`, returns only to paths on the dashboard, and keeps no GitHub user token. The App's client secret and the session secret never reach the browser or the logs.
 - Docker publishes each sandbox's ports (its command API among them) only on the Docker host gateway address, never on the host's other interfaces (`deploy/opensandbox-start.sh`). Other containers on the host can still reach that address.
-
-## Verify
-
-`docs/agents/verification/README.md` describes the acceptance check. Run one check with
-`set -a; . deploy/.env; set +a; docs/agents/verification/scripts/acceptance.sh <check>`.

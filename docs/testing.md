@@ -1,7 +1,6 @@
 # Testing
 
 Read this before adding or changing a test, or before choosing how to verify a change.
-Verification of the running factory (acceptance checks) is in [agents/verification/README.md](agents/verification/README.md).
 
 ## Suites
 
@@ -11,16 +10,13 @@ Verification of the running factory (acceptance checks) is in [agents/verificati
 | Backend database tests (same files; `dbTest` blocks) | `bun run test` | every PR | the above plus a throwaway Postgres | the same unmanaged services |
 | Dashboard E2E (Playwright, `apps/browser/e2e/`) | `bun run e2e` | every PR | Chromium, the built dashboard, `cmdServe`, Postgres | GitHub (`startGitHubFake`), the chat model (`fakeChatAgent`) |
 | Live chat E2E (`apps/browser/e2e-live/`) | `bun run e2e:live` | before finishing a change to chat, its prompt or the agent SDK | the real Claude model | GitHub |
-| Acceptance (`docs/agents/verification/scripts/acceptance.sh <check>`) | see the verification README | before finishing a change to the pipeline, sandbox, compose stack or a definition | everything: Compose stack, OpenSandbox, GitHub, Claude | nothing |
 
 ## Rules
 
 - **Replace only what the factory does not own.** GitHub, OpenSandbox, Claude (and `agy`) and Slack are fake in the PR suites. Postgres, `git` and the filesystem are real in any test that proves their behavior (advisory locks, `state_seq`, transactions, pushed refs).
 - **Test at the highest boundary that can expose the failure.** A step's outcome, a transition or a dashboard behavior is an application test (`world()` and `usePostgres()` in `apps/backend/test/step-harness.ts`, the Playwright suite). A parser, a policy or a formatter is a unit test.
-- **Reserve acceptance for what only the real stack proves:** the sandbox user and egress block, the real Claude CLI, real GitHub pushes and comments.
 - **Seed dashboard state through `apps/backend/test/e2e/seed.ts`.** Do not fake a run by editing the DOM.
 - **Assert behavior a user or operator sees.** A model's judgment is checked by a deterministic override (the verifier's `test_command` and `tamper.ts` over an agent's "pass"; `check.run` over a grader's "easy"), not by comparing model text.
-- **Never weaken, skip or edit** an acceptance check to make a change pass.
 
 ## Gates
 
