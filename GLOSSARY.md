@@ -53,3 +53,31 @@ _Avoid_: Leech, failing stake
 **Suspended stake**:
 A stake a human has paused: it attaches to no run until a human resumes it. It says nothing about how well the stake was holding.
 _Avoid_: Paused stake, stuck stake (for a pause by choice)
+
+**Code host**:
+The service that holds a repository's code and where the factory opens pull requests, such as GitHub. A factory can work with more than one kind of code host.
+_Avoid_: Provider (alone), forge, platform
+
+**Code host connection**:
+One account on a Code host that has allowed the factory's App to see its repositories. The owner connects it from the dashboard, and the factory stores it. A connection reaches repositories; it does not make them run.
+_Avoid_: Integration, link, installation (alone)
+
+**Factory repo**:
+A repository registered with the factory whose default branch holds `.prumod-factory/factory.yaml`. That folder defines one factory. Only registered repositories run, even when the Code host connection could reach more.
+_Avoid_: Definitions repo, config repo
+
+**Registration**:
+A person's act of adding a repository to the factory. Registering is what lets a repository become a Factory repo; reaching it through a Code host connection is not enough.
+_Avoid_: Enrolment, onboarding, discovery
+
+**Owner**:
+The person who runs the factory. Only the owner may register a repository, connect a Code host account, and approve or deny Access requests.
+_Avoid_: Admin, operator (alone), tenant
+
+**Member**:
+A signed-in person the owner approved. A member can do everything the owner can do except register repositories, connect Code host accounts, and approve or deny Access requests.
+_Avoid_: User (alone), collaborator
+
+**Access request**:
+The record made when a signed-in person who is not the owner asks to use the dashboard. It is pending until the owner approves or denies it.
+_Avoid_: Invite, application, signup
