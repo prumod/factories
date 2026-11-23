@@ -4,13 +4,14 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
 import { Transcript } from "./transcripts";
-import { ALLOWED, DATA_DIR, FACTORY_NAME } from "./world";
+import { ALLOWED, FACTORY_NAME, workerBaseUrl, workerDatabaseUrl, workerDataDir } from "./world";
 
 // The runs share one database: this file's tests take turns.
 test.describe.configure({ mode: "serial" });
 test.use({ timezoneId: "UTC", locale: "en-US" });
 
-const seed = new Seed({ dataDir: DATA_DIR, factory: FACTORY_NAME });
+test.use({ baseURL: workerBaseUrl() });
+const seed = new Seed({ databaseUrl: workerDatabaseUrl(), dataDir: workerDataDir(), factory: FACTORY_NAME });
 test.beforeEach(() => seed.reset());
 test.afterAll(() => seed.close());
 
