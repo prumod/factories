@@ -41,15 +41,20 @@ export const DEFAULT_BRANCH = "main";
 export const DEFAULT_POLL_SECONDS = 60;
 
 /**
- * The definitions repo from the deployment's environment (FACTORY_DEFINITIONS_REPO, _BRANCH, _PATH,
- * _POLL_SECONDS), or null when no repo is set: the factory then loads the definitions folder in the image.
+ * The definitions repos from the deployment's environment: FACTORY_DEFINITIONS_REPO is one `owner/name` or a
+ * comma-separated list of them, and _BRANCH, _PATH and _POLL_SECONDS apply to every repo. An empty list
+ * when no repo is set: the factory then loads the definitions folder in the image.
  */
-export function definitionSourceFromEnv(env: Record<string, string | undefined>, dataDir: string): DefinitionSource | null {
-  const repo = env.FACTORY_DEFINITIONS_REPO?.trim();
-  if (!repo) return null;
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split("/").some((part) => part === "." || part === "..")) {
-    throw new DefinitionsError(`FACTORY_DEFINITIONS_REPO must be owner/name, not ${JSON.stringify(repo)}`);
+export function definitionSourcesFromEnv(env: Record<string, string | undefined>, dataDir: string): DefinitionSource[] {
+  const repos = (env.FACTORY_DEFINITIONS_REPO ?? "").split(",").map((repo) => repo.trim()).filter((repo) => repo !== "");
+  if (repos.length === 0) return [];
+  for (const repo of repos) {
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split("/").some((part) => part === "." || part === "..")) {
+      throw new DefinitionsError(`FACTORY_DEFINITIONS_REPO must be owner/name or a comma-separated list of them, not ${JSON.stringify(repo)}`);
+    }
   }
+  const duplicate = repos.find((repo, i) => repos.indexOf(repo) !== i);
+  if (duplicate) throw new DefinitionsError(`FACTORY_DEFINITIONS_REPO lists ${duplicate} twice`);
   const path = (env.FACTORY_DEFINITIONS_PATH ?? "").trim().replace(/^\/+|\/+$/g, "");
   if (path.split("/").some((part) => part === "..")) throw new DefinitionsError(`FACTORY_DEFINITIONS_PATH must stay inside the repo: ${JSON.stringify(path)}`);
   const raw = env.FACTORY_DEFINITIONS_POLL_SECONDS?.trim();
@@ -57,7 +62,7 @@ export function definitionSourceFromEnv(env: Record<string, string | undefined>,
   if (!Number.isInteger(pollSeconds) || pollSeconds <= 0) throw new DefinitionsError(`FACTORY_DEFINITIONS_POLL_SECONDS must be a positive integer, not ${JSON.stringify(raw)}`);
   const branch = env.FACTORY_DEFINITIONS_BRANCH?.trim() || DEFAULT_BRANCH;
   if (!/^[\w/.-]+$/.test(branch) || branch.includes("..")) throw new DefinitionsError(`FACTORY_DEFINITIONS_BRANCH must be a branch name, not ${JSON.stringify(branch)}`);
-  return { repo, branch, path, pollSeconds, dataDir };
+  return repos.map((repo) => ({ repo, branch, path, pollSeconds, dataDir }));
 }
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -73,7 +78,7 @@ const sourceIdentity = (source: DefinitionSource) => ({ repo: source.repo, branc
 const sourceKey = (source: DefinitionSource): string => createHash("sha256").update(JSON.stringify(Object.values(sourceIdentity(source)))).digest("hex").slice(0, 16);
 
 const root = (source: DefinitionSource): string => join(source.dataDir, "definitions");
-const pointer = (source: DefinitionSource): string => join(root(source), "current.json");
+const pointer = (source: DefinitionSource): string => join(root(source), sourceKey(source), "current.json");
 
 /**
  * The folder holding one commit of one source. The source is part of the path, so a fetch that is
@@ -115,6 +120,7 @@ export function earlierFetched(source: DefinitionSource, exceptSha: string): Fet
 
 /** Record `sha`'s folder as the one the next start loads. Call it once the folder has loaded. */
 export function recordCurrent(source: DefinitionSource, sha: string): void {
+  mkdirSync(dirname(pointer(source)), { recursive: true });
   const tmp = `${pointer(source)}.tmp`;
   writeFileSync(tmp, JSON.stringify({ ...sourceIdentity(source), sha }));
   renameSync(tmp, pointer(source));
@@ -213,17 +219,23 @@ export async function watchDefinitions(gh: GitHubApi, source: DefinitionSource, 
   }
 }
 
-/** Remove every fetched folder, finished or partial, except this source's commits in `keep`. */
+/** Remove this source's fetched folders, finished or partial, except its commits in `keep` and its record. */
 function pruneFetched(source: DefinitionSource, keep: readonly [string, ...string[]]): void {
   const kept = keep.map((sha) => definitionFolder(source, sha));
   const own = join(root(source), sourceKey(source));
-  for (const name of readdirSync(root(source))) {
-    const path = join(root(source), name);
-    if (/^[0-9a-f]{16}$/.test(name) && path !== own) rmSync(path, { recursive: true, force: true });
-  }
   for (const name of readdirSync(own)) {
     const path = join(own, name);
-    if (!kept.includes(path)) rmSync(path, { recursive: true, force: true });
+    if (name !== "current.json" && !kept.includes(path)) rmSync(path, { recursive: true, force: true });
+  }
+}
+
+/** Remove the fetched folders of every source that is not in `sources`: a repo, branch or subfolder no longer in use. */
+export function pruneUnusedSources(sources: readonly DefinitionSource[]): void {
+  const first = sources[0];
+  if (first === undefined || !existsSync(root(first))) return;
+  const used = new Set(sources.map(sourceKey));
+  for (const name of readdirSync(root(first))) {
+    if (/^[0-9a-f]{16}$/.test(name) && !used.has(name)) rmSync(join(root(first), name), { recursive: true, force: true });
   }
 }
 

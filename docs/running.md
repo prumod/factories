@@ -38,23 +38,23 @@ Instead of the definitions in the image, the factory can load them from a GitHub
 
 | Variable | Meaning |
 |---|---|
-| `FACTORY_DEFINITIONS_REPO` | `owner/name` of the definitions repo. Unset: the factory loads the definitions in the image, as before. |
+| `FACTORY_DEFINITIONS_REPO` | `owner/name` of the definitions repo, or a comma-separated list of them (`owner/one,owner/two`), one factory repo each. The branch, subfolder and interval below apply to every repo. Unset: the factory loads the definitions in the image, as before. |
 | `FACTORY_DEFINITIONS_BRANCH` | Branch to follow. Default `main`. |
 | `FACTORY_DEFINITIONS_PATH` | Optional subfolder of the repo that holds the definitions (one factory when it holds `factory.yaml` itself; otherwise one subdirectory per factory, as `definitions/`). Default: the repo root; `deploy/docker-compose.yml` sets `.prumod-factory` when `deploy/.env` does not set it. |
 | `FACTORY_DEFINITIONS_POLL_SECONDS` | How often the factory checks the branch. Default 60. |
 
-Whoever can push to the definitions repo can run code in the factory process, because templates are compiled and run in-process. Grant push access to that repo accordingly.
+Whoever can push to a definitions repo can run code in the factory process, because templates are compiled and run in-process. Grant push access to that repo accordingly.
 
 On start with no fetched config, the factory downloads the branch's latest commit into a folder per source and commit under `<data dir>/definitions/`
 (`/var/lib/factory` in the container), validates it with the same checks as `scripts/validate.sh`, loads it, and records it as the
 config to load on later starts. If the recorded folder later fails to load, the factory logs a warning naming that commit and falls back to the previous fetched folder that loads, and records it. If no folder loads, it exits with code 2. If the first-boot fetch, the validation or the load fails, the factory exits with code 2 and does not start.
-A missing App installation is reported as an error that names the repo. The commit SHA is logged
+With several repos, every repo is fetched, and the definitions of all of them load together: each factory `name` must be unique across repos, and at most one definition sets `chat: true`. A recorded folder that fails to load falls back for that repo only; a clash between repos refuses to start. Each repo is polled on its own, and a new commit of any one restarts the factory, which keeps the other repos at the commit they run. A missing App installation is reported as an error that names the repo. The commit SHA is logged
 (`definitions <repo>@<branch> commit <sha>`) and is the part after `@` in the factory version (log, run records, dashboard).
 
 While it runs, the factory asks GitHub for the branch's latest commit every `FACTORY_DEFINITIONS_POLL_SECONDS`:
 
 - **Same commit:** nothing happens. There is no download and no validation.
-- **New commit that validates and loads:** the factory records it, keeps only that folder and the previous one, and exits with code 75. Docker restarts the container, which runs the new config. Steps in progress are interrupted and run again from the start.
+- **New commit that validates and loads:** the factory records it, keeps only that folder and the previous one of that repo, and exits with code 75. Docker restarts the container, which runs the new config. Steps in progress are interrupted and run again from the start.
 - **New commit that fails validation or fails to load:** the factory logs `commit <sha> rejected` with the reason, keeps running the old config and does not restart. It does not try that commit again until the factory next starts. Push a fix to apply a new commit.
 - **GitHub error (network, rate limit, auth):** the factory logs a warning, keeps the old config and retries on the next poll.
 

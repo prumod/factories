@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { GitHub } from "../src/adapters/github.js";
-import { currentFetched, definitionFolder, definitionSourceFromEnv, DefinitionsError, fetchDefinitions, recordCurrent, type DefinitionSource } from "../src/definition-source.js";
+import { currentFetched, definitionFolder, definitionSourcesFromEnv, DefinitionsError, fetchDefinitions, recordCurrent, type DefinitionSource } from "../src/definition-source.js";
 import { tmp } from "./fakes.js";
 import { HttpFake, json } from "./httpfake.js";
 
@@ -160,18 +160,25 @@ describe("the recorded folder", () => {
 
 describe("the deployment's settings", () => {
   test("no repo means the folder in the image", () => {
-    expect(definitionSourceFromEnv({}, "/data")).toBeNull();
-    expect(definitionSourceFromEnv({ FACTORY_DEFINITIONS_REPO: "  " }, "/data")).toBeNull();
+    expect(definitionSourcesFromEnv({}, "/data")).toEqual([]);
+    expect(definitionSourcesFromEnv({ FACTORY_DEFINITIONS_REPO: "  " }, "/data")).toEqual([]);
   });
 
   test("the branch defaults to main and the poll interval to 60 seconds", () => {
-    expect(definitionSourceFromEnv({ FACTORY_DEFINITIONS_REPO: "acme/definitions" }, "/data")).toEqual({ repo: "acme/definitions", branch: "main", path: "", pollSeconds: 60, dataDir: "/data" });
+    expect(definitionSourcesFromEnv({ FACTORY_DEFINITIONS_REPO: "acme/definitions" }, "/data")).toEqual([{ repo: "acme/definitions", branch: "main", path: "", pollSeconds: 60, dataDir: "/data" }]);
   });
 
   test("the branch, subfolder and interval are taken from the environment", () => {
     expect(
-      definitionSourceFromEnv({ FACTORY_DEFINITIONS_REPO: "acme/definitions", FACTORY_DEFINITIONS_BRANCH: "release", FACTORY_DEFINITIONS_PATH: "/factories/", FACTORY_DEFINITIONS_POLL_SECONDS: "15" }, "/data"),
-    ).toEqual({ repo: "acme/definitions", branch: "release", path: "factories", pollSeconds: 15, dataDir: "/data" });
+      definitionSourcesFromEnv({ FACTORY_DEFINITIONS_REPO: "acme/definitions", FACTORY_DEFINITIONS_BRANCH: "release", FACTORY_DEFINITIONS_PATH: "/factories/", FACTORY_DEFINITIONS_POLL_SECONDS: "15" }, "/data"),
+    ).toEqual([{ repo: "acme/definitions", branch: "release", path: "factories", pollSeconds: 15, dataDir: "/data" }]);
+  });
+
+  test("a comma-separated list names several repos that share the branch, subfolder and interval", () => {
+    expect(definitionSourcesFromEnv({ FACTORY_DEFINITIONS_REPO: "acme/one, acme/two ,", FACTORY_DEFINITIONS_PATH: ".f" }, "/data")).toEqual([
+      { repo: "acme/one", branch: "main", path: ".f", pollSeconds: 60, dataDir: "/data" },
+      { repo: "acme/two", branch: "main", path: ".f", pollSeconds: 60, dataDir: "/data" },
+    ]);
   });
 
   test.each([
@@ -180,8 +187,10 @@ describe("the deployment's settings", () => {
     [{ FACTORY_DEFINITIONS_REPO: "acme/definitions", FACTORY_DEFINITIONS_POLL_SECONDS: "soon" }, /POLL_SECONDS/],
     [{ FACTORY_DEFINITIONS_REPO: "acme/definitions", FACTORY_DEFINITIONS_POLL_SECONDS: "0" }, /POLL_SECONDS/],
     [{ FACTORY_DEFINITIONS_REPO: "../.." }, /owner\/name/],
+    [{ FACTORY_DEFINITIONS_REPO: "acme/one,acme/one" }, /twice/],
+    [{ FACTORY_DEFINITIONS_REPO: "acme/one,two" }, /owner\/name/],
     [{ FACTORY_DEFINITIONS_REPO: "acme/definitions", FACTORY_DEFINITIONS_BRANCH: "a#b" }, /branch name/],
   ])("%j is refused", (env, message) => {
-    expect(() => definitionSourceFromEnv(env, "/data")).toThrow(message);
+    expect(() => definitionSourcesFromEnv(env, "/data")).toThrow(message);
   });
 });
