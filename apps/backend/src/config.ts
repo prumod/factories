@@ -479,6 +479,11 @@ function dirNames(base: string): string[] {
   return isDir(base) ? readdirSync(base) : [];
 }
 
+/** A folder holds no factory definition. */
+export class NoDefinitionsError extends Error {
+  override name = "NoDefinitionsError";
+}
+
 /** The definition directories under `dir`: `dir` itself when it holds factory.yaml, else its subdirectories that do, by name. */
 export function definitionDirs(dir: string = DEFINITIONS_DIR): string[] {
   if (isFile(join(dir, "factory.yaml"))) return [dir];
@@ -494,7 +499,7 @@ export function loadAll(dir: string = DEFINITIONS_DIR, coreDir: string = HOME, d
 export function loadFolders(folders: ReadonlyArray<{ dir: string; sha: string | null }>, coreDir: string = HOME): Config[] {
   const cfgs = folders.flatMap(({ dir, sha }) => {
     const dirs = definitionDirs(dir);
-    if (dirs.length === 0) throw new Error(`no factory definition (factory.yaml in it, or in a subdirectory) in ${dir}`);
+    if (dirs.length === 0) throw new NoDefinitionsError(`no factory definition (factory.yaml in it, or in a subdirectory) in ${dir}`);
     return dirs.map((d) => load(d, coreDir, sha));
   });
   const seen = new Map<string, string>();

@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import type { AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, CurrentUser, DeletedStakeHistory, FactoryList, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, TryTranscript } from "@factory/api";
+import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, ConnectStarted, CurrentUser, DeletedStakeHistory, FactoryList, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, TryTranscript } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -21,7 +21,7 @@ import { listen } from "./api.js";
 import type { RunAction } from "@factory/api/chat";
 import { chatRoutes, type ChatServices } from "./chat-routes.js";
 import { DATA_DIR, NoAgentError, REDACTION_POLICY, STATE_AGENT, type Agent, type Config } from "./config.js";
-import type { Db, StakeGradeEntry, StepOfRun } from "./db.js";
+import type { AccessRequestRow, AccessStore, Db, StakeGradeEntry, StepOfRun } from "./db.js";
 import { RunActionError, type RunActionOutcome, type RunActions } from "./engine.js";
 import { definitionFile, definitionList, factorySettings, snapshotDefinition, type DefinitionSnapshot, type DefinitionSource, type SettingsSources } from "./dashboard-definition.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
@@ -29,6 +29,8 @@ import { badRequest, jsonBody } from "./json.js";
 import { getLogger } from "./log.js";
 import { codepointCompare, repoRoot } from "./paths.js";
 import { Redactor } from "./redact.js";
+import type { Connector } from "./connections.js";
+import { ListingError, type Registry } from "./registry.js";
 import { runThreads } from "./run-threads.js";
 import { disclosureOf, megabytes, recordedFiles, runViews, summary, ticketOf, tryResult, TRANSCRIPT_LIMIT_BYTES, type StoredFile } from "./run-views.js";
 import { readTranscript } from "./transcript.js";
@@ -211,10 +213,14 @@ interface Session extends CurrentUser {
   exp: number;
 }
 
+type PendingConnect = { kind: "install"; draft: string; installation: number } | { kind: "sync"; draft: string };
+
 interface SignIn {
   state: string;
   next: string;
   exp: number;
+  /** Set when returning from GitHub's install page or syncing existing installations: the sign-in proves who owns them. */
+  connect?: PendingConnect;
 }
 
 /** The dashboard's own port in the container; compose publishes it (FACTORY_DASHBOARD_PORT). The health check keeps 8080. */
@@ -254,10 +260,14 @@ function gradeEntry(entry: StakeGradeEntry, redact: (text: string) => string): S
 
 /** What the dashboard reads and acts through. */
 export interface DashboardServices {
-  db: DashboardDb;
+  db: DashboardDb & AccessStore;
   actions: RunActions;
-  /** The chat's backend; without it the chat's routes answer 404. */
+  /** The chat's backend; without it the chat's routes answer 404. Read on every request: the process replaces it when a factory starts (cli.ts). */
   chat?: ChatServices;
+  /** The owner's registry of repositories; without it the registry's routes answer 404. */
+  registry?: Registry;
+  /** The owner's connect flow for GitHub accounts; without it its routes answer 404. */
+  connector?: Connector;
 }
 
 /** The states whose step an agent runs, in pipeline order. */
@@ -300,7 +310,8 @@ function recentTry(step: StepOfRun, redact: (text: string) => string): AgentRece
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
-export function createDashboardApp(settings: DashboardSettings, { db, actions, chat }: DashboardServices): Hono {
+export function createDashboardApp(settings: DashboardSettings, services: DashboardServices): Hono {
+  const { db, actions, registry, connector } = services;
   const app = new Hono({ strict: true });
   app.use("*", async (c, next) => {
     await next();
@@ -308,17 +319,27 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
   });
   const cookie = (maxAge: number, sameSite: "Strict" | "Lax"): CookieOptions => ({ ...HOST_COOKIE, httpOnly: true, sameSite, maxAge });
 
-  /** The signed-in user, or null: a valid signature, not expired, and still the allowed login. */
+  /** The signed-in user (owner or approved member), or null. */
   async function session(c: Context): Promise<Session | null> {
     const raw = await getSignedCookie(c, settings.sessionSecret, SESSION, HOST_PREFIX.prefix);
     if (!raw) return null;
     const s = decode<Session>(raw);
     // Both cookies share the secret: a sign-in cookie's value moved into the session cookie has no login.
-    if (!s || typeof s.login !== "string" || typeof s.exp !== "number" || s.exp <= nowS() || !sameLogin(s.login, settings.allowedLogin)) return null;
-    return s;
+    if (!s || typeof s.login !== "string" || typeof s.exp !== "number" || s.exp <= nowS()) return null;
+    if (sameLogin(s.login, settings.allowedLogin)) return { ...s, role: "owner" };
+    const req = await db.accessRequest(s.login);
+    if (req?.status !== "approved") return null;
+    return { ...s, role: "member" };
   }
 
   const unauthorized = (c: Context) => c.json({ error: "sign in required" }, 401);
+  const forbidden = (c: Context) => c.json({ error: "only the owner can do this" }, 403);
+  async function ownerSession(c: Context): Promise<{ session: Session } | { response: Response }> {
+    const s = await session(c);
+    if (!s) return { response: unauthorized(c) };
+    if (s.role !== "owner") return { response: forbidden(c) };
+    return { session: s };
+  }
 
   /** Run an operator action and answer with the run as it is now, or with the engine's refusal. */
   async function act(c: Context, action: () => Promise<RunActionOutcome>) {
@@ -335,9 +356,8 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
   const views = runViews(settings, db);
   const disclosure = disclosureOf(settings);
   const threads = runThreads(settings, db);
-  const factories = new Map(settings.factories.map((f) => [f.name, f]));
-  /** The factory a /factories/:factory/... request names, or null. */
-  const factoryOf = (c: Context) => factories.get(c.req.param("factory") ?? "") ?? null;
+  /** The factory a /factories/:factory/... request names, or null. Read live: a factory that starts while the process runs joins settings.factories. */
+  const factoryOf = (c: Context) => settings.factories.find((f) => f.name === c.req.param("factory")) ?? null;
   const noFactory = (c: Context) => c.json({ error: "no such factory" }, 404);
   const F = `${DASHBOARD_API}/factories/:factory`;
 
@@ -350,16 +370,41 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
     c.header("X-Content-Type-Options", "nosniff");
   });
 
-  app.get("/auth/signin", async (c) => {
+  /** Send the browser to GitHub's sign-in; `connect` makes the sign-in also prove who owns the installation. */
+  async function beginSignIn(c: Context, next: string, connect?: SignIn["connect"]) {
     const state = randomBytes(24).toString("base64url");
-    const next = safeNext(c.req.query("next"), settings.publicUrl);
-    await setSignedCookie(c, SIGN_IN, encode({ state, next, exp: nowS() + SIGN_IN_TTL_S } satisfies SignIn), settings.sessionSecret, cookie(SIGN_IN_TTL_S, "Lax"));
+    await setSignedCookie(c, SIGN_IN, encode({ state, next, exp: nowS() + SIGN_IN_TTL_S, ...(connect && { connect }) } satisfies SignIn), settings.sessionSecret, cookie(SIGN_IN_TTL_S, "Lax"));
     const to = new URL(`${settings.githubWebUrl}/login/oauth/authorize`);
     to.searchParams.set("client_id", settings.clientId);
     to.searchParams.set("redirect_uri", callbackUrl(settings));
     to.searchParams.set("state", state);
     to.searchParams.set("allow_signup", "false");
     return c.redirect(to.toString(), 302);
+  }
+
+  app.get("/auth/signin", (c) => beginSignIn(c, safeNext(c.req.query("next"), settings.publicUrl)));
+
+  // The App's Setup URL: GitHub sends the owner here after the install page, with the installation and the draft's id as `state`.
+  // The browser arrives from another site, so the session cookie (SameSite=Strict) is not sent: the draft says who started the
+  // flow, and a sign-in with GitHub (the callback below) proves who the owner is and that GitHub lets them access the installation.
+  app.get("/auth/github-app/setup", async (c) => {
+    if (!connector) return c.text("not found", 404);
+    const installation = Number(c.req.query("installation_id"));
+    const draft = await connector.draft(c.req.query("state") ?? "");
+    if (!draft) return c.redirect(connectResult("expired"), 302);
+    if (!Number.isSafeInteger(installation) || installation <= 0) {
+      await connector.discard(draft);
+      return c.redirect(connectResult("refused"), 302);
+    }
+    return beginSignIn(c, connectResult("done"), { kind: "install", draft: draft.id, installation });
+  });
+
+  // Sync accounts where the App is already installed on GitHub (when GitHub's install page redirects to existing settings).
+  app.get("/auth/github-app/sync", async (c) => {
+    if (!connector) return c.text("not found", 404);
+    const draft = await connector.draft(c.req.query("state") ?? "");
+    if (!draft) return c.redirect(connectResult("expired"), 302);
+    return beginSignIn(c, connectResult("done"), { kind: "sync", draft: draft.id });
   });
 
   app.get("/auth/callback", async (c) => {
@@ -372,20 +417,41 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
     if (!pending || typeof pending.state !== "string" || typeof pending.exp !== "number" || pending.exp <= nowS() || !sameSecret(state, pending.state) || code === "") {
       return c.text("sign-in failed: the request expired or did not come from this dashboard. Start again from the dashboard.", 400);
     }
-    let user: CurrentUser;
+    let user: Omit<CurrentUser, "role">;
+    let userToken: string;
     try {
-      user = await githubUser(settings, code);
+      userToken = await exchangeCode(settings, code);
+      user = await githubUser(settings, userToken);
     } catch (e) {
       log.warning(`sign-in: GitHub refused: ${e instanceof Error ? e.message : "error"}`);
       return c.text("sign-in failed: GitHub did not confirm who you are. Start again from the dashboard.", 502);
     }
-    if (!sameLogin(user.login, settings.allowedLogin)) {
-      log.warning(`sign-in refused: ${user.login} is not the allowed login`);
-      return c.redirect("/not-allowed", 302);
+    const isOwner = sameLogin(user.login, settings.allowedLogin);
+    if (!isOwner) {
+      const req = await db.recordAccessRequest({ login: user.login, name: user.name, avatar_url: user.avatarUrl });
+      if (req.status === "pending") {
+        if (c.req.header("cookie")?.includes(`__Host-${SESSION}=`)) deleteCookie(c, SESSION, HOST_COOKIE);
+        log.info(`sign-in awaiting approval: ${user.login}`);
+        return c.redirect("/awaiting-approval", 302);
+      }
+      if (req.status === "denied") {
+        if (c.req.header("cookie")?.includes(`__Host-${SESSION}=`)) deleteCookie(c, SESSION, HOST_COOKIE);
+        log.warning(`sign-in refused: ${user.login} is denied`);
+        return c.redirect("/not-allowed", 302);
+      }
     }
-    const value: Session = { ...user, exp: nowS() + SESSION_TTL_S };
+    const role = isOwner ? "owner" : "member";
+    const value: Session = { ...user, role, exp: nowS() + SESSION_TTL_S };
     await setSignedCookie(c, SESSION, encode(value), settings.sessionSecret, cookie(SESSION_TTL_S, "Strict"));
-    log.info(`sign-in: ${user.login}`);
+    log.info(`sign-in: ${user.login} (${role})`);
+    if (pending.connect && connector) {
+      if (!isOwner) return c.redirect(connectResult("refused"), 302);
+      const { connect } = pending;
+      if (typeof connect.draft !== "string") return c.redirect(connectResult("refused"), 302);
+      if (connect.kind === "install" && !Number.isSafeInteger(connect.installation)) return c.redirect(connectResult("refused"), 302);
+      if (connect.kind !== "install" && connect.kind !== "sync") return c.redirect(connectResult("refused"), 302);
+      return c.redirect(connectResult(await finishConnect(connector, connect, user.login, userToken)), 302);
+    }
     return c.redirect(safeNext(pending.next, settings.publicUrl), 302);
   });
 
@@ -403,13 +469,136 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
   app.get(`${DASHBOARD_API}/me`, async (c) => {
     const s = await session(c);
     if (!s) return unauthorized(c);
-    return c.json({ login: s.login, name: s.name, avatarUrl: s.avatarUrl } satisfies CurrentUser);
+    return c.json({ login: s.login, name: s.name, avatarUrl: s.avatarUrl, role: s.role } satisfies CurrentUser);
+  });
+
+  /** Store the connection(s) that GitHub lists for the signed-in owner who started the draft; the draft is single-use. */
+  async function finishConnect(connector: Connector, connect: PendingConnect, login: string, userToken: string): Promise<ConnectResult> {
+    const draft = await connector.draft(connect.draft);
+    if (!draft) return "expired";
+    if (!sameLogin(draft.owner_login, login)) {
+      await connector.discard(draft);
+      return "refused";
+    }
+    let accessible: number[];
+    try {
+      accessible = await userInstallations(settings, userToken);
+    } catch (e) {
+      log.warning(`connect: GitHub could not list ${login}'s installations: ${e instanceof Error ? e.message : "error"}`);
+      await connector.discard(draft);
+      return "error";
+    }
+    if (connect.kind === "install") {
+      if (!accessible.includes(connect.installation)) {
+        log.warning(`connect refused: ${login} cannot access installation ${connect.installation}`);
+        await connector.discard(draft);
+        return "refused";
+      }
+      await connector.complete(draft, connect.installation);
+      log.info(`connect: ${login} connected installation ${connect.installation}`);
+      return "done";
+    }
+    if (accessible.length === 0) {
+      await connector.discard(draft);
+      return "none";
+    }
+    try {
+      await connector.completeAll(draft, accessible);
+    } catch (e) {
+      log.warning(`connect: could not store ${login}'s installations: ${e instanceof Error ? e.message : "error"}`);
+      await connector.discard(draft);
+      return "error";
+    }
+    log.info(`connect: ${login} synced installations [${accessible.join(", ")}]`);
+    return "done";
+  }
+
+  // Starting a connect or sync is the owner's; a member is refused with 403.
+  app.post(`${DASHBOARD_API}/connections`, async (c) => {
+    const auth = await ownerSession(c);
+    if ("response" in auth) return auth.response;
+    if (!connector) return c.json({ error: "connecting GitHub is not available" }, 404);
+    try {
+      return c.json({ url: await connector.start(auth.session.login) } satisfies ConnectStarted, 201);
+    } catch (e) {
+      log.warning(`connect: could not start: ${e instanceof Error ? e.message : "error"}`);
+      return c.json({ error: "GitHub could not be reached to start connecting. Try again." }, 502);
+    }
+  });
+
+  app.post(`${DASHBOARD_API}/connections/sync`, async (c) => {
+    const auth = await ownerSession(c);
+    if ("response" in auth) return auth.response;
+    if (!connector) return c.json({ error: "connecting GitHub is not available" }, 404);
+    return c.json({ url: await connector.startSync(auth.session.login) } satisfies ConnectStarted, 201);
   });
 
   app.get(`${DASHBOARD_API}/factories`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    return c.json({ factories: settings.factories.map((f) => ({ name: f.name })) } satisfies FactoryList);
+    return c.json({ factories: settings.factories.map((f) => ({ name: f.name })), registrations: (await registry?.registered()) ?? [] } satisfies FactoryList);
   });
+
+  // The registry's routes are the owner's; a member is refused with 403.
+  app.get(`${DASHBOARD_API}/repositories`, async (c) => {
+    const auth = await ownerSession(c);
+    if ("response" in auth) return auth.response;
+    if (!registry) return c.json({ error: "the registry is not available" }, 404);
+    try {
+      return c.json(await registry.repositories() satisfies RepositoryList);
+    } catch (e) {
+      if (e instanceof ListingError) return c.json({ error: e.message }, 502);
+      throw e;
+    }
+  });
+
+  app.post(`${DASHBOARD_API}/repositories`, async (c) => {
+    const auth = await ownerSession(c);
+    if ("response" in auth) return auth.response;
+    if (!registry) return c.json({ error: "the registry is not available" }, 404);
+    const repo = ((await jsonBody(c)) as Partial<RegisterRepositoryRequest> | null)?.repo;
+    if (typeof repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return badRequest(c, 'the body must be {"repo": "owner/name"}');
+    try {
+      const outcome = await registry.register(repo);
+      if (outcome.kind === "not_visible") return c.json({ error: `no connected GitHub account lets the factory see ${repo}` }, 404);
+      if (outcome.kind === "already_registered") return c.json({ error: `${repo} is already registered` }, 409);
+      return c.json({ repo: outcome.repo }, 201);
+    } catch (e) {
+      if (e instanceof ListingError) return c.json({ error: e.message }, 502);
+      throw e;
+    }
+  });
+
+  // Access requests: only the owner can see the list and approve or deny each pending request.
+  const accessView = (r: AccessRequestRow): AccessRequest => ({
+    login: r.login,
+    name: r.name,
+    avatarUrl: r.avatar_url,
+    status: r.status,
+    requestedAt: r.requested_at.toISOString(),
+    decidedAt: r.decided_at ? r.decided_at.toISOString() : null,
+  });
+
+  app.get(`${DASHBOARD_API}/access-requests`, async (c) => {
+    const auth = await ownerSession(c);
+    if ("response" in auth) return auth.response;
+    return c.json({ requests: (await db.accessRequests()).map(accessView) } satisfies AccessRequestList);
+  });
+
+  for (const [action, decision] of [
+    ["approve", "approved"],
+    ["deny", "denied"],
+  ] as const) {
+    app.post(`${DASHBOARD_API}/access-requests/:login/${action}`, async (c) => {
+      const auth = await ownerSession(c);
+      if ("response" in auth) return auth.response;
+      const login = c.req.param("login");
+      if (sameLogin(login, settings.allowedLogin)) return c.json({ error: "the owner's access cannot be changed" }, 400);
+      const outcome = await db.decideAccessRequest(login, decision);
+      if (outcome.kind === "not_found") return c.json({ error: "no such access request" }, 404);
+      if (outcome.kind === "already_decided") return c.json({ error: `${outcome.request.login} was already ${outcome.request.status}` }, 409);
+      return c.json(accessView(outcome.request) satisfies AccessRequest);
+    });
+  }
 
   app.get(`${F}/definition`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
@@ -506,14 +695,19 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
     });
   }
 
-  // The chat: its history and its AG-UI agent endpoint (chat-routes.ts), behind the same sign-in.
-  if (chat) {
-    const runThread = async (id: string) => {
-      const thread = await db.runThreadById(id);
-      return thread && { factory: thread.run.factory, state: thread.run.state };
-    };
-    app.route("/", chatRoutes(CHAT_API, chat, { user: session, runThread, origin: settings.publicUrl }));
-  }
+  // The chat: its history and its AG-UI agent endpoint (chat-routes.ts), behind the same sign-in. The routes
+  // follow services.chat: the process builds a new chat when a factory starts, and a request meets the current one.
+  const runThread = async (id: string) => {
+    const thread = await db.runThreadById(id);
+    return thread && { factory: thread.run.factory, state: thread.run.state };
+  };
+  let mounted: { chat: ChatServices; routes: { fetch(request: Request): Response | Promise<Response> } } | undefined;
+  app.use(`${CHAT_API}/*`, async (c, next) => {
+    const chat = services.chat;
+    if (!chat) return next();
+    if (mounted?.chat !== chat) mounted = { chat, routes: chatRoutes(CHAT_API, chat, { user: session, runThread, origin: settings.publicUrl }) };
+    return mounted.routes.fetch(c.req.raw);
+  });
 
   app.get(`${F}/threads`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
@@ -668,8 +862,14 @@ export function createDashboardApp(settings: DashboardSettings, { db, actions, c
 /** Where GitHub sends the browser back: the GitHub App's Callback URL (docs/running.md, "Dashboard"). */
 const callbackUrl = (settings: DashboardSettings) => `${settings.publicUrl}/auth/callback`;
 
-/** Exchange the OAuth code for a user token and read who it belongs to. The token is dropped afterwards. */
-async function githubUser(settings: DashboardSettings, code: string): Promise<CurrentUser> {
+/** How the connect flow ended; the dashboard opens with the add dialog showing it (`?connect=`). */
+type ConnectResult = "done" | "none" | "expired" | "refused" | "error";
+const connectResult = (result: ConnectResult) => `/runs?connect=${result}`;
+
+const GITHUB_HEADERS = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "factory-dashboard" } as const;
+
+/** Exchange the OAuth code for the user's token. The session keeps none: the caller uses it and drops it. */
+async function exchangeCode(settings: DashboardSettings, code: string): Promise<string> {
   const signal = AbortSignal.timeout(15_000);
   const r = await fetch(`${settings.githubWebUrl}/login/oauth/access_token`, {
     method: "POST",
@@ -679,9 +879,27 @@ async function githubUser(settings: DashboardSettings, code: string): Promise<Cu
   });
   const token = (await r.json().catch(() => ({}))) as { access_token?: string; error?: string };
   if (!r.ok || !token.access_token) throw new Error(`token exchange: HTTP ${r.status}${token.error ? ` ${token.error}` : ""}`);
+  return token.access_token;
+}
+
+/** The installations of the App that GitHub lets the token's user access. */
+async function userInstallations(settings: DashboardSettings, token: string): Promise<number[]> {
+  const ids: number[] = [];
+  for (let page = 1; ; page++) {
+    const r = await fetch(`${settings.githubApiUrl}/user/installations?per_page=100&page=${page}`, { headers: { ...GITHUB_HEADERS, Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
+    if (!r.ok) throw new Error(`GET /user/installations: HTTP ${r.status}`);
+    const { installations } = (await r.json()) as { installations?: Array<{ id?: unknown }> };
+    const found = (installations ?? []).flatMap(({ id }) => (typeof id === "number" ? [id] : []));
+    ids.push(...found);
+    if ((installations ?? []).length < 100) return ids;
+  }
+}
+
+/** Read who the token belongs to. */
+async function githubUser(settings: DashboardSettings, token: string): Promise<Omit<CurrentUser, "role">> {
   const u = await fetch(`${settings.githubApiUrl}/user`, {
-    headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token.access_token}`, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "factory-dashboard" },
-    signal,
+    headers: { ...GITHUB_HEADERS, Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(15_000),
   });
   if (!u.ok) throw new Error(`GET /user: HTTP ${u.status}`);
   const body = (await u.json()) as { login?: unknown; name?: unknown; avatar_url?: unknown };

@@ -4,7 +4,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 
-import { appCredentialsFromDir, appTokens } from "../src/github-app.js";
+import { appCredentialsFromDir, appTokens, gitHubAppFromDir } from "../src/github-app.js";
 import { tmp } from "./fakes.js";
 
 const { privateKey } = generateKeyPairSync("rsa", {
@@ -107,5 +107,106 @@ describe("appCredentialsFromDir", () => {
 
   test("an empty App ID is an error", () => {
     expect(() => appCredentialsFromDir(appDir({ "app-id": "\n", "installation-id": "678", "private-key.pem": privateKey }))).toThrow("app-id is empty");
+  });
+});
+
+describe("gitHubAppFromDir", () => {
+  function appDir(installationId?: string): string {
+    const dir = tmp("factory-app-");
+    writeFileSync(join(dir, "app-id"), "12345\n");
+    writeFileSync(join(dir, "private-key.pem"), privateKey);
+    if (installationId !== undefined) writeFileSync(join(dir, "installation-id"), installationId);
+    return dir;
+  }
+
+  test("reads the installation in the installation-id file", () => {
+    expect(gitHubAppFromDir(appDir("678\n")).fileInstallation()).toBe(678);
+  });
+
+  test("without an installation-id file, it has no file installation and still mints tokens", async () => {
+    const { request, calls } = fakeGitHub(60 * 60 * 1000);
+    const app = gitHubAppFromDir(appDir(), request);
+    expect(app.fileInstallation()).toBeNull();
+    expect(await app.tokens(910)()).toBe("ghs_token_1");
+    expect(calls[0]![1].installation_id).toBe(910);
+  });
+
+  test("an installation-id file that holds no positive integer is an error", () => {
+    expect(() => gitHubAppFromDir(appDir("abc")).fileInstallation()).toThrow("installation-id must hold a positive integer");
+  });
+
+  test("a missing App file is an error that names it", () => {
+    const dir = tmp("factory-app-");
+    writeFileSync(join(dir, "private-key.pem"), privateKey);
+    expect(() => gitHubAppFromDir(dir)).toThrow(/app-id/);
+  });
+
+  test("looks up an installation's account name with the App's own credentials", async () => {
+    const calls: Array<[string, Record<string, any>]> = [];
+    const request = (async (route: string, params: Record<string, any>) => {
+      calls.push([route, params]);
+      return { data: { account: { login: "example-org" } } };
+    }) as any;
+    expect(await gitHubAppFromDir(appDir(), request).accountName(678)).toBe("example-org");
+    const [route, params] = calls[0]!;
+    expect(route).toBe("GET /app/installations/{installation_id}");
+    expect(params.installation_id).toBe(678);
+    expect(params.headers.authorization).toMatch(/^bearer ey/);
+  });
+
+  test("names the App's slug with the App's own JWT, for the URL of its install page", async () => {
+    const calls: Array<[string, Record<string, any>]> = [];
+    const request = (async (route: string, params: Record<string, any>) => {
+      calls.push([route, params]);
+      return { data: { slug: "example-app" } };
+    }) as any;
+    expect(await gitHubAppFromDir(appDir(), request).slug()).toBe("example-app");
+    expect(calls[0]![0]).toBe("GET /app");
+    expect(calls[0]![1].headers.authorization).toMatch(/^bearer ey/);
+  });
+
+  test("a slug GitHub does not name fails", async () => {
+    const request = (async () => ({ data: {} })) as any;
+    await expect(gitHubAppFromDir(appDir(), request).slug()).rejects.toThrow("no slug");
+  });
+
+  test("an enterprise installation's account name is its slug", async () => {
+    const request = (async () => ({ data: { account: { slug: "example-enterprise" } } })) as any;
+    expect(await gitHubAppFromDir(appDir(), request).accountName(678)).toBe("example-enterprise");
+  });
+
+  test("a lookup that GitHub does not answer in time fails", async () => {
+    const request = ((_route: string, params: Record<string, any>) =>
+      new Promise((_resolve, reject) => {
+        params.request.signal.addEventListener("abort", () => reject(params.request.signal.reason));
+      })) as any;
+    await expect(gitHubAppFromDir(appDir(), request, 5).accountName(678)).rejects.toThrow();
+  });
+
+  test("lists every repository the installation can see, page by page, with the installation's own token", async () => {
+    const all = Array.from({ length: 250 }, (_, i) => `acme/repo-${String(i).padStart(3, "0")}`);
+    const calls: Array<[string, Record<string, any>]> = [];
+    const request = (async (route: string, params: Record<string, any>) => {
+      calls.push([route, params]);
+      if (route.startsWith("POST /app/installations/")) {
+        return { data: { token: "ghs_installation", expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(), permissions: {}, repository_selection: "selected" } };
+      }
+      const page = all.slice((params.page - 1) * params.per_page, params.page * params.per_page);
+      return { data: { total_count: all.length, repositories: page.map((full_name) => ({ full_name })) } };
+    }) as any;
+
+    expect(await gitHubAppFromDir(appDir(), request).installationRepositories(678)).toEqual(all);
+
+    const listings = calls.filter(([route]) => route === "GET /installation/repositories");
+    expect(listings.map(([, params]) => params.page)).toEqual([1, 2, 3]);
+    expect(listings.every(([, params]) => params.headers.authorization === "bearer ghs_installation")).toBe(true);
+  });
+
+  test("a listing GitHub refuses fails", async () => {
+    const request = (async (route: string) => {
+      if (route.startsWith("POST ")) return { data: { token: "ghs_installation", expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(), permissions: {}, repository_selection: "selected" } };
+      throw new Error("Server Error");
+    }) as any;
+    await expect(gitHubAppFromDir(appDir(), request).installationRepositories(678)).rejects.toThrow("Server Error");
   });
 });

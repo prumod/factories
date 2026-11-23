@@ -16,6 +16,7 @@ import type { Run, RunState, StakeAttachment, StakeGradeEntry, StakeScheduleRow,
 import { Redactor } from "../src/redact.js";
 import { stakeContentHash, type Stake } from "../src/stakes.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
+import { MemDb } from "./fakes.js";
 import { tmpPath, DEF, REDACTION } from "./helpers.js";
 import type { HttpFake } from "./httpfake.js";
 
@@ -38,10 +39,15 @@ let stored: {
   grades: StakeGradeEntry[];
   stakes: Map<string, Stake>;
   scheduler: SchedulerSettings;
+  access: MemDb;
 };
 
 beforeEach(async () => {
-  github = await startGitHubFake(APP, [{ login: "ada", name: "Ada" }]);
+  github = await startGitHubFake(APP, [
+    { login: "ada", name: "Ada" },
+    { login: "bob", name: "Bob" },
+    { login: "mallory", name: "Mallory" },
+  ]);
   // The public URL must be known before the port is: listen once to learn a free port, then serve on it.
   const probe = createServer();
   await new Promise<void>((r) => probe.listen(0, "127.0.0.1", r));
@@ -59,6 +65,7 @@ beforeEach(async () => {
     grades: [],
     stakes: new Map(),
     scheduler: { ...SCHEDULER_DEFAULTS },
+    access: new MemDb(),
   };
   const def = Object.assign(load(DEF), {
     agentForRole: () => null,
@@ -109,6 +116,10 @@ beforeEach(async () => {
     runThreadById: async () => null,
     runThreadOfRun: async () => null,
     getOrCreateRunThread: async () => null,
+    accessRequests: () => stored.access.accessRequests(),
+    accessRequest: (login: string) => stored.access.accessRequest(login),
+    recordAccessRequest: (user: { login: string; name: string; avatar_url: string }) => stored.access.recordAccessRequest(user),
+    decideAccessRequest: (login: string, decision: "approved" | "denied") => stored.access.decideAccessRequest(login, decision),
   };
   const refuse = async (): Promise<never> => {
     throw new Error("no operator actions in these tests");
@@ -176,13 +187,13 @@ describe("sign-in", () => {
     expect(session).toMatch(new RegExp(`Max-Age=${SESSION_TTL_S}`));
     const me = await get("/api/dashboard/me", session.split(";")[0]);
     expect(me.status).toBe(200);
-    expect(await me.json()).toEqual({ login: "ada", name: "Ada", avatarUrl: `${github.url}/avatars/ada.png` });
+    expect(await me.json()).toEqual({ login: "ada", name: "Ada", avatarUrl: `${github.url}/avatars/ada.png`, role: "owner" });
   });
 
   test("lists the factories; a factory's screens answer under its name, and 404 for a factory it does not run", async () => {
     const { callback } = await signIn("ada");
     const session = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
-    expect(await (await get("/api/dashboard/factories", session)).json()).toEqual({ factories: [{ name: "f" }] });
+    expect(await (await get("/api/dashboard/factories", session)).json()).toEqual({ factories: [{ name: "f" }], registrations: [] });
     for (const screen of ["agents", "automations", "stakes", "settings", "definition"]) {
       expect((await get(`/api/dashboard/factories/f/${screen}`, session)).status, screen).toBe(200);
       expect(await (await get(`/api/dashboard/factories/nope/${screen}`, session)).json()).toEqual({ error: "no such factory" });
@@ -190,10 +201,41 @@ describe("sign-in", () => {
     expect((await get("/api/dashboard/factories")).status).toBe(401);
   });
 
-  test("a login that is not allowed gets no session", async () => {
+  test("a non-owner who signs in becomes a pending request, goes to awaiting-approval, and creates no second request on retry", async () => {
+    const first = await signIn("mallory");
+    expect(first.callback.headers.get("location")).toBe("/awaiting-approval");
+    expect(first.callback.headers.getSetCookie().some((c) => c.startsWith("__Host-factory_session="))).toBe(false);
+
+    const second = await signIn("mallory");
+    expect(second.callback.headers.get("location")).toBe("/awaiting-approval");
+    expect(await stored.access.accessRequests()).toEqual([expect.objectContaining({ login: "mallory", status: "pending" })]);
+  });
+
+  test("a denied user goes to not-allowed and gets no session", async () => {
+    await stored.access.recordAccessRequest({ login: "mallory", name: "Mallory", avatar_url: "" });
+    await stored.access.decideAccessRequest("mallory", "denied");
+
     const { callback } = await signIn("mallory");
     expect(callback.headers.get("location")).toBe("/not-allowed");
     expect(callback.headers.getSetCookie().some((c) => c.startsWith("__Host-factory_session="))).toBe(false);
+  });
+
+  test("an approved member gets a session with role member, and the owner cannot be locked out by access_requests", async () => {
+    await stored.access.recordAccessRequest({ login: "bob", name: "Bob", avatar_url: "" });
+    await stored.access.decideAccessRequest("bob", "approved");
+    // Even if a denied row exists for the owner's login, the owner can still sign in.
+    await stored.access.recordAccessRequest({ login: "ada", name: "Ada", avatar_url: "" });
+    await stored.access.decideAccessRequest("ada", "denied");
+
+    const bob = await signIn("bob", "/runs");
+    expect(bob.callback.status).toBe(302);
+    expect(bob.callback.headers.get("location")).toBe("/runs");
+    const bobSession = cookies(bob.callback).find((c) => c.startsWith("__Host-factory_session="))!;
+    expect(await (await get("/api/dashboard/me", bobSession)).json()).toEqual({ login: "bob", name: "Bob", avatarUrl: `${github.url}/avatars/bob.png`, role: "member" });
+
+    const ada = await signIn("ada", "/runs");
+    const adaSession = cookies(ada.callback).find((c) => c.startsWith("__Host-factory_session="))!;
+    expect(await (await get("/api/dashboard/me", adaSession)).json()).toMatchObject({ login: "ada", role: "owner" });
   });
 
   test("a callback whose state does not match the sign-in cookie is refused", async () => {
@@ -870,5 +912,76 @@ describe("stakes and run attachments", () => {
         reason: "Unsorted import with [REDACTED].",
       },
     ]);
+  });
+});
+
+describe("access requests and owner-only administration", () => {
+  const post = (path: string, body: unknown, cookie = "") =>
+    fetch(base + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: base, ...(cookie ? { Cookie: cookie } : {}) },
+      body: JSON.stringify(body),
+    });
+
+  async function memberCookie(login = "bob"): Promise<string> {
+    await stored.access.recordAccessRequest({ login, name: "Bob", avatar_url: `${github.url}/avatars/${login}.png` });
+    await stored.access.decideAccessRequest(login, "approved");
+    const { callback } = await signIn(login);
+    return cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
+  }
+
+  test("the owner sees pending, approved and denied requests and can approve or deny a pending one", async () => {
+    await stored.access.recordAccessRequest({ login: "bob", name: "Bob", avatar_url: `${github.url}/avatars/bob.png` });
+    await stored.access.recordAccessRequest({ login: "mallory", name: "Mallory", avatar_url: `${github.url}/avatars/mallory.png` });
+    const { callback } = await signIn("ada");
+    const owner = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
+
+    const initial = await get("/api/dashboard/access-requests", owner);
+    expect(initial.status).toBe(200);
+    expect(await initial.json()).toEqual({
+      requests: [
+        expect.objectContaining({ login: "bob", name: "Bob", status: "pending", decidedAt: null }),
+        expect.objectContaining({ login: "mallory", name: "Mallory", status: "pending", decidedAt: null }),
+      ],
+    });
+
+    const approved = await post("/api/dashboard/access-requests/bob/approve", {}, owner);
+    expect(approved.status).toBe(200);
+    expect(await approved.json()).toMatchObject({ login: "bob", status: "approved", decidedAt: expect.any(String) });
+
+    const denied = await post("/api/dashboard/access-requests/mallory/deny", {}, owner);
+    expect(denied.status).toBe(200);
+    expect(await denied.json()).toMatchObject({ login: "mallory", status: "denied", decidedAt: expect.any(String) });
+
+    // Already decided: 409; unknown login: 404.
+    expect((await post("/api/dashboard/access-requests/bob/deny", {}, owner)).status).toBe(409);
+    expect((await post("/api/dashboard/access-requests/nobody/approve", {}, owner)).status).toBe(404);
+  });
+
+  test("a member gets 403 on access requests, repositories and connections, and an unapproved user gets 401", async () => {
+    await stored.access.recordAccessRequest({ login: "mallory", name: "Mallory", avatar_url: "" });
+    const member = await memberCookie("bob");
+
+    for (const [method, path, body] of [
+      ["GET", "/api/dashboard/access-requests", undefined],
+      ["POST", "/api/dashboard/access-requests/mallory/approve", {}],
+      ["POST", "/api/dashboard/access-requests/mallory/deny", {}],
+      ["GET", "/api/dashboard/repositories", undefined],
+      ["POST", "/api/dashboard/repositories", { repo: "acme/api" }],
+      ["POST", "/api/dashboard/connections", {}],
+      ["POST", "/api/dashboard/connections/sync", {}],
+    ] as const) {
+      const unauth = method === "GET" ? await get(path) : await post(path, body);
+      expect(unauth.status, `unauth ${method} ${path}`).toBe(401);
+      const asMember = method === "GET" ? await get(path, member) : await post(path, body, member);
+      expect(asMember.status, `member ${method} ${path}`).toBe(403);
+    }
+  });
+
+  test("a member can read factories, runs and settings", async () => {
+    const member = await memberCookie("bob");
+    expect((await get("/api/dashboard/factories", member)).status).toBe(200);
+    expect((await get("/api/dashboard/runs", member)).status).toBe(200);
+    expect((await get("/api/dashboard/factories/f/settings", member)).status).toBe(200);
   });
 });

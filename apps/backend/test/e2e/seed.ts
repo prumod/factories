@@ -7,7 +7,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { STATE_AGENT, type AgentProvider } from "../../src/config.js";
-import { j, PgDb, type CitedLine } from "../../src/db.js";
+import { j, PgDb, type AccessRequestRow, type CitedLine, type CodeHostConnection, type ConnectionDraft, type Registration } from "../../src/db.js";
 import type { AttachmentKind, Grade, Phase } from "../../src/schedule.js";
 import type { StakeCheck } from "../../src/stakes.js";
 import { recordPullRequest, recordPush } from "../../src/workspace-effects.js";
@@ -247,6 +247,46 @@ export class Seed {
   /** A raw thread row, past the app's get-or-create: what the database's own constraints must refuse. */
   async bindThread(id: string, factory: string, runId: string): Promise<void> {
     await this.db.q("INSERT INTO run_threads (id, factory, run_id) VALUES ($1, $2, $3)", id, factory, runId);
+  }
+
+  /** The Code host connections the factory holds. */
+  connections(): Promise<CodeHostConnection[]> {
+    return this.db.codeHostConnections();
+  }
+
+  /** The status of every step try, oldest first. */
+  async stepStatuses(): Promise<string[]> {
+    return (await this.db.q<{ status: string }>("SELECT status FROM steps ORDER BY created_at, id")).map((r) => r.status);
+  }
+
+  /** The repositories registered, oldest first. */
+  registrations(): Promise<Registration[]> {
+    return this.db.registrations();
+  }
+
+  /** The connect flows in progress: a draft the factory keeps while the owner is on GitHub. */
+  drafts(): Promise<ConnectionDraft[]> {
+    return this.db.q<ConnectionDraft>("SELECT id, owner_login, expires_at FROM connection_drafts ORDER BY id");
+  }
+
+  /** A draft the owner started, expiring at `expiresAt`. */
+  async addDraft(id: string, ownerLogin: string, expiresAt: Date): Promise<void> {
+    await this.db.addConnectionDraft({ id, owner_login: ownerLogin, expires_at: expiresAt });
+  }
+
+  /** Unregister every repository, as the owner (by hand in the database, for now) would. */
+  async clearRegistrations(): Promise<void> {
+    await this.db.q("DELETE FROM registrations");
+  }
+
+  /** Every dashboard access request, oldest first. */
+  accessRequests(): Promise<AccessRequestRow[]> {
+    return this.db.accessRequests();
+  }
+
+  /** Remove every access request, as in a fresh deployment. */
+  async clearAccessRequests(): Promise<void> {
+    await this.db.q("DELETE FROM access_requests");
   }
 
   async close(): Promise<void> {

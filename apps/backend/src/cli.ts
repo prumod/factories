@@ -22,19 +22,22 @@ import { CompositeNotifier, NullNotifier, SlackNotifier, type Notifier } from ".
 import { NullThreadSync } from "./adapters/thread-sync.js";
 import { Ready, serve as serveApi } from "./api.js";
 import * as config from "./config.js";
-import type { Config } from "./config.js";
+import { NoDefinitionsError, type Config } from "./config.js";
 import type { EngineCtx, SandboxClient, StepCtx } from "./ctx.js";
 import { chatFromDeployment, chatServices } from "./chat.js";
 import type { ChatServices } from "./chat-routes.js";
+import { connectOnDemand, createConnector } from "./connections.js";
 import { dashboardFromDeployment, serveDashboard, type DashboardServices, type DashboardSettings } from "./dashboard.js";
 import { PgDb, type Db } from "./db.js";
-import { currentFetched, pruneUnusedSources, earlierFetched, errorMessage, definitionSourcesFromEnv, fetchDefinitions, recordCurrent, validationProblems, watchDefinitions, type DefinitionSource, type FetchedDefinitions } from "./definition-source.js";
+import { currentFetched, pruneUnusedSources, earlierFetched, errorMessage, definitionSourcesFromEnv, fetchDefinitions, pollSecondsFromEnv, recordCurrent, validationProblems, watchDefinitions, type DefinitionSource, type FetchedDefinitions } from "./definition-source.js";
 import { Engine, routeRunActions } from "./engine.js";
-import { appCredentialsFromDir, appTokens, type TokenSource } from "./github-app.js";
+import { gitHubAppFromDir, type GitHubApp, type TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
 import { OpenSandbox, SANDBOX_HOME } from "./opensandbox.js";
 import { Redactor } from "./redact.js";
 import * as records from "./records.js";
+import { createRegistry } from "./registry.js";
+import { createRegistryPoller, type RegistryPoller, type StartingFactory } from "./registry-poller.js";
 import { execute } from "./steps.js";
 
 export const USAGE = `usage: factory <command>
@@ -121,8 +124,8 @@ export interface Services {
   /** The definitions repo the deployment names (definition-source.ts), or null: load the folder in the image. */
   definitionSources(): DefinitionSource[];
   db(): Db & { close(): Promise<void> };
-  /** The factory's GitHub App installation tokens (github-app.ts). */
-  githubTokens(): TokenSource;
+  /** The factory's GitHub App (github-app.ts). */
+  githubApp(): GitHubApp;
   github(tokens: TokenSource): GitHubApi;
   sandboxes(): SandboxClient;
   notifier(webhookUrl: string): Notifier;
@@ -144,7 +147,7 @@ export const realServices: Services = {
   configs: (from) => (from ? config.loadFolders(from.map((f) => ({ dir: f.dir, sha: f.sha }))) : config.loadAll()),
   definitionSources: () => definitionSourcesFromEnv(process.env, config.DATA_DIR),
   db: () => new PgDb(),
-  githubTokens: () => appTokens(appCredentialsFromDir()),
+  githubApp: () => gitHubAppFromDir(),
   github: (tokens) => new GitHub(tokens),
   sandboxes: () =>
     new OpenSandbox(config.env("OPENSANDBOX_URL", "http://opensandbox:8090"), readSecret(secretFile("opensandbox-api-key")), {
@@ -178,8 +181,24 @@ export const processIo: Io = {
  */
 function deriveStart(svc: Services, cfgs: Config[]): DashboardSettings | { missing: string[] } {
   const dashboard = svc.dashboard(cfgs);
-  if (!("missing" in dashboard)) chatFromDeployment(cfgs, process.env, dashboard.dataDir);
+  // No factory yet (a deployment that starts with nothing registered): no chat to derive.
+  if (!("missing" in dashboard) && cfgs.length > 0) chatFromDeployment(cfgs, process.env, dashboard.dataDir);
   return dashboard;
+}
+
+/** The config of a fetched folder that holds one factory. */
+function loadOne(svc: Services, from: FetchedDefinitions): Config {
+  const cfgs = svc.configs([from]);
+  if (cfgs.length !== 1) throw new Error(`a factory folder holds one factory, not ${cfgs.length}`);
+  return cfgs[0]!;
+}
+
+/** Why `cfg` cannot join the factories that `running` holds by name or by chat role: a newcomer never takes either from a running factory. Null when it can. */
+export function clash(running: readonly Config[], cfg: Config): string | null {
+  if (running.some((c) => c.name === cfg.name)) return `the factory name ${cfg.name} is already used by a running factory`;
+  const chatting = running.find((c) => c.chat);
+  if (cfg.chat && chatting) return `chat: true is already set by the running factory ${chatting.name}`;
+  return null;
 }
 
 /** A definitions source and the commit of it that runs. */
@@ -194,6 +213,8 @@ type RunningSource = { source: DefinitionSource; sha: string };
 async function startingConfigs(
   svc: Services,
   gh: GitHubApi,
+  /** The registry is in use: a folder in the image with no factory is no failure, the registered repositories bring the factories. */
+  noneIsFine: boolean,
 ): Promise<{ cfgs: Config[]; dashboard: DashboardSettings | { missing: string[] }; fetched: Array<RunningSource & { dir: string }> } | null> {
   const log = getLogger("factory");
   let sources: DefinitionSource[];
@@ -205,7 +226,13 @@ async function startingConfigs(
   }
   // No definitions repo: the folder in the image loads as before, and its errors propagate as they always did.
   if (sources.length === 0) {
-    const cfgs = svc.configs();
+    let cfgs: Config[];
+    try {
+      cfgs = svc.configs();
+    } catch (e) {
+      if (!noneIsFine || !(e instanceof NoDefinitionsError)) throw e;
+      cfgs = [];
+    }
     return { cfgs, dashboard: deriveStart(svc, cfgs), fetched: [] };
   }
   try {
@@ -285,14 +312,28 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     log.error("ANTHROPIC_API_KEY is set; the factory runs Claude only on the subscription token. Refusing to start.");
     return 2;
   }
-  const githubToken = svc.githubTokens();
+  const app = svc.githubApp();
+  const connections = connectOnDemand(() => svc.db(), app);
+  const githubToken = connections.tokens;
   const gh = svc.github(githubToken);
-  const starting = await startingConfigs(svc, gh);
-  if (starting === null) return 2;
-  const { cfgs, dashboard, fetched } = starting;
-  const db = svc.db();
+  // The folder of a factory repo that holds its factory: the deployment names it (compose defaults it).
+  const registryFolder = process.env.FACTORY_DEFINITIONS_PATH?.trim().replace(/^\/+|\/+$/g, "") ?? "";
   try {
-    await db.migrate();
+    const starting = await startingConfigs(svc, gh, registryFolder !== "");
+    if (starting === null) return 2;
+    const { cfgs, dashboard, fetched } = starting;
+    // FACTORY_DEFINITIONS_REPO pins the repositories and ignores the registry.
+    const registryOn = registryFolder !== "" && fetched.length === 0;
+    let pollSeconds = 0;
+    if (registryOn) {
+      try {
+        pollSeconds = pollSecondsFromEnv(process.env);
+      } catch (e) {
+        log.error(`cannot start: ${errorMessage(e)}. Refusing to start.`);
+        return 2;
+      }
+    }
+    const db = await connections.db();
     const sandboxes = svc.sandboxes();
     const hook = process.env.FACTORY_SLACK_WEBHOOK_URL ?? "";
     const boardIntakeChannel = process.env.BOARD_INTAKE_CHANNEL ?? "";
@@ -319,10 +360,11 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     const threadSync = boardHandle && boardThreadsChannel ? new BoardThreadSync({ board: boardHandle, channel: boardThreadsChannel }) : new NullThreadSync();
 
     // One engine per factory: each polls its own repo and drives its own runs; they share the
-    // database, GitHub App, sandboxes and notifier.
-    const engineFor = (cfg: Config): Engine<StepCtx> => {
+    // database, GitHub App, sandboxes and notifier. A registered repository's engine reads GitHub with
+    // the token of the connection that holds it (`github`, `tokens`).
+    const engineFor = (cfg: Config, github: GitHubApi = gh, tokens: TokenSource = githubToken): Engine<StepCtx> => {
       const triggers: Trigger[] = cfg.issueTriggers().map((t) => [t.name, t.filter.assignees, t.filter.labels]);
-      const ghIntake = new GitHubIntake(gh, cfg.targetRepo, triggers);
+      const ghIntake = new GitHubIntake(github, cfg.targetRepo, triggers);
       const intake: IntakeAdapter =
         boardHandle && boardIntakeChannel
           ? new CompositeIntake([
@@ -333,8 +375,8 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       const ctx: EngineCtx<StepCtx> = {
         cfg,
         db,
-        gh,
-        githubToken,
+        gh: github,
+        githubToken: tokens,
         intake,
         sandboxes,
         redactor: new Redactor(cfg.definitionPath(config.REDACTION_POLICY)),
@@ -344,43 +386,121 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       };
       return new Engine<StepCtx>(ctx);
     };
+    const describe = (cfg: Config) => {
+      const automations = cfg.issueTriggers().map((t) => `${t.name} labels [${t.filter.labels.join(", ")}]`);
+      return `factory ${cfg.name} ${cfg.version} for ${cfg.targetRepo} (issue_assigned automations: ${automations.join(", ")})`;
+    };
+    // The factories that run, which grows when the registry starts one. The dashboard and its operator actions read these live.
+    const live: Config[] = [...cfgs];
     const engines = cfgs.map((cfg) => {
       const engine = engineFor(cfg);
-      const automations = cfg.issueTriggers().map((t) => `${t.name} labels [${t.filter.labels.join(", ")}]`);
-      log.info(`factory ${cfg.name} ${cfg.version} for ${cfg.targetRepo} (issue_assigned automations: ${automations.join(", ")})`);
+      log.info(describe(cfg));
       return engine;
     });
     const ready = new Ready();
     const server = await svc.api(db, ready);
     let dashboardServer: Pick<Server, "close"> | null = null;
     let newConfigReady = false;
-    try {
-      if ("missing" in dashboard) log.warning(`dashboard off: missing ${dashboard.missing.join(", ")}`);
-      else {
-        const chat = svc.chat(cfgs, dashboard, db);
-        if ("missing" in chat) log.warning(`dashboard chat off: missing ${chat.missing.join(", ")}`);
-        // An operator action goes to the engine of the run's factory.
-        dashboardServer = await svc.dashboardServer(dashboard, { db, actions: routeRunActions(engines), ...("missing" in chat ? {} : { chat }) });
-      }
-      for (const engine of engines) await engine.recover();
-      ready.set();
-      // The engines stop when the caller stops the factory or when a new config is ready to run.
-      const stop = new AbortController();
-      const running = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
-      // One watch per definitions repo; a new commit of any of them, built together with the others'
-      // running folders, restarts the factory.
-      const watches = fetched.map((current) =>
-        watchDefinitions(gh, current.source, current.sha, (from) => {
-          const next = svc.configs(fetched.map((f) => (f === current ? from : { dir: f.dir, sha: f.sha })));
-          next.map(engineFor);
-          deriveStart(svc, next);
-        }, running).then((ready) => {
+    // The engines stop when the caller stops the factory or when a new config is ready to run.
+    const stop = new AbortController();
+    const running = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+    /** Everything that runs until `running` aborts: engine loops and the registry poll. */
+    const loops = new Set<Promise<unknown>>();
+    const track = (p: Promise<unknown>) => {
+      loops.add(p);
+      p.then(() => loops.delete(p), () => loops.delete(p));
+    };
+    /** One watch per definitions repo (a pinned repo or a registered one); a new commit of any of them restarts the factory. */
+    const watches: Promise<boolean>[] = [];
+    const watch = (source: DefinitionSource, sha: string, github: GitHubApi, build: (from: FetchedDefinitions) => void) =>
+      watches.push(
+        watchDefinitions(github, source, sha, build, running).then((ready) => {
           if (ready) stop.abort();
           return ready;
         }),
       );
+    try {
+      const services: DashboardServices = { db, actions: routeRunActions(engines), ...("missing" in dashboard ? {} : { connector: createConnector({ db, app, webUrl: dashboard.githubWebUrl }) }) };
+      let poller: RegistryPoller | null = null;
+      if (registryOn) {
+        poller = createRegistryPoller({
+          db,
+          app,
+          github: svc.github,
+          folder: registryFolder,
+          pollSeconds,
+          dataDir: config.DATA_DIR,
+          host: {
+            load: (from) => loadOne(svc, from),
+            refusal(cfg) {
+              const clashing = clash(live, cfg);
+              if (clashing !== null) return clashing;
+              try {
+                deriveStart(svc, [...live, cfg]);
+                return null;
+              } catch (e) {
+                return errorMessage(e);
+              }
+            },
+            async start({ cfg, source, sha, gh: repoGh, tokens }: StartingFactory) {
+              if (running.aborted) return;
+              const engine = engineFor(cfg, repoGh, tokens);
+              await engine.recover();
+              live.push(cfg);
+              engines.push(engine);
+              log.info(`${describe(cfg)}, started from the registered repository ${source.repo} commit ${sha}`);
+              refreshDashboard();
+              track(engine.loop(running));
+              // A changed definition of a running factory keeps today's behaviour: validate, record, restart on the new commit.
+              watch(source, sha, repoGh, (from) => {
+                const next = loadOne(svc, from);
+                engineFor(next, repoGh, tokens);
+                const others = live.filter((c) => c !== cfg);
+                const clashing = clash(others, next);
+                if (clashing !== null) throw new Error(clashing);
+                deriveStart(svc, [...others, next]);
+              });
+            },
+          },
+        });
+        services.registry = createRegistry({ db, app, states: () => poller!.states, afterRegister: poller.sync });
+      } else if (registryFolder === "") log.warning("repository registry off: FACTORY_DEFINITIONS_PATH is not set");
+      else log.info("repository registry ignored: FACTORY_DEFINITIONS_REPO pins the repositories");
+      /** The dashboard's factory list and the chat's settings, derived again from the factories that run. */
+      function refreshDashboard(): void {
+        if ("missing" in dashboard) return;
+        const next = svc.dashboard(live);
+        if ("missing" in next) return;
+        dashboard.factories.splice(0, dashboard.factories.length, ...next.factories);
+        const chat = svc.chat(live, dashboard, db);
+        if ("missing" in chat) delete services.chat;
+        else services.chat = chat;
+      }
+      if ("missing" in dashboard) log.warning(`dashboard off: missing ${dashboard.missing.join(", ")}`);
+      else {
+        if (live.length === 0) log.info("dashboard chat off: no factory runs yet");
+        else {
+          const chat = svc.chat(live, dashboard, db);
+          if ("missing" in chat) log.warning(`dashboard chat off: missing ${chat.missing.join(", ")}`);
+          else services.chat = chat;
+        }
+        // An operator action goes to the engine of the run's factory.
+        dashboardServer = await svc.dashboardServer(dashboard, services);
+      }
+      for (const engine of engines) await engine.recover();
+      ready.set();
+      for (const engine of [...engines]) track(engine.loop(running));
+      if (poller) track(poller.run(running));
+      fetched.forEach((current) =>
+        watch(current.source, current.sha, gh, (from) => {
+          const next = svc.configs(fetched.map((f) => (f === current ? from : { dir: f.dir, sha: f.sha })));
+          next.map((c) => engineFor(c));
+          deriveStart(svc, next);
+        }),
+      );
       try {
-        await Promise.all(engines.map((engine) => engine.loop(running)));
+        await new Promise<void>((resolve) => (running.aborted ? resolve() : running.addEventListener("abort", () => resolve(), { once: true })));
+        while (loops.size > 0) await Promise.all([...loops]);
       } finally {
         stop.abort();
       }
@@ -391,7 +511,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     }
     return newConfigReady ? RESTART_EXIT_CODE : 0;
   } finally {
-    await db.close();
+    await connections.close();
   }
 }
 

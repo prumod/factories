@@ -134,7 +134,7 @@ describe("serve", () => {
       configs: () => over.cfgs ?? [load(DEF)],
       definitionSources: () => [],
       db: () => over.db as unknown as ReturnType<Services["db"]>,
-      githubTokens: () => appToken,
+      githubApp: () => ({ fileInstallation: () => 678, tokens: () => appToken, accountName: async () => "example-org", slug: async () => "example-app", installationRepositories: async () => [] }),
       github: (tokens) => {
         calls.github.push(tokens);
         return gh;
@@ -768,6 +768,25 @@ describe("serve", () => {
         expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${firstSha}`);
       });
 
+      test("a restart whose recorded commit no longer loads falls back to the last good commit, and turns the bad one down once", async () => {
+        const { svc, gh, firstSha, loaded } = await booted();
+        const bad = gh.pushDefinitions(REPO, "main", changed());
+        expect((await serveToExit(svc)).code).toBe(RESTART); // the valid commit is recorded for the restart
+        const load = svc.configs;
+        svc.configs = (from) => {
+          if (from?.some((f) => f.sha === bad)) throw new Error("cannot load these definitions");
+          return load(from);
+        };
+        const before = polls(gh);
+        const { code, log } = await serveUntil(svc, () => expect(polls(gh)).toBeGreaterThanOrEqual(before + 3));
+        expect(code).toBe(0);
+        expect(log).toContain(`commit ${bad} cannot load (cannot load these definitions); falling back to commit ${firstSha}`);
+        expect(log.split(`commit ${bad} rejected`).length - 1).toBe(1);
+        expect(loaded.at(-1)!.sha).toBe(firstSha);
+        expect(downloads(gh)).toBe(3); // the first boot, the valid commit, and the bad one once more in this process
+        expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${firstSha}`);
+      });
+
       test("a chat prompt that cannot render is rejected like an invalid push: the factory keeps running", async () => {
         process.env.CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-x";
         const { svc, gh, dataDir, firstSha } = await booted();
@@ -905,6 +924,93 @@ describe("serve", () => {
         }
       });
     });
+  });
+});
+
+describe("the repository registry", () => {
+  const PATH = ".prumod-factory";
+  let saved: string | undefined;
+  beforeEach(() => {
+    saved = process.env.FACTORY_DEFINITIONS_PATH;
+    process.env.FACTORY_DEFINITIONS_PATH = PATH;
+  });
+  afterEach(() => {
+    if (saved === undefined) delete process.env.FACTORY_DEFINITIONS_PATH;
+    else process.env.FACTORY_DEFINITIONS_PATH = saved;
+  });
+
+  /** Serve once, stopped at once, with the dashboard on; the services the dashboard got. */
+  async function served(over: { cfgs: () => Config[] }) {
+    const db = new CliDb();
+    const registrationsRead = vi.spyOn(db, "registrations");
+    const abort = new AbortController();
+    abort.abort();
+    const gh = new FakeGitHub(load(DEF).targetRepo);
+    const got: DashboardServices[] = [];
+    const svc: Services = {
+      configs: over.cfgs,
+      definitionSources: () => [],
+      db: () => db as unknown as ReturnType<Services["db"]>,
+      githubApp: () => ({ slug: async () => "example-app", fileInstallation: () => null, tokens: () => async () => "t", accountName: async () => "example-org", installationRepositories: async () => [] }),
+      github: () => gh,
+      sandboxes: () => new LocalSandboxes(() => undefined),
+      notifier: () => ({ notify: async () => undefined }),
+      dashboard: () => ({ factories: [], dataDir: tmp("factory-data-") }) as unknown as DashboardSettings,
+      chat: () => ({ history: {}, agent: {} }) as unknown as ChatServices,
+      dashboardServer: async (_s, services) => (got.push(services), { close: () => undefined } as any),
+      api: async () => ({ close: () => undefined }) as any,
+    };
+    const code = await cmdServe(svc, abort.signal);
+    return { code, services: got[0]!, registrationsRead };
+  }
+
+  test("starts with no definition in the image: only the dashboard runs, with the registry and no chat yet", async () => {
+    const { code, services } = await served({
+      cfgs: () => {
+        throw new config.NoDefinitionsError("no factory definition in the image");
+      },
+    });
+    expect(code).toBe(0);
+    expect(services.registry).toBeDefined();
+    expect(services.chat).toBeUndefined();
+  });
+
+  test("an image with no definition and no registry still refuses to start", async () => {
+    delete process.env.FACTORY_DEFINITIONS_PATH;
+    await expect(
+      served({
+        cfgs: () => {
+          throw new config.NoDefinitionsError("no factory definition in the image");
+        },
+      }),
+    ).rejects.toThrow(/no factory definition/);
+  });
+
+  test("FACTORY_DEFINITIONS_REPO pins the list: the registry is ignored and never read", async () => {
+    const dataDir = tmp("factory-data-");
+    const gh = new FakeGitHub(load(DEF).targetRepo);
+    gh.pushDefinitions("acme/definitions", "main", Object.fromEntries(walkFiles(DEF).map((f) => [`factory-test/${f.slice(DEF.length + 1)}`, readFileSync(f, "utf-8")])));
+    const db = new CliDb();
+    const registrationsRead = vi.spyOn(db, "registrations");
+    const abort = new AbortController();
+    abort.abort();
+    const got: DashboardServices[] = [];
+    const svc: Services = {
+      configs: (from) => (from ? config.loadFolders(from.map((f) => ({ dir: f.dir, sha: f.sha }))) : [load(DEF)]),
+      definitionSources: () => [{ repo: "acme/definitions", branch: "main", path: "", pollSeconds: 60, dataDir }],
+      db: () => db as unknown as ReturnType<Services["db"]>,
+      githubApp: () => ({ slug: async () => "example-app", fileInstallation: () => 678, tokens: () => async () => "t", accountName: async () => "example-org", installationRepositories: async () => [] }),
+      github: () => gh,
+      sandboxes: () => new LocalSandboxes(() => undefined),
+      notifier: () => ({ notify: async () => undefined }),
+      dashboard: () => ({ factories: [], dataDir }) as unknown as DashboardSettings,
+      chat: () => ({ history: {}, agent: {} }) as unknown as ChatServices,
+      dashboardServer: async (_s, services) => (got.push(services), { close: () => undefined } as any),
+      api: async () => ({ close: () => undefined }) as any,
+    };
+    expect(await cmdServe(svc, abort.signal)).toBe(0);
+    expect(got[0]!.registry).toBeUndefined();
+    expect(registrationsRead).not.toHaveBeenCalled();
   });
 });
 

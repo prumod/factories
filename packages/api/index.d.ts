@@ -3,12 +3,35 @@
  * Every endpoint lives under DASHBOARD_API (/api/dashboard). Without a session each answers 401 with ApiError.
  */
 
+/** Who a signed-in user is: the deployment's owner, or a member the owner approved. */
+export type UserRole = "owner" | "member";
+
 /** GET /api/dashboard/me: the signed-in GitHub user. */
 export interface CurrentUser {
   login: string;
   /** The user's GitHub display name; their login when they have none. */
   name: string;
   avatarUrl: string;
+  role: UserRole;
+}
+
+export type AccessRequestStatus = "pending" | "approved" | "denied";
+
+/** One non-owner GitHub user's request to use the dashboard. */
+export interface AccessRequest {
+  login: string;
+  name: string;
+  avatarUrl: string;
+  status: AccessRequestStatus;
+  /** ISO 8601. */
+  requestedAt: string;
+  /** ISO 8601; null while pending. */
+  decidedAt: string | null;
+}
+
+/** GET /api/dashboard/access-requests: every pending, approved and denied request. */
+export interface AccessRequestList {
+  requests: AccessRequest[];
 }
 
 /** GET /api/dashboard/factory: the loaded factory definition's identity. */
@@ -17,9 +40,50 @@ export interface FactorySummary {
   name: string;
 }
 
-/** Every factory the dashboard's process runs (GET /factories). */
+/** Every factory the dashboard's process runs, and every repository the owner registered (GET /factories). */
 export interface FactoryList {
   factories: FactorySummary[];
+  registrations: RegisteredRepository[];
+}
+
+/**
+ * What a registered repository is: `pending` until the factory has looked at it, `no_configuration` when its default
+ * branch's `factory.yaml` is missing, `invalid_configuration` when the folder fails validation or clashes with a running
+ * factory's name or chat role (`reason` is the first problem), `running` when its factory runs in the process, and
+ * `unreachable` when GitHub could not be asked.
+ */
+export type RegistrationStatus = "pending" | "no_configuration" | "invalid_configuration" | "running" | "unreachable";
+
+/** One registered repository (`owner/name`) and its status; `reason` is set for `invalid_configuration` and `unreachable`. */
+export interface RegisteredRepository {
+  repo: string;
+  status: RegistrationStatus;
+  reason: string | null;
+}
+
+/** One repository the connected GitHub accounts let the factory see. */
+export interface RepositoryChoice {
+  repo: string;
+  /** Already registered: it cannot be chosen again. */
+  registered: boolean;
+}
+
+/** Every repository the connected GitHub accounts let the factory see, read from GitHub now (GET /repositories). */
+export interface RepositoryList {
+  repositories: RepositoryChoice[];
+  /** How many GitHub accounts are connected. With none, the owner connects one first. */
+  connections: number;
+}
+
+/** POST /connections and POST /connections/sync: the owner starts connecting or syncing GitHub accounts. */
+export interface ConnectStarted {
+  /** The URL to send the browser to (GitHub's install page, or the local sync sign-in). */
+  url: string;
+}
+
+/** POST /repositories: register one of the listed repositories. */
+export interface RegisterRepositoryRequest {
+  repo: string;
 }
 
 /** What a run is doing, in the words the Runs list shows: the machine's states grouped by what the operator should do. */

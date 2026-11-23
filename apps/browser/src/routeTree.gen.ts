@@ -10,10 +10,12 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
+import { Route as AwaitingApprovalRouteImport } from './routes/awaiting-approval'
 import { Route as NotAllowedRouteImport } from './routes/not-allowed'
 import { Route as SignedOutRouteImport } from './routes/signed-out'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppSplatRouteImport } from './routes/_app/$'
+import { Route as AppAccessRouteImport } from './routes/_app/access'
 import { Route as AppChatRouteImport } from './routes/_app/chat'
 import { Route as AppRunsRouteImport } from './routes/_app/runs'
 import { Route as AppRunsRunIdRouteImport } from './routes/_app/runs_.$runId'
@@ -28,6 +30,11 @@ import { Route as AppFactoriesFactoryChatThreadIdRouteImport } from './routes/_a
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AwaitingApprovalRoute = AwaitingApprovalRouteImport.update({
+  id: '/awaiting-approval',
+  path: '/awaiting-approval',
   getParentRoute: () => rootRouteImport,
 } as any)
 const NotAllowedRoute = NotAllowedRouteImport.update({
@@ -48,6 +55,11 @@ const AppIndexRoute = AppIndexRouteImport.update({
 const AppSplatRoute = AppSplatRouteImport.update({
   id: '/$',
   path: '/$',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAccessRoute = AppAccessRouteImport.update({
+  id: '/access',
+  path: '/access',
   getParentRoute: () => AppRoute,
 } as any)
 const AppChatRoute = AppChatRouteImport.update({
@@ -115,9 +127,11 @@ const AppFactoriesFactoryChatThreadIdRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
+  '/awaiting-approval': typeof AwaitingApprovalRoute
   '/not-allowed': typeof NotAllowedRoute
   '/signed-out': typeof SignedOutRoute
   '/$': typeof AppSplatRoute
+  '/access': typeof AppAccessRoute
   '/chat': typeof AppChatRoute
   '/runs': typeof AppRunsRoute
   '/runs/$runId': typeof AppRunsRunIdRoute
@@ -131,9 +145,11 @@ export interface FileRoutesByFullPath {
   '/factories/$factory/chat/$threadId': typeof AppFactoriesFactoryChatThreadIdRoute
 }
 export interface FileRoutesByTo {
+  '/awaiting-approval': typeof AwaitingApprovalRoute
   '/not-allowed': typeof NotAllowedRoute
   '/signed-out': typeof SignedOutRoute
   '/$': typeof AppSplatRoute
+  '/access': typeof AppAccessRoute
   '/chat': typeof AppChatRoute
   '/runs': typeof AppRunsRoute
   '/': typeof AppIndexRoute
@@ -150,9 +166,11 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
+  '/awaiting-approval': typeof AwaitingApprovalRoute
   '/not-allowed': typeof NotAllowedRoute
   '/signed-out': typeof SignedOutRoute
   '/_app/$': typeof AppSplatRoute
+  '/_app/access': typeof AppAccessRoute
   '/_app/chat': typeof AppChatRoute
   '/_app/runs': typeof AppRunsRoute
   '/_app/': typeof AppIndexRoute
@@ -170,9 +188,11 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/awaiting-approval'
     | '/not-allowed'
     | '/signed-out'
     | '/$'
+    | '/access'
     | '/chat'
     | '/runs'
     | '/runs/$runId'
@@ -186,9 +206,11 @@ export interface FileRouteTypes {
     | '/factories/$factory/chat/$threadId'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/awaiting-approval'
     | '/not-allowed'
     | '/signed-out'
     | '/$'
+    | '/access'
     | '/chat'
     | '/runs'
     | '/'
@@ -204,9 +226,11 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/_app'
+    | '/awaiting-approval'
     | '/not-allowed'
     | '/signed-out'
     | '/_app/$'
+    | '/_app/access'
     | '/_app/chat'
     | '/_app/runs'
     | '/_app/'
@@ -223,6 +247,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
+  AwaitingApprovalRoute: typeof AwaitingApprovalRoute
   NotAllowedRoute: typeof NotAllowedRoute
   SignedOutRoute: typeof SignedOutRoute
 }
@@ -234,6 +259,13 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof AppRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/awaiting-approval': {
+      id: '/awaiting-approval'
+      path: '/awaiting-approval'
+      fullPath: '/awaiting-approval'
+      preLoaderRoute: typeof AwaitingApprovalRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/not-allowed': {
@@ -262,6 +294,13 @@ declare module '@tanstack/react-router' {
       path: '/$'
       fullPath: '/$'
       preLoaderRoute: typeof AppSplatRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/access': {
+      id: '/_app/access'
+      path: '/access'
+      fullPath: '/access'
+      preLoaderRoute: typeof AppAccessRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/chat': {
@@ -346,6 +385,7 @@ declare module '@tanstack/react-router' {
 
 interface AppRouteChildren {
   AppSplatRoute: typeof AppSplatRoute
+  AppAccessRoute: typeof AppAccessRoute
   AppChatRoute: typeof AppChatRoute
   AppRunsRoute: typeof AppRunsRoute
   AppIndexRoute: typeof AppIndexRoute
@@ -362,6 +402,7 @@ interface AppRouteChildren {
 
 const AppRouteChildren: AppRouteChildren = {
   AppSplatRoute: AppSplatRoute,
+  AppAccessRoute: AppAccessRoute,
   AppChatRoute: AppChatRoute,
   AppRunsRoute: AppRunsRoute,
   AppIndexRoute: AppIndexRoute,
@@ -380,6 +421,7 @@ const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
+  AwaitingApprovalRoute: AwaitingApprovalRoute,
   NotAllowedRoute: NotAllowedRoute,
   SignedOutRoute: SignedOutRoute,
 }

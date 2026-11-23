@@ -155,11 +155,46 @@ CREATE TABLE IF NOT EXISTS run_threads (
   FOREIGN KEY (run_id, factory) REFERENCES runs (id, factory)
 );
 CREATE INDEX IF NOT EXISTS run_threads_factory ON run_threads (factory, created_at DESC);
+-- The registry: the Code host connections, the repositories registered on them, and the drafts of a connect flow in progress.
+CREATE TABLE IF NOT EXISTS code_host_connections (
+  id SERIAL PRIMARY KEY,
+  kind TEXT NOT NULL,
+  installation_id BIGINT NOT NULL,
+  account_name TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (kind, installation_id)
+);
+CREATE TABLE IF NOT EXISTS registrations (
+  id SERIAL PRIMARY KEY,
+  repo TEXT NOT NULL,
+  connection_id INTEGER NOT NULL REFERENCES code_host_connections (id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- GitHub repository names ignore letter case.
+CREATE UNIQUE INDEX IF NOT EXISTS registrations_repo ON registrations (lower(repo));
+CREATE TABLE IF NOT EXISTS connection_drafts (
+  id TEXT PRIMARY KEY,
+  owner_login TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL
+);
+-- Dashboard access requests: non-owner GitHub users who signed in, one row per login (case-insensitive).
+CREATE TABLE IF NOT EXISTS access_requests (
+  id SERIAL PRIMARY KEY,
+  login TEXT NOT NULL,
+  name TEXT NOT NULL,
+  avatar_url TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'denied')),
+  requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  decided_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS access_requests_login ON access_requests (lower(login));
 `;
 
 export const RUN_JSON: readonly string[] = ["ticket", "plan", "verdict", "verdict_history", "feedback", "pr"];
 export const STEP_JSON: readonly string[] = ["outcome", "models_used", "transcripts", "evidence"];
 const MIGRATE_LOCK = 4242;
+/** installation_id is a BIGINT, which the driver would return as text. */
+const CONNECTION_COLUMNS = "id, kind, installation_id::float8 AS installation_id, account_name, created_at";
 
 type Dict = Record<string, any>;
 
@@ -307,6 +342,50 @@ export interface RunThread {
   run: Run;
 }
 
+/** One GitHub account that has allowed the factory's App to see its repositories. */
+export interface CodeHostConnection {
+  id: number;
+  /** The Code host: "github". */
+  kind: string;
+  installation_id: number;
+  /** The account's name; null when GitHub could not tell it. */
+  account_name: string | null;
+  created_at: Date;
+}
+
+/** A repository the owner registered, on the connection that holds it. */
+export interface Registration {
+  id: number;
+  repo: string;
+  connection_id: number;
+  created_at: Date;
+}
+
+/** The state of a connect flow while the owner is on GitHub; only `id` leaves the factory. */
+export interface ConnectionDraft {
+  id: string;
+  owner_login: string;
+  expires_at: Date;
+}
+
+export type AccessStatus = "pending" | "approved" | "denied";
+
+/** A non-owner GitHub user's request to use the dashboard. */
+export interface AccessRequestRow {
+  id: number;
+  login: string;
+  name: string;
+  avatar_url: string;
+  status: AccessStatus;
+  requested_at: Date;
+  decided_at: Date | null;
+}
+
+export type DecideAccessOutcome =
+  | { kind: "decided"; request: AccessRequestRow }
+  | { kind: "not_found" }
+  | { kind: "already_decided"; request: AccessRequestRow };
+
 /** Every database operation the engine and the step handlers use; one method per db.py function. */
 export interface Db {
   /** Run one statement ($1, $2... placeholders); its rows, or [] when it returns none. */
@@ -400,7 +479,36 @@ export interface Db {
   heartbeat(at: Date, gapS: number): Promise<void>;
   /** Seconds of stored downtime between `from` and `to`. */
   downtimeS(from: Date, to: Date): Promise<number>;
+  /** Every Code host connection, oldest first. */
+  codeHostConnections(): Promise<CodeHostConnection[]>;
+  /** Store a connection. An installation already stored keeps its row, which is returned unchanged. */
+  addCodeHostConnection(connection: Pick<CodeHostConnection, "kind" | "installation_id" | "account_name">): Promise<CodeHostConnection>;
+  /** Every registration, oldest first. */
+  registrations(): Promise<Registration[]>;
+  /** Register `repo` on a stored connection; null when the repository is already registered, in any letter case. */
+  addRegistration(repo: string, connectionId: number): Promise<Registration | null>;
+  addConnectionDraft(draft: ConnectionDraft): Promise<void>;
+  /** The draft, unless it is unknown or has expired at `at`. */
+  connectionDraft(id: string, at: Date): Promise<ConnectionDraft | null>;
+  deleteConnectionDraft(id: string): Promise<void>;
+  /** Every access request, oldest first. */
+  accessRequests(): Promise<AccessRequestRow[]>;
+  /** One access request by GitHub login (case-insensitive), or null. */
+  accessRequest(login: string): Promise<AccessRequestRow | null>;
+  /** Record a pending access request if none exists for `login` (case-insensitive); returns the stored row. */
+  recordAccessRequest(user: Pick<AccessRequestRow, "login" | "name" | "avatar_url">, at?: Date): Promise<AccessRequestRow>;
+  /** Approve or deny a pending request once. */
+  decideAccessRequest(login: string, decision: "approved" | "denied", at?: Date): Promise<DecideAccessOutcome>;
 }
+
+/** The access-requests part of the store. */
+export type AccessStore = Pick<Db, "accessRequests" | "accessRequest" | "recordAccessRequest" | "decideAccessRequest">;
+
+/** The registry's part of the store. */
+export type RegistryStore = Pick<
+  Db,
+  "codeHostConnections" | "addCodeHostConnection" | "registrations" | "addRegistration" | "addConnectionDraft" | "connectionDraft" | "deleteConnectionDraft"
+>;
 
 /** FACTORY_DATABASE_URL when set; otherwise the compose database with the generated password. */
 export function connectArgs(env: NodeJS.ProcessEnv = process.env): pg.PoolConfig {
@@ -955,5 +1063,81 @@ export class PgDb implements Db {
       to,
     );
     return Number(r?.s ?? 0);
+  }
+
+  // ---- the registry ----
+
+  codeHostConnections(): Promise<CodeHostConnection[]> {
+    return this.q<CodeHostConnection>(`SELECT ${CONNECTION_COLUMNS} FROM code_host_connections ORDER BY id`);
+  }
+
+  /** Two statements: after waiting on a concurrent insert, only a new statement can see that row. */
+  async addCodeHostConnection({ kind, installation_id, account_name }: Pick<CodeHostConnection, "kind" | "installation_id" | "account_name">): Promise<CodeHostConnection> {
+    await this.q(
+      "INSERT INTO code_host_connections (kind, installation_id, account_name) VALUES ($1, $2, $3) ON CONFLICT (kind, installation_id) DO NOTHING",
+      kind, installation_id, account_name,
+    );
+    return (await this.one<CodeHostConnection>(`SELECT ${CONNECTION_COLUMNS} FROM code_host_connections WHERE kind = $1 AND installation_id = $2`, kind, installation_id))!;
+  }
+
+  registrations(): Promise<Registration[]> {
+    return this.q<Registration>("SELECT id, repo, connection_id, created_at FROM registrations ORDER BY id");
+  }
+
+  addRegistration(repo: string, connectionId: number): Promise<Registration | null> {
+    return this.one<Registration>(
+      "INSERT INTO registrations (repo, connection_id) VALUES ($1, $2) ON CONFLICT (lower(repo)) DO NOTHING RETURNING id, repo, connection_id, created_at",
+      repo, connectionId,
+    );
+  }
+
+  async addConnectionDraft({ id, owner_login, expires_at }: ConnectionDraft): Promise<void> {
+    await this.q("INSERT INTO connection_drafts (id, owner_login, expires_at) VALUES ($1, $2, $3)", id, owner_login, expires_at);
+  }
+
+  connectionDraft(id: string, at: Date): Promise<ConnectionDraft | null> {
+    return this.one<ConnectionDraft>("SELECT id, owner_login, expires_at FROM connection_drafts WHERE id = $1 AND expires_at > $2", id, at);
+  }
+
+  async deleteConnectionDraft(id: string): Promise<void> {
+    await this.q("DELETE FROM connection_drafts WHERE id = $1", id);
+  }
+
+  // ---- access requests ----
+
+  accessRequests(): Promise<AccessRequestRow[]> {
+    return this.q<AccessRequestRow>("SELECT id, login, name, avatar_url, status, requested_at, decided_at FROM access_requests ORDER BY id");
+  }
+
+  accessRequest(login: string): Promise<AccessRequestRow | null> {
+    return this.one<AccessRequestRow>("SELECT id, login, name, avatar_url, status, requested_at, decided_at FROM access_requests WHERE lower(login) = lower($1)", login);
+  }
+
+  /** Two statements: after waiting on a concurrent insert, only a new statement can see that row. */
+  async recordAccessRequest(user: Pick<AccessRequestRow, "login" | "name" | "avatar_url">, at: Date = now()): Promise<AccessRequestRow> {
+    await this.q(
+      `INSERT INTO access_requests (login, name, avatar_url, status, requested_at)
+       VALUES ($1, $2, $3, 'pending', $4)
+       ON CONFLICT (lower(login)) DO NOTHING`,
+      user.login,
+      user.name,
+      user.avatar_url,
+      at,
+    );
+    return (await this.accessRequest(user.login))!;
+  }
+
+  async decideAccessRequest(login: string, decision: "approved" | "denied", at: Date = now()): Promise<DecideAccessOutcome> {
+    const updated = await this.one<AccessRequestRow>(
+      `UPDATE access_requests SET status = $2, decided_at = $3
+       WHERE lower(login) = lower($1) AND status = 'pending'
+       RETURNING id, login, name, avatar_url, status, requested_at, decided_at`,
+      login,
+      decision,
+      at,
+    );
+    if (updated) return { kind: "decided", request: updated };
+    const existing = await this.accessRequest(login);
+    return existing ? { kind: "already_decided", request: existing } : { kind: "not_found" };
   }
 }

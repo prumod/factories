@@ -3,14 +3,16 @@
  * factory as a collapsible group (initial badge, name, chevron) whose screens are indented and have
  * no icons, and the signed-in user at the bottom.
  */
-import type { CurrentUser } from "@factory/api";
+import type { CurrentUser, RegisteredRepository } from "@factory/api";
 import { Link } from "@tanstack/react-router";
-import { Blocks, Inbox, KeyRound, LogOut, SquarePen, Zap, type LucideIcon } from "lucide-react";
+import { Blocks, Inbox, KeyRound, LogOut, SquarePen, Users, Zap, type LucideIcon } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@ui-sdk/react/avatar";
 import { Button } from "@ui-sdk/react/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 
+import { AddFactoryDialog } from "@/components/add-factory-dialog";
 import { Chevron } from "@/components/chevron";
+import { useFactoryList } from "@/lib/factories";
 import { cn } from "@/lib/utils";
 
 type FactoryScreen = "/factories/$factory/chat" | "/factories/$factory/agents" | "/factories/$factory/automations" | "/factories/$factory/stakes" | "/factories/$factory/definition" | "/factories/$factory/settings";
@@ -20,12 +22,15 @@ interface Item {
   /** Workspace screens have one; the factory's screens do not (as in Warp). */
   icon?: LucideIcon;
   /** The route of a built screen. Items without one are shown greyed out and are not links. */
-  to?: "/chat" | "/runs" | FactoryScreen;
+  to?: "/access" | "/chat" | "/runs" | FactoryScreen;
+  /** Shown only to the deployment owner. */
+  ownerOnly?: boolean;
 }
 
 const WORKSPACE: Item[] = [
   { label: "New Chat", icon: SquarePen, to: "/chat" },
   { label: "Inbox", icon: Inbox },
+  { label: "Access", icon: Users, to: "/access", ownerOnly: true },
   { label: "Runs", icon: Zap, to: "/runs" },
   { label: "MCPs", icon: Blocks },
   { label: "Secrets", icon: KeyRound },
@@ -83,16 +88,41 @@ function initials(name: string): string {
     .join("");
 }
 
-export function Sidebar({ factories, user }: { factories: string[]; user: CurrentUser }) {
+const STATUS_LABEL: Record<RegisteredRepository["status"], string> = {
+  pending: "checking",
+  no_configuration: "no configuration",
+  invalid_configuration: "invalid configuration",
+  running: "running",
+  unreachable: "unreachable",
+};
+
+
+/** A registered repository with the state of its factory folder. */
+function Registration({ repo, status, reason }: RegisteredRepository) {
+  return (
+    <li className="px-2 py-1 text-sm">
+      <span className="block truncate font-medium text-sidebar-foreground">{repo}</span>
+      <span className="block text-xs text-sidebar-muted-foreground">{STATUS_LABEL[status]}</span>
+      {reason && <span className="block text-xs break-words text-sidebar-muted-foreground">{reason}</span>}
+    </li>
+  );
+}
+
+export function Sidebar({ user }: { user: CurrentUser }) {
+  const { factories, registrations } = useFactoryList();
+  const owner = user.role === "owner";
   return (
     <aside className="flex h-dvh w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
       <nav aria-label="Dashboard" className="flex-1 overflow-y-auto px-2 pt-4 pb-2">
         <ul className="space-y-0.5">
-          {WORKSPACE.map((i) => (
+          {WORKSPACE.filter((i) => !i.ownerOnly || owner).map((i) => (
             <NavItem key={i.label} item={i} />
           ))}
         </ul>
-        <p className="mt-6 mb-1 px-2 text-xs font-medium text-sidebar-muted-foreground">{factories.length === 1 ? "Factory" : "Factories"}</p>
+        <div className="group/heading mt-6 mb-1 flex items-center px-2">
+          <p className="text-xs font-medium text-sidebar-muted-foreground">{factories.length === 1 ? "Factory" : "Factories"}</p>
+          {owner && <AddFactoryDialog />}
+        </div>
         {factories.map((factory) => (
           <Collapsible key={factory} defaultOpen>
             <CollapsibleTrigger className={cn(row, "px-2 font-medium text-sidebar-foreground hover:bg-sidebar-accent")}>
@@ -111,6 +141,13 @@ export function Sidebar({ factories, user }: { factories: string[]; user: Curren
             </CollapsiblePanel>
           </Collapsible>
         ))}
+        {registrations.length > 0 && (
+          <ul aria-label="Registered repositories" className="mt-1 space-y-0.5">
+            {registrations.map((r) => (
+              <Registration key={r.repo} {...r} />
+            ))}
+          </ul>
+        )}
       </nav>
       <div className="flex items-center gap-2.5 border-t border-sidebar-border px-3 py-3" aria-label="Signed in as">
         <Avatar className="size-7 rounded-full bg-muted text-xs text-sidebar-foreground">

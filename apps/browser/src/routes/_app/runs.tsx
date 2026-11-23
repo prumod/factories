@@ -9,6 +9,7 @@ import { useMemo } from "react";
 import { PageHeader } from "@/components/page-header";
 import { RUN_STATE_CLASSES, RunStateBadge } from "@/components/run-state";
 import { api } from "@/lib/api";
+import { useFactoryList } from "@/lib/factories";
 import { duration, startTime } from "@/lib/format";
 import { runPage } from "@/lib/paths";
 import { useNow } from "@/lib/use-now";
@@ -83,7 +84,7 @@ function Duration({ run }: { run: RunSummary }) {
 function Runs() {
   const { data } = useQuery({ queryKey: ["runs"], queryFn: api.runs, refetchInterval: POLL_MS });
   const { state: filter, factory } = Route.useSearch();
-  const { factories } = Route.useRouteContext();
+  const { factories } = useFactoryList();
   const navigate = useNavigate({ from: Route.fullPath });
   // useReactTable needs `data` to keep its identity between renders.
   const runs = useMemo(() => (data?.runs ?? []).filter((r) => (!filter || r.stateClass === filter) && (!factory || r.factory === factory)), [data, filter, factory]);

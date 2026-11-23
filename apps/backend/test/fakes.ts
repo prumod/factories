@@ -13,7 +13,7 @@ import { GitHubError, type GitHubApi, type Params } from "../src/adapters/github
 import { markerKey } from "../src/adapters/intake.js";
 import type { SchedulerSettings } from "../src/config.js";
 import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo } from "../src/ctx.js";
-import type { AttachableStake, Db, Effect, Run, RunFields, RunState, StakeAttachment, StakeGrade, StakeGradeEntry, StakeScheduleRow, Step, StepFields } from "../src/db.js";
+import type { AccessRequestRow, AttachableStake, CodeHostConnection, ConnectionDraft, Db, DecideAccessOutcome, Effect, Registration, Run, RunFields, RunState, StakeAttachment, StakeGrade, StakeGradeEntry, StakeScheduleRow, Step, StepFields } from "../src/db.js";
 import { codepointCompare } from "../src/paths.js";
 import { attachmentKind, type Schedule } from "../src/schedule.js";
 import { trackTmpDir } from "./tmp-dirs.js";
@@ -395,6 +395,69 @@ export class MemDb implements Partial<Db> {
   runs = new Map<string, Run>();
   steps = new Map<string, Step>();
   effects = new Map<string, Effect>();
+  private connections: CodeHostConnection[] = [];
+  private registered: Registration[] = [];
+  private drafts = new Map<string, ConnectionDraft>();
+  private access = new Map<string, AccessRequestRow>();
+
+  async codeHostConnections(): Promise<CodeHostConnection[]> {
+    return structuredClone(this.connections);
+  }
+  async addCodeHostConnection({ kind, installation_id, account_name }: Pick<CodeHostConnection, "kind" | "installation_id" | "account_name">): Promise<CodeHostConnection> {
+    let stored = this.connections.find((c) => c.kind === kind && c.installation_id === installation_id);
+    if (!stored) {
+      stored = { id: this.connections.length + 1, kind, installation_id, account_name, created_at: new Date() };
+      this.connections.push(stored);
+    }
+    return structuredClone(stored);
+  }
+  async registrations(): Promise<Registration[]> {
+    return structuredClone(this.registered);
+  }
+  async addRegistration(repo: string, connectionId: number): Promise<Registration | null> {
+    if (!this.connections.some((c) => c.id === connectionId)) throw new Error(`no connection ${connectionId}`);
+    if (this.registered.some((r) => r.repo.toLowerCase() === repo.toLowerCase())) return null;
+    const registration: Registration = { id: this.registered.length + 1, repo, connection_id: connectionId, created_at: new Date() };
+    this.registered.push(registration);
+    return structuredClone(registration);
+  }
+  async addConnectionDraft(draft: ConnectionDraft): Promise<void> {
+    if (this.drafts.has(draft.id)) throw new Error(`draft ${draft.id} exists`);
+    this.drafts.set(draft.id, structuredClone(draft));
+  }
+  async connectionDraft(id: string, at: Date): Promise<ConnectionDraft | null> {
+    const draft = this.drafts.get(id);
+    return draft && draft.expires_at > at ? structuredClone(draft) : null;
+  }
+  async deleteConnectionDraft(id: string): Promise<void> {
+    this.drafts.delete(id);
+  }
+
+  async accessRequests(): Promise<AccessRequestRow[]> {
+    return [...this.access.values()].map((r) => structuredClone(r));
+  }
+  async accessRequest(login: string): Promise<AccessRequestRow | null> {
+    const row = this.access.get(login.toLowerCase());
+    return row ? structuredClone(row) : null;
+  }
+  async recordAccessRequest(user: Pick<AccessRequestRow, "login" | "name" | "avatar_url">, at: Date = new Date()): Promise<AccessRequestRow> {
+    const key = user.login.toLowerCase();
+    let row = this.access.get(key);
+    if (!row) {
+      row = { id: this.access.size + 1, ...user, status: "pending", requested_at: at, decided_at: null };
+      this.access.set(key, row);
+    }
+    return structuredClone(row);
+  }
+  async decideAccessRequest(login: string, decision: "approved" | "denied", at: Date = new Date()): Promise<DecideAccessOutcome> {
+    const key = login.toLowerCase();
+    const row = this.access.get(key);
+    if (!row) return { kind: "not_found" };
+    if (row.status !== "pending") return { kind: "already_decided", request: structuredClone(row) };
+    row.status = decision;
+    row.decided_at = at;
+    return { kind: "decided", request: structuredClone(row) };
+  }
 
   addRun(over: Partial<Run> & { id: string; ticket: Dict }): Run {
     const t = new Date();

@@ -1,0 +1,76 @@
+/** The registry's tables: one contract, run against the in-memory store and real Postgres. */
+import { describe, expect, test } from "vitest";
+
+import type { RegistryStore } from "../src/db.js";
+import { MemDb } from "./fakes.js";
+import { usePostgres } from "./step-harness.js";
+
+const { dbTest, freshDb } = usePostgres("registry-store.test.ts");
+
+const STORES: [string, typeof test.skip, () => Promise<RegistryStore>][] = [
+  ["in memory", test, async () => new MemDb() as unknown as RegistryStore],
+  ["Postgres", dbTest, async () => (await freshDb()).db],
+];
+
+const INSTALLATION = { kind: "github", installation_id: 678, account_name: "example-org" };
+
+describe.each(STORES)("the registry (%s)", (_store, storeTest, open) => {
+  storeTest("holds one connection per installation: adding it again returns the stored one unchanged", async () => {
+    const db = await open();
+    expect(await db.codeHostConnections()).toEqual([]);
+
+    const first = await db.addCodeHostConnection(INSTALLATION);
+    const again = await db.addCodeHostConnection({ ...INSTALLATION, account_name: "another-name" });
+
+    expect(first).toMatchObject(INSTALLATION);
+    expect(again).toEqual(first);
+    expect(await db.codeHostConnections()).toEqual([first]);
+  });
+
+  storeTest("lists connections oldest first and keeps an unset account name unset", async () => {
+    const db = await open();
+    const first = await db.addCodeHostConnection({ kind: "github", installation_id: 3_000_000_000, account_name: null });
+    const second = await db.addCodeHostConnection({ kind: "github", installation_id: 5, account_name: "second" });
+
+    expect(first.installation_id).toBe(3_000_000_000);
+    expect(first.account_name).toBeNull();
+    expect((await db.codeHostConnections()).map((c) => c.id)).toEqual([first.id, second.id]);
+  });
+
+  storeTest("registers a repository once, whatever the letter case of its name", async () => {
+    const db = await open();
+    const connection = await db.addCodeHostConnection(INSTALLATION);
+
+    const registered = await db.addRegistration("Example-Org/Repo", connection.id);
+
+    expect(registered).toMatchObject({ repo: "Example-Org/Repo", connection_id: connection.id });
+    expect(await db.addRegistration("example-org/repo", connection.id)).toBeNull();
+    expect(await db.registrations()).toEqual([registered]);
+  });
+
+  storeTest("refuses a registration on a connection that is not stored", async () => {
+    const db = await open();
+    await expect(db.addRegistration("example-org/repo", 999)).rejects.toThrow();
+    expect(await db.registrations()).toEqual([]);
+  });
+
+  storeTest("finds a draft until it expires, and not from its expiry on", async () => {
+    const db = await open();
+    const expires_at = new Date("2026-11-23T12:00:00.000Z");
+    await db.addConnectionDraft({ id: "draft-1", owner_login: "owner", expires_at });
+
+    expect(await db.connectionDraft("draft-1", new Date(expires_at.getTime() - 1))).toEqual({ id: "draft-1", owner_login: "owner", expires_at });
+    expect(await db.connectionDraft("draft-1", expires_at)).toBeNull();
+  });
+
+  storeTest("finds no draft that is unknown or deleted", async () => {
+    const db = await open();
+    const at = new Date("2026-11-23T11:00:00.000Z");
+    await db.addConnectionDraft({ id: "draft-1", owner_login: "owner", expires_at: new Date("2026-11-23T12:00:00.000Z") });
+
+    await db.deleteConnectionDraft("draft-1");
+
+    expect(await db.connectionDraft("draft-1", at)).toBeNull();
+    expect(await db.connectionDraft("unknown", at)).toBeNull();
+  });
+});

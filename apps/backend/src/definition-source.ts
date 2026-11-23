@@ -6,7 +6,7 @@
  * reads every response as text): the branch's ref, the commit's tree, then one blob per file.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -37,8 +37,21 @@ export class DefinitionsError extends Error {
   override name = "DefinitionsError";
 }
 
+/** The source's folder holds no file at the commit. */
+export class NoFilesError extends DefinitionsError {
+  override name = "NoFilesError";
+}
+
 export const DEFAULT_BRANCH = "main";
 export const DEFAULT_POLL_SECONDS = 60;
+
+/** How often a definitions repo, and the registry, are checked: FACTORY_DEFINITIONS_POLL_SECONDS, default a minute. */
+export function pollSecondsFromEnv(env: Record<string, string | undefined>): number {
+  const raw = env.FACTORY_DEFINITIONS_POLL_SECONDS?.trim();
+  const pollSeconds = raw ? Number(raw) : DEFAULT_POLL_SECONDS;
+  if (!Number.isInteger(pollSeconds) || pollSeconds <= 0) throw new DefinitionsError(`FACTORY_DEFINITIONS_POLL_SECONDS must be a positive integer, not ${JSON.stringify(raw)}`);
+  return pollSeconds;
+}
 
 /**
  * The definitions repos from the deployment's environment: FACTORY_DEFINITIONS_REPO is one `owner/name` or a
@@ -57,9 +70,7 @@ export function definitionSourcesFromEnv(env: Record<string, string | undefined>
   if (duplicate) throw new DefinitionsError(`FACTORY_DEFINITIONS_REPO lists ${duplicate} twice`);
   const path = (env.FACTORY_DEFINITIONS_PATH ?? "").trim().replace(/^\/+|\/+$/g, "");
   if (path.split("/").some((part) => part === "..")) throw new DefinitionsError(`FACTORY_DEFINITIONS_PATH must stay inside the repo: ${JSON.stringify(path)}`);
-  const raw = env.FACTORY_DEFINITIONS_POLL_SECONDS?.trim();
-  const pollSeconds = raw ? Number(raw) : DEFAULT_POLL_SECONDS;
-  if (!Number.isInteger(pollSeconds) || pollSeconds <= 0) throw new DefinitionsError(`FACTORY_DEFINITIONS_POLL_SECONDS must be a positive integer, not ${JSON.stringify(raw)}`);
+  const pollSeconds = pollSecondsFromEnv(env);
   const branch = env.FACTORY_DEFINITIONS_BRANCH?.trim() || DEFAULT_BRANCH;
   if (!/^[\w/.-]+$/.test(branch) || branch.includes("..")) throw new DefinitionsError(`FACTORY_DEFINITIONS_BRANCH must be a branch name, not ${JSON.stringify(branch)}`);
   return repos.map((repo) => ({ repo, branch, path, pollSeconds, dataDir }));
@@ -126,12 +137,8 @@ export function recordCurrent(source: DefinitionSource, sha: string): void {
   renameSync(tmp, pointer(source));
 }
 
-/**
- * The branch's latest commit, downloaded to a new folder, or null when it is the commit already
- * loaded (`loadedSha`) or already rejected (`rejectedSha`): then nothing else is requested. The folder
- * holds the repo's files under the source's subfolder, at its root.
- */
-export async function fetchDefinitions(gh: GitHubApi, source: DefinitionSource, loadedSha: string | null, rejectedSha: string | null = null): Promise<FetchedDefinitions | null> {
+/** The head commit of the source's branch. Throws when GitHub names none. */
+export async function branchCommit(gh: GitHubApi, source: DefinitionSource): Promise<string> {
   const { repo, branch } = source;
   let sha: string;
   try {
@@ -143,17 +150,34 @@ export async function fetchDefinitions(gh: GitHubApi, source: DefinitionSource, 
     throw e;
   }
   if (!isSha(sha)) throw new DefinitionsError(`definitions repo ${repo}: GitHub returned no commit for branch ${branch}`);
-  if (sha === loadedSha || sha === rejectedSha) return null;
+  return sha;
+}
 
+/**
+ * The branch's latest commit, downloaded to a new folder, or null when it is the commit already
+ * loaded (`loadedSha`) or already rejected (`rejectedSha`): then nothing else is requested. The folder
+ * holds the repo's files under the source's subfolder, at its root.
+ */
+export async function fetchDefinitions(gh: GitHubApi, source: DefinitionSource, loadedSha: string | null, rejectedSha: string | null = null): Promise<FetchedDefinitions | null> {
+  const sha = await branchCommit(gh, source);
+  if (sha === loadedSha || sha === rejectedSha) return null;
+  return downloadCommit(gh, source, sha, definitionFolder(source, sha));
+}
+
+/**
+ * Commit `sha`'s files under the source's subfolder, downloaded into `dir` (replaced when it exists).
+ * Throws NoFilesError when the subfolder holds no file.
+ */
+export async function downloadCommit(gh: GitHubApi, source: DefinitionSource, sha: string, dir: string): Promise<FetchedDefinitions> {
+  const { repo } = source;
   const listing = await gh.json("GET", `/repos/${repo}/git/trees/${sha}`, { params: { recursive: 1 } });
   if (listing?.truncated) throw new DefinitionsError(`definitions repo ${repo}: the tree of ${sha} is too large for GitHub to list in one call`);
   const prefix = source.path === "" ? "" : `${source.path}/`;
   const files: Array<{ path: string; sha: string }> = (listing?.tree ?? [])
     .filter((e: any) => e.type === "blob" && typeof e.path === "string" && e.path.startsWith(prefix))
     .map((e: any) => ({ path: e.path.slice(prefix.length), sha: e.sha }));
-  if (files.length === 0) throw new DefinitionsError(`definitions repo ${repo}: no files under ${source.path || "the repo root"} at ${sha}`);
+  if (files.length === 0) throw new NoFilesError(`definitions repo ${repo}: no files under ${source.path || "the repo root"} at ${sha}`);
 
-  const dir = definitionFolder(source, sha);
   const partial = `${dir}.partial`;
   rmSync(partial, { recursive: true, force: true });
   try {
@@ -173,6 +197,20 @@ export async function fetchDefinitions(gh: GitHubApi, source: DefinitionSource, 
     throw e;
   }
   return { dir, sha };
+}
+
+/**
+ * Downloads commit `sha` into a scratch folder, calls `use` with it and removes the folder. The watch's
+ * folder (definitionFolder) is never written here, so a check cannot race the watch's own download.
+ */
+export async function withScratchCommit<T>(gh: GitHubApi, source: DefinitionSource, sha: string, use: (from: FetchedDefinitions) => T): Promise<T> {
+  mkdirSync(root(source), { recursive: true });
+  const scratch = mkdtempSync(join(root(source), ".check-"));
+  try {
+    return use(await downloadCommit(gh, source, sha, join(scratch, "folder")));
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 /** The definitions validator, in this process: null when `dir` is valid, else its output. */

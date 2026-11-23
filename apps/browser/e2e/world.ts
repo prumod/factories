@@ -36,6 +36,8 @@ export const SECRET_VALUE = "sk-ant-oat01-e2e-environment-secret-value-012345678
 export const LEAKED_TOKEN = `ghp_${"Zq9Xw3Lm5N".repeat(4)}`;
 /** Deployment secrets the fixture holds: no screen and no API response may carry any of them. */
 export const GITHUB_APP = { id: "424242", privateKey: "e2e-github-app-private-key-body-5c1f8a77d3b2" };
+/** The installation in the servers' `installation-id` file. */
+export const INSTALLATION_ID = 987654;
 export const CLIENT_SECRET = "e2e-client-secret-9d2b6f41a07c";
 export const SESSION_SECRET = "e2e-session-secret-0123456789abcdef0123456789abcdef";
 export const SLACK_WEBHOOK = "https://hooks.slack.example/services/T0E2E/B0E2E/e2eWebhookSecret0123";
@@ -56,6 +58,7 @@ export const SERVER_ENV: Record<string, string> = {
   E2E_LEAKED_TOKEN: LEAKED_TOKEN,
   E2E_GITHUB_APP_ID: GITHUB_APP.id,
   E2E_GITHUB_APP_PRIVATE_KEY: GITHUB_APP.privateKey,
+  E2E_INSTALLATION_ID: String(INSTALLATION_ID),
   E2E_CLIENT_SECRET: CLIENT_SECRET,
   E2E_SESSION_SECRET: SESSION_SECRET,
   FACTORY_SLACK_WEBHOOK_URL: SLACK_WEBHOOK,

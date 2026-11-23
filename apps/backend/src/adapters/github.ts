@@ -32,6 +32,8 @@ export interface GitHubResponse {
 }
 
 export interface GitHubOptions {
+  /** api.github.com, or a fake in tests. */
+  apiUrl?: string;
   timeout?: number; // seconds
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
@@ -46,6 +48,7 @@ function head(s: string, n: number): string {
 export class GitHub implements GitHubApi {
   readonly #token: TokenSource;
   readonly #headers: Record<string, string>;
+  readonly #apiUrl: string;
   readonly #timeoutMs: number;
   readonly #fetch: typeof fetch;
   readonly #sleep: (ms: number) => Promise<void>;
@@ -57,13 +60,14 @@ export class GitHub implements GitHubApi {
       "X-GitHub-Api-Version": "2022-11-28",
       "User-Agent": "factory-orchestrator",
     };
+    this.#apiUrl = opts.apiUrl ?? API;
     this.#timeoutMs = (opts.timeout ?? 30) * 1000;
     this.#fetch = opts.fetch ?? fetch;
     this.#sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   }
 
   async #once(method: string, path: string, opts: RequestOptions): Promise<GitHubResponse> {
-    const url = new URL(API + path);
+    const url = new URL(this.#apiUrl + path);
     for (const [k, v] of Object.entries(opts.params ?? {})) url.searchParams.set(k, String(v));
     const headers: Record<string, string> = { ...this.#headers, Authorization: `Bearer ${await this.#token()}` };
     let body: string | undefined;

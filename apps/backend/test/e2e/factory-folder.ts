@@ -1,0 +1,39 @@
+/** Files of a repository's default branch that hold a factory folder, for the GitHub fake's world. */
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+
+import { repoRoot } from "../../src/paths.js";
+
+/** The folder the harness's deployment names in FACTORY_DEFINITIONS_PATH. */
+export const FACTORY_FOLDER = ".prumod-factory";
+
+function filesOf(dir: string, prefix = ""): Record<string, string> {
+  return Object.fromEntries(
+    readdirSync(dir).flatMap((name) => {
+      const path = join(dir, name);
+      return statSync(path).isDirectory() ? Object.entries(filesOf(path, `${prefix}${name}/`)) : [[`${prefix}${name}`, readFileSync(path, "utf-8")]];
+    }),
+  );
+}
+
+/**
+ * A valid factory folder (this repo's fixture definition). `name` is the factory's `name`; `chat` makes it the
+ * factory that writes the dashboard chat's prompt.
+ */
+export function validFactoryFolder({ name = "factory-test", chat = false }: { name?: string; chat?: boolean } = {}): Record<string, string> {
+  const files = Object.fromEntries(Object.entries(filesOf(join(repoRoot(), "definitions", "factory-test"))).map(([path, text]) => [`${FACTORY_FOLDER}/${path}`, text]));
+  const yaml = `${FACTORY_FOLDER}/factory.yaml`;
+  files[yaml] = `${files[yaml]!.replace(/^name: .*$/m, `name: ${name}`).trimEnd()}${chat ? "\nchat: true" : ""}\n`;
+  return files;
+}
+
+/** The same folder with a `factory.yaml` that fails validation; its first reason is `INVALID_FIRST_REASON`. */
+export function invalidFactoryFolder(): Record<string, string> {
+  return { ...validFactoryFolder(), [`${FACTORY_FOLDER}/factory.yaml`]: "schemaVersion: v1alpha1\nname: broken-factory\n" };
+}
+export const INVALID_FIRST_REASON = "factory.yaml: (root): 'description' is a required property [schema factory.schema.json]";
+
+/** A folder that holds a file but no factory.yaml. */
+export function folderWithoutFactory(): Record<string, string> {
+  return { [`${FACTORY_FOLDER}/notes.md`]: "a folder without factory.yaml" };
+}
