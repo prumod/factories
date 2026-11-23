@@ -55,21 +55,29 @@ A stake a human has paused: it attaches to no run until a human resumes it. It s
 _Avoid_: Paused stake, stuck stake (for a pause by choice)
 
 **Code host**:
-The service that holds the code. GitHub is the first one.
-_Avoid_: Git provider, forge
+The service that holds a repository's code and where the factory opens pull requests, such as GitHub. A factory can work with more than one kind of code host.
+_Avoid_: Git provider, provider (alone), forge, platform
 
 **Code host connection**:
-One GitHub account that has allowed the factory's App to see its repositories, stored in the database. Each connection has its own GitHub token.
-_Avoid_: Installation (for the stored record), integration
+One account on a Code host that has allowed the factory's App to see its repositories. The owner connects it from the dashboard, and the factory stores it. Each connection gives the factory its own token. A connection reaches repositories; it does not make them run.
+_Avoid_: Integration, link, installation (alone)
 
 **Factory repo**:
-A registered repository whose default branch holds `.prumod-factory/factory.yaml`.
-_Avoid_: Definitions repo (for a registered repository)
+A repository registered with the factory whose default branch holds `.prumod-factory/factory.yaml`. That folder defines one factory. Only registered repositories run, even when the Code host connection could reach more.
+_Avoid_: Definitions repo (for a registered repository), config repo
 
 **Registration**:
-The owner's act of adding a repository to the factory, and the stored record of it. It writes nothing to the repository.
-_Avoid_: Onboarding, import
+The owner's act of adding a repository to the factory, and the stored record of it. It writes nothing to the repository. Registering is what lets a repository become a Factory repo; reaching it through a Code host connection is not enough.
+_Avoid_: Enrolment, onboarding, discovery, import
 
 **Owner**:
-The one signed-in person the deployment's allowed login names. Only the owner administers the factory.
-_Avoid_: Admin, operator (for this role)
+The one signed-in person the deployment's allowed login names. The owner runs the factory: only the owner may register a repository, connect a Code host account, and approve or deny Access requests.
+_Avoid_: Admin, operator (alone), tenant
+
+**Member**:
+A signed-in person the owner approved. A member can do everything the owner can do except register repositories, connect Code host accounts, and approve or deny Access requests.
+_Avoid_: User (alone), collaborator
+
+**Access request**:
+The record made when a signed-in person who is not the owner asks to use the dashboard. It is pending until the owner approves or denies it.
+_Avoid_: Invite, application, signup
