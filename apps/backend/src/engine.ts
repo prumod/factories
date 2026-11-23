@@ -14,7 +14,6 @@ import { ACTION_STATES, type RunAction } from "@factory/api/chat";
 import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
 
 import { operatorComment, withOperatorComments, type Ticket } from "./adapters/intake.js";
-import { NullThreadSync, type ThreadSyncAdapter } from "./adapters/thread-sync.js";
 import { STATE_AGENT } from "./config.js";
 import type { Ctx, EngineCtx } from "./ctx.js";
 import { now, type Run, type RunFields, type Step } from "./db.js";
@@ -107,7 +106,6 @@ export class RunChangedError extends Error {
   }
 }
 
-/** The first characters of the SHA-256 of `text`: a key part that differs for a different text. */
 function formatThreadPrompt(prompt: RunThreadPrompt | null): string | null {
   if (!prompt) return null;
   if (prompt.kind === "needs_info") return prompt.questions.map((q) => `- ${q}`).join("\n");
@@ -117,6 +115,7 @@ function formatThreadPrompt(prompt: RunThreadPrompt | null): string | null {
   return prompt.reason;
 }
 
+/** The first characters of the SHA-256 of `text`: a key part that differs for a different text. */
 function digest(text: string): string {
   return createHash("sha256").update(text).digest("hex").slice(0, 12);
 }
@@ -466,8 +465,8 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   private async syncThreadState(runId: string): Promise<void> {
-    const sync: ThreadSyncAdapter = this.ctx.threadSync ?? new NullThreadSync();
     if (!this.ctx.threadSync) return;
+    const sync = this.ctx.threadSync;
     try {
       const run = await this.db.getRun(runId);
       if (!run) return;
