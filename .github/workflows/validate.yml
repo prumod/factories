@@ -3,8 +3,6 @@ on:
   pull_request:
   push:
     branches: [main]
-# Two parallel jobs: the unit and database tests (about 4 minutes) and the Playwright suite (about 5)
-# no longer wait for each other. `bun run ci` runs both in order on a developer machine.
 jobs:
   typescript:
     runs-on: ubuntu-latest
