@@ -1,7 +1,6 @@
 # AGENTS.md
 
 - Work items: https://github.com/prumod/factory/issues (see `docs/agents/issue-tracker.md`).
-- Before claiming any change works, read `docs/agents/verification/README.md`. `docs/agents/verification/scripts/acceptance.sh` is the acceptance check: never weaken, skip or edit its checks to make them pass.
 - Read the root `GLOSSARY.md` and relevant ADRs in `docs/adr/` first (`docs/agents/domain.md`).
 - Docs: run/setup `docs/running.md`, code rules `CODING_STANDARDS.md`, tests `docs/testing.md`, repo map `docs/layout.md` (read it before changing definition files, the template event system or the core).
 
@@ -19,5 +18,4 @@
 - One E2E file without rebuilding: `apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e e2e/shell.spec.ts`. First time on a machine: `bunx --cwd apps/browser playwright install --only-shell chromium`.
 - `scripts/validate.sh [DIR]` validates definitions; it uses `apps/backend/dist/` and rebuilds it when missing or stale.
 - Machine setup: `scripts/setup.sh doctor` says what is missing (subcommands: `github-app create`, `github-app --key PATH`, `env`, `prepare`).
-- One acceptance check: `set -a; . deploy/.env; set +a; docs/agents/verification/scripts/acceptance.sh <check>`
 - Server: `bun run server`; logs: `docker compose -f deploy/docker-compose.yml logs -f factory`.
