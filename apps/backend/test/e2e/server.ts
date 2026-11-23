@@ -246,6 +246,7 @@ class RunsIssues extends OneRepoGitHub {
 const githubApi = new RunsIssues(cfg.targetRepo);
 const svc: Services = {
   configs: () => cfgs,
+  definitionSource: () => null,
   db: () => new SeededDb({ connectionString: databaseUrl }),
   githubTokens: () => async () => "ghs_e2e_installation_token",
   github: () => githubApi,

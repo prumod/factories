@@ -31,6 +31,24 @@ To add a factory, add a definition directory under `definitions/` and rebuild. D
 - `docker compose ... up --build` copies the definitions into the image (`/app/definitions`), so a definition change needs a rebuild.
 - `scripts/validate.sh` checks every definition under `definitions/` by default, or the directory you pass it.
 
+### Definitions from a repo
+
+Instead of the definitions in the image, the factory can load them from a GitHub repo, read with its own App installation
+(the App needs Contents: read on that repo). Set in `deploy/.env`:
+
+| Variable | Meaning |
+|---|---|
+| `FACTORY_DEFINITIONS_REPO` | `owner/name` of the definitions repo. Unset: the factory loads the definitions in the image, as before. |
+| `FACTORY_DEFINITIONS_BRANCH` | Branch to follow. Default `main`. |
+| `FACTORY_DEFINITIONS_PATH` | Optional subfolder of the repo that holds the definitions (one subdirectory per factory, as `definitions/`). Default: the repo root. |
+| `FACTORY_DEFINITIONS_POLL_SECONDS` | How often the factory checks the branch. Default 60. |
+
+On start with no fetched config, the factory downloads the branch's latest commit into `<data dir>/definitions/<commit SHA>/`
+(`/var/lib/factory` in the container), validates it with the same checks as `scripts/validate.sh`, loads it, and records it as the
+config to load on later starts. If the fetch, the validation or the load fails, the factory exits with code 2 and does not start.
+A missing App installation is reported as an error that names the repo. The commit SHA is logged
+(`definitions <repo>@<branch> commit <sha>`) and is the part after `@` in the factory version (log, run records, dashboard).
+
 ## What runs
 
 | Service | Role |

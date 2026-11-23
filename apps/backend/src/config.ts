@@ -252,6 +252,8 @@ export class Config {
     readonly definitionDir: string,
     readonly coreDir: string = HOME,
     readonly version: string = "",
+    /** The commit of the definitions repo this definition was fetched at; null when it was loaded from a local folder. */
+    readonly definitionsSha: string | null = null,
   ) {}
 
   get name(): string {
@@ -483,10 +485,10 @@ export function definitionDirs(dir: string = DEFINITIONS_DIR): string[] {
 }
 
 /** Load every definition under `dir` (default FACTORY_DEFINITIONS_DIR). Factory names must be unique. */
-export function loadAll(dir: string = DEFINITIONS_DIR, coreDir: string = HOME): Config[] {
+export function loadAll(dir: string = DEFINITIONS_DIR, coreDir: string = HOME, definitionsSha: string | null = null): Config[] {
   const dirs = definitionDirs(dir);
   if (dirs.length === 0) throw new Error(`no factory definition (a subdirectory with factory.yaml) in ${dir}`);
-  const cfgs = dirs.map((d) => load(d, coreDir));
+  const cfgs = dirs.map((d) => load(d, coreDir, definitionsSha));
   const seen = new Map<string, string>();
   for (const c of cfgs) {
     const other = seen.get(c.name);
@@ -496,10 +498,11 @@ export function loadAll(dir: string = DEFINITIONS_DIR, coreDir: string = HOME): 
   return cfgs;
 }
 
-/** Load the definition in root. */
-export function load(root: string, coreDir: string = HOME): Config {
+/** Load the definition in root. `definitionsSha` is the definitions repo commit it was fetched at: the version carries it. */
+export function load(root: string, coreDir: string = HOME, definitionsSha: string | null = null): Config {
   const raw = loadYaml(read(join(root, "factory.yaml"))) as Dict;
-  const cfg = new Config(raw, root, coreDir, computeVersion(root, coreDir));
+  const version = computeVersion(root, coreDir);
+  const cfg = new Config(raw, root, coreDir, definitionsSha === null ? version : `${version}@${definitionsSha.slice(0, 12)}`, definitionsSha);
   cfg.environment = process.env.FACTORY_ENVIRONMENT || null;
   const defaults = raw.agentDefaults;
 

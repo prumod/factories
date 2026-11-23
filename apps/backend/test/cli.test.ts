@@ -1,9 +1,9 @@
 /** The command line (src/cli.ts): argument handling and the wiring of `serve`, with fakes for every outside service. */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormatsModule, { type FormatsPlugin } from "ajv-formats";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import * as config from "../src/config.js";
 import { load, type Config } from "../src/config.js";
@@ -11,8 +11,9 @@ import type { CommandResult, CreateSandbox, RunOptions } from "../src/ctx.js";
 import { chatServices, FactoryChatAgent } from "../src/chat.js";
 import type { ChatServices } from "../src/chat-routes.js";
 import type { DashboardServices, DashboardSettings } from "../src/dashboard.js";
+import { GitHubError } from "../src/adapters/github.js";
 import { cmdRunRecord, cmdSandboxExec, cmdServe, main, parseArgs, shellJoin, shellQuote, UsageError, type Io, type Services } from "../src/cli.js";
-import { FakeGitHub, LocalSandboxes, MemDb, tmp } from "./fakes.js";
+import { FakeGitHub, LocalSandboxes, MemDb, tmp, walkFiles } from "./fakes.js";
 import { ROOT, DEF, DEFINITIONS } from "./helpers.js";
 
 // ajv-formats is CommonJS: under NodeNext its default import is the module object.
@@ -130,6 +131,7 @@ describe("serve", () => {
     };
     const svc: Services = {
       configs: () => over.cfgs ?? [load(DEF)],
+      definitionSource: () => null,
       db: () => over.db as unknown as ReturnType<Services["db"]>,
       githubTokens: () => appToken,
       github: (tokens) => {
@@ -356,6 +358,196 @@ describe("serve", () => {
     expect(polled.filter((p) => p === `/repos/${cfg.targetRepo}/issues`).length).toBe(
       expected.reduce((n, t) => n + t.filter.assignees.length, 0),
     );
+  });
+
+  describe("from a config fetched from a definitions repo", () => {
+    const REPO = "acme/definitions";
+    const SETTINGS = { repo: REPO, branch: "main", path: "", pollSeconds: 60 };
+
+    /** The factory-test definition as the files of a definitions repo: one directory per factory. */
+    function definitionsRepoFiles(prefix = ""): Record<string, string> {
+      return Object.fromEntries(walkFiles(DEF).map((f) => [`${prefix}factory-test/${f.slice(DEF.length + 1)}`, readFileSync(f, "utf-8")]));
+    }
+
+    /** `services()` with the definitions source on: configs load from the folder the core hands over. */
+    function fetchedServices(opts: { settings?: Partial<typeof SETTINGS> | null } = {}) {
+      const order: string[] = [];
+      const abort = new AbortController();
+      abort.abort();
+      const dataDir = tmp("factory-data-");
+      const base = services({ order, db: new CliDb(), abort });
+      const loaded: Array<{ dir: string; sha: string | null }> = [];
+      const realJson = base.gh.json.bind(base.gh);
+      base.gh.json = async (...args: Parameters<typeof realJson>) => {
+        order.push("fetch");
+        return realJson(...args);
+      };
+      base.svc.definitionSource = () => (opts.settings === null ? null : { ...SETTINGS, ...opts.settings, dataDir });
+      base.svc.configs = (from) => {
+        order.push("load");
+        loaded.push({ dir: from?.dir ?? DEFINITIONS, sha: from?.sha ?? null });
+        return from ? config.loadAll(from.dir, undefined, from.sha) : [load(DEF)];
+      };
+      return { ...base, order, abort, dataDir, loaded };
+    }
+
+    test("first boot fetches the definitions before it loads them, and runs that config", async () => {
+      const { svc, gh, order, abort, dataDir, loaded, calls } = fetchedServices();
+      const sha = gh.pushDefinitions(REPO, "main", definitionsRepoFiles());
+      expect(await cmdServe(svc, abort.signal)).toBe(0);
+      expect(order.indexOf("fetch")).toBeGreaterThanOrEqual(0);
+      expect(order.indexOf("fetch")).toBeLessThan(order.indexOf("load"));
+      expect(loaded).toHaveLength(1);
+      expect(loaded[0]!.sha).toBe(sha);
+      // The folder it loaded lives on the data volume and holds the fetched files.
+      expect(loaded[0]!.dir.startsWith(dataDir)).toBe(true);
+      expect(readFileSync(join(loaded[0]!.dir, "factory-test", "factory.yaml"), "utf-8")).toBe(readFileSync(join(DEF, "factory.yaml"), "utf-8"));
+      expect(calls.apis[0].ready.isSet()).toBe(true);
+    });
+
+    /** What `cmdServe` logged to stderr while `run` ran. */
+    async function logged(run: () => Promise<unknown>): Promise<string> {
+      const lines: string[] = [];
+      const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: any) => (lines.push(String(chunk)), true));
+      try {
+        await run();
+      } finally {
+        spy.mockRestore();
+      }
+      return lines.join("");
+    }
+
+    test("a failed first fetch refuses to start: non-zero, no config loaded, no database opened", async () => {
+      const { svc, order, abort, loaded } = fetchedServices();
+      const db = svc.db() as unknown as CliDb;
+      // Nothing was pushed to REPO: GitHub answers 404 to an App that is not installed on it.
+      let code = -1;
+      const log = await logged(async () => void (code = await cmdServe(svc, abort.signal)));
+      expect(code).toBe(2);
+      expect(loaded).toEqual([]);
+      expect(order).not.toContain("load");
+      expect(db.events).toEqual([]);
+      // The error names the repo to fix.
+      expect(log).toContain("Refusing to start");
+      expect(log).toContain(`not installed on ${REPO}`);
+    });
+
+    test("a GitHub outage on first boot refuses to start", async () => {
+      const { svc, gh, abort, loaded } = fetchedServices();
+      gh.pushDefinitions(REPO, "main", definitionsRepoFiles());
+      gh.definitionsError = new GitHubError("GET /repos/acme/definitions/git/ref/heads/main: HTTP 503: unavailable", 503);
+      let code = -1;
+      const log = await logged(async () => void (code = await cmdServe(svc, abort.signal)));
+      expect(code).toBe(2);
+      expect(loaded).toEqual([]);
+      expect(log).toContain("HTTP 503");
+    });
+
+    test("first-boot definitions that fail validation refuse to start and are not kept for the next start", async () => {
+      const { svc, gh, abort, loaded } = fetchedServices();
+      gh.pushDefinitions(REPO, "main", { ...definitionsRepoFiles(), "factory-test/factory.yaml": "schemaVersion: v1alpha1\nname: broken\n" });
+      let code = -1;
+      const log = await logged(async () => void (code = await cmdServe(svc, abort.signal)));
+      expect(code).toBe(2);
+      expect(loaded).toEqual([]);
+      expect(log).toContain("INVALID");
+      // A later start with a fixed branch fetches again instead of loading the rejected folder.
+      gh.pushDefinitions(REPO, "main", definitionsRepoFiles());
+      expect(await cmdServe(svc, abort.signal)).toBe(0);
+      expect(loaded).toHaveLength(1);
+    });
+
+    test("first-boot definitions that pass validation but fail to load refuse to start and are not kept", async () => {
+      const { svc, gh, abort } = fetchedServices();
+      gh.pushDefinitions(REPO, "main", definitionsRepoFiles());
+      const load = svc.configs;
+      svc.configs = (from) => {
+        if (from) throw new Error("cannot load these definitions");
+        return load(from);
+      };
+      let code = -1;
+      const log = await logged(async () => void (code = await cmdServe(svc, abort.signal)));
+      expect(code).toBe(2);
+      expect(log).toContain("cannot load these definitions");
+      svc.configs = load;
+      const calls = gh.calls.length;
+      expect(await cmdServe(svc, abort.signal)).toBe(0);
+      expect(gh.calls.length).toBeGreaterThan(calls); // fetched again
+    });
+
+    test("the next start loads the fetched folder without another download", async () => {
+      const { svc, gh, abort, loaded } = fetchedServices();
+      gh.pushDefinitions(REPO, "main", definitionsRepoFiles());
+      expect(await cmdServe(svc, abort.signal)).toBe(0);
+      const downloads = gh.calls.length;
+      // A newer commit on the branch is not picked up at start: the poller applies it (a restart), not boot.
+      gh.pushDefinitions(REPO, "main", { ...definitionsRepoFiles(), "factory-test/NOTE.md": "newer" });
+      expect(await cmdServe(svc, abort.signal)).toBe(0);
+      expect(gh.calls.length).toBe(downloads);
+      expect(loaded).toHaveLength(2);
+      expect(loaded[1]).toEqual(loaded[0]);
+    });
+
+    test("a different definitions repo is not served from the folder of the previous one", async () => {
+      const { svc, gh, abort, loaded } = fetchedServices();
+      gh.pushDefinitions(REPO, "main", definitionsRepoFiles());
+      gh.pushDefinitions("acme/other", "main", definitionsRepoFiles());
+      expect(await cmdServe(svc, abort.signal)).toBe(0);
+      const was = svc.definitionSource;
+      svc.definitionSource = () => ({ ...was()!, repo: "acme/other" });
+      expect(await cmdServe(svc, abort.signal)).toBe(0);
+      expect(loaded[1]!.sha).not.toBeNull();
+      expect(gh.calls.some((c) => c.includes("/repos/acme/other/"))).toBe(true);
+    });
+
+    test("the loaded commit SHA is logged and is part of the factory version", async () => {
+      const { svc, gh, abort, loaded } = fetchedServices();
+      const sha = gh.pushDefinitions(REPO, "main", definitionsRepoFiles());
+      let versions: string[] = [];
+      const real = svc.configs;
+      svc.configs = (from) => {
+        const cfgs = real(from);
+        versions = cfgs.map((c) => c.version);
+        return cfgs;
+      };
+      const log = await logged(() => cmdServe(svc, abort.signal));
+      expect(log).toContain(`definitions ${REPO}@main commit ${sha}`);
+      expect(versions).toHaveLength(1);
+      expect(versions[0]).toContain(sha.slice(0, 12));
+      expect(log).toContain(versions[0]!);
+      expect(loaded[0]!.sha).toBe(sha);
+    });
+
+    test("the branch and the subfolder come from the settings: only that folder's files are the definitions", async () => {
+      const { svc, gh, abort, loaded } = fetchedServices({ settings: { branch: "release", path: "config" } });
+      gh.pushDefinitions(REPO, "main", { "elsewhere/readme.md": "not this branch" });
+      gh.pushDefinitions(REPO, "release", { ...definitionsRepoFiles("config/"), "README.md": "outside the subfolder" });
+      expect(await cmdServe(svc, abort.signal)).toBe(0);
+      expect(readdirSync(loaded[0]!.dir).filter((n) => !n.startsWith("."))).toEqual(["factory-test"]);
+    });
+
+    test("with no definitions repo set, the folder in the image loads as before and GitHub is not asked for definitions", async () => {
+      const { svc, gh, abort, loaded } = fetchedServices({ settings: null });
+      expect(await cmdServe(svc, abort.signal)).toBe(0);
+      expect(loaded).toEqual([{ dir: DEFINITIONS, sha: null }]);
+      expect(gh.calls.filter((c) => c.includes("/git/"))).toEqual([]);
+    });
+
+    test("every factory definition in the repo runs, as with a local folder", async () => {
+      const { svc, gh, abort } = fetchedServices();
+      const second = Object.fromEntries(Object.entries(definitionsRepoFiles()).map(([p, t]) => [p.replace("factory-test/", "second/"), p === "factory-test/factory.yaml" ? t.replace(/^name: .*$/m, "name: second") : t]));
+      const first = { ...definitionsRepoFiles(), "factory-test/factory.yaml": readFileSync(join(DEF, "factory.yaml"), "utf-8").replace(/^name: .*$/m, "$&\nchat: true") };
+      gh.pushDefinitions(REPO, "main", { ...first, ...second });
+      let names: string[] = [];
+      const real = svc.configs;
+      svc.configs = (from) => {
+        const cfgs = real(from);
+        names = cfgs.map((c) => c.name);
+        return cfgs;
+      };
+      expect(await cmdServe(svc, abort.signal)).toBe(0);
+      expect(names.sort()).toEqual(["factory-test", "second"]);
+    });
   });
 });
 

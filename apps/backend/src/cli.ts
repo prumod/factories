@@ -25,6 +25,7 @@ import { chatServices } from "./chat.js";
 import type { ChatServices } from "./chat-routes.js";
 import { dashboardFromDeployment, serveDashboard, type DashboardServices, type DashboardSettings } from "./dashboard.js";
 import { PgDb, type Db } from "./db.js";
+import { currentFetched, definitionSourceFromEnv, fetchDefinitions, recordCurrent, validationProblems, type DefinitionSource, type FetchedDefinitions } from "./definition-source.js";
 import { Engine, routeRunActions } from "./engine.js";
 import { appCredentialsFromDir, appTokens, type TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
@@ -112,8 +113,10 @@ function readSecret(path: string): string {
 
 /** The outside world the commands connect to. Tests replace these with fakes. */
 export interface Services {
-  /** Every factory definition (config.loadAll). */
-  configs(): Config[];
+  /** Every factory definition (config.loadAll): from the folder in the image, or from `from`, a fetched definitions folder. */
+  configs(from?: FetchedDefinitions): Config[];
+  /** The definitions repo the deployment names (definition-source.ts), or null: load the folder in the image. */
+  definitionSource(): DefinitionSource | null;
   db(): Db & { close(): Promise<void> };
   /** The factory's GitHub App installation tokens (github-app.ts). */
   githubTokens(): TokenSource;
@@ -134,7 +137,8 @@ export interface Services {
 }
 
 export const realServices: Services = {
-  configs: () => config.loadAll(),
+  configs: (from) => (from ? config.loadAll(from.dir, undefined, from.sha) : config.loadAll()),
+  definitionSource: () => definitionSourceFromEnv(process.env, config.DATA_DIR),
   db: () => new PgDb(),
   githubTokens: () => appTokens(appCredentialsFromDir()),
   github: (tokens) => new GitHub(tokens),
@@ -159,18 +163,47 @@ export const processIo: Io = {
   err: (t) => void process.stderr.write(t),
 };
 
+/**
+ * The definitions to run: the folder in the image, or, with a definitions repo set, the newest folder
+ * fetched from it. On first boot (no fetched folder yet) the config is fetched, validated and loaded
+ * before the factory starts, and recorded only once it has loaded. Null means refuse to start.
+ */
+async function startingConfigs(svc: Services, gh: GitHubApi): Promise<Config[] | null> {
+  const log = getLogger("factory");
+  try {
+    const source = svc.definitionSource();
+    if (source === null) return svc.configs();
+    let from = currentFetched(source);
+    const firstBoot = from === null;
+    if (from === null) {
+      from = await fetchDefinitions(gh, source, null);
+      const problems = from && validationProblems(from.dir);
+      if (problems) throw new Error(`the definitions of ${source.repo} at ${from!.sha} are invalid:\n${problems}`);
+    }
+    if (from === null) throw new Error(`no definitions fetched from ${source.repo}`);
+    const cfgs = svc.configs(from);
+    if (firstBoot) recordCurrent(source, from.sha);
+    log.info(`definitions ${source.repo}@${source.branch} commit ${from.sha}`);
+    return cfgs;
+  } catch (e) {
+    log.error(`cannot start: ${e instanceof Error ? e.message : String(e)}. Refusing to start.`);
+    return null;
+  }
+}
+
 export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<number> {
   const log = getLogger("factory");
   if (process.env.ANTHROPIC_API_KEY) {
     log.error("ANTHROPIC_API_KEY is set; the factory runs Claude only on the subscription token. Refusing to start.");
     return 2;
   }
-  const cfgs = svc.configs();
+  const githubToken = svc.githubTokens();
+  const gh = svc.github(githubToken);
+  const cfgs = await startingConfigs(svc, gh);
+  if (cfgs === null) return 2;
   const db = svc.db();
   try {
     await db.migrate();
-    const githubToken = svc.githubTokens();
-    const gh = svc.github(githubToken);
     const sandboxes = svc.sandboxes();
     const hook = process.env.FACTORY_SLACK_WEBHOOK_URL ?? "";
     const notifier = hook ? svc.notifier(hook) : new NullNotifier();
