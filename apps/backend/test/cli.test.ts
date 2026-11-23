@@ -612,18 +612,23 @@ describe("serve", () => {
       const RESTART = 75;
       const POLL_SECONDS = 0.01;
 
-      /** A factory that has booted once on the branch's first commit. */
+      /**
+       * A factory whose first commit is fetched and recorded, as after a first boot. The first boot itself is
+       * covered above; skipping it here keeps each test to the boots it observes.
+       */
       async function booted(settings: Partial<typeof SETTINGS> = {}) {
         const f = fetchedServices({ settings: { pollSeconds: POLL_SECONDS, ...settings } });
         const firstSha = f.gh.pushDefinitions(REPO, "main", definitionsRepoFiles());
-        expect(await cmdServe(f.svc, f.abort.signal)).toBe(0);
+        const source = f.svc.definitionSource()!;
+        await fetchDefinitions(f.gh, source, null);
+        recordCurrent(source, firstSha);
         return { ...f, firstSha };
       }
 
       /** Serve until `cmdServe` returns by itself; the test's own time budget stops a factory that never does. */
-      async function serveToExit(svc: Services): Promise<{ code: number; log: string }> {
+      async function serveToExit(svc: Services, stop = new AbortController()): Promise<{ code: number; log: string }> {
         let code = -1;
-        const log = await logged(async () => void (code = await cmdServe(svc, new AbortController().signal)));
+        const log = await logged(async () => void (code = await cmdServe(svc, stop.signal)));
         return { code, log };
       }
 
@@ -718,11 +723,19 @@ describe("serve", () => {
 
       test("a fixed push after a rejected one is applied", async () => {
         const { svc, gh } = await booted();
-        gh.pushDefinitions(REPO, "main", { ...definitionsRepoFiles(), "factory-test/factory.yaml": "schemaVersion: v1alpha1\nname: broken\n" });
+        const bad = gh.pushDefinitions(REPO, "main", { ...definitionsRepoFiles(), "factory-test/factory.yaml": "schemaVersion: v1alpha1\nname: broken\n" });
         const before = polls(gh);
-        await serveUntil(svc, () => expect(polls(gh)).toBeGreaterThanOrEqual(before + 2));
+        // One serve sees the rejected commit first; the fix is pushed once the rejection has had its poll.
+        const stop = new AbortController();
+        const serving = serveToExit(svc, stop);
+        await vi.waitFor(() => expect(polls(gh)).toBeGreaterThanOrEqual(before + 2), { interval: 5 }).catch((e) => {
+          stop.abort();
+          throw e;
+        });
         const fixed = gh.pushDefinitions(REPO, "main", changed());
-        expect((await serveToExit(svc)).code).toBe(RESTART);
+        const { code, log } = await serving;
+        expect(code).toBe(RESTART);
+        expect(log).toContain(`commit ${bad} rejected`);
         expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${fixed}`);
       });
 
@@ -744,7 +757,7 @@ describe("serve", () => {
         const stop = new AbortController();
         const serving = cmdServe(svc, stop.signal);
         // Ready is set in the same tick that starts the watch, so the watch is already waiting out its interval.
-        await vi.waitFor(() => expect(calls.apis[1]?.ready.isSet()).toBe(true), { interval: 5 });
+        await vi.waitFor(() => expect(calls.apis[0]?.ready.isSet()).toBe(true), { interval: 5 });
         stop.abort();
         expect(await serving).toBe(0);
         expect(polls(gh)).toBe(before);
@@ -782,19 +795,25 @@ describe("serve", () => {
 
       test("old fetched folders are pruned: the latest and the previous one stay", async () => {
         const { svc, gh, firstSha } = await booted();
+        const source = svc.definitionSource()!;
         const folders = () => fetchedFolders(svc);
+        // The previous commit is fetched and recorded as the running one, so one restart has two folders to prune from.
         const second = gh.pushDefinitions(REPO, "main", { ...definitionsRepoFiles(), "factory-test/NOTE.md": "second" });
-        expect((await serveToExit(svc)).code).toBe(RESTART);
+        await fetchDefinitions(gh, source, firstSha);
+        recordCurrent(source, second);
         expect(folders()).toEqual([firstSha, second].sort());
         const third = gh.pushDefinitions(REPO, "main", { ...definitionsRepoFiles(), "factory-test/NOTE.md": "third" });
         expect((await serveToExit(svc)).code).toBe(RESTART);
         expect(folders()).toEqual([second, third].sort());
-        // A rejected commit's folder does not stay either.
+      });
+
+      test("a rejected commit's folder does not stay, and the running commit is kept", async () => {
+        const { svc, gh, firstSha } = await booted();
         gh.pushDefinitions(REPO, "main", { ...definitionsRepoFiles(), "factory-test/factory.yaml": "schemaVersion: v1alpha1\nname: broken\n" });
         const before = polls(gh);
         await serveUntil(svc, () => expect(polls(gh)).toBeGreaterThanOrEqual(before + 2));
-        expect(folders()).toEqual([second, third].sort());
-        expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${third}`);
+        expect(fetchedFolders(svc)).toEqual([firstSha]);
+        expect(await nextStart(svc)).toContain(`definitions ${REPO}@main commit ${firstSha}`);
       });
 
       test("the folders of a definitions source no longer in use are pruned", async () => {
