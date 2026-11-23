@@ -1,3 +1,6 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as GitHub from "@alchemy.run/github";
 import * as Alchemy from "alchemy";
@@ -5,6 +8,7 @@ import * as Output from "alchemy/Output";
 import { Config } from "effect";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { parse } from "yaml";
 
 /**
  * The dashboard's Cloudflare edge, declared once: one Tunnel carries each public hostname to its
@@ -18,11 +22,33 @@ import * as Layer from "effect/Layer";
  *   FACTORY_HOSTNAME       production dashboard hostname, for example factory.example.com
  *   FACTORY_STAGING_HOSTNAME  optional staging hostname
  */
-/** Each factory's routing label on its target repo (docs/running.md; definitions/<name>/factory.yaml). */
-const routingLabels = [
-  { owner: "prumod", repository: "factory-test", name: "factory:Prumod" },
-  { owner: "prumod", repository: "cairn", name: "factory:Cairn" },
-] as const;
+/**
+ * Each factory's routing labels, read from the definitions (the only place that names an organization:
+ * scripts/check-core.sh). A label is a `labels` entry of an automation trigger filter, created on every
+ * repo that filter lists. `FACTORY_DEFINITIONS_DIR` overrides the default `definitions/`.
+ */
+const routingLabels = (dir: string) => {
+  const found = new Map<string, { owner: string; repository: string; name: string }>();
+  for (const def of readdirSync(dir, { withFileTypes: true })) {
+    const automations = join(dir, def.name, "automations");
+    if (!def.isDirectory() || !existsSync(automations)) continue;
+    for (const a of readdirSync(automations, { withFileTypes: true })) {
+      const file = join(automations, a.name, "automation.md");
+      if (!existsSync(file)) continue;
+      const text = readFileSync(file, "utf8");
+      const front = text.startsWith("---") ? (parse(text.split("---")[1] ?? "") ?? {}) : {};
+      for (const trigger of front.triggers ?? []) {
+        for (const repo of trigger.filter?.repos ?? []) {
+          const [owner, repository] = String(repo).split("/");
+          for (const name of trigger.filter?.labels ?? []) {
+            found.set(`${repo}#${name}`, { owner, repository, name });
+          }
+        }
+      }
+    }
+  }
+  return [...found.values()];
+};
 
 const environments = [
   { id: "Prod", hostnameKey: "FACTORY_HOSTNAME", port: 8780 },
@@ -86,7 +112,10 @@ export default Alchemy.Stack(
 
     // Routing labels: production's, and staging's ("<label>@staging") when staging is declared.
     const staging = dashboards.some((d) => d.id === "Staging");
-    for (const label of routingLabels) {
+    const definitions =
+      process.env.FACTORY_DEFINITIONS_DIR ??
+      resolve(dirname(fileURLToPath(import.meta.url)), "../../definitions");
+    for (const label of routingLabels(definitions)) {
       yield* GitHub.Label(`${label.repository}-${label.name}`, {
         ...label,
         color: "0e8a16",

@@ -12,9 +12,11 @@
     "@alchemy.run/cloudflare": "2.0.0-beta.87",
     "@alchemy.run/github": "2.0.0-beta.87",
     "alchemy": "2.0.0-beta.87",
-    "effect": "4.1.5"
+    "effect": "4.1.5",
+    "yaml": "2.6.1"
   },
   "devDependencies": {
+    "@types/node": "22",
     "typescript": "^7.0.2"
   }
 }
