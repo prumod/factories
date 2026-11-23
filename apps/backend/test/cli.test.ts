@@ -132,7 +132,7 @@ describe("serve", () => {
     };
     const svc: Services = {
       configs: () => over.cfgs ?? [load(DEF)],
-      definitionSource: () => null,
+      definitionSources: () => [],
       db: () => over.db as unknown as ReturnType<Services["db"]>,
       githubTokens: () => appToken,
       github: (tokens) => {
@@ -383,11 +383,11 @@ describe("serve", () => {
         order.push("fetch");
         return realJson(...args);
       };
-      base.svc.definitionSource = () => (opts.settings === null ? null : { ...SETTINGS, ...opts.settings, dataDir });
+      base.svc.definitionSources = () => (opts.settings === null ? [] : [{ ...SETTINGS, ...opts.settings, dataDir }]);
       base.svc.configs = (from) => {
         order.push("load");
-        loaded.push({ dir: from?.dir ?? DEFINITIONS, sha: from?.sha ?? null });
-        return from ? config.loadAll(from.dir, undefined, from.sha) : [load(DEF)];
+        for (const f of from ?? [{ dir: DEFINITIONS, sha: null }]) loaded.push({ dir: f.dir, sha: f.sha });
+        return from ? config.loadFolders(from.map((f) => ({ dir: f.dir, sha: f.sha }))) : [load(DEF)];
       };
       return { ...base, order, abort, dataDir, loaded };
     }
@@ -495,7 +495,7 @@ describe("serve", () => {
       expect(code).toBe(2);
       expect(log).toContain("cannot start");
       expect(log).toContain("reading 'join'");
-      expect(currentFetched(svc.definitionSource()!)).toBeNull();
+      expect(currentFetched(svc.definitionSources()[0]!)).toBeNull();
       expect(loaded).toHaveLength(1); // loaded once, never recorded
     });
 
@@ -514,7 +514,7 @@ describe("serve", () => {
 
     test("a start whose recorded folder no longer loads falls back to the previous folder instead of exiting", async () => {
       const { svc, gh, abort, loaded } = fetchedServices();
-      const source = svc.definitionSource()!;
+      const source = svc.definitionSources()[0]!;
       const shaA = gh.pushDefinitions(REPO, "main", definitionsRepoFiles());
       const a = await fetchDefinitions(gh, source, null);
       recordCurrent(source, shaA);
@@ -535,7 +535,7 @@ describe("serve", () => {
 
     test("a start with no folder that loads refuses to start", async () => {
       const { svc, gh, abort } = fetchedServices();
-      const source = svc.definitionSource()!;
+      const source = svc.definitionSources()[0]!;
       const sha = gh.pushDefinitions(REPO, "main", definitionsRepoFiles());
       const folder = await fetchDefinitions(gh, source, null);
       recordCurrent(source, sha);
@@ -551,8 +551,8 @@ describe("serve", () => {
       gh.pushDefinitions(REPO, "main", definitionsRepoFiles());
       gh.pushDefinitions("acme/other", "main", definitionsRepoFiles());
       expect(await cmdServe(svc, abort.signal)).toBe(0);
-      const was = svc.definitionSource;
-      svc.definitionSource = () => ({ ...was()!, repo: "acme/other" });
+      const was = svc.definitionSources;
+      svc.definitionSources = () => was().map((s) => ({ ...s, repo: "acme/other" }));
       expect(await cmdServe(svc, abort.signal)).toBe(0);
       expect(loaded[1]!.sha).not.toBeNull();
       expect(gh.calls.some((c) => c.includes("/repos/acme/other/"))).toBe(true);
@@ -607,6 +607,68 @@ describe("serve", () => {
       expect(names.sort()).toEqual(["factory-test", "second"]);
     });
 
+    describe("from several definitions repos", () => {
+      const OTHER = "acme/other-definitions";
+      const named = (name: string, chat = false): Record<string, string> =>
+        Object.fromEntries(
+          walkFiles(DEF).map((f) => {
+            const rel = f.slice(DEF.length + 1);
+            const text = readFileSync(f, "utf-8");
+            return [rel, rel === "factory.yaml" ? text.replace(/^name: .*$/m, `name: ${name}${chat ? "\nchat: true" : ""}`) : text];
+          }),
+        );
+
+      /** Two repos, each holding one factory directly in its subfolder, and a factory that follows both. */
+      function twoRepos(second = "second") {
+        const f = fetchedServices({ settings: { pollSeconds: 0.01, path: ".f" } });
+        const [one] = f.svc.definitionSources();
+        f.svc.definitionSources = () => [one!, { ...one!, repo: OTHER }];
+        const prefixed = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).map(([p, t]) => [`.f/${p}`, t]));
+        const shaOne = f.gh.pushDefinitions(REPO, "main", prefixed(named("first", true)));
+        const shaTwo = f.gh.pushDefinitions(OTHER, "main", prefixed(named(second)));
+        return { ...f, prefixed, shaOne, shaTwo };
+      }
+
+      test("the factories of every repo run together, and each repo's commit is logged", async () => {
+        const { svc, abort, shaOne, shaTwo } = twoRepos();
+        let names: string[] = [];
+        const real = svc.configs;
+        svc.configs = (from) => {
+          const cfgs = real(from);
+          names = cfgs.map((c) => c.name);
+          return cfgs;
+        };
+        let code = -1;
+        const log = await logged(async () => void (code = await cmdServe(svc, abort.signal)));
+        expect(code).toBe(0);
+        expect(names.sort()).toEqual(["first", "second"]);
+        expect(log).toContain(`definitions ${REPO}@main commit ${shaOne}`);
+        expect(log).toContain(`definitions ${OTHER}@main commit ${shaTwo}`);
+      });
+
+      test("two repos that define the same factory name refuse to start", async () => {
+        const { svc, abort } = twoRepos("first");
+        let code = -1;
+        const log = await logged(async () => void (code = await cmdServe(svc, abort.signal)));
+        expect(code).toBe(2);
+        expect(log).toContain("factory name first is used by both");
+      });
+
+      test("a push to one repo restarts the factory, and the next start runs it with the other repo's commit", async () => {
+        const { svc, gh, abort, prefixed, shaOne } = twoRepos();
+        await logged(() => cmdServe(svc, abort.signal)); // first boot records both repos
+        const pushed = gh.pushDefinitions(OTHER, "main", prefixed({ ...named("second"), "messages/escalated.tsx": 'export default (on) => on("escalated", () => "Stopped");\n' }));
+        let code = -1;
+        await logged(async () => void (code = await cmdServe(svc)));
+        expect(code).toBe(75);
+        const stopped = new AbortController();
+        stopped.abort();
+        const log = await logged(() => cmdServe(svc, stopped.signal));
+        expect(log).toContain(`definitions ${REPO}@main commit ${shaOne}`);
+        expect(log).toContain(`definitions ${OTHER}@main commit ${pushed}`);
+      });
+    });
+
     describe("when a commit lands on the branch while it runs", () => {
       /** The exit code Docker sees for "a new config is ready". */
       const RESTART = 75;
@@ -619,7 +681,7 @@ describe("serve", () => {
       async function booted(settings: Partial<typeof SETTINGS> = {}) {
         const f = fetchedServices({ settings: { pollSeconds: POLL_SECONDS, ...settings } });
         const firstSha = f.gh.pushDefinitions(REPO, "main", definitionsRepoFiles());
-        const source = f.svc.definitionSource()!;
+        const source = f.svc.definitionSources()[0]!;
         await fetchDefinitions(f.gh, source, null);
         recordCurrent(source, firstSha);
         return { ...f, firstSha };
@@ -642,7 +704,7 @@ describe("serve", () => {
       const changed = () => ({ ...definitionsRepoFiles(), "factory-test/NOTE.md": "a new config" });
 
       /** The names in the running source's folder of fetched commits. */
-      const fetchedFolders = (svc: Services) => readdirSync(dirname(definitionFolder(svc.definitionSource()!, "0".repeat(40)))).sort();
+      const fetchedFolders = (svc: Services) => readdirSync(dirname(definitionFolder(svc.definitionSources()[0]!, "0".repeat(40)))).filter((n) => n !== "current.json").sort();
 
       test("a valid push makes serve return the restart code, and the next start runs the new config", async () => {
         const { svc, gh } = await booted();
@@ -695,7 +757,7 @@ describe("serve", () => {
         const { svc, gh, firstSha } = await booted();
         const bad = gh.pushDefinitions(REPO, "main", changed());
         const load = svc.configs;
-        svc.configs = (from) => (from?.sha === bad ? breakIt(load(from)) : load(from));
+        svc.configs = (from) => (from?.some((f) => f.sha === bad) ? breakIt(load(from)) : load(from));
         const before = polls(gh);
         const { code, log } = await serveUntil(svc, () => expect(polls(gh)).toBeGreaterThanOrEqual(before + 3));
         expect(code).toBe(0);
@@ -795,7 +857,7 @@ describe("serve", () => {
 
       test("old fetched folders are pruned: the latest and the previous one stay", async () => {
         const { svc, gh, firstSha } = await booted();
-        const source = svc.definitionSource()!;
+        const source = svc.definitionSources()[0]!;
         const folders = () => fetchedFolders(svc);
         // The previous commit is fetched and recorded as the running one, so one restart has two folders to prune from.
         const second = gh.pushDefinitions(REPO, "main", { ...definitionsRepoFiles(), "factory-test/NOTE.md": "second" });
@@ -818,10 +880,10 @@ describe("serve", () => {
 
       test("the folders of a definitions source no longer in use are pruned", async () => {
         const { svc, gh, firstSha } = await booted();
-        const oldFolder = definitionFolder(svc.definitionSource()!, firstSha);
+        const oldFolder = definitionFolder(svc.definitionSources()[0]!, firstSha);
         expect(existsSync(oldFolder)).toBe(true);
-        const was = svc.definitionSource;
-        svc.definitionSource = () => ({ ...was()!, repo: "acme/other" });
+        const was = svc.definitionSources;
+        svc.definitionSources = () => was().map((s) => ({ ...s, repo: "acme/other" }));
         gh.pushDefinitions("acme/other", "main", definitionsRepoFiles());
         await nextStart(svc);
         gh.pushDefinitions("acme/other", "main", changed());
