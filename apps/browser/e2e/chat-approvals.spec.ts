@@ -82,8 +82,12 @@ test("opening the chat again saves nothing: a reply is saved only when its state
   await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
   await openChat(page);
   await ask(page, "Approve the plan");
+  // The approval's reply is saved once it is written: wait for that save before reloading, so the
+  // check below counts only saves that a reload causes.
+  const approvedReplySaved = page.waitForResponse((r) => historySaves(r.request()) && (r.request().postData() ?? "").includes("Approved the plan of #7."));
   await card(page, "Approve the plan").getByRole("button", { name: "Approve" }).click();
   await expect(page.getByText("Approved the plan of #7.")).toBeVisible();
+  await approvedReplySaved;
   await page.waitForLoadState("networkidle");
 
   const saves: string[] = [];
