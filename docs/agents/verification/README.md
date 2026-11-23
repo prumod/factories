@@ -50,11 +50,25 @@ docs/agents/verification/scripts/acceptance.sh            # every check, in orde
 docs/agents/verification/scripts/acceptance.sh compose validate   # named checks only
 ```
 
-Checks: `doctor`, `compose`, `validate`, `happy`, `needs_info`, `intake_filter`, `escalate`, `tamper`, `resume`, `sandbox`, `redaction`. `redaction` reads the transcripts of the runs that `happy` and `escalate` produced, so run it after them.
+Checks: `doctor`, `compose`, `validate`, `happy`, `needs_info`, `intake_filter`, `escalate`, `tamper`, `resume`, `sandbox`, `redaction`, `runtime_config`. `redaction` reads the transcripts of the runs that `happy` and `escalate` produced, so run it after them.
 
 Agent runs take time and subscription usage. Run single checks while iterating; run the full set before claiming completion. Per-check timeouts are set by `ACCEPT_RUN_TIMEOUT_MIN` (default 60). `intake_filter` waits `ACCEPT_INTAKE_WAIT_S` (default 180) for a run that must not start.
 
 Each run files real issues on the target repo, titled `[acceptance <stamp>] …`, and closes them at cleanup.
+
+### `runtime_config`
+
+Proves [issue #99](https://github.com/prumod/factory/issues/99) on the real stack: the factory boots from a definitions repo, a pushed config change is fetched and validated, the factory restarts and reports the new commit.
+
+```sh
+set -a; . deploy/.env; set +a; docs/agents/verification/scripts/acceptance.sh runtime_config
+```
+
+- **Needs:** the `doctor` environment, plus a signed-in `gh` with push access to `prumod/factory-test` (branch `main`; the GitHub App is read-only, so the push uses the `gh` token) and the App installed on that repo.
+- **What it does:** copies `definitions/factory-test` into the repo's `.acceptance-definitions/` folder (the only path it touches) and pushes. It recreates the `factory` service with `FACTORY_DEFINITIONS_REPO`, `_BRANCH`, `_PATH` and `_POLL_SECONDS` set, then pushes a comment-only change to `factory.yaml`. It passes when the factory log shows `definitions prumod/factory-test@main commit <new sha>` and a `factory factory-test <version>@<sha12>` line, the container's restart count rose and the factory is healthy.
+- **Settings:** `ACCEPT_RUNTIME_CONFIG_TIMEOUT_S` (default 300) is the limit for the first boot and for push-to-new-version; the check fails when the factory does not report the commit in time. `ACCEPT_RUNTIME_CONFIG_POLL_S` (default 10) is the factory's poll interval during the check.
+- **Cleanup:** on exit, also on failure or Ctrl-C, it recreates the factory with its own settings and removes `.acceptance-definitions/` with a final commit; `main` keeps the three commits. If that fails, the log says to remove the folder by hand. A leftover folder makes the next run refuse to start.
+- **Caveat:** the factory follows the branch head, so any other push to `factory-test` `main` during the check (for example the factory merging its own PR) can make it fail. Run it when nothing else is pushing.
 
 ## Evidence
 

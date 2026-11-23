@@ -4,7 +4,7 @@
 # Exit: 0 all selected checks pass, 1 any check fails, 2 usage error.
 set -uo pipefail
 
-ALL_CHECKS=(doctor compose validate sandbox happy needs_info intake_filter escalate tamper resume redaction)
+ALL_CHECKS=(doctor compose validate sandbox happy needs_info intake_filter escalate tamper resume redaction runtime_config)
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 COMPOSE_FILE="$REPO_ROOT/deploy/docker-compose.yml"
@@ -337,6 +337,163 @@ check_redaction() {
   done <"$RUNS_FILE"
   [ "$found" -gt 0 ] || { fail redaction "no transcript files readable from the host"; return; }
   pass redaction "$found transcripts scanned"
+}
+
+# ---------- runtime_config ----------
+# Proves "definitions from a repo" (issue #99) on the real compose stack: the factory boots from a
+# definitions repo, a pushed change is fetched and validated, the factory restarts (exit 75, Docker
+# restarts it) and reports the new commit. The repo is the app test repo, not a definitions repo, so
+# everything stays in one subfolder (RC_PATH) and the check removes it again on exit.
+# What the factory reports: log lines "definitions <repo>@<branch> commit <sha>" and
+# "factory <name> <version>@<sha12> for <repo>" (docs/running.md, "Definitions from a repo").
+RC_REPO="prumod/factory-test"
+RC_BRANCH="main"
+RC_PATH=".acceptance-definitions"
+RC_FACTORY="factory-test"
+RC_POLL_S="${ACCEPT_RUNTIME_CONFIG_POLL_S:-10}"
+# Limit for each wait (first boot from the repo, push to new version). Expected: one poll
+# (RC_POLL_S) plus the download (one request per file), validation, exit, Docker restart and engine
+# build, about a minute. 300 s is the budget of the test table in issue #99 and gives 3-5x margin,
+# yet still fails a hang or a restart loop in five minutes.
+RC_TIMEOUT_S="${ACCEPT_RUNTIME_CONFIG_TIMEOUT_S:-300}"
+RC_WORK=""        # temporary clone of RC_REPO
+RC_D=""           # evidence directory
+RC_PUSHED=0       # 1 once a push to RC_REPO may have happened: RC_PATH must be removed again
+RC_STACK=0        # 1 once the factory runs with the definitions repo settings
+RC_SHA=""         # the commit rc_commit_push made
+RC_FAILURE=""     # why the check failed; empty = passed
+
+# The factory with the definitions repo settings (they win over deploy/.env and the caller's environment).
+rc_stack() {
+  (
+    export FACTORY_DEFINITIONS_REPO="$RC_REPO" FACTORY_DEFINITIONS_BRANCH="$RC_BRANCH" \
+      FACTORY_DEFINITIONS_PATH="$RC_PATH" FACTORY_DEFINITIONS_POLL_SECONDS="$RC_POLL_S"
+    compose "$@"
+  )
+}
+
+# Git on the clone, authenticated with the signed-in gh token (the App is read-only), with a neutral identity.
+rc_git() {
+  git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+    -c user.name='factory acceptance' -c user.email='acceptance@factory.invalid' -C "$RC_WORK" "$@"
+}
+
+# rc_commit_push MESSAGE: commit what changed under RC_PATH only, push it, set RC_SHA.
+rc_commit_push() {
+  local f
+  rc_git add -A -- "$RC_PATH" || return 1
+  while IFS= read -r f; do
+    case "$f" in "$RC_PATH"/*) ;; *) return 1 ;; esac   # never touch another file
+  done < <(rc_git diff --cached --name-only)
+  rc_git commit -q -m "$1" || return 1
+  RC_PUSHED=1
+  rc_git push -q origin "HEAD:$RC_BRANCH" ||
+    { rc_git pull -q --rebase origin "$RC_BRANCH" && rc_git push -q origin "HEAD:$RC_BRANCH"; } || return 1
+  RC_SHA="$(rc_git rev-parse HEAD)"
+}
+
+# rc_wait_commit SHA: 0 once the factory log shows the commit and the version built from it.
+rc_wait_commit() {
+  local sha="$1" deadline=$(( $(date +%s) + RC_TIMEOUT_S )) out="$RC_D/factory.log"
+  while :; do
+    compose logs --no-color --no-log-prefix factory >"$out" 2>&1
+    if grep -qF -- "definitions $RC_REPO@$RC_BRANCH commit $sha" "$out" &&
+       grep -Eq -- "factory $RC_FACTORY [0-9a-f]+@${sha:0:12} " "$out"; then return 0; fi
+    [ "$(date +%s)" -lt "$deadline" ] || return 1
+    sleep 5
+  done
+}
+
+rc_restarts() { docker inspect -f '{{.RestartCount}}' "$(compose ps -q factory)" 2>/dev/null; }
+
+# Why the factory did not report a commit: its last warnings or errors about the definitions.
+rc_hint() { grep -E 'rejected|poll of|cannot start' "$RC_D/factory.log" 2>/dev/null | tail -n 2 | tr '\n' ' '; }
+
+# Put everything back: the factory on its own settings, then RC_PATH removed from the repo. Safe to call twice.
+rc_restore() {
+  local rc=0
+  if [ "$RC_STACK" = 1 ]; then
+    RC_STACK=0
+    log "restoring the factory's own definitions settings"
+    compose up -d --wait --wait-timeout "$RC_TIMEOUT_S" >>"$RC_D/restore.log" 2>&1 ||
+      { log "could not restore the factory (see $RC_D/restore.log)"; rc=1; }
+  fi
+  if [ "$RC_PUSHED" = 1 ]; then
+    RC_PUSHED=0
+    log "removing $RC_PATH from $RC_REPO@$RC_BRANCH"
+    if rc_git fetch -q origin "$RC_BRANCH" && rc_git reset -q --hard "origin/$RC_BRANCH"; then
+      if [ -e "$RC_WORK/$RC_PATH" ]; then
+        rm -rf "${RC_WORK:?}/$RC_PATH"
+        rc_commit_push "Acceptance: remove the runtime_config definitions" || rc=1
+      fi
+      rc_git fetch -q origin "$RC_BRANCH" && [ -z "$(rc_git ls-tree -r --name-only "origin/$RC_BRANCH" -- "$RC_PATH")" ] || rc=1
+    else
+      rc=1
+    fi
+    [ "$rc" = 0 ] || log "$RC_REPO may still hold $RC_PATH: remove it by hand"
+  fi
+  [ -z "$RC_WORK" ] || rm -rf "$RC_WORK"
+  RC_WORK=""
+  return "$rc"
+}
+
+rc_body() {
+  local t perm seed_sha new_sha before after hint
+  for t in git gh docker jq; do command -v "$t" >/dev/null || { RC_FAILURE="missing tool: $t"; return 1; }; done
+  [ -f "$COMPOSE_FILE" ] || { RC_FAILURE="deploy/docker-compose.yml not found"; return 1; }
+  perm="$(gh repo view "$RC_REPO" --json viewerPermission --jq .viewerPermission 2>/dev/null)"
+  case "$perm" in ADMIN|MAINTAIN|WRITE) ;; *) RC_FAILURE="the signed-in gh account cannot push to $RC_REPO (permission: ${perm:-unknown})"; return 1 ;; esac
+  RC_WORK="$(mktemp -d)"
+  git -c credential.helper= -c 'credential.helper=!gh auth git-credential' clone -q --branch "$RC_BRANCH" \
+    "https://github.com/$RC_REPO.git" "$RC_WORK" >"$RC_D/clone.log" 2>&1 || { RC_FAILURE="could not clone $RC_REPO (see $RC_D/clone.log)"; return 1; }
+  [ ! -e "$RC_WORK/$RC_PATH" ] ||
+    { RC_FAILURE="$RC_REPO@$RC_BRANCH already has $RC_PATH (a failed earlier run?); remove it and run again"; return 1; }
+
+  # Seed: this repo's definition of the factory, in the subfolder only.
+  mkdir -p "$RC_WORK/$RC_PATH/$RC_FACTORY"
+  (cd "$REPO_ROOT/definitions/$RC_FACTORY" && git ls-files -z | xargs -0 cp --parents -t "$RC_WORK/$RC_PATH/$RC_FACTORY") ||
+    { RC_FAILURE="could not copy definitions/$RC_FACTORY"; return 1; }
+  "$REPO_ROOT/scripts/validate.sh" "$RC_WORK/$RC_PATH" >"$RC_D/validate-seed.log" 2>&1 ||
+    { RC_FAILURE="the seed definitions do not validate (see $RC_D/validate-seed.log)"; return 1; }
+  rc_commit_push "Acceptance: seed definitions for runtime_config" || { RC_FAILURE="could not push the seed to $RC_REPO@$RC_BRANCH"; return 1; }
+  seed_sha="$RC_SHA"
+
+  # First boot: the factory fetches the seed and starts from it.
+  log "starting the factory from $RC_REPO@$RC_BRANCH ($RC_PATH), poll ${RC_POLL_S}s"
+  RC_STACK=1
+  rc_stack up -d >"$RC_D/up.log" 2>&1 || { RC_FAILURE="compose up failed (see $RC_D/up.log)"; return 1; }
+  rc_wait_commit "$seed_sha" || { RC_FAILURE="the factory did not report commit ${seed_sha:0:12} within ${RC_TIMEOUT_S}s of starting from $RC_REPO: $(rc_hint)"; return 1; }
+  rc_stack up -d --wait --wait-timeout "$RC_TIMEOUT_S" >>"$RC_D/up.log" 2>&1 ||
+    { RC_FAILURE="the factory did not become healthy on commit ${seed_sha:0:12} (see $RC_D/up.log)"; return 1; }
+  before="$(rc_restarts)"
+
+  # The change: a comment in factory.yaml, so the config stays valid and only its commit changes.
+  printf '# acceptance %s: config change\n' "$STAMP" >>"$RC_WORK/$RC_PATH/$RC_FACTORY/factory.yaml"
+  "$REPO_ROOT/scripts/validate.sh" "$RC_WORK/$RC_PATH" >"$RC_D/validate-change.log" 2>&1 ||
+    { RC_FAILURE="the changed definitions do not validate (see $RC_D/validate-change.log)"; return 1; }
+  rc_commit_push "Acceptance: config change for runtime_config" || { RC_FAILURE="could not push the change to $RC_REPO@$RC_BRANCH"; return 1; }
+  new_sha="$RC_SHA"
+  log "pushed ${new_sha:0:12}; waiting up to ${RC_TIMEOUT_S}s for the factory to run it"
+  rc_wait_commit "$new_sha" || { hint="$(rc_hint)"; RC_FAILURE="the factory did not report commit ${new_sha:0:12} within ${RC_TIMEOUT_S}s of the push: $hint"; return 1; }
+  after="$(rc_restarts)"
+  [ -n "$before" ] && [ -n "$after" ] && [ "$after" -gt "$before" ] ||
+    { RC_FAILURE="the factory reported ${new_sha:0:12} but the container did not restart (restarts $before -> $after)"; return 1; }
+  rc_stack up -d --wait --wait-timeout "$RC_TIMEOUT_S" >>"$RC_D/up.log" 2>&1 ||
+    { RC_FAILURE="the factory is not healthy on commit ${new_sha:0:12} (see $RC_D/up.log)"; return 1; }
+  RC_FAILURE=""
+  RC_SHA="${seed_sha:0:12} -> ${new_sha:0:12}"
+}
+
+check_runtime_config() {
+  RC_D="$EVID/runtime_config"; RC_FAILURE=""
+  mkdir -p "$RC_D"
+  # An abort (also Ctrl-C) must still restore the factory and the repo, then run the script's own cleanup.
+  trap 'rc_restore; cleanup' EXIT
+  rc_body
+  rc_restore || RC_FAILURE="${RC_FAILURE:+$RC_FAILURE; }could not restore the factory or $RC_REPO (see $RC_D)"
+  trap cleanup EXIT
+  if [ -n "$RC_FAILURE" ]; then fail runtime_config "$RC_FAILURE"; return; fi
+  pass runtime_config "$RC_SHA"
 }
 
 # ---------- main ----------
