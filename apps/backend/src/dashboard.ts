@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import type { AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, ConnectStarted, CurrentUser, DeletedStakeHistory, FactoryList, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, TryTranscript } from "@factory/api";
+import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, ConnectStarted, CurrentUser, DeletedStakeHistory, FactoryList, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, TryTranscript } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -21,7 +21,7 @@ import { listen } from "./api.js";
 import type { RunAction } from "@factory/api/chat";
 import { chatRoutes, type ChatServices } from "./chat-routes.js";
 import { DATA_DIR, NoAgentError, REDACTION_POLICY, STATE_AGENT, type Agent, type Config } from "./config.js";
-import type { Db, StakeGradeEntry, StepOfRun } from "./db.js";
+import type { AccessRequestRow, AccessStore, Db, StakeGradeEntry, StepOfRun } from "./db.js";
 import { RunActionError, type RunActionOutcome, type RunActions } from "./engine.js";
 import { definitionFile, definitionList, factorySettings, snapshotDefinition, type DefinitionSnapshot, type DefinitionSource, type SettingsSources } from "./dashboard-definition.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
@@ -258,7 +258,7 @@ function gradeEntry(entry: StakeGradeEntry, redact: (text: string) => string): S
 
 /** What the dashboard reads and acts through. */
 export interface DashboardServices {
-  db: DashboardDb;
+  db: DashboardDb & AccessStore;
   actions: RunActions;
   /** The chat's backend; without it the chat's routes answer 404. Read on every request: the process replaces it when a factory starts (cli.ts). */
   chat?: ChatServices;
@@ -317,17 +317,27 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   });
   const cookie = (maxAge: number, sameSite: "Strict" | "Lax"): CookieOptions => ({ ...HOST_COOKIE, httpOnly: true, sameSite, maxAge });
 
-  /** The signed-in user, or null: a valid signature, not expired, and still the allowed login. */
+  /** The signed-in user (owner or approved member), or null. */
   async function session(c: Context): Promise<Session | null> {
     const raw = await getSignedCookie(c, settings.sessionSecret, SESSION, HOST_PREFIX.prefix);
     if (!raw) return null;
     const s = decode<Session>(raw);
     // Both cookies share the secret: a sign-in cookie's value moved into the session cookie has no login.
-    if (!s || typeof s.login !== "string" || typeof s.exp !== "number" || s.exp <= nowS() || !sameLogin(s.login, settings.allowedLogin)) return null;
-    return s;
+    if (!s || typeof s.login !== "string" || typeof s.exp !== "number" || s.exp <= nowS()) return null;
+    if (sameLogin(s.login, settings.allowedLogin)) return { ...s, role: "owner" };
+    const req = await db.accessRequest(s.login);
+    if (req?.status !== "approved") return null;
+    return { ...s, role: "member" };
   }
 
   const unauthorized = (c: Context) => c.json({ error: "sign in required" }, 401);
+  const forbidden = (c: Context) => c.json({ error: "only the owner can do this" }, 403);
+  async function ownerSession(c: Context): Promise<{ session: Session } | { response: Response }> {
+    const s = await session(c);
+    if (!s) return { response: unauthorized(c) };
+    if (s.role !== "owner") return { response: forbidden(c) };
+    return { session: s };
+  }
 
   /** Run an operator action and answer with the run as it is now, or with the engine's refusal. */
   async function act(c: Context, action: () => Promise<RunActionOutcome>) {
@@ -397,7 +407,7 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     if (!pending || typeof pending.state !== "string" || typeof pending.exp !== "number" || pending.exp <= nowS() || !sameSecret(state, pending.state) || code === "") {
       return c.text("sign-in failed: the request expired or did not come from this dashboard. Start again from the dashboard.", 400);
     }
-    let user: CurrentUser;
+    let user: Omit<CurrentUser, "role">;
     let userToken: string;
     try {
       userToken = await exchangeCode(settings, code);
@@ -406,14 +416,26 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       log.warning(`sign-in: GitHub refused: ${e instanceof Error ? e.message : "error"}`);
       return c.text("sign-in failed: GitHub did not confirm who you are. Start again from the dashboard.", 502);
     }
-    if (!sameLogin(user.login, settings.allowedLogin)) {
-      log.warning(`sign-in refused: ${user.login} is not the allowed login`);
-      return c.redirect("/not-allowed", 302);
+    const isOwner = sameLogin(user.login, settings.allowedLogin);
+    if (!isOwner) {
+      const req = await db.recordAccessRequest({ login: user.login, name: user.name, avatar_url: user.avatarUrl });
+      if (req.status === "pending") {
+        if (c.req.header("cookie")?.includes(`__Host-${SESSION}=`)) deleteCookie(c, SESSION, HOST_COOKIE);
+        log.info(`sign-in awaiting approval: ${user.login}`);
+        return c.redirect("/awaiting-approval", 302);
+      }
+      if (req.status === "denied") {
+        if (c.req.header("cookie")?.includes(`__Host-${SESSION}=`)) deleteCookie(c, SESSION, HOST_COOKIE);
+        log.warning(`sign-in refused: ${user.login} is denied`);
+        return c.redirect("/not-allowed", 302);
+      }
     }
-    const value: Session = { ...user, exp: nowS() + SESSION_TTL_S };
+    const role = isOwner ? "owner" : "member";
+    const value: Session = { ...user, role, exp: nowS() + SESSION_TTL_S };
     await setSignedCookie(c, SESSION, encode(value), settings.sessionSecret, cookie(SESSION_TTL_S, "Strict"));
-    log.info(`sign-in: ${user.login}`);
+    log.info(`sign-in: ${user.login} (${role})`);
     if (pending.connect && connector) {
+      if (!isOwner) return c.redirect(connectResult("refused"), 302);
       const { draft: id, installation } = pending.connect;
       if (typeof id !== "string" || !Number.isSafeInteger(installation)) return c.redirect(connectResult("refused"), 302);
       return c.redirect(connectResult(await finishConnect(connector, id, installation, user.login, userToken)), 302);
@@ -435,7 +457,7 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   app.get(`${DASHBOARD_API}/me`, async (c) => {
     const s = await session(c);
     if (!s) return unauthorized(c);
-    return c.json({ login: s.login, name: s.name, avatarUrl: s.avatarUrl } satisfies CurrentUser);
+    return c.json({ login: s.login, name: s.name, avatarUrl: s.avatarUrl, role: s.role } satisfies CurrentUser);
   });
 
   /** Store the connection when GitHub lists `installation` for the signed-in owner who started the draft; the draft is single-use. */
@@ -464,13 +486,13 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     return "done";
   }
 
-  // Starting a connect is the owner's: the one signed-in person is the owner (sign-in refuses every other login).
+  // Starting a connect is the owner's; a member is refused with 403.
   app.post(`${DASHBOARD_API}/connections`, async (c) => {
-    const s = await session(c);
-    if (!s) return unauthorized(c);
+    const auth = await ownerSession(c);
+    if ("response" in auth) return auth.response;
     if (!connector) return c.json({ error: "connecting GitHub is not available" }, 404);
     try {
-      return c.json({ url: await connector.start(s.login) } satisfies ConnectStarted, 201);
+      return c.json({ url: await connector.start(auth.session.login) } satisfies ConnectStarted, 201);
     } catch (e) {
       log.warning(`connect: could not start: ${e instanceof Error ? e.message : "error"}`);
       return c.json({ error: "GitHub could not be reached to start connecting. Try again." }, 502);
@@ -482,9 +504,10 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     return c.json({ factories: settings.factories.map((f) => ({ name: f.name })), registrations: (await registry?.registered()) ?? [] } satisfies FactoryList);
   });
 
-  // The registry's routes are the owner's: the one signed-in person is the owner (sign-in refuses every other login).
+  // The registry's routes are the owner's; a member is refused with 403.
   app.get(`${DASHBOARD_API}/repositories`, async (c) => {
-    if (!(await session(c))) return unauthorized(c);
+    const auth = await ownerSession(c);
+    if ("response" in auth) return auth.response;
     if (!registry) return c.json({ error: "the registry is not available" }, 404);
     try {
       return c.json(await registry.repositories() satisfies RepositoryList);
@@ -495,7 +518,8 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   });
 
   app.post(`${DASHBOARD_API}/repositories`, async (c) => {
-    if (!(await session(c))) return unauthorized(c);
+    const auth = await ownerSession(c);
+    if ("response" in auth) return auth.response;
     if (!registry) return c.json({ error: "the registry is not available" }, 404);
     const repo = ((await jsonBody(c)) as Partial<RegisterRepositoryRequest> | null)?.repo;
     if (typeof repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return badRequest(c, 'the body must be {"repo": "owner/name"}');
@@ -509,6 +533,38 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       throw e;
     }
   });
+
+  // Access requests: only the owner can see the list and approve or deny each pending request.
+  const accessView = (r: AccessRequestRow): AccessRequest => ({
+    login: r.login,
+    name: r.name,
+    avatarUrl: r.avatar_url,
+    status: r.status,
+    requestedAt: r.requested_at.toISOString(),
+    decidedAt: r.decided_at ? r.decided_at.toISOString() : null,
+  });
+
+  app.get(`${DASHBOARD_API}/access-requests`, async (c) => {
+    const auth = await ownerSession(c);
+    if ("response" in auth) return auth.response;
+    return c.json({ requests: (await db.accessRequests()).map(accessView) } satisfies AccessRequestList);
+  });
+
+  for (const [action, decision] of [
+    ["approve", "approved"],
+    ["deny", "denied"],
+  ] as const) {
+    app.post(`${DASHBOARD_API}/access-requests/:login/${action}`, async (c) => {
+      const auth = await ownerSession(c);
+      if ("response" in auth) return auth.response;
+      const login = c.req.param("login");
+      if (sameLogin(login, settings.allowedLogin)) return c.json({ error: "the owner's access cannot be changed" }, 400);
+      const outcome = await db.decideAccessRequest(login, decision);
+      if (outcome.kind === "not_found") return c.json({ error: "no such access request" }, 404);
+      if (outcome.kind === "already_decided") return c.json({ error: `${outcome.request.login} was already ${outcome.request.status}` }, 409);
+      return c.json(accessView(outcome.request) satisfies AccessRequest);
+    });
+  }
 
   app.get(`${F}/definition`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
@@ -806,7 +862,7 @@ async function userInstallations(settings: DashboardSettings, token: string): Pr
 }
 
 /** Read who the token belongs to. */
-async function githubUser(settings: DashboardSettings, token: string): Promise<CurrentUser> {
+async function githubUser(settings: DashboardSettings, token: string): Promise<Omit<CurrentUser, "role">> {
   const u = await fetch(`${settings.githubApiUrl}/user`, {
     headers: { ...GITHUB_HEADERS, Authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(15_000),

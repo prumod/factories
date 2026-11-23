@@ -166,11 +166,23 @@ test.describe("connecting a GitHub account from the dashboard", () => {
     await expect(page.getByRole("dialog", { name: "Add a factory" }).getByRole("option")).toHaveText(["acme/api"]);
   });
 
-  test("another signed-in login gets 401 when starting a connect, and no draft is kept", async ({ page }) => {
+  test("an unapproved login gets 401 and a signed-in member gets 403 when starting a connect, and no draft is kept", async ({ browser, page }) => {
     await page.goto(`${deployment.url}/runs`);
     await signInOnGitHub(page, OTHER.login);
-    await expect(page).toHaveURL(/\/not-allowed$/);
+    await expect(page).toHaveURL(/\/awaiting-approval$/);
     expect((await page.request.post(`${deployment.url}/api/dashboard/connections`, { headers: { Origin: deployment.url } })).status()).toBe(401);
+
+    const owner = await (await browser.newContext()).newPage();
+    await owner.goto(`${deployment.url}/access`);
+    await signInOnGitHub(owner, ALLOWED.login);
+    await owner.getByRole("listitem").filter({ hasText: OTHER.login }).getByRole("button", { name: "Approve" }).click();
+    await expect(owner.getByRole("region", { name: "Approved" })).toContainText(OTHER.login);
+    await owner.context().close();
+
+    await page.goto(`${deployment.url}/runs`);
+    await signInOnGitHub(page, OTHER.login);
+    await expect(page).toHaveURL(/\/runs$/);
+    expect((await page.request.post(`${deployment.url}/api/dashboard/connections`, { headers: { Origin: deployment.url } })).status()).toBe(403);
     expect(await deployment.seed.drafts()).toEqual([]);
   });
 });

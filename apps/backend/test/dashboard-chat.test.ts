@@ -22,6 +22,7 @@ import type { Run } from "../src/db.js";
 import { RunActionError, type RunActions } from "../src/engine.js";
 import { Redactor } from "../src/redact.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
+import { MemDb } from "./fakes.js";
 import { DEF, REDACTION, tmpPath } from "./helpers.js";
 import type { HttpFake } from "./httpfake.js";
 
@@ -157,6 +158,7 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
     requestChangesRun: (id, stateSeq, feedback) => reply("request-changes", id, stateSeq, feedback),
     retryRun: (id, note) => reply("retry", id, note),
   };
+  const access = new MemDb();
   const db = {
     listRuns: async () => [],
     getRun: async () => null,
@@ -172,6 +174,10 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
     runThreadById: async () => null,
     runThreadOfRun: async () => null,
     getOrCreateRunThread: async () => null,
+    accessRequests: () => access.accessRequests(),
+    accessRequest: (login: string) => access.accessRequest(login),
+    recordAccessRequest: (user: { login: string; name: string; avatar_url: string }) => access.recordAccessRequest(user),
+    decideAccessRequest: (login: string, decision: "approved" | "denied") => access.decideAccessRequest(login, decision),
   };
   const server = await serveDashboard(settings, { db, actions, chat: { history, agent: new EchoAgent() } }, port, "127.0.0.1");
   const dashboard = { base, server };
@@ -459,5 +465,25 @@ describe("the chat agent endpoint", () => {
     const r = await fetch(`${base}/api/dashboard/chat/threads?agentId=factory`, { headers: { Cookie: cookie } });
     expect(r.status).toBe(200);
     expect(JSON.stringify(await r.json())).toContain("thread-owned");
+  });
+
+  test("an approved member can run operator actions and chat just like the owner", async () => {
+    const ada = await signIn("ada");
+    // Seed bob as approved via a pending sign-in then owner approval on the HTTP API.
+    const start = await fetch(`${base}/auth/signin?next=/`, { redirect: "manual" });
+    const signinCookie = start.headers.getSetCookie()[0]!.split(";")[0]!;
+    const authorize = new URL(start.headers.get("location")!);
+    const grant = new URL(`${github.url}/login/oauth/authorize/grant`);
+    for (const k of ["client_id", "redirect_uri", "state"]) grant.searchParams.set(k, authorize.searchParams.get(k)!);
+    grant.searchParams.set("login", "bob");
+    const callbackUrl = (await fetch(grant, { redirect: "manual" })).headers.get("location")!;
+    await fetch(callbackUrl, { redirect: "manual", headers: { Cookie: signinCookie } });
+    expect((await post("/api/dashboard/access-requests/bob/approve", {}, ada)).status).toBe(200);
+
+    const bob = await signIn("bob");
+    expect((await post("/api/dashboard/runs/run-1/approve", { stateSeq: 3 }, bob)).status).toBe(200);
+    const chat = await runAgent("thread-member", bob);
+    expect(chat.status).toBe(200);
+    expect(await chat.text()).toContain("Two runs need you.");
   });
 });

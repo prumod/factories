@@ -1,5 +1,5 @@
 /** The dashboard API client. Every call sends the session cookie; a 401 means "no session". */
-import type { AgentDetail, AgentList, AnswerRunRequest, ApiError, ApproveRunRequest, AutomationList, ConnectStarted, CurrentUser, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeList, TryTranscript } from "@factory/api";
+import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AnswerRunRequest, ApiError, ApproveRunRequest, AutomationList, ConnectStarted, CurrentUser, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeList, TryTranscript } from "@factory/api";
 import type { RunAction } from "@factory/api/chat";
 
 export const DASHBOARD_API = "/api/dashboard";
@@ -67,11 +67,24 @@ export async function startConnect(): Promise<string> {
   return ((await r.json()) as ConnectStarted).url;
 }
 
+/** Approve or deny a pending access request; throws `Refused` with the factory's reason or `SignedOut`. */
+export async function decideAccessRequest(login: string, action: "approve" | "deny"): Promise<AccessRequest> {
+  const r = await fetch(`${DASHBOARD_API}/access-requests/${encodeURIComponent(login)}/${action}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  });
+  if (r.status === 401) throw new SignedOut();
+  if (!r.ok) throw new Refused(r.status, ((await r.json().catch(() => ({ error: r.statusText }))) as ApiError).error);
+  return (await r.json()) as AccessRequest;
+}
+
 /** The API path of one factory's screens. */
 const of = (factory: string) => `/factories/${encodeURIComponent(factory)}`;
 
 export const api = {
   me: () => get<CurrentUser>("/me"),
+  accessRequests: () => getOrRefuse<AccessRequestList>("/access-requests"),
   repositories: () => getOrRefuse<RepositoryList>("/repositories"),
   factories: () => get<FactoryList>("/factories"),
   runs: () => get<RunList>("/runs"),

@@ -13,7 +13,7 @@ import { GitHubError, type GitHubApi, type Params } from "../src/adapters/github
 import { markerKey } from "../src/adapters/intake.js";
 import type { SchedulerSettings } from "../src/config.js";
 import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo } from "../src/ctx.js";
-import type { AttachableStake, CodeHostConnection, ConnectionDraft, Db, Effect, Registration, Run, RunFields, RunState, StakeAttachment, StakeGrade, StakeGradeEntry, StakeScheduleRow, Step, StepFields } from "../src/db.js";
+import type { AccessRequestRow, AttachableStake, CodeHostConnection, ConnectionDraft, Db, DecideAccessOutcome, Effect, Registration, Run, RunFields, RunState, StakeAttachment, StakeGrade, StakeGradeEntry, StakeScheduleRow, Step, StepFields } from "../src/db.js";
 import { codepointCompare } from "../src/paths.js";
 import { attachmentKind, type Schedule } from "../src/schedule.js";
 import { trackTmpDir } from "./tmp-dirs.js";
@@ -398,6 +398,7 @@ export class MemDb implements Partial<Db> {
   private connections: CodeHostConnection[] = [];
   private registered: Registration[] = [];
   private drafts = new Map<string, ConnectionDraft>();
+  private access = new Map<string, AccessRequestRow>();
 
   async codeHostConnections(): Promise<CodeHostConnection[]> {
     return structuredClone(this.connections);
@@ -430,6 +431,32 @@ export class MemDb implements Partial<Db> {
   }
   async deleteConnectionDraft(id: string): Promise<void> {
     this.drafts.delete(id);
+  }
+
+  async accessRequests(): Promise<AccessRequestRow[]> {
+    return [...this.access.values()].map((r) => structuredClone(r));
+  }
+  async accessRequest(login: string): Promise<AccessRequestRow | null> {
+    const row = this.access.get(login.toLowerCase());
+    return row ? structuredClone(row) : null;
+  }
+  async recordAccessRequest(user: Pick<AccessRequestRow, "login" | "name" | "avatar_url">, at: Date = new Date()): Promise<AccessRequestRow> {
+    const key = user.login.toLowerCase();
+    let row = this.access.get(key);
+    if (!row) {
+      row = { id: this.access.size + 1, ...user, status: "pending", requested_at: at, decided_at: null };
+      this.access.set(key, row);
+    }
+    return structuredClone(row);
+  }
+  async decideAccessRequest(login: string, decision: "approved" | "denied", at: Date = new Date()): Promise<DecideAccessOutcome> {
+    const key = login.toLowerCase();
+    const row = this.access.get(key);
+    if (!row) return { kind: "not_found" };
+    if (row.status !== "pending") return { kind: "already_decided", request: structuredClone(row) };
+    row.status = decision;
+    row.decided_at = at;
+    return { kind: "decided", request: structuredClone(row) };
   }
 
   addRun(over: Partial<Run> & { id: string; ticket: Dict }): Run {

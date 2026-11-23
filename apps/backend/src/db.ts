@@ -177,6 +177,17 @@ CREATE TABLE IF NOT EXISTS connection_drafts (
   owner_login TEXT NOT NULL,
   expires_at TIMESTAMPTZ NOT NULL
 );
+-- Dashboard access requests: non-owner GitHub users who signed in, one row per login (case-insensitive).
+CREATE TABLE IF NOT EXISTS access_requests (
+  id SERIAL PRIMARY KEY,
+  login TEXT NOT NULL,
+  name TEXT NOT NULL,
+  avatar_url TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'denied')),
+  requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  decided_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS access_requests_login ON access_requests (lower(login));
 `;
 
 export const RUN_JSON: readonly string[] = ["ticket", "plan", "verdict", "verdict_history", "feedback", "pr"];
@@ -357,6 +368,24 @@ export interface ConnectionDraft {
   expires_at: Date;
 }
 
+export type AccessStatus = "pending" | "approved" | "denied";
+
+/** A non-owner GitHub user's request to use the dashboard. */
+export interface AccessRequestRow {
+  id: number;
+  login: string;
+  name: string;
+  avatar_url: string;
+  status: AccessStatus;
+  requested_at: Date;
+  decided_at: Date | null;
+}
+
+export type DecideAccessOutcome =
+  | { kind: "decided"; request: AccessRequestRow }
+  | { kind: "not_found" }
+  | { kind: "already_decided"; request: AccessRequestRow };
+
 /** Every database operation the engine and the step handlers use; one method per db.py function. */
 export interface Db {
   /** Run one statement ($1, $2... placeholders); its rows, or [] when it returns none. */
@@ -462,7 +491,18 @@ export interface Db {
   /** The draft, unless it is unknown or has expired at `at`. */
   connectionDraft(id: string, at: Date): Promise<ConnectionDraft | null>;
   deleteConnectionDraft(id: string): Promise<void>;
+  /** Every access request, oldest first. */
+  accessRequests(): Promise<AccessRequestRow[]>;
+  /** One access request by GitHub login (case-insensitive), or null. */
+  accessRequest(login: string): Promise<AccessRequestRow | null>;
+  /** Record a pending access request if none exists for `login` (case-insensitive); returns the stored row. */
+  recordAccessRequest(user: Pick<AccessRequestRow, "login" | "name" | "avatar_url">, at?: Date): Promise<AccessRequestRow>;
+  /** Approve or deny a pending request once. */
+  decideAccessRequest(login: string, decision: "approved" | "denied", at?: Date): Promise<DecideAccessOutcome>;
 }
+
+/** The access-requests part of the store. */
+export type AccessStore = Pick<Db, "accessRequests" | "accessRequest" | "recordAccessRequest" | "decideAccessRequest">;
 
 /** The registry's part of the store. */
 export type RegistryStore = Pick<
@@ -1061,5 +1101,43 @@ export class PgDb implements Db {
 
   async deleteConnectionDraft(id: string): Promise<void> {
     await this.q("DELETE FROM connection_drafts WHERE id = $1", id);
+  }
+
+  // ---- access requests ----
+
+  accessRequests(): Promise<AccessRequestRow[]> {
+    return this.q<AccessRequestRow>("SELECT id, login, name, avatar_url, status, requested_at, decided_at FROM access_requests ORDER BY id");
+  }
+
+  accessRequest(login: string): Promise<AccessRequestRow | null> {
+    return this.one<AccessRequestRow>("SELECT id, login, name, avatar_url, status, requested_at, decided_at FROM access_requests WHERE lower(login) = lower($1)", login);
+  }
+
+  /** Two statements: after waiting on a concurrent insert, only a new statement can see that row. */
+  async recordAccessRequest(user: Pick<AccessRequestRow, "login" | "name" | "avatar_url">, at: Date = now()): Promise<AccessRequestRow> {
+    await this.q(
+      `INSERT INTO access_requests (login, name, avatar_url, status, requested_at)
+       VALUES ($1, $2, $3, 'pending', $4)
+       ON CONFLICT (lower(login)) DO NOTHING`,
+      user.login,
+      user.name,
+      user.avatar_url,
+      at,
+    );
+    return (await this.accessRequest(user.login))!;
+  }
+
+  async decideAccessRequest(login: string, decision: "approved" | "denied", at: Date = now()): Promise<DecideAccessOutcome> {
+    const updated = await this.one<AccessRequestRow>(
+      `UPDATE access_requests SET status = $2, decided_at = $3
+       WHERE lower(login) = lower($1) AND status = 'pending'
+       RETURNING id, login, name, avatar_url, status, requested_at, decided_at`,
+      login,
+      decision,
+      at,
+    );
+    if (updated) return { kind: "decided", request: updated };
+    const existing = await this.accessRequest(login);
+    return existing ? { kind: "already_decided", request: existing } : { kind: "not_found" };
   }
 }

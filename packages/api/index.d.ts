@@ -3,12 +3,35 @@
  * Every endpoint lives under DASHBOARD_API (/api/dashboard). Without a session each answers 401 with ApiError.
  */
 
+/** Who a signed-in user is: the deployment's owner, or a member the owner approved. */
+export type UserRole = "owner" | "member";
+
 /** GET /api/dashboard/me: the signed-in GitHub user. */
 export interface CurrentUser {
   login: string;
   /** The user's GitHub display name; their login when they have none. */
   name: string;
   avatarUrl: string;
+  role: UserRole;
+}
+
+export type AccessRequestStatus = "pending" | "approved" | "denied";
+
+/** One non-owner GitHub user's request to use the dashboard. */
+export interface AccessRequest {
+  login: string;
+  name: string;
+  avatarUrl: string;
+  status: AccessRequestStatus;
+  /** ISO 8601. */
+  requestedAt: string;
+  /** ISO 8601; null while pending. */
+  decidedAt: string | null;
+}
+
+/** GET /api/dashboard/access-requests: every pending, approved and denied request. */
+export interface AccessRequestList {
+  requests: AccessRequest[];
 }
 
 /** GET /api/dashboard/factory: the loaded factory definition's identity. */

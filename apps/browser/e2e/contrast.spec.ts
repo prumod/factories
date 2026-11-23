@@ -71,7 +71,7 @@ test.describe("signed in", () => {
   });
   test.afterAll(() => page.context().close());
 
-  for (const name of ["runs", "run", "run-try-summary", "run-try-transcript", "run-try-raw", "run-tooltip", "agents", "agent-settings", "agent-prompt", "agent-tries", "automations", "stakes", "definition", "definition-file", "settings"]) {
+  for (const name of ["runs", "run", "run-try-summary", "run-try-transcript", "run-try-raw", "run-tooltip", "agents", "agent-settings", "agent-prompt", "agent-tries", "automations", "stakes", "definition", "definition-file", "settings", "access"]) {
     test(`${name}: text, edges and focus rings have enough contrast`, async () => {
       await signedInScreens(fixture).find((s) => s.name === name)!.open(page);
       expect(report(await measure(page, KEEP_POINTER.has(name)))).toBe("");
