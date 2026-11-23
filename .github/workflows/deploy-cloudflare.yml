@@ -4,13 +4,13 @@ name: deploy-cloudflare
 # Manual on purpose: this changes who can reach the dashboard and which tunnel a hostname uses. Run `plan`
 # first, read it, then `deploy`.
 #
-# GitHub environment `production`:
-#   secrets   CLOUDFLARE_API_TOKEN   token scoped to the zone and account (Cloudflare Tunnel, Access apps and
+# GitHub environment `production` (the only setup):
+#   secrets   CLOUDFLARE_API_TOKEN   token scoped to the account and zone (Cloudflare Tunnel, Access apps and
 #                                    policies, DNS, Workers scripts and Secrets Store: edit)
 #             LABELS_TOKEN           GitHub token with `repo` scope on the target repos (the workflow's own
 #                                    GITHUB_TOKEN cannot touch other repos)
-#   variables CLOUDFLARE_ACCOUNT_ID, FACTORY_OPERATOR_EMAIL, FACTORY_HOSTNAME, FACTORY_STAGING_HOSTNAME
-#             (optional), CLOUDFLARE_ZONE (optional: only if the zone is not the hostname's last two labels)
+#   variable  FACTORY_OPERATOR_EMAIL the one email Access lets in (kept out of git)
+# The account id and hostnames are not secret and sit in `env` below, as in deploy-staging.yml.
 on:
   workflow_dispatch:
     inputs:
@@ -50,12 +50,11 @@ jobs:
         env:
           CI: "true"
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: 07e5c1652b02918c719474468f8e5664
           GITHUB_TOKEN: ${{ secrets.LABELS_TOKEN }}
-          CLOUDFLARE_ZONE: ${{ vars.CLOUDFLARE_ZONE }}
           FACTORY_OPERATOR_EMAIL: ${{ vars.FACTORY_OPERATOR_EMAIL }}
-          FACTORY_HOSTNAME: ${{ vars.FACTORY_HOSTNAME }}
-          FACTORY_STAGING_HOSTNAME: ${{ vars.FACTORY_STAGING_HOSTNAME }}
+          FACTORY_HOSTNAME: factory.prumod.eu
+          FACTORY_STAGING_HOSTNAME: factory-staging.prumod.eu
           MODE: ${{ inputs.mode }}
         run: |
           if [[ "$MODE" == deploy ]]; then
@@ -67,7 +66,7 @@ jobs:
       - name: Verify the dashboards are still behind Access
         if: inputs.mode == 'deploy'
         env:
-          HOSTS: ${{ vars.FACTORY_HOSTNAME }} ${{ vars.FACTORY_STAGING_HOSTNAME }}
+          HOSTS: factory.prumod.eu factory-staging.prumod.eu
         run: |
           for host in $HOSTS; do
             for attempt in {1..12}; do

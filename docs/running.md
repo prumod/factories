@@ -307,9 +307,9 @@ hostname's record. To migrate hostnames that are on another tunnel, hold their r
 deploy-cloudflare → Run workflow, on `main`). Run it with `mode: plan` first, read the output, then run it again
 with `mode: deploy`; it then checks that every hostname still redirects to Cloudflare Access. It does not deploy
 the factory application: `deploy` and `deploy-staging` do that on the host. It needs the GitHub environment
-`production` with secrets `CLOUDFLARE_API_TOKEN` and `LABELS_TOKEN` and variables `CLOUDFLARE_ACCOUNT_ID`,
-`FACTORY_OPERATOR_EMAIL`, `FACTORY_HOSTNAME` and, for staging, `FACTORY_STAGING_HOSTNAME` (the zone is the
-hostname's parent domain; `CLOUDFLARE_ZONE` overrides it; the workflow's header lists the token scopes). Do the first migration from a hand-made setup from a terminal (above), not from CI.
+`production` with the secrets `CLOUDFLARE_API_TOKEN` and `LABELS_TOKEN` and the variable
+`FACTORY_OPERATOR_EMAIL`; the workflow's header lists the token scopes, and the account id and hostnames sit in the
+workflow (change them there for another account). Do the first migration from a hand-made setup from a terminal (above), not from CI.
 
 The manual steps below stay valid if you do not use Alchemy. Why the dashboard is not moved onto Workers: issue #103.
 
