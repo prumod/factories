@@ -281,8 +281,8 @@ bunx alchemy profile edit --reconfigure Cloudflare`, choose **All Scopes**, appr
 
 ```sh
 cd deploy/cloudflare
-export CLOUDFLARE_ZONE=example.com FACTORY_OPERATOR_EMAIL=you@example.com \
-  FACTORY_HOSTNAME=factory.example.com FACTORY_STAGING_HOSTNAME=factory-staging.example.com  # staging optional
+export FACTORY_OPERATOR_EMAIL=you@example.com FACTORY_HOSTNAME=factory.example.com \
+  FACTORY_STAGING_HOSTNAME=factory-staging.example.com  # staging optional; the zone is example.com
 export GITHUB_TOKEN="$(gh auth token)"      # `repo` scope: for the labels
 bunx alchemy plan   --stage prod --adopt    # review
 bunx alchemy deploy --stage prod --adopt    # --adopt takes over an existing policy, Access app or DNS record
@@ -308,8 +308,8 @@ deploy-cloudflare → Run workflow, on `main`). Run it with `mode: plan` first, 
 with `mode: deploy`; it then checks that every hostname still redirects to Cloudflare Access. It does not deploy
 the factory application: `deploy` and `deploy-staging` do that on the host. It needs the GitHub environment
 `production` with secrets `CLOUDFLARE_API_TOKEN` and `LABELS_TOKEN` and variables `CLOUDFLARE_ACCOUNT_ID`,
-`CLOUDFLARE_ZONE`, `FACTORY_OPERATOR_EMAIL`, `FACTORY_HOSTNAME` and `FACTORY_STAGING_HOSTNAME` (the workflow's header
-lists the token scopes). Do the first migration from a hand-made setup from a terminal (above), not from CI.
+`FACTORY_OPERATOR_EMAIL`, `FACTORY_HOSTNAME` and, for staging, `FACTORY_STAGING_HOSTNAME` (the zone is the
+hostname's parent domain; `CLOUDFLARE_ZONE` overrides it; the workflow's header lists the token scopes). Do the first migration from a hand-made setup from a terminal (above), not from CI.
 
 The manual steps below stay valid if you do not use Alchemy. Why the dashboard is not moved onto Workers: issue #103.
 

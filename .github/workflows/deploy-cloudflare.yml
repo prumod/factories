@@ -9,8 +9,8 @@ name: deploy-cloudflare
 #                                    policies, DNS, Workers scripts and Secrets Store: edit)
 #             LABELS_TOKEN           GitHub token with `repo` scope on the target repos (the workflow's own
 #                                    GITHUB_TOKEN cannot touch other repos)
-#   variables CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_ZONE, FACTORY_OPERATOR_EMAIL, FACTORY_HOSTNAME,
-#             FACTORY_STAGING_HOSTNAME (optional)
+#   variables CLOUDFLARE_ACCOUNT_ID, FACTORY_OPERATOR_EMAIL, FACTORY_HOSTNAME, FACTORY_STAGING_HOSTNAME
+#             (optional), CLOUDFLARE_ZONE (optional: only if the zone is not the hostname's last two labels)
 on:
   workflow_dispatch:
     inputs:

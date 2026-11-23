@@ -18,7 +18,7 @@ import { parse } from "yaml";
  * docs/running.md "Expose the dashboard" and issue #103.
  *
  * Environment (read at deploy time):
- *   CLOUDFLARE_ZONE        the zone, for example example.com
+ *   CLOUDFLARE_ZONE        optional: the zone, when it is not the hostname's last two labels
  *   FACTORY_OPERATOR_EMAIL the one email Access lets in
  *   FACTORY_HOSTNAME       production dashboard hostname, for example factory.example.com
  *   FACTORY_STAGING_HOSTNAME  optional staging hostname
@@ -59,6 +59,13 @@ const environments = [
   { id: "Staging", hostnameKey: "FACTORY_STAGING_HOSTNAME", port: 8782 },
 ] as const;
 
+/** A setting that may be absent or empty (an unset GitHub Actions variable arrives as ""). */
+const optional = (key: string) =>
+  Config.String(key).pipe(
+    Config.option,
+    Effect.map((value) => (value._tag === "Some" && value.value !== "" ? value.value : undefined)),
+  );
+
 export default Alchemy.Stack(
   "factory-cloudflare",
   {
@@ -66,7 +73,11 @@ export default Alchemy.Stack(
     state: Cloudflare.state({ workerName: "factory-state" }),
   },
   Effect.gen(function* () {
-    const zoneName = yield* Config.String("CLOUDFLARE_ZONE");
+    // The zone is the hostname's parent domain (factory.example.com -> example.com); CLOUDFLARE_ZONE
+    // overrides it for a hostname under a multi-label suffix such as example.co.uk.
+    const hostname0 = yield* Config.String("FACTORY_HOSTNAME");
+    const zoneName =
+      (yield* optional("CLOUDFLARE_ZONE")) ?? hostname0.split(".").slice(-2).join(".");
     const operator = yield* Config.String("FACTORY_OPERATOR_EMAIL");
     const zone = Cloudflare.Zone.Zone.lookup({ name: zoneName });
 
@@ -81,8 +92,8 @@ export default Alchemy.Stack(
 
     const dashboards: { id: string; host: string; port: number }[] = [];
     for (const env of environments) {
-      const hostname = yield* Config.String(env.hostnameKey).pipe(Config.option);
-      if (hostname._tag === "Some") dashboards.push({ id: env.id, host: hostname.value, port: env.port });
+      const host = yield* optional(env.hostnameKey);
+      if (host) dashboards.push({ id: env.id, host, port: env.port });
     }
 
     // One Access application covers every dashboard hostname. Access comes before the tunnel and DNS,
@@ -114,7 +125,7 @@ export default Alchemy.Stack(
     // that already has a record on another tunnel, hold it back first with FACTORY_DNS_HOLD (for example
     // "Prod,Staging"), run the new tunnel's connector, then release one id at a time. Deploy with
     // `--adopt` to take over a record that already exists.
-    const hold = (yield* Config.String("FACTORY_DNS_HOLD").pipe(Config.withDefault(""))).split(",");
+    const hold = ((yield* optional("FACTORY_DNS_HOLD")) ?? "").split(",");
     for (const d of dashboards.filter((d) => !hold.includes(d.id))) {
       yield* Cloudflare.DNS.Record(`${d.id}Dns`, {
         zoneId: zone.zoneId,
