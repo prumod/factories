@@ -6,8 +6,8 @@
   "additionalProperties": false,
   "required": ["source", "ref", "repo", "number", "title", "body", "url", "author", "labels", "created_at", "comments"],
   "properties": {
-    "source": {"enum": ["github"]},
-    "ref": {"type": "string", "pattern": "^[^/]+/[^#]+#[0-9]+$"},
+    "source": {"enum": ["github", "board"]},
+    "ref": {"type": "string", "pattern": "^([^/]+/[^#]+#[0-9]+|board:[A-Za-z0-9._-]+)$"},
     "repo": {"type": "string"},
     "number": {"type": "integer", "minimum": 1},
     "title": {"type": "string"},

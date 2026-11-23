@@ -9,6 +9,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { RunThreadPrompt } from "@factory/api";
 import { ACTION_STATES, type RunAction } from "@factory/api/chat";
 import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
 
@@ -17,6 +18,7 @@ import { STATE_AGENT } from "./config.js";
 import type { Ctx, EngineCtx } from "./ctx.js";
 import { now, type Run, type RunFields, type Step } from "./db.js";
 import { getLogger } from "./log.js";
+import { runPrompt } from "./run-views.js";
 import type { EventData, RunEvent } from "./templates.js";
 
 const log = getLogger("factory.engine");
@@ -102,6 +104,15 @@ export class RunChangedError extends Error {
     super(`run ${run.id} changed since it was read in ${run.state}`);
     this.name = "RunChangedError";
   }
+}
+
+function formatThreadPrompt(prompt: RunThreadPrompt | null): string | null {
+  if (!prompt) return null;
+  if (prompt.kind === "needs_info") return prompt.questions.map((q) => `- ${q}`).join("\n");
+  if (prompt.kind === "plan_approval") {
+    return `${prompt.plan.summary}\n\nRisk: ${prompt.plan.risk}${prompt.plan.riskReason ? ` (${prompt.plan.riskReason})` : ""}`;
+  }
+  return prompt.reason;
 }
 
 /** The first characters of the SHA-256 of `text`: a key part that differs for a different text. */
@@ -263,10 +274,25 @@ export class Engine<C extends Ctx = Ctx> {
     const human = t.comments.filter((c) => !c.from_factory && c.created_at > since.slice(0, 19));
     if (run.state === "NEEDS_INFO" && human.length > 0) {
       await this.resumeTriage(run, t, "the author answered");
-    } else if (run.state === "AWAIT_PLAN_APPROVAL" && run.waiting_since && human.some((c) => c.body.includes("/factory approve") && Date.parse(c.created_at) > run.waiting_since!.getTime())) {
+      return;
+    }
+    if (run.state === "AWAIT_PLAN_APPROVAL" && run.waiting_since && human.some((c) => c.body.includes("/factory approve") && Date.parse(c.created_at) > run.waiting_since!.getTime())) {
       // Strictly after this gate opened: GitHub stamps whole seconds, so a comment of the gate's own
       // second may belong to an earlier plan.
       await this.move(run, "IMPLEMENT", "plan approved", 1);
+      return;
+    }
+    if (!this.ctx.threadSync) return;
+    const synced = await this.ctx.threadSync.pollReplies(run);
+    if (run.state === "NEEDS_INFO" && synced.length > 0) {
+      const extra = synced.map((s) => operatorComment(`sync:${run.id}:${s.id}`, this.ctx.redactor.text(s.body), new Date(s.created_at)));
+      await this.resumeTriage(run, { ...t, comments: [...t.comments, ...extra] }, "answered via synced thread");
+    } else if (
+      run.state === "AWAIT_PLAN_APPROVAL" &&
+      run.waiting_since &&
+      synced.some((s) => s.body.includes("/factory approve") && Date.parse(s.created_at) > run.waiting_since!.getTime())
+    ) {
+      await this.move(run, "IMPLEMENT", "plan approved via synced thread", 1);
     }
   }
 
@@ -344,6 +370,7 @@ export class Engine<C extends Ctx = Ctx> {
     const key = `${run.id}:answer:${run.state_seq}:${digest(text)}`;
     const comments = [...(run.ticket.comments ?? []), operatorComment(key, text, now())];
     const resumed = await this.moveForOperator(run, "answer", "TRIAGE", "the operator answered", null, { ticket: { ...run.ticket, comments } as Dict });
+    await this.syncOperatorAction(resumed, "answer", text);
     return { run: resumed, recorded: await this.postRecord(run, key, "operator-answer", { answer: text }) };
   }
 
@@ -367,6 +394,7 @@ export class Engine<C extends Ctx = Ctx> {
     const ticket = text ? { ...polled, comments: [...polled.comments, operatorComment(key, text, now())] } : polled;
     const fresh = await this.startRun(ticket, automation, run.id);
     if (!fresh) throw new RunActionError("wrong_state", `cannot retry run ${runId}: a newer run exists for ${run.issue_ref}`);
+    await this.syncOperatorAction(run, "retry", text ?? undefined);
     return { run: fresh, ...(text ? { recorded: await this.postRecord(run, key, "operator-retry", { note: text }) } : {}) };
   }
 
@@ -376,7 +404,9 @@ export class Engine<C extends Ctx = Ctx> {
    */
   async approveRun(runId: string, stateSeq: number): Promise<RunActionOutcome> {
     const run = await this.loadGate(runId, "approve", stateSeq);
-    return { run: await this.moveForOperator(run, "approve", "IMPLEMENT", "plan approved by the operator", 1) };
+    const approved = await this.moveForOperator(run, "approve", "IMPLEMENT", "plan approved by the operator", 1);
+    await this.syncOperatorAction(approved, "approve");
+    return { run: approved };
   }
 
   /**
@@ -390,7 +420,9 @@ export class Engine<C extends Ctx = Ctx> {
     const text = this.ctx.redactor.text(feedback);
     const key = `${run.id}:request-changes:${run.state_seq}:${digest(text)}`;
     const comments = [...(run.ticket.comments ?? []), operatorComment(key, text, now())];
-    return { run: await this.moveForOperator(run, "request-changes", "PLAN", "the operator asked for changes to the plan", null, { ticket: { ...run.ticket, comments } as Dict }) };
+    const updated = await this.moveForOperator(run, "request-changes", "PLAN", "the operator asked for changes to the plan", null, { ticket: { ...run.ticket, comments } as Dict });
+    await this.syncOperatorAction(updated, "request-changes", text);
+    return { run: updated };
   }
 
   // ---- transitions ----
@@ -428,6 +460,30 @@ export class Engine<C extends Ctx = Ctx> {
       await this.db.getOrCreateRunThread(this.ctx.cfg.name, runId, randomUUID());
     } catch (e) {
       log.warning(`could not create the thread of run ${runId}: ${errText(e)}`);
+    }
+    await this.syncThreadState(runId);
+  }
+
+  private async syncThreadState(runId: string): Promise<void> {
+    if (!this.ctx.threadSync) return;
+    const sync = this.ctx.threadSync;
+    try {
+      const run = await this.db.getRun(runId);
+      if (!run) return;
+      const [states, steps] = await Promise.all([this.db.states(runId), this.db.stepsForRun(runId)]);
+      const prompt = formatThreadPrompt(runPrompt(run, states, steps, (text) => this.ctx.redactor.text(text)));
+      await sync.onStateChange(run, run.state, prompt);
+    } catch (e) {
+      log.warning(`could not sync thread state for run ${runId}: ${errText(e)}`);
+    }
+  }
+
+  private async syncOperatorAction(run: Run, action: string, text?: string): Promise<void> {
+    if (!this.ctx.threadSync) return;
+    try {
+      await this.ctx.threadSync.onOperatorAction(run, action, text);
+    } catch (e) {
+      log.warning(`could not sync operator action ${action} for run ${run.id}: ${errText(e)}`);
     }
   }
 

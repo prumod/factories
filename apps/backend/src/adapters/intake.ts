@@ -71,3 +71,36 @@ export interface IntakeAdapter {
   /** Post a comment once per key. Return the comment's URL (existing or new). */
   comment(ref: string, key: string, body: string): Promise<string>;
 }
+
+/**
+ * Combines multiple IntakeAdapters, routing `get` and `comment` by ref predicate so
+ * different intake sources (e.g. GitHub Issues and Vercel Board) can run side by side.
+ */
+export class CompositeIntake implements IntakeAdapter {
+  constructor(
+    readonly sources: ReadonlyArray<{ matches: (ref: string) => boolean; adapter: IntakeAdapter }>,
+  ) {}
+
+  async poll(): Promise<Array<[automation: string, ticket: Ticket]>> {
+    const out: Array<[string, Ticket]> = [];
+    for (const { adapter } of this.sources) {
+      out.push(...(await adapter.poll()));
+    }
+    out.sort((a, b) => Date.parse(a[1].created_at) - Date.parse(b[1].created_at));
+    return out;
+  }
+
+  #resolve(ref: string): IntakeAdapter {
+    const found = this.sources.find((s) => s.matches(ref));
+    if (!found) throw new Error(`no IntakeAdapter registered for ref ${ref}`);
+    return found.adapter;
+  }
+
+  get(ref: string): Promise<Ticket> {
+    return this.#resolve(ref).get(ref);
+  }
+
+  comment(ref: string, key: string, body: string): Promise<string> {
+    return this.#resolve(ref).comment(ref, key, body);
+  }
+}

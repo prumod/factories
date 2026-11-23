@@ -5,6 +5,7 @@
 import type { GitHubApi } from "./adapters/github.js";
 import type { IntakeAdapter } from "./adapters/intake.js";
 import type { Notifier } from "./adapters/notify.js";
+import type { ThreadSyncAdapter } from "./adapters/thread-sync.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
 import type { TokenSource } from "./github-app.js";
@@ -32,6 +33,7 @@ export interface Ctx {
   db: Db;
   intake: IntakeAdapter;
   notifier: Notifier;
+  threadSync?: ThreadSyncAdapter;
   redactor: TextRedactor;
   sandboxes: Sandboxes;
 }
