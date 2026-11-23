@@ -145,14 +145,14 @@ export default Alchemy.Stack(
       yield* GitHub.Label(`${label.repository}-${label.name}`, {
         ...label,
         color: "0e8a16",
-        description: "Factory picks this up",
+        description: "Factory picks this up (managed by Alchemy)",
       });
       if (staging) {
         yield* GitHub.Label(`${label.repository}-${label.name}@staging`, {
           ...label,
           name: `${label.name}@staging`,
           color: "fbca04",
-          description: "Staging factory picks this up",
+          description: "Staging factory picks this up (managed by Alchemy)",
         });
       }
     }
