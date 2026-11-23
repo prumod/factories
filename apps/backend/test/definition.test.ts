@@ -184,6 +184,15 @@ describe("definition: gaps the Python tests do not cover", () => {
     expect(config.load(d).version).not.toBe(v);
   });
 
+  test("a folder that holds factory.yaml is one definition; otherwise each subdirectory with one is", () => {
+    const single = copyDefinition();
+    expect(config.loadAll(single).map((c) => c.definitionDir)).toEqual([single]);
+    const parent = tmpPath();
+    mkdirSync(parent, { recursive: true });
+    copyDefinition(join(parent, "one"));
+    expect(config.loadAll(parent).map((c) => c.definitionDir)).toEqual([join(parent, "one")]);
+  });
+
   test("scalar settings come from factory.yaml", () => {
     const cfg = config.load(DEF);
     expect(cfg.name).toBe("factory-test");

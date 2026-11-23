@@ -95,7 +95,7 @@ services:
       # docs/running.md "Definitions from a repo"). Without a repo, it loads the definitions baked into the image.
       FACTORY_DEFINITIONS_REPO: ${FACTORY_DEFINITIONS_REPO:-}
       FACTORY_DEFINITIONS_BRANCH: ${FACTORY_DEFINITIONS_BRANCH:-}
-      FACTORY_DEFINITIONS_PATH: ${FACTORY_DEFINITIONS_PATH:-}
+      FACTORY_DEFINITIONS_PATH: ${FACTORY_DEFINITIONS_PATH:-.prumod-factory}
       FACTORY_DEFINITIONS_POLL_SECONDS: ${FACTORY_DEFINITIONS_POLL_SECONDS:-}
       OPENSANDBOX_URL: http://opensandbox:8090
       # The dashboard (apps/backend/src/dashboard.ts; docs/running.md "Dashboard"). Without the public
