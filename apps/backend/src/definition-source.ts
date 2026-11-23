@@ -1,20 +1,21 @@
 /**
- * Where the factory's config comes from when it is not baked into the image: a definitions repo on
- * GitHub, read with the factory's own App installation. The fetcher turns "the branch's latest
+ * Where a registered repository's factory config comes from: its folder on GitHub, read with the
+ * factory's own App installation. The fetcher turns "the branch's latest
  * commit" into a folder of definition files on the data volume, one folder per source and commit SHA, and the
  * latest folder the factory accepted is recorded by name. It makes only JSON calls (the GitHub client
  * reads every response as text): the branch's ref, the commit's tree, then one blob per file.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { GitHubError, type GitHubApi } from "./adapters/github.js";
+import type { GitHubFolder } from "./config.js";
 import { getLogger } from "./log.js";
 import { main as validate } from "./validate.js";
 
-/** The deployment's settings for the definitions repo. */
+/** A registered repository's default branch and the subfolder that holds its factory. */
 export interface DefinitionSource {
   /** `owner/name`. */
   repo: string;
@@ -26,10 +27,9 @@ export interface DefinitionSource {
   dataDir: string;
 }
 
-/** A fetched folder of definitions and the commit it holds. */
-export interface FetchedDefinitions {
+/** A fetched folder of definitions: the GitHub folder it came from, at the commit it holds, and where it is on disk. */
+export interface FetchedDefinitions extends GitHubFolder {
   dir: string;
-  sha: string;
 }
 
 /** The definitions could not be fetched, or are not usable; the message says why and names the repo. */
@@ -42,38 +42,14 @@ export class NoFilesError extends DefinitionsError {
   override name = "NoFilesError";
 }
 
-export const DEFAULT_BRANCH = "main";
 export const DEFAULT_POLL_SECONDS = 60;
 
-/** How often a definitions repo, and the registry, are checked: FACTORY_DEFINITIONS_POLL_SECONDS, default a minute. */
+/** How often the registry checks its repositories: FACTORY_DEFINITIONS_POLL_SECONDS, default a minute. */
 export function pollSecondsFromEnv(env: Record<string, string | undefined>): number {
   const raw = env.FACTORY_DEFINITIONS_POLL_SECONDS?.trim();
   const pollSeconds = raw ? Number(raw) : DEFAULT_POLL_SECONDS;
   if (!Number.isInteger(pollSeconds) || pollSeconds <= 0) throw new DefinitionsError(`FACTORY_DEFINITIONS_POLL_SECONDS must be a positive integer, not ${JSON.stringify(raw)}`);
   return pollSeconds;
-}
-
-/**
- * The definitions repos from the deployment's environment: FACTORY_DEFINITIONS_REPO is one `owner/name` or a
- * comma-separated list of them, and _BRANCH, _PATH and _POLL_SECONDS apply to every repo. An empty list
- * when no repo is set: the factory then loads the definitions folder in the image.
- */
-export function definitionSourcesFromEnv(env: Record<string, string | undefined>, dataDir: string): DefinitionSource[] {
-  const repos = (env.FACTORY_DEFINITIONS_REPO ?? "").split(",").map((repo) => repo.trim()).filter((repo) => repo !== "");
-  if (repos.length === 0) return [];
-  for (const repo of repos) {
-    if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split("/").some((part) => part === "." || part === "..")) {
-      throw new DefinitionsError(`FACTORY_DEFINITIONS_REPO must be owner/name or a comma-separated list of them, not ${JSON.stringify(repo)}`);
-    }
-  }
-  const duplicate = repos.find((repo, i) => repos.indexOf(repo) !== i);
-  if (duplicate) throw new DefinitionsError(`FACTORY_DEFINITIONS_REPO lists ${duplicate} twice`);
-  const path = (env.FACTORY_DEFINITIONS_PATH ?? "").trim().replace(/^\/+|\/+$/g, "");
-  if (path.split("/").some((part) => part === "..")) throw new DefinitionsError(`FACTORY_DEFINITIONS_PATH must stay inside the repo: ${JSON.stringify(path)}`);
-  const pollSeconds = pollSecondsFromEnv(env);
-  const branch = env.FACTORY_DEFINITIONS_BRANCH?.trim() || DEFAULT_BRANCH;
-  if (!/^[\w/.-]+$/.test(branch) || branch.includes("..")) throw new DefinitionsError(`FACTORY_DEFINITIONS_BRANCH must be a branch name, not ${JSON.stringify(branch)}`);
-  return repos.map((repo) => ({ repo, branch, path, pollSeconds, dataDir }));
 }
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -107,26 +83,10 @@ export function currentFetched(source: DefinitionSource): FetchedDefinitions | n
     if (Object.keys(identity).some((k) => rec[k] !== identity[k]) || !isSha(rec.sha)) return null;
     const dir = definitionFolder(source, rec.sha);
     readFileSync(join(dir, ".fetched"));
-    return { dir, sha: rec.sha };
+    return { dir, repo: source.repo, path: source.path, sha: rec.sha };
   } catch {
     return null;
   }
-}
-
-/**
- * The other finished folders fetched for this source (not `exceptSha`), newest first: what a start
- * falls back to when the recorded folder will not load.
- */
-export function earlierFetched(source: DefinitionSource, exceptSha: string): FetchedDefinitions[] {
-  const own = join(root(source), sourceKey(source));
-  if (!existsSync(own)) return [];
-  const found: Array<FetchedDefinitions & { at: number }> = [];
-  for (const sha of readdirSync(own)) {
-    const marker = join(own, sha, ".fetched");
-    if (sha === exceptSha || !isSha(sha) || !existsSync(marker)) continue;
-    found.push({ dir: join(own, sha), sha, at: statSync(marker).mtimeMs });
-  }
-  return found.sort((a, b) => b.at - a.at).map(({ dir, sha }) => ({ dir, sha }));
 }
 
 /** Record `sha`'s folder as the one the next start loads. Call it once the folder has loaded. */
@@ -196,7 +156,7 @@ export async function downloadCommit(gh: GitHubApi, source: DefinitionSource, sh
     rmSync(partial, { recursive: true, force: true });
     throw e;
   }
-  return { dir, sha };
+  return { dir, repo, path: source.path, sha };
 }
 
 /**
@@ -264,16 +224,6 @@ function pruneFetched(source: DefinitionSource, keep: readonly [string, ...strin
   for (const name of readdirSync(own)) {
     const path = join(own, name);
     if (name !== "current.json" && !kept.includes(path)) rmSync(path, { recursive: true, force: true });
-  }
-}
-
-/** Remove the fetched folders of every source that is not in `sources`: a repo, branch or subfolder no longer in use. */
-export function pruneUnusedSources(sources: readonly DefinitionSource[]): void {
-  const first = sources[0];
-  if (first === undefined || !existsSync(root(first))) return;
-  const used = new Set(sources.map(sourceKey));
-  for (const name of readdirSync(root(first))) {
-    if (/^[0-9a-f]{16}$/.test(name) && !used.has(name)) rmSync(join(root(first), name), { recursive: true, force: true });
   }
 }
 

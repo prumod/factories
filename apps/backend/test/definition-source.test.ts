@@ -1,11 +1,13 @@
-/** The definitions fetcher against GitHub's real response shapes (the HTTP fake), and the deployment settings. */
+/** The definitions fetcher against GitHub's real response shapes (the HTTP fake), and the watch on a registered repository. */
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { join, relative } from "node:path";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { GitHub } from "../src/adapters/github.js";
-import { currentFetched, definitionFolder, definitionSourcesFromEnv, DefinitionsError, fetchDefinitions, recordCurrent, type DefinitionSource } from "../src/definition-source.js";
-import { tmp } from "./fakes.js";
+import { currentFetched, definitionFolder, DefinitionsError, fetchDefinitions, recordCurrent, watchDefinitions, type DefinitionSource } from "../src/definition-source.js";
+import { tmp, walkFiles } from "./fakes.js";
+import { DEF } from "./helpers.js";
 import { HttpFake, json } from "./httpfake.js";
 
 const COMMIT = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
@@ -85,7 +87,7 @@ describe("fetching definitions through the real GitHub client", () => {
   test("downloads a recursive tree's blobs into a folder named by the commit, under the subfolder", async () => {
     serveCommit();
     const got = await fetchDefinitions(client(), source({ path: "config" }), null);
-    expect(got).toEqual({ dir: definitionFolder(source({ path: "config" }), COMMIT), sha: COMMIT });
+    expect(got).toEqual({ dir: definitionFolder(source({ path: "config" }), COMMIT), repo: "acme/definitions", path: "config", sha: COMMIT });
     // Base64 with line wraps decodes to the exact text; directories and submodules are not files; the subfolder is the root.
     expect(readFileSync(join(got!.dir, "acme/factory.yaml"), "utf-8")).toBe("name: acme\n");
     expect(readFileSync(join(got!.dir, "acme/agents/foreman.md"), "utf-8")).toBe(LONG_PROMPT);
@@ -158,39 +160,84 @@ describe("the recorded folder", () => {
   });
 });
 
-describe("the deployment's settings", () => {
-  test("no repo means the folder in the image", () => {
-    expect(definitionSourcesFromEnv({}, "/data")).toEqual([]);
-    expect(definitionSourcesFromEnv({ FACTORY_DEFINITIONS_REPO: "  " }, "/data")).toEqual([]);
+/** A branch whose head the test moves. Each commit serves its files the way GitHub does for git/ref, git/trees and git/blobs. */
+function serveBranch(commits: Record<string, Record<string, string>>): { head: string } {
+  const branch = { head: "" };
+  github.on("GET", /^\/repos\/acme\/definitions\/git\/ref\/heads\/main$/, (_req, res) =>
+    json(res, 200, { ref: "refs/heads/main", object: { sha: branch.head, type: "commit" } }),
+  );
+  for (const [sha, files] of Object.entries(commits)) {
+    const entries = Object.entries(files).map(([path, text]) => ({ path, text, sha: createHash("sha1").update(text).digest("hex") }));
+    github.on("GET", new RegExp(`^/repos/acme/definitions/git/trees/${sha}$`), (_req, res) =>
+      json(res, 200, {
+        sha,
+        truncated: false,
+        tree: entries.map((e) => ({ path: e.path, mode: "100644", type: "blob", sha: e.sha, size: Buffer.byteLength(e.text) })),
+      }),
+    );
+    for (const e of entries) github.on("GET", new RegExp(`^/repos/acme/definitions/git/blobs/${e.sha}$`), (_req, res) => json(res, 200, blob(e.sha, e.text)));
+  }
+  return branch;
+}
+
+/** The factory-test definition as one commit's files: a folder the validator accepts. */
+const FACTORY_TEST: Record<string, string> = Object.fromEntries(walkFiles(DEF).map((p) => [relative(DEF, p), readFileSync(p, "utf-8")]));
+const RUNNING = "a".repeat(40);
+const BROKEN = "b".repeat(40);
+const NEW = "c".repeat(40);
+
+describe("watching a registered repository for a new commit", () => {
+  /** Polls every 10 ms, so a test sees several polls in well under a second. */
+  const fast = () => source({ pollSeconds: 0.01 });
+  const refs = () => github.seen.filter((r) => r.path === "/repos/acme/definitions/git/ref/heads/main").length;
+  const downloads = (sha: string) => github.seen.filter((r) => r.path === `/repos/acme/definitions/git/trees/${sha}`).length;
+
+  /** Resolves once `cond` holds; fails after about five seconds. */
+  async function until(cond: () => boolean): Promise<void> {
+    for (let i = 0; i < 500 && !cond(); i++) await new Promise((r) => setTimeout(r, 10));
+    if (!cond()) throw new Error("the condition never held");
+  }
+
+  test("a branch still at the running commit is polled, and nothing is downloaded", async () => {
+    const branch = serveBranch({});
+    branch.head = RUNNING;
+    const abort = new AbortController();
+    const watch = watchDefinitions(client(), fast(), RUNNING, () => {}, abort.signal);
+    await until(() => refs() >= 3);
+    abort.abort();
+    expect(await watch).toBe(false);
+    expect(github.seen.filter((r) => r.path.includes("/git/trees/") || r.path.includes("/git/blobs/"))).toEqual([]);
   });
 
-  test("the branch defaults to main and the poll interval to 60 seconds", () => {
-    expect(definitionSourcesFromEnv({ FACTORY_DEFINITIONS_REPO: "acme/definitions" }, "/data")).toEqual([{ repo: "acme/definitions", branch: "main", path: "", pollSeconds: 60, dataDir: "/data" }]);
+  test("a new commit that fails validation is not recorded or downloaded again, and the next valid commit is applied", async () => {
+    const branch = serveBranch({ [BROKEN]: { "factory.yaml": "name: broken\n" }, [NEW]: FACTORY_TEST });
+    branch.head = BROKEN;
+    const build = vi.fn();
+    const watch = watchDefinitions(client(), fast(), RUNNING, build, new AbortController().signal);
+    await until(() => refs() >= 3);
+    expect(downloads(BROKEN)).toBe(1);
+    expect(currentFetched(fast())).toBeNull();
+    expect(existsSync(definitionFolder(fast(), BROKEN))).toBe(false);
+    expect(build).not.toHaveBeenCalled();
+
+    branch.head = NEW;
+    expect(await watch).toBe(true);
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(currentFetched(fast())?.sha).toBe(NEW);
   });
 
-  test("the branch, subfolder and interval are taken from the environment", () => {
-    expect(
-      definitionSourcesFromEnv({ FACTORY_DEFINITIONS_REPO: "acme/definitions", FACTORY_DEFINITIONS_BRANCH: "release", FACTORY_DEFINITIONS_PATH: "/factories/", FACTORY_DEFINITIONS_POLL_SECONDS: "15" }, "/data"),
-    ).toEqual([{ repo: "acme/definitions", branch: "release", path: "factories", pollSeconds: 15, dataDir: "/data" }]);
-  });
-
-  test("a comma-separated list names several repos that share the branch, subfolder and interval", () => {
-    expect(definitionSourcesFromEnv({ FACTORY_DEFINITIONS_REPO: "acme/one, acme/two ,", FACTORY_DEFINITIONS_PATH: ".f" }, "/data")).toEqual([
-      { repo: "acme/one", branch: "main", path: ".f", pollSeconds: 60, dataDir: "/data" },
-      { repo: "acme/two", branch: "main", path: ".f", pollSeconds: 60, dataDir: "/data" },
-    ]);
-  });
-
-  test.each([
-    [{ FACTORY_DEFINITIONS_REPO: "definitions" }, /owner\/name/],
-    [{ FACTORY_DEFINITIONS_REPO: "acme/definitions", FACTORY_DEFINITIONS_PATH: "../up" }, /inside the repo/],
-    [{ FACTORY_DEFINITIONS_REPO: "acme/definitions", FACTORY_DEFINITIONS_POLL_SECONDS: "soon" }, /POLL_SECONDS/],
-    [{ FACTORY_DEFINITIONS_REPO: "acme/definitions", FACTORY_DEFINITIONS_POLL_SECONDS: "0" }, /POLL_SECONDS/],
-    [{ FACTORY_DEFINITIONS_REPO: "../.." }, /owner\/name/],
-    [{ FACTORY_DEFINITIONS_REPO: "acme/one,acme/one" }, /twice/],
-    [{ FACTORY_DEFINITIONS_REPO: "acme/one,two" }, /owner\/name/],
-    [{ FACTORY_DEFINITIONS_REPO: "acme/definitions", FACTORY_DEFINITIONS_BRANCH: "a#b" }, /branch name/],
-  ])("%j is refused", (env, message) => {
-    expect(() => definitionSourcesFromEnv(env, "/data")).toThrow(message);
+  test("a commit that validates but fails to start is rejected the same way", async () => {
+    const branch = serveBranch({ [NEW]: FACTORY_TEST });
+    branch.head = NEW;
+    const abort = new AbortController();
+    const watch = watchDefinitions(client(), fast(), RUNNING, () => {
+      throw new Error("no engine for this factory");
+    }, abort.signal);
+    await until(() => refs() >= 3);
+    abort.abort();
+    expect(await watch).toBe(false);
+    expect(downloads(NEW)).toBe(1);
+    expect(currentFetched(fast())).toBeNull();
+    expect(existsSync(definitionFolder(fast(), NEW))).toBe(false);
   });
 });

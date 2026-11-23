@@ -659,11 +659,13 @@ export interface DefinitionFile {
   kind: DefinitionKind;
 }
 
-/** GET /api/dashboard/definition: the loaded definition's files and its version. */
+/** GET /api/dashboard/definition: the loaded definition's files, its version and where it lives on GitHub. */
 export interface DefinitionList {
   /** The factory_version runs record: a hash of the definition and the core code. */
   version: string;
   files: DefinitionFile[];
+  /** The GitHub page of the definition's folder at the commit the factory runs; null when the definition was not fetched from GitHub (it came from the image). */
+  folderUrl: string | null;
 }
 
 /** GET /api/dashboard/definition/file?path=<DefinitionFile.path>: one file, redacted. 404 for a path the definition does not list, 413 for a file too large to show. */

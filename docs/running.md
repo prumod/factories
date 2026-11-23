@@ -13,12 +13,13 @@ plus our `messages/` and `prompts/` JSX templates (see `AGENTS.md`).
 The definitions are the only input that names an organization, repo, person, model or runner image;
 `scripts/check-core.sh` fails CI if the core does. Secrets come from `deploy/.env`.
 
-Each subdirectory of `definitions/` that holds a `factory.yaml` is one factory. This repo holds two:
+Each subdirectory of `definitions/` that holds a `factory.yaml` is one factory. This repo holds one:
 
 | Definition | Target repo | Routing label |
 |---|---|---|
 | `definitions/factory-test/` | prumod/factory-test | `factory:Prumod` |
-| `definitions/cairn/` | prumod/cairn | `factory:Cairn` |
+
+The prumod/cairn factory is not in this repo. Its definition is the `.prumod-factory/` folder on prumod/cairn's default branch, which runs once the owner registers prumod/cairn (see "Registering a repository").
 
 The `factory` process runs one engine per definition. Each engine polls its own repo and drives its own
 runs; the engines share the database, the GitHub App, OpenSandbox, the Slack webhook and the dashboard.
@@ -30,33 +31,6 @@ To add a factory, add a definition directory under `definitions/` and rebuild. D
 
 - `docker compose ... up --build` copies the definitions into the image (`/app/definitions`), so a definition change needs a rebuild.
 - `scripts/validate.sh` checks every definition under `definitions/` by default, or the directory you pass it.
-
-### Definitions from a repo
-
-Instead of the definitions in the image, the factory can load them from a GitHub repo, read with its own App installation
-(the App needs Contents: read on that repo). Set in `deploy/.env`:
-
-| Variable | Meaning |
-|---|---|
-| `FACTORY_DEFINITIONS_REPO` | `owner/name` of the definitions repo, or a comma-separated list of them (`owner/one,owner/two`), one factory repo each. The branch, subfolder and interval below apply to every repo. It pins the list and ignores the registry (see "Registering a repository"). Unset: the factory loads the definitions in the image, as before, and runs the repositories the owner registered. |
-| `FACTORY_DEFINITIONS_BRANCH` | Branch to follow. Default `main`. |
-| `FACTORY_DEFINITIONS_PATH` | Optional subfolder of the repo that holds the definitions (one factory when it holds `factory.yaml` itself; otherwise one subdirectory per factory, as `definitions/`). Default: the repo root; `deploy/docker-compose.yml` sets `.prumod-factory` when `deploy/.env` does not set it. |
-| `FACTORY_DEFINITIONS_POLL_SECONDS` | How often the factory checks the branch, or, with the registry in use, the registered repositories. Default 60. |
-
-Whoever can push to a definitions repo can run code in the factory process, because templates are compiled and run in-process. Grant push access to that repo accordingly.
-
-On start with no fetched config, the factory downloads the branch's latest commit into a folder per source and commit under `<data dir>/definitions/`
-(`/var/lib/factory` in the container), validates it with the same checks as `scripts/validate.sh`, loads it, and records it as the
-config to load on later starts. If the recorded folder later fails to load, the factory logs a warning naming that commit and falls back to the previous fetched folder that loads, and records it. If no folder loads, it exits with code 2. If the first-boot fetch, the validation or the load fails, the factory exits with code 2 and does not start.
-With several repos, every repo is fetched, and the definitions of all of them load together: each factory `name` must be unique across repos, and at most one definition sets `chat: true`. A recorded folder that fails to load falls back for that repo only; a clash between repos refuses to start. Each repo is polled on its own, and a new commit of any one restarts the factory, which keeps the other repos at the commit they run. A missing App installation is reported as an error that names the repo. The commit SHA is logged
-(`definitions <repo>@<branch> commit <sha>`) and is the part after `@` in the factory version (log, run records, dashboard).
-
-While it runs, the factory asks GitHub for the branch's latest commit every `FACTORY_DEFINITIONS_POLL_SECONDS`:
-
-- **Same commit:** nothing happens. There is no download and no validation.
-- **New commit that validates and loads:** the factory records it, keeps only that folder and the previous one of that repo, and exits with code 75. Docker restarts the container, which runs the new config. Steps in progress are interrupted and run again from the start.
-- **New commit that fails validation or fails to load:** the factory logs `commit <sha> rejected` with the reason, keeps running the old config and does not restart. It does not try that commit again until the factory next starts. Push a fix to apply a new commit.
-- **GitHub error (network, rate limit, auth):** the factory logs a warning, keeps the old config and retries on the next poll.
 
 ## What runs
 
@@ -159,8 +133,7 @@ The factory takes its GitHub token from a stored Code host connection ([ADR 0001
 
 - **First start with the file:** when the database holds no connection, the factory stores the file's installation as the first connection. It asks GitHub for the account name with the App's credentials. If that lookup fails, the connection is stored with no name and the start continues.
 - **Later starts:** the factory uses the stored connection and does not read the file again. Changing or removing the file has no effect. After you move to another App or installation, update `installation_id` in the `code_host_connections` table and restart.
-- **Start without the file and with no connection:** the factory starts and imports nothing, but every GitHub call fails with `no GitHub connection` until a connection exists. With `FACTORY_DEFINITIONS_REPO` set and no fetched folder yet, it refuses to start, because it cannot fetch the definitions.
-
+- **Start without the file and with no connection:** the factory starts and imports nothing, but every GitHub call fails with `no GitHub connection` until a connection exists.
 `scripts/setup.sh doctor` still reports a missing `installation-id`. The owner can now connect a GitHub account from the dashboard instead ("Connecting a GitHub account" below), so a deployment without the file is complete once an account is connected.
 
 1. Create `deploy/.env` (it is gitignored; never commit it):
@@ -268,9 +241,17 @@ Record the date, the staging commit and the result of each item in the pull requ
 
 The owner (the allowed login) registers a repository from the dashboard. In the sidebar, point at the "Factories" heading and click the **+** button at its right (it is always shown on touch screens and when it has keyboard focus). The dialog lists the repositories that the stored Code host connections let the factory see. It reads them from GitHub each time it opens. A repository that is already registered is greyed out and marked "registered". Choosing one registers it: the factory records the repository and its connection in the database, and writes nothing to the repository. If GitHub cannot list the repositories, the dialog shows the error and the rest of the dashboard keeps working.
 
-The sidebar lists each registered repository with the state of its factory folder on its default branch. The folder is the one `FACTORY_DEFINITIONS_PATH` names (`deploy/docker-compose.yml` defaults it to `.prumod-factory`); without it the registry is off and its routes answer 404. With `FACTORY_DEFINITIONS_REPO` set, the registry is ignored: the pinned list runs, and the registry's routes answer 404.
+The sidebar lists each registered repository with the state of its factory folder on its default branch. The folder is the one `FACTORY_DEFINITIONS_PATH` names (`deploy/docker-compose.yml` defaults it to `.prumod-factory`); without it the registry is off and its routes answer 404.
+**The registry poller.** Every `FACTORY_DEFINITIONS_POLL_SECONDS`, and once right after each registration, the factory reads the registrations, oldest first, and fetches and validates each default branch's folder with the same fetcher and checks as a registered repository. A valid folder starts that factory's engine inside the running process, with the token of the connection that holds the repository. No other factory stops or restarts, and no step in progress is interrupted. A repository that shows "no configuration" and then gains a valid folder starts at the next poll, with no click. The dashboard's factory list and the chat's settings follow the factories that run, with no page reload (the sidebar asks every 3 seconds).
 
-**The registry poller.** Every `FACTORY_DEFINITIONS_POLL_SECONDS`, and once right after each registration, the factory reads the registrations, oldest first, and fetches and validates each default branch's folder with the same fetcher and checks as a definitions repo. A valid folder starts that factory's engine inside the running process, with the token of the connection that holds the repository. No other factory stops or restarts, and no step in progress is interrupted. A repository that shows "no configuration" and then gains a valid folder starts at the next poll, with no click. The dashboard's factory list and the chat's settings follow the factories that run, with no page reload (the sidebar asks every 3 seconds).
+A registered repository's factory folder runs code in the factory process, because templates are compiled and run in-process. Whoever can push to the repository's default branch can run that code, so grant push access accordingly.
+
+**Changes to a running factory.** While a registered factory runs, each poll checks its default branch for a new commit:
+
+- **Same commit:** nothing happens. There is no download and no validation.
+- **New commit that validates and loads:** the factory records it, keeps only that folder and the previous one of that repo, and exits with code 75. Docker restarts the container, which runs the new config. Steps in progress are interrupted and run again from the start.
+- **New commit that fails validation or fails to load:** the factory logs `commit <sha> rejected` with the reason, keeps running the old config and does not restart. It does not try that commit again until the factory next starts. Push a fix to apply a new commit.
+- **GitHub error (network, rate limit, auth):** the factory logs a warning, keeps the old config and retries on the next poll.
 
 The factory may start with nothing registered, and with no definition in the image: it then runs only the dashboard, with an empty "Factories" list and the **+** button, and the chat is off until the first factory starts. (Without the registry, an image with no definition still refuses to start.)
 
