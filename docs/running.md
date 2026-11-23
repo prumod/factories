@@ -270,7 +270,10 @@ its `chat session init` lines name each session's tools and MCP server status. T
 **Declarative alternative (Alchemy v2).** `deploy/cloudflare/alchemy.run.ts` creates the tunnel (remotely
 managed ingress), the proxied DNS record, the One-time PIN provider, the `factory operator` policy and the
 Access application for production (`127.0.0.1:8780`) and, if set, staging (`127.0.0.1:8782`). It replaces
-steps 2 to 6 below and the `config.yml` of step 4. Alchemy keeps its state in a Cloudflare Worker
+steps 2 to 6 below and the `config.yml` of step 4. It also creates the routing labels on the target repos
+(`factory:Prumod`, `factory:Cairn`, and their `@staging` forms when staging is set), so the `gh label create`
+commands in "Setup" and "Staging" are not needed; the repos are listed in `routingLabels`, so add a line
+there for a new factory. The GitHub login Alchemy finds (`gh auth`, or `GITHUB_TOKEN`) needs `repo` scope. Alchemy keeps its state in a Cloudflare Worker
 (`Cloudflare.state()`); all of it fits the Cloudflare free plan.
 
 ```sh
