@@ -15,8 +15,11 @@ import type { Server } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { BoardIntake, BoardNotifier, BoardThreadSync, createBoardClient, isBoardRef, type BoardHandle } from "./adapters/board.js";
 import { GitHub, GitHubIntake, type GitHubApi, type Trigger } from "./adapters/github.js";
-import { NullNotifier, SlackNotifier, type Notifier } from "./adapters/notify.js";
+import { CompositeIntake, type IntakeAdapter } from "./adapters/intake.js";
+import { CompositeNotifier, NullNotifier, SlackNotifier, type Notifier } from "./adapters/notify.js";
+import { NullThreadSync } from "./adapters/thread-sync.js";
 import { Ready, serve as serveApi } from "./api.js";
 import * as config from "./config.js";
 import type { Config } from "./config.js";
@@ -120,6 +123,7 @@ export interface Services {
   github(tokens: TokenSource): GitHubApi;
   sandboxes(): SandboxClient;
   notifier(webhookUrl: string): Notifier;
+  board?(): BoardHandle;
   /** The dashboard's settings from the deployment (dashboard.ts), or the names of the missing ones. */
   dashboard(cfgs: Config[]): DashboardSettings | { missing: string[] };
   /**
@@ -143,6 +147,7 @@ export const realServices: Services = {
       toolsVolume: process.env.FACTORY_TOOLS_VOLUME || null,
     }),
   notifier: (url) => new SlackNotifier(url),
+  board: () => createBoardClient(),
   dashboard: (cfgs) => dashboardFromDeployment(cfgs, { env: process.env }),
   chat: (cfgs, dashboard, db) => chatServices(cfgs, dashboard, db),
   api: (db, ready) => serveApi(db, ready),
@@ -173,20 +178,51 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     const gh = svc.github(githubToken);
     const sandboxes = svc.sandboxes();
     const hook = process.env.FACTORY_SLACK_WEBHOOK_URL ?? "";
-    const notifier = hook ? svc.notifier(hook) : new NullNotifier();
+    const boardIntakeChannel = process.env.BOARD_INTAKE_CHANNEL ?? "";
+    const boardNotifyChannel = process.env.BOARD_NOTIFY_CHANNEL ?? "";
+    const boardEscalationChannel = process.env.BOARD_ESCALATION_CHANNEL ?? "";
+    const boardThreadsChannel = process.env.BOARD_THREADS_CHANNEL ?? "";
+    const boardEnabled = Boolean(
+      process.env.BOARD_URL || boardIntakeChannel || boardNotifyChannel || boardEscalationChannel || boardThreadsChannel,
+    );
+    const boardHandle = boardEnabled ? (svc.board ? svc.board() : createBoardClient()) : null;
+
+    const notifiers: Notifier[] = [];
+    if (hook) notifiers.push(svc.notifier(hook));
+    if (boardHandle && (boardNotifyChannel || boardEscalationChannel)) {
+      notifiers.push(
+        new BoardNotifier({
+          board: boardHandle,
+          channel: boardNotifyChannel || boardEscalationChannel,
+          ...(boardEscalationChannel ? { escalationChannel: boardEscalationChannel } : {}),
+        }),
+      );
+    }
+    const notifier: Notifier = notifiers.length === 0 ? new NullNotifier() : notifiers.length === 1 ? notifiers[0]! : new CompositeNotifier(notifiers);
+    const threadSync = boardHandle && boardThreadsChannel ? new BoardThreadSync({ board: boardHandle, channel: boardThreadsChannel }) : new NullThreadSync();
+
     // One engine per factory: each polls its own repo and drives its own runs; they share the
     // database, GitHub App, sandboxes and notifier.
     const engines = cfgs.map((cfg) => {
       const triggers: Trigger[] = cfg.issueTriggers().map((t) => [t.name, t.filter.assignees, t.filter.labels]);
+      const ghIntake = new GitHubIntake(gh, cfg.targetRepo, triggers);
+      const intake: IntakeAdapter =
+        boardHandle && boardIntakeChannel
+          ? new CompositeIntake([
+              { matches: isBoardRef, adapter: new BoardIntake({ board: boardHandle, repo: cfg.targetRepo, channel: boardIntakeChannel, triggers: triggers.map(([n, , l]) => [n, l]) }) },
+              { matches: () => true, adapter: ghIntake },
+            ])
+          : ghIntake;
       const ctx: EngineCtx<StepCtx> = {
         cfg,
         db,
         gh,
         githubToken,
-        intake: new GitHubIntake(gh, cfg.targetRepo, triggers),
+        intake,
         sandboxes,
         redactor: new Redactor(cfg.definitionPath(config.REDACTION_POLICY)),
         notifier,
+        threadSync,
         execute,
       };
       log.info(`factory ${cfg.name} ${cfg.version} for ${cfg.targetRepo} (issue_assigned automations: ${triggers.map(([n, , l]) => `${n} labels [${l.join(", ")}]`).join(", ")})`);
