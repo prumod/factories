@@ -22,7 +22,9 @@ import { parse } from "yaml";
  *   FACTORY_OPERATOR_EMAIL the one email Access lets in
  *   FACTORY_HOSTNAME       production dashboard hostname, for example factory.example.com
  *   FACTORY_STAGING_HOSTNAME  optional staging hostname
- *   FACTORY_DNS_CUTOVER    ids (Prod, Staging) whose DNS record this deploy points at the tunnel; default none
+ *   FACTORY_DNS_HOLD       ids (Prod, Staging) whose DNS record this deploy leaves alone, only while migrating
+ *                          a hostname from another tunnel; default none. Never hold a record the stack manages:
+ *                          a record the stack stops declaring is deleted.
  */
 /**
  * Each factory's routing labels, read from the definitions (the only place that names an organization:
@@ -107,12 +109,13 @@ export default Alchemy.Stack(
       ],
     });
 
-    // DNS points a hostname at a tunnel, so it is the switch that moves traffic. A hostname that
-    // already has a record (the cutover) is moved only when listed in FACTORY_DNS_CUTOVER, for example
-    // "Staging" first and then "Staging,Prod", after the new tunnel's connector is running. Deploy with
+    // DNS points a hostname at a tunnel, so it is the switch that moves traffic, and a record the stack
+    // stops declaring is deleted. So every dashboard's record is always declared. To migrate a hostname
+    // that already has a record on another tunnel, hold it back first with FACTORY_DNS_HOLD (for example
+    // "Prod,Staging"), run the new tunnel's connector, then release one id at a time. Deploy with
     // `--adopt` to take over a record that already exists.
-    const cutover = (yield* Config.String("FACTORY_DNS_CUTOVER").pipe(Config.withDefault(""))).split(",");
-    for (const d of dashboards.filter((d) => cutover.includes(d.id))) {
+    const hold = (yield* Config.String("FACTORY_DNS_HOLD").pipe(Config.withDefault(""))).split(",");
+    for (const d of dashboards.filter((d) => !hold.includes(d.id))) {
       yield* Cloudflare.DNS.Record(`${d.id}Dns`, {
         zoneId: zone.zoneId,
         name: d.host,
