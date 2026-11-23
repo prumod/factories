@@ -479,15 +479,16 @@ function dirNames(base: string): string[] {
   return isDir(base) ? readdirSync(base) : [];
 }
 
-/** The definition directories under `dir`: its subdirectories that hold factory.yaml, by name. */
+/** The definition directories under `dir`: `dir` itself when it holds factory.yaml, else its subdirectories that do, by name. */
 export function definitionDirs(dir: string = DEFINITIONS_DIR): string[] {
+  if (isFile(join(dir, "factory.yaml"))) return [dir];
   return globStar(dir, dirNames(dir), (n) => isFile(join(dir, n, "factory.yaml")));
 }
 
 /** Load every definition under `dir` (default FACTORY_DEFINITIONS_DIR). Factory names must be unique. */
 export function loadAll(dir: string = DEFINITIONS_DIR, coreDir: string = HOME, definitionsSha: string | null = null): Config[] {
   const dirs = definitionDirs(dir);
-  if (dirs.length === 0) throw new Error(`no factory definition (a subdirectory with factory.yaml) in ${dir}`);
+  if (dirs.length === 0) throw new Error(`no factory definition (factory.yaml in it, or in a subdirectory) in ${dir}`);
   const cfgs = dirs.map((d) => load(d, coreDir, definitionsSha));
   const seen = new Map<string, string>();
   for (const c of cfgs) {

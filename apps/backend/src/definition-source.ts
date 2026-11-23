@@ -19,7 +19,7 @@ export interface DefinitionSource {
   /** `owner/name`. */
   repo: string;
   branch: string;
-  /** A subfolder of the repo that holds the definitions (one subdirectory per factory); "" for the repo root. */
+  /** A subfolder of the repo that holds the definitions (one factory when it holds factory.yaml itself, else one subdirectory per factory); "" for the repo root. */
   path: string;
   pollSeconds: number;
   /** The data volume: fetched folders live under `<dataDir>/definitions/`. */
