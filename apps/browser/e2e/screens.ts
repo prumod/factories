@@ -7,7 +7,7 @@ import { expect, type Browser, type Page } from "@playwright/test";
 import { prUrl, type Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
 import { Transcript } from "./transcripts";
-import { ALLOWED, BASE_URL, OTHER } from "./world";
+import { ALLOWED, OTHER, workerBaseUrl } from "./world";
 
 const MIN = 60_000;
 /** Fixed, so a screenshot taken twice shows the same times. */
@@ -262,7 +262,7 @@ export const signedOutScreens: { name: string; open: (browser: Browser) => Promi
   {
     name: "signed-out",
     open: async (browser) => {
-      const page = await (await browser.newContext({ baseURL: BASE_URL })).newPage();
+      const page = await (await browser.newContext({ baseURL: workerBaseUrl() })).newPage();
       await page.goto("/signed-out");
       await heading(page, "Signed out");
       return page;
@@ -271,7 +271,7 @@ export const signedOutScreens: { name: string; open: (browser: Browser) => Promi
   {
     name: "not-allowed",
     open: async (browser) => {
-      const page = await (await browser.newContext({ baseURL: BASE_URL })).newPage();
+      const page = await (await browser.newContext({ baseURL: workerBaseUrl() })).newPage();
       await page.goto("/runs");
       await signInOnGitHub(page, OTHER.login);
       await heading(page, "Not allowed");

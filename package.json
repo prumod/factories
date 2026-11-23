@@ -27,7 +27,7 @@
     "server": "docker compose -f deploy/docker-compose.yml up -d --build --wait",
     "prepare": "lefthook install --reset-hooks-path || true",
     "e2e": "bun run build && bun run e2e:run",
-    "e2e:run": "apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e:sharded",
+    "e2e:run": "apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e",
     "e2e:live": "bun run build && apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e:live"
   }
 }

@@ -8,11 +8,12 @@ import { expect, test, type Page } from "@playwright/test";
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { measureFocus, measureStatic, type Finding } from "./contrast-page";
 import { seedFixture, signIn, signedInScreens, signedOutScreens, type Fixture } from "./screens";
-import { BASE_URL, DATA_DIR, FACTORY_NAME } from "./world";
+import { FACTORY_NAME, workerBaseUrl, workerDatabaseUrl, workerDataDir } from "./world";
 
 test.use({ timezoneId: "UTC", locale: "en-US" });
 
-const seed = new Seed({ dataDir: DATA_DIR, factory: FACTORY_NAME });
+test.use({ baseURL: workerBaseUrl() });
+const seed = new Seed({ databaseUrl: workerDatabaseUrl(), dataDir: workerDataDir(), factory: FACTORY_NAME });
 test.afterAll(() => seed.close());
 
 /** A row of each kind that lights up under the pointer. */
@@ -65,7 +66,7 @@ test.describe("signed in", () => {
   let page: Page;
   test.beforeAll(async ({ browser }) => {
     fixture = await seedFixture(seed);
-    page = await (await browser.newContext({ timezoneId: "UTC", locale: "en-US", baseURL: BASE_URL })).newPage();
+    page = await (await browser.newContext({ timezoneId: "UTC", locale: "en-US", baseURL: workerBaseUrl() })).newPage();
     await signIn(page);
   });
   test.afterAll(() => page.context().close());
