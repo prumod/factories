@@ -247,6 +247,14 @@ export function signedInScreens({ runId }: Fixture): Screen[] {
         await expect(page.getByRole("region", { name: "Sign-in" })).toBeVisible();
       },
     },
+    {
+      name: "access",
+      open: async (page) => {
+        await page.goto("/access");
+        await heading(page, "Access");
+        await expect(page.getByRole("region", { name: "Pending" })).toBeVisible();
+      },
+    },
   ];
 }
 
@@ -269,11 +277,20 @@ export const signedOutScreens: { name: string; open: (browser: Browser) => Promi
     },
   },
   {
-    name: "not-allowed",
+    name: "awaiting-approval",
     open: async (browser) => {
       const page = await (await browser.newContext({ baseURL: workerBaseUrl() })).newPage();
       await page.goto("/runs");
       await signInOnGitHub(page, OTHER.login);
+      await heading(page, "Awaiting approval");
+      return page;
+    },
+  },
+  {
+    name: "not-allowed",
+    open: async (browser) => {
+      const page = await (await browser.newContext({ baseURL: workerBaseUrl() })).newPage();
+      await page.goto("/not-allowed");
       await heading(page, "Not allowed");
       return page;
     },

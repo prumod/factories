@@ -7,7 +7,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { STATE_AGENT, type AgentProvider } from "../../src/config.js";
-import { j, PgDb, type CitedLine, type CodeHostConnection, type ConnectionDraft, type Registration } from "../../src/db.js";
+import { j, PgDb, type AccessRequestRow, type CitedLine, type CodeHostConnection, type ConnectionDraft, type Registration } from "../../src/db.js";
 import type { AttachmentKind, Grade, Phase } from "../../src/schedule.js";
 import type { StakeCheck } from "../../src/stakes.js";
 import { recordPullRequest, recordPush } from "../../src/workspace-effects.js";
@@ -272,6 +272,16 @@ export class Seed {
   /** Unregister every repository, as the owner (by hand in the database, for now) would. */
   async clearRegistrations(): Promise<void> {
     await this.db.q("DELETE FROM registrations");
+  }
+
+  /** Every dashboard access request, oldest first. */
+  accessRequests(): Promise<AccessRequestRow[]> {
+    return this.db.accessRequests();
+  }
+
+  /** Remove every access request, as in a fresh deployment. */
+  async clearAccessRequests(): Promise<void> {
+    await this.db.q("DELETE FROM access_requests");
   }
 
   async close(): Promise<void> {

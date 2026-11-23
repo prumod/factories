@@ -21,17 +21,32 @@ test.describe("registering a repository", () => {
   });
   test.beforeEach(async () => {
     await deployment.seed.clearRegistrations();
+    await deployment.seed.clearAccessRequests();
     deployment.setGitHub({ installations: { [INSTALLATION_ID]: ["acme/api", "acme/web"] } });
   });
 
-  test("another signed-in login gets 401 from the registration and repository-list endpoints, and nothing is registered", async ({ page }) => {
+  test("an unapproved login gets 401 and a signed-in member gets 403 from the registration and repository-list endpoints, and nothing is registered", async ({ browser, page }) => {
     await page.goto(`${deployment.url}/runs`);
     await signInOnGitHub(page, OTHER.login);
-    await expect(page).toHaveURL(/\/not-allowed$/);
+    await expect(page).toHaveURL(/\/awaiting-approval$/);
 
     const origin = { Origin: deployment.url };
     expect((await page.request.get(`${deployment.url}${API}/repositories`)).status()).toBe(401);
     expect((await page.request.post(`${deployment.url}${API}/repositories`, { data: { repo: "acme/api" }, headers: origin })).status()).toBe(401);
+
+    // Owner approves OTHER, who then signs in as a member and gets 403.
+    const owner = await (await browser.newContext()).newPage();
+    await owner.goto(`${deployment.url}/access`);
+    await signInOnGitHub(owner, ALLOWED.login);
+    await owner.getByRole("listitem").filter({ hasText: OTHER.login }).getByRole("button", { name: "Approve" }).click();
+    await expect(owner.getByRole("region", { name: "Approved" })).toContainText(OTHER.login);
+    await owner.context().close();
+
+    await page.goto(`${deployment.url}/runs`);
+    await signInOnGitHub(page, OTHER.login);
+    await expect(page).toHaveURL(/\/runs$/);
+    expect((await page.request.get(`${deployment.url}${API}/repositories`)).status()).toBe(403);
+    expect((await page.request.post(`${deployment.url}${API}/repositories`, { data: { repo: "acme/api" }, headers: origin })).status()).toBe(403);
     expect(await deployment.seed.registrations()).toEqual([]);
   });
 

@@ -6,7 +6,7 @@
 import type { CurrentUser, RegisteredRepository } from "@factory/api";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Blocks, Inbox, KeyRound, LogOut, SquarePen, Zap, type LucideIcon } from "lucide-react";
+import { Blocks, Inbox, KeyRound, LogOut, SquarePen, Users, Zap, type LucideIcon } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@ui-sdk/react/avatar";
 import { Button } from "@ui-sdk/react/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
@@ -23,12 +23,15 @@ interface Item {
   /** Workspace screens have one; the factory's screens do not (as in Warp). */
   icon?: LucideIcon;
   /** The route of a built screen. Items without one are shown greyed out and are not links. */
-  to?: "/chat" | "/runs" | FactoryScreen;
+  to?: "/access" | "/chat" | "/runs" | FactoryScreen;
+  /** Shown only to the deployment owner. */
+  ownerOnly?: boolean;
 }
 
 const WORKSPACE: Item[] = [
   { label: "New Chat", icon: SquarePen, to: "/chat" },
   { label: "Inbox", icon: Inbox },
+  { label: "Access", icon: Users, to: "/access", ownerOnly: true },
   { label: "Runs", icon: Zap, to: "/runs" },
   { label: "MCPs", icon: Blocks },
   { label: "Secrets", icon: KeyRound },
@@ -107,17 +110,18 @@ function Registration({ repo, status, reason }: RegisteredRepository) {
 export function Sidebar({ factories, user }: { factories: string[]; user: CurrentUser }) {
   const { data } = useQuery({ queryKey: ["factories"], queryFn: api.factories });
   const registrations = data?.registrations ?? [];
+  const owner = user.role === "owner";
   return (
     <aside className="flex h-dvh w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
       <nav aria-label="Dashboard" className="flex-1 overflow-y-auto px-2 pt-4 pb-2">
         <ul className="space-y-0.5">
-          {WORKSPACE.map((i) => (
+          {WORKSPACE.filter((i) => !i.ownerOnly || owner).map((i) => (
             <NavItem key={i.label} item={i} />
           ))}
         </ul>
         <div className="group/heading mt-6 mb-1 flex items-center px-2">
           <p className="text-xs font-medium text-sidebar-muted-foreground">{factories.length === 1 ? "Factory" : "Factories"}</p>
-          <AddFactoryDialog />
+          {owner && <AddFactoryDialog />}
         </div>
         {factories.map((factory) => (
           <Collapsible key={factory} defaultOpen>
