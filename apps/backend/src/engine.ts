@@ -28,7 +28,7 @@ type Dict = Record<string, any>;
 export const STEP_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE", "OPEN_PR"];
 export const AGENT_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE"];
 export const WAIT_STATES: readonly string[] = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
-export const TERMINAL: readonly string[] = ["REJECTED", "ESCALATED"];
+export const TERMINAL: readonly string[] = ["REJECTED", "ESCALATED", "CANCELLED"];
 /** States a run can be paused from via Stop (OPEN_PR also requires pr.done !== true). */
 export const STOPPABLE_STATES: readonly string[] = ["RECEIVED", ...STEP_STATES, ...WAIT_STATES];
 /** States a run can be resumed from via Continue. */
@@ -125,7 +125,7 @@ function digest(text: string): string {
 }
 
 /** The operator actions an engine offers (the dashboard and its chat call them). */
-export type RunActions = Pick<Engine, "answerRun" | "approveRun" | "requestChangesRun" | "retryRun" | "stopRun" | "continueRun">;
+export type RunActions = Pick<Engine, "answerRun" | "approveRun" | "requestChangesRun" | "retryRun" | "stopRun" | "continueRun" | "cancelRun" | "restartRun">;
 
 /**
  * The operator actions of every factory's engine: each goes to the engine of the run's factory, which
@@ -146,6 +146,8 @@ export function routeRunActions<C extends Ctx>(engines: readonly Engine<C>[]): R
     retryRun: async (runId, note) => (await engineOf(runId)).retryRun(runId, note),
     stopRun: async (runId, stateSeq) => (await engineOf(runId)).stopRun(runId, stateSeq),
     continueRun: async (runId, stateSeq) => (await engineOf(runId)).continueRun(runId, stateSeq),
+    cancelRun: async (runId, stateSeq) => (await engineOf(runId)).cancelRun(runId, stateSeq),
+    restartRun: async (runId, stateSeq) => (await engineOf(runId)).restartRun(runId, stateSeq),
   };
 }
 
@@ -260,17 +262,26 @@ export class Engine<C extends Ctx = Ctx> {
 
   /**
    * A RECEIVED run of this factory for the ticket. `after` is the issue's latest run as the caller
-   * saw it; null when another run for the issue came first.
+   * saw it (or undefined to insert unconditionally); null when another run for the issue came first.
    */
-  private async startRun(t: Ticket, automation: string, after: string | null): Promise<Run | null> {
-    if (!(this.validateTicket(t) as boolean)) {
-      throw new Error(`ticket ${t.ref} does not match ticket.schema.json: ${JSON.stringify(this.validateTicket.errors)}`);
-    }
-    const d = now().toISOString();
-    const runId = `run-${d.slice(0, 4)}${d.slice(5, 7)}${d.slice(8, 10)}-${randomBytes(3).toString("hex")}`;
+  private async startRun(t: Ticket, automation: string, after?: string | null): Promise<Run | null> {
+    this.assertTicket(t);
+    const runId = this.newRunId();
     const run = await this.db.createRun(runId, this.ctx.cfg.name, t, this.ctx.cfg.version, automation, after);
     if (run) log.info(`new run ${runId} for ${t.ref}`);
     return run;
+  }
+
+  private assertTicket(t: Ticket): void {
+    if (!(this.validateTicket(t) as boolean)) {
+      throw new Error(`ticket ${t.ref} does not match ticket.schema.json: ${JSON.stringify(this.validateTicket.errors)}`);
+    }
+  }
+
+  /** A new run id: `run-` then the UTC start date (YYYYMMDD) then six random hex digits. */
+  private newRunId(): string {
+    const d = now().toISOString();
+    return `run-${d.slice(0, 4)}${d.slice(5, 7)}${d.slice(8, 10)}-${randomBytes(3).toString("hex")}`;
   }
 
   async checkWaiting(run: Run): Promise<void> {
@@ -465,6 +476,68 @@ export class Engine<C extends Ctx = Ctx> {
     }
     const resumed = await this.moveForOperator(run, "continue", run.resume_state, "resumed by operator", null, { resume_state: null });
     return { run: resumed };
+  }
+
+  /** Whether a run is already permanently ended (CANCELLED, REJECTED, or DONE) and cannot be cancelled. */
+  private isPermanentTerminal(run: Pick<Run, "state" | "pr">): boolean {
+    return run.state === "CANCELLED" || run.state === "REJECTED" || (run.state === "OPEN_PR" && !!run.pr?.done);
+  }
+
+  /**
+   * Permanently cancel any non-terminal run (including STOPPED and ESCALATED). Tears down any active
+   * sandbox, marks running/pending steps as interrupted, moves the run to CANCELLED, and makes zero
+   * Code host mutations.
+   */
+  async cancelRun(runId: string, stateSeq?: number): Promise<RunActionOutcome> {
+    const run = await this.loadRun(runId);
+    if (this.isPermanentTerminal(run)) {
+      const label = run.state === "OPEN_PR" && run.pr?.done ? "DONE" : run.state;
+      throw new RunActionError("wrong_state", `cannot cancel run ${runId}: it is already ${label}`);
+    }
+    if (stateSeq !== undefined && run.state_seq !== stateSeq) {
+      throw new RunActionError("wrong_state", `cannot cancel run ${runId}: it changed state since you saw it; refresh and try again`);
+    }
+    const cancelled = await this.moveForOperator(run, "cancel", "CANCELLED", "cancelled by operator", null, { resume_state: null });
+    await this.killCurrentSandbox(run);
+    return { run: cancelled };
+  }
+
+  /**
+   * Restart any run from scratch. If the run is not permanently terminal, cancels it and inserts its replacement
+   * in one transaction, so the old run is never cancelled without a replacement, then stops its active sandbox.
+   * The replacement starts at TRIAGE from the stored ticket snapshot, without checking Code host triggers or open
+   * PRs, and with zero Code host mutations. A ticket that cannot start a run refuses the restart before anything is cancelled.
+   */
+  async restartRun(runId: string, stateSeq?: number): Promise<RunActionOutcome> {
+    const run = await this.loadRun(runId);
+    if (stateSeq !== undefined && run.state_seq !== stateSeq) {
+      throw new RunActionError("wrong_state", `cannot restart run ${runId}: it changed state since you saw it; refresh and try again`);
+    }
+    const ticket = run.ticket as Ticket;
+    const automation = run.automation ?? "";
+    this.assertTicket(ticket);
+    let fresh: Run | null;
+    if (this.isPermanentTerminal(run)) {
+      fresh = await this.startRun(ticket, automation, run.id);
+      if (!fresh) throw new RunActionError("wrong_state", `cannot restart run ${runId}: a newer run for ${ticket.ref} exists`);
+    } else {
+      fresh = await this.db.replaceRun(run.id, run.state_seq, "cancelled by operator (restarted)", { resume_state: null }, {
+        runId: this.newRunId(),
+        factory: this.ctx.cfg.name,
+        ticket,
+        version: this.ctx.cfg.version,
+        automation,
+      });
+      if (!fresh) throw new RunActionError("wrong_state", `cannot restart run ${runId}: it changed state while the action ran`);
+      await this.killCurrentSandbox(run);
+    }
+    try {
+      await this.move(fresh, "TRIAGE", "restarted by operator");
+    } catch (e) {
+      // The scheduler may pick up the fresh RECEIVED run on its own tick first. The run has then left RECEIVED, which is what the restart wants.
+      if (!(e instanceof RunChangedError)) throw e;
+    }
+    return { run: await this.loadRun(fresh.id) };
   }
 
   // ---- transitions ----

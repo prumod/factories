@@ -30,6 +30,7 @@ export const TRANSCRIPT_LIMIT_BYTES = 16 * 1024 * 1024;
 /** The group of states a run's state belongs to, in the words the Runs list shows. */
 export function stateClass(run: Pick<Run, "state" | "pr">): RunStateClass {
   if (run.state === "STOPPED") return "stopped";
+  if (run.state === "CANCELLED") return "cancelled";
   const phase = runPhase(run);
   if (phase === "waiting") return "waiting";
   if (phase !== "done") return "running";

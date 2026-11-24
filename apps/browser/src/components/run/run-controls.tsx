@@ -1,27 +1,37 @@
 import type { RunDetail } from "@factory/api";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";
-import { Pause, Play } from "lucide-react";
+import { Ban, Pause, Play, RotateCcw } from "lucide-react";
 
-import { continueRun, stopRun, type RunActionResponse } from "@/lib/api";
+import { cancelRun, continueRun, restartRun, stopRun, type RunActionResponse } from "@/lib/api";
 import { invalidateAfterRunAction } from "@/lib/run-action-cache";
 
-type LifecycleAction = "stop" | "continue";
+type LifecycleAction = "stop" | "continue" | "cancel" | "restart";
 
 export function useRunLifecycleControls(run: RunDetail) {
   const queryClient = useQueryClient();
-  const canStop =
-    !["STOPPED", "ESCALATED", "CANCELLED", "REJECTED"].includes(run.state) &&
-    !(run.state === "OPEN_PR" && run.stateClass === "succeeded");
+  const navigate = useNavigate();
+  const isDone = run.state === "OPEN_PR" && run.stateClass === "succeeded";
+  const canStop = !["STOPPED", "ESCALATED", "CANCELLED", "REJECTED"].includes(run.state) && !isDone;
   const canContinue = run.state === "STOPPED" || run.state === "ESCALATED";
+  const canCancel = !["CANCELLED", "REJECTED"].includes(run.state) && !isDone;
+  const canRestart = true;
 
   const mutation = useMutation<RunActionResponse, Error, LifecycleAction>({
-    mutationFn: (action) =>
-      action === "stop"
-        ? stopRun(run.id, { stateSeq: run.stateSeq })
-        : continueRun(run.id, { stateSeq: run.stateSeq }),
-    onSuccess: async () => {
+    mutationFn: (action) => {
+      const body = { stateSeq: run.stateSeq };
+      if (action === "stop") return stopRun(run.id, body);
+      if (action === "continue") return continueRun(run.id, body);
+      if (action === "cancel") return cancelRun(run.id, body);
+      return restartRun(run.id, body);
+    },
+    onSuccess: async (data, action) => {
       await invalidateAfterRunAction(queryClient, run.id);
+      if (action === "restart" && data.ok) {
+        await invalidateAfterRunAction(queryClient, data.result.run.id);
+        await navigate({ to: "/runs/$runId", params: { runId: data.result.run.id } });
+      }
     },
   });
 
@@ -34,6 +44,8 @@ export function useRunLifecycleControls(run: RunDetail) {
   return {
     canStop,
     canContinue,
+    canCancel,
+    canRestart,
     isPending: mutation.isPending,
     pendingAction: mutation.isPending ? mutation.variables : null,
     feedback,
@@ -44,12 +56,16 @@ export function useRunLifecycleControls(run: RunDetail) {
 export function RunLifecycleButtons({
   canStop,
   canContinue,
+  canCancel,
+  canRestart,
   isPending,
   pendingAction,
   onTrigger,
 }: {
   canStop: boolean;
   canContinue: boolean;
+  canCancel: boolean;
+  canRestart: boolean;
   isPending: boolean;
   pendingAction: LifecycleAction | null;
   onTrigger: (action: LifecycleAction) => void;
@@ -75,6 +91,26 @@ export function RunLifecycleButtons({
       >
         <Play aria-hidden className="size-3.5" />
         Continue
+      </Button>
+      <Button
+        data-variant="outline"
+        disabled={!canCancel || isPending}
+        aria-busy={pendingAction === "cancel"}
+        onClick={() => onTrigger("cancel")}
+        className="h-8 gap-1.5 px-3"
+      >
+        <Ban aria-hidden className="size-3.5" />
+        Cancel
+      </Button>
+      <Button
+        data-variant="outline"
+        disabled={!canRestart || isPending}
+        aria-busy={pendingAction === "restart"}
+        onClick={() => onTrigger("restart")}
+        className="h-8 gap-1.5 px-3"
+      >
+        <RotateCcw aria-hidden className="size-3.5" />
+        Restart
       </Button>
     </div>
   );

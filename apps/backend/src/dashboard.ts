@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, ConnectStarted, ContinueRunRequest, CurrentUser, DeletedStakeHistory, FactoryList, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, StopRunRequest, TryTranscript } from "@factory/api";
+import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DeletedStakeHistory, FactoryList, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RestartRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, StopRunRequest, TryTranscript } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -698,10 +698,12 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   for (const [action, invoke] of [
     ["stop", (id: string, stateSeq?: number) => actions.stopRun(id, stateSeq)],
     ["continue", (id: string, stateSeq?: number) => actions.continueRun(id, stateSeq)],
+    ["cancel", (id: string, stateSeq?: number) => actions.cancelRun(id, stateSeq)],
+    ["restart", (id: string, stateSeq?: number) => actions.restartRun(id, stateSeq)],
   ] as const) {
     app.post(`${DASHBOARD_API}/runs/:id/${action}`, async (c) => {
       if (!(await session(c))) return unauthorized(c);
-      const body = (await jsonBody(c, {})) as Partial<StopRunRequest & ContinueRunRequest> | null;
+      const body = (await jsonBody(c, {})) as Partial<StopRunRequest & ContinueRunRequest & CancelRunRequest & RestartRunRequest> | null;
       const stateSeq = body?.stateSeq;
       if (!body || (stateSeq !== undefined && !isGate(stateSeq))) {
         return badRequest(c, 'the body must be {"stateSeq"?: number}');

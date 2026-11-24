@@ -1,6 +1,6 @@
 /** A run's state as a badge: an icon, a colour and a label per class of state, so no two classes look alike. */
 import type { RunStateClass } from "@factory/api";
-import { CheckCircle2, Hourglass, LoaderCircle, OctagonAlert, PauseCircle, XCircle, type LucideIcon } from "lucide-react";
+import { Ban, CheckCircle2, Hourglass, LoaderCircle, OctagonAlert, PauseCircle, XCircle, type LucideIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
@@ -11,6 +11,7 @@ export const RUN_STATE_CLASSES: Record<RunStateClass, { label: string; icon: Luc
   succeeded: { label: "Succeeded", icon: CheckCircle2, tone: "text-emerald-400 bg-emerald-400/10" },
   rejected: { label: "Rejected", icon: XCircle, tone: "text-zinc-400 bg-zinc-400/10" },
   escalated: { label: "Escalated", icon: OctagonAlert, tone: "text-red-400 bg-red-400/10" },
+  cancelled: { label: "Cancelled", icon: Ban, tone: "text-zinc-400 bg-zinc-500/15" },
 };
 
 export function RunStateBadge({ stateClass, state }: { stateClass: RunStateClass; state: string }) {

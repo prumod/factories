@@ -595,3 +595,114 @@ test("clicking Stop after a concurrent state move surfaces inline conflict feedb
   await expect(header.getByRole("alert")).toContainText("changed state");
   await expect(header).toContainText("PLAN");
 });
+
+test("Cancel permanently cancels an active run, renders CANCELLED badge and reason, and disables Cancel while keeping Restart enabled", async ({ page }) => {
+  const start = ago(10 * MIN);
+  const id = await seed.add({
+    number: 220,
+    title: "Cancel active run",
+    startedAt: start,
+    history: [
+      { state: "TRIAGE", at: after(start, 1 * MIN), reason: "labelled issue" },
+      { state: "IMPLEMENT", at: after(start, 3 * MIN), reason: "plan ready", attempt: 1 },
+    ],
+  });
+
+  await openFromRunsList(page, "Cancel active run", id);
+
+  const header = summary(page);
+  const cancelBtn = header.getByRole("button", { name: "Cancel", exact: true });
+  const restartBtn = header.getByRole("button", { name: "Restart", exact: true });
+  await expect(cancelBtn).toBeEnabled();
+  await expect(restartBtn).toBeEnabled();
+
+  await cancelBtn.click();
+
+  await expect(header).toContainText("Cancelled");
+  await expect(header).toContainText("CANCELLED");
+  await expect(header.locator('[data-state-class="cancelled"]')).toBeVisible();
+  await expect(header).toContainText("cancelled by operator");
+  await expect(header.getByRole("button", { name: "Stop", exact: true })).toBeDisabled();
+  await expect(header.getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
+  await expect(cancelBtn).toBeDisabled();
+  await expect(restartBtn).toBeEnabled();
+  expect(await seed.issueComments(220)).toEqual([]);
+});
+
+test("Restart navigates to a new TRIAGE run from an active or terminal run, and Cancel is disabled on CANCELLED, REJECTED, and DONE runs", async ({ page }) => {
+  const start = ago(20 * MIN);
+  const activeId = await seed.add({
+    number: 221,
+    title: "Restart active run",
+    startedAt: start,
+    history: [
+      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "PLAN", at: after(start, 4 * MIN) },
+    ],
+  });
+  const rejectedId = await seed.add({
+    number: 222,
+    title: "Restart rejected run",
+    startedAt: start,
+    history: [
+      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "REJECTED", at: after(start, 2 * MIN), reason: "out of scope" },
+    ],
+  });
+  const doneId = await seed.add({
+    number: 223,
+    title: "Restart done run",
+    startedAt: start,
+    prUrl: prUrl(223),
+    done: true,
+    history: [
+      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "OPEN_PR", at: after(start, 5 * MIN) },
+    ],
+  });
+
+  await openFromRunsList(page, "Restart active run", activeId);
+  await summary(page).getByRole("button", { name: "Restart", exact: true }).click();
+  await page.waitForURL((url) => url.pathname.startsWith("/runs/") && !url.pathname.endsWith(`/${activeId}`));
+  await expect(summary(page)).toContainText("TRIAGE");
+  await expect(summary(page)).toContainText("Restart active run");
+  expect(await seed.issueComments(221)).toEqual([]);
+
+  // The original active run is now CANCELLED with Cancel disabled and Restart enabled.
+  await page.goto(`/runs/${activeId}`);
+  await expect(summary(page).locator('[data-state-class="cancelled"]')).toBeVisible();
+  await expect(summary(page).getByRole("button", { name: "Cancel", exact: true })).toBeDisabled();
+  await expect(summary(page).getByRole("button", { name: "Restart", exact: true })).toBeEnabled();
+
+  for (const id of [rejectedId, doneId]) {
+    await page.goto(`/runs/${id}`);
+    await expect(summary(page).getByRole("button", { name: "Cancel", exact: true })).toBeDisabled();
+    await expect(summary(page).getByRole("button", { name: "Restart", exact: true })).toBeEnabled();
+  }
+
+  // Restarting a DONE run also navigates to a fresh TRIAGE run.
+  await summary(page).getByRole("button", { name: "Restart", exact: true }).click();
+  await page.waitForURL((url) => url.pathname.startsWith("/runs/") && !url.pathname.endsWith(`/${doneId}`));
+  await expect(summary(page)).toContainText("TRIAGE");
+  await expect(summary(page)).toContainText("Restart done run");
+});
+
+test("clicking Cancel after a concurrent state move surfaces inline conflict feedback and refreshes", async ({ page }) => {
+  const start = ago(15 * MIN);
+  const id = await seed.add({
+    number: 224,
+    title: "Conflict on cancel",
+    startedAt: start,
+    history: [{ state: "TRIAGE", at: after(start, 1 * MIN) }],
+  });
+
+  await openFromRunsList(page, "Conflict on cancel", id);
+  const header = summary(page);
+  await expect(header).toContainText("TRIAGE");
+
+  await seed.move(id, "PLAN", "triage accepted");
+  await header.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  await expect(header.getByRole("alert")).toContainText("changed state");
+  await expect(header).toContainText("PLAN");
+});

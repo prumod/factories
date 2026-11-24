@@ -155,13 +155,20 @@ test.describe("dashboard access approval", () => {
     const runResp = await pendingPage.request.get(`${deployment.url}${API}/runs/${runId}`);
     expect((await runResp.json()).state).toBe("IMPLEMENT");
 
-    // Member can Stop and Continue the run on /runs/:runId.
+    // Member can Stop, Continue, Cancel and Restart the run on /runs/:runId.
     await pendingPage.goto(`${deployment.url}/runs/${runId}`);
     const runHeader = pendingPage.getByRole("region", { name: "Run summary" });
     await runHeader.getByRole("button", { name: "Stop", exact: true }).click();
     await expect(runHeader).toContainText("STOPPED");
     await runHeader.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(runHeader).toContainText("IMPLEMENT");
+    await runHeader.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(runHeader).toContainText("CANCELLED");
+    await expect(runHeader.getByRole("button", { name: "Cancel", exact: true })).toBeDisabled();
+    await runHeader.getByRole("button", { name: "Restart", exact: true }).click();
+    await pendingPage.waitForURL((url) => url.pathname.startsWith("/runs/") && !url.pathname.endsWith(`/${runId}`));
+    await expect(runHeader).toContainText("TRIAGE");
+    await expect(runHeader).toContainText("Member approves plan");
 
     // Member gets 403 on registering a repository, connecting GitHub, and listing/approving/denying access requests.
     const origin = { Origin: deployment.url };

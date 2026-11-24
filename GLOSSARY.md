@@ -89,3 +89,11 @@ _Avoid_: Pause, halt, kill
 **Continue**:
 An Owner or Member action on a `STOPPED` or `ESCALATED` run that resumes execution from its recorded resume state (clearing that target on transition) so the scheduler drives that step on the next tick. It makes no Code host issue or pull request mutations.
 _Avoid_: Resume, unpause, retry (for resuming a stopped or escalated run)
+
+**Cancel**:
+An Owner or Member action on any non-terminal run (including `STOPPED` and `ESCALATED`) that stops any active sandbox, marks running or pending steps as interrupted, and moves the run into the permanent terminal `CANCELLED` state. A cancelled run is excluded from open runs and cannot be resumed with Continue. It makes no Code host issue or pull request mutations.
+_Avoid_: Abort, terminate, kill
+
+**Restart**:
+An Owner or Member action on any run (regardless of state, Code host triggers, or open pull requests) that cancels the current run if it is non-terminal and creates a new run for the same issue from `TRIAGE` using the stored ticket snapshot. It makes no Code host issue or pull request mutations. Restart retires the old Retry concept.
+_Avoid_: Retry (retired in favor of Restart), rerun (for starting a new run from scratch)
