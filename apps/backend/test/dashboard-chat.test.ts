@@ -160,6 +160,8 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
     retryRun: (id, note) => reply("retry", id, note),
     stopRun: (id, stateSeq) => reply("stop", id, stateSeq),
     continueRun: (id, stateSeq) => reply("continue", id, stateSeq),
+    cancelRun: (id, stateSeq) => reply("cancel", id, stateSeq),
+    restartRun: (id, stateSeq) => reply("restart", id, stateSeq),
   };
   const access = new MemDb();
   const db = {
@@ -550,5 +552,69 @@ describe("Stop and Continue HTTP routes", () => {
     engineReply = new RunActionError("wrong_state", "cannot stop run run-1: it changed state");
     expect((await post("/api/dashboard/runs/run-1/stop", { stateSeq: 1 }, ada)).status).toBe(409);
     expect((await post("/api/dashboard/runs/run-1/continue", { stateSeq: 1 }, ada)).status).toBe(409);
+  });
+});
+
+describe("Cancel and Restart HTTP routes", () => {
+  test("owner and approved member can cancel and restart a run; unauthenticated and pending users are rejected", async () => {
+    // result verification
+    const ada = await signIn("ada");
+
+    // Unauthenticated -> 401
+    expect((await post("/api/dashboard/runs/run-1/cancel", {})).status).toBe(401);
+    expect((await post("/api/dashboard/runs/run-1/restart", {})).status).toBe(401);
+
+    // Pending access request user (carol) -> 401
+    const startCarol = await fetch(`${base}/auth/signin?next=/`, { redirect: "manual" });
+    const signinCarol = startCarol.headers.getSetCookie()[0]!.split(";")[0]!;
+    const authCarol = new URL(startCarol.headers.get("location")!);
+    const grantCarol = new URL(`${github.url}/login/oauth/authorize/grant`);
+    for (const k of ["client_id", "redirect_uri", "state"]) grantCarol.searchParams.set(k, authCarol.searchParams.get(k)!);
+    grantCarol.searchParams.set("login", "carol");
+    const cbCarol = (await fetch(grantCarol, { redirect: "manual" })).headers.get("location")!;
+    const resCarol = await fetch(cbCarol, { redirect: "manual", headers: { Cookie: signinCarol } });
+    const carolCookie = resCarol.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+    expect((await post("/api/dashboard/runs/run-1/cancel", {}, carolCookie)).status).toBe(401);
+    expect((await post("/api/dashboard/runs/run-1/restart", {}, carolCookie)).status).toBe(401);
+
+    // Owner cancel
+    engineReply = run({ state: "CANCELLED" });
+    const rCancel = await post("/api/dashboard/runs/run-1/cancel", { stateSeq: 2 }, ada);
+    expect(rCancel.status).toBe(200);
+    expect(await rCancel.json()).toMatchObject({ run: { id: "run-1", state: "CANCELLED", stateClass: "cancelled" } });
+    expect(calls.at(-1)).toEqual(["cancel", "run-1", 2]);
+
+    // Approved member (bob) restart
+    const startBob = await fetch(`${base}/auth/signin?next=/`, { redirect: "manual" });
+    const signinBob = startBob.headers.getSetCookie()[0]!.split(";")[0]!;
+    const authBob = new URL(startBob.headers.get("location")!);
+    const grantBob = new URL(`${github.url}/login/oauth/authorize/grant`);
+    for (const k of ["client_id", "redirect_uri", "state"]) grantBob.searchParams.set(k, authBob.searchParams.get(k)!);
+    grantBob.searchParams.set("login", "bob");
+    const cbBob = (await fetch(grantBob, { redirect: "manual" })).headers.get("location")!;
+    await fetch(cbBob, { redirect: "manual", headers: { Cookie: signinBob } });
+    expect((await post("/api/dashboard/access-requests/bob/approve", {}, ada)).status).toBe(200);
+    const bob = await signIn("bob");
+
+    engineReply = run({ id: "run-2", state: "TRIAGE" });
+    const rRestart = await post("/api/dashboard/runs/run-1/restart", {}, bob);
+    expect(rRestart.status).toBe(200);
+    expect(await rRestart.json()).toMatchObject({ run: { id: "run-2", state: "TRIAGE", stateClass: "running" } });
+    expect(calls.at(-1)).toEqual(["restart", "run-1", undefined]);
+  });
+
+  test("cancel and restart map invalid body to 400, missing run to 404, and terminal run or state_seq conflict to 409", async () => {
+    // result verification
+    const ada = await signIn("ada");
+    expect((await post("/api/dashboard/runs/run-1/cancel", { stateSeq: "bad" }, ada)).status).toBe(400);
+    expect((await post("/api/dashboard/runs/run-1/restart", { stateSeq: -1 }, ada)).status).toBe(400);
+
+    engineReply = new RunActionError("not_found", "no run run-missing");
+    expect((await post("/api/dashboard/runs/run-missing/cancel", {}, ada)).status).toBe(404);
+    expect((await post("/api/dashboard/runs/run-missing/restart", {}, ada)).status).toBe(404);
+
+    engineReply = new RunActionError("wrong_state", "cannot cancel run run-1: it is already CANCELLED");
+    expect((await post("/api/dashboard/runs/run-1/cancel", { stateSeq: 1 }, ada)).status).toBe(409);
+    expect((await post("/api/dashboard/runs/run-1/restart", { stateSeq: 1 }, ada)).status).toBe(409);
   });
 });

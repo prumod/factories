@@ -45,6 +45,8 @@ export function RunSummary({ run, action }: { run: RunDetail; action?: ReactNode
           <RunLifecycleButtons
             canStop={controls.canStop}
             canContinue={controls.canContinue}
+            canCancel={controls.canCancel}
+            canRestart={controls.canRestart}
             isPending={controls.isPending}
             pendingAction={controls.pendingAction}
             onTrigger={controls.trigger}
@@ -93,7 +95,10 @@ export function RunSummary({ run, action }: { run: RunDetail; action?: ReactNode
       {run.end?.reason && (
         <p className={cn("mt-4 flex items-start gap-2 rounded-md border border-current/30 px-3 py-2 text-sm", tone)}>
           <ReasonIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-          <span>{run.end.reason}</span>
+          <span>
+            {run.end.reason}
+            {run.end.state === "CANCELLED" ? ` · Cancelled ${startTime(run.end.at)}` : ""}
+          </span>
         </p>
       )}
       {run.stop && (

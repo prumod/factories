@@ -87,7 +87,7 @@ export interface RegisterRepositoryRequest {
 }
 
 /** What a run is doing, in the words the Runs list shows: the machine's states grouped by what the operator should do. */
-export type RunStateClass = "running" | "waiting" | "stopped" | "succeeded" | "rejected" | "escalated";
+export type RunStateClass = "running" | "waiting" | "stopped" | "succeeded" | "rejected" | "escalated" | "cancelled";
 
 /** One row of the Runs list. */
 export interface RunSummary {
@@ -490,7 +490,7 @@ export interface TryTranscript {
 
 /** The terminal move that ended a run. */
 export interface RunEnd {
-  /** REJECTED or ESCALATED. */
+  /** REJECTED, ESCALATED, or CANCELLED. */
   state: string;
   /** ISO 8601. */
   at: string;
@@ -555,6 +555,16 @@ export interface StopRunRequest {
 
 /** The optional body of POST /api/dashboard/runs/:id/continue: optimistic concurrency guard on stateSeq. */
 export interface ContinueRunRequest {
+  stateSeq?: number;
+}
+
+/** The optional body of POST /api/dashboard/runs/:id/cancel: optimistic concurrency guard on stateSeq. */
+export interface CancelRunRequest {
+  stateSeq?: number;
+}
+
+/** The optional body of POST /api/dashboard/runs/:id/restart: optimistic concurrency guard on stateSeq. */
+export interface RestartRunRequest {
   stateSeq?: number;
 }
 

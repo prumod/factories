@@ -1,5 +1,5 @@
 /** The dashboard API client. Every call sends the session cookie; a 401 means "no session". */
-import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AnswerRunRequest, ApiError, ApproveRunRequest, AutomationList, ConnectStarted, ContinueRunRequest, CurrentUser, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeList, StopRunRequest, TryTranscript } from "@factory/api";
+import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AnswerRunRequest, ApiError, ApproveRunRequest, AutomationList, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RestartRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeList, StopRunRequest, TryTranscript } from "@factory/api";
 import type { RunAction } from "@factory/api/chat";
 
 export const DASHBOARD_API = "/api/dashboard";
@@ -133,7 +133,11 @@ export async function runAction(id: string, action: RunAction, body: Partial<Ans
   return { ok: true, result: (await r.json()) as RunActionResult };
 }
 
-async function runLifecycleAction(id: string, action: "stop" | "continue", body: StopRunRequest | ContinueRunRequest = {}): Promise<RunActionResponse> {
+async function runLifecycleAction(
+  id: string,
+  action: "stop" | "continue" | "cancel" | "restart",
+  body: StopRunRequest | ContinueRunRequest | CancelRunRequest | RestartRunRequest = {},
+): Promise<RunActionResponse> {
   const r = await fetch(`${DASHBOARD_API}/runs/${encodeURIComponent(id)}/${action}`, {
     method: "POST",
     credentials: "same-origin",
@@ -148,6 +152,8 @@ async function runLifecycleAction(id: string, action: "stop" | "continue", body:
 
 export const stopRun = (id: string, body: StopRunRequest = {}) => runLifecycleAction(id, "stop", body);
 export const continueRun = (id: string, body: ContinueRunRequest = {}) => runLifecycleAction(id, "continue", body);
+export const cancelRun = (id: string, body: CancelRunRequest = {}) => runLifecycleAction(id, "cancel", body);
+export const restartRun = (id: string, body: RestartRunRequest = {}) => runLifecycleAction(id, "restart", body);
 
 /** The run's thread, created when it has none. Calling it again answers with the same thread. */
 export async function getOrCreateRunThread(factory: string, runId: string): Promise<RunThreadSummary> {

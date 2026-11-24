@@ -1553,3 +1553,164 @@ describe("Stop and Continue lifecycle controls", () => {
     expect(results.filter((x) => x.status === "rejected")).toHaveLength(1);
   });
 });
+
+describe("Cancel and Restart lifecycle controls", () => {
+  dbTest.each([
+    "RECEIVED",
+    "TRIAGE",
+    "PLAN",
+    "IMPLEMENT",
+    "VERIFY",
+    "GRADE",
+    "OPEN_PR",
+    "NEEDS_INFO",
+    "AWAIT_PLAN_APPROVAL",
+    "STOPPED",
+    "ESCALATED",
+  ])("cancelRun permanently cancels a %s run, tears down any active sandbox, interrupts steps, excludes it from openRuns, blocks continueRun, and makes zero Code host mutations", async (state) => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const created = (await db.createRun(`run-cancel-${state.toLowerCase()}`, F, t, "v", "issue-assigned"))!;
+    if (state !== "RECEIVED") {
+      await db.transition(
+        created.id,
+        state,
+        "seeded",
+        null,
+        state === "STOPPED" || state === "ESCALATED" ? { resume_state: "PLAN" } : {},
+      );
+    }
+    const before = (await db.getRun(created.id))!;
+    let stepId: string | null = null;
+    if (["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE", "OPEN_PR"].includes(state)) {
+      const step = await db.createStep(before, state === "OPEN_PR" ? null : "coder", state === "OPEN_PR" ? null : "m", 1, "claude");
+      stepId = step.id;
+      if (state === "IMPLEMENT") {
+        await db.claimStep(step.id);
+        await db.updateStep(step.id, { sandbox_id: "sb-cancel-1" });
+      }
+    }
+
+    const { run: cancelled } = await eng.cancelRun(before.id, before.state_seq);
+
+    expect(cancelled.state).toBe("CANCELLED");
+    expect(cancelled.resume_state).toBeNull();
+    expect(cancelled.state_seq).toBe(before.state_seq + 1);
+    expect(await db.openRuns(F)).toEqual([]);
+    expect(w.commentCalls).toEqual([]);
+    expect(w.notices).toEqual([]);
+    if (state === "IMPLEMENT") {
+      expect(w.deletedSandboxes).toEqual(["sb-cancel-1"]);
+    }
+    if (stepId) {
+      const stepAfter = (await db.getStep(stepId))!;
+      expect(stepAfter.status).toBe("interrupted");
+      expect(stepAfter.finished_at).not.toBeNull();
+    }
+    await expect(eng.continueRun(cancelled.id)).rejects.toMatchObject({ kind: "wrong_state" });
+  });
+
+  dbTest("cancelRun rejects terminal runs (CANCELLED, REJECTED, DONE), missing runs, and stale or concurrent state_seq conflicts", async () => {
+    // result verification
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+
+    await expect(eng.cancelRun("no-such-run")).rejects.toMatchObject({ kind: "not_found" });
+
+    for (const [label, state, pr] of [
+      ["CANCELLED", "CANCELLED", {}],
+      ["REJECTED", "REJECTED", {}],
+      ["DONE", "OPEN_PR", { done: true, url: "https://example.test/pull/1", number: 1 }],
+    ] as const) {
+      const t = w.open(makeTicket());
+      const r = (await db.createRun(`run-disallow-cancel-${label}`, F, t, "v", "issue-assigned"))!;
+      await db.transition(r.id, state, "seeded", null, { pr: pr as Dict });
+      await expect(eng.cancelRun(r.id)).rejects.toMatchObject({ kind: "wrong_state" });
+    }
+
+    const t = w.open(makeTicket());
+    const r = (await db.createRun("run-cancel-conflict", F, t, "v", "issue-assigned"))!;
+    await db.transition(r.id, "TRIAGE", "go");
+    const atTriage = (await db.getRun(r.id))!;
+    await db.transition(r.id, "PLAN", "next");
+    await expect(eng.cancelRun(r.id, atTriage.state_seq)).rejects.toMatchObject({ kind: "wrong_state" });
+
+    const atPlan = (await db.getRun(r.id))!;
+    const results = await Promise.allSettled([eng.cancelRun(r.id, atPlan.state_seq), eng.cancelRun(r.id, atPlan.state_seq)]);
+    expect(results.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((x) => x.status === "rejected")).toHaveLength(1);
+  });
+
+  dbTest("restartRun on a non-terminal run cancels it (tearing down sandbox and interrupting step), starts a new TRIAGE run from stored ticket without trigger/PR checks, and makes zero Code host mutations", async () => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const created = (await db.createRun("run-restart-active", F, t, "v", "issue-assigned"))!;
+    await db.transition(created.id, "IMPLEMENT", "plan ready");
+    const inImpl = (await db.getRun(created.id))!;
+    const step = await db.createStep(inImpl, "coder", "m", 1, "claude");
+    await db.claimStep(step.id);
+    await db.updateStep(step.id, { sandbox_id: "sb-restart-1" });
+
+    // Remove the issue from intake so any trigger check would fail.
+    w.tickets.delete(t.ref);
+
+    const { run: fresh } = await eng.restartRun(inImpl.id, inImpl.state_seq);
+
+    expect(fresh.id).not.toBe(inImpl.id);
+    expect(fresh.state).toBe("TRIAGE");
+    expect(fresh.issue_ref).toBe(t.ref);
+    expect(fresh.ticket).toEqual(t);
+    expect(w.deletedSandboxes).toEqual(["sb-restart-1"]);
+    expect((await db.getStep(step.id))!.status).toBe("interrupted");
+    expect((await db.getRun(inImpl.id))!.state).toBe("CANCELLED");
+    expect(w.commentCalls).toEqual([]);
+    expect(w.notices).toEqual([]);
+  });
+
+  dbTest.each([
+    ["CANCELLED", "CANCELLED", {}],
+    ["REJECTED", "REJECTED", {}],
+    ["DONE", "OPEN_PR", { done: true, url: "https://example.test/pull/99", number: 99 }],
+  ] as const)("restartRun on a terminal %s run leaves it unchanged and creates a new TRIAGE run from stored ticket with zero Code host mutations", async (label, state, pr) => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const created = (await db.createRun(`run-restart-term-${label.toLowerCase()}`, F, t, "v", "issue-assigned"))!;
+    await db.transition(created.id, state, "seeded", null, { pr: pr as Dict });
+    const term = (await db.getRun(created.id))!;
+    w.tickets.delete(t.ref);
+
+    const { run: fresh } = await eng.restartRun(term.id, term.state_seq);
+
+    expect(fresh.id).not.toBe(term.id);
+    expect(fresh.state).toBe("TRIAGE");
+    expect(fresh.issue_ref).toBe(t.ref);
+    expect((await db.getRun(term.id))!.state).toBe(state);
+    expect(w.commentCalls).toEqual([]);
+  });
+
+  dbTest("restartRun rejects missing runs and stale state_seq conflicts", async () => {
+    // result verification
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+
+    await expect(eng.restartRun("no-such-run")).rejects.toMatchObject({ kind: "not_found" });
+
+    const t = w.open(makeTicket());
+    const r = (await db.createRun("run-restart-conflict", F, t, "v", "issue-assigned"))!;
+    await db.transition(r.id, "TRIAGE", "go");
+    const atTriage = (await db.getRun(r.id))!;
+    await db.transition(r.id, "PLAN", "next");
+    await expect(eng.restartRun(r.id, atTriage.state_seq)).rejects.toMatchObject({ kind: "wrong_state" });
+  });
+});

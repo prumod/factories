@@ -331,6 +331,15 @@ export interface StakeGradeEntry {
 
 /** Columns update_run may set (db.py takes them as keyword arguments). */
 export type RunFields = Partial<Omit<Run, "id" | "factory" | "created_at" | "updated_at">>;
+
+/** A run to insert: its id, factory, ticket snapshot, factory version and automation. */
+export interface NewRun {
+  runId: string;
+  factory: string;
+  ticket: Dict;
+  version: string;
+  automation: string;
+}
 export type StepFields = Partial<Omit<Step, "id" | "run_id">>;
 
 /** What one save of a chat message writes: the message (null: nothing) and new content for other stored messages. */
@@ -413,6 +422,12 @@ export interface Db {
    * none) the run is created only if that is still the issue's latest run; null when another run came first.
    */
   createRun(runId: string, factory: string, ticket: Dict, version: string, automation: string, after?: string | null): Promise<Run | null>;
+  /**
+   * Cancel a run and insert its replacement in one transaction, so the run is never cancelled without it. With
+   * `fromSeq` the cancel applies only if the run is still at that state_seq; null, with nothing written, when it is not.
+   * Throws, with nothing written, when the replacement cannot be inserted.
+   */
+  replaceRun(runId: string, fromSeq: number, reason: string, fields: RunFields, next: NewRun): Promise<Run | null>;
   getRun(runId: string): Promise<Run | null>;
   runForIssue(ref: string): Promise<Run | null>;
   /** The factory's runs that are not over, oldest first. */
@@ -589,38 +604,57 @@ export class PgDb implements Db {
 
   // ---- runs ----
 
-  async createRun(runId: string, factory: string, ticket: Dict, version: string, automation: string, after?: string | null): Promise<Run | null> {
-    const t = now();
+  private async inTx<T>(fn: (c: Queryable) => Promise<T>): Promise<T> {
     const c = await this.pool.connect();
     try {
       await c.query("BEGIN");
-      if (after !== undefined) {
-        // Runs for one issue are created one at a time, so two callers cannot both see the same latest run.
-        await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [ticket.ref]);
-        const latest = await this.exec<{ id: string }>(
-          c,
-          "SELECT id FROM runs WHERE issue_ref = $1 ORDER BY created_at DESC, arrival_at DESC LIMIT 1",
-          [ticket.ref],
-        );
-        if ((latest[0]?.id ?? null) !== after) {
-          await c.query("ROLLBACK");
-          return null;
-        }
-      }
-      await c.query(
-        `INSERT INTO runs (id, factory, issue_ref, ticket, state, state_seq, state_entered_at, arrival_at, factory_version, automation)
-         VALUES ($1, $2, $3, $4, 'RECEIVED', 1, $5, $6, $7, $8)`,
-        [runId, factory, ticket.ref, j(ticket), t, ticket.created_at, version, automation],
-      );
-      await c.query("INSERT INTO run_states (run_id, state, at, reason) VALUES ($1, 'RECEIVED', $2, 'labelled issue')", [runId, t]);
+      const out = await fn(c);
       await c.query("COMMIT");
+      return out;
     } catch (e) {
       await c.query("ROLLBACK").catch(() => undefined);
       throw e;
     } finally {
       c.release();
     }
-    return this.getRun(runId);
+  }
+
+  async createRun(runId: string, factory: string, ticket: Dict, version: string, automation: string, after?: string | null): Promise<Run | null> {
+    const created = await this.inTx((c) => this.insertRunOn(c, { runId, factory, ticket, version, automation }, after));
+    return created ? this.getRun(runId) : null;
+  }
+
+  async replaceRun(runId: string, fromSeq: number, reason: string, fields: RunFields, next: NewRun): Promise<Run | null> {
+    const replaced = await this.inTx(async (c) => {
+      if (!(await this.transitionOn(c, runId, "CANCELLED", reason, null, fields, fromSeq))) return false;
+      return this.insertRunOn(c, next);
+    });
+    return replaced ? this.getRun(next.runId) : null;
+  }
+
+  /**
+   * Insert a RECEIVED run on the caller's transaction. With `after` the run is inserted only if `after` is still the
+   * issue's latest run; false, with nothing written, when it is not.
+   */
+  private async insertRunOn(c: Queryable, run: NewRun, after?: string | null): Promise<boolean> {
+    const t = now();
+    if (after !== undefined) {
+      // Runs for one issue are created one at a time, so two callers cannot both see the same latest run.
+      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [run.ticket.ref]);
+      const latest = await this.exec<{ id: string }>(
+        c,
+        "SELECT id FROM runs WHERE issue_ref = $1 ORDER BY created_at DESC, arrival_at DESC LIMIT 1",
+        [run.ticket.ref],
+      );
+      if ((latest[0]?.id ?? null) !== after) return false;
+    }
+    await c.query(
+      `INSERT INTO runs (id, factory, issue_ref, ticket, state, state_seq, state_entered_at, arrival_at, factory_version, automation)
+       VALUES ($1, $2, $3, $4, 'RECEIVED', 1, $5, $6, $7, $8)`,
+      [run.runId, run.factory, run.ticket.ref, j(run.ticket), t, run.ticket.created_at, run.version, run.automation],
+    );
+    await c.query("INSERT INTO run_states (run_id, state, at, reason) VALUES ($1, 'RECEIVED', $2, 'labelled issue')", [run.runId, t]);
+    return true;
   }
 
   getRun(runId: string): Promise<Run | null> {
@@ -634,7 +668,7 @@ export class PgDb implements Db {
 
   openRuns(factory: string): Promise<Run[]> {
     return this.q<Run>(
-      `SELECT * FROM runs WHERE factory = $1 AND state NOT IN ('REJECTED', 'ESCALATED')
+      `SELECT * FROM runs WHERE factory = $1 AND state NOT IN ('REJECTED', 'ESCALATED', 'CANCELLED')
                 AND NOT (state = 'OPEN_PR' AND COALESCE(pr->>'done', 'false') = 'true')
                 ORDER BY arrival_at, created_at`,
       factory,
@@ -663,7 +697,7 @@ export class PgDb implements Db {
   }
 
   /** Move a run to a new state. Every transition bumps state_seq; steps belong to one seq. */
-  async transition(
+  transition(
     runId: string,
     state: string,
     reason: string | null = null,
@@ -671,32 +705,31 @@ export class PgDb implements Db {
     fields: RunFields = {},
     fromSeq?: number,
   ): Promise<boolean> {
+    return this.inTx((c) => this.transitionOn(c, runId, state, reason, attempt, fields, fromSeq));
+  }
+
+  private async transitionOn(
+    c: Queryable,
+    runId: string,
+    state: string,
+    reason: string | null,
+    attempt: number | null,
+    fields: RunFields,
+    fromSeq?: number,
+  ): Promise<boolean> {
     const t = now();
-    const c = await this.pool.connect();
-    try {
-      await c.query("BEGIN");
-      if (fromSeq !== undefined) {
-        const row = await this.exec<{ state_seq: number }>(c, "SELECT state_seq FROM runs WHERE id = $1 FOR UPDATE", [runId]);
-        if (row[0]?.state_seq !== fromSeq) {
-          await c.query("ROLLBACK");
-          return false;
-        }
-      }
-      await this.updateRunOn(c, runId, { state, state_entered_at: t, ...fields });
-      await c.query("UPDATE runs SET state_seq = state_seq + 1 WHERE id = $1", [runId]);
-      await c.query("INSERT INTO run_states (run_id, state, at, reason, attempt) VALUES ($1, $2, $3, $4, $5)", [runId, state, t, reason, attempt]);
-      // A grade holds for the commit that goes to the PR. Any other move drops it: a fix attempt is graded again, and an escalated or rejected run has none.
-      if (state !== "OPEN_PR") {
-        await c.query("UPDATE stake_attachments SET grade = NULL, violation_count = NULL, cited_lines = NULL, reason = NULL WHERE run_id = $1 AND grade IS NOT NULL", [runId]);
-      }
-      await c.query("COMMIT");
-      return true;
-    } catch (e) {
-      await c.query("ROLLBACK").catch(() => undefined);
-      throw e;
-    } finally {
-      c.release();
+    if (fromSeq !== undefined) {
+      const row = await this.exec<{ state_seq: number }>(c, "SELECT state_seq FROM runs WHERE id = $1 FOR UPDATE", [runId]);
+      if (row[0]?.state_seq !== fromSeq) return false;
     }
+    await this.updateRunOn(c, runId, { state, state_entered_at: t, ...fields });
+    await c.query("UPDATE runs SET state_seq = state_seq + 1 WHERE id = $1", [runId]);
+    await c.query("INSERT INTO run_states (run_id, state, at, reason, attempt) VALUES ($1, $2, $3, $4, $5)", [runId, state, t, reason, attempt]);
+    // A grade holds for the commit that goes to the PR. Any other move drops it: a fix attempt is graded again, and an escalated or rejected run has none.
+    if (state !== "OPEN_PR") {
+      await c.query("UPDATE stake_attachments SET grade = NULL, violation_count = NULL, cited_lines = NULL, reason = NULL WHERE run_id = $1 AND grade IS NOT NULL", [runId]);
+    }
+    return true;
   }
 
   states(runId: string): Promise<RunState[]> {

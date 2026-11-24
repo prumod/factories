@@ -74,7 +74,8 @@
               "STOPPED",
               "NEEDS_INFO",
               "REJECTED",
-              "ESCALATED"
+              "ESCALATED",
+              "CANCELLED"
             ]
           },
           "at": {
