@@ -11,7 +11,7 @@ import type { AgentLane, AgentTry, PhaseKind, RunDetail, RunMilestone, RunStakeA
 
 import { NoAgentError, type AgentProvider, type Config } from "./config.js";
 import type { Db, Effect, Run, RunState, StakeAttachment, Step } from "./db.js";
-import { PIPELINE, runPhase, TERMINAL, type RunPhase } from "./engine.js";
+import { PIPELINE, runPhase, STEP_STATES, TERMINAL, type RunPhase } from "./engine.js";
 import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
 import { redactStakeCheck } from "./stakes.js";
@@ -135,7 +135,7 @@ function timelinePhases(states: RunState[], steps: Step[], endedAt: string | nul
     if (phase === "done") return;
     const next = states[i + 1];
     const stay = { startedAt: move.at.toISOString(), endedAt: next ? next.at.toISOString() : endedAt, reason: move.reason && redact(move.reason), attempt: move.attempt };
-    const entry = phases.get(move.state) ?? { state: move.state, kind: PHASE_KIND[phase], stays: [], agents: agents.get(move.state) ?? [] };
+    const entry = phases.get(move.state) ?? { state: move.state, step: STEP_STATES.includes(move.state), kind: PHASE_KIND[phase], stays: [], agents: agents.get(move.state) ?? [] };
     entry.stays.push(stay);
     phases.set(move.state, entry);
   });

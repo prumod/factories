@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DeletedStakeHistory, FactoryList, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RestartRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, StopRunRequest, TryTranscript } from "@factory/api";
+import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DeletedStakeHistory, FactoryList, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RerunRunRequest, RestartRunRequest, RetryRunRequest, RewindRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, StopRunRequest, TryTranscript } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -709,6 +709,23 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
         return badRequest(c, 'the body must be {"stateSeq"?: number}');
       }
       return act(c, () => invoke(c.req.param("id"), stateSeq));
+    });
+  }
+
+  // Rewind and Rerun: each names the reached step to go back to. The engine refuses an unreached step (invalid).
+  for (const [action, invoke] of [
+    ["rewind", (id: string, step: string, stateSeq?: number) => actions.rewindRun(id, step, stateSeq)],
+    ["rerun", (id: string, step: string, stateSeq?: number) => actions.rerunRun(id, step, stateSeq)],
+  ] as const) {
+    app.post(`${DASHBOARD_API}/runs/:id/${action}`, async (c) => {
+      if (!(await session(c))) return unauthorized(c);
+      const body = (await jsonBody(c, {})) as Partial<RewindRunRequest & RerunRunRequest> | null;
+      const step = body?.step;
+      const stateSeq = body?.stateSeq;
+      if (!body || typeof step !== "string" || (stateSeq !== undefined && !isGate(stateSeq))) {
+        return badRequest(c, 'the body must be {"step": string, "stateSeq"?: number}');
+      }
+      return act(c, () => invoke(c.req.param("id"), step, stateSeq));
     });
   }
 

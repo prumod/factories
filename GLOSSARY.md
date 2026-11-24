@@ -97,3 +97,11 @@ _Avoid_: Abort, terminate, kill
 **Restart**:
 An Owner or Member action on any run (regardless of state, Code host triggers, or open pull requests) that cancels the current run if it is non-terminal and creates a new run for the same issue from `TRIAGE` using the stored ticket snapshot. It makes no Code host issue or pull request mutations. Restart retires the old Retry concept.
 _Avoid_: Retry (retired in favor of Restart), rerun (for starting a new run from scratch)
+
+**Rewind**:
+An Owner or Member action on a run that has reached a step state (its history keeps that step) that stops any active sandbox, marks running or pending steps as interrupted, records that step as the resume target, and pauses the run in `STOPPED`. Run history and Transcripts are kept. It makes no Code host issue or pull request mutations.
+_Avoid_: Undo, go back
+
+**Rerun**:
+An Owner or Member action on a run that has reached a step state that stops any active sandbox, marks running or pending steps as interrupted, and transitions the run directly to that step, which runs again. Run history and Transcripts are kept. It makes no Code host issue or pull request mutations.
+_Avoid_: Retry (for a step the run already left), restart (Restart is Cancel-and-Restart, not this)

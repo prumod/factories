@@ -33,6 +33,8 @@ export const TERMINAL: readonly string[] = ["REJECTED", "ESCALATED", "CANCELLED"
 export const STOPPABLE_STATES: readonly string[] = ["RECEIVED", ...STEP_STATES, ...WAIT_STATES];
 /** States a run can be resumed from via Continue. */
 export const RESUMABLE_STATES: readonly string[] = ["STOPPED", "ESCALATED"];
+/** States a run can be rewound or rerun from (OPEN_PR also requires pr.done !== true): every state Stop or Continue acts on. */
+export const REWINDABLE_STATES: readonly string[] = [...STOPPABLE_STATES, ...RESUMABLE_STATES];
 /** The states a run needs a person in: each has a Run Thread (run-threads.ts) from the moment the run enters it. */
 export const ATTENTION_STATES: readonly string[] = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL", "ESCALATED"];
 /** Every non-terminal state in the order a run goes through them. */
@@ -125,7 +127,7 @@ function digest(text: string): string {
 }
 
 /** The operator actions an engine offers (the dashboard and its chat call them). */
-export type RunActions = Pick<Engine, "answerRun" | "approveRun" | "requestChangesRun" | "retryRun" | "stopRun" | "continueRun" | "cancelRun" | "restartRun">;
+export type RunActions = Pick<Engine, "answerRun" | "approveRun" | "requestChangesRun" | "retryRun" | "stopRun" | "continueRun" | "cancelRun" | "restartRun" | "rewindRun" | "rerunRun">;
 
 /**
  * The operator actions of every factory's engine: each goes to the engine of the run's factory, which
@@ -148,6 +150,8 @@ export function routeRunActions<C extends Ctx>(engines: readonly Engine<C>[]): R
     continueRun: async (runId, stateSeq) => (await engineOf(runId)).continueRun(runId, stateSeq),
     cancelRun: async (runId, stateSeq) => (await engineOf(runId)).cancelRun(runId, stateSeq),
     restartRun: async (runId, stateSeq) => (await engineOf(runId)).restartRun(runId, stateSeq),
+    rewindRun: async (runId, step, stateSeq) => (await engineOf(runId)).rewindRun(runId, step, stateSeq),
+    rerunRun: async (runId, step, stateSeq) => (await engineOf(runId)).rerunRun(runId, step, stateSeq),
   };
 }
 
@@ -538,6 +542,59 @@ export class Engine<C extends Ctx = Ctx> {
       if (!(e instanceof RunChangedError)) throw e;
     }
     return { run: await this.loadRun(fresh.id) };
+  }
+
+  /**
+   * The run and the step an operator rewinds or reruns to: the step must be one the run reached (its history
+   * holds it), the run must be in a state REWINDABLE_STATES names (OPEN_PR not done), and stateSeq, when given,
+   * must still be the run's.
+   */
+  private async loadReachedStep(runId: string, step: string, stateSeq: number | undefined, action: "rewind" | "rerun"): Promise<Run> {
+    const run = await this.loadRun(runId);
+    if (!STEP_STATES.includes(step)) {
+      throw new RunActionError("invalid", `cannot ${action} run ${runId} to ${step}: it is not a step`);
+    }
+    const done = run.state === "OPEN_PR" && !!run.pr?.done;
+    if (!REWINDABLE_STATES.includes(run.state) || done) {
+      throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it is in ${done ? "DONE" : run.state}`);
+    }
+    if (stateSeq !== undefined && run.state_seq !== stateSeq) {
+      throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it changed state since you saw it; refresh and try again`);
+    }
+    const reached = (await this.db.states(runId)).some((s) => s.state === step);
+    if (!reached) {
+      throw new RunActionError("invalid", `cannot ${action} run ${runId} to ${step}: it never reached ${step}`);
+    }
+    return run;
+  }
+
+  /**
+   * Rewind: pause a run at a step it reached. STOPPED with resume_state = step, so Continue resumes there.
+   * Tears down the active sandbox, keeps history and Transcripts, and makes zero Code host mutations.
+   */
+  async rewindRun(runId: string, step: string, stateSeq?: number): Promise<RunActionOutcome> {
+    const run = await this.loadReachedStep(runId, step, stateSeq, "rewind");
+    const rewound = await this.moveForOperator(run, "rewind", "STOPPED", `rewound to ${step} by operator`, null, {
+      resume_state: step,
+      fix_attempts: 0,
+    });
+    await this.killCurrentSandbox(run);
+    return { run: rewound };
+  }
+
+  /**
+   * Rerun: move a run straight to a step it reached, for immediate execution. The next tick starts a fresh
+   * step at the new state_seq. Tears down the active sandbox, keeps history and Transcripts, and makes zero
+   * Code host mutations.
+   */
+  async rerunRun(runId: string, step: string, stateSeq?: number): Promise<RunActionOutcome> {
+    const run = await this.loadReachedStep(runId, step, stateSeq, "rerun");
+    const rerun = await this.moveForOperator(run, "rerun", step, `rerun from ${step} by operator`, null, {
+      resume_state: null,
+      fix_attempts: 0,
+    });
+    await this.killCurrentSandbox(run);
+    return { run: rerun };
   }
 
   // ---- transitions ----

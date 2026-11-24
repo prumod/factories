@@ -4,10 +4,38 @@ import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";
 import { Ban, Pause, Play, RotateCcw } from "lucide-react";
 
-import { cancelRun, continueRun, restartRun, stopRun, type RunActionResponse } from "@/lib/api";
+import { cancelRun, continueRun, rerunRun, restartRun, rewindRun, stopRun, type RunActionResponse } from "@/lib/api";
 import { invalidateAfterRunAction } from "@/lib/run-action-cache";
 
 type LifecycleAction = "stop" | "continue" | "cancel" | "restart";
+
+export type StepAction = "rewind" | "rerun";
+
+/** Rewind or Rerun a run to one of the step states it reached: the run's own state_seq is the gate. */
+export function useStepControls(run: RunDetail) {
+  const queryClient = useQueryClient();
+  const mutation = useMutation<RunActionResponse, Error, { action: StepAction; step: string }>({
+    mutationFn: ({ action, step }) =>
+      action === "rewind" ? rewindRun(run.id, { step, stateSeq: run.stateSeq }) : rerunRun(run.id, { step, stateSeq: run.stateSeq }),
+    onSuccess: async () => {
+      await invalidateAfterRunAction(queryClient, run.id);
+    },
+  });
+
+  const feedback = mutation.isError
+    ? mutation.error.message
+    : mutation.data && !mutation.data.ok
+      ? mutation.data.error
+      : null;
+
+  return {
+    feedback,
+    pending: mutation.isPending ? mutation.variables : null,
+    trigger: (action: StepAction, step: string) => mutation.mutate({ action, step }),
+  };
+}
+
+export type StepControls = ReturnType<typeof useStepControls>;
 
 export function useRunLifecycleControls(run: RunDetail) {
   const queryClient = useQueryClient();
