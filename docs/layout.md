@@ -4,7 +4,7 @@ Read this before changing the definition format, the templates or the file struc
 
 The repo holds a generic core and prumod's factory definition. It is a set of bun workspaces: `apps/` holds the deployable apps (`apps/backend`: the core; `apps/browser`: the dashboard), `packages/` holds code that more than one app uses. The core holds nothing that belongs to one organization; `scripts/check-core.sh` fails CI if it does. The core loads every definition under `FACTORY_DEFINITIONS_DIR` (default: `definitions/` in the repo root) and runs one engine per definition in one process; the dashboard lists them all. `definitions/factory-test/` is the factory for prumod/factory-test; the factory for prumod/cairn is not in this repo: it comes from prumod/cairn's `.prumod-factory/` folder once registered. Each definition's `name` must be unique: runs and sandboxes carry it.
 
-Everything plugged into a factory lives in its definition directory, `definitions/<name>/`. Paths below are relative to it. Definition, in the Warp Factories `v1alpha1` layout ([warp-factory-examples](https://github.com/warpdotdev/warp-factory-examples), MIT, notice in `LICENSES/`):
+Everything plugged into a factory lives in its definition directory, `definitions/<name>/`. Paths below are relative to it. Definition layout (`v1alpha2`):
 
 | Path | Holds |
 |---|---|
