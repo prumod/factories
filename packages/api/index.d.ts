@@ -87,7 +87,7 @@ export interface RegisterRepositoryRequest {
 }
 
 /** What a run is doing, in the words the Runs list shows: the machine's states grouped by what the operator should do. */
-export type RunStateClass = "running" | "waiting" | "succeeded" | "rejected" | "escalated";
+export type RunStateClass = "running" | "waiting" | "stopped" | "succeeded" | "rejected" | "escalated";
 
 /** One row of the Runs list. */
 export interface RunSummary {
@@ -156,6 +156,10 @@ export interface RunDetail extends RunSummary {
   } | null;
   /** The REJECTED or ESCALATED state the run ended in; null for any other state. */
   end: RunEnd | null;
+  /** The state Continue will resume this run into (set when STOPPED or ESCALATED); null otherwise. */
+  resumeState: string | null;
+  /** Present when the run is STOPPED: when it stopped and why. */
+  stop: RunStop | null;
   /** One entry per phase (state of the machine) the run entered, in pipeline order. */
   phases: TimelinePhase[];
   /** What left the sandbox for GitHub, oldest first: the run branch's pushes and the PR's opening. */
@@ -494,6 +498,14 @@ export interface RunEnd {
   reason: string | null;
 }
 
+/** When and why a run was stopped (moved to STOPPED). */
+export interface RunStop {
+  /** ISO 8601. */
+  at: string;
+  /** Why the run stopped. */
+  reason: string | null;
+}
+
 export type PhaseKind = "queued" | "work" | "wait";
 
 /** One stay in a phase: from the move into it to the next move (consecutive run_states rows). */
@@ -534,6 +546,16 @@ export interface RequestChangesRunRequest {
 /** The body of POST /api/dashboard/runs/:id/retry: an optional note for the agents of the new run. */
 export interface RetryRunRequest {
   note?: string;
+}
+
+/** The optional body of POST /api/dashboard/runs/:id/stop: optimistic concurrency guard on stateSeq. */
+export interface StopRunRequest {
+  stateSeq?: number;
+}
+
+/** The optional body of POST /api/dashboard/runs/:id/continue: optimistic concurrency guard on stateSeq. */
+export interface ContinueRunRequest {
+  stateSeq?: number;
 }
 
 /**

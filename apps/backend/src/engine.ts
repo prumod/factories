@@ -29,10 +29,14 @@ export const STEP_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "V
 export const AGENT_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE"];
 export const WAIT_STATES: readonly string[] = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
 export const TERMINAL: readonly string[] = ["REJECTED", "ESCALATED"];
+/** States a run can be paused from via Stop (OPEN_PR also requires pr.done !== true). */
+export const STOPPABLE_STATES: readonly string[] = ["RECEIVED", ...STEP_STATES, ...WAIT_STATES];
+/** States a run can be resumed from via Continue. */
+export const RESUMABLE_STATES: readonly string[] = ["STOPPED", "ESCALATED"];
 /** The states a run needs a person in: each has a Run Thread (run-threads.ts) from the moment the run enters it. */
 export const ATTENTION_STATES: readonly string[] = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL", "ESCALATED"];
 /** Every non-terminal state in the order a run goes through them. */
-export const PIPELINE: readonly string[] = ["RECEIVED", "TRIAGE", "NEEDS_INFO", "PLAN", "AWAIT_PLAN_APPROVAL", "IMPLEMENT", "VERIFY", "GRADE", "OPEN_PR"];
+export const PIPELINE: readonly string[] = ["RECEIVED", "TRIAGE", "NEEDS_INFO", "PLAN", "AWAIT_PLAN_APPROVAL", "IMPLEMENT", "VERIFY", "GRADE", "OPEN_PR", "STOPPED"];
 
 /**
  * Where a run is in its life: not started (queued), being worked on (active), waiting on a human,
@@ -121,7 +125,7 @@ function digest(text: string): string {
 }
 
 /** The operator actions an engine offers (the dashboard and its chat call them). */
-export type RunActions = Pick<Engine, "answerRun" | "approveRun" | "requestChangesRun" | "retryRun">;
+export type RunActions = Pick<Engine, "answerRun" | "approveRun" | "requestChangesRun" | "retryRun" | "stopRun" | "continueRun">;
 
 /**
  * The operator actions of every factory's engine: each goes to the engine of the run's factory, which
@@ -140,6 +144,8 @@ export function routeRunActions<C extends Ctx>(engines: readonly Engine<C>[]): R
     approveRun: async (runId, stateSeq) => (await engineOf(runId)).approveRun(runId, stateSeq),
     requestChangesRun: async (runId, stateSeq, feedback) => (await engineOf(runId)).requestChangesRun(runId, stateSeq, feedback),
     retryRun: async (runId, note) => (await engineOf(runId)).retryRun(runId, note),
+    stopRun: async (runId, stateSeq) => (await engineOf(runId)).stopRun(runId, stateSeq),
+    continueRun: async (runId, stateSeq) => (await engineOf(runId)).continueRun(runId, stateSeq),
   };
 }
 
@@ -235,7 +241,7 @@ export class Engine<C extends Ctx = Ctx> {
       await this.startRun(t, automation, last?.id ?? null);
     }
     for (const run of await this.db.openRuns(this.ctx.cfg.name)) {
-      if (run.state === "OPEN_PR") continue;
+      if (run.state === "OPEN_PR" || run.state === "STOPPED") continue;
       try {
         if (!openRefs.has(run.issue_ref)) {
           const t = await this.ctx.intake.get(run.issue_ref);
@@ -330,7 +336,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /** `move` for an operator action: a run that another move changed first refuses the action. */
-  private async moveForOperator(run: Run, action: RunAction, state: string, reason: string, attempt: number | null, fields: RunFields = {}): Promise<Run> {
+  private async moveForOperator(run: Run, action: string, state: string, reason: string, attempt: number | null, fields: RunFields = {}): Promise<Run> {
     try {
       await this.move(run, state, reason, attempt, fields);
     } catch (e) {
@@ -424,6 +430,43 @@ export class Engine<C extends Ctx = Ctx> {
     return { run: updated };
   }
 
+  /**
+   * Stop a queued, active, or waiting run in STOPPED. Moves the run first, then tears down any active
+   * sandbox, marks running/pending steps as interrupted, records resume_state, and makes zero Code host mutations.
+   */
+  async stopRun(runId: string, stateSeq?: number): Promise<RunActionOutcome> {
+    const run = await this.loadRun(runId);
+    const done = run.state === "OPEN_PR" && !!run.pr?.done;
+    if (!STOPPABLE_STATES.includes(run.state) || done) {
+      throw new RunActionError("wrong_state", `cannot stop run ${runId}: it is in ${done ? "DONE" : run.state}`);
+    }
+    if (stateSeq !== undefined && run.state_seq !== stateSeq) {
+      throw new RunActionError("wrong_state", `cannot stop run ${runId}: it changed state since you saw it; refresh and try again`);
+    }
+    const stopped = await this.moveForOperator(run, "stop", "STOPPED", "stopped by operator", null, { resume_state: run.state });
+    await this.killCurrentSandbox(run);
+    return { run: stopped };
+  }
+
+  /**
+   * Resume a STOPPED or ESCALATED run back to its recorded resume_state (clearing resume_state).
+   * Pure execution control: makes zero Code host mutations.
+   */
+  async continueRun(runId: string, stateSeq?: number): Promise<RunActionOutcome> {
+    const run = await this.loadRun(runId);
+    if (!RESUMABLE_STATES.includes(run.state)) {
+      throw new RunActionError("wrong_state", `cannot continue run ${runId}: it is in ${run.state}, not ${RESUMABLE_STATES.join(" or ")}`);
+    }
+    if (stateSeq !== undefined && run.state_seq !== stateSeq) {
+      throw new RunActionError("wrong_state", `cannot continue run ${runId}: it changed state since you saw it; refresh and try again`);
+    }
+    if (!run.resume_state) {
+      throw new RunActionError("wrong_state", `cannot continue run ${runId}: no resume state recorded`);
+    }
+    const resumed = await this.moveForOperator(run, "continue", run.resume_state, "resumed by operator", null, { resume_state: null });
+    return { run: resumed };
+  }
+
   // ---- transitions ----
 
   /**
@@ -500,6 +543,7 @@ export class Engine<C extends Ctx = Ctx> {
 
   async advance(run: Run): Promise<void> {
     const state = run.state;
+    if (state === "STOPPED") return;
     const limit = this.ctx.cfg.timeoutS(state);
     if (state !== "RECEIVED" && (await this.runningAgeS(run)) > limit) {
       await this.escalate(run, `${state} timed out after ${Math.floor(limit / 60)} minutes`);
@@ -655,7 +699,7 @@ export class Engine<C extends Ctx = Ctx> {
     await this.comment(run, `${run.id}:escalated`, this.ctx.cfg.emit("escalated", run, { reason }));
     await this.notify(run, "ESCALATED", reason);
     await this.killCurrentSandbox(run);
-    await this.move(run, "ESCALATED", cut(reason, 1000));
+    await this.move(run, "ESCALATED", cut(reason, 1000), null, { resume_state: run.state });
   }
 
   /** End the run. With `explain`, post the reason on the issue; the issue stays open for the maintainer. */

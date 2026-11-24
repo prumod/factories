@@ -1391,3 +1391,165 @@ describe("a gate decision names the plan it decides", () => {
   });
 
 });
+
+describe("Stop and Continue lifecycle controls", () => {
+  dbTest.each([
+    "RECEIVED",
+    "TRIAGE",
+    "PLAN",
+    "IMPLEMENT",
+    "VERIFY",
+    "GRADE",
+    "OPEN_PR",
+    "NEEDS_INFO",
+    "AWAIT_PLAN_APPROVAL",
+  ])("stopRun pauses a %s run in STOPPED, records resume_state, tears down any active sandbox, interrupts active steps, and makes zero Code host mutations", async (state) => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const created = (await db.createRun(`run-stop-${state.toLowerCase()}`, F, t, "v", "issue-assigned"))!;
+    if (state !== "RECEIVED") {
+      await db.transition(created.id, state, "seeded", null, state === "NEEDS_INFO" || state === "AWAIT_PLAN_APPROVAL" ? { waiting_since: new Date() } : {});
+    }
+    const before = (await db.getRun(created.id))!;
+    let stepId: string | null = null;
+    if (["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE", "OPEN_PR"].includes(state)) {
+      const step = await db.createStep(before, state === "OPEN_PR" ? null : "coder", state === "OPEN_PR" ? null : "m", 1, "claude");
+      stepId = step.id;
+      if (state === "IMPLEMENT") {
+        await db.claimStep(step.id);
+        await db.updateStep(step.id, { sandbox_id: "sb-active-1" });
+      }
+    }
+
+    const { run: stopped } = await eng.stopRun(before.id, before.state_seq);
+
+    expect(stopped.state).toBe("STOPPED");
+    expect(stopped.resume_state).toBe(state);
+    expect(stopped.state_seq).toBe(before.state_seq + 1);
+    expect(w.commentCalls).toEqual([]);
+    expect(w.notices).toEqual([]);
+    if (state === "IMPLEMENT") {
+      expect(w.deletedSandboxes).toEqual(["sb-active-1"]);
+    }
+    if (stepId) {
+      const stepAfter = (await db.getStep(stepId))!;
+      expect(stepAfter.status).toBe("interrupted");
+      expect(stepAfter.finished_at).not.toBeNull();
+    }
+  });
+
+  dbTest("STOPPED runs are skipped by scheduler ticks, timeout checks, and intake wait/closed checks", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const created = (await db.createRun("run-stopped-skip", F, t, "v", "issue-assigned"))!;
+    await db.transition(created.id, "NEEDS_INFO", "need info", null, { waiting_since: new Date(Date.now() - 60_000) });
+    const waiting = (await db.getRun(created.id))!;
+    await eng.stopRun(waiting.id, waiting.state_seq);
+
+    // Age state_entered_at far past any state timeout, close the issue, and add a human reply.
+    await db.q("UPDATE runs SET state_entered_at = $2 WHERE id = $1", created.id, new Date(Date.now() - 7 * 24 * 3600_000));
+    w.say(t.ref, "human answered while stopped");
+    w.tickets.get(t.ref)!.state = "closed";
+
+    await eng.tick();
+    await eng.intake();
+
+    const after = (await db.getRun(created.id))!;
+    expect(after.state).toBe("STOPPED");
+    expect(after.resume_state).toBe("NEEDS_INFO");
+    expect(w.executed).toEqual([]);
+    expect(w.commentCalls).toEqual([]);
+  });
+
+  dbTest("continueRun resumes a STOPPED run to its resume_state, clears resume_state, makes zero Code host mutations, and next tick drives the step", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const created = (await db.createRun("run-continue-stopped", F, t, "v", "issue-assigned"))!;
+    await db.transition(created.id, "PLAN", "triage accepted");
+    const inPlan = (await db.getRun(created.id))!;
+    const { run: stopped } = await eng.stopRun(inPlan.id, inPlan.state_seq);
+
+    const { run: resumed } = await eng.continueRun(stopped.id, stopped.state_seq);
+    expect(resumed.state).toBe("PLAN");
+    expect(resumed.resume_state).toBeNull();
+    expect(w.commentCalls).toEqual([]);
+
+    w.plan("PLAN", { summary: "plan", steps: ["a"], files: ["x.ts"], tests: ["t"], risk: "low" });
+    await eng.advance(resumed);
+    await Promise.all(eng.inflight);
+    expect(w.executed).toEqual(["PLAN#1"]);
+  });
+
+  dbTest("escalate records resume_state and continueRun resumes an ESCALATED run without Code host mutations", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const created = (await db.createRun("run-continue-escalated", F, t, "v", "issue-assigned"))!;
+    await db.transition(created.id, "VERIFY", "candidate commit");
+    const inVerify = (await db.getRun(created.id))!;
+    await eng.escalate(inVerify, "verifier failed");
+
+    const escalated = (await db.getRun(created.id))!;
+    expect(escalated.state).toBe("ESCALATED");
+    expect(escalated.resume_state).toBe("VERIFY");
+
+    const commentsBefore = w.commentCalls.length;
+    const { run: resumed } = await eng.continueRun(escalated.id, escalated.state_seq);
+    expect(resumed.state).toBe("VERIFY");
+    expect(resumed.resume_state).toBeNull();
+    expect(w.commentCalls.length).toBe(commentsBefore);
+  });
+
+  dbTest("stopRun and continueRun reject disallowed states, missing runs, and stale or concurrent state_seq conflicts", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+
+    // Missing run -> not_found
+    await expect(eng.stopRun("no-such-run")).rejects.toMatchObject({ kind: "not_found" });
+    await expect(eng.continueRun("no-such-run")).rejects.toMatchObject({ kind: "not_found" });
+
+    // Disallowed states for stopRun: STOPPED, ESCALATED, REJECTED, DONE (OPEN_PR with pr.done = true)
+    for (const [label, state, pr] of [
+      ["STOPPED", "STOPPED", {}],
+      ["ESCALATED", "ESCALATED", {}],
+      ["REJECTED", "REJECTED", {}],
+      ["DONE", "OPEN_PR", { done: true, url: "https://example.test/pull/1", number: 1 }],
+    ] as const) {
+      const t = w.open(makeTicket());
+      const r = (await db.createRun(`run-disallow-stop-${label}`, F, t, "v", "issue-assigned"))!;
+      await db.transition(r.id, state, "seeded", null, { pr: pr as Dict });
+      await expect(eng.stopRun(r.id)).rejects.toMatchObject({ kind: "wrong_state" });
+    }
+
+    // Disallowed states for continueRun: RECEIVED, TRIAGE, NEEDS_INFO, REJECTED, OPEN_PR
+    for (const state of ["RECEIVED", "TRIAGE", "NEEDS_INFO", "REJECTED", "OPEN_PR"]) {
+      const t = w.open(makeTicket());
+      const r = (await db.createRun(`run-disallow-cont-${state}`, F, t, "v", "issue-assigned"))!;
+      if (state !== "RECEIVED") await db.transition(r.id, state, "seeded");
+      await expect(eng.continueRun(r.id)).rejects.toMatchObject({ kind: "wrong_state" });
+    }
+
+    // Stale state_seq conflict on stopRun and continueRun
+    const t = w.open(makeTicket());
+    const r = (await db.createRun("run-conflict", F, t, "v", "issue-assigned"))!;
+    await db.transition(r.id, "TRIAGE", "go");
+    const atTriage = (await db.getRun(r.id))!;
+    await db.transition(r.id, "PLAN", "next");
+    await expect(eng.stopRun(r.id, atTriage.state_seq)).rejects.toMatchObject({ kind: "wrong_state" });
+
+    const atPlan = (await db.getRun(r.id))!;
+    const { run: stopped } = await eng.stopRun(r.id, atPlan.state_seq);
+    // Concurrent continueRun calls: exactly one wins
+    const results = await Promise.allSettled([eng.continueRun(stopped.id, stopped.state_seq), eng.continueRun(stopped.id, stopped.state_seq)]);
+    expect(results.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((x) => x.status === "rejected")).toHaveLength(1);
+  });
+});

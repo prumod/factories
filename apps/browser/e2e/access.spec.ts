@@ -155,6 +155,14 @@ test.describe("dashboard access approval", () => {
     const runResp = await pendingPage.request.get(`${deployment.url}${API}/runs/${runId}`);
     expect((await runResp.json()).state).toBe("IMPLEMENT");
 
+    // Member can Stop and Continue the run on /runs/:runId.
+    await pendingPage.goto(`${deployment.url}/runs/${runId}`);
+    const runHeader = pendingPage.getByRole("region", { name: "Run summary" });
+    await runHeader.getByRole("button", { name: "Stop", exact: true }).click();
+    await expect(runHeader).toContainText("STOPPED");
+    await runHeader.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(runHeader).toContainText("IMPLEMENT");
+
     // Member gets 403 on registering a repository, connecting GitHub, and listing/approving/denying access requests.
     const origin = { Origin: deployment.url };
     expect((await pendingPage.request.get(`${deployment.url}${API}/repositories`)).status()).toBe(403);

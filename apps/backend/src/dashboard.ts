@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, ConnectStarted, CurrentUser, DeletedStakeHistory, FactoryList, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, TryTranscript } from "@factory/api";
+import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, ConnectStarted, ContinueRunRequest, CurrentUser, DeletedStakeHistory, FactoryList, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, StopRunRequest, TryTranscript } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -692,6 +692,21 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       const thread = await db.runThread(factory.name, c.req.param("threadId"));
       if (thread?.run.id !== c.req.param("runId")) return c.json({ error: "this thread can act only on its own run" }, 404);
       return run(c, thread.run.id);
+    });
+  }
+
+  for (const [action, invoke] of [
+    ["stop", (id: string, stateSeq?: number) => actions.stopRun(id, stateSeq)],
+    ["continue", (id: string, stateSeq?: number) => actions.continueRun(id, stateSeq)],
+  ] as const) {
+    app.post(`${DASHBOARD_API}/runs/:id/${action}`, async (c) => {
+      if (!(await session(c))) return unauthorized(c);
+      const body = (await jsonBody(c, {})) as Partial<StopRunRequest & ContinueRunRequest> | null;
+      const stateSeq = body?.stateSeq;
+      if (!body || (stateSeq !== undefined && !isGate(stateSeq))) {
+        return badRequest(c, 'the body must be {"stateSeq"?: number}');
+      }
+      return act(c, () => invoke(c.req.param("id"), stateSeq));
     });
   }
 

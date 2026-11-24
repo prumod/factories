@@ -29,6 +29,7 @@ export const TRANSCRIPT_LIMIT_BYTES = 16 * 1024 * 1024;
 
 /** The group of states a run's state belongs to, in the words the Runs list shows. */
 export function stateClass(run: Pick<Run, "state" | "pr">): RunStateClass {
+  if (run.state === "STOPPED") return "stopped";
   const phase = runPhase(run);
   if (phase === "waiting") return "waiting";
   if (phase !== "done") return "running";
@@ -310,6 +311,8 @@ function detail(run: Run, states: RunState[], steps: Step[], effects: Effect[], 
     repo: ticket.repo,
     branch: run.branch ? { name: redact(run.branch), url: `${repoUrl}/tree/${redact(run.branch)}` } : null,
     end: TERMINAL.includes(run.state) && last?.state === run.state ? { state: last.state, at: last.at.toISOString(), reason: last.reason && redact(last.reason) } : null,
+    resumeState: run.resume_state ?? null,
+    stop: run.state === "STOPPED" && last?.state === "STOPPED" ?{ at: last.at.toISOString(), reason: last.reason && redact(last.reason) } : null,
     phases: timelinePhases(states, steps, base.endedAt, disclosure),
     workspace: workspaceEvents(effects, states, repoUrl, base.pr, redact),
     attachments: attachments.map((a) => runAttachment(a, redact)),

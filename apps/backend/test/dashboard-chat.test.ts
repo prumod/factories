@@ -60,6 +60,7 @@ function run(fields: Partial<Run> = {}): Run {
     pr: null,
     automation: "issue-assigned",
     waiting_since: null,
+    resume_state: null,
     created_at: at,
     updated_at: at,
     ...fields,
@@ -157,6 +158,8 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
     approveRun: (id, stateSeq) => reply("approve", id, stateSeq),
     requestChangesRun: (id, stateSeq, feedback) => reply("request-changes", id, stateSeq, feedback),
     retryRun: (id, note) => reply("retry", id, note),
+    stopRun: (id, stateSeq) => reply("stop", id, stateSeq),
+    continueRun: (id, stateSeq) => reply("continue", id, stateSeq),
   };
   const access = new MemDb();
   const db = {
@@ -485,5 +488,67 @@ describe("the chat agent endpoint", () => {
     const chat = await runAgent("thread-member", bob);
     expect(chat.status).toBe(200);
     expect(await chat.text()).toContain("Two runs need you.");
+  });
+});
+
+describe("Stop and Continue HTTP routes", () => {
+  test("owner and approved member can stop and continue a run; unauthenticated and pending users are rejected", async () => {
+    const ada = await signIn("ada");
+
+    // Unauthenticated -> 401
+    expect((await post("/api/dashboard/runs/run-1/stop", {})).status).toBe(401);
+    expect((await post("/api/dashboard/runs/run-1/continue", {})).status).toBe(401);
+
+    // Pending access request user (carol) -> 401
+    const startCarol = await fetch(`${base}/auth/signin?next=/`, { redirect: "manual" });
+    const signinCarol = startCarol.headers.getSetCookie()[0]!.split(";")[0]!;
+    const authCarol = new URL(startCarol.headers.get("location")!);
+    const grantCarol = new URL(`${github.url}/login/oauth/authorize/grant`);
+    for (const k of ["client_id", "redirect_uri", "state"]) grantCarol.searchParams.set(k, authCarol.searchParams.get(k)!);
+    grantCarol.searchParams.set("login", "carol");
+    const cbCarol = (await fetch(grantCarol, { redirect: "manual" })).headers.get("location")!;
+    const resCarol = await fetch(cbCarol, { redirect: "manual", headers: { Cookie: signinCarol } });
+    const carolCookie = resCarol.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+    expect((await post("/api/dashboard/runs/run-1/stop", {}, carolCookie)).status).toBe(401);
+    expect((await post("/api/dashboard/runs/run-1/continue", {}, carolCookie)).status).toBe(401);
+
+    // Owner stop & continue
+    engineReply = run({ state: "STOPPED", resume_state: "IMPLEMENT" });
+    const rStop = await post("/api/dashboard/runs/run-1/stop", { stateSeq: 2 }, ada);
+    expect(rStop.status).toBe(200);
+    expect(await rStop.json()).toMatchObject({ run: { id: "run-1", state: "STOPPED", stateClass: "stopped" } });
+    expect(calls.at(-1)).toEqual(["stop", "run-1", 2]);
+
+    // Approved member (bob) continue without body
+    const startBob = await fetch(`${base}/auth/signin?next=/`, { redirect: "manual" });
+    const signinBob = startBob.headers.getSetCookie()[0]!.split(";")[0]!;
+    const authBob = new URL(startBob.headers.get("location")!);
+    const grantBob = new URL(`${github.url}/login/oauth/authorize/grant`);
+    for (const k of ["client_id", "redirect_uri", "state"]) grantBob.searchParams.set(k, authBob.searchParams.get(k)!);
+    grantBob.searchParams.set("login", "bob");
+    const cbBob = (await fetch(grantBob, { redirect: "manual" })).headers.get("location")!;
+    await fetch(cbBob, { redirect: "manual", headers: { Cookie: signinBob } });
+    expect((await post("/api/dashboard/access-requests/bob/approve", {}, ada)).status).toBe(200);
+    const bob = await signIn("bob");
+
+    engineReply = run({ state: "IMPLEMENT", resume_state: null });
+    const rCont = await post("/api/dashboard/runs/run-1/continue", {}, bob);
+    expect(rCont.status).toBe(200);
+    expect(await rCont.json()).toMatchObject({ run: { id: "run-1", state: "IMPLEMENT", stateClass: "running" } });
+    expect(calls.at(-1)).toEqual(["continue", "run-1", undefined]);
+  });
+
+  test("stop and continue map invalid body to 400, missing run to 404, and wrong state or state_seq conflict to 409", async () => {
+    const ada = await signIn("ada");
+    expect((await post("/api/dashboard/runs/run-1/stop", { stateSeq: "bad" }, ada)).status).toBe(400);
+    expect((await post("/api/dashboard/runs/run-1/continue", { stateSeq: -1 }, ada)).status).toBe(400);
+
+    engineReply = new RunActionError("not_found", "no run run-missing");
+    expect((await post("/api/dashboard/runs/run-missing/stop", {}, ada)).status).toBe(404);
+    expect((await post("/api/dashboard/runs/run-missing/continue", {}, ada)).status).toBe(404);
+
+    engineReply = new RunActionError("wrong_state", "cannot stop run run-1: it changed state");
+    expect((await post("/api/dashboard/runs/run-1/stop", { stateSeq: 1 }, ada)).status).toBe(409);
+    expect((await post("/api/dashboard/runs/run-1/continue", { stateSeq: 1 }, ada)).status).toBe(409);
   });
 });

@@ -71,6 +71,7 @@
               "VERIFY",
               "GRADE",
               "OPEN_PR",
+              "STOPPED",
               "NEEDS_INFO",
               "REJECTED",
               "ESCALATED"

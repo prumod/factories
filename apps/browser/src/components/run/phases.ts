@@ -17,6 +17,7 @@ const LOOKS: Record<string, PhaseLook> = {
   VERIFY: { label: "Verify", bar: "bg-indigo-400/15 border-indigo-400/70 text-indigo-200" },
   GRADE: { label: "Grade", bar: "bg-fuchsia-400/15 border-fuchsia-400/60 text-fuchsia-200" },
   OPEN_PR: { label: "Open PR", bar: "bg-emerald-400/15 border-emerald-400/60 text-emerald-200" },
+  STOPPED: { label: "Stopped", bar: "bg-orange-400/15 border-orange-400/60 text-orange-200" },
 };
 
 /** A state the dashboard does not know yet: coloured by its kind, which the backend gives it. */
