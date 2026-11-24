@@ -479,6 +479,7 @@ export class MemDb implements Partial<Db> {
       pr: {},
       automation: "issue-assigned",
       waiting_since: null,
+      resume_state: null,
       created_at: t,
       updated_at: t,
       ...over,

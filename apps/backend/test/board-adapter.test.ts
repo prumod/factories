@@ -35,6 +35,7 @@ function fakeRun(overrides: Partial<Run> = {}): Run {
     state_entered_at: now,
     arrival_at: now,
     waiting_since: now,
+    resume_state: null,
     fix_attempts: 0,
     ticket: { title: "Fix login", url: "https://github.com/prumod/factory-test/issues/1", comments: [] },
     plan: null,

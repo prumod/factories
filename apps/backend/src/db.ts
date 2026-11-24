@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS runs (
   pr JSONB NOT NULL DEFAULT '{}',
   automation TEXT,
   waiting_since TIMESTAMPTZ,
+  resume_state TEXT,
   stakes_attached_at TIMESTAMPTZ,
   stakes_scheduled_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -93,6 +94,8 @@ CREATE TABLE IF NOT EXISTS downtime (
 );
 -- When the run took its stakes, on first entering IMPLEMENT. Set even when it took none: later steps of the run take no more.
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS stakes_attached_at TIMESTAMPTZ;
+-- State to resume into on Continue (recorded when entering STOPPED or ESCALATED, cleared on Continue).
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS resume_state TEXT;
 -- One row per (factory, stake): where the stake stands in its schedule. A stake whose file is gone keeps its row.
 CREATE TABLE IF NOT EXISTS stake_schedules (
   factory TEXT NOT NULL,
@@ -221,6 +224,7 @@ export interface Run {
   pr: Dict | null;
   automation: string | null;
   waiting_since: Date | null;
+  resume_state: string | null;
   created_at: Date;
   updated_at: Date;
 }

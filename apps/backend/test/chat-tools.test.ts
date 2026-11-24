@@ -48,6 +48,7 @@ function run(id: string, issue: number, state: string, minute: number, fields: P
     pr: null,
     automation: "issue-assigned",
     waiting_since: null,
+    resume_state: null,
     created_at: at(minute),
     updated_at: at(minute),
     ...fields,

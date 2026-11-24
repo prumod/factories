@@ -4,6 +4,7 @@ import { CircleDot, GitBranch, GitPullRequest } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { RUN_STATE_CLASSES, RunStateBadge } from "@/components/run-state";
+import { RunLifecycleButtons, useRunLifecycleControls } from "@/components/run/run-controls";
 import { duration, startTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
@@ -30,16 +31,32 @@ const fixAttempts = (n: number) => (n === 0 ? "No fix attempts" : n === 1 ? "1 f
 
 export function RunSummary({ run, action }: { run: RunDetail; action?: ReactNode }) {
   const now = useNow();
-  const total = (run.endedAt ? Date.parse(run.endedAt) : now) - Date.parse(run.startedAt);
+  const controls = useRunLifecycleControls(run);
+  const stoppedAt = run.endedAt ?? run.stop?.at ?? null;
+  const total = (stoppedAt ? Date.parse(stoppedAt) : now) - Date.parse(run.startedAt);
   const { icon: ReasonIcon, tone } = RUN_STATE_CLASSES[run.stateClass];
   return (
     <section aria-label="Run summary" className="border-b px-6 py-5">
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <h2 className="text-lg font-semibold">
           {run.issue.title} <span className="font-normal text-muted-foreground">#{run.issue.number}</span>
         </h2>
-        {action}
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <RunLifecycleButtons
+            canStop={controls.canStop}
+            canContinue={controls.canContinue}
+            isPending={controls.isPending}
+            pendingAction={controls.pendingAction}
+            onTrigger={controls.trigger}
+          />
+          {action}
+        </div>
       </div>
+      {controls.feedback && (
+        <p role="alert" className="mt-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          {controls.feedback}
+        </p>
+      )}
       <p className="mt-0.5 font-mono text-xs text-muted-foreground">{run.repo}</p>
       <dl className="mt-4 grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-3 lg:grid-cols-5">
         <Fact label="State">
@@ -77,6 +94,16 @@ export function RunSummary({ run, action }: { run: RunDetail; action?: ReactNode
         <p className={cn("mt-4 flex items-start gap-2 rounded-md border border-current/30 px-3 py-2 text-sm", tone)}>
           <ReasonIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
           <span>{run.end.reason}</span>
+        </p>
+      )}
+      {run.stop && (
+        <p className={cn("mt-4 flex items-start gap-2 rounded-md border border-current/30 px-3 py-2 text-sm", tone)}>
+          <ReasonIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span>
+            {run.stop.reason ?? "Stopped"}
+            {run.resumeState ? ` · Resume at ${run.resumeState}` : ""}
+            {` · Stopped ${startTime(run.stop.at)}`}
+          </span>
         </p>
       )}
     </section>

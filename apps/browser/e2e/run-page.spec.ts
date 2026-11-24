@@ -485,3 +485,113 @@ test("each duration label sits on its bar: inside when it fits, right beside it 
   // 2m, 4m, 5m and 12m sit beside their bars.
   expect(inside).toEqual(["28m 0s", "13m 0s", "32m 0s", "38m 0s", "26m 0s", "43m 0s"]);
 });
+
+test("Stop and Continue controls stop an active run, render STOPPED state and reason, and resume it", async ({ page }) => {
+  const start = ago(10 * MIN);
+  const id = await seed.add({
+    number: 210,
+    title: "Stop and resume run",
+    startedAt: start,
+    history: [
+      { state: "TRIAGE", at: after(start, 1 * MIN), reason: "labelled issue" },
+      { state: "IMPLEMENT", at: after(start, 3 * MIN), reason: "plan ready", attempt: 1 },
+    ],
+  });
+
+  await openFromRunsList(page, "Stop and resume run", id);
+
+  const header = summary(page);
+  const stopBtn = header.getByRole("button", { name: "Stop", exact: true });
+  const continueBtn = header.getByRole("button", { name: "Continue", exact: true });
+  await expect(stopBtn).toBeEnabled();
+  await expect(continueBtn).toBeDisabled();
+
+  await stopBtn.click();
+
+  await expect(header).toContainText("Stopped");
+  await expect(header).toContainText("STOPPED");
+  await expect(header.locator('[data-state-class="stopped"]')).toBeVisible();
+  await expect(header).toContainText("stopped by operator");
+  await expect(header).toContainText("Resume at IMPLEMENT");
+  await expect(stopBtn).toBeDisabled();
+  await expect(continueBtn).toBeEnabled();
+  expect(await seed.issueComments(210)).toEqual([]);
+
+  await continueBtn.click();
+
+  await expect(header).toContainText("Running");
+  await expect(header).toContainText("IMPLEMENT");
+  await expect(stopBtn).toBeEnabled();
+  await expect(continueBtn).toBeDisabled();
+  expect(await seed.issueComments(210)).toEqual([]);
+});
+
+test("Continue resumes an ESCALATED run, and terminal runs disable both Stop and Continue", async ({ page }) => {
+  const start = ago(30 * MIN);
+  const escalatedId = await seed.add({
+    number: 211,
+    title: "Resume escalated run",
+    startedAt: start,
+    history: [
+      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "VERIFY", at: after(start, 5 * MIN) },
+      { state: "ESCALATED", at: after(start, 10 * MIN), reason: "tests failed" },
+    ],
+  });
+  const rejectedId = await seed.add({
+    number: 212,
+    title: "Rejected run controls",
+    startedAt: start,
+    history: [
+      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "REJECTED", at: after(start, 2 * MIN), reason: "out of scope" },
+    ],
+  });
+  const doneId = await seed.add({
+    number: 213,
+    title: "Done run controls",
+    startedAt: start,
+    prUrl: prUrl(213),
+    done: true,
+    history: [
+      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "OPEN_PR", at: after(start, 5 * MIN) },
+    ],
+  });
+
+  await openFromRunsList(page, "Resume escalated run", escalatedId);
+  const header = summary(page);
+  await expect(header.getByRole("button", { name: "Stop", exact: true })).toBeDisabled();
+  await expect(header.getByRole("button", { name: "Continue", exact: true })).toBeEnabled();
+  await header.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(header).toContainText("VERIFY");
+  await expect(header.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
+  await expect(header.getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
+
+  for (const id of [rejectedId, doneId]) {
+    await page.goto(`/runs/${id}`);
+    await expect(summary(page).getByRole("button", { name: "Stop", exact: true })).toBeDisabled();
+    await expect(summary(page).getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
+  }
+});
+
+test("clicking Stop after a concurrent state move surfaces inline conflict feedback and refreshes", async ({ page }) => {
+  const start = ago(15 * MIN);
+  const id = await seed.add({
+    number: 214,
+    title: "Conflict on stop",
+    startedAt: start,
+    history: [{ state: "TRIAGE", at: after(start, 1 * MIN) }],
+  });
+
+  await openFromRunsList(page, "Conflict on stop", id);
+  const header = summary(page);
+  await expect(header).toContainText("TRIAGE");
+
+  // Simulate a concurrent scheduler tick advancing the run before the click.
+  await seed.move(id, "PLAN", "triage accepted");
+  await header.getByRole("button", { name: "Stop", exact: true }).click();
+
+  await expect(header.getByRole("alert")).toContainText("changed state");
+  await expect(header).toContainText("PLAN");
+});

@@ -81,3 +81,11 @@ _Avoid_: User (alone), collaborator
 **Access request**:
 The record made when a signed-in person who is not the owner asks to use the dashboard. It is pending until the owner approves or denies it.
 _Avoid_: Invite, application, signup
+
+**Stop**:
+An Owner or Member action on a queued, active, or waiting run that stops any active sandbox, marks running or pending steps as interrupted, records the run's current state as its resume target, and pauses the run in `STOPPED`. It makes no Code host issue or pull request mutations.
+_Avoid_: Pause, halt, kill
+
+**Continue**:
+An Owner or Member action on a `STOPPED` or `ESCALATED` run that resumes execution from its recorded resume state (clearing that target on transition) so the scheduler drives that step on the next tick. It makes no Code host issue or pull request mutations.
+_Avoid_: Resume, unpause, retry (for resuming a stopped or escalated run)

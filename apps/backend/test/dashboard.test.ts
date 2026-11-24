@@ -124,7 +124,7 @@ beforeEach(async () => {
   const refuse = async (): Promise<never> => {
     throw new Error("no operator actions in these tests");
   };
-  server = await serveDashboard(settings, { db, actions: { answerRun: refuse, approveRun: async () => ({ run: stored.run! }), requestChangesRun: refuse, retryRun: refuse } }, port, "127.0.0.1");
+  server = await serveDashboard(settings, { db, actions: { answerRun: refuse, approveRun: async () => ({ run: stored.run! }), requestChangesRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse } }, port, "127.0.0.1");
   stderr = [];
   const write = process.stderr.write.bind(process.stderr);
   vi.spyOn(process.stderr, "write").mockImplementation((chunk: any, ...rest: any[]) => {
@@ -815,6 +815,7 @@ describe("stakes and run attachments", () => {
       pr: { url: `https://github.com/example-org/example-repo/pull/99?token=${SECRET}`, number: 99, done: false },
       automation: "issue-assigned",
       waiting_since: null,
+      resume_state: null,
       created_at: at,
       updated_at: at,
     };
@@ -852,6 +853,7 @@ describe("stakes and run attachments", () => {
       pr: { url: "https://github.com/example-org/example-repo/pull/99", number: 99, done: true },
       automation: "issue-assigned",
       waiting_since: null,
+      resume_state: null,
       created_at: at,
       updated_at: at,
     };

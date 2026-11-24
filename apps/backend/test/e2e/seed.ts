@@ -79,6 +79,8 @@ export interface SeedRun {
   prOpenedAt?: Date;
   /** Stakes attached to the run (enforced or unaided), optionally with grades. */
   attachments?: SeedStakeAttachment[];
+  /** Target state for Continue when seeded in STOPPED or ESCALATED. */
+  resumeState?: string | null;
 }
 
 /** One stake attached to a seeded run. */
@@ -153,14 +155,23 @@ export class Seed {
     };
     await this.db.createRun(id, run.factory ?? this.factory, ticket, "e2e", run.automation ?? "e2e");
     await this.stampLatestState(id, run.startedAt);
+    let prevState = "RECEIVED";
     for (const move of history) {
       if (move.state === "RECEIVED") continue;
-      await this.db.transition(id, move.state, move.reason ?? null, move.attempt ?? null);
+      const fields = move.state === "STOPPED" || move.state === "ESCALATED" ? { resume_state: prevState } : { resume_state: null };
+      await this.db.transition(id, move.state, move.reason ?? null, move.attempt ?? null, fields);
       await this.stampLatestState(id, move.at);
       for (const [i, t] of (move.tries ?? []).entries()) await this.addTry(id, i + 1, t);
+      prevState = move.state;
     }
     const pr: { url?: string; number?: number; done?: boolean } = run.prUrl ? { url: run.prUrl, number: Number(run.prUrl.split("/").pop()), done: run.done ?? false } : {};
-    await this.db.updateRun(id, { fix_attempts: run.fixAttempts ?? 0, pr, branch: run.branch ?? null, ...(run.plan ? { plan: run.plan } : {}) });
+    await this.db.updateRun(id, {
+      fix_attempts: run.fixAttempts ?? 0,
+      pr,
+      branch: run.branch ?? null,
+      ...(run.plan ? { plan: run.plan } : {}),
+      ...(run.resumeState !== undefined ? { resume_state: run.resumeState } : {}),
+    });
     const enteredAt = history.at(-1)!.state === "RECEIVED" ? run.startedAt : history.at(-1)!.at;
     for (const push of run.pushes ?? []) {
       if (!run.branch) throw new Error("seed: a push needs the run's branch");
