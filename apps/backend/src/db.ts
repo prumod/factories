@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS runs (
   verdict_history JSONB NOT NULL DEFAULT '[]',
   feedback JSONB,
   branch TEXT,
+  base_sha TEXT,
   head_sha TEXT,
   pr JSONB NOT NULL DEFAULT '{}',
   automation TEXT,
@@ -35,7 +36,8 @@ CREATE TABLE IF NOT EXISTS runs (
   stakes_attached_at TIMESTAMPTZ,
   stakes_scheduled_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  revert_pending JSONB
 );
 CREATE TABLE IF NOT EXISTS run_states (
   id BIGSERIAL PRIMARY KEY,
@@ -43,7 +45,8 @@ CREATE TABLE IF NOT EXISTS run_states (
   state TEXT NOT NULL,
   at TIMESTAMPTZ NOT NULL DEFAULT now(),
   reason TEXT,
-  attempt INTEGER
+  attempt INTEGER,
+  baseline_sha TEXT
 );
 CREATE TABLE IF NOT EXISTS steps (
   id TEXT PRIMARY KEY,
@@ -96,6 +99,12 @@ CREATE TABLE IF NOT EXISTS downtime (
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS stakes_attached_at TIMESTAMPTZ;
 -- State to resume into on Continue (recorded when entering STOPPED or ESCALATED, cleared on Continue).
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS resume_state TEXT;
+-- Initial base branch SHA recorded when the run creates its factory branch (Revert fallback for early steps).
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS base_sha TEXT;
+-- Branch commit SHA at the moment the run entered this state (Revert target for reached steps).
+ALTER TABLE run_states ADD COLUMN IF NOT EXISTS baseline_sha TEXT;
+-- A Revert in flight: the branch reset is claimed and pinned to a sha. The run's move waits for the push (finishRevert).
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS revert_pending JSONB;
 -- One row per (factory, stake): where the stake stands in its schedule. A stake whose file is gone keeps its row.
 CREATE TABLE IF NOT EXISTS stake_schedules (
   factory TEXT NOT NULL,
@@ -220,13 +229,28 @@ export interface Run {
   verdict_history: Dict[] | null;
   feedback: Dict | null;
   branch: string | null;
+  base_sha?: string | null;
   head_sha: string | null;
   pr: Dict | null;
   automation: string | null;
   waiting_since: Date | null;
   resume_state: string | null;
+  /** A Revert claimed but not yet pushed or finished. Set while the branch reset is pending; cleared by finishRevert or releaseRevert. */
+  revert_pending?: RevertPending | null;
   created_at: Date;
   updated_at: Date;
+}
+
+/** The Revert claim: which sha the branch will be reset to, and the move that completes it. */
+export interface RevertPending {
+  /** Unique per claim. Names the effect that records the push. */
+  token: string;
+  sha: string;
+  branch: string;
+  /** The state_seq the claim was taken at; the claim fences moves from that state. */
+  state_seq: number;
+  /** The move that runs after the push: the state, the reason, the attempt and the fields. */
+  move: { state: string; reason: string | null; attempt: number | null; fields: Dict };
 }
 
 export interface Step {
@@ -261,6 +285,7 @@ export interface RunState {
   at: Date;
   reason: string | null;
   attempt: number | null;
+  baseline_sha?: string | null;
 }
 
 export interface Effect {
@@ -445,6 +470,20 @@ export interface Db {
    * state_seq (no other move came first); false when it is not, with nothing changed.
    */
   transition(runId: string, state: string, reason?: string | null, attempt?: number | null, fields?: RunFields, fromSeq?: number): Promise<boolean>;
+  /**
+   * Claim a Revert: pin `pending` on the run when it is still at `fromSeq` and no claim is pending. The run's state
+   * does not move. False, with nothing written, when either check fails. While a claim is pending, transition() refuses.
+   */
+  claimRevert(runId: string, fromSeq: number, pending: RevertPending): Promise<boolean>;
+  /**
+   * Finish the claim `token`: clear it, make its move with `head_sha` set to the claimed sha, and record `effect`, all in
+   * one transaction. False, with nothing written, when `token` is not the pending claim.
+   */
+  finishRevert(runId: string, token: string, effect: { key: string; kind: string; value: unknown }): Promise<boolean>;
+  /** Drop the claim `token` after its push was refused. The run's state and head do not change. */
+  releaseRevert(runId: string, token: string): Promise<void>;
+  /** The factory's runs with a Revert claim pending, oldest first. */
+  pendingReverts(factory: string): Promise<Run[]>;
   states(runId: string): Promise<RunState[]>;
   currentStep(run: Pick<Run, "id" | "state_seq">): Promise<Step | null>;
   /**
@@ -618,21 +657,6 @@ export class PgDb implements Db {
 
   // ---- runs ----
 
-  private async inTx<T>(fn: (c: Queryable) => Promise<T>): Promise<T> {
-    const c = await this.pool.connect();
-    try {
-      await c.query("BEGIN");
-      const out = await fn(c);
-      await c.query("COMMIT");
-      return out;
-    } catch (e) {
-      await c.query("ROLLBACK").catch(() => undefined);
-      throw e;
-    } finally {
-      c.release();
-    }
-  }
-
   async createRun(runId: string, factory: string, ticket: Dict, version: string, automation: string, after?: string | null): Promise<Run | null> {
     const created = await this.inTx((c) => this.insertRunOn(c, { runId, factory, ticket, version, automation }, after));
     return created ? this.getRun(runId) : null;
@@ -669,6 +693,22 @@ export class PgDb implements Db {
     );
     await c.query("INSERT INTO run_states (run_id, state, at, reason) VALUES ($1, 'RECEIVED', $2, 'labelled issue')", [run.runId, t]);
     return true;
+  }
+
+  /** Run `work` in one transaction on one connection: committed when it returns, rolled back when it throws. */
+  private async inTx<T>(work: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+    const c = await this.pool.connect();
+    try {
+      await c.query("BEGIN");
+      const result = await work(c);
+      await c.query("COMMIT");
+      return result;
+    } catch (e) {
+      await c.query("ROLLBACK").catch(() => undefined);
+      throw e;
+    } finally {
+      c.release();
+    }
   }
 
   getRun(runId: string): Promise<Run | null> {
@@ -722,6 +762,10 @@ export class PgDb implements Db {
     return this.inTx((c) => this.transitionOn(c, runId, state, reason, attempt, fields, fromSeq));
   }
 
+  /**
+   * The move on the caller's transaction. With `fromSeq` it applies only if the run is still at that state_seq;
+   * false, with nothing written, when it is not.
+   */
   private async transitionOn(
     c: Queryable,
     runId: string,
@@ -731,14 +775,32 @@ export class PgDb implements Db {
     fields: RunFields,
     fromSeq?: number,
   ): Promise<boolean> {
+    const current = await this.exec<{ state_seq: number; head_sha: string | null; revert_pending: unknown }>(
+      c,
+      "SELECT state_seq, head_sha, revert_pending FROM runs WHERE id = $1 FOR UPDATE",
+      [runId],
+    );
+    if (fromSeq !== undefined && current[0]?.state_seq !== fromSeq) return false;
+    // A pending Revert fences every move: its push decides the next state (finishRevert).
+    if (current[0]?.revert_pending) return false;
+    return this.moveOn(c, runId, state, reason, attempt, fields, current[0]?.head_sha ?? null);
+  }
+
+  /** The move itself, on a transaction that already holds the run's row lock. `headBefore` is the head the move leaves. */
+  private async moveOn(
+    c: Queryable,
+    runId: string,
+    state: string,
+    reason: string | null,
+    attempt: number | null,
+    fields: RunFields,
+    headBefore: string | null,
+  ): Promise<boolean> {
     const t = now();
-    if (fromSeq !== undefined) {
-      const row = await this.exec<{ state_seq: number }>(c, "SELECT state_seq FROM runs WHERE id = $1 FOR UPDATE", [runId]);
-      if (row[0]?.state_seq !== fromSeq) return false;
-    }
+    const baselineSha = fields.head_sha !== undefined ? fields.head_sha : headBefore;
     await this.updateRunOn(c, runId, { state, state_entered_at: t, ...fields });
     await c.query("UPDATE runs SET state_seq = state_seq + 1 WHERE id = $1", [runId]);
-    await c.query("INSERT INTO run_states (run_id, state, at, reason, attempt) VALUES ($1, $2, $3, $4, $5)", [runId, state, t, reason, attempt]);
+    await c.query("INSERT INTO run_states (run_id, state, at, reason, attempt, baseline_sha) VALUES ($1, $2, $3, $4, $5, $6)", [runId, state, t, reason, attempt, baselineSha]);
     // A grade holds for the commit that goes to the PR. Any other move drops it: a fix attempt is graded again, and an escalated or rejected run has none.
     if (state !== "OPEN_PR") {
       await c.query("UPDATE stake_attachments SET grade = NULL, violation_count = NULL, cited_lines = NULL, reason = NULL WHERE run_id = $1 AND grade IS NOT NULL", [runId]);
@@ -746,8 +808,39 @@ export class PgDb implements Db {
     return true;
   }
 
+  claimRevert(runId: string, fromSeq: number, pending: RevertPending): Promise<boolean> {
+    return this.pool
+      .query("UPDATE runs SET revert_pending = $1, updated_at = now() WHERE id = $2 AND state_seq = $3 AND revert_pending IS NULL", [j(pending), runId, fromSeq])
+      .then((r) => r.rowCount === 1);
+  }
+
+  finishRevert(runId: string, token: string, effect: { key: string; kind: string; value: unknown }): Promise<boolean> {
+    return this.inTx(async (c) => {
+      const rows = await this.exec<{ head_sha: string | null; revert_pending: RevertPending | null }>(
+        c,
+        "SELECT head_sha, revert_pending FROM runs WHERE id = $1 FOR UPDATE",
+        [runId],
+      );
+      const pending = rows[0]?.revert_pending;
+      if (!pending || pending.token !== token) return false;
+      // SQL NULL, not the JSON value null: claimRevert tests for SQL NULL.
+      await c.query("UPDATE runs SET revert_pending = NULL WHERE id = $1", [runId]);
+      await this.moveOn(c, runId, pending.move.state, pending.move.reason, pending.move.attempt, { ...(pending.move.fields as RunFields), head_sha: pending.sha }, rows[0]?.head_sha ?? null);
+      await c.query("INSERT INTO effects (key, run_id, kind, value) VALUES ($1, $2, $3, $4) ON CONFLICT (key) DO NOTHING", [effect.key, runId, effect.kind, j(effect.value)]);
+      return true;
+    });
+  }
+
+  async releaseRevert(runId: string, token: string): Promise<void> {
+    await this.pool.query("UPDATE runs SET revert_pending = NULL, updated_at = now() WHERE id = $1 AND revert_pending->>'token' = $2", [runId, token]);
+  }
+
+  pendingReverts(factory: string): Promise<Run[]> {
+    return this.q<Run>("SELECT * FROM runs WHERE factory = $1 AND revert_pending IS NOT NULL ORDER BY arrival_at, created_at", factory);
+  }
+
   states(runId: string): Promise<RunState[]> {
-    return this.q<RunState>("SELECT state, at, reason, attempt FROM run_states WHERE run_id = $1 ORDER BY id", runId);
+    return this.q<RunState>("SELECT state, at, reason, attempt, baseline_sha FROM run_states WHERE run_id = $1 ORDER BY id", runId);
   }
 
   // ---- steps ----
@@ -762,7 +855,7 @@ export class PgDb implements Db {
       // FOR SHARE holds the run's row until this transaction ends: a move (FOR UPDATE) waits, so none lands between the check and the insert.
       const fenced = await this.exec(
         c,
-        "SELECT 1 FROM runs WHERE id = $1 AND state = $2 AND state_seq = $3 FOR SHARE",
+        "SELECT 1 FROM runs WHERE id = $1 AND state = $2 AND state_seq = $3 AND revert_pending IS NULL FOR SHARE",
         [run.id, run.state, run.state_seq],
       );
       if (fenced.length === 0) return null;

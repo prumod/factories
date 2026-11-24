@@ -16,7 +16,7 @@ import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
 import { redactStakeCheck } from "./stakes.js";
 import { readTranscript, toolCalls as transcriptToolCalls, transcriptEnd } from "./transcript.js";
-import { pullRequestOf, pushOf } from "./workspace-effects.js";
+import { pullRequestOf, pushOf } from "./push-broker.js";
 
 const log = getLogger("factory.dashboard");
 
@@ -146,7 +146,7 @@ function timelinePhases(states: RunState[], steps: Step[], endedAt: string | nul
 
 /**
  * The workspace lane's markers: the run branch's pushes, and the PR's opening, from the effects the
- * step handlers record (workspace-effects.ts). The PR marker links the run's PR. A run from before
+ * step handlers record (push-broker.ts). The PR marker links the run's PR. A run from before
  * those effects were recorded has none for its PR: its marker stands where the run first entered OPEN_PR.
  */
 function workspaceEvents(effects: Effect[], states: RunState[], repoUrl: string, pr: RunSummary["pr"], redact: (text: string) => string): WorkspaceEvent[] {

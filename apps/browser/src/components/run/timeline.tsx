@@ -10,7 +10,8 @@ import { ScrollArea, ScrollAreaContent, ScrollAreaScrollbar, ScrollAreaThumb, Sc
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { scaleUtc } from "d3-scale";
 import { Button } from "@ui-sdk/react/button";
-import { CircleX, GitCommitHorizontal, GitPullRequest, Hourglass, RotateCcw, Rewind } from "lucide-react";
+import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
+import { Check, CircleX, GitCommitHorizontal, GitPullRequest, Hourglass, RotateCcw, Rewind } from "lucide-react";
 import { createContext, Fragment, useContext, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 
 import { Chevron } from "@/components/chevron";
@@ -288,39 +289,63 @@ function AgentLaneRow({ lane, look, selected, onSelect }: { lane: AgentLane; loo
   );
 }
 
-/** Rewind and Rerun to a reached step row: the buttons sit under the row's label. */
-function StepButtons({ phase, step }: { phase: TimelinePhase; step: StepControls }) {
+/** Rewind and Rerun to a reached step row, with an opt-in Revert branch toggle (off by default). */
+function StepButtons({ phase, step, hasBranch }: { phase: TimelinePhase; step: StepControls; hasBranch: boolean }) {
   const look = phaseLook(phase);
+  const [revert, setRevert] = useState(false);
   const busy = (action: "rewind" | "rerun") => step.pending?.action === action && step.pending.step === phase.state;
+  const effectiveRevert = hasBranch && revert;
   return (
-    <div className="mt-1.5 flex gap-1.5 pl-5">
-      <Button
-        data-variant="outline"
-        disabled={step.pending !== null}
-        aria-busy={busy("rewind")}
-        aria-label={`Rewind to ${look.label}`}
-        onClick={() => step.trigger("rewind", phase.state)}
-        className="h-7 gap-1 px-2 text-xs"
+    <div className="mt-1.5 flex flex-col gap-1.5 pl-5">
+      <div className="flex gap-1.5">
+        <Button
+          data-variant="outline"
+          disabled={step.pending !== null}
+          aria-busy={busy("rewind")}
+          aria-label={`Rewind to ${look.label}`}
+          onClick={() => step.trigger("rewind", phase.state, effectiveRevert)}
+          className="h-7 gap-1 px-2 text-xs"
+        >
+          <Rewind aria-hidden className="size-3" />
+          Rewind
+        </Button>
+        <Button
+          data-variant="outline"
+          disabled={step.pending !== null}
+          aria-busy={busy("rerun")}
+          aria-label={`Rerun from ${look.label}`}
+          onClick={() => step.trigger("rerun", phase.state, effectiveRevert)}
+          className="h-7 gap-1 px-2 text-xs"
+        >
+          <RotateCcw aria-hidden className="size-3" />
+          Rerun
+        </Button>
+      </div>
+      <label
+        data-slot="label"
+        className={cn(
+          "flex items-center gap-1.5 text-xs select-none",
+          hasBranch ? "cursor-pointer text-muted-foreground" : "cursor-not-allowed text-muted-foreground/50",
+        )}
       >
-        <Rewind aria-hidden className="size-3" />
-        Rewind
-      </Button>
-      <Button
-        data-variant="outline"
-        disabled={step.pending !== null}
-        aria-busy={busy("rerun")}
-        aria-label={`Rerun from ${look.label}`}
-        onClick={() => step.trigger("rerun", phase.state)}
-        className="h-7 gap-1 px-2 text-xs"
-      >
-        <RotateCcw aria-hidden className="size-3" />
-        Rerun
-      </Button>
+        <Checkbox
+          checked={effectiveRevert}
+          disabled={!hasBranch || step.pending !== null}
+          onCheckedChange={(checked) => setRevert(checked === true)}
+          aria-label={`Revert branch for ${look.label}`}
+          className="size-3.5 shrink-0"
+        >
+          <CheckboxIndicator>
+            <Check aria-hidden className="size-3" />
+          </CheckboxIndicator>
+        </Checkbox>
+        <span>Revert branch</span>
+      </label>
     </div>
   );
 }
 
-function PhaseGroup({ phase, selected, onSelect, step }: { phase: TimelinePhase; step: StepControls } & TrySelection) {
+function PhaseGroup({ phase, selected, onSelect, step, hasBranch }: { phase: TimelinePhase; step: StepControls; hasBranch: boolean } & TrySelection) {
   const look = phaseLook(phase);
   const [open, setOpen] = useState(() => phase.agents.some((lane) => lane.tries.some((t) => t.id === selected)));
   const title = <LaneLabel title={look.label} code={phase.state} />;
@@ -342,7 +367,7 @@ function PhaseGroup({ phase, selected, onSelect, step }: { phase: TimelinePhase;
           label={
             <div className="min-w-0">
               {label}
-              {phase.step && <StepButtons phase={phase} step={step} />}
+              {phase.step && <StepButtons phase={phase} step={step} hasBranch={hasBranch} />}
             </div>
           }
         >
@@ -491,7 +516,7 @@ export function Timeline({ run, now, selected, onSelect }: { run: RunDetail; now
               <AxisRow />
               <ol aria-label="Phases">
                 {run.phases.map((phase) => (
-                  <PhaseGroup key={phase.state} phase={phase} selected={selected} onSelect={onSelect} step={step} />
+                  <PhaseGroup key={phase.state} phase={phase} selected={selected} onSelect={onSelect} step={step} hasBranch={run.branch !== null} />
                 ))}
               </ol>
               <WorkspaceRow events={run.workspace} />

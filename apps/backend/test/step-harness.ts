@@ -14,6 +14,7 @@ import { GitHubIntake } from "../src/adapters/github.js";
 import { NullNotifier } from "../src/adapters/notify.js";
 import { load, type Config } from "../src/config.js";
 import type { Clock, StepCtx } from "../src/ctx.js";
+import { createPushBroker } from "../src/push-broker.js";
 import { PgDb, type Run, type Step } from "../src/db.js";
 import { issueBranch } from "../src/gitops.js";
 import { Redactor } from "../src/redact.js";
@@ -123,17 +124,22 @@ export async function world(state = "TRIAGE", runOver: Partial<Run> = {}): Promi
     return agent(call);
   });
   const clock = fakeClock();
+  const db = mem.asDb();
+  const githubToken = async () => GH_TOKEN;
+  const dataDir = tmp("factory-data-");
+  const gitRemote = () => remote;
   const ctx: StepCtx = {
     cfg,
-    db: mem.asDb(),
+    db,
     intake,
     notifier: new NullNotifier(),
     redactor: new Redactor(REDACTION),
     sandboxes: sb,
+    pushBroker: createPushBroker({ db, cfg, githubToken, dataDir, gitRemote }),
     gh,
-    githubToken: async () => GH_TOKEN,
-    dataDir: tmp("factory-data-"),
-    gitRemote: () => remote,
+    githubToken,
+    dataDir,
+    gitRemote,
     clock,
   };
   return { ctx, mem, gh, sb, clock, remote, base, run, branch: issueBranch(7, "Add subtraction"), agentCalls, results };

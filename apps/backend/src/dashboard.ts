@@ -242,8 +242,11 @@ export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForR
 const isGate = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
 const GATE_BODY = 'it must carry "stateSeq", the run\'s stateSeq when the operator saw the plan';
 
-/** The HTTP status of each kind of refused operator action. */
-const ACTION_REFUSAL = { not_found: 404, wrong_state: 409, invalid: 400 } as const satisfies Record<RunActionError["kind"], number>;
+/**
+ * The HTTP status of each kind of refused operator action. revert_failed is 409: GitHub refused or could not
+ * take the branch reset, and the run is unchanged, so the operator can retry.
+ */
+const ACTION_REFUSAL = { not_found: 404, wrong_state: 409, invalid: 400, revert_failed: 409 } as const satisfies Record<RunActionError["kind"], number>;
 
 function gradeEntry(entry: StakeGradeEntry, redact: (text: string) => string): StakeGradeHistoryEntry {
   const ticket = ticketOf(entry);
@@ -714,18 +717,19 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
 
   // Rewind and Rerun: each names the reached step to go back to. The engine refuses an unreached step (invalid).
   for (const [action, invoke] of [
-    ["rewind", (id: string, step: string, stateSeq?: number) => actions.rewindRun(id, step, stateSeq)],
-    ["rerun", (id: string, step: string, stateSeq?: number) => actions.rerunRun(id, step, stateSeq)],
+    ["rewind", (id: string, step: string, stateSeq?: number, revert?: boolean) => actions.rewindRun(id, step, stateSeq, revert)],
+    ["rerun", (id: string, step: string, stateSeq?: number, revert?: boolean) => actions.rerunRun(id, step, stateSeq, revert)],
   ] as const) {
     app.post(`${DASHBOARD_API}/runs/:id/${action}`, async (c) => {
       if (!(await session(c))) return unauthorized(c);
       const body = (await jsonBody(c, {})) as Partial<RewindRunRequest & RerunRunRequest> | null;
       const step = body?.step;
       const stateSeq = body?.stateSeq;
-      if (!body || typeof step !== "string" || (stateSeq !== undefined && !isGate(stateSeq))) {
-        return badRequest(c, 'the body must be {"step": string, "stateSeq"?: number}');
+      const revert = body?.revert;
+      if (!body || typeof step !== "string" || (stateSeq !== undefined && !isGate(stateSeq)) || (revert !== undefined && typeof revert !== "boolean")) {
+        return badRequest(c, 'the body must be {"step": string, "stateSeq"?: number, "revert"?: boolean}');
       }
-      return act(c, () => invoke(c.req.param("id"), step, stateSeq));
+      return act(c, () => invoke(c.req.param("id"), step, stateSeq, revert));
     });
   }
 

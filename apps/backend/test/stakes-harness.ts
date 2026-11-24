@@ -8,6 +8,7 @@ import { expect, test, vi } from "vitest";
 import * as config from "../src/config.js";
 import { createDashboardApp } from "../src/dashboard.js";
 import { PgDb, type Run, type Step } from "../src/db.js";
+import { createPushBroker } from "../src/push-broker.js";
 import { build } from "../src/records.js";
 import { doGrade, doImplement, doOpenPr, execute } from "../src/steps.js";
 import { copyDefinition, read, tmpPath, write } from "./helpers.js";
@@ -95,6 +96,8 @@ export const freshDb = postgres.freshDb;
 /** The same moves on a real database, through the calls the engine makes. */
 export function onPostgres(w: World, db: PgDb, dir: string): Staked {
   w.ctx.db = db;
+  // The push broker reads runs through the db it was built with, so it moves to the database too.
+  w.ctx.pushBroker = createPushBroker({ db, cfg: w.ctx.cfg, githubToken: w.ctx.githubToken, dataDir: w.ctx.dataDir, gitRemote: w.ctx.gitRemote });
   const newRun = async (id: string, ticket = w.run.ticket) => {
     await db.createRun(id, w.run.factory, ticket, "v", w.run.automation!);
     await db.transition(id, "IMPLEMENT", "plan ready", 1, { plan: PLAN_OK });

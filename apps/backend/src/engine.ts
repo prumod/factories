@@ -16,7 +16,8 @@ import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
 import { operatorComment, withOperatorComments, type Ticket } from "./adapters/intake.js";
 import { STATE_AGENT } from "./config.js";
 import type { Ctx, EngineCtx, SandboxInfo } from "./ctx.js";
-import { now, type Run, type RunFields, type Step } from "./db.js";
+import { now, type Run, type RunFields, type RunState, type Step } from "./db.js";
+import { GitError, PolicyError } from "./gitops.js";
 import { getLogger } from "./log.js";
 import { runPrompt } from "./run-views.js";
 import type { EventData, RunEvent } from "./templates.js";
@@ -29,7 +30,7 @@ export const STEP_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "V
 export const AGENT_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE"];
 export const WAIT_STATES: readonly string[] = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
 export const TERMINAL: readonly string[] = ["REJECTED", "ESCALATED", "CANCELLED"];
-/** States a run can be paused from via Stop (OPEN_PR also requires pr.done !== true). */
+/** States a run can be stopped from via Stop (OPEN_PR also requires pr.done !== true). */
 export const STOPPABLE_STATES: readonly string[] = ["RECEIVED", ...STEP_STATES, ...WAIT_STATES];
 /** States a run can be resumed from via Continue. */
 export const RESUMABLE_STATES: readonly string[] = ["STOPPED", "ESCALATED"];
@@ -98,7 +99,7 @@ export interface RunActionOutcome {
 /** An operator action the engine refuses: why, so a caller can tell a missing run from a wrong state or bad input. */
 export class RunActionError extends Error {
   constructor(
-    readonly kind: "not_found" | "wrong_state" | "invalid",
+    readonly kind: "not_found" | "wrong_state" | "invalid" | "revert_failed",
     message: string,
   ) {
     super(message);
@@ -112,6 +113,11 @@ export class RunChangedError extends Error {
     super(`run ${run.id} changed since it was read in ${run.state}`);
     this.name = "RunChangedError";
   }
+}
+
+/** The refusal an operator action gets when another move or Revert came first while the action ran. */
+function changedWhileActing(action: string, run: Pick<Run, "id">): RunActionError {
+  return new RunActionError("wrong_state", `cannot ${action} run ${run.id}: it changed state while the action ran`);
 }
 
 function formatThreadPrompt(prompt: RunThreadPrompt | null): string | null {
@@ -152,8 +158,8 @@ export function routeRunActions<C extends Ctx>(engines: readonly Engine<C>[]): R
     continueRun: async (runId, stateSeq) => (await engineOf(runId)).continueRun(runId, stateSeq),
     cancelRun: async (runId, stateSeq) => (await engineOf(runId)).cancelRun(runId, stateSeq),
     restartRun: async (runId, stateSeq) => (await engineOf(runId)).restartRun(runId, stateSeq),
-    rewindRun: async (runId, step, stateSeq) => (await engineOf(runId)).rewindRun(runId, step, stateSeq),
-    rerunRun: async (runId, step, stateSeq) => (await engineOf(runId)).rerunRun(runId, step, stateSeq),
+    rewindRun: async (runId, step, stateSeq, revert) => (await engineOf(runId)).rewindRun(runId, step, stateSeq, revert),
+    rerunRun: async (runId, step, stateSeq, revert) => (await engineOf(runId)).rerunRun(runId, step, stateSeq, revert),
   };
 }
 
@@ -245,7 +251,7 @@ export class Engine<C extends Ctx = Ctx> {
     const stepId = sb.metadata?.["factory-step"];
     if (!runId || !stepId) return false;
     const run = await this.db.getRun(runId);
-    if (!run || !STEP_STATES.includes(run.state)) return false;
+    if (!run || run.revert_pending || !STEP_STATES.includes(run.state)) return false;
     const step = await this.db.getStep(stepId);
     if (!step || step.run_id !== run.id || step.state !== run.state || step.state_seq !== run.state_seq || step.status !== "running") return false;
     return step.sandbox_id === null || step.sandbox_id === sb.id;
@@ -284,6 +290,16 @@ export class Engine<C extends Ctx = Ctx> {
       }
     } finally {
       await this.repairThreads(); // logs its own failure: a failed intake must not leave runs without a thread
+    }
+    // A Revert a crash left pending finishes first: its branch push is the one the run's state waits on.
+    for (const run of await this.db.pendingReverts(this.ctx.cfg.name)) {
+      const pending = run.revert_pending;
+      if (!pending) continue;
+      try {
+        if (await this.ctx.pushBroker.recover(run, () => this.killCurrentSandbox(run))) await this.announce(run, pending.move.state, pending.move.reason);
+      } catch (e) {
+        log.exception(`finishing the revert of run ${run.id} failed; the run stays paused and the next tick retries`, e);
+      }
     }
     if (Date.now() / 1000 - this.lastSandboxSweep >= SANDBOX_SWEEP_INTERVAL_S) {
       this.lastSandboxSweep = Date.now() / 1000;
@@ -339,6 +355,7 @@ export class Engine<C extends Ctx = Ctx> {
     return run;
   }
 
+  /** Throws when the ticket does not match ticket.schema.json, so no run can start from it. */
   private assertTicket(t: Ticket): void {
     if (!(this.validateTicket(t) as boolean)) {
       throw new Error(`ticket ${t.ref} does not match ticket.schema.json: ${JSON.stringify(this.validateTicket.errors)}`);
@@ -418,7 +435,7 @@ export class Engine<C extends Ctx = Ctx> {
     try {
       await this.move(run, state, reason, attempt, fields);
     } catch (e) {
-      if (e instanceof RunChangedError) throw new RunActionError("wrong_state", `cannot ${action} run ${run.id}: it changed state while the action ran`);
+      if (e instanceof RunChangedError) throw changedWhileActing(action, run);
       throw e;
     }
     return this.loadRun(run.id);
@@ -509,8 +526,8 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /**
-   * Stop a queued, active, or waiting run in STOPPED. Moves the run first, then tears down any active
-   * sandbox, marks running/pending steps as interrupted, records resume_state, and makes zero Code host mutations.
+   * Stop a queued, active, or waiting run in STOPPED. Tears down any active sandbox, marks
+   * running/pending steps as interrupted, records resume_state, and makes zero Code host mutations.
    */
   async stopRun(runId: string, stateSeq?: number): Promise<RunActionOutcome> {
     const run = await this.loadRun(runId);
@@ -612,7 +629,12 @@ export class Engine<C extends Ctx = Ctx> {
    * holds it), the run must be in a state REWINDABLE_STATES names (OPEN_PR not done), and stateSeq, when given,
    * must still be the run's.
    */
-  private async loadReachedStep(runId: string, step: string, stateSeq: number | undefined, action: "rewind" | "rerun"): Promise<Run> {
+  private async loadReachedStep(
+    runId: string,
+    step: string,
+    stateSeq: number | undefined,
+    action: "rewind" | "rerun",
+  ): Promise<{ run: Run; states: RunState[] }> {
     const run = await this.loadRun(runId);
     if (!STEP_STATES.includes(step)) {
       throw new RunActionError("invalid", `cannot ${action} run ${runId} to ${step}: it is not a step`);
@@ -624,39 +646,70 @@ export class Engine<C extends Ctx = Ctx> {
     if (stateSeq !== undefined && run.state_seq !== stateSeq) {
       throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it changed state since you saw it; refresh and try again`);
     }
-    const reached = (await this.db.states(runId)).some((s) => s.state === step);
+    const states = await this.db.states(runId);
+    const reached = states.some((s) => s.state === step);
     if (!reached) {
       throw new RunActionError("invalid", `cannot ${action} run ${runId} to ${step}: it never reached ${step}`);
     }
-    return run;
+    return { run, states };
+  }
+
+  /**
+   * The move of an operator's rewind or rerun. With `revert` and a branch, the push broker resets the factory/
+   * branch to the step's baseline, pushes, and makes the move; the pushed sha becomes head_sha. Without a branch
+   * there is nothing to reset: the sandbox stops, then the move is made. A refused target or push is reported
+   * and the run does not move.
+   */
+  private async operatorMove(run: Run, states: RunState[], action: string, step: string, revert: boolean, move: { state: string; reason: string; fields: RunFields }): Promise<Run> {
+    if (revert && run.branch) {
+      let moved: boolean;
+      try {
+        moved = await this.ctx.pushBroker.revert(run, { step, states, move, beforePush: () => this.killCurrentSandbox(run) });
+      } catch (e) {
+        if (e instanceof PolicyError) throw new RunActionError("invalid", e.message);
+        if (e instanceof GitError) throw new RunActionError("revert_failed", `could not reset the branch on GitHub: ${e.message}`);
+        throw e;
+      }
+      if (!moved) throw changedWhileActing(action, run);
+      await this.announce(run, move.state, move.reason);
+      return this.loadRun(run.id);
+    }
+    // A revert with no branch has nothing to reset, but it still stops the sandbox before the move, as before.
+    if (revert) await this.killCurrentSandbox(run);
+    const moved = await this.moveForOperator(run, action, move.state, move.reason, null, move.fields);
+    if (!revert) await this.killCurrentSandbox(run);
+    return moved;
   }
 
   /**
    * Rewind: pause a run at a step it reached. STOPPED with resume_state = step, so Continue resumes there.
    * Tears down the active sandbox, keeps history and Transcripts, and makes zero Code host mutations.
+   * When `revert` is true and the run has a branch, resets and force-pushes the factory/ branch to the
+   * target step's baseline commit via the push broker.
    */
-  async rewindRun(runId: string, step: string, stateSeq?: number): Promise<RunActionOutcome> {
-    const run = await this.loadReachedStep(runId, step, stateSeq, "rewind");
-    const rewound = await this.moveForOperator(run, "rewind", "STOPPED", `rewound to ${step} by operator`, null, {
-      resume_state: step,
-      fix_attempts: 0,
+  async rewindRun(runId: string, step: string, stateSeq?: number, revert = false): Promise<RunActionOutcome> {
+    const { run, states } = await this.loadReachedStep(runId, step, stateSeq, "rewind");
+    const rewound = await this.operatorMove(run, states, "rewind", step, revert, {
+      state: "STOPPED",
+      reason: `rewound to ${step} by operator`,
+      fields: { resume_state: step, fix_attempts: 0 },
     });
-    await this.killCurrentSandbox(run);
     return { run: rewound };
   }
 
   /**
    * Rerun: move a run straight to a step it reached, for immediate execution. The next tick starts a fresh
    * step at the new state_seq. Tears down the active sandbox, keeps history and Transcripts, and makes zero
-   * Code host mutations.
+   * Code host mutations. When `revert` is true and the run has a branch, resets and force-pushes the
+   * factory/ branch to the target step's baseline commit via the push broker.
    */
-  async rerunRun(runId: string, step: string, stateSeq?: number): Promise<RunActionOutcome> {
-    const run = await this.loadReachedStep(runId, step, stateSeq, "rerun");
-    const rerun = await this.moveForOperator(run, "rerun", step, `rerun from ${step} by operator`, null, {
-      resume_state: null,
-      fix_attempts: 0,
+  async rerunRun(runId: string, step: string, stateSeq?: number, revert = false): Promise<RunActionOutcome> {
+    const { run, states } = await this.loadReachedStep(runId, step, stateSeq, "rerun");
+    const rerun = await this.operatorMove(run, states, "rerun", step, revert, {
+      state: step,
+      reason: `rerun from ${step} by operator`,
+      fields: { resume_state: null, fix_attempts: 0 },
     });
-    await this.killCurrentSandbox(run);
     return { run: rerun };
   }
 
@@ -668,6 +721,11 @@ export class Engine<C extends Ctx = Ctx> {
    */
   async move(run: Run, state: string, reason: string, attempt: number | null = null, fields: RunFields = {}): Promise<void> {
     if (!(await this.db.transition(run.id, state, reason, attempt, fields, run.state_seq))) throw new RunChangedError(run);
+    await this.announce(run, state, reason);
+  }
+
+  /** What a committed move leaves behind: its log line, and a Run Thread when the state needs a person. */
+  private async announce(run: Run, state: string, reason: string | null): Promise<void> {
     log.info(`run ${run.id}: ${run.state} -> ${state} (${reason})`);
     if (ATTENTION_STATES.includes(state)) await this.openThread(run.id);
   }
@@ -735,6 +793,8 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   async advance(run: Run): Promise<void> {
+    // A pending Revert holds the run until tick's recovery pushes its branch and makes its move.
+    if (run.revert_pending) return;
     const state = run.state;
     if (state === "STOPPED") return;
     const limit = this.ctx.cfg.timeoutS(state);

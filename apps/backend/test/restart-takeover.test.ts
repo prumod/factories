@@ -15,6 +15,7 @@ import { GitHubIntake } from "../src/adapters/github.js";
 import { NullNotifier } from "../src/adapters/notify.js";
 import { load, type Config } from "../src/config.js";
 import type { Clock, EngineCtx, StepCtx } from "../src/ctx.js";
+import { createPushBroker } from "../src/push-broker.js";
 import { PgDb, type Run } from "../src/db.js";
 import { Engine } from "../src/engine.js";
 import { issueBranch } from "../src/gitops.js";
@@ -125,6 +126,7 @@ function outside(): Outside {
 
 /** The factory process: the real engine, the real step executor, and its own database connection. */
 function factory(db: PgDb, o: Outside): Engine<StepCtx> {
+  const githubToken = async () => GH_TOKEN;
   const ctx: EngineCtx<StepCtx> = {
     cfg: o.cfg,
     db,
@@ -132,8 +134,9 @@ function factory(db: PgDb, o: Outside): Engine<StepCtx> {
     notifier: new NullNotifier(),
     redactor: new Redactor(REDACTION),
     sandboxes: o.sb,
+    pushBroker: createPushBroker({ db, cfg: o.cfg, githubToken, dataDir: o.dataDir, gitRemote: () => o.remote }),
     gh: o.gh,
-    githubToken: async () => GH_TOKEN,
+    githubToken,
     dataDir: o.dataDir,
     gitRemote: () => o.remote,
     clock: o.clock,

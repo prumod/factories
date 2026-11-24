@@ -13,7 +13,7 @@ import { GitHubError, type GitHubApi, type Params } from "../src/adapters/github
 import { markerKey } from "../src/adapters/intake.js";
 import type { AgentProvider, SchedulerSettings } from "../src/config.js";
 import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo } from "../src/ctx.js";
-import type { AccessRequestRow, AttachableStake, CodeHostConnection, ConnectionDraft, Db, DecideAccessOutcome, Effect, NewRun, Registration, Run, RunFields, RunState, StakeAttachment, StakeGrade, StakeGradeEntry, StakeScheduleRow, Step, StepEnd, StepFields } from "../src/db.js";
+import type { AccessRequestRow, AttachableStake, CodeHostConnection, ConnectionDraft, Db, DecideAccessOutcome, Effect, Registration, RevertPending, Run, RunFields, RunState, StakeAttachment, StakeGrade, StakeGradeEntry, StakeScheduleRow, Step, StepEnd, StepFields } from "../src/db.js";
 import { codepointCompare } from "../src/paths.js";
 import { attachmentKind, type Schedule } from "../src/schedule.js";
 import { trackTmpDir } from "./tmp-dirs.js";
@@ -475,11 +475,13 @@ export class MemDb implements Partial<Db> {
       verdict_history: [],
       feedback: null,
       branch: null,
+      base_sha: null,
       head_sha: null,
       pr: {},
       automation: "issue-assigned",
       waiting_since: null,
       resume_state: null,
+      revert_pending: null,
       created_at: t,
       updated_at: t,
       ...over,
@@ -531,7 +533,7 @@ export class MemDb implements Partial<Db> {
   /** As PgDb.createStep: a pending step of the run's state and seq, unless the run moved on or a Revert is pending. */
   async createStep(run: Pick<Run, "id" | "state" | "state_seq">, role: string | null, model: string | null, tryNo: number, provider: AgentProvider): Promise<Step | null> {
     const r = this.runs.get(run.id);
-    if (!r || r.state !== run.state || r.state_seq !== run.state_seq) return null;
+    if (!r || r.state !== run.state || r.state_seq !== run.state_seq || r.revert_pending) return null;
     const id = `${run.id}-s${run.state_seq}-t${tryNo}`;
     const existing = this.steps.get(id);
     if (existing) return structuredClone(existing);
@@ -589,8 +591,9 @@ export class MemDb implements Partial<Db> {
     if (!this.effects.has(key)) this.effects.set(key, { key, run_id: runId, kind, value, at: new Date() });
   }
 
-  async states(_runId: string): Promise<RunState[]> {
-    return [];
+  runStates = new Map<string, RunState[]>();
+  async states(runId: string): Promise<RunState[]> {
+    return structuredClone(this.runStates.get(runId) ?? []);
   }
   async effectsForRun(runId: string, kind: string | null = null): Promise<Effect[]> {
     return [...this.effects.values()].filter((e) => e.run_id === runId && (kind === null || e.kind === kind));
@@ -714,11 +717,41 @@ export class MemDb implements Partial<Db> {
     }
     return true;
   }
-  /** As PgDb.transition: every move bumps state_seq, and any move but OPEN_PR drops the run's grades. */
-  async transition(id: string, state: string, _reason: string | null = null, _attempt: number | null = null, fields: RunFields = {}, fromSeq?: number): Promise<boolean> {
+  /** As PgDb.claimRevert: pin the claim when the run is still at fromSeq and no claim is pending. The state does not move. */
+  async claimRevert(id: string, fromSeq: number, pending: RevertPending): Promise<boolean> {
+    const r = this.runs.get(id);
+    if (!r || r.state_seq !== fromSeq || r.revert_pending) return false;
+    r.revert_pending = structuredClone(pending);
+    return true;
+  }
+  /** As PgDb.finishRevert: clear the claim, make its move with head_sha set to the claimed sha, and record the effect. */
+  async finishRevert(id: string, token: string, effect: { key: string; kind: string; value: unknown }): Promise<boolean> {
+    const r = this.runs.get(id);
+    const p = r?.revert_pending;
+    if (!r || !p || p.token !== token) return false;
+    r.revert_pending = null;
+    await this.transition(id, p.move.state, p.move.reason, p.move.attempt, { ...(structuredClone(p.move.fields) as RunFields), head_sha: p.sha });
+    await this.recordEffect(effect.key, id, effect.kind, effect.value);
+    return true;
+  }
+  async releaseRevert(id: string, token: string): Promise<void> {
+    const r = this.runs.get(id);
+    if (r?.revert_pending?.token === token) r.revert_pending = null;
+  }
+  async pendingReverts(factory: string): Promise<Run[]> {
+    return [...this.runs.values()].filter((r) => r.factory === factory && r.revert_pending).map((r) => structuredClone(r));
+  }
+  /** As PgDb.transition: every move bumps state_seq, and any move but OPEN_PR drops the run's grades. A pending Revert refuses every move. */
+  async transition(id: string, state: string, reason: string | null = null, attempt: number | null = null, fields: RunFields = {}, fromSeq?: number): Promise<boolean> {
     const r = this.runs.get(id)!;
     if (fromSeq !== undefined && r.state_seq !== fromSeq) return false;
-    Object.assign(r, structuredClone(fields), { state, state_seq: r.state_seq + 1, state_entered_at: new Date() });
+    if (r.revert_pending) return false;
+    const baseline_sha = fields.head_sha !== undefined ? fields.head_sha : r.head_sha;
+    const at = new Date();
+    Object.assign(r, structuredClone(fields), { state, state_seq: r.state_seq + 1, state_entered_at: at });
+    const list = this.runStates.get(id) ?? [];
+    list.push({ state, at, reason, attempt, baseline_sha });
+    this.runStates.set(id, list);
     if (state !== "OPEN_PR") {
       for (const a of this.attachments.filter((x) => x.run_id === id)) Object.assign(a, { grade: null, violation_count: null, cited_lines: null, reason: null });
     }

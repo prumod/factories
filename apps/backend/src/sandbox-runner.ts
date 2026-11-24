@@ -71,7 +71,7 @@ export function runDir(ctx: StepCtx, runId: string, ...parts: string[]): string 
  */
 export function fenceOf(step: Step): (run: Run) => void {
   return (run) => {
-    if (run.state_seq !== step.state_seq || run.state !== step.state) {
+    if (run.state_seq !== step.state_seq || run.state !== step.state || run.revert_pending) {
       throw new Superseded(`run ${run.id} moved to ${run.state}`);
     }
   };

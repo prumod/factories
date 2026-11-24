@@ -14,9 +14,11 @@ export type StepAction = "rewind" | "rerun";
 /** Rewind or Rerun a run to one of the step states it reached: the run's own state_seq is the gate. */
 export function useStepControls(run: RunDetail) {
   const queryClient = useQueryClient();
-  const mutation = useMutation<RunActionResponse, Error, { action: StepAction; step: string }>({
-    mutationFn: ({ action, step }) =>
-      action === "rewind" ? rewindRun(run.id, { step, stateSeq: run.stateSeq }) : rerunRun(run.id, { step, stateSeq: run.stateSeq }),
+  const mutation = useMutation<RunActionResponse, Error, { action: StepAction; step: string; revert: boolean }>({
+    mutationFn: ({ action, step, revert }) => {
+      const body = { step, stateSeq: run.stateSeq, revert };
+      return action === "rewind" ? rewindRun(run.id, body) : rerunRun(run.id, body);
+    },
     onSuccess: async () => {
       await invalidateAfterRunAction(queryClient, run.id);
     },
@@ -31,7 +33,7 @@ export function useStepControls(run: RunDetail) {
   return {
     feedback,
     pending: mutation.isPending ? mutation.variables : null,
-    trigger: (action: StepAction, step: string) => mutation.mutate({ action, step }),
+    trigger: (action: StepAction, step: string, revert = false) => mutation.mutate({ action, step, revert }),
   };
 }
 

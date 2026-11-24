@@ -4,6 +4,8 @@
  * gets its own fresh database. Without the variable every test here is skipped.
  */
 import { createHash, randomBytes } from "node:crypto";
+import { chmodSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { ACTION_STATES } from "@factory/api/chat";
 import pg from "pg";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -11,9 +13,12 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { marker, type Ticket, type TicketComment } from "../src/adapters/intake.js";
 import { load } from "../src/config.js";
 import type { EngineCtx, SandboxInfo, StepCtx, StepExecutor } from "../src/ctx.js";
-import { PgDb, SCHEMA, type Run, type Step } from "../src/db.js";
+import { PgDb, SCHEMA, type RevertPending, type Run, type Step } from "../src/db.js";
 import { Engine, PIPELINE, RunActionError, routeRunActions, TERMINAL } from "../src/engine.js";
+import { issueBranch } from "../src/gitops.js";
+import { createPushBroker, revertKey } from "../src/push-broker.js";
 import { execute, HANDLERS, StepFailure, ticket as ticketForAgent } from "../src/steps.js";
+import { AUTHOR, makeRemote, remoteSha, sh, tmp } from "./fakes.js";
 import { DEF } from "./helpers.js";
 
 type Dict = Record<string, any>;
@@ -114,8 +119,9 @@ class World {
     this.script.set(state, [...(this.script.get(state) ?? []), ...results]);
   }
 
-  ctx(db: PgDb): EngineCtx {
+  ctx(db: PgDb, extra: { gitRemote?: (repo: string) => string; dataDir?: string } = {}): EngineCtx {
     const w = this;
+    const cfg = load(DEF);
     const execute: StepExecutor = async (ctx, stepId) => {
       const step = (await ctx.db.getStep(stepId))!;
       w.executed.push(`${step.state}#${step.try}`);
@@ -130,7 +136,7 @@ class World {
       }
     };
     return {
-      cfg: load(DEF),
+      cfg,
       db,
       execute,
       redactor: { text: (s) => s.replaceAll("tok-secret", "[REDACTED]") },
@@ -158,6 +164,14 @@ class World {
           w.sandboxes = w.sandboxes.filter((s) => s.id !== id);
         },
       },
+      ...(extra.gitRemote ? { gitRemote: extra.gitRemote } : {}),
+      ...(extra.dataDir ? { dataDir: extra.dataDir } : {}),
+      pushBroker: createPushBroker({
+        db,
+        cfg,
+        ...(extra.gitRemote ? { gitRemote: extra.gitRemote } : {}),
+        ...(extra.dataDir ? { dataDir: extra.dataDir } : {}),
+      }),
     };
   }
 
@@ -1029,20 +1043,6 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     expect((await eng.approveRun(...(await gateOf(await seed(db, w, "AWAIT_PLAN_APPROVAL", { number: 11 }))))).recorded).toBeUndefined();
   });
 
-  /** Run `during` once, right after the first read of a run by `db.getRun`: the engine tick got in between. */
-  function interleaveAfterRead(db: PgDb, during: (runId: string) => Promise<unknown>): void {
-    const read = db.getRun.bind(db);
-    let done = false;
-    db.getRun = async (id) => {
-      const run = await read(id);
-      if (!done) {
-        done = true;
-        await during(id);
-      }
-      return run;
-    };
-  }
-
   describe("an action that loses a race with the engine tick is refused, and changes nothing", () => {
     for (const tick of ["ESCALATED", "TRIAGE"]) {
       dbTest(`answer, when the tick moved the run to ${tick} after the state was read`, async () => {
@@ -1102,6 +1102,29 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
       expect(await stateNamesOf(db, stale.id)).toEqual(["RECEIVED", "NEEDS_INFO", "ESCALATED"]);
     });
+
+    for (const action of ["stop", "cancel", "restart", "rewind", "rerun"] as const) {
+      dbTest(`${action}, when the tick moved the run after the state was read, refuses before it tears down the active sandbox`, async () => {
+        const { db } = await freshDb();
+        const w = new World();
+        const eng = new Engine(w.ctx(db));
+        const { run, active } = await runInImplement(db, `run-race-${action}`);
+        interleaveAfterRead(db, (id) => db.transition(id, "IMPLEMENT", "the tick"));
+
+        const attempt = {
+          stop: () => eng.stopRun(run.id),
+          cancel: () => eng.cancelRun(run.id),
+          restart: () => eng.restartRun(run.id),
+          rewind: () => eng.rewindRun(run.id, "PLAN"),
+          rerun: () => eng.rerunRun(run.id, "PLAN"),
+        }[action];
+        await expect(attempt()).rejects.toMatchObject({ kind: "wrong_state" });
+
+        expect(w.deletedSandboxes).toEqual([]);
+        expect((await db.getStep(active.id))!.status).toBe("running");
+        expect((await db.getRun(run.id))!.state).toBe("IMPLEMENT");
+      });
+    }
   });
 
   describe("the operator's words reach the agents as a person's, with no read-after-write on GitHub", () => {
@@ -1264,6 +1287,35 @@ async function gateOf(run: Run): Promise<[string, number]> {
 
 async function stateNamesOf(db: PgDb, runId: string): Promise<string[]> {
   return (await db.states(runId)).map((s) => s.state);
+}
+
+/** Run `during` once, right after the first read of a run by `db.getRun`: the engine tick got in between. */
+function interleaveAfterRead(db: PgDb, during: (runId: string) => Promise<unknown>): void {
+  const read = db.getRun.bind(db);
+  let done = false;
+  db.getRun = async (id) => {
+    const run = await read(id);
+    if (!done) {
+      done = true;
+      await during(id);
+    }
+    return run;
+  };
+}
+
+/** A run that finished PLAN (its Transcript kept) and is now in IMPLEMENT with an active, running sandbox step. */
+async function runInImplement(db: PgDb, name: string): Promise<{ run: Run; plan: Step; active: Step }> {
+  const created = (await db.createRun(name, F, makeTicket(), "v", "issue-assigned"))!;
+  await db.transition(created.id, "TRIAGE", "triage accepted");
+  await db.transition(created.id, "PLAN", "triage accepted");
+  const plan = (await db.createStep((await db.getRun(created.id))!, "planner", "m", 1, "claude"))!;
+  await db.updateStep(plan.id, { status: "succeeded", transcripts: ["plan-transcript"] });
+  await db.transition(created.id, "IMPLEMENT", "plan approved");
+  const run = (await db.getRun(created.id))!;
+  const active = (await db.createStep(run, "coder", "m", 1, "claude"))!;
+  await db.claimStep(active.id);
+  await db.updateStep(active.id, { sandbox_id: "sb-active-1" });
+  return { run, plan, active };
 }
 
 describe("a gate decision names the plan it decides", () => {
@@ -1827,21 +1879,6 @@ describe("Cancel and Restart lifecycle controls", () => {
 });
 
 describe("Rewind and Rerun step controls", () => {
-  /** A run that finished PLAN (its Transcript kept) and is now in IMPLEMENT with an active sandbox. */
-  async function runInImplement(db: PgDb, name: string): Promise<{ run: Run; plan: Step; active: Step }> {
-    const created = (await db.createRun(name, F, makeTicket(), "v", "issue-assigned"))!;
-    await db.transition(created.id, "TRIAGE", "triage accepted");
-    await db.transition(created.id, "PLAN", "triage accepted");
-    const plan = (await db.createStep((await db.getRun(created.id))!, "planner", "m", 1, "claude"))!;
-    await db.updateStep(plan.id, { status: "succeeded", transcripts: ["plan-transcript"] });
-    await db.transition(created.id, "IMPLEMENT", "plan approved");
-    const run = (await db.getRun(created.id))!;
-    const active = (await db.createStep(run, "coder", "m", 1, "claude"))!;
-    await db.claimStep(active.id);
-    await db.updateStep(active.id, { sandbox_id: "sb-active-1" });
-    return { run, plan, active };
-  }
-
   dbTest("rewindRun moves an IMPLEMENT run to STOPPED with resume_state set to the target step, tears down its sandbox, interrupts its active step, keeps history and Transcripts, and makes zero Code host mutations", async () => {
     // state verification
     const { db } = await freshDb();
@@ -1943,6 +1980,30 @@ describe("Rewind and Rerun step controls", () => {
     expect(w.notices).toEqual([]);
   });
 
+  dbTest.each(["rewindRun", "rerunRun"] as const)("%s starts the fix loop over: fix_attempts goes to 0 and feedback stays, so the next IMPLEMENT failure is fix attempt 1, not an escalation", async (action) => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const limit = w.ctx(db).cfg.limit("max_fix_attempts");
+    const created = (await db.createRun(`run-${action}-fix-loop`, F, makeTicket(), "v", "issue-assigned"))!;
+    await db.transition(created.id, "TRIAGE", "triage accepted");
+    await db.transition(created.id, "PLAN", "triage accepted");
+    await db.transition(created.id, "IMPLEMENT", "plan approved");
+    await db.transition(created.id, "ESCALATED", "after fix attempts", null, { resume_state: "IMPLEMENT", fix_attempts: limit, feedback: { reason: "kept" } });
+    const escalated = (await db.getRun(created.id))!;
+
+    const { run: moved } = await eng[action](escalated.id, "IMPLEMENT", escalated.state_seq);
+    expect(moved.fix_attempts).toBe(0);
+    expect(moved.feedback).toEqual({ reason: "kept" });
+
+    const atImplement = action === "rewindRun" ? (await eng.continueRun(moved.id)).run : moved;
+    await eng.fixOrEscalate(atImplement, { reason: "broken again" }, "broken again");
+
+    expect(await db.getRun(created.id)).toMatchObject({ state: "IMPLEMENT", fix_attempts: 1 });
+    expect((await db.states(created.id)).at(-1)!.reason).toBe("fix attempt 1: broken again");
+  });
+
   dbTest.each(["rewindRun", "rerunRun"] as const)("%s refuses a step the run never reached, and a name that is not a step, and changes nothing", async (action) => {
     // state verification
     const { db } = await freshDb();
@@ -2020,6 +2081,316 @@ describe("Rewind and Rerun step controls", () => {
     expect(results.filter((x) => x.status === "fulfilled")).toHaveLength(1);
     expect(results.filter((x) => x.status === "rejected")).toHaveLength(1);
     expect((await db.getRun(created.id))!.state_seq).toBe(at.state_seq + 1);
+  });
+});
+
+describe("Opt-in Branch Revert on Rewind and Rerun", () => {
+  /** Push a new commit on `branch` in `seed` and return its SHA. */
+  function pushCommit(seed: string, branch: string, file: string, content: string, message: string): string {
+    sh(seed, `git checkout --quiet -B ${branch} && printf '%s' '${content}' > ${file} && git add ${file} && git commit --quiet -m '${message}' && git push --quiet --force origin ${branch}`, AUTHOR);
+    return sh(seed, "git rev-parse HEAD");
+  }
+
+  /** The Revert pushes a run recorded. Their keys carry each claim's token. */
+  async function revertEffects(db: PgDb, runId: string) {
+    return (await db.effectsForRun(runId, "push")).filter((e) => e.key.startsWith(`${runId}:revert:`));
+  }
+
+  /**
+   * Build a run with a real local bare remote that progressed through TRIAGE -> PLAN -> IMPLEMENT (#1) ->
+   * VERIFY (#1, pushed commit1) -> IMPLEMENT (#2, baseline commit1) -> VERIFY (#2, pushed commit2) -> OPEN_PR.
+   */
+  async function runWithTwoCommits(db: PgDb, id: string, opts: { branch?: string; pr?: Dict } = {}) {
+    const { remote, seed, base } = makeRemote();
+    const ticket = makeTicket();
+    const branch = opts.branch ?? issueBranch(ticket.number, ticket.title);
+    const created = (await db.createRun(id, F, ticket, "v", "issue-assigned"))!;
+    await db.transition(created.id, "TRIAGE", "picked");
+    await db.transition(created.id, "PLAN", "triage accepted");
+    await db.transition(created.id, "IMPLEMENT", "plan ready", 1);
+    const commit1 = pushCommit(seed, branch, "a.txt", "first", "first commit");
+    await db.updateRun(created.id, { branch, base_sha: base, head_sha: commit1 });
+    await db.transition(created.id, "VERIFY", "candidate 1");
+    await db.transition(created.id, "IMPLEMENT", "fix attempt 1", 2);
+    const commit2 = pushCommit(seed, branch, "b.txt", "second", "second commit");
+    await db.updateRun(created.id, { head_sha: commit2 });
+    await db.transition(created.id, "VERIFY", "candidate 2");
+    await db.transition(created.id, "OPEN_PR", "verified", null, opts.pr ? { pr: opts.pr } : {});
+    return { run: (await db.getRun(created.id))!, remote, seed, base, branch, commit1, commit2 };
+  }
+
+  dbTest("step baseline commit SHAs and run base_sha are recorded at each state transition", async () => {
+    // state verification
+    const { db } = await freshDb();
+    const { run, base, commit1, commit2 } = await runWithTwoCommits(db, "run-baselines");
+
+    expect(run.base_sha).toBe(base);
+    expect(run.head_sha).toBe(commit2);
+    const history = await db.states(run.id);
+    expect(history.map((s) => [s.state, s.baseline_sha])).toEqual([
+      ["RECEIVED", null],
+      ["TRIAGE", null],
+      ["PLAN", null],
+      ["IMPLEMENT", null],
+      ["VERIFY", commit1],
+      ["IMPLEMENT", commit1],
+      ["VERIFY", commit2],
+      ["OPEN_PR", commit2],
+    ]);
+  });
+
+  dbTest.each(["rewindRun", "rerunRun"] as const)("%s with revert: false or omitted leaves the remote factory/ branch untouched", async (action) => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const { run, remote, branch, commit2 } = await runWithTwoCommits(db, `run-${action}-no-revert`);
+    const eng = new Engine(w.ctx(db, { gitRemote: () => remote, dataDir: tmp("factory-revert-") }));
+
+    const { run: afterOmitted } = await eng[action](run.id, "PLAN", run.state_seq);
+    expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(commit2);
+    expect(afterOmitted.head_sha).toBe(commit2);
+
+    const { run: afterFalse } = await eng[action](afterOmitted.id, "IMPLEMENT", afterOmitted.state_seq, false);
+    expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(commit2);
+    expect(afterFalse.head_sha).toBe(commit2);
+    expect(w.commentCalls).toEqual([]);
+  });
+
+  dbTest.each(["rewindRun", "rerunRun"] as const)("%s with revert: true resets and force-pushes the factory/ branch to the target step baseline (and base_sha for early steps), even with an open PR", async (action) => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const pr = { done: false, url: "https://example.test/pull/42", number: 42 };
+    const { run, remote, base, branch, commit1, commit2 } = await runWithTwoCommits(db, `run-${action}-revert-pr`, { pr });
+    const eng = new Engine(w.ctx(db, { gitRemote: () => remote, dataDir: tmp("factory-revert-") }));
+    expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(commit2);
+
+    // Reverting to IMPLEMENT uses the latest IMPLEMENT entry's baseline (commit1).
+    const { run: atImpl } = await eng[action](run.id, "IMPLEMENT", run.state_seq, true);
+    expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(commit1);
+    expect(atImpl.head_sha).toBe(commit1);
+    expect(atImpl.pr).toEqual(pr);
+    expect(w.commentCalls).toEqual([]);
+
+    // Reverting to PLAN (before any commit was pushed) falls back to the run's initial base_sha.
+    const { run: atPlan } = await eng[action](atImpl.id, "PLAN", atImpl.state_seq, true);
+    expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(base);
+    expect(atPlan.head_sha).toBe(base);
+    expect(atPlan.pr).toEqual(pr);
+    expect(w.commentCalls).toEqual([]);
+  });
+
+  dbTest.each(["rewindRun", "rerunRun"] as const)("%s with revert: true on a run with no branch succeeds cleanly without mutating external state", async (action) => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const created = (await db.createRun(`run-${action}-no-branch`, F, makeTicket(), "v", "issue-assigned"))!;
+    await db.transition(created.id, "TRIAGE", "picked");
+    await db.transition(created.id, "PLAN", "triage accepted");
+    const before = (await db.getRun(created.id))!;
+    expect(before.branch).toBeNull();
+
+    const { run: after } = await eng[action](before.id, "TRIAGE", before.state_seq, true);
+
+    expect(after.state).toBe(action === "rewindRun" ? "STOPPED" : "TRIAGE");
+    expect(after.branch).toBeNull();
+    expect(after.head_sha).toBeNull();
+    expect(w.commentCalls).toEqual([]);
+    expect(w.notices).toEqual([]);
+  });
+
+  dbTest.each(["rewindRun", "rerunRun"] as const)("%s with revert: true enforces the factory/ branch prefix and leaves remote and run state untouched on refusal", async (action) => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const { run, remote, commit2 } = await runWithTwoCommits(db, `run-${action}-bad-prefix`, { branch: "feature/not-factory" });
+    const eng = new Engine(w.ctx(db, { gitRemote: () => remote, dataDir: tmp("factory-revert-") }));
+
+    await expect(eng[action](run.id, "PLAN", run.state_seq, true)).rejects.toMatchObject({ kind: "invalid" });
+
+    expect(remoteSha(remote, "refs/heads/feature/not-factory")).toBe(commit2);
+    const after = (await db.getRun(run.id))!;
+    expect(after.state).toBe("OPEN_PR");
+    expect(after.state_seq).toBe(run.state_seq);
+    expect(w.commentCalls).toEqual([]);
+  });
+
+  dbTest("a revert push is recorded under its claim's token, not as a push of the sha, and a later action pushes again", async () => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const { run, remote, branch, commit1, commit2 } = await runWithTwoCommits(db, "run-revert-record");
+    const eng = new Engine(w.ctx(db, { gitRemote: () => remote, dataDir: tmp("factory-revert-") }));
+    const firstSeq = run.state_seq;
+
+    const { run: atImpl } = await eng.rewindRun(run.id, "IMPLEMENT", firstSeq, true);
+    expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(commit1);
+    expect(await revertEffects(db, run.id)).toEqual([expect.objectContaining({ kind: "push", value: { branch, sha: commit1 } })]);
+    expect(await db.effect(`${run.id}:push:${commit1}`)).toBeNull();
+
+    // The rewind moved state_seq, so this rerun is a new action: it pushes the VERIFY baseline (commit2) again.
+    const { run: atVerify } = await eng.rerunRun(atImpl.id, "VERIFY", atImpl.state_seq, true);
+    expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(commit2);
+    expect(atVerify.head_sha).toBe(commit2);
+    const reverts = await revertEffects(db, run.id);
+    expect(reverts).toHaveLength(2);
+    expect(reverts.map((e) => e.value)).toEqual(expect.arrayContaining([{ branch, sha: commit1 }, { branch, sha: commit2 }]));
+  });
+
+  dbTest.each(["rewindRun", "rerunRun"] as const)("%s with revert: true answers revert_failed when the remote refuses the push, and the run and its effects stay unchanged", async (action) => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const { run, remote, branch, commit2 } = await runWithTwoCommits(db, `run-${action}-push-refused`);
+    // A pre-receive hook refuses every push to the bare remote, as a protected branch does on GitHub.
+    writeFileSync(join(remote, "hooks", "pre-receive"), "#!/bin/sh\necho refused by the test remote >&2\nexit 1\n");
+    chmodSync(join(remote, "hooks", "pre-receive"), 0o755);
+    const eng = new Engine(w.ctx(db, { gitRemote: () => remote, dataDir: tmp("factory-revert-") }));
+
+    await expect(eng[action](run.id, "IMPLEMENT", run.state_seq, true)).rejects.toMatchObject({ name: "RunActionError", kind: "revert_failed" });
+
+    expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(commit2);
+    const after = (await db.getRun(run.id))!;
+    expect(after.state).toBe("OPEN_PR");
+    expect(after.state_seq).toBe(run.state_seq);
+    expect(after.head_sha).toBe(commit2);
+    expect(after.revert_pending).toBeNull();
+    expect(await revertEffects(db, run.id)).toEqual([]);
+    expect(w.commentCalls).toEqual([]);
+  });
+
+  dbTest.each(["rewindRun", "rerunRun"] as const)("%s with a revert pending at this state_seq is refused without pushing, and recovery completes that move", async (action) => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const { run, remote, branch, commit1, commit2 } = await runWithTwoCommits(db, `run-${action}-repeat-revert`);
+    const dataDir = tmp("factory-revert-");
+    const move =
+      action === "rewindRun"
+        ? { state: "STOPPED", reason: "rewound to IMPLEMENT by operator", fields: { resume_state: "IMPLEMENT", fix_attempts: 0 } }
+        : { state: "IMPLEMENT", reason: "rerun from IMPLEMENT by operator", fields: { resume_state: null, fix_attempts: 0 } };
+    // An earlier action at this state_seq claimed the revert and has not finished (its push may not have happened).
+    expect(await db.claimRevert(run.id, run.state_seq, { token: "earlier-token", sha: commit1, branch, state_seq: run.state_seq, move: { ...move, attempt: null } })).toBe(true);
+    const ctx = w.ctx(db, { gitRemote: () => remote, dataDir });
+    const eng = new Engine(ctx);
+
+    // The repeat is refused while the claim stands: nothing is pushed and the run does not move.
+    await expect(eng[action](run.id, "IMPLEMENT", run.state_seq, true)).rejects.toMatchObject({ name: "RunActionError", kind: "wrong_state" });
+    expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(commit2);
+    expect((await db.getRun(run.id))!.revert_pending?.token).toBe("earlier-token");
+
+    // Recovery finishes the claimed move, to the sha the claim pinned.
+    expect(await ctx.pushBroker.recover((await db.getRun(run.id))!, async () => {})).toBe(true);
+    expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(commit1);
+    const after = (await db.getRun(run.id))!;
+    expect(after.state).toBe(move.state);
+    expect(after.head_sha).toBe(commit1);
+    expect(after.revert_pending).toBeNull();
+    expect(await db.effect(revertKey(run.id, "earlier-token"))).toMatchObject({ kind: "push", value: { branch, sha: commit1 } });
+    expect(w.commentCalls).toEqual([]);
+  });
+
+  dbTest("two reverts at the same state_seq: one wins, and the loser is refused without pushing", async () => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const { run, remote, branch, base, commit1 } = await runWithTwoCommits(db, "run-revert-race");
+    const eng = new Engine(w.ctx(db, { gitRemote: () => remote, dataDir: tmp("factory-revert-") }));
+
+    // Two operators saw the run at the same state_seq and asked for different targets, so a loser's push would show.
+    const settled = await Promise.allSettled([eng.rewindRun(run.id, "IMPLEMENT", run.state_seq, true), eng.rewindRun(run.id, "PLAN", run.state_seq, true)]);
+    const won = settled.flatMap((r, index) => (r.status === "fulfilled" ? [{ index, run: r.value.run }] : []));
+    const lost = settled.flatMap((r) => (r.status === "rejected" ? [r.reason] : []));
+    expect(won).toHaveLength(1);
+    expect(lost).toHaveLength(1);
+    expect(lost[0]).toMatchObject({ name: "RunActionError", kind: "wrong_state" });
+
+    // Only the winner's push reached the remote. The IMPLEMENT target is commit1; the PLAN target is the base.
+    const expected = won[0]!.index === 0 ? commit1 : base;
+    expect(won[0]!.run.head_sha).toBe(expected);
+    expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(expected);
+    const after = (await db.getRun(run.id))!;
+    expect(after.state_seq).toBe(run.state_seq + 1);
+    expect(after.revert_pending).toBeNull();
+    expect((await revertEffects(db, run.id)).map((e) => e.value)).toEqual([{ branch, sha: expected }]);
+    expect(w.commentCalls).toEqual([]);
+  });
+
+  dbTest("a crash after the revert push and before its finish: tick pushes the pinned sha, records the effect and clears the claim, even if the run's base sha has since changed", async () => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const { run, remote, seed, branch, base, commit1 } = await runWithTwoCommits(db, "run-revert-crash");
+    const dataDir = tmp("factory-revert-");
+    // The durable state a crash leaves: the claim pins a rewind to PLAN (the run's base), and its push landed.
+    const pending: RevertPending = {
+      token: "crash-token",
+      sha: base,
+      branch,
+      state_seq: run.state_seq,
+      move: { state: "STOPPED", reason: "rewound to PLAN by operator", attempt: null, fields: { resume_state: "PLAN", fix_attempts: 0 } },
+    };
+    expect(await db.claimRevert(run.id, run.state_seq, pending)).toBe(true);
+    sh(seed, `git push --quiet --force origin ${base}:refs/heads/${branch}`, AUTHOR);
+    expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(base);
+    // The base moves after the crash. Recovery must push the pinned sha, not a target worked out from the new base.
+    await db.updateRun(run.id, { base_sha: commit1 });
+
+    const eng = new Engine(w.ctx(db, { gitRemote: () => remote, dataDir }));
+    await cycle(eng, w);
+
+    expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(base);
+    const after = (await db.getRun(run.id))!;
+    expect(after.revert_pending).toBeNull();
+    expect(after.state).toBe("STOPPED");
+    expect(after.resume_state).toBe("PLAN");
+    expect(after.head_sha).toBe(base);
+    expect(after.state_seq).toBe(run.state_seq + 1);
+    expect(await db.effect(revertKey(run.id, pending.token))).toMatchObject({ kind: "push", value: { branch, sha: base } });
+    expect(w.commentCalls).toEqual([]);
+  });
+
+  dbTest("advance leaves a run with a pending revert alone until tick's recovery finishes its move", async () => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const { run, remote, branch, commit1, commit2 } = await runWithTwoCommits(db, "run-revert-pending-advance");
+    const dataDir = tmp("factory-revert-");
+    const pending: RevertPending = {
+      token: "pending-token",
+      sha: commit1,
+      branch,
+      state_seq: run.state_seq,
+      move: { state: "STOPPED", reason: "rewound to IMPLEMENT by operator", attempt: null, fields: { resume_state: "IMPLEMENT", fix_attempts: 0 } },
+    };
+    expect(await db.claimRevert(run.id, run.state_seq, pending)).toBe(true);
+    // The recovery's push is refused, so the claim stays. OPEN_PR would start a step if advance did not skip the run.
+    writeFileSync(join(remote, "hooks", "pre-receive"), "#!/bin/sh\necho refused by the test remote >&2\nexit 1\n");
+    chmodSync(join(remote, "hooks", "pre-receive"), 0o755);
+    const eng = new Engine(w.ctx(db, { gitRemote: () => remote, dataDir }));
+
+    await cycle(eng, w);
+
+    expect(await db.stepsForRun(run.id)).toEqual([]);
+    expect(w.executed).toEqual([]);
+    const held = (await db.getRun(run.id))!;
+    expect(held.state).toBe("OPEN_PR");
+    expect(held.state_seq).toBe(run.state_seq);
+    expect(held.revert_pending?.token).toBe("pending-token");
+    expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(commit2);
+
+    // The remote accepts pushes again: the next tick finishes the move, and advance leaves the stopped run alone.
+    rmSync(join(remote, "hooks", "pre-receive"));
+    await cycle(eng, w);
+
+    const done = (await db.getRun(run.id))!;
+    expect(done.revert_pending).toBeNull();
+    expect(done.state).toBe("STOPPED");
+    expect(done.head_sha).toBe(commit1);
+    expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(commit1);
+    expect(await db.stepsForRun(run.id)).toEqual([]);
+    expect(w.executed).toEqual([]);
   });
 });
 
@@ -2182,6 +2553,17 @@ describe("the sandbox sweep and the guarded step writes", () => {
     expect(await db.stepsForRun(created.id)).toEqual([]);
     expect(w.executed).toEqual([]);
     expect((await db.getRun(created.id))!.state).toBe("STOPPED");
+  });
+
+  dbTest("createStep refuses a run with a Revert pending", async () => {
+    const { db } = await freshDb();
+    const created = (await db.createRun("run-revert-fence", F, makeTicket(), "v", "issue-assigned"))!;
+    await db.transition(created.id, "TRIAGE", "picked from the queue");
+    const run = (await db.getRun(created.id))!;
+    const pending: RevertPending = { token: "t-1", sha: "abc123", branch: "factory/x", state_seq: run.state_seq, move: { state: "TRIAGE", reason: "reverted", attempt: null, fields: {} } };
+    expect(await db.claimRevert(run.id, run.state_seq, pending)).toBe(true);
+    expect(await db.createStep(run, "triage", "m", 1, "claude")).toBeNull();
+    expect(await db.stepsForRun(run.id)).toEqual([]);
   });
 
   dbTest("interruptStep and completeStep never overwrite a step that already ended", async () => {
