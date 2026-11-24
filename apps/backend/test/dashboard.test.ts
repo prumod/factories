@@ -130,8 +130,8 @@ beforeEach(async () => {
   };
   stepCalls = [];
   stepRefusal = null;
-  const stepAction = (kind: "rewind" | "rerun") => async (id: string, step: string, stateSeq?: number) => {
-    stepCalls.push([kind, id, step, stateSeq]);
+  const stepAction = (kind: "rewind" | "rerun") => async (id: string, step: string, stateSeq?: number, revert?: boolean) => {
+    stepCalls.push([kind, id, step, stateSeq, revert]);
     if (stepRefusal) throw stepRefusal;
     return { run: stored.run! };
   };
@@ -1071,7 +1071,19 @@ describe("the rewind and rerun routes", () => {
     const r = await postStep(action, "run-1", { step: "PLAN", stateSeq: 3 }, session);
     expect(r.status).toBe(200);
     expect(await r.json()).toMatchObject({ run: { id: "run-1", state: "IMPLEMENT" } });
-    expect(stepCalls).toEqual([[action, "run-1", "PLAN", 3]]);
+    expect(stepCalls).toEqual([[action, "run-1", "PLAN", 3, undefined]]);
+  });
+
+  test.each(["rewind", "rerun"] as const)("%s forwards optional revert boolean to the engine", async (action) => {
+    // communication verification: revert true and false reach the engine intact.
+    stored.run = implementRun();
+    const session = await ownerCookie();
+    expect((await postStep(action, "run-1", { step: "PLAN", stateSeq: 3, revert: true }, session)).status).toBe(200);
+    expect((await postStep(action, "run-1", { step: "PLAN", stateSeq: 3, revert: false }, session)).status).toBe(200);
+    expect(stepCalls).toEqual([
+      [action, "run-1", "PLAN", 3, true],
+      [action, "run-1", "PLAN", 3, false],
+    ]);
   });
 
   test.each(["rewind", "rerun"] as const)("%s takes an omitted state_seq as no gate", async (action) => {
@@ -1079,14 +1091,14 @@ describe("the rewind and rerun routes", () => {
     stored.run = implementRun();
     const session = await ownerCookie();
     expect((await postStep(action, "run-1", { step: "PLAN" }, session)).status).toBe(200);
-    expect(stepCalls).toEqual([[action, "run-1", "PLAN", undefined]]);
+    expect(stepCalls).toEqual([[action, "run-1", "PLAN", undefined, undefined]]);
   });
 
-  test.each(["rewind", "rerun"] as const)("%s answers 400 for a body without a string step or with a bad state_seq, and never reaches the engine", async (action) => {
+  test.each(["rewind", "rerun"] as const)("%s answers 400 for a body without a string step or with a bad state_seq or revert, and never reaches the engine", async (action) => {
     // result verification: each malformed body is refused before the engine is called.
     stored.run = implementRun();
     const session = await ownerCookie();
-    for (const body of [{}, { step: 5 }, { step: "PLAN", stateSeq: -1 }, { step: "PLAN", stateSeq: "3" }, "not json"]) {
+    for (const body of [{}, { step: 5 }, { step: "PLAN", stateSeq: -1 }, { step: "PLAN", stateSeq: "3" }, { step: "PLAN", revert: "yes" }, { step: "PLAN", revert: 1 }, "not json"]) {
       expect((await postStep(action, "run-1", body, session)).status, JSON.stringify(body)).toBe(400);
     }
     expect(stepCalls).toEqual([]);
@@ -1096,6 +1108,7 @@ describe("the rewind and rerun routes", () => {
     ["not_found", 404],
     ["invalid", 400],
     ["wrong_state", 409],
+    ["revert_failed", 409],
   ] as const)("an engine %s refusal answers %s with its message", async (kind, status) => {
     // result verification: the route maps the engine's refusal kind to a status.
     stored.run = implementRun();

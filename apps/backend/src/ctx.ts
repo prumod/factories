@@ -9,6 +9,7 @@ import type { ThreadSyncAdapter } from "./adapters/thread-sync.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
 import type { TokenSource } from "./github-app.js";
+import type { PushBroker } from "./push-broker.js";
 
 /** One sandbox as OpenSandbox lists it. */
 export interface SandboxInfo {
@@ -36,6 +37,14 @@ export interface Ctx {
   threadSync?: ThreadSyncAdapter;
   redactor: TextRedactor;
   sandboxes: Sandboxes;
+  /** The one door from a run to its GitHub branch: workspaces, the Revert claim and the push lock (push-broker.ts). */
+  pushBroker: PushBroker;
+  /** A GitHub token that is valid now: the App's installation token (github-app.ts). Used by the push broker's Workspace. */
+  githubToken?: TokenSource;
+  /** Run data root (default config.DATA_DIR): run clones, transcripts and evidence. */
+  dataDir?: string;
+  /** The git URL of a repository, OWNER/NAME (default https://github.com/OWNER/NAME.git). */
+  gitRemote?: (repo: string) => string;
 }
 
 /**

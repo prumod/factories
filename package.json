@@ -22,7 +22,7 @@
     "typecheck": "bun run --cwd apps/backend build && bun run typecheck:built",
     "typecheck:built": "scripts/parallel.sh \"bun run --cwd packages/api typecheck\" \"bun run --cwd apps/backend typecheck\" \"bun run --cwd apps/browser typecheck:built\" \"bun run lint:boundaries\"",
     "test": "apps/backend/test/with-postgres.sh bun run --cwd apps/backend test",
-    "check": "bun run build && scripts/parallel.sh \"bun run typecheck:built\" \"bun run test\" \"scripts/validate.sh && scripts/check-core.sh\"",
+    "check": "bun run build && scripts/parallel.sh \"bun run typecheck:built\" \"bun run test\" \"scripts/validate.sh && scripts/check-core.sh && scripts/check-tests.sh\"",
     "ci": "bun run check && bun run e2e:run",
     "server": "docker compose -f deploy/docker-compose.yml up -d --build --wait",
     "prepare": "lefthook install --reset-hooks-path || true",

@@ -34,6 +34,7 @@ import { Engine, routeRunActions } from "./engine.js";
 import { gitHubAppFromDir, type GitHubApp, type TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
 import { OpenSandbox, SANDBOX_HOME } from "./opensandbox.js";
+import { createPushBroker } from "./push-broker.js";
 import { Redactor } from "./redact.js";
 import * as records from "./records.js";
 import { createRegistry } from "./registry.js";
@@ -139,6 +140,8 @@ export interface Services {
   api(db: Db, ready: Ready): Promise<Pick<Server, "close">>;
   /** Start the dashboard on its own listener (port 8081, published); resolves when it listens. */
   dashboardServer(settings: DashboardSettings, services: DashboardServices): Promise<Pick<Server, "close">>;
+  /** Override the git remote URL for a repository (tests use a local bare remote). */
+  gitRemote?(repo: string): string;
 }
 
 export const realServices: Services = {
@@ -287,10 +290,12 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         githubToken: tokens,
         intake,
         sandboxes,
+        pushBroker: createPushBroker({ db, cfg, githubToken: tokens, ...(svc.gitRemote ? { gitRemote: svc.gitRemote } : {}) }),
         redactor: new Redactor(cfg.definitionPath(config.REDACTION_POLICY)),
         notifier,
         threadSync,
         execute,
+        ...(svc.gitRemote ? { gitRemote: svc.gitRemote } : {}),
       };
       return new Engine<StepCtx>(ctx);
     };

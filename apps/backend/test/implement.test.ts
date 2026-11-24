@@ -15,7 +15,7 @@ describe("IMPLEMENT and the push broker", () => {
     const head = remoteSha(w.remote, `refs/heads/${w.branch}`);
     expect(head).toMatch(/^[0-9a-f]{40}$/);
     expect(out).toEqual({ ok: true, head_sha: head, branch: w.branch, reason: "added subtract", implement: { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "" } });
-    expect(w.mem.runs.get("run-1")).toMatchObject({ head_sha: head, branch: w.branch });
+    expect(w.mem.runs.get("run-1")).toMatchObject({ head_sha: head, branch: w.branch, base_sha: w.base });
     // The push is recorded for the dashboard's workspace lane.
     expect([...w.mem.effects.values()].filter((e) => e.kind === "push").map((e) => e.value)).toEqual([{ branch: w.branch, sha: head }]);
     const a = CFG.raw.git_author;

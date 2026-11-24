@@ -243,12 +243,45 @@ export class Workspace {
     return [...bad].sort();
   }
 
-  async push(head: string): Promise<void> {
+  /** Refuse a head off the factory/ prefix or touching protected paths. Makes no local change. */
+  private async assertPushable(head: string): Promise<void> {
+    if (!this.branch.startsWith(this.prefix)) throw new PolicyError(`refusing to push outside ${this.prefix}`);
     const bad = await this.protectedViolations(head);
     if (bad.length > 0) throw new PolicyError(`change touches protected paths: ${bad.join(", ")}`);
-    const ref = `refs/heads/${this.branch}`;
-    if (!this.branch.startsWith(this.prefix)) throw new PolicyError(`refusing to push outside ${this.prefix}`);
-    await this.git(["push", "--quiet", "--force", "origin", `${head}:${ref}`]);
+  }
+
+  private async forcePush(head: string): Promise<void> {
+    await this.git(["push", "--quiet", "--force", "origin", `${head}:refs/heads/${this.branch}`]);
+  }
+
+  async push(head: string): Promise<void> {
+    await this.assertPushable(head);
+    await this.forcePush(head);
+  }
+
+  /**
+   * The sha a Revert resets the branch to: `targetSha`, or the base branch SHA when null. Makes no local change.
+   * Refuses (PolicyError) a sha that would not push: off the factory/ prefix or touching protected paths.
+   */
+  async revertTarget(targetSha: string | null): Promise<string> {
+    await this.sync();
+    const sha = targetSha ?? (await this.baseSha());
+    await this.assertPushable(sha);
+    return sha;
+  }
+
+  /** Reset the local branch to `sha` and force-push it. Run after revertTarget; the policy checks are not repeated here. */
+  async pushRevert(sha: string): Promise<void> {
+    await this.git(["checkout", "--quiet", "--force", "-B", this.branch, sha]);
+    await this.git(["clean", "-fdxq"]);
+    await this.forcePush(sha);
+  }
+
+  /** Reset the run's factory/ branch to `targetSha` (or the base branch SHA when null) and force-push it. */
+  async revertTo(targetSha: string | null): Promise<string> {
+    const sha = await this.revertTarget(targetSha);
+    await this.pushRevert(sha);
+    return sha;
   }
 
   /** Publish evidence files on an orphan branch; return the branch name. */

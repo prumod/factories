@@ -36,7 +36,7 @@ import { gitHubAppFromDir, type TokenSource } from "../../src/github-app.js";
 import { repoRoot } from "../../src/paths.js";
 import { runThreadScopes } from "../../src/run-threads.js";
 import { redactAll, runViews } from "../../src/run-views.js";
-import { FakeGitHub, LocalSandboxes } from "../fakes.js";
+import { FakeGitHub, LocalSandboxes, makeRemote } from "../fakes.js";
 import { FACTORY_FOLDER } from "./factory-folder.js";
 import { fakeChatAgent } from "./fake-chat-agent.js";
 import { startGitHubFake } from "./github-fake.js";
@@ -248,9 +248,13 @@ writeFileSync(secondYaml, readFileSync(secondYaml, "utf-8").replace(/^name: .*$/
 
 const cfg = load(definition);
 const cfgs: Config[] = [cfg, load(secondDefinition)];
+const e2eGit = makeRemote();
 mkdirSync(need("FACTORY_DATA_DIR"), { recursive: true });
 writeFileSync(join(need("FACTORY_DATA_DIR"), "definition-dir"), definition);
 writeFileSync(join(need("FACTORY_DATA_DIR"), "factory-version"), cfg.version);
+writeFileSync(join(need("FACTORY_DATA_DIR"), "e2e-git-remote"), e2eGit.remote);
+writeFileSync(join(need("FACTORY_DATA_DIR"), "e2e-git-seed"), e2eGit.seed);
+writeFileSync(join(need("FACTORY_DATA_DIR"), "e2e-git-base"), e2eGit.base);
 /**
  * GitHub's issues for the runs the suite seeded for the fixture factory: each meets the first
  * automation's trigger, so a retry (chat.spec.ts) finds its issue. Only issues that have a run are
@@ -319,6 +323,7 @@ const svc: Services = {
     return { history: chatHistory(db, { text: redactAll(dashboard) }), agent: fakeChatAgent(views, CHAT_AGENT, runThreadScopes(chatCfgs, views, db)) };
   },
   dashboardServer: (settings, services) => serveDashboard(settings, services, port, "127.0.0.1"),
+  gitRemote: () => e2eGit.remote,
 };
 
 const stop = new AbortController();

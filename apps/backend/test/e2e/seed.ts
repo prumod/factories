@@ -10,7 +10,7 @@ import { STATE_AGENT, type AgentProvider } from "../../src/config.js";
 import { j, PgDb, type AccessRequestRow, type CitedLine, type CodeHostConnection, type ConnectionDraft, type Registration } from "../../src/db.js";
 import type { AttachmentKind, Grade, Phase } from "../../src/schedule.js";
 import type { StakeCheck } from "../../src/stakes.js";
-import { recordPullRequest, recordPush } from "../../src/workspace-effects.js";
+import { recordPullRequest, recordPush } from "../../src/push-broker.js";
 
 export const REPO = "example-org/example-repo";
 export const issueUrl = (n: number) => `https://github.com/${REPO}/issues/${n}`;
@@ -25,6 +25,8 @@ export interface SeedMove {
   attempt?: number;
   /** The tries of the stay's step, in order (steps rows, try 1, 2...). */
   tries?: SeedTry[];
+  /** Branch commit SHA at entry to this state (run_states.baseline_sha). */
+  baselineSha?: string | null;
 }
 
 /** One try of a step: a steps row, as the engine and the step handlers leave it. */
@@ -66,6 +68,10 @@ export interface SeedRun {
   startedAt: Date;
   /** The run's branch on REPO. */
   branch?: string;
+  /** The initial base branch SHA when the run created its branch. */
+  baseSha?: string;
+  /** The run's current head commit SHA. */
+  headSha?: string;
   fixAttempts?: number;
   /** The run's plan (runs.plan), as the PLAN step's result is stored on the run. */
   plan?: Record<string, unknown>;
@@ -161,6 +167,9 @@ export class Seed {
       const fields = move.state === "STOPPED" || move.state === "ESCALATED" ? { resume_state: prevState } : { resume_state: null };
       await this.db.transition(id, move.state, move.reason ?? null, move.attempt ?? null, fields);
       await this.stampLatestState(id, move.at);
+      if (move.baselineSha !== undefined) {
+        await this.db.q("UPDATE run_states SET baseline_sha = $2 WHERE run_id = $1 AND id = (SELECT max(id) FROM run_states WHERE run_id = $1)", id, move.baselineSha);
+      }
       for (const [i, t] of (move.tries ?? []).entries()) await this.addTry(id, i + 1, t);
       prevState = move.state;
     }
@@ -169,6 +178,8 @@ export class Seed {
       fix_attempts: run.fixAttempts ?? 0,
       pr,
       branch: run.branch ?? null,
+      ...(run.baseSha !== undefined ? { base_sha: run.baseSha } : {}),
+      ...(run.headSha !== undefined ? { head_sha: run.headSha } : {}),
       ...(run.plan ? { plan: run.plan } : {}),
       ...(run.resumeState !== undefined ? { resume_state: run.resumeState } : {}),
     });

@@ -8,7 +8,7 @@ import { basename, join } from "node:path";
 import { withOperatorComments } from "./adapters/intake.js";
 import type { StepCtx } from "./ctx.js";
 import { now, type Run, type StakeAttachment, type StakeGrade, type Step, type StepEnd } from "./db.js";
-import { GitError, issueBranch, PolicyError, Workspace } from "./gitops.js";
+import { GitError, PolicyError, type Workspace } from "./gitops.js";
 import { getLogger } from "./log.js";
 import { runOcrReview, type ShadowReviewResult } from "./ocr-review.js";
 import { SandboxError } from "./opensandbox.js";
@@ -31,7 +31,7 @@ import {
 import { redactStakeCheck, stakeContentHash } from "./stakes.js";
 import * as tamper from "./tamper.js";
 import type { Lapse } from "./templates.js";
-import { recordPullRequest, recordPush } from "./workspace-effects.js";
+import { recordPullRequest, recordPush } from "./push-broker.js";
 
 export { AgentSandbox, buildTar, StepFailure, Superseded } from "./sandbox-runner.js";
 
@@ -52,16 +52,6 @@ function get(d: Dict, k: string, dflt: unknown): any {
   return Object.hasOwn(d, k) ? d[k] : dflt;
 }
 
-export function workspace(ctx: StepCtx, run: Run): Workspace {
-  const t = run.ticket;
-  const repo = ctx.cfg.targetRepo;
-  return new Workspace(run.id, repo, ctx.cfg.baseBranch, issueBranch(t.number, t.title), ctx.cfg.protectedPaths, {
-    tokens: ctx.githubToken,
-    dataDir: ctx.dataDir,
-    remote: ctx.gitRemote ? ctx.gitRemote(repo) : undefined,
-    authorEnv: ctx.cfg.gitAuthorEnv,
-  });
-}
 /** The foreman's restated deliverable: the latest accepted TRIAGE outcome. */
 export async function deliverable(ctx: StepCtx, run: Run): Promise<Dict> {
   const steps = await ctx.db.stepsForRun(run.id);
@@ -89,7 +79,7 @@ export async function ticket(ctx: StepCtx, run: Run): Promise<Dict> {
 // ---- handlers: each returns the step outcome (an object) ----
 
 export async function doTriage(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
-  const ws = workspace(ctx, run);
+  const ws = ctx.pushBroker.workspace(run);
   await ws.checkout(await freshBase(ws));
   return AgentSandbox.use(ctx, run, step, async (sb) => {
     await sb.loadInputs(ws, { "ticket.json": await ticket(ctx, run) });
@@ -98,7 +88,7 @@ export async function doTriage(ctx: StepCtx, run: Run, step: Step): Promise<Dict
 }
 
 export async function doPlan(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
-  const ws = workspace(ctx, run);
+  const ws = ctx.pushBroker.workspace(run);
   await ws.checkout(await freshBase(ws));
   return AgentSandbox.use(ctx, run, step, async (sb) => {
     await sb.loadInputs(ws, { "ticket.json": await ticket(ctx, run), "deliverable.json": await deliverable(ctx, run) });
@@ -138,8 +128,8 @@ async function runAttachments(ctx: StepCtx, run: Run, step: Step): Promise<Stake
 export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
   const attachments = await runAttachments(ctx, run, step);
   const enforced = attachments.filter((a) => a.kind === "enforced").map((a) => ({ stake: a.stake, rule: a.rule }));
-  const ws = workspace(ctx, run);
-  const start = await ws.checkoutWorkBranch();
+  const ws = ctx.pushBroker.workspace(run);
+  const start = await ctx.pushBroker.fenced(run.id, fenceOf(step), () => ws.checkoutWorkBranch());
   const d = await deliverable(ctx, run);
   const check = doneCheckCommand(d);
   const inputs: Dict = {
@@ -181,17 +171,21 @@ export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<D
   const goal: Dict = check === null ? {} : { done_check: { command: check, rounds } };
   if (bundle === "NO_CHANGES") return { ok: false, reason: "the coder made no changes", implement: result, ...goal };
   if (!bundle || bundle.length === 0) throw new StepFailure("bundle missing after commit");
-  await ensureCurrent(ctx, step);
   let head: string;
   try {
-    head = await ws.applyBundle(bundle, start);
-    await ws.push(head);
-    await recordPush(ctx.db, run.id, ws.branch, head);
+    // The apply, the push, its record and the run's head update happen under the push lock, fenced to this step.
+    head = await ctx.pushBroker.fenced(run.id, fenceOf(step), async () => {
+      const sha = await ws.applyBundle(bundle, start);
+      const baseSha = run.base_sha ?? (run.branch ? await ws.mergeBase(sha) : start);
+      await ws.push(sha);
+      await recordPush(ctx.db, run.id, ws.branch, sha);
+      await ctx.db.updateRun(run.id, { head_sha: sha, branch: ws.branch, ...(run.base_sha ? {} : { base_sha: baseSha }) });
+      return sha;
+    });
   } catch (e) {
     if (e instanceof PolicyError) return { ok: false, reason: `policy: ${e.message}`, implement: result, ...goal };
     throw e;
   }
-  await ctx.db.updateRun(run.id, { head_sha: head, branch: ws.branch });
   if (failing !== null && result.status === "done") {
     const f: { exitCode: number; output: string } = failing;
     const reason = `done check \`${check}\` still exits ${f.exitCode} after ${rounds.length} round(s): ${tail(f.output.trim(), 300)}`;
@@ -203,7 +197,7 @@ export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<D
 const MEDIA = [".png", ".jpg", ".jpeg", ".webm", ".mp4"];
 
 export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
-  const ws = workspace(ctx, run);
+  const ws = ctx.pushBroker.workspace(run);
   const head = run.head_sha!;
   await ws.checkout(head);
   const base = await ws.mergeBase(head);
@@ -369,7 +363,7 @@ function gradesFor(result: Dict, unaided: StakeAttachment[], commands: Map<strin
 export async function doGrade(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
   const unaided = (await ctx.db.attachmentsForRun(run.id)).filter((a) => a.kind === "unaided");
   if (unaided.length === 0) throw new StepFailure("GRADE: the run has no unaided attachment");
-  const ws = workspace(ctx, run);
+  const ws = ctx.pushBroker.workspace(run);
   const head = run.head_sha!;
   await ws.checkout(head);
   const base = await ws.mergeBase(head);
@@ -419,7 +413,7 @@ export function prBody(ctx: StepCtx, run: Run, evidenceBranch: string | null, ev
 }
 
 export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
-  const ws = workspace(ctx, run);
+  const ws = ctx.pushBroker.workspace(run);
   await ws.sync();
   const remote = await ws.remoteBranchSha();
   const v: Dict = run.verdict || {};
@@ -429,22 +423,26 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   await ensureCurrent(ctx, step);
   const evidence = new Map<string, Buffer>();
   for (const p of (get(v, "evidence_files", []) as string[])) if (isFile(p)) evidence.set(basename(p), readFileSync(p));
-  const evidenceBranch = await ws.pushEvidence(evidence);
   const lapses = (await ctx.db.attachmentsForRun(run.id))
     .filter((a) => a.grade === "again")
     .map((a) => ({ stake: a.stake, violation_count: a.violation_count!, reason: a.reason! }));
-  const body = prBody(ctx, run, evidenceBranch, [...evidence.keys()].sort(codepointCompare), lapses);
   const repo = ctx.cfg.targetRepo;
   const owner = repo.split("/")[0]!;
   const title = ctx.redactor.text(`${run.ticket.title} (factory #${run.ticket.number})`);
-  const existing: Dict[] = await ctx.gh.json("GET", `/repos/${repo}/pulls`, { params: { head: `${owner}:${ws.branch}`, state: "all" } });
-  let pr: Dict;
-  if (existing && existing.length > 0) {
-    pr = await ctx.gh.json("PATCH", `/repos/${repo}/pulls/${existing[0]!.number}`, { json: { body, title } });
-  } else {
-    pr = await ctx.gh.json("POST", `/repos/${repo}/pulls`, { json: { title, head: ws.branch, base: ctx.cfg.baseBranch, body } });
-  }
-  await recordPullRequest(ctx.db, run.id, pr.number, pr.html_url);
+  // The evidence push, the PR write and its record happen under the push lock, fenced to this step.
+  const { pr, existing } = await ctx.pushBroker.fenced(run.id, fenceOf(step), async () => {
+    const evidenceBranch = await ws.pushEvidence(evidence);
+    const body = prBody(ctx, run, evidenceBranch, [...evidence.keys()].sort(codepointCompare), lapses);
+    const existing: Dict[] = await ctx.gh.json("GET", `/repos/${repo}/pulls`, { params: { head: `${owner}:${ws.branch}`, state: "all" } });
+    let pr: Dict;
+    if (existing && existing.length > 0) {
+      pr = await ctx.gh.json("PATCH", `/repos/${repo}/pulls/${existing[0]!.number}`, { json: { body, title } });
+    } else {
+      pr = await ctx.gh.json("POST", `/repos/${repo}/pulls`, { json: { title, head: ws.branch, base: ctx.cfg.baseBranch, body } });
+    }
+    await recordPullRequest(ctx.db, run.id, pr.number, pr.html_url);
+    return { pr, existing };
+  });
   // The PR carries the routing label(s) that started the run: the issue's labels that are in
   // the automation's `labels` filter (adding a label the PR already has is a no-op).
   const filterLabels: string[] = ctx.cfg.issueTrigger(run.automation!).filter.labels;

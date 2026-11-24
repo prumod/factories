@@ -574,12 +574,16 @@ export interface RestartRunRequest {
 export interface RewindRunRequest {
   step: string;
   stateSeq?: number;
+  /** When true and the run has a branch, reset and force-push the factory/ branch to `step`'s baseline commit. Defaults to false. */
+  revert?: boolean;
 }
 
 /** Rerun: the run starts `step`, a state it reached, at once. */
 export interface RerunRunRequest {
   step: string;
   stateSeq?: number;
+  /** When true and the run has a branch, reset and force-push the factory/ branch to `step`'s baseline commit. Defaults to false. */
+  revert?: boolean;
 }
 
 /**

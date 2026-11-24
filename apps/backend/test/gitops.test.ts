@@ -201,4 +201,64 @@ describe("Workspace", () => {
     await w.pushEvidence(new Map([["b.txt", Buffer.from("B")]]));
     expect(sh(remote, `git ls-tree --name-only refs/heads/${b}`)).toBe("b.txt");
   });
+
+  test("revertTo resets the factory/ branch to a baseline commit or baseSha and force-pushes it", async () => {
+    // state verification
+    const { remote, base } = makeRemote();
+    const w = ws(remote);
+    await w.checkoutWorkBranch();
+    const first = await w.applyBundle(agentBundle(remote, base, { "src/a.js": "1\n" }), base);
+    await w.push(first);
+    const second = await w.applyBundle(agentBundle(remote, first, { "src/b.js": "2\n" }), first);
+    await w.push(second);
+    expect(remoteSha(remote, `refs/heads/${BRANCH}`)).toBe(second);
+
+    // Reset back to the first commit.
+    const toFirst = await w.revertTo(first);
+    expect(toFirst).toBe(first);
+    expect(remoteSha(remote, `refs/heads/${BRANCH}`)).toBe(first);
+
+    // Null target falls back to the base branch SHA.
+    const toBase = await w.revertTo(null);
+    expect(toBase).toBe(base);
+    expect(remoteSha(remote, `refs/heads/${BRANCH}`)).toBe(base);
+  });
+
+  test("revertTo refuses a target commit that touches protected paths and leaves the remote branch unchanged", async () => {
+    // state verification
+    const { remote, base } = makeRemote();
+    const w = ws(remote);
+    await w.checkoutWorkBranch();
+    const clean = await w.applyBundle(agentBundle(remote, base, { "src/a.js": "1\n" }), base);
+    await w.push(clean);
+    const bad = await w.applyBundle(agentBundle(remote, clean, { ".github/workflows/ci.yml": "changed\n" }), clean);
+
+    await expect(w.revertTo(bad)).rejects.toThrow(/^change touches protected paths: /);
+    expect(remoteSha(remote, `refs/heads/${BRANCH}`)).toBe(clean);
+  });
+
+  test("a refused revert leaves the local factory/ branch at its old sha, not at the refused target", async () => {
+    // state verification
+    const { remote, base } = makeRemote();
+    const w = ws(remote);
+    await w.checkoutWorkBranch();
+    const clean = await w.applyBundle(agentBundle(remote, base, { "src/a.js": "1\n" }), base);
+    await w.push(clean);
+    const bad = await w.applyBundle(agentBundle(remote, clean, { ".github/workflows/ci.yml": "changed\n" }), clean);
+    // Put the local branch back on the pushed commit, so a reset to `bad` would be visible.
+    sh(w.path, `git checkout --quiet --force -B ${BRANCH} ${clean}`);
+    expect(sh(w.path, `git rev-parse refs/heads/${BRANCH}`)).toBe(clean);
+
+    await expect(w.revertTo(bad)).rejects.toThrow(/^change touches protected paths: /);
+    expect(sh(w.path, `git rev-parse refs/heads/${BRANCH}`)).toBe(clean);
+    expect(remoteSha(remote, `refs/heads/${BRANCH}`)).toBe(clean);
+  });
+
+  test("a non-factory/ branch is refused when the workspace is built, before any clone or reset", () => {
+    const dataDir = tmp("factory-data-");
+    expect(() => new Workspace("run-x", "acme/app", "main", "feature/x", [], { tokens: TOKENS, dataDir })).toThrow(
+      "refusing branch feature/x",
+    );
+    expect(existsSync(join(dataDir, "runs"))).toBe(false);
+  });
 });
