@@ -17,7 +17,7 @@ skip=(':!scripts/check-core.sh' ':!apps/*/test/*' ':!packages/*/test/*')
 
 # 1. Fixed patterns: the org, repo and alias names, Claude model IDs, toolchain images,
 #    and the removed environment overrides of the target repo and the trigger label.
-static='prumod|factory-test|claude-(opus|sonnet|haiku)-[0-9]|factory-agent:|node:[0-9]|python:[0-9]|bookworm|ubuntu:|FACTORY_TARGET_REPO|FACTORY_TRIGGER_LABEL'
+static='The factory (is working|needs more|stopped|will not|opened)|prumod|factory-test|claude-(opus|sonnet|haiku)-[0-9]|factory-agent:|node:[0-9]|python:[0-9]|bookworm|ubuntu:|FACTORY_TARGET_REPO|FACTORY_TRIGGER_LABEL'
 
 # 2. Every literal a definition sets that names an organization, person or image:
 #    repositories (owner, name, owner/name), alias, routing labels, assignees,

@@ -37,14 +37,14 @@ export function registerCoreTemplates(on: On): void {
         </p>
       )}
       <p>
-        The factory is working on this issue (run <code>{run.id}</code>).
+        Work is in progress on this issue (run <code>{run.id}</code>).
       </p>
     </>
   ));
 
   on("needs-info", ({ run, questions }) => (
     <>
-      <p>The factory needs more information before it can work on this issue:</p>
+      <p>Work on this issue needs more information first:</p>
       <Questions items={questions} />
       <p>
         Reply in a comment and the run (<code>{run.id}</code>) continues.
@@ -87,19 +87,19 @@ export function registerCoreTemplates(on: On): void {
 
   on("pr-opened", ({ run }) => (
     <p>
-      The factory opened {run.pr?.url} for this issue (run <code>{run.id}</code>). A human reviews and merges it.
+      A pull request was opened for this issue: {run.pr?.url} (run <code>{run.id}</code>). A human reviews and merges it.
     </p>
   ));
 
   on("escalated", ({ run, reason }) => (
     <p>
-      The factory stopped run <code>{run.id}</code> and needs a person: {reason}
+      Run <code>{run.id}</code> stopped and needs a person: {reason}
     </p>
   ));
 
   on("rejected", ({ run, reason }) => (
     <p>
-      The factory will not work on this issue (run <code>{run.id}</code>): {reason}
+      Work on this issue will not start (run <code>{run.id}</code>): {reason}
     </p>
   ));
 
