@@ -1,5 +1,5 @@
 /** The dashboard API client. Every call sends the session cookie; a 401 means "no session". */
-import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AnswerRunRequest, ApiError, ApproveRunRequest, AutomationList, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RestartRunRequest, RetryRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeList, StopRunRequest, TryTranscript } from "@factory/api";
+import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AnswerRunRequest, ApiError, ApproveRunRequest, AutomationList, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RerunRunRequest, RestartRunRequest, RetryRunRequest, RewindRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeList, StopRunRequest, TryTranscript } from "@factory/api";
 import type { RunAction } from "@factory/api/chat";
 
 export const DASHBOARD_API = "/api/dashboard";
@@ -154,6 +154,23 @@ export const stopRun = (id: string, body: StopRunRequest = {}) => runLifecycleAc
 export const continueRun = (id: string, body: ContinueRunRequest = {}) => runLifecycleAction(id, "continue", body);
 export const cancelRun = (id: string, body: CancelRunRequest = {}) => runLifecycleAction(id, "cancel", body);
 export const restartRun = (id: string, body: RestartRunRequest = {}) => runLifecycleAction(id, "restart", body);
+
+/** Rewind or Rerun the run to `step`, a step state the run reached. */
+async function runStepAction(id: string, action: "rewind" | "rerun", body: RewindRunRequest | RerunRunRequest): Promise<RunActionResponse> {
+  const r = await fetch(`${DASHBOARD_API}/runs/${encodeURIComponent(id)}/${action}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (r.status === 401) throw new SignedOut();
+  if (r.status === 400 || r.status === 404 || r.status === 409) return { ok: false, status: r.status, error: ((await r.json()) as ApiError).error };
+  if (!r.ok) throw new Error(`the factory answered ${r.status}`);
+  return { ok: true, result: (await r.json()) as RunActionResult };
+}
+
+export const rewindRun = (id: string, body: RewindRunRequest) => runStepAction(id, "rewind", body);
+export const rerunRun = (id: string, body: RerunRunRequest) => runStepAction(id, "rerun", body);
 
 /** The run's thread, created when it has none. Calling it again answers with the same thread. */
 export async function getOrCreateRunThread(factory: string, runId: string): Promise<RunThreadSummary> {

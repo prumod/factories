@@ -13,6 +13,7 @@ import { load, SCHEDULER_DEFAULTS, type SchedulerSettings } from "../src/config.
 import { snapshotDefinition } from "../src/dashboard-definition.js";
 import { dashboardFromDeployment, safeNext, serveDashboard, SESSION_TTL_S, type DashboardSettings } from "../src/dashboard.js";
 import type { Run, RunState, StakeAttachment, StakeGradeEntry, StakeScheduleRow, Step } from "../src/db.js";
+import { RunActionError } from "../src/engine.js";
 import { Redactor } from "../src/redact.js";
 import { stakeContentHash, type Stake } from "../src/stakes.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
@@ -29,6 +30,9 @@ let server: Server;
 let base: string;
 let stderr: string[];
 let dataDir: string;
+/** Calls the rewind and rerun stubs received, and the refusal they throw (null: they succeed). */
+let stepCalls: unknown[][] = [];
+let stepRefusal: RunActionError | null = null;
 /** What the dashboard's database holds: one run, its steps/attachments, and stake schedules/history. */
 let stored: {
   run: Run | null;
@@ -124,7 +128,14 @@ beforeEach(async () => {
   const refuse = async (): Promise<never> => {
     throw new Error("no operator actions in these tests");
   };
-  server = await serveDashboard(settings, { db, actions: { answerRun: refuse, approveRun: async () => ({ run: stored.run! }), requestChangesRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: refuse } }, port, "127.0.0.1");
+  stepCalls = [];
+  stepRefusal = null;
+  const stepAction = (kind: "rewind" | "rerun") => async (id: string, step: string, stateSeq?: number) => {
+    stepCalls.push([kind, id, step, stateSeq]);
+    if (stepRefusal) throw stepRefusal;
+    return { run: stored.run! };
+  };
+  server = await serveDashboard(settings, { db, actions: { answerRun: refuse, approveRun: async () => ({ run: stored.run! }), requestChangesRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: refuse, rewindRun: stepAction("rewind"), rerunRun: stepAction("rerun") } }, port, "127.0.0.1");
   stderr = [];
   const write = process.stderr.write.bind(process.stderr);
   vi.spyOn(process.stderr, "write").mockImplementation((chunk: any, ...rest: any[]) => {
@@ -394,7 +405,7 @@ describe("a try's transcript", () => {
   });
 });
 
-describe("the run detail's tool calls", () => {
+describe("the run detail", () => {
   const at = (minute: number) => new Date(Date.UTC(2026, 10, 19, 10, minute));
   const jsonl = (lines: unknown[]) => lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n") + "\n";
 
@@ -477,6 +488,22 @@ describe("the run detail's tool calls", () => {
 
   test("a Claude transcript gives its ticks and subagents", async () => {
     expect(await toolCallsOf(jsonl(CLAUDE), "claude")).toEqual(CLAUDE_TICKS);
+  });
+
+  test("the timeline marks only the step states as ones Rewind and Rerun can target", async () => {
+    const session = await seedTry("");
+    stored.states = [
+      { state: "TRIAGE", at: at(0), reason: "triage accepted", attempt: 1 },
+      { state: "AWAIT_PLAN_APPROVAL", at: at(1), reason: "plan ready", attempt: 1 },
+      { state: "IMPLEMENT", at: at(2), reason: "plan approved", attempt: 1 },
+    ] as typeof stored.states;
+    const detail = (await (await get("/api/dashboard/runs/run-1", session)).json()) as any;
+    // result verification: the run detail's phases carry the step flag for each state.
+    expect(detail.phases.map((p: any) => [p.state, p.step])).toEqual([
+      ["TRIAGE", true],
+      ["AWAIT_PLAN_APPROVAL", false],
+      ["IMPLEMENT", true],
+    ]);
   });
 
   test("a step with no stored provider reads as Claude", async () => {
@@ -985,5 +1012,99 @@ describe("access requests and owner-only administration", () => {
     expect((await get("/api/dashboard/factories", member)).status).toBe(200);
     expect((await get("/api/dashboard/runs", member)).status).toBe(200);
     expect((await get("/api/dashboard/factories/f/settings", member)).status).toBe(200);
+  });
+});
+
+describe("the rewind and rerun routes", () => {
+  const at = new Date(Date.UTC(2026, 10, 20, 10, 0));
+  const ownerCookie = async (): Promise<string> => {
+    const { callback } = await signIn("ada");
+    return cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
+  };
+  const implementRun = (): Run =>
+    ({
+      id: "run-1",
+      factory: "f",
+      issue_ref: "example-org/example-repo#1",
+      ticket: { repo: "example-org/example-repo", number: 1, title: "Fix the leak", url: "https://github.com/example-org/example-repo/issues/1" },
+      state: "IMPLEMENT",
+      state_seq: 3,
+      state_entered_at: at,
+      arrival_at: at,
+      factory_version: "v1",
+      fix_attempts: 0,
+      plan: null,
+      verdict: null,
+      verdict_history: [],
+      feedback: null,
+      branch: null,
+      head_sha: null,
+      pr: null,
+      automation: "issue-assigned",
+      waiting_since: null,
+      resume_state: null,
+      created_at: at,
+      updated_at: at,
+    }) as Run;
+  const postStep = (action: "rewind" | "rerun", runId: string, body: unknown, cookie = "") =>
+    fetch(`${base}/api/dashboard/runs/${runId}/${action}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+
+  test.each(["rewind", "rerun"] as const)("%s needs a signed-in owner or member: no session and a pending user both get 401", async (action) => {
+    // result verification: the route refuses before the engine is called.
+    stored.run = implementRun();
+    expect((await postStep(action, "run-1", { step: "PLAN", stateSeq: 3 })).status).toBe(401);
+    // A pending user's sign-in issues no session cookie, so the request has no session to act with.
+    const { callback } = await signIn("mallory");
+    expect(cookies(callback).find((c) => c.startsWith("__Host-factory_session="))).toBeUndefined();
+    expect((await postStep(action, "run-1", { step: "PLAN", stateSeq: 3 })).status).toBe(401);
+    expect(stepCalls).toEqual([]);
+  });
+
+  test.each(["rewind", "rerun"] as const)("%s hands the step and the state_seq gate to the engine and answers 200 with the run", async (action) => {
+    // result verification: the response carries the run as it is now.
+    stored.run = implementRun();
+    const session = await ownerCookie();
+    const r = await postStep(action, "run-1", { step: "PLAN", stateSeq: 3 }, session);
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ run: { id: "run-1", state: "IMPLEMENT" } });
+    expect(stepCalls).toEqual([[action, "run-1", "PLAN", 3]]);
+  });
+
+  test.each(["rewind", "rerun"] as const)("%s takes an omitted state_seq as no gate", async (action) => {
+    // communication verification: the engine receives no gate.
+    stored.run = implementRun();
+    const session = await ownerCookie();
+    expect((await postStep(action, "run-1", { step: "PLAN" }, session)).status).toBe(200);
+    expect(stepCalls).toEqual([[action, "run-1", "PLAN", undefined]]);
+  });
+
+  test.each(["rewind", "rerun"] as const)("%s answers 400 for a body without a string step or with a bad state_seq, and never reaches the engine", async (action) => {
+    // result verification: each malformed body is refused before the engine is called.
+    stored.run = implementRun();
+    const session = await ownerCookie();
+    for (const body of [{}, { step: 5 }, { step: "PLAN", stateSeq: -1 }, { step: "PLAN", stateSeq: "3" }, "not json"]) {
+      expect((await postStep(action, "run-1", body, session)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect(stepCalls).toEqual([]);
+  });
+
+  test.each([
+    ["not_found", 404],
+    ["invalid", 400],
+    ["wrong_state", 409],
+  ] as const)("an engine %s refusal answers %s with its message", async (kind, status) => {
+    // result verification: the route maps the engine's refusal kind to a status.
+    stored.run = implementRun();
+    stepRefusal = new RunActionError(kind, `refused: ${kind}`);
+    const session = await ownerCookie();
+    for (const action of ["rewind", "rerun"] as const) {
+      const r = await postStep(action, "run-1", { step: "PLAN", stateSeq: 2 }, session);
+      expect(r.status, action).toBe(status);
+      expect(await r.json()).toEqual({ error: `refused: ${kind}` });
+    }
   });
 });

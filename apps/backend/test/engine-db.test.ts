@@ -1714,3 +1714,200 @@ describe("Cancel and Restart lifecycle controls", () => {
     await expect(eng.restartRun(r.id, atTriage.state_seq)).rejects.toMatchObject({ kind: "wrong_state" });
   });
 });
+
+describe("Rewind and Rerun step controls", () => {
+  /** A run that finished PLAN (its Transcript kept) and is now in IMPLEMENT with an active sandbox. */
+  async function runInImplement(db: PgDb, name: string): Promise<{ run: Run; plan: Step; active: Step }> {
+    const created = (await db.createRun(name, F, makeTicket(), "v", "issue-assigned"))!;
+    await db.transition(created.id, "TRIAGE", "triage accepted");
+    await db.transition(created.id, "PLAN", "triage accepted");
+    const plan = await db.createStep((await db.getRun(created.id))!, "planner", "m", 1, "claude");
+    await db.updateStep(plan.id, { status: "succeeded", transcripts: ["plan-transcript"] });
+    await db.transition(created.id, "IMPLEMENT", "plan approved");
+    const run = (await db.getRun(created.id))!;
+    const active = await db.createStep(run, "coder", "m", 1, "claude");
+    await db.claimStep(active.id);
+    await db.updateStep(active.id, { sandbox_id: "sb-active-1" });
+    return { run, plan, active };
+  }
+
+  dbTest("rewindRun moves an IMPLEMENT run to STOPPED with resume_state set to the target step, tears down its sandbox, interrupts its active step, keeps history and Transcripts, and makes zero Code host mutations", async () => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const { run: before, plan, active } = await runInImplement(db, "run-rewind-implement");
+    const historyBefore = await stateNames(db, before.id);
+
+    const { run: rewound } = await eng.rewindRun(before.id, "PLAN", before.state_seq);
+
+    expect(rewound.state).toBe("STOPPED");
+    expect(rewound.resume_state).toBe("PLAN");
+    expect(rewound.state_seq).toBe(before.state_seq + 1);
+    expect(await stateNames(db, before.id)).toEqual([...historyBefore, "STOPPED"]);
+    expect(w.deletedSandboxes).toEqual(["sb-active-1"]);
+    expect((await db.getStep(active.id))!.status).toBe("interrupted");
+    const kept = (await db.getStep(plan.id))!;
+    expect(kept.status).toBe("succeeded");
+    expect(kept.transcripts).toEqual(["plan-transcript"]);
+    expect(w.commentCalls).toEqual([]);
+    expect(w.notices).toEqual([]);
+  });
+
+  dbTest("rerunRun moves an IMPLEMENT run straight to the target step with no resume_state, tears down its sandbox, keeps history and Transcripts, and the next tick runs a fresh step", async () => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const { run: before, plan, active } = await runInImplement(db, "run-rerun-implement");
+    const historyBefore = await stateNames(db, before.id);
+
+    const { run: rerun } = await eng.rerunRun(before.id, "PLAN", before.state_seq);
+
+    expect(rerun.state).toBe("PLAN");
+    expect(rerun.resume_state).toBeNull();
+    expect(rerun.state_seq).toBe(before.state_seq + 1);
+    expect(await stateNames(db, before.id)).toEqual([...historyBefore, "PLAN"]);
+    expect(w.deletedSandboxes).toEqual(["sb-active-1"]);
+    expect((await db.getStep(active.id))!.status).toBe("interrupted");
+    expect((await db.getStep(plan.id))!.transcripts).toEqual(["plan-transcript"]);
+    expect(w.commentCalls).toEqual([]);
+    expect(w.notices).toEqual([]);
+
+    w.plan("PLAN", { summary: "plan", steps: ["a"], files: ["x.ts"], tests: ["t"], risk: "low" });
+    await eng.advance(rerun);
+    await Promise.all(eng.inflight);
+    expect(w.executed).toEqual(["PLAN#1"]);
+  });
+
+  dbTest.each([
+    ["rewindRun", "STOPPED", "IMPLEMENT"],
+    ["rerunRun", "IMPLEMENT", null],
+  ] as const)("%s on an OPEN_PR run moves it to %s and leaves its PR untouched", async (action, state, resume) => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const pr = { done: false, url: "https://example.test/pull/7", number: 7 };
+    const created = (await db.createRun(`run-${action}-open-pr`, F, makeTicket(), "v", "issue-assigned"))!;
+    await db.transition(created.id, "TRIAGE", "triage accepted");
+    await db.transition(created.id, "PLAN", "triage accepted");
+    await db.transition(created.id, "IMPLEMENT", "plan approved");
+    await db.transition(created.id, "OPEN_PR", "pull request opened", null, { pr });
+    const open = (await db.getRun(created.id))!;
+
+    const { run } = await eng[action](open.id, "IMPLEMENT", open.state_seq);
+
+    expect(run.state).toBe(state);
+    expect(run.resume_state).toBe(resume);
+    expect(run.pr).toEqual(pr);
+    expect(w.commentCalls).toEqual([]);
+    expect(w.notices).toEqual([]);
+  });
+
+  dbTest.each([
+    ["rewindRun", "ESCALATED", "STOPPED", "IMPLEMENT"],
+    ["rerunRun", "ESCALATED", "IMPLEMENT", null],
+    ["rewindRun", "STOPPED", "STOPPED", "IMPLEMENT"],
+    ["rerunRun", "STOPPED", "IMPLEMENT", null],
+  ] as const)("%s on an %s run moves it to %s, and the Run's history is kept", async (action, source, state, resume) => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const created = (await db.createRun(`run-${action}-${source.toLowerCase()}`, F, makeTicket(), "v", "issue-assigned"))!;
+    await db.transition(created.id, "TRIAGE", "triage accepted");
+    await db.transition(created.id, "PLAN", "triage accepted");
+    await db.transition(created.id, "IMPLEMENT", "plan approved");
+    await db.transition(created.id, source, "seeded", null, { resume_state: "IMPLEMENT" });
+    const paused = (await db.getRun(created.id))!;
+    const historyBefore = await stateNames(db, created.id);
+
+    const { run } = await eng[action](paused.id, "IMPLEMENT", paused.state_seq);
+
+    expect(run.state).toBe(state);
+    expect(run.resume_state).toBe(resume);
+    expect(await stateNames(db, created.id)).toEqual([...historyBefore, state]);
+    expect(w.commentCalls).toEqual([]);
+    expect(w.notices).toEqual([]);
+  });
+
+  dbTest.each(["rewindRun", "rerunRun"] as const)("%s refuses a step the run never reached, and a name that is not a step, and changes nothing", async (action) => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const created = (await db.createRun(`run-${action}-unreached`, F, makeTicket(), "v", "issue-assigned"))!;
+    await db.transition(created.id, "TRIAGE", "triage accepted");
+    await db.transition(created.id, "IMPLEMENT", "skipped PLAN");
+    const at = (await db.getRun(created.id))!;
+
+    for (const step of ["PLAN", "VERIFY", "STOPPED", "NOT_A_STEP"]) {
+      await expect(eng[action](at.id, step, at.state_seq)).rejects.toMatchObject({ kind: "invalid" });
+    }
+    const after = (await db.getRun(created.id))!;
+    expect(after.state).toBe("IMPLEMENT");
+    expect(after.state_seq).toBe(at.state_seq);
+    expect(w.deletedSandboxes).toEqual([]);
+  });
+
+  dbTest.each(["rewindRun", "rerunRun"] as const)("%s refuses a REJECTED run and a DONE run, and changes nothing", async (action) => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+
+    const rejected = (await db.createRun(`run-${action}-rejected`, F, makeTicket(), "v", "issue-assigned"))!;
+    await db.transition(rejected.id, "TRIAGE", "triage accepted");
+    await db.transition(rejected.id, "REJECTED", "not for the factory");
+    await expect(eng[action](rejected.id, "TRIAGE")).rejects.toMatchObject({ kind: "wrong_state" });
+
+    const done = (await db.createRun(`run-${action}-done`, F, makeTicket(), "v", "issue-assigned"))!;
+    await db.transition(done.id, "TRIAGE", "triage accepted");
+    await db.transition(done.id, "PLAN", "triage accepted");
+    await db.transition(done.id, "IMPLEMENT", "plan approved");
+    await db.transition(done.id, "OPEN_PR", "pull request opened", null, { pr: { done: true, url: "https://example.test/pull/8", number: 8 } });
+    await expect(eng[action](done.id, "IMPLEMENT")).rejects.toMatchObject({ kind: "wrong_state" });
+
+    expect((await db.getRun(rejected.id))!.state).toBe("REJECTED");
+    expect((await db.getRun(done.id))!.state).toBe("OPEN_PR");
+    expect(w.deletedSandboxes).toEqual([]);
+  });
+
+  dbTest.each(["rewindRun", "rerunRun"] as const)("%s answers not_found for a missing run and wrong_state for a stale state_seq, and changes nothing", async (action) => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    await expect(eng[action]("no-such-run", "PLAN")).rejects.toMatchObject({ kind: "not_found" });
+
+    const created = (await db.createRun(`run-${action}-stale`, F, makeTicket(), "v", "issue-assigned"))!;
+    await db.transition(created.id, "TRIAGE", "triage accepted");
+    const atTriage = (await db.getRun(created.id))!;
+    await db.transition(created.id, "PLAN", "triage accepted");
+
+    await expect(eng[action](created.id, "TRIAGE", atTriage.state_seq)).rejects.toMatchObject({ kind: "wrong_state" });
+    const after = (await db.getRun(created.id))!;
+    expect(after.state).toBe("PLAN");
+    expect(after.state_seq).toBe(atTriage.state_seq + 1);
+    expect(w.commentCalls).toEqual([]);
+  });
+
+  dbTest.each(["rewindRun", "rerunRun"] as const)("two concurrent %s calls with the same state_seq: exactly one wins", async (action) => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const created = (await db.createRun(`run-${action}-race`, F, makeTicket(), "v", "issue-assigned"))!;
+    await db.transition(created.id, "TRIAGE", "triage accepted");
+    await db.transition(created.id, "PLAN", "triage accepted");
+    await db.transition(created.id, "IMPLEMENT", "plan approved");
+    const at = (await db.getRun(created.id))!;
+
+    const results = await Promise.allSettled([eng[action](at.id, "PLAN", at.state_seq), eng[action](at.id, "PLAN", at.state_seq)]);
+
+    expect(results.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((x) => x.status === "rejected")).toHaveLength(1);
+    expect((await db.getRun(created.id))!.state_seq).toBe(at.state_seq + 1);
+  });
+});

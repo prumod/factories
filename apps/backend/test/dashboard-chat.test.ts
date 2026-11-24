@@ -162,6 +162,8 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
     continueRun: (id, stateSeq) => reply("continue", id, stateSeq),
     cancelRun: (id, stateSeq) => reply("cancel", id, stateSeq),
     restartRun: (id, stateSeq) => reply("restart", id, stateSeq),
+    rewindRun: (id, step, stateSeq) => reply("rewind", id, step, stateSeq),
+    rerunRun: (id, step, stateSeq) => reply("rerun", id, step, stateSeq),
   };
   const access = new MemDb();
   const db = {

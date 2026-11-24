@@ -123,7 +123,8 @@ test("an unknown run says so", async ({ page }) => {
 });
 
 const phases = (page: Page) => page.getByRole("list", { name: "Phases" }).getByRole("listitem");
-const bars = (page: Page) => page.getByRole("list", { name: "Phases" }).getByRole("button");
+// Stay bars only: a phase's Rewind and Rerun buttons sit in the same list but are not bars.
+const bars = (page: Page) => page.getByRole("list", { name: "Phases" }).locator("[data-start]");
 
 test("a run's phases show in pipeline order, each bar starting where the previous ended, labelled with its duration", async ({ page }) => {
   const start = ago(2 * HOUR);
@@ -202,8 +203,8 @@ test("phases the run never entered have no row, and a phase entered twice keeps 
   await expect(phases(page)).toHaveText([/^Queued/, /^Triage/, /^Needs info/, /^Plan/, /^Implement/, /^Verify/]);
   await expect(page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Plan approval" })).toHaveCount(0);
   await expect(page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Open PR" })).toHaveCount(0);
-  await expect(phases(page).nth(1).getByRole("button")).toHaveCount(2);
-  await expect(phases(page).nth(4).getByRole("button")).toHaveCount(2);
+  await expect(phases(page).nth(1).locator("[data-start]")).toHaveCount(2);
+  await expect(phases(page).nth(4).locator("[data-start]")).toHaveCount(2);
 });
 
 test("waits on a human are drawn as waits, unlike agent work", async ({ page }) => {
@@ -224,7 +225,7 @@ test("waits on a human are drawn as waits, unlike agent work", async ({ page }) 
 
   await openFromRunsList(page, "Migrate the scheduler", id);
 
-  const bar = (phase: string) => page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: phase, exact: true }).getByRole("button").first();
+  const bar = (phase: string) => page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: phase, exact: true }).locator("[data-start]").first();
   // Background: a hatched fill for waits, a plain one for work (bar colours differ per phase, so compare the pattern).
   const fill = (phase: string) => bar(phase).evaluate((el) => getComputedStyle(el).backgroundImage);
   const waits = ["Plan approval", "Needs info"];
@@ -299,7 +300,7 @@ test("hovering a bar shows its phase, duration, reason and attempt", async ({ pa
 
   await openFromRunsList(page, "Handle empty uploads", id);
 
-  const implement = page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Implement" }).getByRole("button");
+  const implement = page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Implement" }).locator("[data-start]");
   await implement.nth(1).hover();
   const tip = page.getByRole("tooltip");
   await expect(tip).toContainText("Implement");
@@ -308,7 +309,7 @@ test("hovering a bar shows its phase, duration, reason and attempt", async ({ pa
   await expect(tip).toContainText("Attempt 2");
 
   // Another bar shows its own: VERIFY records no attempt.
-  await page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Verify" }).getByRole("button").first().hover();
+  await page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Verify" }).locator("[data-start]").first().hover();
   await expect(tip).toContainText("Verify");
   await expect(tip).toContainText("10m 0s");
   await expect(tip).toContainText("candidate commit 0123456789ab");
@@ -329,9 +330,13 @@ test("a bar reached with the keyboard shows its tooltip, and Escape hides it", a
 
   await openFromRunsList(page, "Retry the webhook", id);
 
-  const triage = page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Triage" }).getByRole("button");
-  // From the Queued bar, the one before it, by Tab.
+  const triage = page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Triage" }).locator("[data-start]");
+  // From the Queued bar, Tab passes Triage's Rewind and Rerun buttons, which sit before its bar, then reaches the bar.
   await bars(page).first().focus();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Rewind to Triage" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Rerun from Triage" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(triage).toBeFocused();
   const tip = page.getByRole("tooltip");

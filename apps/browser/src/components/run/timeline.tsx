@@ -9,11 +9,13 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react
 import { ScrollArea, ScrollAreaContent, ScrollAreaScrollbar, ScrollAreaThumb, ScrollAreaViewport } from "@ui-sdk/react/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { scaleUtc } from "d3-scale";
-import { CircleX, GitCommitHorizontal, GitPullRequest, Hourglass } from "lucide-react";
+import { Button } from "@ui-sdk/react/button";
+import { CircleX, GitCommitHorizontal, GitPullRequest, Hourglass, RotateCcw, Rewind } from "lucide-react";
 import { createContext, Fragment, useContext, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 
 import { Chevron } from "@/components/chevron";
 import { phaseLook, TRY_RESULTS, type PhaseLook } from "@/components/run/phases";
+import { useStepControls, type StepControls } from "@/components/run/run-controls";
 import { RUN_STATE_CLASSES } from "@/components/run-state";
 import { duration, startTime, subagentName } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -286,26 +288,62 @@ function AgentLaneRow({ lane, look, selected, onSelect }: { lane: AgentLane; loo
   );
 }
 
-function PhaseGroup({ phase, selected, onSelect }: { phase: TimelinePhase } & TrySelection) {
+/** Rewind and Rerun to a reached step row: the buttons sit under the row's label. */
+function StepButtons({ phase, step }: { phase: TimelinePhase; step: StepControls }) {
+  const look = phaseLook(phase);
+  const busy = (action: "rewind" | "rerun") => step.pending?.action === action && step.pending.step === phase.state;
+  return (
+    <div className="mt-1.5 flex gap-1.5 pl-5">
+      <Button
+        data-variant="outline"
+        disabled={step.pending !== null}
+        aria-busy={busy("rewind")}
+        aria-label={`Rewind to ${look.label}`}
+        onClick={() => step.trigger("rewind", phase.state)}
+        className="h-7 gap-1 px-2 text-xs"
+      >
+        <Rewind aria-hidden className="size-3" />
+        Rewind
+      </Button>
+      <Button
+        data-variant="outline"
+        disabled={step.pending !== null}
+        aria-busy={busy("rerun")}
+        aria-label={`Rerun from ${look.label}`}
+        onClick={() => step.trigger("rerun", phase.state)}
+        className="h-7 gap-1 px-2 text-xs"
+      >
+        <RotateCcw aria-hidden className="size-3" />
+        Rerun
+      </Button>
+    </div>
+  );
+}
+
+function PhaseGroup({ phase, selected, onSelect, step }: { phase: TimelinePhase; step: StepControls } & TrySelection) {
   const look = phaseLook(phase);
   const [open, setOpen] = useState(() => phase.agents.some((lane) => lane.tries.some((t) => t.id === selected)));
   const title = <LaneLabel title={look.label} code={phase.state} />;
+  const label = phase.agents.length > 0 ? (
+    <CollapsibleTrigger aria-label={`${look.label} agents`} className="-ml-1 flex items-start gap-1 rounded">
+      <Chevron className="mt-0.5 text-muted-foreground" />
+      {title}
+    </CollapsibleTrigger>
+  ) : (
+    <span className="flex gap-1">
+      <span aria-hidden className="size-4 shrink-0" />
+      {title}
+    </span>
+  );
   return (
     <li aria-label={look.label}>
       <Collapsible open={open} onOpenChange={setOpen}>
         <Lane
           label={
-            phase.agents.length > 0 ? (
-              <CollapsibleTrigger aria-label={`${look.label} agents`} className="-ml-1 flex items-start gap-1 rounded">
-                <Chevron className="mt-0.5 text-muted-foreground" />
-                {title}
-              </CollapsibleTrigger>
-            ) : (
-              <span className="flex gap-1">
-                <span aria-hidden className="size-4 shrink-0" />
-                {title}
-              </span>
-            )
+            <div className="min-w-0">
+              {label}
+              {phase.step && <StepButtons phase={phase} step={step} />}
+            </div>
           }
         >
           {phase.stays.map((stay) => (
@@ -437,9 +475,15 @@ interface TrySelection {
 
 export function Timeline({ run, now, selected, onSelect }: { run: RunDetail; now: number } & TrySelection) {
   const axis = timeAxis(run.startedAt, run.endedAt ? Date.parse(run.endedAt) : now);
+  const step = useStepControls(run);
   return (
     <section aria-label="Timeline" className="px-6 py-5">
       <h2 className="mb-3 text-sm font-semibold">Timeline</h2>
+      {step.feedback && (
+        <p role="alert" className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          {step.feedback}
+        </p>
+      )}
       <TimelineContext.Provider value={{ axis, now }}>
         <ScrollArea className="rounded-lg border bg-card text-base">
           <ScrollAreaViewport>
@@ -447,7 +491,7 @@ export function Timeline({ run, now, selected, onSelect }: { run: RunDetail; now
               <AxisRow />
               <ol aria-label="Phases">
                 {run.phases.map((phase) => (
-                  <PhaseGroup key={phase.state} phase={phase} selected={selected} onSelect={onSelect} />
+                  <PhaseGroup key={phase.state} phase={phase} selected={selected} onSelect={onSelect} step={step} />
                 ))}
               </ol>
               <WorkspaceRow events={run.workspace} />

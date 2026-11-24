@@ -332,6 +332,8 @@ export type WorkspaceEvent =
 export interface TimelinePhase {
   /** The state of the machine, e.g. PLAN. */
   state: string;
+  /** True for a step state (TRIAGE, PLAN, IMPLEMENT, VERIFY, GRADE, OPEN_PR): Rewind and Rerun can target it once the run reached it. */
+  step: boolean;
   /** Who the run waits for there: the queue (RECEIVED), an agent (work) or a human (NEEDS_INFO, AWAIT_PLAN_APPROVAL). */
   kind: PhaseKind;
   /** Oldest first. */
@@ -565,6 +567,18 @@ export interface CancelRunRequest {
 
 /** The optional body of POST /api/dashboard/runs/:id/restart: optimistic concurrency guard on stateSeq. */
 export interface RestartRunRequest {
+  stateSeq?: number;
+}
+
+/** Rewind: the run goes to STOPPED and resumes at `step`, a state the run reached. */
+export interface RewindRunRequest {
+  step: string;
+  stateSeq?: number;
+}
+
+/** Rerun: the run starts `step`, a state it reached, at once. */
+export interface RerunRunRequest {
+  step: string;
   stateSeq?: number;
 }
 
