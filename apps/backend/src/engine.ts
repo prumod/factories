@@ -15,7 +15,7 @@ import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
 
 import { operatorComment, withOperatorComments, type Ticket } from "./adapters/intake.js";
 import { STATE_AGENT } from "./config.js";
-import type { Ctx, EngineCtx } from "./ctx.js";
+import type { Ctx, EngineCtx, SandboxInfo } from "./ctx.js";
 import { now, type Run, type RunFields, type Step } from "./db.js";
 import { getLogger } from "./log.js";
 import { runPrompt } from "./run-views.js";
@@ -59,6 +59,8 @@ export const TICK_INTERVAL_MS = 5000;
  * GitHub polls. State timeouts do not count the gap.
  */
 export const DOWNTIME_GAP_S = 120;
+/** How often a tick looks for orphaned sandboxes (sweepSandboxes). A sandbox nobody deletes costs money until it times out. */
+export const SANDBOX_SWEEP_INTERVAL_S = 60;
 
 /** Python's s[:n]: the first n code points. */
 /** Was the ticket assigned to the factory again after this run ended? */
@@ -157,6 +159,11 @@ export function routeRunActions<C extends Ctx>(engines: readonly Engine<C>[]): R
 
 export class Engine<C extends Ctx = Ctx> {
   lastIntake = 0;
+  /**
+   * When the last orphaned-sandbox sweep ran, in seconds (see SANDBOX_SWEEP_INTERVAL_S). Starts at construction: recover()
+   * has just reaped what a restart left, so the first periodic sweep waits one interval.
+   */
+  lastSandboxSweep = Date.now() / 1000;
   readonly validateTicket: ValidateFunction;
   /** Step executions started by this engine and not yet finished. */
   readonly inflight = new Set<Promise<void>>();
@@ -173,23 +180,75 @@ export class Engine<C extends Ctx = Ctx> {
 
   // ---- lifecycle ----
 
-  /** After a restart: steps that were running died with the old process. */
+  /**
+   * After a restart: steps that were running died with the old process, and every sandbox this factory left
+   * belongs to a dead step. Nothing is running in this process yet, so all of them go.
+   */
   async recover(): Promise<void> {
     for (const s of await this.db.runningSteps(this.ctx.cfg.name)) {
-      await this.db.updateStep(s.id, { status: "interrupted", error: "orchestrator restarted", finished_at: now() });
-      log.info(`step ${s.id} interrupted by restart; it will run again`);
+      if (await this.db.interruptStep(s.id, "orchestrator restarted")) log.info(`step ${s.id} interrupted by restart; it will run again`);
     }
     try {
-      // Only this factory's: another factory on the same Docker host may list the same sandboxes.
-      for (const sb of await this.ctx.sandboxes.list()) {
-        if ((sb.metadata || {}).factory === this.ctx.cfg.name) {
-          await this.ctx.sandboxes.delete(sb.id);
-          log.info(`deleted leftover sandbox ${sb.id}`);
-        }
+      for (const sb of await this.ownSandboxes()) {
+        await this.ctx.sandboxes.delete(sb.id);
+        log.info(`deleted leftover sandbox ${sb.id}`);
       }
     } catch (e) {
       log.warning(`could not list leftover sandboxes: ${errText(e)}`);
     }
+  }
+
+  /** The sandboxes this factory created. Another factory on the same Docker host may list the same sandboxes, so only its own. */
+  private async ownSandboxes(): Promise<SandboxInfo[]> {
+    return (await this.ctx.sandboxes.list()).filter((sb) => (sb.metadata || {}).factory === this.ctx.cfg.name);
+  }
+
+  /**
+   * Delete this factory's orphaned sandboxes: those that no running step holds. A delete that failed (OpenSandbox's
+   * delete does not raise), or a run that moved on while its step kept running, leaves one. It runs while steps run,
+   * so it deletes only what sandboxIsLive says no step needs. A failure is logged per sandbox; the sweep never throws.
+   */
+  async sweepSandboxes(): Promise<void> {
+    let sandboxes: SandboxInfo[];
+    try {
+      sandboxes = await this.ownSandboxes();
+    } catch (e) {
+      log.warning(`could not list sandboxes to sweep: ${errText(e)}`);
+      return;
+    }
+    for (const sb of sandboxes) {
+      try {
+        if (await this.sandboxIsLive(sb)) continue;
+        await this.ctx.sandboxes.delete(sb.id);
+        log.info(`reaped orphaned sandbox ${sb.id}`);
+        // The step ended with this sandbox, or never recorded one, so it is interrupted. A step that holds a different sandbox keeps running.
+        const stepId = sb.metadata?.["factory-step"];
+        const step = stepId ? await this.db.getStep(stepId) : null;
+        if (step && ["running", "pending"].includes(step.status) && (step.sandbox_id === null || step.sandbox_id === sb.id)) {
+          await this.db.interruptStep(step.id, "orphaned sandbox reaped");
+        }
+      } catch (e) {
+        log.warning(`could not sweep sandbox ${sb.id}: ${errText(e)}`);
+      }
+    }
+  }
+
+  /**
+   * Whether a step that still runs needs this sandbox: its run is at the step's state and state_seq, not reverting, in a
+   * state that runs steps, and the step is running and holds the sandbox. A running step with no sandbox id yet is in
+   * AgentSandbox.enter()'s creation window (the sandbox exists, the step has not recorded it), so that sandbox counts as
+   * live and the sweep must not delete it mid-creation. If the run moved on in that window, enter() deletes the sandbox
+   * itself; if the step ends without recording it, the next sweep finds the step no longer running and deletes it.
+   */
+  private async sandboxIsLive(sb: SandboxInfo): Promise<boolean> {
+    const runId = sb.metadata?.["factory-run"];
+    const stepId = sb.metadata?.["factory-step"];
+    if (!runId || !stepId) return false;
+    const run = await this.db.getRun(runId);
+    if (!run || !STEP_STATES.includes(run.state)) return false;
+    const step = await this.db.getStep(stepId);
+    if (!step || step.run_id !== run.id || step.state !== run.state || step.state_seq !== run.state_seq || step.status !== "running") return false;
+    return step.sandbox_id === null || step.sandbox_id === sb.id;
   }
 
   /** Run a claimed step in the background (engine.py start_step_thread). */
@@ -225,6 +284,10 @@ export class Engine<C extends Ctx = Ctx> {
       }
     } finally {
       await this.repairThreads(); // logs its own failure: a failed intake must not leave runs without a thread
+    }
+    if (Date.now() / 1000 - this.lastSandboxSweep >= SANDBOX_SWEEP_INTERVAL_S) {
+      this.lastSandboxSweep = Date.now() / 1000;
+      await this.sweepSandboxes();
     }
     for (const run of await this.db.openRuns(this.ctx.cfg.name)) {
       try {
@@ -698,6 +761,11 @@ export class Engine<C extends Ctx = Ctx> {
       } else {
         step = await this.db.createStep(run, null, null, 1, "claude");
       }
+      if (step === null) {
+        // The run moved on after it was read (a Stop, a move): the next tick reads it again and acts on its new state.
+        log.info(`run ${run.id}: ${run.state} moved before its step was created; the next tick reads it again`);
+        return;
+      }
     }
     const st = step.status;
     if (st === "pending") {
@@ -718,6 +786,7 @@ export class Engine<C extends Ctx = Ctx> {
 
   async retry(run: Run, step: Step, count: boolean): Promise<void> {
     const fresh = await this.db.createStep(run, step.role, step.model, step.try + 1, step.provider);
+    if (fresh === null) return; // the run moved on since it was read: as driveStep, the next tick decides
     log.info(`run ${run.id}: ${run.state} step retry ${fresh.id} (${count ? "counted" : "after interruption"})`);
     await this.start(fresh);
   }
@@ -843,7 +912,8 @@ export class Engine<C extends Ctx = Ctx> {
     const step = await this.db.currentStep(run);
     if (step && ["running", "pending"].includes(step.status)) {
       if (step.sandbox_id) await this.ctx.sandboxes.delete(step.sandbox_id);
-      await this.db.updateStep(step.id, { status: "interrupted", error: "run left the state", finished_at: now() });
+      // Guarded: a step that finished meanwhile keeps its outcome.
+      await this.db.interruptStep(step.id, "run left the state");
     }
   }
 

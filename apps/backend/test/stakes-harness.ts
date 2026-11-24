@@ -110,7 +110,7 @@ export function onPostgres(w: World, db: PgDb, dir: string): Staked {
     },
     step: async (id, tryNo = 1) => {
       const r = (await db.getRun(id))!;
-      return db.createStep(r, config.STATE_AGENT[r.state]?.[1] ?? null, "m", tryNo, "claude");
+      return (await db.createStep(r, config.STATE_AGENT[r.state]?.[1] ?? null, "m", tryNo, "claude"))!;
     },
     fixAttemptAfterCi: async (id) => {
       await db.transition(id, "IMPLEMENT", "fix attempt 1: CI failed", 2, { fix_attempts: 1, feedback: { source: "ci", checks: [] } });
@@ -178,6 +178,7 @@ export const STORES: [string, typeof test.skip, (files: Record<string, string>, 
 export async function implemented(s: Staked, id: string): Promise<string> {
   const before = s.w.agentCalls.length;
   const step = await s.step(id);
+  await s.w.ctx.db.claimStep(step.id); // the engine claims a step before it executes it
   await execute(s.w.ctx, step.id);
   expect((await s.w.ctx.db.getStep(step.id))!.status).toBe("succeeded");
   return s.w.agentCalls[before]!.command;

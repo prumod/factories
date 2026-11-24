@@ -1,62 +1,43 @@
 /**
- * Step handlers (orchestrator/steps.py). Each run state with work is one step; agent steps
- * run in a fresh OpenSandbox sandbox that is destroyed when the step ends.
+ * Step handlers (orchestrator/steps.py). Each run state with work is one step; agent steps run in a sandbox
+ * (sandbox-runner.ts) that is destroyed when the step ends.
  */
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
-import { Ajv2020, type ErrorObject, type ValidateFunction } from "ajv/dist/2020.js";
+import { readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 
 import { withOperatorComments } from "./adapters/intake.js";
-import * as agy from "./agy.js";
-import * as claude from "./claude.js";
-import { DATA_DIR, STATE_AGENT, type Agent, type SandboxSpec } from "./config.js";
-import type { Clock, CommandResult, StepCtx } from "./ctx.js";
-import { now, type Run, type StakeAttachment, type StakeGrade, type Step } from "./db.js";
+import type { StepCtx } from "./ctx.js";
+import { now, type Run, type StakeAttachment, type StakeGrade, type Step, type StepEnd } from "./db.js";
 import { GitError, issueBranch, PolicyError, Workspace } from "./gitops.js";
 import { getLogger } from "./log.js";
 import { runOcrReview, type ShadowReviewResult } from "./ocr-review.js";
-import { SANDBOX_HOME, SandboxError } from "./opensandbox.js";
+import { SandboxError } from "./opensandbox.js";
+import { codepointCompare, isFile } from "./paths.js";
 import { redactJson } from "./redact.js";
 import * as schedule from "./schedule.js";
-import { codepointCompare, isDir, isFile } from "./paths.js";
+import {
+  AgentSandbox,
+  clock,
+  cut,
+  DONE_CHECK_OUTPUT,
+  ensureCurrent,
+  fenceOf,
+  jsonIndent,
+  runDir,
+  StepFailure,
+  Superseded,
+  tail,
+} from "./sandbox-runner.js";
 import { redactStakeCheck, stakeContentHash } from "./stakes.js";
 import * as tamper from "./tamper.js";
-import { TarWriter } from "./tar.js";
-import { finalResult, readTranscript } from "./transcript.js";
 import type { Lapse } from "./templates.js";
 import { recordPullRequest, recordPush } from "./workspace-effects.js";
+
+export { AgentSandbox, buildTar, StepFailure, Superseded } from "./sandbox-runner.js";
 
 const log = getLogger("factory.steps");
 
 type Dict = Record<string, any>;
-
-/** The step could not produce a valid result (infrastructure or invalid output). */
-export class StepFailure extends Error {
-  override name = "StepFailure";
-}
-
-/** The run moved on while this step ran; drop its effects. */
-export class Superseded extends Error {
-  override name = "Superseded";
-}
-
-const REAL_CLOCK: Clock = { now: () => Date.now(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
-
-function clock(ctx: StepCtx): Clock {
-  return ctx.clock ?? REAL_CLOCK;
-}
-
-/** Python's s[:n] by code points. */
-function cut(s: string, n: number): string {
-  const cps = Array.from(s);
-  return cps.length <= n ? s : cps.slice(0, n).join("");
-}
-
-/** Python's s[-n:] by code points. */
-function tail(s: string, n: number): string {
-  const cps = Array.from(s);
-  return cps.length <= n ? s : cps.slice(cps.length - n).join("");
-}
 
 /** Python's str() of a value that may be None. */
 function py(v: unknown): string {
@@ -71,22 +52,6 @@ function get(d: Dict, k: string, dflt: unknown): any {
   return Object.hasOwn(d, k) ? d[k] : dflt;
 }
 
-/** <dataDir>/runs/<run>/<parts...>; creates the directory (the parent when the last part names a file). */
-export function runDir(ctx: StepCtx, runId: string, ...parts: string[]): string {
-  const p = join(ctx.dataDir ?? DATA_DIR, "runs", runId, ...parts);
-  const last = parts[parts.length - 1];
-  mkdirSync(last !== undefined && last.includes(".") ? dirname(p) : p, { recursive: true });
-  return p;
-}
-
-/** Throw Superseded when the run left the step's state (or re-entered it) while the step ran. */
-export async function ensureCurrent(ctx: StepCtx, step: Step): Promise<void> {
-  const run = (await ctx.db.getRun(step.run_id))!;
-  if (run.state_seq !== step.state_seq || run.state !== step.state) {
-    throw new Superseded(`run ${run.id} moved to ${run.state}`);
-  }
-}
-
 export function workspace(ctx: StepCtx, run: Run): Workspace {
   const t = run.ticket;
   const repo = ctx.cfg.targetRepo;
@@ -97,7 +62,6 @@ export function workspace(ctx: StepCtx, run: Run): Workspace {
     authorEnv: ctx.cfg.gitAuthorEnv,
   });
 }
-
 /** The foreman's restated deliverable: the latest accepted TRIAGE outcome. */
 export async function deliverable(ctx: StepCtx, run: Run): Promise<Dict> {
   const steps = await ctx.db.stepsForRun(run.id);
@@ -113,259 +77,6 @@ export async function deliverable(ctx: StepCtx, run: Run): Promise<Dict> {
 export function doneCheckCommand(d: Dict): string | null {
   const v = d.verification;
   return v !== null && typeof v === "object" && typeof v.run === "string" ? v.run : null;
-}
-
-export const DONE_CHECK_OUTPUT = "/workspace/.factory/evidence/done-check-output.txt";
-
-/** Build the sandbox input tarball. entries: path -> bytes; dirs: arcname -> local dir. */
-export function buildTar(entries: Map<string, Uint8Array>, dirs: Map<string, string>): Buffer {
-  const tar = new TarWriter();
-  for (const [arc, local] of dirs) tar.addPath(arc, local);
-  const mtime = Math.floor(Date.now() / 1000);
-  for (const [arc, data] of entries) tar.addFile(arc, data, 0o644, mtime);
-  return tar.gzip();
-}
-
-/** Python's json.dumps(v, indent=2): non-ASCII escaped as \uXXXX. */
-function jsonIndent(v: unknown): string {
-  return JSON.stringify(v, null, 2).replace(/[\u007f-￿]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
-}
-
-const ajv = new Ajv2020({ strict: false, validateFormats: false, allErrors: true });
-const validators = new Map<string, ValidateFunction>();
-
-function validator(path: string): ValidateFunction {
-  let v = validators.get(path);
-  if (!v) {
-    v = ajv.compile(JSON.parse(readFileSync(path, "utf-8")));
-    validators.set(path, v);
-  }
-  return v;
-}
-
-function errorPath(e: ErrorObject): string {
-  return e.instancePath.split("/").slice(1).map((p) => p.replaceAll("~1", "/").replaceAll("~0", "~")).join("/");
-}
-
-/** One fresh sandbox for one agent step. Use with AgentSandbox.use(). */
-export class AgentSandbox {
-  sid: string | null = null;
-  readonly agent: Agent;
-  readonly spec: SandboxSpec;
-  readonly uid: number;
-  readonly gid: number;
-  /** When the sandbox was created: the step's Claude Code sessions share its state's timeout from here. */
-  private startedMs = 0;
-  /** Models of every Claude Code session in this sandbox. */
-  private models = new Set<string>();
-
-  constructor(readonly ctx: StepCtx, readonly run: Run, readonly step: Step) {
-    this.agent = ctx.cfg.agentForState(step.state);
-    this.spec = ctx.cfg.runner(this.agent.runner);
-    [this.uid, this.gid] = ctx.cfg.sandboxUser;
-  }
-
-  /** Create the sandbox, run fn with it, and delete it afterwards (the Python context manager). */
-  static async use<T>(ctx: StepCtx, run: Run, step: Step, fn: (sb: AgentSandbox) => Promise<T>): Promise<T> {
-    const sb = new AgentSandbox(ctx, run, step);
-    await sb.enter();
-    try {
-      return await fn(sb);
-    } finally {
-      await sb.exit();
-    }
-  }
-
-  async enter(): Promise<void> {
-    this.startedMs = clock(this.ctx).now();
-    const sb = this.spec;
-    this.sid = await this.ctx.sandboxes.create({
-      image: sb.image,
-      env: {},
-      uid: this.uid,
-      gid: this.gid,
-      home: SANDBOX_HOME,
-      metadata: { factory: this.ctx.cfg.name, "factory-run": this.run.id, "factory-step": this.step.id },
-      egressAllow: sb.egress,
-      cpu: sb.cpu,
-      memory: sb.memory,
-      timeoutS: this.ctx.cfg.timeoutS(this.step.state) + 600,
-    });
-    try {
-      await this.ctx.db.updateStep(this.step.id, { sandbox_id: this.sid });
-    } catch (e) {
-      await this.exit();
-      throw e;
-    }
-  }
-
-  async exit(): Promise<void> {
-    if (this.sid) await this.ctx.sandboxes.delete(this.sid);
-  }
-
-  sh(command: string, envs: Record<string, string> | null = null, timeoutS = 600): Promise<CommandResult> {
-    return this.ctx.sandboxes.run(this.sid!, command, { uid: this.uid, gid: this.gid, envs, timeoutS });
-  }
-
-  async loadInputs(ws: Workspace | null, inputs: Record<string, unknown>): Promise<void> {
-    const entries = new Map<string, Uint8Array>();
-    for (const [k, v] of Object.entries(inputs)) entries.set(`workspace/.factory/${k}`, Buffer.from(jsonIndent(v)));
-    // Repo-wide skills, then the agent's own skills (agents/<name>/skills), as Claude Code skills.
-    const skills = SANDBOX_HOME.replace(/^\/+/, "") + "/.claude/skills";
-    const dirs = new Map<string, string>([
-      ["workspace/schemas", join(this.ctx.cfg.coreDir, "schemas")],
-      [skills, this.ctx.cfg.definitionPath("skills")],
-    ]);
-    if (isDir(this.agent.skillsDir)) {
-      for (const name of readdirSync(this.agent.skillsDir).sort(codepointCompare)) {
-        dirs.set(`${skills}/${name}`, join(this.agent.skillsDir, name));
-      }
-    }
-    if (ws !== null) dirs.set("workspace/repo", ws.path);
-    // execd writes the upload as root; /workspace belongs to the sandbox user and is not
-    // sticky (unlike /tmp), so that user can remove the archive after extracting it.
-    await this.ctx.sandboxes.upload(this.sid!, "/workspace/.factory-input.tgz", buildTar(entries, dirs));
-    let r = await this.sh(
-      "tar -xzf /workspace/.factory-input.tgz -C / --no-same-owner && rm -f /workspace/.factory-input.tgz && " +
-        "mkdir -p /workspace/.factory/evidence && git config --global --add safe.directory '*'",
-    );
-    if (r.exitCode !== 0) throw new StepFailure(`could not load inputs into sandbox: ${tail(r.stderr, 400)}`);
-    for (const cmd of this.spec.setup) {
-      // runners/<name>.yaml setupCommands
-      r = await this.sh(`cd /workspace/repo 2>/dev/null || cd /workspace; ${cmd}`, null, 900);
-      if (r.exitCode !== 0) {
-        throw new StepFailure(`runner ${this.agent.runner} setup command failed (${r.exitCode}): ${tail(r.stderr, 400)}`);
-      }
-    }
-  }
-
-  /**
-   * Write files into /workspace/.factory after commands of the repo have run in the sandbox. Removes first what
-   * those commands may have left at these paths or as a result file, so the agent reads only the factory's inputs.
-   */
-  async putInputs(files: Record<string, string>): Promise<void> {
-    const paths = Object.keys(files).map((name) => `/workspace/.factory/${name}`);
-    const r = await this.sh(`rm -rf ${[...paths, claude.RESULT_FILE].join(" ")}`);
-    if (r.exitCode !== 0) throw new StepFailure(`could not clear the sandbox inputs: ${tail(r.stderr, 400)}`);
-    for (const [name, text] of Object.entries(files)) await this.ctx.sandboxes.upload(this.sid!, `/workspace/.factory/${name}`, Buffer.from(text));
-  }
-
-  /** Put /workspace/repo back at `sha`, without what a command changed or added (ignored files such as dependencies stay). */
-  async restoreRepo(sha: string): Promise<void> {
-    const r = await this.sh(`cd /workspace/repo && git checkout --quiet --force --detach ${sha} && git clean -fdq`);
-    if (r.exitCode !== 0) throw new StepFailure(`could not restore the checkout to ${sha}: ${tail(r.stderr, 400)}`);
-  }
-
-  /** Run a stake's command check at `sha`. Returns its exit code and redacted output; the raw output does not stay in the sandbox. */
-  async stakeCheck(command: string, sha: string, index: number): Promise<{ exitCode: number; output: string }> {
-    await this.restoreRepo(sha);
-    const path = `/workspace/.factory/evidence/stake-check-${index}.txt`;
-    const r = await this.sh(`cd /workspace/repo && (${command}) > ${path} 2>&1`, null, 900);
-    const output = this.ctx.redactor.text(((await this.fetch(path)) ?? Buffer.alloc(0)).toString("utf-8"));
-    await this.sh(`rm -f ${path}`);
-    return { exitCode: r.exitCode, output };
-  }
-
-  /** Seconds left of the step's state timeout. */
-  remainingS(): number {
-    return this.ctx.cfg.timeoutS(this.step.state) - (clock(this.ctx).now() - this.startedMs) / 1000;
-  }
-
-  /** Run a verification command in /workspace/repo; its combined output goes to DONE_CHECK_OUTPUT. */
-  async doneCheck(command: string): Promise<{ exitCode: number; output: string }> {
-    const r = await this.sh(`cd /workspace/repo && (${command}) > ${DONE_CHECK_OUTPUT} 2>&1`, null, 900);
-    const out = this.ctx.redactor.text(((await this.fetch(DONE_CHECK_OUTPUT)) ?? Buffer.alloc(0)).toString("utf-8"));
-    return { exitCode: r.exitCode, output: tail(out, 3000) };
-  }
-
-  async fetch(path: string): Promise<Buffer | null> {
-    const r = await this.sh(`test -f ${path}`);
-    return r.exitCode === 0 ? this.ctx.sandboxes.download(this.sid!, path) : null;
-  }
-
-  /** Run the step's agent (Claude Code or `agy`); store the redacted transcript; return the validated result. */
-  /** `prompt` is the step's rendered prompts/<step>.tsx; the core adds the step protocol. */
-  /** `round` > 1 continues the sandbox's last session (`--continue`) and needs a fresh result file. */
-  async claude(prompt: string, round = 1): Promise<Dict> {
-    const [, role, skill] = STATE_AGENT[this.step.state]!;
-    const model = this.agent.model;
-    const provider = this.agent.provider;
-    const resume = round > 1;
-    if (resume) await this.sh(`rm -f ${claude.RESULT_FILE}`);
-    const timeout = Math.max(300, this.remainingS() - 120);
-    const fullPrompt = claude.prompt(prompt, skill);
-
-    let r: CommandResult;
-    let transcriptFile: string;
-    let stderrFile: string;
-    if (provider === "agy") {
-      const authPath = agy.resolveAuthFile();
-      if (!existsSync(authPath)) {
-        throw new StepFailure(`agy OAuth token file not found at ${authPath} (set FACTORY_AGY_AUTH_FILE)`);
-      }
-      await this.ctx.sandboxes.upload(this.sid!, agy.SANDBOX_AUTH_STAGE, readFileSync(authPath), 644);
-      const staged = await this.sh(
-        `mkdir -p "$HOME/.gemini/antigravity-cli" && ` +
-          `cp ${claude.shellQuote(agy.SANDBOX_AUTH_STAGE)} "$HOME/${agy.SANDBOX_AUTH_REL}" && ` +
-          `chmod 600 "$HOME/${agy.SANDBOX_AUTH_REL}" && rm -f ${claude.shellQuote(agy.SANDBOX_AUTH_STAGE)}`,
-        null,
-        60,
-      );
-      if (staged.exitCode !== 0) {
-        await this.sh(`rm -f ${claude.shellQuote(agy.SANDBOX_AUTH_STAGE)} "$HOME/${agy.SANDBOX_AUTH_REL}"`, null, 30).catch(() => undefined);
-        throw new StepFailure(`${skill}: failed to stage agy auth: ${tail(staged.stderr, 300)}`);
-      }
-      try {
-        r = await this.sh(agy.command(fullPrompt, model, this.agent.effort, resume), agy.env(), timeout);
-      } finally {
-        await this.sh(`rm -f ${claude.shellQuote(agy.SANDBOX_AUTH_STAGE)} "$HOME/${agy.SANDBOX_AUTH_REL}"`, null, 30).catch(() => undefined);
-      }
-      transcriptFile = agy.TRANSCRIPT_FILE;
-      stderrFile = agy.STDERR_FILE;
-    } else {
-      const token = process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "";
-      if (!token) throw new StepFailure("CLAUDE_CODE_OAUTH_TOKEN is not set");
-      r = await this.sh(claude.command(fullPrompt, model, undefined, this.agent.effort, resume), claude.env(token), timeout);
-      transcriptFile = claude.TRANSCRIPT_FILE;
-      stderrFile = claude.STDERR_FILE;
-    }
-
-    const transcript = this.ctx.redactor.bytes((await this.fetch(transcriptFile)) ?? Buffer.alloc(0));
-    const stderr = this.ctx.redactor.bytes((await this.fetch(stderrFile)) ?? Buffer.alloc(0));
-    // Every session of the step goes to one transcript (and one stderr file), in order: the dashboard shows a step's
-    // single transcript, with a "Finished" line after each session.
-    const tpath = runDir(this.ctx, this.run.id, "transcripts", `${this.step.id}-${role}.jsonl`);
-    const spath = runDir(this.ctx, this.run.id, "transcripts", `${this.step.id}-${role}.stderr.txt`);
-    (resume ? appendFileSync : writeFileSync)(tpath, transcript);
-    if (stderr.toString("latin1").trim()) (resume && existsSync(spath) ? appendFileSync : writeFileSync)(spath, stderr);
-    const paths = existsSync(spath) ? [tpath, spath] : [tpath];
-    const text = transcript.toString("utf-8");
-    const read = readTranscript(provider, text);
-    for (const m of read.models) this.models.add(m);
-    await this.ctx.db.updateStep(this.step.id, { provider, transcripts: paths, models_used: [...this.models].sort(codepointCompare) });
-    const raw = await this.fetch(claude.RESULT_FILE);
-    if (raw === null) {
-      const fr = finalResult(read);
-      throw new StepFailure(
-        `${skill}: no result file (${provider} exit ${r.exitCode}; ${fr?.subtype ?? ""} ${cut(fr?.result ?? "", 200)}; ` +
-          `stderr: ${tail(stderr.toString("utf-8"), 300)})`,
-      );
-    }
-    let result: unknown;
-    try {
-      result = JSON.parse(raw.toString("utf-8"));
-    } catch (e) {
-      throw new StepFailure(`${skill}: result file is not JSON: ${(e as Error).message}`);
-    }
-    const validate = validator(this.ctx.cfg.schemaPath(`${skill}.result.schema.json`));
-    if (!validate(result)) {
-      const errors = [...(validate.errors ?? [])].sort((a, b) => codepointCompare(a.instancePath, b.instancePath));
-      throw new StepFailure(
-        `${skill}: result does not match its schema: ` + errors.slice(0, 5).map((e) => `${errorPath(e) || "(root)"}: ${e.message}`).join("; "),
-      );
-    }
-    return result as Dict;
-  }
 }
 
 /** The ticket the agents read: the source's current ticket, with the operator's comments the run holds. */
@@ -545,20 +256,12 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     const reviewCfg = ctx.cfg.codeReview;
     if (reviewCfg?.enabled) {
       try {
-        shadowReview = await runOcrReview(
-          {
-            sh: (cmd, envs, timeoutS) => sb.sh(cmd, envs, timeoutS),
-            upload: (path, data, mode) => ctx.sandboxes.upload(sb.sid!, path, data, mode),
-            restoreRepo: (sha) => sb.restoreRepo(sha),
-            remainingS: () => sb.remainingS(),
-          },
-          {
-            cfg: reviewCfg,
-            baseSha: base,
-            headSha: head,
-            changedFiles: nameStatus.map(([, p]) => p),
-          },
-        );
+        shadowReview = await runOcrReview(sb, {
+          cfg: reviewCfg,
+          baseSha: base,
+          headSha: head,
+          changedFiles: nameStatus.map(([, p]) => p),
+        });
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         log.warning(`step ${step.id}: shadow code review failed: ${cut(ctx.redactor.text(msg), 300)}`);
@@ -813,6 +516,16 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
   OPEN_PR: doOpenPr,
 };
 
+/**
+ * Record how a claimed step ended. The write holds only while the step is still running: a step that Stop, Cancel,
+ * Rewind, Rerun or the sweep already interrupted keeps that ending, and this worker's outcome is dropped.
+ */
+async function endStep(ctx: StepCtx, stepId: string, end: StepEnd): Promise<boolean> {
+  if (await ctx.db.completeStep(stepId, end)) return true;
+  log.info(`step ${stepId} is no longer running; its ${end.status} outcome is not recorded`);
+  return false;
+}
+
 /** Run one claimed step to completion and record its outcome. Never throws. */
 export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
   const step = (await ctx.db.getStep(stepId))!;
@@ -821,22 +534,23 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
   try {
     const handler = Object.hasOwn(HANDLERS, step.state) ? HANDLERS[step.state]! : null;
     if (!handler) throw new Error(`no handler for state ${step.state}`);
+    // The run may have moved on since the step was claimed: a step that no longer counts does no work.
+    await ensureCurrent(ctx, step);
     let outcome = await handler(ctx, run, step);
     outcome = redactJson(outcome, (text) => ctx.redactor.text(text)) as Dict; // agent text is stored redacted
-    await ctx.db.updateStep(stepId, { status: "succeeded", outcome, finished_at: now() });
-    log.info(`step ${stepId} succeeded`);
+    if (await endStep(ctx, stepId, { status: "succeeded", outcome, finished_at: now() })) log.info(`step ${stepId} succeeded`);
   } catch (e) {
     try {
       if (e instanceof Superseded) {
-        await ctx.db.updateStep(stepId, { status: "interrupted", error: e.message, finished_at: now() });
+        await endStep(ctx, stepId, { status: "interrupted", error: e.message, finished_at: now() });
       } else if (e instanceof StepFailure || e instanceof SandboxError || e instanceof GitError) {
-        await ctx.db.updateStep(stepId, { status: "failed", error: cut(ctx.redactor.text(e.message), 2000), finished_at: now() });
+        await endStep(ctx, stepId, { status: "failed", error: cut(ctx.redactor.text(e.message), 2000), finished_at: now() });
         log.warning(`step ${stepId} failed: ${cut(ctx.redactor.text(e.message), 500)}`);
       } else {
         const name = e instanceof Error ? e.name : "Error";
         const msg = e instanceof Error ? e.message : String(e);
         log.warning(`step ${stepId} crashed: ${cut(ctx.redactor.text(`${name}: ${msg}`), 500)}`);
-        await ctx.db.updateStep(stepId, { status: "failed", error: cut(ctx.redactor.text(`${name}: ${msg}`), 2000), finished_at: now() });
+        await endStep(ctx, stepId, { status: "failed", error: cut(ctx.redactor.text(`${name}: ${msg}`), 2000), finished_at: now() });
       }
     } catch (e2) {
       log.exception(`step ${stepId}: could not record its failure`, e2);

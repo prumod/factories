@@ -6,14 +6,14 @@
 import { createHash, randomBytes } from "node:crypto";
 import { ACTION_STATES } from "@factory/api/chat";
 import pg from "pg";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { marker, type Ticket, type TicketComment } from "../src/adapters/intake.js";
 import { load } from "../src/config.js";
 import type { EngineCtx, SandboxInfo, StepCtx, StepExecutor } from "../src/ctx.js";
 import { PgDb, SCHEMA, type Run, type Step } from "../src/db.js";
 import { Engine, PIPELINE, RunActionError, routeRunActions, TERMINAL } from "../src/engine.js";
-import { ticket as ticketForAgent } from "../src/steps.js";
+import { execute, HANDLERS, StepFailure, ticket as ticketForAgent } from "../src/steps.js";
 import { DEF } from "./helpers.js";
 
 type Dict = Record<string, any>;
@@ -89,8 +89,11 @@ class World {
   /** GitHub is slow to show a new comment: it is posted, but a read right after does not list it. */
   lagging = false;
   notices: [string, string, string][] = [];
+  /** The sandboxes OpenSandbox lists: a delete removes one, unless `silentDeletes` makes the delete fail quietly. */
   sandboxes: SandboxInfo[] = [];
   deletedSandboxes: string[] = [];
+  /** As OpenSandbox.delete when the service fails: it logs and returns, and the sandbox stays listed. */
+  silentDeletes = false;
   /** Scripted step results per state, used in order; a function result may also hang or fail. */
   script = new Map<string, Array<Dict | ((step: Step) => Promise<Dict>)>>();
   executed: string[] = [];
@@ -149,7 +152,11 @@ class World {
       notifier: { notify: async (event, runId, _ref, _url, message) => void w.notices.push([event, runId, message]) },
       sandboxes: {
         list: async () => w.sandboxes,
-        delete: async (id) => void w.deletedSandboxes.push(id),
+        delete: async (id) => {
+          if (w.silentDeletes) return;
+          w.deletedSandboxes.push(id);
+          w.sandboxes = w.sandboxes.filter((s) => s.id !== id);
+        },
       },
     };
   }
@@ -599,7 +606,7 @@ describe("engine on Postgres", () => {
     expect((await db.openRuns(F)).map((r) => r.id)).toEqual(["mine"]);
     expect((await db.openRuns("other-factory")).map((r) => r.id)).toEqual(["theirs"]);
     const theirs = (await db.getRun("theirs"))!;
-    const step = await db.createStep(theirs, "triage", "m", 1, "claude");
+    const step = (await db.createStep(theirs, "triage", "m", 1, "claude"))!;
     await db.claimStep(step.id);
     expect(await db.runningSteps(F)).toEqual([]);
     expect((await db.runningSteps("other-factory")).map((s) => s.id)).toEqual([step.id]);
@@ -1415,7 +1422,7 @@ describe("Stop and Continue lifecycle controls", () => {
     const before = (await db.getRun(created.id))!;
     let stepId: string | null = null;
     if (["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE", "OPEN_PR"].includes(state)) {
-      const step = await db.createStep(before, state === "OPEN_PR" ? null : "coder", state === "OPEN_PR" ? null : "m", 1, "claude");
+      const step = (await db.createStep(before, state === "OPEN_PR" ? null : "coder", state === "OPEN_PR" ? null : "m", 1, "claude"))!;
       stepId = step.id;
       if (state === "IMPLEMENT") {
         await db.claimStep(step.id);
@@ -1586,7 +1593,7 @@ describe("Cancel and Restart lifecycle controls", () => {
     const before = (await db.getRun(created.id))!;
     let stepId: string | null = null;
     if (["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE", "OPEN_PR"].includes(state)) {
-      const step = await db.createStep(before, state === "OPEN_PR" ? null : "coder", state === "OPEN_PR" ? null : "m", 1, "claude");
+      const step = (await db.createStep(before, state === "OPEN_PR" ? null : "coder", state === "OPEN_PR" ? null : "m", 1, "claude"))!;
       stepId = step.id;
       if (state === "IMPLEMENT") {
         await db.claimStep(step.id);
@@ -1654,7 +1661,7 @@ describe("Cancel and Restart lifecycle controls", () => {
     const created = (await db.createRun("run-restart-active", F, t, "v", "issue-assigned"))!;
     await db.transition(created.id, "IMPLEMENT", "plan ready");
     const inImpl = (await db.getRun(created.id))!;
-    const step = await db.createStep(inImpl, "coder", "m", 1, "claude");
+    const step = (await db.createStep(inImpl, "coder", "m", 1, "claude"))!;
     await db.claimStep(step.id);
     await db.updateStep(step.id, { sandbox_id: "sb-restart-1" });
 
@@ -1713,6 +1720,110 @@ describe("Cancel and Restart lifecycle controls", () => {
     await db.transition(r.id, "PLAN", "next");
     await expect(eng.restartRun(r.id, atTriage.state_seq)).rejects.toMatchObject({ kind: "wrong_state" });
   });
+
+  dbTest("restartRun, when the scheduler moved the fresh run to TRIAGE right after the replacement committed, still resolves with the fresh run in TRIAGE", async () => {
+    // result verification
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const r = (await db.createRun("run-restart-scheduler-race", F, t, "v", "issue-assigned"))!;
+    await db.transition(r.id, "IMPLEMENT", "plan ready");
+    const atImpl = (await db.getRun(r.id))!;
+    const replace = db.replaceRun.bind(db);
+    db.replaceRun = async (...args) => {
+      const fresh = await replace(...args);
+      eng.lastIntake = Date.now() / 1000; // intake is not due; the tick only advances runs
+      await eng.tick(); // the scheduler takes the fresh RECEIVED run from the queue before the restart's own move
+      return fresh;
+    };
+
+    const { run } = await eng.restartRun(r.id, atImpl.state_seq);
+
+    expect(run.state).toBe("TRIAGE");
+    expect((await db.getRun(r.id))!.state).toBe("CANCELLED");
+    expect((await db.listRuns()).filter((x) => x.issue_ref === t.ref).map((x) => [x.id, x.state]).sort()).toEqual(
+      [
+        [r.id, "CANCELLED"],
+        [run.id, "TRIAGE"],
+      ].sort(),
+    );
+  });
+
+  dbTest.each([
+    ["CANCELLED", "CANCELLED", {}],
+    ["DONE", "OPEN_PR", { done: true, url: "https://example.test/pull/7", number: 7 }],
+  ] as const)("restartRun on a terminal %s run, twice from the same state_seq: the second is refused and inserts no run", async (label, state, pr) => {
+    // result verification
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const created = (await db.createRun(`run-restart-twice-${label.toLowerCase()}`, F, t, "v", "issue-assigned"))!;
+    await db.transition(created.id, state, "seeded", null, { pr: pr as Dict });
+    const term = (await db.getRun(created.id))!;
+
+    const { run: first } = await eng.restartRun(term.id, term.state_seq);
+    await expect(eng.restartRun(term.id, term.state_seq)).rejects.toMatchObject({ kind: "wrong_state" });
+
+    expect((await db.listRuns()).filter((x) => x.issue_ref === t.ref).map((x) => x.id).sort()).toEqual([term.id, first.id].sort());
+  });
+
+  dbTest("restartRun on a terminal run, two restarts at once from the same state_seq: exactly one new run", async () => {
+    // result verification
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const created = (await db.createRun("run-restart-concurrent", F, t, "v", "issue-assigned"))!;
+    await db.transition(created.id, "CANCELLED", "seeded");
+    const term = (await db.getRun(created.id))!;
+
+    const results = await Promise.allSettled([eng.restartRun(term.id, term.state_seq), eng.restartRun(term.id, term.state_seq)]);
+
+    expect(results.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((x) => x.status === "rejected")).toEqual([expect.objectContaining({ reason: expect.objectContaining({ kind: "wrong_state" }) })]);
+    expect((await db.listRuns()).filter((x) => x.issue_ref === t.ref)).toHaveLength(2);
+  });
+
+  dbTest("restartRun whose replacement cannot start leaves the old run open: nothing is cancelled, its sandbox kept, no new run", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const r = (await db.createRun("run-restart-bad-ticket", F, t, "v", "issue-assigned"))!;
+    await db.transition(r.id, "IMPLEMENT", "plan ready");
+    const step = (await db.createStep((await db.getRun(r.id))!, "coder", "m", 1, "claude"))!;
+    await db.claimStep(step.id);
+    await db.updateStep(step.id, { sandbox_id: "sb-restart-bad" });
+    // The stored ticket no longer matches ticket.schema.json, so no run can start from it.
+    await db.updateRun(r.id, { ticket: { ref: t.ref } });
+    const before = (await db.getRun(r.id))!;
+    const stepBefore = (await db.getStep(step.id))!;
+
+    await expect(eng.restartRun(r.id, before.state_seq)).rejects.toThrow(/does not match ticket\.schema\.json/);
+
+    expect(await db.getRun(r.id)).toMatchObject({ state: "IMPLEMENT", state_seq: before.state_seq });
+    expect((await db.getStep(step.id))!.status).toBe(stepBefore.status);
+    expect(w.deletedSandboxes).toEqual([]);
+    expect((await db.runForIssue(t.ref))!.id).toBe(r.id);
+  });
+
+  dbTest("replaceRun cancels a run only together with its replacement: a stale state_seq or a replacement that cannot be inserted changes nothing", async () => {
+    const { db } = await freshDb();
+    const t = makeTicket();
+    const r = (await db.createRun("run-replace-old", F, t, "v", "issue-assigned"))!;
+    await db.transition(r.id, "IMPLEMENT", "plan ready");
+    const atImpl = (await db.getRun(r.id))!;
+    const next = { runId: "run-replace-new", factory: F, ticket: t, version: "v", automation: "issue-assigned" };
+
+    expect(await db.replaceRun(r.id, atImpl.state_seq - 1, "cancelled", { resume_state: null }, next)).toBeNull();
+    // The replacement reuses the old run's id, so its insert fails after the cancel has been written.
+    await expect(db.replaceRun(r.id, atImpl.state_seq, "cancelled", { resume_state: null }, { ...next, runId: r.id })).rejects.toThrow();
+
+    expect(await db.getRun(r.id)).toMatchObject({ state: "IMPLEMENT", state_seq: atImpl.state_seq });
+    expect(await db.getRun("run-replace-new")).toBeNull();
+  });
 });
 
 describe("Rewind and Rerun step controls", () => {
@@ -1721,11 +1832,11 @@ describe("Rewind and Rerun step controls", () => {
     const created = (await db.createRun(name, F, makeTicket(), "v", "issue-assigned"))!;
     await db.transition(created.id, "TRIAGE", "triage accepted");
     await db.transition(created.id, "PLAN", "triage accepted");
-    const plan = await db.createStep((await db.getRun(created.id))!, "planner", "m", 1, "claude");
+    const plan = (await db.createStep((await db.getRun(created.id))!, "planner", "m", 1, "claude"))!;
     await db.updateStep(plan.id, { status: "succeeded", transcripts: ["plan-transcript"] });
     await db.transition(created.id, "IMPLEMENT", "plan approved");
     const run = (await db.getRun(created.id))!;
-    const active = await db.createStep(run, "coder", "m", 1, "claude");
+    const active = (await db.createStep(run, "coder", "m", 1, "claude"))!;
     await db.claimStep(active.id);
     await db.updateStep(active.id, { sandbox_id: "sb-active-1" });
     return { run, plan, active };
@@ -1909,5 +2020,237 @@ describe("Rewind and Rerun step controls", () => {
     expect(results.filter((x) => x.status === "fulfilled")).toHaveLength(1);
     expect(results.filter((x) => x.status === "rejected")).toHaveLength(1);
     expect((await db.getRun(created.id))!.state_seq).toBe(at.state_seq + 1);
+  });
+});
+
+describe("the sandbox sweep and the guarded step writes", () => {
+  /** The metadata AgentSandbox.enter gives a step's sandbox. */
+  const sandboxMeta = (run: Pick<Run, "id">, step: Pick<Step, "id">) => ({ factory: F, "factory-run": run.id, "factory-step": step.id });
+
+  /** A run in `state` whose one step is running and holds sandbox `sandboxId` (null: the step has not recorded one yet). */
+  async function runningStep(db: PgDb, name: string, sandboxId: string | null, state = "TRIAGE"): Promise<{ run: Run; step: Step }> {
+    const created = (await db.createRun(name, F, makeTicket(), "v", "issue-assigned"))!;
+    if (state !== "RECEIVED") await db.transition(created.id, state, "seeded");
+    const step = (await db.createStep((await db.getRun(created.id))!, "coder", "m", 1, "claude"))!;
+    await db.claimStep(step.id);
+    if (sandboxId !== null) await db.updateStep(step.id, { sandbox_id: sandboxId });
+    return { run: (await db.getRun(created.id))!, step: (await db.getStep(step.id))! };
+  }
+
+  dbTest.each([
+    ["was stopped", (db: PgDb, id: string) => db.transition(id, "STOPPED", "stopped by operator", null, { resume_state: "TRIAGE" })],
+    ["was cancelled", (db: PgDb, id: string) => db.transition(id, "CANCELLED", "cancelled by operator")],
+    ["moved on to a new state_seq in the same state", (db: PgDb, id: string) => db.transition(id, "TRIAGE", "rewound")],
+  ])("the sweep reaps the sandbox of a step whose run %s, and interrupts that step", async (_label, move) => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const { run, step } = await runningStep(db, "run-orphan", "sb-orphan");
+    w.sandboxes = [{ id: "sb-orphan", metadata: sandboxMeta(run, step) }];
+    // The run moved on while its step kept running: its sandbox was never torn down.
+    await move(db, run.id);
+
+    await eng.sweepSandboxes();
+
+    expect(w.deletedSandboxes).toEqual(["sb-orphan"]);
+    expect(w.sandboxes).toEqual([]);
+    expect(await db.getStep(step.id)).toMatchObject({ status: "interrupted", error: "orphaned sandbox reaped" });
+  });
+
+  dbTest("the sweep reaps the sandbox of a run that no longer exists", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    w.sandboxes = [{ id: "sb-gone", metadata: { factory: F, "factory-run": "run-gone", "factory-step": "run-gone-s2-t1" } }];
+    await eng.sweepSandboxes();
+    expect(w.deletedSandboxes).toEqual(["sb-gone"]);
+  });
+
+  dbTest("the sweep leaves a live sandbox alone, and never touches another factory's or an unlabelled one", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const { run, step } = await runningStep(db, "run-live", "sb-live");
+    w.sandboxes = [
+      { id: "sb-live", metadata: sandboxMeta(run, step) },
+      { id: "sb-sibling", metadata: { ...sandboxMeta(run, step), factory: "another-factory" } },
+      { id: "sb-bare" },
+    ];
+
+    await eng.sweepSandboxes();
+
+    expect(w.deletedSandboxes).toEqual([]);
+    expect(await db.getStep(step.id)).toMatchObject({ status: "running", sandbox_id: "sb-live" });
+  });
+
+  dbTest("the sweep leaves the sandbox of a step that is still registering it, then reaps it only once the run moved on", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    // AgentSandbox.enter has created the sandbox; the step has not recorded its id yet (the creation window).
+    const { run, step } = await runningStep(db, "run-registering", null);
+    w.sandboxes = [{ id: "sb-registering", metadata: sandboxMeta(run, step) }];
+    await eng.sweepSandboxes();
+    expect(w.deletedSandboxes).toEqual([]);
+
+    await db.updateStep(step.id, { sandbox_id: "sb-registering" });
+    await eng.sweepSandboxes();
+    expect(w.deletedSandboxes).toEqual([]);
+
+    await db.transition(run.id, "STOPPED", "stopped by operator", null, { resume_state: "TRIAGE" });
+    await eng.sweepSandboxes();
+    expect(w.deletedSandboxes).toEqual(["sb-registering"]);
+    expect(await db.getStep(step.id)).toMatchObject({ status: "interrupted", error: "orphaned sandbox reaped" });
+  });
+
+  dbTest("a stray sandbox that names a running step does not end that step", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const { run, step } = await runningStep(db, "run-stray", "sb-main");
+    w.sandboxes = [
+      { id: "sb-main", metadata: sandboxMeta(run, step) },
+      { id: "sb-stray", metadata: sandboxMeta(run, step) },
+    ];
+
+    await eng.sweepSandboxes();
+
+    expect(w.deletedSandboxes).toEqual(["sb-stray"]);
+    expect(await db.getStep(step.id)).toMatchObject({ status: "running", sandbox_id: "sb-main" });
+  });
+
+  dbTest("a delete that fails silently during Stop leaves the sandbox listed, and the next sweep deletes it", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const { run, step } = await runningStep(db, "run-silent", "sb-silent");
+    w.sandboxes = [{ id: "sb-silent", metadata: sandboxMeta(run, step) }];
+
+    w.silentDeletes = true; // OpenSandbox.delete logs the failure and returns
+    await eng.stopRun(run.id, run.state_seq);
+    expect(w.sandboxes.map((s) => s.id)).toEqual(["sb-silent"]);
+    expect(await db.getStep(step.id)).toMatchObject({ status: "interrupted", error: "run left the state" });
+
+    w.silentDeletes = false;
+    await eng.sweepSandboxes();
+    expect(w.sandboxes).toEqual([]);
+    expect(w.deletedSandboxes).toEqual(["sb-silent"]);
+    expect(await db.getStep(step.id)).toMatchObject({ status: "interrupted", error: "run left the state" });
+  });
+
+  dbTest("a tick sweeps once per interval, and a failing sandbox list never breaks a tick", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const orphan = (id: string) => ({ id, metadata: { factory: F, "factory-run": "run-gone", "factory-step": "step-gone" } });
+
+    w.sandboxes = [orphan("sb-first")];
+    eng.lastSandboxSweep = 0;
+    await eng.tick();
+    expect(w.deletedSandboxes).toEqual(["sb-first"]);
+
+    w.sandboxes = [orphan("sb-second")];
+    await eng.tick(); // inside the interval: no sweep
+    expect(w.deletedSandboxes).toEqual(["sb-first"]);
+
+    eng.lastSandboxSweep = 0;
+    await eng.tick();
+    expect(w.deletedSandboxes).toEqual(["sb-first", "sb-second"]);
+
+    const failing = w.ctx(db);
+    failing.sandboxes.list = async () => {
+      throw new Error("OpenSandbox down");
+    };
+    const failingEngine = new Engine(failing);
+    failingEngine.lastSandboxSweep = 0; // the sweep runs, and its list fails
+    await expect(failingEngine.tick()).resolves.toBeUndefined();
+  });
+
+  dbTest("a tick that read the run before Stop creates no step and no sandbox", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const created = (await db.createRun("run-stale-tick", F, makeTicket(), "v", "issue-assigned"))!;
+    await db.transition(created.id, "TRIAGE", "picked from the queue");
+    const stale = (await db.getRun(created.id))!; // the snapshot a tick takes
+    await eng.stopRun(created.id, stale.state_seq); // the operator stops the run before that tick acts
+
+    expect(await db.createStep(stale, "triage", "m", 1, "claude")).toBeNull();
+    await eng.driveStep(stale);
+    await eng.advance(stale);
+
+    expect(await db.stepsForRun(created.id)).toEqual([]);
+    expect(w.executed).toEqual([]);
+    expect((await db.getRun(created.id))!.state).toBe("STOPPED");
+  });
+
+  dbTest("interruptStep and completeStep never overwrite a step that already ended", async () => {
+    const { db } = await freshDb();
+    const { step } = await runningStep(db, "run-ended", "sb-ended");
+    await db.updateStep(step.id, { status: "succeeded", outcome: { ok: true }, finished_at: new Date() });
+
+    expect(await db.interruptStep(step.id, "late stop")).toBe(false);
+    expect(await db.completeStep(step.id, { status: "failed", error: "late failure", finished_at: new Date() })).toBe(false);
+    expect(await db.getStep(step.id)).toMatchObject({ status: "succeeded", outcome: { ok: true }, error: null });
+  });
+
+  dbTest("killCurrentSandbox does not overwrite a step that succeeded after it was read as running", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const eng = new Engine(w.ctx(db));
+    const { run, step } = await runningStep(db, "run-kill-race", "sb-kill");
+    const readWhileRunning = (await db.getStep(step.id))!; // what killCurrentSandbox reads
+    await db.updateStep(step.id, { status: "succeeded", outcome: { ok: true }, finished_at: new Date() }); // the step finishes after that read
+    db.currentStep = async () => readWhileRunning;
+
+    await eng.killCurrentSandbox(run);
+
+    expect(await db.getStep(step.id)).toMatchObject({ status: "succeeded", outcome: { ok: true } });
+    expect(w.deletedSandboxes).toEqual(["sb-kill"]);
+  });
+
+  describe("execute's own writes", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    dbTest("a handler that succeeds after its step was interrupted does not turn the step succeeded", async () => {
+      const { db } = await freshDb();
+      const w = new World();
+      const { step } = await runningStep(db, "run-exec-late-ok", null);
+      vi.spyOn(HANDLERS, "TRIAGE").mockImplementation(async () => {
+        await db.interruptStep(step.id, "stopped by operator"); // Stop lands while the handler works
+        return { decision: "accept", summary: "late", deliverable: "D", verification: "V" };
+      });
+
+      await execute(w.ctx(db) as unknown as StepCtx, step.id);
+
+      expect(await db.getStep(step.id)).toMatchObject({ status: "interrupted", error: "stopped by operator", outcome: null });
+    });
+
+    dbTest("a handler that fails after its step was interrupted does not turn the step failed", async () => {
+      const { db } = await freshDb();
+      const w = new World();
+      const { step } = await runningStep(db, "run-exec-late-fail", null);
+      vi.spyOn(HANDLERS, "TRIAGE").mockImplementation(async () => {
+        await db.interruptStep(step.id, "stopped by operator");
+        throw new StepFailure("late failure");
+      });
+
+      await execute(w.ctx(db) as unknown as StepCtx, step.id);
+
+      expect(await db.getStep(step.id)).toMatchObject({ status: "interrupted", error: "stopped by operator" });
+    });
+
+    dbTest("a step whose run moved on before its handler starts does no work and is interrupted", async () => {
+      const { db } = await freshDb();
+      const w = new World();
+      const { run, step } = await runningStep(db, "run-exec-moved", null);
+      const handler = vi.spyOn(HANDLERS, "TRIAGE");
+      await db.transition(run.id, "STOPPED", "stopped by operator", null, { resume_state: "TRIAGE" });
+
+      await execute(w.ctx(db) as unknown as StepCtx, step.id);
+
+      expect(handler).not.toHaveBeenCalled();
+      expect(await db.getStep(step.id)).toMatchObject({ status: "interrupted", error: `run ${run.id} moved to STOPPED` });
+    });
   });
 });

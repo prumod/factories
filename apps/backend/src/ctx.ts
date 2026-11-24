@@ -92,6 +92,17 @@ export interface ByteRedactor extends TextRedactor {
   bytes(b: Uint8Array): Buffer;
 }
 
+/**
+ * The host secrets the agent providers run on. The sandbox runner reads them through this, so a step's code never
+ * touches the environment or the host's files (sandbox-runner.ts: HOST_CREDENTIALS is the default).
+ */
+export interface ProviderCredentials {
+  /** The Claude Code subscription token (CLAUDE_CODE_OAUTH_TOKEN), or undefined when it is not set. */
+  claudeOauthToken(): string | undefined;
+  /** The host path of the agy OAuth token file. The file may not exist; the runner checks it. */
+  agyAuthFile(): string;
+}
+
 /** The context of the step handlers (steps.Ctx): the engine's context plus GitHub and the full clients. */
 export interface StepCtx extends Ctx {
   gh: GitHubApi;
@@ -105,6 +116,8 @@ export interface StepCtx extends Ctx {
   gitRemote?: (repo: string) => string;
   /** Wall clock and sleep, for the PR comment ordering and the CI wait (default: real time). */
   clock?: Clock;
+  /** Provider credentials (default: the host's, sandbox-runner.ts HOST_CREDENTIALS). Tests pass their own. */
+  credentials?: ProviderCredentials;
 }
 
 export interface Clock {

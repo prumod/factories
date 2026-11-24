@@ -144,6 +144,7 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
     /** Run GRADE through the step executor; the step's status and error, and whether any grade was stored. */
     const tryGrade = async (s: Staked) => {
       const step = await s.step("run-1");
+      await s.w.ctx.db.claimStep(step.id); // the engine claims a step before it executes it
       await execute(s.w.ctx, step.id);
       const row = (await s.w.ctx.db.getStep(step.id))!;
       const graded = (await s.w.ctx.db.attachmentsForRun("run-1")).filter((a) => a.grade !== null);

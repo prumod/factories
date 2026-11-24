@@ -11,9 +11,9 @@ import { dirname, join } from "node:path";
 
 import { GitHubError, type GitHubApi, type Params } from "../src/adapters/github.js";
 import { markerKey } from "../src/adapters/intake.js";
-import type { SchedulerSettings } from "../src/config.js";
+import type { AgentProvider, SchedulerSettings } from "../src/config.js";
 import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo } from "../src/ctx.js";
-import type { AccessRequestRow, AttachableStake, CodeHostConnection, ConnectionDraft, Db, DecideAccessOutcome, Effect, Registration, Run, RunFields, RunState, StakeAttachment, StakeGrade, StakeGradeEntry, StakeScheduleRow, Step, StepFields } from "../src/db.js";
+import type { AccessRequestRow, AttachableStake, CodeHostConnection, ConnectionDraft, Db, DecideAccessOutcome, Effect, NewRun, Registration, Run, RunFields, RunState, StakeAttachment, StakeGrade, StakeGradeEntry, StakeScheduleRow, Step, StepEnd, StepFields } from "../src/db.js";
 import { codepointCompare } from "../src/paths.js";
 import { attachmentKind, type Schedule } from "../src/schedule.js";
 import { trackTmpDir } from "./tmp-dirs.js";
@@ -527,6 +527,57 @@ export class MemDb implements Partial<Db> {
   }
   async updateStep(id: string, fields: StepFields): Promise<void> {
     Object.assign(this.steps.get(id)!, structuredClone(fields));
+  }
+  /** As PgDb.createStep: a pending step of the run's state and seq, unless the run moved on or a Revert is pending. */
+  async createStep(run: Pick<Run, "id" | "state" | "state_seq">, role: string | null, model: string | null, tryNo: number, provider: AgentProvider): Promise<Step | null> {
+    const r = this.runs.get(run.id);
+    if (!r || r.state !== run.state || r.state_seq !== run.state_seq) return null;
+    const id = `${run.id}-s${run.state_seq}-t${tryNo}`;
+    const existing = this.steps.get(id);
+    if (existing) return structuredClone(existing);
+    const s: Step = {
+      id,
+      run_id: run.id,
+      state: run.state,
+      state_seq: run.state_seq,
+      try: tryNo,
+      role,
+      model,
+      provider,
+      status: "pending",
+      created_at: new Date(),
+      started_at: null,
+      finished_at: null,
+      outcome: null,
+      error: null,
+      sandbox_id: null,
+      models_used: [],
+      transcripts: [],
+      evidence: [],
+    };
+    this.steps.set(id, s);
+    return structuredClone(s);
+  }
+  /** As PgDb.interruptStep: only a running or pending step. */
+  async interruptStep(id: string, error: string): Promise<boolean> {
+    const s = this.steps.get(id);
+    if (!s || (s.status !== "running" && s.status !== "pending")) return false;
+    Object.assign(s, { status: "interrupted", error, finished_at: new Date() });
+    return true;
+  }
+  /** As PgDb.claimStep: a pending step becomes running, once. */
+  async claimStep(id: string): Promise<boolean> {
+    const s = this.steps.get(id);
+    if (!s || s.status !== "pending") return false;
+    Object.assign(s, { status: "running", started_at: new Date() });
+    return true;
+  }
+  /** As PgDb.completeStep: only a running step takes an ending. */
+  async completeStep(id: string, end: StepEnd): Promise<boolean> {
+    const s = this.steps.get(id);
+    if (!s || s.status !== "running") return false;
+    Object.assign(s, structuredClone(end));
+    return true;
   }
   async stepsForRun(runId: string): Promise<Step[]> {
     return [...this.steps.values()].filter((s) => s.run_id === runId).map((s) => structuredClone(s));

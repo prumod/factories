@@ -342,6 +342,11 @@ export interface NewRun {
 }
 export type StepFields = Partial<Omit<Step, "id" | "run_id">>;
 
+/** How a claimed step ended: what it produced, or why it failed or was interrupted, and when. */
+export type StepEnd =
+  | { status: "succeeded"; outcome: Dict; finished_at: Date }
+  | { status: "failed" | "interrupted"; error: string; finished_at: Date };
+
 /** What one save of a chat message writes: the message (null: nothing) and new content for other stored messages. */
 export type ChatMessageMerge = (
   stored: ChatHistoryItem["message"][],
@@ -442,9 +447,18 @@ export interface Db {
   transition(runId: string, state: string, reason?: string | null, attempt?: number | null, fields?: RunFields, fromSeq?: number): Promise<boolean>;
   states(runId: string): Promise<RunState[]>;
   currentStep(run: Pick<Run, "id" | "state_seq">): Promise<Step | null>;
-  createStep(run: Pick<Run, "id" | "state" | "state_seq">, role: string | null, model: string | null, tryNo: number, provider: AgentProvider): Promise<Step>;
+  /**
+   * The step of one try of the run's current state, created `pending`. Only while the run is still at the state and
+   * state_seq `run` names and no Revert is pending: otherwise null, with nothing written. A step that already exists
+   * for that try is returned as it is.
+   */
+  createStep(run: Pick<Run, "id" | "state" | "state_seq">, role: string | null, model: string | null, tryNo: number, provider: AgentProvider): Promise<Step | null>;
   getStep(stepId: string): Promise<Step | null>;
   updateStep(stepId: string, fields: StepFields): Promise<void>;
+  /** Interrupt a step that is `running` or `pending`. False, with nothing changed, when it has already ended. */
+  interruptStep(stepId: string, error: string): Promise<boolean>;
+  /** Record how a claimed step ended. Only a `running` step takes it: false, with nothing changed, when the step has already ended. */
+  completeStep(stepId: string, end: StepEnd): Promise<boolean>;
   claimStep(stepId: string): Promise<boolean>;
   stepsForRun(runId: string): Promise<Step[]>;
   /** The factory's steps that are running. */
@@ -742,14 +756,23 @@ export class PgDb implements Db {
     return this.one<Step>("SELECT * FROM steps WHERE run_id = $1 AND state_seq = $2 ORDER BY try DESC LIMIT 1", run.id, run.state_seq);
   }
 
-  async createStep(run: Pick<Run, "id" | "state" | "state_seq">, role: string | null, model: string | null, tryNo: number, provider: AgentProvider): Promise<Step> {
+  createStep(run: Pick<Run, "id" | "state" | "state_seq">, role: string | null, model: string | null, tryNo: number, provider: AgentProvider): Promise<Step | null> {
     const sid = `${run.id}-s${run.state_seq}-t${tryNo}`;
-    await this.q(
-      `INSERT INTO steps (id, run_id, state, state_seq, try, role, model, provider, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending') ON CONFLICT DO NOTHING`,
-      sid, run.id, run.state, run.state_seq, tryNo, role, model, provider,
-    );
-    return (await this.getStep(sid))!;
+    return this.inTx(async (c) => {
+      // FOR SHARE holds the run's row until this transaction ends: a move (FOR UPDATE) waits, so none lands between the check and the insert.
+      const fenced = await this.exec(
+        c,
+        "SELECT 1 FROM runs WHERE id = $1 AND state = $2 AND state_seq = $3 FOR SHARE",
+        [run.id, run.state, run.state_seq],
+      );
+      if (fenced.length === 0) return null;
+      await c.query(
+        `INSERT INTO steps (id, run_id, state, state_seq, try, role, model, provider, status)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending') ON CONFLICT DO NOTHING`,
+        [sid, run.id, run.state, run.state_seq, tryNo, role, model, provider],
+      );
+      return (await this.exec<Step>(c, "SELECT * FROM steps WHERE id = $1", [sid]))[0] ?? null;
+    });
   }
 
   getStep(stepId: string): Promise<Step | null> {
@@ -757,6 +780,19 @@ export class PgDb implements Db {
   }
 
   async updateStep(stepId: string, fields: StepFields): Promise<void> {
+    await this.setStep(stepId, fields, "");
+  }
+
+  interruptStep(stepId: string, error: string): Promise<boolean> {
+    return this.setStep(stepId, { status: "interrupted", error, finished_at: now() }, "status IN ('running', 'pending')");
+  }
+
+  completeStep(stepId: string, end: StepEnd): Promise<boolean> {
+    return this.setStep(stepId, end, "status = 'running'");
+  }
+
+  /** Set the fields of a step where `guard` (an SQL condition; "" for none) holds. True when the step was updated. */
+  private async setStep(stepId: string, fields: StepFields, guard: string): Promise<boolean> {
     const cols: string[] = [];
     const vals: unknown[] = [];
     for (const [k, v] of Object.entries(fields)) {
@@ -764,7 +800,9 @@ export class PgDb implements Db {
       cols.push(`${k} = $${vals.length}`);
     }
     vals.push(stepId);
-    await this.q(`UPDATE steps SET ${cols.join(", ")} WHERE id = $${vals.length}`, ...vals);
+    const where = guard === "" ? "" : ` AND ${guard}`;
+    const rows = await this.q(`UPDATE steps SET ${cols.join(", ")} WHERE id = $${vals.length}${where} RETURNING id`, ...vals);
+    return rows.length > 0;
   }
 
   /** Atomically move a step to running. False when someone else already started it. */
