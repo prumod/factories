@@ -6,21 +6,22 @@
  * transition; step executions only write their own step row. All state is in Postgres,
  * so a restarted orchestrator resumes each run from its last completed state.
  */
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RunThreadPrompt } from "@factory/api";
-import { ACTION_STATES, type RunAction } from "@factory/api/chat";
 import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
 
 import { operatorComment, withOperatorComments, type Ticket } from "./adapters/intake.js";
 import { STATE_AGENT } from "./config.js";
 import type { Ctx, EngineCtx, SandboxInfo } from "./ctx.js";
-import { now, type Run, type RunFields, type RunState, type Step } from "./db.js";
-import { GitError, PolicyError } from "./gitops.js";
+import { now, type Run, type RunFields, type Step } from "./db.js";
+import { createRunActions, routeRunActions, RunActionError, type RunActionOutcome, type RunActions } from "./engine-actions.js";
 import { getLogger } from "./log.js";
 import { runPrompt } from "./run-views.js";
 import type { EventData, RunEvent } from "./templates.js";
+
+export { routeRunActions, RunActionError, type RunActionOutcome, type RunActions };
 
 const log = getLogger("factory.engine");
 
@@ -86,38 +87,12 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-/**
- * What an operator action did: the run as it is now (the resumed run, or the new run a retry started),
- * and, when the action had words to record, whether they were posted on the issue (false: the action
- * took effect, the post failed). Approve records nothing on the issue.
- */
-export interface RunActionOutcome {
-  run: Run;
-  recorded?: boolean;
-}
-
-/** An operator action the engine refuses: why, so a caller can tell a missing run from a wrong state or bad input. */
-export class RunActionError extends Error {
-  constructor(
-    readonly kind: "not_found" | "wrong_state" | "invalid" | "revert_failed",
-    message: string,
-  ) {
-    super(message);
-    this.name = "RunActionError";
-  }
-}
-
 /** A move was refused because another move came first: the engine acted on a run it had read before. */
 export class RunChangedError extends Error {
   constructor(run: Pick<Run, "id" | "state">) {
     super(`run ${run.id} changed since it was read in ${run.state}`);
     this.name = "RunChangedError";
   }
-}
-
-/** The refusal an operator action gets when another move or Revert came first while the action ran. */
-function changedWhileActing(action: string, run: Pick<Run, "id">): RunActionError {
-  return new RunActionError("wrong_state", `cannot ${action} run ${run.id}: it changed state while the action ran`);
 }
 
 function formatThreadPrompt(prompt: RunThreadPrompt | null): string | null {
@@ -127,40 +102,6 @@ function formatThreadPrompt(prompt: RunThreadPrompt | null): string | null {
     return `${prompt.plan.summary}\n\nRisk: ${prompt.plan.risk}${prompt.plan.riskReason ? ` (${prompt.plan.riskReason})` : ""}`;
   }
   return prompt.reason;
-}
-
-/** The first characters of the SHA-256 of `text`: a key part that differs for a different text. */
-function digest(text: string): string {
-  return createHash("sha256").update(text).digest("hex").slice(0, 12);
-}
-
-/** The operator actions an engine offers (the dashboard and its chat call them). */
-export type RunActions = Pick<Engine, "answerRun" | "approveRun" | "requestChangesRun" | "retryRun" | "stopRun" | "continueRun" | "cancelRun" | "restartRun" | "rewindRun" | "rerunRun">;
-
-/**
- * The operator actions of every factory's engine: each goes to the engine of the run's factory, which
- * alone may move it. A run of no loaded factory is refused as missing.
- */
-export function routeRunActions<C extends Ctx>(engines: readonly Engine<C>[]): RunActions {
-  // Read live: `engines` grows when a factory starts while the process runs.
-  async function engineOf(runId: string): Promise<Engine<C>> {
-    const run = engines[0] && (await engines[0].ctx.db.getRun(runId));
-    const engine = run && engines.find((e) => e.ctx.cfg.name === run.factory);
-    if (!engine) throw new RunActionError("not_found", `no run ${runId}`);
-    return engine;
-  }
-  return {
-    answerRun: async (runId, answer) => (await engineOf(runId)).answerRun(runId, answer),
-    approveRun: async (runId, stateSeq) => (await engineOf(runId)).approveRun(runId, stateSeq),
-    requestChangesRun: async (runId, stateSeq, feedback) => (await engineOf(runId)).requestChangesRun(runId, stateSeq, feedback),
-    retryRun: async (runId, note) => (await engineOf(runId)).retryRun(runId, note),
-    stopRun: async (runId, stateSeq) => (await engineOf(runId)).stopRun(runId, stateSeq),
-    continueRun: async (runId, stateSeq) => (await engineOf(runId)).continueRun(runId, stateSeq),
-    cancelRun: async (runId, stateSeq) => (await engineOf(runId)).cancelRun(runId, stateSeq),
-    restartRun: async (runId, stateSeq) => (await engineOf(runId)).restartRun(runId, stateSeq),
-    rewindRun: async (runId, step, stateSeq, revert) => (await engineOf(runId)).rewindRun(runId, step, stateSeq, revert),
-    rerunRun: async (runId, step, stateSeq, revert) => (await engineOf(runId)).rerunRun(runId, step, stateSeq, revert),
-  };
 }
 
 export class Engine<C extends Ctx = Ctx> {
@@ -173,11 +114,23 @@ export class Engine<C extends Ctx = Ctx> {
   readonly validateTicket: ValidateFunction;
   /** Step executions started by this engine and not yet finished. */
   readonly inflight = new Set<Promise<void>>();
+  private readonly actions: RunActions;
 
   constructor(readonly ctx: EngineCtx<C>) {
     const schema = JSON.parse(readFileSync(ctx.cfg.schemaPath("ticket.schema.json"), "utf-8"));
     // Like jsonschema.validate: strict off, and "format" is an annotation, not an assertion.
     this.validateTicket = new Ajv2020({ strict: false, validateFormats: false }).compile(schema);
+    this.actions = createRunActions({
+      ctx,
+      move: (run, state, reason, attempt, fields) => this.move(run, state, reason, attempt, fields),
+      announce: (run, state, reason) => this.announce(run, state, reason),
+      startRun: (t, automation, afterRunId) => this.startRun(t, automation, afterRunId),
+      assertTicket: (t) => this.assertTicket(t),
+      newRunId: () => this.newRunId(),
+      killCurrentSandbox: (run) => this.killCurrentSandbox(run),
+      comment: (run, key, body) => this.comment(run, key, body),
+      syncOperatorAction: (run, action, text) => this.syncOperatorAction(run, action, text),
+    });
   }
 
   private get db() {
@@ -402,315 +355,46 @@ export class Engine<C extends Ctx = Ctx> {
     await this.move(run, "TRIAGE", reason, null, { ticket: withOperatorComments(ticket, run.ticket) as unknown as Dict });
   }
 
-  // ---- operator actions (the dashboard chat) ----
+  // ---- operator actions (delegated to engine-actions.ts) ----
 
-  /** One of this factory's runs: another factory's run is another engine's to act on. */
-  private async loadRun(runId: string): Promise<Run> {
-    const run = await this.db.getRun(runId);
-    if (!run || run.factory !== this.ctx.cfg.name) throw new RunActionError("not_found", `no run ${runId}`);
-    return run;
+  answerRun(runId: string, answer: string): Promise<RunActionOutcome> {
+    return this.actions.answerRun(runId, answer);
   }
 
-  /** The run, if it is in a state `action` accepts (@factory/api/chat ACTION_STATES); otherwise a RunActionError. */
-  private async loadRunInState(runId: string, action: RunAction): Promise<Run> {
-    const states = ACTION_STATES[action];
-    const run = await this.loadRun(runId);
-    if (!states.includes(run.state)) {
-      throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it is in ${run.state}, not ${states.join(" or ")}`);
-    }
-    return run;
+  retryRun(runId: string, note?: string): Promise<RunActionOutcome> {
+    return this.actions.retryRun(runId, note);
   }
 
-  /** Like loadRunInState, for a decision on the plan the operator saw: the run must still be at the gate `stateSeq` names. */
-  private async loadGate(runId: string, action: "approve" | "request-changes", stateSeq: number): Promise<Run> {
-    const run = await this.loadRunInState(runId, action);
-    if (run.state_seq !== stateSeq) {
-      throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: its plan changed since you saw it (a new plan is waiting); read it again`);
-    }
-    return run;
+  approveRun(runId: string, stateSeq: number): Promise<RunActionOutcome> {
+    return this.actions.approveRun(runId, stateSeq);
   }
 
-  /** `move` for an operator action: a run that another move changed first refuses the action. */
-  private async moveForOperator(run: Run, action: string, state: string, reason: string, attempt: number | null, fields: RunFields = {}): Promise<Run> {
-    try {
-      await this.move(run, state, reason, attempt, fields);
-    } catch (e) {
-      if (e instanceof RunChangedError) throw changedWhileActing(action, run);
-      throw e;
-    }
-    return this.loadRun(run.id);
+  requestChangesRun(runId: string, stateSeq: number, feedback: string): Promise<RunActionOutcome> {
+    return this.actions.requestChangesRun(runId, stateSeq, feedback);
   }
 
-  /**
-   * The operator's text goes on the issue as the factory's own comment, the record GitHub keeps.
-   * The run has already taken the text (in its ticket) and moved on, so a failed post is logged, not
-   * raised: it is reported to the caller (false), who tells the operator.
-   */
-  private async postRecord<N extends "operator-answer" | "operator-retry">(run: Run, key: string, event: N, data: EventData[N]): Promise<boolean> {
-    try {
-      await this.comment(run, key, this.ctx.cfg.emit(event, run, data));
-      return true;
-    } catch (e) {
-      log.warning(`could not post ${key} on ${run.issue_ref}: ${errText(e)}`);
-      return false;
-    }
+  stopRun(runId: string, stateSeq?: number): Promise<RunActionOutcome> {
+    return this.actions.stopRun(runId, stateSeq);
   }
 
-  /**
-   * Answer the questions of a NEEDS_INFO run. The answer goes into the run's ticket as the operator's
-   * comment, so the next triage step reads it as a person's words whatever GitHub lists. Then the
-   * factory posts it on the issue as its own comment (the NEEDS_INFO check ignores those, so the
-   * engine resumes the run itself).
-   */
-  async answerRun(runId: string, answer: string): Promise<RunActionOutcome> {
-    const run = await this.loadRunInState(runId, "answer");
-    if (answer.trim() === "") throw new RunActionError("invalid", "the answer is empty");
-    // The operator may paste a secret: what the run stores, and the key an effects row keeps, are of the redacted text.
-    const text = this.ctx.redactor.text(answer);
-    const key = `${run.id}:answer:${run.state_seq}:${digest(text)}`;
-    const comments = [...(run.ticket.comments ?? []), operatorComment(key, text, now())];
-    const resumed = await this.moveForOperator(run, "answer", "TRIAGE", "the operator answered", null, { ticket: { ...run.ticket, comments } as Dict });
-    await this.syncOperatorAction(resumed, "answer", text);
-    return { run: resumed, recorded: await this.postRecord(run, key, "operator-answer", { answer: text }) };
+  continueRun(runId: string, stateSeq?: number): Promise<RunActionOutcome> {
+    return this.actions.continueRun(runId, stateSeq);
   }
 
-  /**
-   * Retry an ESCALATED or REJECTED run, as unassigning and assigning the factory again does: the
-   * issue must still match the automation trigger, and a new run starts for it. The old run stays
-   * as it ended. A note goes into the new run's ticket as the operator's comment, and on the issue.
-   */
-  async retryRun(runId: string, note?: string): Promise<RunActionOutcome> {
-    const run = await this.loadRunInState(runId, "retry");
-    const match = (await this.ctx.intake.poll()).find(([, t]) => t.ref === run.issue_ref);
-    if (!match) {
-      throw new RunActionError(
-        "wrong_state",
-        `cannot retry run ${runId}: ${run.issue_ref} no longer matches the automation trigger (it must be open, carry the label and be assigned to the factory)`,
-      );
-    }
-    const [automation, polled] = match;
-    const text = note?.trim() ? this.ctx.redactor.text(note) : null;
-    const key = `${run.id}:retry:${digest(text ?? "")}`;
-    const ticket = text ? { ...polled, comments: [...polled.comments, operatorComment(key, text, now())] } : polled;
-    const fresh = await this.startRun(ticket, automation, run.id);
-    if (!fresh) throw new RunActionError("wrong_state", `cannot retry run ${runId}: a newer run exists for ${run.issue_ref}`);
-    await this.syncOperatorAction(run, "retry", text ?? undefined);
-    return { run: fresh, ...(text ? { recorded: await this.postRecord(run, key, "operator-retry", { note: text }) } : {}) };
+  cancelRun(runId: string, stateSeq?: number): Promise<RunActionOutcome> {
+    return this.actions.cancelRun(runId, stateSeq);
   }
 
-  /**
-   * Approve the plan of an AWAIT_PLAN_APPROVAL run: the same move as a `/factory approve` comment.
-   * `stateSeq` is the gate the operator saw: a run that has a newer plan refuses.
-   */
-  async approveRun(runId: string, stateSeq: number): Promise<RunActionOutcome> {
-    const run = await this.loadGate(runId, "approve", stateSeq);
-    const approved = await this.moveForOperator(run, "approve", "IMPLEMENT", "plan approved by the operator", 1);
-    await this.syncOperatorAction(approved, "approve");
-    return { run: approved };
+  restartRun(runId: string, stateSeq?: number): Promise<RunActionOutcome> {
+    return this.actions.restartRun(runId, stateSeq);
   }
 
-  /**
-   * Send the plan of an AWAIT_PLAN_APPROVAL run back to PLAN with the operator's feedback. The
-   * redacted feedback goes into the run's ticket as the operator's comment, which the planner reads
-   * in ticket.json; the plan that follows returns to the gate when it still needs approval.
-   */
-  async requestChangesRun(runId: string, stateSeq: number, feedback: string): Promise<RunActionOutcome> {
-    const run = await this.loadGate(runId, "request-changes", stateSeq);
-    if (feedback.trim() === "") throw new RunActionError("invalid", "the feedback is empty");
-    const text = this.ctx.redactor.text(feedback);
-    const key = `${run.id}:request-changes:${run.state_seq}:${digest(text)}`;
-    const comments = [...(run.ticket.comments ?? []), operatorComment(key, text, now())];
-    const updated = await this.moveForOperator(run, "request-changes", "PLAN", "the operator asked for changes to the plan", null, { ticket: { ...run.ticket, comments } as Dict });
-    await this.syncOperatorAction(updated, "request-changes", text);
-    return { run: updated };
+  rewindRun(runId: string, step: string, stateSeq?: number, revert = false): Promise<RunActionOutcome> {
+    return this.actions.rewindRun(runId, step, stateSeq, revert);
   }
 
-  /**
-   * Stop a queued, active, or waiting run in STOPPED. Tears down any active sandbox, marks
-   * running/pending steps as interrupted, records resume_state, and makes zero Code host mutations.
-   */
-  async stopRun(runId: string, stateSeq?: number): Promise<RunActionOutcome> {
-    const run = await this.loadRun(runId);
-    const done = run.state === "OPEN_PR" && !!run.pr?.done;
-    if (!STOPPABLE_STATES.includes(run.state) || done) {
-      throw new RunActionError("wrong_state", `cannot stop run ${runId}: it is in ${done ? "DONE" : run.state}`);
-    }
-    if (stateSeq !== undefined && run.state_seq !== stateSeq) {
-      throw new RunActionError("wrong_state", `cannot stop run ${runId}: it changed state since you saw it; refresh and try again`);
-    }
-    const stopped = await this.moveForOperator(run, "stop", "STOPPED", "stopped by operator", null, { resume_state: run.state });
-    await this.killCurrentSandbox(run);
-    return { run: stopped };
-  }
-
-  /**
-   * Resume a STOPPED or ESCALATED run back to its recorded resume_state (clearing resume_state).
-   * Pure execution control: makes zero Code host mutations.
-   */
-  async continueRun(runId: string, stateSeq?: number): Promise<RunActionOutcome> {
-    const run = await this.loadRun(runId);
-    if (!RESUMABLE_STATES.includes(run.state)) {
-      throw new RunActionError("wrong_state", `cannot continue run ${runId}: it is in ${run.state}, not ${RESUMABLE_STATES.join(" or ")}`);
-    }
-    if (stateSeq !== undefined && run.state_seq !== stateSeq) {
-      throw new RunActionError("wrong_state", `cannot continue run ${runId}: it changed state since you saw it; refresh and try again`);
-    }
-    if (!run.resume_state) {
-      throw new RunActionError("wrong_state", `cannot continue run ${runId}: no resume state recorded`);
-    }
-    const resumed = await this.moveForOperator(run, "continue", run.resume_state, "resumed by operator", null, { resume_state: null });
-    return { run: resumed };
-  }
-
-  /** Whether a run is already permanently ended (CANCELLED, REJECTED, or DONE) and cannot be cancelled. */
-  private isPermanentTerminal(run: Pick<Run, "state" | "pr">): boolean {
-    return run.state === "CANCELLED" || run.state === "REJECTED" || (run.state === "OPEN_PR" && !!run.pr?.done);
-  }
-
-  /**
-   * Permanently cancel any non-terminal run (including STOPPED and ESCALATED). Tears down any active
-   * sandbox, marks running/pending steps as interrupted, moves the run to CANCELLED, and makes zero
-   * Code host mutations.
-   */
-  async cancelRun(runId: string, stateSeq?: number): Promise<RunActionOutcome> {
-    const run = await this.loadRun(runId);
-    if (this.isPermanentTerminal(run)) {
-      const label = run.state === "OPEN_PR" && run.pr?.done ? "DONE" : run.state;
-      throw new RunActionError("wrong_state", `cannot cancel run ${runId}: it is already ${label}`);
-    }
-    if (stateSeq !== undefined && run.state_seq !== stateSeq) {
-      throw new RunActionError("wrong_state", `cannot cancel run ${runId}: it changed state since you saw it; refresh and try again`);
-    }
-    const cancelled = await this.moveForOperator(run, "cancel", "CANCELLED", "cancelled by operator", null, { resume_state: null });
-    await this.killCurrentSandbox(run);
-    return { run: cancelled };
-  }
-
-  /**
-   * Restart any run from scratch. If the run is not permanently terminal, cancels it and inserts its replacement
-   * in one transaction, so the old run is never cancelled without a replacement, then stops its active sandbox.
-   * The replacement starts at TRIAGE from the stored ticket snapshot, without checking Code host triggers or open
-   * PRs, and with zero Code host mutations. A ticket that cannot start a run refuses the restart before anything is cancelled.
-   */
-  async restartRun(runId: string, stateSeq?: number): Promise<RunActionOutcome> {
-    const run = await this.loadRun(runId);
-    if (stateSeq !== undefined && run.state_seq !== stateSeq) {
-      throw new RunActionError("wrong_state", `cannot restart run ${runId}: it changed state since you saw it; refresh and try again`);
-    }
-    const ticket = run.ticket as Ticket;
-    const automation = run.automation ?? "";
-    this.assertTicket(ticket);
-    let fresh: Run | null;
-    if (this.isPermanentTerminal(run)) {
-      fresh = await this.startRun(ticket, automation, run.id);
-      if (!fresh) throw new RunActionError("wrong_state", `cannot restart run ${runId}: a newer run for ${ticket.ref} exists`);
-    } else {
-      fresh = await this.db.replaceRun(run.id, run.state_seq, "cancelled by operator (restarted)", { resume_state: null }, {
-        runId: this.newRunId(),
-        factory: this.ctx.cfg.name,
-        ticket,
-        version: this.ctx.cfg.version,
-        automation,
-      });
-      if (!fresh) throw new RunActionError("wrong_state", `cannot restart run ${runId}: it changed state while the action ran`);
-      await this.killCurrentSandbox(run);
-    }
-    try {
-      await this.move(fresh, "TRIAGE", "restarted by operator");
-    } catch (e) {
-      // The scheduler may pick up the fresh RECEIVED run on its own tick first. The run has then left RECEIVED, which is what the restart wants.
-      if (!(e instanceof RunChangedError)) throw e;
-    }
-    return { run: await this.loadRun(fresh.id) };
-  }
-
-  /**
-   * The run and the step an operator rewinds or reruns to: the step must be one the run reached (its history
-   * holds it), the run must be in a state REWINDABLE_STATES names (OPEN_PR not done), and stateSeq, when given,
-   * must still be the run's.
-   */
-  private async loadReachedStep(
-    runId: string,
-    step: string,
-    stateSeq: number | undefined,
-    action: "rewind" | "rerun",
-  ): Promise<{ run: Run; states: RunState[] }> {
-    const run = await this.loadRun(runId);
-    if (!STEP_STATES.includes(step)) {
-      throw new RunActionError("invalid", `cannot ${action} run ${runId} to ${step}: it is not a step`);
-    }
-    const done = run.state === "OPEN_PR" && !!run.pr?.done;
-    if (!REWINDABLE_STATES.includes(run.state) || done) {
-      throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it is in ${done ? "DONE" : run.state}`);
-    }
-    if (stateSeq !== undefined && run.state_seq !== stateSeq) {
-      throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it changed state since you saw it; refresh and try again`);
-    }
-    const states = await this.db.states(runId);
-    const reached = states.some((s) => s.state === step);
-    if (!reached) {
-      throw new RunActionError("invalid", `cannot ${action} run ${runId} to ${step}: it never reached ${step}`);
-    }
-    return { run, states };
-  }
-
-  /**
-   * The move of an operator's rewind or rerun. With `revert` and a branch, the push broker resets the factory/
-   * branch to the step's baseline, pushes, and makes the move; the pushed sha becomes head_sha. Without a branch
-   * there is nothing to reset: the sandbox stops, then the move is made. A refused target or push is reported
-   * and the run does not move.
-   */
-  private async operatorMove(run: Run, states: RunState[], action: string, step: string, revert: boolean, move: { state: string; reason: string; fields: RunFields }): Promise<Run> {
-    if (revert && run.branch) {
-      let moved: boolean;
-      try {
-        moved = await this.ctx.pushBroker.revert(run, { step, states, move, beforePush: () => this.killCurrentSandbox(run) });
-      } catch (e) {
-        if (e instanceof PolicyError) throw new RunActionError("invalid", e.message);
-        if (e instanceof GitError) throw new RunActionError("revert_failed", `could not reset the branch on GitHub: ${e.message}`);
-        throw e;
-      }
-      if (!moved) throw changedWhileActing(action, run);
-      await this.announce(run, move.state, move.reason);
-      return this.loadRun(run.id);
-    }
-    // A revert with no branch has nothing to reset, but it still stops the sandbox before the move, as before.
-    if (revert) await this.killCurrentSandbox(run);
-    const moved = await this.moveForOperator(run, action, move.state, move.reason, null, move.fields);
-    if (!revert) await this.killCurrentSandbox(run);
-    return moved;
-  }
-
-  /**
-   * Rewind: pause a run at a step it reached. STOPPED with resume_state = step, so Continue resumes there.
-   * Tears down the active sandbox, keeps history and Transcripts, and makes zero Code host mutations.
-   * When `revert` is true and the run has a branch, resets and force-pushes the factory/ branch to the
-   * target step's baseline commit via the push broker.
-   */
-  async rewindRun(runId: string, step: string, stateSeq?: number, revert = false): Promise<RunActionOutcome> {
-    const { run, states } = await this.loadReachedStep(runId, step, stateSeq, "rewind");
-    const rewound = await this.operatorMove(run, states, "rewind", step, revert, {
-      state: "STOPPED",
-      reason: `rewound to ${step} by operator`,
-      fields: { resume_state: step, fix_attempts: 0 },
-    });
-    return { run: rewound };
-  }
-
-  /**
-   * Rerun: move a run straight to a step it reached, for immediate execution. The next tick starts a fresh
-   * step at the new state_seq. Tears down the active sandbox, keeps history and Transcripts, and makes zero
-   * Code host mutations. When `revert` is true and the run has a branch, resets and force-pushes the
-   * factory/ branch to the target step's baseline commit via the push broker.
-   */
-  async rerunRun(runId: string, step: string, stateSeq?: number, revert = false): Promise<RunActionOutcome> {
-    const { run, states } = await this.loadReachedStep(runId, step, stateSeq, "rerun");
-    const rerun = await this.operatorMove(run, states, "rerun", step, revert, {
-      state: step,
-      reason: `rerun from ${step} by operator`,
-      fields: { resume_state: null, fix_attempts: 0 },
-    });
-    return { run: rerun };
+  rerunRun(runId: string, step: string, stateSeq?: number, revert = false): Promise<RunActionOutcome> {
+    return this.actions.rerunRun(runId, step, stateSeq, revert);
   }
 
   // ---- transitions ----

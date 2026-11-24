@@ -16,6 +16,7 @@ import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import type { CookieOptions } from "hono/utils/cookie";
+import { z } from "zod";
 
 import { listen } from "./api.js";
 import type { RunAction } from "@factory/api/chat";
@@ -239,8 +240,15 @@ export function serveDashboard(settings: DashboardSettings, services: DashboardS
 export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun" | "recentSteps" | "attachmentsForRun" | "stakeSchedules" | "stakeGradeHistory" | "runThreads" | "runThread" | "runThreadById" | "runThreadOfRun" | "getOrCreateRunThread">;
 
 /** What approving or requesting changes names: the gate (`stateSeq` of the run) whose plan the operator saw. */
-const isGate = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
+const gateSchema = z.number().int().min(0);
 const GATE_BODY = 'it must carry "stateSeq", the run\'s stateSeq when the operator saw the plan';
+
+const approveBodySchema = z.object({ stateSeq: gateSchema }) satisfies z.ZodType<ApproveRunRequest>;
+const answerBodySchema = z.object({ answer: z.string() }) satisfies z.ZodType<AnswerRunRequest>;
+const requestChangesBodySchema = z.object({ stateSeq: gateSchema, feedback: z.string() }) satisfies z.ZodType<RequestChangesRunRequest>;
+const retryBodySchema = z.object({ note: z.string().optional() }) satisfies z.ZodType<RetryRunRequest>;
+const lifecycleBodySchema = z.object({ stateSeq: gateSchema.optional() }) satisfies z.ZodType<StopRunRequest & ContinueRunRequest & CancelRunRequest & RestartRunRequest>;
+const stepActionBodySchema = z.object({ step: z.string(), stateSeq: gateSchema.optional(), revert: z.boolean().optional() }) satisfies z.ZodType<RewindRunRequest & RerunRunRequest>;
 
 /**
  * The HTTP status of each kind of refused operator action. revert_failed is 409: GitHub refused or could not
@@ -658,28 +666,25 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   // Operator actions: the chat's approval cards call them once the operator clicks Approve.
   const runActions: Record<RunAction, (c: Context, id: string) => Promise<Response>> = {
     approve: async (c, id) => {
-      const stateSeq = ((await jsonBody(c)) as Partial<ApproveRunRequest> | null)?.stateSeq;
-      if (!isGate(stateSeq)) return badRequest(c, GATE_BODY);
-      return act(c, () => actions.approveRun(id, stateSeq));
+      const parsed = approveBodySchema.safeParse(await jsonBody(c));
+      if (!parsed.success) return badRequest(c, GATE_BODY);
+      return act(c, () => actions.approveRun(id, parsed.data.stateSeq));
     },
     answer: async (c, id) => {
-      const answer = ((await jsonBody(c)) as Partial<AnswerRunRequest> | null)?.answer;
-      if (typeof answer !== "string") return badRequest(c, "the body must be {\"answer\": string}");
-      return act(c, () => actions.answerRun(id, answer));
+      const parsed = answerBodySchema.safeParse(await jsonBody(c));
+      if (!parsed.success) return badRequest(c, 'the body must be {"answer": string}');
+      return act(c, () => actions.answerRun(id, parsed.data.answer));
     },
     "request-changes": async (c, id) => {
-      const body = (await jsonBody(c)) as Partial<RequestChangesRunRequest> | null;
-      const stateSeq = body?.stateSeq;
-      const feedback = body?.feedback;
-      if (!isGate(stateSeq) || typeof feedback !== "string") return badRequest(c, `the body must be {"stateSeq": number, "feedback": string}: ${GATE_BODY}`);
-      return act(c, () => actions.requestChangesRun(id, stateSeq, feedback));
+      const parsed = requestChangesBodySchema.safeParse(await jsonBody(c));
+      if (!parsed.success) return badRequest(c, `the body must be {"stateSeq": number, "feedback": string}: ${GATE_BODY}`);
+      return act(c, () => actions.requestChangesRun(id, parsed.data.stateSeq, parsed.data.feedback));
     },
     retry: async (c, id) => {
       // The note is optional: no body is no note.
-      const body = (await jsonBody(c, {})) as Partial<RetryRunRequest> | null;
-      const note = body?.note;
-      if (!body || (note !== undefined && typeof note !== "string")) return badRequest(c, "the body must be {\"note\"?: string}");
-      return act(c, () => actions.retryRun(id, note));
+      const parsed = retryBodySchema.safeParse(await jsonBody(c, {}));
+      if (!parsed.success) return badRequest(c, 'the body must be {"note"?: string}');
+      return act(c, () => actions.retryRun(id, parsed.data.note));
     },
   };
   for (const [action, run] of Object.entries(runActions)) {
@@ -706,12 +711,9 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   ] as const) {
     app.post(`${DASHBOARD_API}/runs/:id/${action}`, async (c) => {
       if (!(await session(c))) return unauthorized(c);
-      const body = (await jsonBody(c, {})) as Partial<StopRunRequest & ContinueRunRequest & CancelRunRequest & RestartRunRequest> | null;
-      const stateSeq = body?.stateSeq;
-      if (!body || (stateSeq !== undefined && !isGate(stateSeq))) {
-        return badRequest(c, 'the body must be {"stateSeq"?: number}');
-      }
-      return act(c, () => invoke(c.req.param("id"), stateSeq));
+      const parsed = lifecycleBodySchema.safeParse(await jsonBody(c, {}));
+      if (!parsed.success) return badRequest(c, 'the body must be {"stateSeq"?: number}');
+      return act(c, () => invoke(c.req.param("id"), parsed.data.stateSeq));
     });
   }
 
@@ -722,14 +724,9 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   ] as const) {
     app.post(`${DASHBOARD_API}/runs/:id/${action}`, async (c) => {
       if (!(await session(c))) return unauthorized(c);
-      const body = (await jsonBody(c, {})) as Partial<RewindRunRequest & RerunRunRequest> | null;
-      const step = body?.step;
-      const stateSeq = body?.stateSeq;
-      const revert = body?.revert;
-      if (!body || typeof step !== "string" || (stateSeq !== undefined && !isGate(stateSeq)) || (revert !== undefined && typeof revert !== "boolean")) {
-        return badRequest(c, 'the body must be {"step": string, "stateSeq"?: number, "revert"?: boolean}');
-      }
-      return act(c, () => invoke(c.req.param("id"), step, stateSeq, revert));
+      const parsed = stepActionBodySchema.safeParse(await jsonBody(c, {}));
+      if (!parsed.success) return badRequest(c, 'the body must be {"step": string, "stateSeq"?: number, "revert"?: boolean}');
+      return act(c, () => invoke(c.req.param("id"), parsed.data.step, parsed.data.stateSeq, parsed.data.revert));
     });
   }
 

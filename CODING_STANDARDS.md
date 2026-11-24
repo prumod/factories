@@ -14,4 +14,9 @@ The target repo's agents follow that repo's own AGENTS.md and standards.
 - Every external side effect (comment, PR, push, notification) is idempotent: record it in the `effects` table or find it by its marker before you repeat it.
 - State changes go through `Engine.move` so each one lands in `run_states`.
 - Tests follow `docs/testing.md`: which suite proves which change, and what to fake. Never weaken a test to make a change pass.
+- Validate external inputs (HTTP request bodies, query parameters, webhook payloads) at the boundary with `zod` rather than ad-hoc type guards.
 - Shell scripts start with `set -euo pipefail` and pass `bash -n`.
+
+## Comments
+
+Follow [code comments](docs/reference/code-comments.md): comment only what the code cannot express, and keep each comment next to the code it describes.

@@ -1,0 +1,373 @@
+/**
+ * Operator actions on runs: the dashboard UI and Foreman/Run Thread chat call these through RunActions.
+ * Each action validates the run's state (and optional stateSeq), applies the state transition through
+ * the owning Engine, and tears down any active sandbox or posts an idempotent record when required.
+ */
+import { createHash } from "node:crypto";
+import { ACTION_STATES, type RunAction } from "@factory/api/chat";
+
+import { operatorComment, type Ticket } from "./adapters/intake.js";
+import type { Ctx, EngineCtx } from "./ctx.js";
+import { now, type Run, type RunFields, type RunState } from "./db.js";
+import { GitError, PolicyError } from "./gitops.js";
+import { getLogger } from "./log.js";
+import type { EventData } from "./templates.js";
+import { RESUMABLE_STATES, REWINDABLE_STATES, RunChangedError, STEP_STATES, STOPPABLE_STATES, type Engine } from "./engine.js";
+
+const log = getLogger("factory.engine");
+
+type Dict = Record<string, any>;
+
+/**
+ * What an operator action did: the run as it is now (the resumed run, or the new run a retry started),
+ * and, when the action had words to record, whether they were posted on the issue (false: the action
+ * took effect, the post failed). Approve records nothing on the issue.
+ */
+export interface RunActionOutcome {
+  run: Run;
+  recorded?: boolean;
+}
+
+/** An operator action the engine refuses: why, so a caller can tell a missing run from a wrong state or bad input. */
+export class RunActionError extends Error {
+  constructor(
+    readonly kind: "not_found" | "wrong_state" | "invalid" | "revert_failed",
+    message: string,
+  ) {
+    super(message);
+    this.name = "RunActionError";
+  }
+}
+
+/** The operator actions an engine offers (the dashboard and its chat call them). */
+export interface RunActions {
+  answerRun(runId: string, answer: string): Promise<RunActionOutcome>;
+  approveRun(runId: string, stateSeq: number): Promise<RunActionOutcome>;
+  requestChangesRun(runId: string, stateSeq: number, feedback: string): Promise<RunActionOutcome>;
+  retryRun(runId: string, note?: string): Promise<RunActionOutcome>;
+  stopRun(runId: string, stateSeq?: number): Promise<RunActionOutcome>;
+  continueRun(runId: string, stateSeq?: number): Promise<RunActionOutcome>;
+  cancelRun(runId: string, stateSeq?: number): Promise<RunActionOutcome>;
+  restartRun(runId: string, stateSeq?: number): Promise<RunActionOutcome>;
+  rewindRun(runId: string, step: string, stateSeq?: number, revert?: boolean): Promise<RunActionOutcome>;
+  rerunRun(runId: string, step: string, stateSeq?: number, revert?: boolean): Promise<RunActionOutcome>;
+}
+
+/** The narrow engine surface operator actions need so state transitions stay owned by Engine. */
+export interface EngineActionHost<C extends Ctx = Ctx> {
+  readonly ctx: EngineCtx<C>;
+  move(run: Run, state: string, reason: string, attempt?: number | null, fields?: RunFields): Promise<void>;
+  announce(run: Run, state: string, reason: string | null): Promise<void>;
+  startRun(t: Ticket, automation: string, afterRunId?: string): Promise<Run | null>;
+  assertTicket(t: Ticket): void;
+  newRunId(): string;
+  killCurrentSandbox(run: Run): Promise<void>;
+  comment(run: Pick<Run, "issue_ref">, key: string, body: string): Promise<void>;
+  syncOperatorAction(run: Run, action: string, text?: string): Promise<void>;
+}
+
+function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** The first characters of the SHA-256 of `text`: a key part that differs for a different text. */
+function digest(text: string): string {
+  return createHash("sha256").update(text).digest("hex").slice(0, 12);
+}
+
+/** The refusal an operator action gets when another move or Revert came first while the action ran. */
+function changedWhileActing(action: string, run: Pick<Run, "id">): RunActionError {
+  return new RunActionError("wrong_state", `cannot ${action} run ${run.id}: it changed state while the action ran`);
+}
+
+/** Whether a run is already permanently ended (CANCELLED, REJECTED, or DONE) and cannot be cancelled. */
+function isPermanentTerminal(run: Pick<Run, "state" | "pr">): boolean {
+  return run.state === "CANCELLED" || run.state === "REJECTED" || (run.state === "OPEN_PR" && !!run.pr?.done);
+}
+
+/**
+ * The operator actions of every factory's engine: each goes to the engine of the run's factory, which
+ * alone may move it. A run of no loaded factory is refused as missing.
+ */
+export function routeRunActions<C extends Ctx>(engines: readonly Engine<C>[]): RunActions {
+  // Read live: `engines` grows when a factory starts while the process runs.
+  async function engineOf(runId: string): Promise<Engine<C>> {
+    const run = engines[0] && (await engines[0].ctx.db.getRun(runId));
+    const engine = run && engines.find((e) => e.ctx.cfg.name === run.factory);
+    if (!engine) throw new RunActionError("not_found", `no run ${runId}`);
+    return engine;
+  }
+  return {
+    answerRun: async (runId, answer) => (await engineOf(runId)).answerRun(runId, answer),
+    approveRun: async (runId, stateSeq) => (await engineOf(runId)).approveRun(runId, stateSeq),
+    requestChangesRun: async (runId, stateSeq, feedback) => (await engineOf(runId)).requestChangesRun(runId, stateSeq, feedback),
+    retryRun: async (runId, note) => (await engineOf(runId)).retryRun(runId, note),
+    stopRun: async (runId, stateSeq) => (await engineOf(runId)).stopRun(runId, stateSeq),
+    continueRun: async (runId, stateSeq) => (await engineOf(runId)).continueRun(runId, stateSeq),
+    cancelRun: async (runId, stateSeq) => (await engineOf(runId)).cancelRun(runId, stateSeq),
+    restartRun: async (runId, stateSeq) => (await engineOf(runId)).restartRun(runId, stateSeq),
+    rewindRun: async (runId, step, stateSeq, revert) => (await engineOf(runId)).rewindRun(runId, step, stateSeq, revert),
+    rerunRun: async (runId, step, stateSeq, revert) => (await engineOf(runId)).rerunRun(runId, step, stateSeq, revert),
+  };
+}
+
+/** Build the operator action implementations bound to one factory Engine. */
+export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunActions {
+  const { ctx } = host;
+  const db = ctx.db;
+
+  /** One of this factory's runs: another factory's run is another engine's to act on. */
+  async function loadRun(runId: string): Promise<Run> {
+    const run = await db.getRun(runId);
+    if (!run || run.factory !== ctx.cfg.name) throw new RunActionError("not_found", `no run ${runId}`);
+    return run;
+  }
+
+  /** The run, if it is in a state `action` accepts (@factory/api/chat ACTION_STATES); otherwise a RunActionError. */
+  async function loadRunInState(runId: string, action: RunAction): Promise<Run> {
+    const states = ACTION_STATES[action];
+    const run = await loadRun(runId);
+    if (!states.includes(run.state)) {
+      throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it is in ${run.state}, not ${states.join(" or ")}`);
+    }
+    return run;
+  }
+
+  /** Like loadRunInState, for a decision on the plan the operator saw: the run must still be at the gate `stateSeq` names. */
+  async function loadGate(runId: string, action: "approve" | "request-changes", stateSeq: number): Promise<Run> {
+    const run = await loadRunInState(runId, action);
+    if (run.state_seq !== stateSeq) {
+      throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: its plan changed since you saw it (a new plan is waiting); read it again`);
+    }
+    return run;
+  }
+
+  /** `move` for an operator action: a run that another move changed first refuses the action. */
+  async function moveForOperator(run: Run, action: string, state: string, reason: string, attempt: number | null, fields: RunFields = {}): Promise<Run> {
+    try {
+      await host.move(run, state, reason, attempt, fields);
+    } catch (e) {
+      if (e instanceof RunChangedError) throw changedWhileActing(action, run);
+      throw e;
+    }
+    return loadRun(run.id);
+  }
+
+  /**
+   * The operator's text goes on the issue as the factory's own comment, the record GitHub keeps.
+   * The run has already taken the text (in its ticket) and moved on, so a failed post is logged, not
+   * raised: it is reported to the caller (false), who tells the operator.
+   */
+  async function postRecord<N extends "operator-answer" | "operator-retry">(run: Run, key: string, event: N, data: EventData[N]): Promise<boolean> {
+    try {
+      await host.comment(run, key, ctx.cfg.emit(event, run, data));
+      return true;
+    } catch (e) {
+      log.warning(`could not post ${key} on ${run.issue_ref}: ${errText(e)}`);
+      return false;
+    }
+  }
+
+  /**
+   * The run and the step an operator rewinds or reruns to: the step must be one the run reached (its history
+   * holds it), the run must be in a state REWINDABLE_STATES names (OPEN_PR not done), and stateSeq, when given,
+   * must still be the run's.
+   */
+  async function loadReachedStep(
+    runId: string,
+    step: string,
+    stateSeq: number | undefined,
+    action: "rewind" | "rerun",
+  ): Promise<{ run: Run; states: RunState[] }> {
+    const run = await loadRun(runId);
+    if (!STEP_STATES.includes(step)) {
+      throw new RunActionError("invalid", `cannot ${action} run ${runId} to ${step}: it is not a step`);
+    }
+    const done = run.state === "OPEN_PR" && !!run.pr?.done;
+    if (!REWINDABLE_STATES.includes(run.state) || done) {
+      throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it is in ${done ? "DONE" : run.state}`);
+    }
+    if (stateSeq !== undefined && run.state_seq !== stateSeq) {
+      throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it changed state since you saw it; refresh and try again`);
+    }
+    const states = await db.states(runId);
+    const reached = states.some((s) => s.state === step);
+    if (!reached) {
+      throw new RunActionError("invalid", `cannot ${action} run ${runId} to ${step}: it never reached ${step}`);
+    }
+    return { run, states };
+  }
+
+  /**
+   * The move of an operator's rewind or rerun. With `revert` and a branch, the push broker resets the factory/
+   * branch to the step's baseline, pushes, and makes the move; the pushed sha becomes head_sha. Without a branch
+   * there is nothing to reset: the sandbox stops, then the move is made. A refused target or push is reported
+   * and the run does not move.
+   */
+  async function operatorMove(run: Run, states: RunState[], action: string, step: string, revert: boolean, move: { state: string; reason: string; fields: RunFields }): Promise<Run> {
+    if (revert && run.branch) {
+      let moved: boolean;
+      try {
+        moved = await ctx.pushBroker.revert(run, { step, states, move, beforePush: () => host.killCurrentSandbox(run) });
+      } catch (e) {
+        if (e instanceof PolicyError) throw new RunActionError("invalid", e.message);
+        if (e instanceof GitError) throw new RunActionError("revert_failed", `could not reset the branch on GitHub: ${e.message}`);
+        throw e;
+      }
+      if (!moved) throw changedWhileActing(action, run);
+      await host.announce(run, move.state, move.reason);
+      return loadRun(run.id);
+    }
+    // A revert with no branch has nothing to reset, but it still stops the sandbox before the move, as before.
+    if (revert) await host.killCurrentSandbox(run);
+    const moved = await moveForOperator(run, action, move.state, move.reason, null, move.fields);
+    if (!revert) await host.killCurrentSandbox(run);
+    return moved;
+  }
+
+  return {
+    async answerRun(runId, answer) {
+      const run = await loadRunInState(runId, "answer");
+      if (answer.trim() === "") throw new RunActionError("invalid", "the answer is empty");
+      // The operator may paste a secret: what the run stores, and the key an effects row keeps, are of the redacted text.
+      const text = ctx.redactor.text(answer);
+      const key = `${run.id}:answer:${run.state_seq}:${digest(text)}`;
+      const comments = [...(run.ticket.comments ?? []), operatorComment(key, text, now())];
+      const resumed = await moveForOperator(run, "answer", "TRIAGE", "the operator answered", null, { ticket: { ...run.ticket, comments } as Dict });
+      await host.syncOperatorAction(resumed, "answer", text);
+      return { run: resumed, recorded: await postRecord(run, key, "operator-answer", { answer: text }) };
+    },
+
+    async retryRun(runId, note) {
+      const run = await loadRunInState(runId, "retry");
+      const match = (await ctx.intake.poll()).find(([, t]) => t.ref === run.issue_ref);
+      if (!match) {
+        throw new RunActionError(
+          "wrong_state",
+          `cannot retry run ${runId}: ${run.issue_ref} no longer matches the automation trigger (it must be open, carry the label and be assigned to the factory)`,
+        );
+      }
+      const [automation, polled] = match;
+      const text = note?.trim() ? ctx.redactor.text(note) : null;
+      const key = `${run.id}:retry:${digest(text ?? "")}`;
+      const ticket = text ? { ...polled, comments: [...polled.comments, operatorComment(key, text, now())] } : polled;
+      const fresh = await host.startRun(ticket, automation, run.id);
+      if (!fresh) throw new RunActionError("wrong_state", `cannot retry run ${runId}: a newer run exists for ${run.issue_ref}`);
+      await host.syncOperatorAction(run, "retry", text ?? undefined);
+      return { run: fresh, ...(text ? { recorded: await postRecord(run, key, "operator-retry", { note: text }) } : {}) };
+    },
+
+    async approveRun(runId, stateSeq) {
+      const run = await loadGate(runId, "approve", stateSeq);
+      const approved = await moveForOperator(run, "approve", "IMPLEMENT", "plan approved by the operator", 1);
+      await host.syncOperatorAction(approved, "approve");
+      return { run: approved };
+    },
+
+    async requestChangesRun(runId, stateSeq, feedback) {
+      const run = await loadGate(runId, "request-changes", stateSeq);
+      if (feedback.trim() === "") throw new RunActionError("invalid", "the feedback is empty");
+      const text = ctx.redactor.text(feedback);
+      const key = `${run.id}:request-changes:${run.state_seq}:${digest(text)}`;
+      const comments = [...(run.ticket.comments ?? []), operatorComment(key, text, now())];
+      const updated = await moveForOperator(run, "request-changes", "PLAN", "the operator asked for changes to the plan", null, { ticket: { ...run.ticket, comments } as Dict });
+      await host.syncOperatorAction(updated, "request-changes", text);
+      return { run: updated };
+    },
+
+    async stopRun(runId, stateSeq) {
+      const run = await loadRun(runId);
+      const done = run.state === "OPEN_PR" && !!run.pr?.done;
+      if (!STOPPABLE_STATES.includes(run.state) || done) {
+        throw new RunActionError("wrong_state", `cannot stop run ${runId}: it is in ${done ? "DONE" : run.state}`);
+      }
+      if (stateSeq !== undefined && run.state_seq !== stateSeq) {
+        throw new RunActionError("wrong_state", `cannot stop run ${runId}: it changed state since you saw it; refresh and try again`);
+      }
+      const stopped = await moveForOperator(run, "stop", "STOPPED", "stopped by operator", null, { resume_state: run.state });
+      await host.killCurrentSandbox(run);
+      return { run: stopped };
+    },
+
+    async continueRun(runId, stateSeq) {
+      const run = await loadRun(runId);
+      if (!RESUMABLE_STATES.includes(run.state)) {
+        throw new RunActionError("wrong_state", `cannot continue run ${runId}: it is in ${run.state}, not ${RESUMABLE_STATES.join(" or ")}`);
+      }
+      if (stateSeq !== undefined && run.state_seq !== stateSeq) {
+        throw new RunActionError("wrong_state", `cannot continue run ${runId}: it changed state since you saw it; refresh and try again`);
+      }
+      if (!run.resume_state) {
+        throw new RunActionError("wrong_state", `cannot continue run ${runId}: no resume state recorded`);
+      }
+      const resumed = await moveForOperator(run, "continue", run.resume_state, "resumed by operator", null, { resume_state: null });
+      return { run: resumed };
+    },
+
+    async cancelRun(runId, stateSeq) {
+      const run = await loadRun(runId);
+      if (isPermanentTerminal(run)) {
+        const label = run.state === "OPEN_PR" && run.pr?.done ? "DONE" : run.state;
+        throw new RunActionError("wrong_state", `cannot cancel run ${runId}: it is already ${label}`);
+      }
+      if (stateSeq !== undefined && run.state_seq !== stateSeq) {
+        throw new RunActionError("wrong_state", `cannot cancel run ${runId}: it changed state since you saw it; refresh and try again`);
+      }
+      const cancelled = await moveForOperator(run, "cancel", "CANCELLED", "cancelled by operator", null, { resume_state: null });
+      await host.killCurrentSandbox(run);
+      return { run: cancelled };
+    },
+
+    async restartRun(runId, stateSeq) {
+      const run = await loadRun(runId);
+      if (stateSeq !== undefined && run.state_seq !== stateSeq) {
+        throw new RunActionError("wrong_state", `cannot restart run ${runId}: it changed state since you saw it; refresh and try again`);
+      }
+      const ticket = run.ticket as Ticket;
+      const automation = run.automation ?? "";
+      host.assertTicket(ticket);
+      let fresh: Run | null;
+      if (isPermanentTerminal(run)) {
+        fresh = await host.startRun(ticket, automation, run.id);
+        if (!fresh) throw new RunActionError("wrong_state", `cannot restart run ${runId}: a newer run for ${ticket.ref} exists`);
+      } else {
+        fresh = await db.replaceRun(run.id, run.state_seq, "cancelled by operator (restarted)", { resume_state: null }, {
+          runId: host.newRunId(),
+          factory: ctx.cfg.name,
+          ticket,
+          version: ctx.cfg.version,
+          automation,
+        });
+        if (!fresh) throw new RunActionError("wrong_state", `cannot restart run ${runId}: it changed state while the action ran`);
+        await host.killCurrentSandbox(run);
+      }
+      try {
+        await host.move(fresh, "TRIAGE", "restarted by operator");
+      } catch (e) {
+        // The scheduler may pick up the fresh RECEIVED run on its own tick first. The run has then left RECEIVED, which is what the restart wants.
+        if (!(e instanceof RunChangedError)) throw e;
+      }
+      return { run: await loadRun(fresh.id) };
+    },
+
+    async rewindRun(runId, step, stateSeq, revert = false) {
+      const { run, states } = await loadReachedStep(runId, step, stateSeq, "rewind");
+      const rewound = await operatorMove(run, states, "rewind", step, revert, {
+        state: "STOPPED",
+        reason: `rewound to ${step} by operator`,
+        fields: { resume_state: step, fix_attempts: 0 },
+      });
+      return { run: rewound };
+    },
+
+    async rerunRun(runId, step, stateSeq, revert = false) {
+      const { run, states } = await loadReachedStep(runId, step, stateSeq, "rerun");
+      const rerun = await operatorMove(run, states, "rerun", step, revert, {
+        state: step,
+        reason: `rerun from ${step} by operator`,
+        fields: { resume_state: null, fix_attempts: 0 },
+      });
+      return { run: rerun };
+    },
+  };
+}

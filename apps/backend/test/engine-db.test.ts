@@ -85,7 +85,7 @@ function makeTicket(over: Partial<Ticket> = {}): Ticket {
 }
 
 /** The outside world: GitHub issues, Slack, OpenSandbox and the step handlers. */
-class World {
+class DbTestWorld {
   tickets = new Map<string, Ticket>();
   automation = new Map<string, string>();
   /** Posted comments by idempotency key, as GitHubIntake finds them by marker. */
@@ -182,13 +182,13 @@ class World {
 }
 
 /** One scheduler tick with intake due, then the steps it started. */
-async function cycle(eng: Engine, w: World): Promise<void> {
+async function cycle(eng: Engine, w: DbTestWorld): Promise<void> {
   eng.lastIntake = 0;
   await eng.tick();
   await w.deliver(eng);
 }
 
-async function runUntil(eng: Engine, w: World, db: PgDb, ref: string, state: string, max = 30): Promise<Run> {
+async function runUntil(eng: Engine, w: DbTestWorld, db: PgDb, ref: string, state: string, max = 30): Promise<Run> {
   for (let i = 0; i < max; i++) {
     const run = await db.runForIssue(ref);
     if (run?.state === state && !(state === "OPEN_PR" && !run.pr?.done)) return run;
@@ -204,7 +204,7 @@ async function stateNames(db: PgDb, runId: string): Promise<string[]> {
 
 describe("the GRADE step", () => {
   /** A run through IMPLEMENT that took one unaided attachment; GRADE's results are the given ones. */
-  async function unaidedRun(db: PgDb, w: World, ...grades: Array<Dict | ((step: Step) => Promise<Dict>)>) {
+  async function unaidedRun(db: PgDb, w: DbTestWorld, ...grades: Array<Dict | ((step: Step) => Promise<Dict>)>) {
     const t = w.open(makeTicket());
     w.plan("TRIAGE", { decision: "accept", summary: "ok", deliverable: "D", verification: "V" });
     w.plan("PLAN", { summary: "S", steps: ["a"], files: ["f"], risk: "low" });
@@ -221,7 +221,7 @@ describe("the GRADE step", () => {
 
   dbTest("a run with an unaided attachment goes through GRADE to OPEN_PR", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = await unaidedRun(db, w, { commit_sha: "1111", grades: [] });
     const run = await runUntil(eng, w, db, t.ref, "OPEN_PR");
@@ -230,7 +230,7 @@ describe("the GRADE step", () => {
 
   dbTest("a failed GRADE step retries only GRADE", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const fail = async (): Promise<Dict> => {
       throw new Error("no result file");
@@ -243,7 +243,7 @@ describe("the GRADE step", () => {
 
   dbTest("a GRADE step that keeps failing escalates the run", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const fail = async (): Promise<Dict> => {
       throw new Error("no result file");
@@ -387,7 +387,7 @@ describe("store", () => {
 describe("engine on Postgres", () => {
   dbTest("a run reaches every non-terminal state and opens a PR", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const ctx = w.ctx(db);
     ctx.cfg.raw.plan_approval = { required_for_risk: ["high"] };
     const eng = new Engine(ctx);
@@ -435,7 +435,7 @@ describe("engine on Postgres", () => {
 
   dbTest("triage rejects: REJECTED, the reason posted, the issue left open", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     w.plan("TRIAGE", { decision: "reject", summary: "s", reason: "out of scope" });
@@ -447,7 +447,7 @@ describe("engine on Postgres", () => {
 
   dbTest("an issue closed by a person rejects its run without commenting", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     w.plan("TRIAGE", () => new Promise<Dict>(() => undefined)); // still working when the issue closes
@@ -470,7 +470,7 @@ describe("engine on Postgres", () => {
 
   dbTest("max_concurrent_runs queues later runs in RECEIVED", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const a = w.open(makeTicket());
     const b = w.open(makeTicket());
@@ -481,7 +481,7 @@ describe("engine on Postgres", () => {
 
   dbTest("the fix loop stops at max_fix_attempts and escalates", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const ctx = w.ctx(db);
     const eng = new Engine(ctx);
     const limit = ctx.cfg.limit("max_fix_attempts");
@@ -500,7 +500,7 @@ describe("engine on Postgres", () => {
 
   dbTest("a failing step is retried max_step_retries times, then the run escalates", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const ctx = w.ctx(db);
     const eng = new Engine(ctx);
     const t = w.open(makeTicket());
@@ -517,7 +517,7 @@ describe("engine on Postgres", () => {
 
   dbTest("a state past its timeout escalates and kills the step's sandbox", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     let release!: () => void;
@@ -546,7 +546,7 @@ describe("engine on Postgres", () => {
 
   dbTest("recover after a restart: running steps are interrupted, run again uncounted, leftover sandboxes deleted", async () => {
     const { db, url } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     w.plan("TRIAGE", () => new Promise<Dict>(() => undefined)); // the old process dies mid-step
@@ -577,7 +577,7 @@ describe("engine on Postgres", () => {
 
   dbTest("recover survives a sandbox service that cannot list", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const ctx = w.ctx(db);
     ctx.sandboxes.list = async () => {
       throw new Error("OpenSandbox down");
@@ -587,7 +587,7 @@ describe("engine on Postgres", () => {
 
   dbTest("comments and notices are idempotent when a transition fails after them", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     w.plan("TRIAGE", { decision: "needs_info", summary: "?", questions: ["Q"] });
@@ -629,7 +629,7 @@ describe("engine on Postgres", () => {
 
   dbTest("a step is claimed once: a second start of the same step does not run it again", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     w.plan("TRIAGE", () => new Promise<Dict>(() => undefined));
@@ -644,7 +644,7 @@ describe("engine on Postgres", () => {
 
   dbTest("an invalid ticket stops intake before any run is created", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     w.open({ ...makeTicket(), number: 0 });
     await expect(eng.intake()).rejects.toThrow(/ticket.schema.json/);
@@ -657,7 +657,7 @@ describe("Run Threads for runs that need a person", () => {
 
   dbTest("a run that enters NEEDS_INFO or AWAIT_PLAN_APPROVAL gets a thread; runs that move on normally get none", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const ctx = w.ctx(db);
     ctx.cfg.raw.plan_approval = { required_for_risk: ["high"] };
     const eng = new Engine(ctx);
@@ -678,7 +678,7 @@ describe("Run Threads for runs that need a person", () => {
 
   dbTest("a run that never needs a person has no thread when it is done", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     w.plan("TRIAGE", { decision: "accept", summary: "ok", deliverable: "D", verification: "V" });
@@ -692,7 +692,7 @@ describe("Run Threads for runs that need a person", () => {
 
   dbTest("a run that escalates gets a thread", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     const fail = async (): Promise<Dict> => {
@@ -720,7 +720,7 @@ describe("a Run Thread that cannot be created", () => {
 
   dbTest("does not fail the move into NEEDS_INFO; a restarted engine gives the waiting run its thread", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const t = w.open(makeTicket());
     w.plan("TRIAGE", { decision: "needs_info", summary: "unclear", questions: ["Which endpoint?"] });
     const threads = breakThreads(db);
@@ -741,7 +741,7 @@ describe("a Run Thread that cannot be created", () => {
 
   dbTest("does not fail the escalation, which no scheduler sweep of open runs revisits; a restarted engine gives it its thread", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const t = w.open(makeTicket());
     const fail = async (): Promise<Dict> => {
       throw new Error("no result file");
@@ -764,7 +764,7 @@ describe("a Run Thread that cannot be created", () => {
 
   dbTest("is tried again on every tick until it works, and never twice for a run that has one", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const run = (await db.createRun("run-escalated", F, w.open(makeTicket()), "v", "issue-assigned"))!;
     await db.transition(run.id, "ESCALATED", "gave up");
@@ -787,7 +787,7 @@ describe("a Run Thread that cannot be created", () => {
 describe("Run Threads on first deploy and on a failing intake", () => {
   dbTest("an escalated run that a newer run of its issue replaced gets no thread; the replacement does", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     const old = (await db.createRun("run-old", F, t, "v", "issue-assigned"))!;
@@ -806,7 +806,7 @@ describe("Run Threads on first deploy and on a failing intake", () => {
 
   dbTest("a tick whose intake fails still gives the waiting run its thread", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const ctx = w.ctx(db);
     ctx.intake.poll = async () => {
       throw new Error("GitHub is down");
@@ -824,7 +824,7 @@ describe("Run Threads on first deploy and on a failing intake", () => {
 
 describe("operator actions: answer, approve, request changes, retry", () => {
   /** A run of a new ticket, put in `state` as the engine would leave it. */
-  async function seed(db: PgDb, w: World, state: string, over: Partial<Ticket> = {}): Promise<Run> {
+  async function seed(db: PgDb, w: DbTestWorld, state: string, over: Partial<Ticket> = {}): Promise<Run> {
     const t = w.open(makeTicket(over));
     const run = (await db.createRun(`run-${t.number}`, F, t, "v", "issue-assigned"))!;
     await db.transition(run.id, state, "seeded", null, ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"].includes(state) ? { waiting_since: new Date() } : {});
@@ -833,7 +833,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
   dbTest("answer resumes a NEEDS_INFO run with the answer on the issue, and the run goes on to triage", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     w.plan("TRIAGE", { decision: "needs_info", summary: "unclear", questions: ["Which endpoint?"] });
@@ -857,7 +857,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
   dbTest("answer posts the issue comment once, however often it is called", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const run = await seed(db, w, "NEEDS_INFO");
     await eng.answerRun(run.id, "yes");
@@ -867,7 +867,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
   dbTest("approve moves an AWAIT_PLAN_APPROVAL run to IMPLEMENT, as a /factory approve comment does", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const run = await seed(db, w, "AWAIT_PLAN_APPROVAL");
     const viaComment = await seed(db, w, "AWAIT_PLAN_APPROVAL");
@@ -886,7 +886,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
   dbTest("request changes sends an AWAIT_PLAN_APPROVAL run back to PLAN with the redacted feedback as the operator's comment on its ticket", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const run = await seed(db, w, "AWAIT_PLAN_APPROVAL");
 
@@ -904,7 +904,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
   dbTest("request changes is refused outside AWAIT_PLAN_APPROVAL, without feedback, and when repeated", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const waiting = await seed(db, w, "AWAIT_PLAN_APPROVAL");
     const asking = await seed(db, w, "NEEDS_INFO", { number: 8 });
@@ -921,7 +921,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
   dbTest("a revised plan that still needs approval returns to the gate in the same thread, with its own approval comment and the new plan", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const ctx = w.ctx(db);
     ctx.cfg.raw.plan_approval = { required_for_risk: ["high"] };
     const eng = new Engine(ctx);
@@ -951,7 +951,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
   dbTest.each(["ESCALATED", "REJECTED"])("retry starts a new run for the issue of a %s run, as unassigning and reassigning does", async (state) => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const old = await seed(db, w, state);
 
@@ -971,7 +971,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
   dbTest("retry with a note posts it on the issue, where the new run's agents read it", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const old = await seed(db, w, "ESCALATED");
 
@@ -985,7 +985,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
   dbTest("each action goes to the engine of the run's factory; an engine refuses another factory's run as missing", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const ours = new Engine(w.ctx(db));
     const otherCtx = w.ctx(db);
     otherCtx.cfg = Object.assign(Object.create(Object.getPrototypeOf(otherCtx.cfg)), otherCtx.cfg, { raw: { ...otherCtx.cfg.raw, name: "other-factory" } });
@@ -1003,7 +1003,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
   dbTest("the operator's answer and note are redacted before the run stores them, as before they are posted", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const waiting = await seed(db, w, "NEEDS_INFO");
     const escalated = await seed(db, w, "ESCALATED", { number: 8 });
@@ -1022,7 +1022,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
   dbTest("the outcome says whether the operator's words were recorded on the issue; a failed post does not undo the action", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const ctx = w.ctx(db);
     const eng = new Engine(ctx);
     const first = await seed(db, w, "NEEDS_INFO");
@@ -1047,7 +1047,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     for (const tick of ["ESCALATED", "TRIAGE"]) {
       dbTest(`answer, when the tick moved the run to ${tick} after the state was read`, async () => {
         const { db } = await freshDb();
-        const w = new World();
+        const w = new DbTestWorld();
         const eng = new Engine(w.ctx(db));
         const run = await seed(db, w, "NEEDS_INFO");
         interleaveAfterRead(db, (id) => db.transition(id, tick, "the tick"));
@@ -1061,7 +1061,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
     dbTest("approve, when the tick rejected the run after the state was read", async () => {
       const { db } = await freshDb();
-      const w = new World();
+      const w = new DbTestWorld();
       const eng = new Engine(w.ctx(db));
       const run = await seed(db, w, "AWAIT_PLAN_APPROVAL");
       interleaveAfterRead(db, (id) => db.transition(id, "REJECTED", "issue closed by a person"));
@@ -1073,7 +1073,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
     dbTest("retry, when intake started a run for the reassigned issue just before: one new run, not two", async () => {
       const { db } = await freshDb();
-      const w = new World();
+      const w = new DbTestWorld();
       const eng = new Engine(w.ctx(db));
       const old = await seed(db, w, "ESCALATED");
       const create = db.createRun.bind(db);
@@ -1093,7 +1093,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
     dbTest("a move by an engine that read the run before another move is refused", async () => {
       const { db } = await freshDb();
-      const w = new World();
+      const w = new DbTestWorld();
       const eng = new Engine(w.ctx(db));
       const stale = await seed(db, w, "NEEDS_INFO");
       await db.transition(stale.id, "ESCALATED", "timed out");
@@ -1106,7 +1106,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     for (const action of ["stop", "cancel", "restart", "rewind", "rerun"] as const) {
       dbTest(`${action}, when the tick moved the run after the state was read, refuses before it tears down the active sandbox`, async () => {
         const { db } = await freshDb();
-        const w = new World();
+        const w = new DbTestWorld();
         const eng = new Engine(w.ctx(db));
         const { run, active } = await runInImplement(db, `run-race-${action}`);
         interleaveAfterRead(db, (id) => db.transition(id, "IMPLEMENT", "the tick"));
@@ -1131,7 +1131,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     for (const lagging of [false, true]) {
       dbTest(`answer (GitHub ${lagging ? "does not list" : "lists"} the posted comment yet)`, async () => {
         const { db } = await freshDb();
-        const w = new World();
+        const w = new DbTestWorld();
         w.lagging = lagging;
         const eng = new Engine(w.ctx(db));
         const run = await seed(db, w, "NEEDS_INFO");
@@ -1147,7 +1147,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
       dbTest(`retry note (GitHub ${lagging ? "does not list" : "lists"} the posted comment yet)`, async () => {
         const { db } = await freshDb();
-        const w = new World();
+        const w = new DbTestWorld();
         w.lagging = lagging;
         const eng = new Engine(w.ctx(db));
         const old = await seed(db, w, "ESCALATED");
@@ -1164,7 +1164,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
     dbTest("the operator's comment on the issue does not resume a run that waits again", async () => {
       const { db } = await freshDb();
-      const w = new World();
+      const w = new DbTestWorld();
       const eng = new Engine(w.ctx(db));
       const t = w.open(makeTicket());
       w.plan("TRIAGE", { decision: "needs_info", summary: "unclear", questions: ["Which endpoint?"] });
@@ -1181,7 +1181,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
   dbTest("a different answer after a failed answer is posted, not skipped by the first one's key", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const run = await seed(db, w, "NEEDS_INFO");
     const transition = db.transition.bind(db);
@@ -1203,7 +1203,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
   describe("retry has the effect of unassigning and assigning again: an issue that no longer matches the trigger is refused", () => {
     dbTest("the label or the assignee was removed", async () => {
       const { db } = await freshDb();
-      const w = new World();
+      const w = new DbTestWorld();
       const eng = new Engine(w.ctx(db));
       const old = await seed(db, w, "ESCALATED");
       w.automation.delete(old.issue_ref); // intake's poll no longer lists the issue
@@ -1216,7 +1216,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
     dbTest("a retry starts the run for the automation that matches now", async () => {
       const { db } = await freshDb();
-      const w = new World();
+      const w = new DbTestWorld();
       const eng = new Engine(w.ctx(db));
       const old = await seed(db, w, "ESCALATED");
       w.automation.set(old.issue_ref, "other-automation");
@@ -1236,7 +1236,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
       for (const state of states.filter((s) => !allowed.includes(s))) {
         dbTest(`${action} in ${state}`, async () => {
           const { db } = await freshDb();
-          const w = new World();
+          const w = new DbTestWorld();
           const eng = new Engine(w.ctx(db));
           const run = await seed(db, w, state);
           await expect(call(eng, run.id)).rejects.toMatchObject({
@@ -1253,13 +1253,13 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
     dbTest("an unknown run", async () => {
       const { db } = await freshDb();
-      const eng = new Engine(new World().ctx(db));
+      const eng = new Engine(new DbTestWorld().ctx(db));
       for (const [, , call] of actions) await expect(call(eng, "run-nope")).rejects.toMatchObject({ kind: "not_found", message: "no run run-nope" });
     });
 
     dbTest("a blank answer", async () => {
       const { db } = await freshDb();
-      const w = new World();
+      const w = new DbTestWorld();
       const eng = new Engine(w.ctx(db));
       const run = await seed(db, w, "NEEDS_INFO");
       await expect(eng.answerRun(run.id, "  \n")).rejects.toMatchObject({ kind: "invalid" });
@@ -1268,7 +1268,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
     dbTest("a retry of a run that a newer run replaced, and of a run whose issue is closed", async () => {
       const { db } = await freshDb();
-      const w = new World();
+      const w = new DbTestWorld();
       const eng = new Engine(w.ctx(db));
       const old = await seed(db, w, "ESCALATED");
       await eng.retryRun(old.id);
@@ -1323,7 +1323,7 @@ describe("a gate decision names the plan it decides", () => {
   const planOf = (summary: string, risk = "high") => ({ summary, steps: ["a"], files: ["f"], risk });
   /** A world whose factory asks for approval of high-risk plans. */
   function approving(db: PgDb) {
-    const w = new World();
+    const w = new DbTestWorld();
     const ctx = w.ctx(db);
     ctx.cfg.raw.plan_approval = { required_for_risk: ["high"] };
     return { w, ctx, eng: new Engine(ctx) };
@@ -1464,7 +1464,7 @@ describe("Stop and Continue lifecycle controls", () => {
     "AWAIT_PLAN_APPROVAL",
   ])("stopRun pauses a %s run in STOPPED, records resume_state, tears down any active sandbox, interrupts active steps, and makes zero Code host mutations", async (state) => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     const created = (await db.createRun(`run-stop-${state.toLowerCase()}`, F, t, "v", "issue-assigned"))!;
@@ -1501,7 +1501,7 @@ describe("Stop and Continue lifecycle controls", () => {
 
   dbTest("STOPPED runs are skipped by scheduler ticks, timeout checks, and intake wait/closed checks", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     const created = (await db.createRun("run-stopped-skip", F, t, "v", "issue-assigned"))!;
@@ -1526,7 +1526,7 @@ describe("Stop and Continue lifecycle controls", () => {
 
   dbTest("continueRun resumes a STOPPED run to its resume_state, clears resume_state, makes zero Code host mutations, and next tick drives the step", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     const created = (await db.createRun("run-continue-stopped", F, t, "v", "issue-assigned"))!;
@@ -1547,7 +1547,7 @@ describe("Stop and Continue lifecycle controls", () => {
 
   dbTest("escalate records resume_state and continueRun resumes an ESCALATED run without Code host mutations", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     const created = (await db.createRun("run-continue-escalated", F, t, "v", "issue-assigned"))!;
@@ -1568,7 +1568,7 @@ describe("Stop and Continue lifecycle controls", () => {
 
   dbTest("stopRun and continueRun reject disallowed states, missing runs, and stale or concurrent state_seq conflicts", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
 
     // Missing run -> not_found
@@ -1629,7 +1629,7 @@ describe("Cancel and Restart lifecycle controls", () => {
   ])("cancelRun permanently cancels a %s run, tears down any active sandbox, interrupts steps, excludes it from openRuns, blocks continueRun, and makes zero Code host mutations", async (state) => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     const created = (await db.createRun(`run-cancel-${state.toLowerCase()}`, F, t, "v", "issue-assigned"))!;
@@ -1675,7 +1675,7 @@ describe("Cancel and Restart lifecycle controls", () => {
   dbTest("cancelRun rejects terminal runs (CANCELLED, REJECTED, DONE), missing runs, and stale or concurrent state_seq conflicts", async () => {
     // result verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
 
     await expect(eng.cancelRun("no-such-run")).rejects.toMatchObject({ kind: "not_found" });
@@ -1707,7 +1707,7 @@ describe("Cancel and Restart lifecycle controls", () => {
   dbTest("restartRun on a non-terminal run cancels it (tearing down sandbox and interrupting step), starts a new TRIAGE run from stored ticket without trigger/PR checks, and makes zero Code host mutations", async () => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     const created = (await db.createRun("run-restart-active", F, t, "v", "issue-assigned"))!;
@@ -1740,7 +1740,7 @@ describe("Cancel and Restart lifecycle controls", () => {
   ] as const)("restartRun on a terminal %s run leaves it unchanged and creates a new TRIAGE run from stored ticket with zero Code host mutations", async (label, state, pr) => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     const created = (await db.createRun(`run-restart-term-${label.toLowerCase()}`, F, t, "v", "issue-assigned"))!;
@@ -1760,7 +1760,7 @@ describe("Cancel and Restart lifecycle controls", () => {
   dbTest("restartRun rejects missing runs and stale state_seq conflicts", async () => {
     // result verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
 
     await expect(eng.restartRun("no-such-run")).rejects.toMatchObject({ kind: "not_found" });
@@ -1776,7 +1776,7 @@ describe("Cancel and Restart lifecycle controls", () => {
   dbTest("restartRun, when the scheduler moved the fresh run to TRIAGE right after the replacement committed, still resolves with the fresh run in TRIAGE", async () => {
     // result verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     const r = (await db.createRun("run-restart-scheduler-race", F, t, "v", "issue-assigned"))!;
@@ -1808,7 +1808,7 @@ describe("Cancel and Restart lifecycle controls", () => {
   ] as const)("restartRun on a terminal %s run, twice from the same state_seq: the second is refused and inserts no run", async (label, state, pr) => {
     // result verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     const created = (await db.createRun(`run-restart-twice-${label.toLowerCase()}`, F, t, "v", "issue-assigned"))!;
@@ -1824,7 +1824,7 @@ describe("Cancel and Restart lifecycle controls", () => {
   dbTest("restartRun on a terminal run, two restarts at once from the same state_seq: exactly one new run", async () => {
     // result verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     const created = (await db.createRun("run-restart-concurrent", F, t, "v", "issue-assigned"))!;
@@ -1840,7 +1840,7 @@ describe("Cancel and Restart lifecycle controls", () => {
 
   dbTest("restartRun whose replacement cannot start leaves the old run open: nothing is cancelled, its sandbox kept, no new run", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     const r = (await db.createRun("run-restart-bad-ticket", F, t, "v", "issue-assigned"))!;
@@ -1882,7 +1882,7 @@ describe("Rewind and Rerun step controls", () => {
   dbTest("rewindRun moves an IMPLEMENT run to STOPPED with resume_state set to the target step, tears down its sandbox, interrupts its active step, keeps history and Transcripts, and makes zero Code host mutations", async () => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const { run: before, plan, active } = await runInImplement(db, "run-rewind-implement");
     const historyBefore = await stateNames(db, before.id);
@@ -1905,7 +1905,7 @@ describe("Rewind and Rerun step controls", () => {
   dbTest("rerunRun moves an IMPLEMENT run straight to the target step with no resume_state, tears down its sandbox, keeps history and Transcripts, and the next tick runs a fresh step", async () => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const { run: before, plan, active } = await runInImplement(db, "run-rerun-implement");
     const historyBefore = await stateNames(db, before.id);
@@ -1934,7 +1934,7 @@ describe("Rewind and Rerun step controls", () => {
   ] as const)("%s on an OPEN_PR run moves it to %s and leaves its PR untouched", async (action, state, resume) => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const pr = { done: false, url: "https://example.test/pull/7", number: 7 };
     const created = (await db.createRun(`run-${action}-open-pr`, F, makeTicket(), "v", "issue-assigned"))!;
@@ -1961,7 +1961,7 @@ describe("Rewind and Rerun step controls", () => {
   ] as const)("%s on an %s run moves it to %s, and the Run's history is kept", async (action, source, state, resume) => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const created = (await db.createRun(`run-${action}-${source.toLowerCase()}`, F, makeTicket(), "v", "issue-assigned"))!;
     await db.transition(created.id, "TRIAGE", "triage accepted");
@@ -1983,7 +1983,7 @@ describe("Rewind and Rerun step controls", () => {
   dbTest.each(["rewindRun", "rerunRun"] as const)("%s starts the fix loop over: fix_attempts goes to 0 and feedback stays, so the next IMPLEMENT failure is fix attempt 1, not an escalation", async (action) => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const limit = w.ctx(db).cfg.limit("max_fix_attempts");
     const created = (await db.createRun(`run-${action}-fix-loop`, F, makeTicket(), "v", "issue-assigned"))!;
@@ -2007,7 +2007,7 @@ describe("Rewind and Rerun step controls", () => {
   dbTest.each(["rewindRun", "rerunRun"] as const)("%s refuses a step the run never reached, and a name that is not a step, and changes nothing", async (action) => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const created = (await db.createRun(`run-${action}-unreached`, F, makeTicket(), "v", "issue-assigned"))!;
     await db.transition(created.id, "TRIAGE", "triage accepted");
@@ -2026,7 +2026,7 @@ describe("Rewind and Rerun step controls", () => {
   dbTest.each(["rewindRun", "rerunRun"] as const)("%s refuses a REJECTED run and a DONE run, and changes nothing", async (action) => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
 
     const rejected = (await db.createRun(`run-${action}-rejected`, F, makeTicket(), "v", "issue-assigned"))!;
@@ -2049,7 +2049,7 @@ describe("Rewind and Rerun step controls", () => {
   dbTest.each(["rewindRun", "rerunRun"] as const)("%s answers not_found for a missing run and wrong_state for a stale state_seq, and changes nothing", async (action) => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     await expect(eng[action]("no-such-run", "PLAN")).rejects.toMatchObject({ kind: "not_found" });
 
@@ -2068,7 +2068,7 @@ describe("Rewind and Rerun step controls", () => {
   dbTest.each(["rewindRun", "rerunRun"] as const)("two concurrent %s calls with the same state_seq: exactly one wins", async (action) => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const created = (await db.createRun(`run-${action}-race`, F, makeTicket(), "v", "issue-assigned"))!;
     await db.transition(created.id, "TRIAGE", "triage accepted");
@@ -2142,7 +2142,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
   dbTest.each(["rewindRun", "rerunRun"] as const)("%s with revert: false or omitted leaves the remote factory/ branch untouched", async (action) => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const { run, remote, branch, commit2 } = await runWithTwoCommits(db, `run-${action}-no-revert`);
     const eng = new Engine(w.ctx(db, { gitRemote: () => remote, dataDir: tmp("factory-revert-") }));
 
@@ -2159,7 +2159,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
   dbTest.each(["rewindRun", "rerunRun"] as const)("%s with revert: true resets and force-pushes the factory/ branch to the target step baseline (and base_sha for early steps), even with an open PR", async (action) => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const pr = { done: false, url: "https://example.test/pull/42", number: 42 };
     const { run, remote, base, branch, commit1, commit2 } = await runWithTwoCommits(db, `run-${action}-revert-pr`, { pr });
     const eng = new Engine(w.ctx(db, { gitRemote: () => remote, dataDir: tmp("factory-revert-") }));
@@ -2183,7 +2183,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
   dbTest.each(["rewindRun", "rerunRun"] as const)("%s with revert: true on a run with no branch succeeds cleanly without mutating external state", async (action) => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const created = (await db.createRun(`run-${action}-no-branch`, F, makeTicket(), "v", "issue-assigned"))!;
     await db.transition(created.id, "TRIAGE", "picked");
@@ -2203,7 +2203,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
   dbTest.each(["rewindRun", "rerunRun"] as const)("%s with revert: true enforces the factory/ branch prefix and leaves remote and run state untouched on refusal", async (action) => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const { run, remote, commit2 } = await runWithTwoCommits(db, `run-${action}-bad-prefix`, { branch: "feature/not-factory" });
     const eng = new Engine(w.ctx(db, { gitRemote: () => remote, dataDir: tmp("factory-revert-") }));
 
@@ -2219,7 +2219,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
   dbTest("a revert push is recorded under its claim's token, not as a push of the sha, and a later action pushes again", async () => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const { run, remote, branch, commit1, commit2 } = await runWithTwoCommits(db, "run-revert-record");
     const eng = new Engine(w.ctx(db, { gitRemote: () => remote, dataDir: tmp("factory-revert-") }));
     const firstSeq = run.state_seq;
@@ -2241,7 +2241,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
   dbTest.each(["rewindRun", "rerunRun"] as const)("%s with revert: true answers revert_failed when the remote refuses the push, and the run and its effects stay unchanged", async (action) => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const { run, remote, branch, commit2 } = await runWithTwoCommits(db, `run-${action}-push-refused`);
     // A pre-receive hook refuses every push to the bare remote, as a protected branch does on GitHub.
     writeFileSync(join(remote, "hooks", "pre-receive"), "#!/bin/sh\necho refused by the test remote >&2\nexit 1\n");
@@ -2263,7 +2263,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
   dbTest.each(["rewindRun", "rerunRun"] as const)("%s with a revert pending at this state_seq is refused without pushing, and recovery completes that move", async (action) => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const { run, remote, branch, commit1, commit2 } = await runWithTwoCommits(db, `run-${action}-repeat-revert`);
     const dataDir = tmp("factory-revert-");
     const move =
@@ -2294,7 +2294,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
   dbTest("two reverts at the same state_seq: one wins, and the loser is refused without pushing", async () => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const { run, remote, branch, base, commit1 } = await runWithTwoCommits(db, "run-revert-race");
     const eng = new Engine(w.ctx(db, { gitRemote: () => remote, dataDir: tmp("factory-revert-") }));
 
@@ -2320,7 +2320,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
   dbTest("a crash after the revert push and before its finish: tick pushes the pinned sha, records the effect and clears the claim, even if the run's base sha has since changed", async () => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const { run, remote, seed, branch, base, commit1 } = await runWithTwoCommits(db, "run-revert-crash");
     const dataDir = tmp("factory-revert-");
     // The durable state a crash leaves: the claim pins a rewind to PLAN (the run's base), and its push landed.
@@ -2354,7 +2354,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
   dbTest("advance leaves a run with a pending revert alone until tick's recovery finishes its move", async () => {
     // state verification
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const { run, remote, branch, commit1, commit2 } = await runWithTwoCommits(db, "run-revert-pending-advance");
     const dataDir = tmp("factory-revert-");
     const pending: RevertPending = {
@@ -2414,7 +2414,7 @@ describe("the sandbox sweep and the guarded step writes", () => {
     ["moved on to a new state_seq in the same state", (db: PgDb, id: string) => db.transition(id, "TRIAGE", "rewound")],
   ])("the sweep reaps the sandbox of a step whose run %s, and interrupts that step", async (_label, move) => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const { run, step } = await runningStep(db, "run-orphan", "sb-orphan");
     w.sandboxes = [{ id: "sb-orphan", metadata: sandboxMeta(run, step) }];
@@ -2430,7 +2430,7 @@ describe("the sandbox sweep and the guarded step writes", () => {
 
   dbTest("the sweep reaps the sandbox of a run that no longer exists", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     w.sandboxes = [{ id: "sb-gone", metadata: { factory: F, "factory-run": "run-gone", "factory-step": "run-gone-s2-t1" } }];
     await eng.sweepSandboxes();
@@ -2439,7 +2439,7 @@ describe("the sandbox sweep and the guarded step writes", () => {
 
   dbTest("the sweep leaves a live sandbox alone, and never touches another factory's or an unlabelled one", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const { run, step } = await runningStep(db, "run-live", "sb-live");
     w.sandboxes = [
@@ -2456,7 +2456,7 @@ describe("the sandbox sweep and the guarded step writes", () => {
 
   dbTest("the sweep leaves the sandbox of a step that is still registering it, then reaps it only once the run moved on", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     // AgentSandbox.enter has created the sandbox; the step has not recorded its id yet (the creation window).
     const { run, step } = await runningStep(db, "run-registering", null);
@@ -2476,7 +2476,7 @@ describe("the sandbox sweep and the guarded step writes", () => {
 
   dbTest("a stray sandbox that names a running step does not end that step", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const { run, step } = await runningStep(db, "run-stray", "sb-main");
     w.sandboxes = [
@@ -2492,7 +2492,7 @@ describe("the sandbox sweep and the guarded step writes", () => {
 
   dbTest("a delete that fails silently during Stop leaves the sandbox listed, and the next sweep deletes it", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const { run, step } = await runningStep(db, "run-silent", "sb-silent");
     w.sandboxes = [{ id: "sb-silent", metadata: sandboxMeta(run, step) }];
@@ -2511,7 +2511,7 @@ describe("the sandbox sweep and the guarded step writes", () => {
 
   dbTest("a tick sweeps once per interval, and a failing sandbox list never breaks a tick", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const orphan = (id: string) => ({ id, metadata: { factory: F, "factory-run": "run-gone", "factory-step": "step-gone" } });
 
@@ -2539,7 +2539,7 @@ describe("the sandbox sweep and the guarded step writes", () => {
 
   dbTest("a tick that read the run before Stop creates no step and no sandbox", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const created = (await db.createRun("run-stale-tick", F, makeTicket(), "v", "issue-assigned"))!;
     await db.transition(created.id, "TRIAGE", "picked from the queue");
@@ -2578,7 +2578,7 @@ describe("the sandbox sweep and the guarded step writes", () => {
 
   dbTest("killCurrentSandbox does not overwrite a step that succeeded after it was read as running", async () => {
     const { db } = await freshDb();
-    const w = new World();
+    const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const { run, step } = await runningStep(db, "run-kill-race", "sb-kill");
     const readWhileRunning = (await db.getStep(step.id))!; // what killCurrentSandbox reads
@@ -2596,7 +2596,7 @@ describe("the sandbox sweep and the guarded step writes", () => {
 
     dbTest("a handler that succeeds after its step was interrupted does not turn the step succeeded", async () => {
       const { db } = await freshDb();
-      const w = new World();
+      const w = new DbTestWorld();
       const { step } = await runningStep(db, "run-exec-late-ok", null);
       vi.spyOn(HANDLERS, "TRIAGE").mockImplementation(async () => {
         await db.interruptStep(step.id, "stopped by operator"); // Stop lands while the handler works
@@ -2610,7 +2610,7 @@ describe("the sandbox sweep and the guarded step writes", () => {
 
     dbTest("a handler that fails after its step was interrupted does not turn the step failed", async () => {
       const { db } = await freshDb();
-      const w = new World();
+      const w = new DbTestWorld();
       const { step } = await runningStep(db, "run-exec-late-fail", null);
       vi.spyOn(HANDLERS, "TRIAGE").mockImplementation(async () => {
         await db.interruptStep(step.id, "stopped by operator");
@@ -2624,7 +2624,7 @@ describe("the sandbox sweep and the guarded step writes", () => {
 
     dbTest("a step whose run moved on before its handler starts does no work and is interrupted", async () => {
       const { db } = await freshDb();
-      const w = new World();
+      const w = new DbTestWorld();
       const { run, step } = await runningStep(db, "run-exec-moved", null);
       const handler = vi.spyOn(HANDLERS, "TRIAGE");
       await db.transition(run.id, "STOPPED", "stopped by operator", null, { resume_state: "TRIAGE" });
