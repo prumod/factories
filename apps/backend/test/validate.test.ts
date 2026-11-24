@@ -146,16 +146,36 @@ const EXTRA_INVALID: Case[] = [
   { name: "missing redaction policy", mutate: (d) => rmSync(join(d, "policies/redaction.yaml")), stderr: "missing (the redaction policy)" },
   { name: "policy is not YAML", mutate: (d) => write(join(d, "policies/egress.yaml"), "allow: [unclosed\n"), stderr: "not valid YAML" },
   {
-    name: "a file that registers an unknown event",
-    mutate: (d) => write(join(d, "messages/surprise.tsx"), 'export default (on) => on("surprise", () => "x");\n'),
-    stderr: 'INVALID messages/surprise.tsx: unknown event "surprise"',
+    name: "a legacy messages/ directory with a template that registers an unknown event",
+    mutate: (d) => {
+      mkdirSync(join(d, "messages"), { recursive: true });
+      write(join(d, "messages/surprise.tsx"), 'export default (on) => on("surprise", () => "x");\n');
+    },
+    stderr: "legacy directory 'messages/' is not supported in v1alpha2",
   },
-  { name: "a Markdown message file", mutate: (d) => write(join(d, "messages/escalated.md"), "Stopped\n"), stderr: "escalated.md: not a template" },
-  { name: "a prompt that does not compile", mutate: (d) => write(join(d, "prompts/plan.tsx"), "export default () => <p>\n"), stderr: "INVALID prompts/plan.tsx" },
   {
-    name: "a template without a default export",
-    mutate: (d) => write(join(d, "messages/escalated.tsx"), "export const x = 1;\n"),
-    stderr: "escalated.tsx: has no default export function",
+    name: "a legacy messages/ directory with a Markdown file",
+    mutate: (d) => {
+      mkdirSync(join(d, "messages"), { recursive: true });
+      write(join(d, "messages/escalated.md"), "Stopped\n");
+    },
+    stderr: "legacy directory 'messages/' is not supported in v1alpha2",
+  },
+  {
+    name: "a legacy prompts/ directory with a template that does not compile",
+    mutate: (d) => {
+      mkdirSync(join(d, "prompts"), { recursive: true });
+      write(join(d, "prompts/plan.tsx"), "export default () => <p>\n");
+    },
+    stderr: "legacy directory 'prompts/' is not supported in v1alpha2",
+  },
+  {
+    name: "a legacy messages/ directory with a template without a default export",
+    mutate: (d) => {
+      mkdirSync(join(d, "messages"), { recursive: true });
+      write(join(d, "messages/escalated.tsx"), "export const x = 1;\n");
+    },
+    stderr: "legacy directory 'messages/' is not supported in v1alpha2",
   },
 ];
 

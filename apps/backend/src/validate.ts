@@ -229,6 +229,12 @@ export class Checker {
     if (isDir(join(this.root, "agents"))) {
       this.err(join(this.root, "agents"), "legacy directory 'agents/' is not supported in v1alpha2; migrate to 'workers/<name>/worker.md'");
     }
+    // v1alpha2 templates are core-owned (core-templates.tsx); a definition's own messages/ or prompts/ are legacy.
+    for (const key of ["messages", "prompts"] as const) {
+      if (isDir(join(this.root, key))) {
+        this.err(join(this.root, key), `legacy directory '${key}/' is not supported in v1alpha2; templates come from the core`);
+      }
+    }
     for (const key of UNSUPPORTED_KEYS) {
       if (isDir(join(this.root, key))) {
         this.err(join(this.root, key), `unsupported directory '${key}/' is out of scope for v1alpha2`);
