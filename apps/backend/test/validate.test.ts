@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
 import { main } from "../src/validate.js";
-import { AUTOMATION, DEF, copyDefinition, edit, read, tmpPath, validate, write } from "./helpers.js";
+import { AUTOMATION, DEF, SHIPPED_DEF, copyDefinition, edit, read, tmpPath, validate, write } from "./helpers.js";
 
 /** Each invalid-definition case: a name, the mutation, and what stderr must show. */
 interface Case {
@@ -12,13 +12,13 @@ interface Case {
   stderr?: string;
 }
 
-const SPEC_AGENT =
-  "---\ndescription: Writes the implementation plan for the scoped deliverable.\nagentType: SPEC\n---\n# Spec\n";
+const SPEC_WORKER =
+  "---\ndescription: Writes the implementation plan for the scoped deliverable.\nworkerRole: SPEC\n---\n# Spec\n";
 
 const INVALID: Case[] = [
   {
     name: "test_malformed_factory_yaml_fails",
-    mutate: (d) => write(join(d, "factory.yaml"), "schemaVersion: v1alpha1\nrepositories: [unclosed\n"),
+    mutate: (d) => write(join(d, "factory.yaml"), "schemaVersion: v1alpha2\nrepositories: [unclosed\n"),
   },
   {
     name: "test_schema_failing_factory_yaml_fails",
@@ -27,20 +27,27 @@ const INVALID: Case[] = [
   },
   {
     name: "test_wrong_schema_version_fails",
-    mutate: (d) => edit(join(d, "factory.yaml"), "schemaVersion: v1alpha1", "schemaVersion: v2"),
+    mutate: (d) => edit(join(d, "factory.yaml"), "schemaVersion: v1alpha2", "schemaVersion: v2"),
   },
   {
-    name: "test_two_foremen_fail",
-    mutate: (d) => cpSync(join(d, "agents/foreman"), join(d, "agents/foreman-two"), { recursive: true }),
-    stderr: "FOREMAN",
+    name: "test_two_stages_with_one_id_fail",
+    mutate: (d) =>
+      edit(
+        join(d, "factory.yaml"),
+        "    - id: verify\n",
+        "    - id: implement\n      worker: implementer\n      routes:\n        - to: verify\n          when: the change is committed\n    - id: verify\n",
+      ),
+    stderr: "duplicate stage id 'implement'",
   },
   {
-    name: "test_unknown_agent_type_fails",
-    mutate: (d) => edit(join(d, "agents/foreman/agent.md"), "agentType: FOREMAN", "agentType: PLANNER"),
+    name: "test_unknown_worker_role_fails",
+    mutate: (d) => edit(join(d, "workers/foreman/worker.md"), "workerRole: FOREMAN", "workerRole: PLANNER"),
+    stderr: "workerRole",
   },
   {
-    name: "test_agent_without_front_matter_fails",
-    mutate: (d) => write(join(d, "agents/implementer/agent.md"), "# Implementer\nNo front matter.\n"),
+    name: "test_worker_without_front_matter_fails",
+    mutate: (d) => write(join(d, "workers/implementer/worker.md"), "# Implementer\nNo front matter.\n"),
+    stderr: "missing YAML front matter",
   },
   {
     name: "test_missing_runner_fails",
@@ -53,7 +60,7 @@ const INVALID: Case[] = [
   },
   {
     name: "test_automation_with_unknown_event_fails",
-    mutate: (d) => edit(join(d, AUTOMATION), "event: issue_assigned", "event: issue_labeled"),
+    mutate: (d) => edit(join(d, AUTOMATION), "event: issue_assigned", "event: issue_closed"),
   },
   {
     name: "test_automation_repo_outside_repositories_fails",
@@ -69,12 +76,12 @@ const INVALID: Case[] = [
     mutate: (d) => edit(join(d, "skills/triage/SKILL.md"), "name: triage", "name: other"),
   },
   {
-    name: "test_automation_without_assignees_fails",
+    name: "test_automation_without_repos_fails",
     mutate: (d) => {
       const f = join(d, AUTOMATION);
-      write(f, read(f).split(/(?<=\n)/).filter((l) => !l.includes("assignees:")).join(""));
+      write(f, read(f).split(/(?<=\n)/).filter((l) => !l.includes("repos:")).join(""));
     },
-    stderr: "assignees",
+    stderr: "repos",
   },
   {
     name: "test_missing_step_skill_fails",
@@ -89,31 +96,26 @@ const EXTRA_INVALID: Case[] = [
   { name: "missing factory.yaml", mutate: (d) => rmSync(join(d, "factory.yaml")), stderr: "factory.yaml: missing" },
   { name: "factory.yaml is a list", mutate: (d) => write(join(d, "factory.yaml"), "- a\n- b\n") },
   { name: "no runners", mutate: (d) => rmSync(join(d, "runners"), { recursive: true }), stderr: "no runners/<name>.yaml found" },
-  { name: "no agents", mutate: (d) => rmSync(join(d, "agents"), { recursive: true }), stderr: "no agents/<name>/agent.md found" },
-  { name: "no foreman", mutate: (d) => rmSync(join(d, "agents/foreman"), { recursive: true }), stderr: "exactly one agent with agentType FOREMAN" },
+  { name: "no workers", mutate: (d) => rmSync(join(d, "workers"), { recursive: true }), stderr: "no workers/<name>/worker.md found" },
+  { name: "no foreman", mutate: (d) => rmSync(join(d, "workers/foreman"), { recursive: true }), stderr: "unknown worker 'foreman'" },
   {
-    name: "two SPEC agents",
-    mutate: (d) => {
-      for (const n of ["spec", "spec-two"]) {
-        mkdirSync(join(d, "agents", n));
-        write(join(d, "agents", n, "agent.md"), SPEC_AGENT);
-      }
-    },
-    stderr: "at most one agent with agentType SPEC",
+    name: "a stage file names an unknown worker",
+    mutate: (d) => write(join(d, "stages/triage.md"), "---\nworker: ghost\n---\n# Triage\nScope the issue.\n"),
+    stderr: "worker 'ghost' has no workers/ghost/worker.md",
   },
   {
-    name: "agent runner has no runner file",
-    mutate: (d) => edit(join(d, "agents/foreman/agent.md"), "agentType: FOREMAN", "agentType: FOREMAN\nrunner: nowhere"),
+    name: "worker runner has no runner file",
+    mutate: (d) => edit(join(d, "workers/foreman/worker.md"), "workerRole: FOREMAN", "workerRole: FOREMAN\nrunner: nowhere"),
     stderr: "runner 'nowhere' has no runners/nowhere.yaml",
   },
   {
-    name: "agent front matter is not YAML",
-    mutate: (d) => write(join(d, "agents/foreman/agent.md"), "---\nagentType: [unclosed\n---\nbody\n"),
+    name: "worker front matter is not YAML",
+    mutate: (d) => write(join(d, "workers/foreman/worker.md"), "---\nworkerRole: [unclosed\n---\nbody\n"),
     stderr: "front matter is not valid YAML",
   },
   {
-    name: "agent body is empty after front matter",
-    mutate: (d) => write(join(d, "agents/foreman/agent.md"), "---\nagentType: FOREMAN\ndescription: A foreman that triages every incoming issue.\n---\n   \n"),
+    name: "worker body is empty after front matter",
+    mutate: (d) => write(join(d, "workers/foreman/worker.md"), "---\nworkerRole: FOREMAN\ndescription: A foreman that triages every incoming issue.\n---\n   \n"),
     stderr: "body is empty",
   },
   {
@@ -122,28 +124,23 @@ const EXTRA_INVALID: Case[] = [
     stderr: "no automations/<name>/automation.md found",
   },
   {
-    name: "automation filter lacks the target repository",
-    mutate: (d) => {
-      const f = join(d, "factory.yaml");
-      edit(f, "repositories:\n  - owner: prumod\n    name: factory-test\n", "repositories:\n  - owner: prumod\n    name: factory-test\n  - owner: other\n    name: repo\n");
-      const a = join(d, AUTOMATION);
-      const repo = read(a).split("repos: [")[1]!.split("]")[0]!;
-      edit(a, `repos: [${repo}]`, "repos: [other/repo]");
-    },
-    stderr: "filter repos must include the target",
+    name: "automation entry stage is not in the blueprint",
+    mutate: (d) => edit(join(d, AUTOMATION), "triggers:", "entryStage: nowhere\ntriggers:"),
+    stderr: "entryStage 'nowhere' does not match any declared blueprint stage",
   },
-  { name: "no skills", mutate: (d) => rmSync(join(d, "skills"), { recursive: true }), stderr: "no skills found" },
+  { name: "no skills", mutate: (d) => rmSync(join(d, "skills"), { recursive: true }), stderr: "references unknown skill" },
   {
     name: "skill directory without SKILL.md",
     mutate: (d) => mkdirSync(join(d, "skills/extra")),
     stderr: "missing SKILL.md",
   },
   {
-    name: "agent-local skill with the wrong name",
+    name: "worker-local skill with the wrong name",
     mutate: (d) => {
-      mkdirSync(join(d, "agents/foreman/skills/local"), { recursive: true });
-      write(join(d, "agents/foreman/skills/local/SKILL.md"), "---\nname: other\ndescription: A local skill.\n---\nbody\n");
+      mkdirSync(join(d, "workers/foreman/skills/local"), { recursive: true });
+      write(join(d, "workers/foreman/skills/local/SKILL.md"), "---\nname: other\ndescription: A local skill.\n---\nbody\n");
     },
+    stderr: "does not match directory 'local'",
   },
   { name: "missing egress policy", mutate: (d) => rmSync(join(d, "policies/egress.yaml")), stderr: "missing (the egress policy)" },
   { name: "missing redaction policy", mutate: (d) => rmSync(join(d, "policies/redaction.yaml")), stderr: "missing (the redaction policy)" },
@@ -188,12 +185,23 @@ function viaTypeScript(dir: string): Verdict {
 }
 
 describe("validate", () => {
+  // The shipped definition (definitions/factory-test) is v1alpha1 until the cutover (#155): these two stay red until then.
   test("test_repo_definition_is_valid", () => {
-    const r = validate(DEF);
+    const r = validate(SHIPPED_DEF);
     expect(r.returncode, r.stderr).toBe(0);
   });
 
   test("test_definition_copy_is_valid", () => {
+    const r = validate(copyDefinition(tmpPath(), SHIPPED_DEF));
+    expect(r.returncode, r.stderr).toBe(0);
+  });
+
+  test("test_fixture_definition_is_valid", () => {
+    const r = validate(DEF);
+    expect(r.returncode, r.stderr).toBe(0);
+  });
+
+  test("test_fixture_definition_copy_is_valid", () => {
     const r = validate(copyDefinition());
     expect(r.returncode, r.stderr).toBe(0);
   });
@@ -208,10 +216,10 @@ describe("validate", () => {
     });
   }
 
-  test("test_optional_spec_agent_is_valid", () => {
+  test("test_unused_spec_worker_is_valid", () => {
     const d = copyDefinition();
-    mkdirSync(join(d, "agents/spec"));
-    write(join(d, "agents/spec/agent.md"), SPEC_AGENT);
+    mkdirSync(join(d, "workers/spec"));
+    write(join(d, "workers/spec/worker.md"), SPEC_WORKER);
     const r = validate(d);
     expect(r.returncode, r.stderr).toBe(0);
   });
@@ -240,12 +248,12 @@ describe("validate: further invalid and edge cases", () => {
 
   test("the summary line counts checked files and problems", () => {
     const ok = validate(DEF);
-    expect(ok.stdout).toMatch(/\n45 files checked, 0 problems\n$/);
+    expect(ok.stdout).toMatch(/\n31 files checked, 0 problems\n$/);
     const d = copyDefinition();
-    rmSync(join(d, "messages/rejected.tsx"));
+    rmSync(join(d, "stages/verify.md"));
     const bad = validate(d);
-    expect(bad.stdout).toMatch(/\n44 files checked, 1 problems\n$/);
-    expect(bad.stderr).toContain('INVALID no handler for event "rejected"');
+    expect(bad.stdout).toMatch(/\n30 files checked, 1 problems\n$/);
+    expect(bad.stderr).toContain("INVALID factory.yaml: blueprint stage 'verify' has no inline prompt and no stages/verify.md");
   });
 
 });

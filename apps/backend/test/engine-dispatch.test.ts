@@ -10,7 +10,7 @@ import { load } from "../src/config.js";
 import type { EngineCtx } from "../src/ctx.js";
 import type { Db, Run, StakeAttachment, Step } from "../src/db.js";
 import { Engine } from "../src/engine.js";
-import { DEF } from "./helpers.js";
+import { LEGACY_DEF } from "./helpers.js";
 
 type Dict = Record<string, any>;
 type Write = [kind: string, ...rest: unknown[]];
@@ -43,7 +43,7 @@ function makeEngine(over: Partial<Db> = {}) {
   const writes: Write[] = [];
   const started: string[] = [];
   const execute = async (_ctx: unknown, stepId: string) => void started.push(stepId);
-  const ctx = { cfg: load(DEF), db: fakeDb(writes, over), execute } as unknown as EngineCtx;
+  const ctx = { cfg: load(LEGACY_DEF), db: fakeDb(writes, over), execute } as unknown as EngineCtx;
   return { eng: new Engine(ctx), started, writes, ctx };
 }
 

@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 
 import { load } from "../src/config.js";
 import type { Run } from "../src/db.js";
+import { golden } from "./fixtures.js";
 import { tmpPath, write } from "./helpers.js";
 
 function makeMinimalV1Alpha2(root: string = tmpPath()): string {
@@ -139,7 +140,7 @@ const SAMPLE_RUN = {
   state: "IMPLEMENT",
   ticket: { number: 7, title: "Fix login", body: "", url: "https://github.com/acme/app/issues/7", labels: [], author: "alice", repo: "acme/app", ref: "acme/app#7", source: "github", state: "open", created_at: "2026-01-01T00:00:00Z", comments: [] },
   plan: { summary: "Update auth handler", steps: ["Edit auth.ts"], files_to_touch: ["src/auth.ts"], tests_to_add: ["test/auth.test.ts"], risk: "medium", risk_reason: "Touches auth" },
-  verdict: { verdict: "pass", commit_sha: "abc1234", model: "example-opus-1", tamper_check: "clean", summary: "All checks passed", checks: [{ name: "tests", status: "pass", detail: "12 passed" }] },
+  verdict: { verdict: "pass", commit_sha: "abc1234", model: "example-opus-1", tamper_check: "clean", summary: "All checks passed", checks: [{ name: "tests", result: "pass", detail: "12 passed" }] },
   pr: { number: 12, url: "https://github.com/acme/app/pull/12" },
 } as unknown as Run;
 
@@ -194,5 +195,31 @@ describe("core-owned .tsx templates", () => {
     expect(runThreadPrompt).toContain("run-42");
     expect(runThreadPrompt).toContain("acme-factory");
     expect(runThreadPrompt).toContain("acme/app#7");
+  });
+});
+
+/** Every core template with the input its golden Markdown (test/golden/core-templates/<name>.md) was rendered from. */
+const RENDERINGS: ReadonlyArray<readonly [string, (cfg: ReturnType<typeof load>) => string]> = [
+  ["deliverable", (cfg) => cfg.emit("deliverable", SAMPLE_RUN, { deliverable: "Fix login", verification: { run: "npm test" } })],
+  ["needs-info", (cfg) => cfg.emit("needs-info", SAMPLE_RUN, { questions: ["Which OAuth provider?", "Which scopes?"] })],
+  ["operator-answer", (cfg) => cfg.emit("operator-answer", SAMPLE_RUN, { answer: "Use GitHub OAuth." })],
+  ["operator-retry", (cfg) => cfg.emit("operator-retry", SAMPLE_RUN, { note: "Retry after flaky CI." })],
+  ["plan-approval", (cfg) => cfg.emit("plan-approval", SAMPLE_RUN, {})],
+  ["pr-opened", (cfg) => cfg.emit("pr-opened", SAMPLE_RUN, {})],
+  ["escalated", (cfg) => cfg.emit("escalated", SAMPLE_RUN, { reason: "CI failed twice" })],
+  ["rejected", (cfg) => cfg.emit("rejected", SAMPLE_RUN, { reason: "Out of scope" })],
+  [
+    "pr-body",
+    (cfg) => cfg.emit("pr-body", SAMPLE_RUN, { evidenceBranch: "factory/evidence/run-42", evidenceNames: ["test.log"], testOutput: "ok 12", lapses: [] }),
+  ],
+  ["chat-prompt", (cfg) => cfg.chatPrompt([cfg])],
+  ["run-thread-prompt", (cfg) => cfg.emit("run-thread-prompt", SAMPLE_RUN, {})],
+];
+
+describe("core-owned .tsx templates: exact rendered output", () => {
+  const cfg = load(makeMinimalV1Alpha2());
+
+  test.each(RENDERINGS)("%s renders exactly its golden Markdown", (name, render) => {
+    expect(render(cfg)).toBe(golden(`core-templates/${name}`));
   });
 });

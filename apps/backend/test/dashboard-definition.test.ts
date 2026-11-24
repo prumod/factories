@@ -3,21 +3,21 @@ import { join } from "node:path";
 
 import { loadFolders } from "../src/config.js";
 import { definitionList, folderPageUrl } from "../src/dashboard-definition.js";
-import { copyDefinition, DEF, edit, tmpPath } from "./helpers.js";
+import { copyLegacyDefinition, LEGACY_DEF, edit, tmpPath } from "./helpers.js";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const WEB = "https://github.com";
 
 describe("the definition's link to its GitHub folder", () => {
   test("a definition fetched from a repo's folder links to that folder at the commit the factory runs", () => {
-    const [cfg] = loadFolders([{ dir: DEF, githubFolder: { repo: "prumod/cairn", path: ".prumod-factory", sha: SHA } }]);
+    const [cfg] = loadFolders([{ dir: LEGACY_DEF, githubFolder: { repo: "prumod/cairn", path: ".prumod-factory", sha: SHA } }]);
     expect(definitionList(cfg!, WEB).folderUrl).toBe(`${WEB}/prumod/cairn/tree/${SHA}/.prumod-factory`);
   });
 
   test("each factory in a fetched folder links to its own subfolder, and a factory at the folder's own root keeps the folder", () => {
     const root = tmpPath();
-    copyDefinition(join(root, "alpha"));
-    copyDefinition(join(root, "beta"));
+    copyLegacyDefinition(join(root, "alpha"));
+    copyLegacyDefinition(join(root, "beta"));
     edit(join(root, "alpha", "factory.yaml"), "name: factory-test", "name: factory-alpha");
     edit(join(root, "beta", "factory.yaml"), "name: factory-test", "name: factory-beta");
     const cfgs = loadFolders([{ dir: root, githubFolder: { repo: "acme/defs", path: "factories", sha: SHA } }]);
@@ -25,7 +25,7 @@ describe("the definition's link to its GitHub folder", () => {
     expect(paths.get("factory-alpha")).toBe("factories/alpha");
     expect(paths.get("factory-beta")).toBe("factories/beta");
 
-    const [own] = loadFolders([{ dir: DEF, githubFolder: { repo: "acme/defs", path: "factories", sha: SHA } }]);
+    const [own] = loadFolders([{ dir: LEGACY_DEF, githubFolder: { repo: "acme/defs", path: "factories", sha: SHA } }]);
     expect(own!.githubFolder?.path).toBe("factories");
   });
 
@@ -38,7 +38,7 @@ describe("the definition's link to its GitHub folder", () => {
   });
 
   test("a definition loaded from the image has no folder link", () => {
-    const [cfg] = loadFolders([{ dir: DEF, githubFolder: null }]);
+    const [cfg] = loadFolders([{ dir: LEGACY_DEF, githubFolder: null }]);
     expect(definitionList(cfg!, WEB).folderUrl).toBeNull();
   });
 });

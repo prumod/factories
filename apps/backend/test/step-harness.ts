@@ -19,7 +19,7 @@ import { PgDb, type Run, type Step } from "../src/db.js";
 import { issueBranch } from "../src/gitops.js";
 import { Redactor } from "../src/redact.js";
 import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, MemDb, tmp, walkFiles, writeIn, type AgentCall } from "./fakes.js";
-import { DEF, REDACTION } from "./helpers.js";
+import { LEGACY_DEF, REDACTION } from "./helpers.js";
 
 export type Dict = Record<string, any>;
 
@@ -42,7 +42,7 @@ afterAll(() => {
 
 export let CFG: Config;
 beforeAll(() => {
-  CFG = load(DEF);
+  CFG = load(LEGACY_DEF);
 });
 
 export function fakeClock(): Clock & { slept: number[]; t: number } {

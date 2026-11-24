@@ -7,9 +7,9 @@ It runs on one host under Docker Compose. One deployment runs every factory unde
 ## Core and definitions
 
 The core (`apps/backend/`, `scripts/`) is the same for every organization.
-A factory definition holds everything that belongs to one factory and everything plugged into it, in the Warp Factories
-`v1alpha1` layout: `factory.yaml`, `agents/`, `automations/`, `runners/`, `skills/` and `policies/`,
-plus our `messages/` and `prompts/` JSX templates (see `AGENTS.md`).
+A factory definition holds everything that belongs to one factory and everything plugged into it, in the `v1alpha2`
+layout: `factory.yaml` (with its `blueprint`), `workers/`, `stages/`, `automations/`, `runners/`, `skills/` and `policies/`
+(see `docs/layout.md`).
 The definitions are the only input that names an organization, repo, person, model or runner image;
 `scripts/check-core.sh` fails CI if the core does. Secrets come from `deploy/.env`.
 

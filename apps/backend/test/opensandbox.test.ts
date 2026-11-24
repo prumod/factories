@@ -5,7 +5,7 @@ import { load } from "../src/config.js";
 import type { CreateSandbox } from "../src/ctx.js";
 import { OpenSandbox, SANDBOX_HOME, SANDBOX_PATH, SandboxError, sandboxSpec, TOOLS_DIR } from "../src/opensandbox.js";
 import { HttpFake, json } from "./httpfake.js";
-import { DEF } from "./helpers.js";
+import { LEGACY_DEF } from "./helpers.js";
 
 const KEY = "os-key-1";
 const PROXY = "/proxy/sb-1/44772";
@@ -48,7 +48,7 @@ afterEach(async () => {
 
 describe("the sandbox spec", () => {
   test("deny by default; egress is the runner's allowlist (core policy + runner hosts); the sandbox user owns its dirs", () => {
-    const cfg = load(DEF);
+    const cfg = load(LEGACY_DEF);
     const spec = cfg.runner(cfg.defaultRunner);
     const body = sandboxSpec(opts({ egressAllow: spec.egress, image: spec.image, cpu: spec.cpu, memory: spec.memory }));
     expect(body.networkPolicy).toEqual({ defaultAction: "deny", egress: spec.egress.map((h) => ({ action: "allow", target: h })) });

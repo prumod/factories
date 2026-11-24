@@ -8,7 +8,7 @@ import type { Run } from "../src/db.js";
 import { render } from "../src/template.js";
 import { EVENTS, type EventData, type EventName } from "../src/templates.js";
 import { runWith } from "./fixtures.js";
-import { DEF } from "./helpers.js";
+import { LEGACY_DEF } from "./helpers.js";
 
 const base = { id: "run-1", ticket: { number: 7 }, automation: "issue-assigned", pr: { url: "https://github.com/acme/api/pull/9" } };
 const plan = { summary: "Add CSV export.", steps: ["Add toCsv", "Add the button"], files: ["src/csv.ts"], risk: "low" };
@@ -39,7 +39,7 @@ const RUNS: Record<string, Record<string, unknown>> = {
 
 const prData = { evidenceBranch: "factory/issue-7-evidence", evidenceNames: ["log.txt", "s.png"], testOutput: "1 failed", lapses: [] };
 
-const cfg = load(DEF);
+const cfg = load(LEGACY_DEF);
 /** The definition with no protected paths and no test command. */
 const bare: Config = new Proxy(cfg, {
   get: (t, k) => (k === "protectedPaths" ? [] : k === "testCommand" ? null : Reflect.get(t, k, t)),

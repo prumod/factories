@@ -351,13 +351,185 @@ triggers:
     expect(r.stderr).toContain(provider);
   });
 
+  test("rejects a factory.yaml without a blueprint", () => {
+    const dir = makeValidV1Alpha2();
+    const yaml = readFileSync(join(dir, "factory.yaml"), "utf-8");
+    write(join(dir, "factory.yaml"), yaml.replace(/^blueprint:[\s\S]*?(?=^max_fix_attempts:)/m, ""));
+    const r = validate(dir);
+    expect(r.returncode).toBe(1);
+    expect(r.stderr).toContain("INVALID factory.yaml: (root): 'blueprint' is a required property");
+  });
+
+  test("rejects a factory.yaml without workerDefaults", () => {
+    const dir = makeValidV1Alpha2();
+    edit(join(dir, "factory.yaml"), "workerDefaults:\n  model: example-sonnet-1\n  runner: linux-small\n", "");
+    const r = validate(dir);
+    expect(r.returncode).toBe(1);
+    expect(r.stderr).toContain("INVALID factory.yaml: (root): 'workerDefaults' is a required property");
+  });
+
+  test("rejects a definition without workers/ and one whose workers/ is empty", () => {
+    const missing = makeValidV1Alpha2();
+    rmSync(join(missing, "workers"), { recursive: true });
+    const r1 = validate(missing);
+    expect(r1.returncode).toBe(1);
+    expect(r1.stderr).toContain("INVALID workers: no workers/<name>/worker.md found");
+
+    const empty = makeValidV1Alpha2();
+    rmSync(join(empty, "workers"), { recursive: true });
+    mkdirSync(join(empty, "workers"));
+    const r2 = validate(empty);
+    expect(r2.returncode).toBe(1);
+    expect(r2.stderr).toContain("INVALID workers: no workers/<name>/worker.md found");
+  });
+
+  test("rejects a top-level agents key in factory.yaml", () => {
+    const dir = makeValidV1Alpha2();
+    edit(join(dir, "factory.yaml"), "base_branch: main", "base_branch: main\nagents: []");
+    const r = validate(dir);
+    expect(r.returncode).toBe(1);
+    expect(r.stderr).toContain("INVALID factory.yaml: legacy key 'agents' is not supported in v1alpha2; use 'workers/<name>/worker.md'");
+  });
+
+  describe("unsupported keys outside factory.yaml", () => {
+    test("in a worker's front matter", () => {
+      const dir = makeValidV1Alpha2();
+      edit(join(dir, "workers/foreman/worker.md"), "workerRole: FOREMAN", "workerRole: FOREMAN\nhooks: []");
+      const r = validate(dir);
+      expect(r.returncode).toBe(1);
+      expect(r.stderr).toContain("INVALID workers/foreman/worker.md: unsupported key 'hooks' is out of scope for v1alpha2");
+    });
+
+    test("in a stage Markdown file's front matter", () => {
+      const dir = makeValidV1Alpha2();
+      write(join(dir, "stages/triage.md"), "---\nmcp: []\n---\n# Triage\nScope the issue.\n");
+      const r = validate(dir);
+      expect(r.returncode).toBe(1);
+      expect(r.stderr).toContain("INVALID stages/triage.md: unsupported key 'mcp' is out of scope for v1alpha2");
+    });
+
+    test("on a blueprint stage", () => {
+      const dir = makeValidV1Alpha2();
+      edit(join(dir, "factory.yaml"), "    - id: triage\n      worker: foreman\n", "    - id: triage\n      scorers: []\n      worker: foreman\n");
+      const r = validate(dir);
+      expect(r.returncode).toBe(1);
+      expect(r.stderr).toContain("INVALID factory.yaml: unsupported key 'scorers' is out of scope for v1alpha2");
+    });
+
+    test("in an automation's front matter", () => {
+      const dir = makeValidV1Alpha2();
+      edit(join(dir, "automations/nightly/automation.md"), "entryStage: work.verify", "entryStage: work.verify\nbenchmarks: []");
+      const r = validate(dir);
+      expect(r.returncode).toBe(1);
+      expect(r.stderr).toContain("INVALID automations/nightly/automation.md: unsupported key 'benchmarks' is out of scope for v1alpha2");
+    });
+  });
+
+  test("rejects a blueprint entry or an automation entryStage that names no stage", () => {
+    const entry = makeValidV1Alpha2();
+    edit(join(entry, "factory.yaml"), "entry: triage", "entry: nowhere");
+    const r1 = validate(entry);
+    expect(r1.returncode).toBe(1);
+    expect(r1.stderr).toContain("INVALID factory.yaml: blueprint.entry 'nowhere' does not match any declared leaf stage");
+
+    const entryStage = makeValidV1Alpha2();
+    edit(join(entryStage, "automations/nightly/automation.md"), "entryStage: work.verify", "entryStage: work.nowhere");
+    const r2 = validate(entryStage);
+    expect(r2.returncode).toBe(1);
+    expect(r2.stderr).toContain("INVALID automations/nightly/automation.md: entryStage 'work.nowhere' does not match any declared blueprint stage");
+  });
+
+  test("rejects duplicate stage ids, top-level and nested", () => {
+    const top = makeValidV1Alpha2();
+    edit(
+      join(top, "factory.yaml"),
+      "    - id: approve-plan\n",
+      "    - id: triage\n      worker: foreman\n      routes:\n        - to: done\n          when: nothing to do\n    - id: approve-plan\n",
+    );
+    const r1 = validate(top);
+    expect(r1.returncode).toBe(1);
+    expect(r1.stderr).toContain("INVALID factory.yaml: blueprint: duplicate stage id 'triage'");
+
+    const nested = makeValidV1Alpha2();
+    edit(
+      join(nested, "factory.yaml"),
+      "        - id: verify\n",
+      "        - id: implement\n          worker: implementer\n          routes:\n            - to: work.verify\n              when: implementation is committed\n        - id: verify\n",
+    );
+    const r2 = validate(nested);
+    expect(r2.returncode).toBe(1);
+    expect(r2.stderr).toContain("INVALID factory.yaml: blueprint: duplicate stage id 'work.implement'");
+  });
+
+  test("rejects a worker-local skill reference that names no skill", () => {
+    const dir = makeValidV1Alpha2();
+    edit(join(dir, "workers/foreman/worker.md"), "workerRole: FOREMAN", "workerRole: FOREMAN\nskills: [ghost-skill]");
+    const r = validate(dir);
+    expect(r.returncode).toBe(1);
+    expect(r.stderr).toContain("INVALID workers/foreman/worker.md: skill 'ghost-skill' not found in skills/ or workers/foreman/skills/");
+  });
+
+  test("accepts a worker-local skill reference that names a worker-local skill", () => {
+    const dir = makeValidV1Alpha2();
+    edit(join(dir, "workers/foreman/worker.md"), "workerRole: FOREMAN", "workerRole: FOREMAN\nskills: [scoping]");
+    const r = validate(dir);
+    expect(r.returncode, r.stderr).toBe(0);
+  });
+
+  test("rejects a stage Markdown file that names an unknown worker or runner", () => {
+    const worker = makeValidV1Alpha2();
+    write(join(worker, "stages/triage.md"), "---\nworker: ghost-worker\n---\n# Triage\nScope the issue.\n");
+    const r1 = validate(worker);
+    expect(r1.returncode).toBe(1);
+    expect(r1.stderr).toContain("INVALID stages/triage.md: worker 'ghost-worker' has no workers/ghost-worker/worker.md");
+
+    const runner = makeValidV1Alpha2();
+    write(join(runner, "stages/triage.md"), "---\nrunner: ghost-runner\n---\n# Triage\nScope the issue.\n");
+    const r2 = validate(runner);
+    expect(r2.returncode).toBe(1);
+    expect(r2.stderr).toContain("INVALID stages/triage.md: runner 'ghost-runner' has no runners/ghost-runner.yaml");
+  });
+
+  describe("schedule cron expressions", () => {
+    function withCron(cron: string): string {
+      const dir = makeValidV1Alpha2();
+      edit(join(dir, "automations/nightly/automation.md"), 'cron: "0 2 * * *"', `cron: "${cron}"`);
+      return dir;
+    }
+
+    test.each([
+      ["a b c d e", "minute 'a' is not valid cron syntax"],
+      ["0 2 * *", "must have 5 fields, found 4"],
+      ["60 2 * * *", "minute '60' is outside 0-59"],
+      ["0 24 * * *", "hour '24' is outside 0-23"],
+      ["0 2 0 * *", "day of month '0' is outside 1-31"],
+      ["0 2 32 * *", "day of month '32' is outside 1-31"],
+      ["0 2 * 13 *", "month '13' is outside 1-12"],
+      ["0 2 * * 8", "day of week '8' is outside 0-7"],
+      ["*/0 2 * * *", "minute '*/0' has a step below 1"],
+      ["30-10 2 * * *", "minute '30-10' is a range that runs backwards"],
+      ["1,,2 2 * * *", "minute '1,,2' is not valid cron syntax"],
+    ])("rejects '%s'", (cron, reason) => {
+      const r = validate(withCron(cron));
+      expect(r.returncode).toBe(1);
+      expect(r.stderr).toContain(`INVALID automations/nightly/automation.md: schedule cron '${cron}': ${reason}`);
+    });
+
+    test.each(["0 2 * * *", "*/15 0-6,12 1-31/2 1,6,12 0-7", "0 0 1 1 7", "59 23 31 12 0"])("accepts '%s'", (cron) => {
+      const r = validate(withCron(cron));
+      expect(r.returncode, r.stderr).toBe(0);
+    });
+  });
+
   test("no third-party factory product references remain in schemas or layout docs", () => {
     const schemasDir = join(ROOT, "schemas");
     for (const file of readdirSync(schemasDir).filter((f) => f.endsWith(".json"))) {
       const content = readFileSync(join(schemasDir, file), "utf-8");
       expect(content.toLowerCase(), `schemas/${file} should not mention third-party factory products`).not.toContain("warp");
     }
-    const layout = readFileSync(join(REPO, "docs/layout.md"), "utf-8");
-    expect(layout.toLowerCase(), "docs/layout.md should not mention third-party factory products").not.toContain("warp");
+    for (const doc of ["docs/layout.md", "docs/running.md"]) {
+      const text = readFileSync(join(REPO, doc), "utf-8");
+      expect(text.toLowerCase(), `${doc} should not mention third-party factory products`).not.toContain("warp");
+    }
   });
 });

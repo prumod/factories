@@ -26,6 +26,39 @@ const UNSUPPORTED_KEYS = ["scorers", "benchmarks", "hooks", "mcp"] as const;
 const TERMINAL_OUTCOMES = new Set(["done", "escalated", "rejected"]);
 const SUPPORTED_TRIGGER_PROVIDERS = new Set(["github", "schedule"]);
 
+const CRON_FIELDS: ReadonlyArray<readonly [string, number, number]> = [
+  ["minute", 0, 59],
+  ["hour", 0, 23],
+  ["day of month", 1, 31],
+  ["month", 1, 12],
+  ["day of week", 0, 7],
+];
+
+/** The problems of a 5-field cron expression: each field's syntax (*, lists, ranges, steps) and range. */
+export function cronProblems(expr: string): string[] {
+  const fields = expr.trim().split(/\s+/);
+  if (fields.length !== CRON_FIELDS.length) return [`must have 5 fields, found ${fields.length}`];
+  const problems: string[] = [];
+  fields.forEach((field, i) => {
+    const [name, lo, hi] = CRON_FIELDS[i]!;
+    for (const item of field.split(",")) {
+      const m = /^(\*|\d+(?:-\d+)?)(?:\/(\d+))?$/.exec(item);
+      if (!m) {
+        problems.push(`${name} '${field}' is not valid cron syntax`);
+        return;
+      }
+      const [, range, step] = m;
+      if (step !== undefined && Number(step) < 1) problems.push(`${name} '${field}' has a step below 1`);
+      if (range === "*") continue;
+      const [from, to] = range!.split("-").map(Number) as [number, number | undefined];
+      const end = to ?? from;
+      if (from < lo || from > hi || end < lo || end > hi) problems.push(`${name} '${field}' is outside ${lo}-${hi}`);
+      else if (end < from) problems.push(`${name} '${field}' is a range that runs backwards`);
+    }
+  });
+  return problems;
+}
+
 function py(v: unknown): string {
   return v === null || v === undefined ? "None" : String(v);
 }
@@ -225,6 +258,16 @@ export class Checker {
         this.err(path, "legacy key 'agents' is not supported in v1alpha2; use 'workers/<name>/worker.md'");
       }
       this.checkUnsupportedKeys(path, obj);
+      // The schema rejects an out-of-scope key on a stage with a generic message and stops the graph checks: name it here.
+      const walk = (stages: unknown): void => {
+        if (!Array.isArray(stages)) return;
+        for (const stage of stages) {
+          if (stage === null || typeof stage !== "object") continue;
+          this.checkUnsupportedKeys(path, stage as Dict);
+          walk((stage as Dict).stages);
+        }
+      };
+      walk((obj.blueprint as Dict | undefined)?.stages);
     }
     if (!this.check(path, doc, "factory.schema.json")) return null;
     return doc as Dict;
@@ -329,7 +372,6 @@ export class Checker {
           this.err(factoryPath, `blueprint: duplicate stage id '${id}'`);
         }
         allIds.add(id);
-        this.checkUnsupportedKeys(factoryPath, s);
         if (Array.isArray(s.stages) && s.stages.length > 0) {
           walk(s.stages, id);
         } else {
@@ -411,10 +453,7 @@ export class Checker {
             if (factory && !repos.has(r)) this.err(path, `filter repo '${r}' is not in factory.yaml repositories`);
           }
         } else if (t.provider === "schedule") {
-          const fields = String(t.cron).trim().split(/\s+/);
-          if (fields.length !== 5) {
-            this.err(path, `schedule cron '${t.cron}' must have 5 fields`);
-          }
+          for (const problem of cronProblems(String(t.cron))) this.err(path, `schedule cron '${t.cron}': ${problem}`);
         }
       }
     }

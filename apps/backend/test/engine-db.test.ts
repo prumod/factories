@@ -19,10 +19,10 @@ import { issueBranch } from "../src/gitops.js";
 import { createPushBroker, revertKey } from "../src/push-broker.js";
 import { execute, HANDLERS, StepFailure, ticket as ticketForAgent } from "../src/steps.js";
 import { AUTHOR, makeRemote, remoteSha, sh, tmp } from "./fakes.js";
-import { DEF } from "./helpers.js";
+import { LEGACY_DEF } from "./helpers.js";
 
 type Dict = Record<string, any>;
-/** The factory the test definition (DEF) names. */
+/** The factory the test definition (LEGACY_DEF) names. */
 const F = "factory-test";
 
 const ADMIN_URL = process.env.FACTORY_TEST_DATABASE_URL;
@@ -121,7 +121,7 @@ class DbTestWorld {
 
   ctx(db: PgDb, extra: { gitRemote?: (repo: string) => string; dataDir?: string } = {}): EngineCtx {
     const w = this;
-    const cfg = load(DEF);
+    const cfg = load(LEGACY_DEF);
     const execute: StepExecutor = async (ctx, stepId) => {
       const step = (await ctx.db.getStep(stepId))!;
       w.executed.push(`${step.state}#${step.try}`);
