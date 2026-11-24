@@ -15,7 +15,7 @@
     "@types/node": "22.10.2",
     "@types/pg": "8.11.10",
     "typescript": "5.6.3",
-    "vitest": "2.1.8"
+    "vitest": "3.2.6"
   },
   "dependencies": {
     "@ag-ui/claude-agent-sdk": "0.0.9",
