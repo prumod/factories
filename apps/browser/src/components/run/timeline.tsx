@@ -87,10 +87,17 @@ function Lane({ label, children }: { label: ReactNode; children: ReactNode }) {
   );
 }
 
-function LaneLabel({ title, code, className }: { title: string; code: string; className?: string }) {
+function LaneLabel({ title, code, group, className }: { title: string; code: string; group?: string | null; className?: string }) {
   return (
     <span className="block min-w-0">
-      <span className={cn("block truncate text-sm font-medium", className)}>{title}</span>
+      <span className={cn("flex items-center gap-1.5 text-sm font-medium", className)}>
+        {group && (
+          <span data-slot="stage-group" className="shrink-0 rounded border border-border px-1 font-mono text-[10px] font-normal leading-4 text-muted-foreground">
+            {group}
+          </span>
+        )}
+        <span className="truncate">{title}</span>
+      </span>
       <span className="block truncate font-mono text-[11px] text-muted-foreground">{code}</span>
     </span>
   );
@@ -348,7 +355,7 @@ function StepButtons({ phase, step, hasBranch }: { phase: TimelinePhase; step: S
 function PhaseGroup({ phase, selected, onSelect, step, hasBranch }: { phase: TimelinePhase; step: StepControls; hasBranch: boolean } & TrySelection) {
   const look = phaseLook(phase);
   const [open, setOpen] = useState(() => phase.agents.some((lane) => lane.tries.some((t) => t.id === selected)));
-  const title = <LaneLabel title={look.label} code={phase.state} />;
+  const title = <LaneLabel title={look.title} code={phase.state} group={look.group} />;
   const label = phase.agents.length > 0 ? (
     <CollapsibleTrigger aria-label={`${look.label} agents`} className="-ml-1 flex items-start gap-1 rounded">
       <Chevron className="mt-0.5 text-muted-foreground" />

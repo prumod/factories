@@ -2,12 +2,17 @@
 import type { PhaseKind, TimelinePhase, TryResult } from "@factory/api";
 
 export interface PhaseLook {
+  /** The phase's name where one name must tell phases apart (button and row names): `work / implement` for a nested Stage. */
   label: string;
+  /** The phase's own name, as the row's title shows it. */
+  title: string;
+  /** The parent Stage a nested Stage's row is badged with. */
+  group: string | null;
   /** Classes for a bar of this phase: fill, border and text. */
   bar: string;
 }
 
-const LOOKS: Record<string, PhaseLook> = {
+const LOOKS: Record<string, { label: string; bar: string }> = {
   RECEIVED: { label: "Queued", bar: "bg-zinc-400/10 border-zinc-400/60 text-zinc-300" },
   TRIAGE: { label: "Triage", bar: "bg-sky-400/15 border-sky-400/60 text-sky-200" },
   NEEDS_INFO: { label: "Needs info", bar: "bg-amber-400/15 border-amber-400/60 text-amber-200" },
@@ -27,7 +32,12 @@ const BY_KIND: Record<PhaseKind, string> = {
   wait: LOOKS.NEEDS_INFO!.bar,
 };
 
-export const phaseLook = ({ state, kind }: Pick<TimelinePhase, "state" | "kind">): PhaseLook => LOOKS[state] ?? { label: state, bar: BY_KIND[kind] };
+/** A blueprint Stage reads as its label and, when nested, its parent's ID; a core state as its fixed name; any other state as itself. */
+export function phaseLook({ state, kind, label, group }: Pick<TimelinePhase, "state" | "kind" | "label" | "group">): PhaseLook {
+  const known = LOOKS[state];
+  const title = known?.label ?? label ?? state;
+  return { title, group, label: group ? `${group} / ${title}` : title, bar: known?.bar ?? BY_KIND[kind] };
+}
 
 const FAILURE = "bg-red-600/50 border-red-400 text-red-50";
 

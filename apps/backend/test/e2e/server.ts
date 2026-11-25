@@ -39,7 +39,7 @@ import { FakeGitHub, LocalSandboxes, makeRemote } from "../fakes.js";
 import { FACTORY_FOLDER } from "./factory-folder.js";
 import { fakeChatAgent } from "./fake-chat-agent.js";
 import { startGitHubFake } from "./github-fake.js";
-import { ENGINE_DEF } from "../engine-definition.js";
+import { ENGINE_DEF, nested, variant } from "../engine-definition.js";
 
 function need(name: string): string {
   const v = process.env[name];
@@ -134,7 +134,7 @@ const factoryYaml = join(definition, "factory.yaml");
 const named = readFileSync(factoryYaml, "utf-8").replace(/^name: .*$/m, `name: ${FACTORY_NAME}`);
 const configured = LIVE_CHAT ? named : named.replace(/^(\s+model): .*$/m, "$1: claude-e2e-default");
 writeFileSync(factoryYaml, `${configured.trimEnd()}\nchat: true\n`);
-const reviewer = join(definition, "agents", "reviewer", "agent.md");
+const reviewer = join(definition, "workers", "reviewer", "worker.md");
 writeFileSync(reviewer, readFileSync(reviewer, "utf-8").replace(/^model: .*$/m, "model: claude-e2e-review"));
 const first = join(definition, "automations", "issue-assigned", "automation.md");
 writeFileSync(
@@ -159,14 +159,14 @@ writeFileSync(
 leak(factoryYaml, (t) => t.replace(/^(\s+- "\.github\/CODEOWNERS")$/m, "$1\n  - \".github/CODEOWNERS\""));
 leak(factoryYaml, (t) => t.replace(/^test_command: .*$/m, `test_command: "npm test --token ${LEAKED}"`));
 const withDescription = (text: string) => text.replace(/^description: (.*)$/m, (_, d: string) => `description: ${d} See ${LEAKED}`);
-for (const name of readdirSync(join(definition, "agents"))) {
-  leak(join(definition, "agents", name, "agent.md"), (t) => `${withDescription(t).trimEnd()}\n\nThe deploy key is ${LEAKED}.\n`);
+for (const name of readdirSync(join(definition, "workers"))) {
+  leak(join(definition, "workers", name, "worker.md"), (t) => `${withDescription(t).trimEnd()}\n\nThe deploy key is ${LEAKED}.\n`);
 }
 leak(join(definition, "skills", "plan", "SKILL.md"), withDescription);
 
 // Agent-local skills: one only this agent has, and one that replaces the repo-wide skill of its name.
 const localSkill = (name: string, description: string) => {
-  const dir = join(definition, "agents", "implementer", "skills", name);
+  const dir = join(definition, "workers", "implementer", "skills", name);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${description} See ${LEAKED}\n---\n\n# ${name}\n`);
 };
@@ -240,9 +240,9 @@ const env = {
 };
 Object.assign(process.env, env);
 
-// The second factory: this repo's definition for another repository, untouched but for its name.
+// The second factory: this repo's definition for another repository, but for its name with implement and verify nested in a `work` Stage group.
 const secondDefinition = dir("second-definition");
-cpSync(ENGINE_DEF, secondDefinition, { recursive: true });
+cpSync(variant(nested), secondDefinition, { recursive: true });
 const secondYaml = join(secondDefinition, "factory.yaml");
 writeFileSync(secondYaml, readFileSync(secondYaml, "utf-8").replace(/^name: .*$/m, `name: ${SECOND_FACTORY_NAME}`).replace(/^(\s+)name: factory-test$/m, "$1name: second-repo").replace(/^(\s+)- owner: .*$/m, "$1- owner: example-org"));
 
