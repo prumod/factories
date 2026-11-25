@@ -731,7 +731,7 @@ export const realHost = (): Host => ({
   secret: async (prompt) => {
     const rl = createInterface({ input: process.stdin, output: new Writable({ write: (_c, _e, cb) => cb() }), terminal: true });
     process.stderr.write(`${prompt}: `);
-    const v = await new Promise<string>((r) => rl.question("", r));
+    const v = await new Promise<string>((r) => { rl.question("", r); });
     rl.close();
     process.stderr.write("\n");
     return v.trim();

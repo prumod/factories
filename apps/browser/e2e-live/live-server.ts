@@ -30,7 +30,7 @@ export class LiveServer {
     child.stdout.pipe(log);
     child.stderr.pipe(log);
     this.child = child;
-    const exited = new Promise<never>((_, reject) => child.once("exit", (code) => reject(new Error(`the backend exited with ${code}: see ${LOG}`))));
+    const exited = new Promise<never>((_, reject) => { child.once("exit", (code) => reject(new Error(`the backend exited with ${code}: see ${LOG}`))); });
     // Only an exit before it listens fails the start; stop() ends it later.
     exited.catch(() => undefined);
     const ready = (async () => {
@@ -40,7 +40,7 @@ export class LiveServer {
         } catch {
           // Not listening yet.
         }
-        await new Promise((r) => setTimeout(r, 500));
+        await new Promise((r) => { setTimeout(r, 500); });
       }
       throw new Error(`the backend did not start in 60s: see ${LOG}`);
     })();
@@ -51,7 +51,7 @@ export class LiveServer {
     const child = this.child;
     this.child = null;
     if (!child || child.exitCode !== null) return;
-    const exited = new Promise<void>((r) => child.once("exit", () => r()));
+    const exited = new Promise<void>((r) => { child.once("exit", () => r()); });
     child.kill("SIGTERM");
     await exited;
   }

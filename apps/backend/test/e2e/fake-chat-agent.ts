@@ -108,7 +108,7 @@ export function fakeChatAgent(allViews: RunViews, agentId: string, scopes: RunTh
         const emit = (event: Record<string, unknown>) => {
           if (!stop.signal.aborted) out.next(event as unknown as BaseEvent);
         };
-        const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+        const sleep = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
         // As the real adapter: each model turn is its own message, and a read tool's result ends the turn.
         const turnId = () => `msg_${randomUUID().replaceAll("-", "").slice(0, 24)}`;
         let messageId = turnId();

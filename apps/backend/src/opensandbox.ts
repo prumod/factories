@@ -96,7 +96,7 @@ export class OpenSandbox implements SandboxClient {
     this.#apiKey = apiKey;
     this.toolsVolume = opts.toolsVolume ?? null;
     this.#fetch = opts.fetch ?? fetch;
-    this.#sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.#sleep = opts.sleep ?? ((ms) => new Promise((r) => { setTimeout(r, ms); }));
     this.#readyTimeoutS = opts.readyTimeoutS ?? 300;
     this.#requestTimeoutMs = (opts.requestTimeoutS ?? 60) * 1000;
   }

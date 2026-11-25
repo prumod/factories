@@ -382,7 +382,7 @@ export function chatTabs(history: ChatHistoryAdapter, agent: Pick<HttpAgent, "is
   const changed = () => {
     for (const listener of listeners) listener();
   };
-  const pause = () => new Promise((r) => setTimeout(r, SETTLE_MS));
+  const pause = () => new Promise((r) => { setTimeout(r, SETTLE_MS); });
   /** `idle`: nothing of this tab just ended, so a save it is about to start cannot be missed. */
   const check = async (idle = false) => {
     if (waiting || stopped || !due()) return;

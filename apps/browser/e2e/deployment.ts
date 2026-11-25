@@ -89,7 +89,7 @@ export class Deployment {
     const server = this.server;
     this.server = null;
     if (!server || server.exitCode !== null) return;
-    const exited = new Promise((resolve) => server.once("exit", resolve));
+    const exited = new Promise((resolve) => { server.once("exit", resolve); });
     server.kill("SIGTERM");
     const forced = setTimeout(() => server.kill("SIGKILL"), 3000);
     await exited;

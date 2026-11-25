@@ -57,9 +57,9 @@ beforeEach(async () => {
   ]);
   // The public URL must be known before the port is: listen once to learn a free port, then serve on it.
   const probe = createServer();
-  await new Promise<void>((r) => probe.listen(0, "127.0.0.1", r));
+  await new Promise<void>((r) => { probe.listen(0, "127.0.0.1", r); });
   const port = (probe.address() as { port: number }).port;
-  await new Promise((r) => probe.close(r));
+  await new Promise((r) => { probe.close(r); });
   base = `http://127.0.0.1:${port}`;
   const staticDir = tmpPath();
   writeFileSync(join(staticDir, "_shell.html"), "<!doctype html><title>shell</title>");
@@ -150,7 +150,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   server.closeAllConnections();
-  await new Promise((r) => server.close(r));
+  await new Promise((r) => { server.close(r); });
   await github.stop();
 });
 

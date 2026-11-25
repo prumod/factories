@@ -32,7 +32,7 @@ test("slack payload names the run", async () => {
       res.writeHead(200).end();
     });
   });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  await new Promise<void>((r) => { server.listen(0, "127.0.0.1", r); });
   try {
     const { port } = server.address() as AddressInfo;
     await new SlackNotifier(`http://127.0.0.1:${port}/slack`).notify("ESCALATED", "run-42", "o/r#1", "https://example.invalid/1", "needs a human");
@@ -393,11 +393,11 @@ describe("gaps: notifier", () => {
         res.writeHead(status).end();
       });
     });
-    return new Promise<{ url: string; received: Array<any>; close: () => void }>((resolve) =>
+    return new Promise<{ url: string; received: Array<any>; close: () => void }>((resolve) => {
       server.listen(0, "127.0.0.1", () =>
         resolve({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/hook`, received, close: () => server.close() }),
-      ),
-    );
+      );
+    });
   }
 
   test("the payload has text, one mrkdwn block and metadata", async () => {

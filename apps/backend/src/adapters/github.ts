@@ -64,7 +64,7 @@ export class GitHub implements GitHubApi {
     this.#apiUrl = opts.apiUrl ?? API;
     this.#timeoutMs = (opts.timeout ?? 30) * 1000;
     this.#fetch = opts.fetch ?? fetch;
-    this.#sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.#sleep = opts.sleep ?? ((ms) => new Promise((r) => { setTimeout(r, ms); }));
   }
 
   async #once(method: string, path: string, opts: RequestOptions): Promise<GitHubResponse> {

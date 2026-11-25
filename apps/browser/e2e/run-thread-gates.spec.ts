@@ -99,7 +99,7 @@ test("a double click on Send answer sends one request, and the gate cannot be su
   const id = await seed.add(needsInfoRun(502, "Double submit"));
   const threadId = await openThread(page, id);
   let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
+  const held = new Promise<void>((r) => { release = r; });
   let posts = 0;
   await page.route(`**${actionUrl(threadId, id, "answer")}`, async (route) => {
     posts++;
@@ -273,7 +273,7 @@ test("a gate that comes back after a revised plan is a new set of controls, even
   // The page reads the thread again only once the revised plan is already at the gate.
   let hold = false;
   let release!: () => void;
-  const held = new Promise<void>((resolve) => (release = resolve));
+  const held = new Promise<void>((resolve) => { release = resolve; });
   await page.route(`**/api/dashboard/factories/${FACTORY_NAME}/threads/${threadId}`, async (route) => {
     if (hold) await held;
     await route.continue();

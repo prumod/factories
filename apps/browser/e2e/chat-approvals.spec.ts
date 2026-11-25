@@ -36,7 +36,7 @@ const historySaves = (r: Request) => r.method() === "POST" && r.url().includes("
 test("while Approve's request runs, Reject cannot be pressed, and the call gets one result", async ({ page }) => {
   await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
   let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
+  const held = new Promise<void>((r) => { release = r; });
   await page.route("**/api/dashboard/runs/*/approve", async (route) => {
     await held;
     await route.continue();

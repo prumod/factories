@@ -39,7 +39,7 @@ export class HttpFake {
         Promise.resolve(r[2](seen, res)).catch((error: unknown) => res.writeHead(598).end(String(error)));
       });
     });
-    await new Promise<void>((r) => this.server.listen(0, "127.0.0.1", r));
+    await new Promise<void>((r) => { this.server.listen(0, "127.0.0.1", r); });
     const a = this.server.address() as { port: number };
     this.url = `http://127.0.0.1:${a.port}`;
     return this;
@@ -47,7 +47,7 @@ export class HttpFake {
 
   async stop(): Promise<void> {
     this.server.closeAllConnections();
-    await new Promise((r) => this.server.close(r));
+    await new Promise((r) => { this.server.close(r); });
   }
 }
 

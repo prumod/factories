@@ -117,7 +117,7 @@ test("a message sent in one tab while the other tab's reply runs is refused with
 });
 
 /** Lets a save another tab just made reach this tab, and any reload it causes begin. */
-const settle = (page: Page) => page.evaluate(() => new Promise((r) => setTimeout(r, 600)));
+const settle = (page: Page) => page.evaluate(() => new Promise((r) => { setTimeout(r, 600); }));
 /** Requests that start a model run, from any tab. */
 const modelRuns = (r: Request) => r.method() === "POST" && /\/api\/dashboard\/chat\/agent\/[^/]+\/run$/.test(r.url());
 
@@ -175,7 +175,7 @@ test("another tab's save during Approve's request does not lose the result, and 
   await ask(a, "Approve the plan, and answer: use the v2 endpoint");
   await expect(card(b, "Approve the plan").getByRole("button", { name: "Approve" })).toBeEnabled();
   let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
+  const held = new Promise<void>((r) => { release = r; });
   await b.route("**/api/dashboard/runs/*/approve", async (route) => {
     await held;
     await route.continue();
@@ -212,9 +212,9 @@ test("a decision that returns after the chat was left starts no model run until 
   await ask(a, "Approve the plan");
   await expect(card(a, "Approve the plan").getByRole("button", { name: "Approve" })).toBeEnabled();
   let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
+  const held = new Promise<void>((r) => { release = r; });
   let answered!: () => void;
-  const responded = new Promise<void>((r) => (answered = r));
+  const responded = new Promise<void>((r) => { answered = r; });
   await a.route("**/api/dashboard/runs/*/approve", async (route) => {
     await held;
     await route.continue();
@@ -240,9 +240,9 @@ test("a decision that returns after the chat was left starts no model run until 
 /** Holds `page`'s action requests until `release`; `responded` settles once the factory's response is back. */
 async function holdActions(page: Page, action: "approve" | "answer") {
   let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
+  const held = new Promise<void>((r) => { release = r; });
   let answered!: () => void;
-  const responded = new Promise<void>((r) => (answered = r));
+  const responded = new Promise<void>((r) => { answered = r; });
   await page.route(`**/api/dashboard/runs/*/${action}`, async (route) => {
     await held;
     await route.continue().catch(() => undefined);
@@ -356,7 +356,7 @@ test("a message cannot be sent while a returning chat loads over a decision, and
   await expect(a).toHaveURL(/\/runs$/);
   // The conversation does not load until the test lets it.
   let loadHistory!: () => void;
-  const historyHeld = new Promise<void>((r) => (loadHistory = r));
+  const historyHeld = new Promise<void>((r) => { loadHistory = r; });
   await a.route("**/api/dashboard/chat/history/*", async (route) => {
     if (route.request().method() === "GET") await historyHeld;
     await route.continue().catch(() => undefined);
@@ -474,7 +474,7 @@ test("a Reject whose save lands after another tab's Approve loses to what the fa
   await expect(card(b, "Approve the plan").getByRole("button", { name: "Reject" })).toBeEnabled();
   // B's save is still on its way when A decides, so A has not heard of B's Reject.
   let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
+  const held = new Promise<void>((r) => { release = r; });
   await b.route("**/api/dashboard/chat/history/*", async (route) => {
     if (route.request().method() === "POST") await held;
     await route.continue().catch(() => undefined);
@@ -527,7 +527,7 @@ test("a tab closed during Approve's request gives the card back to the other tab
 test("a tab that was running when another tab saved catches up when its run ends, and its next message follows the reply", async ({ context }) => {
   const [a, b] = await twoTabs(context);
   let fail!: () => void;
-  const held = new Promise<void>((r) => (fail = r));
+  const held = new Promise<void>((r) => { fail = r; });
   await a.route("**/api/dashboard/chat/agent/*/run", async (route) => {
     await held;
     await route.abort();

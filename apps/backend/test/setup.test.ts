@@ -244,7 +244,7 @@ describe("github-app create", () => {
     for (let i = 0; i < 200; i++) {
       const m = /http:\/\/127\.0\.0\.1:\d+\//.exec(text(w.out));
       if (m) return { exit, page: m[0] };
-      if (await Promise.race([exit.then(() => true), new Promise((r) => setTimeout(() => r(false), 10))])) break;
+      if (await Promise.race([exit.then(() => true), new Promise((r) => { setTimeout(() => r(false), 10); })])) break;
     }
     throw new Error(`the command did not serve its page: ${text(w.out)}${text(w.err)}`);
   }
@@ -438,13 +438,13 @@ describe("github-app create", () => {
 
   test("a second redirect while the code is being exchanged gets 409, and the code is exchanged once", async () => {
     gh.on("POST", /^\/app-manifests\/c0de\/conversions$/, async (_r, res) => {
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => { setTimeout(r, 300); });
       json(res, 201, CONVERSION);
     });
     const { exit, page } = await start();
     const state = /state=([0-9a-f]+)/.exec(await (await fetch(page)).text())![1]!;
     const first = fetch(`${page}created?code=c0de&state=${state}`);
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => { setTimeout(r, 100); });
     const second = await fetch(`${page}created?code=c0de&state=${state}`);
     expect(second.status).toBe(409);
     expect((await first).status).toBe(200);

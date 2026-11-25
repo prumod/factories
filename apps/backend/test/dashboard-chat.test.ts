@@ -72,9 +72,9 @@ function run(fields: Partial<Run> = {}): Run {
 
 async function freePort(): Promise<number> {
   const probe = createServer();
-  await new Promise<void>((r) => probe.listen(0, "127.0.0.1", r));
+  await new Promise<void>((r) => { probe.listen(0, "127.0.0.1", r); });
   const port = (probe.address() as { port: number }).port;
-  await new Promise((r) => probe.close(r));
+  await new Promise((r) => { probe.close(r); });
   return port;
 }
 
@@ -210,7 +210,7 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const { server } of started.splice(0)) {
     server.closeAllConnections();
-    await new Promise((r) => server.close(r));
+    await new Promise((r) => { server.close(r); });
   }
   await github.stop();
 });

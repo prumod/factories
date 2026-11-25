@@ -126,7 +126,7 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
   async function locked<T>(runId: string, work: () => Promise<T>): Promise<T> {
     const previous = locks.get(runId) ?? Promise.resolve();
     let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
+    const held = new Promise<void>((resolve) => { release = resolve; });
     const tail = previous.then(() => held);
     locks.set(runId, tail);
     await previous;

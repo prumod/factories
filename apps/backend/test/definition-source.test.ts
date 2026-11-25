@@ -195,7 +195,7 @@ describe("watching a registered repository for a new commit", () => {
 
   /** Resolves once `cond` holds; fails after about five seconds. */
   async function until(cond: () => boolean): Promise<void> {
-    for (let i = 0; i < 500 && !cond(); i++) await new Promise((r) => setTimeout(r, 10));
+    for (let i = 0; i < 500 && !cond(); i++) await new Promise((r) => { setTimeout(r, 10); });
     if (!cond()) throw new Error("the condition never held");
   }
 

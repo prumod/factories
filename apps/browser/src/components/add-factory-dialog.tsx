@@ -39,7 +39,7 @@ function RedirectButton({
         try {
           window.location.assign(await start());
           // Stay pending while the browser leaves for GitHub.
-          await new Promise(() => undefined);
+          await new Promise(() => {});
         } catch (error) {
           if (error instanceof SignedOut) window.location.reload();
           onError(error);

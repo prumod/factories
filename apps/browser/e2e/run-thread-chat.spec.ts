@@ -383,7 +383,7 @@ test("a double click on Approve sends one request, and the card follows it after
   const approve = card(page, "Retry the run").getByRole("button", { name: "Approve" });
   await expect(approve).toBeEnabled();
   let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
+  const held = new Promise<void>((r) => { release = r; });
   let posts = 0;
   await page.route(`**/api/dashboard/factories/${FACTORY_NAME}/threads/${threadId}/runs/${id}/retry`, async (route) => {
     posts++;

@@ -452,7 +452,7 @@ describe("engine on Postgres", () => {
     const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
-    w.plan("TRIAGE", () => new Promise<Dict>(() => undefined)); // still working when the issue closes
+    w.plan("TRIAGE", () => new Promise<Dict>(() => {})); // still working when the issue closes
     // Ticks without waiting for steps: the TRIAGE step never finishes.
     const tick = async () => {
       eng.lastIntake = 0;
@@ -525,13 +525,13 @@ describe("engine on Postgres", () => {
     let release!: () => void;
     w.plan("TRIAGE", async (step) => {
       await db.updateStep(step.id, { sandbox_id: "sb-1" });
-      await new Promise<void>((r) => (release = r));
+      await new Promise<void>((r) => { release = r; });
       return { decision: "accept", summary: "late", deliverable: "D", verification: "V" };
     });
     await cycle(eng, w); // RECEIVED -> TRIAGE
     eng.lastIntake = 0;
     await eng.tick(); // starts the step
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => { setTimeout(r, 50); });
     const run = (await db.runForIssue(t.ref))!;
     expect((await db.currentStep(run))!.status).toBe("running");
     await db.q("UPDATE runs SET state_entered_at = now() - interval '16 minutes' WHERE id = $1", run.id);
@@ -551,7 +551,7 @@ describe("engine on Postgres", () => {
     const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
-    w.plan("TRIAGE", () => new Promise<Dict>(() => undefined)); // the old process dies mid-step
+    w.plan("TRIAGE", () => new Promise<Dict>(() => {})); // the old process dies mid-step
     await cycle(eng, w); // RECEIVED -> TRIAGE
     eng.lastIntake = 0;
     await eng.tick();
@@ -634,7 +634,7 @@ describe("engine on Postgres", () => {
     const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
-    w.plan("TRIAGE", () => new Promise<Dict>(() => undefined));
+    w.plan("TRIAGE", () => new Promise<Dict>(() => {}));
     await cycle(eng, w);
     eng.lastIntake = 0;
     await eng.tick();
@@ -1426,9 +1426,9 @@ describe("a gate decision names the plan it decides", () => {
     const waiting = (await db.getRun(run.id))!;
     w.say(t.ref, "a person also replied on GitHub");
     let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
+    const held = new Promise<void>((resolve) => { release = resolve; });
     let reading!: () => void;
-    const entered = new Promise<void>((resolve) => (reading = resolve));
+    const entered = new Promise<void>((resolve) => { reading = resolve; });
     const read = ctx.intake.get;
     let first = true;
     ctx.intake.get = async (ref) => {

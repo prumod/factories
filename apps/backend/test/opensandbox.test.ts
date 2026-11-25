@@ -98,7 +98,7 @@ describe("lifecycle", () => {
   });
 
   test("create waits past the request timeout while the server pulls the image; other requests do not", async () => {
-    const slow = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const slow = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
     fake.on("POST", /^\/v1\/sandboxes$/, async (_r, res) => (await slow(300), json(res, 202, { id: "sb-1" })));
     fake.on("GET", /^\/v1\/sandboxes\/sb-1$/, (_r, res) => json(res, 200, { status: { state: "Running" } }));
     fake.on("GET", new RegExp(`^${PROXY}/ping$`), (_r, res) => void res.writeHead(200).end());
@@ -110,7 +110,7 @@ describe("lifecycle", () => {
 
   test("a sandbox that never runs times out", async () => {
     fake.on("GET", /^\/v1\/sandboxes\/sb-1$/, (_r, res) => json(res, 200, { status: { state: "Pending" } }));
-    const quick = new OpenSandbox(fake.url, KEY, { sleep: () => new Promise((r) => setTimeout(r, 5)), readyTimeoutS: 0.05 });
+    const quick = new OpenSandbox(fake.url, KEY, { sleep: () => new Promise((r) => { setTimeout(r, 5); }), readyTimeoutS: 0.05 });
     await expect(quick.waitRunning("sb-1")).rejects.toThrow(/^sandbox sb-1 not running after 0.05s \(state Pending\)$/);
   });
 

@@ -40,7 +40,7 @@ export const HOST_CREDENTIALS: ProviderCredentials = {
   agyAuthFile: () => agy.resolveAuthFile(),
 };
 
-const REAL_CLOCK: Clock = { now: () => Date.now(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
+const REAL_CLOCK: Clock = { now: () => Date.now(), sleep: (ms) => new Promise((r) => { setTimeout(r, ms); }) };
 
 /** The step's clock: the context's, or real time. */
 export function clock(ctx: StepCtx): Clock {

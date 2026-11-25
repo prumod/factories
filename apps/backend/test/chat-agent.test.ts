@@ -61,7 +61,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => {
     ...real,
     query: ({ options }: { options: Options }) => {
       let stop!: () => void;
-      const whenInterrupted = new Promise<void>((resolve) => (stop = resolve));
+      const whenInterrupted = new Promise<void>((resolve) => { stop = resolve; });
       const call: QueryCall = { options, interrupted: false, whenInterrupted };
       sdk.calls.push(call);
       const script = sdk.scripts.shift();
