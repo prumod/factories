@@ -62,20 +62,25 @@
         ],
         "properties": {
           "state": {
-            "enum": [
-              "RECEIVED",
-              "TRIAGE",
-              "PLAN",
-              "AWAIT_PLAN_APPROVAL",
-              "IMPLEMENT",
-              "VERIFY",
-              "GRADE",
-              "OPEN_PR",
-              "STOPPED",
-              "NEEDS_INFO",
-              "REJECTED",
-              "ESCALATED",
-              "CANCELLED"
+            "anyOf": [
+              {
+                "enum": [
+                  "RECEIVED",
+                  "GRADE",
+                  "OPEN_PR",
+                  "AWAIT_PLAN_APPROVAL",
+                  "NEEDS_INFO",
+                  "STOPPED",
+                  "REJECTED",
+                  "ESCALATED",
+                  "CANCELLED"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$",
+                "description": "a leaf stage of the blueprint, by its canonical dot-path ID"
+              }
             ]
           },
           "at": {
@@ -114,7 +119,8 @@
               "planner",
               "coder",
               "verifier",
-              "grader"
+              "grader",
+              "worker"
             ]
           },
           "model": {
@@ -137,7 +143,7 @@
           },
           "agent": {
             "type": "string",
-            "description": "agents/<name>/agent.md that ran the step"
+            "description": "workers/<name>/worker.md that ran the step"
           }
         }
       }

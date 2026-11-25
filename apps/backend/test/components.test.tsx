@@ -216,12 +216,12 @@ describe("TestOutput", () => {
 });
 
 describe("StepProtocol", () => {
-  it("names the step's skill, the inputs directory and the result file contract", () => {
-    expect(render(<StepProtocol skill="plan" />)).toBe(
+  it("names the step's kind, the skills and inputs directories and the result file contract", () => {
+    expect(render(<StepProtocol kind="plan" />)).toBe(
       [
         "---",
         "",
-        "This is the factory's `plan` step. Follow the `plan` skill (/home/agent/.claude/skills/plan/SKILL.md). " +
+        "This is the factory's `plan` step. Follow the stage instructions above; the skills you may use are in /home/agent/.claude/skills/. " +
           "Your inputs are in /workspace/.factory/. Write one JSON object that matches " +
           "/workspace/schemas/plan.result.schema.json to the file named by the FACTORY_RESULT_FILE environment variable.",
       ].join("\n"),

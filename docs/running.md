@@ -43,22 +43,25 @@ To add a factory, add a definition directory under `definitions/` and rebuild. D
 
 ## Flow
 
+The definition's `blueprint` is the flow; the engine follows the routes each stage's Worker chooses (see [layout.md](layout.md#how-the-core-runs-a-blueprint)). A typical blueprint, and the core's own phases after it:
+
 ```
-RECEIVED → TRIAGE → PLAN → [AWAIT_PLAN_APPROVAL] → IMPLEMENT → VERIFY → [GRADE] → OPEN_PR
+RECEIVED → triage → plan → [AWAIT_PLAN_APPROVAL] → implement → verify → [GRADE] → OPEN_PR
               ↓                                        ↑  fail     ↓
           NEEDS_INFO                                    └──────────┘ (max_fix_attempts)
                                                                    → ESCALATED
 ```
 
-- TRIAGE runs the FOREMAN agent. It posts the restated deliverable on the issue before any coding, or asks a question (NEEDS_INFO) when the issue is unclear. The run resumes on the next comment that is not from the factory.
-- PLAN runs the SPEC agent, or the FOREMAN when the definition has no SPEC agent. IMPLEMENT runs the IMPLEMENT agent, VERIFY the REVIEW agent, GRADE the GRADER agent (`agents/`). Each step also follows its repo-wide skill (`skills/triage`, `plan`, `implement`, `verify`, `grade`).
+- The stage IDs (`triage`, `plan`, `implement`, `verify`, or dot paths such as `work.verify`) come from the blueprint; `GRADE` and `OPEN_PR` are the core's phases and belong to no blueprint.
+- A triage stage (the FOREMAN Worker) posts the restated deliverable on the issue before any coding, or asks a question (NEEDS_INFO) when the issue is unclear. The run resumes on the next comment that is not from the factory.
+- Each stage runs the Worker its blueprint entry, its `stages/<id>.md` or its `worker.md` names, with that stage's skills (repo-wide, the Worker's own and the ones the stage references). `GRADE` runs the definition's one GRADER Worker.
 - Plans with a risk listed in `plan_approval.required_for_risk` (empty by default) wait for a `/factory approve` comment.
 - Stake scheduling is tuned in the optional `scheduler` block of `factory.yaml` (snake_case keys such as `learning_steps_minutes` and `max_gap_days`; see `apps/backend/schemas/factory.schema.json`). A setting left out takes Anki's default.
-- Each agent runs on `agentDefaults.model`, or on `model` in its front matter. The IMPLEMENT and REVIEW agents must run on different models; `scripts/validate.sh` enforces it. `effort` (`low` to `max`) works the same way and becomes Claude Code's `--effort`; without it, Claude Code uses its default. The reviewer gets the diff, the factory's own test run (`test_command`) and deterministic tamper findings; a red test run or any tamper finding fails the verdict.
+- Each Worker runs on `workerDefaults.model`, or on `model` in its `worker.md` front matter. The IMPLEMENT and REVIEW Workers must run on different models; `scripts/validate.sh` enforces it. `effort` (`low` to `max`) works the same way and becomes Claude Code's `--effort`; without it, Claude Code uses its default. The reviewer gets the diff, the factory's own test run (`test_command`) and deterministic tamper findings; a red test run or any tamper finding fails the verdict.
 - GRADE runs after VERIFY passes, only when the run has an unaided stake attachment. The factory first runs each command check in the grader's sandbox at the head commit; a non-zero exit is Again, whatever the grader answers. The grader grades each attachment Again, Hard, Good or Easy. The PR body lists each lapse (a grade of Again); a lapse does not block the PR. A failed GRADE step retries like any step, and an escalated or rejected run keeps no grades.
 - After opening the PR, the factory waits for the GitHub Actions workflow runs on its head commit (`wait_for_ci_checks`, default true); CI from other services is not seen.
-- TRIAGE writes the deliverable's `verification` as a command (`{"run": "..."}`) when one can show the result, otherwise as a criterion. With a command, IMPLEMENT is a goal loop: after each Claude Code session the factory runs the command in the sandbox and, while it fails, continues the session (`claude -p --continue`) with its output, up to `max_goal_rounds` sessions within the IMPLEMENT timeout. VERIFY runs the command again; a non-zero exit fails the verdict. A criterion is judged by the reviewer.
-- A failing verdict or red CI goes back to IMPLEMENT up to `max_fix_attempts` times, then the run is ESCALATED: a comment on the issue and a Slack notice.
+- TRIAGE writes the deliverable's `verification` as a command (`{"run": "..."}`) when one can show the result, otherwise as a criterion. With a command, an implement stage with `goal_rounds: true` is a goal loop: after each Claude Code session the factory runs the command in the sandbox and, while it fails, continues the session (`claude -p --continue`) with its output, up to `max_goal_rounds` sessions within the stage timeout. The verify stage runs the command again; a non-zero exit fails the verdict. A criterion is judged by the reviewer.
+- A failing verdict or red CI goes back to the implement stage up to `max_fix_attempts` times, then the run is ESCALATED: a comment on the issue and a Slack notice.
 - The PR body holds the `run_id`, the plan, the verifier verdict and links to the evidence branch. The work branch is `factory/issue-<n>-<slug>`, the evidence branch the same name plus `-evidence`. The PR body says `Closes #<n>`, and the factory comments the PR link on the issue.
 - Closing the issue rejects its run, except in OPEN_PR: once the PR is open, the PR decides.
 - When TRIAGE rejects an issue as out of scope, the factory comments the reason and leaves the issue open. To retry a REJECTED or ESCALATED run, fix the issue, then unassign and reassign the factory: the new assignment starts a new run. An issue that only stays assigned does not start another run.

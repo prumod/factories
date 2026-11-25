@@ -2,7 +2,7 @@
  * Core-owned .tsx templates for Code host messages, PR bodies, dashboard chat prompt,
  * and Run Thread scoping prompt. Factory repos no longer duplicate these .tsx files.
  */
-import { ChecksTable, Evidence, IssueRef, Lapses, Plan, Questions, RunRef, TestOutput } from "./components.js";
+import { ChecksTable, CommandOutput, EnforcedRules, Evidence, FixAttempt, IssueRef, Lapses, Plan, ProtectedPaths, Questions, Routes, RunRef, StageSkills, TestCommand, TestOutput } from "./components.js";
 import type { EventName, Handler, On } from "./templates.js";
 
 /** Events whose templates are owned by the core. */
@@ -16,6 +16,9 @@ export const CORE_TEMPLATE_EVENTS: readonly EventName[] = [
   "escalated",
   "rejected",
   "pr-body",
+  "stage-prompt",
+  "goal-round-prompt",
+  "grading-prompt",
   "chat-prompt",
   "run-thread-prompt",
 ];
@@ -107,13 +110,7 @@ export function registerCoreTemplates(on: On): void {
     const verdict = run.verdict;
     const issue = run.ticket.number;
     const hasEvidence = evidenceBranch !== null && evidenceNames.length > 0;
-    let coderModel = factory.defaultModel;
-    try {
-      coderModel = factory.agentForState("IMPLEMENT").model;
-    } catch {
-      const implementWorker = [...factory.workers.values()].find((w) => w.workerRole === "IMPLEMENT");
-      if (implementWorker) coderModel = implementWorker.model;
-    }
+    const coderModel = factory.workerForRole("coder")?.model ?? factory.defaultModel;
     return (
       <>
         <p>
@@ -144,6 +141,75 @@ export function registerCoreTemplates(on: On): void {
       </>
     );
   });
+
+  on("stage-prompt", ({ run, factory, stage }) => {
+    const instruction = run.automation === null ? undefined : factory.automations.get(run.automation)?.instruction;
+    const implement = stage.kind === "implement";
+    return (
+      <>
+        {stage.workerPrompt}
+        <h2>Stage: {stage.label}</h2>
+        {stage.instructions}
+        {instruction ? (
+          <>
+            <h2>Automation</h2>
+            {instruction}
+          </>
+        ) : (
+          ""
+        )}
+        {stage.kind === "plan" && run.plan !== null ? (
+          <>
+            <h2>The operator asked for changes</h2>
+            <p>
+              You wrote a plan for this run earlier, and the operator sent it back. Their feedback is the newest comment in{" "}
+              <code>/workspace/.factory/ticket.json</code> with <code>from_factory</code> set to false and <code>author</code> set to <code>operator</code>. Write a
+              new plan that addresses that feedback. Do not hand back the earlier plan unchanged.
+            </p>
+          </>
+        ) : (
+          ""
+        )}
+        {implement ? <FixAttempt attempt={run.fix_attempts} of={factory.limit("max_fix_attempts")} feedback={run.feedback} /> : ""}
+        {implement ? <EnforcedRules rules={stage.enforced} /> : ""}
+        {implement ? <ProtectedPaths paths={factory.protectedPaths} /> : ""}
+        {implement ? <TestCommand command={factory.testCommand} /> : ""}
+        {implement && stage.goalRounds && stage.verification !== null && typeof stage.verification === "object" ? (
+          <>
+            <h2>Done check</h2>
+            <p>
+              When you finish, the factory runs <code>{stage.verification.run}</code> in /workspace/repo. The step is done only when it exits 0.
+              Until then, the factory sends you its output and you keep working. Make it pass by doing the deliverable, never by changing
+              the check.
+            </p>
+          </>
+        ) : (
+          ""
+        )}
+        <StageSkills skills={stage.skills} />
+        <Routes routes={stage.routes} />
+      </>
+    );
+  });
+
+  on("goal-round-prompt", ({ check }) => (
+    <>
+      <h2>
+        Done check failed: round {check.round} of {check.of}
+      </h2>
+      <p>
+        The factory ran <code>{check.command}</code> in /workspace/repo after your last session. It exited {check.exitCode}. Its output
+        ends with:
+      </p>
+      <CommandOutput text={check.output} />
+      <p>
+        Continue the same task until that command passes. Make it pass by doing the deliverable, never by changing the check. Then
+        write the result file again.
+      </p>
+    </>
+  ));
+
+  on("grading-prompt", ({ worker }) => <>{worker.prompt}</>);
 
   on("chat-prompt", ({ factories }) => (
     <>

@@ -42,8 +42,8 @@ describe("agy runner", () => {
       writeFileSync(authFile, JSON.stringify({ token: "fake-token" }));
       process.env.FACTORY_AGY_AUTH_FILE = authFile;
 
-      const w = await world("TRIAGE");
-      const foreman = w.ctx.cfg.agentForState("TRIAGE");
+      const w = await world("triage");
+      const foreman = w.ctx.cfg.workers.get("foreman")!;
       const prevProvider = foreman.provider;
       const prevModel = foreman.model;
       foreman.provider = "agy";
@@ -87,8 +87,8 @@ describe("agy runner", () => {
       const authFile = join(tmp("agy-auth-"), "antigravity-oauth-token");
       writeFileSync(authFile, JSON.stringify({ token: "fake-token" }));
       process.env.FACTORY_AGY_AUTH_FILE = authFile;
-      const w = await world("TRIAGE");
-      const foreman = w.ctx.cfg.agentForState("TRIAGE");
+      const w = await world("triage");
+      const foreman = w.ctx.cfg.workers.get("foreman")!;
       const prevProvider = foreman.provider;
       foreman.provider = "agy";
       try {
@@ -105,8 +105,8 @@ describe("agy runner", () => {
       const authFile = join(tmp("agy-auth-"), "antigravity-oauth-token");
       writeFileSync(authFile, JSON.stringify({ token: "fake-token" }));
       process.env.FACTORY_AGY_AUTH_FILE = authFile;
-      const w = await world("TRIAGE");
-      const foreman = w.ctx.cfg.agentForState("TRIAGE");
+      const w = await world("triage");
+      const foreman = w.ctx.cfg.workers.get("foreman")!;
       const prevProvider = foreman.provider;
       foreman.provider = "agy";
       try {
@@ -122,8 +122,8 @@ describe("agy runner", () => {
 
     it("fails cleanly when FACTORY_AGY_AUTH_FILE is missing", async () => {
       process.env.FACTORY_AGY_AUTH_FILE = "/nonexistent/agy-token";
-      const w = await world("TRIAGE");
-      const foreman = w.ctx.cfg.agentForState("TRIAGE");
+      const w = await world("triage");
+      const foreman = w.ctx.cfg.workers.get("foreman")!;
       const prevProvider = foreman.provider;
       foreman.provider = "agy";
       try {

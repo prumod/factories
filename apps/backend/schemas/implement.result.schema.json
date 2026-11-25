@@ -7,6 +7,7 @@
   "required": ["skill", "status", "summary", "commit_message"],
   "properties": {
     "skill": {"const": "implement"},
+    "route": {"type": "string", "minLength": 1, "description": "The stage the run goes to next: the target of one of the stage's outgoing routes. May be left out when the stage declares one route."},
     "status": {"enum": ["done", "blocked"]},
     "summary": {"type": "string", "minLength": 1},
     "commit_message": {"type": "string", "minLength": 1},

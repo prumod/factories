@@ -13,7 +13,8 @@ import type { ChatServices } from "../src/chat-routes.js";
 import type { DashboardServices, DashboardSettings } from "../src/dashboard.js";
 import { cmdRunRecord, cmdSandboxExec, cmdServe, main, parseArgs, shellJoin, shellQuote, UsageError, type Io, type Services } from "../src/cli.js";
 import { FakeGitHub, LocalSandboxes, MemDb, tmp } from "./fakes.js";
-import { ROOT, LEGACY_DEF, DEFINITIONS } from "./helpers.js";
+import { ROOT } from "./helpers.js";
+import { ENGINE_DEF } from "./engine-definition.js";
 
 // ajv-formats is CommonJS: under NodeNext its default import is the module object.
 const addFormats = (addFormatsModule as unknown as { default: FormatsPlugin }).default;
@@ -23,8 +24,8 @@ type Dict = Record<string, any>;
 /** A folder of two factories: the factory-test definition (the chat's), and a copy of it named `second`. The repo ships one factory. */
 function twoDefinitions(): string {
   const dir = tmp("two-definitions-");
-  cpSync(LEGACY_DEF, join(dir, "factory-test"), { recursive: true });
-  cpSync(LEGACY_DEF, join(dir, "second"), { recursive: true });
+  cpSync(ENGINE_DEF, join(dir, "factory-test"), { recursive: true });
+  cpSync(ENGINE_DEF, join(dir, "second"), { recursive: true });
   const chatFactory = join(dir, "factory-test", "factory.yaml");
   writeFileSync(chatFactory, readFileSync(chatFactory, "utf-8").replace(/^name: .*$/m, "$&\nchat: true"));
   const second = join(dir, "second", "factory.yaml");
@@ -131,7 +132,7 @@ describe("argument handling", () => {
 
 describe("serve", () => {
   function services(over: { order: string[]; db: CliDb; abort: AbortController; cfgs?: Config[] }) {
-    const gh = new FakeGitHub(load(LEGACY_DEF).targetRepo);
+    const gh = new FakeGitHub(load(ENGINE_DEF).targetRepo);
     const calls: Dict = { notifier: [], github: [], intake: null, apis: [] };
     const appToken = async () => "ghs_app_installation_token";
     const sandboxes = new LocalSandboxes(() => undefined);
@@ -141,7 +142,7 @@ describe("serve", () => {
       return realList();
     };
     const svc: Services = {
-      configs: () => over.cfgs ?? [load(LEGACY_DEF)],
+      configs: () => over.cfgs ?? [load(ENGINE_DEF)],
       db: () => over.db as unknown as ReturnType<Services["db"]>,
       githubApp: () => ({ fileInstallation: () => 678, tokens: () => appToken, accountName: async () => "example-org", slug: async () => "example-app", installationRepositories: async () => [] }),
       github: (tokens) => {
@@ -232,7 +233,7 @@ describe("serve", () => {
     // The fake GitHub holds one repo's issues; the other factories' repos have none.
     gh.paged = async (path: string, params?: any) => {
       polled.add(path);
-      return path.startsWith(`/repos/${load(LEGACY_DEF).targetRepo}/`) ? real(path, params) : [];
+      return path.startsWith(`/repos/${load(ENGINE_DEF).targetRepo}/`) ? real(path, params) : [];
     };
     expect(await cmdServe(svc, abort.signal)).toBe(0);
     const names = cfgs.map((c) => c.name);
@@ -300,11 +301,13 @@ describe("serve", () => {
     expect(cfgs.length).toBeGreaterThan(1);
     const second = cfgs[1]!;
     const db = new CliDb();
-    db.addRun({ id: "run-second", factory: second.name, state: "AWAIT_PLAN_APPROVAL", waiting_since: new Date(), ticket: { ref: `${second.targetRepo}#5` } });
+    const waiting = db.addRun({ id: "run-second", factory: second.name, state: "AWAIT_PLAN_APPROVAL", waiting_since: new Date(), ticket: { ref: `${second.targetRepo}#5` } });
+    // The plan the operator approves was written by the plan stage's Worker, which chose the route it goes on.
+    db.addStep(waiting, { id: "run-second-s2-t1", state: "plan", role: "planner", status: "succeeded", outcome: { route: "implement" } });
     const served = await servedDashboard(tmp("factory-data-"), { db, cfgs });
     const { run } = await served.actions.approveRun("run-second", db.runs.get("run-second")!.state_seq);
-    expect(run).toMatchObject({ id: "run-second", factory: second.name, state: "IMPLEMENT" });
-    expect(db.runs.get("run-second")!.state).toBe("IMPLEMENT");
+    expect(run).toMatchObject({ id: "run-second", factory: second.name, state: "implement" });
+    expect(db.runs.get("run-second")!.state).toBe("implement");
   });
 
   test("the chat is the services' chat, so a test backend can serve one without a model", async () => {
@@ -320,7 +323,7 @@ describe("serve", () => {
     await cmdServe(svc, abort.signal);
     expect(got[0]!.chat).toBe(fake);
     // One chat for every factory the process runs.
-    expect(asked).toEqual([[[load(LEGACY_DEF).name], expect.anything()]]);
+    expect(asked).toEqual([[[load(ENGINE_DEF).name], expect.anything()]]);
   });
 
   test("the chat's deployment sets CopilotKit's telemetry off, not its route factory", async () => {
@@ -347,7 +350,7 @@ describe("serve", () => {
   });
 
   test("the intake gets one trigger per issue_assigned automation of the definition", async () => {
-    const cfg: Config = load(LEGACY_DEF);
+    const cfg: Config = load(ENGINE_DEF);
     const order: string[] = [];
     const db = new CliDb();
     const abort = new AbortController();
@@ -398,7 +401,7 @@ describe("the repository registry", () => {
     const registrationsRead = vi.spyOn(db, "registrations");
     const abort = new AbortController();
     abort.abort();
-    const gh = new FakeGitHub(load(LEGACY_DEF).targetRepo);
+    const gh = new FakeGitHub(load(ENGINE_DEF).targetRepo);
     const got: DashboardServices[] = [];
     const svc: Services = {
       configs: over.cfgs,
@@ -448,10 +451,10 @@ describe("run-record", () => {
 
   test("prints the latest record as JSON that validates against the schema", async () => {
     const db = new CliDb();
-    const ref = `${load(LEGACY_DEF).targetRepo}#3`;
+    const ref = `${load(ENGINE_DEF).targetRepo}#3`;
     db.addRun({ id: "run-1", ticket: { ref } } as any);
     const io = captureIo();
-    expect(await cmdRunRecord({ configs: () => [load(LEGACY_DEF)], db: () => db } as unknown as Services, ref, io)).toBe(0);
+    expect(await cmdRunRecord({ configs: () => [load(ENGINE_DEF)], db: () => db } as unknown as Services, ref, io)).toBe(0);
     const record = JSON.parse(io.out_.join(""));
     expect(record.run_id).toBe("run-1");
     expect(record.factory).toBe("factory-test");
@@ -462,7 +465,7 @@ describe("run-record", () => {
   test("exits 3 with the reason on stderr when the issue has no run", async () => {
     const db = new CliDb();
     const io = captureIo();
-    expect(await cmdRunRecord({ configs: () => [load(LEGACY_DEF)], db: () => db } as unknown as Services, "o/r#1", io)).toBe(3);
+    expect(await cmdRunRecord({ configs: () => [load(ENGINE_DEF)], db: () => db } as unknown as Services, "o/r#1", io)).toBe(3);
     expect(io.err_.join("")).toBe("no run for o/r#1\n");
     expect(io.out_).toEqual([]);
     expect(db.events).toEqual(["close"]);
@@ -490,7 +493,7 @@ describe("sandbox-exec", () => {
   }
 
   test("runs the quoted command in a fresh sandbox with the agent spec, prints its output, exits with its code, and deletes the sandbox", async () => {
-    const cfg = load(LEGACY_DEF);
+    const cfg = load(ENGINE_DEF);
     const order: string[] = [];
     const { client, seen } = fakeSandboxes({ exitCode: 7, stdout: "out\n", stderr: "err\n" }, order);
     const io = captureIo();
@@ -513,12 +516,12 @@ describe("sandbox-exec", () => {
     client.run = async () => {
       throw new Error("sandbox gone");
     };
-    await expect(cmdSandboxExec({ configs: () => [load(LEGACY_DEF)], sandboxes: () => client } as unknown as Services, null, ["true"], captureIo())).rejects.toThrow("sandbox gone");
+    await expect(cmdSandboxExec({ configs: () => [load(ENGINE_DEF)], sandboxes: () => client } as unknown as Services, null, ["true"], captureIo())).rejects.toThrow("sandbox gone");
     expect(order).toEqual(["create", "delete sb-1"]);
   });
 
   test("--factory picks that factory's runner; an unknown name exits 2 before any sandbox", async () => {
-    const cfgs = config.loadAll(DEFINITIONS);
+    const cfgs = config.loadAll(ENGINE_DEF);
     const target = cfgs.at(-1)!;
     const order: string[] = [];
     const { client, seen } = fakeSandboxes({ exitCode: 0, stdout: "", stderr: "" }, order);

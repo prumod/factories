@@ -5,10 +5,10 @@ import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 
 import { main } from "../src/validate.js";
-import { DEF, LEGACY_DEF } from "./definition-paths.js";
+import { DEF } from "./definition-paths.js";
 import { trackTmpDir } from "./tmp-dirs.js";
 
-export { DEF, LEGACY_DEF };
+export { DEF };
 
 /** The core directory (apps/backend). */
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -21,7 +21,8 @@ export const SHIPPED_DEF = join(DEFINITIONS, "factory-test");
 /** Its redaction policy (new Redactor(REDACTION)). */
 export const REDACTION = join(DEF, "policies", "redaction.yaml");
 export const DEFINITION = ["factory.yaml", "workers", "stages", "automations", "runners", "skills", "policies"];
-const LEGACY_DEFINITION = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "prompts"];
+/** What the shipped definitions hold until #155 migrates them to v1alpha2. */
+const SHIPPED_DEFINITION = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "prompts"];
 export const AUTOMATION = "automations/issue-assigned/automation.md";
 
 /** A fresh empty directory (the equivalent of pytest's tmp_path). */
@@ -29,16 +30,10 @@ export function tmpPath(): string {
   return trackTmpDir(mkdtempSync(join(tmpdir(), "factory-test-")));
 }
 
-/** A copy of a definition (the v1alpha2 test definition unless `src` says another). */
+/** A copy of a definition: the v1alpha2 test definition, or (until #155) a shipped v1alpha1 one when `src` names it. */
 export function copyDefinition(dest: string = tmpPath(), src: string = DEF): string {
-  const names = src === DEF ? DEFINITION : LEGACY_DEFINITION;
-  for (const name of names) cpSync(join(src, name), join(dest, name), { recursive: true });
+  for (const name of src === DEF ? DEFINITION : SHIPPED_DEFINITION) cpSync(join(src, name), join(dest, name), { recursive: true });
   return dest;
-}
-
-/** A copy of the frozen v1alpha1 snapshot (see LEGACY_DEF). */
-export function copyLegacyDefinition(dest: string = tmpPath()): string {
-  return copyDefinition(dest, LEGACY_DEF);
 }
 
 export function read(path: string): string {

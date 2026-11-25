@@ -63,7 +63,8 @@ describe("command", () => {
     const p = claude.prompt("  body  ", "plan");
     expect(p.startsWith("body")).toBe(true);
     expect(p.endsWith("by the FACTORY_RESULT_FILE environment variable.")).toBe(true);
-    expect(p).toContain("/home/agent/.claude/skills/plan/SKILL.md");
+    expect(p).toContain("/home/agent/.claude/skills/");
+    expect(p).toContain("/workspace/schemas/plan.result.schema.json");
   });
 });
 

@@ -18,8 +18,9 @@ import { Redactor } from "../src/redact.js";
 import { stakeContentHash, type Stake } from "../src/stakes.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
 import { MemDb } from "./fakes.js";
-import { tmpPath, LEGACY_DEF, REDACTION } from "./helpers.js";
+import { tmpPath, REDACTION } from "./helpers.js";
 import type { HttpFake } from "./httpfake.js";
+import { ENGINE_DEF } from "./engine-definition.js";
 
 const APP = { clientId: "Iv23client", clientSecret: "client-secret-value" };
 const SESSION_SECRET = "session-secret-0123456789abcdef0123456789";
@@ -71,7 +72,7 @@ beforeEach(async () => {
     scheduler: { ...SCHEDULER_DEFAULTS },
     access: new MemDb(),
   };
-  const def = Object.assign(load(LEGACY_DEF), {
+  const def = Object.assign(load(ENGINE_DEF), {
     agentForRole: () => null,
     agentForState: () => { throw new Error("none"); },
     agents: new Map(),
@@ -89,7 +90,7 @@ beforeEach(async () => {
         name: "f",
         redactor: new Redactor(REDACTION),
         definition: def,
-        definitionFiles: snapshotDefinition(load(LEGACY_DEF), (t) => t),
+        definitionFiles: snapshotDefinition(load(ENGINE_DEF), (t) => t),
       },
     ],
     publicUrl: base,
@@ -420,7 +421,7 @@ describe("the run detail", () => {
       factory: "f",
       issue_ref: "acme/app#7",
       ticket: { repo: "acme/app", number: 7, title: "Export", url: "https://github.com/acme/app/issues/7" },
-      state: "IMPLEMENT",
+      state: "implement",
       state_entered_at: at(0),
       fix_attempts: 0,
       branch: null,
@@ -428,9 +429,9 @@ describe("the run detail", () => {
       created_at: at(0),
       updated_at: at(0),
     } as unknown as Run;
-    stored.states = [{ state: "IMPLEMENT", at: at(0), reason: "plan ready", attempt: 1 }];
+    stored.states = [{ state: "implement", at: at(0), reason: "plan ready", attempt: 1 }];
     // A step from before the provider column has none.
-    stored.steps = [{ id: "step-1", run_id: "run-1", state: "IMPLEMENT", try: 1, role: "implementer", model: "m", ...(provider ? { provider } : {}), status: "succeeded", created_at: at(0), started_at: at(0), finished_at: at(1), outcome: null, error: null, transcripts: [path] } as Step];
+    stored.steps = [{ id: "step-1", run_id: "run-1", state: "implement", try: 1, role: "implementer", model: "m", ...(provider ? { provider } : {}), status: "succeeded", created_at: at(0), started_at: at(0), finished_at: at(1), outcome: null, error: null, transcripts: [path] } as Step];
     const { callback } = await signIn("ada");
     return cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
   }
@@ -493,16 +494,16 @@ describe("the run detail", () => {
   test("the timeline marks only the step states as ones Rewind and Rerun can target", async () => {
     const session = await seedTry("");
     stored.states = [
-      { state: "TRIAGE", at: at(0), reason: "triage accepted", attempt: 1 },
+      { state: "triage", at: at(0), reason: "triage accepted", attempt: 1 },
       { state: "AWAIT_PLAN_APPROVAL", at: at(1), reason: "plan ready", attempt: 1 },
-      { state: "IMPLEMENT", at: at(2), reason: "plan approved", attempt: 1 },
+      { state: "implement", at: at(2), reason: "plan approved", attempt: 1 },
     ] as typeof stored.states;
     const detail = (await (await get("/api/dashboard/runs/run-1", session)).json()) as any;
     // result verification: the run detail's phases carry the step flag for each state.
     expect(detail.phases.map((p: any) => [p.state, p.step])).toEqual([
-      ["TRIAGE", true],
+      ["triage", true],
       ["AWAIT_PLAN_APPROVAL", false],
-      ["IMPLEMENT", true],
+      ["implement", true],
     ]);
   });
 
@@ -684,9 +685,9 @@ describe("settings from the deployment", () => {
   }
 
   test("reads the App's OAuth client next to its other settings, and defaults GitHub's URLs", () => {
-    const s = dashboardFromDeployment([load(LEGACY_DEF)], deployment());
+    const s = dashboardFromDeployment([load(ENGINE_DEF)], deployment());
     expect(s).toMatchObject({
-      factories: [{ name: load(LEGACY_DEF).name }],
+      factories: [{ name: load(ENGINE_DEF).name }],
       publicUrl: "https://factory.example.test",
       allowedLogin: "ada",
       clientId: "Iv23x",
@@ -700,7 +701,7 @@ describe("settings from the deployment", () => {
     const dep = deployment();
     delete dep.env.FACTORY_DASHBOARD_LOGIN;
     writeFileSync(join(dep.env.FACTORY_SECRETS_DIR!, "dashboard-session-secret"), "short");
-    const s = dashboardFromDeployment([load(LEGACY_DEF)], dep);
+    const s = dashboardFromDeployment([load(ENGINE_DEF)], dep);
     expect(s).toEqual({ missing: ["FACTORY_DASHBOARD_LOGIN", expect.stringContaining("dashboard-session-secret")] });
     expect(JSON.stringify(s)).not.toContain("s3cret");
   });
@@ -1027,7 +1028,7 @@ describe("the rewind and rerun routes", () => {
       factory: "f",
       issue_ref: "example-org/example-repo#1",
       ticket: { repo: "example-org/example-repo", number: 1, title: "Fix the leak", url: "https://github.com/example-org/example-repo/issues/1" },
-      state: "IMPLEMENT",
+      state: "implement",
       state_seq: 3,
       state_entered_at: at,
       arrival_at: at,
@@ -1070,7 +1071,7 @@ describe("the rewind and rerun routes", () => {
     const session = await ownerCookie();
     const r = await postStep(action, "run-1", { step: "PLAN", stateSeq: 3 }, session);
     expect(r.status).toBe(200);
-    expect(await r.json()).toMatchObject({ run: { id: "run-1", state: "IMPLEMENT" } });
+    expect(await r.json()).toMatchObject({ run: { id: "run-1", state: "implement" } });
     expect(stepCalls).toEqual([[action, "run-1", "PLAN", 3, undefined]]);
   });
 
