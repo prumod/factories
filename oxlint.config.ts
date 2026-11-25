@@ -78,6 +78,7 @@ export default defineConfig({
     'react-hooks/rules-of-hooks': 'off',
     // Kept off: 20 instanceof checks test the core's own error classes (NotFound, SignedOut, TooLarge and others); replacing them needs a tagged-error design across the throw sites.
     '@nkzw/no-instanceof': 'off',
+    // Kept off: 54 chained type assertions on test fakes, private fields and runtime values; each fix needs a typed fake or a boundary parser, not a small edit.
     'quality/no-chained-type-assertions': 'off',
     'quality/no-conditional-empty-object-spread': 'off',
     'quality/no-known-value-widening': 'off',
