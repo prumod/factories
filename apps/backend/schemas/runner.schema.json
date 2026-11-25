@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "runner.schema.json",
-  "title": "runners/<name>.yaml (Warp Factories v1alpha1); maps to an OpenSandbox sandbox spec",
+  "title": "runners/<name>.yaml (v1alpha2); maps to an OpenSandbox sandbox spec",
   "type": "object",
   "additionalProperties": false,
   "required": ["description", "instanceShape", "platform"],

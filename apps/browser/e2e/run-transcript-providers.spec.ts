@@ -23,13 +23,13 @@ async function openTranscript(page: Page, transcript: string, provider: "claude"
     title: "Read every provider",
     startedAt: start,
     history: [
-      { state: "IMPLEMENT", at: at(MIN), tries: [{ status: "succeeded", startedAt: at(MIN), finishedAt: at(11 * MIN), outcome: { ok: true, reason: "done" }, provider, transcript }] },
-      { state: "VERIFY", at: at(12 * MIN) },
+      { state: "implement", at: at(MIN), tries: [{ status: "succeeded", startedAt: at(MIN), finishedAt: at(11 * MIN), outcome: { ok: true, reason: "done" }, provider, transcript }] },
+      { state: "verify", at: at(12 * MIN) },
     ],
   });
   await page.goto(`/runs/${id}`);
   await signInOnGitHub(page, ALLOWED.login);
-  await page.getByRole("list", { name: "Phases" }).getByRole("button", { name: "Implement agents" }).click();
+  await page.getByRole("list", { name: "Phases" }).getByRole("button", { name: "Implement workers" }).click();
   await page.getByRole("button", { name: /^implementer try 1\b/ }).click();
   const panel = page.getByRole("region", { name: "Try" });
   await panel.getByRole("tab", { name: "Transcript" }).click();

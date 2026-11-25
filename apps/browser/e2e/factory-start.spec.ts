@@ -39,7 +39,7 @@ test.describe("a registered repository becomes a running factory", () => {
   };
 
   test("a valid folder starts its factory without a restart, a reload or an interruption of a step in progress", async ({ page }) => {
-    const running = await deployment.seed.add({ number: 41, title: "A step in progress", state: "IMPLEMENT", startedAt: new Date(), history: [{ state: "IMPLEMENT", at: new Date(), tries: [{ status: "running", startedAt: new Date() }] }] });
+    const running = await deployment.seed.add({ number: 41, title: "A step in progress", state: "implement", startedAt: new Date(), history: [{ state: "implement", at: new Date(), tries: [{ status: "running", startedAt: new Date() }] }] });
     expect(await deployment.seed.stepStatuses()).toEqual(["running"]);
     deployment.setGitHub({ installations: { [INSTALLATION_ID]: ["acme/api"] }, repos: { "acme/api": { files: validFactoryFolder({ name: "acme-api" }) } } });
     await signIn(page);

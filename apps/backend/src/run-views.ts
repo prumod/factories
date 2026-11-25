@@ -7,11 +7,12 @@
 import { open, readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 
-import type { AgentLane, AgentTry, PhaseKind, RunDetail, RunMilestone, RunStakeAttachment, RunStateClass, RunSummary, RunThreadPrompt, TimelinePhase, TryResult, TryToolCalls, WorkspaceEvent } from "@factory/api";
+import type { WorkerLane, WorkerTry, PhaseKind, RunDetail, RunMilestone, RunStakeAttachment, RunStateClass, RunSummary, RunThreadPrompt, TimelinePhase, TryResult, TryToolCalls, WorkspaceEvent } from "@factory/api";
 
-import { NoAgentError, type AgentProvider, type Config } from "./config.js";
+import { gateOfWait, type GateView } from "./blueprint.js";
+import type { AgentProvider, Config } from "./config.js";
 import type { Db, Effect, Run, RunState, StakeAttachment, Step } from "./db.js";
-import { PIPELINE, runPhase, STEP_STATES, TERMINAL, type RunPhase } from "./engine.js";
+import { isStepState, looksLikeStepState, runPhase, TERMINAL, type RunPhase } from "./engine.js";
 import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
 import { redactStakeCheck } from "./stakes.js";
@@ -64,10 +65,14 @@ export function summary(run: Run, redact: (text: string) => string): RunSummary 
 /** How the timeline draws a phase, by what a run in its state is doing (the engine's runPhase). */
 const PHASE_KIND: Record<Exclude<RunPhase, "done">, PhaseKind> = { queued: "queued", active: "work", waiting: "wait" };
 
-/** What the dashboard does to stored text before it leaves the factory, how it names agents, and what a try's transcript records. */
+/** What the dashboard does to stored text before it leaves the factory, how it names Workers, and what a try's transcript records. */
 interface Disclosure {
   redact: (text: string) => string;
-  agentName: (role: string) => string;
+  workerName: (role: string) => string;
+  /** Whether a step runs in the state: a leaf stage of the factory's blueprint, or a core phase. */
+  isStep: (state: string) => boolean;
+  /** The blueprint Stage that runs in the state: its label, its parent Stage's ID and whether it is a gate. Null for any other state (a wait, a core phase, a factory this process does not load). */
+  stage: (state: string) => { label: string; group: string | null; gate: boolean } | null;
   /** The tool calls of a step's stored transcript (null: none, or too large to read). */
   toolCalls: (stepId: string) => TryToolCalls | null;
 }
@@ -84,11 +89,11 @@ export function tryResult(step: Step): TryResult {
       return "interrupted";
     default:
       // A verifier's verdict that did not pass rejects the candidate.
-      return step.state === "VERIFY" && typeof step.outcome?.verdict === "string" && step.outcome.verdict !== "pass" ? "rejected" : "succeeded";
+      return step.role === "verifier" && typeof step.outcome?.verdict === "string" && step.outcome.verdict !== "pass" ? "rejected" : "succeeded";
   }
 }
 
-function agentTry(step: Step, position: number, { redact, toolCalls }: Disclosure): AgentTry {
+function workerTry(step: Step, position: number, { redact, toolCalls }: Disclosure): WorkerTry {
   return {
     id: step.id,
     position,
@@ -104,18 +109,18 @@ function agentTry(step: Step, position: number, { redact, toolCalls }: Disclosur
   };
 }
 
-/** The agent sub-lanes of each state: one per agent, ordered by first try. Steps without an agent (OPEN_PR) have none. */
-function agentLanes(steps: Step[], disclosure: Disclosure): Map<string, AgentLane[]> {
-  const byState = new Map<string, Map<string, AgentLane>>();
+/** The Worker sub-lanes of each state: one per Worker, ordered by first try. Steps without a Worker (OPEN_PR) have none. */
+function workerLanes(steps: Step[], disclosure: Disclosure): Map<string, WorkerLane[]> {
+  const byState = new Map<string, Map<string, WorkerLane>>();
   const ordered = [...steps].sort((a, b) => (a.started_at ?? a.created_at).getTime() - (b.started_at ?? b.created_at).getTime());
   for (const step of ordered) {
     if (!step.role) continue;
-    const agent = disclosure.agentName(step.role);
-    const lanes = byState.get(step.state) ?? new Map<string, AgentLane>();
-    const lane = lanes.get(agent) ?? { agent, models: [], tries: [] };
+    const worker = disclosure.workerName(step.role);
+    const lanes = byState.get(step.state) ?? new Map<string, WorkerLane>();
+    const lane = lanes.get(worker) ?? { worker, models: [], tries: [] };
     if (step.model && !lane.models.includes(step.model)) lane.models.push(step.model);
-    lane.tries.push(agentTry(step, lane.tries.length + 1, disclosure));
-    lanes.set(agent, lane);
+    lane.tries.push(workerTry(step, lane.tries.length + 1, disclosure));
+    lanes.set(worker, lane);
     byState.set(step.state, lanes);
   }
   return new Map([...byState].map(([state, lanes]) => [state, [...lanes.values()]]));
@@ -128,19 +133,31 @@ function agentLanes(steps: Step[], disclosure: Disclosure): Map<string, AgentLan
  */
 function timelinePhases(states: RunState[], steps: Step[], endedAt: string | null, disclosure: Disclosure): TimelinePhase[] {
   const { redact } = disclosure;
-  const agents = agentLanes(steps, disclosure);
+  const workers = workerLanes(steps, disclosure);
   const phases = new Map<string, TimelinePhase>();
   states.forEach((move, i) => {
     const phase = runPhase({ state: move.state, pr: null });
     if (phase === "done") return;
     const next = states[i + 1];
     const stay = { startedAt: move.at.toISOString(), endedAt: next ? next.at.toISOString() : endedAt, reason: move.reason && redact(move.reason), attempt: move.attempt };
-    const entry = phases.get(move.state) ?? { state: move.state, step: STEP_STATES.includes(move.state), kind: PHASE_KIND[phase], stays: [], agents: agents.get(move.state) ?? [] };
+    const stage = disclosure.stage(move.state);
+    const entry = phases.get(move.state) ?? {
+      state: move.state,
+      label: stage && redact(stage.label),
+      group: stage?.group ?? null,
+      step: disclosure.isStep(move.state),
+      kind: PHASE_KIND[phase],
+      stays: [],
+      workers: workers.get(move.state) ?? [],
+      ...(stage?.gate ? { gate: true as const } : {}),
+    };
     entry.stays.push(stay);
     phases.set(move.state, entry);
   });
-  // A state the pipeline does not know goes last.
-  const order = (state: string) => (PIPELINE.includes(state) ? PIPELINE.indexOf(state) : PIPELINE.length);
+  // The blueprint decides the order, not the code: phases stand in the order the run first entered them, and a state outside the pipeline (STOPPED) goes last.
+  const first = new Map<string, number>();
+  states.forEach((move, i) => first.has(move.state) || first.set(move.state, i));
+  const order = (state: string) => (state === "STOPPED" ? Infinity : (first.get(state) ?? Infinity));
   return [...phases.values()].sort((a, b) => order(a.state) - order(b.state));
 }
 
@@ -198,11 +215,31 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
  * it: TRIAGE's questions (the latest TRIAGE step's result, else the NEEDS_INFO move's reason), the plan, or the escalation's reason (the
  * ESCALATED move's). Null in any other state. Not stored with the thread: read again each time.
  */
-export function runPrompt(run: Run, states: RunState[], steps: Step[], redact: (text: string) => string): RunThreadPrompt | null {
+export function runPrompt(
+  run: Run,
+  states: RunState[],
+  steps: Step[],
+  redact: (text: string) => string,
+  gateOf: (stage: string) => GateView | null = () => null,
+): RunThreadPrompt | null {
+  const gate = gateOfWait(run.state);
+  if (gate !== null) {
+    // The gate's instructions say what the person decides; with none, the reason the run entered the gate says it.
+    const view = gateOf(gate);
+    const entered = states.findLast((s) => s.state === run.state)?.reason ?? "";
+    const text = view?.instructions.trim() ? view.instructions : entered;
+    return {
+      kind: "gate",
+      stage: gate,
+      label: view?.label ?? gate,
+      text: redact(text),
+      routes: (view?.routes ?? []).map((r) => ({ to: r.to, when: redact(r.when), label: r.label ? redact(r.label) : null })),
+    };
+  }
   switch (run.state) {
     case "NEEDS_INFO": {
       const asked = steps
-        .filter((s) => s.state === "TRIAGE" && s.status === "succeeded" && s.outcome?.decision === "needs_info")
+        .filter((s) => s.role === "triage" && s.status === "succeeded" && s.outcome?.decision === "needs_info")
         .sort((a, b) => b.state_seq - a.state_seq)[0];
       const questions = strings(asked?.outcome?.questions).map(redact);
       if (questions.length > 0) return { kind: "needs_info", questions };
@@ -355,8 +392,8 @@ export interface RunViewFactory {
   name: string;
   /** The definition's redaction policy: its runs' recorded text passes through it before it leaves the factory. */
   redactor: { text(text: string): string };
-  /** An agent sub-lane is named after the agent that has the step's role. */
-  definition: Pick<Config, "agentForRole">;
+  /** A Worker sub-lane is named after the Worker that has the step's role. */
+  definition: Pick<Config, "workerForRole"> & Partial<Pick<Config, "blueprint" | "stages">>;
 }
 
 /** What the views need of the dashboard's settings. */
@@ -375,25 +412,37 @@ export function redactAll(settings: Pick<RunViewSettings, "factories">): (text: 
 }
 
 /**
+ * The Stage a timeline state belongs to: a gate's wait (`gate:<id>`) is its gate Stage, so the gate's row carries the Stage's
+ * label and group and the controls that act on the Stage. Any other state is its own Stage ID.
+ */
+function stageIdOf(state: string): string {
+  return gateOfWait(state) ?? state;
+}
+
+/**
  * How a run's stored text is shown: redacted through its own factory's policy, with each step's role
- * named after its definition's agent. A run of a factory this process no longer loads goes through
+ * named after its definition's Worker. A run of a factory this process no longer loads goes through
  * every policy, and its roles keep their names.
  */
 export function disclosureOf(settings: Pick<RunViewSettings, "factories">): (factory: string) => Omit<Disclosure, "toolCalls"> {
-  const unknown = { redact: redactAll(settings), agentName: (role: string) => role };
+  const unknown = { redact: redactAll(settings), workerName: (role: string) => role, isStep: looksLikeStepState, stage: () => null };
   return (name) => {
     // Read live: a factory that starts while the process runs joins settings.factories.
     const factory = settings.factories.find((f) => f.name === name);
     if (!factory) return unknown;
     return {
       redact: (text) => factory.redactor.text(text),
-      agentName: (role) => {
+      isStep: (state) => (factory.definition.blueprint ? isStepState({ blueprint: factory.definition.blueprint }, stageIdOf(state)) : looksLikeStepState(state)),
+      stage: (state) => {
+        const stage = factory.definition.blueprint?.stages.get(stageIdOf(state));
+        return stage ? { label: stage.label, group: stage.parent, gate: stage.kind === "gate" } : null;
+      },
+      workerName: (role) => {
         try {
-          return factory.definition.agentForRole(role)?.name ?? role;
-        } catch (e) {
-          // The definition has no agent for the role (any more): the step's own record names it.
-          if (e instanceof NoAgentError) return role;
-          throw e;
+          return factory.definition.workerForRole(role)?.name ?? role;
+        } catch {
+          // The definition has no one Worker for the role (any more): the step's own record names it.
+          return role;
         }
       },
     };

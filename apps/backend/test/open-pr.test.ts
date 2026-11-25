@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
+import { assignmentFor } from "../src/blueprint.js";
 import type { Run } from "../src/db.js";
 import { doImplement, doOpenPr, doVerify, prBody, Superseded, waitForChecks } from "../src/steps.js";
 import { remoteSha, sh, tmp } from "./fakes.js";
@@ -10,14 +11,24 @@ import { CFG, expectNoGitHubToken, GH_TOKEN, moveRun, PLAN_OK, stepFor, world, t
 
 describe("OPEN_PR", () => {
   async function verified(): Promise<World> {
-    const w = await world("IMPLEMENT", { plan: PLAN_OK });
+    const w = await world("implement", { plan: PLAN_OK });
     await doImplement(w.ctx, w.run, stepFor(w));
-    moveRun(w, "VERIFY", { head_sha: w.mem.runs.get("run-1")!.head_sha });
+    moveRun(w, "verify", { head_sha: w.mem.runs.get("run-1")!.head_sha });
     const run = structuredClone(w.mem.runs.get("run-1")!);
     const v = await doVerify(w.ctx, run, stepFor(w));
     moveRun(w, "OPEN_PR", { verdict: JSON.parse(w.ctx.redactor.text(JSON.stringify(v))) });
     return w;
   }
+
+  test("the factory never merges: no request to GitHub merges the PR, whatever the run did", async () => {
+    const w = await verified();
+    const run = structuredClone(w.mem.runs.get("run-1")!);
+    await doOpenPr(w.ctx, run, stepFor(w));
+    await doOpenPr(w.ctx, run, stepFor(w, { id: "run-1-s4-t2", try: 2 }));
+    const merges = w.gh.calls.filter((c) => /merge/i.test(c));
+    expect(merges).toEqual([]);
+    expect(w.gh.pulls[0]!.merged_at).toBeNull();
+  });
 
   test("opens the PR once, labels it, links it on the issue once and mirrors it; a repeat updates instead", async () => {
     const w = await verified();
@@ -168,7 +179,7 @@ describe("the PR body", () => {
         "",
         "## Verifier verdict",
         "",
-        `**PASS** on \`abc\` by \`m-v\` (coder: \`${CFG.agentForState("IMPLEMENT").model}\`). Tamper check: **clean**.`,
+        `**PASS** on \`abc\` by \`m-v\` (coder: \`${assignmentFor(CFG, "implement").model}\`). Tamper check: **clean**.`,
         "",
         "ok [REDACTED]",
         "",

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "factory.schema.json",
-  "title": "factory.yaml (Warp Factories v1alpha1 plus the factory's own keys)",
+  "title": "factory.yaml (v1alpha2 factory definition)",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -10,7 +10,8 @@
     "description",
     "alias",
     "repositories",
-    "agentDefaults",
+    "workerDefaults",
+    "blueprint",
     "max_fix_attempts",
     "max_goal_rounds",
     "max_concurrent_runs",
@@ -25,7 +26,7 @@
   ],
   "properties": {
     "schemaVersion": {
-      "const": "v1alpha1"
+      "const": "v1alpha2"
     },
     "name": {
       "type": "string",
@@ -61,7 +62,7 @@
         }
       }
     },
-    "agentDefaults": {
+    "workerDefaults": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -92,13 +93,33 @@
         }
       }
     },
+    "blueprint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stages"
+      ],
+      "properties": {
+        "entry": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$"
+        },
+        "stages": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/stage"
+          }
+        }
+      }
+    },
     "max_fix_attempts": {
       "type": "integer",
       "minimum": 0,
       "maximum": 10
     },
     "max_goal_rounds": {
-      "description": "Claude Code sessions one IMPLEMENT step may run while the run's verification command fails: the first session plus --continue rounds.",
+      "description": "Agent sessions one goal-round stage may run while its verification command fails: the first session plus --continue rounds.",
       "type": "integer",
       "minimum": 1,
       "maximum": 10
@@ -135,20 +156,16 @@
     },
     "timeouts_minutes": {
       "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "TRIAGE",
-        "PLAN",
-        "IMPLEMENT",
-        "VERIFY",
-        "GRADE",
-        "OPEN_PR"
-      ],
-      "patternProperties": {
-        "^(RECEIVED|TRIAGE|PLAN|AWAIT_PLAN_APPROVAL|IMPLEMENT|VERIFY|GRADE|OPEN_PR|NEEDS_INFO)$": {
-          "type": "integer",
-          "minimum": 1
-        }
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "gate_timeouts_minutes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
       }
     },
     "plan_approval": {
@@ -172,7 +189,7 @@
       "type": "boolean"
     },
     "chat": {
-      "description": "True on the one definition that supplies the dashboard chat's model (agentDefaults.model) and system prompt (prompts/chat.tsx). Required on exactly one definition when several are loaded.",
+      "description": "True on the one definition that supplies the dashboard chat's model (workerDefaults.model). Required on exactly one definition when several are loaded.",
       "type": "boolean"
     },
     "sandbox_user": {
@@ -244,86 +261,69 @@
       "additionalProperties": false,
       "properties": {
         "learning_steps_minutes": {
-          "description": "Minutes between the reviews of a new stake, in order.",
           "type": "array",
           "minItems": 1,
           "items": {
             "type": "integer",
             "minimum": 1
           },
-          "default": [
-            1,
-            10
-          ]
+          "default": [1, 10]
         },
         "graduating_interval_days": {
-          "description": "Days until the next review after the last learning step.",
           "type": "integer",
           "minimum": 1,
           "default": 1
         },
         "easy_interval_days": {
-          "description": "Days until the next review after an easy answer on a new stake.",
           "type": "integer",
           "minimum": 1,
           "default": 4
         },
         "starting_ease_percent": {
-          "description": "Ease a stake starts with, in percent.",
           "type": "integer",
           "minimum": 130,
           "default": 250
         },
         "easy_bonus_percent": {
-          "description": "Extra interval multiplier for an easy answer, in percent.",
           "type": "integer",
           "minimum": 100,
           "default": 130
         },
         "hard_interval_percent": {
-          "description": "Interval multiplier for a hard answer, in percent.",
           "type": "integer",
           "minimum": 1,
           "default": 120
         },
         "interval_modifier_percent": {
-          "description": "Multiplier applied to every interval, in percent.",
           "type": "integer",
           "minimum": 1,
           "default": 100
         },
         "relearning_steps_minutes": {
-          "description": "Minutes between the reviews of a lapsed stake, in order.",
           "type": "array",
           "items": {
             "type": "integer",
             "minimum": 1
           },
-          "default": [
-            10
-          ]
+          "default": [10]
         },
         "new_interval_percent": {
-          "description": "Share of the old interval a lapsed stake keeps, in percent.",
           "type": "integer",
           "minimum": 0,
-          "default": 0,
-          "maximum": 100
+          "maximum": 100,
+          "default": 0
         },
         "minimum_interval_days": {
-          "description": "Shortest interval after a lapse, in days.",
           "type": "integer",
           "minimum": 1,
           "default": 1
         },
         "stuck_threshold_lapses": {
-          "description": "Lapses after which a stake counts as stuck.",
           "type": "integer",
           "minimum": 1,
           "default": 8
         },
         "max_gap_days": {
-          "description": "Largest gap in days before a stake is ready to throw out.",
           "type": "integer",
           "minimum": 1,
           "default": 60
@@ -331,7 +331,7 @@
       }
     },
     "code_review": {
-      "description": "Optional secondary code review pass run inside VERIFY (shadow mode records findings without changing the verdict; enforce fails VERIFY on failing findings).",
+      "description": "Optional secondary code review pass run inside verification.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -399,6 +399,86 @@
     "runnerName": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "to",
+        "when"
+      ],
+      "properties": {
+        "to": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$"
+        },
+        "when": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "stage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "work",
+            "gate"
+          ]
+        },
+        "worker": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "runner": {
+          "$ref": "#/$defs/runnerName"
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "uniqueItems": true
+        },
+        "goal_rounds": {
+          "type": "boolean"
+        },
+        "stages": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/stage"
+          }
+        },
+        "routes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/route"
+          }
+        }
+      }
     }
   }
 }

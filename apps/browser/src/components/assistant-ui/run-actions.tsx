@@ -5,7 +5,7 @@
  * the outcome, a refusal or the operator's Reject goes back to the model as the call's result.
  *
  * The tools' names, parameters and result are the shared contract (@factory/api/chat). What they do,
- * in words the model reads, is the definition's chat prompt (config/prompts/chat.tsx): the tools
+ * in words the model reads, is the core's chat prompt (core-templates.tsx): the tools
  * carry no description of their own, and the result is data, not sentences.
  */
 import { defineToolkit, type ToolCallMessagePartComponent, type ToolCallMessagePartProps } from "@assistant-ui/react";
@@ -48,7 +48,7 @@ const VIEWS: Record<ActionToolName, ActionView> = {
   answer_run: {
     title: "Answer the run's questions",
     icon: MessageSquareReply,
-    effect: (issue) => <>The run resumes: it goes back to TRIAGE with your answer, which is also posted on {issue} as a comment.</>,
+    effect: (issue) => <>The run resumes: it goes back to the Stage that asked, with your answer, which is also posted on {issue} as a comment.</>,
     text: { arg: "answer", label: "Answer", description: (issue) => `Posted on ${issue} as written.`, required: true },
     doneTitle: "Answer sent",
     verb: "answer the run's questions",
@@ -58,7 +58,7 @@ const VIEWS: Record<ActionToolName, ActionView> = {
     icon: ClipboardCheck,
     effect: () => (
       <>
-        Approves the plan, as a <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">/factory approve</code> comment does. The run moves on to IMPLEMENT.
+        Approves the plan, as a <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">/factory approve</code> comment does. The run moves on to the Stage its plan routed to.
       </>
     ),
     doneTitle: "Plan approved",
@@ -67,7 +67,7 @@ const VIEWS: Record<ActionToolName, ActionView> = {
   request_changes_run: {
     title: "Request changes to the plan",
     icon: ClipboardPen,
-    effect: (issue) => <>Sends the plan back to PLAN with your feedback, which the planner reads. A revised plan that still needs approval returns to this gate. The feedback is kept on the run, not posted on {issue}.</>,
+    effect: (issue) => <>Sends the plan back to the Stage that wrote it, with your feedback, which that Stage's Worker reads. A revised plan that still needs approval returns to this gate. The feedback is kept on the run, not posted on {issue}.</>,
     text: { arg: "feedback", label: "Feedback", description: () => "What the new plan should change.", required: true },
     doneTitle: "Changes requested",
     verb: "request changes to the plan",
@@ -76,7 +76,7 @@ const VIEWS: Record<ActionToolName, ActionView> = {
     title: "Retry the run",
     icon: RotateCcw,
     effect: (issue) => <>Starts a new run of {issue}, as unassigning and reassigning the factory does. This run stays as it ended.</>,
-    text: { arg: "note", label: "Note for the agents", description: (issue) => `Optional. The new run's agents read it, and it is posted on ${issue}.`, required: false },
+    text: { arg: "note", label: "Note for the Workers", description: (issue) => `Optional. The new run's Workers read it, and it is posted on ${issue}.`, required: false },
     doneTitle: "Retry started",
     verb: "retry the run",
   },

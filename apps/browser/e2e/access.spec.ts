@@ -98,7 +98,7 @@ test.describe("dashboard access approval", () => {
     await carol.context().close();
 
     // Bob (approved member) signs in: sees the sidebar, factories and runs.
-    await deployment.seed.add({ number: 101, title: "Member visible run", state: "IMPLEMENT", startedAt: new Date("2026-11-23T10:00:00Z") });
+    await deployment.seed.add({ number: 101, title: "Member visible run", state: "implement", startedAt: new Date("2026-11-23T10:00:00Z") });
     await bob.goto(`${deployment.url}/runs`);
     await signInOnGitHub(bob, BOB);
     await expect(bob).toHaveURL(/\/runs$/);
@@ -151,9 +151,9 @@ test.describe("dashboard access approval", () => {
     const card = pendingPage.getByRole("region", { name: "Approve the plan" });
     await expect(card).toBeVisible();
     await card.getByRole("button", { name: "Approve" }).click();
-    await expect(pendingPage.getByText(/Approved the plan of #202\..*IMPLEMENT/)).toBeVisible();
+    await expect(pendingPage.getByText(/Approved the plan of #202\..*implement/)).toBeVisible();
     const runResp = await pendingPage.request.get(`${deployment.url}${API}/runs/${runId}`);
-    expect((await runResp.json()).state).toBe("IMPLEMENT");
+    expect((await runResp.json()).state).toBe("implement");
 
     // Member can Stop, Continue, Cancel and Restart the run on /runs/:runId.
     await pendingPage.goto(`${deployment.url}/runs/${runId}`);
@@ -161,13 +161,13 @@ test.describe("dashboard access approval", () => {
     await runHeader.getByRole("button", { name: "Stop", exact: true }).click();
     await expect(runHeader).toContainText("STOPPED");
     await runHeader.getByRole("button", { name: "Continue", exact: true }).click();
-    await expect(runHeader).toContainText("IMPLEMENT");
+    await expect(runHeader).toContainText("implement");
     await runHeader.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(runHeader).toContainText("CANCELLED");
     await expect(runHeader.getByRole("button", { name: "Cancel", exact: true })).toBeDisabled();
     await runHeader.getByRole("button", { name: "Restart", exact: true }).click();
     await pendingPage.waitForURL((url) => url.pathname.startsWith("/runs/") && !url.pathname.endsWith(`/${runId}`));
-    await expect(runHeader).toContainText("TRIAGE");
+    await expect(runHeader).toContainText("triage");
     await expect(runHeader).toContainText("Member approves plan");
 
     // Member gets 403 on registering a repository, connecting GitHub, and listing/approving/denying access requests.

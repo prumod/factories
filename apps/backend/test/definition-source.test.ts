@@ -71,8 +71,8 @@ function serveCommit(): void {
         { path: "config", mode: "040000", type: "tree", sha: TREE, url: "https://api.github.com/x" },
         { path: "config/acme", mode: "040000", type: "tree", sha: TREE, url: "https://api.github.com/x" },
         { path: "config/acme/factory.yaml", mode: "100644", type: "blob", sha: BLOB_FACTORY, size: 11, url: "https://api.github.com/x" },
-        { path: "config/acme/agents", mode: "040000", type: "tree", sha: TREE, url: "https://api.github.com/x" },
-        { path: "config/acme/agents/foreman.md", mode: "100644", type: "blob", sha: BLOB_PROMPT, size: LONG_PROMPT.length, url: "https://api.github.com/x" },
+        { path: "config/acme/workers", mode: "040000", type: "tree", sha: TREE, url: "https://api.github.com/x" },
+        { path: "config/acme/workers/foreman/worker.md", mode: "100644", type: "blob", sha: BLOB_PROMPT, size: LONG_PROMPT.length, url: "https://api.github.com/x" },
         { path: "config/vendored", mode: "160000", type: "commit", sha: COMMIT, url: "https://api.github.com/x" },
       ],
       ...(req.query.get("recursive") === "1" ? {} : { tree: [] }),
@@ -90,7 +90,7 @@ describe("fetching definitions through the real GitHub client", () => {
     expect(got).toEqual({ dir: definitionFolder(source({ path: "config" }), COMMIT), repo: "acme/definitions", path: "config", sha: COMMIT });
     // Base64 with line wraps decodes to the exact text; directories and submodules are not files; the subfolder is the root.
     expect(readFileSync(join(got!.dir, "acme/factory.yaml"), "utf-8")).toBe("name: acme\n");
-    expect(readFileSync(join(got!.dir, "acme/agents/foreman.md"), "utf-8")).toBe(LONG_PROMPT);
+    expect(readFileSync(join(got!.dir, "acme/workers/foreman/worker.md"), "utf-8")).toBe(LONG_PROMPT);
     expect(existsSync(join(got!.dir, "README.md"))).toBe(false);
     expect(existsSync(join(got!.dir, "vendored"))).toBe(false);
     // The App's token authorizes every call, and the tree is asked for recursively.

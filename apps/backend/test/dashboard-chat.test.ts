@@ -23,8 +23,9 @@ import { RunActionError, type RunActions } from "../src/engine.js";
 import { Redactor } from "../src/redact.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
 import { MemDb } from "./fakes.js";
-import { DEF, REDACTION, tmpPath } from "./helpers.js";
+import { REDACTION, tmpPath } from "./helpers.js";
 import type { HttpFake } from "./httpfake.js";
+import { ENGINE_DEF } from "./engine-definition.js";
 
 const APP = { clientId: "Iv23client", clientSecret: "client-secret-value" };
 const SESSION_SECRET = "session-secret-0123456789abcdef0123456789";
@@ -45,7 +46,7 @@ function run(fields: Partial<Run> = {}): Run {
     factory: "f",
     issue_ref: "acme/app#12",
     ticket: { repo: "acme/app", number: 12, title: "Export CSV", url: "https://github.com/acme/app/issues/12" },
-    state: "TRIAGE",
+    state: "triage",
     state_seq: 3,
     state_entered_at: at,
     arrival_at: at,
@@ -132,8 +133,8 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
       {
         name: "f",
         redactor: new Redactor(REDACTION),
-        definition: Object.assign(load(DEF), { agentForRole: () => null, agentForState: () => { throw new Error("none") }, agents: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] }),
-        definitionFiles: snapshotDefinition(load(DEF), (t) => t),
+        definition: Object.assign(load(ENGINE_DEF), { workers: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] }),
+        definitionFiles: snapshotDefinition(load(ENGINE_DEF), (t) => t),
       },
     ],
     publicUrl: base,
@@ -157,6 +158,8 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
     answerRun: (id, answer) => reply("answer", id, answer),
     approveRun: (id, stateSeq) => reply("approve", id, stateSeq),
     requestChangesRun: (id, stateSeq, feedback) => reply("request-changes", id, stateSeq, feedback),
+    routeRun: (id, stateSeq, route) => reply("route", id, stateSeq, route),
+    replyRun: (id, stateSeq, text) => reply("reply", id, stateSeq, text),
     retryRun: (id, note) => reply("retry", id, note),
     stopRun: (id, stateSeq) => reply("stop", id, stateSeq),
     continueRun: (id, stateSeq) => reply("continue", id, stateSeq),
@@ -236,12 +239,12 @@ describe("operator actions", () => {
   });
 
   test("approving moves the run through the engine and returns the run as it is now", async () => {
-    engineReply = run({ state: "IMPLEMENT" });
+    engineReply = run({ state: "implement" });
     const r = await post("/api/dashboard/runs/run-1/approve", { stateSeq: 3 }, await signIn());
     expect(r.status).toBe(200);
     expect(calls).toEqual([["approve", "run-1", 3]]);
     const body = (await r.json()) as RunActionResult;
-    expect(body.run).toMatchObject({ id: "run-1", state: "IMPLEMENT", issue: { ref: "acme/app#12", number: 12 } });
+    expect(body.run).toMatchObject({ id: "run-1", state: "implement", issue: { ref: "acme/app#12", number: 12 } });
   });
 
   test.each([
@@ -281,11 +284,11 @@ describe("operator actions", () => {
   });
 
   test("requesting changes passes the operator's feedback to the engine, and refuses a body without it", async () => {
-    engineReply = run({ state: "PLAN" });
+    engineReply = run({ state: "plan" });
     const cookie = await signIn();
     const r = await post("/api/dashboard/runs/run-1/request-changes", { stateSeq: 3, feedback: "Split the migration." }, cookie);
     expect(r.status).toBe(200);
-    expect(((await r.json()) as RunActionResult).run).toMatchObject({ id: "run-1", state: "PLAN" });
+    expect(((await r.json()) as RunActionResult).run).toMatchObject({ id: "run-1", state: "plan" });
     for (const body of [{ stateSeq: 3 }, { stateSeq: 3, feedback: 42 }, "Split the migration."]) expect((await post("/api/dashboard/runs/run-1/request-changes", body, cookie)).status).toBe(400);
     expect((await post("/api/dashboard/runs/run-1/request-changes", { stateSeq: 3, feedback: "x" })).status).toBe(401);
     expect(calls).toEqual([["request-changes", "run-1", 3, "Split the migration."]]);
@@ -517,7 +520,7 @@ describe("Stop and Continue HTTP routes", () => {
     expect((await post("/api/dashboard/runs/run-1/continue", {}, carolCookie)).status).toBe(401);
 
     // Owner stop & continue
-    engineReply = run({ state: "STOPPED", resume_state: "IMPLEMENT" });
+    engineReply = run({ state: "STOPPED", resume_state: "implement" });
     const rStop = await post("/api/dashboard/runs/run-1/stop", { stateSeq: 2 }, ada);
     expect(rStop.status).toBe(200);
     expect(await rStop.json()).toMatchObject({ run: { id: "run-1", state: "STOPPED", stateClass: "stopped" } });
@@ -535,10 +538,10 @@ describe("Stop and Continue HTTP routes", () => {
     expect((await post("/api/dashboard/access-requests/bob/approve", {}, ada)).status).toBe(200);
     const bob = await signIn("bob");
 
-    engineReply = run({ state: "IMPLEMENT", resume_state: null });
+    engineReply = run({ state: "implement", resume_state: null });
     const rCont = await post("/api/dashboard/runs/run-1/continue", {}, bob);
     expect(rCont.status).toBe(200);
-    expect(await rCont.json()).toMatchObject({ run: { id: "run-1", state: "IMPLEMENT", stateClass: "running" } });
+    expect(await rCont.json()).toMatchObject({ run: { id: "run-1", state: "implement", stateClass: "running" } });
     expect(calls.at(-1)).toEqual(["continue", "run-1", undefined]);
   });
 
@@ -598,10 +601,10 @@ describe("Cancel and Restart HTTP routes", () => {
     expect((await post("/api/dashboard/access-requests/bob/approve", {}, ada)).status).toBe(200);
     const bob = await signIn("bob");
 
-    engineReply = run({ id: "run-2", state: "TRIAGE" });
+    engineReply = run({ id: "run-2", state: "triage" });
     const rRestart = await post("/api/dashboard/runs/run-1/restart", {}, bob);
     expect(rRestart.status).toBe(200);
-    expect(await rRestart.json()).toMatchObject({ run: { id: "run-2", state: "TRIAGE", stateClass: "running" } });
+    expect(await rRestart.json()).toMatchObject({ run: { id: "run-2", state: "triage", stateClass: "running" } });
     expect(calls.at(-1)).toEqual(["restart", "run-1", undefined]);
   });
 

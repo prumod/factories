@@ -5,7 +5,10 @@ import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 
 import { main } from "../src/validate.js";
+import { DEF } from "./definition-paths.js";
 import { trackTmpDir } from "./tmp-dirs.js";
+
+export { DEF };
 
 /** The core directory (apps/backend). */
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -13,11 +16,11 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const REPO = resolve(ROOT, "..", "..");
 /** This repo's factory definitions, one per subdirectory. */
 export const DEFINITIONS = join(REPO, "definitions");
-/** The factory-test definition: the one most tests load. */
-export const DEF = join(DEFINITIONS, "factory-test");
+/** The definition this repo ships under definitions/factory-test. */
+export const SHIPPED_DEF = join(DEFINITIONS, "factory-test");
 /** Its redaction policy (new Redactor(REDACTION)). */
 export const REDACTION = join(DEF, "policies", "redaction.yaml");
-export const DEFINITION = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "prompts"];
+export const DEFINITION = ["factory.yaml", "workers", "stages", "automations", "runners", "skills", "policies"];
 export const AUTOMATION = "automations/issue-assigned/automation.md";
 
 /** A fresh empty directory (the equivalent of pytest's tmp_path). */
@@ -25,8 +28,9 @@ export function tmpPath(): string {
   return trackTmpDir(mkdtempSync(join(tmpdir(), "factory-test-")));
 }
 
-export function copyDefinition(dest: string = tmpPath()): string {
-  for (const name of DEFINITION) cpSync(join(DEF, name), join(dest, name), { recursive: true });
+/** A copy of a definition: the test definition, or another one (the shipped definition) when `src` names it. */
+export function copyDefinition(dest: string = tmpPath(), src: string = DEF): string {
+  for (const name of DEFINITION) cpSync(join(src, name), join(dest, name), { recursive: true });
   return dest;
 }
 

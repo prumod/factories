@@ -24,10 +24,10 @@ function implementingRun(number: number, title: string) {
     title,
     startedAt: start,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN), reason: "labelled issue" },
-      { state: "PLAN", at: after(start, 3 * MIN), reason: "triage accepted" },
+      { state: "triage", at: after(start, 1 * MIN), reason: "labelled issue" },
+      { state: "plan", at: after(start, 3 * MIN), reason: "triage accepted" },
       { state: "AWAIT_PLAN_APPROVAL", at: after(start, 10 * MIN), reason: "high risk plan" },
-      { state: "IMPLEMENT", at: after(start, 40 * MIN), reason: "plan approved", attempt: 1 },
+      { state: "implement", at: after(start, 40 * MIN), reason: "plan approved", attempt: 1 },
     ],
   };
 }
@@ -67,13 +67,13 @@ test("Rewind to a reached step stops the run there, keeps its history and opens 
 
   await openFromRunsList(page, "Rewind the run", id);
   const header = summary(page);
-  await expect(header).toContainText("IMPLEMENT");
+  await expect(header).toContainText("implement");
 
   await page.getByRole("button", { name: "Rewind to Plan", exact: true }).click();
 
   // result verification: the run stops with PLAN as its resume target, its Implement row is kept, and no comment reaches the issue.
   await expect(header).toContainText("Stopped");
-  await expect(header).toContainText("Resume at PLAN");
+  await expect(header).toContainText("Resume at plan");
   await expect(phaseRow(page, "Implement")).toBeVisible();
   expect(await seed.issueComments(302)).toEqual([]);
 });
@@ -83,13 +83,13 @@ test("Rerun from a reached step starts the run again at that step", async ({ pag
 
   await openFromRunsList(page, "Rerun the run", id);
   const header = summary(page);
-  await expect(header).toContainText("IMPLEMENT");
+  await expect(header).toContainText("implement");
 
   await page.getByRole("button", { name: "Rerun from Plan", exact: true }).click();
 
   // result verification: the run is running at PLAN, not stopped and with no resume target, and no comment reaches the issue.
   await expect(header).toContainText("Running");
-  await expect(header).toContainText("PLAN");
+  await expect(header).toContainText("plan");
   await expect(header).not.toContainText("Stopped");
   await expect(header).not.toContainText("Resume at");
   expect(await seed.issueComments(303)).toEqual([]);
@@ -100,15 +100,15 @@ test("a Rewind sent after a concurrent state move shows inline conflict feedback
 
   await openFromRunsList(page, "Conflict on rewind", id);
   const header = summary(page);
-  await expect(header).toContainText("IMPLEMENT");
+  await expect(header).toContainText("implement");
 
   // A move after the page loaded makes the page's state_seq stale.
-  await seed.move(id, "VERIFY", "candidate commit ready");
+  await seed.move(id, "verify", "candidate commit ready");
   await page.getByRole("button", { name: "Rewind to Plan", exact: true }).click();
 
   // communication verification: the factory's refusal reaches the owner as an alert, and the page shows the new state.
   await expect(page.getByRole("alert")).toContainText("changed state");
-  await expect(header).toContainText("VERIFY");
+  await expect(header).toContainText("verify");
   await expect(header).not.toContainText("Stopped");
 });
 
@@ -158,16 +158,16 @@ test.describe("step controls for a member", () => {
     await expect(member).toHaveURL(/\/runs$/);
     await member.goto(`${deployment.url}/runs/${id}`);
     const header = member.getByRole("region", { name: "Run summary" });
-    await expect(header).toContainText("IMPLEMENT");
+    await expect(header).toContainText("implement");
     await expect(member.getByRole("button", { name: "Rerun from Triage", exact: true })).toBeEnabled();
 
     await member.getByRole("button", { name: "Rewind to Plan", exact: true }).click();
 
     // result verification: the member's rewind stops the run at PLAN, as the API reports it too.
-    await expect(header).toContainText("Resume at PLAN");
+    await expect(header).toContainText("Resume at plan");
     const run = await (await member.request.get(`${deployment.url}/api/dashboard/runs/${id}`)).json();
     expect(run.state).toBe("STOPPED");
-    expect(run.resumeState).toBe("PLAN");
+    expect(run.resumeState).toBe("plan");
     await member.context().close();
   });
 });

@@ -8,7 +8,7 @@ x-logging: &logging
   options: {max-size: "20m", max-file: "5"}
 
 # The factory image: the generic core plus the factory definitions (one directory each, with
-# factory.yaml, agents/, automations/, runners/, skills/, policies/, messages/, prompts/) from
+# factory.yaml, workers/, stages/, automations/, runners/, skills/, policies/, stakes/) from
 # FACTORY_DEFINITIONS_DIR (absolute path; default: the repo's definitions/).
 x-agent-build: &agent-build
   context: ..

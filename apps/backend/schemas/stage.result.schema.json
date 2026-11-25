@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "stage.result.schema.json",
+  "title": "Stage result of a Worker with no other role",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["skill", "summary"],
+  "properties": {
+    "skill": {"const": "stage"},
+    "route": {"type": "string", "minLength": 1, "description": "The stage the run goes to next: the target of one of the stage's outgoing routes. May be left out when the stage declares one route."},
+    "summary": {"type": "string", "minLength": 1}
+  }
+}

@@ -116,7 +116,7 @@ test("a card opened for one plan cannot approve a newer plan of the run: the fac
   await expect(approval.getByRole("button", { name: "Approve" })).toBeEnabled();
 
   // The run goes back to the planner and returns to the gate with a new plan, while the card waits.
-  await seed.move(id, "PLAN", "the operator asked for changes to the plan");
+  await seed.move(id, "plan", "the operator asked for changes to the plan");
   await seed.move(id, "AWAIT_PLAN_APPROVAL", "high risk plan");
   await approval.getByRole("button", { name: "Approve" }).click();
 

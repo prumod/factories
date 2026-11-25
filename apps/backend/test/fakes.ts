@@ -68,6 +68,10 @@ export interface FakeIssue {
   assignees: string[];
   created_at: string;
   events: Dict[];
+  /** The login of the person who opened it (default `alice`). */
+  author?: string;
+  /** A pull request: GitHub lists pull requests among the issues, marked by `pull_request`. */
+  pull_request?: boolean;
 }
 
 interface FakeDefinitionsRepo {
@@ -83,7 +87,9 @@ function sha1(text: string): string {
 /** GitHub REST on one repository, in memory. Answers only the routes the factory calls. */
 export class FakeGitHub implements GitHubApi {
   issues = new Map<number, FakeIssue>();
-  comments: Array<{ id: number; issue: number; body: string; created_at: string; html_url: string; user: { login: string } }> = [];
+  comments: Array<{ id: number; issue: number; body: string; created_at: string; html_url: string; user: { login: string; type?: string }; author_association?: string }> = [];
+  /** The time of the next comment `comment()` leaves: tests move it to place a comment before or after a run. */
+  commentClock = new Date();
   pulls: Dict[] = [];
   calls: string[] = [];
   /** Actions workflow runs per head sha; a function may hang (a process that dies mid-wait). */
@@ -167,10 +173,26 @@ export class FakeGitHub implements GitHubApi {
       body: i.body,
       state: i.state,
       html_url: `https://github.example.test/${this.repo}/issues/${i.number}`,
-      user: { login: "alice" },
+      user: { login: i.author ?? "alice" },
       labels: i.labels.map((name) => ({ name })),
+      assignees: i.assignees.map((login) => ({ login })),
       created_at: i.created_at,
+      ...(i.pull_request ? { pull_request: {} } : {}),
     };
+  }
+
+  /** A comment a person (or, with `type: "Bot"`, a bot account) left on an issue or pull request. */
+  comment(issue: number, body: string, over: { login?: string; type?: "User" | "Bot"; at?: Date; author_association?: string } = {}): void {
+    const id = this.nextId++;
+    this.comments.push({
+      id,
+      issue,
+      body,
+      created_at: (over.at ?? this.commentClock).toISOString(),
+      html_url: `https://github.example.test/${this.repo}/issues/${issue}#c${id}`,
+      user: { login: over.login ?? "alice", type: over.type ?? "User" },
+      author_association: over.author_association ?? "OWNER",
+    });
   }
 
   /** Comments the factory posted on an issue, by marker key, with how many times each was posted. */
@@ -198,8 +220,14 @@ export class FakeGitHub implements GitHubApi {
     let m: RegExpExecArray | null;
     if (method === "GET" && rest === "/issues") {
       return [...this.issues.values()]
-        .filter((i) => i.state === p.state && i.assignees.includes(String(p.assignee)))
+        .filter((i) => i.state === p.state && (p.assignee === undefined || i.assignees.includes(String(p.assignee))))
+        .filter((i) => p.labels === undefined || String(p.labels).split(",").every((l) => i.labels.includes(l)))
         .map((i) => this.issueJson(i));
+    }
+    if (method === "GET" && rest === "/issues/comments") {
+      return this.comments
+        .filter((c) => p.since === undefined || c.created_at >= String(p.since))
+        .map((c) => ({ ...c, issue_url: `https://github.example.test/repos/${this.repo}/issues/${c.issue}` }));
     }
     if ((m = /^\/issues\/(\d+)$/.exec(rest))) {
       const i = this.issues.get(Number(m[1]))!;
@@ -464,7 +492,7 @@ export class MemDb implements Partial<Db> {
     const run: Run = {
       factory: "factory-test",
       issue_ref: over.ticket.ref,
-      state: "TRIAGE",
+      state: "triage",
       state_seq: 2,
       state_entered_at: t,
       arrival_at: t,

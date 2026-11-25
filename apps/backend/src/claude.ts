@@ -46,7 +46,7 @@ export function env(oauthTokenValue: string): Record<string, string> {
   };
 }
 
-/** The step's prompt (prompts/<step>.tsx) followed by the step protocol: which skill, where inputs and the result go. */
-export function prompt(body: string, skill: string): string {
-  return [body.trim(), StepProtocol({ skill })].filter((part) => part !== "").join("\n\n");
+/** The step's prompt followed by the step protocol: the kind of result, where inputs and the result go. */
+export function prompt(body: string, kind: string): string {
+  return [body.trim(), StepProtocol({ kind })].filter((part) => part !== "").join("\n\n");
 }
