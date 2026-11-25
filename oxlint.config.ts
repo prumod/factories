@@ -44,14 +44,14 @@ export default defineConfig({
     'factory/no-private-fields': 'off', // 118 existing hits
     'factory/require-safety-comment-for-type-assertion': 'off', // 457 existing hits
 
-    // TODO(oxlint-migration): pre-existing @cloudflare/oxlint-config violations on main
-    // (adopted per https://github.com/cloudflare/oxlint-config#migrating-an-existing-project)
     // Kept off: the autofix wraps single-line ifs as `{stmt;}` on one line, and the codebase uses bare single-line ifs.
     curly: 'off',
     // Kept off: adapters/notify.ts drops the caught error on purpose so the secret Slack webhook URL never leaks through its cause.
     'preserve-caught-error': 'off',
     // Kept off: 20 namespace imports across about 15 files, with about 150 call sites; named imports would be a large refactor.
     'import/no-namespace': 'off',
+    // TODO(oxlint-migration): pre-existing @cloudflare/oxlint-config violations on main
+    // (adopted per https://github.com/cloudflare/oxlint-config#migrating-an-existing-project)
     'typescript/no-explicit-any': 'off',
     'typescript/no-non-null-assertion': 'off',
     'typescript/no-unsafe-argument': 'off',
