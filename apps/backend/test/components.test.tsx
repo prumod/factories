@@ -107,6 +107,14 @@ describe("FixAttempt", () => {
     );
   });
 
+  it("states the reason a route sent the change back, from the field the engine writes", () => {
+    const feedback = { source: "route", from: "approve-plan", route: "implement", reason: "the operator approves the plan" };
+    const out = render(() => <FixAttempt attempt={1} of={2} feedback={feedback} />);
+    expect(out).toBe(
+      "## Fix attempt 1 of 2\n\nThe previous attempt failed: the operator approves the plan\n\nFull feedback: /workspace/.factory/feedback.json",
+    );
+  });
+
   it("says CI failed when the pull request's CI failed", () => {
     const feedback = { source: "ci", checks: [{ name: "build", conclusion: "failure" }] };
     const out = render(() => <FixAttempt attempt={1} of={2} feedback={feedback} />);

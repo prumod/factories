@@ -724,6 +724,28 @@ describe("the core wraps each Stage's Markdown in the run's context", () => {
     expect(implementCalls.some((c) => promptOf(c).includes("subtract is wrong for negatives"))).toBe(true);
   });
 
+  dbTest("a route that sends the change back into implement hands the next attempt its reason, in feedback.json and the prompt", async () => {
+    const dir = variant((f) => {
+      stageOf(f, "implement").routes.push({ to: "approve-plan", when: "a person checks the change first" });
+    });
+    let feedback: Dict = {};
+    const { o, db, eng, run } = await atGate((o) => {
+      o.results.implement = (call) => {
+        const attempt = o.agentCalls.filter((c) => c.skill === "implement").length;
+        if (attempt === 2) feedback = JSON.parse(readFileSync(join(call.root, "workspace/.factory/feedback.json"), "utf-8"));
+        return attempt === 1 ? { ...implementOk(call), route: "approve-plan" } : implementOk(call);
+      };
+    }, dir);
+    // The first attempt commits a change and routes to the gate; the operator's route sends that change back to implement.
+    const back = await untilGate(eng, db, o);
+    await eng.routeRun(run.id, back.state_seq, "implement");
+    await runToEnd(eng, db, o);
+
+    expect(feedback).toMatchObject({ source: "route", from: "approve-plan", route: "implement", reason: "the operator approves the plan" });
+    const implementCalls = o.agentCalls.filter((c) => c.skill === "implement");
+    expect(promptOf(implementCalls[1]!)).toContain("The previous attempt failed: the operator approves the plan");
+  });
+
   dbTest("the rules of enforced Stakes", async () => {
     const dir = variant((_f, d) => {
       mkdirSync(join(d, "stakes"));

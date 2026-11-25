@@ -841,7 +841,7 @@ export class Engine<C extends Ctx = Ctx> {
     }
     const kind = assignStage(this.ctx.cfg, target).kind;
     if (kind === "implement" && run.head_sha) {
-      const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, summary: about };
+      const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
       await this.fixOrEscalate(run, feedback, `${stage.id} sent the change back to ${next.id}: ${about}`, next.id);
       return;
     }
