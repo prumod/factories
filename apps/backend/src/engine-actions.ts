@@ -326,7 +326,9 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     async routeRun(runId, stateSeq, to) {
       const run = await loadGateWait(runId, "route", stateSeq);
       const gate = gateOfWait(run.state)!;
-      const route = chosenRoute(ctx.cfg.blueprint!.stages.get(gate)!, to);
+      const stage = ctx.cfg.blueprint!.stages.get(gate);
+      if (stage === undefined) throw new RunActionError("invalid", `cannot route run ${runId}: gate ${gate} is no longer in the blueprint`);
+      const route = chosenRoute(stage, to);
       if (route === null) throw new RunActionError("invalid", `cannot route run ${runId}: ${to} is not a route of gate ${gate}`);
       try {
         await host.takeRoute(run, route);

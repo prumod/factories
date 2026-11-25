@@ -391,6 +391,13 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     expect((await db.getRun(run.id))!.state).toBe(GATE);
   });
 
+  dbTest("a route at a gate the blueprint no longer declares is refused as invalid, and the run stays at the gate", async () => {
+    const { o, db, eng, run } = await atGate(toGate);
+    o.cfg.blueprint!.stages.delete("approve-plan");
+    await expect(eng.routeRun(run.id, run.state_seq, "implement")).rejects.toMatchObject({ kind: "invalid" });
+    expect((await db.getRun(run.id))!.state).toBe(GATE);
+  });
+
   dbTest("a second resolution of the same gate is refused once the first one moved the run on", async () => {
     const { db, eng, run } = await atGate(toGate);
     await eng.routeRun(run.id, run.state_seq, "plan");
