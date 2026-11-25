@@ -173,13 +173,13 @@ describe("on_success", () => {
     expect(calls.moves).toEqual([]);
   });
 
-  test("PLAN stores the plan and moves to IMPLEMENT with a fresh fix budget", async () => {
+  test("PLAN stores the plan and moves to IMPLEMENT without resetting fix_attempts", async () => {
     const { eng, calls, writes } = spyEngine();
     const plan = { summary: "s", steps: ["a"], files: ["f"], risk: "low", route: "implement" };
     await eng.onSuccess(run("plan"), stepRow(plan));
     expect(writes).toContainEqual(["run", "r1", { plan }]);
     expect(calls.comments).toEqual([]);
-    expect(calls.moves).toEqual([["implement", "plan ready", 1, { fix_attempts: 0, feedback: null }]]);
+    expect(calls.moves).toEqual([["implement", "plan ready", 1, { feedback: null }]]);
   });
 
   test("PLAN with a risk that needs approval asks for it and waits in AWAIT_PLAN_APPROVAL", async () => {
@@ -272,6 +272,14 @@ describe("fix budget", () => {
     const limit = eng.ctx.cfg.limit("max_fix_attempts");
     await eng.reverifyOrEscalate(runRow({ fix_attempts: limit }), { remote_sha: "n", reason: "moved" });
     expect(calls.escalations).toEqual([`verdict invalidated: moved (after ${limit} fix attempts)`]);
+  });
+
+  test("re-entering plan after a fix attempt does not reset fix_attempts", async () => {
+    const { eng, calls } = spyEngine();
+    const plan = { summary: "retry", steps: ["one"], risk: "low", route: "implement" };
+    await eng.onSuccess(runRow({ state: "plan", fix_attempts: 2, head_sha: null }), stepRow(plan));
+    expect(calls.moves).toHaveLength(1);
+    expect(calls.moves[0]![3]).not.toHaveProperty("fix_attempts");
   });
 });
 

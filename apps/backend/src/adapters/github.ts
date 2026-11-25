@@ -196,7 +196,7 @@ export function lastLabeling(events: readonly TimelineEvent[], labels: ReadonlyS
 /** An issue_assigned trigger: automation name, assignees, labels and (optionally) the people who may assign. */
 export type Trigger = readonly [name: string, assignees: readonly string[], labels: readonly string[], authors?: readonly string[]];
 
-/** An automation's issue_labeled, issue_comment or pr_comment trigger. A filter that is empty restricts nothing. */
+/** An automation's issue_labeled, issue_comment or pr_comment trigger. Empty labels/assignees restrict nothing; empty authors on comment triggers defaults to OWNER or MEMBER. */
 export interface EventTrigger {
   name: string;
   event: "issue_labeled" | "issue_comment" | "pr_comment";
@@ -244,7 +244,7 @@ function carries(issue: any, labels: ReadonlySet<string>): boolean {
  * - issue_labeled: an open issue that carries a label in `labels`, which a person (one of `authors` when given) added;
  *   it is assigned to one of `assignees` when given.
  * - issue_comment / pr_comment: an open issue / pull request with a comment of the last day from a person other than the
- *   factory (one of `authors` when given); it carries a label in `labels` and is assigned to one of `assignees`, when given.
+ *   factory (one of `authors` when given, otherwise an OWNER or MEMBER); it carries a label in `labels` and is assigned to one of `assignees`, when given.
  *
  * An issue is handled by the first trigger, in the order given, that it matches. The ticket carries the time of the
  * event that matched (`assigned_at`), so a later event after a finished run starts a new one.

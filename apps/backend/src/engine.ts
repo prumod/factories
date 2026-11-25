@@ -774,7 +774,7 @@ export class Engine<C extends Ctx = Ctx> {
       await this.comment(run, `${run.id}:approval:${run.state_seq}`, this.markdown("plan-approval", run, { plan: out }, {}));
       await this.move(run, "AWAIT_PLAN_APPROVAL", `${out.risk} risk plan`, null, { waiting_since: now() });
     } else {
-      await this.go(run, stage, picked, "plan ready", { fields: { fix_attempts: 0, feedback: null } });
+      await this.go(run, stage, picked, "plan ready", { fields: { feedback: null } });
     }
   }
 
