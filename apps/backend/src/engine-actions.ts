@@ -80,6 +80,8 @@ export interface EngineActionHost<C extends Ctx = Ctx> {
   revisionStage(run: Run): Promise<string>;
   /** Take a route of the gate the run waits at, as the Worker's route choice would take it. */
   takeRoute(run: Run, route: BlueprintRoute): Promise<void>;
+  /** Post the gate's prompt before a move into the gate's wait, as enterGate does; a state that is no gate's wait posts nothing. */
+  postGateOfWait(run: Run, state: string, reason: string): Promise<void>;
 }
 
 function errText(e: unknown): string {
@@ -250,7 +252,15 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     if (revert && run.branch) {
       let moved: boolean;
       try {
-        moved = await ctx.pushBroker.revert(run, { step, states, move, beforePush: () => host.killCurrentSandbox(run) });
+        moved = await ctx.pushBroker.revert(run, {
+          step,
+          states,
+          move,
+          beforePush: async () => {
+            await host.killCurrentSandbox(run);
+            await host.postGateOfWait(run, move.state, move.reason);
+          },
+        });
       } catch (e) {
         if (e instanceof PolicyError) throw new RunActionError("invalid", e.message);
         if (e instanceof GitError) throw new RunActionError("revert_failed", `could not reset the branch on GitHub: ${e.message}`);
@@ -262,6 +272,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     }
     // A revert with no branch has nothing to reset, but it still stops the sandbox before the move, as before.
     if (revert) await host.killCurrentSandbox(run);
+    await host.postGateOfWait(run, move.state, move.reason);
     const moved = await moveForOperator(run, action, move.state, move.reason, null, move.fields);
     if (!revert) await host.killCurrentSandbox(run);
     return moved;
@@ -382,6 +393,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       if (!run.resume_state) {
         throw new RunActionError("wrong_state", `cannot continue run ${runId}: no resume state recorded`);
       }
+      await host.postGateOfWait(run, run.resume_state, "resumed by operator");
       const resumed = await moveForOperator(run, "continue", run.resume_state, "resumed by operator", null, { resume_state: null, ...waitStart(run.resume_state) });
       return { run: resumed };
     },

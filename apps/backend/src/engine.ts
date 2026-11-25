@@ -173,6 +173,7 @@ export class Engine<C extends Ctx = Ctx> {
       enterStage: (run, id, reason) => this.enterStage(run, id, reason),
       revisionStage: (run) => this.revisionStage(run),
       takeRoute: (run, route) => this.takeRoute(run, route),
+      postGateOfWait: (run, state, reason) => this.postGateOfWait(run, state, reason),
     });
   }
 
@@ -878,6 +879,12 @@ export class Engine<C extends Ctx = Ctx> {
     if (view === null) return;
     const text = view.instructions.trim() === "" ? reason : view.instructions;
     await this.comment(run, `${run.id}:gate:${gate}:${run.state_seq}`, this.ctx.cfg.emit("gate", run, { label: view.label, text, routes: view.routes }));
+  }
+
+  /** A move into a gate's wait posts that gate's prompt first, as enterGate does. Any other state posts nothing. */
+  async postGateOfWait(run: Run, state: string, reason: string): Promise<void> {
+    const gate = gateOfWait(state);
+    if (gate !== null) await this.postGate(run, gate, reason);
   }
 
   /**

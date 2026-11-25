@@ -704,6 +704,35 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     expect((await db.getRun(run.id))!.state).toBe(GATE);
   });
 
+  const gatePrompts = (o: Outside): number => o.gh.comments.filter((c) => c.body.includes("Plan approval")).length;
+
+  dbTest("rerun to a gate posts its prompt again, since the rerun starts a new wait", async () => {
+    const { o, db, eng, run } = await atGate(toGate);
+    await eng.routeRun(run.id, run.state_seq, "implement");
+    await eng.stopRun(run.id);
+    await eng.rerunRun(run.id, "approve-plan");
+    expect(gatePrompts(o)).toBe(2);
+    expect((await db.getRun(run.id))!.state).toBe(GATE);
+  });
+
+  dbTest("a rerun that reverts to a gate posts its prompt too, though this run has no branch to reset", async () => {
+    const { o, db, eng, run } = await atGate(toGate);
+    await eng.routeRun(run.id, run.state_seq, "implement");
+    await eng.stopRun(run.id);
+    await eng.rerunRun(run.id, "approve-plan", undefined, true);
+    expect(gatePrompts(o)).toBe(2);
+    expect((await db.getRun(run.id))!.state).toBe(GATE);
+  });
+
+  dbTest("continue after a rewind to a gate posts its prompt, since the wait starts again", async () => {
+    const { o, db, eng, run } = await atGate(toGate);
+    await eng.rewindRun(run.id, "approve-plan", run.state_seq);
+    expect(gatePrompts(o)).toBe(1);
+    await eng.continueRun(run.id);
+    expect(gatePrompts(o)).toBe(2);
+    expect((await db.getRun(run.id))!.state).toBe(GATE);
+  });
+
   dbTest("rerun to a gate the run never reached is refused", async () => {
     const { db, eng, run } = await atGate(toGate);
     await eng.stopRun(run.id);
