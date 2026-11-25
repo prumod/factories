@@ -17,7 +17,7 @@ import type { RunThreadPrompt } from "@factory/api";
 import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
 
 import { operatorComment, withOperatorComments, type Ticket } from "./adapters/intake.js";
-import { assignGrader, assignStage, GRADE_STATE, nextOf, RECORD_ROLE, selectRoute, stageOf, type Next } from "./blueprint.js";
+import { assignGrader, assignStage, chosenRoute, GRADE_STATE, nextOf, RECORD_ROLE, selectRoute, stageOf, type Next } from "./blueprint.js";
 import type { BlueprintRoute, Config, FlatStage } from "./config.js";
 import type { Ctx, EngineCtx, SandboxInfo } from "./ctx.js";
 import { now, type Run, type RunFields, type Step } from "./db.js";
@@ -709,7 +709,10 @@ export class Engine<C extends Ctx = Ctx> {
     const picked = await this.pick(run, stage, out.route);
     if (!picked) return;
     await this.db.updateRun(run.id, { plan: out });
-    if (this.ctx.cfg.planApprovalRisks.includes(out.risk)) {
+    // A terminal route has no stage to approve into, so the run never waits for an approval it could not use.
+    if (picked.next.kind === "terminal") {
+      await this.go(run, stage, picked, "plan ready");
+    } else if (this.ctx.cfg.planApprovalRisks.includes(out.risk)) {
       await this.comment(run, `${run.id}:approval:${run.state_seq}`, this.markdown("plan-approval", run, { plan: out }, {}));
       await this.move(run, "AWAIT_PLAN_APPROVAL", `${out.risk} risk plan`, null, { waiting_since: now() });
     } else {
@@ -735,6 +738,13 @@ export class Engine<C extends Ctx = Ctx> {
       if (picked) await this.go(judged, stage, picked, `verifier passed ${cut(out.commit_sha, 12)}`, { about: out.summary, feedback: { source: "verifier", verdict: out } });
       return;
     }
+    // A terminal outcome the Worker declared (escalated, rejected) ends the run whatever the verdict: a failed verdict
+    // must not turn it into another fix round.
+    const terminal = await this.terminalPick(stage, out.route);
+    if (terminal) {
+      await this.go(judged, stage, terminal, `verifier failed (tamper_check ${py(out.tamper_check)}): ${py(out.summary)}`, { about: out.summary });
+      return;
+    }
     // A verdict the verifier or the core failed sends the change back, whatever route the Worker chose.
     await this.fixOrEscalate(
       judged,
@@ -742,6 +752,13 @@ export class Engine<C extends Ctx = Ctx> {
       `verifier failed (tamper_check ${py(out.tamper_check)}): ${py(out.summary)}`,
       await this.reworkStage(judged, stage, out.route),
     );
+  }
+
+  /** The route the Worker chose when it is a declared escalated or rejected outcome of the stage, else null. Never escalates. */
+  private async terminalPick(stage: FlatStage, chosen: unknown): Promise<Picked | null> {
+    const route = chosenRoute(stage, chosen);
+    if (route === null || (route.to !== "escalated" && route.to !== "rejected")) return null;
+    return { route, next: nextOf(this.blueprint, route) };
   }
 
   /**

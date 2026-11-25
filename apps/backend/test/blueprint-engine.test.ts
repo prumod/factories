@@ -21,7 +21,7 @@ import { issueBranch } from "../src/gitops.js";
 import { createPushBroker } from "../src/push-broker.js";
 import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
-import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, remoteSha, tmp, writeIn, type AgentCall } from "./fakes.js";
+import { AUTHOR, cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, remoteSha, sh, tmp, writeIn, type AgentCall } from "./fakes.js";
 import { variant, stageOf, nested } from "./engine-definition.js";
 import { write, REDACTION } from "./helpers.js";
 import { GH_TOKEN, usePostgres, type Dict } from "./step-harness.js";
@@ -250,6 +250,28 @@ describe("a run walks the blueprint", () => {
     expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", "ESCALATED"]);
   });
 
+  dbTest("to a terminal outcome the Worker chose, even with a failed verdict: no further implement round", async () => {
+    const { o, db, run } = await play(variant(), (o) => {
+      o.results.verify = (call) => verdict(call, { verdict: "fail", route: "escalated", summary: "cannot be fixed" });
+    });
+    expect(run.state).toBe("ESCALATED");
+    expect(run.fix_attempts).toBe(0);
+    expect(o.gh.pulls).toEqual([]);
+    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", "ESCALATED"]);
+  });
+
+  dbTest("a plan that needs approval but routes to a terminal outcome ends the run there instead of parking it", async () => {
+    const dir = variant((f) => {
+      f.plan_approval = { required_for_risk: ["high"] };
+      stageOf(f, "plan").routes.push({ to: "escalated", when: "the plan cannot be carried out" });
+    });
+    const { db, run } = await play(dir, (o) => {
+      o.results.plan = () => ({ ...PLAN, risk: "high", route: "escalated" });
+    });
+    expect(run.state).toBe("ESCALATED");
+    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "ESCALATED"]);
+  });
+
   dbTest("a triage that rejects the issue ends the run REJECTED and names the reason on the issue", async () => {
     const { o, run } = await play(variant(), (o) => {
       o.results.triage = () => ({ skill: "triage", decision: "reject", summary: "spam", reason: "not a change request", route: "rejected" });
@@ -403,6 +425,32 @@ describe("no route a Worker chooses gets past the hard guardrails", () => {
     expect(run.fix_attempts).toBe(1);
     expect(JSON.stringify(run.feedback)).toContain(".github/workflows/ci.yml");
     expect(await read2(o, run, ".github/workflows/ci.yml")).toBe("on: push\n");
+  });
+
+  dbTest("a head that holds a protected-path commit made after the implement push fails verification and opens no PR", async () => {
+    const o = outside(variant());
+    const { db } = await freshDb();
+    const eng = factory(db, o);
+    const ref = `${o.gh.repo}#${ISSUE}`;
+    let run = (await db.runForIssue(ref))!;
+    // Tick until the implement stage has pushed its change and the run waits for verification.
+    for (let i = 0; i < 40 && !(run?.state === "verify" && run.head_sha); i++) {
+      await cycle(eng);
+      run = (await db.runForIssue(ref))!;
+    }
+    expect(run.state).toBe("verify");
+    // An external commit lands on the run branch after the push: only verification can still catch it.
+    const clone = tmp("factory-external-");
+    sh(clone, `git clone --quiet ${o.remote} work && cd work && git checkout --quiet ${run.head_sha} && printf 'on: [push, pull_request]\\n' > .github/workflows/ci.yml && git add -A && git commit --quiet -m external && git push --quiet origin HEAD:refs/heads/${issueBranch(ISSUE, TITLE)}`, AUTHOR);
+    const external = sh(join(clone, "work"), "git rev-parse HEAD");
+    await db.updateRun(run.id, { head_sha: external });
+    const end = await runToEnd(eng, db, o);
+    expect(end.state).toBe("ESCALATED");
+    expect(o.gh.pulls).toEqual([]);
+    const first = end.verdict_history![0]!;
+    expect(first.verdict).toBe("fail");
+    expect(JSON.stringify(first.checks)).toContain(".github/workflows/ci.yml");
+    expect(first.summary).toContain(".github/workflows/ci.yml");
   });
 
   dbTest("a verifier that keeps failing the change cannot loop past max_fix_attempts: the run escalates", async () => {

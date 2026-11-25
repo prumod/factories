@@ -231,6 +231,8 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   const base = await ws.mergeBase(head);
   const nameStatus = await ws.nameStatus(base, head);
   const found = tamper.findings(nameStatus, await ws.diff(base, head));
+  // A commit that landed outside the implement push (an external commit) is checked here, so no head is delivered unchecked.
+  const protectedHits = await ws.protectedViolations(head);
   const context = {
     base_sha: base,
     head_sha: head,
@@ -328,6 +330,11 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   }
   for (const violation of headBindingViolations(verdict.commit_sha, head)) {
     checks.push({ name: "commit", result: "fail", detail: violation });
+    verdict.verdict = "fail";
+  }
+  if (protectedHits.length > 0) {
+    checks.push({ name: "protected paths", result: "fail", detail: `change touches protected paths: ${protectedHits.join(", ")}` });
+    verdict.summary = `${verdict.summary ? `${verdict.summary} ` : ""}[protected paths: ${protectedHits.join(", ")}]`;
     verdict.verdict = "fail";
   }
   verdict.commit_sha = head;
