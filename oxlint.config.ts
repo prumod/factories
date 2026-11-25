@@ -82,6 +82,7 @@ export default defineConfig({
     'quality/no-chained-type-assertions': 'off',
     // Kept off: 51 conditional empty-object spreads in 26 files, many in runtime code; each object must be rebuilt by hand, not a small edit.
     'quality/no-conditional-empty-object-spread': 'off',
+    // Kept off: 68 explicit dictionary, object and unknown annotations in 39 files; each fix changes a declared type, so callers in the other files must be rechecked one by one.
     'quality/no-known-value-widening': 'off',
     'quality/no-object-parameters': 'off',
     'quality/no-reflect-get': 'off',
