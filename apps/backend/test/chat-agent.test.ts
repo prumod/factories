@@ -234,8 +234,7 @@ describe("what the agent runs Claude Code with", () => {
 describe("what the operator's decision carries to the model", () => {
   test("a secret in the operator's note is redacted before the model reads the action's result", async () => {
     const seen: { sessionId?: string; decision?: string; resumed?: string; toolResult?: string } = {};
-    sdk.scripts.push(asksToApprove(seen));
-    sdk.scripts.push(resumesApproval(seen));
+    sdk.scripts.push(asksToApprove(seen), resumesApproval(seen));
     const agent = chatAgent(settings, views, memoryStore(), redactor);
     await runToEnd(agent.clone(), input("t-note", "r1", [ask]));
     const noted = JSON.stringify({ status: "done", run: { id: "run-7", state: "IMPLEMENT" }, text: `use ${settings.oauthToken} for the retry` });
@@ -295,21 +294,23 @@ describe("in a Run Thread", () => {
 
 describe("stop", () => {
   test("abortRun interrupts the thread's query, the run ends, and the thread takes the next message", async () => {
-    sdk.scripts.push(async function* (call) {
-      const sessionId = randomUUID();
-      sdk.transcripts.set(sessionId, []);
-      yield { type: "system", subtype: "init", session_id: sessionId };
-      yield* textMessage("Let me look at every run");
-      // A long answer: it goes on until Claude Code is interrupted.
-      await call.whenInterrupted;
-    });
-    sdk.scripts.push(async function* (call) {
-      // The same Claude session goes on with the next message.
-      const sessionId = call.options.resume as string;
-      yield { type: "system", subtype: "init", session_id: sessionId };
-      yield* textMessage("Here is the short answer.");
-      yield { type: "result", subtype: "success", is_error: false, result: "", session_id: sessionId, stop_reason: "end_turn" };
-    });
+    sdk.scripts.push(
+      async function* (call) {
+        const sessionId = randomUUID();
+        sdk.transcripts.set(sessionId, []);
+        yield { type: "system", subtype: "init", session_id: sessionId };
+        yield* textMessage("Let me look at every run");
+        // A long answer: it goes on until Claude Code is interrupted.
+        await call.whenInterrupted;
+      },
+      async function* (call) {
+        // The same Claude session goes on with the next message.
+        const sessionId = call.options.resume as string;
+        yield { type: "system", subtype: "init", session_id: sessionId };
+        yield* textMessage("Here is the short answer.");
+        yield { type: "result", subtype: "success", is_error: false, result: "", session_id: sessionId, stop_reason: "end_turn" };
+      },
+    );
     const agent = chatAgent(settings, views, memoryStore(), redactor);
     // The CopilotKit runtime runs and stops a per-request clone that carries the thread id.
     const running = agent.clone();
@@ -400,18 +401,20 @@ describe("a pending approval", () => {
 
   test("a failed resume is shown as an error, and the next message on the thread starts over so the model can ask again", async () => {
     const first: { sessionId?: string } = {};
-    sdk.scripts.push(asksToApprove(first));
-    // The resumed Claude Code dies before it replays the approved call.
-    sdk.scripts.push(async function* (call) {
-      yield { type: "system", subtype: "init", session_id: call.options.resume as string };
-      throw new Error("Claude Code process exited with code 1");
-    });
-    sdk.scripts.push(async function* () {
-      const sessionId = randomUUID();
-      yield { type: "system", subtype: "init", session_id: sessionId };
-      yield* textMessage("Shall I approve run-7's plan again?");
-      yield { type: "result", subtype: "success", is_error: false, result: "", session_id: sessionId, stop_reason: "end_turn" };
-    });
+    sdk.scripts.push(
+      asksToApprove(first),
+      // The resumed Claude Code dies before it replays the approved call.
+      async function* (call) {
+        yield { type: "system", subtype: "init", session_id: call.options.resume as string };
+        throw new Error("Claude Code process exited with code 1");
+      },
+      async function* () {
+        const sessionId = randomUUID();
+        yield { type: "system", subtype: "init", session_id: sessionId };
+        yield* textMessage("Shall I approve run-7's plan again?");
+        yield { type: "result", subtype: "success", is_error: false, result: "", session_id: sessionId, stop_reason: "end_turn" };
+      },
+    );
     const agent = chatAgent(settings, views, memoryStore(), redactor);
 
     await runToEnd(agent.clone(), input("t-failed", "r1", [ask]));

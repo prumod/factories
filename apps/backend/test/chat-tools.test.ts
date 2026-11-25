@@ -152,8 +152,10 @@ describe("list_runs", () => {
   });
 
   test("an issue title or PR link with a secret reaches the model redacted, by its own factory's policy", async () => {
-    runs.push(run("r-leak", 6, "OPEN_PR", 7, { ticket: { repo: "acme/app", number: 6, title: `Fix ${SECRET}`, url: `https://github.com/acme/app/issues/6?t=${SECRET}` }, pr: { url: `https://github.com/acme/app/pull/9?t=${SECRET}`, number: 9, done: false } }));
-    runs.push(run("r-leak-web", 7, "OPEN_PR", 8, { factory: "web", ticket: { repo: "acme/web", number: 7, title: `Fix ${OTHER_SECRET}`, url: "https://github.com/acme/web/issues/7" } }));
+    runs.push(
+      run("r-leak", 6, "OPEN_PR", 7, { ticket: { repo: "acme/app", number: 6, title: `Fix ${SECRET}`, url: `https://github.com/acme/app/issues/6?t=${SECRET}` }, pr: { url: `https://github.com/acme/app/pull/9?t=${SECRET}`, number: 9, done: false } }),
+      run("r-leak-web", 7, "OPEN_PR", 8, { factory: "web", ticket: { repo: "acme/web", number: 7, title: `Fix ${OTHER_SECRET}`, url: "https://github.com/acme/web/issues/7" } }),
+    );
     const { runs: listed } = await call("list_runs");
     expect(JSON.stringify(listed)).not.toContain(SECRET);
     expect(JSON.stringify(listed)).not.toContain(OTHER_SECRET);

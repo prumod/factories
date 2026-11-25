@@ -62,7 +62,6 @@ export default defineConfig({
     'typescript/no-unsafe-type-assertion': 'off',
     'unicorn/consistent-function-scoping': 'off',
     'unicorn/no-abusive-eslint-disable': 'off',
-    'unicorn/prefer-single-call': 'off',
     'unicorn/prefer-structured-clone': 'off',
     'unicorn/prefer-top-level-await': 'off',
     'react/immutability': 'off',
