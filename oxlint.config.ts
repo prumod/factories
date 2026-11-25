@@ -67,6 +67,7 @@ export default defineConfig({
     'unicorn/prefer-structured-clone': 'off',
     'react/immutability': 'off',
     'react/incompatible-library': 'off',
+    // Kept off: templates compile JSX to Markdown, and the core's Tag type rejects key, so a key would be ignored.
     'react/jsx-key': 'off',
     'react/no-unescaped-entities': 'off',
     'react/refs': 'off',
