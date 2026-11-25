@@ -27,7 +27,7 @@ const needsInfoRun = (number: number, title: string) => ({
   title,
   startedAt: START,
   history: [
-    { state: "TRIAGE", at: after(1 * MIN), reason: "picked from the queue", tries: [{ status: "succeeded", startedAt: after(1 * MIN), finishedAt: after(2 * MIN), outcome: asked }] },
+    { state: "triage", at: after(1 * MIN), reason: "picked from the queue", tries: [{ status: "succeeded", startedAt: after(1 * MIN), finishedAt: after(2 * MIN), outcome: asked }] },
     { state: "NEEDS_INFO", at: after(3 * MIN), reason: "unclear" },
   ],
 });
@@ -69,7 +69,7 @@ test("a run that asks for information gets a thread with its milestones and ques
   await page.getByRole("link", { name: /Which endpoint\?/ }).click();
 
   await expect(page).toHaveURL(`/factories/${FACTORY_NAME}/chat/${threadId}`);
-  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → TRIAGE/, /^TRIAGE → NEEDS_INFO.*unclear/]);
+  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/, /^triage → NEEDS_INFO.*unclear/]);
   await expect(prompt(page)).toContainText("Which endpoint should it use?");
   await expect(prompt(page)).toContainText("[REDACTED]");
   await expect(page.locator("body")).not.toContainText(LEAKED_TOKEN);
@@ -82,7 +82,7 @@ test("a run that waits for plan approval gets a thread with its plan", async ({ 
     startedAt: START,
     plan,
     history: [
-      { state: "PLAN", at: after(1 * MIN), reason: "triage accepted" },
+      { state: "plan", at: after(1 * MIN), reason: "triage accepted" },
       { state: "AWAIT_PLAN_APPROVAL", at: after(2 * MIN), reason: "high risk plan" },
     ],
   });
@@ -90,7 +90,7 @@ test("a run that waits for plan approval gets a thread with its plan", async ({ 
   const threadId = await threadOf(page, id);
 
   await page.goto(`/factories/${FACTORY_NAME}/chat/${threadId}`);
-  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → PLAN/, /^PLAN → AWAIT_PLAN_APPROVAL.*high risk plan/]);
+  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → plan/, /^plan → AWAIT_PLAN_APPROVAL.*high risk plan/]);
   await expect(prompt(page)).toContainText("Add the route with key [REDACTED]");
   await expect(prompt(page)).toContainText("write the handler");
   await expect(prompt(page)).toContainText("src/route.ts");
@@ -104,7 +104,7 @@ test("an escalated run gets a thread with the reason it escalated", async ({ pag
     title: "Flaky build",
     startedAt: START,
     history: [
-      { state: "TRIAGE", at: after(1 * MIN), reason: "picked from the queue" },
+      { state: "triage", at: after(1 * MIN), reason: "picked from the queue" },
       { state: "ESCALATED", at: after(9 * MIN), reason: `VERIFY step failed: ${LEAKED_TOKEN} expired` },
     ],
   });
@@ -112,13 +112,13 @@ test("an escalated run gets a thread with the reason it escalated", async ({ pag
   const threadId = await threadOf(page, id);
 
   await page.goto(`/factories/${FACTORY_NAME}/chat/${threadId}`);
-  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → TRIAGE/, /^TRIAGE → ESCALATED/]);
+  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/, /^triage → ESCALATED/]);
   await expect(prompt(page)).toContainText("VERIFY step failed: [REDACTED] expired");
   await expect(page.locator("body")).not.toContainText(LEAKED_TOKEN);
 });
 
 test("runs that move on without a person get no thread", async ({ page }) => {
-  const working = await seed.add({ number: 304, title: "Still working", startedAt: START, history: [{ state: "IMPLEMENT", at: after(1 * MIN), reason: "plan ready", attempt: 1 }] });
+  const working = await seed.add({ number: 304, title: "Still working", startedAt: START, history: [{ state: "implement", at: after(1 * MIN), reason: "plan ready", attempt: 1 }] });
   const waiting = await seed.add(needsInfoRun(305, "Needs an answer"));
   await signIn(page, "/runs");
   await threadOf(page, waiting); // the engine has swept this factory's runs
@@ -136,18 +136,18 @@ test("a run that already has a thread shows its next gate in that thread, withou
     number: 306,
     title: "Opened early",
     startedAt: START,
-    history: [{ state: "TRIAGE", at: after(1 * MIN), reason: "picked from the queue", tries: [{ status: "succeeded", startedAt: after(1 * MIN), finishedAt: after(2 * MIN), outcome: asked }] }],
+    history: [{ state: "triage", at: after(1 * MIN), reason: "picked from the queue", tries: [{ status: "succeeded", startedAt: after(1 * MIN), finishedAt: after(2 * MIN), outcome: asked }] }],
   });
   await signIn(page, `/runs/${id}`);
   await page.getByRole("button", { name: "Create Thread" }).click();
   await expect(page).toHaveURL(/\/chat\/[A-Za-z0-9_-]+$/);
   const threadUrl = page.url();
-  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → TRIAGE/]);
+  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/]);
   await expect(prompt(page)).toHaveCount(0);
 
   await seed.move(id, "NEEDS_INFO", "unclear");
 
-  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → TRIAGE/, /^TRIAGE → NEEDS_INFO.*unclear/], { timeout: 30_000 });
+  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/, /^triage → NEEDS_INFO.*unclear/], { timeout: 30_000 });
   await expect(prompt(page)).toContainText("Which endpoint should it use?");
   await page.goto(`/factories/${FACTORY_NAME}/chat`);
   await expect(page.getByRole("list", { name: "Run Threads" }).getByRole("listitem")).toHaveCount(1);

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "worker.schema.json",
+  "title": "workers/<name>/worker.md front matter (v1alpha2)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["description", "workerRole"],
+  "properties": {
+    "description": {"type": "string", "minLength": 10},
+    "workerRole": {"enum": ["FOREMAN", "TRIAGE", "SPEC", "IMPLEMENT", "REVIEW", "GRADER", "CUSTOM"]},
+    "provider": {"enum": ["claude", "agy"]},
+    "model": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]+$"},
+    "effort": {"enum": ["low", "medium", "high", "xhigh", "max"]},
+    "runner": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+    "skills": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+      "uniqueItems": true
+    }
+  }
+}

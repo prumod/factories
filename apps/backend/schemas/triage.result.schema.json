@@ -13,6 +13,11 @@
     "skill": {
       "const": "triage"
     },
+    "route": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The stage the run goes to next: the target of one of the stage's outgoing routes. May be left out when the stage declares one route."
+    },
     "decision": {
       "enum": [
         "accept",

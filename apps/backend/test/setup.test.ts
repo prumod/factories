@@ -8,8 +8,8 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import * as config from "../src/config.js";
 import { main, missingPermissions, parseArgs, parseEnvFile, requiredImages, upsertEnv, UsageError, type ExecResult, type Host } from "../src/setup.js";
 import { tmp } from "./fakes.js";
-import { DEF } from "./helpers.js";
 import { HttpFake, json } from "./httpfake.js";
+import { ENGINE_DEF } from "./engine-definition.js";
 
 const KEY = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }).toString();
 const GRANTED = { actions: "read", checks: "read", contents: "write", issues: "write", pull_requests: "write", metadata: "read" };
@@ -39,7 +39,7 @@ function world(): World {
     secretAnswer: { value: "" },
     github: { permissions: { ...GRANTED }, repos: [] as string[], appKeys: new Map<string, string>() },
   } as unknown as World;
-  const cfg = config.load(DEF);
+  const cfg = config.load(ENGINE_DEF);
   w.github.repos = [cfg.targetRepo];
   w.host = {
     root,

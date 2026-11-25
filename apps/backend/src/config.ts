@@ -1,13 +1,11 @@
 /**
- * Factory configuration: the Warp Factories v1alpha1 definition files.
+ * Factory configuration: the v1alpha2 definition files.
  *
- * factory.yaml, agents/<name>/agent.md, automations/<name>/automation.md,
- * runners/<name>.yaml and skills/<name>/SKILL.md, plus our messages/ and prompts/ templates,
- * which register a handler per event (src/templates.ts). The definition is the only input
- * that carries organization or person data; nothing here overrides it. The engine
- * runs one agent per agentType: FOREMAN for TRIAGE, SPEC for PLAN (the FOREMAN when
- * the definition has no SPEC agent), IMPLEMENT for IMPLEMENT, REVIEW for VERIFY and GRADER for GRADE.
- * Run records keep the role names triage, planner, coder, verifier and grader.
+ * factory.yaml, workers/<name>/worker.md, stages/<name>.md, automations/<name>/automation.md,
+ * runners/<name>.yaml, skills/<name>/SKILL.md, policies/, and optional stakes/.
+ * Code host messages, PR bodies, dashboard chat prompt, and Run Thread scoping prompt
+ * are owned by the core (src/core-templates.tsx). The definition is the only input
+ * that carries organization or person data; nothing here overrides it.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -18,7 +16,8 @@ import type { Run } from "./db.js";
 import { codepointCompare, defaultDefinitionsDir, findCoreDir, globStar, isDir, isFile, repoRoot } from "./paths.js";
 import { render } from "./template.js";
 import { loadStakes, type Stake } from "./stakes.js";
-import { loadHandlers, type EventData, type EventName, type Handler, type RunEvent } from "./templates.js";
+import { coreHandlers } from "./core-templates.js";
+import type { EventData, RunEvent } from "./templates.js";
 
 /** A folder of a GitHub repo at one commit: where a fetched definition came from. `path` is the folder in the repo, "" for the root. */
 export interface GitHubFolder {
@@ -30,14 +29,14 @@ export interface GitHubFolder {
 export type Dict = Record<string, any>;
 
 // The core (this code and schemas/: apps/backend in the repo) lives in FACTORY_HOME. The factory
-// definitions (each a directory with factory.yaml, agents/, automations/, runners/, skills/, policies/,
-// messages/, prompts/) live in FACTORY_DEFINITIONS_DIR, by default definitions/ in the repo root.
+// definitions (each a directory with factory.yaml, workers/, stages/, automations/, runners/, skills/, policies/)
+// live in FACTORY_DEFINITIONS_DIR, by default definitions/ in the repo root.
 // One process runs one engine per definition.
 export const HOME: string = process.env.FACTORY_HOME ?? findCoreDir();
 export const DEFINITIONS_DIR: string = defaultDefinitionsDir();
 export const DATA_DIR: string = process.env.FACTORY_DATA_DIR ?? "/var/lib/factory";
 
-export const DEFINITION_FILES = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "prompts", "stakes"];
+export const DEFINITION_FILES = ["factory.yaml", "workers", "stages", "automations", "runners", "skills", "policies", "stakes"];
 // The TypeScript core (dist/ is built from src/) and what it runs on: the schemas and the dependencies,
 // locked in the repo root's bun.lock (LOCK_FILE).
 export const CORE_FILES = ["src", "schemas", "package.json"];
@@ -46,20 +45,8 @@ export const EGRESS_POLICY = "policies/egress.yaml";
 export const REDACTION_POLICY = "policies/redaction.yaml";
 export const PERMISSIONS_POLICY = "policies/agent-permissions.yaml";
 
-/** state -> [agentTypes in order of preference, run-record role, step skill / result schema name] */
-export const STATE_AGENT: Readonly<Record<string, readonly [readonly string[], string, string]>> = {
-  TRIAGE: [["FOREMAN"], "triage", "triage"],
-  PLAN: [["SPEC", "FOREMAN"], "planner", "plan"],
-  IMPLEMENT: [["IMPLEMENT"], "coder", "implement"],
-  VERIFY: [["REVIEW"], "verifier", "verify"],
-  GRADE: [["GRADER"], "grader", "grade"],
-};
 export const TRIGGER = ["github", "issue_assigned"] as const;
 
-/** The definition has no agent for a state: agentForState and agentForRole throw it. */
-export class NoAgentError extends Error {
-  override name = "NoAgentError";
-}
 export const FRONT_MATTER = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
 const HTML_COMMENT = /<!--[\s\S]*?-->\n?/g;
 
@@ -128,34 +115,86 @@ export interface SkillInfo {
 
 export type AgentProvider = "claude" | "agy";
 
-export interface Agent {
-  name: string;
-  description: string;
-  agentType: string;
-  provider: AgentProvider;
-  model: string;
-  /** CLI --effort; unset means the CLI's default */
-  effort?: string;
-  runner: string;
-  /** the agent.md body, without HTML comments (license notices) */
-  prompt: string;
-  /** agents/<name>/skills (may not exist) */
-  skillsDir: string;
-  /** The skills in skillsDir, by name. */
-  skills: SkillInfo[];
-  /** Which settings the agent takes from agentDefaults in factory.yaml (agent.md does not set them). */
-  inherits: { provider: boolean; model: boolean; effort: boolean; runner: boolean };
-}
-
 export interface Trigger {
   name: string;
   filter: Dict;
   instruction: string;
 }
 
+/** workers/<name>/worker.md: who does a stage's work. Its settings default to `workerDefaults` in factory.yaml. */
+export interface Worker {
+  name: string;
+  description: string;
+  workerRole: string;
+  provider: AgentProvider;
+  model: string;
+  effort?: string;
+  runner: string;
+  prompt: string;
+  skillsDir: string;
+  skills: SkillInfo[];
+  referencedSkills: string[];
+  inherits: { provider: boolean; model: boolean; effort: boolean; runner: boolean };
+}
+
+export interface BlueprintRoute {
+  to: string;
+  when: string;
+  label?: string;
+}
+
+export interface FlatStage {
+  id: string;
+  leafId: string;
+  label: string;
+  parent: string | null;
+  kind: "work" | "gate";
+  worker?: string;
+  runner?: string;
+  prompt?: string;
+  skills: string[];
+  goalRounds: boolean;
+  routes: BlueprintRoute[];
+}
+
+export interface Blueprint {
+  entry: string;
+  stages: Map<string, FlatStage>;
+  order: string[];
+}
+
+export interface StagePrompt {
+  id: string;
+  body: string;
+  worker?: string;
+  runner?: string;
+  skills: string[];
+}
+
+export type GitHubEvent = "issue_assigned" | "issue_labeled" | "issue_comment" | "pr_comment";
+
+/** One github trigger of an automation, its filters resolved: each list is empty when the filter is absent. */
+export interface GitHubTrigger {
+  /** The automation's name. */
+  name: string;
+  event: GitHubEvent;
+  assignees: string[];
+  labels: string[];
+  authors: string[];
+}
+
+/** One schedule trigger of an automation: a five-field cron in an IANA timezone (UTC unless the trigger names one). */
+export interface ScheduleTrigger {
+  /** The automation's name. */
+  name: string;
+  cron: string;
+  timezone: string;
+}
+
 export interface Automation {
   triggers: Dict[];
   instruction: string;
+  entryStage?: string;
 }
 
 export interface SandboxSpec {
@@ -230,18 +269,41 @@ export const SCHEDULER_DEFAULTS: Readonly<SchedulerSettings> = {
   max_gap_days: 60,
 };
 
+/** `workerDefaults` in factory.yaml, every setting resolved. */
+export interface WorkerDefaults {
+  model: string;
+  runner: string;
+  provider: AgentProvider;
+  effort?: string;
+}
+
+/** The workerRoles each run-record role stands for (what a step's `role` column holds). */
+const RECORD_ROLE_WORKER_ROLES: Readonly<Record<string, readonly string[]>> = {
+  triage: ["FOREMAN", "TRIAGE"],
+  planner: ["SPEC"],
+  coder: ["IMPLEMENT"],
+  verifier: ["REVIEW"],
+  grader: ["GRADER"],
+  worker: ["CUSTOM"],
+};
+
 export class Config {
-  agents = new Map<string, Agent>();
+  /** workers/<name>/worker.md, by name */
+  workers = new Map<string, Worker>();
+  /** stages/<id>.md, by stage ID */
+  stages = new Map<string, StagePrompt>();
+  /** The blueprint graph: its leaf stages by dot-path ID, and the entry stage. Null when factory.yaml declares no stages. */
+  blueprint: Blueprint | null = null;
   /** by name */
   automations = new Map<string, Automation>();
   /** stakes/<name>.md, by name */
   stakes = new Map<string, Stake>();
   /** by name */
   runners = new Map<string, Dict>();
-  /** event -> the handler a messages/ or prompts/ file registered for it */
-  handlers = new Map<EventName, Handler<any>>();
+  /** event -> handler (pre-populated with core-owned .tsx templates) */
+  handlers = coreHandlers();
   egressAllow: string[] = [];
-  /** skills/<name>: every agent has them */
+  /** skills/<name>: every worker has them */
   skills: SkillInfo[] = [];
   /** The files of the loaded definition (definitionFiles), relative to its directory. */
   files: string[] = [];
@@ -293,6 +355,45 @@ export class Config {
     return out;
   }
 
+  /**
+   * Every github trigger of every automation that applies to the target repository, ordered by automation name and then
+   * by declaration: an issue goes to the first one it matches. `labels` carry the deployment's environment suffix.
+   */
+  githubTriggers(): GitHubTrigger[] {
+    const env = this.environment;
+    const out: GitHubTrigger[] = [];
+    for (const name of [...this.automations.keys()].sort(codepointCompare)) {
+      for (const t of this.automations.get(name)!.triggers) {
+        if (t.provider !== "github" || !(t.filter?.repos ?? []).includes(this.targetRepo)) continue;
+        const labels: string[] = t.filter.labels ?? [];
+        out.push({
+          name,
+          event: t.event,
+          assignees: [...(t.filter.assignees ?? [])],
+          labels: env === null ? [...labels] : labels.map((l) => `${l}@${env}`),
+          authors: [...(t.filter.authors ?? [])],
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Every schedule trigger of every automation, ordered by automation name and then by declaration. */
+  scheduleTriggers(): ScheduleTrigger[] {
+    const out: ScheduleTrigger[] = [];
+    for (const name of [...this.automations.keys()].sort(codepointCompare)) {
+      for (const t of this.automations.get(name)!.triggers) {
+        if (t.provider === "schedule") out.push({ name, cron: String(t.cron), timezone: String(t.timezone ?? "UTC") });
+      }
+    }
+    return out;
+  }
+
+  /** The labels the automation's github triggers route by: a PR it opens carries those the ticket has. Empty for a schedule. */
+  routingLabels(automation: string): string[] {
+    return [...new Set(this.githubTriggers().filter((t) => t.name === automation).flatMap((t) => t.labels))];
+  }
+
   /** Emit `event` for `run` with its data; returns the text its handler renders. */
   emit<N extends RunEvent>(event: N, run: Run, data: EventData[N]): string {
     const handler = this.handlers.get(event);
@@ -307,9 +408,21 @@ export class Config {
     return render(() => handler({ factory: this, factories }));
   }
 
-  /** The model agents run on unless their agent.md names another: agentDefaults.model. */
+  /** `workerDefaults` in factory.yaml: what a worker (or a stage with none) takes where it sets nothing itself. */
+  get workerDefaults(): WorkerDefaults {
+    const defaults = this.raw.workerDefaults;
+    if (!defaults) throw new Error("factory.yaml lacks workerDefaults");
+    return {
+      model: req(defaults, "model"),
+      runner: req(defaults, "runner"),
+      provider: (defaults.provider || "claude") as AgentProvider,
+      ...(defaults.effort ? { effort: String(defaults.effort) } : {}),
+    };
+  }
+
+  /** The model workers run on unless their worker.md names another: workerDefaults.model. */
   get defaultModel(): string {
-    return req(req(this.raw, "agentDefaults"), "model");
+    return this.workerDefaults.model;
   }
 
   /** The issue_assigned trigger of one automation: its filter, and its instruction for the foreman. */
@@ -372,6 +485,15 @@ export class Config {
     return toInt(Object.hasOwn(t, state) ? t[state] : 60) * 60;
   }
 
+  /**
+   * Seconds a run may wait at the gate Stage `gate` for a person, from gate_timeouts_minutes under the Stage's ID. A gate with
+   * no entry has no limit: a person decides when they decide. Unlike a step, a wait is not capped by the default 60 minutes.
+   */
+  gateTimeoutS(gate: string): number | null {
+    const t = (this.raw.gate_timeouts_minutes ?? {}) as Dict;
+    return Object.hasOwn(t, gate) ? toInt(t[gate]) * 60 : null;
+  }
+
   get sandboxUser(): [number, number] {
     const u = req(this.raw, "sandbox_user");
     return [toInt(u.uid), toInt(u.gid)];
@@ -395,9 +517,14 @@ export class Config {
     return { name: String(a.name), email: String(a.email) };
   }
 
-  /** Minutes a run may stay in a state, by state; a state not listed gets 60 (timeoutS). */
+  /** Minutes a step may stay in a state, by state; a state not listed gets 60 (timeoutS). */
   get timeoutsMinutes(): Record<string, number> {
     return Object.fromEntries(Object.entries(req(this.raw, "timeouts_minutes") as Dict).map(([state, minutes]) => [state, toInt(minutes)]));
+  }
+
+  /** Minutes a gate may wait for a person, by gate Stage ID; a gate not listed has no limit (gateTimeoutS). */
+  get gateTimeoutsMinutes(): Record<string, number> {
+    return Object.fromEntries(Object.entries((this.raw.gate_timeouts_minutes ?? {}) as Dict).map(([gate, minutes]) => [gate, toInt(minutes)]));
   }
 
   get waitForChecks(): boolean {
@@ -409,20 +536,25 @@ export class Config {
     return this.raw.chat === true;
   }
 
-  agentForState(state: string): Agent {
-    const entry = STATE_AGENT[state];
-    if (!entry) throw new Error(`unknown state ${state}`);
-    for (const agentType of entry[0]) {
-      const found = [...this.agents.values()].filter((a) => a.agentType === agentType);
-      if (found.length > 1) throw new Error(`need at most one ${agentType} agent, found ${found.length}`);
-      if (found.length === 1) return found[0]!;
-    }
-    throw new NoAgentError(`no ${entry[0].join(" or ")} agent for ${state}`);
+  /**
+   * The one worker whose workerRole belongs to a run record's role (`triage`, `planner`, `coder`, `verifier`, `grader`,
+   * `worker`), or null when no worker or several have it: a step names its worker only when the definition makes it unambiguous.
+   */
+  workerForRole(role: string): Worker | null {
+    const roles = RECORD_ROLE_WORKER_ROLES[role];
+    if (roles === undefined) return null;
+    const found = [...this.workers.values()].filter((w) => roles.includes(w.workerRole));
+    return found.length === 1 ? found[0]! : null;
   }
 
-  agentForRole(role: string): Agent | null {
-    const state = Object.keys(STATE_AGENT).find((s) => STATE_AGENT[s]![1] === role);
-    return state ? this.agentForState(state) : null;
+  /** The stage a run starts at: its automation's `entryStage`, else the blueprint's `entry`. */
+  entryStage(automation: string | null): string {
+    const bp = this.blueprint;
+    if (bp === null) throw new Error("factory.yaml declares no blueprint stages");
+    const named = automation === null ? undefined : this.automations.get(automation)?.entryStage;
+    const entry = named ?? bp.entry;
+    if (!bp.stages.has(entry)) throw new Error(`entry stage ${entry} is not a leaf stage of the blueprint`);
+    return entry;
   }
 
   /**
@@ -443,7 +575,7 @@ export class Config {
   }
 
   get defaultRunner(): string {
-    return req(req(this.raw, "agentDefaults"), "runner");
+    return this.workerDefaults.runner;
   }
 
   /** Name and email on every commit the factory makes. */
@@ -525,25 +657,66 @@ export function loadFolders(folders: ReadonlyArray<{ dir: string; githubFolder: 
   return cfgs;
 }
 
+function flattenBlueprint(rawBlueprint: Dict | undefined): Blueprint | null {
+  if (!rawBlueprint || !Array.isArray(rawBlueprint.stages)) return null;
+  const stages = new Map<string, FlatStage>();
+  const order: string[] = [];
+
+  function walkStages(list: Dict[], parentId: string | null): void {
+    for (const s of list) {
+      const id = parentId ? `${parentId}.${s.id}` : String(s.id);
+      if (Array.isArray(s.stages) && s.stages.length > 0) {
+        walkStages(s.stages, id);
+      } else {
+        const flat: FlatStage = {
+          id,
+          leafId: String(s.id),
+          label: String(s.label ?? s.id),
+          parent: parentId,
+          kind: s.kind === "gate" ? "gate" : "work",
+          worker: s.worker,
+          runner: s.runner,
+          prompt: s.prompt,
+          skills: Array.isArray(s.skills) ? s.skills.map(String) : [],
+          goalRounds: s.goal_rounds === true,
+          routes: Array.isArray(s.routes)
+            ? s.routes.map((r: Dict) => ({
+                to: String(r.to),
+                when: String(r.when),
+                ...(r.label ? { label: String(r.label) } : {}),
+              }))
+            : [],
+        };
+        stages.set(id, flat);
+        order.push(id);
+      }
+    }
+  }
+
+  walkStages(rawBlueprint.stages, null);
+  const entry = rawBlueprint.entry ? String(rawBlueprint.entry) : (order[0] ?? "");
+  return { entry, stages, order };
+}
+
 /** Load the definition in root. `githubFolder` is the GitHub folder it was fetched from: the version carries its commit. */
 export function load(root: string, coreDir: string = HOME, githubFolder: GitHubFolder | null = null): Config {
   const raw = loadYaml(read(join(root, "factory.yaml"))) as Dict;
   const version = computeVersion(root, coreDir);
   const cfg = new Config(raw, root, coreDir, githubFolder === null ? version : `${version}@${githubFolder.sha.slice(0, 12)}`, githubFolder);
   cfg.environment = process.env.FACTORY_ENVIRONMENT || null;
-  const defaults = raw.agentDefaults;
+  const defaults = raw.workerDefaults ?? {};
 
-  const agentsDir = join(root, "agents");
-  for (const path of globStar(agentsDir, dirNames(agentsDir), (n) => isDir(join(agentsDir, n)), "agent.md")) {
+  const workersDir = join(root, "workers");
+  for (const path of globStar(workersDir, dirNames(workersDir), (n) => isDir(join(workersDir, n)), "worker.md")) {
     if (!existsSync(path)) continue;
     const name = basename(dirname(path));
     const [front, body] = splitFrontMatter(read(path));
     if (front === null) throw new Error(`${path}: no front matter`);
     const skillsDir = join(dirname(path), "skills");
-    cfg.agents.set(name, {
+    cfg.workers.set(name, {
       name,
       description: String(front.description ?? "").trim(),
-      agentType: front.agentType,
+      workerRole: front.workerRole,
       provider: (front.provider || defaults.provider || "claude") as AgentProvider,
       model: front.model || defaults.model,
       effort: front.effort || defaults.effort,
@@ -551,23 +724,40 @@ export function load(root: string, coreDir: string = HOME, githubFolder: GitHubF
       prompt: body.replace(HTML_COMMENT, "").trim(),
       skillsDir,
       skills: loadSkills(skillsDir),
+      referencedSkills: Array.isArray(front.skills) ? front.skills.map(String) : [],
       inherits: { provider: !front.provider, model: !front.model, effort: !front.effort, runner: !front.runner },
     });
   }
+
+  const stagesDir = join(root, "stages");
+  for (const path of globStar(stagesDir, dirNames(stagesDir), (n) => n.endsWith(".md"))) {
+    const id = basename(path).slice(0, -".md".length);
+    const [front, body] = splitFrontMatter(read(path));
+    cfg.stages.set(id, {
+      id,
+      body: body.replace(HTML_COMMENT, "").trim(),
+      worker: front?.worker,
+      runner: front?.runner,
+      skills: Array.isArray(front?.skills) ? front.skills.map(String) : [],
+    });
+  }
+
+  cfg.blueprint = flattenBlueprint(raw.blueprint);
 
   const automationsDir = join(root, "automations");
   for (const path of globStar(automationsDir, dirNames(automationsDir), (n) => isDir(join(automationsDir, n)), "automation.md")) {
     if (!existsSync(path)) continue;
     const [front, body] = splitFrontMatter(read(path));
     if (front === null) throw new Error(`${path}: no front matter`);
-    cfg.automations.set(basename(dirname(path)), { triggers: front.triggers, instruction: body.replace(HTML_COMMENT, "").trim() });
+    cfg.automations.set(basename(dirname(path)), {
+      triggers: front.triggers,
+      instruction: body.replace(HTML_COMMENT, "").trim(),
+      ...(front.entryStage ? { entryStage: String(front.entryStage) } : {}),
+    });
   }
 
   cfg.stakes = loadStakes(root, coreDir);
 
-  const loaded = loadHandlers(root);
-  if (loaded.errors.length > 0) throw new Error(`templates: ${loaded.errors.join("; ")}`);
-  cfg.handlers = loaded.handlers;
   cfg.files = definitionFiles(root);
 
   const runnersDir = join(root, "runners");

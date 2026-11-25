@@ -10,7 +10,7 @@ describe("AgentSandbox's creation fences", () => {
   test("a step whose run moved on gets no sandbox at all", async () => {
     const w = await world();
     const step = stepFor(w);
-    moveRun(w, "STOPPED", { resume_state: "TRIAGE" });
+    moveRun(w, "STOPPED", { resume_state: "triage" });
 
     await expect(AgentSandbox.use(w.ctx, w.run, step, async () => 1)).rejects.toBeInstanceOf(Superseded);
     expect(w.sb.created).toEqual([]);
@@ -22,7 +22,7 @@ describe("AgentSandbox's creation fences", () => {
     const create = w.ctx.sandboxes.create.bind(w.ctx.sandboxes);
     w.ctx.sandboxes.create = async (opts) => {
       const id = await create(opts);
-      moveRun(w, "STOPPED", { resume_state: "TRIAGE" }); // a Stop lands during the creation
+      moveRun(w, "STOPPED", { resume_state: "triage" }); // a Stop lands during the creation
       return id;
     };
 

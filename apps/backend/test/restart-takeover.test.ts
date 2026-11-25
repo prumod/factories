@@ -1,5 +1,5 @@
 /**
- * One run through the whole pipeline, TRIAGE -> PLAN -> IMPLEMENT -> VERIFY -> OPEN_PR.
+ * One run through the whole blueprint, triage -> plan -> implement -> verify, and the core's OPEN_PR phase.
  *
  * The factory's own parts are real: the engine, the step handlers, the redaction, Postgres
  * and a git remote on disk. Only the outside services are fakes: GitHub,
@@ -22,8 +22,9 @@ import { issueBranch } from "../src/gitops.js";
 import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
 import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, remoteSha, sh, tmp, walkFiles, writeIn, type AgentCall } from "./fakes.js";
-import { DEF, REDACTION } from "./helpers.js";
+import { REDACTION } from "./helpers.js";
 import { GH_TOKEN, OAUTH, usePostgres, type Dict } from "./step-harness.js";
+import { ENGINE_DEF } from "./engine-definition.js";
 
 const { dbTest, freshDb, opened } = usePostgres("restart-takeover.test.ts");
 
@@ -39,12 +40,13 @@ const TRIAGE = {
   summary: "clear",
   deliverable: `A subtract function; the key used in the check is ${GH_TOKEN}`,
   verification: "unit test",
+  route: "plan",
 };
-const PLAN = { skill: "plan", summary: "Add subtract", steps: ["write it", "test it"], files: ["src/sub.js"], tests: ["test/index.test.js"], risk: "low" };
+const PLAN = { skill: "plan", summary: "Add subtract", steps: ["write it", "test it"], files: ["src/sub.js"], tests: ["test/index.test.js"], risk: "low", route: "implement" };
 
 function implementOk(call: AgentCall): Dict {
   writeFileSync(join(call.root, "workspace/repo/src/sub.js"), "module.exports = (a, b) => a - b;\n");
-  return { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "" };
+  return { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "", route: "verify" };
 }
 
 function verifyOk(call: AgentCall): Dict {
@@ -59,6 +61,7 @@ function verifyOk(call: AgentCall): Dict {
     summary: "looks right",
     checks: [{ name: "unit tests", result: "pass", detail: "1 passed" }],
     evidence: [{ kind: "log", path: ".factory/evidence/notes.txt" }],
+    route: "done",
   };
 }
 
@@ -89,7 +92,7 @@ interface Outside {
 }
 
 function outside(): Outside {
-  const cfg = load(DEF);
+  const cfg = load(ENGINE_DEF);
   cfg.raw.test_command = "sh run-tests.sh";
   const { remote } = makeRemote();
   const repo = cfg.targetRepo;
@@ -204,13 +207,13 @@ describe("the whole run", () => {
 
         // ---- the run: the state history and the step rows ----
         expect(run.id).toBe(died.id);
-        expect((await db.states(run.id)).map((s) => s.state)).toEqual(["RECEIVED", "TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "OPEN_PR"]);
+        expect((await db.states(run.id)).map((s) => s.state)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", "OPEN_PR"]);
         const steps = await db.stepsForRun(run.id);
         expect(steps.map((s) => `${s.state}:${s.status}`)).toEqual([
-          "TRIAGE:succeeded",
-          "PLAN:succeeded",
-          "IMPLEMENT:succeeded",
-          "VERIFY:succeeded",
+          "triage:succeeded",
+          "plan:succeeded",
+          "implement:succeeded",
+          "verify:succeeded",
           "OPEN_PR:interrupted",
           "OPEN_PR:succeeded",
         ]);
@@ -245,7 +248,7 @@ describe("the whole run", () => {
         const stored = JSON.stringify([await db.getRun(run.id), steps, await db.states(run.id)]);
         expect(stored).not.toContain(GH_TOKEN);
         expect(stored).not.toContain(OAUTH);
-        const triageTranscript = readFileSync(steps.find((s) => s.state === "TRIAGE")!.transcripts![0]!, "utf-8");
+        const triageTranscript = readFileSync(steps.find((s) => s.state === "triage")!.transcripts![0]!, "utf-8");
         expect(triageTranscript).toContain("[REDACTED]");
         expect(triageTranscript).not.toContain(GH_TOKEN);
         const evidenceBranch = `${branch}-evidence`;

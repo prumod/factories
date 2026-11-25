@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 
 import type { RunThreadDetail, RunThreadLookup, RunThreadSummary } from "@factory/api";
 
+import { gateView } from "./blueprint.js";
 import type { Config } from "./config.js";
 import type { Db, RunThread } from "./db.js";
 import { disclosureOf, runMilestones, runPrompt, summary, type RunViews, type RunViewSettings } from "./run-views.js";
@@ -70,7 +71,9 @@ export function runThreads(settings: Pick<RunViewSettings, "factories">, db: Pic
       if (!thread) return null;
       const [states, steps, effects] = await Promise.all([db.states(thread.run.id), db.stepsForRun(thread.run.id), db.effectsForRun(thread.run.id)]);
       const { redact } = disclosure(factory);
-      return { ...view(thread), milestones: runMilestones(thread.run, states, effects, redact), prompt: runPrompt(thread.run, states, steps, redact) };
+      const definition = settings.factories.find((f) => f.name === factory)?.definition;
+      const gateOf = (stage: string) => (definition ? gateView(definition, stage) : null);
+      return { ...view(thread), milestones: runMilestones(thread.run, states, effects, redact), prompt: runPrompt(thread.run, states, steps, redact, gateOf) };
     },
     async ofRun(factory, runId) {
       const run = await db.getRun(runId);

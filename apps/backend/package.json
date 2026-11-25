@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.definition.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
   "devDependencies": {
@@ -32,7 +32,6 @@
     "@vercel/board": "0.54.0",
     "ajv": "8.17.1",
     "ajv-formats": "3.0.1",
-    "esbuild": "0.21.5",
     "hono": "4.13.19",
     "pg": "8.13.1",
     "rxjs": "7.8.1",

@@ -21,7 +21,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance, type Query } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentTry, RunDetail, RunSummary } from "@factory/api";
+import type { WorkerTry, RunDetail, RunSummary } from "@factory/api";
 import { ACTION_STATES, CHAT_AGENT, READ_TOOL_NAMES, READ_TOOL_PREFIX, READ_TOOL_SERVER, type ReadToolName, type RunAction } from "@factory/api/chat";
 import { concatMap, from, switchMap, type Observable } from "rxjs";
 import { z } from "zod";
@@ -66,7 +66,7 @@ export function listRuns(runs: RunSummary[], needsMe: boolean): (RunSummary & { 
 }
 
 /** Tries that did not succeed: what an explanation of a run's end is built from. */
-const PROBLEM_RESULTS: readonly AgentTry["result"][] = ["failed", "rejected", "interrupted"];
+const PROBLEM_RESULTS: readonly WorkerTry["result"][] = ["failed", "rejected", "interrupted"];
 
 const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }] });
 const refuse = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
@@ -114,7 +114,7 @@ function withoutTicks(run: RunDetail) {
   return {
     ...run,
     page: runPageUrl(run.id),
-    phases: run.phases.map((p) => ({ ...p, agents: p.agents.map((a) => ({ ...a, tries: a.tries.map(({ toolCalls: _, ...t }) => t) })) })),
+    phases: run.phases.map((p) => ({ ...p, workers: p.workers.map((w) => ({ ...w, tries: w.tries.map(({ toolCalls: _, ...t }) => t) })) })),
   };
 }
 
@@ -125,13 +125,13 @@ async function explainRun(views: RunViews, run: RunDetail) {
     .concat(run.end ? [{ state: run.end.state, at: run.end.at, reason: run.end.reason }] : [])
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const tries = run.phases
-    .flatMap((p) => p.agents.flatMap((a) => a.tries.map((t) => ({ state: p.state, agent: a.agent, t }))))
+    .flatMap((p) => p.workers.flatMap((w) => w.tries.map((t) => ({ state: p.state, worker: w.worker, t }))))
     .filter(({ t }) => PROBLEM_RESULTS.includes(t.result))
     .sort((a, b) => Date.parse(a.t.startedAt) - Date.parse(b.t.startedAt));
   const problems = await Promise.all(
-    tries.map(async ({ state, agent, t }) => ({
+    tries.map(async ({ state, worker, t }) => ({
       state,
-      agent,
+      worker,
       try: t.try,
       model: t.model,
       result: t.result,
@@ -193,7 +193,7 @@ export function readTools(views: RunViews): McpSdkServerConfigWithInstance {
 
 /** What the chat agent runs with: from the chat definition (model, prompt) and the deployment (the rest). */
 export interface ChatAgentSettings {
-  /** The chat definition's agentDefaults model. */
+  /** The chat definition's workerDefaults model. */
   model: string;
   /** The chat definition's chat-prompt template, rendered for every factory. */
   systemPrompt: string;

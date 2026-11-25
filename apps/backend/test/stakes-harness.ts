@@ -11,15 +11,16 @@ import { PgDb, type Run, type Step } from "../src/db.js";
 import { createPushBroker } from "../src/push-broker.js";
 import { build } from "../src/records.js";
 import { doGrade, doImplement, doOpenPr, execute } from "../src/steps.js";
-import { copyDefinition, read, tmpPath, write } from "./helpers.js";
-import { GH_TOKEN, implementResult, PLAN_OK, usePostgres, world, type Dict, type World } from "./step-harness.js";
+import { read, tmpPath, write } from "./helpers.js";
+import { GH_TOKEN, implementResult, PLAN_OK, roleFor, usePostgres, world, type Dict, type World } from "./step-harness.js";
+import { copyEngineDefinition } from "./engine-definition.js";
 
 // These tests run several IMPLEMENT steps, each with real git work.
 vi.setConfig({ testTimeout: 30_000 });
 
 /** A definition copy with the given files under stakes/ and optional `scheduler` overrides in factory.yaml. */
 export function withStakes(files: Record<string, string>, scheduler?: Dict): string {
-  const d = copyDefinition();
+  const d = copyEngineDefinition();
   mkdirSync(join(d, "stakes"));
   for (const [name, text] of Object.entries(files)) write(join(d, "stakes", name), text);
   if (scheduler) {
@@ -60,24 +61,24 @@ export function changingAgent(w: World): void {
 }
 
 export async function inMemory(files: Record<string, string>, scheduler?: Dict): Promise<Staked> {
-  const w = await world("IMPLEMENT", { plan: PLAN_OK });
+  const w = await world("implement", { plan: PLAN_OK });
   const dir = withStakes(files, scheduler);
   w.ctx.cfg = config.load(dir);
   changingAgent(w);
   return {
     w,
     dir,
-    newRun: async (id, ticket = w.run.ticket) => w.mem.addRun({ id, ticket, state: "IMPLEMENT", plan: PLAN_OK }),
+    newRun: async (id, ticket = w.run.ticket) => w.mem.addRun({ id, ticket, state: "implement", plan: PLAN_OK }),
     fixAttempt: async (id) => {
       const r = w.mem.runs.get(id)!;
       Object.assign(r, { state_seq: r.state_seq + 1, fix_attempts: r.fix_attempts + 1, feedback: { source: "implement", reason: "again" } });
     },
     step: async (id, tryNo = 1) => {
       const r = w.mem.runs.get(id)!;
-      return w.mem.addStep(r, { id: `${id}-s${r.state_seq}-t${tryNo}`, try: tryNo });
+      return w.mem.addStep(r, { id: `${id}-s${r.state_seq}-t${tryNo}`, role: roleFor(w.ctx.cfg, r.state), try: tryNo });
     },
     fixAttemptAfterCi: async (id) => {
-      await w.ctx.db.transition(id, "IMPLEMENT", "fix attempt 1: CI failed", 2, { fix_attempts: 1, feedback: { source: "ci", checks: [] } });
+      await w.ctx.db.transition(id, "implement", "fix attempt 1: CI failed", 2, { fix_attempts: 1, feedback: { source: "ci", checks: [] } });
     },
     unaided: async (id, ...stakes) => {
       w.mem.stakesAttached.add(id);
@@ -100,7 +101,7 @@ export function onPostgres(w: World, db: PgDb, dir: string): Staked {
   w.ctx.pushBroker = createPushBroker({ db, cfg: w.ctx.cfg, githubToken: w.ctx.githubToken, dataDir: w.ctx.dataDir, gitRemote: w.ctx.gitRemote });
   const newRun = async (id: string, ticket = w.run.ticket) => {
     await db.createRun(id, w.run.factory, ticket, "v", w.run.automation!);
-    await db.transition(id, "IMPLEMENT", "plan ready", 1, { plan: PLAN_OK });
+    await db.transition(id, "implement", "plan ready", 1, { plan: PLAN_OK });
     return (await db.getRun(id))!;
   };
   return {
@@ -109,14 +110,14 @@ export function onPostgres(w: World, db: PgDb, dir: string): Staked {
     newRun,
     fixAttempt: async (id) => {
       const r = (await db.getRun(id))!;
-      await db.transition(id, "IMPLEMENT", "fix", r.fix_attempts + 2, { fix_attempts: r.fix_attempts + 1, feedback: { source: "implement", reason: "again" } });
+      await db.transition(id, "implement", "fix", r.fix_attempts + 2, { fix_attempts: r.fix_attempts + 1, feedback: { source: "implement", reason: "again" } });
     },
     step: async (id, tryNo = 1) => {
       const r = (await db.getRun(id))!;
-      return (await db.createStep(r, config.STATE_AGENT[r.state]?.[1] ?? null, "m", tryNo, "claude"))!;
+      return (await db.createStep(r, roleFor(w.ctx.cfg, r.state), "m", tryNo, "claude"))!;
     },
     fixAttemptAfterCi: async (id) => {
-      await db.transition(id, "IMPLEMENT", "fix attempt 1: CI failed", 2, { fix_attempts: 1, feedback: { source: "ci", checks: [] } });
+      await db.transition(id, "implement", "fix attempt 1: CI failed", 2, { fix_attempts: 1, feedback: { source: "ci", checks: [] } });
     },
     unaided: async (id, ...stakes) => {
       const at = new Date(w.clock.now());
@@ -130,7 +131,7 @@ export function onPostgres(w: World, db: PgDb, dir: string): Staked {
 }
 
 export async function inPostgres(files: Record<string, string>, scheduler?: Dict): Promise<Staked & { url: string }> {
-  const w = await world("IMPLEMENT", { plan: PLAN_OK });
+  const w = await world("implement", { plan: PLAN_OK });
   const dir = withStakes(files, scheduler);
   w.ctx.cfg = config.load(dir);
   changingAgent(w);
@@ -337,7 +338,7 @@ export async function stakesApi(s: Staked): Promise<StakeList> {
       notifierConfigured: false,
       dataDir: s.w.ctx.dataDir!,
     },
-    { db: s.w.ctx.db, actions: { answerRun: refuse, approveRun: refuse, requestChangesRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: refuse, rewindRun: refuse, rerunRun: refuse } },
+    { db: s.w.ctx.db, actions: { answerRun: refuse, approveRun: refuse, requestChangesRun: refuse, routeRun: refuse, replyRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: refuse, rewindRun: refuse, rerunRun: refuse } },
   );
   const res = await app.request(`/api/dashboard/factories/${s.w.run.factory}/stakes`, { headers: { Cookie: cookie } });
   expect(res.status).toBe(200);

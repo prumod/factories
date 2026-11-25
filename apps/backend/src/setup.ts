@@ -258,7 +258,7 @@ export function requiredImages(h: Host): string[] {
 }
 
 function routingLabels(cfg: Config): string[] {
-  return [...new Set(cfg.issueTriggers().flatMap((t) => t.filter.labels as string[]))];
+  return [...new Set(cfg.githubTriggers().flatMap((t) => t.labels))];
 }
 
 /** Every factory's target repository, once each. */

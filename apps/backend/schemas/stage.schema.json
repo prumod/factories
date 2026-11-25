@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "stage.schema.json",
+  "title": "stages/<name>.md front matter (v1alpha2)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "description": {"type": "string", "minLength": 1},
+    "worker": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+    "runner": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+    "skills": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+      "uniqueItems": true
+    }
+  }
+}

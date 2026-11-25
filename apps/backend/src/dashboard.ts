@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DeletedStakeHistory, FactoryList, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RerunRunRequest, RestartRunRequest, RetryRunRequest, RewindRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, StopRunRequest, TryTranscript } from "@factory/api";
+import type { AccessRequest, AccessRequestList, WorkerDetail, WorkerList, WorkerRecentTry, WorkerSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DeletedStakeHistory, FactoryList, RegisterRepositoryRequest, RepositoryList, ReplyRunRequest, RequestChangesRunRequest, RerunRunRequest, RestartRunRequest, RetryRunRequest, RewindRunRequest, RouteRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, StopRunRequest, TryTranscript } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -21,7 +21,8 @@ import { z } from "zod";
 import { listen } from "./api.js";
 import type { RunAction } from "@factory/api/chat";
 import { chatRoutes, type ChatServices } from "./chat-routes.js";
-import { DATA_DIR, NoAgentError, REDACTION_POLICY, STATE_AGENT, type Agent, type Config } from "./config.js";
+import { assignmentFor, GRADE_STATE, RECORD_ROLE } from "./blueprint.js";
+import { DATA_DIR, REDACTION_POLICY, type Config, type Worker } from "./config.js";
 import type { AccessRequestRow, AccessStore, Db, StakeGradeEntry, StepOfRun } from "./db.js";
 import { RunActionError, type RunActionOutcome, type RunActions } from "./engine.js";
 import { definitionFile, definitionList, factorySettings, snapshotDefinition, type DefinitionSnapshot, type DefinitionSource, type SettingsSources } from "./dashboard-definition.js";
@@ -46,8 +47,8 @@ export interface DashboardFactory {
   name: string;
   /** The definition's redaction policy: recorded text (state reasons, step outcomes and errors) passes through it before it leaves the factory. */
   redactor: Pick<Redactor, "text">;
-  /** The loaded definition: an agent sub-lane is named after the agent that has the step's role; the Agents, Automations and Stakes screens show the rest. */
-  definition: Pick<Config, "agentForRole" | "agentForState" | "agents" | "automations" | "skills" | "sandboxSecrets" | "stakes" | "scheduler"> & DefinitionSource & SettingsSources["definition"];
+  /** The loaded definition: a Worker sub-lane is named after the Worker that has the step's role; the Workers, Automations and Stakes screens show the rest. */
+  definition: Pick<Config, "workers" | "blueprint" | "stages" | "workerDefaults" | "workerForRole" | "automations" | "skills" | "sandboxSecrets" | "stakes" | "scheduler"> & DefinitionSource & SettingsSources["definition"];
   /** The definition's files, read and redacted when it loaded (snapshotDefinition). */
   definitionFiles: DefinitionSnapshot;
 }
@@ -246,6 +247,8 @@ const GATE_BODY = 'it must carry "stateSeq", the run\'s stateSeq when the operat
 const approveBodySchema = z.object({ stateSeq: gateSchema }) satisfies z.ZodType<ApproveRunRequest>;
 const answerBodySchema = z.object({ answer: z.string() }) satisfies z.ZodType<AnswerRunRequest>;
 const requestChangesBodySchema = z.object({ stateSeq: gateSchema, feedback: z.string() }) satisfies z.ZodType<RequestChangesRunRequest>;
+const routeBodySchema = z.object({ stateSeq: gateSchema, route: z.string() }) satisfies z.ZodType<RouteRunRequest>;
+const replyBodySchema = z.object({ stateSeq: gateSchema, reply: z.string() }) satisfies z.ZodType<ReplyRunRequest>;
 const retryBodySchema = z.object({ note: z.string().optional() }) satisfies z.ZodType<RetryRunRequest>;
 const lifecycleBodySchema = z.object({ stateSeq: gateSchema.optional() }) satisfies z.ZodType<StopRunRequest & ContinueRunRequest & CancelRunRequest & RestartRunRequest>;
 const stepActionBodySchema = z.object({ step: z.string(), stateSeq: gateSchema.optional(), revert: z.boolean().optional() }) satisfies z.ZodType<RewindRunRequest & RerunRunRequest>;
@@ -281,29 +284,31 @@ export interface DashboardServices {
   connector?: Connector;
 }
 
-/** The states whose step an agent runs, in pipeline order. */
-function agentSteps(definition: DashboardFactory["definition"], agent: Agent): string[] {
-  return Object.keys(STATE_AGENT).filter((state) => {
+/** The states whose step a Worker runs: the blueprint's stages in order, and Grading for the GRADER Worker. */
+function workerSteps(definition: DashboardFactory["definition"], worker: Worker): string[] {
+  const states = [...(definition.blueprint?.order ?? []), GRADE_STATE];
+  return states.filter((state) => {
     try {
-      return definition.agentForState(state) === agent;
-    } catch (e) {
-      if (e instanceof NoAgentError) return false;
-      throw e;
+      return assignmentFor(definition, state).worker === worker.name;
+    } catch {
+      // A gate, or a stage that fails closed: no Worker runs it.
+      return false;
     }
   });
 }
 
-/** The foreman first, then the step agents in pipeline order (an agent that runs no step goes last). */
-function agentSummaries(definition: DashboardFactory["definition"], redact: (text: string) => string): { agent: Agent; summary: AgentSummary }[] {
-  const order = (steps: string[]) => (steps.length === 0 ? Infinity : Object.keys(STATE_AGENT).indexOf(steps[0]!));
-  return [...definition.agents.values()]
-    .map((agent) => ({ agent, summary: { name: agent.name, description: redact(agent.description), agentType: agent.agentType, steps: agentSteps(definition, agent) } }))
-    .sort((a, b) => Number(b.agent.agentType === "FOREMAN") - Number(a.agent.agentType === "FOREMAN") || order(a.summary.steps) - order(b.summary.steps) || a.agent.name.localeCompare(b.agent.name));
+/** The foreman first, then the Workers in blueprint order (a Worker that runs no step goes last). */
+function workerSummaries(definition: DashboardFactory["definition"], redact: (text: string) => string): { worker: Worker; summary: WorkerSummary }[] {
+  const states = [...(definition.blueprint?.order ?? []), GRADE_STATE];
+  const order = (steps: string[]) => (steps.length === 0 ? Infinity : states.indexOf(steps[0]!));
+  return [...definition.workers.values()]
+    .map((worker) => ({ worker, summary: { name: worker.name, description: redact(worker.description), workerRole: worker.workerRole, steps: workerSteps(definition, worker) } }))
+    .sort((a, b) => Number(b.worker.workerRole === "FOREMAN") - Number(a.worker.workerRole === "FOREMAN") || order(a.summary.steps) - order(b.summary.steps) || a.worker.name.localeCompare(b.worker.name));
 }
 
 const RECENT_TRIES = 25;
 
-function recentTry(step: StepOfRun, redact: (text: string) => string): AgentRecentTry {
+function recentTry(step: StepOfRun, redact: (text: string) => string): WorkerRecentTry {
   const ticket = ticketOf(step);
   return {
     id: step.id,
@@ -664,7 +669,8 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   });
 
   // Operator actions: the chat's approval cards call them once the operator clicks Approve.
-  const runActions: Record<RunAction, (c: Context, id: string) => Promise<Response>> = {
+  // The gate actions (route, reply) act on a blueprint gate's wait, whose ID is the stage's: they are not in the chat's approval set.
+  const runActions: Record<RunAction | "route" | "reply", (c: Context, id: string) => Promise<Response>> = {
     approve: async (c, id) => {
       const parsed = approveBodySchema.safeParse(await jsonBody(c));
       if (!parsed.success) return badRequest(c, GATE_BODY);
@@ -679,6 +685,16 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       const parsed = requestChangesBodySchema.safeParse(await jsonBody(c));
       if (!parsed.success) return badRequest(c, `the body must be {"stateSeq": number, "feedback": string}: ${GATE_BODY}`);
       return act(c, () => actions.requestChangesRun(id, parsed.data.stateSeq, parsed.data.feedback));
+    },
+    route: async (c, id) => {
+      const parsed = routeBodySchema.safeParse(await jsonBody(c));
+      if (!parsed.success) return badRequest(c, `the body must be {"stateSeq": number, "route": string}: ${GATE_BODY}`);
+      return act(c, () => actions.routeRun(id, parsed.data.stateSeq, parsed.data.route));
+    },
+    reply: async (c, id) => {
+      const parsed = replyBodySchema.safeParse(await jsonBody(c));
+      if (!parsed.success) return badRequest(c, `the body must be {"stateSeq": number, "reply": string}: ${GATE_BODY}`);
+      return act(c, () => actions.replyRun(id, parsed.data.stateSeq, parsed.data.reply));
     },
     retry: async (c, id) => {
       // The note is optional: no body is no note.
@@ -776,40 +792,41 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     return thread ? c.json(thread satisfies RunThreadSummary) : c.json({ error: "no such run" }, 404);
   });
 
-  app.get(`${F}/agents`, async (c) => {
+  app.get(`${F}/workers`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
     const factory = factoryOf(c);
     if (!factory) return noFactory(c);
-    return c.json({ agents: agentSummaries(factory.definition, (text) => factory.redactor.text(text)).map((a) => a.summary) } satisfies AgentList);
+    return c.json({ workers: workerSummaries(factory.definition, (text) => factory.redactor.text(text)).map((w) => w.summary) } satisfies WorkerList);
   });
 
-  app.get(`${F}/agents/:name`, async (c) => {
+  app.get(`${F}/workers/:name`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
     const factory = factoryOf(c);
     if (!factory) return noFactory(c);
     const redact = (text: string) => factory.redactor.text(text);
-    const found = agentSummaries(factory.definition, redact).find((a) => a.agent.name === c.req.param("name"));
-    if (!found) return c.json({ error: "no such agent" }, 404);
-    const { agent, summary: base } = found;
-    const roles = base.steps.map((state) => STATE_AGENT[state]![1]);
+    const found = workerSummaries(factory.definition, redact).find((w) => w.worker.name === c.req.param("name"));
+    if (!found) return c.json({ error: "no such worker" }, 404);
+    const { worker, summary: base } = found;
+    const roles = [...new Set(base.steps.map((state) => RECORD_ROLE[assignmentFor(factory.definition, state).kind]))];
     return c.json({
       ...base,
-      model: agent.model,
-      modelIsDefault: agent.inherits.model,
-      effort: agent.effort ?? null,
-      effortIsDefault: agent.inherits.effort,
-      runner: agent.runner,
-      runnerIsDefault: agent.inherits.runner,
-      // An agent's own skill replaces the factory skill of its name in the sandbox (steps.ts loadInputs).
+      model: worker.model,
+      modelIsDefault: worker.inherits.model,
+      effort: worker.effort ?? null,
+      effortIsDefault: worker.inherits.effort,
+      runner: worker.runner,
+      runnerIsDefault: worker.inherits.runner,
+      // A Worker's own skill replaces the factory skill of its name in the sandbox (steps.ts loadInputs).
       skills: [
-        ...factory.definition.skills.filter((s) => !agent.skills.some((own) => own.name === s.name)).map((s) => ({ ...s, scope: "factory" as const })),
-        ...agent.skills.map((s) => ({ ...s, scope: "agent" as const })),
+        ...factory.definition.skills.filter((s) => !worker.skills.some((own) => own.name === s.name)).map((s) => ({ ...s, scope: "factory" as const })),
+        ...worker.skills.map((s) => ({ ...s, scope: "worker" as const })),
       ].map((s) => ({ ...s, description: redact(s.description) })),
       mcpServers: [],
       secrets: [...factory.definition.sandboxSecrets],
-      prompt: redact(agent.prompt),
-      tries: (await db.recentSteps(factory.name, roles, RECENT_TRIES)).map((step) => recentTry(step, redact)),
-    } satisfies AgentDetail);
+      prompt: redact(worker.prompt),
+      // Another Worker of the same kind records the same role: only the steps of this Worker's own stages are its tries.
+      tries: (await db.recentSteps(factory.name, roles, base.steps, RECENT_TRIES)).map((step) => recentTry(step, redact)),
+    } satisfies WorkerDetail);
   });
 
   app.get(`${F}/automations`, async (c) => {

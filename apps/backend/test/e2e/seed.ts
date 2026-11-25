@@ -6,11 +6,24 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { STATE_AGENT, type AgentProvider } from "../../src/config.js";
+import { RECORD_ROLE } from "../../src/blueprint.js";
+import type { AgentProvider } from "../../src/config.js";
 import { j, PgDb, type AccessRequestRow, type CitedLine, type CodeHostConnection, type ConnectionDraft, type Registration } from "../../src/db.js";
 import type { AttachmentKind, Grade, Phase } from "../../src/schedule.js";
 import type { StakeCheck } from "../../src/stakes.js";
 import { recordPullRequest, recordPush } from "../../src/push-broker.js";
+
+/**
+ * The stage whose step puts a run into each core wait, and the route that step chose. The engine resumes a waiting run
+ * from that step (engine.ts waitingStep), so a run seeded straight into the wait gets it too.
+ */
+const WAIT_CAUSE: Record<string, { stage: string; outcome: Record<string, unknown> }> = {
+  AWAIT_PLAN_APPROVAL: { stage: "plan", outcome: { route: "implement" } },
+  NEEDS_INFO: { stage: "triage", outcome: {} },
+};
+
+/** The role the engine records for a step of each stage of the engine definition, and for Grading. */
+const STATE_ROLE: Record<string, string> = { triage: RECORD_ROLE.triage, plan: RECORD_ROLE.plan, implement: RECORD_ROLE.implement, verify: RECORD_ROLE.verify, grade: RECORD_ROLE.grade };
 
 export const REPO = "example-org/example-repo";
 export const issueUrl = (n: number) => `https://github.com/${REPO}/issues/${n}`;
@@ -39,7 +52,7 @@ export interface SeedTry {
   /** The step's result (plan, verdict, implement result), as stored. */
   outcome?: Record<string, unknown>;
   error?: string;
-  /** Defaults to the state's agent role (config.ts STATE_AGENT). */
+  /** Defaults to the role the engine records for the state (blueprint.ts RECORD_ROLE). */
   role?: string;
   model?: string;
   /** The Agent provider that ran it; "claude" when unset. */
@@ -48,6 +61,31 @@ export interface SeedTry {
   transcript?: string;
   /** Claude Code's stderr, stored next to the transcript when there was any. */
   stderr?: string;
+}
+
+/**
+ * The history with the step that put the run into each core wait: the moves before the wait get a succeeded try of the
+ * cause's stage when they have none, and a run seeded straight into the wait gets the stage's move first.
+ */
+function withWaitCauses(history: SeedMove[]): SeedMove[] {
+  const out: SeedMove[] = [];
+  for (const move of history) {
+    const cause = WAIT_CAUSE[move.state];
+    if (cause) {
+      const before = new Date(move.at.getTime() - 1000);
+      const done: SeedTry = { status: "succeeded", startedAt: before, finishedAt: before, outcome: cause.outcome };
+      const prev = out.at(-1);
+      // A question comes from the Stage the run was in (a lowercase Stage ID), else from triage.
+      const stage = move.state === "NEEDS_INFO" && prev && prev.state === prev.state.toLowerCase() ? prev.state : cause.stage;
+      if (prev?.state === stage) {
+        if (!(prev.tries ?? []).some((t) => t.status === "succeeded")) out[out.length - 1] = { ...prev, tries: [...(prev.tries ?? []), done] };
+      } else {
+        out.push({ state: stage, at: before, reason: "seeded", tries: [done] });
+      }
+    }
+    out.push(move);
+  }
+  return out;
 }
 
 export interface SeedRun {
@@ -142,8 +180,9 @@ export class Seed {
 
   /** Insert a run that went through `run.history` (or straight to `run.state`); returns its id. */
   async add(run: SeedRun): Promise<string> {
-    const history = run.history ?? (run.state ? [{ state: run.state, at: run.enteredAt ?? new Date(), reason: "seeded" }] : null);
-    if (!history) throw new Error("seed: give a run its state or its history");
+    const given = run.history ?? (run.state ? [{ state: run.state, at: run.enteredAt ?? new Date(), reason: "seeded" }] : null);
+    if (!given) throw new Error("seed: give a run its state or its history");
+    const history = withWaitCauses(given);
     const id = `run-e2e-${run.number}-${Math.random().toString(16).slice(2, 8)}`;
     const ref = `${REPO}#${run.number}`;
     const ticket = {
@@ -318,7 +357,7 @@ export class Seed {
   /** A try of the run's current step (the stay it just entered). */
   private async addTry(id: string, tryNo: number, t: SeedTry): Promise<void> {
     const run = (await this.db.getRun(id))!;
-    const role = t.role ?? STATE_AGENT[run.state]?.[1] ?? null;
+    const role = t.role ?? STATE_ROLE[run.state.toLowerCase()] ?? null;
     const step = (await this.db.createStep(run, role, t.model ?? "e2e-model-small", tryNo, t.provider ?? "claude"))!;
     await this.db.updateStep(step.id, {
       status: t.status,

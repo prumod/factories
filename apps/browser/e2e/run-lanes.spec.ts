@@ -26,8 +26,8 @@ async function openRun(page: Page, id: string) {
 }
 
 const phase = (page: Page, label: string) => page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: label, exact: true });
-const expand = (page: Page, label: string) => phase(page, label).getByRole("button", { name: `${label} agents` });
-const agentLane = (page: Page, label: string, agent: string) => phase(page, label).getByRole("group", { name: new RegExp(`^${agent}\\b`) });
+const expand = (page: Page, label: string) => phase(page, label).getByRole("button", { name: `${label} workers` });
+const workerLane = (page: Page, label: string, agent: string) => phase(page, label).getByRole("group", { name: new RegExp(`^${agent}\\b`) });
 const tries = (lane: Locator, agent: string) => lane.getByRole("button", { name: new RegExp(`^${agent} try \\d`) });
 const tooltip = (page: Page) => page.getByRole("tooltip");
 /** The bar of a phase's own stay, by its accessible name ("Verify, 10m 0s"). */
@@ -42,7 +42,7 @@ function fixLoopRun(start: Date) {
     branch: "factory/201-empty-uploads",
     history: [
       {
-        state: "TRIAGE",
+        state: "triage",
         at: after(start, 1 * MIN),
         tries: [
           // The first try crashed: a failed try.
@@ -51,32 +51,32 @@ function fixLoopRun(start: Date) {
         ],
       },
       {
-        state: "PLAN",
+        state: "plan",
         at: after(start, 3 * MIN),
         tries: [{ status: "succeeded", startedAt: after(start, 3 * MIN), finishedAt: after(start, 9 * MIN), outcome: { summary: "guard the upload handler", risk: "low" } }],
       },
       {
-        state: "IMPLEMENT",
+        state: "implement",
         at: after(start, 10 * MIN),
         attempt: 1,
         tries: [{ status: "succeeded", startedAt: after(start, 10 * MIN), finishedAt: after(start, 28 * MIN), outcome: { ok: true, head_sha: "0123456789abcdef", reason: "guarded" } }],
       },
       {
-        state: "VERIFY",
+        state: "verify",
         at: after(start, 30 * MIN),
         tries: [
           { status: "succeeded", startedAt: after(start, 30 * MIN), finishedAt: after(start, 38 * MIN), model: "e2e-model-large", outcome: { verdict: "fail", summary: "the upload test fails" } },
         ],
       },
       {
-        state: "IMPLEMENT",
+        state: "implement",
         at: after(start, 40 * MIN),
         reason: "fix attempt 1: the upload test fails",
         attempt: 2,
         tries: [{ status: "succeeded", startedAt: after(start, 40 * MIN), finishedAt: after(start, 50 * MIN), outcome: { ok: true, head_sha: "fedcba9876543210", reason: "fixed the test" } }],
       },
       {
-        state: "VERIFY",
+        state: "verify",
         at: after(start, 52 * MIN),
         tries: [{ status: "succeeded", startedAt: after(start, 52 * MIN), finishedAt: after(start, 58 * MIN), model: "e2e-model-large", outcome: { verdict: "pass", summary: "all checks pass" } }],
       },
@@ -94,8 +94,8 @@ test("a run where VERIFY rejected IMPLEMENT once shows both tries of each, in or
   await expand(page, "Triage").click();
 
   // Each sub-lane names its agent (from the definition) and the model the step ran on.
-  const implementer = agentLane(page, "Implement", "implementer");
-  const reviewer = agentLane(page, "Verify", "reviewer");
+  const implementer = workerLane(page, "Implement", "implementer");
+  const reviewer = workerLane(page, "Verify", "reviewer");
   await expect(implementer).toContainText("e2e-model-small");
   await expect(reviewer).toContainText("e2e-model-large");
   await expect(tries(implementer, "implementer")).toHaveCount(2);
@@ -113,11 +113,11 @@ test("a run where VERIFY rejected IMPLEMENT once shows both tries of each, in or
   await expect(tooltip(page)).toContainText("Rejected");
 
   // A failed try is marked the same way; successful ones are not.
-  const failed = tries(agentLane(page, "Triage", "foreman"), "foreman").nth(0);
+  const failed = tries(workerLane(page, "Triage", "foreman"), "foreman").nth(0);
   await expect(failed).toHaveAccessibleName(/failed/);
   await failed.hover();
   await expect(tooltip(page)).toContainText("Failed");
-  for (const ok of [order[0]!, order[2]!, order[3]!, tries(agentLane(page, "Triage", "foreman"), "foreman").nth(1)]) {
+  for (const ok of [order[0]!, order[2]!, order[3]!, tries(workerLane(page, "Triage", "foreman"), "foreman").nth(1)]) {
     await expect(ok).not.toHaveAccessibleName(/rejected|failed|interrupted|not started/);
     await ok.hover();
     await expect(tooltip(page)).toContainText("Succeeded");
@@ -129,7 +129,7 @@ test("expanding and collapsing a phase shows and hides its agent sub-lanes", asy
   await openRun(page, id);
 
   const toggle = expand(page, "Implement");
-  const implementer = agentLane(page, "Implement", "implementer");
+  const implementer = workerLane(page, "Implement", "implementer");
   // Collapsed at first: the phase row only.
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(implementer).toBeHidden();
@@ -140,7 +140,7 @@ test("expanding and collapsing a phase shows and hides its agent sub-lanes", asy
   await expect(implementer).toBeVisible();
   await expect(tries(implementer, "implementer")).toHaveCount(2);
   // Only that phase opened.
-  await expect(agentLane(page, "Verify", "reviewer")).toBeHidden();
+  await expect(workerLane(page, "Verify", "reviewer")).toBeHidden();
 
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -153,24 +153,24 @@ test("every phase toggle opens and closes with Enter and with Space", async ({ p
   await openRun(page, id);
   const lanes: [string, string][] = [
     ["Triage", "foreman"],
-    ["Plan", "foreman"],
+    ["Plan", "planner"],
     ["Implement", "implementer"],
     ["Verify", "reviewer"],
   ];
   for (const [label, agent] of lanes) {
     const toggle = expand(page, label);
     // Its name is the page's own: the phase it opens.
-    await expect(toggle).toHaveAccessibleName(`${label} agents`);
+    await expect(toggle).toHaveAccessibleName(`${label} workers`);
     await expect(toggle).not.toHaveAttribute("aria-disabled");
     await expect(toggle).not.toHaveAttribute("aria-pressed");
     for (const key of ["Enter", "Space"]) {
       await toggle.focus();
       await page.keyboard.press(key);
       await expect(toggle, `${key} opens ${label}`).toHaveAttribute("aria-expanded", "true");
-      await expect(agentLane(page, label, agent)).toBeVisible();
+      await expect(workerLane(page, label, agent)).toBeVisible();
       await page.keyboard.press(key);
       await expect(toggle, `${key} closes ${label}`).toHaveAttribute("aria-expanded", "false");
-      await expect(agentLane(page, label, agent)).toBeHidden();
+      await expect(workerLane(page, label, agent)).toBeHidden();
     }
   }
 });
@@ -217,7 +217,7 @@ test("branch pushes and the PR opening are markers on the workspace lane, at the
 
   // On screen: each push where the IMPLEMENT try that made it ended, the PR where OPEN_PR began.
   await expand(page, "Implement").click();
-  const implementTries = tries(agentLane(page, "Implement", "implementer"), "implementer");
+  const implementTries = tries(workerLane(page, "Implement", "implementer"), "implementer");
   const centre = async (l: Locator) => {
     const b = (await l.boundingBox())!;
     return b.x + b.width / 2;
@@ -250,7 +250,7 @@ test("a secret in a pushed branch's name never reaches the browser", async ({ pa
     startedAt: start,
     branch: `factory/204-${token}`,
     pushes: [{ sha: "abcdefabcdefabcdefabcdefabcdefabcdefabcd", at: after(start, 20 * MIN) }],
-    history: [{ state: "IMPLEMENT", at: after(start, 5 * MIN), attempt: 1 }],
+    history: [{ state: "implement", at: after(start, 5 * MIN), attempt: 1 }],
   });
   const bodies: string[] = [];
   page.on("response", async (r) => {
@@ -265,7 +265,7 @@ test("a secret in a pushed branch's name never reaches the browser", async ({ pa
 
 test("a run with no push and no PR has an empty workspace lane", async ({ page }) => {
   const start = ago(1 * HOUR);
-  const id = await seed.add({ number: 202, title: "Explain the cache", startedAt: start, history: [{ state: "TRIAGE", at: after(start, 1 * MIN) }] });
+  const id = await seed.add({ number: 202, title: "Explain the cache", startedAt: start, history: [{ state: "triage", at: after(start, 1 * MIN) }] });
   await openRun(page, id);
   const workspace = page.getByRole("group", { name: "Workspace" });
   await expect(workspace).toContainText("No pushes yet");
@@ -280,14 +280,14 @@ test("clicking a try shows its Summary, and reloading the URL keeps the same try
   await expect(panel(page)).toHaveCount(0);
 
   await expand(page, "Verify").click();
-  const reviewer = agentLane(page, "Verify", "reviewer");
+  const reviewer = workerLane(page, "Verify", "reviewer");
   await tries(reviewer, "reviewer").nth(0).click();
 
   await expect(page).toHaveURL(/[?&]try=/);
   const summary = panel(page);
   await expect(summary.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
   await expect(summary).toContainText("reviewer try 1");
-  await expect(summary.getByRole("term")).toHaveText(["Status", "Duration", "Agent", "Model", "Verdict"]);
+  await expect(summary.getByRole("term")).toHaveText(["Status", "Duration", "Worker", "Model", "Verdict"]);
   await expect(summary).toContainText("Rejected");
   await expect(summary).toContainText("Did not pass");
   await expect(summary).toContainText("8m 0s");
@@ -311,10 +311,10 @@ test("clicking a try shows its Summary, and reloading the URL keeps the same try
   await expect(page).toHaveURL(url);
   await expect(panel(page)).toContainText("reviewer try 1");
   await expect(panel(page)).toContainText("the upload test fails");
-  await expect(tries(agentLane(page, "Verify", "reviewer"), "reviewer").nth(0)).toHaveAttribute("aria-current", "true");
+  await expect(tries(workerLane(page, "Verify", "reviewer"), "reviewer").nth(0)).toHaveAttribute("aria-current", "true");
 
   // Another try replaces it.
-  await tries(agentLane(page, "Verify", "reviewer"), "reviewer")
+  await tries(workerLane(page, "Verify", "reviewer"), "reviewer")
     .nth(1)
     .click();
   await expect(panel(page)).toContainText("reviewer try 2");
@@ -328,10 +328,10 @@ test("a failed try's Summary shows its error", async ({ page }) => {
   const id = await seed.add(fixLoopRun(ago(2 * HOUR)));
   await openRun(page, id);
   await expand(page, "Triage").click();
-  await tries(agentLane(page, "Triage", "foreman"), "foreman")
+  await tries(workerLane(page, "Triage", "foreman"), "foreman")
     .nth(0)
     .click();
-  await expect(panel(page).getByRole("term")).toHaveText(["Status", "Duration", "Agent", "Model", "Error"]);
+  await expect(panel(page).getByRole("term")).toHaveText(["Status", "Duration", "Worker", "Model", "Error"]);
   await expect(panel(page)).toContainText("Failed");
   await expect(panel(page)).toContainText("sandbox did not start");
   await expect(panel(page)).toContainText("1m 0s");
@@ -347,7 +347,7 @@ test("a secret in a try's outcome or error never reaches the browser", async ({ 
     startedAt: start,
     history: [
       {
-        state: "PLAN",
+        state: "plan",
         at: after(start, 1 * MIN),
         tries: [
           { status: "failed", startedAt: after(start, 1 * MIN), finishedAt: after(start, 2 * MIN), error: `push refused for ${token}` },
@@ -362,13 +362,13 @@ test("a secret in a try's outcome or error never reaches the browser", async ({ 
   });
   await openRun(page, id);
   await expand(page, "Plan").click();
-  const planner = tries(agentLane(page, "Plan", "foreman"), "foreman");
+  const planner = tries(workerLane(page, "Plan", "planner"), "planner");
 
   await planner.nth(0).click();
   await expect(panel(page)).toContainText("push refused for [REDACTED]");
   await planner.nth(1).click();
   await expect(panel(page)).toContainText("rotate [REDACTED] first");
-  await expect(panel(page).getByRole("term")).toHaveText(["Status", "Duration", "Agent", "Model", "Plan"]);
+  await expect(panel(page).getByRole("term")).toHaveText(["Status", "Duration", "Worker", "Model", "Plan"]);
 
   expect(bodies.length).toBeGreaterThan(0);
   for (const body of bodies) expect(body).not.toContain(token);
@@ -389,7 +389,7 @@ test("each try is reachable by keyboard and opens its Summary; focus stays on th
   await openRun(page, id);
   const lanes: [string, string, number][] = [
     ["Triage", "foreman", 2],
-    ["Plan", "foreman", 1],
+    ["Plan", "planner", 1],
     ["Implement", "implementer", 2],
     ["Verify", "reviewer", 2],
   ];
@@ -397,7 +397,7 @@ test("each try is reachable by keyboard and opens its Summary; focus stays on th
   for (const [label, agent, count] of lanes) {
     await tabTo(page, expand(page, label));
     await page.keyboard.press("Enter");
-    const lane = tries(agentLane(page, label, agent), agent);
+    const lane = tries(workerLane(page, label, agent), agent);
     await expect(lane).toHaveCount(count);
     for (let n = 1; n <= count; n++) {
       const bar = lane.nth(n - 1);
@@ -411,7 +411,7 @@ test("each try is reachable by keyboard and opens its Summary; focus stays on th
     }
   }
 
-  const last = tries(agentLane(page, "Verify", "reviewer"), "reviewer").nth(1);
+  const last = tries(workerLane(page, "Verify", "reviewer"), "reviewer").nth(1);
   const close = panel(page).getByRole("button", { name: "Close try" });
   await expect(close).toHaveAccessibleName("Close try");
   await tabTo(page, close);
@@ -430,7 +430,7 @@ test("a try the engine stopped and a try not started yet say so on the timeline 
     startedAt: start,
     history: [
       {
-        state: "IMPLEMENT",
+        state: "implement",
         at: after(start, 5 * MIN),
         attempt: 1,
         tries: [
@@ -442,7 +442,7 @@ test("a try the engine stopped and a try not started yet say so on the timeline 
   });
   await openRun(page, id);
   await expand(page, "Implement").click();
-  const lane = tries(agentLane(page, "Implement", "implementer"), "implementer");
+  const lane = tries(workerLane(page, "Implement", "implementer"), "implementer");
   await expect(lane.nth(0)).toHaveAccessibleName(/^implementer try 1, interrupted/);
   await expect(lane.nth(1)).toHaveAccessibleName(/^implementer try 2, not started/);
   await lane.nth(0).hover();
@@ -453,7 +453,7 @@ test("a try the engine stopped and a try not started yet say so on the timeline 
   await expect(panel(page)).toContainText("orchestrator restarted");
   await lane.nth(1).click();
   await expect(panel(page)).toContainText("Not started");
-  await expect(panel(page).getByRole("term")).toHaveText(["Status", "Duration", "Agent", "Model"]);
+  await expect(panel(page).getByRole("term")).toHaveText(["Status", "Duration", "Worker", "Model"]);
 });
 
 test("a verifier try that succeeded without a stored verdict is not a rejection", async ({ page }) => {
@@ -462,11 +462,11 @@ test("a verifier try that succeeded without a stored verdict is not a rejection"
     number: 206,
     title: "Verdict lost",
     startedAt: start,
-    history: [{ state: "VERIFY", at: after(start, 5 * MIN), tries: [{ status: "succeeded", startedAt: after(start, 5 * MIN), finishedAt: after(start, 8 * MIN) }] }],
+    history: [{ state: "verify", at: after(start, 5 * MIN), tries: [{ status: "succeeded", startedAt: after(start, 5 * MIN), finishedAt: after(start, 8 * MIN) }] }],
   });
   await openRun(page, id);
   await expand(page, "Verify").click();
-  const bar = tries(agentLane(page, "Verify", "reviewer"), "reviewer").nth(0);
+  const bar = tries(workerLane(page, "Verify", "reviewer"), "reviewer").nth(0);
   await expect(bar).not.toHaveAccessibleName(/rejected/);
   await bar.click();
   await expect(panel(page)).toContainText("Succeeded");
@@ -480,18 +480,18 @@ test("an agent that ran on two models keeps one sub-lane that names both, and ea
     startedAt: start,
     history: [
       {
-        state: "IMPLEMENT",
+        state: "implement",
         at: after(start, 5 * MIN),
         attempt: 1,
         tries: [{ status: "succeeded", startedAt: after(start, 5 * MIN), finishedAt: after(start, 15 * MIN), model: "e2e-model-small", outcome: { ok: true, reason: "first" } }],
       },
       {
-        state: "VERIFY",
+        state: "verify",
         at: after(start, 16 * MIN),
         tries: [{ status: "succeeded", startedAt: after(start, 16 * MIN), finishedAt: after(start, 20 * MIN), outcome: { verdict: "fail", summary: "no" } }],
       },
       {
-        state: "IMPLEMENT",
+        state: "implement",
         at: after(start, 21 * MIN),
         attempt: 2,
         tries: [{ status: "succeeded", startedAt: after(start, 21 * MIN), finishedAt: after(start, 30 * MIN), model: "e2e-model-large", outcome: { ok: true, reason: "second" } }],
@@ -501,7 +501,7 @@ test("an agent that ran on two models keeps one sub-lane that names both, and ea
   await openRun(page, id);
   await expand(page, "Implement").click();
   await expect(phase(page, "Implement").getByRole("group")).toHaveCount(1);
-  const lane = agentLane(page, "Implement", "implementer");
+  const lane = workerLane(page, "Implement", "implementer");
   await expect(lane).toHaveAccessibleName("implementer, e2e-model-small, e2e-model-large");
   await tries(lane, "implementer").nth(0).hover();
   await expect(tooltip(page)).toContainText("e2e-model-small");
@@ -512,5 +512,5 @@ test("an agent that ran on two models keeps one sub-lane that names both, and ea
   await tries(lane, "implementer").nth(1).click();
   await expect(panel(page)).toContainText("implementer try 2");
   await expect(panel(page)).toContainText("e2e-model-large");
-  await expect(panel(page).getByRole("term")).toHaveText(["Status", "Duration", "Agent", "Model", "Result"]);
+  await expect(panel(page).getByRole("term")).toHaveText(["Status", "Duration", "Worker", "Model", "Result"]);
 });
