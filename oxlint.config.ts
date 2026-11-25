@@ -65,6 +65,7 @@ export default defineConfig({
     'unicorn/consistent-function-scoping': 'off',
     // Kept off: the two JSON.parse(JSON.stringify()) sites in records and stakes tests check the JSON form itself; structuredClone would change what they assert.
     'unicorn/prefer-structured-clone': 'off',
+    // Kept off: runs.tsx uses TanStack Table's useReactTable, which the React Compiler flags as incompatible; the fix is to replace the table library.
     'react/incompatible-library': 'off',
     // Kept off: templates compile JSX to Markdown, and the core's Tag type rejects key, so a key would be ignored.
     'react/jsx-key': 'off',
