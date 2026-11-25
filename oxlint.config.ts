@@ -80,6 +80,7 @@ export default defineConfig({
     '@nkzw/no-instanceof': 'off',
     // Kept off: 54 chained type assertions on test fakes, private fields and runtime values; each fix needs a typed fake or a boundary parser, not a small edit.
     'quality/no-chained-type-assertions': 'off',
+    // Kept off: 51 conditional empty-object spreads in 26 files, many in runtime code; each object must be rebuilt by hand, not a small edit.
     'quality/no-conditional-empty-object-spread': 'off',
     'quality/no-known-value-widening': 'off',
     'quality/no-object-parameters': 'off',
