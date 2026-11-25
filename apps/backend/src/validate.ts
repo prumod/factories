@@ -351,6 +351,12 @@ export class Checker {
         }
         allIds.add(id);
         if (Array.isArray(s.stages) && s.stages.length > 0) {
+          // A group's settings belong to its child Stages; a key set on the group would be dropped when the blueprint is flattened.
+          for (const key of Object.keys(s)) {
+            if (!["id", "label", "stages"].includes(key)) {
+              this.err(factoryPath, `blueprint stage '${id}' holds child stages, so it cannot set '${key}'; set '${key}' on its child stages`);
+            }
+          }
           walk(s.stages, id);
         } else {
           leafIds.add(id);
