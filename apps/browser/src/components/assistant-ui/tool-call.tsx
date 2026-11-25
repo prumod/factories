@@ -5,7 +5,7 @@
  * and output.
  */
 import type { ToolCallMessagePartComponent, ToolCallMessagePartProps } from "@assistant-ui/react";
-import type { RunStateClass, RunSummary } from "@factory/api";
+import type { RunSummary } from "@factory/api";
 import { READ_TOOL_PREFIX } from '@factory/api/chat';
 import type { RunAction } from '@factory/api/chat';
 import { Link } from "@tanstack/react-router";

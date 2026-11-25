@@ -3,7 +3,6 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
-import type { Run } from "../src/db.js";
 import { doImplement, doVerify } from "../src/steps.js";
 import { remoteSha, sh } from "./fakes.js";
 import { CFG, implementResult, moveRun, PLAN_OK, stepFor, world } from './step-harness.js';

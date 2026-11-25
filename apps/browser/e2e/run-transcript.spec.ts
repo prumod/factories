@@ -50,7 +50,6 @@ async function openTry(page: Page, id: string, tab: string) {
 }
 
 const UPLOAD_OLD = "export function upload(file: File) {\n  return store.put(file);\n}\n";
-const UPLOAD_NEW = "export function upload(file: File) {\n  if (file.size === 0) throw new EmptyUpload();\n  return store.put(file);\n}\n";
 
 /** An implementer that reads the plan, runs the tests, edits a file and reports. */
 function implementTranscript() {

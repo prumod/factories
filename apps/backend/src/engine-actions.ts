@@ -20,8 +20,6 @@ import type { Engine } from './engine.js';
 
 const log = getLogger("factory.engine");
 
-type Dict = Record<string, any>;
-
 /**
  * What an operator action did: the run as it is now (the resumed run, or the new run a retry started),
  * and, when the action had words to record, whether they were posted on the issue (false: the action

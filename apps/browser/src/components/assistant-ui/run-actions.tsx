@@ -10,7 +10,7 @@
  */
 import { defineToolkit } from '@assistant-ui/react';
 import type { ToolCallMessagePartComponent, ToolCallMessagePartProps } from '@assistant-ui/react';
-import type { RunDetail, RunStateClass } from "@factory/api";
+import type { RunDetail } from "@factory/api";
 import { ACTION_STATES, ACTION_TOOLS } from '@factory/api/chat';
 import type { ActionToolArgs, ActionToolName, ActionToolResult } from '@factory/api/chat';
 import { useQuery, useQueryClient } from "@tanstack/react-query";

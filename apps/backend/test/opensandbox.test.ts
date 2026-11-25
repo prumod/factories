@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { load } from "../src/config.js";
 import type { CreateSandbox } from "../src/ctx.js";
-import { OpenSandbox, SANDBOX_HOME, SANDBOX_PATH, SandboxError, sandboxSpec, TOOLS_DIR } from "../src/opensandbox.js";
+import { OpenSandbox, SANDBOX_HOME, SANDBOX_PATH, sandboxSpec, TOOLS_DIR } from "../src/opensandbox.js";
 import { HttpFake, json } from "./httpfake.js";
 import { DEF } from "./helpers.js";
 

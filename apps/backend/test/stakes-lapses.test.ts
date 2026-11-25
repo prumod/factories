@@ -1,5 +1,5 @@
-import { describe, expect, test } from "vitest";
-import { DAY_MS, MINUTE_MS, NEW_STAKE, STORES, dueAfter, editStakes, enforced, good, graduate, memorized, nextRun, recalled, stakeOf } from "./stakes-harness.js";
+import { describe, expect } from "vitest";
+import { DAY_MS, MINUTE_MS, NEW_STAKE, STORES, dueAfter, editStakes, graduate, memorized, nextRun, recalled, stakeOf } from "./stakes-harness.js";
 
 describe.each(STORES)("stakes: lapses and relearning (%s)", (_store, storeTest, start) => {
   storeTest("Again sends a stake to relearning as enforced, then returns it to review with a 1-day gap and 20 points less ease", async () => {

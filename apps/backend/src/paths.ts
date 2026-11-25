@@ -1,6 +1,5 @@
 import { existsSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 /** The core directory (apps/backend): the closest parent of this module that holds package.json (src/ or dist/src/ below it). */
 export function findCoreDir(): string {

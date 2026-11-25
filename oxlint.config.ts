@@ -49,7 +49,6 @@ export default defineConfig({
     // Kept off: the autofix wraps single-line ifs as `{stmt;}` on one line, and the codebase uses bare single-line ifs.
     curly: 'off',
     'no-promise-executor-return': 'off',
-    'no-unused-vars': 'off',
     // Kept off: adapters/notify.ts drops the caught error on purpose so the secret Slack webhook URL never leaks through its cause.
     'preserve-caught-error': 'off',
     // Kept off: 20 namespace imports across about 15 files, with about 150 call sites; named imports would be a large refactor.

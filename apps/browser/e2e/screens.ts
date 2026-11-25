@@ -17,7 +17,6 @@ const START = new Date("2026-03-04T09:00:00Z");
 const after = (ms: number) => new Date(START.getTime() + ms);
 
 const UPLOAD_OLD = "export function upload(file: File) {\n  return store.put(file);\n}\n";
-const UPLOAD_NEW = "export function upload(file: File) {\n  if (file.size === 0) throw new EmptyUpload();\n  return store.put(file);\n}\n";
 
 /** An implementer that runs the tests (they fail), edits a file, hands a search to a subagent and reports. */
 function transcript() {

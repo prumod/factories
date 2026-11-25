@@ -18,7 +18,6 @@ import type { AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
-import { fileURLToPath } from "node:url";
 import type { HttpBindings } from "@hono/node-server";
 import { createAppAuth } from "@octokit/auth-app";
 import { Hono } from 'hono';

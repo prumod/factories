@@ -3,7 +3,6 @@ import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormatsModule from 'ajv-formats';
-import type { FormatsPlugin } from 'ajv-formats';
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import * as config from "../src/config.js";

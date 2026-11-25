@@ -13,7 +13,6 @@
 import { readFileSync, realpathSync } from "node:fs";
 import type { Server } from "node:http";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { BoardIntake, BoardNotifier, BoardThreadSync, createBoardClient, isBoardRef } from './adapters/board.js';
 import type { BoardHandle } from './adapters/board.js';
