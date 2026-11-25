@@ -335,6 +335,25 @@ describe("v1alpha2 definition loader and strict validator", () => {
     expect(r.stderr).toContain("kind");
   });
 
+  test.each([
+    ["worker: ghost-worker", "ghost-worker"],
+    ["runner: missing-runner", "missing-runner"],
+    ["skills: [nonexistent-skill]", "nonexistent-skill"],
+  ])("rejects a gate Stage that names a %s the definition does not have", (line, name) => {
+    const dir = makeValidV1Alpha2();
+    edit(join(dir, "factory.yaml"), "      kind: gate\n", `      kind: gate\n      ${line}\n`);
+    const r = validate(dir);
+    expect(r.returncode).toBe(1);
+    expect(r.stderr).toContain("blueprint stage 'approve-plan' references unknown");
+    expect(r.stderr).toContain(name);
+  });
+
+  test("accepts a gate Stage whose Worker the definition has, since the Stage runs that Worker when a person replies", () => {
+    const dir = makeValidV1Alpha2();
+    edit(join(dir, "factory.yaml"), "      kind: gate\n", "      kind: gate\n      worker: foreman\n");
+    expect(validate(dir).returncode).toBe(0);
+  });
+
   test.each(["scorers", "benchmarks", "hooks", "mcp"])("rejects unsupported out-of-scope key '%s' in factory.yaml", (key) => {
     const dir = makeValidV1Alpha2();
     edit(join(dir, "factory.yaml"), "base_branch: main", `base_branch: main\n${key}: []`);

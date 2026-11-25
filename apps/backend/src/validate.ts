@@ -371,22 +371,22 @@ export class Checker {
         if (!Array.isArray(raw.routes) || raw.routes.length === 0) {
           this.err(factoryPath, `blueprint stage '${id}' (gate) must declare at least one outgoing route`);
         }
-      } else {
-        if (!raw.prompt && !stageMdIds.has(id) && !stageMdIds.has(leafId)) {
-          this.err(factoryPath, `blueprint stage '${id}' has no inline prompt and no stages/${id}.md`);
-        }
-        if (raw.worker && !workers.has(raw.worker)) {
-          this.err(factoryPath, `blueprint stage '${id}' references unknown worker '${raw.worker}'`);
-        }
-        if (raw.runner && !runners.has(raw.runner)) {
-          this.err(factoryPath, `blueprint stage '${id}' references unknown runner '${raw.runner}'`);
-        }
-        if (Array.isArray(raw.skills)) {
-          const wSkills = raw.worker ? workers.get(raw.worker) : undefined;
-          for (const skill of raw.skills as string[]) {
-            if (!repoSkills.has(skill) && !wSkills?.has(skill)) {
-              this.err(factoryPath, `blueprint stage '${id}' references unknown skill '${skill}'`);
-            }
+      } else if (!raw.prompt && !stageMdIds.has(id) && !stageMdIds.has(leafId)) {
+        // A gate's instructions are optional: without them the thread shows the reason the run entered the gate.
+        this.err(factoryPath, `blueprint stage '${id}' has no inline prompt and no stages/${id}.md`);
+      }
+      // A gate's own Stage runs when a person replies, so its Worker, Runner and Skills must resolve like a work stage's.
+      if (raw.worker && !workers.has(raw.worker)) {
+        this.err(factoryPath, `blueprint stage '${id}' references unknown worker '${raw.worker}'`);
+      }
+      if (raw.runner && !runners.has(raw.runner)) {
+        this.err(factoryPath, `blueprint stage '${id}' references unknown runner '${raw.runner}'`);
+      }
+      if (Array.isArray(raw.skills)) {
+        const wSkills = raw.worker ? workers.get(raw.worker) : undefined;
+        for (const skill of raw.skills as string[]) {
+          if (!repoSkills.has(skill) && !wSkills?.has(skill)) {
+            this.err(factoryPath, `blueprint stage '${id}' references unknown skill '${skill}'`);
           }
         }
       }
