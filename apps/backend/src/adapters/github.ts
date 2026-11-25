@@ -282,6 +282,7 @@ export class GitHubIntake implements IntakeAdapter {
         created_at: c.created_at,
         from_factory: markerKey(c.body || "") !== null,
         from_bot: c.user?.type === "Bot",
+        ...(c.author_association ? { author_association: String(c.author_association) } : {}),
       })),
     };
   }

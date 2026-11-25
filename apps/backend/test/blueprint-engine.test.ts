@@ -335,9 +335,9 @@ function toGate(o: Outside): void {
 }
 
 
-/** A human comment on the issue as GitHub returns it: no factory marker, so it is the person's. */
-function issueComment(id: number, issue: number, body: string, created_at: string, login: string) {
-  return { id, issue, body, created_at, html_url: `https://github.example.test/${issue}#comment-${id}`, user: { login } };
+/** A human comment on the issue as GitHub returns it: no factory marker, so it is the person's. Its author is an Owner unless said otherwise. */
+function issueComment(id: number, issue: number, body: string, created_at: string, login: string, author_association = "OWNER") {
+  return { id, issue, body, created_at, html_url: `https://github.example.test/${issue}#comment-${id}`, user: { login }, author_association };
 }
 
 /** The time a comment made now carries: after every wait that started before this test ran. */
@@ -536,6 +536,28 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     await cycle(eng);
     expect((await db.getRun(run.id))!.state).toBe(GATE);
     o.gh.comments.push(issueComment(2, ISSUE, "approved", later(), "alice"));
+    const done = await runToEnd(eng, db, o);
+    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "implement", "verify", "OPEN_PR"]);
+  });
+
+  dbTest("only an Owner's or a Member's comment resumes the gate: a Contributor's and an unaffiliated person's do not", async () => {
+    const { o, db, eng, run } = await atGate(toGate);
+    o.results.stage = () => ({ skill: "stage", summary: "approved by a member", route: "implement" });
+    o.gh.comments.push(issueComment(1, ISSUE, "approved", later(), "carol", "CONTRIBUTOR"));
+    o.gh.comments.push(issueComment(2, ISSUE, "approved", later(), "dave", "NONE"));
+    await cycle(eng);
+    await cycle(eng);
+    expect((await db.getRun(run.id))!.state).toBe(GATE);
+    expect(o.agentCalls.map((c) => c.skill)).toEqual(["triage", "plan"]);
+    o.gh.comments.push(issueComment(3, ISSUE, "approved", later(), "erin", "MEMBER"));
+    const done = await runToEnd(eng, db, o);
+    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "implement", "verify", "OPEN_PR"]);
+  });
+
+  dbTest("an Owner's comment resumes the gate", async () => {
+    const { o, db, eng, run } = await atGate(toGate);
+    o.results.stage = () => ({ skill: "stage", summary: "approved by the owner", route: "implement" });
+    o.gh.comments.push(issueComment(1, ISSUE, "approved", later(), "alice", "OWNER"));
     const done = await runToEnd(eng, db, o);
     expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "implement", "verify", "OPEN_PR"]);
   });

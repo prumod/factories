@@ -121,6 +121,9 @@ interface Picked {
   next: Next;
 }
 
+/** The Code host author associations whose comments may answer a gate: an Owner or Member of the repository. */
+const GATE_REPLY_ASSOCIATIONS: readonly string[] = ["OWNER", "MEMBER"];
+
 /** A move was refused because another move came first: the engine acted on a run it had read before. */
 export class RunChangedError extends Error {
   constructor(run: Pick<Run, "id" | "state">) {
@@ -395,12 +398,12 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /**
-   * A gate waits for a person's reply: a Code host comment made since the gate opened, or a reply synced to the Board, resumes
-   * it. Comments from before the gate opened are not replies to it.
+   * A gate waits for a person's reply: a Code host comment made since the gate opened by an Owner or Member of the repository
+   * (never a bot), or a reply synced to the Board, resumes it. Comments from before the gate opened are not replies to it.
    */
   private async checkGate(run: Run, gate: string, t: Ticket): Promise<void> {
     const since = run.waiting_since ? run.waiting_since.toISOString().slice(0, 19) : "";
-    const human = t.comments.filter((c) => !c.from_factory && !c.from_bot && c.created_at > since);
+    const human = t.comments.filter((c) => !c.from_factory && !c.from_bot && GATE_REPLY_ASSOCIATIONS.includes(c.author_association ?? "") && c.created_at > since);
     if (human.length > 0) {
       await this.resumeGate(run, gate, human.map((c) => c.body).join("\n\n"), t);
       return;

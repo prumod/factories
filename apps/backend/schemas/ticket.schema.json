@@ -30,7 +30,8 @@
           "body": {"type": "string"},
           "created_at": {"type": "string"},
           "from_factory": {"type": "boolean"},
-          "from_bot": {"type": "boolean"}
+          "from_bot": {"type": "boolean"},
+          "author_association": {"type": "string"}
         }
       }
     }
