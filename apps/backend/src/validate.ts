@@ -373,12 +373,12 @@ export class Checker {
 
     for (const { id, leafId, raw } of leafStages) {
       const kind = raw.kind === "gate" ? "gate" : "work";
-      if (kind === "gate") {
-        if (!Array.isArray(raw.routes) || raw.routes.length === 0) {
-          this.err(factoryPath, `blueprint stage '${id}' (gate) must declare at least one outgoing route`);
-        }
-      } else if (!raw.prompt && !stageMdIds.has(id) && !stageMdIds.has(leafId)) {
-        // A gate's instructions are optional: without them the thread shows the reason the run entered the gate.
+      // Without an outgoing route the run would stop at this Stage with no next Stage.
+      if (!Array.isArray(raw.routes) || raw.routes.length === 0) {
+        this.err(factoryPath, `blueprint stage '${id}' (${kind}) must declare at least one outgoing route`);
+      }
+      // A gate's instructions are optional: without them the thread shows the reason the run entered the gate.
+      if (kind === "work" && !raw.prompt && !stageMdIds.has(id) && !stageMdIds.has(leafId)) {
         this.err(factoryPath, `blueprint stage '${id}' has no inline prompt and no stages/${id}.md`);
       }
       // A gate's own Stage runs when a person replies, so its Worker, Runner and Skills must resolve like a work stage's.
