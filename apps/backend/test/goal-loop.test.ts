@@ -12,7 +12,7 @@ import type { World } from './step-harness.js';
 describe("IMPLEMENT: the goal loop on a verification command", () => {
   /** An accepted TRIAGE whose verification is `command`. */
   function withCheck(w: World, command: string): void {
-    const old = { ...w.run, state: "TRIAGE", state_seq: 0 } as Run;
+    const old = { ...w.run, state: "TRIAGE", state_seq: 0 };
     w.mem.addStep(old, { id: "run-1-s0-t1", state: "TRIAGE", status: "succeeded", outcome: { decision: "accept", deliverable: "subtract", verification: { run: command } } });
   }
   const DONE = (repo: string) => writeFileSync(join(repo, "done.txt"), "ok\n");

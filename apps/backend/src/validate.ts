@@ -23,7 +23,7 @@ import { readStakes, STAKE_SCHEMA } from "./stakes.js";
 import { loadHandlers, TEMPLATE_DIRS } from "./templates.js";
 
 // ajv-formats is CommonJS: under NodeNext its default import is the module object.
-const addFormats = (addFormatsModule as unknown as { default: FormatsPlugin }).default;
+const addFormats = (addFormatsModule).default;
 const CORE = findCoreDir();
 // The engine runs exactly one FOREMAN (TRIAGE, and PLAN when there is no SPEC agent),
 // IMPLEMENT, REVIEW and GRADER agent, and at most one SPEC agent (PLAN).
@@ -138,7 +138,7 @@ export class Checker {
       return [null, null];
     }
     if (!m[2]!.trim()) this.err(path, "body is empty");
-    return [(front ?? null) as Dict | null, m[2]!];
+    return [(front ?? null), m[2]!];
   }
 
   check(path: string, doc: unknown, schemaName: string): boolean {

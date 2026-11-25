@@ -1586,7 +1586,7 @@ describe("Stop and Continue lifecycle controls", () => {
     ] as const) {
       const t = w.open(makeTicket());
       const r = (await db.createRun(`run-disallow-stop-${label}`, F, t, "v", "issue-assigned"))!;
-      await db.transition(r.id, state, "seeded", null, { pr: pr as Dict });
+      await db.transition(r.id, state, "seeded", null, { pr });
       await expect(eng.stopRun(r.id)).rejects.toMatchObject({ kind: "wrong_state" });
     }
 
@@ -1689,7 +1689,7 @@ describe("Cancel and Restart lifecycle controls", () => {
     ] as const) {
       const t = w.open(makeTicket());
       const r = (await db.createRun(`run-disallow-cancel-${label}`, F, t, "v", "issue-assigned"))!;
-      await db.transition(r.id, state, "seeded", null, { pr: pr as Dict });
+      await db.transition(r.id, state, "seeded", null, { pr });
       await expect(eng.cancelRun(r.id)).rejects.toMatchObject({ kind: "wrong_state" });
     }
 
@@ -1746,7 +1746,7 @@ describe("Cancel and Restart lifecycle controls", () => {
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     const created = (await db.createRun(`run-restart-term-${label.toLowerCase()}`, F, t, "v", "issue-assigned"))!;
-    await db.transition(created.id, state, "seeded", null, { pr: pr as Dict });
+    await db.transition(created.id, state, "seeded", null, { pr });
     const term = (await db.getRun(created.id))!;
     w.tickets.delete(t.ref);
 
@@ -1814,7 +1814,7 @@ describe("Cancel and Restart lifecycle controls", () => {
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     const created = (await db.createRun(`run-restart-twice-${label.toLowerCase()}`, F, t, "v", "issue-assigned"))!;
-    await db.transition(created.id, state, "seeded", null, { pr: pr as Dict });
+    await db.transition(created.id, state, "seeded", null, { pr });
     const term = (await db.getRun(created.id))!;
 
     const { run: first } = await eng.restartRun(term.id, term.state_seq);

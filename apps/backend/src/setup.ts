@@ -57,11 +57,11 @@ function flags(rest: ReadonlyArray<string>, valued: ReadonlyArray<string>, bare:
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!;
     const [name, inline] = a.startsWith("--") ? a.slice(2).split(/=(.*)/s, 2) : [a, undefined];
-    if (bare.includes(name!) && inline === undefined) out.set(name!, "");
-    else if (valued.includes(name!)) {
+    if (bare.includes(name) && inline === undefined) out.set(name, "");
+    else if (valued.includes(name)) {
       const v = inline ?? rest[++i];
       if (v === undefined) throw new UsageError(`argument --${name}: expected one argument`);
-      out.set(name!, v);
+      out.set(name, v);
     } else throw new UsageError(`unrecognized arguments: ${a}`);
   }
   return out;

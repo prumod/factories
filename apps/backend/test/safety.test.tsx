@@ -91,7 +91,7 @@ const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: Array<[Config, Omit<
   "grade-prompt": [[cfg, {}]],
 };
 for (const [event, list] of Object.entries(PROMPT_DATA)) {
-  list.forEach(([factory, data], i) => (TEMPLATES[`${event} #${i + 1}`] = (run) => handler(event as EventName)({ run, factory, agent, ...data } as never)));
+  list.forEach(([factory, data], i) => (TEMPLATES[`${event} #${i + 1}`] = (run) => handler(event as EventName)({ run, factory, agent, ...data })));
 }
 // The chat prompt belongs to no run: every kind of run renders the same text.
 TEMPLATES["chat-prompt #1"] = () => handler("chat-prompt")({ factory: cfg, factories: [cfg, bare] });
@@ -108,7 +108,7 @@ describe("every template, against every kind of run", () => {
   for (const [template, view] of Object.entries(TEMPLATES)) {
     for (const [kind, fields] of Object.entries(RUNS)) {
       it(`${template}: ${kind}`, () => {
-        const out = render(() => view(runWith(fields as never)));
+        const out = render(() => view(runWith(fields)));
         for (const [problem, pattern] of PROBLEMS) expect(out, `has ${problem}`).not.toMatch(pattern);
       });
     }

@@ -189,9 +189,9 @@ describe("github-app", () => {
 
   test("reports a network failure instead of claiming the key matches no App", async () => {
     w.exec.set("gh api /orgs/", { code: 0, stdout: '{"id":22,"app_id":200}\n', stderr: "" });
-    w.host.fetch = (async () => {
+    w.host.fetch = async () => {
       throw Object.assign(new TypeError("fetch failed"), { cause: { code: "EAI_AGAIN" } });
-    }) as unknown as typeof fetch;
+    };
     expect(await main(["github-app", "--key", keyFile()], w.host)).toBe(1);
     expect(text(w.err)).toContain("cannot check the key against GitHub");
     expect(text(w.err)).toContain("EAI_AGAIN");
@@ -206,7 +206,7 @@ describe("github-app", () => {
 
   test("fails when the App lacks a permission", async () => {
     w.github.appKeys.set("42", KEY);
-    delete (w.github.permissions as Record<string, string>).actions;
+    delete (w.github.permissions).actions;
     expect(await main(["github-app", "--key", keyFile(), "--app-id", "42", "--installation-id", "7"], w.host)).toBe(1);
     expect(text(w.out)).toContain("missing actions: read");
   });
@@ -559,7 +559,7 @@ describe("doctor", () => {
 
   test("flags a missing Actions permission, an unreachable repo and missing images", async () => {
     ready();
-    delete (w.github.permissions as Record<string, string>).actions;
+    delete (w.github.permissions).actions;
     w.github.repos = ["elsewhere/other"];
     w.exec.set("docker image inspect", { code: 1, stdout: "", stderr: "no such image" });
     expect(await main(["doctor"], w.host)).toBe(1);

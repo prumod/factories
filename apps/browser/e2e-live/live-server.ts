@@ -27,8 +27,8 @@ export class LiveServer {
     const log = createWriteStream(LOG, { flags: "a" });
     const env = { ...process.env, ...SERVER_ENV, ...(SCRIPTED ? {} : { FACTORY_E2E_LIVE_CHAT: "1", CLAUDE_CODE_OAUTH_TOKEN: token }) };
     const child = spawn("node", ["dist/test/e2e/server.js"], { cwd: backend, env, stdio: ["ignore", "pipe", "pipe"] });
-    child.stdout!.pipe(log);
-    child.stderr!.pipe(log);
+    child.stdout.pipe(log);
+    child.stderr.pipe(log);
     this.child = child;
     const exited = new Promise<never>((_, reject) => child.once("exit", (code) => reject(new Error(`the backend exited with ${code}: see ${LOG}`))));
     // Only an exit before it listens fails the start; stop() ends it later.

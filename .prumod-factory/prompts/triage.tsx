@@ -6,6 +6,6 @@ export default (on: On) =>
     <>
       {agent.prompt}
       <h2>Automation</h2>
-      {factory.issueTrigger(run.automation!).instruction}
+      {factory.issueTrigger(run.automation).instruction}
     </>
   ));

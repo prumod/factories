@@ -122,7 +122,7 @@ export function measureStatic(mode = "rest"): Array<Finding> {
   });
   for (const n of texts) {
     const el = n.parentElement;
-    if (!el || !n.textContent!.trim() || ["SCRIPT", "STYLE", "OPTION"].includes(el.tagName) || !visible(el) || inactive(el)) continue;
+    if (!el || !(n.textContent ?? "").trim() || ["SCRIPT", "STYLE", "OPTION"].includes(el.tagName) || !visible(el) || inactive(el)) continue;
     const cs = getComputedStyle(el);
     const cum = opacityAt(chainOf(el)).at(-1)!;
     const size = parseFloat(cs.fontSize);

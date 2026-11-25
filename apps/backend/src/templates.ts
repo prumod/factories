@@ -218,7 +218,7 @@ export function loadHandlers(root: string): Handlers {
       const rel = `${sub}/${path.slice(join(root, sub).length + 1)}`;
       let register: Register;
       try {
-        register = compile(path) as unknown as Register;
+        register = compile(path);
       } catch (error) {
         errors.push((error as Error).message.replace(`${path}: `, `${rel}: `));
         continue;

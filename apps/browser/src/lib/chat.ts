@@ -206,7 +206,7 @@ export function chatHistory(threadId: string, factory?: string): ChatHistoryAdap
     saving++;
     let kept: boolean;
     try {
-      kept = await send(threadId, item as unknown as ChatHistoryItem, factory);
+      kept = await send(threadId, item, factory);
     } catch (error) {
       undo();
       throw error;

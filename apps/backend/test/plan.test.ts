@@ -13,10 +13,10 @@ import type { Dict } from './step-harness.js';
 describe("PLAN", () => {
   test("gets the latest accepted TRIAGE outcome as deliverable.json", async () => {
     const w = await world("PLAN", { state_seq: 5 });
-    const old = { ...w.run, state: "TRIAGE", state_seq: 2 } as Run;
+    const old = { ...w.run, state: "TRIAGE", state_seq: 2 };
     w.mem.addStep(old, { id: "run-1-s2-t1", state: "TRIAGE", status: "succeeded", outcome: { decision: "accept", deliverable: "old", verification: "v1" } });
-    w.mem.addStep({ ...old, state_seq: 4 } as Run, { id: "run-1-s4-t1", state: "TRIAGE", status: "succeeded", outcome: { decision: "accept", deliverable: "new", verification: "v2" } });
-    w.mem.addStep({ ...old, state_seq: 4 } as Run, { id: "run-1-s4-t2", state: "TRIAGE", try: 2, status: "failed", outcome: { decision: "accept", deliverable: "failed" } });
+    w.mem.addStep({ ...old, state_seq: 4 }, { id: "run-1-s4-t1", state: "TRIAGE", status: "succeeded", outcome: { decision: "accept", deliverable: "new", verification: "v2" } });
+    w.mem.addStep({ ...old, state_seq: 4 }, { id: "run-1-s4-t2", state: "TRIAGE", try: 2, status: "failed", outcome: { decision: "accept", deliverable: "failed" } });
     let seen: Dict = {};
     w.results.plan = (call) => {
       seen = JSON.parse(readFileSync(join(call.root, "workspace/.factory/deliverable.json"), "utf8"));

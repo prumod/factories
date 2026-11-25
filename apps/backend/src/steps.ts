@@ -75,8 +75,8 @@ export function doneCheckCommand(d: Dict): string | null {
 /** The ticket the agents read: the source's current ticket, with the operator's comments the run holds. */
 export async function ticket(ctx: StepCtx, run: Run): Promise<Dict> {
   const t = withOperatorComments(await ctx.intake.get(run.issue_ref), run.ticket);
-  await ctx.db.updateRun(run.id, { ticket: t as unknown as Dict });
-  return t as unknown as Dict;
+  await ctx.db.updateRun(run.id, { ticket: t });
+  return t;
 }
 
 // ---- handlers: each returns the step outcome (an object) ----

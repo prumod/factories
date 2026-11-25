@@ -295,7 +295,7 @@ export class FactoryChatAgent extends ClaudeAgentAdapter {
 
 /** The process environment Claude Code needs, without anything else of the factory's. */
 function claudeEnv(settings: ChatAgentSettings): Record<string, string> {
-  const pass = (name: string) => (process.env[name] ? { [name]: process.env[name]! } : {});
+  const pass = (name: string) => (process.env[name] ? { [name]: process.env[name] } : {});
   return {
     ...pass("PATH"),
     ...pass("HOME"),

@@ -189,7 +189,7 @@ const approved: RunAgentInput["messages"] = [
 ];
 
 /** Every event of one run, as the runtime would stream them. */
-const runToEnd = (agent: ReturnType<typeof chatAgent>, i: RunAgentInput) => lastValueFrom(agent.run(i).pipe(toArray())) as Promise<Array<BaseEvent & Record<string, any>>>;
+const runToEnd = (agent: ReturnType<typeof chatAgent>, i: RunAgentInput) => lastValueFrom<Array<BaseEvent & Record<string, any>>>(agent.run(i).pipe(toArray()));
 const ofType = (events: Array<BaseEvent & Record<string, any>>, type: string) => events.filter((e) => e.type === type);
 
 beforeEach(() => {

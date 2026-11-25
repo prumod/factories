@@ -254,7 +254,7 @@ export class OpenSandbox implements SandboxClient {
     const decoder = new TextDecoder();
     let buf = "";
     for await (const chunk of r.body ?? []) {
-      buf += decoder.decode(chunk as Uint8Array, { stream: true });
+      buf += decoder.decode(chunk, { stream: true });
       let i: number;
       while ((i = buf.search(/\r\n|\r|\n/)) >= 0) {
         const sep = buf.startsWith("\r\n", i) ? 2 : 1;

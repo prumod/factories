@@ -88,11 +88,11 @@ class EchoAgent extends AbstractAgent {
     EchoAgent.runs.push(input);
     return new Observable<BaseEvent>((sub) => {
       const ids = { threadId: input.threadId, runId: input.runId };
-      sub.next({ type: EventType.RUN_STARTED, ...ids } as BaseEvent);
-      sub.next({ type: EventType.TEXT_MESSAGE_START, messageId: "a1", role: "assistant" } as BaseEvent);
-      sub.next({ type: EventType.TEXT_MESSAGE_CONTENT, messageId: "a1", delta: "Two runs need you." } as BaseEvent);
-      sub.next({ type: EventType.TEXT_MESSAGE_END, messageId: "a1" } as BaseEvent);
-      sub.next({ type: EventType.RUN_FINISHED, ...ids } as BaseEvent);
+      sub.next({ type: EventType.RUN_STARTED, ...ids });
+      sub.next({ type: EventType.TEXT_MESSAGE_START, messageId: "a1", role: "assistant" });
+      sub.next({ type: EventType.TEXT_MESSAGE_CONTENT, messageId: "a1", delta: "Two runs need you." });
+      sub.next({ type: EventType.TEXT_MESSAGE_END, messageId: "a1" });
+      sub.next({ type: EventType.RUN_FINISHED, ...ids });
       sub.complete();
     });
   }

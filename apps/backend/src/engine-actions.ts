@@ -237,7 +237,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       const text = ctx.redactor.text(answer);
       const key = `${run.id}:answer:${run.state_seq}:${digest(text)}`;
       const comments = [...(run.ticket.comments ?? []), operatorComment(key, text, now())];
-      const resumed = await moveForOperator(run, "answer", "TRIAGE", "the operator answered", null, { ticket: { ...run.ticket, comments } as Dict });
+      const resumed = await moveForOperator(run, "answer", "TRIAGE", "the operator answered", null, { ticket: { ...run.ticket, comments } });
       await host.syncOperatorAction(resumed, "answer", text);
       return { run: resumed, recorded: await postRecord(run, key, "operator-answer", { answer: text }) };
     },
@@ -274,7 +274,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       const text = ctx.redactor.text(feedback);
       const key = `${run.id}:request-changes:${run.state_seq}:${digest(text)}`;
       const comments = [...(run.ticket.comments ?? []), operatorComment(key, text, now())];
-      const updated = await moveForOperator(run, "request-changes", "PLAN", "the operator asked for changes to the plan", null, { ticket: { ...run.ticket, comments } as Dict });
+      const updated = await moveForOperator(run, "request-changes", "PLAN", "the operator asked for changes to the plan", null, { ticket: { ...run.ticket, comments } });
       await host.syncOperatorAction(updated, "request-changes", text);
       return { run: updated };
     },

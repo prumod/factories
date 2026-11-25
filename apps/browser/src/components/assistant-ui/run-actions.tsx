@@ -106,7 +106,7 @@ function RunHeader({ runId, run, loading, missing }: { runId: string | undefined
         <Link {...runPage(run.id)} className="min-w-0 truncate font-medium hover:underline">
           <span className="text-muted-foreground">#{run.issue.number}</span> {run.issue.title}
         </Link>
-        <RunStateBadge stateClass={run.stateClass as RunStateClass} state={run.state} />
+        <RunStateBadge stateClass={run.stateClass} state={run.state} />
       </div>
     );
   }

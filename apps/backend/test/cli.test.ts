@@ -19,7 +19,7 @@ import { FakeGitHub, LocalSandboxes, MemDb, tmp } from "./fakes.js";
 import { ROOT, DEF, DEFINITIONS } from "./helpers.js";
 
 // ajv-formats is CommonJS: under NodeNext its default import is the module object.
-const addFormats = (addFormatsModule as unknown as { default: FormatsPlugin }).default;
+const addFormats = (addFormatsModule).default;
 
 type Dict = Record<string, any>;
 
@@ -452,7 +452,7 @@ describe("run-record", () => {
   test("prints the latest record as JSON that validates against the schema", async () => {
     const db = new CliDb();
     const ref = `${load(DEF).targetRepo}#3`;
-    db.addRun({ id: "run-1", ticket: { ref } } as any);
+    db.addRun({ id: "run-1", ticket: { ref } });
     const io = captureIo();
     expect(await cmdRunRecord({ configs: () => [load(DEF)], db: () => db } as unknown as Services, ref, io)).toBe(0);
     const record = JSON.parse(io.out_.join(""));

@@ -101,7 +101,7 @@ describe("the pull request body", () => {
   });
 
   it("is only the header and the footer when there is nothing else to show", () => {
-    const out = body({ id: "run-1", ticket: { number: 7 } } as never, { evidenceBranch: null, evidenceNames: [], testOutput: "", lapses: [] });
+    const out = body({ id: "run-1", ticket: { number: 7 } }, { evidenceBranch: null, evidenceNames: [], testOutput: "", lapses: [] });
     expect(out).toBe(golden("pr-body-minimal"));
   });
 });

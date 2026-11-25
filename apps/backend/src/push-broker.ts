@@ -185,7 +185,7 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
           expected_head: expectedHead,
           branch,
           state_seq: run.state_seq,
-          move: { state: req.move.state, reason: req.move.reason, attempt: null, fields: req.move.fields as RevertPending["move"]["fields"] },
+          move: { state: req.move.state, reason: req.move.reason, attempt: null, fields: req.move.fields },
         };
         if (!(await db.claimRevert(run.id, run.state_seq, pending))) return false;
         try {

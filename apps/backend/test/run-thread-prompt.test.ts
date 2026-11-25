@@ -35,7 +35,7 @@ function setup(run: Partial<Run>, states: Array<RunState>, steps: Array<Partial<
     stepsForRun: async () => steps as Array<Step>,
   };
   const settings = { factories: [{ name: "f", redactor: { text: (s: string) => s.replaceAll(SECRET, "[REDACTED]") }, definition: { agentForRole: () => undefined } }] };
-  return runThreads(settings as never, db as never);
+  return runThreads(settings as never, db);
 }
 
 const move = (state: string, time: string, reason: string | null = null): RunState => ({ state, at: at(time), reason, attempt: null });

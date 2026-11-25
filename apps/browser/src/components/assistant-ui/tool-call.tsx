@@ -43,7 +43,7 @@ function runRef(args: Record<string, unknown>): string {
 function RunLine({ run }: { run: FoundRun }) {
   return (
     <li className="flex min-w-0 items-center gap-2.5 py-1">
-      <RunStateBadge stateClass={run.stateClass as RunStateClass} state={run.state} />
+      <RunStateBadge stateClass={run.stateClass} state={run.state} />
       <Link {...runPage(run.id)} className="min-w-0 truncate hover:underline">
         <span className="text-muted-foreground">#{run.issue.number}</span> {run.issue.title}
       </Link>

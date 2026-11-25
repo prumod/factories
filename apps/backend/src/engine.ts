@@ -314,7 +314,9 @@ export class Engine<C extends Ctx = Ctx> {
 
   /** Throws when the ticket does not match ticket.schema.json, so no run can start from it. */
   private assertTicket(t: Ticket): void {
-    if (!(this.validateTicket(t) as boolean)) {
+    // Typed as boolean so the ajv type predicate does not narrow `t` to never in the throw branch.
+    const valid: boolean = this.validateTicket(t);
+    if (!valid) {
       throw new Error(`ticket ${t.ref} does not match ticket.schema.json: ${JSON.stringify(this.validateTicket.errors)}`);
     }
   }

@@ -441,7 +441,7 @@ describe("the run detail", () => {
   /** The tool calls the try's run detail reports. */
   async function toolCallsOf(transcript: string, provider?: Step["provider"]) {
     const session = await seedTry(transcript, provider);
-    const detail = (await (await get("/api/dashboard/runs/run-1", session)).json()) as any;
+    const detail = (await (await get("/api/dashboard/runs/run-1", session)).json());
     return detail.phases[0].agents[0].tries[0].toolCalls;
   }
 
@@ -450,7 +450,7 @@ describe("the run detail", () => {
     const session = await seedTry(transcript, provider);
     const r = await get("/api/dashboard/runs/run-1/tries/step-1/transcript", session);
     expect(r.status).toBe(200);
-    return (await r.json()) as any;
+    return (await r.json());
   }
 
   const claudeCall = (id: string, name: string, input: unknown, parent?: string) => ({ type: "assistant", parent_tool_use_id: parent ?? null, message: { content: [{ type: "tool_use", id, name, input }] } });
@@ -500,7 +500,7 @@ describe("the run detail", () => {
       { state: "AWAIT_PLAN_APPROVAL", at: at(1), reason: "plan ready", attempt: 1 },
       { state: "IMPLEMENT", at: at(2), reason: "plan approved", attempt: 1 },
     ] as typeof stored.states;
-    const detail = (await (await get("/api/dashboard/runs/run-1", session)).json()) as any;
+    const detail = (await (await get("/api/dashboard/runs/run-1", session)).json());
     // result verification: the run detail's phases carry the step flag for each state.
     expect(detail.phases.map((p: any) => [p.state, p.step])).toEqual([
       ["TRIAGE", true],
@@ -1048,7 +1048,7 @@ describe("the rewind and rerun routes", () => {
       resume_state: null,
       created_at: at,
       updated_at: at,
-    }) as Run;
+    });
   const postStep = (action: "rewind" | "rerun", runId: string, body: unknown, cookie = "") =>
     fetch(`${base}/api/dashboard/runs/${runId}/${action}`, {
       method: "POST",
