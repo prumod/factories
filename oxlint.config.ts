@@ -53,7 +53,6 @@ export default defineConfig({
     'import/no-namespace': 'off',
     'typescript/consistent-type-imports': 'off',
     'typescript/no-explicit-any': 'off',
-    'typescript/no-misused-promises': 'off',
     'typescript/no-misused-spread': 'off',
     'typescript/no-non-null-assertion': 'off',
     'typescript/no-unsafe-argument': 'off',

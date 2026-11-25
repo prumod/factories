@@ -26,9 +26,11 @@ async function readBody(req: IncomingMessage): Promise<string> {
 
 test("slack payload names the run", async () => {
   const received: Array<unknown> = [];
-  const server = createServer(async (req, res) => {
-    received.push(JSON.parse(await readBody(req)));
-    res.writeHead(200).end();
+  const server = createServer((req, res) => {
+    void readBody(req).then((body) => {
+      received.push(JSON.parse(body));
+      res.writeHead(200).end();
+    });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   try {
@@ -385,9 +387,11 @@ describe("gaps: GitHub client", () => {
 describe("gaps: notifier", () => {
   function webhook(status: number) {
     const received: Array<any> = [];
-    const server = createServer(async (req, res) => {
-      received.push({ method: req.method, type: req.headers["content-type"], body: JSON.parse(await readBody(req)) });
-      res.writeHead(status).end();
+    const server = createServer((req, res) => {
+      void readBody(req).then((body) => {
+        received.push({ method: req.method, type: req.headers["content-type"], body: JSON.parse(body) });
+        res.writeHead(status).end();
+      });
     });
     return new Promise<{ url: string; received: Array<any>; close: () => void }>((resolve) =>
       server.listen(0, "127.0.0.1", () =>

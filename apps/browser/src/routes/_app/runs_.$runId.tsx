@@ -37,7 +37,7 @@ function RunPage() {
       {run && (
         <>
           <RunSummary run={run} action={<RunThreadAction run={run} />} />
-          <Timeline run={run} now={now} selected={tryId} onSelect={(id) => navigate({ search: { try: id } })} />
+          <Timeline run={run} now={now} selected={tryId} onSelect={(id) => void navigate({ search: { try: id } })} />
           {selected && (
             <TryPanel
               runId={runId}
