@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import * as config from "../src/config.js";
 import { main, missingPermissions, parseArgs, parseEnvFile, requiredImages, upsertEnv, UsageError, type ExecResult, type Host } from "../src/setup.js";
 import { tmp } from "./fakes.js";
-import { DEF } from "./helpers.js";
+import { LEGACY_DEF } from "./helpers.js";
 import { HttpFake, json } from "./httpfake.js";
 
 const KEY = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }).toString();
@@ -39,7 +39,7 @@ function world(): World {
     secretAnswer: { value: "" },
     github: { permissions: { ...GRANTED }, repos: [] as string[], appKeys: new Map<string, string>() },
   } as unknown as World;
-  const cfg = config.load(DEF);
+  const cfg = config.load(LEGACY_DEF);
   w.github.repos = [cfg.targetRepo];
   w.host = {
     root,

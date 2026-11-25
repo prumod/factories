@@ -1,0 +1,2 @@
+# Triage
+Scope the issue.

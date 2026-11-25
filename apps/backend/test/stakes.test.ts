@@ -6,7 +6,7 @@ import { PgDb, type Run } from "../src/db.js";
 import { build } from "../src/records.js";
 import { doImplement, doPlan, doTriage, doVerify, execute } from "../src/steps.js";
 import type { AgentCall } from "./fakes.js";
-import { copyDefinition, read, ROOT } from "./helpers.js";
+import { copyLegacyDefinition, read, ROOT } from "./helpers.js";
 import { GH_TOKEN, moveRun, stepFor, type Dict } from "./step-harness.js";
 import { CRITERION_STAKE, DAY_MS, MINUTE_MS, NEW_STAKE, RULE, RUN_STAKE, STORES, type Staked, attachmentsOf, dbTest, deleteStake, dueAfter, editStakes, enforced, good, grade, gradedWithLapse, graderSays, graduate, implement, implemented, inMemory, inPostgres, lapseTimes, memorized, nextRun, onPostgres, openPr, recalled, renameStake, stakeOf, stakesApi, withStakes } from "./stakes-harness.js";
 
@@ -24,7 +24,7 @@ describe("stakes: loading", () => {
   });
 
   test("a definition without a stakes directory has no stakes", () => {
-    expect(config.load(copyDefinition()).stakes.size).toBe(0);
+    expect(config.load(copyLegacyDefinition()).stakes.size).toBe(0);
   });
 
   test("a malformed stake stops the load and names the file", () => {

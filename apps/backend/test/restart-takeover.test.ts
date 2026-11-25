@@ -22,7 +22,7 @@ import { issueBranch } from "../src/gitops.js";
 import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
 import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, remoteSha, sh, tmp, walkFiles, writeIn, type AgentCall } from "./fakes.js";
-import { DEF, REDACTION } from "./helpers.js";
+import { LEGACY_DEF, REDACTION } from "./helpers.js";
 import { GH_TOKEN, OAUTH, usePostgres, type Dict } from "./step-harness.js";
 
 const { dbTest, freshDb, opened } = usePostgres("restart-takeover.test.ts");
@@ -89,7 +89,7 @@ interface Outside {
 }
 
 function outside(): Outside {
-  const cfg = load(DEF);
+  const cfg = load(LEGACY_DEF);
   cfg.raw.test_command = "sh run-tests.sh";
   const { remote } = makeRemote();
   const repo = cfg.targetRepo;

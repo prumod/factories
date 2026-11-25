@@ -11,7 +11,7 @@ import { PgDb, type Run, type Step } from "../src/db.js";
 import { createPushBroker } from "../src/push-broker.js";
 import { build } from "../src/records.js";
 import { doGrade, doImplement, doOpenPr, execute } from "../src/steps.js";
-import { copyDefinition, read, tmpPath, write } from "./helpers.js";
+import { copyLegacyDefinition, read, tmpPath, write } from "./helpers.js";
 import { GH_TOKEN, implementResult, PLAN_OK, usePostgres, world, type Dict, type World } from "./step-harness.js";
 
 // These tests run several IMPLEMENT steps, each with real git work.
@@ -19,7 +19,7 @@ vi.setConfig({ testTimeout: 30_000 });
 
 /** A definition copy with the given files under stakes/ and optional `scheduler` overrides in factory.yaml. */
 export function withStakes(files: Record<string, string>, scheduler?: Dict): string {
-  const d = copyDefinition();
+  const d = copyLegacyDefinition();
   mkdirSync(join(d, "stakes"));
   for (const [name, text] of Object.entries(files)) write(join(d, "stakes", name), text);
   if (scheduler) {

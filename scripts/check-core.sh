@@ -50,8 +50,9 @@ for (const d of defs) {
   const f = load(path.join(d, "factory.yaml"));
   vals.add(f.name);
   vals.add(f.alias);
-  vals.add((f.agentDefaults || {}).model);
+  vals.add((f.workerDefaults || f.agentDefaults || {}).model);
   for (const r of f.repositories || []) for (const v of [r.owner, r.name, `${r.owner}/${r.name}`]) vals.add(v);
+  for (const p of files(d, "workers", "worker.md")) vals.add(front(p).model);
   for (const p of files(d, "agents", "agent.md")) vals.add(front(p).model);
   for (const p of files(d, "automations", "automation.md")) {
     for (const t of front(p).triggers || []) {

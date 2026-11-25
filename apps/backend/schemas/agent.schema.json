@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "agent.schema.json",
-  "title": "agents/<name>/agent.md front matter (Warp Factories v1alpha1)",
+  "title": "Legacy agent front matter schema",
   "type": "object",
   "additionalProperties": false,
   "required": ["description", "agentType"],

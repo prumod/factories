@@ -7,9 +7,9 @@ It runs on one host under Docker Compose. One deployment runs every factory unde
 ## Core and definitions
 
 The core (`apps/backend/`, `scripts/`) is the same for every organization.
-A factory definition holds everything that belongs to one factory and everything plugged into it, in the Warp Factories
-`v1alpha1` layout: `factory.yaml`, `agents/`, `automations/`, `runners/`, `skills/` and `policies/`,
-plus our `messages/` and `prompts/` JSX templates (see `AGENTS.md`).
+A factory definition holds everything that belongs to one factory and everything plugged into it, in the `v1alpha2`
+layout: `factory.yaml` (with its `blueprint`), `workers/`, `stages/`, `automations/`, `runners/`, `skills/` and `policies/`
+(see `docs/layout.md`).
 The definitions are the only input that names an organization, repo, person, model or runner image;
 `scripts/check-core.sh` fails CI if the core does. Secrets come from `deploy/.env`.
 
@@ -276,8 +276,8 @@ behind HTTPS (the Cloudflare Tunnel below) and use that address as `FACTORY_PUBL
 
 The dashboard's chat (`/api/dashboard/chat`, issue #48) runs Claude in the `factory` service through the
 Claude Agent SDK. One chat serves every factory: it runs on `CLAUDE_CODE_OAUTH_TOKEN` and the
-`agentDefaults.model` of the definition that sets `chat: true` in `factory.yaml` (or the only
-definition when one is loaded), and that definition's `prompts/chat.tsx` writes its system prompt,
+`workerDefaults.model` of the definition that sets `chat: true` in `factory.yaml` (or the only
+definition when one is loaded), and the core's `chat-prompt` template (`apps/backend/src/core-templates.tsx`) writes its system prompt,
 which names every factory. It has no Claude Code built-in tools:
 it reads the runs of every factory through its own read tools, each run redacted through its own factory's
 policy, and an action that changes a run runs only after the operator approves it in the chat; the approval

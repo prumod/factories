@@ -5,7 +5,10 @@ import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 
 import { main } from "../src/validate.js";
+import { DEF, LEGACY_DEF } from "./definition-paths.js";
 import { trackTmpDir } from "./tmp-dirs.js";
+
+export { DEF, LEGACY_DEF };
 
 /** The core directory (apps/backend). */
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -13,11 +16,12 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const REPO = resolve(ROOT, "..", "..");
 /** This repo's factory definitions, one per subdirectory. */
 export const DEFINITIONS = join(REPO, "definitions");
-/** The factory-test definition: the one most tests load. */
-export const DEF = join(DEFINITIONS, "factory-test");
+/** The definition this repo ships under definitions/factory-test (v1alpha1 until the cutover). */
+export const SHIPPED_DEF = join(DEFINITIONS, "factory-test");
 /** Its redaction policy (new Redactor(REDACTION)). */
 export const REDACTION = join(DEF, "policies", "redaction.yaml");
-export const DEFINITION = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "prompts"];
+export const DEFINITION = ["factory.yaml", "workers", "stages", "automations", "runners", "skills", "policies"];
+const LEGACY_DEFINITION = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "prompts"];
 export const AUTOMATION = "automations/issue-assigned/automation.md";
 
 /** A fresh empty directory (the equivalent of pytest's tmp_path). */
@@ -25,9 +29,16 @@ export function tmpPath(): string {
   return trackTmpDir(mkdtempSync(join(tmpdir(), "factory-test-")));
 }
 
-export function copyDefinition(dest: string = tmpPath()): string {
-  for (const name of DEFINITION) cpSync(join(DEF, name), join(dest, name), { recursive: true });
+/** A copy of a definition (the v1alpha2 test definition unless `src` says another). */
+export function copyDefinition(dest: string = tmpPath(), src: string = DEF): string {
+  const names = src === DEF ? DEFINITION : LEGACY_DEFINITION;
+  for (const name of names) cpSync(join(src, name), join(dest, name), { recursive: true });
   return dest;
+}
+
+/** A copy of the frozen v1alpha1 snapshot (see LEGACY_DEF). */
+export function copyLegacyDefinition(dest: string = tmpPath()): string {
+  return copyDefinition(dest, LEGACY_DEF);
 }
 
 export function read(path: string): string {

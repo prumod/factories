@@ -1,8 +1,8 @@
 /**
- * Schema-check every file of a factory definition (Warp Factories v1alpha1 layout).
+ * Schema-check every file of a factory definition (v1alpha2 layout).
  *
- * Usage: node dist/src/validate.js DIR. DIR is one definition when it holds factory.yaml (with agents/,
- * automations/, runners/, skills/, policies/, messages/, prompts/ and optional stakes/); otherwise every subdirectory of
+ * Usage: node dist/src/validate.js DIR. DIR is one definition when it holds factory.yaml (with workers/,
+ * stages/, automations/, runners/, skills/, policies/ and optional stakes/); otherwise every subdirectory of
  * DIR that holds factory.yaml is one, and their factory names must differ. The JSON Schemas are the
  * core's (schemas/ in the core directory). Prints one line per checked file to stdout and every
  * problem to stderr. Exit 0 when all files are valid, 1 otherwise, 2 on bad usage.
@@ -17,19 +17,48 @@ import { YAMLParseError } from "yaml";
 import { FRONT_MATTER, loadYaml, type Dict } from "./config.js";
 import { findCoreDir, globStar, isDir, isFile } from "./paths.js";
 import { readStakes, STAKE_SCHEMA } from "./stakes.js";
-import { loadHandlers, TEMPLATE_DIRS } from "./templates.js";
 
 // ajv-formats is CommonJS: under NodeNext its default import is the module object.
 const addFormats = (addFormatsModule as unknown as { default: FormatsPlugin }).default;
 const CORE = findCoreDir();
-// The engine runs exactly one FOREMAN (TRIAGE, and PLAN when there is no SPEC agent),
-// IMPLEMENT, REVIEW and GRADER agent, and at most one SPEC agent (PLAN).
-const REQUIRED_AGENT_TYPES = ["FOREMAN", "IMPLEMENT", "REVIEW", "GRADER"];
-const OPTIONAL_AGENT_TYPES = ["SPEC"];
-// Each engine step follows the repo-wide skill of the same name.
-const STEP_SKILLS = ["triage", "plan", "implement", "verify", "grade"];
 
-/** Python's str() of a value that may be None. */
+const UNSUPPORTED_KEYS = ["scorers", "benchmarks", "hooks", "mcp"] as const;
+const TERMINAL_OUTCOMES = new Set(["done", "escalated", "rejected"]);
+const SUPPORTED_TRIGGER_PROVIDERS = new Set(["github", "schedule"]);
+
+const CRON_FIELDS: ReadonlyArray<readonly [string, number, number]> = [
+  ["minute", 0, 59],
+  ["hour", 0, 23],
+  ["day of month", 1, 31],
+  ["month", 1, 12],
+  ["day of week", 0, 7],
+];
+
+/** The problems of a 5-field cron expression: each field's syntax (*, lists, ranges, steps) and range. */
+export function cronProblems(expr: string): string[] {
+  const fields = expr.trim().split(/\s+/);
+  if (fields.length !== CRON_FIELDS.length) return [`must have 5 fields, found ${fields.length}`];
+  const problems: string[] = [];
+  fields.forEach((field, i) => {
+    const [name, lo, hi] = CRON_FIELDS[i]!;
+    for (const item of field.split(",")) {
+      const m = /^(\*|\d+(?:-\d+)?)(?:\/(\d+))?$/.exec(item);
+      if (!m) {
+        problems.push(`${name} '${field}' is not valid cron syntax`);
+        return;
+      }
+      const [, range, step] = m;
+      if (step !== undefined && Number(step) < 1) problems.push(`${name} '${field}' has a step below 1`);
+      if (range === "*") continue;
+      const [from, to] = range!.split("-").map(Number) as [number, number | undefined];
+      const end = to ?? from;
+      if (from < lo || from > hi || end < lo || end > hi) problems.push(`${name} '${field}' is outside ${lo}-${hi}`);
+      else if (end < from) problems.push(`${name} '${field}' is a range that runs backwards`);
+    }
+  });
+  return problems;
+}
+
 function py(v: unknown): string {
   return v === null || v === undefined ? "None" : String(v);
 }
@@ -39,7 +68,7 @@ function listDir(base: string): string[] {
 }
 
 function newAjv(): Ajv2020 {
-  // strict off: like jsonschema, tolerate keywords the validator does not know.
+  // strict off: tolerate keywords the validator does not know.
   const ajv = new Ajv2020({ allErrors: true, strict: false });
   addFormats(ajv);
   return ajv;
@@ -119,12 +148,19 @@ export class Checker {
   }
 
   /** [front matter, body] of a Markdown definition file, or [null, null] after an error. */
-  frontMatter(path: string): [Dict | null, string | null] {
+  frontMatter(path: string, required = true): [Dict | null, string | null] {
     const text = readFileSync(path, "utf-8");
     const m = FRONT_MATTER.exec(text);
     if (!m) {
-      this.err(path, "missing YAML front matter between --- lines");
-      return [null, null];
+      if (required) {
+        this.err(path, "missing YAML front matter between --- lines");
+        return [null, null];
+      }
+      if (!text.trim()) {
+        this.err(path, "body is empty");
+        return [null, null];
+      }
+      return [null, text];
     }
     let front: unknown;
     try {
@@ -179,6 +215,33 @@ export class Checker {
     }
   }
 
+  // ---- legacy and out-of-scope guards ----
+
+  private checkUnsupportedKeys(path: string, obj: Dict): void {
+    for (const key of UNSUPPORTED_KEYS) {
+      if (Object.hasOwn(obj, key)) {
+        this.err(path, `unsupported key '${key}' is out of scope for v1alpha2`);
+      }
+    }
+  }
+
+  private checkLegacyDirs(): void {
+    if (isDir(join(this.root, "agents"))) {
+      this.err(join(this.root, "agents"), "legacy directory 'agents/' is not supported in v1alpha2; migrate to 'workers/<name>/worker.md'");
+    }
+    // v1alpha2 templates are core-owned (core-templates.tsx); a definition's own messages/ or prompts/ are legacy.
+    for (const key of ["messages", "prompts"] as const) {
+      if (isDir(join(this.root, key))) {
+        this.err(join(this.root, key), `legacy directory '${key}/' is not supported in v1alpha2; templates come from the core`);
+      }
+    }
+    for (const key of UNSUPPORTED_KEYS) {
+      if (isDir(join(this.root, key))) {
+        this.err(join(this.root, key), `unsupported directory '${key}/' is out of scope for v1alpha2`);
+      }
+    }
+  }
+
   // ---- definition ----
 
   factory(): Dict | null {
@@ -188,7 +251,31 @@ export class Checker {
       return null;
     }
     const doc = this.loadYamlFile(path);
-    if (doc === null || !this.check(path, doc, "factory.schema.json")) return null;
+    if (doc === null) return null;
+    if (typeof doc === "object" && !Array.isArray(doc)) {
+      const obj = doc as Dict;
+      if (obj.schemaVersion === "v1alpha1") {
+        this.err(path, "schemaVersion 'v1alpha1' is not supported; migrate to schemaVersion: v1alpha2");
+      }
+      if (Object.hasOwn(obj, "agentDefaults")) {
+        this.err(path, "legacy key 'agentDefaults' is not supported in v1alpha2; use 'workerDefaults'");
+      }
+      if (Object.hasOwn(obj, "agents")) {
+        this.err(path, "legacy key 'agents' is not supported in v1alpha2; use 'workers/<name>/worker.md'");
+      }
+      this.checkUnsupportedKeys(path, obj);
+      // The schema rejects an out-of-scope key on a stage with a generic message and stops the graph checks: name it here.
+      const walk = (stages: unknown): void => {
+        if (!Array.isArray(stages)) return;
+        for (const stage of stages) {
+          if (stage === null || typeof stage !== "object") continue;
+          this.checkUnsupportedKeys(path, stage as Dict);
+          walk((stage as Dict).stages);
+        }
+      };
+      walk((obj.blueprint as Dict | undefined)?.stages);
+    }
+    if (!this.check(path, doc, "factory.schema.json")) return null;
     return doc as Dict;
   }
 
@@ -204,36 +291,148 @@ export class Checker {
     return names;
   }
 
-  agents(factory: Dict | null, runners: Set<string>): void {
-    const byType = new Map<string, [string, string | undefined, string][]>();
-    const dir = join(this.root, "agents");
-    const files = globStar(dir, listDir(dir), (n) => isDir(join(dir, n)), "agent.md").filter(isFile);
-    if (files.length === 0) this.err(dir, "no agents/<name>/agent.md found");
+  /** Returns map of workerName -> set of worker-local skill names. */
+  workers(factory: Dict | null, runners: Set<string>, repoSkills: Set<string>): Map<string, Set<string>> {
+    const workerSkills = new Map<string, Set<string>>();
+    const dir = join(this.root, "workers");
+    const files = globStar(dir, listDir(dir), (n) => isDir(join(dir, n)), "worker.md").filter(isFile);
+    if (files.length === 0) this.err(dir, "no workers/<name>/worker.md found");
+    const defaults: Dict = factory?.workerDefaults ?? {};
     for (const path of files) {
-      const [front] = this.frontMatter(path);
-      if (front === null || !this.check(path, front, "agent.schema.json")) continue;
+      const [front] = this.frontMatter(path, true);
+      if (front === null) continue;
+      if (Object.hasOwn(front, "agentType")) {
+        this.err(path, "legacy key 'agentType' is not supported in v1alpha2; use 'workerRole'");
+      }
+      this.checkUnsupportedKeys(path, front);
+      if (!this.check(path, front, "worker.schema.json")) continue;
       const name = basename(dirname(path));
-      const defaults: Dict = factory?.agentDefaults ?? {};
       const runner = front.runner || defaults.runner;
       if (factory && !runners.has(runner)) this.err(path, `runner '${py(runner)}' has no runners/${py(runner)}.yaml`);
-      const list = byType.get(front.agentType) ?? [];
-      list.push([name, front.model || defaults.model, path]);
-      byType.set(front.agentType, list);
-      this.skills(join(dirname(path), "skills"), false);
-    }
-    for (const t of [...REQUIRED_AGENT_TYPES, ...OPTIONAL_AGENT_TYPES]) {
-      const found = byType.get(t) ?? [];
-      const required = REQUIRED_AGENT_TYPES.includes(t);
-      if (found.length > 1 || (required && found.length === 0)) {
-        this.err(
-          dir,
-          `need ${required ? "exactly" : "at most"} one agent with agentType ${t}, found ${found.length} (${found.map((f) => f[0]).join(", ")})`,
-        );
+      const localSkills = this.skills(join(dirname(path), "skills"), false);
+      workerSkills.set(name, localSkills);
+      if (Array.isArray(front.skills)) {
+        for (const s of front.skills as string[]) {
+          if (!repoSkills.has(s) && !localSkills.has(s)) {
+            this.err(path, `skill '${s}' not found in skills/ or workers/${name}/skills/`);
+          }
+        }
       }
     }
+    return workerSkills;
   }
 
-  automations(factory: Dict | null): void {
+  /** Returns set of stage IDs that have a valid stages/<id>.md file. */
+  stageFiles(workers: Map<string, Set<string>>, runners: Set<string>, repoSkills: Set<string>): Set<string> {
+    const found = new Set<string>();
+    const dir = join(this.root, "stages");
+    const files = globStar(dir, listDir(dir), (n) => n.endsWith(".md"));
+    for (const path of files) {
+      this.checked += 1;
+      const id = basename(path).slice(0, -".md".length);
+      const [front, body] = this.frontMatter(path, false);
+      if (body === null) continue;
+      if (front !== null) {
+        this.checkUnsupportedKeys(path, front);
+        if (!this.check(path, front, "stage.schema.json")) continue;
+        if (front.worker && !workers.has(front.worker)) {
+          this.err(path, `worker '${front.worker}' has no workers/${front.worker}/worker.md`);
+        }
+        if (front.runner && !runners.has(front.runner)) {
+          this.err(path, `runner '${front.runner}' has no runners/${front.runner}.yaml`);
+        }
+        if (Array.isArray(front.skills)) {
+          const wSkills = front.worker ? workers.get(front.worker) : undefined;
+          for (const s of front.skills as string[]) {
+            if (!repoSkills.has(s) && !wSkills?.has(s)) {
+              this.err(path, `skill '${s}' not found in skills/ or worker skills`);
+            }
+          }
+        }
+      } else {
+        this.out(`ok ${relative(this.root, path)} (stage)`);
+      }
+      found.add(id);
+    }
+    return found;
+  }
+
+  /** Validate blueprint graph and return set of all declared leaf stage dot-path IDs. */
+  blueprint(
+    factory: Dict | null,
+    workers: Map<string, Set<string>>,
+    runners: Set<string>,
+    repoSkills: Set<string>,
+    stageMdIds: Set<string>,
+  ): Set<string> {
+    const leafIds = new Set<string>();
+    if (!factory?.blueprint || !Array.isArray(factory.blueprint.stages)) return leafIds;
+    const factoryPath = join(this.root, "factory.yaml");
+    const allIds = new Set<string>();
+    const leafStages: { id: string; leafId: string; raw: Dict }[] = [];
+
+    const walk = (stages: Dict[], parentId: string | null): void => {
+      for (const s of stages) {
+        const id = parentId ? `${parentId}.${s.id}` : String(s.id);
+        if (allIds.has(id)) {
+          this.err(factoryPath, `blueprint: duplicate stage id '${id}'`);
+        }
+        allIds.add(id);
+        if (Array.isArray(s.stages) && s.stages.length > 0) {
+          walk(s.stages, id);
+        } else {
+          leafIds.add(id);
+          leafStages.push({ id, leafId: String(s.id), raw: s });
+        }
+      }
+    };
+
+    walk(factory.blueprint.stages, null);
+
+    if (factory.blueprint.entry && !leafIds.has(factory.blueprint.entry)) {
+      this.err(factoryPath, `blueprint.entry '${factory.blueprint.entry}' does not match any declared leaf stage`);
+    }
+
+    for (const { id, leafId, raw } of leafStages) {
+      const kind = raw.kind === "gate" ? "gate" : "work";
+      if (kind === "gate") {
+        if (!Array.isArray(raw.routes) || raw.routes.length === 0) {
+          this.err(factoryPath, `blueprint stage '${id}' (gate) must declare at least one outgoing route`);
+        }
+      } else {
+        if (!raw.prompt && !stageMdIds.has(id) && !stageMdIds.has(leafId)) {
+          this.err(factoryPath, `blueprint stage '${id}' has no inline prompt and no stages/${id}.md`);
+        }
+        if (raw.worker && !workers.has(raw.worker)) {
+          this.err(factoryPath, `blueprint stage '${id}' references unknown worker '${raw.worker}'`);
+        }
+        if (raw.runner && !runners.has(raw.runner)) {
+          this.err(factoryPath, `blueprint stage '${id}' references unknown runner '${raw.runner}'`);
+        }
+        if (Array.isArray(raw.skills)) {
+          const wSkills = raw.worker ? workers.get(raw.worker) : undefined;
+          for (const skill of raw.skills as string[]) {
+            if (!repoSkills.has(skill) && !wSkills?.has(skill)) {
+              this.err(factoryPath, `blueprint stage '${id}' references unknown skill '${skill}'`);
+            }
+          }
+        }
+      }
+
+      if (Array.isArray(raw.routes)) {
+        for (const r of raw.routes as Dict[]) {
+          const target = String(r.to);
+          if (!leafIds.has(target) && !TERMINAL_OUTCOMES.has(target)) {
+            this.err(factoryPath, `blueprint stage '${id}' route target '${target}' does not match any declared stage or terminal outcome`);
+          }
+        }
+      }
+    }
+
+    return leafIds;
+  }
+
+  automations(factory: Dict | null, stageIds: Set<string>): void {
     const repositories: Dict[] = factory?.repositories ?? [];
     const repos = new Set(repositories.map((r) => `${r.owner}/${r.name}`));
     const target = repositories[0] ?? null;
@@ -241,23 +440,38 @@ export class Checker {
     const files = globStar(dir, listDir(dir), (n) => isDir(join(dir, n)), "automation.md").filter(isFile);
     if (files.length === 0) this.err(dir, "no automations/<name>/automation.md found");
     for (const path of files) {
-      const [front] = this.frontMatter(path);
-      if (front === null || !this.check(path, front, "automation.schema.json")) continue;
-      if (front.triggers.length !== 1) {
-        this.err(path, `need exactly one github issue_assigned trigger per automation, found ${front.triggers.length}`);
-      }
-      for (const t of front.triggers) {
-        for (const r of t.filter.repos) {
-          if (factory && !repos.has(r)) this.err(path, `filter repo '${r}' is not in factory.yaml repositories`);
+      const [front] = this.frontMatter(path, true);
+      if (front === null) continue;
+      this.checkUnsupportedKeys(path, front);
+      if (Array.isArray(front.triggers)) {
+        for (const t of front.triggers as Dict[]) {
+          if (t && typeof t === "object" && typeof t.provider === "string" && !SUPPORTED_TRIGGER_PROVIDERS.has(t.provider)) {
+            this.err(path, `unsupported trigger provider '${t.provider}'; supported providers are: github, schedule`);
+          }
         }
-        if (target && !t.filter.repos.includes(`${target.owner}/${target.name}`)) {
-          this.err(path, "filter repos must include the target (the first factory.yaml repository)");
+      }
+      if (!this.check(path, front, "automation.schema.json")) continue;
+      if (front.entryStage && stageIds.size > 0 && !stageIds.has(front.entryStage)) {
+        this.err(path, `entryStage '${front.entryStage}' does not match any declared blueprint stage`);
+      }
+      for (const t of front.triggers as Dict[]) {
+        if (t.provider === "github") {
+          const filterRepos = t.filter.repos as string[];
+          for (const r of filterRepos) {
+            if (factory && !repos.has(r)) this.err(path, `filter repo '${r}' is not in factory.yaml repositories`);
+          }
+          if (target && !filterRepos.includes(`${target.owner}/${target.name}`)) {
+            this.err(path, "filter repos must include the target (the first factory.yaml repository)");
+          }
+        } else if (t.provider === "schedule") {
+          for (const problem of cronProblems(String(t.cron))) this.err(path, `schedule cron '${t.cron}': ${problem}`);
         }
       }
     }
   }
 
-  skills(base: string, required = true): void {
+  skills(base: string, required = false): Set<string> {
+    const found = new Set<string>();
     const dirs = globStar(base, listDir(base), (n) => isDir(join(base, n)));
     if (required && dirs.length === 0) this.err(base, "no skills found");
     for (const d of dirs) {
@@ -266,15 +480,19 @@ export class Checker {
         this.err(d, "missing SKILL.md");
         continue;
       }
-      const [front] = this.frontMatter(path);
+      const [front] = this.frontMatter(path, true);
       if (front === null || !this.check(path, front, "skill.schema.json")) continue;
-      if (front.name !== basename(d)) this.err(path, `name '${front.name}' does not match directory '${basename(d)}'`);
+      if (front.name !== basename(d)) {
+        this.err(path, `name '${front.name}' does not match directory '${basename(d)}'`);
+        continue;
+      }
+      found.add(front.name);
     }
+    return found;
   }
 
   policies(): void {
     const dir = join(this.root, "policies");
-    // shell pattern *.y*ml
     for (const path of globStar(dir, listDir(dir), (n) => /^.*\.y.*ml$/.test(n))) {
       const doc = this.loadYamlFile(path);
       if (doc !== null) this.check(path, doc, "policy.schema.json");
@@ -295,22 +513,6 @@ export class Checker {
     this.errors.push(...errors);
   }
 
-  /** messages/ and prompts/: every file compiles and registers known events, and every event has exactly one handler. */
-  templates(): void {
-    for (const sub of TEMPLATE_DIRS) {
-      const base = join(this.root, sub);
-      for (const file of listDir(base).filter((n) => !n.startsWith(".") && !n.endsWith(".tsx"))) {
-        this.err(join(base, file), `not a template: ${sub}/ holds only .tsx files`);
-      }
-    }
-    const { errors, files } = loadHandlers(this.root);
-    this.errors.push(...errors); // already "<dir>/<file>: problem" or a definition-wide line
-    for (const rel of files) {
-      this.checked += 1;
-      this.out(`ok ${rel} (template)`);
-    }
-  }
-
   /** `name` in factory.yaml, once run() has read it. */
   factoryName: string | null = null;
   /** `chat` in factory.yaml, once run() has read it. */
@@ -318,20 +520,17 @@ export class Checker {
 
   run(): number {
     this.schemas();
+    this.checkLegacyDirs();
     const factory = this.factory();
     this.factoryName = typeof factory?.name === "string" ? factory.name : null;
     this.chat = factory?.chat === true;
     const runners = this.runners();
-    this.agents(factory, runners);
-    this.automations(factory);
-    this.skills(join(this.root, "skills"));
-    for (const name of STEP_SKILLS) {
-      if (!isFile(join(this.root, "skills", name, "SKILL.md"))) {
-        this.err(join(this.root, "skills", name), `missing: every definition needs the '${name}' step skill`);
-      }
-    }
+    const repoSkills = this.skills(join(this.root, "skills"), false);
+    const workers = this.workers(factory, runners, repoSkills);
+    const stageMdIds = this.stageFiles(workers, runners, repoSkills);
+    const stageIds = this.blueprint(factory, workers, runners, repoSkills, stageMdIds);
+    this.automations(factory, stageIds);
     this.policies();
-    this.templates();
     this.stakes();
     for (const e of this.errors) this.errOut(`INVALID ${e}`);
     this.out(`${this.checked} files checked, ${this.errors.length} problems`);
