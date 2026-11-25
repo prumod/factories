@@ -297,7 +297,7 @@ export const DASHBOARD_STATIC = (() => {
   return dir;
 })();
 
-export const sessionCookiePromise: Promise<string> = (async () => {
+async function signedSessionCookie(): Promise<string> {
   const app = new Hono();
   app.get("/", async (c) => {
     const payload = Buffer.from(
@@ -315,7 +315,9 @@ export const sessionCookiePromise: Promise<string> = (async () => {
   });
   const res = await app.request("/");
   return res.headers.get("set-cookie")!.split(";")[0]!;
-})();
+}
+
+export const sessionCookie = await signedSessionCookie();
 
 export const refuse = async (): Promise<never> => {
   throw new Error("no operator actions in these tests");
@@ -323,7 +325,7 @@ export const refuse = async (): Promise<never> => {
 
 /** Query the dashboard HTTP API for the factory's active stakes and deleted-stake grade history. */
 export async function stakesApi(s: Staked): Promise<StakeList> {
-  const cookie = await sessionCookiePromise;
+  const cookie = sessionCookie;
   const app = createDashboardApp(
     {
       factories: [{ name: s.w.run.factory, redactor: s.w.ctx.redactor, definition: s.w.ctx.cfg, definitionFiles: new Map() }],

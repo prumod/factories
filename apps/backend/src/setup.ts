@@ -784,11 +784,10 @@ function isMain(): boolean {
 }
 
 if (isMain()) {
-  main(process.argv.slice(2)).then(
-    (code) => void (process.exitCode = code),
-    (error: unknown) => {
-      process.stderr.write(`setup failed: ${(error as Error).message}\n`);
-      process.exitCode = 1;
-    },
-  );
+  try {
+    process.exitCode = await main(process.argv.slice(2));
+  } catch (error: unknown) {
+    process.stderr.write(`setup failed: ${(error as Error).message}\n`);
+    process.exitCode = 1;
+  }
 }

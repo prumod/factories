@@ -518,12 +518,13 @@ function isMain(): boolean {
 }
 
 if (isMain()) {
-  main(process.argv.slice(2)).then(
+  try {
     // Steps still running would keep the process alive, so a restart exits now; they run again after it.
-    (code) => (code === RESTART_EXIT_CODE ? process.exit(code) : void (process.exitCode = code)),
-    (error: unknown) => {
-      getLogger("factory").exception("factory failed", error);
-      process.exitCode = 1;
-    },
-  );
+    const code = await main(process.argv.slice(2));
+    if (code === RESTART_EXIT_CODE) process.exit(code);
+    process.exitCode = code;
+  } catch (error: unknown) {
+    getLogger("factory").exception("factory failed", error);
+    process.exitCode = 1;
+  }
 }

@@ -66,7 +66,6 @@ export default defineConfig({
     'unicorn/consistent-function-scoping': 'off',
     // Kept off: the two JSON.parse(JSON.stringify()) sites in records and stakes tests check the JSON form itself; structuredClone would change what they assert.
     'unicorn/prefer-structured-clone': 'off',
-    'unicorn/prefer-top-level-await': 'off',
     'react/immutability': 'off',
     'react/incompatible-library': 'off',
     'react/jsx-key': 'off',
