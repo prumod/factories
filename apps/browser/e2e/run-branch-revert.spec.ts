@@ -40,7 +40,7 @@ test("Revert branch toggle is disabled and unchecked on a run with no branch yet
 
   await openRun(page, id);
 
-  for (const label of ["triage", "plan"]) {
+  for (const label of ["Triage", "Plan"]) {
     const toggle = phaseRow(page, label).getByRole("checkbox", { name: `Revert branch for ${label}`, exact: true });
     await expect(toggle).toBeVisible();
     await expect(toggle).toBeDisabled();
@@ -71,11 +71,11 @@ test("Revert branch toggle defaults to off on a run with a branch, and Rewind wi
 
   await openRun(page, id);
 
-  const toggle = phaseRow(page, "plan").getByRole("checkbox", { name: "Revert branch for plan", exact: true });
+  const toggle = phaseRow(page, "Plan").getByRole("checkbox", { name: "Revert branch for Plan", exact: true });
   await expect(toggle).toBeEnabled();
   await expect(toggle).not.toBeChecked();
 
-  await phaseRow(page, "plan").getByRole("button", { name: "Rewind to plan", exact: true }).click();
+  await phaseRow(page, "Plan").getByRole("button", { name: "Rewind to Plan", exact: true }).click();
 
   await expect(summary(page)).toContainText("Stopped");
   await expect(summary(page)).toContainText("Resume at plan");
@@ -113,12 +113,12 @@ test("Rewind with Revert branch toggled on resets and force-pushes the factory/ 
   await openRun(page, id);
   expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(commit2);
 
-  const toggle = phaseRow(page, "implement").getByRole("checkbox", { name: "Revert branch for implement", exact: true });
+  const toggle = phaseRow(page, "Implement").getByRole("checkbox", { name: "Revert branch for Implement", exact: true });
   await expect(toggle).not.toBeChecked();
   await toggle.click();
   await expect(toggle).toBeChecked();
 
-  await phaseRow(page, "implement").getByRole("button", { name: "Rewind to implement", exact: true }).click();
+  await phaseRow(page, "Implement").getByRole("button", { name: "Rewind to Implement", exact: true }).click();
 
   await expect(summary(page)).toContainText("Stopped");
   await expect(summary(page)).toContainText("Resume at implement");
@@ -150,11 +150,11 @@ test("Rerun with Revert branch toggled on resets the factory/ branch to the base
   await openRun(page, id);
   expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(commit1);
 
-  const toggle = phaseRow(page, "plan").getByRole("checkbox", { name: "Revert branch for plan", exact: true });
+  const toggle = phaseRow(page, "Plan").getByRole("checkbox", { name: "Revert branch for Plan", exact: true });
   await toggle.click();
   await expect(toggle).toBeChecked();
 
-  await phaseRow(page, "plan").getByRole("button", { name: "Rerun from plan", exact: true }).click();
+  await phaseRow(page, "Plan").getByRole("button", { name: "Rerun from Plan", exact: true }).click();
 
   await expect(summary(page)).toContainText("Running");
   await expect(summary(page)).toContainText("plan");

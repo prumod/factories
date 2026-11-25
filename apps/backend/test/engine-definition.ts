@@ -19,6 +19,7 @@ const BLUEPRINT = {
   stages: [
     {
       id: "triage",
+      label: "Triage",
       worker: "foreman",
       skills: ["triage"],
       routes: [
@@ -28,6 +29,7 @@ const BLUEPRINT = {
     },
     {
       id: "plan",
+      label: "Plan",
       worker: "planner",
       skills: ["plan"],
       routes: [
@@ -46,6 +48,7 @@ const BLUEPRINT = {
     },
     {
       id: "implement",
+      label: "Implement",
       worker: "implementer",
       skills: ["implement"],
       goal_rounds: true,
@@ -53,6 +56,7 @@ const BLUEPRINT = {
     },
     {
       id: "verify",
+      label: "Verify",
       worker: "reviewer",
       skills: ["verify"],
       routes: [
@@ -91,6 +95,7 @@ export function engineDefinition(): string {
   writeFileSync(join(dir, "factory.yaml"), stringify(factory));
   write(dir, "stages/plan.md", "# Plan\nPlan the change before it is written.\n");
   write(dir, "skills/plan/SKILL.md", "---\nname: plan\ndescription: How to run the plan stage.\n---\n# plan\nFollow the stage instructions.\n\n## Inputs\n\n- `/workspace/.factory/ticket.json`: the ticket. A comment with `from_factory` false and `author` `operator` is the operator's: when you already wrote a plan for this run, it is their feedback on that plan, and your new plan must address it. Say in `summary` what you changed because of it.\n");
+  write(dir, "skills/grade/SKILL.md", "---\nname: grade\ndescription: Grade each unaided stake attachment of a run.\n---\n# grade\nGrade each unaided attachment Again, Hard, Good or Easy from the change.\n");
   write(dir, "workers/planner/worker.md", "---\ndescription: Plans the scoped change before it is implemented.\nworkerRole: SPEC\n---\n# Planner\nWrite the plan: steps, files, tests and risk.\n");
   write(
     dir,

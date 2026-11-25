@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DeletedStakeHistory, FactoryList, RegisterRepositoryRequest, RepositoryList, ReplyRunRequest, RequestChangesRunRequest, RerunRunRequest, RestartRunRequest, RetryRunRequest, RewindRunRequest, RouteRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, StopRunRequest, TryTranscript } from "@factory/api";
+import type { AccessRequest, AccessRequestList, WorkerDetail, WorkerList, WorkerRecentTry, WorkerSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DeletedStakeHistory, FactoryList, RegisterRepositoryRequest, RepositoryList, ReplyRunRequest, RequestChangesRunRequest, RerunRunRequest, RestartRunRequest, RetryRunRequest, RewindRunRequest, RouteRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, StopRunRequest, TryTranscript } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -47,7 +47,7 @@ export interface DashboardFactory {
   name: string;
   /** The definition's redaction policy: recorded text (state reasons, step outcomes and errors) passes through it before it leaves the factory. */
   redactor: Pick<Redactor, "text">;
-  /** The loaded definition: an agent sub-lane is named after the agent that has the step's role; the Agents, Automations and Stakes screens show the rest. */
+  /** The loaded definition: a Worker sub-lane is named after the Worker that has the step's role; the Workers, Automations and Stakes screens show the rest. */
   definition: Pick<Config, "workers" | "blueprint" | "stages" | "workerDefaults" | "workerForRole" | "automations" | "skills" | "sandboxSecrets" | "stakes" | "scheduler"> & DefinitionSource & SettingsSources["definition"];
   /** The definition's files, read and redacted when it loaded (snapshotDefinition). */
   definitionFiles: DefinitionSnapshot;
@@ -298,17 +298,17 @@ function workerSteps(definition: DashboardFactory["definition"], worker: Worker)
 }
 
 /** The foreman first, then the Workers in blueprint order (a Worker that runs no step goes last). */
-function agentSummaries(definition: DashboardFactory["definition"], redact: (text: string) => string): { agent: Worker; summary: AgentSummary }[] {
+function workerSummaries(definition: DashboardFactory["definition"], redact: (text: string) => string): { worker: Worker; summary: WorkerSummary }[] {
   const states = [...(definition.blueprint?.order ?? []), GRADE_STATE];
   const order = (steps: string[]) => (steps.length === 0 ? Infinity : states.indexOf(steps[0]!));
   return [...definition.workers.values()]
-    .map((agent) => ({ agent, summary: { name: agent.name, description: redact(agent.description), agentType: agent.workerRole, steps: workerSteps(definition, agent) } }))
-    .sort((a, b) => Number(b.agent.workerRole === "FOREMAN") - Number(a.agent.workerRole === "FOREMAN") || order(a.summary.steps) - order(b.summary.steps) || a.agent.name.localeCompare(b.agent.name));
+    .map((worker) => ({ worker, summary: { name: worker.name, description: redact(worker.description), workerRole: worker.workerRole, steps: workerSteps(definition, worker) } }))
+    .sort((a, b) => Number(b.worker.workerRole === "FOREMAN") - Number(a.worker.workerRole === "FOREMAN") || order(a.summary.steps) - order(b.summary.steps) || a.worker.name.localeCompare(b.worker.name));
 }
 
 const RECENT_TRIES = 25;
 
-function recentTry(step: StepOfRun, redact: (text: string) => string): AgentRecentTry {
+function recentTry(step: StepOfRun, redact: (text: string) => string): WorkerRecentTry {
   const ticket = ticketOf(step);
   return {
     id: step.id,
@@ -792,44 +792,44 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     return thread ? c.json(thread satisfies RunThreadSummary) : c.json({ error: "no such run" }, 404);
   });
 
-  app.get(`${F}/agents`, async (c) => {
+  app.get(`${F}/workers`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
     const factory = factoryOf(c);
     if (!factory) return noFactory(c);
-    return c.json({ agents: agentSummaries(factory.definition, (text) => factory.redactor.text(text)).map((a) => a.summary) } satisfies AgentList);
+    return c.json({ workers: workerSummaries(factory.definition, (text) => factory.redactor.text(text)).map((w) => w.summary) } satisfies WorkerList);
   });
 
-  app.get(`${F}/agents/:name`, async (c) => {
+  app.get(`${F}/workers/:name`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
     const factory = factoryOf(c);
     if (!factory) return noFactory(c);
     const redact = (text: string) => factory.redactor.text(text);
-    const found = agentSummaries(factory.definition, redact).find((a) => a.agent.name === c.req.param("name"));
-    if (!found) return c.json({ error: "no such agent" }, 404);
-    const { agent, summary: base } = found;
+    const found = workerSummaries(factory.definition, redact).find((w) => w.worker.name === c.req.param("name"));
+    if (!found) return c.json({ error: "no such worker" }, 404);
+    const { worker, summary: base } = found;
     const roles = [...new Set(base.steps.map((state) => RECORD_ROLE[assignmentFor(factory.definition, state).kind]))];
     return c.json({
       ...base,
-      model: agent.model,
-      modelIsDefault: agent.inherits.model,
-      effort: agent.effort ?? null,
-      effortIsDefault: agent.inherits.effort,
-      runner: agent.runner,
-      runnerIsDefault: agent.inherits.runner,
-      // An agent's own skill replaces the factory skill of its name in the sandbox (steps.ts loadInputs).
+      model: worker.model,
+      modelIsDefault: worker.inherits.model,
+      effort: worker.effort ?? null,
+      effortIsDefault: worker.inherits.effort,
+      runner: worker.runner,
+      runnerIsDefault: worker.inherits.runner,
+      // A Worker's own skill replaces the factory skill of its name in the sandbox (steps.ts loadInputs).
       skills: [
-        ...factory.definition.skills.filter((s) => !agent.skills.some((own) => own.name === s.name)).map((s) => ({ ...s, scope: "factory" as const })),
-        ...agent.skills.map((s) => ({ ...s, scope: "agent" as const })),
+        ...factory.definition.skills.filter((s) => !worker.skills.some((own) => own.name === s.name)).map((s) => ({ ...s, scope: "factory" as const })),
+        ...worker.skills.map((s) => ({ ...s, scope: "worker" as const })),
       ].map((s) => ({ ...s, description: redact(s.description) })),
       mcpServers: [],
       secrets: [...factory.definition.sandboxSecrets],
-      prompt: redact(agent.prompt),
+      prompt: redact(worker.prompt),
       // Another Worker of the same kind records the same role: only the steps of this Worker's own stages are its tries.
       tries: (await db.recentSteps(factory.name, roles, RECENT_TRIES * 4))
         .filter((step) => base.steps.includes(step.state))
         .slice(0, RECENT_TRIES)
         .map((step) => recentTry(step, redact)),
-    } satisfies AgentDetail);
+    } satisfies WorkerDetail);
   });
 
   app.get(`${F}/automations`, async (c) => {

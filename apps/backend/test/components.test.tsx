@@ -24,8 +24,8 @@ describe("Callout", () => {
 
 describe("Frontmatter", () => {
   it("prints the data as YAML between fences", () => {
-    const out = render(() => <Frontmatter data={{ description: "Implements: the plan", agentType: "IMPLEMENT" }} />);
-    expect(out).toBe('---\ndescription: "Implements: the plan"\nagentType: IMPLEMENT\n---');
+    const out = render(() => <Frontmatter data={{ description: "Implements: the plan", workerRole: "IMPLEMENT" }} />);
+    expect(out).toBe('---\ndescription: "Implements: the plan"\nworkerRole: IMPLEMENT\n---');
   });
 
   it("renders nothing for empty data", () => {

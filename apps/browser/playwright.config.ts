@@ -11,7 +11,7 @@ import { defineConfig, devices } from "@playwright/test";
 import { BASE_URL, SERVER_ENV, workerBaseUrl, workerDataDir, workerDatabaseUrl, workerPort } from "./e2e/world";
 
 /** The specs that write runs into a worker's database (apps/backend/test/e2e/seed.ts). */
-const SEEDING = ["runs.spec.ts", "run-page.spec.ts", "run-lanes.spec.ts", "run-transcript.spec.ts", "run-transcript-providers.spec.ts", "agents.spec.ts", "automations.spec.ts", "stakes.spec.ts", "contrast.spec.ts", "chat-approvals.spec.ts", "chat.spec.ts", "chat-tabs.spec.ts", "run-threads.spec.ts", "run-thread-chat.spec.ts", "run-threads-attention.spec.ts", "run-thread-gates.spec.ts", "blueprint-gates.spec.ts"];
+const SEEDING = ["runs.spec.ts", "run-page.spec.ts", "run-lanes.spec.ts", "run-transcript.spec.ts", "run-transcript-providers.spec.ts", "workers.spec.ts", "automations.spec.ts", "stakes.spec.ts", "contrast.spec.ts", "chat-approvals.spec.ts", "chat.spec.ts", "chat-tabs.spec.ts", "run-threads.spec.ts", "run-thread-chat.spec.ts", "run-threads-attention.spec.ts", "run-thread-gates.spec.ts", "blueprint-gates.spec.ts"];
 
 /** Parallel workers, each with its own server for the seeded specs (world.ts). E2E_WORKERS overrides it. */
 const WORKERS = Number(process.env.E2E_WORKERS ?? Math.min(8, Math.max(4, availableParallelism())));

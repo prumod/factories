@@ -1,11 +1,31 @@
 # Factory
 
-An automated software factory: agents take issues on a target repository and deliver pull requests.
+An automated software factory: Workers take issues on a target repository and deliver pull requests, by the Stages of a blueprint.
 
 ## Language
 
+**Blueprint**:
+The workflow of a factory, in `factory.yaml`: an `entry` Stage and the Stages the run moves through, joined by Routes. The engine interprets it; the core holds no workflow of its own.
+_Avoid_: Pipeline, state machine, workflow (alone)
+
+**Stage**:
+One node of the blueprint, with an ID (a dot path when nested, such as `work.verify`). A Stage names a Worker, a Runner, Skills and the Routes that leave it. A run is in one Stage at a time; a Rewind or Rerun targets a Stage the run has reached. A Stage of `kind: gate` is a Gate.
+_Avoid_: Step (for the node; a step is one run of a Stage), phase (for the node), state
+
+**Route**:
+An edge from a Stage to another Stage or to an end (`done`, `escalated`, `rejected`), with a plain-language `when` condition. The Stage's Worker picks the Route when the Stage has more than one.
+_Avoid_: Transition, edge
+
+**Worker**:
+The role a Stage hands its work to, defined in `workers/<name>/worker.md`: a prompt, a `workerRole` and optional model, effort, Runner and Skills. One Worker can serve several Stages.
+_Avoid_: Agent (for the definition), actor, bot
+
+**Runner**:
+The sandbox a Stage's step runs in, defined in `runners/<name>.yaml`: image, shape, setup commands and extra egress hosts.
+_Avoid_: Sandbox (for the definition), executor, agent provider
+
 **Agent provider**:
-The tool that runs an agent for a step, such as Claude or `agy`. Each one writes its Transcript in its own line format.
+The tool that runs a Worker's session in a step, such as Claude or `agy`. Each one writes its Transcript in its own line format.
 _Avoid_: Provider (alone), runner, backend
 
 **Transcript**:
@@ -13,7 +33,7 @@ The record an Agent provider keeps of one step run, stored as one file of lines.
 _Avoid_: Log, session file
 
 **Rule**:
-A pattern to follow or a constraint to respect in agent work. A rule says nothing about how long it applies.
+A pattern to follow or a constraint to respect in Worker work. A rule says nothing about how long it applies.
 _Avoid_: Imposition, enforcement
 
 **Stake**:
@@ -24,11 +44,11 @@ _Avoid_: Rule (for the temporary case), imposition, enforcement
 One stake attached to one run, either enforced or unaided.
 
 **Enforced attachment**:
-An attachment whose rule is in the run's agent context. It is how the codebase memorizes the rule.
+An attachment whose rule is in the run's Worker context. It is how the codebase memorizes the rule.
 _Avoid_: Enforced run
 
 **Unaided attachment**:
-An attachment whose rule is not in the run's agent context, and whose output is checked against the rule. It is an active recall.
+An attachment whose rule is not in the run's Worker context, and whose output is checked against the rule. It is an active recall.
 _Avoid_: Unaided run
 
 **Queue**:
@@ -83,11 +103,11 @@ The record made when a signed-in person who is not the owner asks to use the das
 _Avoid_: Invite, application, signup
 
 **Stop**:
-An Owner or Member action on a queued, active, or waiting run that stops any active sandbox, marks running or pending steps as interrupted, records the run's current state as its resume target, and pauses the run in `STOPPED`. It makes no Code host issue or pull request mutations.
+An Owner or Member action on a queued, active, or waiting run that stops any active sandbox, marks running or pending steps as interrupted, records the run's current Stage or wait as its resume target, and pauses the run in `STOPPED`. It makes no Code host issue or pull request mutations.
 _Avoid_: Pause, halt, kill
 
 **Continue**:
-An Owner or Member action on a `STOPPED` or `ESCALATED` run that resumes execution from its recorded resume state (clearing that target on transition) so the scheduler drives that step on the next tick. It makes no Code host issue or pull request mutations.
+An Owner or Member action on a `STOPPED` or `ESCALATED` run that resumes execution from its recorded resume target (clearing that target on transition) so the scheduler drives that Stage on the next tick. It makes no Code host issue or pull request mutations.
 _Avoid_: Resume, unpause, retry (for resuming a stopped or escalated run)
 
 **Cancel**:
@@ -95,20 +115,20 @@ An Owner or Member action on any non-terminal run (including `STOPPED` and `ESCA
 _Avoid_: Abort, terminate, kill
 
 **Restart**:
-An Owner or Member action on any run (regardless of state, Code host triggers, or open pull requests) that cancels the current run if it is non-terminal and creates a new run for the same issue from `TRIAGE` using the stored ticket snapshot. It makes no Code host issue or pull request mutations. Restart retires the old Retry concept.
+An Owner or Member action on any run (regardless of state, Code host triggers, or open pull requests) that cancels the current run if it is non-terminal and creates a new run for the same issue from the blueprint's entry Stage using the stored ticket snapshot. It makes no Code host issue or pull request mutations. Restart retires the old Retry concept.
 _Avoid_: Retry (retired in favor of Restart), rerun (for starting a new run from scratch)
 
 **Rewind**:
-An Owner or Member action on a run that has reached a step state (its history keeps that step) that stops any active sandbox, marks running or pending steps as interrupted, records that step as the resume target, and pauses the run in `STOPPED`. Run history and Transcripts are kept. It makes no Code host issue or pull request mutations.
+An Owner or Member action on a run that has reached a Stage (its history keeps that Stage) that stops any active sandbox, marks running or pending steps as interrupted, records that Stage as the resume target, and pauses the run in `STOPPED`. Run history and Transcripts are kept. It makes no Code host issue or pull request mutations.
 _Avoid_: Undo, go back
 
 **Rerun**:
-An Owner or Member action on a run that has reached a step state that stops any active sandbox, marks running or pending steps as interrupted, and transitions the run directly to that step, which runs again. Run history and Transcripts are kept. It makes no Code host issue or pull request mutations.
-_Avoid_: Retry (for a step the run already left), restart (Restart is Cancel-and-Restart, not this)
+An Owner or Member action on a run that has reached a Stage that stops any active sandbox, marks running or pending steps as interrupted, and transitions the run directly to that Stage, which runs again. Run history and Transcripts are kept. It makes no Code host issue or pull request mutations.
+_Avoid_: Retry (for a Stage the run already left), restart (Restart is Cancel-and-Restart, not this)
 
 **Gate**:
-A blueprint Stage of `kind: gate` where a run waits for a person's route choice or reply. The run is in the state `gate:<stage ID>` until then.
+A Stage of `kind: gate` where a run waits for a person's route choice or reply. The run is in the state `gate:<stage ID>` until then.
 
 **Revert**:
-An explicit, opt-in toggle (off by default) on Rewind and Rerun that resets the run's `factory/` branch to the target step's baseline commit (or the run's initial base branch commit for steps reached before any commit was pushed) and force-pushes it through the push broker, enforcing the `factory/` branch prefix and protected-path policy even when a pull request is already open. When toggled off or when the run has no branch, the remote branch is left untouched. It makes no Code host issue or pull request mutations.
+An explicit, opt-in toggle (off by default) on Rewind and Rerun that resets the run's `factory/` branch to the target Stage's baseline commit (or the run's initial base branch commit for Stages reached before any commit was pushed) and force-pushes it through the push broker, enforcing the `factory/` branch prefix and protected-path policy even when a pull request is already open. When toggled off or when the run has no branch, the remote branch is left untouched. It makes no Code host issue or pull request mutations.
 _Avoid_: Reset (alone), force-push (for the dashboard toggle), rollback

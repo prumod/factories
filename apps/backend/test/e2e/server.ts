@@ -164,7 +164,7 @@ for (const name of readdirSync(join(definition, "workers"))) {
 }
 leak(join(definition, "skills", "plan", "SKILL.md"), withDescription);
 
-// Agent-local skills: one only this agent has, and one that replaces the repo-wide skill of its name.
+// Worker-local skills: one only this Worker has, and one that replaces the repo-wide skill of its name.
 const localSkill = (name: string, description: string) => {
   const dir = join(definition, "workers", "implementer", "skills", name);
   mkdirSync(dir, { recursive: true });

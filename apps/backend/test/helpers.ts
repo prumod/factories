@@ -16,13 +16,11 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const REPO = resolve(ROOT, "..", "..");
 /** This repo's factory definitions, one per subdirectory. */
 export const DEFINITIONS = join(REPO, "definitions");
-/** The definition this repo ships under definitions/factory-test (v1alpha1 until the cutover). */
+/** The definition this repo ships under definitions/factory-test. */
 export const SHIPPED_DEF = join(DEFINITIONS, "factory-test");
 /** Its redaction policy (new Redactor(REDACTION)). */
 export const REDACTION = join(DEF, "policies", "redaction.yaml");
 export const DEFINITION = ["factory.yaml", "workers", "stages", "automations", "runners", "skills", "policies"];
-/** What the shipped definitions hold until #155 migrates them to v1alpha2. */
-const SHIPPED_DEFINITION = ["factory.yaml", "agents", "automations", "runners", "skills", "policies", "messages", "prompts"];
 export const AUTOMATION = "automations/issue-assigned/automation.md";
 
 /** A fresh empty directory (the equivalent of pytest's tmp_path). */
@@ -30,9 +28,9 @@ export function tmpPath(): string {
   return trackTmpDir(mkdtempSync(join(tmpdir(), "factory-test-")));
 }
 
-/** A copy of a definition: the v1alpha2 test definition, or (until #155) a shipped v1alpha1 one when `src` names it. */
+/** A copy of a definition: the test definition, or another one (the shipped definition) when `src` names it. */
 export function copyDefinition(dest: string = tmpPath(), src: string = DEF): string {
-  for (const name of src === DEF ? DEFINITION : SHIPPED_DEFINITION) cpSync(join(src, name), join(dest, name), { recursive: true });
+  for (const name of DEFINITION) cpSync(join(src, name), join(dest, name), { recursive: true });
   return dest;
 }
 

@@ -28,7 +28,7 @@ test("runs appear newest first with issue, state, start time and duration", asyn
   const started = ago(3 * HOUR);
   await seed.add({ number: 11, title: "Oldest run", state: "OPEN_PR", done: true, prUrl: prUrl(21), startedAt: started, enteredAt: new Date(started.getTime() + 12 * MIN + 5000) });
   await seed.add({ number: 12, title: "Middle run", state: "REJECTED", startedAt: ago(2 * HOUR), enteredAt: ago(2 * HOUR - 90_000) });
-  await seed.add({ number: 13, title: "Newest run", state: "IMPLEMENT", startedAt: ago(10 * MIN) });
+  await seed.add({ number: 13, title: "Newest run", state: "implement", startedAt: ago(10 * MIN) });
 
   await openRuns(page);
 
@@ -51,7 +51,7 @@ test("runs appear newest first with issue, state, start time and duration", asyn
 
 test("each state class is visually distinct and labelled", async ({ page }) => {
   const expectations = [
-    { title: "A running run", state: "IMPLEMENT", label: "Running" },
+    { title: "A running run", state: "implement", label: "Running" },
     { title: "A run awaiting an answer", state: "NEEDS_INFO", label: "Waiting on a human" },
     { title: "A run awaiting approval", state: "AWAIT_PLAN_APPROVAL", label: "Waiting on a human" },
     { title: "A succeeded run", state: "OPEN_PR", label: "Succeeded", done: true },
@@ -77,7 +77,7 @@ test("each state class is visually distinct and labelled", async ({ page }) => {
 
 test("filtering by each state class shows only matching runs, and the filter is in the URL", async ({ page }) => {
   const runs = [
-    { title: "Busy run", state: "VERIFY", filter: "running", label: "Running" },
+    { title: "Busy run", state: "verify", filter: "running", label: "Running" },
     { title: "Asking run", state: "NEEDS_INFO", filter: "waiting", label: "Waiting on a human" },
     { title: "Approval run", state: "AWAIT_PLAN_APPROVAL", filter: "waiting", label: "Waiting on a human" },
     { title: "Finished run", state: "OPEN_PR", done: true, filter: "succeeded", label: "Succeeded" },
@@ -108,8 +108,8 @@ test("filtering by each state class shows only matching runs, and the filter is 
 });
 
 test("runs of every factory share the list; each row names its factory, and the factory filter is in the URL", async ({ page }) => {
-  await seed.add({ number: 31, title: "First factory run", state: "IMPLEMENT", startedAt: ago(20 * MIN) });
-  await seed.add({ number: 32, title: "Second factory run", factory: SECOND_FACTORY_NAME, state: "TRIAGE", startedAt: ago(10 * MIN) });
+  await seed.add({ number: 31, title: "First factory run", state: "implement", startedAt: ago(20 * MIN) });
+  await seed.add({ number: 32, title: "Second factory run", factory: SECOND_FACTORY_NAME, state: "triage", startedAt: ago(10 * MIN) });
 
   await openRuns(page);
   const rows = page.getByRole("row").filter({ has: page.getByRole("cell") });
@@ -129,7 +129,7 @@ test("runs of every factory share the list; each row names its factory, and the 
 
 test("issue and PR links point at GitHub", async ({ page }) => {
   await seed.add({ number: 61, title: "Run with a PR", state: "OPEN_PR", prUrl: prUrl(72), startedAt: ago(1 * HOUR) });
-  await seed.add({ number: 62, title: "Run without a PR", state: "PLAN", startedAt: ago(2 * HOUR) });
+  await seed.add({ number: 62, title: "Run without a PR", state: "plan", startedAt: ago(2 * HOUR) });
   await openRuns(page);
 
   const withPr = row(page, "Run with a PR");
@@ -148,7 +148,7 @@ test("a run that changes state in the database updates on screen without a reloa
   // Anything set on the page is gone after a reload.
   await page.evaluate(() => ((window as any).loadedOnce = true));
 
-  await seed.move(id, "TRIAGE", "the author answered");
+  await seed.move(id, "triage", "the author answered");
   await expect(row(page, "Moving run")).toContainText("Running", { timeout: 15_000 });
   await expect(row(page, "Moving run")).not.toContainText("Waiting on a human");
 
@@ -158,10 +158,10 @@ test("a run that changes state in the database updates on screen without a reloa
 });
 
 test("fix attempts show on runs that looped between IMPLEMENT and VERIFY, finished or not", async ({ page }) => {
-  await seed.add({ number: 81, title: "Struggling run", state: "IMPLEMENT", fixAttempts: 2, startedAt: ago(1 * HOUR) });
+  await seed.add({ number: 81, title: "Struggling run", state: "implement", fixAttempts: 2, startedAt: ago(1 * HOUR) });
   await seed.add({ number: 83, title: "Struggled run", state: "ESCALATED", fixAttempts: 3, startedAt: ago(3 * HOUR), enteredAt: ago(2 * HOUR) });
   await seed.add({ number: 84, title: "Struggled once run", state: "OPEN_PR", done: true, prUrl: prUrl(85), fixAttempts: 1, startedAt: ago(5 * HOUR), enteredAt: ago(4 * HOUR) });
-  await seed.add({ number: 82, title: "Smooth run", state: "IMPLEMENT", startedAt: ago(6 * HOUR) });
+  await seed.add({ number: 82, title: "Smooth run", state: "implement", startedAt: ago(6 * HOUR) });
   await openRuns(page);
   await expect(row(page, "Struggling run")).toContainText("2 fix attempts");
   await expect(row(page, "Struggled run")).toContainText("3 fix attempts");
@@ -176,7 +176,7 @@ test("no runs shows the empty state", async ({ page }) => {
 });
 
 test("clicking anywhere on a row opens the run's page without reloading", async ({ page }) => {
-  const id = await seed.add({ number: 91, title: "Clickable run", state: "PLAN", startedAt: ago(1 * HOUR) });
+  const id = await seed.add({ number: 91, title: "Clickable run", state: "plan", startedAt: ago(1 * HOUR) });
   await openRuns(page);
   await page.evaluate(() => ((window as any).loadedOnce = true));
 

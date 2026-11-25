@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fail when code holds data that belongs to one organization or person, or reads it
-# from the environment. The definitions (definitions/<name>/: factory.yaml, agents/, automations/,
-# runners/, skills/, policies/, messages/, prompts/) are the only place for such data; deployment
+# from the environment. The definitions (definitions/<name>/: factory.yaml, workers/, stages/, automations/,
+# runners/, skills/, policies/, stakes/) are the only place for such data; deployment
 # secrets are the only other input.
 # Code: apps/ (apps/backend: the TypeScript core and its schemas; apps/browser), packages/ (code
 # shared by the apps), scripts/, docker/, deploy/, Dockerfile. A directory that does not exist yet
@@ -50,10 +50,9 @@ for (const d of defs) {
   const f = load(path.join(d, "factory.yaml"));
   vals.add(f.name);
   vals.add(f.alias);
-  vals.add((f.workerDefaults || f.agentDefaults || {}).model);
+  vals.add((f.workerDefaults || {}).model);
   for (const r of f.repositories || []) for (const v of [r.owner, r.name, `${r.owner}/${r.name}`]) vals.add(v);
   for (const p of files(d, "workers", "worker.md")) vals.add(front(p).model);
-  for (const p of files(d, "agents", "agent.md")) vals.add(front(p).model);
   for (const p of files(d, "automations", "automation.md")) {
     for (const t of front(p).triggers || []) {
       const flt = t.filter || {};

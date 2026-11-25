@@ -34,7 +34,7 @@ function setup(run: Partial<Run>, states: RunState[], steps: Partial<Step>[] = [
     effectsForRun: async () => [],
     stepsForRun: async () => steps as Step[],
   };
-  const settings = { factories: [{ name: "f", redactor: { text: (s: string) => s.replaceAll(SECRET, "[REDACTED]") }, definition: { agentForRole: () => undefined, ...definition } }] };
+  const settings = { factories: [{ name: "f", redactor: { text: (s: string) => s.replaceAll(SECRET, "[REDACTED]") }, definition: { workerForRole: () => undefined, ...definition } }] };
   return runThreads(settings as never, db as never);
 }
 

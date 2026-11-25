@@ -28,11 +28,11 @@ async function implementRun({ transcript, stderr }: { transcript?: string; stder
     startedAt: start,
     history: [
       {
-        state: "IMPLEMENT",
+        state: "implement",
         at: after(start, 1 * MIN),
         tries: [{ status: "succeeded", startedAt: after(start, 1 * MIN), finishedAt: after(start, 11 * MIN), outcome: { ok: true, reason: "guarded" }, transcript, stderr }],
       },
-      { state: "VERIFY", at: after(start, 12 * MIN) },
+      { state: "verify", at: after(start, 12 * MIN) },
     ],
   });
 }
@@ -41,7 +41,7 @@ async function implementRun({ transcript, stderr }: { transcript?: string; stder
 async function openTry(page: Page, id: string, tab: string) {
   await page.goto(`/runs/${id}`);
   await signInOnGitHub(page, ALLOWED.login);
-  await page.getByRole("list", { name: "Phases" }).getByRole("button", { name: "Implement agents" }).click();
+  await page.getByRole("list", { name: "Phases" }).getByRole("button", { name: "Implement workers" }).click();
   await page.getByRole("button", { name: /^implementer try 1\b/ }).click();
   const panel = page.getByRole("region", { name: "Try" });
   await panel.getByRole("tab", { name: tab }).click();
@@ -206,7 +206,7 @@ test("an agent bar shows one tick per tool call, inside the bar, without the pag
   });
   await page.goto(`/runs/${id}`);
   await signInOnGitHub(page, ALLOWED.login);
-  await page.getByRole("list", { name: "Phases" }).getByRole("button", { name: "Implement agents" }).click();
+  await page.getByRole("list", { name: "Phases" }).getByRole("button", { name: "Implement workers" }).click();
 
   const bar = page.getByRole("button", { name: /^implementer try 1\b/ });
   const ticks = page.getByRole("list", { name: "implementer try 1 tool calls" }).getByRole("listitem");
@@ -258,7 +258,7 @@ test("a subagent appears as a sub-lane under the agent that started it, and as a
   await page.goto(`/runs/${id}`);
   await signInOnGitHub(page, ALLOWED.login);
   const implement = page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Implement", exact: true });
-  await implement.getByRole("button", { name: "Implement agents" }).click();
+  await implement.getByRole("button", { name: "Implement workers" }).click();
 
   // The agent's own bar ticks only its own call; the subagent's calls are the subagent's.
   await expect(page.getByRole("list", { name: "implementer try 1 tool calls" }).getByRole("listitem")).toHaveCount(2);

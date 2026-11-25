@@ -4,8 +4,8 @@ Self-hosted software factory: GitHub issues become verified, risk-gated pull req
 
 ## Why use it
 
-- **Isolated agents.** Each agent step runs in a fresh sandbox with deny-by-default network access.
-- **Independent review.** The implementing and reviewing agents must run on different models.
+- **Isolated Workers.** Each Stage runs its Worker in a fresh sandbox (a Runner) with deny-by-default network access.
+- **Independent review.** The implementing and reviewing Workers must run on different models.
 - **Evidence before a PR.** A red test run or a tamper finding fails verification.
 - **Human escalation.** When fix attempts run out, the factory comments on the issue and sends a Slack notice.
 
@@ -24,7 +24,7 @@ Triage restates the deliverable on the issue, or asks a question when the issue 
 
 ## Core and definitions
 
-The core in `apps/backend` is generic and holds nothing specific to one organization. Each directory in `definitions/` configures one factory: its target repository, agents, automations, sandbox runners, skills, policies and messages.
+The core in `apps/backend` is generic and holds nothing specific to one organization. Each directory in `definitions/` configures one factory: its target repository, blueprint (Stages), Workers, automations, Runners, skills and policies.
 
 | Definition | Target repository | Routing label |
 |---|---|---|

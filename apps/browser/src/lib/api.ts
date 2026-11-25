@@ -1,5 +1,5 @@
 /** The dashboard API client. Every call sends the session cookie; a 401 means "no session". */
-import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AnswerRunRequest, ApiError, ApproveRunRequest, AutomationList, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RegisterRepositoryRequest, RepositoryList, ReplyRunRequest, RequestChangesRunRequest, RerunRunRequest, RestartRunRequest, RetryRunRequest, RewindRunRequest, RouteRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeList, StopRunRequest, TryTranscript } from "@factory/api";
+import type { AccessRequest, AccessRequestList, WorkerDetail, WorkerList, AnswerRunRequest, ApiError, ApproveRunRequest, AutomationList, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RegisterRepositoryRequest, RepositoryList, ReplyRunRequest, RequestChangesRunRequest, RerunRunRequest, RestartRunRequest, RetryRunRequest, RewindRunRequest, RouteRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeList, StopRunRequest, TryTranscript } from "@factory/api";
 import type { RunAction } from "@factory/api/chat";
 
 export const DASHBOARD_API = "/api/dashboard";
@@ -97,8 +97,8 @@ export const api = {
   factories: () => get<FactoryList>("/factories"),
   runs: () => get<RunList>("/runs"),
   run: (id: string) => get<RunDetail>(`/runs/${encodeURIComponent(id)}`),
-  agents: (factory: string) => get<AgentList>(`${of(factory)}/agents`),
-  agent: (factory: string, name: string) => get<AgentDetail>(`${of(factory)}/agents/${encodeURIComponent(name)}`),
+  workers: (factory: string) => get<WorkerList>(`${of(factory)}/workers`),
+  worker: (factory: string, name: string) => get<WorkerDetail>(`${of(factory)}/workers/${encodeURIComponent(name)}`),
   automations: (factory: string) => get<AutomationList>(`${of(factory)}/automations`),
   stakes: (factory: string) => get<StakeList>(`${of(factory)}/stakes`),
   definition: (factory: string) => get<DefinitionList>(`${of(factory)}/definition`),

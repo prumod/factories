@@ -26,9 +26,9 @@ const shippedRun = (number: number, title: string, factory?: string) => ({
   prUrl: prUrl(140),
   prOpenedAt: after(30 * MIN),
   history: [
-    { state: "TRIAGE", at: after(1 * MIN), reason: "labelled issue" },
-    { state: "PLAN", at: after(3 * MIN), reason: "triage accepted" },
-    { state: "IMPLEMENT", at: after(10 * MIN), reason: "plan ready", attempt: 1 },
+    { state: "triage", at: after(1 * MIN), reason: "labelled issue" },
+    { state: "plan", at: after(3 * MIN), reason: "triage accepted" },
+    { state: "implement", at: after(10 * MIN), reason: "plan ready", attempt: 1 },
     { state: "OPEN_PR", at: after(29 * MIN), reason: "verified" },
   ],
 });
@@ -49,7 +49,7 @@ test("Create Thread opens the run's new thread in its factory's chat with the mi
 
   await expect(page).toHaveURL(new RegExp(`/factories/${FACTORY_NAME}/chat/[A-Za-z0-9_-]+$`));
   await expect(page.getByRole("heading", { name: "Add a health check #201" })).toBeVisible();
-  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → TRIAGE/, /^TRIAGE → PLAN/, /^PLAN → IMPLEMENT/, /^IMPLEMENT → OPEN_PR/, /^PR #140 opened/]);
+  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/, /^triage → plan/, /^plan → implement/, /^implement → OPEN_PR/, /^PR #140 opened/]);
 });
 
 test("a run that has a thread offers Open Thread, which opens that same thread", async ({ page }) => {
@@ -163,12 +163,12 @@ test("milestones keep a repeated plan gate and a fix attempt with its reason", a
     title: "Second plan",
     startedAt: START,
     history: [
-      { state: "PLAN", at: after(1 * MIN), reason: "triage accepted" },
+      { state: "plan", at: after(1 * MIN), reason: "triage accepted" },
       { state: "AWAIT_PLAN_APPROVAL", at: after(2 * MIN), reason: "plan needs approval" },
-      { state: "PLAN", at: after(3 * MIN), reason: "changes requested" },
+      { state: "plan", at: after(3 * MIN), reason: "changes requested" },
       { state: "AWAIT_PLAN_APPROVAL", at: after(4 * MIN), reason: "revised plan needs approval" },
-      { state: "IMPLEMENT", at: after(5 * MIN), reason: "approved", attempt: 1 },
-      { state: "IMPLEMENT", at: after(6 * MIN), reason: "fix attempt 1: tests failed", attempt: 2 },
+      { state: "implement", at: after(5 * MIN), reason: "approved", attempt: 1 },
+      { state: "implement", at: after(6 * MIN), reason: "fix attempt 1: tests failed", attempt: 2 },
     ],
   });
   await openRun(page, id);
@@ -176,12 +176,12 @@ test("milestones keep a repeated plan gate and a fix attempt with its reason", a
 
   await expect(milestones(page)).toHaveText([
     /^RECEIVED/,
-    /^RECEIVED → PLAN/,
-    /^PLAN → AWAIT_PLAN_APPROVAL/,
-    /^AWAIT_PLAN_APPROVAL → PLAN/,
-    /^PLAN → AWAIT_PLAN_APPROVAL/,
-    /^AWAIT_PLAN_APPROVAL → IMPLEMENT/,
-    /^IMPLEMENT → IMPLEMENT.*fix attempt 1: tests failed/,
+    /^RECEIVED → plan/,
+    /^plan → AWAIT_PLAN_APPROVAL/,
+    /^AWAIT_PLAN_APPROVAL → plan/,
+    /^plan → AWAIT_PLAN_APPROVAL/,
+    /^AWAIT_PLAN_APPROVAL → implement/,
+    /^implement → implement.*fix attempt 1: tests failed/,
   ]);
 });
 
@@ -206,20 +206,20 @@ test("milestones are derived on each read: new moves appear, secrets are redacte
     title: "Derived milestones",
     startedAt: START,
     history: [
-      { state: "TRIAGE", at: after(1 * MIN), reason: `saw ${LEAKED_TOKEN} in the issue` },
-      { state: "IMPLEMENT", at: after(2 * MIN), reason: "plan ready", attempt: 1 },
+      { state: "triage", at: after(1 * MIN), reason: `saw ${LEAKED_TOKEN} in the issue` },
+      { state: "implement", at: after(2 * MIN), reason: "plan ready", attempt: 1 },
     ],
   });
   await openRun(page, id);
   await page.getByRole("button", { name: "Create Thread" }).click();
-  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → TRIAGE/, /^TRIAGE → IMPLEMENT/]);
+  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/, /^triage → implement/]);
   await expect(page.locator("body")).not.toContainText(LEAKED_TOKEN);
   const threadId = page.url().split("/").pop()!;
 
-  await seed.move(id, "VERIFY", "candidate ready");
+  await seed.move(id, "verify", "candidate ready");
   await page.reload();
 
-  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → TRIAGE/, /^TRIAGE → IMPLEMENT/, /^IMPLEMENT → VERIFY/]);
+  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/, /^triage → implement/, /^implement → verify/]);
   expect(await seed.chatMessageCount(threadId)).toBe(0);
 });
 
@@ -250,10 +250,10 @@ test("Conversation View draws each milestone as a divider; Events-only swaps the
   await expect(page.getByRole("list", { name: "Run milestones" })).toHaveCount(0);
   await expect(page.getByRole("list", { name: "Run events" }).getByRole("listitem")).toHaveText([
     /^Mar 4, 09:00 RECEIVED — labelled issue$/,
-    /^Mar 4, 09:01 .*RECEIVED → TRIAGE.*labelled issue/,
-    /^Mar 4, 09:03 .*TRIAGE → PLAN/,
-    /^Mar 4, 09:10 .*PLAN → IMPLEMENT/,
-    /^Mar 4, 09:29 .*IMPLEMENT → OPEN_PR/,
+    /^Mar 4, 09:01 .*RECEIVED → triage.*labelled issue/,
+    /^Mar 4, 09:03 .*triage → plan/,
+    /^Mar 4, 09:10 .*plan → implement/,
+    /^Mar 4, 09:29 .*implement → OPEN_PR/,
     /^Mar 4, 09:30 .*PR #140 opened/,
   ]);
   await toggle.click();
@@ -261,12 +261,12 @@ test("Conversation View draws each milestone as a divider; Events-only swaps the
 });
 
 test("an open thread shows a new move without a reload", async ({ page }) => {
-  const id = await seed.add({ number: 221, title: "Live moves", startedAt: START, history: [{ state: "TRIAGE", at: after(1 * MIN), reason: "labelled issue" }] });
+  const id = await seed.add({ number: 221, title: "Live moves", startedAt: START, history: [{ state: "triage", at: after(1 * MIN), reason: "labelled issue" }] });
   await openRun(page, id);
   await page.getByRole("button", { name: "Create Thread" }).click();
-  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → TRIAGE/]);
+  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/]);
 
-  await seed.move(id, "PLAN", "triage accepted");
+  await seed.move(id, "plan", "triage accepted");
 
-  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → TRIAGE/, /^TRIAGE → PLAN/], { timeout: 15_000 });
+  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/, /^triage → plan/], { timeout: 15_000 });
 });

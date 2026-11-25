@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { load, type Config } from "../src/config.js";
 import type { Run } from "../src/db.js";
 import { render } from "../src/template.js";
-import { EVENTS, type EventData, type EventName, type LegacyPromptEvents, type StageContext } from "../src/templates.js";
+import { EVENTS, type EventData, type EventName, type StageContext } from "../src/templates.js";
 import { runWith } from "./fixtures.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
@@ -61,7 +61,7 @@ const stageOf = (kind: StageContext["kind"], over: Partial<StageContext> = {}): 
 
 /** The event data for each message of the core's templates. */
 const PROMPT_EVENTS = ["stage-prompt", "goal-round-prompt", "grading-prompt"] as const;
-type MessageEvent = Exclude<EventName, (typeof PROMPT_EVENTS)[number] | keyof LegacyPromptEvents | "chat-prompt">;
+type MessageEvent = Exclude<EventName, (typeof PROMPT_EVENTS)[number] | "chat-prompt">;
 const MESSAGE_EVENTS: { [N in MessageEvent]: EventData[N][] } = {
   deliverable: [
     { deliverable: "A CSV button.", verification: "Click it." },

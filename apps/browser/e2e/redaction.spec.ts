@@ -3,13 +3,13 @@ import { expect, test, type Page } from "@playwright/test";
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, CLIENT_SECRET, GITHUB_APP, LEAKED_TOKEN, SECRET_VALUE, SESSION_SECRET, SLACK_WEBHOOK } from "./world";
 
-// The fixture definition's agents, a repo-wide skill, an agent-local skill and both automations carry a token (apps/backend/test/e2e/server.ts).
-const AGENTS = ["foreman", "grader", "implementer", "reviewer"];
+// The fixture definition's Workers, a repo-wide skill, a Worker-local skill and both automations carry a token (apps/backend/test/e2e/server.ts).
+const WORKERS = ["foreman", "grader", "implementer", "planner", "reviewer"];
 
 async function signIn(page: Page) {
-  await page.goto("/factories/e2e-factory/agents");
+  await page.goto("/factories/e2e-factory/workers");
   await signInOnGitHub(page, ALLOWED.login);
-  await expect(page.getByRole("heading", { name: "Agents", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Workers", level: 1 })).toBeVisible();
 }
 
 async function body(page: Page, path: string): Promise<string> {
@@ -21,14 +21,14 @@ async function body(page: Page, path: string): Promise<string> {
 test("the definition's text is redacted in every endpoint", async ({ page }) => {
   await signIn(page);
 
-  const list = await body(page, "/api/dashboard/factories/e2e-factory/agents");
+  const list = await body(page, "/api/dashboard/factories/e2e-factory/workers");
   expect(list).not.toContain(LEAKED_TOKEN);
   expect(list).toContain("See [REDACTED]");
 
-  for (const name of AGENTS) {
-    const agent = await body(page, `/api/dashboard/factories/e2e-factory/agents/${name}`);
-    expect(agent, name).not.toContain(LEAKED_TOKEN);
-    const parsed = JSON.parse(agent) as { description: string; prompt: string; skills: { name: string; description: string }[] };
+  for (const name of WORKERS) {
+    const worker = await body(page, `/api/dashboard/factories/e2e-factory/workers/${name}`);
+    expect(worker, name).not.toContain(LEAKED_TOKEN);
+    const parsed = JSON.parse(worker) as { description: string; prompt: string; skills: { name: string; description: string }[] };
     expect(parsed.description, name).toContain("See [REDACTED]");
     expect(parsed.prompt, name).toContain("The deploy key is [REDACTED].");
     expect(parsed.skills.find((s) => s.name === "plan")!.description, name).toContain("See [REDACTED]");
@@ -49,17 +49,17 @@ test("the definition's text is redacted in every endpoint", async ({ page }) => 
 test("the definition's text is redacted on every screen and tab", async ({ page }) => {
   await signIn(page);
 
-  const items = page.getByRole("list", { name: "Agents" }).getByRole("listitem");
-  await expect(items).toHaveCount(AGENTS.length);
+  const items = page.getByRole("list", { name: "Workers" }).getByRole("listitem");
+  await expect(items).toHaveCount(WORKERS.length);
   for (const item of await items.all()) await expect(item).toContainText("See [REDACTED]");
   expect(await page.content()).not.toContain(LEAKED_TOKEN);
 
-  for (const name of AGENTS) {
-    await page.goto(`/factories/e2e-factory/agents/${name}`);
+  for (const name of WORKERS) {
+    await page.goto(`/factories/e2e-factory/workers/${name}`);
     await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
     await expect(page.getByText("See [REDACTED]").first()).toBeVisible();
     const skills = page.getByRole("tabpanel").getByRole("listitem").filter({ has: page.getByRole("term").filter({ hasText: /^Skills$/ }) }).getByRole("definition");
-    await expect(skills).toContainText(name === "implementer" ? "The implementer's own plan skill. See [REDACTED]" : "a risk rating. See [REDACTED]");
+    await expect(skills).toContainText(name === "implementer" ? "The implementer's own plan skill. See [REDACTED]" : "How to run the plan stage. See [REDACTED]");
     if (name === "implementer") await expect(skills).toContainText("Only the implementer has this skill. See [REDACTED]");
     expect(await page.content(), `${name} settings`).not.toContain(LEAKED_TOKEN);
 
@@ -115,8 +115,8 @@ test("the Definition endpoints serve every listed file redacted and no secret", 
 
   const factory = JSON.parse(await body(page, fileUrl("factory.yaml"))) as { content: string };
   expect(factory.content).toContain("npm test --token [REDACTED]");
-  const agent = JSON.parse(await body(page, fileUrl("agents/implementer/agent.md"))) as { content: string };
-  expect(agent.content).toContain("The deploy key is [REDACTED].");
+  const worker = JSON.parse(await body(page, fileUrl("workers/implementer/worker.md"))) as { content: string };
+  expect(worker.content).toContain("The deploy key is [REDACTED].");
 
   // The redaction patterns are the policy's own text: showing them is fine.
   const policy = JSON.parse(await body(page, fileUrl("policies/redaction.yaml"))) as { content: string };
@@ -131,8 +131,8 @@ test("the Definition file endpoint serves only files the definition lists, and n
     "../secrets/dashboard-session-secret",
     "../github-app/private-key.pem",
     "/etc/passwd",
-    "agents/../factory.yaml",
-    "agents",
+    "workers/../factory.yaml",
+    "workers",
     "",
     "policies/stray-link.yaml",
   ];
