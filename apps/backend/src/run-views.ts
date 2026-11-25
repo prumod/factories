@@ -411,6 +411,14 @@ export function redactAll(settings: Pick<RunViewSettings, "factories">): (text: 
 }
 
 /**
+ * The Stage a timeline state belongs to: a gate's wait (`gate:<id>`) is its gate Stage, so the gate's row carries the Stage's
+ * label and group and the controls that act on the Stage. Any other state is its own Stage ID.
+ */
+function stageIdOf(state: string): string {
+  return gateOfWait(state) ?? state;
+}
+
+/**
  * How a run's stored text is shown: redacted through its own factory's policy, with each step's role
  * named after its definition's Worker. A run of a factory this process no longer loads goes through
  * every policy, and its roles keep their names.
@@ -423,9 +431,9 @@ export function disclosureOf(settings: Pick<RunViewSettings, "factories">): (fac
     if (!factory) return unknown;
     return {
       redact: (text) => factory.redactor.text(text),
-      isStep: (state) => (factory.definition.blueprint ? isStepState({ blueprint: factory.definition.blueprint }, state) : looksLikeStepState(state)),
+      isStep: (state) => (factory.definition.blueprint ? isStepState({ blueprint: factory.definition.blueprint }, stageIdOf(state)) : looksLikeStepState(state)),
       stage: (state) => {
-        const stage = factory.definition.blueprint?.stages.get(state);
+        const stage = factory.definition.blueprint?.stages.get(stageIdOf(state));
         return stage ? { label: stage.label, group: stage.parent } : null;
       },
       workerName: (role) => {

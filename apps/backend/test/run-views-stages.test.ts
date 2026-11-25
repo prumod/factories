@@ -88,6 +88,32 @@ describe("the timeline's Stages", () => {
     expect(phases.at(-1)).toMatchObject({ state: "work.implement", label: "Write the change", group: "work" });
   });
 
+  test("a gate's row names its gate Stage: the label, and step true so Rewind, Rerun and Revert show on it", async () => {
+    const phases = await phasesOf(variant(), ["RECEIVED", "triage", "plan", "gate:approve-plan"]);
+
+    expect(phases.find((p) => p.state === "gate:approve-plan")).toMatchObject({
+      state: "gate:approve-plan",
+      label: "Plan approval",
+      group: null,
+      kind: "wait",
+      step: true,
+    });
+  });
+
+  test("a gate nested in a group keeps the group as its parent, so its row is badged with it", async () => {
+    const dir = variant((factory, d) => {
+      nested(factory, d);
+      const stages = factory.blueprint.stages as Array<Record<string, any>>;
+      const gate = stages.find((s) => s.id === "approve-plan")!;
+      stages.splice(stages.indexOf(gate), 1);
+      stages.find((s) => s.id === "work")!.stages.unshift(gate);
+    });
+
+    const phases = await phasesOf(dir, ["RECEIVED", "triage", "plan", "gate:work.approve-plan"]);
+
+    expect(phases.at(-1)).toMatchObject({ state: "gate:work.approve-plan", label: "Plan approval", group: "work", kind: "wait", step: true });
+  });
+
   test("waits, the core phases and a stopped run carry no Stage", async () => {
     const phases = await phasesOf(variant(nested), ["RECEIVED", "triage", "NEEDS_INFO", "work.implement", "OPEN_PR", "STOPPED"]);
 

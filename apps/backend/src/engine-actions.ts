@@ -216,7 +216,9 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     action: "rewind" | "rerun",
   ): Promise<{ run: Run; states: RunState[]; target: string }> {
     const run = await loadRun(runId);
-    if (!isStepState(ctx.cfg, step)) {
+    // The timeline names a gate's row by its wait (`gate:<id>`): that row is the gate's Stage.
+    const stage = gateOfWait(step) ?? step;
+    if (!isStepState(ctx.cfg, stage)) {
       throw new RunActionError("invalid", `cannot ${action} run ${runId} to ${step}: it is not a step`);
     }
     const done = run.state === "OPEN_PR" && !!run.pr?.done;
@@ -227,7 +229,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it changed state since you saw it; refresh and try again`);
     }
     // A gate is reached in its wait: the run's history holds the wait, and that is the state to go back to.
-    const target = ctx.cfg.blueprint ? stateOfTarget(ctx.cfg.blueprint, step) : step;
+    const target = ctx.cfg.blueprint ? stateOfTarget(ctx.cfg.blueprint, stage) : stage;
     const states = await db.states(runId);
     const reached = states.some((s) => s.state === target);
     if (!reached) {

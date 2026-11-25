@@ -618,6 +618,16 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     expect(o.agentCalls.map((c) => c.skill)).not.toContain("stage");
   });
 
+  dbTest("the timeline names a gate's row by its wait, and Rewind and Rerun accept that row's state", async () => {
+    const { db, eng, run } = await atGate(toGate);
+    const { run: rewound } = await eng.rewindRun(run.id, GATE, run.state_seq);
+    expect(rewound).toMatchObject({ state: "STOPPED", resume_state: GATE });
+    const { run: rerun } = await eng.rerunRun(run.id, GATE, rewound.state_seq);
+    expect(rerun).toMatchObject({ state: GATE, resume_state: null });
+    expect(rerun.waiting_since).not.toBeNull();
+    expect((await db.getRun(run.id))!.state).toBe(GATE);
+  });
+
   dbTest("rerun to a gate the run never reached is refused", async () => {
     const { db, eng, run } = await atGate(toGate);
     await eng.stopRun(run.id);
