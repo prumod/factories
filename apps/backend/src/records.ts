@@ -4,21 +4,20 @@ import { runPhase } from "./engine.js";
 import type { AttachmentKind, Grade } from "./schedule.js";
 
 type Instant = Date | string | null;
-type Json = unknown;
 
 // Rows keep the database column names (snake_case), as orchestrator/db.py returns them.
 export interface RunRow {
   id: string;
   factory: string;
   issue_ref: string;
-  ticket: Json;
+  ticket: unknown;
   factory_version: string;
   state: string;
-  plan: Json;
-  verdict: Json;
-  verdict_history: Array<Json> | null;
+  plan: unknown;
+  verdict: unknown;
+  verdict_history: Array<unknown> | null;
   fix_attempts: number;
-  pr: { url?: string | null; number?: number | null; branch?: string | null; head_sha?: string | null; merged_at?: string | null; ci?: Json; done?: boolean } | null;
+  pr: { url?: string | null; number?: number | null; branch?: string | null; head_sha?: string | null; merged_at?: string | null; ci?: unknown; done?: boolean } | null;
   created_at: Instant;
   updated_at: Instant;
 }
@@ -46,7 +45,7 @@ export interface RunStateRow {
 }
 
 export interface EffectRow {
-  value: Json;
+  value: unknown;
 }
 
 export interface AttachmentRow {
