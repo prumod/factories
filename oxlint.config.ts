@@ -84,6 +84,7 @@ export default defineConfig({
     'quality/no-conditional-empty-object-spread': 'off',
     // Kept off: 68 explicit dictionary, object and unknown annotations in 39 files; each fix changes a declared type, so callers in the other files must be rechecked one by one.
     'quality/no-known-value-widening': 'off',
+    // Kept off: the live-check hook in e2e/server.ts reads a class method off the prototype, and a typed read of it trips typescript/unbound-method.
     'quality/no-reflect-get': 'off',
     'quality/no-unknown-returns': 'off',
     'quality/no-unknown-type-aliases': 'off',
