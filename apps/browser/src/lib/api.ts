@@ -113,15 +113,15 @@ export const api = {
 /** The action's outcome, or the factory's refusal: 404 no such run, 409 wrong state, 400 a body it cannot take. */
 export type RunActionResponse = { ok: true; result: RunActionResult } | { ok: false; status: 400 | 404 | 409; error: string };
 
+/** The actions a Run Thread's controls send: the chat's approval set, and a blueprint gate's route button and reply. */
+export type RunThreadAction = RunAction | "route" | "reply";
+
 /**
  * Run an action with its body (answer: AnswerRunRequest, approve: ApproveRunRequest, request-changes: RequestChangesRunRequest, retry: RetryRunRequest);
  * throws on anything but its outcome or a refusal (no session, a server error).
  *
  * @param thread the Run Thread the action comes from; the backend then acts only on that thread's own run.
  */
-/** The actions a Run Thread's controls send: the chat's approval set, and a blueprint gate's route button and reply. */
-export type RunThreadAction = RunAction | "route" | "reply";
-
 export async function runAction(
   id: string,
   action: RunThreadAction,
