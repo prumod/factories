@@ -3,11 +3,14 @@
  * 3:1), and control edges, state fills, icons and focus rings 3:1. Translucent colours are blended over
  * what is really behind them. Inactive (disabled) components are exempt, as in WCAG.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
-import { measureFocus, measureStatic, type Finding } from "./contrast-page";
-import { seedFixture, signIn, signedInScreens, signedOutScreens, type Fixture } from "./screens";
+import { measureFocus, measureStatic } from './contrast-page';
+import type { Finding } from './contrast-page';
+import { seedFixture, signIn, signedInScreens, signedOutScreens } from './screens';
+import type { Fixture } from './screens';
 import { FACTORY_NAME, workerBaseUrl, workerDatabaseUrl, workerDataDir } from "./world";
 
 test.use({ timezoneId: "UTC", locale: "en-US" });

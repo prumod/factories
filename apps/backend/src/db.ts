@@ -7,7 +7,8 @@ import type { ChatHistoryItem } from "@factory/api";
 
 import type { AgentProvider, SchedulerSettings } from "./config.js";
 import { codepointCompare } from "./paths.js";
-import { attachmentKind, type AttachmentKind, type Grade, type Phase, type Schedule } from "./schedule.js";
+import { attachmentKind } from './schedule.js';
+import type { AttachmentKind, Grade, Phase, Schedule } from './schedule.js';
 import type { StakeCheck } from "./stakes.js";
 
 export const SCHEMA = `

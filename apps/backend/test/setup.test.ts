@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import * as config from "../src/config.js";
-import { main, missingPermissions, parseArgs, parseEnvFile, requiredImages, upsertEnv, UsageError, type ExecResult, type Host } from "../src/setup.js";
+import { main, missingPermissions, parseArgs, parseEnvFile, requiredImages, upsertEnv, UsageError } from '../src/setup.js';
+import type { ExecResult, Host } from '../src/setup.js';
 import { tmp } from "./fakes.js";
 import { DEF } from "./helpers.js";
 import { HttpFake, json } from "./httpfake.js";

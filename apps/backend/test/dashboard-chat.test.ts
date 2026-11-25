@@ -10,16 +10,19 @@ import { join } from "node:path";
 import { writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import { AbstractAgent, EventType, type BaseEvent, type RunAgentInput } from "@ag-ui/client";
+import { AbstractAgent, EventType } from '@ag-ui/client';
+import type { BaseEvent, RunAgentInput } from '@ag-ui/client';
 import type { ChatHistoryItem, RunActionResult } from "@factory/api";
 import { Observable } from "rxjs";
 
 import { load } from "../src/config.js";
 import { snapshotDefinition } from "../src/dashboard-definition.js";
 import type { ChatHistoryStore } from "../src/chat-store.js";
-import { serveDashboard, type DashboardSettings } from "../src/dashboard.js";
+import { serveDashboard } from '../src/dashboard.js';
+import type { DashboardSettings } from '../src/dashboard.js';
 import type { Run } from "../src/db.js";
-import { RunActionError, type RunActions } from "../src/engine.js";
+import { RunActionError } from '../src/engine.js';
+import type { RunActions } from '../src/engine.js';
 import { Redactor } from "../src/redact.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
 import { MemDb } from "./fakes.js";

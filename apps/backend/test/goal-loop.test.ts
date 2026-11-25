@@ -6,7 +6,8 @@ import { describe, expect, test } from "vitest";
 import type { Run } from "../src/db.js";
 import { doImplement, doVerify } from "../src/steps.js";
 import { remoteSha, sh } from "./fakes.js";
-import { CFG, implementResult, moveRun, PLAN_OK, stepFor, world, type World } from "./step-harness.js";
+import { CFG, implementResult, moveRun, PLAN_OK, stepFor, world } from './step-harness.js';
+import type { World } from './step-harness.js';
 
 describe("IMPLEMENT: the goal loop on a verification command", () => {
   /** An accepted TRIAGE whose verification is `command`. */

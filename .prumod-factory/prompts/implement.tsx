@@ -3,7 +3,8 @@
  * always, the rules of the run's enforced attachments, the paths it must not edit, the test command and the run's verification command, when
  * it has one. Also the prompt of each `--continue` round while that command still fails.
  */
-import { CommandOutput, EnforcedRules, FixAttempt, ProtectedPaths, TestCommand, type On } from "factory";
+import { CommandOutput, EnforcedRules, FixAttempt, ProtectedPaths, TestCommand } from 'factory';
+import type { On } from 'factory';
 
 export default (on: On) => {
   on("implement-prompt", ({ run, factory, agent, verification, enforced }) => (

@@ -6,7 +6,8 @@ import { describe, expect, test } from "vitest";
 import type { Run } from "../src/db.js";
 import { doImplement, doOpenPr, doVerify, prBody, Superseded, waitForChecks } from "../src/steps.js";
 import { remoteSha, sh, tmp } from "./fakes.js";
-import { CFG, expectNoGitHubToken, GH_TOKEN, moveRun, PLAN_OK, stepFor, world, type World } from "./step-harness.js";
+import { CFG, expectNoGitHubToken, GH_TOKEN, moveRun, PLAN_OK, stepFor, world } from './step-harness.js';
+import type { World } from './step-harness.js';
 
 describe("OPEN_PR", () => {
   async function verified(): Promise<World> {

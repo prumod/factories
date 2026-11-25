@@ -4,7 +4,8 @@
  * The suite owns the runs' state (seed.ts): where the engine would run PLAN again, the test moves the
  * run back to the gate itself; the engine's own round trip is tested in engine-db.test.ts.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";

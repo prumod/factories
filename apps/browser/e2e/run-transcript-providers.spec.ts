@@ -1,5 +1,6 @@
 /** The Transcript tab renders the events the backend read: another Agent provider's, and every session of a resumed step. */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";

@@ -11,7 +11,8 @@
  * It imports the core only as "factory" (src/factory.ts). The core compiles each file with
  * esbuild and runs it against its own modules. Every event needs exactly one handler.
  */
-import { buildSync, type BuildFailure } from "esbuild";
+import { buildSync } from 'esbuild';
+import type { BuildFailure } from 'esbuild';
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 

@@ -3,18 +3,13 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
-import {
-  buildBatches,
-  mergeBatchResults,
-  parseAgyOutput,
-  parseNumstat,
-  parseOcrRuleGroups,
-  type BatchRunResult,
-} from "../src/ocr-review.js";
+import { buildBatches, mergeBatchResults, parseAgyOutput, parseNumstat, parseOcrRuleGroups } from '../src/ocr-review.js';
+import type { BatchRunResult } from '../src/ocr-review.js';
 import type { CodeReviewConfig } from "../src/config.js";
 import { doImplement, doVerify } from "../src/steps.js";
 import { tmp } from "./fakes.js";
-import { implementResult, moveRun, PLAN_OK, stepFor, world, type World } from "./step-harness.js";
+import { implementResult, moveRun, PLAN_OK, stepFor, world } from './step-harness.js';
+import type { World } from './step-harness.js';
 
 const BASE_CFG: CodeReviewConfig = {
   enabled: true,

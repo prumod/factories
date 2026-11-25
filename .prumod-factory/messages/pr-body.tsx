@@ -1,5 +1,6 @@
 /** The pull request description: plan, verdict with its checks, stake lapses, evidence and the test output tail. */
-import { ChecksTable, Evidence, IssueRef, Lapses, Plan, RunRef, TestOutput, type On } from "factory";
+import { ChecksTable, Evidence, IssueRef, Lapses, Plan, RunRef, TestOutput } from 'factory';
+import type { On } from 'factory';
 
 export default (on: On) =>
   on("pr-body", ({ run, factory, evidenceBranch, evidenceNames, testOutput, lapses }) => {

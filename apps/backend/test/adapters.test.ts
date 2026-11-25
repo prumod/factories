@@ -1,17 +1,9 @@
-import { createServer, type IncomingMessage } from "node:http";
+import { createServer } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 import type { AddressInfo } from "node:net";
 import { describe, expect, test } from "vitest";
-import {
-  assignedWithLabel,
-  GitHub,
-  GitHubError,
-  GitHubIntake,
-  splitRef,
-  type GitHubApi,
-  type Params,
-  type RequestOptions,
-  type TimelineEvent,
-} from "../src/adapters/github.js";
+import { assignedWithLabel, GitHub, GitHubError, GitHubIntake, splitRef } from '../src/adapters/github.js';
+import type { GitHubApi, Params, RequestOptions, TimelineEvent } from '../src/adapters/github.js';
 import { marker, markerKey } from "../src/adapters/intake.js";
 import { NullNotifier, SlackNotifier } from "../src/adapters/notify.js";
 

@@ -4,7 +4,8 @@ import { FileDiff } from "@pierre/diffs/react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { CircleX } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { defaultRemarkPlugins, Streamdown, type Components } from "streamdown";
+import { defaultRemarkPlugins, Streamdown } from 'streamdown';
+import type { Components } from 'streamdown';
 
 import { Chevron } from "@/components/chevron";
 import { Code } from "@/components/code";

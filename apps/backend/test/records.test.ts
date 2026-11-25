@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { AGENT_STATES, TERMINAL, WAIT_STATES } from "../src/engine.js";
-import { build, type EffectRow, type RecordStore, type RunRow, type StepRow } from "../src/records.js";
+import { build } from '../src/records.js';
+import type { EffectRow, RecordStore, RunRow, StepRow } from '../src/records.js';
 
 const T = new Date("2026-01-02T03:04:05.000Z");
 

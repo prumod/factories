@@ -1,5 +1,6 @@
 /** The run page's agent sub-lanes, workspace lane and try panel (issue #24). */
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import { prUrl, REPO, Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";

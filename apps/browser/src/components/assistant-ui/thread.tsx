@@ -5,11 +5,14 @@
  * a composer docked at the bottom. The viewport follows the stream and stays put once the reader
  * scrolls up.
  */
-import { ActionBarPrimitive, AuiIf, ComposerPrimitive, ErrorPrimitive, MessagePrimitive, ThreadPrimitive, useAui, useAuiState, type AssistantState } from "@assistant-ui/react";
+import { ActionBarPrimitive, AuiIf, ComposerPrimitive, ErrorPrimitive, MessagePrimitive, ThreadPrimitive, useAui, useAuiState } from '@assistant-ui/react';
+import type { AssistantState } from '@assistant-ui/react';
 import { Button } from "@ui-sdk/react/button";
-import { ArrowDown, ArrowUp, Check, Copy, Factory, Inbox, OctagonAlert, Square, Zap, type LucideIcon } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Copy, Factory, Inbox, OctagonAlert, Square, Zap } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import type { RunMilestone } from "@factory/api";
-import { useContext, useMemo, useRef, useSyncExternalStore, type FC, type ReactNode } from "react";
+import { useContext, useMemo, useRef, useSyncExternalStore } from 'react';
+import type { FC, ReactNode } from 'react';
 
 import { KeptReply } from "@/components/assistant-ui/kept-reply";
 import { MarkdownText } from "@/components/assistant-ui/markdown-text";

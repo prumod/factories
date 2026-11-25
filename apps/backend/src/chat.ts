@@ -15,26 +15,33 @@
  * shows. Actions that change a run (answer, approve, retry) are not here: they are frontend
  * tools the chat declares, and run only after the operator approves them in the browser.
  */
-import { EventType, type AbstractAgent, type BaseEvent, type RunAgentInput } from "@ag-ui/client";
+import { EventType } from '@ag-ui/client';
+import type { AbstractAgent, BaseEvent, RunAgentInput } from '@ag-ui/client';
 import { ClaudeAgentAdapter } from "@ag-ui/claude-agent-sdk";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance, type Query } from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
+import type { McpSdkServerConfigWithInstance, Query } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentTry, RunDetail, RunSummary } from "@factory/api";
-import { ACTION_STATES, CHAT_AGENT, READ_TOOL_NAMES, READ_TOOL_PREFIX, READ_TOOL_SERVER, type ReadToolName, type RunAction } from "@factory/api/chat";
-import { concatMap, from, switchMap, type Observable } from "rxjs";
+import { ACTION_STATES, CHAT_AGENT, READ_TOOL_NAMES, READ_TOOL_PREFIX, READ_TOOL_SERVER } from '@factory/api/chat';
+import type { ReadToolName, RunAction } from '@factory/api/chat';
+import { concatMap, from, switchMap } from 'rxjs';
+import type { Observable } from 'rxjs';
 import { z } from "zod";
 
-import { chatHistory, sessionBindings, type ChatSessionBindings } from "./chat-store.js";
+import { chatHistory, sessionBindings } from './chat-store.js';
+import type { ChatSessionBindings } from './chat-store.js';
 import type { ChatServices } from "./chat-routes.js";
 import type { Config } from "./config.js";
 import type { TextRedactor } from "./ctx.js";
 import type { Db } from "./db.js";
 import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
-import { runThreadScopes, type RunThreadScope, type RunThreadScopes } from "./run-threads.js";
-import { redactAll, runViews, type RunViews, type RunViewSettings } from "./run-views.js";
+import { runThreadScopes } from './run-threads.js';
+import type { RunThreadScope, RunThreadScopes } from './run-threads.js';
+import { redactAll, runViews } from './run-views.js';
+import type { RunViews, RunViewSettings } from './run-views.js';
 
 const log = getLogger("factory.chat");
 

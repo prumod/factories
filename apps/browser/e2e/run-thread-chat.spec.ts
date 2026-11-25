@@ -3,7 +3,8 @@
  * open. The model is the E2E backend's scripted agent (apps/backend/test/e2e/fake-chat-agent.ts),
  * reading through the same run-scoped views as the real one.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";

@@ -8,20 +8,26 @@
  * in words the model reads, is the definition's chat prompt (config/prompts/chat.tsx): the tools
  * carry no description of their own, and the result is data, not sentences.
  */
-import { defineToolkit, type ToolCallMessagePartComponent, type ToolCallMessagePartProps } from "@assistant-ui/react";
+import { defineToolkit } from '@assistant-ui/react';
+import type { ToolCallMessagePartComponent, ToolCallMessagePartProps } from '@assistant-ui/react';
 import type { RunDetail, RunStateClass } from "@factory/api";
-import { ACTION_STATES, ACTION_TOOLS, type ActionToolArgs, type ActionToolName, type ActionToolResult } from "@factory/api/chat";
+import { ACTION_STATES, ACTION_TOOLS } from '@factory/api/chat';
+import type { ActionToolArgs, ActionToolName, ActionToolResult } from '@factory/api/chat';
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";
 import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
 import { Textarea } from "@ui-sdk/react/textarea";
-import { Ban, CircleCheck, ClipboardCheck, ClipboardPen, LoaderCircle, MessageSquareReply, OctagonX, RotateCcw, TriangleAlert, type LucideIcon } from "lucide-react";
-import { useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Ban, CircleCheck, ClipboardCheck, ClipboardPen, LoaderCircle, MessageSquareReply, OctagonX, RotateCcw, TriangleAlert } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { ReactNode } from 'react';
 
 import { RunStateBadge } from "@/components/run-state";
-import { api, NotFound, runAction, SignedOut, type RunActionResponse } from "@/lib/api";
-import { ChatTabsContext, keptCards, RunThreadContext, startDecision, type DecisionEnd } from "@/lib/chat";
+import { api, NotFound, runAction, SignedOut } from '@/lib/api';
+import type { RunActionResponse } from '@/lib/api';
+import { ChatTabsContext, keptCards, RunThreadContext, startDecision } from '@/lib/chat';
+import type { DecisionEnd } from '@/lib/chat';
 import { runPage } from "@/lib/paths";
 import { invalidateAfterRunAction } from "@/lib/run-action-cache";
 import { isRecord, parseToolResult } from "@/lib/tool-result";

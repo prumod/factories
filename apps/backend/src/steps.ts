@@ -7,10 +7,13 @@ import { basename, join } from "node:path";
 
 import { withOperatorComments } from "./adapters/intake.js";
 import type { StepCtx } from "./ctx.js";
-import { now, type Run, type StakeAttachment, type StakeGrade, type Step, type StepEnd } from "./db.js";
-import { GitError, PolicyError, type Workspace } from "./gitops.js";
+import { now } from './db.js';
+import type { Run, StakeAttachment, StakeGrade, Step, StepEnd } from './db.js';
+import { GitError, PolicyError } from './gitops.js';
+import type { Workspace } from './gitops.js';
 import { getLogger } from "./log.js";
-import { runOcrReview, type ShadowReviewResult } from "./ocr-review.js";
+import { runOcrReview } from './ocr-review.js';
+import type { ShadowReviewResult } from './ocr-review.js';
 import { SandboxError } from "./opensandbox.js";
 import { codepointCompare, isFile } from "./paths.js";
 import { redactJson } from "./redact.js";

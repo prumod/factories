@@ -6,10 +6,12 @@
  */
 import type { ToolCallMessagePartComponent, ToolCallMessagePartProps } from "@assistant-ui/react";
 import type { RunStateClass, RunSummary } from "@factory/api";
-import { READ_TOOL_PREFIX, type RunAction } from "@factory/api/chat";
+import { READ_TOOL_PREFIX } from '@factory/api/chat';
+import type { RunAction } from '@factory/api/chat';
 import { Link } from "@tanstack/react-router";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
-import { CircleAlert, FileSearch, ListFilter, LoaderCircle, SearchCheck, Wrench, type LucideIcon } from "lucide-react";
+import { CircleAlert, FileSearch, ListFilter, LoaderCircle, SearchCheck, Wrench } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from "react";
 
 import { Chevron } from "@/components/chevron";

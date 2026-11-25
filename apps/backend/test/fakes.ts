@@ -9,13 +9,15 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { GitHubError, type GitHubApi, type Params } from "../src/adapters/github.js";
+import { GitHubError } from '../src/adapters/github.js';
+import type { GitHubApi, Params } from '../src/adapters/github.js';
 import { markerKey } from "../src/adapters/intake.js";
 import type { AgentProvider, SchedulerSettings } from "../src/config.js";
 import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo } from "../src/ctx.js";
 import type { AccessRequestRow, AttachableStake, CodeHostConnection, ConnectionDraft, Db, DecideAccessOutcome, Effect, Registration, RevertPending, Run, RunFields, RunState, StakeAttachment, StakeGrade, StakeGradeEntry, StakeScheduleRow, Step, StepEnd, StepFields } from "../src/db.js";
 import { codepointCompare } from "../src/paths.js";
-import { attachmentKind, type Schedule } from "../src/schedule.js";
+import { attachmentKind } from '../src/schedule.js';
+import type { Schedule } from '../src/schedule.js';
 import { trackTmpDir } from "./tmp-dirs.js";
 
 type Dict = Record<string, any>;

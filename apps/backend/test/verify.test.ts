@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
 import { doImplement, doVerify } from "../src/steps.js";
-import { CFG, GH_TOKEN, implementResult, moveRun, PLAN_OK, stepFor, verifyResult, world, type World } from "./step-harness.js";
+import { CFG, GH_TOKEN, implementResult, moveRun, PLAN_OK, stepFor, verifyResult, world } from './step-harness.js';
+import type { World } from './step-harness.js';
 
 describe("VERIFY", () => {
   async function implemented(edit?: (repo: string) => void): Promise<World> {

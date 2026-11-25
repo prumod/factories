@@ -10,10 +10,12 @@ import { ACTION_STATES } from "@factory/api/chat";
 import pg from "pg";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { marker, type Ticket, type TicketComment } from "../src/adapters/intake.js";
+import { marker } from '../src/adapters/intake.js';
+import type { Ticket, TicketComment } from '../src/adapters/intake.js';
 import { load } from "../src/config.js";
 import type { EngineCtx, SandboxInfo, StepCtx, StepExecutor } from "../src/ctx.js";
-import { PgDb, SCHEMA, type RevertPending, type Run, type Step } from "../src/db.js";
+import { PgDb, SCHEMA } from '../src/db.js';
+import type { RevertPending, Run, Step } from '../src/db.js';
 import { Engine, PIPELINE, RunActionError, routeRunActions, TERMINAL } from "../src/engine.js";
 import { issueBranch } from "../src/gitops.js";
 import { createPushBroker, revertKey } from "../src/push-broker.js";

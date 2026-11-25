@@ -9,9 +9,11 @@ import { join, resolve, sep } from "node:path";
 
 import type { AgentLane, AgentTry, PhaseKind, RunDetail, RunMilestone, RunStakeAttachment, RunStateClass, RunSummary, RunThreadPrompt, TimelinePhase, TryResult, TryToolCalls, WorkspaceEvent } from "@factory/api";
 
-import { NoAgentError, type AgentProvider, type Config } from "./config.js";
+import { NoAgentError } from './config.js';
+import type { AgentProvider, Config } from './config.js';
 import type { Db, Effect, Run, RunState, StakeAttachment, Step } from "./db.js";
-import { PIPELINE, runPhase, STEP_STATES, TERMINAL, type RunPhase } from "./engine.js";
+import { PIPELINE, runPhase, STEP_STATES, TERMINAL } from './engine.js';
+import type { RunPhase } from './engine.js';
 import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
 import { redactStakeCheck } from "./stakes.js";

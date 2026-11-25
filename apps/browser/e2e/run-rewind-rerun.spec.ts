@@ -1,4 +1,5 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { Deployment } from "./deployment";

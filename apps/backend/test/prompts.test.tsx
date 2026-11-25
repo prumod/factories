@@ -1,6 +1,7 @@
 /** This repo's definition templates (messages/, prompts/) against golden Markdown. */
 import { describe, expect, it } from "vitest";
-import { load, type Agent, type Config } from "../src/config.js";
+import { load } from '../src/config.js';
+import type { Agent, Config } from '../src/config.js';
 import type { Run } from "../src/db.js";
 import { render } from "../src/template.js";
 import type { EventData, EventName } from "../src/templates.js";

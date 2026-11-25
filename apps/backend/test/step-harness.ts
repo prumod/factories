@@ -12,13 +12,16 @@ import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 
 import { GitHubIntake } from "../src/adapters/github.js";
 import { NullNotifier } from "../src/adapters/notify.js";
-import { load, type Config } from "../src/config.js";
+import { load } from '../src/config.js';
+import type { Config } from '../src/config.js';
 import type { Clock, StepCtx } from "../src/ctx.js";
 import { createPushBroker } from "../src/push-broker.js";
-import { PgDb, type Run, type Step } from "../src/db.js";
+import { PgDb } from '../src/db.js';
+import type { Run, Step } from '../src/db.js';
 import { issueBranch } from "../src/gitops.js";
 import { Redactor } from "../src/redact.js";
-import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, MemDb, tmp, walkFiles, writeIn, type AgentCall } from "./fakes.js";
+import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, MemDb, tmp, walkFiles, writeIn } from './fakes.js';
+import type { AgentCall } from './fakes.js';
 import { DEF, REDACTION } from "./helpers.js";
 
 export type Dict = Record<string, any>;

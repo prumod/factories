@@ -7,12 +7,14 @@ import { setSignedCookie } from "hono/cookie";
 import { expect, test, vi } from "vitest";
 import * as config from "../src/config.js";
 import { createDashboardApp } from "../src/dashboard.js";
-import { PgDb, type Run, type Step } from "../src/db.js";
+import { PgDb } from '../src/db.js';
+import type { Run, Step } from '../src/db.js';
 import { createPushBroker } from "../src/push-broker.js";
 import { build } from "../src/records.js";
 import { doGrade, doImplement, doOpenPr, execute } from "../src/steps.js";
 import { copyDefinition, read, tmpPath, write } from "./helpers.js";
-import { GH_TOKEN, implementResult, PLAN_OK, usePostgres, world, type Dict, type World } from "./step-harness.js";
+import { GH_TOKEN, implementResult, PLAN_OK, usePostgres, world } from './step-harness.js';
+import type { Dict, World } from './step-harness.js';
 
 // These tests run several IMPLEMENT steps, each with real git work.
 vi.setConfig({ testTimeout: 30_000 });

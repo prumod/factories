@@ -1,5 +1,6 @@
 /** GitHub REST client and the GitHub IntakeAdapter. */
-import { marker, markerKey, type IntakeAdapter, type Ticket } from "./intake.js";
+import { marker, markerKey } from './intake.js';
+import type { IntakeAdapter, Ticket } from './intake.js';
 
 import type { TokenSource } from "../github-app.js";
 

@@ -5,7 +5,8 @@
  */
 import type { CurrentUser, RegisteredRepository } from "@factory/api";
 import { Link } from "@tanstack/react-router";
-import { Blocks, Inbox, KeyRound, LogOut, SquarePen, Users, Zap, type LucideIcon } from "lucide-react";
+import { Blocks, Inbox, KeyRound, LogOut, SquarePen, Users, Zap } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from "@ui-sdk/react/avatar";
 import { Button } from "@ui-sdk/react/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";

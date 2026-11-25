@@ -5,7 +5,8 @@ import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { GitHub } from "../src/adapters/github.js";
-import { currentFetched, definitionFolder, DefinitionsError, fetchDefinitions, recordCurrent, watchDefinitions, type DefinitionSource } from "../src/definition-source.js";
+import { currentFetched, definitionFolder, DefinitionsError, fetchDefinitions, recordCurrent, watchDefinitions } from '../src/definition-source.js';
+import type { DefinitionSource } from '../src/definition-source.js';
 import { tmp, walkFiles } from "./fakes.js";
 import { DEF } from "./helpers.js";
 import { HttpFake, json } from "./httpfake.js";

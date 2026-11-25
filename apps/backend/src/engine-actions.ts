@@ -4,15 +4,19 @@
  * the owning Engine, and tears down any active sandbox or posts an idempotent record when required.
  */
 import { createHash } from "node:crypto";
-import { ACTION_STATES, type RunAction } from "@factory/api/chat";
+import { ACTION_STATES } from '@factory/api/chat';
+import type { RunAction } from '@factory/api/chat';
 
-import { operatorComment, type Ticket } from "./adapters/intake.js";
+import { operatorComment } from './adapters/intake.js';
+import type { Ticket } from './adapters/intake.js';
 import type { Ctx, EngineCtx } from "./ctx.js";
-import { now, type Run, type RunFields, type RunState } from "./db.js";
+import { now } from './db.js';
+import type { Run, RunFields, RunState } from './db.js';
 import { GitError, PolicyError } from "./gitops.js";
 import { getLogger } from "./log.js";
 import type { EventData } from "./templates.js";
-import { RESUMABLE_STATES, REWINDABLE_STATES, RunChangedError, STEP_STATES, STOPPABLE_STATES, type Engine } from "./engine.js";
+import { RESUMABLE_STATES, REWINDABLE_STATES, RunChangedError, STEP_STATES, STOPPABLE_STATES } from './engine.js';
+import type { Engine } from './engine.js';
 
 const log = getLogger("factory.engine");
 

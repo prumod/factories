@@ -5,10 +5,12 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { Ajv2020, type ErrorObject, type ValidateFunction } from "ajv/dist/2020.js";
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import type { ErrorObject, ValidateFunction } from 'ajv/dist/2020.js';
 import { YAMLParseError } from "yaml";
 
-import { FRONT_MATTER, loadYaml, type Dict, type SchedulerSettings } from "./config.js";
+import { FRONT_MATTER, loadYaml } from './config.js';
+import type { Dict, SchedulerSettings } from './config.js';
 import { codepointCompare, findCoreDir, isDir } from "./paths.js";
 import type { Phase, Schedule } from "./schedule.js";
 

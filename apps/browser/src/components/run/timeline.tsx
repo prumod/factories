@@ -12,11 +12,14 @@ import { scaleUtc } from "d3-scale";
 import { Button } from "@ui-sdk/react/button";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Check, CircleX, GitCommitHorizontal, GitPullRequest, Hourglass, RotateCcw, Rewind } from "lucide-react";
-import { createContext, Fragment, useContext, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useLayoutEffect, useRef, useState } from 'react';
+import type { HTMLAttributes, ReactNode } from 'react';
 
 import { Chevron } from "@/components/chevron";
-import { phaseLook, TRY_RESULTS, type PhaseLook } from "@/components/run/phases";
-import { useStepControls, type StepControls } from "@/components/run/run-controls";
+import { phaseLook, TRY_RESULTS } from '@/components/run/phases';
+import type { PhaseLook } from '@/components/run/phases';
+import { useStepControls } from '@/components/run/run-controls';
+import type { StepControls } from '@/components/run/run-controls';
 import { RUN_STATE_CLASSES } from "@/components/run-state";
 import { duration, startTime, subagentName } from "@/lib/format";
 import { cn } from "@/lib/utils";

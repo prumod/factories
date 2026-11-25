@@ -2,16 +2,19 @@
 import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import addFormatsModule, { type FormatsPlugin } from "ajv-formats";
+import addFormatsModule from 'ajv-formats';
+import type { FormatsPlugin } from 'ajv-formats';
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import * as config from "../src/config.js";
-import { load, type Config } from "../src/config.js";
+import { load } from '../src/config.js';
+import type { Config } from '../src/config.js';
 import type { CommandResult, CreateSandbox, RunOptions } from "../src/ctx.js";
 import { chatServices, FactoryChatAgent } from "../src/chat.js";
 import type { ChatServices } from "../src/chat-routes.js";
 import type { DashboardServices, DashboardSettings } from "../src/dashboard.js";
-import { cmdRunRecord, cmdSandboxExec, cmdServe, main, parseArgs, shellJoin, shellQuote, UsageError, type Io, type Services } from "../src/cli.js";
+import { cmdRunRecord, cmdSandboxExec, cmdServe, main, parseArgs, shellJoin, shellQuote, UsageError } from '../src/cli.js';
+import type { Io, Services } from '../src/cli.js';
 import { FakeGitHub, LocalSandboxes, MemDb, tmp } from "./fakes.js";
 import { ROOT, DEF, DEFINITIONS } from "./helpers.js";
 

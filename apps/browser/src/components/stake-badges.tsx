@@ -1,5 +1,6 @@
 import type { StakeAttachmentKind, StakeCitedLine, StakeGrade, StakeState } from "@factory/api";
-import { BookOpen, CheckCircle2, OctagonAlert, PauseCircle, RefreshCw, RotateCcw, type LucideIcon } from "lucide-react";
+import { BookOpen, CheckCircle2, OctagonAlert, PauseCircle, RefreshCw, RotateCcw } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 
 import { cn } from "@/lib/utils";
 

@@ -2,13 +2,16 @@ import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, test } from "vitest";
 import * as config from "../src/config.js";
-import { PgDb, type Run } from "../src/db.js";
+import { PgDb } from '../src/db.js';
+import type { Run } from '../src/db.js';
 import { build } from "../src/records.js";
 import { doImplement, doPlan, doTriage, doVerify, execute } from "../src/steps.js";
 import type { AgentCall } from "./fakes.js";
 import { copyDefinition, read, ROOT } from "./helpers.js";
-import { GH_TOKEN, moveRun, stepFor, type Dict } from "./step-harness.js";
-import { CRITERION_STAKE, DAY_MS, MINUTE_MS, NEW_STAKE, RULE, RUN_STAKE, STORES, type Staked, attachmentsOf, dbTest, deleteStake, dueAfter, editStakes, enforced, good, grade, gradedWithLapse, graderSays, graduate, implement, implemented, inMemory, inPostgres, lapseTimes, memorized, nextRun, onPostgres, openPr, recalled, renameStake, stakeOf, stakesApi, withStakes } from "./stakes-harness.js";
+import { GH_TOKEN, moveRun, stepFor } from './step-harness.js';
+import type { Dict } from './step-harness.js';
+import { CRITERION_STAKE, DAY_MS, MINUTE_MS, NEW_STAKE, RULE, RUN_STAKE, STORES, attachmentsOf, dbTest, deleteStake, dueAfter, editStakes, enforced, good, grade, gradedWithLapse, graderSays, graduate, implement, implemented, inMemory, inPostgres, lapseTimes, memorized, nextRun, onPostgres, openPr, recalled, renameStake, stakeOf, stakesApi, withStakes } from './stakes-harness.js';
+import type { Staked } from './stakes-harness.js';
 
 describe("stakes: loading", () => {
   test("a stake file loads, its file name without extension is its identity", () => {

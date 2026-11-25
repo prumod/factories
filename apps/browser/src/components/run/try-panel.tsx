@@ -2,7 +2,8 @@ import type { AgentLane, AgentTry, RunDetail } from "@factory/api";
 import { Button } from "@ui-sdk/react/button";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { X } from "lucide-react";
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense } from 'react';
+import type { ReactNode } from 'react';
 
 import { phaseLook, TRY_RESULTS } from "@/components/run/phases";
 import { RawLines } from "@/components/run/raw-lines";

@@ -13,17 +13,21 @@ import { describe, expect } from "vitest";
 
 import { GitHubIntake } from "../src/adapters/github.js";
 import { NullNotifier } from "../src/adapters/notify.js";
-import { load, type Config } from "../src/config.js";
+import { load } from '../src/config.js';
+import type { Config } from '../src/config.js';
 import type { Clock, EngineCtx, StepCtx } from "../src/ctx.js";
 import { createPushBroker } from "../src/push-broker.js";
-import { PgDb, type Run } from "../src/db.js";
+import { PgDb } from '../src/db.js';
+import type { Run } from '../src/db.js';
 import { Engine } from "../src/engine.js";
 import { issueBranch } from "../src/gitops.js";
 import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
-import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, remoteSha, sh, tmp, walkFiles, writeIn, type AgentCall } from "./fakes.js";
+import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, remoteSha, sh, tmp, walkFiles, writeIn } from './fakes.js';
+import type { AgentCall } from './fakes.js';
 import { DEF, REDACTION } from "./helpers.js";
-import { GH_TOKEN, OAUTH, usePostgres, type Dict } from "./step-harness.js";
+import { GH_TOKEN, OAUTH, usePostgres } from './step-harness.js';
+import type { Dict } from './step-harness.js';
 
 const { dbTest, freshDb, opened } = usePostgres("restart-takeover.test.ts");
 

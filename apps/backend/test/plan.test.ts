@@ -7,7 +7,8 @@ import { loadAll } from "../src/config.js";
 import type { Run } from "../src/db.js";
 import { doPlan } from "../src/steps.js";
 import { DEFINITIONS } from "./helpers.js";
-import { CFG, PLAN_OK, stepFor, world, type Dict } from "./step-harness.js";
+import { CFG, PLAN_OK, stepFor, world } from './step-harness.js';
+import type { Dict } from './step-harness.js';
 
 describe("PLAN", () => {
   test("gets the latest accepted TRIAGE outcome as deliverable.json", async () => {

@@ -17,7 +17,8 @@ import { appendFileSync, cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { EventType, type CustomEvent } from "@ag-ui/client";
+import { EventType } from '@ag-ui/client';
+import type { CustomEvent } from '@ag-ui/client';
 import { CHAT_AGENT } from "@factory/api/chat";
 import { request } from "@octokit/request";
 import pg from "pg";
@@ -27,12 +28,14 @@ import { GitHub } from "../../src/adapters/github.js";
 import { serve } from "../../src/api.js";
 import { chatServices, FactoryChatAgent } from "../../src/chat.js";
 import { chatHistory } from "../../src/chat-store.js";
-import { cmdServe, type Services } from "../../src/cli.js";
+import { cmdServe } from '../../src/cli.js';
+import type { Services } from '../../src/cli.js';
 import { load, loadFolders } from "../../src/config.js";
 import type { Config } from "../../src/config.js";
 import { dashboardFromDeployment, serveDashboard } from "../../src/dashboard.js";
 import { PgDb } from "../../src/db.js";
-import { gitHubAppFromDir, type TokenSource } from "../../src/github-app.js";
+import { gitHubAppFromDir } from '../../src/github-app.js';
+import type { TokenSource } from '../../src/github-app.js';
 import { repoRoot } from "../../src/paths.js";
 import { runThreadScopes } from "../../src/run-threads.js";
 import { redactAll, runViews } from "../../src/run-views.js";

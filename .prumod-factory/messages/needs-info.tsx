@@ -1,5 +1,6 @@
 /** Issue comment: TRIAGE needs answers before it can start. */
-import { Questions, type On } from "factory";
+import { Questions } from 'factory';
+import type { On } from 'factory';
 
 export default (on: On) =>
   on("needs-info", ({ run, questions }) => (

@@ -8,7 +8,8 @@ import type { RunThreadDetail, RunThreadLookup, RunThreadSummary } from "@factor
 
 import type { Config } from "./config.js";
 import type { Db, RunThread } from "./db.js";
-import { disclosureOf, runMilestones, runPrompt, summary, type RunViews, type RunViewSettings } from "./run-views.js";
+import { disclosureOf, runMilestones, runPrompt, summary } from './run-views.js';
+import type { RunViews, RunViewSettings } from './run-views.js';
 
 export interface RunThreads {
   /** The factory's threads, newest first. */

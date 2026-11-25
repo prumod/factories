@@ -2,7 +2,8 @@
  * Code holds no organization or person data (scripts/check-core.sh), proven on a scratch copy.
  * Ports tests/test_core_split.py 1:1, on the TypeScript core (apps/backend/src/).
  */
-import { execFileSync, spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { execFileSync, spawnSync } from 'node:child_process';
+import type { SpawnSyncReturns } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, test } from "vitest";

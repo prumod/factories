@@ -1,5 +1,6 @@
 /** A try's transcript: the try panel's Transcript and Raw tabs, and the timeline's tool ticks and subagent lanes (issue #25). */
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";

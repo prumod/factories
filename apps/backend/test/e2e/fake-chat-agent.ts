@@ -20,10 +20,12 @@
  * After action tools' results it reports each one. An action tool the browser did not offer
  * (input.tools) fails the reply.
  */
-import { AbstractAgent, EventType, type BaseEvent, type Message, type RunAgentInput } from "@ag-ui/client";
+import { AbstractAgent, EventType } from '@ag-ui/client';
+import type { BaseEvent, Message, RunAgentInput } from '@ag-ui/client';
 import { randomUUID } from "node:crypto";
 import type { RunSummary } from "@factory/api";
-import { ACTION_TOOLS, READ_TOOL_PREFIX, type ActionToolArgs, type ActionToolName, type ActionToolResult, type ReadToolName } from "@factory/api/chat";
+import { ACTION_TOOLS, READ_TOOL_PREFIX } from '@factory/api/chat';
+import type { ActionToolArgs, ActionToolName, ActionToolResult, ReadToolName } from '@factory/api/chat';
 import { Observable } from "rxjs";
 
 import { listRuns } from "../../src/chat.js";

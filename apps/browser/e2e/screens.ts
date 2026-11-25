@@ -2,9 +2,11 @@
  * Every built screen of the dashboard, reachable the way a person reaches it. The contrast spec
  * measures each one; a screenshot run can walk the same list.
  */
-import { expect, type Browser, type Page } from "@playwright/test";
+import { expect } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
 
-import { prUrl, type Seed } from "../../backend/dist/test/e2e/seed.js";
+import { prUrl } from '../../backend/dist/test/e2e/seed.js';
+import type { Seed } from '../../backend/dist/test/e2e/seed.js';
 import { signInOnGitHub } from "./sign-in-helper";
 import { Transcript } from "./transcripts";
 import { ALLOWED, OTHER, workerBaseUrl } from "./world";

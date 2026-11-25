@@ -10,11 +10,14 @@
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Ajv2020, type ErrorObject, type ValidateFunction } from "ajv/dist/2020.js";
-import addFormatsModule, { type FormatsPlugin } from "ajv-formats";
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import type { ErrorObject, ValidateFunction } from 'ajv/dist/2020.js';
+import addFormatsModule from 'ajv-formats';
+import type { FormatsPlugin } from 'ajv-formats';
 import { YAMLParseError } from "yaml";
 
-import { FRONT_MATTER, loadYaml, type Dict } from "./config.js";
+import { FRONT_MATTER, loadYaml } from './config.js';
+import type { Dict } from './config.js';
 import { findCoreDir, globStar, isDir, isFile } from "./paths.js";
 import { readStakes, STAKE_SCHEMA } from "./stakes.js";
 import { loadHandlers, TEMPLATE_DIRS } from "./templates.js";

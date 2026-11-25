@@ -17,8 +17,10 @@ import { parse as parseYaml } from "yaml";
 import type { Run } from "./db.js";
 import { codepointCompare, defaultDefinitionsDir, findCoreDir, globStar, isDir, isFile, repoRoot } from "./paths.js";
 import { render } from "./template.js";
-import { loadStakes, type Stake } from "./stakes.js";
-import { loadHandlers, type EventData, type EventName, type Handler, type RunEvent } from "./templates.js";
+import { loadStakes } from './stakes.js';
+import type { Stake } from './stakes.js';
+import { loadHandlers } from './templates.js';
+import type { EventData, EventName, Handler, RunEvent } from './templates.js';
 
 /** A folder of a GitHub repo at one commit: where a fetched definition came from. `path` is the folder in the repo, "" for the root. */
 export interface GitHubFolder {

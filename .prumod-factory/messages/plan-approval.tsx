@@ -1,5 +1,6 @@
 /** Issue comment: a plan whose risk needs a person's approval. */
-import { Plan, type On } from "factory";
+import { Plan } from 'factory';
+import type { On } from 'factory';
 
 export default (on: On) =>
   on("plan-approval", ({ run }) => {

@@ -1,7 +1,8 @@
 import type { DefinitionFile, DefinitionKind } from "@factory/api";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Tree, TreeGroup, TreeItem, TreeItemIndicator, TreeItemLabel, type TreeItemData } from "@ui-sdk/react/tree";
+import { Tree, TreeGroup, TreeItem, TreeItemIndicator, TreeItemLabel } from '@ui-sdk/react/tree';
+import type { TreeItemData } from '@ui-sdk/react/tree';
 import { ChevronRight, File, Folder } from "lucide-react";
 
 import { Code } from "@/components/code";

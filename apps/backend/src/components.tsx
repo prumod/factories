@@ -2,7 +2,8 @@
 
 import { stringify } from "yaml";
 import { SANDBOX_HOME } from "./opensandbox.js";
-import { setFrontmatter, type Node } from "./template.js";
+import { setFrontmatter } from './template.js';
+import type { Node } from './template.js';
 
 const flat = (children: Node): string =>
   [children]

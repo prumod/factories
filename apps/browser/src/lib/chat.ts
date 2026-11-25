@@ -6,7 +6,8 @@
 import { HttpAgent } from "@ag-ui/client";
 import type { ThreadHistoryAdapter, ThreadMessage, ToolCallMessagePart } from "@assistant-ui/react";
 import type { ChatHistory, ChatHistoryItem, RunMilestone } from "@factory/api";
-import { ACTION_TOOLS, CHAT_AGENT, RUN_THREAD_FACTORY_HEADER, type ActionToolResult } from "@factory/api/chat";
+import { ACTION_TOOLS, CHAT_AGENT, RUN_THREAD_FACTORY_HEADER } from '@factory/api/chat';
+import type { ActionToolResult } from '@factory/api/chat';
 import { createContext } from "react";
 
 import { DASHBOARD_API, SignedOut } from "@/lib/api";

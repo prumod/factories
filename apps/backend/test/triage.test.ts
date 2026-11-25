@@ -7,7 +7,8 @@ import * as claude from "../src/claude.js";
 import { SANDBOX_HOME } from "../src/opensandbox.js";
 import { doTriage } from "../src/steps.js";
 import { writeIn } from "./fakes.js";
-import { CFG, expectNoGitHubToken, GH_TOKEN, OAUTH, stepFor, TRIAGE_OK, world, type World } from "./step-harness.js";
+import { CFG, expectNoGitHubToken, GH_TOKEN, OAUTH, stepFor, TRIAGE_OK, world } from './step-harness.js';
+import type { World } from './step-harness.js';
 
 describe("TRIAGE", () => {
   let w: World;

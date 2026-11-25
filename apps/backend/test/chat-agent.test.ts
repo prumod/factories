@@ -20,13 +20,17 @@ import { lastValueFrom, toArray } from "rxjs";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { ChatHistoryItem, CurrentUser } from "@factory/api";
-import { chatAgent, chatDefinition, chatFromDeployment, chatServices, READ_TOOL_CALL_NAMES, type ChatAgentSettings } from "../src/chat.js";
-import { chatRoutes, type ChatAccess, type ChatServices } from "../src/chat-routes.js";
-import { sessionBindings, type ChatHistoryStore, type ChatSessionBindings } from "../src/chat-store.js";
+import { chatAgent, chatDefinition, chatFromDeployment, chatServices, READ_TOOL_CALL_NAMES } from '../src/chat.js';
+import type { ChatAgentSettings } from '../src/chat.js';
+import { chatRoutes } from '../src/chat-routes.js';
+import type { ChatAccess, ChatServices } from '../src/chat-routes.js';
+import { sessionBindings } from '../src/chat-store.js';
+import type { ChatHistoryStore, ChatSessionBindings } from '../src/chat-store.js';
 import { viewsOfRun } from "../src/run-threads.js";
 import type { RunViews } from "../src/run-views.js";
 import { load, loadAll } from "../src/config.js";
-import { PgDb, type Db } from "../src/db.js";
+import { PgDb } from '../src/db.js';
+import type { Db } from '../src/db.js';
 import { copyDefinition, edit, tmpPath, DEFINITIONS } from "./helpers.js";
 
 type Options = Record<string, any>;

@@ -21,13 +21,15 @@ import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { HttpBindings } from "@hono/node-server";
 import { createAppAuth } from "@octokit/auth-app";
-import { Hono, type Context } from "hono";
+import { Hono } from 'hono';
+import type { Context } from 'hono';
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 import { listen } from "./api.js";
 import * as config from "./config.js";
 import type { Config } from "./config.js";
-import { appCredentialsFromDir, type AppCredentials } from "./github-app.js";
+import { appCredentialsFromDir } from './github-app.js';
+import type { AppCredentials } from './github-app.js';
 import { repoRoot } from "./paths.js";
 
 export const USAGE = `usage: setup <command>

@@ -7,7 +7,8 @@
  *
  * Run it with `bun run e2e:live` (playwright.live.config.ts); every test is one conversation.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "../e2e/sign-in-helper";

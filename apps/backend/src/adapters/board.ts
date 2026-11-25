@@ -5,10 +5,12 @@
  * - BoardThreadSync (ThreadSyncAdapter)
  */
 import { createHash } from "node:crypto";
-import { board, type Board, type MessageView } from "@vercel/board";
+import { board } from '@vercel/board';
+import type { Board, MessageView } from '@vercel/board';
 
 import type { Run } from "../db.js";
-import { marker, markerKey, type IntakeAdapter, type Ticket, type TicketComment } from "./intake.js";
+import { marker, markerKey } from './intake.js';
+import type { IntakeAdapter, Ticket, TicketComment } from './intake.js';
 import type { Notifier } from "./notify.js";
 import type { ThreadReply, ThreadSyncAdapter } from "./thread-sync.js";
 

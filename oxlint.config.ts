@@ -51,7 +51,6 @@ export default defineConfig({
     'no-unused-vars': 'off',
     'no-useless-assignment': 'off',
     'preserve-caught-error': 'off',
-    'import/consistent-type-specifier-style': 'off',
     'import/no-namespace': 'off',
     'typescript/consistent-type-imports': 'off',
     'typescript/no-explicit-any': 'off',

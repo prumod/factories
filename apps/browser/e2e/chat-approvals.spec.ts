@@ -2,7 +2,8 @@
  * The chat's approval cards: deciding an action call, and keeping the reply that holds it in the
  * chat's history. The chat's model is the E2E backend's scripted agent (apps/backend/test/e2e/fake-chat-agent.ts).
  */
-import { expect, test, type Page, type Request } from "@playwright/test";
+import { expect, test } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";

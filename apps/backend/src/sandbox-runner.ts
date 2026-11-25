@@ -7,11 +7,13 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { Ajv2020, type ErrorObject, type ValidateFunction } from "ajv/dist/2020.js";
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import type { ErrorObject, ValidateFunction } from 'ajv/dist/2020.js';
 
 import * as agy from "./agy.js";
 import * as claude from "./claude.js";
-import { DATA_DIR, STATE_AGENT, type Agent, type SandboxSpec } from "./config.js";
+import { DATA_DIR, STATE_AGENT } from './config.js';
+import type { Agent, SandboxSpec } from './config.js';
 import type { Clock, CommandResult, ProviderCredentials, StepCtx } from "./ctx.js";
 import type { Run, Step } from "./db.js";
 import type { Workspace } from "./gitops.js";

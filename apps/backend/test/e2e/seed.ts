@@ -6,8 +6,10 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { STATE_AGENT, type AgentProvider } from "../../src/config.js";
-import { j, PgDb, type AccessRequestRow, type CitedLine, type CodeHostConnection, type ConnectionDraft, type Registration } from "../../src/db.js";
+import { STATE_AGENT } from '../../src/config.js';
+import type { AgentProvider } from '../../src/config.js';
+import { j, PgDb } from '../../src/db.js';
+import type { AccessRequestRow, CitedLine, CodeHostConnection, ConnectionDraft, Registration } from '../../src/db.js';
 import type { AttachmentKind, Grade, Phase } from "../../src/schedule.js";
 import type { StakeCheck } from "../../src/stakes.js";
 import { recordPullRequest, recordPush } from "../../src/push-broker.js";

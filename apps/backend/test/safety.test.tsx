@@ -3,10 +3,12 @@
  * no leaked JavaScript values, no loose HTML tags, no broken spacing.
  */
 import { describe, expect, it } from "vitest";
-import { load, type Agent, type Config } from "../src/config.js";
+import { load } from '../src/config.js';
+import type { Agent, Config } from '../src/config.js';
 import type { Run } from "../src/db.js";
 import { render } from "../src/template.js";
-import { EVENTS, type EventData, type EventName } from "../src/templates.js";
+import { EVENTS } from '../src/templates.js';
+import type { EventData, EventName } from '../src/templates.js';
 import { runWith } from "./fixtures.js";
 import { DEF } from "./helpers.js";
 
