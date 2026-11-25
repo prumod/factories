@@ -372,8 +372,8 @@ export class Engine<C extends Ctx = Ctx> {
       await this.checkGate(run, gate, t);
       return;
     }
-    const since = run.waiting_since ? run.waiting_since.toISOString() : "";
-    const human = t.comments.filter((c) => !c.from_factory && !c.from_bot && c.created_at > since.slice(0, 19));
+    const since = run.waiting_since?.getTime() ?? -Infinity;
+    const human = t.comments.filter((c) => !c.from_factory && !c.from_bot && Date.parse(c.created_at) > since);
     if (run.state === "NEEDS_INFO" && human.length > 0) {
       await this.resumeTriage(run, t, "the author answered");
       return;
@@ -403,8 +403,8 @@ export class Engine<C extends Ctx = Ctx> {
    * (never a bot), or a reply synced to the Board, resumes it. Comments from before the gate opened are not replies to it.
    */
   private async checkGate(run: Run, gate: string, t: Ticket): Promise<void> {
-    const since = run.waiting_since ? run.waiting_since.toISOString().slice(0, 19) : "";
-    const human = t.comments.filter((c) => !c.from_factory && !c.from_bot && GATE_REPLY_ASSOCIATIONS.includes(c.author_association ?? "") && c.created_at > since);
+    const since = run.waiting_since?.getTime() ?? -Infinity;
+    const human = t.comments.filter((c) => !c.from_factory && !c.from_bot && GATE_REPLY_ASSOCIATIONS.includes(c.author_association ?? "") && Date.parse(c.created_at) > since);
     if (human.length > 0) {
       await this.resumeGate(run, gate, human.map((c) => c.body).join("\n\n"), t);
       return;

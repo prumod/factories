@@ -427,6 +427,15 @@ describe("waiting", () => {
     expect(calls.moves).toEqual([]);
   });
 
+  test("a comment of waiting_since's own second, made before it, is not a reply: GitHub stamps whole seconds", async () => {
+    const asks = waitingEngine(ticket([{ created_at: "2026-03-04T05:06:07Z", body: "here" }]));
+    await asks.eng.checkWaiting(runRow({ state: "NEEDS_INFO", waiting_since: since }));
+    expect(asks.calls.moves).toEqual([]);
+    const gate = waitingEngine(ticket([{ created_at: "2026-03-04T05:06:07Z", body: "approved", author_association: "OWNER" }]));
+    await gate.eng.checkWaiting(runRow({ state: "gate:approve-plan", waiting_since: since }));
+    expect(gate.calls.moves).toEqual([]);
+  });
+
   test("a bot account's comment is not the author's answer: NEEDS_INFO resumes only on a person's comment", async () => {
     const bot = waitingEngine(ticket([{ created_at: "2026-03-04T05:07:00Z", body: "CI passed", from_bot: true }]));
     await bot.eng.checkWaiting(runRow({ state: "NEEDS_INFO", waiting_since: since }));
