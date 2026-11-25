@@ -2,7 +2,8 @@
  * Five-field cron expressions (minute, hour, day of month, month, day of week) for `schedule` triggers: the problems of
  * an expression, and its firings in a grace window. A field is `*`, a number, a range (`1-5`), a step (`10-50/20`, or a star with a step) or a
  * comma-separated list of those. Day of week 0 and 7 are both Sunday. As in cron, a day of month and a day of week that
- * are both restricted fire on either.
+ * are both restricted fire on either. A fixed time that a spring-forward skips (the local time the clocks jump over) does not
+ * fire on that day: `firingsInGrace` never moves it to the first minute after the gap.
  */
 
 const FIELDS: ReadonlyArray<readonly [name: string, lo: number, hi: number]> = [
@@ -99,7 +100,8 @@ function repeatsEarlier(t: number, timezone: string): boolean {
  * Every minute in the `graceS` seconds up to `now` (inclusive) that `expr` fires in `timezone`, oldest first. The grace
  * window bounds how late a firing is still due: a firing missed for longer is dropped, not replayed.
  * A fixed hour (an hour field other than `*`) fires once per wall-clock time: where a fall-back repeats the time, only
- * its first occurrence fires.
+ * its first occurrence fires. A fixed hour whose time a spring-forward skips does not fire that day: the clock never shows
+ * that time, so no minute matches it (`30 1 * * *` in Europe/Lisbon has no firing on the day the clocks jump from 01:00 to 02:00).
  * Throws when `expr` is not valid or `timezone` is unknown.
  */
 export function firingsInGrace(expr: string, timezone: string, now: Date, graceS: number): Date[] {

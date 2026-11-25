@@ -58,6 +58,16 @@ describe("a fall-back repeats a local time: a fixed hour fires once, at its firs
   });
 });
 
+describe("a spring-forward skips a local time: a fixed hour does not fire on that day", () => {
+  // Lisbon's clocks go forward at 01:00Z on 2026-03-29: local 01:00 becomes 02:00, so 01:30 does not happen that day.
+  test("30 1 * * * fires on the days either side of the skip, and not on the skipped day", () => {
+    expect(firingsInGrace("30 1 * * *", "Europe/Lisbon", at("2026-03-30T12:00:00Z"), 3 * 24 * 3600)).toEqual([
+      at("2026-03-28T01:30:00Z"),
+      at("2026-03-30T00:30:00Z"),
+    ]);
+  });
+});
+
 describe("latestFiring: the newest firing inside the grace window", () => {
   test("a daily cron fires at its minute and is still due until the grace window ends", () => {
     expect(latestFiring("0 9 * * *", "UTC", at("2026-11-25T09:00:30Z"), GRACE)).toEqual(at("2026-11-25T09:00:00Z"));
