@@ -45,10 +45,10 @@ beforeAll(() => {
   CFG = load(DEF);
 });
 
-export function fakeClock(): Clock & { slept: number[]; t: number } {
+export function fakeClock(): Clock & { slept: Array<number>; t: number } {
   const c = {
     t: 1_000_000,
-    slept: [] as number[],
+    slept: [] as Array<number>,
     now: () => c.t,
     sleep: async (ms: number) => {
       c.slept.push(ms);
@@ -95,7 +95,7 @@ export interface World {
   base: string;
   run: Run;
   branch: string;
-  agentCalls: AgentCall[];
+  agentCalls: Array<AgentCall>;
   results: Record<string, (call: AgentCall) => Dict>;
 }
 
@@ -111,7 +111,7 @@ export async function world(state = "TRIAGE", runOver: Partial<Run> = {}): Promi
   const mem = new MemDb();
   const ticket = await intake.get(`${repo}#7`);
   const run = mem.addRun({ id: "run-1", ticket, state, automation: trig.name, ...runOver });
-  const agentCalls: AgentCall[] = [];
+  const agentCalls: Array<AgentCall> = [];
   const results: Record<string, (call: AgentCall) => Dict> = {
     triage: () => TRIAGE_OK,
     plan: () => PLAN_OK,
@@ -179,7 +179,7 @@ export function expectNoGitHubToken(w: World): void {
 export interface Postgres {
   dbTest: typeof test.skip;
   freshDb: () => Promise<{ db: PgDb; url: string }>;
-  opened: PgDb[];
+  opened: Array<PgDb>;
 }
 
 /**
@@ -194,8 +194,8 @@ export function usePostgres(file: string): Postgres {
   }
   const dbTest: typeof test.skip = ADMIN_URL ? test : test.skip;
 
-  const opened: PgDb[] = [];
-  const created: string[] = [];
+  const opened: Array<PgDb> = [];
+  const created: Array<string> = [];
 
   async function freshDb(): Promise<{ db: PgDb; url: string }> {
     const name = `factory_fr_${randomBytes(6).toString("hex")}`;

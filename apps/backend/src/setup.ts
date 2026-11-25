@@ -50,7 +50,7 @@ export type SetupCommand =
 export class UsageError extends Error {}
 
 /** Flags `--name value`, `--name=value` and bare `--name`; anything else is an error. */
-function flags(rest: readonly string[], valued: readonly string[], bare: readonly string[]): Map<string, string> {
+function flags(rest: ReadonlyArray<string>, valued: ReadonlyArray<string>, bare: ReadonlyArray<string>): Map<string, string> {
   const out = new Map<string, string>();
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!;
@@ -65,7 +65,7 @@ function flags(rest: readonly string[], valued: readonly string[], bare: readonl
   return out;
 }
 
-export function parseArgs(argv: readonly string[]): SetupCommand {
+export function parseArgs(argv: ReadonlyArray<string>): SetupCommand {
   const [cmd, ...rest] = argv;
   switch (cmd) {
     case undefined:
@@ -117,7 +117,7 @@ export const REQUIRED_PERMISSIONS: Readonly<Record<string, "read" | "write">> = 
 const LEVEL: Record<string, number> = { read: 1, write: 2, admin: 3 };
 
 /** The required permissions that `granted` lacks or holds at a lower level, as "name: level". */
-export function missingPermissions(granted: Readonly<Record<string, string>>): string[] {
+export function missingPermissions(granted: Readonly<Record<string, string>>): Array<string> {
   return Object.entries(REQUIRED_PERMISSIONS)
     .filter(([name, need]) => (LEVEL[granted[name] ?? ""] ?? 0) < LEVEL[need]!)
     .map(([name, need]) => `${name}: ${need}`);
@@ -133,8 +133,8 @@ export interface Host {
   /** Absolute path of the core checkout (deploy/ lives in it). */
   root: string;
   /** Every factory definition (config.loadAll). */
-  cfgs(): Config[];
-  exec(cmd: string, args: readonly string[]): Promise<ExecResult>;
+  cfgs(): Array<Config>;
+  exec(cmd: string, args: ReadonlyArray<string>): Promise<ExecResult>;
   fetch: typeof fetch;
   out(text: string): void;
   err(text: string): void;
@@ -209,7 +209,7 @@ async function appJwt(appId: string, privateKey: string): Promise<string> {
 
 export interface AppCheck {
   permissions: Record<string, string>;
-  repositories: string[];
+  repositories: Array<string>;
 }
 
 /** Use the credentials as the factory does: mint an installation token, then list what it reaches. */
@@ -241,7 +241,7 @@ interface Check {
   fix?: string;
 }
 
-function versionAtLeast(v: string, min: readonly number[]): boolean {
+function versionAtLeast(v: string, min: ReadonlyArray<number>): boolean {
   const parts = v.replace(/^v/, "").split(".").map((x) => Number.parseInt(x, 10) || 0);
   for (let i = 0; i < min.length; i++) {
     if ((parts[i] ?? 0) !== min[i]) return (parts[i] ?? 0) > min[i]!;
@@ -250,19 +250,19 @@ function versionAtLeast(v: string, min: readonly number[]): boolean {
 }
 
 /** Container images the stack needs: every factory's default runner's, and the ones deploy/opensandbox.toml names. */
-export function requiredImages(h: Host): string[] {
+export function requiredImages(h: Host): Array<string> {
   const images = h.cfgs().map((cfg) => cfg.runner(cfg.defaultRunner).image);
   const toml = existsSync(paths(h).sandboxToml) ? readFileSync(paths(h).sandboxToml, "utf-8") : "";
   for (const m of toml.matchAll(/^\s*(?:execd_)?image\s*=\s*"([^"]+)"/gm)) images.push(m[1]!);
   return [...new Set(images)];
 }
 
-function routingLabels(cfg: Config): string[] {
-  return [...new Set(cfg.issueTriggers().flatMap((t) => t.filter.labels as string[]))];
+function routingLabels(cfg: Config): Array<string> {
+  return [...new Set(cfg.issueTriggers().flatMap((t) => t.filter.labels as Array<string>))];
 }
 
 /** Every factory's target repository, once each. */
-function targetRepos(h: Host): string[] {
+function targetRepos(h: Host): Array<string> {
   return [...new Set(h.cfgs().map((cfg) => cfg.targetRepo))];
 }
 
@@ -273,8 +273,8 @@ function appOwner(h: Host): string {
   return owners[0]!;
 }
 
-export async function runChecks(h: Host): Promise<Check[]> {
-  const out: Check[] = [];
+export async function runChecks(h: Host): Promise<Array<Check>> {
+  const out: Array<Check> = [];
   const add = (name: string, ok: boolean, detail: string, fix?: string) => out.push({ name, ok, detail, ...(fix && { fix }) });
   const repos = targetRepos(h);
   const p = paths(h);
@@ -335,7 +335,7 @@ export async function runChecks(h: Host): Promise<Check[]> {
     const repo = cfg.targetRepo;
     const labels = routingLabels(cfg);
     const found = await h.exec("gh", ["label", "list", "-R", repo, "--json", "name", "--limit", "200"]);
-    const have = found.code === 0 ? (JSON.parse(found.stdout || "[]") as { name: string }[]).map((l) => l.name) : [];
+    const have = found.code === 0 ? (JSON.parse(found.stdout || "[]") as Array<{ name: string }>).map((l) => l.name) : [];
     const lacking = labels.filter((l) => !have.includes(l));
     add(`Routing label on ${repo}`, found.code === 0 && lacking.length === 0, found.code === 0 ? labels.join(", ") : "cannot list labels", "scripts/setup.sh prepare");
   }
@@ -370,8 +370,8 @@ const SECRETS_VOLUME = "factory_secrets";
  * The dashboard's settings (dashboard.ts, dashboardFromDeployment). The dashboard is optional: these never
  * fail doctor, and each missing one names its own next step.
  */
-export async function dashboardChecks(h: Host): Promise<Check[]> {
-  const out: Check[] = [];
+export async function dashboardChecks(h: Host): Promise<Array<Check>> {
+  const out: Array<Check> = [];
   const add = (name: string, ok: boolean, detail: string, fix: string) => out.push({ name, ok, detail, fix });
   const env = parseEnvFile(readEnvFile(h));
   const setting = (key: string) => (h.env[key] || env.get(key) || "").trim();
@@ -502,7 +502,7 @@ function appDirRefusal(dir: string, force: boolean): string | null {
 function storeAppFiles(dir: string, files: Readonly<Record<string, string>>): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
-  const staged: [string, string][] = [];
+  const staged: Array<[string, string]> = [];
   try {
     for (const [name, value] of Object.entries(files)) {
       const tmp = join(dir, `.${name}.new`);
@@ -688,7 +688,7 @@ export async function cmdEnv(h: Host, a: Extract<SetupCommand, { cmd: "env" }>):
 
 export async function cmdPrepare(h: Host): Promise<number> {
   let ok = true;
-  const step = async (name: string, cmd: string, args: string[]) => {
+  const step = async (name: string, cmd: string, args: Array<string>) => {
     const r = await h.exec(cmd, args);
     h.out(`${r.code === 0 ? "✓" : "✗"} ${name}${r.code === 0 ? "" : ` — ${r.stderr.trim().split("\n")[0]}`}\n`);
     ok &&= r.code === 0;
@@ -708,7 +708,7 @@ export async function cmdPrepare(h: Host): Promise<number> {
 
 // --- main -----------------------------------------------------------------------------------
 
-function run(cmd: string, args: readonly string[]): Promise<ExecResult> {
+function run(cmd: string, args: ReadonlyArray<string>): Promise<ExecResult> {
   return new Promise((done) => {
     const child = spawn(cmd, [...args], { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
@@ -743,7 +743,7 @@ export const realHost = (): Host => ({
   env: process.env,
 });
 
-export async function main(argv: readonly string[], host: Host = realHost()): Promise<number> {
+export async function main(argv: ReadonlyArray<string>, host: Host = realHost()): Promise<number> {
   let c: SetupCommand;
   try {
     c = parseArgs(argv);

@@ -74,7 +74,7 @@ export interface RevertRequest {
   /** The step the rewind or rerun names. Its last baseline sha is the target; the run's base sha is the fallback. */
   step: string;
   /** The run's state history, for that baseline. */
-  states: RunState[];
+  states: Array<RunState>;
   /** The move made once the branch is pushed. The pushed sha becomes the run's head_sha. */
   move: { state: string; reason: string; fields: RunFields };
   /** Runs after the claim and before the push: stops the step's sandbox. */

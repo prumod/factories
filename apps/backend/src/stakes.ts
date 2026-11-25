@@ -109,9 +109,9 @@ export function stakeSummary(
 /** Build summaries for every active stake in a definition, ordered by stake name. */
 export function summarizeStakes(
   stakes: ReadonlyMap<string, Stake>,
-  schedules: readonly (StoredStakeSchedule & { stake: string })[],
+  schedules: ReadonlyArray<StoredStakeSchedule & { stake: string }>,
   settings: Pick<SchedulerSettings, "starting_ease_percent" | "stuck_threshold_lapses" | "max_gap_days">,
-): StakeSummary[] {
+): Array<StakeSummary> {
   const byName = new Map(schedules.map((s) => [s.stake, s]));
   return [...stakes.values()]
     .sort((a, b) => codepointCompare(a.name, b.name))
@@ -133,14 +133,14 @@ function stakeValidator(coreDir: string): ValidateFunction {
   return validate;
 }
 
-function pathSegments(e: ErrorObject): string[] {
+function pathSegments(e: ErrorObject): Array<string> {
   return e.instancePath
     .split("/")
     .slice(1)
     .map((s) => s.replace(/~1/g, "/").replace(/~0/g, "~"));
 }
 
-function compareSegments(a: string[], b: string[]): number {
+function compareSegments(a: Array<string>, b: Array<string>): number {
   for (let i = 0; i < Math.min(a.length, b.length); i++) {
     const x = a[i]!;
     const y = b[i]!;
@@ -162,20 +162,20 @@ function describeSchemaError(e: ErrorObject): string {
 export interface ReadStakesResult {
   stakes: Map<string, Stake>;
   /** Relative paths (`stakes/<file>`) of files whose front matter was schema-checked. */
-  checked: string[];
+  checked: Array<string>;
   /** Relative paths (`stakes/<file>`) of files whose front matter passed schema validation. */
-  ok: string[];
+  ok: Array<string>;
   /** Errors formatted as `stakes/<file>: <message>`. */
-  errors: string[];
+  errors: Array<string>;
 }
 
 /** Walk and validate every file under stakes/ in a definition directory. Shared by config loading and validate.ts. */
 export function readStakes(definitionDir: string, coreDir: string = findCoreDir()): ReadStakesResult {
   const dir = join(definitionDir, STAKES_DIR);
   const stakes = new Map<string, Stake>();
-  const checked: string[] = [];
-  const ok: string[] = [];
-  const errors: string[] = [];
+  const checked: Array<string> = [];
+  const ok: Array<string> = [];
+  const errors: Array<string> = [];
   if (!isDir(dir)) return { stakes, checked, ok, errors };
   const validate = stakeValidator(coreDir);
   for (const file of readdirSync(dir).sort(codepointCompare)) {

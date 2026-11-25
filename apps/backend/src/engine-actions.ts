@@ -89,7 +89,7 @@ function isPermanentTerminal(run: Pick<Run, "state" | "pr">): boolean {
  * The operator actions of every factory's engine: each goes to the engine of the run's factory, which
  * alone may move it. A run of no loaded factory is refused as missing.
  */
-export function routeRunActions<C extends Ctx>(engines: readonly Engine<C>[]): RunActions {
+export function routeRunActions<C extends Ctx>(engines: ReadonlyArray<Engine<C>>): RunActions {
   // Read live: `engines` grows when a factory starts while the process runs.
   async function engineOf(runId: string): Promise<Engine<C>> {
     const run = engines[0] && (await engines[0].ctx.db.getRun(runId));
@@ -178,7 +178,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     step: string,
     stateSeq: number | undefined,
     action: "rewind" | "rerun",
-  ): Promise<{ run: Run; states: RunState[] }> {
+  ): Promise<{ run: Run; states: Array<RunState> }> {
     const run = await loadRun(runId);
     if (!STEP_STATES.includes(step)) {
       throw new RunActionError("invalid", `cannot ${action} run ${runId} to ${step}: it is not a step`);
@@ -204,7 +204,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
    * there is nothing to reset: the sandbox stops, then the move is made. A refused target or push is reported
    * and the run does not move.
    */
-  async function operatorMove(run: Run, states: RunState[], action: string, step: string, revert: boolean, move: { state: string; reason: string; fields: RunFields }): Promise<Run> {
+  async function operatorMove(run: Run, states: Array<RunState>, action: string, step: string, revert: boolean, move: { state: string; reason: string; fields: RunFields }): Promise<Run> {
     if (revert && run.branch) {
       let moved: boolean;
       try {

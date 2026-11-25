@@ -90,7 +90,7 @@ test("opening the chat again saves nothing: a reply is saved only when its state
   await approvedReplySaved;
   await page.waitForLoadState("networkidle");
 
-  const saves: string[] = [];
+  const saves: Array<string> = [];
   page.on("request", (r) => historySaves(r) && saves.push(r.url()));
   await page.reload();
   await expect(page.getByRole("region", { name: "Plan approved" })).toBeVisible();
@@ -132,7 +132,7 @@ test("after a chat card's action, the card's run is fetched again", async ({ pag
   const approval = card(page, "Approve the plan");
   await expect(approval.getByRole("button", { name: "Approve" })).toBeEnabled();
 
-  const runReads: string[] = [];
+  const runReads: Array<string> = [];
   page.on("request", (r) => r.method() === "GET" && r.url().endsWith(`/api/dashboard/runs/${id}`) && runReads.push(r.url()));
   await approval.getByRole("button", { name: "Approve" }).click();
   await expect(page.getByRole("region", { name: "Plan approved" })).toBeVisible();

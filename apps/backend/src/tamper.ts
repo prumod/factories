@@ -26,7 +26,7 @@ export function isTestPath(path: string): boolean {
 }
 
 /** Python's str.splitlines(): splits on more than \n and drops a trailing empty line. */
-function splitLines(s: string): string[] {
+function splitLines(s: string): Array<string> {
   const lines = s.split(/\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/);
   if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
   return lines;
@@ -43,8 +43,8 @@ function excerpt(body: string): string {
 /**
  * nameStatus: (status, path) pairs from `git diff --name-status`; diffText: `git diff -U0`.
  */
-export function findings(nameStatus: ReadonlyArray<readonly [string, string]>, diffText: string): string[] {
-  const out: string[] = [];
+export function findings(nameStatus: ReadonlyArray<readonly [string, string]>, diffText: string): Array<string> {
+  const out: Array<string> = [];
   for (const [status, path] of nameStatus) {
     if (status.startsWith("D") && isTestPath(path)) out.push(`deleted test file ${path}`);
     if (status.startsWith("R") && isTestPath(path)) out.push(`renamed or moved test file ${path}`);

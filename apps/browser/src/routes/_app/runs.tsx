@@ -114,7 +114,7 @@ function Runs() {
           className="mb-3 h-8 rounded-md border border-input bg-card px-2 text-sm"
         >
           <option value="">All states</option>
-          {(Object.keys(RUN_STATE_CLASSES) as RunStateClass[]).map((stateClass) => (
+          {(Object.keys(RUN_STATE_CLASSES) as Array<RunStateClass>).map((stateClass) => (
             <option key={stateClass} value={stateClass}>
               {RUN_STATE_CLASSES[stateClass].label}
             </option>

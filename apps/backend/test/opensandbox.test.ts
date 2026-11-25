@@ -28,7 +28,7 @@ function opts(over: Partial<CreateSandbox> = {}): CreateSandbox {
 
 let fake: HttpFake;
 let client: OpenSandbox;
-const slept: number[] = [];
+const slept: Array<number> = [];
 
 function sse(events: Array<Record<string, unknown> | string>): string {
   return events.map((e) => (typeof e === "string" ? e : `data: ${JSON.stringify(e)}`)).join("\n\n") + "\n";
@@ -131,7 +131,7 @@ describe("lifecycle", () => {
 
 describe("execd", () => {
   test("run streams stdout and stderr and takes the exit code from the error or completion event", async () => {
-    const bodies: any[] = [];
+    const bodies: Array<any> = [];
     let n = 0;
     const streams = [
       sse([{ type: "init" }, { type: "stdout", text: "hel" }, { type: "stdout", text: "lo\n" }, "data: ping", "", { type: "stderr", text: "warn\n" }, { type: "error", error: { ename: "CommandExecError", evalue: "3" } }, { type: "execution_complete", exit_code: 0 }]),

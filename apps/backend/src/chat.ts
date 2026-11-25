@@ -39,7 +39,7 @@ import { redactAll, runViews, type RunViews, type RunViewSettings } from "./run-
 const log = getLogger("factory.chat");
 
 /** The read tools' call names (mcp__<server>__<tool>), as the agent's allowedTools lists them: pre-approved, so they run without asking. */
-export const READ_TOOL_CALL_NAMES: readonly string[] = READ_TOOL_NAMES.map((name) => `${READ_TOOL_PREFIX}${name}`);
+export const READ_TOOL_CALL_NAMES: ReadonlyArray<string> = READ_TOOL_NAMES.map((name) => `${READ_TOOL_PREFIX}${name}`);
 
 /** The run's page in the dashboard: the chat renders it as a link. */
 const runPageUrl = (id: string) => `/runs/${id}`;
@@ -49,8 +49,8 @@ const runPageUrl = (id: string) => `/runs/${id}`;
  * ACTION_STATES), except REJECTED. The engine accepts a retry there (the operator may overrule a
  * triage rejection), but a REJECTED run waits for nobody: it is a decision, not a stop.
  */
-const NEEDS: Record<string, RunAction[]> = {};
-for (const action of Object.keys(ACTION_STATES) as RunAction[]) {
+const NEEDS: Record<string, Array<RunAction>> = {};
+for (const action of Object.keys(ACTION_STATES) as Array<RunAction>) {
   for (const state of ACTION_STATES[action].filter((s) => s !== "REJECTED")) (NEEDS[state] ??= []).push(action);
 }
 
@@ -58,7 +58,7 @@ for (const action of Object.keys(ACTION_STATES) as RunAction[]) {
  * What list_runs answers: every run, newest first, or with `needsMe` only the latest run of each
  * issue that waits for the operator. `needs` lists what the operator could do, on the latest runs.
  */
-export function listRuns(runs: RunSummary[], needsMe: boolean): (RunSummary & { page: string; needs?: RunAction[] })[] {
+export function listRuns(runs: Array<RunSummary>, needsMe: boolean): Array<RunSummary & { page: string; needs?: Array<RunAction> }> {
   const seen = new Set<string>();
   const latest = runs.filter((r) => !seen.has(r.issue.ref) && seen.add(r.issue.ref));
   const listed = needsMe ? latest.filter((r) => NEEDS[r.state]) : runs;
@@ -66,7 +66,7 @@ export function listRuns(runs: RunSummary[], needsMe: boolean): (RunSummary & { 
 }
 
 /** Tries that did not succeed: what an explanation of a run's end is built from. */
-const PROBLEM_RESULTS: readonly AgentTry["result"][] = ["failed", "rejected", "interrupted"];
+const PROBLEM_RESULTS: ReadonlyArray<AgentTry["result"]> = ["failed", "rejected", "interrupted"];
 
 const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }] });
 const refuse = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
@@ -331,7 +331,7 @@ export function chatAgent(settings: ChatAgentSettings, views: RunViews, bindings
  * The definition that supplies the dashboard chat's model and system prompt: the one with
  * `chat: true` in factory.yaml, or the sole definition when only one is loaded.
  */
-export function chatDefinition(cfgs: readonly Config[]): Config {
+export function chatDefinition(cfgs: ReadonlyArray<Config>): Config {
   if (cfgs.length === 0) throw new Error("the chat needs at least one factory definition");
   const chosen = cfgs.filter((c) => c.chat);
   if (chosen.length > 1) {
@@ -349,7 +349,7 @@ export function chatDefinition(cfgs: readonly Config[]): Config {
  *   CLAUDE_CODE_OAUTH_TOKEN   the subscription token (required)
  *   `dataDir`                 FACTORY_DATA_DIR: the chat's CLAUDE_CONFIG_DIR is <dataDir>/chat/claude
  */
-export function chatFromDeployment(cfgs: readonly Config[], env: NodeJS.ProcessEnv, dataDir: string): ChatAgentSettings | { missing: string[] } {
+export function chatFromDeployment(cfgs: ReadonlyArray<Config>, env: NodeJS.ProcessEnv, dataDir: string): ChatAgentSettings | { missing: Array<string> } {
   const cfg = chatDefinition(cfgs);
   const oauthToken = env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
   if (!oauthToken) return { missing: ["CLAUDE_CODE_OAUTH_TOKEN"] };
@@ -362,7 +362,7 @@ export function chatFromDeployment(cfgs: readonly Config[], env: NodeJS.ProcessE
  * agent steps run in sandboxes with their own environment. A chat's own text (its history, paused
  * calls and logs) belongs to no one factory, so every factory's policy redacts it.
  */
-export function chatServices(cfgs: readonly Config[], dashboard: RunViewSettings, db: Db, env: NodeJS.ProcessEnv = process.env): ChatServices | { missing: string[] } {
+export function chatServices(cfgs: ReadonlyArray<Config>, dashboard: RunViewSettings, db: Db, env: NodeJS.ProcessEnv = process.env): ChatServices | { missing: Array<string> } {
   const settings = chatFromDeployment(cfgs, env, dashboard.dataDir);
   if ("missing" in settings) return settings;
   mkdirSync(settings.claudeConfigDir, { recursive: true });

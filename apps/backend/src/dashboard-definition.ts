@@ -7,7 +7,7 @@ import type { Config, GitHubFolder } from "./config.js";
 
 export const DEFINITION_FILE_LIMIT_BYTES = 1024 * 1024;
 
-const KINDS: readonly DefinitionKind[] = ["agents", "automations", "runners", "skills", "policies", "messages", "prompts", "stakes"];
+const KINDS: ReadonlyArray<DefinitionKind> = ["agents", "automations", "runners", "skills", "policies", "messages", "prompts", "stakes"];
 
 export type DefinitionSource = Pick<Config, "files" | "definitionDir" | "version" | "githubFolder">;
 
@@ -18,7 +18,7 @@ function kindOf(path: string): DefinitionKind | null {
 }
 
 export function definitionList(definition: DefinitionSource, githubWebUrl: string): DefinitionList {
-  const files = definition.files.flatMap((path): DefinitionFile[] => {
+  const files = definition.files.flatMap((path): Array<DefinitionFile> => {
     const kind = kindOf(path);
     return kind ? [{ path, kind }] : [];
   });

@@ -52,7 +52,7 @@ export function StakeKindBadge({ kind }: { kind: StakeAttachmentKind }) {
   );
 }
 
-export function CitedLines({ lines }: { lines: StakeCitedLine[] }) {
+export function CitedLines({ lines }: { lines: Array<StakeCitedLine> }) {
   if (lines.length === 0) return null;
   return (
     <ul aria-label="Cited lines" className="mt-1.5 flex flex-wrap gap-1.5">

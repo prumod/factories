@@ -14,7 +14,7 @@ export const Route = createFileRoute("/_app/factories/$factory/automations")({ c
 const PROVIDERS: Record<string, string> = { github: "GitHub" };
 const EVENTS: Record<string, string> = { issue_assigned: "Issue assigned" };
 
-function Filter({ term, values }: { term: string; values: string[] }) {
+function Filter({ term, values }: { term: string; values: Array<string> }) {
   return (
     <li>
       <dl>
@@ -60,7 +60,7 @@ function Runs({ runs, now }: { runs: AutomationSummary["runs"]; now: number }) {
   );
 }
 
-function paragraphs(text: string): { at: number; text: string }[] {
+function paragraphs(text: string): Array<{ at: number; text: string }> {
   let from = 0;
   return text
     .split(/\n\s*\n/)

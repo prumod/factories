@@ -159,7 +159,7 @@ test("Request changes saves the redacted feedback and returns the run to PLAN; i
   await expect(milestones(page).last()).toHaveText(/PLAN → AWAIT_PLAN_APPROVAL/);
   const again = gate(page, "Review the plan");
   await expect(again.getByRole("button", { name: "Approve" })).toBeEnabled();
-  expect((await (await page.request.get(`/api/dashboard/factories/${FACTORY_NAME}/threads`)).json() as { threads: unknown[] }).threads).toHaveLength(1);
+  expect((await (await page.request.get(`/api/dashboard/factories/${FACTORY_NAME}/threads`)).json() as { threads: Array<unknown> }).threads).toHaveLength(1);
 
   await again.getByRole("button", { name: "Approve" }).click();
   await expect(milestones(page).last()).toHaveText(/AWAIT_PLAN_APPROVAL → IMPLEMENT/, { timeout: 15_000 });

@@ -46,13 +46,13 @@ export interface FakeInstallations {
 /** What GitHub holds, as a suite sets it. */
 export interface FakeWorld {
   /** The repositories (`owner/name`) each installation can see, by installation id. */
-  installations?: Record<string, string[]>;
+  installations?: Record<string, Array<string>>;
   /**
    * The account behind each installation: its name, and the logins that own it (who GitHub lists it
    * for, `GET /user/installations`; unset: every login). An installation without an entry is named
    * by the fake's default account name.
    */
-  accounts?: Record<string, { name: string; owners?: string[] }>;
+  accounts?: Record<string, { name: string; owners?: Array<string> }>;
   /** The installation's repository listing answers 500. */
   listingFails?: boolean;
   /** The user's installation list, which the return from the install page is checked against, answers 500. */
@@ -68,7 +68,7 @@ const sha1 = (text: string) => createHash("sha1").update(text).digest("hex");
 
 export async function startGitHubFake(
   app: FakeApp,
-  users: FakeUser[],
+  users: Array<FakeUser>,
   installations: FakeInstallations = { accountName: "example-account", onTokenMinted: () => undefined },
   /** The world file and the directory the fake records writes in. */
   state?: { worldFile: string; dataDir: string },

@@ -109,7 +109,7 @@ describe("ocr-review pure helpers", () => {
   });
 
   test("mergeBatchResults reports partial failures without dropping passing findings", () => {
-    const batchResults: BatchRunResult[] = [
+    const batchResults: Array<BatchRunResult> = [
       {
         index: 1,
         label: "custom:src (1/2)",

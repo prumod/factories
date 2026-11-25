@@ -61,7 +61,7 @@ function Settings({ agent }: { agent: AgentDetail }) {
   );
 }
 
-function Tries({ tries, now }: { tries: AgentRecentTry[]; now: number }) {
+function Tries({ tries, now }: { tries: Array<AgentRecentTry>; now: number }) {
   if (tries.length === 0) return <p className="py-6 text-center text-sm text-muted-foreground">No tries yet: this agent has not worked on a run.</p>;
   return (
     <table className="w-full table-fixed text-sm">

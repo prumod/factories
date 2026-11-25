@@ -23,7 +23,7 @@ async function open(page: Page) {
 const automation = (page: Page, name: string) => page.getByRole("region", { name });
 
 test("each automation shows its trigger, its filters and the instruction the foreman receives", async ({ page }) => {
-  const bodies: string[] = [];
+  const bodies: Array<string> = [];
   page.on("response", async (r) => {
     if (r.url().includes("/api/dashboard/factories/e2e-factory/automations")) bodies.push(await r.text());
   });

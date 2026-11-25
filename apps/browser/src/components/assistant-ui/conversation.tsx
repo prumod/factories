@@ -14,12 +14,12 @@ import { chatAgent, chatHistory, ChatHistoryContext, chatTabs, ChatTabsContext, 
 type RunThreadProps = RunThreadView & { factory: string; runId: string };
 
 /** `runThread`: this conversation is the Run Thread of run `runId` of `factory`; without it, the global chat. */
-export function ChatConversation(props: { threadId: string; factories: readonly string[]; runThread?: RunThreadProps }) {
+export function ChatConversation(props: { threadId: string; factories: ReadonlyArray<string>; runThread?: RunThreadProps }) {
   // One conversation per thread: moving to another thread (a link inside a reply) starts a new one, with no messages, draft or load count of the last.
   return <ThreadConversation key={props.threadId} {...props} />;
 }
 
-function ThreadConversation({ threadId, factories, runThread }: { threadId: string; factories: readonly string[]; runThread?: RunThreadProps }) {
+function ThreadConversation({ threadId, factories, runThread }: { threadId: string; factories: ReadonlyArray<string>; runThread?: RunThreadProps }) {
   const factory = runThread?.factory;
   const history = useMemo(() => chatHistory(threadId, factory), [threadId, factory]);
   useEffect(() => () => history.close(), [history]);
@@ -39,7 +39,7 @@ function ThreadConversation({ threadId, factories, runThread }: { threadId: stri
 }
 
 /** The conversation as loaded once from the backend, with the model's runtime. */
-function Conversation({ threadId, factory, history, factories, runThread, onSavedElsewhere, draft }: { threadId: string; factory: string | undefined; history: ChatHistoryAdapter; factories: readonly string[]; runThread: RunThreadView | undefined; onSavedElsewhere: () => void; draft: RefObject<string> }) {
+function Conversation({ threadId, factory, history, factories, runThread, onSavedElsewhere, draft }: { threadId: string; factory: string | undefined; history: ChatHistoryAdapter; factories: ReadonlyArray<string>; runThread: RunThreadView | undefined; onSavedElsewhere: () => void; draft: RefObject<string> }) {
   const agent = useMemo(() => chatAgent(threadId, factory), [threadId, factory]);
   const tabs = useMemo(() => chatTabs(history, agent, onSavedElsewhere), [history, agent, onSavedElsewhere]);
   useEffect(() => tabs.start(), [tabs]);
@@ -85,7 +85,7 @@ function KeepDraft({ draft }: { draft: RefObject<string> }) {
 }
 
 /** The thread, with the action tools offered to the model and their calls rendered as approval cards. */
-function ChatThread({ factories, runThread }: { factories: readonly string[]; runThread: RunThreadView | undefined }) {
+function ChatThread({ factories, runThread }: { factories: ReadonlyArray<string>; runThread: RunThreadView | undefined }) {
   const aui = useAui();
   return (
     <AuiProvider extends={aui} config={AuiConfig({ tools: Tools({ toolkit: runActions }) })}>

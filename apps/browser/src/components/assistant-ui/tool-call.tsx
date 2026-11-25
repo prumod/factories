@@ -19,7 +19,7 @@ import { isRecord, parseToolResult } from "@/lib/tool-result";
 import { cn } from "@/lib/utils";
 
 /** A run as list_runs finds it: `needs` is what the operator would do (chat.ts listRuns). */
-type FoundRun = RunSummary & { needs?: RunAction[] };
+type FoundRun = RunSummary & { needs?: Array<RunAction> };
 
 /** The refusal text of a failed call, or null. A refusal comes back as `{error: true, content}`. */
 function refusal(result: unknown, isError: boolean | undefined): string | null {
@@ -66,7 +66,7 @@ function describe(tool: string, args: Record<string, unknown>, result: unknown):
   const v = parseToolResult(result);
   switch (tool) {
     case "list_runs": {
-      const runs = isRecord(v) && Array.isArray(v.runs) ? (v.runs as FoundRun[]) : null;
+      const runs = isRecord(v) && Array.isArray(v.runs) ? (v.runs as Array<FoundRun>) : null;
       const needsMe = args.needs_me === true;
       return {
         icon: ListFilter,
@@ -94,7 +94,7 @@ function describe(tool: string, args: Record<string, unknown>, result: unknown):
       };
     }
     case "why_escalated": {
-      const explained = isRecord(v) && isRecord(v.run) ? (v as { run: FoundRun; end: { reason: string | null } | null; problems: unknown[] }) : null;
+      const explained = isRecord(v) && isRecord(v.run) ? (v as { run: FoundRun; end: { reason: string | null } | null; problems: Array<unknown> }) : null;
       const problems = explained?.problems.length ?? 0;
       return {
         icon: SearchCheck,

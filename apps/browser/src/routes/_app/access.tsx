@@ -65,7 +65,7 @@ function RequestRow({
   );
 }
 
-const SECTIONS: { status: AccessRequestStatus; title: string; empty: string }[] = [
+const SECTIONS: Array<{ status: AccessRequestStatus; title: string; empty: string }> = [
   { status: "pending", title: "Pending", empty: "No pending requests." },
   { status: "approved", title: "Approved", empty: "No approved members." },
   { status: "denied", title: "Denied", empty: "No denied requests." },

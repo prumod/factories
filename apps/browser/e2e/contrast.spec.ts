@@ -24,9 +24,9 @@ const KEEP_POINTER = new Set(["run-tooltip"]);
 
 const FOCUSABLE = 'a[href], button, select, input, textarea, [role="tab"], [data-slot="tree-label"]';
 
-const report = (findings: Finding[]) => findings.map((f) => `${f.kind} ${f.ratio.toFixed(2)}:1 (needs ${f.need}) ${f.what} ${f.fg} on ${f.bg}`).join("\n");
+const report = (findings: Array<Finding>) => findings.map((f) => `${f.kind} ${f.ratio.toFixed(2)}:1 (needs ${f.need}) ${f.what} ${f.fg} on ${f.bg}`).join("\n");
 
-async function measure(page: Page, keepPointer = false): Promise<Finding[]> {
+async function measure(page: Page, keepPointer = false): Promise<Array<Finding>> {
   if (!keepPointer) await page.mouse.move(0, 0);
   else await expect(page.getByRole("tooltip")).toBeVisible();
   const findings = await page.evaluate(measureStatic, "rest");

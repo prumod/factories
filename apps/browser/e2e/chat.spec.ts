@@ -41,10 +41,10 @@ interface ListedRun {
   issue: { number: number };
 }
 /** The runs as the Runs screen lists them. */
-async function runsOf(page: Page): Promise<ListedRun[]> {
+async function runsOf(page: Page): Promise<Array<ListedRun>> {
   const r = await page.request.get("/api/dashboard/runs");
   expect(r.ok()).toBe(true);
-  return ((await r.json()) as { runs: ListedRun[] }).runs;
+  return ((await r.json()) as { runs: Array<ListedRun> }).runs;
 }
 const stateOf = async (page: Page, id: string) => (await runsOf(page)).find((r) => r.id === id)?.state;
 

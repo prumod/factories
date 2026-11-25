@@ -41,7 +41,7 @@ function step(over: Partial<StepRow> = {}): StepRow {
   };
 }
 
-function store(steps: StepRow[], notifications: EffectRow[] = []): RecordStore {
+function store(steps: Array<StepRow>, notifications: Array<EffectRow> = []): RecordStore {
   return {
     stepsForRun: async () => steps,
     states: async () => [{ state: "RECEIVED", at: T, reason: null, attempt: null }, { state: "TRIAGE", at: T, reason: "go", attempt: 1 }],
@@ -105,8 +105,8 @@ describe("run record", () => {
 
   test("without a config, or when it knows no agent for the role, the agent entry has no agent key", async () => {
     const steps = [step()];
-    expect(((await build(run(), store(steps))).agents as any[])[0]).not.toHaveProperty("agent");
-    expect(((await build(run(), store(steps), { agentForRole: () => null })).agents as any[])[0]).not.toHaveProperty("agent");
+    expect(((await build(run(), store(steps))).agents as Array<any>)[0]).not.toHaveProperty("agent");
+    expect(((await build(run(), store(steps), { agentForRole: () => null })).agents as Array<any>)[0]).not.toHaveProperty("agent");
   });
 
   test("states, pr, verdicts and notifications are copied", async () => {

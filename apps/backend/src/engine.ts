@@ -27,20 +27,20 @@ const log = getLogger("factory.engine");
 
 type Dict = Record<string, any>;
 
-export const STEP_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE", "OPEN_PR"];
-export const AGENT_STATES: readonly string[] = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE"];
-export const WAIT_STATES: readonly string[] = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
-export const TERMINAL: readonly string[] = ["REJECTED", "ESCALATED", "CANCELLED"];
+export const STEP_STATES: ReadonlyArray<string> = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE", "OPEN_PR"];
+export const AGENT_STATES: ReadonlyArray<string> = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE"];
+export const WAIT_STATES: ReadonlyArray<string> = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
+export const TERMINAL: ReadonlyArray<string> = ["REJECTED", "ESCALATED", "CANCELLED"];
 /** States a run can be stopped from via Stop (OPEN_PR also requires pr.done !== true). */
-export const STOPPABLE_STATES: readonly string[] = ["RECEIVED", ...STEP_STATES, ...WAIT_STATES];
+export const STOPPABLE_STATES: ReadonlyArray<string> = ["RECEIVED", ...STEP_STATES, ...WAIT_STATES];
 /** States a run can be resumed from via Continue. */
-export const RESUMABLE_STATES: readonly string[] = ["STOPPED", "ESCALATED"];
+export const RESUMABLE_STATES: ReadonlyArray<string> = ["STOPPED", "ESCALATED"];
 /** States a run can be rewound or rerun from (OPEN_PR also requires pr.done !== true): every state Stop or Continue acts on. */
-export const REWINDABLE_STATES: readonly string[] = [...STOPPABLE_STATES, ...RESUMABLE_STATES];
+export const REWINDABLE_STATES: ReadonlyArray<string> = [...STOPPABLE_STATES, ...RESUMABLE_STATES];
 /** The states a run needs a person in: each has a Run Thread (run-threads.ts) from the moment the run enters it. */
-export const ATTENTION_STATES: readonly string[] = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL", "ESCALATED"];
+export const ATTENTION_STATES: ReadonlyArray<string> = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL", "ESCALATED"];
 /** Every non-terminal state in the order a run goes through them. */
-export const PIPELINE: readonly string[] = ["RECEIVED", "TRIAGE", "NEEDS_INFO", "PLAN", "AWAIT_PLAN_APPROVAL", "IMPLEMENT", "VERIFY", "GRADE", "OPEN_PR", "STOPPED"];
+export const PIPELINE: ReadonlyArray<string> = ["RECEIVED", "TRIAGE", "NEEDS_INFO", "PLAN", "AWAIT_PLAN_APPROVAL", "IMPLEMENT", "VERIFY", "GRADE", "OPEN_PR", "STOPPED"];
 
 /**
  * Where a run is in its life: not started (queued), being worked on (active), waiting on a human,
@@ -158,7 +158,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /** The sandboxes this factory created. Another factory on the same Docker host may list the same sandboxes, so only its own. */
-  private async ownSandboxes(): Promise<SandboxInfo[]> {
+  private async ownSandboxes(): Promise<Array<SandboxInfo>> {
     return (await this.ctx.sandboxes.list()).filter((sb) => (sb.metadata || {}).factory === this.ctx.cfg.name);
   }
 
@@ -168,7 +168,7 @@ export class Engine<C extends Ctx = Ctx> {
    * so it deletes only what sandboxIsLive says no step needs. A failure is logged per sandbox; the sweep never throws.
    */
   async sweepSandboxes(): Promise<void> {
-    let sandboxes: SandboxInfo[];
+    let sandboxes: Array<SandboxInfo>;
     try {
       sandboxes = await this.ownSandboxes();
     } catch (e) {
@@ -555,7 +555,7 @@ export class Engine<C extends Ctx = Ctx> {
         );
         await this.move(run, "PLAN", out.summary);
       } else if (out.decision === "needs_info") {
-        const body = this.ctx.cfg.emit("needs-info", run, { questions: out.questions as string[] });
+        const body = this.ctx.cfg.emit("needs-info", run, { questions: out.questions as Array<string> });
         await this.comment(run, `${run.id}:needs_info:${run.state_seq}`, body);
         await this.notify(run, "NEEDS_INFO", `needs information: ${out.questions[0]}`, String(run.state_seq));
         await this.move(run, "NEEDS_INFO", out.summary, null, { waiting_since: now() });

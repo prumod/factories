@@ -59,7 +59,7 @@ function EventLine({ milestone }: { milestone: RunMilestone }) {
 }
 
 /** One stretch of Conversation View's dividers, between two messages. */
-function Dividers({ milestones }: { milestones: readonly RunMilestone[] }) {
+function Dividers({ milestones }: { milestones: ReadonlyArray<RunMilestone> }) {
   return (
     <ol aria-label="Run milestones">
       {milestones.map((m, i) => (
@@ -74,7 +74,7 @@ function RunThreadPage() {
   const { data: thread, error } = useQuery({ queryKey: ["thread", factory, threadId], queryFn: () => api.thread(factory, threadId), refetchInterval: 5_000 });
   const [eventsOnly, setEventsOnly] = useState(false);
   const { factories } = useFactoryList();
-  const renderMilestones = useCallback((milestones: readonly RunMilestone[]) => <Dividers milestones={milestones} />, []);
+  const renderMilestones = useCallback((milestones: ReadonlyArray<RunMilestone>) => <Dividers milestones={milestones} />, []);
   return (
     <div className="flex h-full flex-col">
       <PageHeader factory={factory} parent={{ label: "Chat", to: "/factories/$factory/chat", params: { factory } }} title={thread ? `#${thread.run.issue.number}` : "Thread"} heading={false} />

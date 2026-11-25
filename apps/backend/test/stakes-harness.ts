@@ -50,7 +50,7 @@ export interface Staked {
   /** The engine's move back to IMPLEMENT after CI failed on the PR. */
   fixAttemptAfterCi(id: string): Promise<void>;
   /** The run holds these stakes as unaided attachments before its first IMPLEMENT. Only #65 schedules this in production. */
-  unaided(id: string, ...stakes: string[]): Promise<void>;
+  unaided(id: string, ...stakes: Array<string>): Promise<void>;
 }
 
 /** Each implement session adds its own file, so every step has a change to push. */
@@ -147,8 +147,8 @@ export async function implement(s: Staked, id: string, tryNo = 1): Promise<strin
   return s.w.agentCalls[before]!.command;
 }
 
-export const attachmentsOf = async (s: Staked, id: string) => (await build((await s.w.ctx.db.getRun(id))!, s.w.ctx.db)).attachments as Dict[];
-export const enforced = (id: string, ...stakes: string[]) => stakes.map((stake) => ({ run_id: id, stake, kind: "enforced" }));
+export const attachmentsOf = async (s: Staked, id: string) => (await build((await s.w.ctx.db.getRun(id))!, s.w.ctx.db)).attachments as Array<Dict>;
+export const enforced = (id: string, ...stakes: Array<string>) => stakes.map((stake) => ({ run_id: id, stake, kind: "enforced" }));
 
 /** Replace the definition's stake files, as a maintainer's edit and a config reload do. */
 export function editStakes(s: Staked, files: Record<string, string>): void {
@@ -170,7 +170,7 @@ export function renameStake(s: Staked, from: string, to: string, text?: string):
   s.w.ctx.cfg = config.load(s.dir);
 }
 
-export const STORES: [string, typeof test.skip, (files: Record<string, string>, scheduler?: Dict) => Promise<Staked>][] = [
+export const STORES: Array<[string, typeof test.skip, (files: Record<string, string>, scheduler?: Dict) => Promise<Staked>]> = [
   ["in memory", test, inMemory],
   ["Postgres", dbTest, inPostgres],
 ];
@@ -194,7 +194,7 @@ export async function grade(s: Staked, id: string): Promise<Dict> {
 }
 
 export const good = (stake: string, over: Dict = {}): Dict => ({ stake, grade: "good", violation_count: 0, cited_lines: [], reason: "The change follows the rule.", ...over });
-export const graderSays = (...grades: Dict[]) => (): Dict => ({ skill: "grade", grades });
+export const graderSays = (...grades: Array<Dict>) => (): Dict => ({ skill: "grade", grades });
 
 
 /** Two unaided attachments, graded: `docs` lapsed and `no-any` passed. The run is in GRADE. */
@@ -225,7 +225,7 @@ export async function openPr(s: Staked, id = "run-1"): Promise<string> {
 export const MINUTE_MS = 60_000;
 
 /** Enter IMPLEMENT on the run (creating it if it is not run-1): its attachment kinds and whether RULE is in its prompt. */
-export async function nextRun(s: Staked, id: string): Promise<{ kinds: string[]; ruleInPrompt: boolean }> {
+export async function nextRun(s: Staked, id: string): Promise<{ kinds: Array<string>; ruleInPrompt: boolean }> {
   if (id !== "run-1") await s.newRun(id);
   const prompt = await implemented(s, id);
   return { kinds: (await attachmentsOf(s, id)).map((a) => a.kind), ruleInPrompt: prompt.includes(RULE) };

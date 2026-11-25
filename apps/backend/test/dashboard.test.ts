@@ -28,19 +28,19 @@ const TRANSCRIPT_LIMIT = 4096;
 let github: HttpFake;
 let server: Server;
 let base: string;
-let stderr: string[];
+let stderr: Array<string>;
 let dataDir: string;
 /** Calls the rewind and rerun stubs received, and the refusal they throw (null: they succeed). */
-let stepCalls: unknown[][] = [];
+let stepCalls: Array<Array<unknown>> = [];
 let stepRefusal: RunActionError | null = null;
 /** What the dashboard's database holds: one run, its steps/attachments, and stake schedules/history. */
 let stored: {
   run: Run | null;
-  states: RunState[];
-  steps: Step[];
-  attachments: StakeAttachment[];
-  schedules: StakeScheduleRow[];
-  grades: StakeGradeEntry[];
+  states: Array<RunState>;
+  steps: Array<Step>;
+  attachments: Array<StakeAttachment>;
+  schedules: Array<StakeScheduleRow>;
+  grades: Array<StakeGradeEntry>;
   stakes: Map<string, Stake>;
   scheduler: SchedulerSettings;
   access: MemDb;
@@ -138,7 +138,7 @@ beforeEach(async () => {
   server = await serveDashboard(settings, { db, actions: { answerRun: refuse, approveRun: async () => ({ run: stored.run! }), requestChangesRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: refuse, rewindRun: stepAction("rewind"), rerunRun: stepAction("rerun") } }, port, "127.0.0.1");
   stderr = [];
   const write = process.stderr.write.bind(process.stderr);
-  vi.spyOn(process.stderr, "write").mockImplementation((chunk: any, ...rest: any[]) => {
+  vi.spyOn(process.stderr, "write").mockImplementation((chunk: any, ...rest: Array<any>) => {
     stderr.push(String(chunk));
     return write(chunk, ...rest);
   });
@@ -340,7 +340,7 @@ describe("sign-out", () => {
 
 describe("a try's transcript", () => {
   /** A run with one step that recorded `transcripts`; returns the signed-in session cookie. */
-  async function runWithStep(transcripts: string[]): Promise<string> {
+  async function runWithStep(transcripts: Array<string>): Promise<string> {
     stored.run = { id: "run-1" } as Run;
     stored.steps = [{ id: "step-1", run_id: "run-1", transcripts } as Step];
     const { callback } = await signIn("ada");
@@ -407,7 +407,7 @@ describe("a try's transcript", () => {
 
 describe("the run detail", () => {
   const at = (minute: number) => new Date(Date.UTC(2026, 10, 19, 10, minute));
-  const jsonl = (lines: unknown[]) => lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n") + "\n";
+  const jsonl = (lines: Array<unknown>) => lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n") + "\n";
 
   /** A run with one IMPLEMENT try that stored `transcript`; returns the signed-in session cookie. */
   async function seedTry(transcript: string, provider?: Step["provider"]): Promise<string> {
@@ -717,7 +717,7 @@ describe("stakes and run attachments", () => {
   test("GET /api/dashboard/factories/:factory/stakes derives all 6 states, redacts text, and includes deleted stakes with grades", async () => {
     const due = (iso: string) => new Date(iso);
     const stuckStake: Stake = { name: "e-stuck", check: { run: `lint --token ${SECRET}` }, suspended: false, rule: `Never leak ${SECRET}.` };
-    const active: Stake[] = [
+    const active: Array<Stake> = [
       { name: "a-learning", check: `Check without ${SECRET}`, suspended: false, rule: `Rule with ${SECRET}` },
       { name: "b-review", check: "No raw SQL", suspended: false, rule: "Use query builders." },
       { name: "c-relearning", check: { run: "npm run check:docs" }, suspended: false, rule: "Update docs." },

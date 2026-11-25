@@ -15,7 +15,7 @@ interface Case {
 const SPEC_AGENT =
   "---\ndescription: Writes the implementation plan for the scoped deliverable.\nagentType: SPEC\n---\n# Spec\n";
 
-const INVALID: Case[] = [
+const INVALID: Array<Case> = [
   {
     name: "test_malformed_factory_yaml_fails",
     mutate: (d) => write(join(d, "factory.yaml"), "schemaVersion: v1alpha1\nrepositories: [unclosed\n"),
@@ -84,7 +84,7 @@ const INVALID: Case[] = [
 ];
 
 // Further invalid cases.
-const EXTRA_INVALID: Case[] = [
+const EXTRA_INVALID: Array<Case> = [
   { name: "empty factory.yaml", mutate: (d) => write(join(d, "factory.yaml"), ""), stderr: "empty document" },
   { name: "missing factory.yaml", mutate: (d) => rmSync(join(d, "factory.yaml")), stderr: "factory.yaml: missing" },
   { name: "factory.yaml is a list", mutate: (d) => write(join(d, "factory.yaml"), "- a\n- b\n") },
@@ -165,9 +165,9 @@ const EXTRA_INVALID: Case[] = [
 interface Verdict {
   code: number;
   /** the INVALID lines, with the library-specific part of schema errors removed */
-  invalid: string[];
+  invalid: Array<string>;
   /** the files that have a problem */
-  files: string[];
+  files: Array<string>;
 }
 
 function summarize(code: number, stderr: string): Verdict {
@@ -229,7 +229,7 @@ describe("validate: further invalid and edge cases", () => {
   }
 
   test("a missing directory or no argument is a usage error (exit 2)", () => {
-    const err: string[] = [];
+    const err: Array<string> = [];
     const io = { out: () => {}, err: (l: string) => err.push(l) };
     expect(main([], io)).toBe(2);
     expect(main([join(tmpPath(), "nope")], io)).toBe(2);
@@ -283,7 +283,7 @@ describe("stakes: validation", () => {
     expect(r.stdout).toContain("stakes/no-any.md (stake.schema.json)");
   });
 
-  const BAD: [string, string, string][] = [
+  const BAD: Array<[string, string, string]> = [
     ["no front matter", "Just a rule.\n", "missing YAML front matter"],
     ["empty front matter", "---\n---\nRule.\n", "missing YAML front matter"],
     ["empty YAML front matter", "---\n\n---\nRule.\n", "must be object"],

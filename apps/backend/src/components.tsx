@@ -32,7 +32,7 @@ interface Check {
 /** What the previous attempt got wrong, in one block. `feedback.source` says who rejected it. */
 function why(feedback: Record<string, any>): string {
   if (feedback.source === "verifier") {
-    const verdict = (feedback.verdict ?? {}) as { commit_sha?: string; checks?: Check[] };
+    const verdict = (feedback.verdict ?? {}) as { commit_sha?: string; checks?: Array<Check> };
     const failed = (verdict.checks ?? []).filter((c) => c.result !== "pass");
     return [
       `The verifier rejected commit \`${verdict.commit_sha}\`. Failed checks:`,
@@ -57,12 +57,12 @@ export function FixAttempt(props: { attempt: number; of: number; feedback: Recor
 export function Plan(props: { plan: Record<string, any> | null; withRiskReason?: boolean }) {
   const plan = props.plan;
   if (!plan) return "";
-  const files: string[] = plan.files ?? [];
+  const files: Array<string> = plan.files ?? [];
   return (
     <>
       <p>{plan.summary}</p>
       <ol>
-        {(plan.steps as string[]).map((step) => (
+        {(plan.steps as Array<string>).map((step) => (
           <li>{step}</li>
         ))}
       </ol>
@@ -86,7 +86,7 @@ export function Verdict(props: { verdict: Record<string, any> | null }) {
       </p>
       <p>{verdict.summary}</p>
       <ul>
-        {(verdict.checks as Check[]).map((c) => (
+        {(verdict.checks as Array<Check>).map((c) => (
           <li>
             {c.name}: {c.result}
             {c.detail ? ` ${c.detail}` : ""}
@@ -102,7 +102,7 @@ const head = (text: string, n: number): string => Array.from(text).slice(0, n).j
 const last = (text: string, n: number): string => Array.from(text).slice(-n).join("");
 
 /** A verdict's checks as a Markdown table. A detail's pipes become slashes and long details are cut. */
-export function ChecksTable(props: { checks: Check[] | null | undefined }): string {
+export function ChecksTable(props: { checks: Array<Check> | null | undefined }): string {
   const checks = props.checks ?? [];
   if (checks.length === 0) return "";
   const rows = checks.map((c) => `| ${c.name} | ${c.result} | ${head(String(c.detail ?? "").replaceAll("|", "/"), 200)} |`);
@@ -112,7 +112,7 @@ export function ChecksTable(props: { checks: Check[] | null | undefined }): stri
 const IMAGE = /\.(png|jpe?g)$/i;
 
 /** Files kept on the evidence branch: images inline, everything else as links. */
-export function Evidence(props: { repo: string; branch: string | null; names: string[] }) {
+export function Evidence(props: { repo: string; branch: string | null; names: Array<string> }) {
   if (props.branch === null || props.names.length === 0) return "";
   const url = (name: string) => `https://github.com/${props.repo}/blob/${props.branch}/${name}`;
   const files = props.names.filter((n) => !IMAGE.test(n));
@@ -160,12 +160,12 @@ export function StepProtocol(props: { skill: string }) {
 }
 
 /** The questions the factory asks the issue author, one bullet each. */
-export function Questions(props: { items: string[] }) {
+export function Questions(props: { items: Array<string> }) {
   return <ul>{props.items.map((q) => <li>{q}</li>)}</ul>;
 }
 
 /** The paths the factory refuses to push a change to, so the agent does not edit them. */
-export function ProtectedPaths(props: { paths: string[] }) {
+export function ProtectedPaths(props: { paths: Array<string> }) {
   if (props.paths.length === 0) return "";
   return (
     <>
@@ -176,13 +176,13 @@ export function ProtectedPaths(props: { paths: string[] }) {
 }
 
 /** The rules of the run's enforced attachments, one section per stake. */
-export function EnforcedRules(props: { rules: { stake: string; rule: string }[] }): string {
+export function EnforcedRules(props: { rules: Array<{ stake: string; rule: string }> }): string {
   if (props.rules.length === 0) return "";
   return ["## Rules for this run", ...props.rules.map((r) => `### ${r.stake}\n\n${r.rule}`)].join("\n\n");
 }
 
 /** The run's lapses: each stake whose unaided attachment was graded Again, with the grader's reason. */
-export function Lapses(props: { lapses: { stake: string; violation_count: number; reason: string }[] }): string {
+export function Lapses(props: { lapses: Array<{ stake: string; violation_count: number; reason: string }> }): string {
   if (props.lapses.length === 0) return "";
   const lines = props.lapses.map((l) => `- \`${l.stake}\` (${l.violation_count} ${l.violation_count === 1 ? "violation" : "violations"}): ${l.reason}`);
   return ["## Stake lapses", lines.join("\n")].join("\n\n");

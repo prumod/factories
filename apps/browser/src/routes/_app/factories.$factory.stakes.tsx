@@ -35,7 +35,7 @@ function formatGap(days: number): string {
   return days === 1 ? "1 day" : `${days} days`;
 }
 
-function GradeHistory({ grades }: { grades: StakeGradeHistoryEntry[] }) {
+function GradeHistory({ grades }: { grades: Array<StakeGradeHistoryEntry> }) {
   if (grades.length === 0) return <p className="py-2 text-sm text-muted-foreground">No grades yet.</p>;
   return (
     <table className="w-full table-fixed text-sm">
@@ -154,7 +154,7 @@ function Stakes() {
             className="h-8 rounded-md border border-input bg-card px-2 text-sm"
           >
             <option value="">All states</option>
-            {(Object.keys(STAKE_STATES) as StakeState[]).map((state) => (
+            {(Object.keys(STAKE_STATES) as Array<StakeState>).map((state) => (
               <option key={state} value={state}>
                 {STAKE_STATES[state].label}
               </option>

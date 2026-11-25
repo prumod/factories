@@ -76,9 +76,9 @@ function step(fields: Partial<Step> & Pick<Step, "id" | "run_id" | "state">): St
   };
 }
 
-let runs: Run[];
-let steps: Step[];
-let states: Map<string, RunState[]>;
+let runs: Array<Run>;
+let steps: Array<Step>;
+let states: Map<string, Array<RunState>>;
 let dataDir: string;
 let client: Client;
 
@@ -122,7 +122,7 @@ afterEach(async () => {
 
 /** Call a tool; its JSON result, or the error text when the tool refused. */
 async function call(name: string, args: Record<string, unknown> = {}): Promise<{ error: string } | any> {
-  const r = (await client.callTool({ name, arguments: args })) as { content: { type: string; text: string }[]; isError?: boolean };
+  const r = (await client.callTool({ name, arguments: args })) as { content: Array<{ type: string; text: string }>; isError?: boolean };
   const text = r.content.map((c) => c.text).join("");
   return r.isError ? { error: text } : JSON.parse(text);
 }
@@ -291,7 +291,7 @@ describe("why_escalated", () => {
   });
 
   /** Give the crashed implement try a transcript with these lines; the problem why_escalated reports for it. */
-  async function crashedTry(lines: unknown[]) {
+  async function crashedTry(lines: Array<unknown>) {
     const transcript = join(dataDir, "runs", "r-esc", "transcripts", "implement-2.jsonl");
     writeFileSync(transcript, lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n") + "\n");
     steps[2] = { ...steps[2]!, transcripts: [transcript] };

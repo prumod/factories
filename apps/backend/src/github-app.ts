@@ -64,7 +64,7 @@ export interface GitHubApp {
   /** The App's slug, the name in the URL of its install page. Rejects when GitHub cannot tell it. */
   slug(): Promise<string>;
   /** The repositories (`owner/name`) the installation can see, as GitHub lists them now. Rejects when GitHub cannot list them. */
-  installationRepositories(installationId: number): Promise<string[]>;
+  installationRepositories(installationId: number): Promise<Array<string>>;
 }
 
 /** GitHub's largest page. */
@@ -82,7 +82,7 @@ export function gitHubAppFromDir(dir: string = GITHUB_APP_DIR, request: typeof d
     tokens,
     installationRepositories: async (installationId) => {
       const token = await tokens(installationId)();
-      const names: string[] = [];
+      const names: Array<string> = [];
       for (let page = 1; ; page++) {
         const { data } = await request("GET /installation/repositories", {
           per_page: LISTING_PAGE_SIZE,

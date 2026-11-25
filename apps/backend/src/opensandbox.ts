@@ -178,8 +178,8 @@ export class OpenSandbox implements SandboxClient {
     }
   }
 
-  async list(): Promise<SandboxInfo[]> {
-    const out: SandboxInfo[] = [];
+  async list(): Promise<Array<SandboxInfo>> {
+    const out: Array<SandboxInfo> = [];
     for (let page = 1; ; page++) {
       const r = await this.#api("GET", "/sandboxes", { params: { page, pageSize: 100 } });
       if (r.status !== 200) {
@@ -224,8 +224,8 @@ export class OpenSandbox implements SandboxClient {
       signal: AbortSignal.timeout((timeoutS + 120) * 1000),
     });
     if (r.status !== 200) throw new SandboxError(`run command: HTTP ${r.status}: ${head(await r.text(), 300)}`);
-    const out: string[] = [];
-    const err: string[] = [];
+    const out: Array<string> = [];
+    const err: Array<string> = [];
     let code: number | null = null;
     const onLine = (raw: string): void => {
       let line = raw.trim();

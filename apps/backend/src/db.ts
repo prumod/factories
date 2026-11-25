@@ -202,8 +202,8 @@ CREATE TABLE IF NOT EXISTS access_requests (
 CREATE UNIQUE INDEX IF NOT EXISTS access_requests_login ON access_requests (lower(login));
 `;
 
-export const RUN_JSON: readonly string[] = ["ticket", "plan", "verdict", "verdict_history", "feedback", "pr"];
-export const STEP_JSON: readonly string[] = ["outcome", "models_used", "transcripts", "evidence"];
+export const RUN_JSON: ReadonlyArray<string> = ["ticket", "plan", "verdict", "verdict_history", "feedback", "pr"];
+export const STEP_JSON: ReadonlyArray<string> = ["outcome", "models_used", "transcripts", "evidence"];
 const MIGRATE_LOCK = 4242;
 /** installation_id is a BIGINT, which the driver would return as text. */
 const CONNECTION_COLUMNS = "id, kind, installation_id::float8 AS installation_id, account_name, created_at";
@@ -226,7 +226,7 @@ export interface Run {
   fix_attempts: number;
   plan: Dict | null;
   verdict: Dict | null;
-  verdict_history: Dict[] | null;
+  verdict_history: Array<Dict> | null;
   feedback: Dict | null;
   branch: string | null;
   base_sha?: string | null;
@@ -271,9 +271,9 @@ export interface Step {
   outcome: Dict | null;
   error: string | null;
   sandbox_id: string | null;
-  models_used: string[] | null;
-  transcripts: string[] | null;
-  evidence: string[] | null;
+  models_used: Array<string> | null;
+  transcripts: Array<string> | null;
+  evidence: Array<string> | null;
 }
 
 /** A step with the run it belongs to: the dashboard's "recent tries" of an agent. */
@@ -315,7 +315,7 @@ export interface StakeAttachment {
   stake_check: StakeCheck;
   grade: Grade | null;
   violation_count: number | null;
-  cited_lines: CitedLine[] | null;
+  cited_lines: Array<CitedLine> | null;
   reason: string | null;
   attached_at: Date;
 }
@@ -331,7 +331,7 @@ export interface StakeGrade {
   stake: string;
   grade: Grade;
   violation_count: number;
-  cited_lines: CitedLine[];
+  cited_lines: Array<CitedLine>;
   reason: string;
 }
 
@@ -351,7 +351,7 @@ export interface StakeGradeEntry {
   ticket: Dict;
   grade: Grade;
   violation_count: number;
-  cited_lines: CitedLine[];
+  cited_lines: Array<CitedLine>;
   reason: string;
   attached_at: Date;
 }
@@ -376,9 +376,9 @@ export type StepEnd =
 
 /** What one save of a chat message writes: the message (null: nothing) and new content for other stored messages. */
 export type ChatMessageMerge = (
-  stored: ChatHistoryItem["message"][],
+  stored: Array<ChatHistoryItem["message"]>,
   incoming: ChatHistoryItem["message"],
-) => { message: ChatHistoryItem["message"] | null; rewrite: ChatHistoryItem["message"][] };
+) => { message: ChatHistoryItem["message"] | null; rewrite: Array<ChatHistoryItem["message"]> };
 
 /** A run's thread, with the run it is bound to. */
 export interface RunThread {
@@ -434,11 +434,11 @@ export type DecideAccessOutcome =
 /** Every database operation the engine and the step handlers use; one method per db.py function. */
 export interface Db {
   /** Run one statement ($1, $2... placeholders); its rows, or [] when it returns none. */
-  q<T = Dict>(sql: string, ...args: unknown[]): Promise<T[]>;
-  one<T = Dict>(sql: string, ...args: unknown[]): Promise<T | null>;
+  q<T = Dict>(sql: string, ...args: Array<unknown>): Promise<Array<T>>;
+  one<T = Dict>(sql: string, ...args: Array<unknown>): Promise<T | null>;
   migrate(): Promise<void>;
   /** The threads of `factory`, newest first. */
-  runThreads(factory: string): Promise<RunThread[]>;
+  runThreads(factory: string): Promise<Array<RunThread>>;
   /** One thread of `factory`; null when it has no such thread. */
   runThread(factory: string, threadId: string): Promise<RunThread | null>;
   /** A thread by its id alone, whichever factory holds it; null when there is none. */
@@ -448,7 +448,7 @@ export interface Db {
   /** The run's thread, created under `id` when it has none; null when `factory` has no such run. */
   getOrCreateRunThread(factory: string, runId: string, id: string): Promise<RunThread | null>;
   /** The ids of `factory`'s runs now in one of `states` that have no thread, oldest first. */
-  runsWithoutThread(factory: string, states: readonly string[]): Promise<string[]>;
+  runsWithoutThread(factory: string, states: ReadonlyArray<string>): Promise<Array<string>>;
   /**
    * Insert a RECEIVED run of `factory` for a ticket. With `after` (the id of the issue's latest run, or null for
    * none) the run is created only if that is still the issue's latest run; null when another run came first.
@@ -463,9 +463,9 @@ export interface Db {
   getRun(runId: string): Promise<Run | null>;
   runForIssue(ref: string): Promise<Run | null>;
   /** The factory's runs that are not over, oldest first. */
-  openRuns(factory: string): Promise<Run[]>;
+  openRuns(factory: string): Promise<Array<Run>>;
   /** Every run of every factory, newest first (the dashboard's Runs list). */
-  listRuns(): Promise<Run[]>;
+  listRuns(): Promise<Array<Run>>;
   updateRun(runId: string, fields: RunFields): Promise<void>;
   /**
    * Move a run to a new state. With `fromSeq` the move applies only if the run is still at that
@@ -485,8 +485,8 @@ export interface Db {
   /** Drop the claim `token` after its push was refused. The run's state and head do not change. */
   releaseRevert(runId: string, token: string): Promise<void>;
   /** The factory's runs with a Revert claim pending, oldest first. */
-  pendingReverts(factory: string): Promise<Run[]>;
-  states(runId: string): Promise<RunState[]>;
+  pendingReverts(factory: string): Promise<Array<Run>>;
+  states(runId: string): Promise<Array<RunState>>;
   currentStep(run: Pick<Run, "id" | "state_seq">): Promise<Step | null>;
   /**
    * The step of one try of the run's current state, created `pending`. Only while the run is still at the state and
@@ -501,14 +501,14 @@ export interface Db {
   /** Record how a claimed step ended. Only a `running` step takes it: false, with nothing changed, when the step has already ended. */
   completeStep(stepId: string, end: StepEnd): Promise<boolean>;
   claimStep(stepId: string): Promise<boolean>;
-  stepsForRun(runId: string): Promise<Step[]>;
+  stepsForRun(runId: string): Promise<Array<Step>>;
   /** The factory's steps that are running. */
-  runningSteps(factory: string): Promise<Step[]>;
+  runningSteps(factory: string): Promise<Array<Step>>;
   /** The factory's latest steps whose role is one of `roles`, newest first, with their run's issue. */
-  recentSteps(factory: string, roles: string[], limit: number): Promise<StepOfRun[]>;
+  recentSteps(factory: string, roles: Array<string>, limit: number): Promise<Array<StepOfRun>>;
   effect(key: string): Promise<Effect | null>;
   recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void>;
-  effectsForRun(runId: string, kind?: string | null): Promise<Effect[]>;
+  effectsForRun(runId: string, kind?: string | null): Promise<Array<Effect>>;
   /**
    * The first call for a run starts a schedule for each new stake, restarts any stuck stake whose rule or check
    * changed at learning, skips stakes that are stuck, and attaches every remaining stake that is due at `at`:
@@ -517,18 +517,18 @@ export interface Db {
    */
   attachStakes(
     run: Pick<Run, "id" | "factory">,
-    stakes: AttachableStake[],
+    stakes: Array<AttachableStake>,
     scheduler: Pick<SchedulerSettings, "starting_ease_percent" | "stuck_threshold_lapses">,
     at: Date,
-  ): Promise<StakeAttachment[]>;
+  ): Promise<Array<StakeAttachment>>;
   /** The run's attachments, by stake name. */
-  attachmentsForRun(runId: string): Promise<StakeAttachment[]>;
+  attachmentsForRun(runId: string): Promise<Array<StakeAttachment>>;
   /** Every stored schedule row for a factory (including stakes whose file was deleted), by stake name. */
-  stakeSchedules(factory: string): Promise<StakeScheduleRow[]>;
+  stakeSchedules(factory: string): Promise<Array<StakeScheduleRow>>;
   /** Graded unaided attachments of a factory (including deleted stakes), newest first. */
-  stakeGradeHistory(factory: string): Promise<StakeGradeEntry[]>;
+  stakeGradeHistory(factory: string): Promise<Array<StakeGradeEntry>>;
   /** Store the grades on the run's attachments, if the run is still in this GRADE state. False when it has moved on, and nothing is stored. */
-  recordGrades(run: Pick<Run, "id" | "state_seq">, grades: StakeGrade[]): Promise<boolean>;
+  recordGrades(run: Pick<Run, "id" | "state_seq">, grades: Array<StakeGrade>): Promise<boolean>;
   /**
    * Move the schedule of each stake the run carries to `next(schedule, attachment)`, at `at`, if the run is still in
    * this OPEN_PR state. A run moves schedules once: later calls change nothing. A stake whose schedule another run
@@ -542,7 +542,7 @@ export interface Db {
    */
   appendChatMessage(threadId: string, item: ChatHistoryItem, merge: ChatMessageMerge | null): Promise<void>;
   /** A thread's chat messages, in the order they were first appended. */
-  chatMessages(threadId: string): Promise<ChatHistoryItem[]>;
+  chatMessages(threadId: string): Promise<Array<ChatHistoryItem>>;
   /** The chat session binding of a thread (JSON), or null. */
   loadChatSessionBinding(threadId: string): Promise<Dict | null>;
   /** Store a thread's chat session binding, replacing the earlier one. */
@@ -554,11 +554,11 @@ export interface Db {
   /** Seconds of stored downtime between `from` and `to`. */
   downtimeS(from: Date, to: Date): Promise<number>;
   /** Every Code host connection, oldest first. */
-  codeHostConnections(): Promise<CodeHostConnection[]>;
+  codeHostConnections(): Promise<Array<CodeHostConnection>>;
   /** Store a connection. An installation already stored keeps its row, which is returned unchanged. */
   addCodeHostConnection(connection: Pick<CodeHostConnection, "kind" | "installation_id" | "account_name">): Promise<CodeHostConnection>;
   /** Every registration, oldest first. */
-  registrations(): Promise<Registration[]>;
+  registrations(): Promise<Array<Registration>>;
   /** Register `repo` on a stored connection; null when the repository is already registered, in any letter case. */
   addRegistration(repo: string, connectionId: number): Promise<Registration | null>;
   addConnectionDraft(draft: ConnectionDraft): Promise<void>;
@@ -566,7 +566,7 @@ export interface Db {
   connectionDraft(id: string, at: Date): Promise<ConnectionDraft | null>;
   deleteConnectionDraft(id: string): Promise<void>;
   /** Every access request, oldest first. */
-  accessRequests(): Promise<AccessRequestRow[]>;
+  accessRequests(): Promise<Array<AccessRequestRow>>;
   /** One access request by GitHub login (case-insensitive), or null. */
   accessRequest(login: string): Promise<AccessRequestRow | null>;
   /** Record a pending access request if none exists for `login` (case-insensitive); returns the stored row. */
@@ -608,7 +608,7 @@ export function dumps(v: unknown): string {
 }
 
 interface Queryable {
-  query(text: string, values?: unknown[]): Promise<pg.QueryResult>;
+  query(text: string, values?: Array<unknown>): Promise<pg.QueryResult>;
 }
 
 /**
@@ -627,18 +627,18 @@ export class PgDb implements Db {
     await this.pool.end();
   }
 
-  private async exec<T>(c: Queryable, sql: string, args: unknown[]): Promise<T[]> {
+  private async exec<T>(c: Queryable, sql: string, args: Array<unknown>): Promise<Array<T>> {
     const r = await c.query(sql, args.length ? args : undefined);
     // A multi-statement simple query returns one result per statement.
     if (Array.isArray(r)) return [];
-    return r.fields?.length ? (r.rows as T[]) : [];
+    return r.fields?.length ? (r.rows as Array<T>) : [];
   }
 
-  q<T = Dict>(sql: string, ...args: unknown[]): Promise<T[]> {
+  q<T = Dict>(sql: string, ...args: Array<unknown>): Promise<Array<T>> {
     return this.exec<T>(this.pool, sql, args);
   }
 
-  async one<T = Dict>(sql: string, ...args: unknown[]): Promise<T | null> {
+  async one<T = Dict>(sql: string, ...args: Array<unknown>): Promise<T | null> {
     const rows = await this.q<T>(sql, ...args);
     return rows[0] ?? null;
   }
@@ -722,7 +722,7 @@ export class PgDb implements Db {
     return this.one<Run>("SELECT * FROM runs WHERE issue_ref = $1 ORDER BY created_at DESC, arrival_at DESC LIMIT 1", ref);
   }
 
-  openRuns(factory: string): Promise<Run[]> {
+  openRuns(factory: string): Promise<Array<Run>> {
     return this.q<Run>(
       `SELECT * FROM runs WHERE factory = $1 AND state NOT IN ('REJECTED', 'ESCALATED', 'CANCELLED')
                 AND NOT (state = 'OPEN_PR' AND COALESCE(pr->>'done', 'false') = 'true')
@@ -731,15 +731,15 @@ export class PgDb implements Db {
     );
   }
 
-  listRuns(): Promise<Run[]> {
+  listRuns(): Promise<Array<Run>> {
     return this.q<Run>("SELECT * FROM runs ORDER BY created_at DESC, arrival_at DESC, id");
   }
 
   private async updateRunOn(c: Queryable, runId: string, fields: RunFields): Promise<void> {
     const entries = Object.entries(fields);
     if (entries.length === 0) return;
-    const cols: string[] = [];
-    const vals: unknown[] = [];
+    const cols: Array<string> = [];
+    const vals: Array<unknown> = [];
     for (const [k, v] of entries) {
       vals.push(RUN_JSON.includes(k) ? j(v) : (v ?? null));
       cols.push(`${k} = $${vals.length}`);
@@ -837,11 +837,11 @@ export class PgDb implements Db {
     await this.pool.query("UPDATE runs SET revert_pending = NULL, updated_at = now() WHERE id = $1 AND revert_pending->>'token' = $2", [runId, token]);
   }
 
-  pendingReverts(factory: string): Promise<Run[]> {
+  pendingReverts(factory: string): Promise<Array<Run>> {
     return this.q<Run>("SELECT * FROM runs WHERE factory = $1 AND revert_pending IS NOT NULL ORDER BY arrival_at, created_at", factory);
   }
 
-  states(runId: string): Promise<RunState[]> {
+  states(runId: string): Promise<Array<RunState>> {
     return this.q<RunState>("SELECT state, at, reason, attempt, baseline_sha FROM run_states WHERE run_id = $1 ORDER BY id", runId);
   }
 
@@ -888,8 +888,8 @@ export class PgDb implements Db {
 
   /** Set the fields of a step where `guard` (an SQL condition; "" for none) holds. True when the step was updated. */
   private async setStep(stepId: string, fields: StepFields, guard: string): Promise<boolean> {
-    const cols: string[] = [];
-    const vals: unknown[] = [];
+    const cols: Array<string> = [];
+    const vals: Array<unknown> = [];
     for (const [k, v] of Object.entries(fields)) {
       vals.push(STEP_JSON.includes(k) ? j(v) : (v ?? null));
       cols.push(`${k} = $${vals.length}`);
@@ -910,15 +910,15 @@ export class PgDb implements Db {
     return rows.length > 0;
   }
 
-  stepsForRun(runId: string): Promise<Step[]> {
+  stepsForRun(runId: string): Promise<Array<Step>> {
     return this.q<Step>("SELECT * FROM steps WHERE run_id = $1 ORDER BY created_at, try", runId);
   }
 
-  runningSteps(factory: string): Promise<Step[]> {
+  runningSteps(factory: string): Promise<Array<Step>> {
     return this.q<Step>("SELECT s.* FROM steps s JOIN runs r ON r.id = s.run_id WHERE r.factory = $1 AND s.status = 'running'", factory);
   }
 
-  recentSteps(factory: string, roles: string[], limit: number): Promise<StepOfRun[]> {
+  recentSteps(factory: string, roles: Array<string>, limit: number): Promise<Array<StepOfRun>> {
     return this.q<StepOfRun>(
       `SELECT s.*, r.issue_ref, r.ticket FROM steps s JOIN runs r ON r.id = s.run_id
        WHERE r.factory = $1 AND s.role = ANY($2::text[]) ORDER BY COALESCE(s.started_at, s.created_at) DESC, s.id LIMIT $3`,
@@ -938,7 +938,7 @@ export class PgDb implements Db {
     await this.q("INSERT INTO effects (key, run_id, kind, value) VALUES ($1, $2, $3, $4) ON CONFLICT (key) DO NOTHING", key, runId, kind, j(value));
   }
 
-  effectsForRun(runId: string, kind: string | null = null): Promise<Effect[]> {
+  effectsForRun(runId: string, kind: string | null = null): Promise<Array<Effect>> {
     if (kind) return this.q<Effect>("SELECT * FROM effects WHERE run_id = $1 AND kind = $2 ORDER BY at", runId, kind);
     return this.q<Effect>("SELECT * FROM effects WHERE run_id = $1 ORDER BY at", runId);
   }
@@ -947,10 +947,10 @@ export class PgDb implements Db {
 
   async attachStakes(
     run: Pick<Run, "id" | "factory">,
-    stakes: AttachableStake[],
+    stakes: Array<AttachableStake>,
     scheduler: Pick<SchedulerSettings, "starting_ease_percent" | "stuck_threshold_lapses">,
     at: Date,
-  ): Promise<StakeAttachment[]> {
+  ): Promise<Array<StakeAttachment>> {
     const c = await this.pool.connect();
     try {
       await c.query("BEGIN");
@@ -1007,11 +1007,11 @@ export class PgDb implements Db {
     return this.attachmentsForRun(run.id);
   }
 
-  attachmentsForRun(runId: string): Promise<StakeAttachment[]> {
+  attachmentsForRun(runId: string): Promise<Array<StakeAttachment>> {
     return this.q<StakeAttachment>(`SELECT * FROM stake_attachments WHERE run_id = $1 ORDER BY stake COLLATE "C"`, runId);
   }
 
-  stakeSchedules(factory: string): Promise<StakeScheduleRow[]> {
+  stakeSchedules(factory: string): Promise<Array<StakeScheduleRow>> {
     return this.q<StakeScheduleRow>(
       `SELECT factory, stake, phase, step_index, gap_days, ease_percent, lapses, due_at, reviewed_at, content_hash
        FROM stake_schedules WHERE factory = $1 ORDER BY stake COLLATE "C"`,
@@ -1019,7 +1019,7 @@ export class PgDb implements Db {
     );
   }
 
-  stakeGradeHistory(factory: string): Promise<StakeGradeEntry[]> {
+  stakeGradeHistory(factory: string): Promise<Array<StakeGradeEntry>> {
     return this.q<StakeGradeEntry>(
       `SELECT sa.run_id, sa.stake, r.issue_ref, r.ticket, sa.grade, sa.violation_count,
               COALESCE(sa.cited_lines, '[]'::jsonb) AS cited_lines, sa.reason, sa.attached_at
@@ -1030,7 +1030,7 @@ export class PgDb implements Db {
     );
   }
 
-  async recordGrades(run: Pick<Run, "id" | "state_seq">, grades: StakeGrade[]): Promise<boolean> {
+  async recordGrades(run: Pick<Run, "id" | "state_seq">, grades: Array<StakeGrade>): Promise<boolean> {
     const c = await this.pool.connect();
     try {
       await c.query("BEGIN");
@@ -1102,7 +1102,7 @@ export class PgDb implements Db {
       // One save of a thread at a time, also when the message has no row yet: `merge` reads what the last one stored.
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`chat:${threadId}`]);
       let message: ChatHistoryItem["message"] | null = item.message;
-      let rewrite: ChatHistoryItem["message"][] = [];
+      let rewrite: Array<ChatHistoryItem["message"]> = [];
       if (merge) {
         const rows = await this.exec<{ message: ChatHistoryItem["message"] }>(c, "SELECT message FROM chat_messages WHERE thread_id = $1 ORDER BY seq", [threadId]);
         ({ message, rewrite } = merge(rows.map((r) => r.message), item.message));
@@ -1126,7 +1126,7 @@ export class PgDb implements Db {
     }
   }
 
-  async chatMessages(threadId: string): Promise<ChatHistoryItem[]> {
+  async chatMessages(threadId: string): Promise<Array<ChatHistoryItem>> {
     const rows = await this.q<{ parent_id: string | null; message: ChatHistoryItem["message"]; run_config: Dict | null }>(
       "SELECT parent_id, message, run_config FROM chat_messages WHERE thread_id = $1 ORDER BY seq", threadId,
     );
@@ -1151,7 +1151,7 @@ export class PgDb implements Db {
 
   // ---- run threads ----
 
-  private async runThreadRows(where: string, ...args: unknown[]): Promise<RunThread[]> {
+  private async runThreadRows(where: string, ...args: Array<unknown>): Promise<Array<RunThread>> {
     const rows = await this.q<Run & { thread_id: string; thread_created_at: Date }>(
       `SELECT t.id AS thread_id, t.created_at AS thread_created_at, r.*
        FROM run_threads t JOIN runs r ON r.id = t.run_id
@@ -1161,7 +1161,7 @@ export class PgDb implements Db {
     return rows.map(({ thread_id, thread_created_at, ...run }) => ({ id: thread_id, created_at: thread_created_at, run }));
   }
 
-  runThreads(factory: string): Promise<RunThread[]> {
+  runThreads(factory: string): Promise<Array<RunThread>> {
     return this.runThreadRows("t.factory = $1", factory);
   }
 
@@ -1181,7 +1181,7 @@ export class PgDb implements Db {
    * The runs of `factory` in `states` that have no thread, oldest first. A run that a newer run of
    * the same issue replaced (a retry) is not listed: the issue's latest run is the one that needs a person.
    */
-  async runsWithoutThread(factory: string, states: readonly string[]): Promise<string[]> {
+  async runsWithoutThread(factory: string, states: ReadonlyArray<string>): Promise<Array<string>> {
     const rows = await this.q<{ id: string }>(
       `SELECT r.id FROM runs r LEFT JOIN run_threads t ON t.run_id = r.id
         WHERE r.factory = $1 AND r.state = ANY($2) AND t.id IS NULL
@@ -1237,7 +1237,7 @@ export class PgDb implements Db {
 
   // ---- the registry ----
 
-  codeHostConnections(): Promise<CodeHostConnection[]> {
+  codeHostConnections(): Promise<Array<CodeHostConnection>> {
     return this.q<CodeHostConnection>(`SELECT ${CONNECTION_COLUMNS} FROM code_host_connections ORDER BY id`);
   }
 
@@ -1250,7 +1250,7 @@ export class PgDb implements Db {
     return (await this.one<CodeHostConnection>(`SELECT ${CONNECTION_COLUMNS} FROM code_host_connections WHERE kind = $1 AND installation_id = $2`, kind, installation_id))!;
   }
 
-  registrations(): Promise<Registration[]> {
+  registrations(): Promise<Array<Registration>> {
     return this.q<Registration>("SELECT id, repo, connection_id, created_at FROM registrations ORDER BY id");
   }
 
@@ -1275,7 +1275,7 @@ export class PgDb implements Db {
 
   // ---- access requests ----
 
-  accessRequests(): Promise<AccessRequestRow[]> {
+  accessRequests(): Promise<Array<AccessRequestRow>> {
     return this.q<AccessRequestRow>("SELECT id, login, name, avatar_url, status, requested_at, decided_at FROM access_requests ORDER BY id");
   }
 

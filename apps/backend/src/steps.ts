@@ -111,7 +111,7 @@ export const COMMIT_AND_BUNDLE =
 const ROUND_MIN_S = 420;
 
 /** The run's attachments. The first IMPLEMENT step takes every due stake that is not suspended or stuck; later steps reuse them. */
-async function runAttachments(ctx: StepCtx, run: Run, step: Step): Promise<StakeAttachment[]> {
+async function runAttachments(ctx: StepCtx, run: Run, step: Step): Promise<Array<StakeAttachment>> {
   await ensureCurrent(ctx, step);
   const redact = (text: string) => ctx.redactor.text(text);
   const stakes = [...ctx.cfg.stakes.values()]
@@ -139,7 +139,7 @@ export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<D
   };
   if (run.feedback) inputs["feedback.json"] = run.feedback;
   let result: Dict = {};
-  const rounds: Dict[] = [];
+  const rounds: Array<Dict> = [];
   let failing: { exitCode: number; output: string } | null = null;
   const bundle = await AgentSandbox.use(ctx, run, step, async (sb): Promise<Buffer | null | "NO_CHANGES"> => {
     await sb.loadInputs(ws, inputs);
@@ -216,7 +216,7 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   let testExit = null as number | null;
   let checkExit = null as number | null;
   let shadowReview: ShadowReviewResult | null = null;
-  const stored: string[] = [];
+  const stored: Array<string> = [];
   const verdict = await AgentSandbox.use(ctx, run, step, async (sb) => {
     await sb.loadInputs(ws, {
       "ticket.json": await ticket(ctx, run),
@@ -238,7 +238,7 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
       ["test-command-output.txt", "/workspace/.factory/evidence/test-command-output.txt"],
       ["done-check-output.txt", DONE_CHECK_OUTPUT],
     ]);
-    for (const ev of get(verdict, "evidence", []) as Dict[]) files.set(basename(ev.path), "/workspace/" + ev.path);
+    for (const ev of get(verdict, "evidence", []) as Array<Dict>) files.set(basename(ev.path), "/workspace/" + ev.path);
     for (const [name, path] of files) {
       let data: Buffer | null = await sb.fetch(path);
       if (data === null) continue;
@@ -278,13 +278,13 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   });
   await ctx.db.updateStep(step.id, { evidence: stored });
   // The factory's facts override the agent where they disagree.
-  let reasons: string[] = [...(verdict.tamper_reasons || [])];
+  let reasons: Array<string> = [...(verdict.tamper_reasons || [])];
   if (found.length > 0) {
     verdict.tamper_check = "suspicious";
     reasons = [...reasons, ...found.map((f) => `factory: ${f}`)];
   }
   verdict.tamper_reasons = reasons;
-  const checks: Dict[] = verdict.checks;
+  const checks: Array<Dict> = verdict.checks;
   if (testExit !== null) {
     checks.push({
       name: "factory test command",
@@ -322,7 +322,7 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
 }
 
 /** The redacted transcript of the IMPLEMENT step that produced the run's head. */
-function implementTranscript(steps: Step[]): string {
+function implementTranscript(steps: Array<Step>): string {
   const implement = steps.filter((s) => s.state === "IMPLEMENT" && s.status === "succeeded").at(-1);
   const path = implement?.transcripts?.find((p) => p.endsWith(".jsonl"));
   if (!path || !isFile(path)) throw new StepFailure("GRADE: the run has no IMPLEMENT transcript");
@@ -336,8 +336,8 @@ interface StakeCommand {
 }
 
 /** Check the grader's result against the run's unaided attachments: exactly one result each. */
-function gradesFor(result: Dict, unaided: StakeAttachment[], commands: Map<string, StakeCommand>): StakeGrade[] {
-  const grades = result.grades as StakeGrade[];
+function gradesFor(result: Dict, unaided: Array<StakeAttachment>, commands: Map<string, StakeCommand>): Array<StakeGrade> {
+  const grades = result.grades as Array<StakeGrade>;
   const names = unaided.map((a) => a.stake).sort(codepointCompare);
   const given = grades.map((g) => g.stake).sort(codepointCompare);
   if (given.length !== names.length || given.some((g, i) => g !== names[i])) {
@@ -373,7 +373,7 @@ export async function doGrade(ctx: StepCtx, run: Run, step: Step): Promise<Dict>
   const commands = new Map<string, StakeCommand>();
   const result = await AgentSandbox.use(ctx, run, step, async (sb) => {
     await sb.loadInputs(ws, {});
-    const stored: string[] = [];
+    const stored: Array<string> = [];
     for (const [i, a] of unaided.entries()) {
       if (typeof a.stake_check === "string") continue;
       const c = await sb.stakeCheck(a.stake_check.run, head, i);
@@ -395,14 +395,14 @@ export async function doGrade(ctx: StepCtx, run: Run, step: Step): Promise<Dict>
     });
     return sb.claude(ctx.cfg.emit("grade-prompt", run, { agent: sb.agent }));
   });
-  const grades = redactJson(gradesFor(result, unaided, commands), (text) => ctx.redactor.text(text)) as StakeGrade[];
+  const grades = redactJson(gradesFor(result, unaided, commands), (text) => ctx.redactor.text(text)) as Array<StakeGrade>;
   if (!(await ctx.db.recordGrades(run, grades))) throw new Superseded(`run ${run.id} left GRADE`);
   return { commit_sha: head, grades };
 }
 
 /** The PR description: plan, verdict, checks, evidence links and the test output tail; redacted. */
-export function prBody(ctx: StepCtx, run: Run, evidenceBranch: string | null, evidenceNames: string[], lapses: Lapse[]): string {
-  const testOut = ((run.verdict?.evidence_files ?? []) as string[]).find((p) => p.endsWith("test-command-output.txt"));
+export function prBody(ctx: StepCtx, run: Run, evidenceBranch: string | null, evidenceNames: Array<string>, lapses: Array<Lapse>): string {
+  const testOut = ((run.verdict?.evidence_files ?? []) as Array<string>).find((p) => p.endsWith("test-command-output.txt"));
   const body = ctx.cfg.emit("pr-body", run, {
     evidenceBranch,
     evidenceNames,
@@ -422,7 +422,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   }
   await ensureCurrent(ctx, step);
   const evidence = new Map<string, Buffer>();
-  for (const p of (get(v, "evidence_files", []) as string[])) if (isFile(p)) evidence.set(basename(p), readFileSync(p));
+  for (const p of (get(v, "evidence_files", []) as Array<string>)) if (isFile(p)) evidence.set(basename(p), readFileSync(p));
   const lapses = (await ctx.db.attachmentsForRun(run.id))
     .filter((a) => a.grade === "again")
     .map((a) => ({ stake: a.stake, violation_count: a.violation_count!, reason: a.reason! }));
@@ -433,7 +433,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   const { pr, existing } = await ctx.pushBroker.fenced(run.id, fenceOf(step), async () => {
     const evidenceBranch = await ws.pushEvidence(evidence);
     const body = prBody(ctx, run, evidenceBranch, [...evidence.keys()].sort(codepointCompare), lapses);
-    const existing: Dict[] = await ctx.gh.json("GET", `/repos/${repo}/pulls`, { params: { head: `${owner}:${ws.branch}`, state: "all" } });
+    const existing: Array<Dict> = await ctx.gh.json("GET", `/repos/${repo}/pulls`, { params: { head: `${owner}:${ws.branch}`, state: "all" } });
     let pr: Dict;
     if (existing && existing.length > 0) {
       pr = await ctx.gh.json("PATCH", `/repos/${repo}/pulls/${existing[0]!.number}`, { json: { body, title } });
@@ -445,8 +445,8 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   });
   // The PR carries the routing label(s) that started the run: the issue's labels that are in
   // the automation's `labels` filter (adding a label the PR already has is a no-op).
-  const filterLabels: string[] = ctx.cfg.issueTrigger(run.automation!).filter.labels;
-  const routing = ((run.ticket.labels ?? []) as string[]).filter((x) => filterLabels.includes(x));
+  const filterLabels: Array<string> = ctx.cfg.issueTrigger(run.automation!).filter.labels;
+  const routing = ((run.ticket.labels ?? []) as Array<string>).filter((x) => filterLabels.includes(x));
   if (routing.length > 0) await ctx.gh.json("POST", `/repos/${repo}/issues/${pr.number}/labels`, { json: { labels: routing } });
   if (!(existing && existing.length > 0)) {
     // GitHub timestamps have one-second resolution; post the link comment in a later second
@@ -464,7 +464,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   };
   await ctx.db.updateRun(run.id, { pr: info });
   await ctx.intake.comment(run.issue_ref, `${run.id}:pr`, ctx.redactor.text(ctx.cfg.emit("pr-opened", { ...run, pr: info }, {})));
-  const [ci, detail] = ctx.cfg.waitForChecks ? await waitForChecks(ctx, run.head_sha!) : (["none", []] as [string, Dict[]]);
+  const [ci, detail] = ctx.cfg.waitForChecks ? await waitForChecks(ctx, run.head_sha!) : (["none", []] as [string, Array<Dict>]);
   if (ci !== "failure") await scheduleStakes(ctx, run, step);
   return { pr_url: pr.html_url, pr_number: pr.number, ci, ci_detail: detail };
 }
@@ -483,14 +483,14 @@ async function scheduleStakes(ctx: StepCtx, run: Run, step: Step): Promise<void>
   if (!moved) throw new Superseded(`run ${run.id} left OPEN_PR`);
 }
 
-export async function waitForChecks(ctx: StepCtx, sha: string): Promise<[string, Dict[]]> {
+export async function waitForChecks(ctx: StepCtx, sha: string): Promise<[string, Array<Dict>]> {
   const repo = ctx.cfg.targetRepo;
   const c = clock(ctx);
   const deadline = c.now() + Math.max(300, ctx.cfg.timeoutS("OPEN_PR") - 300) * 1000;
   const firstSeen = c.now() + 180_000;
   while (c.now() < deadline) {
     // GitHub Actions workflow runs, not check runs: fine-grained tokens can read them (Actions: Read).
-    const runs: Dict[] = (await ctx.gh.json("GET", `/repos/${repo}/actions/runs`, { params: { head_sha: sha, per_page: 100 } }))
+    const runs: Array<Dict> = (await ctx.gh.json("GET", `/repos/${repo}/actions/runs`, { params: { head_sha: sha, per_page: 100 } }))
       .workflow_runs;
     if (runs.length === 0 && c.now() > firstSeen) return ["none", []];
     if (runs.length > 0 && runs.every((r) => r.status === "completed")) {

@@ -122,7 +122,7 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
     await s.unaided("run-1", "a-dirty", "b-clean");
     await implemented(s, "run-1");
     let index = "";
-    let exits: number[] = [];
+    let exits: Array<number> = [];
     s.w.results.grade = (c: AgentCall) => {
       index = read(join(c.root, "workspace/repo/src/index.js"));
       exits = JSON.parse(read(join(c.root, "workspace/.factory/grade-context.json"))).attachments.map((a: Dict) => a.command.exit_code);
@@ -151,7 +151,7 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
       return { status: row.status, error: row.error, graded: graded.length };
     };
 
-    const INVALID: [string, Dict, RegExp][] = [
+    const INVALID: Array<[string, Dict, RegExp]> = [
       ["a result that breaks the schema", { skill: "grade", grades: [{ stake: "docs", grade: "great" }] }, /does not match its schema/],
       ["a passed grade with a violation", { skill: "grade", grades: [good("docs", { violation_count: 1 }), good("no-any")] }, /does not match its schema/],
       ["a reason on two lines", { skill: "grade", grades: [good("docs", { reason: "One.\nTwo." }), good("no-any")] }, /does not match its schema/],

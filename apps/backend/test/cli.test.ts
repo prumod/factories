@@ -34,7 +34,7 @@ function twoDefinitions(): string {
 
 /** The store as the CLI uses it: a MemDb with the calls `serve` and `run-record` add. */
 class CliDb extends MemDb {
-  events: string[] = [];
+  events: Array<string> = [];
   async migrate(): Promise<void> {
     this.events.push("migrate");
   }
@@ -55,9 +55,9 @@ class CliDb extends MemDb {
   }
 }
 
-function captureIo(): Io & { out_: string[]; err_: string[] } {
-  const out_: string[] = [];
-  const err_: string[] = [];
+function captureIo(): Io & { out_: Array<string>; err_: Array<string> } {
+  const out_: Array<string> = [];
+  const err_: Array<string> = [];
   return { out: (t) => out_.push(t), err: (t) => err_.push(t), out_, err_ };
 }
 
@@ -130,7 +130,7 @@ describe("argument handling", () => {
 });
 
 describe("serve", () => {
-  function services(over: { order: string[]; db: CliDb; abort: AbortController; cfgs?: Config[] }) {
+  function services(over: { order: Array<string>; db: CliDb; abort: AbortController; cfgs?: Array<Config> }) {
     const gh = new FakeGitHub(load(DEF).targetRepo);
     const calls: Dict = { notifier: [], github: [], intake: null, apis: [] };
     const appToken = async () => "ghs_app_installation_token";
@@ -168,7 +168,7 @@ describe("serve", () => {
   }
 
   test("migrates, serves the health check, recovers, then loops until stopped", async () => {
-    const order: string[] = [];
+    const order: Array<string> = [];
     const db = new CliDb();
     const abort = new AbortController();
     const origOpen = db.openRuns.bind(db);
@@ -194,7 +194,7 @@ describe("serve", () => {
   });
 
   test("the health check is not ready before recovery has finished", async () => {
-    const order: string[] = [];
+    const order: Array<string> = [];
     const db = new CliDb();
     const abort = new AbortController();
     let readyAtRecover: boolean | null = null;
@@ -212,16 +212,16 @@ describe("serve", () => {
   test("every definition gets its own engine: each recovers and polls its own factory's runs", async () => {
     const cfgs = config.loadAll(twoDefinitions());
     expect(cfgs.length).toBeGreaterThan(1);
-    const order: string[] = [];
+    const order: Array<string> = [];
     const db = new CliDb();
     const abort = new AbortController();
-    const ticked: string[] = [];
+    const ticked: Array<string> = [];
     db.openRuns = async (factory: string) => {
       ticked.push(factory);
       if (new Set(ticked).size === cfgs.length) abort.abort();
       return [];
     };
-    const recovered: string[] = [];
+    const recovered: Array<string> = [];
     db.runningSteps = async (factory: string) => {
       recovered.push(factory);
       return [];
@@ -243,19 +243,19 @@ describe("serve", () => {
 
   test("refuses to start with ANTHROPIC_API_KEY set, before it touches anything", async () => {
     process.env.ANTHROPIC_API_KEY = "sk-ant-api03-x";
-    const order: string[] = [];
+    const order: Array<string> = [];
     const { svc } = services({ order, db: new CliDb(), abort: new AbortController() });
     expect(await cmdServe(svc)).toBe(2);
     expect(order).toEqual([]);
   });
 
   test("with the dashboard's settings, the dashboard gets its own server, closed on stop", async () => {
-    const order: string[] = [];
+    const order: Array<string> = [];
     const abort = new AbortController();
     abort.abort();
     const { svc } = services({ order, db: new CliDb(), abort });
     const settings = { factories: [] } as unknown as DashboardSettings;
-    const started: DashboardSettings[] = [];
+    const started: Array<DashboardSettings> = [];
     svc.dashboard = () => settings;
     svc.dashboardServer = async (s) => {
       started.push(s);
@@ -268,11 +268,11 @@ describe("serve", () => {
   });
 
   /** Serve once with the dashboard on, its data in `dataDir`; the services the dashboard got. */
-  async function servedDashboard(dataDir = tmp("factory-data-"), over: { db?: CliDb; cfgs?: Config[] } = {}): Promise<DashboardServices> {
+  async function servedDashboard(dataDir = tmp("factory-data-"), over: { db?: CliDb; cfgs?: Array<Config> } = {}): Promise<DashboardServices> {
     const abort = new AbortController();
     abort.abort();
     const { svc } = services({ order: [], db: over.db ?? new CliDb(), abort, ...(over.cfgs ? { cfgs: over.cfgs } : {}) });
-    const got: DashboardServices[] = [];
+    const got: Array<DashboardServices> = [];
     svc.dashboard = () => ({ factories: [], dataDir }) as unknown as DashboardSettings;
     svc.dashboardServer = async (_s, served) => {
       got.push(served);
@@ -312,10 +312,10 @@ describe("serve", () => {
     abort.abort();
     const { svc } = services({ order: [], db: new CliDb(), abort });
     const fake = { history: { load: async () => ({ headId: null, messages: [] }), append: async () => undefined }, agent: {} } as unknown as ChatServices;
-    const asked: unknown[] = [];
+    const asked: Array<unknown> = [];
     svc.dashboard = () => ({ factories: [], dataDir: tmp("factory-data-") }) as unknown as DashboardSettings;
     svc.chat = (cfgs, _settings, db) => (asked.push([cfgs.map((c) => c.name), db]), fake);
-    const got: DashboardServices[] = [];
+    const got: Array<DashboardServices> = [];
     svc.dashboardServer = async (_s, served) => (got.push(served), { close: () => undefined } as any);
     await cmdServe(svc, abort.signal);
     expect(got[0]!.chat).toBe(fake);
@@ -348,11 +348,11 @@ describe("serve", () => {
 
   test("the intake gets one trigger per issue_assigned automation of the definition", async () => {
     const cfg: Config = load(DEF);
-    const order: string[] = [];
+    const order: Array<string> = [];
     const db = new CliDb();
     const abort = new AbortController();
     const { svc, gh } = services({ order, db, abort });
-    const polled: string[] = [];
+    const polled: Array<string> = [];
     const real = gh.paged.bind(gh);
     gh.paged = async (path: string, params?: any) => {
       polled.push(path);
@@ -393,13 +393,13 @@ describe("the repository registry", () => {
   });
 
   /** Serve once, stopped at once, with the dashboard on; the services the dashboard got. */
-  async function served(over: { cfgs: () => Config[] }) {
+  async function served(over: { cfgs: () => Array<Config> }) {
     const db = new CliDb();
     const registrationsRead = vi.spyOn(db, "registrations");
     const abort = new AbortController();
     abort.abort();
     const gh = new FakeGitHub(load(DEF).targetRepo);
-    const got: DashboardServices[] = [];
+    const got: Array<DashboardServices> = [];
     const svc: Services = {
       configs: over.cfgs,
       db: () => db as unknown as ReturnType<Services["db"]>,
@@ -470,7 +470,7 @@ describe("run-record", () => {
 });
 
 describe("sandbox-exec", () => {
-  function fakeSandboxes(result: CommandResult, order: string[]) {
+  function fakeSandboxes(result: CommandResult, order: Array<string>) {
     const seen: { created?: CreateSandbox; command?: string; opts?: RunOptions } = {};
     const client = {
       create: async (o: CreateSandbox) => {
@@ -491,7 +491,7 @@ describe("sandbox-exec", () => {
 
   test("runs the quoted command in a fresh sandbox with the agent spec, prints its output, exits with its code, and deletes the sandbox", async () => {
     const cfg = load(DEF);
-    const order: string[] = [];
+    const order: Array<string> = [];
     const { client, seen } = fakeSandboxes({ exitCode: 7, stdout: "out\n", stderr: "err\n" }, order);
     const io = captureIo();
     const code = await cmdSandboxExec({ configs: () => [cfg], sandboxes: () => client } as unknown as Services, null, ["sh", "-c", "echo 'a b'; exit 7"], io);
@@ -508,7 +508,7 @@ describe("sandbox-exec", () => {
   });
 
   test("deletes the sandbox when the command cannot run", async () => {
-    const order: string[] = [];
+    const order: Array<string> = [];
     const { client } = fakeSandboxes({ exitCode: 0, stdout: "", stderr: "" }, order);
     client.run = async () => {
       throw new Error("sandbox gone");
@@ -520,7 +520,7 @@ describe("sandbox-exec", () => {
   test("--factory picks that factory's runner; an unknown name exits 2 before any sandbox", async () => {
     const cfgs = config.loadAll(DEFINITIONS);
     const target = cfgs.at(-1)!;
-    const order: string[] = [];
+    const order: Array<string> = [];
     const { client, seen } = fakeSandboxes({ exitCode: 0, stdout: "", stderr: "" }, order);
     const svc = { configs: () => cfgs, sandboxes: () => client } as unknown as Services;
     expect(await main(["sandbox-exec", "--factory", target.name, "--", "true"], svc, captureIo())).toBe(0);

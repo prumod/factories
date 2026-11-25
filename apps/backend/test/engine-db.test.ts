@@ -31,8 +31,8 @@ if (!ADMIN_URL) {
 }
 const dbTest = ADMIN_URL ? test : test.skip;
 
-const opened: PgDb[] = [];
-const created: string[] = [];
+const opened: Array<PgDb> = [];
+const created: Array<string> = [];
 
 /** A fresh, migrated database for one test. */
 async function freshDb(): Promise<{ db: PgDb; url: string }> {
@@ -90,18 +90,18 @@ class DbTestWorld {
   automation = new Map<string, string>();
   /** Posted comments by idempotency key, as GitHubIntake finds them by marker. */
   comments = new Map<string, { ref: string; body: string }>();
-  commentCalls: string[] = [];
+  commentCalls: Array<string> = [];
   /** GitHub is slow to show a new comment: it is posted, but a read right after does not list it. */
   lagging = false;
-  notices: [string, string, string][] = [];
+  notices: Array<[string, string, string]> = [];
   /** The sandboxes OpenSandbox lists: a delete removes one, unless `silentDeletes` makes the delete fail quietly. */
-  sandboxes: SandboxInfo[] = [];
-  deletedSandboxes: string[] = [];
+  sandboxes: Array<SandboxInfo> = [];
+  deletedSandboxes: Array<string> = [];
   /** As OpenSandbox.delete when the service fails: it logs and returns, and the sandbox stays listed. */
   silentDeletes = false;
   /** Scripted step results per state, used in order; a function result may also hang or fail. */
   script = new Map<string, Array<Dict | ((step: Step) => Promise<Dict>)>>();
-  executed: string[] = [];
+  executed: Array<string> = [];
 
   open(t: Ticket, automation = "issue-assigned"): Ticket {
     this.tickets.set(t.ref, t);
@@ -198,7 +198,7 @@ async function runUntil(eng: Engine, w: DbTestWorld, db: PgDb, ref: string, stat
   throw new Error(`run for ${ref} did not reach ${state}; it is in ${run?.state} (${JSON.stringify(await db.states(run!.id))})`);
 }
 
-async function stateNames(db: PgDb, runId: string): Promise<string[]> {
+async function stateNames(db: PgDb, runId: string): Promise<Array<string>> {
   return (await db.states(runId)).map((s) => s.state);
 }
 
@@ -264,7 +264,7 @@ describe("store", () => {
     const cols = await db.q<{ table_name: string; column_name: string }>(
       "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public' ORDER BY table_name, ordinal_position",
     );
-    const byTable: Record<string, string[]> = {};
+    const byTable: Record<string, Array<string>> = {};
     for (const c of cols) (byTable[c.table_name] ??= []).push(c.column_name);
     expect(Object.keys(byTable).sort()).toEqual(["access_requests", "chat_messages", "chat_session_bindings", "code_host_connections", "connection_drafts", "downtime", "effects", "heartbeat", "registrations", "run_states", "run_threads", "runs", "stake_attachments", "stake_schedules", "steps"]);
     expect(byTable.runs).toContain("automation");
@@ -894,11 +894,11 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
     expect(back).toMatchObject({ id: run.id, state: "PLAN" });
     expect((await db.states(run.id)).at(-1)).toMatchObject({ state: "PLAN", reason: "the operator asked for changes to the plan" });
-    const stored = (await db.getRun(run.id))!.ticket.comments as TicketComment[];
+    const stored = (await db.getRun(run.id))!.ticket.comments as Array<TicketComment>;
     expect(stored).toEqual([expect.objectContaining({ author: "operator", from_factory: false, body: "split the migration, and use [REDACTED] for the API" })]);
     expect(JSON.stringify(await db.getRun(run.id))).not.toContain("tok-secret");
     // The planner's ticket carries it as a person's words.
-    const seen = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, back)).comments as TicketComment[];
+    const seen = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, back)).comments as Array<TicketComment>;
     expect(seen.filter((c) => c.body.includes("split the migration"))).toHaveLength(1);
   });
 
@@ -915,7 +915,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     await eng.requestChangesRun(waiting.id, waiting.state_seq, "again please");
     await expect(eng.requestChangesRun(waiting.id, waiting.state_seq, "again please")).rejects.toMatchObject({ kind: "wrong_state" });
     await expect(eng.approveRun(waiting.id, waiting.state_seq)).rejects.toMatchObject({ kind: "wrong_state" });
-    expect(((await db.getRun(waiting.id))!.ticket.comments as TicketComment[]).filter((c) => c.body === "again please")).toHaveLength(1);
+    expect(((await db.getRun(waiting.id))!.ticket.comments as Array<TicketComment>).filter((c) => c.body === "again please")).toHaveLength(1);
     expect(await stateNamesOf(db, waiting.id)).toEqual(["RECEIVED", "AWAIT_PLAN_APPROVAL", "PLAN"]);
   });
 
@@ -1139,7 +1139,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
         const { run: resumed } = await eng.answerRun(run.id, "the /users one");
 
-        const comments = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, resumed)).comments as TicketComment[];
+        const comments = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, resumed)).comments as Array<TicketComment>;
         expect(comments.filter((c) => c.body.includes("the /users one"))).toEqual([expect.objectContaining({ from_factory: false, body: "the /users one" })]);
         expect(comments.find((c) => c.body.includes("Which endpoint?"))).toMatchObject({ from_factory: true });
         expect(comments.filter((c) => c.from_factory).map((c) => c.body)).not.toContain(expect.stringContaining("the /users one"));
@@ -1154,10 +1154,10 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
         const { run: fresh } = await eng.retryRun(old.id, "use the v2 client");
 
-        const comments = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, fresh)).comments as TicketComment[];
+        const comments = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, fresh)).comments as Array<TicketComment>;
         expect(comments.filter((c) => c.body.includes("use the v2 client"))).toEqual([expect.objectContaining({ from_factory: false, body: "use the v2 client" })]);
         // The note stays in the ticket of the next steps too.
-        const again = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, (await db.getRun(fresh.id))!)).comments as TicketComment[];
+        const again = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, (await db.getRun(fresh.id))!)).comments as Array<TicketComment>;
         expect(again.filter((c) => c.body.includes("use the v2 client"))).toHaveLength(1);
       });
     }
@@ -1226,7 +1226,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
   });
 
   describe("each action is refused when the run is in the wrong state", () => {
-    const actions: [string, readonly string[], (eng: Engine, id: string) => Promise<unknown>][] = [
+    const actions: Array<[string, ReadonlyArray<string>, (eng: Engine, id: string) => Promise<unknown>]> = [
       ["answer", ACTION_STATES.answer, (eng, id) => eng.answerRun(id, "an answer")],
       ["approve", ACTION_STATES.approve, (eng, id) => eng.approveRun(id, 1)],
       ["retry", ACTION_STATES.retry, (eng, id) => eng.retryRun(id, "a note")],
@@ -1285,7 +1285,7 @@ async function gateOf(run: Run): Promise<[string, number]> {
   return [run.id, run.state_seq];
 }
 
-async function stateNamesOf(db: PgDb, runId: string): Promise<string[]> {
+async function stateNamesOf(db: PgDb, runId: string): Promise<Array<string>> {
   return (await db.states(runId)).map((s) => s.state);
 }
 
@@ -1328,7 +1328,7 @@ describe("a gate decision names the plan it decides", () => {
     ctx.cfg.raw.plan_approval = { required_for_risk: ["high"] };
     return { w, ctx, eng: new Engine(ctx) };
   }
-  const operatorsWords = (run: Run) => (run.ticket.comments as TicketComment[]).filter((c) => c.author === "operator" && !c.from_factory);
+  const operatorsWords = (run: Run) => (run.ticket.comments as Array<TicketComment>).filter((c) => c.author === "operator" && !c.from_factory);
 
   dbTest("approve of plan 1 is refused once plan 2 is at the gate, and plan 2 still waits", async () => {
     const { db } = await freshDb();

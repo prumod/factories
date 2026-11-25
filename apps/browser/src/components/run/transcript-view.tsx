@@ -21,7 +21,7 @@ const MARKDOWN_COMPONENTS: Components = { strong: ({ children }) => <strong clas
 interface MdNode {
   type: string;
   value?: string;
-  children?: MdNode[];
+  children?: Array<MdNode>;
 }
 
 // An agent's message is Markdown, never HTML: raw HTML stays text the operator reads, so no tag of it
@@ -64,7 +64,7 @@ interface Replacement {
   replace_all: boolean;
 }
 
-function replacements(call: ToolCall): Replacement[] {
+function replacements(call: ToolCall): Array<Replacement> {
   const one = (r: Record<string, unknown>): Replacement => ({ old_string: str(r.old_string), new_string: str(r.new_string), replace_all: r.replace_all === true });
   return Array.isArray(call.input.edits) ? call.input.edits.filter(isObject).map(one) : [one(call.input)];
 }
@@ -192,7 +192,7 @@ function FinishItem({ finish }: { finish: TranscriptFinish }) {
   );
 }
 
-export function TranscriptEvents({ events }: { events: TranscriptEvent[] }) {
+export function TranscriptEvents({ events }: { events: Array<TranscriptEvent> }) {
   return (
     <ol className="space-y-3">
       {events.map((e) => (

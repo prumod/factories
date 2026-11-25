@@ -27,7 +27,7 @@ interface Item {
   ownerOnly?: boolean;
 }
 
-const WORKSPACE: Item[] = [
+const WORKSPACE: Array<Item> = [
   { label: "New Chat", icon: SquarePen, to: "/chat" },
   { label: "Inbox", icon: Inbox },
   { label: "Access", icon: Users, to: "/access", ownerOnly: true },
@@ -36,7 +36,7 @@ const WORKSPACE: Item[] = [
   { label: "Secrets", icon: KeyRound },
 ];
 
-const FACTORY: Item[] = [
+const FACTORY: Array<Item> = [
   { label: "Chat", to: "/factories/$factory/chat" },
   { label: "Agents", to: "/factories/$factory/agents" },
   { label: "Automations", to: "/factories/$factory/automations" },

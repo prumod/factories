@@ -30,7 +30,7 @@ const LABEL_ROOM_PX = 10;
 function tickLabel(ms: number): string {
   if (ms === 0) return "0";
   const s = Math.round(ms / 1000);
-  const parts: [number, string][] = [
+  const parts: Array<[number, string]> = [
     [Math.floor(s / 86400), "d"],
     [Math.floor((s % 86400) / 3600), "h"],
     [Math.floor((s % 3600) / 60), "m"],
@@ -48,7 +48,7 @@ interface Axis {
   /** Percent of the axis's width at time `t` (ms since the epoch). */
   x: (t: number) => number;
   /** Offsets from the start (ms) that get a tick. */
-  ticks: number[];
+  ticks: Array<number>;
 }
 
 function timeAxis(startedAt: string, end: number): Axis {
@@ -105,7 +105,7 @@ function useSpan(from: string, to: string | null) {
 }
 
 // The calls of one bar as ticks, each where its line stands between the bar's first line and its last.
-function Ticks({ name, from, to, calls, first, last }: { name: string; from: string; to: string | null; calls: ToolTick[]; first: number; last: number }) {
+function Ticks({ name, from, to, calls, first, last }: { name: string; from: string; to: string | null; calls: Array<ToolTick>; first: number; last: number }) {
   const { left, width } = useSpan(from, to);
   if (calls.length === 0) return null;
   const at = (line: number) => (line - first) / Math.max(last - first, 1);
@@ -212,7 +212,7 @@ interface SubagentSpan {
 
 // A subagent's bar starts where its call stands in the try's lines and lasts as long as Claude Code
 // recorded, else up to its answer's line.
-function subagentSpans(t: AgentTry, now: number): SubagentSpan[] {
+function subagentSpans(t: AgentTry, now: number): Array<SubagentSpan> {
   const calls = t.toolCalls;
   if (!calls) return [];
   const start = Date.parse(t.startedAt);
@@ -461,7 +461,7 @@ function WorkspaceMarker({ event }: { event: WorkspaceEvent }) {
   );
 }
 
-function WorkspaceRow({ events }: { events: WorkspaceEvent[] }) {
+function WorkspaceRow({ events }: { events: Array<WorkspaceEvent> }) {
   return (
     <div role="group" aria-label="Workspace">
       <Lane label={<LaneLabel title="Workspace" code="pushes, PR" />}>

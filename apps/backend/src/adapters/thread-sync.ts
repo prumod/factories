@@ -17,13 +17,13 @@ export interface ThreadSyncAdapter {
   /** Called after an operator acts on a run in the dashboard (answer, approve, request-changes, retry). */
   onOperatorAction(run: Run, action: string, text?: string): Promise<void>;
   /** Poll external human replies on the synced thread since `run.waiting_since`. */
-  pollReplies(run: Run): Promise<ThreadReply[]>;
+  pollReplies(run: Run): Promise<Array<ThreadReply>>;
 }
 
 export class NullThreadSync implements ThreadSyncAdapter {
   async onStateChange(): Promise<void> {}
   async onOperatorAction(): Promise<void> {}
-  async pollReplies(): Promise<ThreadReply[]> {
+  async pollReplies(): Promise<Array<ThreadReply>> {
     return [];
   }
 }

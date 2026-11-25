@@ -12,7 +12,7 @@ import { disclosureOf, runMilestones, runPrompt, summary, type RunViews, type Ru
 
 export interface RunThreads {
   /** The factory's threads, newest first. */
-  list(factory: string): Promise<RunThreadSummary[]>;
+  list(factory: string): Promise<Array<RunThreadSummary>>;
   /** One thread of the factory with its run's milestones; null when the factory has no such thread. */
   read(factory: string, threadId: string): Promise<RunThreadDetail | null>;
   /** Whether the run has a thread; null when the factory has no such run. */
@@ -40,7 +40,7 @@ export function viewsOfRun(views: RunViews, runId: string): RunViews {
 }
 
 /** Reads a thread's scope from the database on each turn: the client's word is not part of it. */
-export function runThreadScopes(cfgs: readonly Config[], views: RunViews, db: Pick<Db, "runThreadById">): RunThreadScopes {
+export function runThreadScopes(cfgs: ReadonlyArray<Config>, views: RunViews, db: Pick<Db, "runThreadById">): RunThreadScopes {
   return async (threadId) => {
     const thread = await db.runThreadById(threadId);
     if (!thread) return null;

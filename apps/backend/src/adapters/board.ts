@@ -70,7 +70,7 @@ function splitTitleAndBody(text: string): [title: string, body: string] {
   return [title, body];
 }
 
-function formatLabels(labels: Record<string, string>): string[] {
+function formatLabels(labels: Record<string, string>): Array<string> {
   return Object.entries(labels).map(([k, v]) => (v ? `${k}=${v}` : k));
 }
 
@@ -79,13 +79,13 @@ function threadUrl(baseUrl: string, threadId: string, messageId?: string): strin
   return messageId ? `${base}/threads/${threadId}#${messageId}` : `${base}/threads/${threadId}`;
 }
 
-export type BoardTrigger = readonly [name: string, labels: readonly string[]];
+export type BoardTrigger = readonly [name: string, labels: ReadonlyArray<string>];
 
 export interface BoardIntakeOptions {
   board: BoardHandle;
   repo: string;
   channel: string;
-  triggers: readonly BoardTrigger[];
+  triggers: ReadonlyArray<BoardTrigger>;
 }
 
 /**
@@ -105,10 +105,10 @@ export class BoardIntake implements IntakeAdapter {
     this.#triggers = opts.triggers.map(([name, labels]) => [name, new Set(labels)]);
   }
 
-  #toTicket(root: MessageView, replies: readonly MessageView[]): Ticket {
+  #toTicket(root: MessageView, replies: ReadonlyArray<MessageView>): Ticket {
     const [title, body] = splitTitleAndBody(root.text);
     const closed = root.deleted || root.labels["status"] === "closed" || root.labels["closed"] === "true";
-    const comments: TicketComment[] = replies
+    const comments: Array<TicketComment> = replies
       .filter((r) => !r.deleted)
       .map((r) => ({
         id: r.id,
@@ -250,7 +250,7 @@ export class BoardThreadSync implements ThreadSyncAdapter {
     await this.#board.reply(threadId, { text: body, id: key });
   }
 
-  async pollReplies(run: Run): Promise<ThreadReply[]> {
+  async pollReplies(run: Run): Promise<Array<ThreadReply>> {
     const threadId = await this.#findRunThread(run.id);
     if (!threadId) return [];
     const view = await this.#board.thread(threadId);

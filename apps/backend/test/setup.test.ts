@@ -16,14 +16,14 @@ const GRANTED = { actions: "read", checks: "read", contents: "write", issues: "w
 
 interface World {
   host: Host;
-  out: string[];
-  err: string[];
+  out: Array<string>;
+  err: Array<string>;
   root: string;
-  calls: string[];
+  calls: Array<string>;
   /** command line ("docker version ...") -> result; unlisted commands succeed with no output. */
   exec: Map<string, ExecResult>;
   secretAnswer: { value: string };
-  github: { permissions: Record<string, string>; repos: string[]; appKeys: Map<string, string> };
+  github: { permissions: Record<string, string>; repos: Array<string>; appKeys: Map<string, string> };
 }
 
 function world(): World {
@@ -31,13 +31,13 @@ function world(): World {
   mkdirSync(join(root, "deploy"), { recursive: true });
   writeFileSync(join(root, "deploy", "opensandbox.toml"), 'execd_image = "exec:1"\n[egress]\nimage = "egress:1"\n');
   const w = {
-    out: [] as string[],
-    err: [] as string[],
+    out: [] as Array<string>,
+    err: [] as Array<string>,
     root,
-    calls: [] as string[],
+    calls: [] as Array<string>,
     exec: new Map<string, ExecResult>(),
     secretAnswer: { value: "" },
-    github: { permissions: { ...GRANTED }, repos: [] as string[], appKeys: new Map<string, string>() },
+    github: { permissions: { ...GRANTED }, repos: [] as Array<string>, appKeys: new Map<string, string>() },
   } as unknown as World;
   const cfg = config.load(DEF);
   w.github.repos = [cfg.targetRepo];
@@ -77,7 +77,7 @@ let w: World;
 beforeEach(() => {
   w = world();
 });
-const text = (a: string[]) => a.join("");
+const text = (a: Array<string>) => a.join("");
 
 describe("argument parsing", () => {
   test("accepts each command", () => {
@@ -216,7 +216,7 @@ describe("github-app create", () => {
   const CONVERSION = { id: 314, slug: "my-factory", html_url: "https://github.example/apps/my-factory", client_id: "Iv1.clientid", client_secret: "cs_very_secret", webhook_secret: null, pem: KEY };
   let gh: HttpFake;
   /** The manifests GitHub received, and the owner each was posted for. */
-  let posted: { owner: string | null; manifest: Json }[];
+  let posted: Array<{ owner: string | null; manifest: Json }>;
   type Json = Record<string, any>;
 
   beforeEach(async () => {
@@ -238,7 +238,7 @@ describe("github-app create", () => {
   afterEach(() => gh.stop());
 
   /** Start the command; resolve with its exit promise and the local page's address once it listens. */
-  async function start(...args: string[]): Promise<{ exit: Promise<number>; page: string }> {
+  async function start(...args: Array<string>): Promise<{ exit: Promise<number>; page: string }> {
     const exit = main(["github-app", "create", ...args], w.host);
     for (let i = 0; i < 200; i++) {
       const m = /http:\/\/127\.0\.0\.1:\d+\//.exec(text(w.out));
@@ -528,7 +528,7 @@ describe("doctor", () => {
     writeFileSync(join(dir, "installation-id"), "7\n");
     writeFileSync(join(dir, "private-key.pem"), KEY);
     writeFileSync(join(w.root, "deploy", ".env"), `CLAUDE_CODE_OAUTH_TOKEN=t\nFACTORY_GITHUB_APP_DIR=${dir}\n`);
-    const labels = JSON.stringify(w.host.cfgs()[0]!.issueTriggers().flatMap((t) => t.filter.labels as string[]).map((name: string) => ({ name })));
+    const labels = JSON.stringify(w.host.cfgs()[0]!.issueTriggers().flatMap((t) => t.filter.labels as Array<string>).map((name: string) => ({ name })));
     w.exec.set("gh label list", { code: 0, stdout: labels, stderr: "" });
   }
 

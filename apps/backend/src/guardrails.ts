@@ -62,7 +62,7 @@ function isCount(n: number): boolean {
  * Verification evidence binds to the PR head: the verdict must name the head commit exactly. A verdict on
  * another commit, or one that names none, is refused.
  */
-export function headBindingViolations(verdictSha: unknown, headSha: string): string[] {
+export function headBindingViolations(verdictSha: unknown, headSha: string): Array<string> {
   if (typeof headSha !== "string" || !COMMIT_SHA.test(headSha)) return ["the run has no head commit to verify"];
   if (verdictSha !== headSha) return [`verdict names ${String(verdictSha)}, head is ${headSha}`];
   return [];
@@ -72,7 +72,7 @@ export function headBindingViolations(verdictSha: unknown, headSha: string): str
  * Tamper checks. The factory's own findings count against the change whatever the verifier says, and the
  * verifier's tamper check must read exactly "clean".
  */
-export function tamperViolations(factoryFindings: readonly string[], tamperCheck: unknown): string[] {
+export function tamperViolations(factoryFindings: ReadonlyArray<string>, tamperCheck: unknown): Array<string> {
   const out = factoryFindings.map((f) => `factory: ${f}`);
   if (tamperCheck !== "clean") out.push(`verifier tamper check is ${JSON.stringify(tamperCheck) ?? "missing"}, not clean`);
   return out;
@@ -82,7 +82,7 @@ export function tamperViolations(factoryFindings: readonly string[], tamperCheck
  * Protected paths: the changed files that a protected pattern matches. Each file is reported once, in code point
  * order. No pattern protects nothing.
  */
-export function protectedPathViolations(files: readonly string[], patterns: readonly string[]): string[] {
+export function protectedPathViolations(files: ReadonlyArray<string>, patterns: ReadonlyArray<string>): Array<string> {
   const bad = new Set(files.filter((f) => patterns.some((pat) => fnmatch(f, pat))));
   return [...bad].sort(codepointCompare);
 }

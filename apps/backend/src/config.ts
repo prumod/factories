@@ -47,7 +47,7 @@ export const REDACTION_POLICY = "policies/redaction.yaml";
 export const PERMISSIONS_POLICY = "policies/agent-permissions.yaml";
 
 /** state -> [agentTypes in order of preference, run-record role, step skill / result schema name] */
-export const STATE_AGENT: Readonly<Record<string, readonly [readonly string[], string, string]>> = {
+export const STATE_AGENT: Readonly<Record<string, readonly [ReadonlyArray<string>, string, string]>> = {
   TRIAGE: [["FOREMAN"], "triage", "triage"],
   PLAN: [["SPEC", "FOREMAN"], "planner", "plan"],
   IMPLEMENT: [["IMPLEMENT"], "coder", "implement"],
@@ -75,7 +75,7 @@ export function splitFrontMatter(text: string): [Dict | null, string] {
   return [loadYaml(m[1]!) as Dict | null, m[2]!];
 }
 
-function walk(dir: string, out: string[]): void {
+function walk(dir: string, out: Array<string>): void {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
     if (e.isDirectory()) walk(p, out);
@@ -84,14 +84,14 @@ function walk(dir: string, out: string[]): void {
 }
 
 /** The definition's files, as the version hashes them: factory.yaml and everything under the definition's directories. Paths are relative, with `/`, in code point order. */
-export function definitionFiles(definitionDir: string): string[] {
-  const out: string[] = [];
+export function definitionFiles(definitionDir: string): Array<string> {
+  const out: Array<string> = [];
   for (const top of DEFINITION_FILES) {
     const path = join(definitionDir, top);
     if (!existsSync(path)) continue;
     if (isFile(path)) out.push(top);
     else {
-      const files: string[] = [];
+      const files: Array<string> = [];
       walk(path, files);
       out.push(...files.map((f) => relative(definitionDir, f).split(sep).join("/")).sort(codepointCompare));
     }
@@ -102,11 +102,11 @@ export function definitionFiles(definitionDir: string): string[] {
 /** Content hash of the definition and the core code: the factory_version of a run. */
 function computeVersion(definitionDir: string, coreDir: string): string {
   const h = createHash("sha256");
-  const parts: [string, string][] = [...DEFINITION_FILES.map((t): [string, string] => [definitionDir, t]), ...CORE_FILES.map((t): [string, string] => [coreDir, t]), [repoRoot(coreDir), LOCK_FILE]];
+  const parts: Array<[string, string]> = [...DEFINITION_FILES.map((t): [string, string] => [definitionDir, t]), ...CORE_FILES.map((t): [string, string] => [coreDir, t]), [repoRoot(coreDir), LOCK_FILE]];
   for (const [root, top] of parts) {
     const path = join(root, top);
     if (!existsSync(path)) continue;
-    let files: string[];
+    let files: Array<string>;
     if (isFile(path)) files = [path];
     else {
       files = [];
@@ -142,7 +142,7 @@ export interface Agent {
   /** agents/<name>/skills (may not exist) */
   skillsDir: string;
   /** The skills in skillsDir, by name. */
-  skills: SkillInfo[];
+  skills: Array<SkillInfo>;
   /** Which settings the agent takes from agentDefaults in factory.yaml (agent.md does not set them). */
   inherits: { provider: boolean; model: boolean; effort: boolean; runner: boolean };
 }
@@ -154,7 +154,7 @@ export interface Trigger {
 }
 
 export interface Automation {
-  triggers: Dict[];
+  triggers: Array<Dict>;
   instruction: string;
 }
 
@@ -162,8 +162,8 @@ export interface SandboxSpec {
   image: string;
   cpu: string;
   memory: string;
-  setup: string[];
-  egress: string[];
+  setup: Array<string>;
+  egress: Array<string>;
 }
 
 export interface CodeReviewConfig {
@@ -200,14 +200,14 @@ function req(raw: Dict, key: string): any {
 
 /** Stake scheduler settings (`scheduler` in factory.yaml), every one resolved. */
 export interface SchedulerSettings {
-  learning_steps_minutes: number[];
+  learning_steps_minutes: Array<number>;
   graduating_interval_days: number;
   easy_interval_days: number;
   starting_ease_percent: number;
   easy_bonus_percent: number;
   hard_interval_percent: number;
   interval_modifier_percent: number;
-  relearning_steps_minutes: number[];
+  relearning_steps_minutes: Array<number>;
   new_interval_percent: number;
   minimum_interval_days: number;
   stuck_threshold_lapses: number;
@@ -240,13 +240,13 @@ export class Config {
   runners = new Map<string, Dict>();
   /** event -> the handler a messages/ or prompts/ file registered for it */
   handlers = new Map<EventName, Handler<any>>();
-  egressAllow: string[] = [];
+  egressAllow: Array<string> = [];
   /** skills/<name>: every agent has them */
-  skills: SkillInfo[] = [];
+  skills: Array<SkillInfo> = [];
   /** The files of the loaded definition (definitionFiles), relative to its directory. */
-  files: string[] = [];
+  files: Array<string> = [];
   /** Names of the environment variables that may enter a sandbox (policies/agent-permissions.yaml). */
-  sandboxSecrets: string[] = [];
+  sandboxSecrets: Array<string> = [];
   /**
    * The deployment's environment (FACTORY_ENVIRONMENT), e.g. "staging"; null for production. Factories
    * in different environments share the target repo, so each automation label `L` becomes `L@<environment>`
@@ -275,8 +275,8 @@ export class Config {
    * One entry per automation with a github issue_assigned trigger, ordered by automation
    * name: {name, filter, instruction}. An issue is handled by the first one it matches.
    */
-  issueTriggers(): Trigger[] {
-    const out: Trigger[] = [];
+  issueTriggers(): Array<Trigger> {
+    const out: Array<Trigger> = [];
     const names = [...this.automations.keys()].sort(codepointCompare);
     for (const name of names) {
       const a = this.automations.get(name)!;
@@ -301,7 +301,7 @@ export class Config {
   }
 
   /** The dashboard chat model's system prompt for a chat over `factories`: the chat-prompt event, which belongs to no run. */
-  chatPrompt(factories: readonly Config[]): string {
+  chatPrompt(factories: ReadonlyArray<Config>): string {
     const handler = this.handlers.get("chat-prompt");
     if (handler === undefined) throw new Error(`no handler for event "chat-prompt"`);
     return render(() => handler({ factory: this, factories }));
@@ -329,7 +329,7 @@ export class Config {
     return req(this.raw, "base_branch");
   }
 
-  get protectedPaths(): string[] {
+  get protectedPaths(): Array<string> {
     return req(this.raw, "protected_paths");
   }
 
@@ -377,12 +377,12 @@ export class Config {
     return [toInt(u.uid), toInt(u.gid)];
   }
 
-  get planApprovalRisks(): string[] {
+  get planApprovalRisks(): Array<string> {
     const p = this.raw.plan_approval;
     return (truthy(p) ? p : {}).required_for_risk ?? [];
   }
 
-  get notifyEvents(): string[] {
+  get notifyEvents(): Array<string> {
     return req(req(this.raw, "notify"), "events");
   }
 
@@ -471,8 +471,8 @@ function read(path: string): string {
 }
 
 /** The skills under `dir` (<name>/SKILL.md), ordered by name. */
-function loadSkills(dir: string): SkillInfo[] {
-  const out: SkillInfo[] = [];
+function loadSkills(dir: string): Array<SkillInfo> {
+  const out: Array<SkillInfo> = [];
   for (const name of dirNames(dir).sort(codepointCompare)) {
     const file = join(dir, name, "SKILL.md");
     if (!existsSync(file)) continue;
@@ -482,7 +482,7 @@ function loadSkills(dir: string): SkillInfo[] {
   return out;
 }
 
-function dirNames(base: string): string[] {
+function dirNames(base: string): Array<string> {
   return isDir(base) ? readdirSync(base) : [];
 }
 
@@ -492,13 +492,13 @@ export class NoDefinitionsError extends Error {
 }
 
 /** The definition directories under `dir`: `dir` itself when it holds factory.yaml, else its subdirectories that do, by name. */
-export function definitionDirs(dir: string = DEFINITIONS_DIR): string[] {
+export function definitionDirs(dir: string = DEFINITIONS_DIR): Array<string> {
   if (isFile(join(dir, "factory.yaml"))) return [dir];
   return globStar(dir, dirNames(dir), (n) => isFile(join(dir, n, "factory.yaml")));
 }
 
 /** Load every definition under `dir` (default FACTORY_DEFINITIONS_DIR). Factory names must be unique. */
-export function loadAll(dir: string = DEFINITIONS_DIR, coreDir: string = HOME): Config[] {
+export function loadAll(dir: string = DEFINITIONS_DIR, coreDir: string = HOME): Array<Config> {
   return loadFolders([{ dir, githubFolder: null }], coreDir);
 }
 
@@ -510,7 +510,7 @@ function factoryFolder(dir: string, d: string, githubFolder: GitHubFolder | null
 }
 
 /** Load every definition under each folder, each folder fetched from its `githubFolder` (null: not fetched). Factory names must be unique across all of them. */
-export function loadFolders(folders: ReadonlyArray<{ dir: string; githubFolder: GitHubFolder | null }>, coreDir: string = HOME): Config[] {
+export function loadFolders(folders: ReadonlyArray<{ dir: string; githubFolder: GitHubFolder | null }>, coreDir: string = HOME): Array<Config> {
   const cfgs = folders.flatMap(({ dir, githubFolder }) => {
     const dirs = definitionDirs(dir);
     if (dirs.length === 0) throw new NoDefinitionsError(`no factory definition (factory.yaml in it, or in a subdirectory) in ${dir}`);

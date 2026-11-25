@@ -11,7 +11,7 @@ export interface Finding {
   bg: string;
 }
 
-export function measureStatic(mode = "rest"): Finding[] {
+export function measureStatic(mode = "rest"): Array<Finding> {
   // WCAG 1.4.3 and 1.4.11 limits.
   const TEXT = 4.5;
   const LARGE_TEXT = 3;
@@ -56,16 +56,16 @@ export function measureStatic(mode = "rest"): Finding[] {
   // Parents and roots cross open shadow roots, so a component's shadow DOM is measured like the page.
   const parentOf = (e: Element): Element | null => e.parentElement ?? (e.getRootNode() as ShadowRoot).host ?? null;
   const chainOf = (el: Element) => {
-    const chain: Element[] = [];
+    const chain: Array<Element> = [];
     for (let e: Element | null = el; e; e = parentOf(e)) chain.unshift(e);
     return chain;
   };
-  const roots: (Document | ShadowRoot)[] = [document];
+  const roots: Array<Document | ShadowRoot> = [document];
   for (let i = 0; i < roots.length; i++) for (const el of roots[i]!.querySelectorAll("*")) if (el.shadowRoot) roots.push(el.shadowRoot);
   const all = (selector: string) => roots.flatMap((r) => [...r.querySelectorAll(selector)]);
   const closest = (el: Element, selector: string) => chainOf(el).reverse().find((e) => e.matches(selector)) ?? null;
-  const opacityAt = (chain: Element[]) => {
-    const out: number[] = [];
+  const opacityAt = (chain: Array<Element>) => {
+    const out: Array<number> = [];
     let cum = 1;
     for (const e of chain) {
       cum *= Number(getComputedStyle(e).opacity);
@@ -75,10 +75,10 @@ export function measureStatic(mode = "rest"): Finding[] {
   };
 
   /** What shows behind `el`'s own content: its ancestors' fills, itself included when `self`. Stripes count at their worst. */
-  const backdrop = (el: Element, self: boolean): Rgb[] => {
+  const backdrop = (el: Element, self: boolean): Array<Rgb> => {
     const chain = chainOf(el);
     const cum = opacityAt(chain);
-    let variants: Rgb[] = [[18, 18, 18]];
+    let variants: Array<Rgb> = [[18, 18, 18]];
     chain.forEach((e, i) => {
       if (e === el && !self) return;
       const cs = getComputedStyle(e);
@@ -91,7 +91,7 @@ export function measureStatic(mode = "rest"): Finding[] {
     });
     return variants;
   };
-  const worst = (fg: Rgb, bgs: Rgb[]) => bgs.map((bg) => ({ r: ratio(fg, bg), bg })).sort((a, b) => a.r - b.r)[0]!;
+  const worst = (fg: Rgb, bgs: Array<Rgb>) => bgs.map((bg) => ({ r: ratio(fg, bg), bg })).sort((a, b) => a.r - b.r)[0]!;
 
   const visible = (el: Element) => {
     const r = el.getBoundingClientRect();
@@ -105,7 +105,7 @@ export function measureStatic(mode = "rest"): Finding[] {
     return `<${el.tagName.toLowerCase()}${slot ? ` data-slot=${slot}` : ""}> ${JSON.stringify(name)}`;
   };
 
-  const findings: Finding[] = [];
+  const findings: Array<Finding> = [];
   const seen = new Set<string>();
   const push = (f: Finding) => {
     const key = `${f.kind}|${f.what}|${f.fg}|${f.bg}`;
@@ -116,7 +116,7 @@ export function measureStatic(mode = "rest"): Finding[] {
 
   const texts = roots.flatMap((r) => {
     const walker = document.createTreeWalker(r === document ? document.body : r, NodeFilter.SHOW_TEXT);
-    const found: Text[] = [];
+    const found: Array<Text> = [];
     for (let n = walker.nextNode(); n; n = walker.nextNode()) found.push(n as Text);
     return found;
   });
@@ -150,7 +150,7 @@ export function measureStatic(mode = "rest"): Finding[] {
     const cs = getComputedStyle(el);
     const surround = backdrop(el, false);
     const cum = opacityAt(chainOf(el)).at(-1)!;
-    const edges: { c: { rgb: Rgb; a: number }; kind: string }[] = [];
+    const edges: Array<{ c: { rgb: Rgb; a: number }; kind: string }> = [];
     for (const side of ["Top", "Right", "Bottom", "Left"] as const) {
       if (parseFloat(cs.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 && cs.getPropertyValue(`border-${side.toLowerCase()}-style`) !== "none") {
         edges.push({ c: parse(cs.getPropertyValue(`border-${side.toLowerCase()}-color`)), kind: "border" });
@@ -189,20 +189,20 @@ export function measureFocus(): Finding | null {
     const a = Math.min(1, Math.max(0, 1 - (w[1]! - k[1]!) / 255));
     return { rgb: a === 0 ? [0, 0, 0] : [k[0]! / a, k[1]! / a, k[2]! / a], a };
   };
-  const lum = (c: number[]) => {
+  const lum = (c: Array<number>) => {
     const [r, g, b] = c.map((v) => {
       const s = v / 255;
       return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
     }) as [number, number, number];
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
-  const ratio = (a: number[], b: number[]) => {
+  const ratio = (a: Array<number>, b: Array<number>) => {
     const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
     return (hi! + 0.05) / (lo! + 0.05);
   };
-  const hex = (c: number[]) => "#" + c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
-  const under = (e: Element | null): number[] => {
-    const chain: Element[] = [];
+  const hex = (c: Array<number>) => "#" + c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+  const under = (e: Element | null): Array<number> => {
+    const chain: Array<Element> = [];
     for (let x = e; x; x = x.parentElement) chain.unshift(x);
     let acc = [18, 18, 18];
     for (const x of chain) {

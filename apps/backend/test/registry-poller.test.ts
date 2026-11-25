@@ -18,7 +18,7 @@ const ACME_API = "acme/api";
 const ACME_TWIN = "acme/twin";
 
 /** The poller over fake GitHub, with a host that starts what it is given and refuses clashes as cli.ts does. */
-async function setup(repos: readonly string[] = [ACME_API]) {
+async function setup(repos: ReadonlyArray<string> = [ACME_API]) {
   const gh = new FakeGitHub("acme/factory");
   const serve = gh.json.bind(gh);
   // GitHub answers GET /repos/{owner}/{name} with the default branch; the fake serves the git data.
@@ -28,8 +28,8 @@ async function setup(repos: readonly string[] = [ACME_API]) {
   const connection = await db.addCodeHostConnection({ kind: "github", installation_id: 1, account_name: "acme" });
   for (const repo of repos) await db.addRegistration(repo, connection.id);
 
-  const running: Config[] = [];
-  const starts: StartingFactory[] = [];
+  const running: Array<Config> = [];
+  const starts: Array<StartingFactory> = [];
   const host: RegistryHost = {
     load: (from) => {
       const yaml = readFileSync(join(from.dir, "factory.yaml"), "utf-8");

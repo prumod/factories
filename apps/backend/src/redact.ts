@@ -76,13 +76,13 @@ function replaceBytes(b: Buffer, from: Buffer, to: Buffer): Buffer {
 }
 
 export class Redactor {
-  readonly envNames: string[];
-  readonly patterns: RegExp[];
+  readonly envNames: Array<string>;
+  readonly patterns: Array<RegExp>;
 
   /** `extra`: secret values that are not in the environment, like files the deployment mounts. */
   /** `policyPath`: the definition's policies/redaction.yaml. */
-  constructor(path: string, private readonly extra: string[] = []) {
-    const policy = parseYaml(readFileSync(path, "utf8")) as { env_values?: string[]; patterns?: string[] };
+  constructor(path: string, private readonly extra: Array<string> = []) {
+    const policy = parseYaml(readFileSync(path, "utf8")) as { env_values?: Array<string>; patterns?: Array<string> };
     if (!Array.isArray(policy?.env_values) || !Array.isArray(policy?.patterns)) {
       throw new Error(`${path}: redaction policy needs env_values and patterns`);
     }
@@ -91,7 +91,7 @@ export class Redactor {
   }
 
   /** The secret values currently in the environment and the extra ones (8+ characters), longest first. */
-  values(): string[] {
+  values(): Array<string> {
     const vals = [...this.envNames.map((n) => process.env[n] ?? ""), ...this.extra];
     return [...new Set(vals.filter((v) => codePoints(v) >= 8))].sort((a, b) => codePoints(b) - codePoints(a));
   }

@@ -200,7 +200,7 @@ for (const [what, transcript] of [
 
 test("an agent bar shows one tick per tool call, inside the bar, without the page fetching the transcript", async ({ page }) => {
   const id = await implementRun({ transcript: implementTranscript().toString() });
-  const fetched: string[] = [];
+  const fetched: Array<string> = [];
   page.on("request", (r) => {
     if (r.url().endsWith("/transcript")) fetched.push(r.url());
   });
@@ -214,7 +214,7 @@ test("an agent bar shows one tick per tool call, inside the bar, without the pag
   await expect(ticks.nth(0)).toHaveAccessibleName("Bash: npm test -- upload");
   await expect(ticks.nth(1)).toHaveAccessibleName("Edit: src/upload.ts");
   const b = (await bar.boundingBox())!;
-  const xs: number[] = [];
+  const xs: Array<number> = [];
   for (const tick of await ticks.all()) {
     const t = (await tick.boundingBox())!;
     expect(t.x, "the tick starts inside the bar").toBeGreaterThanOrEqual(b.x);
@@ -341,9 +341,9 @@ test("an opened Read or Write row shows the file's content, a MultiEdit row its 
 
 // Markup under `root`, shadow roots included, that could run script: script-bearing elements,
 // `on*` handler attributes and `javascript:` URLs.
-async function unsafeMarkup(root: Locator): Promise<string[]> {
+async function unsafeMarkup(root: Locator): Promise<Array<string>> {
   return root.evaluate((el) => {
-    const found: string[] = [];
+    const found: Array<string> = [];
     const visit = (node: Element) => {
       const tag = node.tagName.toLowerCase();
       if (["script", "iframe", "img", "object", "embed"].includes(tag)) found.push(`<${tag}>`);

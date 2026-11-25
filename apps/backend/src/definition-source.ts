@@ -175,7 +175,7 @@ export async function withScratchCommit<T>(gh: GitHubApi, source: DefinitionSour
 
 /** The definitions validator, in this process: null when `dir` is valid, else its output. */
 export function validationProblems(dir: string): string | null {
-  const lines: string[] = [];
+  const lines: Array<string> = [];
   const code = validate([dir], { out: (l) => void lines.push(l), err: (l) => void lines.push(l) });
   return code === 0 ? null : lines.join("\n");
 }
@@ -218,7 +218,7 @@ export async function watchDefinitions(gh: GitHubApi, source: DefinitionSource, 
 }
 
 /** Remove this source's fetched folders, finished or partial, except its commits in `keep` and its record. */
-function pruneFetched(source: DefinitionSource, keep: readonly [string, ...string[]]): void {
+function pruneFetched(source: DefinitionSource, keep: readonly [string, ...Array<string>]): void {
   const kept = keep.map((sha) => definitionFolder(source, sha));
   const own = join(root(source), sourceKey(source));
   for (const name of readdirSync(own)) {

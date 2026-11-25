@@ -129,7 +129,7 @@ async function openTry(page: Page, runId: string, view: "Summary" | "Transcript"
 }
 
 /** The screens a signed-in person sees, in the order the contrast spec visits them. */
-export function signedInScreens({ runId }: Fixture): Screen[] {
+export function signedInScreens({ runId }: Fixture): Array<Screen> {
   return [
     {
       name: "runs",
@@ -266,7 +266,7 @@ export async function signIn(page: Page): Promise<void> {
 }
 
 /** The screens a person sees without being allowed in: each opens in a fresh browser context. */
-export const signedOutScreens: { name: string; open: (browser: Browser) => Promise<Page> }[] = [
+export const signedOutScreens: Array<{ name: string; open: (browser: Browser) => Promise<Page> }> = [
   {
     name: "signed-out",
     open: async (browser) => {

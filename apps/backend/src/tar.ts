@@ -34,7 +34,7 @@ function header(name: string, opts: { size: number; mode: number; mtime: number;
   return h;
 }
 
-function pad(data: Buffer): Buffer[] {
+function pad(data: Buffer): Array<Buffer> {
   const rest = data.length % BLOCK;
   return rest ? [data, Buffer.alloc(BLOCK - rest)] : [data];
 }
@@ -48,10 +48,10 @@ function paxRecord(key: string, value: string): string {
 }
 
 export class TarWriter {
-  private readonly parts: Buffer[] = [];
+  private readonly parts: Array<Buffer> = [];
 
   private entry(name: string, data: Buffer, mode: number, mtime: number, type: string, linkname = ""): void {
-    const pax: string[] = [];
+    const pax: Array<string> = [];
     if (Buffer.byteLength(name) > 100) pax.push(paxRecord("path", name));
     if (Buffer.byteLength(linkname) > 100) pax.push(paxRecord("linkpath", linkname));
     if (pax.length > 0) {

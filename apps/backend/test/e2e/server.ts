@@ -57,7 +57,7 @@ class OneRepoGitHub extends FakeGitHub {
   /** The factory's token source: like the real adapter, each request asks it for a token. */
   tokens: TokenSource = async () => "";
 
-  override async paged(path: string, params?: Parameters<FakeGitHub["paged"]>[1]): Promise<any[]> {
+  override async paged(path: string, params?: Parameters<FakeGitHub["paged"]>[1]): Promise<Array<any>> {
     await this.tokens();
     return path.startsWith(`/repos/${this.repo}/`) ? super.paged(path, params) : [];
   }
@@ -88,7 +88,7 @@ if (LIVE_CHAT) {
     return run.call(this, input).pipe(
       tap((event) => {
         if (event.type !== EventType.CUSTOM || (event as CustomEvent).name !== "system:init") return;
-        const { tools, mcp_servers } = (event as CustomEvent).value as { tools?: string[]; mcp_servers?: { name: string; status: string }[] };
+        const { tools, mcp_servers } = (event as CustomEvent).value as { tools?: Array<string>; mcp_servers?: Array<{ name: string; status: string }> };
         const mcpServers = mcp_servers?.map(({ name, status }) => ({ name, status }));
         console.log(`chat session init: ${JSON.stringify({ thread: input.threadId, afterDecision: input.messages.at(-1)?.role === "tool", tools, mcpServers })}`);
       }),
@@ -247,7 +247,7 @@ const secondYaml = join(secondDefinition, "factory.yaml");
 writeFileSync(secondYaml, readFileSync(secondYaml, "utf-8").replace(/^name: .*$/m, `name: ${SECOND_FACTORY_NAME}`).replace(/^(\s+)name: factory-test$/m, "$1name: second-repo").replace(/^(\s+)- owner: .*$/m, "$1- owner: example-org"));
 
 const cfg = load(definition);
-const cfgs: Config[] = [cfg, load(secondDefinition)];
+const cfgs: Array<Config> = [cfg, load(secondDefinition)];
 const e2eGit = makeRemote();
 mkdirSync(need("FACTORY_DATA_DIR"), { recursive: true });
 writeFileSync(join(need("FACTORY_DATA_DIR"), "definition-dir"), definition);

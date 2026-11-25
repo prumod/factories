@@ -7,7 +7,7 @@ import { runThreads } from "../src/run-threads.js";
 const at = (iso: string) => new Date(iso);
 const SECRET = "tok-secret";
 
-function setup(run: Partial<Run>, states: RunState[], steps: Partial<Step>[] = []) {
+function setup(run: Partial<Run>, states: Array<RunState>, steps: Array<Partial<Step>> = []) {
   const full = {
     id: "r1",
     factory: "f",
@@ -32,7 +32,7 @@ function setup(run: Partial<Run>, states: RunState[], steps: Partial<Step>[] = [
     getOrCreateRunThread: async () => thread,
     states: async () => states,
     effectsForRun: async () => [],
-    stepsForRun: async () => steps as Step[],
+    stepsForRun: async () => steps as Array<Step>,
   };
   const settings = { factories: [{ name: "f", redactor: { text: (s: string) => s.replaceAll(SECRET, "[REDACTED]") }, definition: { agentForRole: () => undefined } }] };
   return runThreads(settings as never, db as never);

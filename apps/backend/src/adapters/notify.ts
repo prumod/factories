@@ -42,10 +42,10 @@ export class NullNotifier implements Notifier {
 
 /** Fans out notifications to multiple Notifier implementations. */
 export class CompositeNotifier implements Notifier {
-  constructor(readonly notifiers: readonly Notifier[]) {}
+  constructor(readonly notifiers: ReadonlyArray<Notifier>) {}
 
   async notify(event: string, runId: string, ref: string, url: string, message: string): Promise<void> {
-    const errors: unknown[] = [];
+    const errors: Array<unknown> = [];
     for (const n of this.notifiers) {
       try {
         await n.notify(event, runId, ref, url, message);

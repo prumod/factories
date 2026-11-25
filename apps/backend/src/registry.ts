@@ -22,7 +22,7 @@ export interface Registry {
   /** Register `repo` on the connection that can see it. */
   register(repo: string): Promise<RegisterOutcome>;
   /** Every registered repository, oldest first, with what the poller (registry-poller.ts) last found: `pending` until it has looked. */
-  registered(): Promise<RegisteredRepository[]>;
+  registered(): Promise<Array<RegisteredRepository>>;
 }
 
 export interface RegistryDeps {
@@ -38,7 +38,7 @@ const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 export function createRegistry({ db, app, states, afterRegister }: RegistryDeps): Registry {
   /** Each stored connection with the repositories it can see. */
-  async function visible(): Promise<Array<{ connection: CodeHostConnection; repos: string[] }>> {
+  async function visible(): Promise<Array<{ connection: CodeHostConnection; repos: Array<string> }>> {
     return Promise.all(
       (await db.codeHostConnections()).map(async (connection) => {
         try {

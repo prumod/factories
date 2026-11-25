@@ -51,10 +51,10 @@ export function isFile(path: string): boolean {
  */
 export function globStar(
   base: string,
-  names: string[],
+  names: Array<string>,
   accept: (name: string) => boolean = () => true,
   suffix = "",
-): string[] {
+): Array<string> {
   return names
     .filter((n) => !n.startsWith(".") && accept(n))
     .map((n) => join(base, n, suffix))

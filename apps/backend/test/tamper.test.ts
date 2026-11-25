@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import * as tamper from "../src/tamper.js";
 
-function diff(path: string, ...lines: string[]): string {
+function diff(path: string, ...lines: Array<string>): string {
   return [`--- a/${path}`, `+++ b/${path}`, "@@ -1 +1 @@", ...lines].join("\n");
 }
 
@@ -65,9 +65,9 @@ interface Case {
   name: string;
   nameStatus: Array<[string, string]>;
   diff: string;
-  expected: string[];
+  expected: Array<string>;
 }
-const PARITY: Case[] = [
+const PARITY: Array<Case> = [
   {
     "name": "new code with new test has no findings",
     "nameStatus": [

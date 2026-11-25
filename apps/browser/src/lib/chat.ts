@@ -65,7 +65,7 @@ export interface ActionCallsState {
   /** Every call has its result. */
   decided: boolean;
   /** The calls that have their result, each as "id:status", in the reply's order: a changed outcome is a new state. */
-  answered: readonly string[];
+  answered: ReadonlyArray<string>;
 }
 
 const resultStatus = (result: unknown) => {
@@ -461,7 +461,7 @@ export function chatTabs(history: ChatHistoryAdapter, agent: Pick<HttpAgent, "is
  * and the last entry those after every message. Milestones keep the API's order, which is final: one
  * stamped later than a message holds back every milestone behind it, even after a clock stepped back.
  */
-export function milestonesBetween(milestones: readonly RunMilestone[], messageTimes: readonly Date[]): RunMilestone[][] {
+export function milestonesBetween(milestones: ReadonlyArray<RunMilestone>, messageTimes: ReadonlyArray<Date>): Array<Array<RunMilestone>> {
   let next = 0;
   const groups = messageTimes.map((time) => {
     const from = next;

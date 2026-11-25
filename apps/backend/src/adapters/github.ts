@@ -22,8 +22,8 @@ export interface RequestOptions {
 
 /** What the intake needs from GitHub. Tests pass a fake; `GitHub` is the real client. */
 export interface GitHubApi {
-  paged(path: string, params?: Params, limit?: number): Promise<any[]>;
-  json(method: string, path: string, opts?: RequestOptions & { ok?: readonly number[] }): Promise<any>;
+  paged(path: string, params?: Params, limit?: number): Promise<Array<any>>;
+  json(method: string, path: string, opts?: RequestOptions & { ok?: ReadonlyArray<number> }): Promise<any>;
 }
 
 export interface GitHubResponse {
@@ -98,7 +98,7 @@ export class GitHub implements GitHubApi {
     return r!;
   }
 
-  async json(method: string, path: string, opts: RequestOptions & { ok?: readonly number[] } = {}): Promise<any> {
+  async json(method: string, path: string, opts: RequestOptions & { ok?: ReadonlyArray<number> } = {}): Promise<any> {
     const ok = opts.ok ?? [200, 201];
     const r = await this.request(method, path, opts);
     if (!ok.includes(r.status)) {
@@ -107,8 +107,8 @@ export class GitHub implements GitHubApi {
     return r.text.length > 0 ? JSON.parse(r.text) : null;
   }
 
-  async paged(path: string, params?: Params, limit = 1000): Promise<any[]> {
-    const out: any[] = [];
+  async paged(path: string, params?: Params, limit = 1000): Promise<Array<any>> {
+    const out: Array<any> = [];
     let page = 1;
     while (out.length < limit) {
       const items = await this.json("GET", path, { params: { ...params, per_page: 100, page } });
@@ -142,7 +142,7 @@ export interface TimelineEvent {
  *
  * events: the issue's timeline from GET /repos/{repo}/issues/{n}/events, oldest first.
  */
-export function assignedWithLabel(events: readonly TimelineEvent[], assignees: ReadonlySet<string>, labels: ReadonlySet<string>): boolean {
+export function assignedWithLabel(events: ReadonlyArray<TimelineEvent>, assignees: ReadonlySet<string>, labels: ReadonlySet<string>): boolean {
   return lastAssignment(events, assignees, labels) !== null;
 }
 
@@ -151,7 +151,7 @@ export function assignedWithLabel(events: readonly TimelineEvent[], assignees: R
  * (when not empty) are the logins that may have made the assignment.
  */
 export function lastAssignment(
-  events: readonly TimelineEvent[],
+  events: ReadonlyArray<TimelineEvent>,
   assignees: ReadonlySet<string>,
   labels: ReadonlySet<string>,
   authors: ReadonlySet<string> = new Set(),
@@ -187,7 +187,7 @@ function byPerson(ev: TimelineEvent, authors: ReadonlySet<string>): boolean {
  * When the latest labeling that meets the issue_labeled trigger happened (its event's created_at), or null: a label in
  * `labels` that a person (one of `authors`, when not empty) added and that the issue still carries.
  */
-export function lastLabeling(events: readonly TimelineEvent[], labels: ReadonlySet<string>, authors: ReadonlySet<string> = new Set()): string | null {
+export function lastLabeling(events: ReadonlyArray<TimelineEvent>, labels: ReadonlySet<string>, authors: ReadonlySet<string> = new Set()): string | null {
   const at = new Map<string, string>();
   for (const ev of events) {
     const name = ev.label?.name;
@@ -199,15 +199,15 @@ export function lastLabeling(events: readonly TimelineEvent[], labels: ReadonlyS
 }
 
 /** An issue_assigned trigger: automation name, assignees, labels and (optionally) the people who may assign. */
-export type Trigger = readonly [name: string, assignees: readonly string[], labels: readonly string[], authors?: readonly string[]];
+export type Trigger = readonly [name: string, assignees: ReadonlyArray<string>, labels: ReadonlyArray<string>, authors?: ReadonlyArray<string>];
 
 /** An automation's issue_labeled, issue_comment or pr_comment trigger. Empty labels/assignees restrict nothing; empty authors on comment triggers defaults to OWNER or MEMBER. */
 export interface EventTrigger {
   name: string;
   event: "issue_labeled" | "issue_comment" | "pr_comment";
-  assignees: readonly string[];
-  labels: readonly string[];
-  authors: readonly string[];
+  assignees: ReadonlyArray<string>;
+  labels: ReadonlyArray<string>;
+  authors: ReadonlyArray<string>;
 }
 
 export interface GitHubIntakeOptions {
@@ -255,7 +255,7 @@ function carries(issue: any, labels: ReadonlySet<string>): boolean {
  * event that matched (`assigned_at`), so a later event after a finished run starts a new one.
  */
 export class GitHubIntake implements IntakeAdapter {
-  private readonly triggers: Filters[];
+  private readonly triggers: Array<Filters>;
   private readonly now: () => Date;
 
   constructor(readonly gh: GitHubApi, readonly repo: string, triggers: ReadonlyArray<Trigger | EventTrigger>, options: GitHubIntakeOptions = {}) {
@@ -267,7 +267,7 @@ export class GitHubIntake implements IntakeAdapter {
     this.now = options.now ?? (() => new Date());
   }
 
-  private ticket(issue: any, comments: any[]): Ticket {
+  private ticket(issue: any, comments: Array<any>): Ticket {
     return {
       source: "github",
       ref: `${this.repo}#${issue.number}`,
@@ -292,7 +292,7 @@ export class GitHubIntake implements IntakeAdapter {
     };
   }
 
-  private comments(number: number): Promise<any[]> {
+  private comments(number: number): Promise<Array<any>> {
     return this.gh.paged(`/repos/${this.repo}/issues/${number}/comments`);
   }
 

@@ -112,9 +112,9 @@ export function fakeChatAgent(allViews: RunViews, agentId: string, scopes: RunTh
         let messageId = turnId();
         let textOpen = false;
         /** Action tool calls the run ends waiting on: the browser answers them (chat.ts, frontend tools). */
-        const pending: string[] = [];
+        const pending: Array<string> = [];
         /** This run's messages, for the snapshot the real adapter ends a run with. */
-        const runMessages: Message[] = [];
+        const runMessages: Array<Message> = [];
         const turn = (): Extract<Message, { role: "assistant" }> => {
           const found = runMessages.find((m) => m.id === messageId);
           if (found) return found as Extract<Message, { role: "assistant" }>;
@@ -161,14 +161,14 @@ export function fakeChatAgent(allViews: RunViews, agentId: string, scopes: RunTh
         const read = (tool: ReadToolName, args: Record<string, unknown>, result: unknown) => call(`${READ_TOOL_PREFIX}${tool}`, args, result);
         const act = (tool: ActionToolName, args: ActionToolArgs) => call(tool, { ...args });
         /** The run in `states` the operator named ("#12"), else the newest one. */
-        const newest = async (states: string[]) => {
+        const newest = async (states: Array<string>) => {
           const runs = (await views.runs()).filter((r) => states.includes(r.state));
           const named = /#(\d+)/.exec(text(input.messages.findLast((m) => m.role === "user")))?.[1];
           return runs.find((r) => String(r.issue.number) === named) ?? runs[0];
         };
         const page = (id: string) => `/runs/${id}`;
         /** The run an action is for, read first as the real model does; null when no run is in `states`. */
-        const target = async (states: string[]): Promise<RunSummary | null> => {
+        const target = async (states: Array<string>): Promise<RunSummary | null> => {
           const run = await newest(states);
           if (!run) return null;
           await read("get_run", { issue: run.issue.number }, { ...run, page: page(run.id) });
@@ -217,7 +217,7 @@ export function fakeChatAgent(allViews: RunViews, agentId: string, scopes: RunTh
             );
           }
           const note = "The reviewer wants a test for the empty input.";
-          const wanted: [ActionToolName, string[], Omit<ActionToolArgs, "run_id">][] = [];
+          const wanted: Array<[ActionToolName, Array<string>, Omit<ActionToolArgs, "run_id">]> = [];
           if (ask.includes("approve")) wanted.push(["approve_run", ["AWAIT_PLAN_APPROVAL"], {}]);
           if (ask.includes("answer")) wanted.push(["answer_run", ["NEEDS_INFO"], { answer: asked.split(/answer:/i)[1]?.trim() || "Use the v2 endpoint; the v1 one is deprecated." }]);
           if (ask.includes("retry")) wanted.push(["retry_run", ["ESCALATED", "REJECTED"], { note }]);

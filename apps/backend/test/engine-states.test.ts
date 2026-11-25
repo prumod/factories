@@ -12,7 +12,7 @@ import { repoRoot } from "../src/paths.js";
 const backend = join(repoRoot(), "apps", "backend");
 
 /** Every state the engine moves a run to: the literal in each move(run, "X") and finish(run, "X") call. */
-function statesTheEngineEnters(): string[] {
+function statesTheEngineEnters(): Array<string> {
   const source = readFileSync(join(backend, "src", "engine.ts"), "utf-8");
   return [...new Set([...source.matchAll(/\b(?:move|finish)\(run, "([A-Z_]+)"/g)].map((m) => m[1]!))];
 }
@@ -26,7 +26,7 @@ test("PIPELINE holds every non-terminal state the engine moves a run to, and REC
 
 test("PIPELINE and TERMINAL together are exactly the states a run record may show", () => {
   const schema = JSON.parse(readFileSync(join(backend, "schemas", "run-record.schema.json"), "utf-8"));
-  const recorded: string[] = schema.properties.states.items.properties.state.enum;
+  const recorded: Array<string> = schema.properties.states.items.properties.state.enum;
   expect([...PIPELINE, ...TERMINAL].sort()).toEqual([...recorded].sort());
 });
 

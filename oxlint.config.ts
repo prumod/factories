@@ -53,7 +53,6 @@ export default defineConfig({
     'preserve-caught-error': 'off',
     'import/consistent-type-specifier-style': 'off',
     'import/no-namespace': 'off',
-    'typescript/array-type': 'off',
     'typescript/consistent-type-imports': 'off',
     'typescript/no-explicit-any': 'off',
     'typescript/no-misused-promises': 'off',

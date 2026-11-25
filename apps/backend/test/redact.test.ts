@@ -81,7 +81,7 @@ patterns:
   - "(?s)<a.b>"
   - "tab[\\s]end"
 `;
-const PARITY: Case[] = [
+const PARITY: Array<Case> = [
   {
     "name": "custom policy: unicode digits match \\d",
     "env": {},

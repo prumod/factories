@@ -409,7 +409,7 @@ test("a secret in a recorded reason never reaches the browser", async ({ page })
       { state: "ESCALATED", at: after(start, 5 * MIN), reason: `push refused for ${token}` },
     ],
   });
-  const bodies: string[] = [];
+  const bodies: Array<string> = [];
   page.on("response", async (r) => {
     if (r.url().includes(`/api/dashboard/runs/${id}`)) bodies.push(await r.text());
   });
@@ -468,7 +468,7 @@ test("each duration label sits on its bar: inside when it fits, right beside it 
 
   const expected = ["2m 0s", "4m 0s", "5m 0s", "28m 0s", "13m 0s", "32m 0s", "38m 0s", "26m 0s", "12m 0s", "43m 0s"];
   await expect(bars(page)).toHaveCount(expected.length);
-  const inside: string[] = [];
+  const inside: Array<string> = [];
   for (const [i, text] of expected.entries()) {
     const bar = bars(page).nth(i);
     const label = bar.getByText(text, { exact: true });

@@ -179,7 +179,7 @@ test("another tab's save during Approve's request does not lose the result, and 
     await held;
     await route.continue();
   });
-  const runs: string[] = [];
+  const runs: Array<string> = [];
   context.on("request", (r) => modelRuns(r) && runs.push(r.url()));
 
   await card(b, "Approve the plan").getByRole("button", { name: "Approve" }).click();
@@ -219,7 +219,7 @@ test("a decision that returns after the chat was left starts no model run until 
     await route.continue();
     answered();
   });
-  const runs: string[] = [];
+  const runs: Array<string> = [];
   context.on("request", (r) => modelRuns(r) && runs.push(r.url()));
 
   await card(a, "Approve the plan").getByRole("button", { name: "Approve" }).click();
@@ -316,7 +316,7 @@ test("a card left during Approve's request and reopened before the response show
   await ask(a, "Approve the plan");
   await expect(card(a, "Approve the plan").getByRole("button", { name: "Approve" })).toBeEnabled();
   const { release, responded } = await holdActions(a, "approve");
-  const runs: string[] = [];
+  const runs: Array<string> = [];
   context.on("request", (r) => modelRuns(r) && runs.push(r.url()));
 
   await card(a, "Approve the plan").getByRole("button", { name: "Approve" }).click();
@@ -347,7 +347,7 @@ test("a message cannot be sent while a returning chat loads over a decision, and
   await ask(a, "Approve the plan");
   await expect(card(a, "Approve the plan").getByRole("button", { name: "Approve" })).toBeEnabled();
   const { release, responded } = await holdActions(a, "approve");
-  const sent: string[] = [];
+  const sent: Array<string> = [];
   context.on("request", (r) => modelRuns(r) && sent.push(r.postData() ?? ""));
 
   await card(a, "Approve the plan").getByRole("button", { name: "Approve" }).click();

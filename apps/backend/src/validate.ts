@@ -34,7 +34,7 @@ function py(v: unknown): string {
   return v === null || v === undefined ? "None" : String(v);
 }
 
-function listDir(base: string): string[] {
+function listDir(base: string): Array<string> {
   return isDir(base) ? readdirSync(base) : [];
 }
 
@@ -45,14 +45,14 @@ function newAjv(): Ajv2020 {
   return ajv;
 }
 
-function pathSegments(e: ErrorObject): string[] {
+function pathSegments(e: ErrorObject): Array<string> {
   return e.instancePath
     .split("/")
     .slice(1)
     .map((s) => s.replace(/~1/g, "/").replace(/~0/g, "~"));
 }
 
-function compareSegments(a: string[], b: string[]): number {
+function compareSegments(a: Array<string>, b: Array<string>): number {
   for (let i = 0; i < Math.min(a.length, b.length); i++) {
     const x = a[i]!;
     const y = b[i]!;
@@ -74,7 +74,7 @@ function describe(e: ErrorObject): string {
 export type Sink = (line: string) => void;
 
 export class Checker {
-  errors: string[] = [];
+  errors: Array<string> = [];
   checked = 0;
   private schemaCache = new Map<string, Dict>();
   private validators = new Map<string, ValidateFunction>();
@@ -205,7 +205,7 @@ export class Checker {
   }
 
   agents(factory: Dict | null, runners: Set<string>): void {
-    const byType = new Map<string, [string, string | undefined, string][]>();
+    const byType = new Map<string, Array<[string, string | undefined, string]>>();
     const dir = join(this.root, "agents");
     const files = globStar(dir, listDir(dir), (n) => isDir(join(dir, n)), "agent.md").filter(isFile);
     if (files.length === 0) this.err(dir, "no agents/<name>/agent.md found");
@@ -234,7 +234,7 @@ export class Checker {
   }
 
   automations(factory: Dict | null): void {
-    const repositories: Dict[] = factory?.repositories ?? [];
+    const repositories: Array<Dict> = factory?.repositories ?? [];
     const repos = new Set(repositories.map((r) => `${r.owner}/${r.name}`));
     const target = repositories[0] ?? null;
     const dir = join(this.root, "automations");
@@ -345,7 +345,7 @@ export interface Io {
 }
 
 /** The validator's command line: `validate DIR`. Returns the exit code. */
-export function main(argv: string[], io: Io = { out: (l) => void process.stdout.write(l + "\n"), err: (l) => void process.stderr.write(l + "\n") }): number {
+export function main(argv: Array<string>, io: Io = { out: (l) => void process.stdout.write(l + "\n"), err: (l) => void process.stderr.write(l + "\n") }): number {
   if (argv.length !== 1 || !isDir(argv[0]!)) {
     io.err("usage: validate DIR");
     return 2;
@@ -356,7 +356,7 @@ export function main(argv: string[], io: Io = { out: (l) => void process.stdout.
   if (defs.length === 0) return new Checker(dir, io.out, io.err).run();
   let code = 0;
   const names = new Map<string, string>();
-  const chatDefs: string[] = [];
+  const chatDefs: Array<string> = [];
   for (const def of defs) {
     const rel = relative(dir, def);
     io.out(`definition ${rel}`);

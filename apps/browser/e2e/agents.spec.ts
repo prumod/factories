@@ -73,7 +73,7 @@ test("an agent opens from the list with the keyboard and its page has Settings, 
 });
 
 test("an agent page shows model, effort, runner, skills, MCP servers and secret names, never a secret value", async ({ page }) => {
-  const bodies: string[] = [];
+  const bodies: Array<string> = [];
   page.on("response", async (r) => {
     if (r.url().includes("/api/dashboard/factories/e2e-factory/agents")) bodies.push(await r.text());
   });
@@ -158,7 +158,7 @@ test("an agent page lists its recent tries across runs with their outcome, newes
       },
     ],
   });
-  const bodies: string[] = [];
+  const bodies: Array<string> = [];
   page.on("response", async (r) => {
     if (r.url().includes("/api/dashboard/factories/e2e-factory/agents")) bodies.push(await r.text());
   });

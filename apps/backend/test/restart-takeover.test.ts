@@ -67,7 +67,7 @@ function verifyOk(call: AgentCall): Dict {
 /** A clock whose sleeps only advance time, so the 1.5 s comment ordering and CI waits cost nothing. */
 class FakeClock implements Clock {
   t = 1_000_000;
-  slept: number[] = [];
+  slept: Array<number> = [];
   now(): number {
     return this.t;
   }
@@ -85,7 +85,7 @@ interface Outside {
   clock: FakeClock;
   remote: string;
   dataDir: string;
-  agentCalls: AgentCall[];
+  agentCalls: Array<AgentCall>;
 }
 
 function outside(): Outside {
@@ -106,7 +106,7 @@ function outside(): Outside {
       { event: "assigned", assignee: { login }, actor: { type: "User", login: "alice" } },
     ],
   });
-  const agentCalls: AgentCall[] = [];
+  const agentCalls: Array<AgentCall> = [];
   const agent = cannedAgent({ triage: () => TRIAGE, plan: () => PLAN, implement: implementOk, verify: verifyOk }, `token ${GH_TOKEN}`);
   const sb = new LocalSandboxes((call) => {
     agentCalls.push(call);

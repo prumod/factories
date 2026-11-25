@@ -58,7 +58,7 @@ export function tail(s: string, n: number): string {
 }
 
 /** <dataDir>/runs/<run>/<parts...>; creates the directory (the parent when the last part names a file). */
-export function runDir(ctx: StepCtx, runId: string, ...parts: string[]): string {
+export function runDir(ctx: StepCtx, runId: string, ...parts: Array<string>): string {
   const p = join(ctx.dataDir ?? DATA_DIR, "runs", runId, ...parts);
   const last = parts[parts.length - 1];
   mkdirSync(last !== undefined && last.includes(".") ? dirname(p) : p, { recursive: true });

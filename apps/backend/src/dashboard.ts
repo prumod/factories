@@ -55,7 +55,7 @@ export interface DashboardFactory {
 /** Everything the dashboard needs from the deployment. Built by dashboardFromDeployment. */
 export interface DashboardSettings {
   /** Every factory the process runs, in definition order. */
-  factories: DashboardFactory[];
+  factories: Array<DashboardFactory>;
   /** The dashboard's public origin, e.g. https://factory.example.com: GitHub sends the browser back to it. */
   publicUrl: string;
   /** The one GitHub login that may sign in. */
@@ -121,7 +121,7 @@ function baseUrl(name: string, value: string): string {
  *   <app dir>/client-id, <app dir>/client-secret: the GitHub App's OAuth client
  *   <FACTORY_SECRETS_DIR>/dashboard-session-secret: at least 32 characters
  */
-export function dashboardFromDeployment(cfgs: Config[], dep: Deployment): DashboardSettings | { missing: string[] } {
+export function dashboardFromDeployment(cfgs: Array<Config>, dep: Deployment): DashboardSettings | { missing: Array<string> } {
   const { env } = dep;
   const appDir = dep.appDir ?? GITHUB_APP_DIR;
   const secretsDir = env.FACTORY_SECRETS_DIR ?? "/run/factory-secrets";
@@ -130,7 +130,7 @@ export function dashboardFromDeployment(cfgs: Config[], dep: Deployment): Dashbo
   const clientId = readTrimmed(join(appDir, "client-id"));
   const clientSecret = readTrimmed(join(appDir, "client-secret"));
   const sessionSecret = readTrimmed(join(secretsDir, SESSION_SECRET_FILE));
-  const missing: string[] = [];
+  const missing: Array<string> = [];
   if (!publicUrl) missing.push("FACTORY_PUBLIC_URL");
   if (!allowedLogin) missing.push("FACTORY_DASHBOARD_LOGIN");
   if (!clientId) missing.push(join(appDir, "client-id"));
@@ -282,7 +282,7 @@ export interface DashboardServices {
 }
 
 /** The states whose step an agent runs, in pipeline order. */
-function agentSteps(definition: DashboardFactory["definition"], agent: Agent): string[] {
+function agentSteps(definition: DashboardFactory["definition"], agent: Agent): Array<string> {
   return Object.keys(STATE_AGENT).filter((state) => {
     try {
       return definition.agentForState(state) === agent;
@@ -294,8 +294,8 @@ function agentSteps(definition: DashboardFactory["definition"], agent: Agent): s
 }
 
 /** The foreman first, then the step agents in pipeline order (an agent that runs no step goes last). */
-function agentSummaries(definition: DashboardFactory["definition"], redact: (text: string) => string): { agent: Agent; summary: AgentSummary }[] {
-  const order = (steps: string[]) => (steps.length === 0 ? Infinity : Object.keys(STATE_AGENT).indexOf(steps[0]!));
+function agentSummaries(definition: DashboardFactory["definition"], redact: (text: string) => string): Array<{ agent: Agent; summary: AgentSummary }> {
+  const order = (steps: Array<string>) => (steps.length === 0 ? Infinity : Object.keys(STATE_AGENT).indexOf(steps[0]!));
   return [...definition.agents.values()]
     .map((agent) => ({ agent, summary: { name: agent.name, description: redact(agent.description), agentType: agent.agentType, steps: agentSteps(definition, agent) } }))
     .sort((a, b) => Number(b.agent.agentType === "FOREMAN") - Number(a.agent.agentType === "FOREMAN") || order(a.summary.steps) - order(b.summary.steps) || a.agent.name.localeCompare(b.agent.name));
@@ -319,7 +319,7 @@ function recentTry(step: StepOfRun, redact: (text: string) => string): AgentRece
   };
 }
 
-const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+const strings = (v: unknown): Array<string> => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
 export function createDashboardApp(settings: DashboardSettings, services: DashboardServices): Hono {
   const { db, actions, registry, connector } = services;
@@ -491,7 +491,7 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       await connector.discard(draft);
       return "refused";
     }
-    let accessible: number[];
+    let accessible: Array<number>;
     try {
       accessible = await userInstallations(settings, userToken);
     } catch (e) {
@@ -840,14 +840,14 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     if (!factory) return noFactory(c);
     const redact = (text: string) => factory.redactor.text(text);
     const [schedules, history] = await Promise.all([db.stakeSchedules(factory.name), db.stakeGradeHistory(factory.name)]);
-    const gradesByStake = new Map<string, StakeGradeHistoryEntry[]>();
+    const gradesByStake = new Map<string, Array<StakeGradeHistoryEntry>>();
     for (const entry of history) {
       const list = gradesByStake.get(entry.stake) ?? [];
       list.push(gradeEntry(entry, redact));
       gradesByStake.set(entry.stake, list);
     }
     const summaries = summarizeStakes(factory.definition.stakes, schedules, factory.definition.scheduler);
-    const stakes: StakeSummary[] = summaries.map((s) => ({
+    const stakes: Array<StakeSummary> = summaries.map((s) => ({
       name: s.name,
       state: s.state,
       rule: redact(s.rule),
@@ -859,7 +859,7 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       dueAt: s.due_at ? s.due_at.toISOString() : null,
       grades: gradesByStake.get(s.name) ?? [],
     }));
-    const deletedStakes: DeletedStakeHistory[] = [...gradesByStake.entries()]
+    const deletedStakes: Array<DeletedStakeHistory> = [...gradesByStake.entries()]
       .filter(([name]) => !factory.definition.stakes.has(name))
       .sort(([a], [b]) => codepointCompare(a, b))
       .map(([name, grades]) => ({ name, grades }));
@@ -918,8 +918,8 @@ async function exchangeCode(settings: DashboardSettings, code: string): Promise<
 }
 
 /** The installations of the App that GitHub lets the token's user access. */
-async function userInstallations(settings: DashboardSettings, token: string): Promise<number[]> {
-  const ids: number[] = [];
+async function userInstallations(settings: DashboardSettings, token: string): Promise<Array<number>> {
+  const ids: Array<number> = [];
   for (let page = 1; ; page++) {
     const r = await fetch(`${settings.githubApiUrl}/user/installations?per_page=100&page=${page}`, { headers: { ...GITHUB_HEADERS, Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
     if (!r.ok) throw new Error(`GET /user/installations: HTTP ${r.status}`);

@@ -13,7 +13,7 @@ export const Route = createFileRoute("/_app/factories/$factory/definition")({
   component: Definition,
 });
 
-const KINDS: { kind: DefinitionKind; label: string }[] = [
+const KINDS: Array<{ kind: DefinitionKind; label: string }> = [
   { kind: "factory", label: "Factory" },
   { kind: "agents", label: "Agents" },
   { kind: "automations", label: "Automations" },
@@ -27,7 +27,7 @@ const KINDS: { kind: DefinitionKind; label: string }[] = [
 
 const branch = (kind: DefinitionKind) => `kind:${kind}`;
 
-function tree(files: DefinitionFile[]): TreeItemData[] {
+function tree(files: Array<DefinitionFile>): Array<TreeItemData> {
   return KINDS.flatMap(({ kind, label }) => {
     const own = files.filter((f) => f.kind === kind);
     if (own.length === 0) return [];
@@ -35,7 +35,7 @@ function tree(files: DefinitionFile[]): TreeItemData[] {
   });
 }
 
-function Items({ items }: { items: TreeItemData[] }) {
+function Items({ items }: { items: Array<TreeItemData> }) {
   return items.map((item) => (
     <TreeItem key={item.value} value={item.value}>
       <TreeItemLabel className="flex items-center gap-1.5 rounded-md border border-transparent px-[5px] py-[3px] text-sm hover:bg-accent/50 data-selected:border-ring data-selected:bg-accent">

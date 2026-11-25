@@ -3,7 +3,7 @@ import type { RunThreadPrompt } from "@factory/api";
 
 const TITLES: Record<RunThreadPrompt["kind"], string> = { needs_info: "Questions for you", plan_approval: "Plan awaiting approval", escalation: "Why the run escalated" };
 
-function List({ label, items }: { label: string; items: string[] }) {
+function List({ label, items }: { label: string; items: Array<string> }) {
   if (items.length === 0) return null;
   return (
     <div className="mt-2">

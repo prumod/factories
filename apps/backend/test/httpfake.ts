@@ -12,7 +12,7 @@ export interface Seen {
 export type Route = (req: Seen, res: ServerResponse) => void | Promise<void>;
 
 export class HttpFake {
-  seen: Seen[] = [];
+  seen: Array<Seen> = [];
   routes: Array<[string, RegExp, Route]> = [];
   server!: Server;
   url = "";
@@ -24,7 +24,7 @@ export class HttpFake {
 
   async start(): Promise<this> {
     this.server = createServer((req, res) => {
-      const chunks: Buffer[] = [];
+      const chunks: Array<Buffer> = [];
       req.on("data", (c: Buffer) => chunks.push(c));
       req.on("end", () => {
         const u = new URL(req.url ?? "/", "http://x");

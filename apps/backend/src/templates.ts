@@ -67,7 +67,7 @@ export interface EventData {
   /** Issue comment: TRIAGE accepted the issue and restates the deliverable. */
   deliverable: { deliverable: string; verification: Verification };
   /** Issue comment: TRIAGE needs answers before it can start. */
-  "needs-info": { questions: string[] };
+  "needs-info": { questions: Array<string> };
   /** Issue comment: the plan (`run.plan`) waits for `/factory approve`. */
   "plan-approval": None;
   /** Issue comment: the pull request (`run.pr`) is open. */
@@ -81,13 +81,13 @@ export interface EventData {
   /** Issue comment: the run is rejected; no work on the issue. */
   rejected: { reason: string };
   /** The pull request description: the evidence branch the factory pushed, the verifier's test output and the run's lapses. */
-  "pr-body": { evidenceBranch: string | null; evidenceNames: string[]; testOutput: string; lapses: Lapse[] };
+  "pr-body": { evidenceBranch: string | null; evidenceNames: Array<string>; testOutput: string; lapses: Array<Lapse> };
   /** The TRIAGE agent's prompt. `agent.prompt` is its agent.md body. */
   "triage-prompt": { agent: Agent };
   /** The PLAN agent's prompt. */
   "plan-prompt": { agent: Agent };
   /** The IMPLEMENT agent's prompt. `verification` is the accepted TRIAGE outcome's (null when there is none); `enforced` holds the rules of the run's enforced attachments. */
-  "implement-prompt": { agent: Agent; verification: Verification | null; enforced: EnforcedRule[] };
+  "implement-prompt": { agent: Agent; verification: Verification | null; enforced: Array<EnforcedRule> };
   /** The prompt of a `claude -p --continue` round in IMPLEMENT: the verification command still fails. */
   "goal-round-prompt": { agent: Agent; check: DoneCheck };
   /** The VERIFY agent's prompt. */
@@ -99,7 +99,7 @@ export interface EventData {
    * One chat serves every factory the process runs (`factories`, in definition order); the
    * definition with `chat: true` (or the only definition) writes its prompt.
    */
-  "chat-prompt": { factories: readonly Config[] };
+  "chat-prompt": { factories: ReadonlyArray<Config> };
   /** What the chat model is told, after its system prompt, in the Run Thread of `run`. */
   "run-thread-prompt": Record<string, never>;
 }
@@ -116,7 +116,7 @@ export type Handler<N extends EventName> = (payload: EventPayload<N>) => string;
 /** Registers the handler of one event; a definition file's default export receives it. */
 export type On = <N extends EventName>(event: N, handler: Handler<N>) => void;
 
-export const EVENTS: readonly EventName[] = [
+export const EVENTS: ReadonlyArray<EventName> = [
   "deliverable",
   "needs-info",
   "operator-answer",
@@ -137,7 +137,7 @@ export const EVENTS: readonly EventName[] = [
 ];
 
 /** The definition directories that hold template files. */
-export const TEMPLATE_DIRS: readonly string[] = ["messages", "prompts"];
+export const TEMPLATE_DIRS: ReadonlyArray<string> = ["messages", "prompts"];
 
 /** A compiled definition file: its default export, which registers handlers. */
 type Register = (on: On) => void;
@@ -154,7 +154,7 @@ function buildError(e: unknown): string {
 }
 
 /** Compile one template file; returns its default export. Throws with the file's path on any problem. */
-export function compile(path: string): (...args: any[]) => unknown {
+export function compile(path: string): (...args: Array<any>) => unknown {
   let code: string;
   try {
     const out = buildSync({
@@ -185,11 +185,11 @@ export function compile(path: string): (...args: any[]) => unknown {
   }
   const fn = module.exports.default;
   if (typeof fn !== "function") throw new Error(`${path}: has no default export function`);
-  return fn as (...args: any[]) => unknown;
+  return fn as (...args: Array<any>) => unknown;
 }
 
 /** The .tsx files directly in dir. */
-export function templateFiles(dir: string): string[] {
+export function templateFiles(dir: string): Array<string> {
   if (!isDir(dir)) return [];
   return readdirSync(dir)
     .filter((n) => n.endsWith(".tsx") && !n.startsWith("."))
@@ -201,17 +201,17 @@ export interface Handlers {
   /** event -> its handler */
   handlers: Map<EventName, Handler<any>>;
   /** One line per problem: a file that does not compile, an unknown or repeated event, an event without a handler. */
-  errors: string[];
+  errors: Array<string>;
   /** The files that compiled and registered without problems. */
-  files: string[];
+  files: Array<string>;
 }
 
 /** Compile every template file of `root` and collect the handlers they register. */
 export function loadHandlers(root: string): Handlers {
   const handlers = new Map<EventName, Handler<any>>();
   const where = new Map<EventName, string>();
-  const errors: string[] = [];
-  const files: string[] = [];
+  const errors: Array<string> = [];
+  const files: Array<string> = [];
   for (const sub of TEMPLATE_DIRS) {
     for (const path of templateFiles(join(root, sub))) {
       const rel = `${sub}/${path.slice(join(root, sub).length + 1)}`;

@@ -105,7 +105,7 @@ function agentTry(step: Step, position: number, { redact, toolCalls }: Disclosur
 }
 
 /** The agent sub-lanes of each state: one per agent, ordered by first try. Steps without an agent (OPEN_PR) have none. */
-function agentLanes(steps: Step[], disclosure: Disclosure): Map<string, AgentLane[]> {
+function agentLanes(steps: Array<Step>, disclosure: Disclosure): Map<string, Array<AgentLane>> {
   const byState = new Map<string, Map<string, AgentLane>>();
   const ordered = [...steps].sort((a, b) => (a.started_at ?? a.created_at).getTime() - (b.started_at ?? b.created_at).getTime());
   for (const step of ordered) {
@@ -126,7 +126,7 @@ function agentLanes(steps: Step[], disclosure: Disclosure): Map<string, AgentLan
  * next row, or until `endedAt` (null: still there) for the last. A terminal state is no stay.
  * A state the engine does not know counts as a wait, as runPhase classifies it.
  */
-function timelinePhases(states: RunState[], steps: Step[], endedAt: string | null, disclosure: Disclosure): TimelinePhase[] {
+function timelinePhases(states: Array<RunState>, steps: Array<Step>, endedAt: string | null, disclosure: Disclosure): Array<TimelinePhase> {
   const { redact } = disclosure;
   const agents = agentLanes(steps, disclosure);
   const phases = new Map<string, TimelinePhase>();
@@ -149,8 +149,8 @@ function timelinePhases(states: RunState[], steps: Step[], endedAt: string | nul
  * step handlers record (push-broker.ts). The PR marker links the run's PR. A run from before
  * those effects were recorded has none for its PR: its marker stands where the run first entered OPEN_PR.
  */
-function workspaceEvents(effects: Effect[], states: RunState[], repoUrl: string, pr: RunSummary["pr"], redact: (text: string) => string): WorkspaceEvent[] {
-  const events: WorkspaceEvent[] = [];
+function workspaceEvents(effects: Array<Effect>, states: Array<RunState>, repoUrl: string, pr: RunSummary["pr"], redact: (text: string) => string): Array<WorkspaceEvent> {
+  const events: Array<WorkspaceEvent> = [];
   for (const e of effects) {
     const push = pushOf(e);
     if (push) events.push({ kind: "push", at: e.at.toISOString(), branch: redact(push.branch), sha: push.sha, url: `${repoUrl}/commit/${push.sha}` });
@@ -161,7 +161,7 @@ function workspaceEvents(effects: Effect[], states: RunState[], repoUrl: string,
 }
 
 /** When the run's PR opened: its recorded effect, or where a run from before those effects first entered OPEN_PR. */
-function pullRequestOpenedAt(effects: Effect[], states: RunState[], pr: RunSummary["pr"]): Date | null {
+function pullRequestOpenedAt(effects: Array<Effect>, states: Array<RunState>, pr: RunSummary["pr"]): Date | null {
   if (!pr) return null;
   return effects.find((e) => pullRequestOf(e)?.number === pr.number)?.at ?? states.find((s) => s.state === "OPEN_PR")?.at ?? null;
 }
@@ -171,8 +171,8 @@ function pullRequestOpenedAt(effects: Effect[], states: RunState[], pr: RunSumma
  * record: every recorded move, including a fix attempt that re-enters IMPLEMENT with its failure
  * reason, and the PR's opening. Nothing here is stored with the thread.
  */
-export function runMilestones(run: Run, states: RunState[], effects: Effect[], redact: (text: string) => string): RunMilestone[] {
-  const milestones: RunMilestone[] = [];
+export function runMilestones(run: Run, states: Array<RunState>, effects: Array<Effect>, redact: (text: string) => string): Array<RunMilestone> {
+  const milestones: Array<RunMilestone> = [];
   let from: string | null = null;
   for (const move of states) {
     milestones.push({ kind: "state", at: move.at.toISOString(), from, to: move.state, reason: move.reason && redact(move.reason) });
@@ -191,14 +191,14 @@ export function runMilestones(run: Run, states: RunState[], effects: Effect[], r
   return milestones;
 }
 
-const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
+const strings = (value: unknown): Array<string> => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
 
 /**
  * What the run needs from a person in its current state, from what the engine stored when it entered
  * it: TRIAGE's questions (the latest TRIAGE step's result, else the NEEDS_INFO move's reason), the plan, or the escalation's reason (the
  * ESCALATED move's). Null in any other state. Not stored with the thread: read again each time.
  */
-export function runPrompt(run: Run, states: RunState[], steps: Step[], redact: (text: string) => string): RunThreadPrompt | null {
+export function runPrompt(run: Run, states: Array<RunState>, steps: Array<Step>, redact: (text: string) => string): RunThreadPrompt | null {
   switch (run.state) {
     case "NEEDS_INFO": {
       const asked = steps
@@ -300,7 +300,7 @@ function runAttachment(a: StakeAttachment, redact: (text: string) => string): Ru
 }
 
 /** Recorded reasons, outcomes and errors can hold agent text: they are redacted like everything else the factory shows. */
-function detail(run: Run, states: RunState[], steps: Step[], effects: Effect[], attachments: StakeAttachment[], disclosure: Disclosure): RunDetail {
+function detail(run: Run, states: Array<RunState>, steps: Array<Step>, effects: Array<Effect>, attachments: Array<StakeAttachment>, disclosure: Disclosure): RunDetail {
   const { redact } = disclosure;
   const ticket = ticketOf(run);
   // On the GitHub the issue lives on.
@@ -326,7 +326,7 @@ function detail(run: Run, states: RunState[], steps: Step[], effects: Effect[], 
  */
 export interface RunViews {
   /** Every run, newest first. */
-  runs(): Promise<RunSummary[]>;
+  runs(): Promise<Array<RunSummary>>;
   /** One run with its timeline; null when there is no such run. */
   run(id: string): Promise<RunDetail | null>;
   /** How a try's stored transcript ends (transcript.ts transcriptEnd), redacted; null without a transcript. */
@@ -362,7 +362,7 @@ export interface RunViewFactory {
 /** What the views need of the dashboard's settings. */
 export interface RunViewSettings {
   /** Every factory the process runs. */
-  factories: readonly RunViewFactory[];
+  factories: ReadonlyArray<RunViewFactory>;
   /** The run data root (FACTORY_DATA_DIR): a try's transcripts live in <dataDir>/runs/<run>/transcripts. */
   dataDir: string;
   /** The largest transcript or stderr file read (TRANSCRIPT_LIMIT_BYTES unless a test sets it). */

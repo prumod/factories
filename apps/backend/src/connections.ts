@@ -24,7 +24,7 @@ async function lookUpAccountName(app: GitHubApp, installationId: number): Promis
  * A failed lookup of its account name leaves the name unset and never stops the start. Returns the
  * stored connections, oldest first.
  */
-export async function importInstallationFile(db: RegistryStore, app: GitHubApp): Promise<CodeHostConnection[]> {
+export async function importInstallationFile(db: RegistryStore, app: GitHubApp): Promise<Array<CodeHostConnection>> {
   const stored = await db.codeHostConnections();
   if (stored.length > 0) return stored;
   const installation_id = app.fileInstallation();
@@ -83,7 +83,7 @@ export interface Connector {
   /** Stores the connection to `installationId` (an installation already stored keeps its row) and deletes the draft. */
   complete(draft: ConnectionDraft, installationId: number): Promise<CodeHostConnection>;
   /** Stores a connection for each installation (existing rows are kept) and deletes the draft. */
-  completeAll(draft: ConnectionDraft, installationIds: number[]): Promise<CodeHostConnection[]>;
+  completeAll(draft: ConnectionDraft, installationIds: Array<number>): Promise<Array<CodeHostConnection>>;
   /** Deletes the draft without storing anything. */
   discard(draft: ConnectionDraft): Promise<void>;
 }
@@ -115,7 +115,7 @@ export function createConnector({ db, app, webUrl, now = () => new Date() }: { d
       return connection;
     },
     async completeAll(draft, installationIds) {
-      const connections: CodeHostConnection[] = [];
+      const connections: Array<CodeHostConnection> = [];
       for (const installation_id of installationIds) connections.push(await storeConnection(installation_id));
       await db.deleteConnectionDraft(draft.id);
       return connections;

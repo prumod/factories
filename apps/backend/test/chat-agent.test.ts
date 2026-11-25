@@ -42,10 +42,10 @@ interface QueryCall {
 
 const sdk = vi.hoisted(() => ({
   /** What the fake Claude Code does in each query, in order of the calls. */
-  scripts: [] as ((call: QueryCall) => AsyncGenerator<Message>)[],
-  calls: [] as QueryCall[],
+  scripts: [] as Array<(call: QueryCall) => AsyncGenerator<Message>>,
+  calls: [] as Array<QueryCall>,
   /** Session transcripts by session id: the fake's CLAUDE_CONFIG_DIR. */
-  transcripts: new Map<string, Message[]>(),
+  transcripts: new Map<string, Array<Message>>(),
   /** What interrupting a query throws, if anything. */
   interruptError: null as Error | null,
 }));
@@ -98,14 +98,14 @@ async function callFrontendTool(call: QueryCall, name: string, args: Record<stri
   const client = new Client({ name: "fake-claude-code", version: "1" });
   await client.connect(new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: server.headers } }));
   try {
-    const r = (await client.callTool({ name, arguments: args })) as { content: { text: string }[] };
+    const r = (await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }> };
     return r.content.map((c) => c.text).join("");
   } finally {
     await client.close();
   }
 }
 
-const textMessage = (text: string): Message[] => [
+const textMessage = (text: string): Array<Message> => [
   { type: "stream_event", event: { type: "message_start", message: { id: `msg_${randomUUID()}` } } },
   { type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } } },
   { type: "stream_event", event: { type: "message_stop" } },
@@ -185,8 +185,8 @@ const approved: RunAgentInput["messages"] = [
 ];
 
 /** Every event of one run, as the runtime would stream them. */
-const runToEnd = (agent: ReturnType<typeof chatAgent>, i: RunAgentInput) => lastValueFrom(agent.run(i).pipe(toArray())) as Promise<(BaseEvent & Record<string, any>)[]>;
-const ofType = (events: (BaseEvent & Record<string, any>)[], type: string) => events.filter((e) => e.type === type);
+const runToEnd = (agent: ReturnType<typeof chatAgent>, i: RunAgentInput) => lastValueFrom(agent.run(i).pipe(toArray())) as Promise<Array<BaseEvent & Record<string, any>>>;
+const ofType = (events: Array<BaseEvent & Record<string, any>>, type: string) => events.filter((e) => e.type === type);
 
 beforeEach(() => {
   sdk.scripts = [];
@@ -250,7 +250,7 @@ describe("in a Run Thread", () => {
     await server.instance.connect(serverSide);
     const client = new Client({ name: "test", version: "1" });
     await client.connect(clientSide);
-    const r = (await client.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean };
+    const r = (await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }>; isError?: boolean };
     await client.close();
     return { text: r.content.map((c) => c.text).join(""), isError: r.isError === true };
   }
@@ -265,7 +265,7 @@ describe("in a Run Thread", () => {
     const { options } = sdk.calls[0]!;
     expect(options.systemPrompt).toContain("Only run mine.");
     const listed = await callTool(options.mcpServers.factory, "list_runs", {});
-    expect((JSON.parse(listed.text) as { runs: { id: string }[] }).runs.map((r) => r.id)).toEqual(["mine"]);
+    expect((JSON.parse(listed.text) as { runs: Array<{ id: string }> }).runs.map((r) => r.id)).toEqual(["mine"]);
   });
 
   test("a read tool refuses another run by id", async () => {
@@ -327,7 +327,7 @@ describe("stop", () => {
       yield { type: "system", subtype: "init", session_id: randomUUID() };
       await call.whenInterrupted;
     });
-    const logged: string[] = [];
+    const logged: Array<string> = [];
     vi.spyOn(process.stderr, "write").mockImplementation((chunk) => (logged.push(String(chunk)), true));
     const running = chatAgent(settings, views, memoryStore(), redactor).clone();
     running.threadId = "t-stop-fails";
@@ -432,7 +432,7 @@ describe("the chat's own text, which belongs to no one factory", () => {
 
   /** The chat's stores in memory: what chatServices writes to the database. */
   function chatDb() {
-    const messages = new Map<string, ChatHistoryItem[]>();
+    const messages = new Map<string, Array<ChatHistoryItem>>();
     const bindings = new Map<string, Record<string, unknown>>();
     const db = {
       appendChatMessage: async (id: string, item: ChatHistoryItem) => void messages.set(id, [...(messages.get(id) ?? []), structuredClone(item)]),
@@ -503,8 +503,8 @@ describe("the chat's own text, which belongs to no one factory", () => {
 
 const ADMIN_URL = process.env.FACTORY_TEST_DATABASE_URL;
 const dbTest = ADMIN_URL ? test : test.skip;
-const opened: PgDb[] = [];
-const created: string[] = [];
+const opened: Array<PgDb> = [];
+const created: Array<string> = [];
 
 async function freshDatabase(): Promise<{ connect: () => PgDb }> {
   const name = `factory_t_${randomBytes(6).toString("hex")}`;
