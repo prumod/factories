@@ -203,7 +203,10 @@ export class Engine<C extends Ctx = Ctx> {
 
   /** The sandboxes this factory created. Another factory on the same Docker host may list the same sandboxes, so only its own. */
   private async ownSandboxes(): Promise<SandboxInfo[]> {
-    return (await this.ctx.sandboxes.list()).filter((sb) => (sb.metadata || {}).factory === this.ctx.cfg.name);
+    const env = this.ctx.cfg.environment ?? null;
+    return (await this.ctx.sandboxes.list()).filter(
+      (sb) => (sb.metadata || {}).factory === this.ctx.cfg.name && ((sb.metadata || {})["factory-env"] || null) === env,
+    );
   }
 
   /**

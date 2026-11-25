@@ -2589,6 +2589,33 @@ describe("the sandbox sweep and the guarded step writes", () => {
     expect(await db.getStep(step.id)).toMatchObject({ status: "running", sandbox_id: "sb-live" });
   });
 
+  dbTest("the sweep only reaps sandboxes from its own environment", async () => {
+    const { db } = await freshDb();
+    const stagingWorld = new DbTestWorld();
+    const stagingCtx = stagingWorld.ctx(db);
+    stagingCtx.cfg.environment = "staging";
+    const stagingEng = new Engine(stagingCtx);
+    stagingWorld.sandboxes = [
+      { id: "sb-prod-orphan", metadata: { factory: F, "factory-run": "run-prod", "factory-step": "run-prod-s2-t1" } },
+      { id: "sb-staging-orphan", metadata: { factory: F, "factory-env": "staging", "factory-run": "run-stg", "factory-step": "run-stg-s2-t1" } },
+    ];
+
+    await stagingEng.sweepSandboxes();
+    expect(stagingWorld.deletedSandboxes).toEqual(["sb-staging-orphan"]);
+
+    const prodWorld = new DbTestWorld();
+    const prodCtx = prodWorld.ctx(db);
+    prodCtx.cfg.environment = null;
+    const prodEng = new Engine(prodCtx);
+    prodWorld.sandboxes = [
+      { id: "sb-prod-orphan", metadata: { factory: F, "factory-run": "run-prod", "factory-step": "run-prod-s2-t1" } },
+      { id: "sb-staging-orphan", metadata: { factory: F, "factory-env": "staging", "factory-run": "run-stg", "factory-step": "run-stg-s2-t1" } },
+    ];
+
+    await prodEng.sweepSandboxes();
+    expect(prodWorld.deletedSandboxes).toEqual(["sb-prod-orphan"]);
+  });
+
   dbTest("the sweep leaves the sandbox of a step that is still registering it, then reaps it only once the run moved on", async () => {
     const { db } = await freshDb();
     const w = new DbTestWorld();

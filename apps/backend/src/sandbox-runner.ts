@@ -167,7 +167,12 @@ export class AgentSandbox {
       uid: this.uid,
       gid: this.gid,
       home: SANDBOX_HOME,
-      metadata: { factory: this.ctx.cfg.name, "factory-run": this.run.id, "factory-step": this.step.id },
+      metadata: {
+        factory: this.ctx.cfg.name,
+        ...(this.ctx.cfg.environment ? { "factory-env": this.ctx.cfg.environment } : {}),
+        "factory-run": this.run.id,
+        "factory-step": this.step.id,
+      },
       egressAllow: sb.egress,
       cpu: sb.cpu,
       memory: sb.memory,
