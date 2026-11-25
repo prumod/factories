@@ -73,7 +73,6 @@ export default defineConfig({
     'react/refs': 'off',
     // Kept off: add-factory-dialog.tsx and run-actions.tsx set state inside effects that sync the URL and kept-card state; moving that to render changes when renders happen.
     'react/set-state-in-effect': 'off',
-    'react/use-memo': 'off',
     'react-hooks/exhaustive-deps': 'off',
     'react-hooks/rules-of-hooks': 'off',
     '@nkzw/no-instanceof': 'off',
