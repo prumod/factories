@@ -86,6 +86,7 @@ export default defineConfig({
     'quality/no-known-value-widening': 'off',
     // Kept off: the live-check hook in e2e/server.ts reads a class method off the prototype, and a typed read of it trips typescript/unbound-method.
     'quality/no-reflect-get': 'off',
+    // Kept off: 10 functions return values that are truly unknown (parsed YAML, parsed JSON, template exports, test callbacks); a named type needs a parser or schema at each boundary, not a small edit.
     'quality/no-unknown-returns': 'off',
     'quality/no-unknown-type-aliases': 'off',
     'quality/no-unsafe-dictionary-type': 'off',
