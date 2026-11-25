@@ -70,6 +70,8 @@ interface Disclosure {
   agentName: (role: string) => string;
   /** Whether a step runs in the state: a leaf stage of the factory's blueprint, or a core phase. */
   isStep: (state: string) => boolean;
+  /** The blueprint Stage that runs in the state: its label and its parent Stage's ID. Null for any other state (a wait, a core phase, a factory this process does not load). */
+  stage: (state: string) => { label: string; group: string | null } | null;
   /** The tool calls of a step's stored transcript (null: none, or too large to read). */
   toolCalls: (stepId: string) => TryToolCalls | null;
 }
@@ -137,7 +139,16 @@ function timelinePhases(states: RunState[], steps: Step[], endedAt: string | nul
     if (phase === "done") return;
     const next = states[i + 1];
     const stay = { startedAt: move.at.toISOString(), endedAt: next ? next.at.toISOString() : endedAt, reason: move.reason && redact(move.reason), attempt: move.attempt };
-    const entry = phases.get(move.state) ?? { state: move.state, step: disclosure.isStep(move.state), kind: PHASE_KIND[phase], stays: [], agents: agents.get(move.state) ?? [] };
+    const stage = disclosure.stage(move.state);
+    const entry = phases.get(move.state) ?? {
+      state: move.state,
+      label: stage && redact(stage.label),
+      group: stage?.group ?? null,
+      step: disclosure.isStep(move.state),
+      kind: PHASE_KIND[phase],
+      stays: [],
+      agents: agents.get(move.state) ?? [],
+    };
     entry.stays.push(stay);
     phases.set(move.state, entry);
   });
@@ -384,7 +395,7 @@ export function redactAll(settings: Pick<RunViewSettings, "factories">): (text: 
  * every policy, and its roles keep their names.
  */
 export function disclosureOf(settings: Pick<RunViewSettings, "factories">): (factory: string) => Omit<Disclosure, "toolCalls"> {
-  const unknown = { redact: redactAll(settings), agentName: (role: string) => role, isStep: looksLikeStepState };
+  const unknown = { redact: redactAll(settings), agentName: (role: string) => role, isStep: looksLikeStepState, stage: () => null };
   return (name) => {
     // Read live: a factory that starts while the process runs joins settings.factories.
     const factory = settings.factories.find((f) => f.name === name);
@@ -392,6 +403,10 @@ export function disclosureOf(settings: Pick<RunViewSettings, "factories">): (fac
     return {
       redact: (text) => factory.redactor.text(text),
       isStep: (state) => (factory.definition.blueprint ? isStepState({ blueprint: factory.definition.blueprint }, state) : looksLikeStepState(state)),
+      stage: (state) => {
+        const stage = factory.definition.blueprint?.stages.get(state);
+        return stage ? { label: stage.label, group: stage.parent } : null;
+      },
       agentName: (role) => {
         try {
           return factory.definition.workerForRole(role)?.name ?? role;

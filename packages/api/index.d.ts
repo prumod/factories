@@ -330,11 +330,15 @@ export type WorkspaceEvent =
 
 /** A phase of the run's timeline: a state the run entered, and each time it stayed there. */
 export interface TimelinePhase {
-  /** The state of the machine, e.g. PLAN. */
+  /** The state of the machine: a blueprint leaf Stage's ID (its dot path when nested, e.g. `work.implement`), a core phase or a wait (OPEN_PR, NEEDS_INFO). */
   state: string;
-  /** True for a step state (TRIAGE, PLAN, IMPLEMENT, VERIFY, GRADE, OPEN_PR): Rewind and Rerun can target it once the run reached it. */
+  /** The Stage's label in the blueprint (its own ID when it declares none); null when the state is no Stage. */
+  label: string | null;
+  /** The ID of the Stage's parent Stage (`work` for `work.implement`); null for a top-level Stage and for a state that is no Stage. */
+  group: string | null;
+  /** True for a step state (a leaf Stage, GRADE, OPEN_PR): Rewind and Rerun can target it once the run reached it. */
   step: boolean;
-  /** Who the run waits for there: the queue (RECEIVED), an agent (work) or a human (NEEDS_INFO, AWAIT_PLAN_APPROVAL). */
+  /** Who the run waits for there: the queue (RECEIVED), a Worker (work) or a human (NEEDS_INFO, AWAIT_PLAN_APPROVAL). */
   kind: PhaseKind;
   /** Oldest first. */
   stays: PhaseStay[];
