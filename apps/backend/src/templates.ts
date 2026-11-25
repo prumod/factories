@@ -81,6 +81,8 @@ export interface EventData extends LegacyPromptEvents {
   deliverable: { deliverable: string; verification: Verification };
   /** Issue comment: TRIAGE needs answers before it can start. */
   "needs-info": { questions: string[] };
+  /** Issue comment: the run waits at a blueprint gate for a person: what the gate asks, and the routes it offers (`routes[].label`, when set, names its button). */
+  gate: { label: string; text: string; routes: { to: string; when: string; label?: string }[] };
   /** Issue comment: the plan (`run.plan`) waits for `/factory approve`. */
   "plan-approval": None;
   /** Issue comment: the pull request (`run.pr`) is open. */
@@ -144,6 +146,7 @@ export type On = <N extends EventName>(event: N, handler: Handler<N>) => void;
 export const EVENTS: readonly EventName[] = [
   "deliverable",
   "needs-info",
+  "gate",
   "operator-answer",
   "operator-retry",
   "plan-approval",

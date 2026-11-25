@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DeletedStakeHistory, FactoryList, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RerunRunRequest, RestartRunRequest, RetryRunRequest, RewindRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, StopRunRequest, TryTranscript } from "@factory/api";
+import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AgentRecentTry, AgentSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DeletedStakeHistory, FactoryList, RegisterRepositoryRequest, RepositoryList, ReplyRunRequest, RequestChangesRunRequest, RerunRunRequest, RestartRunRequest, RetryRunRequest, RewindRunRequest, RouteRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, StopRunRequest, TryTranscript } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -247,6 +247,8 @@ const GATE_BODY = 'it must carry "stateSeq", the run\'s stateSeq when the operat
 const approveBodySchema = z.object({ stateSeq: gateSchema }) satisfies z.ZodType<ApproveRunRequest>;
 const answerBodySchema = z.object({ answer: z.string() }) satisfies z.ZodType<AnswerRunRequest>;
 const requestChangesBodySchema = z.object({ stateSeq: gateSchema, feedback: z.string() }) satisfies z.ZodType<RequestChangesRunRequest>;
+const routeBodySchema = z.object({ stateSeq: gateSchema, route: z.string() }) satisfies z.ZodType<RouteRunRequest>;
+const replyBodySchema = z.object({ stateSeq: gateSchema, reply: z.string() }) satisfies z.ZodType<ReplyRunRequest>;
 const retryBodySchema = z.object({ note: z.string().optional() }) satisfies z.ZodType<RetryRunRequest>;
 const lifecycleBodySchema = z.object({ stateSeq: gateSchema.optional() }) satisfies z.ZodType<StopRunRequest & ContinueRunRequest & CancelRunRequest & RestartRunRequest>;
 const stepActionBodySchema = z.object({ step: z.string(), stateSeq: gateSchema.optional(), revert: z.boolean().optional() }) satisfies z.ZodType<RewindRunRequest & RerunRunRequest>;
@@ -667,7 +669,8 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   });
 
   // Operator actions: the chat's approval cards call them once the operator clicks Approve.
-  const runActions: Record<RunAction, (c: Context, id: string) => Promise<Response>> = {
+  // The gate actions (route, reply) act on a blueprint gate's wait, whose ID is the stage's: they are not in the chat's approval set.
+  const runActions: Record<RunAction | "route" | "reply", (c: Context, id: string) => Promise<Response>> = {
     approve: async (c, id) => {
       const parsed = approveBodySchema.safeParse(await jsonBody(c));
       if (!parsed.success) return badRequest(c, GATE_BODY);
@@ -682,6 +685,16 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       const parsed = requestChangesBodySchema.safeParse(await jsonBody(c));
       if (!parsed.success) return badRequest(c, `the body must be {"stateSeq": number, "feedback": string}: ${GATE_BODY}`);
       return act(c, () => actions.requestChangesRun(id, parsed.data.stateSeq, parsed.data.feedback));
+    },
+    route: async (c, id) => {
+      const parsed = routeBodySchema.safeParse(await jsonBody(c));
+      if (!parsed.success) return badRequest(c, `the body must be {"stateSeq": number, "route": string}: ${GATE_BODY}`);
+      return act(c, () => actions.routeRun(id, parsed.data.stateSeq, parsed.data.route));
+    },
+    reply: async (c, id) => {
+      const parsed = replyBodySchema.safeParse(await jsonBody(c));
+      if (!parsed.success) return badRequest(c, `the body must be {"stateSeq": number, "reply": string}: ${GATE_BODY}`);
+      return act(c, () => actions.replyRun(id, parsed.data.stateSeq, parsed.data.reply));
     },
     retry: async (c, id) => {
       // The note is optional: no body is no note.

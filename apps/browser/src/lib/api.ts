@@ -1,5 +1,5 @@
 /** The dashboard API client. Every call sends the session cookie; a 401 means "no session". */
-import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AnswerRunRequest, ApiError, ApproveRunRequest, AutomationList, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RegisterRepositoryRequest, RepositoryList, RequestChangesRunRequest, RerunRunRequest, RestartRunRequest, RetryRunRequest, RewindRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeList, StopRunRequest, TryTranscript } from "@factory/api";
+import type { AccessRequest, AccessRequestList, AgentDetail, AgentList, AnswerRunRequest, ApiError, ApproveRunRequest, AutomationList, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RegisterRepositoryRequest, RepositoryList, ReplyRunRequest, RequestChangesRunRequest, RerunRunRequest, RestartRunRequest, RetryRunRequest, RewindRunRequest, RouteRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeList, StopRunRequest, TryTranscript } from "@factory/api";
 import type { RunAction } from "@factory/api/chat";
 
 export const DASHBOARD_API = "/api/dashboard";
@@ -119,7 +119,15 @@ export type RunActionResponse = { ok: true; result: RunActionResult } | { ok: fa
  *
  * @param thread the Run Thread the action comes from; the backend then acts only on that thread's own run.
  */
-export async function runAction(id: string, action: RunAction, body: Partial<AnswerRunRequest & ApproveRunRequest & RequestChangesRunRequest & RetryRunRequest> = {}, thread?: { factory: string; threadId: string }): Promise<RunActionResponse> {
+/** The actions a Run Thread's controls send: the chat's approval set, and a blueprint gate's route button and reply. */
+export type RunThreadAction = RunAction | "route" | "reply";
+
+export async function runAction(
+  id: string,
+  action: RunThreadAction,
+  body: Partial<AnswerRunRequest & ApproveRunRequest & RequestChangesRunRequest & RetryRunRequest & RouteRunRequest & ReplyRunRequest> = {},
+  thread?: { factory: string; threadId: string },
+): Promise<RunActionResponse> {
   const scope = thread ? `${of(thread.factory)}/threads/${encodeURIComponent(thread.threadId)}` : "";
   const r = await fetch(`${DASHBOARD_API}${scope}/runs/${encodeURIComponent(id)}/${action}`, {
     method: "POST",

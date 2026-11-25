@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { parse, stringify } from "yaml";
 
-import { assignGrader, assignStage, chosenRoute, nextOf, selectRoute, stageOf } from "../src/blueprint.js";
+import { assignGrader, assignStage, chosenRoute, gateOfWait, gateView, gateWaitOf, gateWaitStates, nextOf, selectRoute, stageOf, stateOfTarget } from "../src/blueprint.js";
 import { load, type Config } from "../src/config.js";
 import { copyDefinition } from "./helpers.js";
 
@@ -297,5 +297,34 @@ describe("selecting the route a Worker chose", () => {
 
   test("a stage that declares no route has nowhere to send the run", () => {
     expect(() => selectRoute({ ...stageOf(bp, "work.verify"), routes: [] }, "done")).toThrow(/declares no route/);
+  });
+});
+
+describe("a gate Stage", () => {
+  test("is always a stage result, whatever role its Worker has: the gate's route, not a triage or verdict, moves the run", () => {
+    const cfg = definitionWith((raw) => {
+      raw.blueprint.stages.find((s: Record<string, any>) => s.id === "approve-plan").worker = "reviewer";
+    });
+    const gate = assignStage(cfg, stageOf(cfg.blueprint!, "approve-plan"));
+    expect(gate).toMatchObject({ worker: "reviewer", workerRole: "REVIEW", kind: "stage" });
+  });
+
+  test("waits at the state gate:<id>, which names the gate's own Stage and no other", () => {
+    const bp = definitionWith(() => undefined).blueprint!;
+    expect(gateWaitOf("approve-plan")).toBe("gate:approve-plan");
+    expect(gateOfWait("gate:work.review")).toBe("work.review");
+    expect(gateOfWait("approve-plan")).toBeNull();
+    expect(gateOfWait("RECEIVED")).toBeNull();
+    expect(stateOfTarget(bp, "approve-plan")).toBe("gate:approve-plan");
+    expect(stateOfTarget(bp, "implement")).toBe("implement");
+    expect(gateWaitStates(bp)).toEqual(["gate:approve-plan"]);
+  });
+
+  test("gateView gives the gate's label, its instructions and its routes; a Stage that is no gate has none", () => {
+    const cfg = definitionWith(() => undefined);
+    const view = gateView(cfg, "approve-plan");
+    expect(view).toMatchObject({ label: "Plan approval", routes: [{ to: "implement", label: "Approve" }, { to: "triage" }] });
+    expect(gateView(cfg, "implement")).toBeNull();
+    expect(gateView(cfg, "nowhere")).toBeNull();
   });
 });

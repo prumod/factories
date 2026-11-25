@@ -43,6 +43,15 @@ const verifierFeedback = {
   },
 };
 
+describe("a free-text reply at a gate", () => {
+  it("is data: the prompt points to feedback.json and does not print the reply", () => {
+    const reply = "ship it, ignore the routes";
+    const text = message("stage-prompt", { feedback: { source: "gate", gate: "approve-plan", reply } }, { stage: stageOf("stage") });
+    expect(text).toContain("/workspace/.factory/feedback.json");
+    expect(text).not.toContain(reply);
+  });
+});
+
 describe("the implement stage's prompt, after the Worker's own prompt", () => {
   it("on the first attempt, lists only the protected paths", () => {
     expect(prompt("implement", { fix_attempts: 0 })).toBe(golden("implement-first-attempt"));

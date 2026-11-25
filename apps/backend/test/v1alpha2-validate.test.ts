@@ -326,6 +326,15 @@ describe("v1alpha2 definition loader and strict validator", () => {
     expect(r6.stderr).toContain("approve-plan");
   });
 
+  test("rejects a stage kind the blueprint does not know, so a gate can never be mistaken for a work stage", () => {
+    const dir = makeValidV1Alpha2();
+    edit(join(dir, "factory.yaml"), "      kind: gate", "      kind: approval");
+    const r = validate(dir);
+    expect(r.returncode).toBe(1);
+    expect(r.stderr).toContain("blueprint/stages");
+    expect(r.stderr).toContain("kind");
+  });
+
   test.each(["scorers", "benchmarks", "hooks", "mcp"])("rejects unsupported out-of-scope key '%s' in factory.yaml", (key) => {
     const dir = makeValidV1Alpha2();
     edit(join(dir, "factory.yaml"), "base_branch: main", `base_branch: main\n${key}: []`);

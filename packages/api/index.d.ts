@@ -196,6 +196,14 @@ export type RunThreadPrompt =
       kind: "plan_approval";
       plan: { summary: string; steps: string[]; files: string[]; tests: string[]; risk: string; riskReason: string | null };
     }
+  | {
+      /** A blueprint gate: `text` is what the gate asks (its instructions, or the reason the run entered it), `routes` are its buttons. */
+      kind: "gate";
+      stage: string;
+      label: string;
+      text: string;
+      routes: { to: string; when: string; label: string | null }[];
+    }
   | { kind: "escalation"; reason: string };
 
 /** A Run Thread: the one conversation (0..1) bound to a run of a factory. */
@@ -215,7 +223,7 @@ export interface RunThreadList {
 /** GET /api/dashboard/factories/:factory/threads/:threadId: a thread with its run's milestones. 404 when the factory has no such thread. */
 export interface RunThreadDetail extends RunThreadSummary {
   milestones: RunMilestone[];
-  /** The gate the run waits at (NEEDS_INFO, AWAIT_PLAN_APPROVAL) or its escalation; null in any other state. */
+  /** The gate the run waits at (NEEDS_INFO, AWAIT_PLAN_APPROVAL, or a blueprint gate) or its escalation; null in any other state. */
   prompt: RunThreadPrompt | null;
 }
 
@@ -524,6 +532,18 @@ export interface PhaseStay {
   reason: string | null;
   /** The step's try this move started, when the engine recorded one. */
   attempt: number | null;
+}
+
+/** The body of POST /api/dashboard/runs/:id/route: the route button of the gate the run waits at, by its target Stage. */
+export interface RouteRunRequest {
+  stateSeq: number;
+  route: string;
+}
+
+/** The body of POST /api/dashboard/runs/:id/reply: a free-text reply at the gate the run waits at. */
+export interface ReplyRunRequest {
+  stateSeq: number;
+  reply: string;
 }
 
 /** The body of POST /api/dashboard/runs/:id/answer: the answer to the run's NEEDS_INFO questions. */

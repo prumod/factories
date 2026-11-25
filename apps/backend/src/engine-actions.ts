@@ -12,6 +12,8 @@ import { now, type Run, type RunFields, type RunState } from "./db.js";
 import { GitError, PolicyError } from "./gitops.js";
 import { getLogger } from "./log.js";
 import type { EventData } from "./templates.js";
+import { chosenRoute, gateOfWait, stateOfTarget } from "./blueprint.js";
+import type { BlueprintRoute } from "./config.js";
 import { isRewindable, isStepState, isStoppable, RESUMABLE_STATES, RunChangedError, type Engine } from "./engine.js";
 
 const log = getLogger("factory.engine");
@@ -44,6 +46,10 @@ export interface RunActions {
   answerRun(runId: string, answer: string): Promise<RunActionOutcome>;
   approveRun(runId: string, stateSeq: number): Promise<RunActionOutcome>;
   requestChangesRun(runId: string, stateSeq: number, feedback: string): Promise<RunActionOutcome>;
+  /** A route button at a gate: the run takes that route (its target Stage, another gate, or a terminal outcome). */
+  routeRun(runId: string, stateSeq: number, route: string): Promise<RunActionOutcome>;
+  /** A free-text reply at a gate: the gate's Stage runs again with it, and its Worker picks the route. */
+  replyRun(runId: string, stateSeq: number, reply: string): Promise<RunActionOutcome>;
   retryRun(runId: string, note?: string): Promise<RunActionOutcome>;
   stopRun(runId: string, stateSeq?: number): Promise<RunActionOutcome>;
   continueRun(runId: string, stateSeq?: number): Promise<RunActionOutcome>;
@@ -70,6 +76,8 @@ export interface EngineActionHost<C extends Ctx = Ctx> {
   approvalTarget(run: Run): Promise<string>;
   /** The stage that revises a plan after an operator asks for changes. */
   revisionStage(run: Run): Promise<string>;
+  /** Take a route of the gate the run waits at, as the Worker's route choice would take it. */
+  takeRoute(run: Run, route: BlueprintRoute): Promise<void>;
 }
 
 function errText(e: unknown): string {
@@ -107,6 +115,8 @@ export function routeRunActions<C extends Ctx>(engines: readonly Engine<C>[]): R
     answerRun: async (runId, answer) => (await engineOf(runId)).answerRun(runId, answer),
     approveRun: async (runId, stateSeq) => (await engineOf(runId)).approveRun(runId, stateSeq),
     requestChangesRun: async (runId, stateSeq, feedback) => (await engineOf(runId)).requestChangesRun(runId, stateSeq, feedback),
+    routeRun: async (runId, stateSeq, route) => (await engineOf(runId)).routeRun(runId, stateSeq, route),
+    replyRun: async (runId, stateSeq, reply) => (await engineOf(runId)).replyRun(runId, stateSeq, reply),
     retryRun: async (runId, note) => (await engineOf(runId)).retryRun(runId, note),
     stopRun: async (runId, stateSeq) => (await engineOf(runId)).stopRun(runId, stateSeq),
     continueRun: async (runId, stateSeq) => (await engineOf(runId)).continueRun(runId, stateSeq),
@@ -148,6 +158,18 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     return run;
   }
 
+  /** The run, if it waits at a gate and `stateSeq` is still its state_seq: the operator acts on the gate they saw, and no other. */
+  async function loadGateWait(runId: string, action: "route" | "reply", stateSeq: number): Promise<Run> {
+    const run = await loadRun(runId);
+    if (gateOfWait(run.state) === null) {
+      throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it is in ${run.state}, not at a gate`);
+    }
+    if (run.state_seq !== stateSeq) {
+      throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it changed state since you saw it; refresh and try again`);
+    }
+    return run;
+  }
+
   /** `move` for an operator action: a run that another move changed first refuses the action. */
   async function moveForOperator(run: Run, action: string, state: string, reason: string, attempt: number | null, fields: RunFields = {}): Promise<Run> {
     try {
@@ -184,7 +206,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     step: string,
     stateSeq: number | undefined,
     action: "rewind" | "rerun",
-  ): Promise<{ run: Run; states: RunState[] }> {
+  ): Promise<{ run: Run; states: RunState[]; target: string }> {
     const run = await loadRun(runId);
     if (!isStepState(ctx.cfg, step)) {
       throw new RunActionError("invalid", `cannot ${action} run ${runId} to ${step}: it is not a step`);
@@ -196,12 +218,14 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     if (stateSeq !== undefined && run.state_seq !== stateSeq) {
       throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it changed state since you saw it; refresh and try again`);
     }
+    // A gate is reached in its wait: the run's history holds the wait, and that is the state to go back to.
+    const target = ctx.cfg.blueprint ? stateOfTarget(ctx.cfg.blueprint, step) : step;
     const states = await db.states(runId);
-    const reached = states.some((s) => s.state === step);
+    const reached = states.some((s) => s.state === target);
     if (!reached) {
       throw new RunActionError("invalid", `cannot ${action} run ${runId} to ${step}: it never reached ${step}`);
     }
-    return { run, states };
+    return { run, states, target };
   }
 
   /**
@@ -281,6 +305,36 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       return { run: updated };
     },
 
+    async routeRun(runId, stateSeq, to) {
+      const run = await loadGateWait(runId, "route", stateSeq);
+      const gate = gateOfWait(run.state)!;
+      const route = chosenRoute(ctx.cfg.blueprint!.stages.get(gate)!, to);
+      if (route === null) throw new RunActionError("invalid", `cannot route run ${runId}: ${to} is not a route of gate ${gate}`);
+      try {
+        await host.takeRoute(run, route);
+      } catch (e) {
+        if (e instanceof RunChangedError) throw changedWhileActing("route", run);
+        throw e;
+      }
+      return { run: await loadRun(run.id) };
+    },
+
+    async replyRun(runId, stateSeq, reply) {
+      const run = await loadGateWait(runId, "reply", stateSeq);
+      if (reply.trim() === "") throw new RunActionError("invalid", "the reply is empty");
+      // The operator may paste a secret: what the run keeps, and the key an effects row keeps, are of the redacted text.
+      const text = ctx.redactor.text(reply);
+      const gate = gateOfWait(run.state)!;
+      const key = `${run.id}:gate-reply:${run.state_seq}:${digest(text)}`;
+      const comments = [...(run.ticket.comments ?? []), operatorComment(key, text, now())];
+      const resumed = await moveForOperator(run, "reply", gate, "the operator replied at the gate", null, {
+        ticket: { ...run.ticket, comments } as Dict,
+        feedback: { source: "gate", gate, reply: text },
+      });
+      await host.syncOperatorAction(resumed, "reply", text);
+      return { run: resumed, recorded: await postRecord(run, key, "operator-answer", { answer: text }) };
+    },
+
     async stopRun(runId, stateSeq) {
       const run = await loadRun(runId);
       const done = run.state === "OPEN_PR" && !!run.pr?.done;
@@ -357,21 +411,22 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     },
 
     async rewindRun(runId, step, stateSeq, revert = false) {
-      const { run, states } = await loadReachedStep(runId, step, stateSeq, "rewind");
-      const rewound = await operatorMove(run, states, "rewind", step, revert, {
+      const { run, states, target } = await loadReachedStep(runId, step, stateSeq, "rewind");
+      const rewound = await operatorMove(run, states, "rewind", target, revert, {
         state: "STOPPED",
         reason: `rewound to ${step} by operator`,
-        fields: { resume_state: step, fix_attempts: 0 },
+        fields: { resume_state: target, fix_attempts: 0 },
       });
       return { run: rewound };
     },
 
     async rerunRun(runId, step, stateSeq, revert = false) {
-      const { run, states } = await loadReachedStep(runId, step, stateSeq, "rerun");
-      const rerun = await operatorMove(run, states, "rerun", step, revert, {
-        state: step,
+      const { run, states, target } = await loadReachedStep(runId, step, stateSeq, "rerun");
+      const waiting = gateOfWait(target) !== null;
+      const rerun = await operatorMove(run, states, "rerun", target, revert, {
+        state: target,
         reason: `rerun from ${step} by operator`,
-        fields: { resume_state: null, fix_attempts: 0 },
+        fields: { resume_state: null, fix_attempts: 0, ...(waiting ? { waiting_since: now() } : {}) },
       });
       return { run: rerun };
     },

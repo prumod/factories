@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 
 import { load } from "../src/config.js";
-import { CORE_PHASES, isAgentState, isStepState, TERMINAL, WAIT_STATES } from "../src/engine.js";
+import { CORE_PHASES, isAgentState, isStepState, isStoppable, runPhase, TERMINAL, WAIT_STATES } from "../src/engine.js";
 import { repoRoot } from "../src/paths.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
@@ -50,4 +50,25 @@ test("a step state is a leaf stage of the blueprint or a core phase; an agent st
 
 test("the waits are part of the fixed states", () => {
   for (const state of WAIT_STATES) expect(FIXED).toContain(state);
+});
+
+test("a run waiting at a gate is a wait: not a step, not an agent state, and it can be stopped", () => {
+  const cfg = load(ENGINE_DEF);
+  expect(runPhase({ state: "gate:approve-plan", pr: null })).toBe("waiting");
+  expect(isStepState(cfg, "gate:approve-plan")).toBe(false);
+  expect(isAgentState(cfg, "gate:approve-plan")).toBe(false);
+  expect(isStoppable(cfg, "gate:approve-plan")).toBe(true);
+  // The gate's Stage itself runs once a person answers: that step is an agent state.
+  expect(isAgentState(cfg, "approve-plan")).toBe(true);
+});
+
+test("a gate wait is a state the run record may show: a stage ID under the gate: prefix", () => {
+  const schema = JSON.parse(readFileSync(join(backend, "schemas", "run-record.schema.json"), "utf-8"));
+  const alternatives = schema.properties.states.items.properties.state.anyOf;
+  const gateWait = alternatives.find((a: { pattern?: string }) => a.pattern?.startsWith("^gate:"));
+  expect(gateWait, "run-record.schema.json has no alternative for a gate wait").toBeDefined();
+  expect(new RegExp(gateWait.pattern).test("gate:approve-plan")).toBe(true);
+  expect(new RegExp(gateWait.pattern).test("gate:work.review")).toBe(true);
+  expect(new RegExp(gateWait.pattern).test("approve-plan")).toBe(false);
+  expect(new RegExp(gateWait.pattern).test("gate:")).toBe(false);
 });

@@ -9,6 +9,7 @@ import { join, resolve, sep } from "node:path";
 
 import type { AgentLane, AgentTry, PhaseKind, RunDetail, RunMilestone, RunStakeAttachment, RunStateClass, RunSummary, RunThreadPrompt, TimelinePhase, TryResult, TryToolCalls, WorkspaceEvent } from "@factory/api";
 
+import { gateOfWait, type GateView } from "./blueprint.js";
 import type { AgentProvider, Config } from "./config.js";
 import type { Db, Effect, Run, RunState, StakeAttachment, Step } from "./db.js";
 import { isStepState, looksLikeStepState, runPhase, TERMINAL, type RunPhase } from "./engine.js";
@@ -213,7 +214,27 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
  * it: TRIAGE's questions (the latest TRIAGE step's result, else the NEEDS_INFO move's reason), the plan, or the escalation's reason (the
  * ESCALATED move's). Null in any other state. Not stored with the thread: read again each time.
  */
-export function runPrompt(run: Run, states: RunState[], steps: Step[], redact: (text: string) => string): RunThreadPrompt | null {
+export function runPrompt(
+  run: Run,
+  states: RunState[],
+  steps: Step[],
+  redact: (text: string) => string,
+  gateOf: (stage: string) => GateView | null = () => null,
+): RunThreadPrompt | null {
+  const gate = gateOfWait(run.state);
+  if (gate !== null) {
+    // The gate's instructions say what the person decides; with none, the reason the run entered the gate says it.
+    const view = gateOf(gate);
+    const entered = states.findLast((s) => s.state === run.state)?.reason ?? "";
+    const text = view?.instructions.trim() ? view.instructions : entered;
+    return {
+      kind: "gate",
+      stage: gate,
+      label: view?.label ?? gate,
+      text: redact(text),
+      routes: (view?.routes ?? []).map((r) => ({ to: r.to, when: redact(r.when), label: r.label ? redact(r.label) : null })),
+    };
+  }
   switch (run.state) {
     case "NEEDS_INFO": {
       const asked = steps
@@ -371,7 +392,7 @@ export interface RunViewFactory {
   /** The definition's redaction policy: its runs' recorded text passes through it before it leaves the factory. */
   redactor: { text(text: string): string };
   /** An agent sub-lane is named after the agent that has the step's role. */
-  definition: Pick<Config, "workerForRole"> & Partial<Pick<Config, "blueprint">>;
+  definition: Pick<Config, "workerForRole"> & Partial<Pick<Config, "blueprint" | "stages">>;
 }
 
 /** What the views need of the dashboard's settings. */
