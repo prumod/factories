@@ -8,7 +8,7 @@ import type { Node } from './template.js';
 const flat = (children: Node): string =>
   [children]
     .flat(Infinity as 1)
-    .flatMap((c) => (c == null || typeof c === "boolean" || c === "" ? [] : [String(c)]))
+    .flatMap((c) => (c === null || c === undefined || typeof c === "boolean" || c === "" ? [] : [String(c)]))
     .join("");
 
 export function Callout(props: { type: "note" | "tip" | "important" | "warning" | "caution"; title?: string; children?: Node }): string {

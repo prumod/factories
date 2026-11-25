@@ -11,7 +11,7 @@ type Component = (props: Props & { children: Array<Node> }) => string;
 
 /** The pieces a child list prints: arrays are flattened, empty values are dropped. */
 function parts(children: Array<Node>): Array<string> {
-  return children.flat(Infinity as 1).flatMap((c) => (c == null || typeof c === "boolean" || c === "" ? [] : [String(c)]));
+  return children.flat(Infinity as 1).flatMap((c) => (c === null || c === undefined || typeof c === "boolean" || c === "" ? [] : [String(c)]));
 }
 
 export function Fragment(props: { children?: Array<Node> }): string {

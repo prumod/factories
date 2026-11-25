@@ -171,7 +171,7 @@ export function lastAssignment(
       // performed the assignment, and the issue already carried a trigger label at that moment.
       const assigneeLogin = ev.assignee?.login;
       const hasTriggerLabel = [...present].some((label) => labels.has(label));
-      if (assigneeLogin != null && assignees.has(assigneeLogin) && byPerson(ev, authors) && hasTriggerLabel) {
+      if (assigneeLogin !== null && assigneeLogin !== undefined && assignees.has(assigneeLogin) && byPerson(ev, authors) && hasTriggerLabel) {
         last = ev.created_at ?? "";
       }
     }
