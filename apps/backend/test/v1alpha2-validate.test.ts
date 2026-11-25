@@ -617,6 +617,24 @@ triggers:
     });
   });
 
+  describe("issue_assigned filters", () => {
+    const REJECTED = "INVALID automations/issue-assigned/automation.md: an issue_assigned trigger needs filter.assignees and filter.labels";
+
+    test("an issue_assigned trigger must name its assignees and its labels", () => {
+      const noAssignees = makeValidV1Alpha2();
+      edit(join(noAssignees, "automations/issue-assigned/automation.md"), "      assignees: [acme-bot]\n", "");
+      const r1 = validate(noAssignees);
+      expect(r1.returncode).toBe(1);
+      expect(r1.stderr).toContain(REJECTED);
+
+      const noLabels = makeValidV1Alpha2();
+      edit(join(noLabels, "automations/issue-assigned/automation.md"), "      labels: [ready]\n", "");
+      const r2 = validate(noLabels);
+      expect(r2.returncode).toBe(1);
+      expect(r2.stderr).toContain(REJECTED);
+    });
+  });
+
   test("no third-party factory product references remain in schemas or layout docs", () => {
     const schemasDir = join(ROOT, "schemas");
     for (const file of readdirSync(schemasDir).filter((f) => f.endsWith(".json"))) {

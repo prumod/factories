@@ -163,6 +163,18 @@ describe("issue_assigned", () => {
     const i = new GitHubIntake(gh, REPO, [["auto", ["dev"], ["go"], ["maintainer"]]], { now: () => NOW });
     expect(await found(i)).toEqual([["auto", 1]]);
   });
+
+  test("a trigger with its assignees and labels fires on the assignment a person made, through the definition's wiring", async () => {
+    const cfg = load(definitionDir());
+    const gh = new FakeGitHub(cfg.targetRepo);
+    gh.issue(7, {
+      labels: ["route:assigned"],
+      assignees: ["dev"],
+      events: [labeled("route:assigned", person("alice"), "2026-11-25T09:00:00Z"), { event: "assigned", assignee: { login: "dev" }, actor: person("alice"), created_at: "2026-11-25T09:01:00Z" }],
+    });
+    const polled = await automationIntake(cfg, gh, { now: () => NOW }).poll();
+    expect(polled.map(([name, t]) => [name, t.number, t.assigned_at])).toEqual([["assigned", 7, "2026-11-25T09:01:00Z"]]);
+  });
 });
 
 describe("automations that match one issue", () => {

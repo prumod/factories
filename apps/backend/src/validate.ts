@@ -435,6 +435,9 @@ export class Checker {
       for (const t of front.triggers as Dict[]) {
         if (t.provider === "github") {
           if (t.event === "issue_labeled" && !t.filter.labels) this.err(path, "an issue_labeled trigger needs filter.labels: the labels whose addition starts a run");
+          if (t.event === "issue_assigned" && (!t.filter.assignees || !t.filter.labels)) {
+            this.err(path, "an issue_assigned trigger needs filter.assignees and filter.labels: a run starts only for an issue one of the assignees gets while it carries one of the labels");
+          }
           const filterRepos = t.filter.repos as string[];
           for (const r of filterRepos) {
             if (factory && !repos.has(r)) this.err(path, `filter repo '${r}' is not in factory.yaml repositories`);
