@@ -21,7 +21,8 @@ import { z } from "zod";
 import { listen } from "./api.js";
 import type { RunAction } from "@factory/api/chat";
 import { chatRoutes, type ChatServices } from "./chat-routes.js";
-import { DATA_DIR, NoAgentError, REDACTION_POLICY, STATE_AGENT, type Agent, type Config } from "./config.js";
+import { assignmentFor, GRADE_STATE, RECORD_ROLE } from "./blueprint.js";
+import { DATA_DIR, REDACTION_POLICY, type Config, type Worker } from "./config.js";
 import type { AccessRequestRow, AccessStore, Db, StakeGradeEntry, StepOfRun } from "./db.js";
 import { RunActionError, type RunActionOutcome, type RunActions } from "./engine.js";
 import { definitionFile, definitionList, factorySettings, snapshotDefinition, type DefinitionSnapshot, type DefinitionSource, type SettingsSources } from "./dashboard-definition.js";
@@ -47,7 +48,7 @@ export interface DashboardFactory {
   /** The definition's redaction policy: recorded text (state reasons, step outcomes and errors) passes through it before it leaves the factory. */
   redactor: Pick<Redactor, "text">;
   /** The loaded definition: an agent sub-lane is named after the agent that has the step's role; the Agents, Automations and Stakes screens show the rest. */
-  definition: Pick<Config, "agentForRole" | "agentForState" | "agents" | "automations" | "skills" | "sandboxSecrets" | "stakes" | "scheduler"> & DefinitionSource & SettingsSources["definition"];
+  definition: Pick<Config, "workers" | "blueprint" | "stages" | "workerDefaults" | "workerForRole" | "automations" | "skills" | "sandboxSecrets" | "stakes" | "scheduler"> & DefinitionSource & SettingsSources["definition"];
   /** The definition's files, read and redacted when it loaded (snapshotDefinition). */
   definitionFiles: DefinitionSnapshot;
 }
@@ -281,24 +282,26 @@ export interface DashboardServices {
   connector?: Connector;
 }
 
-/** The states whose step an agent runs, in pipeline order. */
-function agentSteps(definition: DashboardFactory["definition"], agent: Agent): string[] {
-  return Object.keys(STATE_AGENT).filter((state) => {
+/** The states whose step a Worker runs: the blueprint's stages in order, and Grading for the GRADER Worker. */
+function workerSteps(definition: DashboardFactory["definition"], worker: Worker): string[] {
+  const states = [...(definition.blueprint?.order ?? []), GRADE_STATE];
+  return states.filter((state) => {
     try {
-      return definition.agentForState(state) === agent;
-    } catch (e) {
-      if (e instanceof NoAgentError) return false;
-      throw e;
+      return assignmentFor(definition, state).worker === worker.name;
+    } catch {
+      // A gate, or a stage that fails closed: no Worker runs it.
+      return false;
     }
   });
 }
 
-/** The foreman first, then the step agents in pipeline order (an agent that runs no step goes last). */
-function agentSummaries(definition: DashboardFactory["definition"], redact: (text: string) => string): { agent: Agent; summary: AgentSummary }[] {
-  const order = (steps: string[]) => (steps.length === 0 ? Infinity : Object.keys(STATE_AGENT).indexOf(steps[0]!));
-  return [...definition.agents.values()]
-    .map((agent) => ({ agent, summary: { name: agent.name, description: redact(agent.description), agentType: agent.agentType, steps: agentSteps(definition, agent) } }))
-    .sort((a, b) => Number(b.agent.agentType === "FOREMAN") - Number(a.agent.agentType === "FOREMAN") || order(a.summary.steps) - order(b.summary.steps) || a.agent.name.localeCompare(b.agent.name));
+/** The foreman first, then the Workers in blueprint order (a Worker that runs no step goes last). */
+function agentSummaries(definition: DashboardFactory["definition"], redact: (text: string) => string): { agent: Worker; summary: AgentSummary }[] {
+  const states = [...(definition.blueprint?.order ?? []), GRADE_STATE];
+  const order = (steps: string[]) => (steps.length === 0 ? Infinity : states.indexOf(steps[0]!));
+  return [...definition.workers.values()]
+    .map((agent) => ({ agent, summary: { name: agent.name, description: redact(agent.description), agentType: agent.workerRole, steps: workerSteps(definition, agent) } }))
+    .sort((a, b) => Number(b.agent.workerRole === "FOREMAN") - Number(a.agent.workerRole === "FOREMAN") || order(a.summary.steps) - order(b.summary.steps) || a.agent.name.localeCompare(b.agent.name));
 }
 
 const RECENT_TRIES = 25;
@@ -791,7 +794,7 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     const found = agentSummaries(factory.definition, redact).find((a) => a.agent.name === c.req.param("name"));
     if (!found) return c.json({ error: "no such agent" }, 404);
     const { agent, summary: base } = found;
-    const roles = base.steps.map((state) => STATE_AGENT[state]![1]);
+    const roles = [...new Set(base.steps.map((state) => RECORD_ROLE[assignmentFor(factory.definition, state).kind]))];
     return c.json({
       ...base,
       model: agent.model,
@@ -808,7 +811,11 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       mcpServers: [],
       secrets: [...factory.definition.sandboxSecrets],
       prompt: redact(agent.prompt),
-      tries: (await db.recentSteps(factory.name, roles, RECENT_TRIES)).map((step) => recentTry(step, redact)),
+      // Another Worker of the same kind records the same role: only the steps of this Worker's own stages are its tries.
+      tries: (await db.recentSteps(factory.name, roles, RECENT_TRIES * 4))
+        .filter((step) => base.steps.includes(step.state))
+        .slice(0, RECENT_TRIES)
+        .map((step) => recentTry(step, redact)),
     } satisfies AgentDetail);
   });
 

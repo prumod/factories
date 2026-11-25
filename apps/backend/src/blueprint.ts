@@ -1,9 +1,9 @@
 /**
  * The blueprint graph and what each stage runs with: the stage a route leads to, the route a Worker chose, and the
- * Worker, Runner and Skills of a stage. Every lookup fails closed: a stage, Worker, Runner or Skill the definition does
+ * Worker, Runner, Skills and settings of a stage. Every lookup fails closed: a stage, Worker, Runner or Skill the definition does
  * not declare throws, and a value that matches no declared route chooses nothing.
  */
-import type { Blueprint, BlueprintRoute, Config, FlatStage } from "./config.js";
+import type { AgentProvider, Blueprint, BlueprintRoute, Config, FlatStage, Worker } from "./config.js";
 
 /** The outcomes a route may end a run with, besides a stage (validated on load: validate.ts). */
 export const TERMINAL_OUTCOMES: readonly string[] = ["done", "escalated", "rejected"];
@@ -24,6 +24,23 @@ export function chosenRoute(stage: FlatStage, chosen: unknown): BlueprintRoute |
   return stage.routes.find((r) => r.to === chosen) ?? null;
 }
 
+/**
+ * The route a Worker's result selects. A stage with one route needs no choice. Otherwise the choice must be the target of
+ * a route the stage declares: no choice, and any other value, select nothing and throw, so the engine never guesses
+ * where a run goes.
+ */
+export function selectRoute(stage: FlatStage, chosen: unknown): BlueprintRoute {
+  const declared = stage.routes.map((r) => r.to).join(", ");
+  if (stage.routes.length === 0) throw new Error(`stage ${stage.id} declares no route, so the run has nowhere to go`);
+  if (chosen === undefined || chosen === null) {
+    if (stage.routes.length === 1) return stage.routes[0]!;
+    throw new Error(`stage ${stage.id} declares several routes (${declared}) and its Worker chose none`);
+  }
+  const route = chosenRoute(stage, chosen);
+  if (route === null) throw new Error(`route ${typeof chosen === "string" ? chosen : JSON.stringify(chosen)} is not a route of stage ${stage.id} (${declared})`);
+  return route;
+}
+
 /** Where a declared route leads. A target that is neither a leaf stage nor a terminal outcome throws. */
 export function nextOf(bp: Blueprint, route: BlueprintRoute): Next {
   if (TERMINAL_OUTCOMES.includes(route.to)) return { kind: "terminal", outcome: route.to };
@@ -31,36 +48,110 @@ export function nextOf(bp: Blueprint, route: BlueprintRoute): Next {
   throw new Error(`route to ${route.to} leads to no leaf stage or terminal outcome`);
 }
 
-/** The Worker, Runner and Skills a stage runs with. `worker` is null for a stage with no Worker (a gate, or one with neither). */
+/** What `assignStage` reads of a definition. */
+export type Assignable = Pick<Config, "workers" | "stages" | "skills" | "workerDefaults">;
+
+/**
+ * The kind of result a stage writes, which is the kind of work its Worker's role stands for: a `triage` result decides
+ * what happens to the ticket, a `plan` result is a plan, an `implement` result is a committed change, a `verify` result
+ * is a verdict, and a `stage` result only reports. `grade` belongs to the core's Grading phase, never to a stage.
+ */
+export type ResultKind = "triage" | "plan" | "implement" | "verify" | "grade" | "stage";
+
+const ROLE_KIND: Readonly<Record<string, ResultKind>> = {
+  FOREMAN: "triage",
+  TRIAGE: "triage",
+  SPEC: "plan",
+  IMPLEMENT: "implement",
+  REVIEW: "verify",
+  GRADER: "grade",
+  CUSTOM: "stage",
+};
+
+/** The `role` a step records, and a run record names, for each kind of result. */
+export const RECORD_ROLE: Readonly<Record<ResultKind, string>> = {
+  triage: "triage",
+  plan: "planner",
+  implement: "coder",
+  verify: "verifier",
+  grade: "grader",
+  stage: "worker",
+};
+
+/** The Worker, Runner, Skills and settings a stage runs with. `worker` is null for a stage with no Worker (a gate, or one with neither). */
 export interface StageAssignment {
   stage: string;
   worker: string | null;
+  /** The Worker's `workerRole`; CUSTOM when the stage has no Worker. */
+  workerRole: string;
+  kind: ResultKind;
   runner: string;
+  model: string;
+  provider: AgentProvider;
+  effort?: string;
+  /** Every Skill the stage's sandbox gets: the repo-wide ones, the Worker's own, then those the stage and its Worker reference. */
   skills: string[];
+  /** The Skills the stage and its Worker name: the ones the prompt tells the Worker to use. */
+  referencedSkills: string[];
 }
 
 /**
- * The stage's assignment. Its Worker is the stage's own, else its stages/<id>.md front matter's, else none (workerDefaults
- * then apply). Its Runner is the stage's, else its file's, else the Worker's, else workerDefaults'. Its Skills are the
- * repo-wide skills, then the Worker's own, then every skill the stage and its Worker reference, without duplicates.
+ * The stage's assignment. Its settings follow one precedence: the blueprint entry, then the stage's stages/<id>.md front
+ * matter, then the Worker, then `workerDefaults`. The entry and the front matter can name the Worker and the Runner; the
+ * Worker and `workerDefaults` hold the model, the Agent provider and the effort. A stage with no Worker runs on
+ * `workerDefaults` and writes a plain `stage` result. Its Skills are the repo-wide skills, then the Worker's own, then
+ * every skill the stage and its Worker reference, without duplicates.
  */
-export function assignStage(cfg: Config, stage: FlatStage): StageAssignment {
+export function assignStage(cfg: Assignable, stage: FlatStage): StageAssignment {
   const file = cfg.stages.get(stage.id) ?? cfg.stages.get(stage.leafId);
   const workerName = stage.worker ?? file?.worker ?? null;
   const worker = workerName === null ? undefined : cfg.workers.get(workerName);
   if (workerName !== null && worker === undefined) throw new Error(`stage ${stage.id} names worker ${workerName}, which the definition does not have`);
+  if (worker?.workerRole === "GRADER") throw new Error(`stage ${stage.id} names worker ${workerName}, a GRADER: Grading is a core phase after verification, not a stage`);
+  return assignment(cfg, stage.id, worker, {
+    runner: stage.runner ?? file?.runner,
+    referenced: [...stage.skills, ...(file?.skills ?? [])],
+  });
+}
 
+/** The grading phase's state: a core phase between verification and the PR, never a stage of the blueprint. */
+export const GRADE_STATE = "GRADE";
+
+/** What a step in `state` runs with: the grader for the Grading phase, else the blueprint stage of that ID. Any other state fails closed. */
+export function assignmentFor(cfg: Assignable & Pick<Config, "blueprint">, state: string): StageAssignment {
+  if (state === GRADE_STATE) return assignGrader(cfg);
+  if (cfg.blueprint === null) throw new Error("the definition declares no blueprint stages");
+  return assignStage(cfg, stageOf(cfg.blueprint, state));
+}
+
+/** The Worker the core grades with: the definition's one GRADER Worker. More or fewer than one fails closed. */
+export function assignGrader(cfg: Assignable): StageAssignment {
+  const graders = [...cfg.workers.values()].filter((w) => w.workerRole === "GRADER");
+  if (graders.length !== 1) throw new Error(`Grading needs exactly one GRADER Worker; the definition has ${graders.length}`);
+  return assignment(cfg, GRADE_STATE, graders[0]!, {});
+}
+
+function assignment(cfg: Assignable, stage: string, worker: Worker | undefined, own: { runner?: string | undefined; referenced?: string[] }): StageAssignment {
+  const defaults = cfg.workerDefaults;
   const repo = cfg.skills.map((s) => s.name);
   const local = worker?.skills.map((s) => s.name) ?? [];
-  const referenced = [...stage.skills, ...(file?.skills ?? []), ...(worker?.referencedSkills ?? [])];
+  const referenced = [...new Set([...(own.referenced ?? []), ...(worker?.referencedSkills ?? [])])];
   const known = new Set([...repo, ...local]);
   for (const name of referenced) {
-    if (!known.has(name)) throw new Error(`stage ${stage.id} references skill ${name}, which no skills/ or worker folder holds`);
+    if (!known.has(name)) throw new Error(`stage ${stage} references skill ${name}, which no skills/ or worker folder holds`);
   }
+  const workerRole = worker?.workerRole ?? "CUSTOM";
+  const effort = worker?.effort ?? defaults.effort;
   return {
-    stage: stage.id,
-    worker: workerName,
-    runner: stage.runner ?? file?.runner ?? worker?.runner ?? cfg.defaultRunner,
+    stage,
+    worker: worker?.name ?? null,
+    workerRole,
+    kind: ROLE_KIND[workerRole] ?? "stage",
+    runner: own.runner ?? worker?.runner ?? defaults.runner,
+    model: worker?.model ?? defaults.model,
+    provider: worker?.provider ?? defaults.provider,
+    ...(effort ? { effort } : {}),
     skills: [...new Set([...repo, ...local, ...referenced])],
+    referencedSkills: referenced,
   };
 }

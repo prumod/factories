@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { parse, stringify } from "yaml";
 
-import { assignStage, chosenRoute, nextOf, stageOf } from "../src/blueprint.js";
+import { assignGrader, assignStage, chosenRoute, nextOf, selectRoute, stageOf } from "../src/blueprint.js";
 import { load, type Config } from "../src/config.js";
 import { copyDefinition } from "./helpers.js";
 
@@ -161,5 +161,141 @@ describe("what a stage runs with", () => {
       raw.blueprint.stages[2].skills = ["no-such-skill"];
     });
     expect(() => assignStage(cfg, stageOf(cfg.blueprint!, "implement"))).toThrow(/no-such-skill/);
+  });
+});
+
+describe("stage setting precedence: blueprint entry > stage Markdown front matter > Worker > workerDefaults", () => {
+  const stage = (cfg: Config, id: string) => stageOf(cfg.blueprint!, id);
+
+  /** The test definition with an extra runner and an extra Worker, so each precedence level has its own value. */
+  function layered(edit: (raw: Record<string, any>, dir: string) => void = () => {}): Config {
+    return definitionWith((raw, dir) => {
+      for (const name of ["entry-runner", "file-runner", "worker-runner"]) {
+        writeFileSync(join(dir, "runners", `${name}.yaml`), readFileSync(join(dir, "runners", "linux-small.yaml"), "utf-8"));
+      }
+      mkdirSync(join(dir, "workers", "other"), { recursive: true });
+      writeFileSync(join(dir, "workers", "other", "worker.md"), "---\ndescription: Another worker.\nworkerRole: IMPLEMENT\nrunner: worker-runner\nmodel: worker-model\nprovider: agy\neffort: high\n---\n# Other\n");
+      edit(raw, dir);
+    });
+  }
+
+  test("the Worker a stage names in the blueprint wins over the one its Markdown front matter names", () => {
+    const cfg = layered((_raw, dir) => {
+      writeFileSync(join(dir, "stages", "implement.md"), "---\nworker: other\n---\n# Implement\n");
+    });
+    expect(assignStage(cfg, stage(cfg, "implement")).worker).toBe("implementer");
+  });
+
+  test("a stage that names no Worker in the blueprint takes the one its Markdown front matter names", () => {
+    const cfg = layered((raw, dir) => {
+      raw.blueprint.stages[2].worker = undefined;
+      writeFileSync(join(dir, "stages", "implement.md"), "---\nworker: other\n---\n# Implement\n");
+    });
+    expect(assignStage(cfg, stage(cfg, "implement")).worker).toBe("other");
+  });
+
+  test("the runner comes from the blueprint entry, else the front matter, else the Worker, else workerDefaults", () => {
+    const front = (dir: string) => writeFileSync(join(dir, "stages", "implement.md"), "---\nrunner: file-runner\n---\n# Implement\n");
+    const entry = layered((raw, dir) => {
+      front(dir);
+      raw.blueprint.stages[2].runner = "entry-runner";
+      raw.blueprint.stages[2].worker = "other";
+    });
+    expect(assignStage(entry, stage(entry, "implement")).runner).toBe("entry-runner");
+    const file = layered((raw, dir) => {
+      front(dir);
+      raw.blueprint.stages[2].worker = "other";
+    });
+    expect(assignStage(file, stage(file, "implement")).runner).toBe("file-runner");
+    const worker = layered((raw) => {
+      raw.blueprint.stages[2].worker = "other";
+    });
+    expect(assignStage(worker, stage(worker, "implement")).runner).toBe("worker-runner");
+    const defaults = layered();
+    expect(assignStage(defaults, stage(defaults, "implement")).runner).toBe("linux-small");
+  });
+
+  test("the model, Agent provider and effort come from the Worker, else workerDefaults", () => {
+    const cfg = layered((raw) => {
+      raw.blueprint.stages[2].worker = "other";
+      raw.workerDefaults.effort = "low";
+    });
+    expect(assignStage(cfg, stage(cfg, "implement"))).toMatchObject({ model: "worker-model", provider: "agy", effort: "high" });
+    expect(assignStage(cfg, stage(cfg, "verify"))).toMatchObject({ model: "claude-opus-5-5", provider: "claude", effort: "low" });
+    expect(assignStage(cfg, stage(cfg, "triage"))).toMatchObject({ model: "claude-sonnet-5-5", provider: "claude", effort: "low" });
+  });
+});
+
+describe("what a stage's Worker does for the core", () => {
+  test("the Worker's role decides the kind of result the stage writes", () => {
+    const cfg = definitionWith((raw) => {
+      raw.blueprint.stages[2].worker = undefined;
+    });
+    const kind = (id: string) => assignStage(cfg, stageOf(cfg.blueprint!, id)).kind;
+    expect(kind("triage")).toBe("triage"); // foreman
+    expect(kind("implement")).toBe("stage"); // no Worker: a plain stage
+    expect(kind("verify")).toBe("verify"); // reviewer
+  });
+
+  test("an IMPLEMENT Worker writes code, a SPEC Worker plans, a TRIAGE Worker triages and a CUSTOM Worker just reports", () => {
+    const roles = ["IMPLEMENT", "SPEC", "TRIAGE", "CUSTOM", "REVIEW", "FOREMAN"];
+    const kinds = roles.map((role) => {
+      const cfg = definitionWith((raw, dir) => {
+        writeFileSync(join(dir, "workers", "implementer", "worker.md"), `---\ndescription: x\nworkerRole: ${role}\n---\n# x\n`);
+        raw.blueprint.stages[2].worker = "implementer";
+      });
+      return assignStage(cfg, stageOf(cfg.blueprint!, "implement")).kind;
+    });
+    expect(kinds).toEqual(["implement", "plan", "triage", "stage", "verify", "triage"]);
+  });
+
+  test("the core's grader is the definition's GRADER Worker, with the repo-wide skills", () => {
+    const cfg = definitionWith((_raw, dir) => {
+      mkdirSync(join(dir, "workers", "grader"), { recursive: true });
+      writeFileSync(join(dir, "workers", "grader", "worker.md"), "---\ndescription: Grades.\nworkerRole: GRADER\nmodel: grader-model\n---\n# Grader\n");
+    });
+    expect(assignGrader(cfg)).toMatchObject({ worker: "grader", kind: "grade", model: "grader-model", runner: "linux-small", skills: ["implement", "triage", "verify"] });
+  });
+
+  test("a definition with no GRADER Worker, or with two, cannot grade: it fails closed", () => {
+    expect(() => assignGrader(definitionWith(() => {}))).toThrow(/GRADER/);
+    const two = definitionWith((_raw, dir) => {
+      for (const name of ["g1", "g2"]) {
+        mkdirSync(join(dir, "workers", name), { recursive: true });
+        writeFileSync(join(dir, "workers", name, "worker.md"), "---\ndescription: Grades.\nworkerRole: GRADER\n---\n# Grader\n");
+      }
+    });
+    expect(() => assignGrader(two)).toThrow(/GRADER/);
+  });
+});
+
+describe("selecting the route a Worker chose", () => {
+  const bp = nestedConfig().blueprint!;
+
+  test("a declared route is followed", () => {
+    expect(selectRoute(stageOf(bp, "work.verify"), "done")).toEqual({ to: "done", when: "every check passes" });
+  });
+
+  test("a stage with one route needs no choice, and a choice of that route is as good", () => {
+    const implement = stageOf(bp, "work.implement");
+    expect(selectRoute(implement, undefined).to).toBe("work.verify");
+    expect(selectRoute(implement, null).to).toBe("work.verify");
+    expect(selectRoute(implement, "work.verify").to).toBe("work.verify");
+  });
+
+  test("a stage with several routes needs a choice: none is no route, and the error names the stage and its routes", () => {
+    const verify = stageOf(bp, "work.verify");
+    expect(() => selectRoute(verify, undefined)).toThrow(/work\.verify.*done.*work\.implement.*escalated/);
+    expect(() => selectRoute(verify, "")).toThrow(/work\.verify/);
+  });
+
+  test("a route the stage does not declare is refused by name, even when it is a real stage", () => {
+    const verify = stageOf(bp, "work.verify");
+    expect(() => selectRoute(verify, "triage")).toThrow(/route triage.*work\.verify/);
+    expect(() => selectRoute(verify, ["done"])).toThrow(/work\.verify/);
+  });
+
+  test("a stage that declares no route has nowhere to send the run", () => {
+    expect(() => selectRoute({ ...stageOf(bp, "work.verify"), routes: [] }, "done")).toThrow(/declares no route/);
   });
 });

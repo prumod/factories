@@ -7,6 +7,7 @@
   "required": ["skill", "summary", "steps", "files", "tests", "risk"],
   "properties": {
     "skill": {"const": "plan"},
+    "route": {"type": "string", "minLength": 1, "description": "The stage the run goes to next: the target of one of the stage's outgoing routes. May be left out when the stage declares one route."},
     "summary": {"type": "string", "minLength": 1},
     "steps": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
     "files": {"type": "array", "items": {"type": "string"}},

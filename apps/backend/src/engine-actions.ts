@@ -12,7 +12,7 @@ import { now, type Run, type RunFields, type RunState } from "./db.js";
 import { GitError, PolicyError } from "./gitops.js";
 import { getLogger } from "./log.js";
 import type { EventData } from "./templates.js";
-import { RESUMABLE_STATES, REWINDABLE_STATES, RunChangedError, STEP_STATES, STOPPABLE_STATES, type Engine } from "./engine.js";
+import { isRewindable, isStepState, isStoppable, RESUMABLE_STATES, RunChangedError, type Engine } from "./engine.js";
 
 const log = getLogger("factory.engine");
 
@@ -64,6 +64,12 @@ export interface EngineActionHost<C extends Ctx = Ctx> {
   killCurrentSandbox(run: Run): Promise<void>;
   comment(run: Pick<Run, "issue_ref">, key: string, body: string): Promise<void>;
   syncOperatorAction(run: Run, action: string, text?: string): Promise<void>;
+  /** The stage whose Worker asked the question a NEEDS_INFO run waits on. */
+  askingStage(run: Run): Promise<string>;
+  /** The stage an approved plan goes to. */
+  approvalTarget(run: Run): Promise<string>;
+  /** The stage that revises a plan after an operator asks for changes. */
+  revisionStage(run: Run): Promise<string>;
 }
 
 function errText(e: unknown): string {
@@ -170,7 +176,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
 
   /**
    * The run and the step an operator rewinds or reruns to: the step must be one the run reached (its history
-   * holds it), the run must be in a state REWINDABLE_STATES names (OPEN_PR not done), and stateSeq, when given,
+   * holds it), the run must be in a state isRewindable names (OPEN_PR not done), and stateSeq, when given,
    * must still be the run's.
    */
   async function loadReachedStep(
@@ -180,11 +186,11 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     action: "rewind" | "rerun",
   ): Promise<{ run: Run; states: RunState[] }> {
     const run = await loadRun(runId);
-    if (!STEP_STATES.includes(step)) {
+    if (!isStepState(ctx.cfg, step)) {
       throw new RunActionError("invalid", `cannot ${action} run ${runId} to ${step}: it is not a step`);
     }
     const done = run.state === "OPEN_PR" && !!run.pr?.done;
-    if (!REWINDABLE_STATES.includes(run.state) || done) {
+    if (!isRewindable(ctx.cfg, run.state) || done) {
       throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it is in ${done ? "DONE" : run.state}`);
     }
     if (stateSeq !== undefined && run.state_seq !== stateSeq) {
@@ -233,7 +239,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       const text = ctx.redactor.text(answer);
       const key = `${run.id}:answer:${run.state_seq}:${digest(text)}`;
       const comments = [...(run.ticket.comments ?? []), operatorComment(key, text, now())];
-      const resumed = await moveForOperator(run, "answer", "TRIAGE", "the operator answered", null, { ticket: { ...run.ticket, comments } as Dict });
+      const resumed = await moveForOperator(run, "answer", await host.askingStage(run), "the operator answered", null, { ticket: { ...run.ticket, comments } as Dict });
       await host.syncOperatorAction(resumed, "answer", text);
       return { run: resumed, recorded: await postRecord(run, key, "operator-answer", { answer: text }) };
     },
@@ -259,7 +265,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
 
     async approveRun(runId, stateSeq) {
       const run = await loadGate(runId, "approve", stateSeq);
-      const approved = await moveForOperator(run, "approve", "IMPLEMENT", "plan approved by the operator", 1);
+      const approved = await moveForOperator(run, "approve", await host.approvalTarget(run), "plan approved by the operator", 1);
       await host.syncOperatorAction(approved, "approve");
       return { run: approved };
     },
@@ -270,7 +276,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       const text = ctx.redactor.text(feedback);
       const key = `${run.id}:request-changes:${run.state_seq}:${digest(text)}`;
       const comments = [...(run.ticket.comments ?? []), operatorComment(key, text, now())];
-      const updated = await moveForOperator(run, "request-changes", "PLAN", "the operator asked for changes to the plan", null, { ticket: { ...run.ticket, comments } as Dict });
+      const updated = await moveForOperator(run, "request-changes", await host.revisionStage(run), "the operator asked for changes to the plan", null, { ticket: { ...run.ticket, comments } as Dict });
       await host.syncOperatorAction(updated, "request-changes", text);
       return { run: updated };
     },
@@ -278,7 +284,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     async stopRun(runId, stateSeq) {
       const run = await loadRun(runId);
       const done = run.state === "OPEN_PR" && !!run.pr?.done;
-      if (!STOPPABLE_STATES.includes(run.state) || done) {
+      if (!isStoppable(ctx.cfg, run.state) || done) {
         throw new RunActionError("wrong_state", `cannot stop run ${runId}: it is in ${done ? "DONE" : run.state}`);
       }
       if (stateSeq !== undefined && run.state_seq !== stateSeq) {
@@ -342,7 +348,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
         await host.killCurrentSandbox(run);
       }
       try {
-        await host.move(fresh, "TRIAGE", "restarted by operator");
+        await host.move(fresh, ctx.cfg.entryStage(run.automation), "restarted by operator");
       } catch (e) {
         // The scheduler may pick up the fresh RECEIVED run on its own tick first. The run has then left RECEIVED, which is what the restart wants.
         if (!(e instanceof RunChangedError)) throw e;
