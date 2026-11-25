@@ -14,7 +14,7 @@ jobs:
     concurrency:
       group: build-staging-image-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, factory-host]
     permissions:
       contents: read
       packages: write
