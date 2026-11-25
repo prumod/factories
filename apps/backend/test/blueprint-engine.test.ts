@@ -141,10 +141,13 @@ function grade(call: AgentCall): Dict {
 /** A ThreadSync adapter that keeps every state and prompt the engine sends it, so a test can read what a person would see. */
 class RecordingThreadSync implements ThreadSyncAdapter {
   sent: Array<{ state: string; prompt: string | null }> = [];
+  operator: string[] = [];
   async onStateChange(_run: Run, state: string, prompt: string | null): Promise<void> {
     this.sent.push({ state, prompt });
   }
-  async onOperatorAction(): Promise<void> {}
+  async onOperatorAction(_run: Run, action: string): Promise<void> {
+    this.operator.push(action);
+  }
   async pollReplies(): Promise<ThreadReply[]> {
     return [];
   }
@@ -456,6 +459,17 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     expect(atApproval?.prompt).toContain("Check the plan's test list before approving it.");
     expect(atApproval?.prompt).toContain("- Approve: the operator approves the plan");
     expect(atApproval?.prompt).toContain("- Request changes: the operator requests changes");
+  });
+
+  dbTest("a route button is synced to the thread adapter as an operator action, as a reply is", async () => {
+    const o = outside(variant());
+    toGate(o);
+    const { db } = await freshDb();
+    const sync = new RecordingThreadSync();
+    const eng = factory(db, o, sync);
+    const run = await untilGate(eng, db, o);
+    await eng.routeRun(run.id, run.state_seq, "implement");
+    expect(sync.operator).toEqual(["route"]);
   });
 
   dbTest("a reply with no text is refused, and the run stays at the gate", async () => {

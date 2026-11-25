@@ -334,7 +334,9 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
         if (e instanceof RunChangedError) throw changedWhileActing("route", run);
         throw e;
       }
-      return { run: await loadRun(run.id) };
+      const routed = await loadRun(run.id);
+      await host.syncOperatorAction(routed, "route");
+      return { run: routed };
     },
 
     async replyRun(runId, stateSeq, reply) {
