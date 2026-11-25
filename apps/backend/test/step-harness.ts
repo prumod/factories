@@ -64,7 +64,7 @@ export const PLAN_OK = { skill: "plan", summary: "Add subtract", steps: ["write 
 export function verifyResult(call: AgentCall, over: Dict = {}): Dict {
   const ctxFile = JSON.parse(readFileSync(join(call.root, "workspace/.factory/verify-context.json"), "utf8"));
   writeIn(call.root, "workspace/.factory/evidence/notes.txt", `checked with ${GH_TOKEN}\n`);
-  writeIn(call.root, "workspace/.factory/evidence/shot.png", "\x89PNG raw " + GH_TOKEN);
+  writeIn(call.root, "workspace/.factory/evidence/shot.png", "\u0089PNG raw " + GH_TOKEN);
   return {
     skill: "verify",
     verdict: "pass",
