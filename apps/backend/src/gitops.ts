@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { DATA_DIR } from "./config.js";
+import { protectedPathViolations } from "./guardrails.js";
 import type { TokenSource } from "./github-app.js";
 
 export class PolicyError extends Error {
@@ -85,40 +86,6 @@ export async function git(repo: string, args: string[], opts: { env: NodeJS.Proc
   return r.stdout.trim();
 }
 
-/** Python's fnmatch.translate: `*` matches any text, `/` included; `?` one character; `[...]` a set. */
-export function fnmatchRegex(pat: string): RegExp {
-  let out = "";
-  for (let i = 0; i < pat.length; i++) {
-    const c = pat[i]!;
-    if (c === "*") {
-      out += "[\\s\\S]*";
-      while (pat[i + 1] === "*") i++;
-    } else if (c === "?") {
-      out += "[\\s\\S]";
-    } else if (c === "[") {
-      let j = i + 1;
-      if (pat[j] === "!") j++;
-      if (pat[j] === "]") j++;
-      while (j < pat.length && pat[j] !== "]") j++;
-      if (j >= pat.length) {
-        out += "\\[";
-      } else {
-        let stuff = pat.slice(i + 1, j).replace(/\\/g, "\\\\");
-        if (stuff.startsWith("!")) stuff = "^" + stuff.slice(1);
-        else if (stuff.startsWith("^")) stuff = "\\" + stuff;
-        out += `[${stuff}]`;
-        i = j;
-      }
-    } else {
-      out += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-    }
-  }
-  return new RegExp(`^(?:${out})$`, "u");
-}
-
-export function fnmatch(name: string, pat: string): boolean {
-  return fnmatchRegex(pat).test(name);
-}
 
 export interface WorkspaceOptions {
   /** The GitHub token for every fetch and push; asked for at each git command, so it can be refreshed. */
@@ -138,6 +105,8 @@ export class Workspace {
   readonly remote: string;
   readonly authorEnv: Record<string, string>;
   private readonly tokens: TokenSource;
+  /** The remote branch's head as this workspace last saw it: set by checkoutWorkBranch (null: no such branch) and by each push. Undefined until checkout. */
+  private observedRemoteHead?: string | null;
 
   constructor(
     readonly runId: string,
@@ -182,12 +151,17 @@ export class Workspace {
     return this.git(["rev-parse", `refs/remotes/origin/${this.base}`]);
   }
 
-  /** Check out the run branch (continuing earlier attempts) or start it from base. */
+  /**
+   * Check out the run branch (continuing earlier attempts) or start it from base. Records the remote branch head seen
+   * here, which push() leases the remote to.
+   */
   async checkoutWorkBranch(): Promise<string> {
     await this.sync();
-    const start = (await this.remoteBranchSha()) || (await this.baseSha());
+    const observed = await this.remoteBranchSha();
+    const start = observed || (await this.baseSha());
     await this.git(["checkout", "--quiet", "--force", "-B", this.branch, start]);
     await this.git(["clean", "-fdxq"]);
+    this.observedRemoteHead = observed;
     return start;
   }
 
@@ -239,8 +213,7 @@ export class Workspace {
 
   async protectedViolations(head: string): Promise<string[]> {
     const files = (await this.nameStatus(await this.mergeBase(head), head)).map(([, p]) => p);
-    const bad = new Set(files.filter((f) => this.protectedPaths.some((pat) => fnmatch(f, pat))));
-    return [...bad].sort();
+    return protectedPathViolations(files, this.protectedPaths);
   }
 
   /** Refuse a head off the factory/ prefix or touching protected paths. Makes no local change. */
@@ -250,41 +223,75 @@ export class Workspace {
     if (bad.length > 0) throw new PolicyError(`change touches protected paths: ${bad.join(", ")}`);
   }
 
-  private async forcePush(head: string): Promise<void> {
-    await this.git(["push", "--quiet", "--force", "origin", `${head}:refs/heads/${this.branch}`]);
-  }
-
-  async push(head: string): Promise<void> {
-    await this.assertPushable(head);
-    await this.forcePush(head);
+  /**
+   * Force-push `head` to the work branch, only while the remote branch is still at `expectedRemote` (a lease). An empty
+   * `expectedRemote` means the branch must not exist. A moved remote makes git refuse, so nothing is overwritten.
+   */
+  private async forcePush(head: string, expectedRemote: string): Promise<void> {
+    await this.git(["push", "--quiet", `--force-with-lease=refs/heads/${this.branch}:${expectedRemote}`, "origin", `${head}:refs/heads/${this.branch}`]);
+    this.observedRemoteHead = head;
   }
 
   /**
-   * The sha a Revert resets the branch to: `targetSha`, or the base branch SHA when null. Makes no local change.
-   * Refuses (PolicyError) a sha that would not push: off the factory/ prefix or touching protected paths.
+   * Force-push `head`, leased to the remote branch head that checkoutWorkBranch observed. Throws GitError when a person
+   * pushed to the branch since then, and overwrites nothing.
    */
+  async push(head: string): Promise<void> {
+    if (this.observedRemoteHead === undefined) throw new GitError(`${this.branch} was not checked out, so its remote head is unknown`);
+    await this.assertPushable(head);
+    await this.forcePush(head, this.observedRemoteHead ?? "");
+  }
+
+  /** Sync, then check the Revert target (see checkTarget). */
   async revertTarget(targetSha: string | null): Promise<string> {
     await this.sync();
+    return this.checkTarget(targetSha);
+  }
+
+  /**
+   * The sha a Revert resets the branch to: `targetSha`, or the base branch SHA when null, checked against the clone as
+   * of the last sync. Makes no local change. Refuses (PolicyError) a sha that would not push: off the factory/ prefix or
+   * touching protected paths. A sha the clone does not have throws GitError.
+   */
+  async checkTarget(targetSha: string | null): Promise<string> {
     const sha = targetSha ?? (await this.baseSha());
     await this.assertPushable(sha);
     return sha;
   }
 
-  /** Reset the local branch to `sha` and force-push it. Run after revertTarget; the policy checks are not repeated here. */
-  async pushRevert(sha: string): Promise<void> {
+  /**
+   * Throw GitError unless the remote branch is at `expected`, as of the last sync. Run after sync. A person's commit
+   * pushed after `expected` makes this fail, so the Revert does not rewrite it away.
+   */
+  async assertRemoteHead(expected: string): Promise<void> {
+    const remote = await this.remoteBranchSha();
+    if (remote !== expected) throw new GitError(`${this.branch} is at ${remote ?? "nothing"} on the remote, not at the run's head ${expected}`);
+  }
+
+  /**
+   * Reset the local branch to `sha` and force-push it, only while the remote branch is still at `expectedHead`
+   * (--force-with-lease): a moved remote head makes git refuse and overwrites nothing. Run after revertTarget; the
+   * policy checks are not repeated here.
+   */
+  async pushRevert(sha: string, expectedHead: string): Promise<void> {
     await this.git(["checkout", "--quiet", "--force", "-B", this.branch, sha]);
     await this.git(["clean", "-fdxq"]);
-    await this.forcePush(sha);
+    await this.forcePush(sha, expectedHead);
   }
 
-  /** Reset the run's factory/ branch to `targetSha` (or the base branch SHA when null) and force-push it. */
-  async revertTo(targetSha: string | null): Promise<string> {
-    const sha = await this.revertTarget(targetSha);
-    await this.pushRevert(sha);
-    return sha;
+  /**
+   * The head of `<branch>-evidence` on the remote, read now from `repo` (null when the branch is absent). pushEvidence
+   * leases its push to this value.
+   */
+  async remoteEvidenceSha(repo: string, env: NodeJS.ProcessEnv): Promise<string | null> {
+    const out = await git(repo, ["ls-remote", this.remote, `refs/heads/${this.branch}-evidence`], { env });
+    return out.split(/\s/)[0] || null;
   }
 
-  /** Publish evidence files on an orphan branch; return the branch name. */
+  /**
+   * Publish evidence files on an orphan branch; return the branch name. The push is leased to the evidence head read
+   * just before it: a commit pushed after that read makes git refuse, and nothing is overwritten.
+   */
   async pushEvidence(files: Map<string, Uint8Array>): Promise<string | null> {
     if (files.size === 0) return null;
     const branch = `${this.branch}-evidence`;
@@ -301,7 +308,8 @@ export class Workspace {
       const env = await this.env(this.authorEnv);
       await git(d, ["add", "-A"], { env });
       await git(d, ["commit", "--quiet", "-m", `Evidence for factory run ${this.runId}`], { env });
-      await git(d, ["push", "--quiet", "--force", this.remote, `HEAD:refs/heads/${branch}`], { env });
+      const expected = await this.remoteEvidenceSha(d, env);
+      await git(d, ["push", "--quiet", `--force-with-lease=refs/heads/${branch}:${expected ?? ""}`, this.remote, `HEAD:refs/heads/${branch}`], { env });
     } finally {
       rmSync(d, { recursive: true, force: true });
     }
