@@ -6,7 +6,7 @@
  * Every push in this file goes to a throwaway bare repository in os.tmpdir() (makeRemote): a test asserts that before it acts.
  * Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
  */
-import { isAbsolute } from "node:path";
+import { isAbsolute, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, test, vi } from "vitest";
 
@@ -54,7 +54,7 @@ function assertLocalRemote(remote: string): void {
   expect(remote).not.toMatch(/^[a-z][a-z0-9+.-]*:\/\//i);
   expect(remote).not.toMatch(/^[^/\s]+@[^/\s]+:/);
   expect(isAbsolute(remote)).toBe(true);
-  expect(remote.startsWith(tmpdir())).toBe(true);
+  expect(resolve(remote).startsWith(resolve(tmpdir()) + sep)).toBe(true);
   expect(sh(remote, "git rev-parse --is-bare-repository")).toBe("true");
 }
 

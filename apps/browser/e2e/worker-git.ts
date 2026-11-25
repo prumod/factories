@@ -2,7 +2,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve, sep } from "node:path";
 
 import { workerDataDir } from "./world";
 
@@ -15,7 +15,8 @@ const AUTHOR = {
 
 /** Refuse any remote that is not a bare repository under os.tmpdir(): no spec pushes to a URL, to origin or over the network. */
 function assertLocalRemote(remote: string): string {
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(remote) || /^[^/\s]+@[^/\s]+:/.test(remote) || !isAbsolute(remote) || !remote.startsWith(tmpdir())) {
+  // A path under os.tmpdir() means the directory itself or a path below it: a sibling such as /tmp-evil does not start with /tmp/.
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(remote) || /^[^/\s]+@[^/\s]+:/.test(remote) || !isAbsolute(remote) || !resolve(remote).startsWith(resolve(tmpdir()) + sep)) {
     throw new Error(`the e2e git remote must be a local path under ${tmpdir()}, not ${remote}`);
   }
   if (sh(remote, "git rev-parse --is-bare-repository") !== "true") throw new Error(`the e2e git remote ${remote} is not a bare repository`);
