@@ -4,10 +4,19 @@
  */
 import { describe, expect, test } from "vitest";
 
-import { fixAttemptsRemain, headBindingViolations, protectedPathViolations, tamperViolations } from "../src/guardrails.js";
+import { fixAttemptsRemain, fnmatch, headBindingViolations, protectedPathViolations, tamperViolations } from "../src/guardrails.js";
 
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
 const OTHER = "fedcba9876543210fedcba9876543210fedcba98";
+
+describe("fnmatch character sets", () => {
+  test("a ] right after [ is a member of the set, not the end of it", () => {
+    expect(() => fnmatch("]", "[]a]")).not.toThrow();
+    expect(fnmatch("]", "[]a]")).toBe(true);
+    expect(fnmatch("a", "[]a]")).toBe(true);
+    expect(fnmatch("b", "[]a]")).toBe(false);
+  });
+});
 
 describe("fix-attempt limit (max_fix_attempts)", () => {
   test("allows another fix attempt while the count is under the limit", () => {

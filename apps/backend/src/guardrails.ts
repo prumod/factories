@@ -27,7 +27,8 @@ export function fnmatchRegex(pat: string): RegExp {
       if (j >= pat.length) {
         out += "\\[";
       } else {
-        let stuff = pat.slice(i + 1, j).replace(/\\/g, "\\\\");
+        // Escape every backslash and bracket in the body, so a leading or inner `]` stays a set member.
+        let stuff = pat.slice(i + 1, j).replace(/[\\[\]]/g, "\\$&");
         if (stuff.startsWith("!")) stuff = "^" + stuff.slice(1);
         else if (stuff.startsWith("^")) stuff = "\\" + stuff;
         out += `[${stuff}]`;

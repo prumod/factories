@@ -242,12 +242,18 @@ export class Workspace {
     await this.forcePush(head, this.observedRemoteHead ?? "");
   }
 
-  /**
-   * The sha a Revert resets the branch to: `targetSha`, or the base branch SHA when null. Makes no local change.
-   * Refuses (PolicyError) a sha that would not push: off the factory/ prefix or touching protected paths.
-   */
+  /** Sync, then check the Revert target (see checkTarget). */
   async revertTarget(targetSha: string | null): Promise<string> {
     await this.sync();
+    return this.checkTarget(targetSha);
+  }
+
+  /**
+   * The sha a Revert resets the branch to: `targetSha`, or the base branch SHA when null, checked against the clone as
+   * of the last sync. Makes no local change. Refuses (PolicyError) a sha that would not push: off the factory/ prefix or
+   * touching protected paths. A sha the clone does not have throws GitError.
+   */
+  async checkTarget(targetSha: string | null): Promise<string> {
     const sha = targetSha ?? (await this.baseSha());
     await this.assertPushable(sha);
     return sha;
@@ -274,19 +280,18 @@ export class Workspace {
   }
 
   /**
-   * Reset the run's factory/ branch to `targetSha` (or the base branch SHA when null) and force-push it. The remote
-   * branch must still be at `expectedHead` (default: where it is after the sync).
+   * The head of `<branch>-evidence` on the remote, read now from `repo` (null when the branch is absent). pushEvidence
+   * leases its push to this value.
    */
-  async revertTo(targetSha: string | null, expectedHead?: string): Promise<string> {
-    const sha = await this.revertTarget(targetSha);
-    const expected = expectedHead ?? (await this.remoteBranchSha());
-    if (expected === null) throw new GitError(`${this.branch} does not exist on the remote`);
-    await this.assertRemoteHead(expected);
-    await this.pushRevert(sha, expected);
-    return sha;
+  async remoteEvidenceSha(repo: string, env: NodeJS.ProcessEnv): Promise<string | null> {
+    const out = await git(repo, ["ls-remote", this.remote, `refs/heads/${this.branch}-evidence`], { env });
+    return out.split(/\s/)[0] || null;
   }
 
-  /** Publish evidence files on an orphan branch; return the branch name. */
+  /**
+   * Publish evidence files on an orphan branch; return the branch name. The push is leased to the evidence head read
+   * just before it: a commit pushed after that read makes git refuse, and nothing is overwritten.
+   */
   async pushEvidence(files: Map<string, Uint8Array>): Promise<string | null> {
     if (files.size === 0) return null;
     const branch = `${this.branch}-evidence`;
@@ -303,7 +308,8 @@ export class Workspace {
       const env = await this.env(this.authorEnv);
       await git(d, ["add", "-A"], { env });
       await git(d, ["commit", "--quiet", "-m", `Evidence for factory run ${this.runId}`], { env });
-      await git(d, ["push", "--quiet", "--force", this.remote, `HEAD:refs/heads/${branch}`], { env });
+      const expected = await this.remoteEvidenceSha(d, env);
+      await git(d, ["push", "--quiet", `--force-with-lease=refs/heads/${branch}:${expected ?? ""}`, this.remote, `HEAD:refs/heads/${branch}`], { env });
     } finally {
       rmSync(d, { recursive: true, force: true });
     }

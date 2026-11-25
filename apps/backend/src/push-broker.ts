@@ -99,9 +99,10 @@ export interface PushBroker {
   revert(run: Run, req: RevertRequest): Promise<boolean>;
   /**
    * Finish a Revert a crash left pending: stop the sandbox, push the pinned sha, and make the move. False when no
-   * claim is pending. Skips the push when the remote branch is already at the pinned sha. When the remote branch is at
-   * neither the pinned sha nor the claimed head, releases the claim and throws GitError. Otherwise throws when a check
-   * or the push fails; the claim stays, and the next call tries again.
+   * claim is pending. Skips the push when the remote branch is already at the pinned sha. A failed fetch throws and
+   * keeps the claim. When the pinned sha is refused (PolicyError) or missing (GitError), or the remote branch is at
+   * neither the pinned sha nor the claimed head (GitError), releases the claim and throws; the run stays where it was.
+   * Otherwise throws when a later step fails; the claim stays, and the next call tries again.
    */
   recover(run: Run, beforePush: () => Promise<void>): Promise<boolean>;
 }
@@ -204,7 +205,15 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
         const pending = current.revert_pending;
         if (!pending) return false;
         const ws = workspaceOn(current, pending.branch);
-        await ws.revertTarget(pending.sha);
+        // A failed fetch is transient: the claim stays, and the next call tries again.
+        await ws.sync();
+        try {
+          await ws.checkTarget(pending.sha);
+        } catch (err) {
+          // The pinned sha is refused or missing after a good fetch: no retry can push it. Drop the claim, so the run can move again.
+          if (err instanceof PolicyError || err instanceof GitError) await db.releaseRevert(run.id, pending.token);
+          throw err;
+        }
         // Read after the sync. The push may have landed before a crash: then only the move is left to make.
         const remote = await ws.remoteBranchSha();
         if (remote !== pending.sha && remote !== pending.expected_head) {
