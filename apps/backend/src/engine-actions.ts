@@ -84,6 +84,14 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/**
+ * The fields a move into `state` sets for the wait it starts: a gate's wait starts now, so only the replies made after it
+ * count as the gate's replies. Any other state starts no wait.
+ */
+function waitStart(state: string): RunFields {
+  return gateOfWait(state) === null ? {} : { waiting_since: now() };
+}
+
 /** The first characters of the SHA-256 of `text`: a key part that differs for a different text. */
 function digest(text: string): string {
   return createHash("sha256").update(text).digest("hex").slice(0, 12);
@@ -360,7 +368,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       if (!run.resume_state) {
         throw new RunActionError("wrong_state", `cannot continue run ${runId}: no resume state recorded`);
       }
-      const resumed = await moveForOperator(run, "continue", run.resume_state, "resumed by operator", null, { resume_state: null });
+      const resumed = await moveForOperator(run, "continue", run.resume_state, "resumed by operator", null, { resume_state: null, ...waitStart(run.resume_state) });
       return { run: resumed };
     },
 
@@ -422,11 +430,10 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
 
     async rerunRun(runId, step, stateSeq, revert = false) {
       const { run, states, target } = await loadReachedStep(runId, step, stateSeq, "rerun");
-      const waiting = gateOfWait(target) !== null;
       const rerun = await operatorMove(run, states, "rerun", target, revert, {
         state: target,
         reason: `rerun from ${step} by operator`,
-        fields: { resume_state: null, fix_attempts: 0, ...(waiting ? { waiting_since: now() } : {}) },
+        fields: { resume_state: null, fix_attempts: 0, ...waitStart(target) },
       });
       return { run: rerun };
     },

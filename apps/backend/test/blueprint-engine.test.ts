@@ -575,6 +575,20 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     expect((await db.getRun(run.id))!.state).toBe("CANCELLED");
   });
 
+  dbTest("a run rewound to a gate and continued starts a new wait there, so replies from before the Continue do not count", async () => {
+    const { db, eng, run } = await atGate(toGate);
+    await eng.routeRun(run.id, run.state_seq, "implement");
+    await eng.rewindRun(run.id, "approve-plan", (await db.getRun(run.id))!.state_seq);
+    expect(await db.getRun(run.id)).toMatchObject({ state: "STOPPED", resume_state: GATE });
+
+    const before = Date.now();
+    await eng.continueRun(run.id);
+
+    const back = (await db.getRun(run.id))!;
+    expect(back).toMatchObject({ state: GATE, resume_state: null });
+    expect(back.waiting_since!.getTime()).toBeGreaterThanOrEqual(before);
+  });
+
   dbTest("a gate with no configured timeout waits without limit, though every other state's limit has run out", async () => {
     const { o, db, eng, run } = await atGate(toGate);
     for (const state of Object.keys(o.cfg.raw.timeouts_minutes)) o.cfg.raw.timeouts_minutes[state] = 0;
