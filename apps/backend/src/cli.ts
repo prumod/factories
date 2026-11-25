@@ -135,7 +135,7 @@ export interface Services {
   db(): Db & { close(): Promise<void> };
   /** The factory's GitHub App (github-app.ts). */
   githubApp(): GitHubApp;
-  github(tokens: TokenSource): GitHubApi;
+  github: (tokens: TokenSource) => GitHubApi;
   sandboxes(): SandboxClient;
   notifier(webhookUrl: string): Notifier;
   board?(): BoardHandle;
@@ -151,7 +151,7 @@ export interface Services {
   /** Start the dashboard on its own listener (port 8081, published); resolves when it listens. */
   dashboardServer(settings: DashboardSettings, services: DashboardServices): Promise<Pick<Server, "close">>;
   /** Override the git remote URL for a repository (tests use a local bare remote). */
-  gitRemote?(repo: string): string;
+  gitRemote?: (repo: string) => string;
 }
 
 export const realServices: Services = {

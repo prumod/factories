@@ -29,9 +29,9 @@ export interface RegistryDeps {
   db: RegistryStore;
   app: GitHubApp;
   /** What the poller last found of each repository, by lower-case name. */
-  states(): ReadonlyMap<string, Pick<RegisteredRepository, "status" | "reason">>;
+  states: () => ReadonlyMap<string, Pick<RegisteredRepository, "status" | "reason">>;
   /** Called after a registration is stored: the poller looks at it now instead of at its next interval. It never throws. */
-  afterRegister(): Promise<void>;
+  afterRegister: () => Promise<void>;
 }
 
 const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();

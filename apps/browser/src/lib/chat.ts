@@ -345,7 +345,7 @@ export interface ChatTabs {
    */
   composer(): ComposerState;
   /** Calls `listener` when composer() or decidingElsewhere() may have changed. Returns the unsubscribe. */
-  subscribe(listener: () => void): () => void;
+  subscribe: (listener: () => void) => () => void;
   /** Starts listening to the other tabs. Returns the stop. */
   start(): () => void;
 }

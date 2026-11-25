@@ -86,7 +86,7 @@ const LIVE_CHAT = process.env.FACTORY_E2E_LIVE_CHAT === "1";
 if (LIVE_CHAT && !process.env.CLAUDE_CODE_OAUTH_TOKEN?.trim()) throw new Error("FACTORY_E2E_LIVE_CHAT=1 needs CLAUDE_CODE_OAUTH_TOKEN");
 if (LIVE_CHAT) {
   // The live check's record, in its server log, of what each Claude session started with: tool names and MCP status only.
-  const run = FactoryChatAgent.prototype.run;
+  const run = Reflect.get(FactoryChatAgent.prototype, "run");
   FactoryChatAgent.prototype.run = function (this: FactoryChatAgent, input) {
     return run.call(this, input).pipe(
       tap((event) => {

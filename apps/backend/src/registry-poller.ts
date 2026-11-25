@@ -52,7 +52,7 @@ export interface RegistryPollerDeps {
   db: RegistryStore;
   app: GitHubApp;
   /** A GitHub client that authenticates with `tokens`. */
-  github(tokens: TokenSource): GitHubApi;
+  github: (tokens: TokenSource) => GitHubApi;
   /** The folder of a default branch that holds the factory (the deployment's FACTORY_DEFINITIONS_PATH). */
   folder: string;
   pollSeconds: number;
@@ -65,7 +65,7 @@ export interface RegistryPoller {
   /** What the last pass found of each registered repository, by lower-case name. */
   states: ReadonlyMap<string, RegistrationState>;
   /** One pass over the registrations. Passes run one at a time, and a failure is logged, never thrown. */
-  sync(): Promise<void>;
+  sync: () => Promise<void>;
   /** Pass now and then every `pollSeconds`, until `signal` aborts. */
   run(signal: AbortSignal): Promise<void>;
 }
