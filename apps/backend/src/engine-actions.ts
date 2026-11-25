@@ -72,8 +72,8 @@ export interface EngineActionHost<C extends Ctx = Ctx> {
   syncOperatorAction(run: Run, action: string, text?: string): Promise<void>;
   /** The stage whose Worker asked the question a NEEDS_INFO run waits on. */
   askingStage(run: Run): Promise<string>;
-  /** The stage an approved plan goes to. */
-  approvalTarget(run: Run): Promise<string>;
+  /** Take the route an approved plan named, as a Worker's route choice would be taken. */
+  approvePlan(run: Run, reason: string): Promise<void>;
   /** The stage that revises a plan after an operator asks for changes. */
   revisionStage(run: Run): Promise<string>;
   /** Take a route of the gate the run waits at, as the Worker's route choice would take it. */
@@ -299,7 +299,13 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
 
     async approveRun(runId, stateSeq) {
       const run = await loadGate(runId, "approve", stateSeq);
-      const approved = await moveForOperator(run, "approve", await host.approvalTarget(run), "plan approved by the operator", 1);
+      try {
+        await host.approvePlan(run, "plan approved by the operator");
+      } catch (e) {
+        if (e instanceof RunChangedError) throw changedWhileActing("approve", run);
+        throw e;
+      }
+      const approved = await loadRun(run.id);
       await host.syncOperatorAction(approved, "approve");
       return { run: approved };
     },

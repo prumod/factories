@@ -975,3 +975,75 @@ async function read2(o: Outside, run: Run, path: string): Promise<string> {
   return r.stdout;
 }
 
+
+// ---- an approved plan enters its Stage as any other route does ----
+
+/** Tick until the run waits in `state`. A run that ends first fails the test. */
+async function untilState(eng: Engine<StepCtx>, db: PgDb, o: Outside, state: string, max = 40): Promise<Run> {
+  const ref = `${o.gh.repo}#${ISSUE}`;
+  for (let i = 0; i < max; i++) {
+    const run = await db.runForIssue(ref);
+    if (run?.state === state) return run;
+    if (run && ENDED.includes(run.state)) throw new Error(`the run ended in ${run.state} before it reached ${state}`);
+    await cycle(eng);
+  }
+  throw new Error(`the run did not reach ${state}; it is in ${(await db.runForIssue(ref))?.state}`);
+}
+
+describe("an approved plan goes where its Worker's route leads, as any route does", () => {
+  const needsApproval = (f: Dict): void => {
+    f.plan_approval = { required_for_risk: ["high"] };
+  };
+
+  dbTest("a plan routed to a gate posts the gate's prompt and waits there once it is approved", async () => {
+    const o = outside(variant(needsApproval));
+    o.results.plan = () => ({ ...PLAN, risk: "high", route: "approve-plan" });
+    const { db } = await freshDb();
+    const eng = factory(db, o);
+    const waiting = await untilState(eng, db, o, "AWAIT_PLAN_APPROVAL");
+
+    await eng.approveRun(waiting.id, waiting.state_seq);
+
+    const run = (await db.getRun(waiting.id))!;
+    expect(run.state).toBe(GATE);
+    expect(run.waiting_since).not.toBeNull();
+    expect(o.gh.comments.filter((c) => c.body.includes("Plan approval"))).toHaveLength(1);
+    await cycle(eng);
+    expect(o.agentCalls.map((c) => c.skill)).toEqual(["triage", "plan"]);
+  });
+
+  dbTest("a plan approved on a run that already has a change counts a fix attempt", async () => {
+    const o = outside(variant(needsApproval));
+    o.results.plan = () => ({ ...PLAN, risk: "high" });
+    const { db } = await freshDb();
+    const eng = factory(db, o);
+    const waiting = await untilState(eng, db, o, "AWAIT_PLAN_APPROVAL");
+    await db.updateRun(waiting.id, { head_sha: "c".repeat(40), base_sha: "b".repeat(40) });
+
+    await eng.approveRun(waiting.id, waiting.state_seq);
+
+    const run = (await db.getRun(waiting.id))!;
+    expect(run.state).toBe("implement");
+    expect(run.fix_attempts).toBe(1);
+  });
+
+  dbTest("a plan approved on a run that already has a change escalates when max_fix_attempts is spent", async () => {
+    const o = outside(
+      variant((f) => {
+        needsApproval(f);
+        f.max_fix_attempts = 0;
+      }),
+    );
+    o.results.plan = () => ({ ...PLAN, risk: "high" });
+    const { db } = await freshDb();
+    const eng = factory(db, o);
+    const waiting = await untilState(eng, db, o, "AWAIT_PLAN_APPROVAL");
+    await db.updateRun(waiting.id, { head_sha: "c".repeat(40), base_sha: "b".repeat(40) });
+
+    await eng.approveRun(waiting.id, waiting.state_seq);
+
+    const run = (await db.getRun(waiting.id))!;
+    expect(run.state).toBe("ESCALATED");
+    expect(await lastReason(db, run)).toMatch(/after 0 fix attempts/);
+  });
+});

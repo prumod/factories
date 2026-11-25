@@ -166,7 +166,7 @@ export class Engine<C extends Ctx = Ctx> {
       comment: (run, key, body) => this.comment(run, key, body),
       syncOperatorAction: (run, action, text) => this.syncOperatorAction(run, action, text),
       askingStage: (run) => this.askingStage(run),
-      approvalTarget: (run) => this.approvalTarget(run),
+      approvePlan: (run, reason) => this.approvePlan(run, reason),
       revisionStage: (run) => this.revisionStage(run),
       takeRoute: (run, route) => this.takeRoute(run, route),
     });
@@ -376,7 +376,7 @@ export class Engine<C extends Ctx = Ctx> {
     if (run.state === "AWAIT_PLAN_APPROVAL" && run.waiting_since && human.some((c) => c.body.includes("/factory approve") && Date.parse(c.created_at) > run.waiting_since!.getTime())) {
       // Strictly after this gate opened: GitHub stamps whole seconds, so a comment of the gate's own
       // second may belong to an earlier plan.
-      await this.move(run, await this.approvalTarget(run), "plan approved", 1);
+      await this.approvePlan(run, "plan approved");
       return;
     }
     if (!this.ctx.threadSync) return;
@@ -389,7 +389,7 @@ export class Engine<C extends Ctx = Ctx> {
       run.waiting_since &&
       synced.some((s) => s.body.includes("/factory approve") && Date.parse(s.created_at) > run.waiting_since!.getTime())
     ) {
-      await this.move(run, await this.approvalTarget(run), "plan approved via synced thread", 1);
+      await this.approvePlan(run, "plan approved via synced thread");
     }
   }
 
@@ -443,13 +443,18 @@ export class Engine<C extends Ctx = Ctx> {
     return (await this.waitingStep(run)).state;
   }
 
-  /** Where an approved plan goes: the stage its Worker's route named when it wrote the plan (the route was checked before the run waited). */
-  async approvalTarget(run: Run): Promise<string> {
+  /**
+   * An approved plan takes the route its Worker named when it wrote the plan (the route was checked before the run waited), as
+   * go() takes any route: a gate posts its prompt and waits, and a route into an implement stage after the run has a change is
+   * a fix attempt.
+   */
+  async approvePlan(run: Run, reason: string): Promise<void> {
     const step = await this.waitingStep(run);
-    const route = selectRoute(this.stage(step.state), (step.outcome ?? {}).route);
+    const stage = this.stage(step.state);
+    const route = selectRoute(stage, (step.outcome ?? {}).route);
     const next = nextOf(this.blueprint, route);
     if (next.kind !== "stage") throw new Error(`the plan of run ${run.id} routes to ${route.to}, which is no stage to approve into`);
-    return next.id;
+    await this.go(run, stage, { route, next }, reason);
   }
 
   private get blueprint() {
