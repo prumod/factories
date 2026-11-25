@@ -281,6 +281,7 @@ export class GitHubIntake implements IntakeAdapter {
         body: c.body || "",
         created_at: c.created_at,
         from_factory: markerKey(c.body || "") !== null,
+        from_bot: c.user?.type === "Bot",
       })),
     };
   }
@@ -350,7 +351,7 @@ export class GitHubIntake implements IntakeAdapter {
     const since = new Date(this.#now().getTime() - COMMENT_LOOKBACK_MS).toISOString();
     const newest = new Map<number, string>();
     for (const c of await this.gh.paged(`/repos/${this.repo}/issues/comments`, { sort: "created", direction: "asc", since })) {
-      if (markerKey(c.body || "") !== null || c.created_at < since) continue;
+      if (markerKey(c.body || "") !== null || c.created_at < since || c.user?.type === "Bot") continue;
       if (t.authors.size > 0 && !t.authors.has(c.user?.login ?? "")) continue;
       const number = Number(/\/issues\/(\d+)$/.exec(c.issue_url ?? "")?.[1]);
       if (Number.isInteger(number) && number > 0 && c.created_at > (newest.get(number) ?? "")) newest.set(number, c.created_at);

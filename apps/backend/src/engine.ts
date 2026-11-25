@@ -399,7 +399,7 @@ export class Engine<C extends Ctx = Ctx> {
    */
   private async checkGate(run: Run, gate: string, t: Ticket): Promise<void> {
     const since = run.waiting_since ? run.waiting_since.toISOString().slice(0, 19) : "";
-    const human = t.comments.filter((c) => !c.from_factory && c.created_at > since);
+    const human = t.comments.filter((c) => !c.from_factory && !c.from_bot && c.created_at > since);
     if (human.length > 0) {
       await this.resumeGate(run, gate, human.map((c) => c.body).join("\n\n"), t);
       return;

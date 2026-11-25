@@ -109,6 +109,15 @@ describe("issue_comment and pr_comment", () => {
     expect(await found(intake(gh, onPull))).toEqual([["auto", 2]]);
   });
 
+  test("a comment a bot account wrote starts no run: only a person's comment does", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1);
+    gh.issue(2);
+    gh.comment(1, "CI report", { login: "ci-app[bot]", type: "Bot", at: minutesAgo(5) });
+    gh.comment(2, "please look", { at: minutesAgo(5) });
+    expect(await found(intake(gh, onIssue))).toEqual([["auto", 2]]);
+  });
+
   test("the ticket carries the time of the newest matching comment", async () => {
     const gh = new FakeGitHub(REPO);
     gh.issue(1);

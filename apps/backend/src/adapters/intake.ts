@@ -30,6 +30,8 @@ export interface TicketComment {
   body: string;
   created_at: string;
   from_factory: boolean;
+  /** Written by a bot account (GitHub's `Bot` user type): not a person's, so it never answers a gate. */
+  from_bot?: boolean;
 }
 
 /**

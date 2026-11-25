@@ -87,7 +87,7 @@ function sha1(text: string): string {
 /** GitHub REST on one repository, in memory. Answers only the routes the factory calls. */
 export class FakeGitHub implements GitHubApi {
   issues = new Map<number, FakeIssue>();
-  comments: Array<{ id: number; issue: number; body: string; created_at: string; html_url: string; user: { login: string } }> = [];
+  comments: Array<{ id: number; issue: number; body: string; created_at: string; html_url: string; user: { login: string; type?: string } }> = [];
   /** The time of the next comment `comment()` leaves: tests move it to place a comment before or after a run. */
   commentClock = new Date();
   pulls: Dict[] = [];
@@ -181,8 +181,8 @@ export class FakeGitHub implements GitHubApi {
     };
   }
 
-  /** A comment a person left on an issue or pull request. */
-  comment(issue: number, body: string, over: { login?: string; at?: Date } = {}): void {
+  /** A comment a person (or, with `type: "Bot"`, a bot account) left on an issue or pull request. */
+  comment(issue: number, body: string, over: { login?: string; type?: "User" | "Bot"; at?: Date } = {}): void {
     const id = this.nextId++;
     this.comments.push({
       id,
@@ -190,7 +190,7 @@ export class FakeGitHub implements GitHubApi {
       body,
       created_at: (over.at ?? this.commentClock).toISOString(),
       html_url: `https://github.example.test/${this.repo}/issues/${issue}#c${id}`,
-      user: { login: over.login ?? "alice" },
+      user: { login: over.login ?? "alice", type: over.type ?? "User" },
     });
   }
 

@@ -507,6 +507,18 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     expect(feedback.reply).not.toContain(GH_TOKEN);
   });
 
+  dbTest("a bot account's comment does not resume the gate; a person's later comment does", async () => {
+    const { o, db, eng, run } = await atGate(toGate);
+    o.results.stage = () => ({ skill: "stage", summary: "approved by a person", route: "implement" });
+    o.gh.comments.push({ ...issueComment(1, ISSUE, "build passed", later(), "ci-app[bot]"), user: { login: "ci-app[bot]", type: "Bot" } });
+    await cycle(eng);
+    await cycle(eng);
+    expect((await db.getRun(run.id))!.state).toBe(GATE);
+    o.gh.comments.push(issueComment(2, ISSUE, "approved", later(), "alice"));
+    const done = await runToEnd(eng, db, o);
+    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "implement", "verify", "OPEN_PR"]);
+  });
+
   dbTest("the factory's own gate comment on the issue does not resume the gate, though it is what a person sees", async () => {
     const { o, db, eng, run } = await atGate(toGate);
     expect(o.gh.comments.some((c) => c.body.includes("Plan approval"))).toBe(true);
