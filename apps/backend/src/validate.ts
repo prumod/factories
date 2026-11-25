@@ -345,6 +345,10 @@ export class Checker {
         if (allIds.has(id)) {
           this.err(factoryPath, `blueprint: duplicate stage id '${id}'`);
         }
+        // A route to one of these names always ends the run, so a stage with the name could never be reached.
+        if (TERMINAL_OUTCOMES.has(id)) {
+          this.err(factoryPath, `blueprint: stage id '${id}' is reserved for a terminal outcome (done, escalated, rejected)`);
+        }
         allIds.add(id);
         if (Array.isArray(s.stages) && s.stages.length > 0) {
           walk(s.stages, id);

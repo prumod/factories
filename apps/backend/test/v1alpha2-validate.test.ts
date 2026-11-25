@@ -470,6 +470,14 @@ triggers:
     expect(r2.stderr).toContain("INVALID factory.yaml: blueprint: duplicate stage id 'work.implement'");
   });
 
+  test.each(["done", "escalated", "rejected"])("rejects a stage whose ID is the terminal outcome '%s': a route to that name always ends the run", (name) => {
+    const dir = makeValidV1Alpha2();
+    edit(join(dir, "factory.yaml"), "    - id: approve-plan\n", `    - id: ${name}\n      worker: foreman\n      routes:\n        - to: rejected\n          when: nothing to do\n    - id: approve-plan\n`);
+    const r = validate(dir);
+    expect(r.returncode).toBe(1);
+    expect(r.stderr).toContain(`blueprint: stage id '${name}' is reserved for a terminal outcome`);
+  });
+
   test("rejects a worker-local skill reference that names no skill", () => {
     const dir = makeValidV1Alpha2();
     edit(join(dir, "workers/foreman/worker.md"), "workerRole: FOREMAN", "workerRole: FOREMAN\nskills: [ghost-skill]");
