@@ -71,6 +71,7 @@ export default defineConfig({
     'react/jsx-key': 'off',
     // Kept off: run-thread-gate.tsx reads its submit ref during render, and thread.tsx passes a ref Map to children during render; moving either to state changes when renders happen.
     'react/refs': 'off',
+    // Kept off: add-factory-dialog.tsx and run-actions.tsx set state inside effects that sync the URL and kept-card state; moving that to render changes when renders happen.
     'react/set-state-in-effect': 'off',
     'react/use-memo': 'off',
     'react-hooks/exhaustive-deps': 'off',
