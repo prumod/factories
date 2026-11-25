@@ -489,6 +489,27 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     expect(back.waiting_since!.getTime()).toBeGreaterThan(first.getTime());
   });
 
+  dbTest("a gate's prompt that fails to post keeps the run before the gate; the next tick posts it and enters the gate, with no new Worker call", async () => {
+    let failures = 1;
+    const { o, db, run } = await atGate((o) => {
+      toGate(o);
+      const post = o.gh.json.bind(o.gh);
+      o.gh.json = async (method: string, path: string, opts?: any) => {
+        if (method === "POST" && failures > 0 && JSON.stringify(opts ?? {}).includes("Plan approval")) {
+          failures -= 1;
+          throw new Error("GitHub is unreachable");
+        }
+        return post(method, path, opts);
+      };
+    });
+
+    expect(failures).toBe(0);
+    expect(run.state).toBe(GATE);
+    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", GATE]);
+    expect(o.agentCalls.map((c) => c.skill)).toEqual(["triage", "plan"]);
+    expect(o.gh.comments.filter((c) => c.body.includes("Plan approval"))).toHaveLength(1);
+  });
+
   dbTest("a Code host comment resumes the gate with its redacted text; one made before the gate opened does not", async () => {
     const { o, db, eng, run } = await atGate(toGate);
     let feedback: Dict = {};

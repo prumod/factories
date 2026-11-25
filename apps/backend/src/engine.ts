@@ -834,9 +834,12 @@ export class Engine<C extends Ctx = Ctx> {
     }
     const target = this.stage(next.id);
     if (target.kind === "gate") {
+      // The prompt is posted before the move, as escalate and finish post theirs: a failed post leaves the run where it was,
+      // and the next tick reads the step that routed here again and retries it. Posted after, a failure would leave the gate
+      // with no prompt on the issue, and nothing retries it.
+      await this.postGate(run, next.id, reason);
       // The run waits there for a person: the gate's own Stage runs only once they answer.
       await this.move(run, stateOfTarget(this.blueprint, next.id), reason, null, { ...(over.fields ?? {}), waiting_since: now() });
-      await this.postGate(run, next.id, reason);
       return;
     }
     const kind = assignStage(this.ctx.cfg, target).kind;
