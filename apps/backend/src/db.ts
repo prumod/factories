@@ -509,8 +509,8 @@ export interface Db {
   stepsForRun(runId: string): Promise<Step[]>;
   /** The factory's steps that are running. */
   runningSteps(factory: string): Promise<Step[]>;
-  /** The factory's latest steps whose role is one of `roles`, newest first, with their run's issue. */
-  recentSteps(factory: string, roles: string[], limit: number): Promise<StepOfRun[]>;
+  /** The factory's latest steps whose role is one of `roles` and whose state is one of `states`, newest first, with their run's issue. */
+  recentSteps(factory: string, roles: string[], states: string[], limit: number): Promise<StepOfRun[]>;
   effect(key: string): Promise<Effect | null>;
   recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void>;
   effectsForRun(runId: string, kind?: string | null): Promise<Effect[]>;
@@ -939,12 +939,14 @@ export class PgDb implements Db {
     return this.q<Step>("SELECT s.* FROM steps s JOIN runs r ON r.id = s.run_id WHERE r.factory = $1 AND s.status = 'running'", factory);
   }
 
-  recentSteps(factory: string, roles: string[], limit: number): Promise<StepOfRun[]> {
+  recentSteps(factory: string, roles: string[], states: string[], limit: number): Promise<StepOfRun[]> {
     return this.q<StepOfRun>(
       `SELECT s.*, r.issue_ref, r.ticket FROM steps s JOIN runs r ON r.id = s.run_id
-       WHERE r.factory = $1 AND s.role = ANY($2::text[]) ORDER BY COALESCE(s.started_at, s.created_at) DESC, s.id LIMIT $3`,
+       WHERE r.factory = $1 AND s.role = ANY($2::text[]) AND s.state = ANY($3::text[])
+       ORDER BY COALESCE(s.started_at, s.created_at) DESC, s.id LIMIT $4`,
       factory,
       roles,
+      states,
       limit,
     );
   }

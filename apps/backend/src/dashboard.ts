@@ -825,10 +825,7 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       secrets: [...factory.definition.sandboxSecrets],
       prompt: redact(worker.prompt),
       // Another Worker of the same kind records the same role: only the steps of this Worker's own stages are its tries.
-      tries: (await db.recentSteps(factory.name, roles, RECENT_TRIES * 4))
-        .filter((step) => base.steps.includes(step.state))
-        .slice(0, RECENT_TRIES)
-        .map((step) => recentTry(step, redact)),
+      tries: (await db.recentSteps(factory.name, roles, base.steps, RECENT_TRIES)).map((step) => recentTry(step, redact)),
     } satisfies WorkerDetail);
   });
 
