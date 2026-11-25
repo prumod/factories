@@ -13,11 +13,11 @@ import { describe, expect, test, vi } from "vitest";
 import type { Ticket } from "../src/adapters/intake.js";
 import { load, type Config } from "../src/config.js";
 import type { EngineCtx } from "../src/ctx.js";
-import type { PgDb, Run } from "../src/db.js";
+import type { PgDb, RevertPending, Run } from "../src/db.js";
 import { Engine } from "../src/engine.js";
 import { fnmatch } from "../src/guardrails.js";
-import { issueBranch } from "../src/gitops.js";
-import { createPushBroker } from "../src/push-broker.js";
+import { issueBranch, Workspace } from "../src/gitops.js";
+import { createPushBroker, revertKey } from "../src/push-broker.js";
 import { AUTHOR, makeRemote, remoteSha, sh, tmp } from "./fakes.js";
 import { nested, variant } from "./engine-definition.js";
 import { usePostgres } from "./step-harness.js";
@@ -284,6 +284,7 @@ describe("Cancel stays off the branch", () => {
     await db.claimRevert(s.run.id, s.run.state_seq, {
       token: "t1",
       sha: s.commit1,
+      expected_head: s.commit2,
       branch: s.branch,
       state_seq: s.run.state_seq,
       move: { state: "STOPPED", reason: "rewound", attempt: null, fields: {} },
@@ -293,6 +294,151 @@ describe("Cancel stays off the branch", () => {
 
     expect((await db.getRun(s.run.id))!.state).toBe(VERIFY);
     expect(remoteSha(s.remote, `refs/heads/${s.branch}`)).toBe(s.commit2);
+  });
+});
+
+describe("Revert is a lease on the run's head", () => {
+  /** A Revert a crash left pending: the run at its head (commit2) claimed a reset to commit1, and nothing was pushed yet. */
+  async function claimCrashed(db: PgDb, s: Seeded, token: string): Promise<void> {
+    const run = (await db.getRun(s.run.id))!;
+    const pending: RevertPending = {
+      token,
+      sha: s.commit1,
+      expected_head: s.commit2,
+      branch: s.branch,
+      state_seq: run.state_seq,
+      move: { state: "STOPPED", reason: "rewound by operator", attempt: null, fields: { resume_state: IMPLEMENT, fix_attempts: 0 } },
+    };
+    expect(await db.claimRevert(run.id, run.state_seq, pending)).toBe(true);
+  }
+
+  dbTest("a normal Revert pushes under a lease on the run's head", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const s = await seedRun(db, "run-lease-normal", { final: "OPEN_PR", open: true });
+    const pushRevert = vi.spyOn(Workspace.prototype, "pushRevert");
+    try {
+      await engineFor(db, w, s).rewindRun(s.run.id, IMPLEMENT, s.run.state_seq, true);
+      expect(pushRevert).toHaveBeenCalledWith(s.commit1, s.commit2);
+    } finally {
+      pushRevert.mockRestore();
+    }
+    expect(remoteSha(s.remote, `refs/heads/${s.branch}`)).toBe(s.commit1);
+  });
+
+  dbTest("a branch moved past the run's head refuses the Revert before any claim: the person's commit stays and the run does not move", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const s = await seedRun(db, "run-lease-moved", { final: "OPEN_PR", open: true });
+    const person = pushCommit(s.seed, s.branch, "person.txt", "person");
+
+    await expect(engineFor(db, w, s).rewindRun(s.run.id, IMPLEMENT, s.run.state_seq, true)).rejects.toMatchObject({ name: "RunActionError", kind: "revert_failed" });
+
+    expect(remoteSha(s.remote, `refs/heads/${s.branch}`)).toBe(person);
+    expect(await db.getRun(s.run.id)).toMatchObject({ state: "OPEN_PR", state_seq: s.run.state_seq, head_sha: s.commit2, revert_pending: null });
+    expect(w.deletedSandboxes).toEqual([]);
+    expect(w.writes).toEqual([]);
+  });
+
+  dbTest("a branch moved between the claim and the push is refused by the lease: the claim is released and the person's commit stays", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const s = await seedRun(db, "run-lease-race", { final: "OPEN_PR", open: true });
+    const broker = w.ctx(db, s.remote, tmp("factory-controls-")).pushBroker;
+    let person = "";
+
+    await expect(
+      broker.revert(s.run, {
+        step: IMPLEMENT,
+        states: await db.states(s.run.id),
+        move: { state: "STOPPED", reason: "rewound by operator", fields: { resume_state: IMPLEMENT, fix_attempts: 0 } },
+        // After the claim, before the push: a person pushes a commit to the branch.
+        beforePush: async () => {
+          person = pushCommit(s.seed, s.branch, "person.txt", "person");
+        },
+      }),
+    ).rejects.toMatchObject({ name: "GitError" });
+
+    expect(remoteSha(s.remote, `refs/heads/${s.branch}`)).toBe(person);
+    expect(await db.getRun(s.run.id)).toMatchObject({ state: "OPEN_PR", state_seq: s.run.state_seq, head_sha: s.commit2, revert_pending: null });
+    expect((await db.effectsForRun(s.run.id, "push")).filter((e) => e.key.includes(":revert:"))).toEqual([]);
+  });
+
+  dbTest("a Revert of a run with no recorded head is refused before any claim", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const s = await seedRun(db, "run-lease-no-head", { final: "OPEN_PR", open: true });
+    await db.updateRun(s.run.id, { head_sha: null });
+
+    await expect(engineFor(db, w, s).rewindRun(s.run.id, IMPLEMENT, s.run.state_seq, true)).rejects.toMatchObject({
+      name: "RunActionError",
+      kind: "invalid",
+      message: expect.stringContaining("no recorded head"),
+    });
+
+    expect(remoteSha(s.remote, `refs/heads/${s.branch}`)).toBe(s.commit2);
+    expect(await db.getRun(s.run.id)).toMatchObject({ state: "OPEN_PR", state_seq: s.run.state_seq, revert_pending: null });
+  });
+
+  dbTest("recovery after a crash before the push pushes the pinned sha under a lease on the expected head", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const s = await seedRun(db, "run-lease-before-push", { final: "OPEN_PR", open: true });
+    await claimCrashed(db, s, "before-push");
+    const broker = w.ctx(db, s.remote, tmp("factory-controls-")).pushBroker;
+    const pushRevert = vi.spyOn(Workspace.prototype, "pushRevert");
+    try {
+      expect(await broker.recover((await db.getRun(s.run.id))!, async () => {})).toBe(true);
+      expect(pushRevert).toHaveBeenCalledWith(s.commit1, s.commit2);
+    } finally {
+      pushRevert.mockRestore();
+    }
+
+    expect(remoteSha(s.remote, `refs/heads/${s.branch}`)).toBe(s.commit1);
+    expect(await db.getRun(s.run.id)).toMatchObject({ state: "STOPPED", head_sha: s.commit1, revert_pending: null });
+    expect(await db.effect(revertKey(s.run.id, "before-push"))).toMatchObject({ kind: "push", value: { branch: s.branch, sha: s.commit1 } });
+  });
+
+  dbTest("recovery after a push that landed before the crash finishes the Revert with no second push", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const s = await seedRun(db, "run-lease-landed", { final: "OPEN_PR", open: true });
+    await claimCrashed(db, s, "landed");
+    // The push went through before the crash: the branch is already at the pinned sha.
+    sh(s.seed, `git push --quiet --force origin ${s.commit1}:refs/heads/${s.branch}`, AUTHOR);
+    const broker = w.ctx(db, s.remote, tmp("factory-controls-")).pushBroker;
+    const pushRevert = vi.spyOn(Workspace.prototype, "pushRevert");
+    try {
+      expect(await broker.recover((await db.getRun(s.run.id))!, async () => {})).toBe(true);
+      expect(pushRevert).not.toHaveBeenCalled();
+    } finally {
+      pushRevert.mockRestore();
+    }
+
+    expect(remoteSha(s.remote, `refs/heads/${s.branch}`)).toBe(s.commit1);
+    expect(await db.getRun(s.run.id)).toMatchObject({ state: "STOPPED", head_sha: s.commit1, revert_pending: null });
+    expect(await db.effect(revertKey(s.run.id, "landed"))).toMatchObject({ kind: "push", value: { branch: s.branch, sha: s.commit1 } });
+  });
+
+  dbTest("recovery drops a Revert when the branch moved on: the claim is released, nothing is stopped or pushed, and the person's commit stays", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const s = await seedRun(db, "run-lease-dropped", { final: "OPEN_PR", open: true });
+    await claimCrashed(db, s, "dropped");
+    const person = pushCommit(s.seed, s.branch, "person.txt", "person");
+    const broker = w.ctx(db, s.remote, tmp("factory-controls-")).pushBroker;
+    const beforePush = vi.fn(async () => {});
+    const pushRevert = vi.spyOn(Workspace.prototype, "pushRevert");
+    try {
+      await expect(broker.recover((await db.getRun(s.run.id))!, beforePush)).rejects.toMatchObject({ name: "GitError" });
+      expect(pushRevert).not.toHaveBeenCalled();
+    } finally {
+      pushRevert.mockRestore();
+    }
+
+    expect(beforePush).not.toHaveBeenCalled();
+    expect(remoteSha(s.remote, `refs/heads/${s.branch}`)).toBe(person);
+    expect(await db.getRun(s.run.id)).toMatchObject({ state: "OPEN_PR", state_seq: s.run.state_seq, head_sha: s.commit2, revert_pending: null });
   });
 });
 

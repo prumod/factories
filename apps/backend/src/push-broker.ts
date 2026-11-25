@@ -15,7 +15,7 @@ import type { WorkspaceEvent } from "@factory/api";
 import type { Config } from "./config.js";
 import type { Db, Effect, RevertPending, Run, RunFields, RunState } from "./db.js";
 import type { TokenSource } from "./github-app.js";
-import { issueBranch, Workspace } from "./gitops.js";
+import { GitError, issueBranch, PolicyError, Workspace } from "./gitops.js";
 
 /** An effect's kind is the kind of the workspace marker the dashboard draws for it. */
 const PUSH: WorkspaceEvent["kind"] = "push";
@@ -92,12 +92,16 @@ export interface PushBroker {
   /**
    * Reset the run's factory branch to the Revert target and make `req.move`. Needs `run.branch`. False, with nothing
    * pushed, when the claim lost: another move or Revert came first at `run.state_seq`. Throws PolicyError when the
-   * target is refused (before any claim) and GitError when the push is refused (the claim is released).
+   * target is refused or the run has no recorded head (before any claim). Throws GitError when the remote branch is no
+   * longer at the run's head or the push is refused; the claim is released. The push is a lease on that head, so it
+   * never overwrites a newer commit.
    */
   revert(run: Run, req: RevertRequest): Promise<boolean>;
   /**
    * Finish a Revert a crash left pending: stop the sandbox, push the pinned sha, and make the move. False when no
-   * claim is pending. Throws when a check or the push fails; the claim stays, and the next call tries again.
+   * claim is pending. Skips the push when the remote branch is already at the pinned sha. When the remote branch is at
+   * neither the pinned sha nor the claimed head, releases the claim and throws GitError. Otherwise throws when a check
+   * or the push fails; the claim stays, and the next call tries again.
    */
   recover(run: Run, beforePush: () => Promise<void>): Promise<boolean>;
 }
@@ -165,13 +169,19 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
       if (!run.branch) throw new Error(`run ${run.id} has no branch to revert`);
       const branch = run.branch;
       return locked(run.id, async () => {
+        // The head the run pushed, read under the push lock: the remote branch must still be here for the Revert to rewrite it.
+        const expectedHead = (await currentRun(run.id)).head_sha;
+        if (!expectedHead) throw new PolicyError(`run ${run.id} has no recorded head to revert from`);
         const ws = workspaceOn(run, branch);
         const target = req.states.findLast((s) => s.state === req.step)?.baseline_sha ?? run.base_sha ?? null;
         const sha = await ws.revertTarget(target);
+        // Before the claim and before the sandbox stops: a commit pushed after the run's head refuses the Revert outright.
+        await ws.assertRemoteHead(expectedHead);
         const token = randomUUID();
         const pending: RevertPending = {
           token,
           sha,
+          expected_head: expectedHead,
           branch,
           state_seq: run.state_seq,
           move: { state: req.move.state, reason: req.move.reason, attempt: null, fields: req.move.fields as RevertPending["move"]["fields"] },
@@ -179,7 +189,7 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
         if (!(await db.claimRevert(run.id, run.state_seq, pending))) return false;
         try {
           await req.beforePush();
-          await ws.pushRevert(sha);
+          await ws.pushRevert(sha, expectedHead);
         } catch (e) {
           await db.releaseRevert(run.id, token);
           throw e;
@@ -194,9 +204,16 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
         const pending = current.revert_pending;
         if (!pending) return false;
         const ws = workspaceOn(current, pending.branch);
-        await beforePush();
         await ws.revertTarget(pending.sha);
-        await ws.pushRevert(pending.sha);
+        // Read after the sync. The push may have landed before a crash: then only the move is left to make.
+        const remote = await ws.remoteBranchSha();
+        if (remote !== pending.sha && remote !== pending.expected_head) {
+          // Someone else moved the branch: do not rewrite it. Release the claim before the sandbox stops; the run stays where it was.
+          await db.releaseRevert(run.id, pending.token);
+          throw new GitError(`${pending.branch} is at ${remote ?? "nothing"} on the remote, not at ${pending.expected_head}: the revert is dropped`);
+        }
+        await beforePush();
+        if (remote !== pending.sha) await ws.pushRevert(pending.sha, pending.expected_head);
         return db.finishRevert(run.id, pending.token, revertEffect(run.id, pending.token, pending.branch, pending.sha));
       });
     },

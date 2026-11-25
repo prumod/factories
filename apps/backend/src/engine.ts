@@ -290,7 +290,7 @@ export class Engine<C extends Ctx = Ctx> {
       try {
         if (await this.ctx.pushBroker.recover(run, () => this.killCurrentSandbox(run))) await this.announce(run, pending.move.state, pending.move.reason);
       } catch (e) {
-        log.exception(`finishing the revert of run ${run.id} failed; the run stays paused and the next tick retries`, e);
+        log.exception(`finishing the revert of run ${run.id} failed; a branch that moved on GitHub drops the revert, any other failure is retried next tick`, e);
       }
     }
     if (Date.now() / 1000 - this.lastSandboxSweep >= SANDBOX_SWEEP_INTERVAL_S) {

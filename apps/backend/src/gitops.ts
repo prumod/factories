@@ -216,8 +216,10 @@ export class Workspace {
     if (bad.length > 0) throw new PolicyError(`change touches protected paths: ${bad.join(", ")}`);
   }
 
-  private async forcePush(head: string): Promise<void> {
-    await this.git(["push", "--quiet", "--force", "origin", `${head}:refs/heads/${this.branch}`]);
+  /** Force-push `head`; with `expectedRemote`, only while the remote branch is still at that sha (a lease). */
+  private async forcePush(head: string, expectedRemote?: string): Promise<void> {
+    const force = expectedRemote === undefined ? "--force" : `--force-with-lease=refs/heads/${this.branch}:${expectedRemote}`;
+    await this.git(["push", "--quiet", force, "origin", `${head}:refs/heads/${this.branch}`]);
   }
 
   async push(head: string): Promise<void> {
@@ -236,17 +238,36 @@ export class Workspace {
     return sha;
   }
 
-  /** Reset the local branch to `sha` and force-push it. Run after revertTarget; the policy checks are not repeated here. */
-  async pushRevert(sha: string): Promise<void> {
-    await this.git(["checkout", "--quiet", "--force", "-B", this.branch, sha]);
-    await this.git(["clean", "-fdxq"]);
-    await this.forcePush(sha);
+  /**
+   * Throw GitError unless the remote branch is at `expected`, as of the last sync. Run after sync. A person's commit
+   * pushed after `expected` makes this fail, so the Revert does not rewrite it away.
+   */
+  async assertRemoteHead(expected: string): Promise<void> {
+    const remote = await this.remoteBranchSha();
+    if (remote !== expected) throw new GitError(`${this.branch} is at ${remote ?? "nothing"} on the remote, not at the run's head ${expected}`);
   }
 
-  /** Reset the run's factory/ branch to `targetSha` (or the base branch SHA when null) and force-push it. */
-  async revertTo(targetSha: string | null): Promise<string> {
+  /**
+   * Reset the local branch to `sha` and force-push it, only while the remote branch is still at `expectedHead`
+   * (--force-with-lease): a moved remote head makes git refuse and overwrites nothing. Run after revertTarget; the
+   * policy checks are not repeated here.
+   */
+  async pushRevert(sha: string, expectedHead: string): Promise<void> {
+    await this.git(["checkout", "--quiet", "--force", "-B", this.branch, sha]);
+    await this.git(["clean", "-fdxq"]);
+    await this.forcePush(sha, expectedHead);
+  }
+
+  /**
+   * Reset the run's factory/ branch to `targetSha` (or the base branch SHA when null) and force-push it. The remote
+   * branch must still be at `expectedHead` (default: where it is after the sync).
+   */
+  async revertTo(targetSha: string | null, expectedHead?: string): Promise<string> {
     const sha = await this.revertTarget(targetSha);
-    await this.pushRevert(sha);
+    const expected = expectedHead ?? (await this.remoteBranchSha());
+    if (expected === null) throw new GitError(`${this.branch} does not exist on the remote`);
+    await this.assertRemoteHead(expected);
+    await this.pushRevert(sha, expected);
     return sha;
   }
 
