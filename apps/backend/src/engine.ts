@@ -843,7 +843,7 @@ export class Engine<C extends Ctx = Ctx> {
       return;
     }
     const kind = assignStage(this.ctx.cfg, target).kind;
-    if (kind === "implement" && run.head_sha) {
+    if (kind === "implement" && run.head_sha && run.head_sha !== run.base_sha) {
       const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
       await this.fixOrEscalate(run, feedback, `${stage.id} sent the change back to ${next.id}: ${about}`, next.id);
       return;
@@ -876,7 +876,7 @@ export class Engine<C extends Ctx = Ctx> {
    */
   private async deliver(run: Run, reason: string): Promise<void> {
     const head = run.head_sha;
-    if (head === null) {
+    if (head === null || head === run.base_sha) {
       await this.escalate(run, "the run reached done with no change to deliver");
       return;
     }

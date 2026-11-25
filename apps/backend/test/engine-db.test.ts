@@ -2239,6 +2239,29 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
     expect(w.commentCalls).toEqual([]);
   });
 
+  dbTest("after a revert to plan, the route into implement is not a fix attempt: head_sha is base_sha, so fix_attempts stays 0 and no route feedback is stored", async () => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const { run, remote, base, branch } = await runWithTwoCommits(db, "run-revert-plan-route");
+    const eng = new Engine(w.ctx(db, { gitRemote: () => remote, dataDir: tmp("factory-revert-") }));
+    // The run's issue is open: intake keeps the run and starts none (no automation matches it).
+    w.tickets.set(run.issue_ref, makeTicket({ ref: run.issue_ref }));
+
+    // Plan has no baseline commit, so the Revert resets the branch to base_sha. That head is no change.
+    const { run: atPlan } = await eng.rerunRun(run.id, "plan", run.state_seq, true);
+    expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(base);
+    expect(atPlan).toMatchObject({ state: "plan", head_sha: base, fix_attempts: 0 });
+
+    // The plan routes to implement: with no change, that is the first implement, not fix attempt 1.
+    w.plan("plan", { summary: "S", steps: [], files: [], risk: "low" });
+    for (let i = 0; i < 10 && (await db.getRun(run.id))!.state === "plan"; i++) await cycle(eng, w);
+
+    const after = (await db.getRun(run.id))!;
+    expect(after).toMatchObject({ state: "implement", fix_attempts: 0, feedback: null });
+    expect((await db.states(run.id)).at(-1)!.reason).toBe("plan ready");
+  });
+
   dbTest.each(["rewindRun", "rerunRun"] as const)("%s with revert: true on a run with no branch succeeds cleanly without mutating external state", async (action) => {
     // state verification
     const { db } = await freshDb();
