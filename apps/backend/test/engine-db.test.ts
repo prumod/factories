@@ -145,7 +145,7 @@ class DbTestWorld {
 
   say(ref: string, body: string, fromFactory = false): void {
     const t = this.tickets.get(ref)!;
-    const c: TicketComment = { id: t.comments.length + 1, author: fromFactory ? "factory" : "alice", body, created_at: new Date().toISOString(), from_factory: fromFactory };
+    const c: TicketComment = { id: t.comments.length + 1, author: fromFactory ? "factory" : "alice", body, created_at: new Date().toISOString(), from_factory: fromFactory, author_association: fromFactory ? undefined : "OWNER" };
     t.comments.push(c);
   }
 
@@ -1449,7 +1449,7 @@ describe("a gate decision names the plan it decides", () => {
     // GitHub stamps whole seconds: a comment of this second is at or before the gate's own time.
     const sameSecond = `${second.waiting_since!.toISOString().slice(0, 19)}Z`;
     expect(Date.parse(sameSecond)).toBeLessThanOrEqual(second.waiting_since!.getTime());
-    w.tickets.get(t.ref)!.comments.push({ id: 9001, author: "alice", body: "/factory approve", created_at: sameSecond, from_factory: false });
+    w.tickets.get(t.ref)!.comments.push({ id: 9001, author: "alice", body: "/factory approve", created_at: sameSecond, from_factory: false, author_association: "OWNER" });
 
     await eng.checkWaiting(second);
 
@@ -1457,7 +1457,7 @@ describe("a gate decision names the plan it decides", () => {
 
     // One made after the gate opened approves it.
     const later = `${new Date(second.waiting_since!.getTime() + 2000).toISOString().slice(0, 19)}Z`;
-    w.tickets.get(t.ref)!.comments.push({ id: 9002, author: "alice", body: "/factory approve", created_at: later, from_factory: false });
+    w.tickets.get(t.ref)!.comments.push({ id: 9002, author: "alice", body: "/factory approve", created_at: later, from_factory: false, author_association: "OWNER" });
     await eng.checkWaiting(second);
     expect((await db.getRun(first.id))!.state).toBe("implement");
   });
