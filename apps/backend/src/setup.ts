@@ -299,7 +299,7 @@ export async function runChecks(h: Host): Promise<Array<Check>> {
   add("FACTORY_GITHUB_APP_DIR in deploy/.env", (env.get("FACTORY_GITHUB_APP_DIR") ?? "") !== "", env.get("FACTORY_GITHUB_APP_DIR") ?? "not set", "scripts/setup.sh github-app create (a new App), or scripts/setup.sh github-app --key PATH (an existing App)");
 
   const appDir = appDirOf(h);
-  let creds: AppCredentials | null = null;
+  let creds: AppCredentials | null;
   try {
     creds = appCredentialsFromDir(appDir);
     if (!isPrivateKey(creds.privateKey)) throw new Error("private-key.pem is not an RSA private key");

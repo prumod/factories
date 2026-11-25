@@ -241,16 +241,16 @@ describe.each(STORES)("stakes: ready to throw out (%s)", (_store, storeTest, sta
     expect(await stakeOf(s)).toMatchObject({ state: "relearning", gapDays: 1, easePercent: 230, lapses: 1 });
 
     s.w.clock.t = at + 10 * MINUTE_MS;
-    at = await memorized(s, "relearn-after-ready");
+    await memorized(s, "relearn-after-ready");
     expect(await stakeOf(s)).toMatchObject({ state: "review", gapDays: 1, easePercent: 230, lapses: 1 });
   });
 
   storeTest("exact boundary at max_gap_days: 59 days is review, 60 days is ready_to_throw_out, and custom max_gap_days is respected", async () => {
     // 24d at 250% ease -> Good = round(24 * 2.5) = 60d (exact default threshold).
     const exact = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1], graduating_interval_days: 24 });
-    let at = await graduate(exact);
+    const at = await graduate(exact);
     expect(await stakeOf(exact)).toMatchObject({ state: "review", gapDays: 24 });
-    at = await dueAfter(exact, at, 24, "hit-60", "good");
+    await dueAfter(exact, at, 24, "hit-60", "good");
     expect(await stakeOf(exact)).toMatchObject({ state: "ready_to_throw_out", gapDays: 60 });
 
     // 59d stays review (graduating 59d < 60d), and custom max_gap_days: 10 marks 10d ready_to_throw_out.
@@ -520,8 +520,8 @@ describe("stakes: the schedule survives a restart", () => {
 
   dbTest("after a restart, ready_to_throw_out state, suspended schedules, and deleted grade history persist", async () => {
     const s = await inPostgres({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1], graduating_interval_days: 24 });
-    let at = await graduate(s);
-    at = await dueAfter(s, at, 24, "hit-60", "good");
+    const at = await graduate(s);
+    await dueAfter(s, at, 24, "hit-60", "good");
     editStakes(s, { "no-any.md": NEW_STAKE.replace("suspended: false", "suspended: true") });
 
     const after = new PgDb({ connectionString: s.url });

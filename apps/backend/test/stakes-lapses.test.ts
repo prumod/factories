@@ -62,7 +62,7 @@ describe.each(STORES)("stakes: lapses and relearning (%s)", (_store, storeTest, 
     // hard = max(round(3*1.2), 4) = 4; good = max(round(3*1.3)=4, hard+1=5) = 5d;
     // then from 5d: hard = round(5*1.2)=6; good = max(round(5*1.3)=7, 7) = 7d;
     // then from 7d: hard = round(7*1.2)=8; good = max(round(7*1.3)=9, 9) = 9d (at 110% would be 9, let's check at 20d!).
-    at = await dueAfter(s, at, 3, "after-floor", "good");
+    await dueAfter(s, at, 3, "after-floor", "good");
 
     // Verify the 130% ease floor directly at 20d (145% -> 130% -> 130%, Good from 20d = 26d, not 25d or 22d).
     const f = await start(

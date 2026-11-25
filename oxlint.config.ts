@@ -48,7 +48,6 @@ export default defineConfig({
     curly: 'off',
     'no-promise-executor-return': 'off',
     'no-unused-vars': 'off',
-    'no-useless-assignment': 'off',
     // Kept off: adapters/notify.ts drops the caught error on purpose so the secret Slack webhook URL never leaks through its cause.
     'preserve-caught-error': 'off',
     'import/no-namespace': 'off',
