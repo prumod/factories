@@ -62,6 +62,7 @@ export default defineConfig({
     'typescript/no-unsafe-type-assertion': 'off',
     'unicorn/consistent-function-scoping': 'off',
     'unicorn/no-abusive-eslint-disable': 'off',
+    // Kept off: the two JSON.parse(JSON.stringify()) sites in records and stakes tests check the JSON form itself; structuredClone would change what they assert.
     'unicorn/prefer-structured-clone': 'off',
     'unicorn/prefer-top-level-await': 'off',
     'react/immutability': 'off',
