@@ -327,6 +327,24 @@ describe("v1alpha2 definition loader and strict validator", () => {
     expect(r6.stderr).toContain("approve-plan");
   });
 
+  test("rejects a gate's timeout under timeouts_minutes and a step's timeout under gate_timeouts_minutes, and names the key to use", () => {
+    // A gate's limit under timeouts_minutes is never read: the gate would wait without a limit.
+    const gateUnderSteps = makeValidV1Alpha2();
+    edit(join(gateUnderSteps, "factory.yaml"), "timeouts_minutes:\n  triage: 15\n", "timeouts_minutes:\n  triage: 15\n  approve-plan: 30\n");
+    const r1 = validate(gateUnderSteps);
+    expect(r1.returncode).toBe(1);
+    expect(r1.stderr).toContain("blueprint stage 'approve-plan' is a gate");
+    expect(r1.stderr).toContain("move 'approve-plan' to gate_timeouts_minutes");
+
+    // A step's limit under gate_timeouts_minutes is never read: the step would get the 60-minute default.
+    const stepUnderGates = makeValidV1Alpha2();
+    edit(join(stepUnderGates, "factory.yaml"), "gate_timeouts_minutes:\n  approve-plan: 10080\n", "gate_timeouts_minutes:\n  approve-plan: 10080\n  work.implement: 40\n");
+    const r2 = validate(stepUnderGates);
+    expect(r2.returncode).toBe(1);
+    expect(r2.stderr).toContain("blueprint stage 'work.implement' is a step");
+    expect(r2.stderr).toContain("move 'work.implement' to timeouts_minutes");
+  });
+
   test("rejects a stage kind the blueprint does not know, so a gate can never be mistaken for a work stage", () => {
     const dir = makeValidV1Alpha2();
     edit(join(dir, "factory.yaml"), "      kind: gate", "      kind: approval");

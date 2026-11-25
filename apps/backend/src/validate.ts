@@ -338,6 +338,9 @@ export class Checker {
     const factoryPath = join(this.root, "factory.yaml");
     const allIds = new Set<string>();
     const leafStages: { id: string; leafId: string; raw: Dict }[] = [];
+    // The core reads a gate's limit only from gate_timeouts_minutes and a step's only from timeouts_minutes (config.ts).
+    const stepTimeouts = (factory.timeouts_minutes ?? {}) as Dict;
+    const gateTimeouts = (factory.gate_timeouts_minutes ?? {}) as Dict;
 
     const walk = (stages: Dict[], parentId: string | null): void => {
       for (const s of stages) {
@@ -373,6 +376,13 @@ export class Checker {
 
     for (const { id, leafId, raw } of leafStages) {
       const kind = raw.kind === "gate" ? "gate" : "work";
+      // A key under the wrong map is never read, so the Stage would silently lose its limit.
+      if (kind === "gate" && Object.hasOwn(stepTimeouts, id)) {
+        this.err(factoryPath, `blueprint stage '${id}' is a gate, so its timeout belongs under gate_timeouts_minutes, not timeouts_minutes; move '${id}' to gate_timeouts_minutes`);
+      }
+      if (kind === "work" && Object.hasOwn(gateTimeouts, id)) {
+        this.err(factoryPath, `blueprint stage '${id}' is a step, so its timeout belongs under timeouts_minutes, not gate_timeouts_minutes; move '${id}' to timeouts_minutes`);
+      }
       // Without an outgoing route the run would stop at this Stage with no next Stage.
       if (!Array.isArray(raw.routes) || raw.routes.length === 0) {
         this.err(factoryPath, `blueprint stage '${id}' (${kind}) must declare at least one outgoing route`);
