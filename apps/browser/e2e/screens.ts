@@ -28,7 +28,7 @@ function transcript() {
       output: { filePath: "/workspace/repo/src/upload.ts", oldString: "  return store.put(file);", newString: "  if (file.size === 0) throw new EmptyUpload();\n  return store.put(file);", originalFile: UPLOAD_OLD },
     })
     .call("toolu_task_1", "Task", { description: "Find upload callers", subagent_type: "Explore", prompt: "List every caller of upload()." })
-    .call("toolu_sub_1", "Grep", { pattern: "upload\\(" }, "toolu_task_1")
+    .call("toolu_sub_1", "Grep", { pattern: String.raw`upload\(` }, "toolu_task_1")
     .result("toolu_sub_1", "src/routes.ts:12: upload(file)", { parent: "toolu_task_1" })
     .result("toolu_task_1", "One caller: src/routes.ts.")
     .say("The handler now rejects empty uploads.")

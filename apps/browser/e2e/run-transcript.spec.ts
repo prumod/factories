@@ -240,7 +240,7 @@ function delegatingTranscript() {
   return new Transcript()
     .say("I will have a subagent find the callers.")
     .call(task, "Task", { description: "Find upload callers", subagent_type: "Explore", prompt: "List every caller of upload()." })
-    .call("toolu_grep_1", "Grep", { pattern: "upload\\(" }, task)
+    .call("toolu_grep_1", "Grep", { pattern: String.raw`upload\(` }, task)
     .result("toolu_grep_1", "src/api.ts\nsrc/cli.ts", { parent: task })
     .call("toolu_read_1", "Read", { file_path: "/workspace/repo/src/api.ts" }, task)
     .result("toolu_read_1", "     1\timport { upload } from './upload';", { parent: task })
@@ -274,7 +274,7 @@ test("a subagent appears as a sub-lane under the agent that started it, and as a
   await expect(bar).toBeVisible();
   const subTicks = page.getByRole("list", { name: "Explore subagent: Find upload callers tool calls" }).getByRole("listitem");
   await expect(subTicks).toHaveCount(2);
-  await expect(subTicks.nth(0)).toHaveAccessibleName("Grep: upload\\(");
+  await expect(subTicks.nth(0)).toHaveAccessibleName(String.raw`Grep: upload\(`);
   await expect(subTicks.nth(1)).toHaveAccessibleName("Read: src/api.ts");
   await expect(page.getByRole("list", { name: "Explore subagent: Check the tests tool calls" }).getByRole("listitem")).toHaveCount(1);
   // It sits inside the agent's try.

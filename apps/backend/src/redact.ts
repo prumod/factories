@@ -5,9 +5,9 @@ import { parse as parseYaml } from "yaml";
 export const REDACTED = "[REDACTED]";
 
 // Python's str.isspace() characters, as the content of a regex character class.
-export const PY_SPACE = "\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+export const PY_SPACE = String.raw`\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000`;
 // Python's \w for str patterns: alphanumeric (L*, N*) and underscore.
-const PY_WORD = "\\p{L}\\p{N}_";
+const PY_WORD = String.raw`\p{L}\p{N}_`;
 const PY_BOUNDARY = `(?:(?<=[${PY_WORD}])(?![${PY_WORD}])|(?<![${PY_WORD}])(?=[${PY_WORD}]))`;
 
 /**
@@ -38,11 +38,11 @@ export function pythonRegex(pattern: string, extraFlags = ""): RegExp {
       if (n === undefined) throw new Error(`trailing backslash in pattern ${JSON.stringify(pattern)}`);
       if (n === "w") out += inClass ? PY_WORD : `[${PY_WORD}]`;
       else if (n === "s") out += inClass ? PY_SPACE : `[${PY_SPACE}]`;
-      else if (n === "d") out += "\\p{Nd}";
-      else if (n === "b") out += inClass ? "\\x08" : PY_BOUNDARY;
+      else if (n === "d") out += String.raw`\p{Nd}`;
+      else if (n === "b") out += inClass ? String.raw`\x08` : PY_BOUNDARY;
       else if (n === "W" || n === "S" || n === "D" || n === "B") {
         if (inClass || n === "B") throw new Error(`unsupported \\${n} in pattern ${JSON.stringify(pattern)}`);
-        out += n === "W" ? `[^${PY_WORD}]` : n === "S" ? `[^${PY_SPACE}]` : "\\P{Nd}";
+        out += n === "W" ? `[^${PY_WORD}]` : n === "S" ? `[^${PY_SPACE}]` : String.raw`\P{Nd}`;
       } else out += "\\" + n;
     } else if (inClass) {
       if (c === "]") inClass = false;
@@ -52,11 +52,11 @@ export function pythonRegex(pattern: string, extraFlags = ""): RegExp {
       out += c;
       if (src[i + 1] === "^") out += src[++i];
       if (src[i + 1] === "]") {
-        out += "\\]";
+        out += String.raw`\]`;
         i++;
       }
-    } else if (c === ".") out += dotAll ? "[\\s\\S]" : "[^\\n]";
-    else if (c === "$") out += "(?=\\n?$)";
+    } else if (c === ".") out += dotAll ? String.raw`[\s\S]` : String.raw`[^\n]`;
+    else if (c === "$") out += String.raw`(?=\n?$)`;
     else out += c;
   }
   flags.add("u");

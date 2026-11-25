@@ -15,27 +15,27 @@ export function fnmatchRegex(pat: string): RegExp {
   for (let i = 0; i < pat.length; i++) {
     const c = pat[i]!;
     if (c === "*") {
-      out += "[\\s\\S]*";
+      out += String.raw`[\s\S]*`;
       while (pat[i + 1] === "*") i++;
     } else if (c === "?") {
-      out += "[\\s\\S]";
+      out += String.raw`[\s\S]`;
     } else if (c === "[") {
       let j = i + 1;
       if (pat[j] === "!") j++;
       if (pat[j] === "]") j++;
       while (j < pat.length && pat[j] !== "]") j++;
       if (j >= pat.length) {
-        out += "\\[";
+        out += String.raw`\[`;
       } else {
         // Escape every backslash and bracket in the body, so a leading or inner `]` stays a set member.
-        let stuff = pat.slice(i + 1, j).replace(/[\\[\]]/g, "\\$&");
+        let stuff = pat.slice(i + 1, j).replace(/[\\[\]]/g, String.raw`\$&`);
         if (stuff.startsWith("!")) stuff = "^" + stuff.slice(1);
         else if (stuff.startsWith("^")) stuff = "\\" + stuff;
         out += `[${stuff}]`;
         i = j;
       }
     } else {
-      out += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+      out += c.replace(/[.*+?^${}()|[\]\\/]/g, String.raw`\$&`);
     }
   }
   return new RegExp(`^(?:${out})$`, "u");

@@ -658,7 +658,7 @@ describe("safeNext", () => {
     ["runs", "/"],
     ["https://evil.example/", "/"],
     ["//evil.example/", "/"],
-    ["/\\evil.example/", "/"],
+    [String.raw`/\evil.example/`, "/"],
     ["/\t/evil.example/", "/"],
     ["/auth/signout", "/"],
     ["/auth/signin?next=//evil.example", "/"],
@@ -666,7 +666,7 @@ describe("safeNext", () => {
     ["/..//evil.com", "/"],
     ["/a/..//evil.com", "/"],
     ["/%2e%2e//evil.com", "/"],
-    ["/./\\evil.com", "/"],
+    [String.raw`/./\evil.com`, "/"],
   ])("%s -> %s", (next, expected) => {
     expect(safeNext(next, origin)).toBe(expected);
   });
