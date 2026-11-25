@@ -521,7 +521,7 @@ if (isMain()) {
   main(process.argv.slice(2)).then(
     // Steps still running would keep the process alive, so a restart exits now; they run again after it.
     (code) => (code === RESTART_EXIT_CODE ? process.exit(code) : void (process.exitCode = code)),
-    (error) => {
+    (error: unknown) => {
       getLogger("factory").exception("factory failed", error);
       process.exitCode = 1;
     },

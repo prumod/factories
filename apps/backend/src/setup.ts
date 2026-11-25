@@ -658,8 +658,8 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
         });
         h.out(`Open http://127.0.0.1:${(s.address() as AddressInfo).port}/ in your browser and click "Create GitHub App".\n`);
       },
-      (error: Error) => {
-        h.err(`setup: cannot serve the local page: ${error.message}\n`);
+      (error: unknown) => {
+        h.err(`setup: cannot serve the local page: ${(error as Error).message}\n`);
         done(1);
       },
     );
@@ -786,7 +786,7 @@ function isMain(): boolean {
 if (isMain()) {
   main(process.argv.slice(2)).then(
     (code) => void (process.exitCode = code),
-    (error) => {
+    (error: unknown) => {
       process.stderr.write(`setup failed: ${(error as Error).message}\n`);
       process.exitCode = 1;
     },

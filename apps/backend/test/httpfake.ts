@@ -36,7 +36,7 @@ export class HttpFake {
           res.writeHead(599).end(`no route for ${req.method} ${u.pathname}`);
           return;
         }
-        Promise.resolve(r[2](seen, res)).catch((error) => res.writeHead(598).end(String(error)));
+        Promise.resolve(r[2](seen, res)).catch((error: unknown) => res.writeHead(598).end(String(error)));
       });
     });
     await new Promise<void>((r) => this.server.listen(0, "127.0.0.1", r));

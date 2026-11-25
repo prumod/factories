@@ -218,7 +218,7 @@ export class Engine<C extends Ctx = Ctx> {
   startStep(stepId: string): void {
     const p = this.ctx
       .execute(this.ctx, stepId)
-      .catch((error) => log.exception(`step ${stepId} failed outside its handler`, error))
+      .catch((error: unknown) => log.exception(`step ${stepId} failed outside its handler`, error))
       .finally(() => this.inflight.delete(p));
     this.inflight.add(p);
   }

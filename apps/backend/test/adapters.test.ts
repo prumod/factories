@@ -320,7 +320,7 @@ describe("gaps: GitHub client", () => {
 
   test("an unexpected status raises with the status and the first 300 characters of the body", async () => {
     const { gh } = client([new Response("n".repeat(400), { status: 404 })]);
-    const err = await gh.json("GET", "/x").catch((error) => error);
+    const err = (await gh.json("GET", "/x").catch((error: unknown) => error)) as Error;
     expect(err).toBeInstanceOf(GitHubError);
     expect(err.message).toBe(`GET /x: HTTP 404: ${"n".repeat(300)}`);
   });
@@ -350,7 +350,7 @@ describe("gaps: GitHub client", () => {
   test("a transport error is retried with 1, 2, 4 second waits, then raised without the message or the token", async () => {
     const boom = () => Object.assign(new TypeError("fetch failed: tok-SECRET-123"), { name: "TypeError" });
     const { gh, calls, sleeps } = client([boom(), boom(), boom(), boom()]);
-    const err = await gh.json("GET", "/x").catch((error) => error);
+    const err = (await gh.json("GET", "/x").catch((error: unknown) => error)) as Error;
     expect(err).toBeInstanceOf(GitHubError);
     expect(err.message).toBe("GET /x: TypeError");
     expect(err.message).not.toContain("SECRET");
@@ -437,7 +437,7 @@ describe("gaps: notifier", () => {
 
   test("a connection failure raises without the webhook URL", async () => {
     const url = "http://127.0.0.1:1/services/T0/B0/SECRETPART";
-    const err = await new SlackNotifier(url).notify("E", "r", "o/r#1", "u", "m").catch((error) => error);
+    const err = (await new SlackNotifier(url).notify("E", "r", "o/r#1", "u", "m").catch((error: unknown) => error)) as Error;
     expect(err).toBeInstanceOf(Error);
     expect(err.message).toMatch(/^Slack webhook request failed: /);
     expect(err.message).not.toContain("SECRETPART");
