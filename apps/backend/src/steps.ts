@@ -131,7 +131,7 @@ async function freshBase(ws: Workspace): Promise<string> {
 
 export const COMMIT_AND_BUNDLE =
   "cd /workspace/repo && git add -A && " +
-  '(git diff --cached --quiet || git commit -q -m "$STEP_COMMIT_MESSAGE") && ' +
+  '(git diff --cached --quiet || git commit --no-verify -q -m "$STEP_COMMIT_MESSAGE") && ' +
   'if [ "$(git rev-parse HEAD)" = "$STEP_START_SHA" ]; then echo NO_CHANGES; else ' +
   'git bundle create /workspace/.factory/out.bundle "$STEP_START_SHA..HEAD" && echo BUNDLED; fi';
 
