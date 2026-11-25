@@ -243,8 +243,8 @@ export function fakeChatAgent(allViews: RunViews, agentId: string, scopes: RunTh
             emit({ type: EventType.RUN_FINISHED, threadId: input.threadId, runId: input.runId, ...(pending.length ? { outcome: { type: "success", pendingToolCallIds: pending } } : {}) });
             out.complete();
           })
-          .catch((e: unknown) => {
-            emit({ type: EventType.RUN_ERROR, message: e instanceof Error ? e.message : String(e) });
+          .catch((error: unknown) => {
+            emit({ type: EventType.RUN_ERROR, message: error instanceof Error ? error.message : String(error) });
             out.complete();
           })
           .finally(() => {

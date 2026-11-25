@@ -103,11 +103,11 @@ export async function branchCommit(gh: GitHubApi, source: DefinitionSource): Pro
   let sha: string;
   try {
     sha = (await gh.json("GET", `/repos/${repo}/git/ref/heads/${branch}`))?.object?.sha;
-  } catch (e) {
-    if (e instanceof GitHubError && e.status === 404) {
+  } catch (error) {
+    if (error instanceof GitHubError && error.status === 404) {
       throw new DefinitionsError(`definitions repo ${repo}: branch ${branch} not found, or the GitHub App is not installed on ${repo} (install it with Contents: read access)`);
     }
-    throw e;
+    throw error;
   }
   if (!isSha(sha)) throw new DefinitionsError(`definitions repo ${repo}: GitHub returned no commit for branch ${branch}`);
   return sha;
@@ -152,9 +152,9 @@ export async function downloadCommit(gh: GitHubApi, source: DefinitionSource, sh
     writeFileSync(join(partial, ".fetched"), sha);
     rmSync(dir, { recursive: true, force: true });
     renameSync(partial, dir);
-  } catch (e) {
+  } catch (error) {
     rmSync(partial, { recursive: true, force: true });
-    throw e;
+    throw error;
   }
   return { dir, repo, path: source.path, sha };
 }
@@ -207,12 +207,12 @@ export async function watchDefinitions(gh: GitHubApi, source: DefinitionSource, 
       recordCurrent(source, fetched.sha);
       try {
         pruneFetched(source, [fetched.sha, runningSha]);
-      } catch (e) {
-        log.warning(`could not prune old definitions folders: ${errorMessage(e)}`);
+      } catch (error) {
+        log.warning(`could not prune old definitions folders: ${errorMessage(error)}`);
       }
       return true;
-    } catch (e) {
-      log.warning(`definitions poll of ${source.repo}@${source.branch} failed, still running commit ${runningSha}; retrying on the next poll: ${errorMessage(e)}`);
+    } catch (error) {
+      log.warning(`definitions poll of ${source.repo}@${source.branch} failed, still running commit ${runningSha}; retrying on the next poll: ${errorMessage(error)}`);
     }
   }
 }
@@ -234,7 +234,7 @@ function whyRejected(from: FetchedDefinitions, build: (from: FetchedDefinitions)
     if (problems !== null) return problems;
     build(from);
     return null;
-  } catch (e) {
-    return errorMessage(e);
+  } catch (error) {
+    return errorMessage(error);
   }
 }

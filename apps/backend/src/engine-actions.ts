@@ -146,9 +146,9 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
   async function moveForOperator(run: Run, action: string, state: string, reason: string, attempt: number | null, fields: RunFields = {}): Promise<Run> {
     try {
       await host.move(run, state, reason, attempt, fields);
-    } catch (e) {
-      if (e instanceof RunChangedError) throw changedWhileActing(action, run);
-      throw e;
+    } catch (error) {
+      if (error instanceof RunChangedError) throw changedWhileActing(action, run);
+      throw error;
     }
     return loadRun(run.id);
   }
@@ -162,8 +162,8 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     try {
       await host.comment(run, key, ctx.cfg.emit(event, run, data));
       return true;
-    } catch (e) {
-      log.warning(`could not post ${key} on ${run.issue_ref}: ${errText(e)}`);
+    } catch (error) {
+      log.warning(`could not post ${key} on ${run.issue_ref}: ${errText(error)}`);
       return false;
     }
   }
@@ -209,10 +209,10 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       let moved: boolean;
       try {
         moved = await ctx.pushBroker.revert(run, { step, states, move, beforePush: () => host.killCurrentSandbox(run) });
-      } catch (e) {
-        if (e instanceof PolicyError) throw new RunActionError("invalid", e.message);
-        if (e instanceof GitError) throw new RunActionError("revert_failed", `could not reset the branch on GitHub: ${e.message}`);
-        throw e;
+      } catch (error) {
+        if (error instanceof PolicyError) throw new RunActionError("invalid", error.message);
+        if (error instanceof GitError) throw new RunActionError("revert_failed", `could not reset the branch on GitHub: ${error.message}`);
+        throw error;
       }
       if (!moved) throw changedWhileActing(action, run);
       await host.announce(run, move.state, move.reason);
@@ -343,9 +343,9 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       }
       try {
         await host.move(fresh, "TRIAGE", "restarted by operator");
-      } catch (e) {
+      } catch (error) {
         // The scheduler may pick up the fresh RECEIVED run on its own tick first. The run has then left RECEIVED, which is what the restart wants.
-        if (!(e instanceof RunChangedError)) throw e;
+        if (!(error instanceof RunChangedError)) throw error;
       }
       return { run: await loadRun(fresh.id) };
     },

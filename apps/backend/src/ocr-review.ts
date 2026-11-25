@@ -469,8 +469,8 @@ export async function runOcrReview(
     if (ocrRes.exitCode === 0 && ocrRes.stdout.trim()) {
       try {
         groups = parseOcrRuleGroups(ocrRes.stdout, reviewFiles);
-      } catch (e) {
-        log.warning(`ocr-review: could not parse ocr output (${(e as Error).message}); falling back to default group`);
+      } catch (error) {
+        log.warning(`ocr-review: could not parse ocr output (${(error as Error).message}); falling back to default group`);
         groups = [{ source: "system", pattern: "default", rule: "", files: reviewFiles }];
       }
     } else {
@@ -515,7 +515,7 @@ export async function runOcrReview(
             totalTokens: parsed.totalTokens,
             error: parsed.error,
           };
-        } catch (e) {
+        } catch (error) {
           results[idx] = {
             index: idx + 1,
             label: batch.label,
@@ -526,7 +526,7 @@ export async function runOcrReview(
             checks: [],
             durationS: Number(((Date.now() - batchStart) / 1000).toFixed(1)),
             totalTokens: null,
-            error: e instanceof Error ? e.message : String(e),
+            error: error instanceof Error ? error.message : String(error),
           };
         }
       }

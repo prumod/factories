@@ -47,8 +47,8 @@ function createApp(db: Pick<Db, "one">, ready: Ready): Hono {
   app.get("/healthz", async (c) => {
     try {
       await db.one("SELECT 1 AS ok");
-    } catch (e) {
-      return send(c, 503, { ok: false, error: e instanceof Error ? e.name : "Error" });
+    } catch (error) {
+      return send(c, 503, { ok: false, error: error instanceof Error ? error.name : "Error" });
     }
     return send(c, ready.isSet() ? 200 : 503, { ok: ready.isSet() });
   });

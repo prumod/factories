@@ -26,9 +26,9 @@ export class SlackNotifier implements Notifier {
       });
       status = r.status;
       await r.body?.cancel();
-    } catch (e) {
+    } catch (error) {
       // The webhook URL is a secret: report the error type only, never its message or cause.
-      throw new Error(`Slack webhook request failed: ${e instanceof Error ? e.name : "Error"}`);
+      throw new Error(`Slack webhook request failed: ${error instanceof Error ? error.name : "Error"}`);
     }
     if (status >= 300) throw new Error(`Slack webhook returned HTTP ${status}`);
   }
@@ -49,8 +49,8 @@ export class CompositeNotifier implements Notifier {
     for (const n of this.notifiers) {
       try {
         await n.notify(event, runId, ref, url, message);
-      } catch (e) {
-        errors.push(e);
+      } catch (error) {
+        errors.push(error);
       }
     }
     if (errors.length > 0 && errors.length === this.notifiers.length) {

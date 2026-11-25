@@ -102,16 +102,16 @@ export class Checker {
     let text: string;
     try {
       text = readFileSync(path, "utf-8");
-    } catch (e) {
-      this.err(path, `cannot read: ${(e as Error).message}`);
+    } catch (error) {
+      this.err(path, `cannot read: ${(error as Error).message}`);
       return null;
     }
     let doc: unknown;
     try {
       doc = loadYaml(text);
-    } catch (e) {
-      if (!(e instanceof YAMLParseError)) throw e;
-      this.err(path, `not valid YAML: ${e.message}`);
+    } catch (error) {
+      if (!(error instanceof YAMLParseError)) throw error;
+      this.err(path, `not valid YAML: ${error.message}`);
       return null;
     }
     if (doc === null || doc === undefined) this.err(path, "empty document");
@@ -129,9 +129,9 @@ export class Checker {
     let front: unknown;
     try {
       front = loadYaml(m[1]!);
-    } catch (e) {
-      if (!(e instanceof YAMLParseError)) throw e;
-      this.err(path, `front matter is not valid YAML: ${e.message}`);
+    } catch (error) {
+      if (!(error instanceof YAMLParseError)) throw error;
+      this.err(path, `front matter is not valid YAML: ${error.message}`);
       return [null, null];
     }
     if (!m[2]!.trim()) this.err(path, "body is empty");
@@ -144,8 +144,8 @@ export class Checker {
     if (validate === undefined) {
       try {
         validate = newAjv().compile(this.schema(schemaName));
-      } catch (e) {
-        this.err(path, `cannot load schema ${schemaName}: ${(e as Error).message}`);
+      } catch (error) {
+        this.err(path, `cannot load schema ${schemaName}: ${(error as Error).message}`);
         return false;
       }
       this.validators.set(schemaName, validate);
@@ -173,8 +173,8 @@ export class Checker {
         const schema = JSON.parse(readFileSync(path, "utf-8")) as Dict;
         if (!ajv.validateSchema(schema)) throw new Error(ajv.errorsText(ajv.errors));
         this.out(`ok schemas/${basename(path)} (JSON Schema 2020-12)`);
-      } catch (e) {
-        this.errors.push(`schemas/${basename(path)}: not a valid JSON Schema: ${(e as Error).message}`);
+      } catch (error) {
+        this.errors.push(`schemas/${basename(path)}: not a valid JSON Schema: ${(error as Error).message}`);
       }
     }
   }

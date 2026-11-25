@@ -168,9 +168,9 @@ export class AgentSandbox {
     try {
       await this.ctx.db.updateStep(this.step.id, { sandbox_id: this.sid });
       await ensureCurrent(this.ctx, this.step);
-    } catch (e) {
+    } catch (error) {
       await this.exit();
-      throw e;
+      throw error;
     }
   }
 
@@ -334,8 +334,8 @@ export class AgentSandbox {
     let result: unknown;
     try {
       result = JSON.parse(raw.toString("utf-8"));
-    } catch (e) {
-      throw new StepFailure(`${skill}: result file is not JSON: ${(e as Error).message}`);
+    } catch (error) {
+      throw new StepFailure(`${skill}: result file is not JSON: ${(error as Error).message}`);
     }
     const validate = validator(this.ctx.cfg.schemaPath(`${skill}.result.schema.json`));
     if (!validate(result)) {

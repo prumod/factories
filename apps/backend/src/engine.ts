@@ -152,8 +152,8 @@ export class Engine<C extends Ctx = Ctx> {
         await this.ctx.sandboxes.delete(sb.id);
         log.info(`deleted leftover sandbox ${sb.id}`);
       }
-    } catch (e) {
-      log.warning(`could not list leftover sandboxes: ${errText(e)}`);
+    } catch (error) {
+      log.warning(`could not list leftover sandboxes: ${errText(error)}`);
     }
   }
 
@@ -171,8 +171,8 @@ export class Engine<C extends Ctx = Ctx> {
     let sandboxes: Array<SandboxInfo>;
     try {
       sandboxes = await this.ownSandboxes();
-    } catch (e) {
-      log.warning(`could not list sandboxes to sweep: ${errText(e)}`);
+    } catch (error) {
+      log.warning(`could not list sandboxes to sweep: ${errText(error)}`);
       return;
     }
     for (const sb of sandboxes) {
@@ -186,8 +186,8 @@ export class Engine<C extends Ctx = Ctx> {
         if (step && ["running", "pending"].includes(step.status) && (step.sandbox_id === null || step.sandbox_id === sb.id)) {
           await this.db.interruptStep(step.id, "orphaned sandbox reaped");
         }
-      } catch (e) {
-        log.warning(`could not sweep sandbox ${sb.id}: ${errText(e)}`);
+      } catch (error) {
+        log.warning(`could not sweep sandbox ${sb.id}: ${errText(error)}`);
       }
     }
   }
@@ -214,7 +214,7 @@ export class Engine<C extends Ctx = Ctx> {
   startStep(stepId: string): void {
     const p = this.ctx
       .execute(this.ctx, stepId)
-      .catch((e) => log.exception(`step ${stepId} failed outside its handler`, e))
+      .catch((error) => log.exception(`step ${stepId} failed outside its handler`, error))
       .finally(() => this.inflight.delete(p));
     this.inflight.add(p);
   }
@@ -223,8 +223,8 @@ export class Engine<C extends Ctx = Ctx> {
     while (!signal?.aborted) {
       try {
         await this.tick();
-      } catch (e) {
-        log.exception("scheduler tick failed", e);
+      } catch (error) {
+        log.exception("scheduler tick failed", error);
       }
       try {
         await sleep(TICK_INTERVAL_MS, undefined, { signal });
@@ -250,8 +250,8 @@ export class Engine<C extends Ctx = Ctx> {
       if (!pending) continue;
       try {
         if (await this.ctx.pushBroker.recover(run, () => this.killCurrentSandbox(run))) await this.announce(run, pending.move.state, pending.move.reason);
-      } catch (e) {
-        log.exception(`finishing the revert of run ${run.id} failed; the run stays paused and the next tick retries`, e);
+      } catch (error) {
+        log.exception(`finishing the revert of run ${run.id} failed; the run stays paused and the next tick retries`, error);
       }
     }
     if (Date.now() / 1000 - this.lastSandboxSweep >= SANDBOX_SWEEP_INTERVAL_S) {
@@ -261,9 +261,9 @@ export class Engine<C extends Ctx = Ctx> {
     for (const run of await this.db.openRuns(this.ctx.cfg.name)) {
       try {
         await this.advance(run);
-      } catch (e) {
-        if (e instanceof RunChangedError) log.info(e.message);
-        else log.exception(`advancing run ${run.id} failed`, e);
+      } catch (error) {
+        if (error instanceof RunChangedError) log.info(error.message);
+        else log.exception(`advancing run ${run.id} failed`, error);
       }
     }
   }
@@ -289,9 +289,9 @@ export class Engine<C extends Ctx = Ctx> {
           }
         }
         if (WAIT_STATES.includes(run.state)) await this.checkWaiting(run);
-      } catch (e) {
-        if (!(e instanceof RunChangedError)) throw e;
-        log.info(e.message); // an operator action moved the run meanwhile; the next tick reads it again
+      } catch (error) {
+        if (!(error instanceof RunChangedError)) throw error;
+        log.info(error.message); // an operator action moved the run meanwhile; the next tick reads it again
       }
     }
   }
@@ -423,8 +423,8 @@ export class Engine<C extends Ctx = Ctx> {
   async repairThreads(): Promise<void> {
     try {
       for (const runId of await this.db.runsWithoutThread(this.ctx.cfg.name, ATTENTION_STATES)) await this.openThread(runId);
-    } catch (e) {
-      log.warning(`could not look for runs without a thread: ${errText(e)}`);
+    } catch (error) {
+      log.warning(`could not look for runs without a thread: ${errText(error)}`);
     }
   }
 
@@ -435,8 +435,8 @@ export class Engine<C extends Ctx = Ctx> {
   private async openThread(runId: string): Promise<void> {
     try {
       await this.db.getOrCreateRunThread(this.ctx.cfg.name, runId, randomUUID());
-    } catch (e) {
-      log.warning(`could not create the thread of run ${runId}: ${errText(e)}`);
+    } catch (error) {
+      log.warning(`could not create the thread of run ${runId}: ${errText(error)}`);
     }
     await this.syncThreadState(runId);
   }
@@ -450,8 +450,8 @@ export class Engine<C extends Ctx = Ctx> {
       const [states, steps] = await Promise.all([this.db.states(runId), this.db.stepsForRun(runId)]);
       const prompt = formatThreadPrompt(runPrompt(run, states, steps, (text) => this.ctx.redactor.text(text)));
       await sync.onStateChange(run, run.state, prompt);
-    } catch (e) {
-      log.warning(`could not sync thread state for run ${runId}: ${errText(e)}`);
+    } catch (error) {
+      log.warning(`could not sync thread state for run ${runId}: ${errText(error)}`);
     }
   }
 
@@ -459,8 +459,8 @@ export class Engine<C extends Ctx = Ctx> {
     if (!this.ctx.threadSync) return;
     try {
       await this.ctx.threadSync.onOperatorAction(run, action, text);
-    } catch (e) {
-      log.warning(`could not sync operator action ${action} for run ${run.id}: ${errText(e)}`);
+    } catch (error) {
+      log.warning(`could not sync operator action ${action} for run ${run.id}: ${errText(error)}`);
     }
   }
 
@@ -671,9 +671,9 @@ export class Engine<C extends Ctx = Ctx> {
     try {
       await this.ctx.notifier.notify(event, run.id, run.issue_ref, run.ticket.url, message);
       await this.db.recordEffect(k, run.id, "notification", { event, message, at: now().toISOString() });
-    } catch (e) {
+    } catch (error) {
       // A failed notice must not block the run.
-      log.warning(`notification ${event} for ${run.id} failed: ${errText(e)}`);
+      log.warning(`notification ${event} for ${run.id} failed: ${errText(error)}`);
     }
   }
 

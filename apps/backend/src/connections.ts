@@ -13,8 +13,8 @@ import { getLogger } from "./log.js";
 async function lookUpAccountName(app: GitHubApp, installationId: number): Promise<string | null> {
   try {
     return await app.accountName(installationId);
-  } catch (e) {
-    getLogger("factory").warning(`could not look up the account of installation ${installationId}: ${errorMessage(e)}`);
+  } catch (error) {
+    getLogger("factory").warning(`could not look up the account of installation ${installationId}: ${errorMessage(error)}`);
     return null;
   }
 }

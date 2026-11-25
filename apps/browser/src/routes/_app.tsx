@@ -12,9 +12,9 @@ export const Route = createFileRoute("/_app")({
         context.queryClient.ensureQueryData({ queryKey: ["factories"], queryFn: api.factories }),
       ]);
       return { user };
-    } catch (e) {
-      if (e instanceof SignedOut) signIn(location.href);
-      throw e;
+    } catch (error) {
+      if (error instanceof SignedOut) signIn(location.href);
+      throw error;
     }
   },
   component: AppLayout,

@@ -170,8 +170,8 @@ export function compile(path: string): (...args: Array<any>) => unknown {
       logLevel: "silent",
     });
     code = out.outputFiles[0]!.text;
-  } catch (e) {
-    throw new Error(`${path}: ${buildError(e)}`);
+  } catch (error) {
+    throw new Error(`${path}: ${buildError(error)}`);
   }
   const module = { exports: {} as Record<string, unknown> };
   const require = (id: string): unknown => {
@@ -180,8 +180,8 @@ export function compile(path: string): (...args: Array<any>) => unknown {
   };
   try {
     new Function("require", "module", "exports", code)(require, module, module.exports);
-  } catch (e) {
-    throw new Error(`${path}: ${e instanceof Error ? e.message : String(e)}`);
+  } catch (error) {
+    throw new Error(`${path}: ${error instanceof Error ? error.message : String(error)}`);
   }
   const fn = module.exports.default;
   if (typeof fn !== "function") throw new Error(`${path}: has no default export function`);
@@ -218,8 +218,8 @@ export function loadHandlers(root: string): Handlers {
       let register: Register;
       try {
         register = compile(path) as unknown as Register;
-      } catch (e) {
-        errors.push((e as Error).message.replace(`${path}: `, `${rel}: `));
+      } catch (error) {
+        errors.push((error as Error).message.replace(`${path}: `, `${rel}: `));
         continue;
       }
       const before = errors.length;
@@ -234,8 +234,8 @@ export function loadHandlers(root: string): Handlers {
       };
       try {
         register(on);
-      } catch (e) {
-        errors.push(`${rel}: ${e instanceof Error ? e.message : String(e)}`);
+      } catch (error) {
+        errors.push(`${rel}: ${error instanceof Error ? error.message : String(error)}`);
       }
       if (errors.length === before) files.push(rel);
     }

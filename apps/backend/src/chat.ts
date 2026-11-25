@@ -249,7 +249,7 @@ export class FactoryChatAgent extends ClaudeAgentAdapter {
   override abortRun(): void {
     // Private in the adapter, and shared by every clone (its clone()): the thread's running query.
     const query = (this as unknown as { activeQueries: Map<string, Pick<Query, "interrupt">> }).activeQueries.get(this.threadId);
-    query?.interrupt().catch((e: unknown) => log.warning(`chat: could not interrupt thread ${this.threadId}: ${this.redactor.text(e instanceof Error ? e.message : String(e))}`));
+    query?.interrupt().catch((error: unknown) => log.warning(`chat: could not interrupt thread ${this.threadId}: ${this.redactor.text(error instanceof Error ? error.message : String(error))}`));
   }
 
   override run(input: RunAgentInput): Observable<BaseEvent> {

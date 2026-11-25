@@ -295,8 +295,8 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
         let response: RunActionResponse;
         try {
           response = await runAction(runId!, action, body, runThread ?? undefined);
-        } catch (e) {
-          return { failed: e instanceof SignedOut ? "Your session ended. Reload the page to sign in again." : `The request failed: ${e instanceof Error ? e.message : String(e)}` };
+        } catch (error_) {
+          return { failed: error_ instanceof SignedOut ? "Your session ended. Reload the page to sign in again." : `The request failed: ${error_ instanceof Error ? error_.message : String(error_)}` };
         } finally {
           // Done or refused, the factory has the action's outcome: the copies of the run are read again.
           void invalidateAfterRunAction(queryClient, runId!, runThread ?? undefined);

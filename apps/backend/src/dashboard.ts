@@ -286,9 +286,9 @@ function agentSteps(definition: DashboardFactory["definition"], agent: Agent): A
   return Object.keys(STATE_AGENT).filter((state) => {
     try {
       return definition.agentForState(state) === agent;
-    } catch (e) {
-      if (e instanceof NoAgentError) return false;
-      throw e;
+    } catch (error) {
+      if (error instanceof NoAgentError) return false;
+      throw error;
     }
   });
 }
@@ -357,9 +357,9 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     try {
       const { run, recorded } = await action();
       return c.json({ run: summary(run, disclosure(run.factory).redact), ...(recorded === undefined ? {} : { recorded }) } satisfies RunActionResult);
-    } catch (e) {
-      if (e instanceof RunActionError) return c.json({ error: e.message }, ACTION_REFUSAL[e.kind]);
-      throw e;
+    } catch (error) {
+      if (error instanceof RunActionError) return c.json({ error: error.message }, ACTION_REFUSAL[error.kind]);
+      throw error;
     }
   }
 
@@ -433,8 +433,8 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     try {
       userToken = await exchangeCode(settings, code);
       user = await githubUser(settings, userToken);
-    } catch (e) {
-      log.warning(`sign-in: GitHub refused: ${e instanceof Error ? e.message : "error"}`);
+    } catch (error) {
+      log.warning(`sign-in: GitHub refused: ${error instanceof Error ? error.message : "error"}`);
       return c.text("sign-in failed: GitHub did not confirm who you are. Start again from the dashboard.", 502);
     }
     const isOwner = sameLogin(user.login, settings.allowedLogin);
@@ -494,8 +494,8 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     let accessible: Array<number>;
     try {
       accessible = await userInstallations(settings, userToken);
-    } catch (e) {
-      log.warning(`connect: GitHub could not list ${login}'s installations: ${e instanceof Error ? e.message : "error"}`);
+    } catch (error) {
+      log.warning(`connect: GitHub could not list ${login}'s installations: ${error instanceof Error ? error.message : "error"}`);
       await connector.discard(draft);
       return "error";
     }
@@ -515,8 +515,8 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     }
     try {
       await connector.completeAll(draft, accessible);
-    } catch (e) {
-      log.warning(`connect: could not store ${login}'s installations: ${e instanceof Error ? e.message : "error"}`);
+    } catch (error) {
+      log.warning(`connect: could not store ${login}'s installations: ${error instanceof Error ? error.message : "error"}`);
       await connector.discard(draft);
       return "error";
     }
@@ -531,8 +531,8 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     if (!connector) return c.json({ error: "connecting GitHub is not available" }, 404);
     try {
       return c.json({ url: await connector.start(auth.session.login) } satisfies ConnectStarted, 201);
-    } catch (e) {
-      log.warning(`connect: could not start: ${e instanceof Error ? e.message : "error"}`);
+    } catch (error) {
+      log.warning(`connect: could not start: ${error instanceof Error ? error.message : "error"}`);
       return c.json({ error: "GitHub could not be reached to start connecting. Try again." }, 502);
     }
   });
@@ -556,9 +556,9 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     if (!registry) return c.json({ error: "the registry is not available" }, 404);
     try {
       return c.json(await registry.repositories() satisfies RepositoryList);
-    } catch (e) {
-      if (e instanceof ListingError) return c.json({ error: e.message }, 502);
-      throw e;
+    } catch (error) {
+      if (error instanceof ListingError) return c.json({ error: error.message }, 502);
+      throw error;
     }
   });
 
@@ -573,9 +573,9 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       if (outcome.kind === "not_visible") return c.json({ error: `no connected GitHub account lets the factory see ${repo}` }, 404);
       if (outcome.kind === "already_registered") return c.json({ error: `${repo} is already registered` }, 409);
       return c.json({ repo: outcome.repo }, 201);
-    } catch (e) {
-      if (e instanceof ListingError) return c.json({ error: e.message }, 502);
-      throw e;
+    } catch (error) {
+      if (error instanceof ListingError) return c.json({ error: error.message }, 502);
+      throw error;
     }
   });
 

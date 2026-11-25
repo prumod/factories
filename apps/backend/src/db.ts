@@ -705,9 +705,9 @@ export class PgDb implements Db {
       const result = await work(c);
       await c.query("COMMIT");
       return result;
-    } catch (e) {
+    } catch (error) {
       await c.query("ROLLBACK").catch(() => undefined);
-      throw e;
+      throw error;
     } finally {
       c.release();
     }
@@ -998,9 +998,9 @@ export class PgDb implements Db {
         }
       }
       await c.query("COMMIT");
-    } catch (e) {
+    } catch (error) {
       await c.query("ROLLBACK").catch(() => undefined);
-      throw e;
+      throw error;
     } finally {
       c.release();
     }
@@ -1046,9 +1046,9 @@ export class PgDb implements Db {
       }
       await c.query("COMMIT");
       return current.rowCount === 1;
-    } catch (e) {
+    } catch (error) {
       await c.query("ROLLBACK").catch(() => undefined);
-      throw e;
+      throw error;
     } finally {
       c.release();
     }
@@ -1085,9 +1085,9 @@ export class PgDb implements Db {
       }
       await c.query("COMMIT");
       return row !== undefined;
-    } catch (e) {
+    } catch (error) {
       await c.query("ROLLBACK").catch(() => undefined);
-      throw e;
+      throw error;
     } finally {
       c.release();
     }
@@ -1118,9 +1118,9 @@ export class PgDb implements Db {
         );
       }
       await c.query("COMMIT");
-    } catch (e) {
+    } catch (error) {
       await c.query("ROLLBACK").catch(() => undefined);
-      throw e;
+      throw error;
     } finally {
       c.release();
     }

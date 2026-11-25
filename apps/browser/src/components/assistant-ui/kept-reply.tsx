@@ -23,7 +23,7 @@ export function KeptReply() {
     let current = true;
     history.keepReply(message.parentId, message).then(
       () => current && setFailure(null),
-      (e: unknown) => current && setFailure(e instanceof Error ? e.message : String(e)),
+      (error: unknown) => current && setFailure(error instanceof Error ? error.message : String(error)),
     );
     return () => {
       current = false;

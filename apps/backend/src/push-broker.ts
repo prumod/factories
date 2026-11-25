@@ -191,9 +191,9 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
         try {
           await req.beforePush();
           await ws.pushRevert(sha, expectedHead);
-        } catch (e) {
+        } catch (error) {
           await db.releaseRevert(run.id, token);
-          throw e;
+          throw error;
         }
         return db.finishRevert(run.id, token, revertEffect(run.id, token, branch, sha));
       });
@@ -209,10 +209,10 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
         await workspace.sync();
         try {
           await workspace.checkTarget(pending.sha);
-        } catch (err) {
+        } catch (error) {
           // The pinned sha is refused or missing after a good fetch: no retry can push it. Drop the claim, so the run can move again.
-          if (err instanceof PolicyError || err instanceof GitError) await db.releaseRevert(run.id, pending.token);
-          throw err;
+          if (error instanceof PolicyError || error instanceof GitError) await db.releaseRevert(run.id, pending.token);
+          throw error;
         }
         // Read after the sync. The push may have landed before a crash: then only the move is left to make.
         const remote = await workspace.remoteBranchSha();

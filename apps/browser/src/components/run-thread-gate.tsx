@@ -58,9 +58,9 @@ export function RunThreadGate({ target }: { target: GateTarget }) {
         submitted.current = false;
         setError(response.error);
       }
-    } catch (e) {
+    } catch (error_) {
       submitted.current = false;
-      setError(e instanceof SignedOut ? "Your session ended. Reload the page to sign in again." : `The request failed: ${e instanceof Error ? e.message : String(e)}`);
+      setError(error_ instanceof SignedOut ? "Your session ended. Reload the page to sign in again." : `The request failed: ${error_ instanceof Error ? error_.message : String(error_)}`);
     } finally {
       setSending(null);
       await invalidateAfterRunAction(queryClient, runId, { factory, threadId });

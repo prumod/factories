@@ -210,8 +210,8 @@ function startingConfigs(svc: Services, noneIsFine: boolean): { cfgs: Array<Conf
   let cfgs: Array<Config>;
   try {
     cfgs = svc.configs();
-  } catch (e) {
-    if (!noneIsFine || !(e instanceof NoDefinitionsError)) throw e;
+  } catch (error) {
+    if (!noneIsFine || !(error instanceof NoDefinitionsError)) throw error;
     cfgs = [];
   }
   return { cfgs, dashboard: deriveStart(svc, cfgs) };
@@ -239,8 +239,8 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     if (registryOn) {
       try {
         pollSeconds = pollSecondsFromEnv(process.env);
-      } catch (e) {
-        log.error(`cannot start: ${errorMessage(e)}. Refusing to start.`);
+      } catch (error) {
+        log.error(`cannot start: ${errorMessage(error)}. Refusing to start.`);
         return 2;
       }
     }
@@ -351,8 +351,8 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
               try {
                 deriveStart(svc, [...live, cfg]);
                 return null;
-              } catch (e) {
-                return errorMessage(e);
+              } catch (error) {
+                return errorMessage(error);
               }
             },
             async start({ cfg, source, sha, gh: repoGh, tokens }: StartingFactory) {
@@ -476,9 +476,9 @@ export async function main(argv: ReadonlyArray<string>, svc: Services = realServ
   let parsed: Command;
   try {
     parsed = parseArgs(argv);
-  } catch (e) {
-    if (!(e instanceof UsageError)) throw e;
-    io.err(`${USAGE}\nfactory: error: ${e.message}\n`);
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    io.err(`${USAGE}\nfactory: error: ${error.message}\n`);
     return 2;
   }
   switch (parsed.cmd) {
@@ -489,9 +489,9 @@ export async function main(argv: ReadonlyArray<string>, svc: Services = realServ
     case "sandbox-exec":
       try {
         return await cmdSandboxExec(svc, parsed.factory, parsed.command, io);
-      } catch (e) {
-        if (!(e instanceof UsageError)) throw e;
-        io.err(`factory: error: ${e.message}\n`);
+      } catch (error) {
+        if (!(error instanceof UsageError)) throw error;
+        io.err(`factory: error: ${error.message}\n`);
         return 2;
       }
   }
@@ -511,8 +511,8 @@ if (isMain()) {
   main(process.argv.slice(2)).then(
     // Steps still running would keep the process alive, so a restart exits now; they run again after it.
     (code) => (code === RESTART_EXIT_CODE ? process.exit(code) : void (process.exitCode = code)),
-    (e) => {
-      getLogger("factory").exception("factory failed", e);
+    (error) => {
+      getLogger("factory").exception("factory failed", error);
       process.exitCode = 1;
     },
   );

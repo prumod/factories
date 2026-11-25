@@ -159,8 +159,8 @@ export class OpenSandbox implements SandboxClient {
         const p = await this.#fetch(ex.base + "/ping", { headers: ex.headers, signal: AbortSignal.timeout(this.#requestTimeoutMs) });
         await p.body?.cancel();
         if (p.status === 200) return;
-      } catch (e) {
-        if (e instanceof SandboxError) throw e;
+      } catch (error) {
+        if (error instanceof SandboxError) throw error;
         // a transport error: execd is not up yet
       }
       await this.#sleep(2000);
@@ -173,8 +173,8 @@ export class OpenSandbox implements SandboxClient {
       const r = await this.#api("DELETE", `/sandboxes/${sid}`);
       await r.body?.cancel();
       if (![200, 202, 204, 404].includes(r.status)) log.warning(`delete sandbox ${sid}: HTTP ${r.status}`);
-    } catch (e) {
-      log.warning(`delete sandbox ${sid}: ${e instanceof Error ? e.name : "Error"}`);
+    } catch (error) {
+      log.warning(`delete sandbox ${sid}: ${error instanceof Error ? error.name : "Error"}`);
     }
   }
 

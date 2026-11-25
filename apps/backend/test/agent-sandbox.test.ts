@@ -47,7 +47,7 @@ describe("Claude result handling", () => {
     w.sb.agent = (call) => writeIn(call.root, "workspace/.factory/result.json", "{nope");
     await expect(doTriage(w.ctx, w.run, stepFor(w))).rejects.toThrow(/^triage: result file is not JSON/);
     w.sb.agent = (call) => writeIn(call.root, "workspace/.factory/result.json", JSON.stringify({ skill: "triage", decision: "maybe", summary: "", extra: 1 }));
-    const err = await doTriage(w.ctx, w.run, stepFor(w, { id: "run-1-s2-t2", try: 2 })).catch((e) => e);
+    const err = await doTriage(w.ctx, w.run, stepFor(w, { id: "run-1-s2-t2", try: 2 })).catch((error) => error);
     expect(err).toBeInstanceOf(StepFailure);
     expect(err.message).toMatch(/^triage: result does not match its schema: /);
     expect(err.message).toContain("(root): must NOT have additional properties");

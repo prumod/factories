@@ -390,10 +390,10 @@ export function disclosureOf(settings: Pick<RunViewSettings, "factories">): (fac
       agentName: (role) => {
         try {
           return factory.definition.agentForRole(role)?.name ?? role;
-        } catch (e) {
+        } catch (error) {
           // The definition has no agent for the role (any more): the step's own record names it.
-          if (e instanceof NoAgentError) return role;
-          throw e;
+          if (error instanceof NoAgentError) return role;
+          throw error;
         }
       },
     };

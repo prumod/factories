@@ -84,8 +84,8 @@ export class GitHub implements GitHubApi {
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
         r = await this.#once(method, path, opts);
-      } catch (e) {
-        if (attempt === 3) throw new GitHubError(`${method} ${path}: ${e instanceof Error ? e.name : "Error"}`);
+      } catch (error) {
+        if (attempt === 3) throw new GitHubError(`${method} ${path}: ${error instanceof Error ? error.name : "Error"}`);
         await this.#sleep(2 ** attempt * 1000);
         continue;
       }

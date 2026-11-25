@@ -68,7 +68,6 @@ export default defineConfig({
     'typescript/require-array-sort-compare': 'off',
     'typescript/unbound-method': 'off',
     'typescript/use-unknown-in-catch-callback-variable': 'off',
-    'unicorn/catch-error-name': 'off',
     'unicorn/consistent-function-scoping': 'off',
     'unicorn/no-abusive-eslint-disable': 'off',
     'unicorn/no-hex-escape': 'off',

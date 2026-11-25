@@ -113,7 +113,7 @@ describe("fetching definitions through the real GitHub client", () => {
 
   test("a 404 on the branch says the repo, the branch and the App installation", async () => {
     github.on("GET", /.*/, (_req, res) => json(res, 404, { message: "Not Found", documentation_url: "https://docs.github.com/rest" }));
-    const err = await fetchDefinitions(client(), source(), null).catch((e) => e);
+    const err = await fetchDefinitions(client(), source(), null).catch((error) => error);
     expect(err).toBeInstanceOf(DefinitionsError);
     expect(err.message).toContain("acme/definitions");
     expect(err.message).toContain("not installed");

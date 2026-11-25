@@ -302,16 +302,16 @@ export async function runChecks(h: Host): Promise<Array<Check>> {
     creds = appCredentialsFromDir(appDir);
     if (!isPrivateKey(creds.privateKey)) throw new Error("private-key.pem is not an RSA private key");
     add("GitHub App files", true, appDir);
-  } catch (e) {
+  } catch (error) {
     creds = null;
-    const missing = (e as NodeJS.ErrnoException).code === "ENOENT";
+    const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
     const key = join(appDir, "private-key.pem");
     // github-app create stores the App but not its installation, which is made by hand afterwards.
     const created = existsSync(join(appDir, "app-id")) && existsSync(key) && !existsSync(join(appDir, "installation-id"));
     add(
       "GitHub App files",
       false,
-      created ? "no installation-id yet" : missing ? `not set up (nothing in ${appDir})` : (e as Error).message,
+      created ? "no installation-id yet" : missing ? `not set up (nothing in ${appDir})` : (error as Error).message,
       created
         ? `install the App on ${repos.join(", ")}, then scripts/setup.sh github-app --key ${key}`
         : "scripts/setup.sh github-app create, or for an existing App scripts/setup.sh github-app --key PATH (the key is generated on the App's settings page, under Private keys)",
@@ -326,8 +326,8 @@ export async function runChecks(h: Host): Promise<Array<Check>> {
       }
       const missing = missingPermissions(v.permissions);
       add("GitHub App permissions", missing.length === 0, missing.length === 0 ? "complete" : `missing ${missing.join(", ")}`, "App settings → Permissions & events, then accept the change on the installation page");
-    } catch (e) {
-      add("GitHub App token works", false, (e as Error).message, "check the key belongs to this App and the ids are right: scripts/setup.sh github-app --key PATH");
+    } catch (error) {
+      add("GitHub App token works", false, (error as Error).message, "check the key belongs to this App and the ids are right: scripts/setup.sh github-app --key PATH");
     }
   }
 
@@ -381,9 +381,9 @@ export async function dashboardChecks(h: Host): Promise<Array<Check>> {
     let detail: string;
     try {
       detail = readFileSync(path, "utf-8").trim() !== "" ? "" : "empty";
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      detail = code === "ENOENT" ? "not set" : `unreadable: ${path} (${code ?? (e as Error).message})`;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      detail = code === "ENOENT" ? "not set" : `unreadable: ${path} (${code ?? (error as Error).message})`;
     }
     add(label, detail === "", detail || path, `scripts/setup.sh github-app create (a new App), or ${how} ${path}`);
   };
@@ -435,10 +435,10 @@ async function discover(h: Host, key: string): Promise<{ appId: string; installa
     try {
       await github(h, await appJwt(String(c.app_id), key), "/app");
       return { appId: String(c.app_id), installationId: c.id };
-    } catch (e) {
+    } catch (error) {
       // GitHub answers 401 when this App is not the key's; any other error is a real failure.
-      const cause = (e as { cause?: { code?: string } }).cause?.code;
-      errors.add(cause ? `${(e as Error).message} (${cause})` : (e as Error).message);
+      const cause = (error as { cause?: { code?: string } }).cause?.code;
+      errors.add(cause ? `${(error as Error).message} (${cause})` : (error as Error).message);
     }
   }
   const real = [...errors].filter((m) => !/: 401\b/.test(m));
@@ -510,9 +510,9 @@ function storeAppFiles(dir: string, files: Readonly<Record<string, string>>): vo
       writeFileSync(tmp, value, { mode: 0o600, flag: "wx" });
       staged.push([tmp, join(dir, name)]);
     }
-  } catch (e) {
+  } catch (error) {
     for (const [tmp] of staged) rmSync(tmp, { force: true });
-    throw e;
+    throw error;
   }
   for (const [tmp, final] of staged) renameSync(tmp, final);
   rmSync(join(dir, "installation-id"), { force: true });
@@ -639,9 +639,9 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
           `<h1>GitHub App created</h1><p>The App's id, key, client id and client secret are stored in <code>${escapeHtml(dir)}</code>.</p>` +
             `<p>Next: <a href="${escapeHtml(install)}">install the App</a> on <code>${escapeHtml(repos)}</code> only, then run <code>${escapeHtml(record)}</code>.</p>`,
         );
-      } catch (e) {
+      } catch (error) {
         // One try: a code cannot be exchanged twice, so a failure ends the command.
-        const message = (e as Error).message;
+        const message = (error as Error).message;
         h.err(`setup: ${message}\n`);
         finish(c, 1);
         return sendPage(c, 502, "GitHub App not created", `<p>${escapeHtml(message)}</p><p>See the terminal, then run the command again.</p>`);
@@ -656,8 +656,8 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
         });
         h.out(`Open http://127.0.0.1:${(s.address() as AddressInfo).port}/ in your browser and click "Create GitHub App".\n`);
       },
-      (e: Error) => {
-        h.err(`setup: cannot serve the local page: ${e.message}\n`);
+      (error: Error) => {
+        h.err(`setup: cannot serve the local page: ${error.message}\n`);
         done(1);
       },
     );
@@ -747,9 +747,9 @@ export async function main(argv: ReadonlyArray<string>, host: Host = realHost())
   let c: SetupCommand;
   try {
     c = parseArgs(argv);
-  } catch (e) {
-    if (!(e instanceof UsageError)) throw e;
-    host.err(`${USAGE}\nsetup: error: ${e.message}\n`);
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    host.err(`${USAGE}\nsetup: error: ${error.message}\n`);
     return 2;
   }
   try {
@@ -765,8 +765,8 @@ export async function main(argv: ReadonlyArray<string>, host: Host = realHost())
       case "prepare":
         return await cmdPrepare(host);
     }
-  } catch (e) {
-    host.err(`setup: ${(e as Error).message}\n`);
+  } catch (error) {
+    host.err(`setup: ${(error as Error).message}\n`);
     return 1;
   }
 }
@@ -784,8 +784,8 @@ function isMain(): boolean {
 if (isMain()) {
   main(process.argv.slice(2)).then(
     (code) => void (process.exitCode = code),
-    (e) => {
-      process.stderr.write(`setup failed: ${(e as Error).message}\n`);
+    (error) => {
+      process.stderr.write(`setup failed: ${(error as Error).message}\n`);
       process.exitCode = 1;
     },
   );

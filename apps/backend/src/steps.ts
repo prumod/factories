@@ -182,9 +182,9 @@ export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<D
       await ctx.db.updateRun(run.id, { head_sha: sha, branch: ws.branch, ...(run.base_sha ? {} : { base_sha: baseSha }) });
       return sha;
     });
-  } catch (e) {
-    if (e instanceof PolicyError) return { ok: false, reason: `policy: ${e.message}`, implement: result, ...goal };
-    throw e;
+  } catch (error) {
+    if (error instanceof PolicyError) return { ok: false, reason: `policy: ${error.message}`, implement: result, ...goal };
+    throw error;
   }
   if (failing !== null && result.status === "done") {
     const f: { exitCode: number; output: string } = failing;
@@ -256,8 +256,8 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
           headSha: head,
           changedFiles: nameStatus.map(([, p]) => p),
         });
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
         log.warning(`step ${step.id}: shadow code review failed: ${cut(ctx.redactor.text(msg), 300)}`);
         shadowReview = {
           mode: reviewCfg.mode,
@@ -537,21 +537,21 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
     let outcome = await handler(ctx, run, step);
     outcome = redactJson(outcome, (text) => ctx.redactor.text(text)) as Dict; // agent text is stored redacted
     if (await endStep(ctx, stepId, { status: "succeeded", outcome, finished_at: now() })) log.info(`step ${stepId} succeeded`);
-  } catch (e) {
+  } catch (error) {
     try {
-      if (e instanceof Superseded) {
-        await endStep(ctx, stepId, { status: "interrupted", error: e.message, finished_at: now() });
-      } else if (e instanceof StepFailure || e instanceof SandboxError || e instanceof GitError) {
-        await endStep(ctx, stepId, { status: "failed", error: cut(ctx.redactor.text(e.message), 2000), finished_at: now() });
-        log.warning(`step ${stepId} failed: ${cut(ctx.redactor.text(e.message), 500)}`);
+      if (error instanceof Superseded) {
+        await endStep(ctx, stepId, { status: "interrupted", error: error.message, finished_at: now() });
+      } else if (error instanceof StepFailure || error instanceof SandboxError || error instanceof GitError) {
+        await endStep(ctx, stepId, { status: "failed", error: cut(ctx.redactor.text(error.message), 2000), finished_at: now() });
+        log.warning(`step ${stepId} failed: ${cut(ctx.redactor.text(error.message), 500)}`);
       } else {
-        const name = e instanceof Error ? e.name : "Error";
-        const msg = e instanceof Error ? e.message : String(e);
+        const name = error instanceof Error ? error.name : "Error";
+        const msg = error instanceof Error ? error.message : String(error);
         log.warning(`step ${stepId} crashed: ${cut(ctx.redactor.text(`${name}: ${msg}`), 500)}`);
         await endStep(ctx, stepId, { status: "failed", error: cut(ctx.redactor.text(`${name}: ${msg}`), 2000), finished_at: now() });
       }
-    } catch (e2) {
-      log.exception(`step ${stepId}: could not record its failure`, e2);
+    } catch (error) {
+      log.exception(`step ${stepId}: could not record its failure`, error);
     }
   }
 }

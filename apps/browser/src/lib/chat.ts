@@ -206,9 +206,9 @@ export function chatHistory(threadId: string, factory?: string): ChatHistoryAdap
     let kept: boolean;
     try {
       kept = await send(threadId, item as unknown as ChatHistoryItem, factory);
-    } catch (e) {
+    } catch (error) {
       undo();
-      throw e;
+      throw error;
     } finally {
       saving--;
     }
@@ -308,7 +308,7 @@ export function startDecision(toolCallId: string, tabs: Pick<ChatTabs, "claimDec
     // Always ends: Send stays off until it does.
     .then(
       (end): DecisionEnd => end ?? { taken: true },
-      (e: unknown): DecisionEnd => ({ failed: `The request failed: ${e instanceof Error ? e.message : String(e)}` }),
+      (error: unknown): DecisionEnd => ({ failed: `The request failed: ${error instanceof Error ? error.message : String(error)}` }),
     )
     .then((ended) => {
       const { flight: _done, ...kept } = keptCards.get(toolCallId) ?? {};

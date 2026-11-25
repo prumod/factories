@@ -192,9 +192,9 @@ export function readStakes(definitionDir: string, coreDir: string = findCoreDir(
     let front: unknown;
     try {
       front = loadYaml(m[1]!);
-    } catch (e) {
-      if (!(e instanceof YAMLParseError)) throw e;
-      errors.push(`${where}: front matter is not valid YAML: ${e.message}`);
+    } catch (error) {
+      if (!(error instanceof YAMLParseError)) throw error;
+      errors.push(`${where}: front matter is not valid YAML: ${error.message}`);
       continue;
     }
     const before = errors.length;

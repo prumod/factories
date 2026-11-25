@@ -43,8 +43,8 @@ export function createRegistry({ db, app, states, afterRegister }: RegistryDeps)
       (await db.codeHostConnections()).map(async (connection) => {
         try {
           return { connection, repos: await app.installationRepositories(connection.installation_id) };
-        } catch (e) {
-          throw new ListingError(`GitHub could not list the repositories of ${connection.account_name ?? `installation ${connection.installation_id}`}: ${errorMessage(e)}`);
+        } catch (error) {
+          throw new ListingError(`GitHub could not list the repositories of ${connection.account_name ?? `installation ${connection.installation_id}`}: ${errorMessage(error)}`);
         }
       }),
     );

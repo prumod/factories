@@ -131,8 +131,8 @@ class DbTestWorld {
       try {
         const out = typeof next === "function" ? await next(step) : next;
         await ctx.db.updateStep(stepId, { status: "succeeded", outcome: out, finished_at: new Date() });
-      } catch (e) {
-        await ctx.db.updateStep(stepId, { status: "failed", error: (e as Error).message, finished_at: new Date() });
+      } catch (error) {
+        await ctx.db.updateStep(stepId, { status: "failed", error: (error as Error).message, finished_at: new Date() });
       }
     };
     return {
