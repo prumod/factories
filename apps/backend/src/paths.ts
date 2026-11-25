@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 /** The core directory (apps/backend): the closest parent of this module that holds package.json (src/ or dist/src/ below it). */
 export function findCoreDir(): string {
-  let dir = dirname(fileURLToPath(import.meta.url));
+  let dir = import.meta.dirname;
   for (;;) {
     if (existsSync(join(dir, "package.json"))) return dir;
     const parent = dirname(dir);

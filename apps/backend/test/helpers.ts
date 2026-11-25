@@ -8,7 +8,7 @@ import { main } from "../src/validate.js";
 import { trackTmpDir } from "./tmp-dirs.js";
 
 /** The core directory (apps/backend). */
-export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+export const ROOT = resolve(import.meta.dirname, "..");
 /** The repo root: the bun workspace root, which holds the definition, scripts/ and deploy/. */
 export const REPO = resolve(ROOT, "..", "..");
 /** This repo's factory definitions, one per subdirectory. */

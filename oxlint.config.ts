@@ -74,7 +74,6 @@ export default defineConfig({
     'unicorn/no-useless-promise-resolve-reject': 'off',
     'unicorn/no-useless-spread': 'off',
     'unicorn/prefer-at': 'off',
-    'unicorn/prefer-import-meta-properties': 'off',
     'unicorn/prefer-number-properties': 'off',
     'unicorn/prefer-set-has': 'off',
     'unicorn/prefer-single-call': 'off',
