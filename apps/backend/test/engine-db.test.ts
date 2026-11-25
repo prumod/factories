@@ -2262,6 +2262,32 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
     expect((await db.states(run.id)).at(-1)!.reason).toBe("plan ready");
   });
 
+  dbTest("after a revert to plan, a run that reaches done with head_sha equal to base_sha escalates with no change to deliver: it is not delivered", async () => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const { run, remote, base, branch } = await runWithTwoCommits(db, "run-revert-plan-deliver");
+    const eng = new Engine(w.ctx(db, { gitRemote: () => remote, dataDir: tmp("factory-revert-") }));
+    // The run's issue is open: intake keeps the run and starts none (no automation matches it).
+    w.tickets.set(run.issue_ref, makeTicket({ ref: run.issue_ref }));
+
+    // Plan has no baseline commit, so the Revert resets the branch to base_sha. That head is no change.
+    const { run: atPlan } = await eng.rerunRun(run.id, "plan", run.state_seq, true);
+    expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(base);
+    expect(atPlan).toMatchObject({ state: "plan", head_sha: base });
+
+    // Implement pushes no commit, so its head is still base_sha, and verify passes the unchanged base: the run reaches done with head_sha at base_sha.
+    w.plan("plan", { summary: "S", steps: [], files: [], risk: "low" });
+    w.plan("implement", { ok: true, head_sha: base });
+    w.plan("verify", { verdict: "pass", commit_sha: base, tamper_check: "pass", summary: "ok", checks: [] });
+    w.plan("OPEN_PR", { ci: "success" });
+
+    const escalated = await runUntil(eng, w, db, run.issue_ref, "ESCALATED");
+    expect(escalated).toMatchObject({ state: "ESCALATED", head_sha: base });
+    expect((await db.states(run.id)).at(-1)!.reason).toBe("the run reached done with no change to deliver");
+    expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(base);
+  });
+
   dbTest.each(["rewindRun", "rerunRun"] as const)("%s with revert: true on a run with no branch succeeds cleanly without mutating external state", async (action) => {
     // state verification
     const { db } = await freshDb();
