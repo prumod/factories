@@ -548,7 +548,7 @@ export function load(root: string, coreDir: string = HOME, githubFolder: GitHubF
       model: front.model || defaults.model,
       effort: front.effort || defaults.effort,
       runner: front.runner || defaults.runner,
-      prompt: body.replace(HTML_COMMENT, "").trim(),
+      prompt: body.replaceAll(HTML_COMMENT, "").trim(),
       skillsDir,
       skills: loadSkills(skillsDir),
       inherits: { provider: !front.provider, model: !front.model, effort: !front.effort, runner: !front.runner },
@@ -560,7 +560,7 @@ export function load(root: string, coreDir: string = HOME, githubFolder: GitHubF
     if (!existsSync(path)) continue;
     const [front, body] = splitFrontMatter(read(path));
     if (front === null) throw new Error(`${path}: no front matter`);
-    cfg.automations.set(basename(dirname(path)), { triggers: front.triggers, instruction: body.replace(HTML_COMMENT, "").trim() });
+    cfg.automations.set(basename(dirname(path)), { triggers: front.triggers, instruction: body.replaceAll(HTML_COMMENT, "").trim() });
   }
 
   cfg.stakes = loadStakes(root, coreDir);

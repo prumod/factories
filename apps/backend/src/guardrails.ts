@@ -28,14 +28,14 @@ export function fnmatchRegex(pat: string): RegExp {
         out += String.raw`\[`;
       } else {
         // Escape every backslash and bracket in the body, so a leading or inner `]` stays a set member.
-        let stuff = pat.slice(i + 1, j).replace(/[\\[\]]/g, String.raw`\$&`);
+        let stuff = pat.slice(i + 1, j).replaceAll(/[\\[\]]/g, String.raw`\$&`);
         if (stuff.startsWith("!")) stuff = "^" + stuff.slice(1);
         else if (stuff.startsWith("^")) stuff = "\\" + stuff;
         out += `[${stuff}]`;
         i = j;
       }
     } else {
-      out += c.replace(/[.*+?^${}()|[\]\\/]/g, String.raw`\$&`);
+      out += c.replaceAll(/[.*+?^${}()|[\]\\/]/g, String.raw`\$&`);
     }
   }
   return new RegExp(`^(?:${out})$`, "u");

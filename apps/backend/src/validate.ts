@@ -49,7 +49,7 @@ function pathSegments(e: ErrorObject): Array<string> {
   return e.instancePath
     .split("/")
     .slice(1)
-    .map((s) => s.replace(/~1/g, "/").replace(/~0/g, "~"));
+    .map((s) => s.replaceAll('~1', "/").replaceAll('~0', "~"));
 }
 
 function compareSegments(a: Array<string>, b: Array<string>): number {

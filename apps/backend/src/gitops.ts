@@ -33,8 +33,8 @@ export function issueBranch(number: number, title: string): string {
   const slug =
     title
       .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
+      .replaceAll(/[^a-z0-9]+/g, "-")
+      .replaceAll(/^-+|-+$/g, "")
       .slice(0, 40)
       .replace(/-+$/, "") || "change";
   return `${BRANCH_PREFIX}issue-${Math.trunc(number)}-${slug}`;

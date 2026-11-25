@@ -139,7 +139,7 @@ export class FakeGitHub implements GitHubApi {
     if ((g = /^blobs\/([0-9a-f]{40})$/.exec(m[2]!))) {
       const text = r.blobs.get(g[1]!);
       if (text === undefined) throw missing();
-      return { sha: g[1], size: text.length, encoding: "base64", content: Buffer.from(text).toString("base64").replace(/(.{60})/g, "$1\n") };
+      return { sha: g[1], size: text.length, encoding: "base64", content: Buffer.from(text).toString("base64").replaceAll(/(.{60})/g, "$1\n") };
     }
     return undefined;
   }

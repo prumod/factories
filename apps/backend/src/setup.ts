@@ -518,7 +518,7 @@ function storeAppFiles(dir: string, files: Readonly<Record<string, string>>): vo
   rmSync(join(dir, "installation-id"), { force: true });
 }
 
-const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const escapeHtml = (s: string) => s.replaceAll('&', "&amp;").replaceAll('"', "&quot;").replaceAll('<', "&lt;").replaceAll('>', "&gt;");
 
 type Ctx = Context<{ Bindings: HttpBindings }>;
 

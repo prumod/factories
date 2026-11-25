@@ -21,7 +21,7 @@ export interface FakeUser {
 /** A 1x1 PNG: every user's avatar. */
 const AVATAR = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkqPj/HwAEuAJ9Ixa4WQAAAABJRU5ErkJggg==", "base64");
 
-const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const escape = (s: string) => s.replaceAll(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** The GitHub App as GitHub knows it: its OAuth client and, when given, its registered Callback URL. */
 export interface FakeApp {

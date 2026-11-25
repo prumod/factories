@@ -231,7 +231,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
   const githubToken = connections.tokens;
   const gh = svc.github(githubToken);
   // The folder of a factory repo that holds its factory: the deployment names it (compose defaults it).
-  const registryFolder = process.env.FACTORY_DEFINITIONS_PATH?.trim().replace(/^\/+|\/+$/g, "") ?? "";
+  const registryFolder = process.env.FACTORY_DEFINITIONS_PATH?.trim().replaceAll(/^\/+|\/+$/g, "") ?? "";
   const registryOn = registryFolder !== "";
   try {
     const { cfgs, dashboard } = startingConfigs(svc, registryOn);

@@ -120,7 +120,7 @@ function SubagentActivity({ call, subagent }: { call: ToolCall; subagent: NonNul
 }
 
 // Read prefixes each line with its number for the model; the file itself has none.
-const withoutLineNumbers = (text: string) => text.replace(/^ *\d+(\t|→)/gm, "");
+const withoutLineNumbers = (text: string) => text.replaceAll(/^ *\d+(\t|→)/gm, "");
 
 function fileContents(call: ToolCall): string {
   if (call.name === "Write") return str(call.input.content);

@@ -100,7 +100,7 @@ export function parseNumstat(output: string): Map<string, number> {
     let filePath = parts.slice(2).join("\t").trim();
     // Handle rename notation: `dir/{old => new}/file` or `old => new`.
     if (filePath.includes(" => ")) {
-      filePath = filePath.replace(/\{[^{}]* => ([^{}]*)\}/g, "$1");
+      filePath = filePath.replaceAll(/\{[^{}]* => ([^{}]*)\}/g, "$1");
       if (filePath.includes(" => ")) filePath = filePath.split(" => ").pop()!.trim();
     }
     counts.set(filePath, (counts.get(filePath) ?? 0) + added + deleted);

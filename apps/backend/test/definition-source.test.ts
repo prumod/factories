@@ -18,7 +18,7 @@ const BLOB_DEEP = "5c2c7de7e3a4c9a2b3a2e7b9b1e9d4a7f2fa1cbb";
 
 /** The body GitHub sends for GET /git/blobs/{sha}: base64 wrapped at 60 characters, with newlines. */
 function blob(sha: string, text: string) {
-  const content = Buffer.from(text).toString("base64").replace(/(.{60})/g, "$1\n") + "\n";
+  const content = Buffer.from(text).toString("base64").replaceAll(/(.{60})/g, "$1\n") + "\n";
   return {
     sha,
     node_id: "MDQ6QmxvYjE=",

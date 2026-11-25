@@ -251,8 +251,8 @@ describe("github-app create", () => {
   /** What a browser does: open the page, then submit its one form to GitHub, following redirects. */
   async function clickCreate(page: string): Promise<Response> {
     const html = await (await fetch(page)).text();
-    const action = /<form[^>]*action="([^"]+)"/.exec(html)![1]!.replace(/&amp;/g, "&");
-    const manifest = /name="manifest" value="([^"]*)"/.exec(html)![1]!.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+    const action = /<form[^>]*action="([^"]+)"/.exec(html)![1]!.replaceAll('&amp;', "&");
+    const manifest = /name="manifest" value="([^"]*)"/.exec(html)![1]!.replaceAll('&quot;', '"').replaceAll('&lt;', "<").replaceAll('&gt;', ">").replaceAll('&amp;', "&");
     return fetch(action, { method: "POST", body: new URLSearchParams({ manifest }) });
   }
 

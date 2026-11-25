@@ -95,7 +95,7 @@ export function buildTar(entries: Map<string, Uint8Array>, dirs: Map<string, str
 
 /** Python's json.dumps(v, indent=2): non-ASCII escaped as \uXXXX. */
 export function jsonIndent(v: unknown): string {
-  return JSON.stringify(v, null, 2).replace(/[\u007f-￿]/g, (c) => String.raw`\u` + c.charCodeAt(0).toString(16).padStart(4, "0"));
+  return JSON.stringify(v, null, 2).replaceAll(/[\u007f-￿]/g, (c) => String.raw`\u` + c.charCodeAt(0).toString(16).padStart(4, "0"));
 }
 
 const ajv = new Ajv2020({ strict: false, validateFormats: false, allErrors: true });

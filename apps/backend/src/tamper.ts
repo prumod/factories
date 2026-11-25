@@ -37,7 +37,7 @@ const PY_STRIP = new RegExp(`^[${PY_SPACE}]+|[${PY_SPACE}]+$`, "g");
 
 /** body.strip()[:120] by code points, as Python slices. */
 function excerpt(body: string): string {
-  return Array.from(body.replace(PY_STRIP, "")).slice(0, 120).join("");
+  return Array.from(body.replaceAll(PY_STRIP, "")).slice(0, 120).join("");
 }
 
 /**

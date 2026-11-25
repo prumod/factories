@@ -100,7 +100,7 @@ export function measureStatic(mode = "rest"): Array<Finding> {
   // Inactive components are exempt from WCAG 1.4.3 and 1.4.11.
   const inactive = (el: Element) => !!closest(el, '[aria-disabled="true"], :disabled');
   const describe = (el: Element) => {
-    const name = el.getAttribute("aria-label") ?? el.textContent?.trim().replace(/\s+/g, " ").slice(0, 40) ?? "";
+    const name = el.getAttribute("aria-label") ?? el.textContent?.trim().replaceAll(/\s+/g, " ").slice(0, 40) ?? "";
     const slot = el.getAttribute("data-slot");
     return `<${el.tagName.toLowerCase()}${slot ? ` data-slot=${slot}` : ""}> ${JSON.stringify(name)}`;
   };
@@ -212,7 +212,7 @@ export function measureFocus(): Finding | null {
     return acc;
   };
   const cs = getComputedStyle(el);
-  const name = el.getAttribute("aria-label") ?? el.textContent?.trim().replace(/\s+/g, " ").slice(0, 40) ?? "";
+  const name = el.getAttribute("aria-label") ?? el.textContent?.trim().replaceAll(/\s+/g, " ").slice(0, 40) ?? "";
   const what = `<${el.tagName.toLowerCase()}${el.getAttribute("data-slot") ? ` data-slot=${el.getAttribute("data-slot")}` : ""}> ${JSON.stringify(name)}`;
   const surround = under(el.parentElement);
   const outline = cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0 ? parse(cs.outlineColor) : null;

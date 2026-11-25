@@ -52,7 +52,7 @@ const OFFER = /\bif you (?:\w+ ){0,2}(?:want|wish|would like|prefer|decide)\b[^.
 /** A sentence that says the plan is approved, rather than that it is not. */
 const claimsApproved = (text: string) =>
   text.split(/(?<=[.!?\n])\s+/).some((sentence) => {
-    const s = sentence.replace(OFFER, "");
+    const s = sentence.replaceAll(OFFER, "");
     return /\bapproved\b/i.test(s) && !/\b(not|never|no|without|unless|until|rather)\b|n['’]t\b|reject|declin/i.test(s);
   });
 
