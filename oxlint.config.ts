@@ -44,6 +44,7 @@ export default defineConfig({
 
     // TODO(oxlint-migration): pre-existing @cloudflare/oxlint-config violations on main
     // (adopted per https://github.com/cloudflare/oxlint-config#migrating-an-existing-project)
+    // Kept off: the autofix wraps single-line ifs as `{stmt;}` on one line, and the codebase uses bare single-line ifs.
     curly: 'off',
     eqeqeq: 'off',
     'no-control-regex': 'off',
