@@ -487,6 +487,37 @@ describe("Revert is a lease on the run's head", () => {
     const { run: cancelled } = await engineFor(db, w, s).cancelRun(s.run.id, run.state_seq);
     expect(cancelled.state).toBe("CANCELLED");
   });
+
+  dbTest("recovery after a transient fetch failure keeps the claim, pushes nothing, and the next tick finishes the Revert", async () => {
+    const { db } = await freshDb();
+    const w = new World();
+    const s = await seedRun(db, "run-lease-transient", { final: "OPEN_PR", open: true });
+    await claimCrashed(db, s, "transient");
+    const broker = w.ctx(db, s.remote, tmp("factory-controls-")).pushBroker;
+    const beforePush = vi.fn(async () => {});
+    const pushRevert = vi.spyOn(Workspace.prototype, "pushRevert");
+    // The network is down for the first fetch only.
+    const sync = vi.spyOn(Workspace.prototype, "sync").mockRejectedValueOnce(new Error("fetch failed: network is down"));
+    try {
+      await expect(broker.recover((await db.getRun(s.run.id))!, beforePush)).rejects.toThrow("fetch failed: network is down");
+
+      // A failed fetch is transient: the claim stays, and nothing is pushed or stopped.
+      expect(await db.getRun(s.run.id)).toMatchObject({ state: "OPEN_PR", revert_pending: { token: "transient", sha: s.commit1, expected_head: s.commit2 } });
+      expect(beforePush).not.toHaveBeenCalled();
+      expect(pushRevert).not.toHaveBeenCalled();
+      expect(remoteSha(s.remote, `refs/heads/${s.branch}`)).toBe(s.commit2);
+
+      // The next tick retries, and the fetch works: the Revert finishes.
+      expect(await broker.recover((await db.getRun(s.run.id))!, beforePush)).toBe(true);
+      expect(pushRevert).toHaveBeenCalledWith(s.commit1, s.commit2);
+    } finally {
+      sync.mockRestore();
+      pushRevert.mockRestore();
+    }
+
+    expect(remoteSha(s.remote, `refs/heads/${s.branch}`)).toBe(s.commit1);
+    expect(await db.getRun(s.run.id)).toMatchObject({ state: "STOPPED", head_sha: s.commit1, revert_pending: null });
+  });
 });
 
 describe("Revert keeps the PR head binding", () => {

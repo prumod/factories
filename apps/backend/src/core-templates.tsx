@@ -162,7 +162,6 @@ export function registerCoreTemplates(on: On): void {
 
   on("stage-prompt", ({ run, factory, stage }) => {
     const instruction = run.automation === null ? undefined : factory.automations.get(run.automation)?.instruction;
-    const implement = stage.kind === "implement";
     return (
       <>
         {stage.workerPrompt}
@@ -188,7 +187,7 @@ export function registerCoreTemplates(on: On): void {
         ) : (
           ""
         )}
-        {implement ? <FixAttempt attempt={run.fix_attempts} of={factory.limit("max_fix_attempts")} feedback={run.feedback} /> : ""}
+        <FixAttempt attempt={run.fix_attempts} of={factory.limit("max_fix_attempts")} feedback={run.feedback} />
         {run.feedback?.source === "gate" && run.feedback.gate === stage.id ? (
           <>
             <h2>The reply at the gate</h2>
@@ -201,10 +200,10 @@ export function registerCoreTemplates(on: On): void {
         ) : (
           ""
         )}
-        {implement ? <EnforcedRules rules={stage.enforced} /> : ""}
-        {implement ? <ProtectedPaths paths={factory.protectedPaths} /> : ""}
-        {implement ? <TestCommand command={factory.testCommand} /> : ""}
-        {implement && stage.goalRounds && stage.verification !== null && typeof stage.verification === "object" ? (
+        <EnforcedRules rules={stage.enforced} />
+        <ProtectedPaths paths={factory.protectedPaths} />
+        <TestCommand command={factory.testCommand} />
+        {stage.goalRounds && stage.verification !== null && typeof stage.verification === "object" ? (
           <>
             <h2>Done check</h2>
             <p>

@@ -352,6 +352,8 @@ export interface TimelinePhase {
   stays: PhaseStay[];
   /** One sub-lane per Worker (and model) that worked in the phase, by its first try. */
   workers: WorkerLane[];
+  /** True on a gate Stage's rows: its wait for a person, and its routing Worker's row after a reply. Absent on every other row. */
+  gate?: true;
 }
 
 /** A Worker's sub-lane under a phase: every try of its steps there, from the steps table. */

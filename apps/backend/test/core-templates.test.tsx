@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 
 import { load } from "../src/config.js";
 import type { Run } from "../src/db.js";
+import type { StageContext } from "../src/templates.js";
 import { golden } from "./fixtures.js";
 import { tmpPath, write } from "./helpers.js";
 
@@ -221,5 +222,30 @@ describe("core-owned .tsx templates: exact rendered output", () => {
 
   test.each(RENDERINGS)("%s renders exactly its golden Markdown", (name, render) => {
     expect(render(cfg)).toBe(golden(`core-templates/${name}`));
+  });
+});
+
+describe("core context around a Stage's Markdown, on a Stage of any kind", () => {
+  test("a non-implement work Stage renders the enforced rules and the protected paths", () => {
+    const cfg = load(makeMinimalV1Alpha2());
+    const stage: StageContext = {
+      id: "review",
+      kind: "stage",
+      label: "Review",
+      workerPrompt: "",
+      instructions: "# Review\nCheck the change.\n",
+      verification: null,
+      enforced: [{ stake: "no-secrets", rule: "Never commit credentials." }],
+      routes: [],
+      skills: [],
+      goalRounds: false,
+    };
+
+    const out = cfg.emit("stage-prompt", { ...SAMPLE_RUN, fix_attempts: 0 }, { stage });
+
+    expect(out).toContain("## Rules for this run");
+    expect(out).toContain("Never commit credentials.");
+    expect(out).toContain("## Do not edit");
+    expect(out).toContain(".github/workflows/**");
   });
 });

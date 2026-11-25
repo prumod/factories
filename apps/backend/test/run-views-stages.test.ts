@@ -114,6 +114,17 @@ describe("the timeline's Stages", () => {
     expect(phases.at(-1)).toMatchObject({ state: "gate:work.approve-plan", label: "Plan approval", group: "work", kind: "wait", step: true });
   });
 
+  test("after a reply, the gate's routing row is a gate row too, so both rows of the gate are marked and no other row is", async () => {
+    const phases = await phasesOf(variant(), ["RECEIVED", "triage", "plan", "gate:approve-plan", "approve-plan"]);
+
+    expect(phases.filter((p) => p.label === "Plan approval")).toMatchObject([
+      { state: "gate:approve-plan", kind: "wait", gate: true },
+      { state: "approve-plan", kind: "work", gate: true },
+    ]);
+    expect(phases.find((p) => p.state === "triage")!.gate).toBeUndefined();
+    expect(phases.find((p) => p.state === "plan")!.gate).toBeUndefined();
+  });
+
   test("waits, the core phases and a stopped run carry no Stage", async () => {
     const phases = await phasesOf(variant(nested), ["RECEIVED", "triage", "NEEDS_INFO", "work.implement", "OPEN_PR", "STOPPED"]);
 

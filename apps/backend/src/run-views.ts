@@ -71,8 +71,8 @@ interface Disclosure {
   workerName: (role: string) => string;
   /** Whether a step runs in the state: a leaf stage of the factory's blueprint, or a core phase. */
   isStep: (state: string) => boolean;
-  /** The blueprint Stage that runs in the state: its label and its parent Stage's ID. Null for any other state (a wait, a core phase, a factory this process does not load). */
-  stage: (state: string) => { label: string; group: string | null } | null;
+  /** The blueprint Stage that runs in the state: its label, its parent Stage's ID and whether it is a gate. Null for any other state (a wait, a core phase, a factory this process does not load). */
+  stage: (state: string) => { label: string; group: string | null; gate: boolean } | null;
   /** The tool calls of a step's stored transcript (null: none, or too large to read). */
   toolCalls: (stepId: string) => TryToolCalls | null;
 }
@@ -149,6 +149,7 @@ function timelinePhases(states: RunState[], steps: Step[], endedAt: string | nul
       kind: PHASE_KIND[phase],
       stays: [],
       workers: workers.get(move.state) ?? [],
+      ...(stage?.gate ? { gate: true as const } : {}),
     };
     entry.stays.push(stay);
     phases.set(move.state, entry);
@@ -434,7 +435,7 @@ export function disclosureOf(settings: Pick<RunViewSettings, "factories">): (fac
       isStep: (state) => (factory.definition.blueprint ? isStepState({ blueprint: factory.definition.blueprint }, stageIdOf(state)) : looksLikeStepState(state)),
       stage: (state) => {
         const stage = factory.definition.blueprint?.stages.get(stageIdOf(state));
-        return stage ? { label: stage.label, group: stage.parent } : null;
+        return stage ? { label: stage.label, group: stage.parent, gate: stage.kind === "gate" } : null;
       },
       workerName: (role) => {
         try {
