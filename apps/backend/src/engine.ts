@@ -313,7 +313,7 @@ export class Engine<C extends Ctx = Ctx> {
     const matches = await this.ctx.intake.poll();
     const openRefs = new Set(matches.map(([, t]) => t.ref));
     for (const [automation, t] of matches) {
-      const last = await this.db.runForIssue(t.ref);
+      const last = await this.db.runForIssue(t.ref, this.ctx.cfg.name);
       if (last && !(TERMINAL.includes(last.state) && reassignedAfter(t, last))) continue;
       await this.startRun(t, automation, last?.id ?? null);
     }

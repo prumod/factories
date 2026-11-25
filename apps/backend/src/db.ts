@@ -6,6 +6,7 @@ import pg from "pg";
 import type { ChatHistoryItem } from "@factory/api";
 
 import type { AgentProvider, SchedulerSettings } from "./config.js";
+import { isScheduleRef } from "./adapters/schedule.js";
 import { codepointCompare } from "./paths.js";
 import { attachmentKind, type AttachmentKind, type Grade, type Phase, type Schedule } from "./schedule.js";
 import type { StakeCheck } from "./stakes.js";
@@ -461,7 +462,11 @@ export interface Db {
    */
   replaceRun(runId: string, fromSeq: number, reason: string, fields: RunFields, next: NewRun): Promise<Run | null>;
   getRun(runId: string): Promise<Run | null>;
-  runForIssue(ref: string): Promise<Run | null>;
+  /**
+   * The ref's latest run. With `factory`, a schedule ref answers for that factory only (see scopeOf); any other ref, and
+   * no factory, answers across the database.
+   */
+  runForIssue(ref: string, factory?: string): Promise<Run | null>;
   /** The factory's runs that are not over, oldest first. */
   openRuns(factory: string): Promise<Run[]>;
   /** Every run of every factory, newest first (the dashboard's Runs list). */
@@ -612,6 +617,15 @@ interface Queryable {
 }
 
 /**
+ * The factory a ref's runs are unique within, or null when they are unique across the database. A schedule ref names an
+ * automation, which two factories can share, so each factory keeps its own run for a firing. An issue ref is shared by every
+ * factory that works it (one branch), so a second factory must not start a run for it.
+ */
+function scopeOf(ref: string, factory: string | undefined): string | null {
+  return factory !== undefined && isScheduleRef(ref) ? factory : null;
+}
+
+/**
  * The Postgres store. Every statement autocommits on a pooled connection (db.py's autocommit
  * connection per thread); transition() checks out one connection for its transaction, and
  * migrate() holds one connection for the session-level advisory lock.
@@ -674,17 +688,19 @@ export class PgDb implements Db {
 
   /**
    * Insert a RECEIVED run on the caller's transaction. With `after` the run is inserted only if `after` is still the
-   * issue's latest run; false, with nothing written, when it is not.
+   * ref's latest run in its scope (see scopeOf); false, with nothing written, when it is not.
    */
   private async insertRunOn(c: Queryable, run: NewRun, after?: string | null): Promise<boolean> {
     const t = now();
     if (after !== undefined) {
-      // Runs for one issue are created one at a time, so two callers cannot both see the same latest run.
-      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [run.ticket.ref]);
+      const ref = run.ticket.ref;
+      const scope = scopeOf(ref, run.factory);
+      // Runs for one ref in one scope are created one at a time, so two callers cannot both see the same latest run.
+      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [scope === null ? ref : `${scope}:${ref}`]);
       const latest = await this.exec<{ id: string }>(
         c,
-        "SELECT id FROM runs WHERE issue_ref = $1 ORDER BY created_at DESC, arrival_at DESC LIMIT 1",
-        [run.ticket.ref],
+        "SELECT id FROM runs WHERE issue_ref = $1 AND ($2::text IS NULL OR factory = $2::text) ORDER BY created_at DESC, arrival_at DESC LIMIT 1",
+        [ref, scope],
       );
       if ((latest[0]?.id ?? null) !== after) return false;
     }
@@ -717,9 +733,14 @@ export class PgDb implements Db {
     return this.one<Run>("SELECT * FROM runs WHERE id = $1", runId);
   }
 
-  /** The issue's latest run. */
-  runForIssue(ref: string): Promise<Run | null> {
-    return this.one<Run>("SELECT * FROM runs WHERE issue_ref = $1 ORDER BY created_at DESC, arrival_at DESC LIMIT 1", ref);
+  /** The ref's latest run in its scope (see scopeOf and the Db interface). */
+  runForIssue(ref: string, factory?: string): Promise<Run | null> {
+    const scope = scopeOf(ref, factory);
+    return this.one<Run>(
+      "SELECT * FROM runs WHERE issue_ref = $1 AND ($2::text IS NULL OR factory = $2::text) ORDER BY created_at DESC, arrival_at DESC LIMIT 1",
+      ref,
+      scope,
+    );
   }
 
   openRuns(factory: string): Promise<Run[]> {

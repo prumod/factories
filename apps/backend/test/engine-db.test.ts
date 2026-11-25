@@ -332,6 +332,24 @@ describe("store", () => {
     expect(await db.q("SELECT automation FROM runs")).toEqual([]);
   });
 
+  dbTest("a schedule ref is unique within its factory, while an issue ref stays unique across factories", async () => {
+    const { db } = await freshDb();
+    const t = makeTicket();
+    expect(await db.createRun("run-issue-a", F, t, "v", "issue-assigned", null)).toMatchObject({ id: "run-issue-a" });
+    // Another factory must not start a run for an issue that a factory is already working.
+    expect(await db.createRun("run-issue-b", "second", t, "v", "issue-assigned", null)).toBeNull();
+    expect(await db.runForIssue(t.ref, "second")).toMatchObject({ id: "run-issue-a" });
+
+    const firing = { ...t, ref: "schedule:nightly:20261125T0900Z" };
+    expect(await db.createRun("sched-a", F, firing, "v", "nightly", null)).toMatchObject({ id: "sched-a" });
+    // Two factories with the same automation name each keep their run for the same firing.
+    expect(await db.createRun("sched-b", "second", firing, "v", "nightly", null)).toMatchObject({ id: "sched-b", factory: "second" });
+    // Within one factory the firing still has one run: a second insert after the first is refused.
+    expect(await db.createRun("sched-a2", F, firing, "v", "nightly", null)).toBeNull();
+    expect(await db.runForIssue(firing.ref, F)).toMatchObject({ id: "sched-a" });
+    expect(await db.runForIssue(firing.ref, "second")).toMatchObject({ id: "sched-b" });
+  });
+
   dbTest("runs: the latest per issue, JSONB round trip, transitions bump state_seq and write run_states", async () => {
     const { db } = await freshDb();
     const t = makeTicket();

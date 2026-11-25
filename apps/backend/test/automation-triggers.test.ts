@@ -270,9 +270,10 @@ NIGHTLY-INSTRUCTION: check the repository.
 `,
 };
 
-/** A definition whose only automations are `automations` (AUTOMATIONS by default). */
-function definitionDir(automations: Record<string, string> = AUTOMATIONS): string {
+/** A definition whose only automations are `automations` (AUTOMATIONS by default), named `name` when given. */
+function definitionDir(automations: Record<string, string> = AUTOMATIONS, name?: string): string {
   return variant((factory, dir) => {
+    if (name !== undefined) factory.name = name;
     rmSync(join(dir, "automations"), { recursive: true, force: true });
     const repo = `${factory.repositories[0].owner}/${factory.repositories[0].name}`;
     for (const [name, text] of Object.entries(automations)) {
@@ -308,8 +309,8 @@ interface World {
   intake: IntakeAdapter;
 }
 
-function world(automations: Record<string, string> = AUTOMATIONS): World {
-  const cfg = load(definitionDir(automations));
+function world(automations: Record<string, string> = AUTOMATIONS, name?: string): World {
+  const cfg = load(definitionDir(automations, name));
   cfg.raw.test_command = "sh run-tests.sh";
   const { remote } = makeRemote();
   const gh = new FakeGitHub(cfg.targetRepo);
@@ -512,6 +513,25 @@ describe("a schedule automation", () => {
     w.time = new Date("2026-11-26T09:00:05Z");
     await cycle(engine(db, w), 2);
     expect((await scheduleRuns(db)).map((r) => r.issue_ref)).toEqual([ref("20261125T0900Z"), ref("20261126T0900Z")]);
+  });
+
+  dbTest("two factories that share an automation name each start a run for the same firing, and a repeated poll starts no second one", async () => {
+    const { db } = await freshDb();
+    const first = world();
+    const second = world(AUTOMATIONS, "second");
+    for (const w of [first, second]) w.time = new Date("2026-11-25T09:00:20Z");
+    const [a, b] = [engine(db, first), engine(db, second)];
+
+    await cycle(a, 2);
+    await cycle(b, 2);
+    expect((await scheduleRuns(db)).map((r) => [r.factory, r.issue_ref]).sort()).toEqual([
+      ["factory-test", ref("20261125T0900Z")],
+      ["second", ref("20261125T0900Z")],
+    ]);
+
+    await cycle(a, 3);
+    await cycle(b, 3);
+    expect(await scheduleRuns(db)).toHaveLength(2);
   });
 
   dbTest("two engines polling at the same moment start one run between them", async () => {
