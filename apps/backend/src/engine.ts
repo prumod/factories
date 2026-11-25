@@ -368,7 +368,7 @@ export class Engine<C extends Ctx = Ctx> {
       return;
     }
     const since = run.waiting_since ? run.waiting_since.toISOString() : "";
-    const human = t.comments.filter((c) => !c.from_factory && c.created_at > since.slice(0, 19));
+    const human = t.comments.filter((c) => !c.from_factory && !c.from_bot && c.created_at > since.slice(0, 19));
     if (run.state === "NEEDS_INFO" && human.length > 0) {
       await this.resumeTriage(run, t, "the author answered");
       return;

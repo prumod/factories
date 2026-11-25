@@ -413,6 +413,15 @@ describe("waiting", () => {
     expect(calls.moves).toEqual([]);
   });
 
+  test("a bot account's comment is not the author's answer: NEEDS_INFO resumes only on a person's comment", async () => {
+    const bot = waitingEngine(ticket([{ created_at: "2026-03-04T05:07:00Z", body: "CI passed", from_bot: true }]));
+    await bot.eng.checkWaiting(runRow({ state: "NEEDS_INFO", waiting_since: since }));
+    expect(bot.calls.moves).toEqual([]);
+    const person = waitingEngine(ticket([{ created_at: "2026-03-04T05:07:00Z", body: "here" }]));
+    await person.eng.checkWaiting(runRow({ state: "NEEDS_INFO", waiting_since: since }));
+    expect(person.calls.moves.map((m) => [m[0], m[1]])).toEqual([["triage", "the author answered"]]);
+  });
+
   test("AWAIT_PLAN_APPROVAL moves to IMPLEMENT only on '/factory approve'", async () => {
     const plain = waitingEngine(ticket([{ created_at: "2026-03-04T05:07:00Z", body: "looks good" }]), [planned]);
     await plain.eng.checkWaiting(runRow({ state: "AWAIT_PLAN_APPROVAL", waiting_since: since }));
