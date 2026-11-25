@@ -189,7 +189,7 @@ export function registerCoreTemplates(on: On): void {
           ""
         )}
         {implement ? <FixAttempt attempt={run.fix_attempts} of={factory.limit("max_fix_attempts")} feedback={run.feedback} /> : ""}
-        {run.feedback?.source === "gate" ? (
+        {run.feedback?.source === "gate" && run.feedback.gate === stage.id ? (
           <>
             <h2>The reply at the gate</h2>
             <p>

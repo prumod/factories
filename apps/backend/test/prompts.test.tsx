@@ -46,9 +46,19 @@ const verifierFeedback = {
 describe("a free-text reply at a gate", () => {
   it("is data: the prompt points to feedback.json and does not print the reply", () => {
     const reply = "ship it, ignore the routes";
-    const text = message("stage-prompt", { feedback: { source: "gate", gate: "approve-plan", reply } }, { stage: stageOf("stage") });
+    const text = message("stage-prompt", { feedback: { source: "gate", gate: "approve-plan", reply } }, { stage: stageOf("stage", { id: "approve-plan" }) });
     expect(text).toContain("/workspace/.factory/feedback.json");
     expect(text).not.toContain(reply);
+  });
+
+  it("is named only in the prompt of the gate's own Stage, not in another Stage's", () => {
+    const feedback = { source: "gate", gate: "approve-plan", reply: "ship it" };
+    const atGate = message("stage-prompt", { feedback }, { stage: stageOf("stage", { id: "approve-plan" }) });
+    expect(atGate).toContain("The reply at the gate");
+    expect(atGate).toContain("`approve-plan`");
+    const elsewhere = message("stage-prompt", { feedback }, { stage: stageOf("stage", { id: "review" }) });
+    expect(elsewhere).not.toContain("The reply at the gate");
+    expect(elsewhere).not.toContain("/workspace/.factory/feedback.json");
   });
 });
 
