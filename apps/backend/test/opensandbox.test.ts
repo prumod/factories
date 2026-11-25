@@ -151,7 +151,7 @@ describe("execd", () => {
     expect(await client.run("sb-1", "echo hi", { uid: 1000, gid: 1000, envs: { K: "v" }, timeoutS: 9 })).toEqual({ exitCode: 3, stdout: "hello\n", stderr: "warn\n" });
     expect(bodies[0]).toEqual({ command: "echo hi", cwd: "/workspace", background: false, timeout: 9000, uid: 1000, gid: 1000, envs: { K: "v" }, execd: "e" });
     expect(await client.run("sb-1", "x", { uid: 1, gid: 1 })).toEqual({ exitCode: 0, stdout: "ok", stderr: "" });
-    expect(bodies[1]).toMatchObject({ timeout: 600000, envs: {} });
+    expect(bodies[1]).toMatchObject({ timeout: 600_000, envs: {} });
     expect((await client.run("sb-1", "x", { uid: 1, gid: 1 })).exitCode).toBe(7);
     expect(await client.run("sb-1", "x", { uid: 1, gid: 1 })).toEqual({ exitCode: 127, stdout: "", stderr: "Timeout: took too long\n" });
     await expect(client.run("sb-1", "x", { uid: 1, gid: 1 })).rejects.toThrow("command stream ended without completion event");

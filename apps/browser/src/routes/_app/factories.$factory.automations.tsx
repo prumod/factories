@@ -102,7 +102,7 @@ function Automation({ automation, now }: { automation: AutomationSummary; now: n
 function Automations() {
   const now = useNow();
   const { factory } = Route.useParams();
-  const { data } = useQuery({ queryKey: ["automations", factory], queryFn: () => api.automations(factory), refetchInterval: 3_000 });
+  const { data } = useQuery({ queryKey: ["automations", factory], queryFn: () => api.automations(factory), refetchInterval: 3000 });
   return (
     <>
       <PageHeader factory={factory} title="Automations" />

@@ -571,7 +571,7 @@ describe("the run detail", () => {
     lineCount: 10,
     events: [
       { kind: "message", text: "First.\n\nSecond.", line: 1 },
-      { kind: "tool", id: "t1", name: "Edit", summary: "src/export.ts", path: "src/export.ts", durationMs: 12000, line: 3, subagent: null, result: { isError: false, line: 4 } },
+      { kind: "tool", id: "t1", name: "Edit", summary: "src/export.ts", path: "src/export.ts", durationMs: 12_000, line: 3, subagent: null, result: { isError: false, line: 4 } },
       {
         kind: "tool",
         id: "t2",

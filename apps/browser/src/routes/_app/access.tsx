@@ -12,7 +12,7 @@ import { startTime } from "@/lib/format";
 
 export const Route = createFileRoute("/_app/access")({ component: Access });
 
-const POLL_MS = 3_000;
+const POLL_MS = 3000;
 
 function initials(name: string): string {
   return name

@@ -81,7 +81,7 @@ test("a run still going has a growing duration, no reason and no PR link yet", a
   await expect(header.getByRole("link", { name: /^PR/ })).toHaveCount(0);
   await expect(header.getByRole("link", { name: /^Branch/ })).toHaveCount(0);
   const before = await header.getByLabel("Total duration").textContent();
-  await expect(header.getByLabel("Total duration")).not.toHaveText(before!, { timeout: 5_000 });
+  await expect(header.getByLabel("Total duration")).not.toHaveText(before!, { timeout: 5000 });
 });
 
 test("a rejected run shows why in its header", async ({ page }) => {
@@ -174,7 +174,7 @@ test("a phase still going grows up to now", async ({ page }) => {
   const label = phases(page).nth(1);
   await expect(label).toContainText(/5m \d+s/);
   const text = await label.textContent();
-  await expect(label).not.toHaveText(text!, { timeout: 5_000 });
+  await expect(label).not.toHaveText(text!, { timeout: 5000 });
   // The axis ends at now, and the running bar reaches it.
   const lane = (await page.getByRole("list", { name: "Phases" }).getByTestId("lane").nth(1).boundingBox())!;
   const bar = (await triage.boundingBox())!;

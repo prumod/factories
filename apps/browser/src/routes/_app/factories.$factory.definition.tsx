@@ -62,7 +62,7 @@ function Items({ items }: { items: Array<TreeItemData> }) {
 
 function FileView({ path }: { path: string }) {
   const { factory } = Route.useParams();
-  const { data, error } = useQuery({ queryKey: ["definition-file", factory, path], queryFn: () => api.definitionFile(factory, path), refetchInterval: 5_000, retry: (n, e) => !(e instanceof NotFound || e instanceof TooLarge) && n < 3 });
+  const { data, error } = useQuery({ queryKey: ["definition-file", factory, path], queryFn: () => api.definitionFile(factory, path), refetchInterval: 5000, retry: (n, e) => !(e instanceof NotFound || e instanceof TooLarge) && n < 3 });
   if (data) {
     return (
       <section aria-label={`Contents of ${data.path}`}>
@@ -81,7 +81,7 @@ function Definition() {
   const { file } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const { factory } = Route.useParams();
-  const { data } = useQuery({ queryKey: ["definition", factory], queryFn: () => api.definition(factory), refetchInterval: 5_000 });
+  const { data } = useQuery({ queryKey: ["definition", factory], queryFn: () => api.definition(factory), refetchInterval: 5000 });
   const items = data ? tree(data.files) : [];
   const paths = new Set(data?.files.map((f) => f.path));
   return (

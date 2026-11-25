@@ -37,7 +37,7 @@ export const LEAKED_TOKEN = `ghp_${"Zq9Xw3Lm5N".repeat(4)}`;
 /** Deployment secrets the fixture holds: no screen and no API response may carry any of them. */
 export const GITHUB_APP = { id: "424242", privateKey: "e2e-github-app-private-key-body-5c1f8a77d3b2" };
 /** The installation in the servers' `installation-id` file. */
-export const INSTALLATION_ID = 987654;
+export const INSTALLATION_ID = 987_654;
 export const CLIENT_SECRET = "e2e-client-secret-9d2b6f41a07c";
 export const SESSION_SECRET = "e2e-session-secret-0123456789abcdef0123456789abcdef";
 export const SLACK_WEBHOOK = "https://hooks.slack.example/services/T0E2E/B0E2E/e2eWebhookSecret0123";

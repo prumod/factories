@@ -51,7 +51,7 @@ function minutes(n: number): string {
 
 function Settings() {
   const { factory } = Route.useParams();
-  const { data } = useQuery({ queryKey: ["settings", factory], queryFn: () => api.settings(factory), refetchInterval: 5_000 });
+  const { data } = useQuery({ queryKey: ["settings", factory], queryFn: () => api.settings(factory), refetchInterval: 5000 });
   return (
     <>
       <PageHeader factory={factory} title="Settings" />

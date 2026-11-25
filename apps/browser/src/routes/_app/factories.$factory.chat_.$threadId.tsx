@@ -71,7 +71,7 @@ function Dividers({ milestones }: { milestones: ReadonlyArray<RunMilestone> }) {
 
 function RunThreadPage() {
   const { factory, threadId } = Route.useParams();
-  const { data: thread, error } = useQuery({ queryKey: ["thread", factory, threadId], queryFn: () => api.thread(factory, threadId), refetchInterval: 5_000 });
+  const { data: thread, error } = useQuery({ queryKey: ["thread", factory, threadId], queryFn: () => api.thread(factory, threadId), refetchInterval: 5000 });
   const [eventsOnly, setEventsOnly] = useState(false);
   const { factories } = useFactoryList();
   const renderMilestones = useCallback((milestones: ReadonlyArray<RunMilestone>) => <Dividers milestones={milestones} />, []);

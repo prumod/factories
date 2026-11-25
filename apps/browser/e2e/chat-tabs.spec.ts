@@ -325,8 +325,8 @@ test("a card left during Approve's request and reopened before the response show
   await a.getByRole("link", { name: "New Chat", exact: true }).click();
   const reject = card(a, "Approve the plan").getByRole("button", { name: "Reject" });
   await expect(reject).toBeVisible();
-  await expect.soft(reject).toBeDisabled({ timeout: 2_000 });
-  await expect.soft(card(a, "Approve the plan").getByRole("button", { name: "Approve" })).toBeDisabled({ timeout: 2_000 });
+  await expect.soft(reject).toBeDisabled({ timeout: 2000 });
+  await expect.soft(card(a, "Approve the plan").getByRole("button", { name: "Approve" })).toBeDisabled({ timeout: 2000 });
 
   release();
   await responded;
@@ -451,7 +451,7 @@ test("while one tab's Approve is on its way another tab cannot reject that card,
   await card(a, "Approve the plan").getByRole("button", { name: "Approve" }).click();
   await expect(card(a, "Approve the plan").getByRole("button", { name: "Reject" })).toBeDisabled();
   const rejectB = card(b, "Approve the plan").getByRole("button", { name: "Reject" });
-  await expect.soft(rejectB).toBeDisabled({ timeout: 2_000 });
+  await expect.soft(rejectB).toBeDisabled({ timeout: 2000 });
   if (await rejectB.isEnabled()) await rejectB.click();
   await settle(b);
 

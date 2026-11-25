@@ -343,7 +343,7 @@ describe("gaps: GitHub client", () => {
     const r = await gh.request("GET", "/x");
     expect(r.status).toBe(503);
     expect(calls).toHaveLength(4);
-    expect(sleeps).toEqual([5000, 10000, 20000, 40000]);
+    expect(sleeps).toEqual([5000, 10_000, 20_000, 40_000]);
   });
 
   test("a rate-limit 403 is retried but another 403 is not", async () => {

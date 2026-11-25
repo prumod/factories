@@ -32,7 +32,7 @@ export const Route = createFileRoute("/_app/runs")({
 });
 
 /** How often the screen asks for the runs again. */
-const POLL_MS = 3_000;
+const POLL_MS = 3000;
 
 const column = createColumnHelper<RunSummary>();
 

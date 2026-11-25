@@ -31,8 +31,8 @@ function tickLabel(ms: number): string {
   if (ms === 0) return "0";
   const s = Math.round(ms / 1000);
   const parts: Array<[number, string]> = [
-    [Math.floor(s / 86400), "d"],
-    [Math.floor((s % 86400) / 3600), "h"],
+    [Math.floor(s / 86_400), "d"],
+    [Math.floor((s % 86_400) / 3600), "h"],
     [Math.floor((s % 3600) / 60), "m"],
     [s % 60, "s"],
   ];

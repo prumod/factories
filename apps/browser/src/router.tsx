@@ -5,7 +5,7 @@ import { routeTree } from "./routeTree.gen";
 
 /** TanStack Start's entry: one router (and one query cache) per page load. */
 export function getRouter() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 5_000, retry: false } } });
+  const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 5000, retry: false } } });
   return createRouter({ routeTree, context: { queryClient }, defaultPreload: "intent", scrollRestoration: true });
 }
 

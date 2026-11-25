@@ -87,7 +87,7 @@ describe("ocr-review pure helpers", () => {
       JSON.stringify({
         status: "SUCCESS",
         duration_seconds: 12.34,
-        usage: { total_tokens: 42000 },
+        usage: { total_tokens: 42_000 },
         structured_output: {
           verdict: "fail",
           tamper_check: "clean",
@@ -104,7 +104,7 @@ describe("ocr-review pure helpers", () => {
       summary: "Missing CSRF guard",
       checks: [{ name: "csrf", result: "fail", detail: "add csrf() middleware" }],
       durationS: 12.3,
-      totalTokens: 42000,
+      totalTokens: 42_000,
     });
   });
 

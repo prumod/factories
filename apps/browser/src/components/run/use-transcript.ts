@@ -4,7 +4,7 @@ import { queryOptions, useQuery } from "@tanstack/react-query";
 import { api, TooLarge } from "@/lib/api";
 
 // A try that is still going is asked again until it ends: its transcript is stored then.
-const POLL_MS = 3_000;
+const POLL_MS = 3000;
 
 function transcriptQuery(runId: string, t: Pick<AgentTry, "id" | "endedAt">) {
   return queryOptions({

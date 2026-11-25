@@ -20,7 +20,7 @@ export const Route = createFileRoute("/_app/factories/$factory/stakes")({
   component: Stakes,
 });
 
-const POLL_MS = 3_000;
+const POLL_MS = 3000;
 
 function Fact({ term, children }: { term: string; children: ReactNode }) {
   return (

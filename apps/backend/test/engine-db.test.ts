@@ -1510,7 +1510,7 @@ describe("Stop and Continue lifecycle controls", () => {
     await eng.stopRun(waiting.id, waiting.state_seq);
 
     // Age state_entered_at far past any state timeout, close the issue, and add a human reply.
-    await db.q("UPDATE runs SET state_entered_at = $2 WHERE id = $1", created.id, new Date(Date.now() - 7 * 24 * 3600_000));
+    await db.q("UPDATE runs SET state_entered_at = $2 WHERE id = $1", created.id, new Date(Date.now() - 7 * 24 * 3_600_000));
     w.say(t.ref, "human answered while stopped");
     w.tickets.get(t.ref)!.state = "closed";
 

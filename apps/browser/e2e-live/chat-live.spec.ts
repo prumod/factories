@@ -69,7 +69,7 @@ async function replied(page: Page, before: string) {
         last = now;
         return still;
       },
-      { timeout: 240_000, intervals: [1_500] },
+      { timeout: 240_000, intervals: [1500] },
     )
     .toBe(true);
 }

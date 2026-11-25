@@ -73,7 +73,6 @@ export default defineConfig({
     'unicorn/no-hex-escape': 'off',
     'unicorn/no-useless-promise-resolve-reject': 'off',
     'unicorn/no-useless-spread': 'off',
-    'unicorn/numeric-separators-style': 'off',
     'unicorn/prefer-at': 'off',
     'unicorn/prefer-import-meta-properties': 'off',
     'unicorn/prefer-number-properties': 'off',

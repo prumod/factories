@@ -356,7 +356,7 @@ const SETTLE_MS = 50;
 /** The Web Lock of one card's decision: this prefix, the thread id, the tool call id. */
 const DECISION_LOCK = "factory.chat.decision.";
 /** How long a card stays locked after another tab's decision ended, for that tab's save to arrive. */
-const DECISION_SETTLE_MS = 1_000;
+const DECISION_SETTLE_MS = 1000;
 
 /**
  * Loads the conversation again when another tab stored a message, once that destroys nothing: not

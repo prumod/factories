@@ -10,7 +10,7 @@ import { getLogger } from "./log.js";
 
 const log = getLogger("factory.sandbox");
 
-export const EXECD_PORT = 44772;
+export const EXECD_PORT = 44_772;
 // The factory's own agent tools (Claude Code, the screenshot helper, git, curl), mounted
 // read-only into every sandbox on top of whatever image the runner names. Last on PATH,
 // so the runner image's own tools win.

@@ -21,7 +21,7 @@ export const Route = createFileRoute("/_app/runs_/$runId")({
 });
 
 /** How often the page asks for the run again. */
-const POLL_MS = 3_000;
+const POLL_MS = 3000;
 
 function RunPage() {
   const { runId } = Route.useParams();

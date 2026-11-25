@@ -34,7 +34,7 @@ function AgentCard({ factory, agent, foreman }: { factory: string; agent: AgentS
 
 function Agents() {
   const { factory } = Route.useParams();
-  const { data } = useQuery({ queryKey: ["agents", factory], queryFn: () => api.agents(factory), refetchInterval: 3_000 });
+  const { data } = useQuery({ queryKey: ["agents", factory], queryFn: () => api.agents(factory), refetchInterval: 3000 });
   return (
     <>
       <PageHeader factory={factory} title="Agents" />

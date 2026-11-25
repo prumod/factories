@@ -108,7 +108,7 @@ function Tries({ tries, now }: { tries: Array<AgentRecentTry>; now: number }) {
 function AgentPage() {
   const { factory, name } = Route.useParams();
   const now = useNow();
-  const { data: agent, error } = useQuery({ queryKey: ["agent", factory, name], queryFn: () => api.agent(factory, name), refetchInterval: 3_000, retry: (n, e) => !(e instanceof NotFound) && n < 3 });
+  const { data: agent, error } = useQuery({ queryKey: ["agent", factory, name], queryFn: () => api.agent(factory, name), refetchInterval: 3000, retry: (n, e) => !(e instanceof NotFound) && n < 3 });
   if (!agent) {
     return (
       <>
