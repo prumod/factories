@@ -1796,11 +1796,11 @@ describe("Cancel and Restart lifecycle controls", () => {
 
     expect(run.state).toBe("TRIAGE");
     expect((await db.getRun(r.id))!.state).toBe("CANCELLED");
-    expect((await db.listRuns()).filter((x) => x.issue_ref === t.ref).map((x) => [x.id, x.state]).sort()).toEqual(
+    expect((await db.listRuns()).filter((x) => x.issue_ref === t.ref).map((x) => [x.id, x.state]).sort((a, b) => (a.join() < b.join() ? -1 : a.join() > b.join() ? 1 : 0))).toEqual(
       [
         [r.id, "CANCELLED"],
         [run.id, "TRIAGE"],
-      ].sort(),
+      ].sort((a, b) => (a.join() < b.join() ? -1 : a.join() > b.join() ? 1 : 0)),
     );
   });
 

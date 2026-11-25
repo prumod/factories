@@ -115,7 +115,7 @@ describe("every template, against every kind of run", () => {
   }
 
   it("covers every event the core emits", () => {
-    const listed = new Set(Object.keys(TEMPLATES).map((name) => name.split(" ")[0]));
+    const listed = new Set(Object.keys(TEMPLATES).map((name) => name.split(" ")[0]!));
     expect([...listed].sort()).toEqual([...EVENTS].sort());
   });
 });
