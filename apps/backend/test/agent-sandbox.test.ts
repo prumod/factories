@@ -134,6 +134,27 @@ describe("AgentSandbox", () => {
     await expect(AgentSandbox.use(w.ctx, w.run, step, async () => 1)).rejects.toThrow("db down");
     expect(w.sb.deleted).toEqual(["sb-1"]);
   });
+
+  test("tags sandbox metadata with factory-env when cfg.environment is set", async () => {
+    const w = await world();
+    const seen: Array<Record<string, string> | undefined> = [];
+    const origCreate = w.ctx.sandboxes.create.bind(w.ctx.sandboxes);
+    w.ctx.sandboxes.create = async (opts) => {
+      seen.push(opts.metadata);
+      return origCreate(opts);
+    };
+    const prevEnv = w.ctx.cfg.environment;
+    try {
+      w.ctx.cfg.environment = "staging";
+      await AgentSandbox.use(w.ctx, w.run, stepFor(w), async () => 1);
+      w.ctx.cfg.environment = null;
+      await AgentSandbox.use(w.ctx, w.run, stepFor(w, { id: "run-1-s2-t2", try: 2 }), async () => 1);
+    } finally {
+      w.ctx.cfg.environment = prevEnv;
+    }
+    expect(seen[0]?.["factory-env"]).toBe("staging");
+    expect(seen[1]?.["factory-env"]).toBeUndefined();
+  });
 });
 
 describe("the input tarball", () => {

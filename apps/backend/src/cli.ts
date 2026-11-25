@@ -452,7 +452,11 @@ export async function cmdSandboxExec(svc: Services, factory: string | null, comm
   const sid = await client.create({
     image: spec.image,
     env: {},
-    metadata: { factory: cfg.name, "factory-run": "sandbox-exec" },
+    metadata: {
+      factory: cfg.name,
+      ...(cfg.environment ? { "factory-env": cfg.environment } : {}),
+      "factory-run": "sandbox-exec",
+    },
     egressAllow: spec.egress,
     cpu: spec.cpu,
     memory: spec.memory,
