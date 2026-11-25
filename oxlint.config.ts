@@ -51,7 +51,6 @@ export default defineConfig({
     // Kept off: adapters/notify.ts drops the caught error on purpose so the secret Slack webhook URL never leaks through its cause.
     'preserve-caught-error': 'off',
     'import/no-namespace': 'off',
-    'typescript/consistent-type-imports': 'off',
     'typescript/no-explicit-any': 'off',
     'typescript/no-non-null-assertion': 'off',
     'typescript/no-unsafe-argument': 'off',

@@ -12,6 +12,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
 import type { SessionBinding } from "@ag-ui/claude-agent-sdk";
+import type * as ClaudeAgentSdk from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -55,7 +56,7 @@ const sdk = vi.hoisted(() => ({
 }));
 
 vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@anthropic-ai/claude-agent-sdk")>();
+  const real = await importOriginal<typeof ClaudeAgentSdk>();
   return {
     ...real,
     query: ({ options }: { options: Options }) => {

@@ -7,7 +7,7 @@ import { setSignedCookie } from "hono/cookie";
 import { expect, test, vi } from "vitest";
 import * as config from "../src/config.js";
 import { createDashboardApp } from "../src/dashboard.js";
-import { PgDb } from '../src/db.js';
+import type { PgDb } from '../src/db.js';
 import type { Run, Step } from '../src/db.js';
 import { createPushBroker } from "../src/push-broker.js";
 import { build } from "../src/records.js";
