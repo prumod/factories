@@ -62,6 +62,7 @@ export default defineConfig({
     'typescript/no-unsafe-member-access': 'off',
     'typescript/no-unsafe-return': 'off',
     'typescript/no-unsafe-type-assertion': 'off',
+    // Kept off: 129 helpers in 43 files would move out of their test or handler scope; a large refactor, not a small edit.
     'unicorn/consistent-function-scoping': 'off',
     // Kept off: the two JSON.parse(JSON.stringify()) sites in records and stakes tests check the JSON form itself; structuredClone would change what they assert.
     'unicorn/prefer-structured-clone': 'off',
