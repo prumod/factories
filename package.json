@@ -9,8 +9,12 @@
     "bun": ">=1.4"
   },
   "devDependencies": {
+    "@cloudflare/oxlint-config": "0.2.0",
+    "@oxlint/plugins": "1.95.0",
     "dependency-cruiser": "18.8.0",
-    "lefthook": "2.2.2"
+    "lefthook": "2.2.2",
+    "oxlint": "1.95.0",
+    "tsrs": "7.1.0-beta.tsrs5"
   },
   "workspaces": [
     "apps/*",
@@ -18,11 +22,12 @@
   ],
   "scripts": {
     "build": "bun run --cwd apps/backend build && bun run --cwd apps/browser build",
+    "lint": "oxlint . && scripts/check-no-js-sources.sh",
     "lint:boundaries": "depcruise packages",
     "typecheck": "bun run --cwd apps/backend build && bun run typecheck:built",
     "typecheck:built": "scripts/parallel.sh \"bun run --cwd packages/api typecheck\" \"bun run --cwd apps/backend typecheck\" \"bun run --cwd apps/browser typecheck:built\" \"bun run lint:boundaries\"",
     "test": "apps/backend/test/with-postgres.sh bun run --cwd apps/backend test",
-    "check": "bun run build && scripts/parallel.sh \"bun run typecheck:built\" \"bun run test\" \"scripts/validate.sh && scripts/check-core.sh && scripts/check-tests.sh\"",
+    "check": "bun run build && scripts/parallel.sh \"bun run typecheck:built\" \"bun run lint\" \"bun run test\" \"scripts/validate.sh && scripts/check-core.sh && scripts/check-tests.sh\"",
     "ci": "bun run check && bun run e2e:run",
     "server": "docker compose -f deploy/docker-compose.yml up -d --build --wait",
     "prepare": "lefthook install --reset-hooks-path || true",
