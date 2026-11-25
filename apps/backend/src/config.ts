@@ -467,7 +467,7 @@ export class Config {
 }
 
 function read(path: string): string {
-  return readFileSync(path, "utf-8");
+  return readFileSync(path, "utf8");
 }
 
 /** The skills under `dir` (<name>/SKILL.md), ordered by name. */

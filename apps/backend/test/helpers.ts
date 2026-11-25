@@ -31,7 +31,7 @@ export function copyDefinition(dest: string = tmpPath()): string {
 }
 
 export function read(path: string): string {
-  return readFileSync(path, "utf-8");
+  return readFileSync(path, "utf8");
 }
 
 export function write(path: string, text: string): void {

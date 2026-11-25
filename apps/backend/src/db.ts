@@ -589,7 +589,7 @@ export function connectArgs(env: NodeJS.ProcessEnv = process.env): pg.PoolConfig
   const url = env.FACTORY_DATABASE_URL;
   if (url) return { connectionString: url };
   const secretsDir = env.FACTORY_SECRETS_DIR ?? "/run/factory-secrets";
-  const password = readFileSync(join(secretsDir, "postgres-password"), "utf-8").trim();
+  const password = readFileSync(join(secretsDir, "postgres-password"), "utf8").trim();
   return { host: "postgres", port: 5432, database: "factory", user: "postgres", password };
 }
 

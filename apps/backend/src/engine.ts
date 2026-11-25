@@ -117,7 +117,7 @@ export class Engine<C extends Ctx = Ctx> {
   private readonly actions: RunActions;
 
   constructor(readonly ctx: EngineCtx<C>) {
-    const schema = JSON.parse(readFileSync(ctx.cfg.schemaPath("ticket.schema.json"), "utf-8"));
+    const schema = JSON.parse(readFileSync(ctx.cfg.schemaPath("ticket.schema.json"), "utf8"));
     // Like jsonschema.validate: strict off, and "format" is an annotation, not an assertion.
     this.validateTicket = new Ajv2020({ strict: false, validateFormats: false }).compile(schema);
     this.actions = createRunActions({

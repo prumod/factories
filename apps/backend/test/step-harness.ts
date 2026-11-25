@@ -62,7 +62,7 @@ export const TRIAGE_OK = { skill: "triage", decision: "accept", summary: "clear"
 export const PLAN_OK = { skill: "plan", summary: "Add subtract", steps: ["write it", "test it"], files: ["src/index.js"], tests: ["test/index.test.js"], risk: "low" };
 
 export function verifyResult(call: AgentCall, over: Dict = {}): Dict {
-  const ctxFile = JSON.parse(readFileSync(join(call.root, "workspace/.factory/verify-context.json"), "utf-8"));
+  const ctxFile = JSON.parse(readFileSync(join(call.root, "workspace/.factory/verify-context.json"), "utf8"));
   writeIn(call.root, "workspace/.factory/evidence/notes.txt", `checked with ${GH_TOKEN}\n`);
   writeIn(call.root, "workspace/.factory/evidence/shot.png", "\x89PNG raw " + GH_TOKEN);
   return {

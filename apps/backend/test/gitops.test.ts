@@ -131,7 +131,7 @@ describe("Workspace", () => {
     const w = ws(remote);
     expect(await w.checkoutWorkBranch()).toBe(base);
     expect(sh(w.path, "git rev-parse --abbrev-ref HEAD")).toBe(BRANCH);
-    expect(readFileSync(join(w.path, ".git/config"), "utf-8")).not.toMatch(/token|extraheader/i);
+    expect(readFileSync(join(w.path, ".git/config"), "utf8")).not.toMatch(/token|extraheader/i);
     writeFileSync(join(w.path, "junk.txt"), "x");
     const head = await w.applyBundle(agentBundle(remote, base, { "src/new.js": "1\n" }), base);
     await w.push(head);

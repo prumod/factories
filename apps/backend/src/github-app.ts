@@ -22,17 +22,17 @@ export const GITHUB_APP_DIR = "/run/factory-github-app";
 
 function readInstallation(dir: string): number {
   const path = join(dir, "installation-id");
-  const installationId = Number(readFileSync(path, "utf-8").trim());
+  const installationId = Number(readFileSync(path, "utf8").trim());
   if (!Number.isInteger(installationId) || installationId <= 0) throw new Error(`${path} must hold a positive integer`);
   return installationId;
 }
 
 /** The App's own identity: the app-id and private-key.pem files. */
 function appIdentityFromDir(dir: string): Omit<AppCredentials, "installationId"> {
-  const appId = readFileSync(join(dir, "app-id"), "utf-8").trim();
+  const appId = readFileSync(join(dir, "app-id"), "utf8").trim();
   if (appId === "") throw new Error(`${join(dir, "app-id")} is empty`);
   // The key is read as downloaded: trimming would drop the PEM's final newline.
-  const privateKey = readFileSync(join(dir, "private-key.pem"), "utf-8");
+  const privateKey = readFileSync(join(dir, "private-key.pem"), "utf8");
   return { appId, privateKey };
 }
 

@@ -92,7 +92,7 @@ export const SESSION_SECRET_FILE = "dashboard-session-secret";
 
 function readTrimmed(path: string): string | null {
   try {
-    const v = readFileSync(path, "utf-8").trim();
+    const v = readFileSync(path, "utf8").trim();
     return v === "" ? null : v;
   } catch {
     return null;
@@ -201,7 +201,7 @@ const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const encode = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
 function decode<T>(v: string): T | null {
   try {
-    return JSON.parse(Buffer.from(v, "base64url").toString("utf-8")) as T;
+    return JSON.parse(Buffer.from(v, "base64url").toString("utf8")) as T;
   } catch {
     return null;
   }
@@ -656,7 +656,7 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
         return c.json({ error: `${what} is ${megabytes(file.size)}, too large to show here (the limit is ${megabytes(limit)}). It is in the run's data directory on the factory host.` }, 413);
       }
     }
-    const read = async (file: StoredFile | undefined) => (file ? readFile(file.path, "utf-8") : null);
+    const read = async (file: StoredFile | undefined) => (file ? readFile(file.path, "utf8") : null);
     const transcript = await read(files.transcript);
     // The events come from the text this response carries: the stored, already-redacted file.
     const { events, lineCount } = transcript === null ? { events: [], lineCount: 0 } : readTranscript(step.provider, transcript);
@@ -886,7 +886,7 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     return app;
   }
   app.get("/assets/*", serveStatic({ root: staticDir, onFound: (_p, c) => void c.header("Cache-Control", "public, max-age=31536000, immutable") }), notFound);
-  const shell = readFileSync(join(staticDir, SHELL), "utf-8");
+  const shell = readFileSync(join(staticDir, SHELL), "utf8");
   app.get("*", (c) => {
     c.header("Cache-Control", "no-store");
     return c.html(shell);

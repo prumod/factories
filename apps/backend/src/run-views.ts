@@ -278,7 +278,7 @@ async function storedToolCalls(file: StoredFile | undefined, provider: AgentProv
   const key = `${provider} ${file.mtimeMs} ${file.size}`;
   const cached = toolCallsCache.get(file.path);
   if (cached?.key === key) return cached.value;
-  const value = transcriptToolCalls(readTranscript(provider, await readFile(file.path, "utf-8")));
+  const value = transcriptToolCalls(readTranscript(provider, await readFile(file.path, "utf8")));
   toolCallsCache.delete(file.path);
   toolCallsCache.set(file.path, { key, value });
   if (toolCallsCache.size > TOOL_CALLS_CACHE_SIZE) toolCallsCache.delete(toolCallsCache.keys().next().value!);
@@ -343,7 +343,7 @@ async function tail(path: string, size: number, bytes: number): Promise<string> 
     const length = Math.min(size, bytes);
     const buffer = Buffer.alloc(length);
     await file.read(buffer, 0, length, size - length);
-    return buffer.toString("utf-8");
+    return buffer.toString("utf8");
   } finally {
     await file.close();
   }

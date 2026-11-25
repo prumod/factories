@@ -12,7 +12,7 @@ import { REPO, tmpPath } from "./helpers.js";
 const TREE = ["apps", "packages", "scripts", "docker", "deploy", "Dockerfile", "definitions"];
 
 function run(cwd: string): SpawnSyncReturns<string> {
-  return spawnSync(join(cwd, "scripts", "check-core.sh"), [], { cwd, encoding: "utf-8", env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` } });
+  return spawnSync(join(cwd, "scripts", "check-core.sh"), [], { cwd, encoding: "utf8", env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` } });
 }
 
 function gitAddAll(cwd: string): void {
@@ -23,7 +23,7 @@ function gitAddAll(cwd: string): void {
 function scratch(): string {
   const dest = tmpPath();
   // Tracked files only: never deploy/.env or run data.
-  const tracked = execFileSync("git", ["ls-files", "-z", "--", ...TREE], { cwd: REPO, encoding: "utf-8" }).split("\0");
+  const tracked = execFileSync("git", ["ls-files", "-z", "--", ...TREE], { cwd: REPO, encoding: "utf8" }).split("\0");
   for (const rel of tracked.filter(Boolean)) {
     mkdirSync(dirname(join(dest, rel)), { recursive: true });
     copyFileSync(join(REPO, rel), join(dest, rel));
@@ -91,7 +91,7 @@ test("literal list follows the definition", () => {
   gitAddAll(dir);
   expect(run(dir).status).toBe(0);
   const a = join(dir, "definitions/factory-test/automations/issue-assigned/automation.md");
-  writeFileSync(a, readFileSync(a, "utf-8").replace("assignees: [", "assignees: [acme-bot, "));
+  writeFileSync(a, readFileSync(a, "utf8").replace("assignees: [", "assignees: [acme-bot, "));
   gitAddAll(dir);
   const r = run(dir);
   expect(r.status !== 0 && r.stderr.includes("apps/backend/src/adapters/leak.ts")).toBe(true);

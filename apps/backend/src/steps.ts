@@ -326,7 +326,7 @@ function implementTranscript(steps: Array<Step>): string {
   const implement = steps.filter((s) => s.state === "IMPLEMENT" && s.status === "succeeded").at(-1);
   const path = implement?.transcripts?.find((p) => p.endsWith(".jsonl"));
   if (!path || !isFile(path)) throw new StepFailure("GRADE: the run has no IMPLEMENT transcript");
-  return readFileSync(path, "utf-8");
+  return readFileSync(path, "utf8");
 }
 
 /** What the factory saw when it ran a stake's command check. */
@@ -406,7 +406,7 @@ export function prBody(ctx: StepCtx, run: Run, evidenceBranch: string | null, ev
   const body = ctx.cfg.emit("pr-body", run, {
     evidenceBranch,
     evidenceNames,
-    testOutput: testOut && isFile(testOut) ? readFileSync(testOut).toString("utf-8") : "",
+    testOutput: testOut && isFile(testOut) ? readFileSync(testOut).toString("utf8") : "",
     lapses,
   });
   return ctx.redactor.text(body);

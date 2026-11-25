@@ -131,15 +131,15 @@ const definition = dir("definition");
 cpSync(join(repoRoot(), "definitions", "factory-test"), definition, { recursive: true });
 const factoryYaml = join(definition, "factory.yaml");
 // The live chat runs on the definition's default model, a real one.
-const named = readFileSync(factoryYaml, "utf-8").replace(/^name: .*$/m, `name: ${FACTORY_NAME}`);
+const named = readFileSync(factoryYaml, "utf8").replace(/^name: .*$/m, `name: ${FACTORY_NAME}`);
 const configured = LIVE_CHAT ? named : named.replace(/^(\s+model): .*$/m, "$1: claude-e2e-default");
 writeFileSync(factoryYaml, `${configured.trimEnd()}\nchat: true\n`);
 const reviewer = join(definition, "agents", "reviewer", "agent.md");
-writeFileSync(reviewer, readFileSync(reviewer, "utf-8").replace(/^model: .*$/m, "model: claude-e2e-review"));
+writeFileSync(reviewer, readFileSync(reviewer, "utf8").replace(/^model: .*$/m, "model: claude-e2e-review"));
 const first = join(definition, "automations", "issue-assigned", "automation.md");
 writeFileSync(
   first,
-  readFileSync(first, "utf-8")
+  readFileSync(first, "utf8")
     .replace(/repos: .*/, "repos: [example-org/example-repo]")
     .replace(/assignees: .*/, "assignees: [e2e-assignee]")
     .replace(/labels: .*/, "labels: [e2e-label]"),
@@ -147,10 +147,10 @@ writeFileSync(
 
 // Text in the definition that holds a secret: the dashboard shows it redacted.
 const LEAKED = need("E2E_LEAKED_TOKEN");
-const leak = (file: string, edit: (text: string) => string) => writeFileSync(file, edit(readFileSync(file, "utf-8")));
+const leak = (file: string, edit: (text: string) => string) => writeFileSync(file, edit(readFileSync(file, "utf8")));
 writeFileSync(
   factoryYaml,
-  readFileSync(factoryYaml, "utf-8")
+  readFileSync(factoryYaml, "utf8")
     .replace(/^(\s+)- owner: .*$/m, "$1- owner: example-org")
     .replace(/^(\s+)name: factory-test$/m, "$1name: example-repo")
     .replace(/^(git_author:\n\s+name): .*$/m, "$1: e2e-author")
@@ -205,9 +205,9 @@ writeFileSync(join(appDir, "app-id"), `${need("E2E_GITHUB_APP_ID")}\n`);
 writeFileSync(join(appDir, "private-key.pem"), `-----BEGIN RSA PRIVATE KEY-----\n${need("E2E_GITHUB_APP_PRIVATE_KEY")}\n-----END RSA PRIVATE KEY-----\n`);
 
 // The dashboard's own secrets in a definition text, and a file over the size limit.
-const PRIVATE_KEY_PEM = readFileSync(join(appDir, "private-key.pem"), "utf-8");
+const PRIVATE_KEY_PEM = readFileSync(join(appDir, "private-key.pem"), "utf8");
 leak(join(definition, "skills", "implement", "SKILL.md"), (t) =>
-  `${t.trimEnd()}\n\nsession: ${readFileSync(join(secrets, "dashboard-session-secret"), "utf-8").trim()}\nclient: ${app.clientSecret}\nhook: ${process.env.FACTORY_SLACK_WEBHOOK_URL}\nkey:\n${PRIVATE_KEY_PEM}\n`,
+  `${t.trimEnd()}\n\nsession: ${readFileSync(join(secrets, "dashboard-session-secret"), "utf8").trim()}\nclient: ${app.clientSecret}\nhook: ${process.env.FACTORY_SLACK_WEBHOOK_URL}\nkey:\n${PRIVATE_KEY_PEM}\n`,
 );
 writeFileSync(join(definition, "policies", "large-notes.txt"), `${"a line of notes\n".repeat(80_000)}`);
 
@@ -244,7 +244,7 @@ Object.assign(process.env, env);
 const secondDefinition = dir("second-definition");
 cpSync(join(repoRoot(), "definitions", "factory-test"), secondDefinition, { recursive: true });
 const secondYaml = join(secondDefinition, "factory.yaml");
-writeFileSync(secondYaml, readFileSync(secondYaml, "utf-8").replace(/^name: .*$/m, `name: ${SECOND_FACTORY_NAME}`).replace(/^(\s+)name: factory-test$/m, "$1name: second-repo").replace(/^(\s+)- owner: .*$/m, "$1- owner: example-org"));
+writeFileSync(secondYaml, readFileSync(secondYaml, "utf8").replace(/^name: .*$/m, `name: ${SECOND_FACTORY_NAME}`).replace(/^(\s+)name: factory-test$/m, "$1name: second-repo").replace(/^(\s+)- owner: .*$/m, "$1- owner: example-org"));
 
 const cfg = load(definition);
 const cfgs: Array<Config> = [cfg, load(secondDefinition)];

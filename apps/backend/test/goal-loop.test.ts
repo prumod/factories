@@ -33,7 +33,7 @@ describe("IMPLEMENT: the goal loop on a verification command", () => {
     // Both sessions are in the step's one transcript, in order.
     const transcripts = w.mem.steps.get(step.id)!.transcripts ?? [];
     expect(transcripts.map((p) => p.split("/").pop())).toEqual([`${step.id}-coder.jsonl`]);
-    expect(readFileSync(transcripts[0]!, "utf-8").split("\n").filter((l) => l.includes('"type":"result"'))).toHaveLength(2);
+    expect(readFileSync(transcripts[0]!, "utf8").split("\n").filter((l) => l.includes('"type":"result"'))).toHaveLength(2);
     expect(w.sb.created).toHaveLength(1); // one sandbox for every round
   });
 
@@ -85,7 +85,7 @@ describe("IMPLEMENT: the goal loop on a verification command", () => {
     const v = await doVerify(w.ctx, structuredClone(w.mem.runs.get("run-1")!), step);
     expect(v.verdict).toBe("pass");
     expect(v.checks).toContainEqual({ name: "factory done check", result: "pass", detail: "`test -f src/sub.js && echo present` exited 0" });
-    expect(readFileSync(join(w.ctx.dataDir!, "runs", "run-1", "evidence", step.id, "done-check-output.txt"), "utf-8")).toBe("present\n");
+    expect(readFileSync(join(w.ctx.dataDir!, "runs", "run-1", "evidence", step.id, "done-check-output.txt"), "utf8")).toBe("present\n");
 
     w.sb.before.push((_id, cmd) => (cmd.includes("(test -f src/sub.js && echo present)") ? { exitCode: 1, stdout: "", stderr: "" } : undefined));
     moveRun(w, "VERIFY");

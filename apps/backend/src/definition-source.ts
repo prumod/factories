@@ -78,7 +78,7 @@ export function definitionFolder(source: DefinitionSource, sha: string): string 
 /** The newest fetched folder the factory accepted for this source, or null (first boot, or another source was fetched). */
 export function currentFetched(source: DefinitionSource): FetchedDefinitions | null {
   try {
-    const rec = JSON.parse(readFileSync(pointer(source), "utf-8")) as Record<string, unknown>;
+    const rec = JSON.parse(readFileSync(pointer(source), "utf8")) as Record<string, unknown>;
     const identity: Record<string, unknown> = sourceIdentity(source);
     if (Object.keys(identity).some((k) => rec[k] !== identity[k]) || !isSha(rec.sha)) return null;
     const dir = definitionFolder(source, rec.sha);

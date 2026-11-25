@@ -173,7 +173,7 @@ export function upsertEnv(text: string, key: string, value: string): string {
 
 function readEnvFile(h: Host): string {
   const p = paths(h).env;
-  return existsSync(p) ? readFileSync(p, "utf-8") : "";
+  return existsSync(p) ? readFileSync(p, "utf8") : "";
 }
 
 /** The GitHub App settings directory: FACTORY_GITHUB_APP_DIR from deploy/.env, else deploy/github-app/. */
@@ -252,7 +252,7 @@ function versionAtLeast(v: string, min: ReadonlyArray<number>): boolean {
 /** Container images the stack needs: every factory's default runner's, and the ones deploy/opensandbox.toml names. */
 export function requiredImages(h: Host): Array<string> {
   const images = h.cfgs().map((cfg) => cfg.runner(cfg.defaultRunner).image);
-  const toml = existsSync(paths(h).sandboxToml) ? readFileSync(paths(h).sandboxToml, "utf-8") : "";
+  const toml = existsSync(paths(h).sandboxToml) ? readFileSync(paths(h).sandboxToml, "utf8") : "";
   for (const m of toml.matchAll(/^\s*(?:execd_)?image\s*=\s*"([^"]+)"/gm)) images.push(m[1]!);
   return [...new Set(images)];
 }
@@ -380,7 +380,7 @@ export async function dashboardChecks(h: Host): Promise<Array<Check>> {
     const path = join(appDir, name);
     let detail: string;
     try {
-      detail = readFileSync(path, "utf-8").trim() !== "" ? "" : "empty";
+      detail = readFileSync(path, "utf8").trim() !== "" ? "" : "empty";
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       detail = code === "ENOENT" ? "not set" : `unreadable: ${path} (${code ?? (error as Error).message})`;
@@ -452,7 +452,7 @@ export async function cmdGithubApp(h: Host, a: Extract<SetupCommand, { cmd: "git
     h.err(`setup: ${src} does not exist\n`);
     return 1;
   }
-  const pem = readFileSync(src, "utf-8");
+  const pem = readFileSync(src, "utf8");
   if (!isPrivateKey(pem)) {
     h.err(`setup: ${src} is not an RSA private key in PEM form\n`);
     return 1;
@@ -669,7 +669,7 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
 export async function cmdEnv(h: Host, a: Extract<SetupCommand, { cmd: "env" }>): Promise<number> {
   const existing = parseEnvFile(readEnvFile(h)).get("CLAUDE_CODE_OAUTH_TOKEN") ?? "";
   let token: string;
-  if (a.tokenFile !== null) token = readFileSync(resolve(a.tokenFile), "utf-8").trim();
+  if (a.tokenFile !== null) token = readFileSync(resolve(a.tokenFile), "utf8").trim();
   else if (a.tokenStdin) token = (await h.stdin()).trim();
   else if (existing !== "") {
     h.out("deploy/.env already holds a Claude token; pass --claude-token-file or --claude-token-stdin to replace it.\n");

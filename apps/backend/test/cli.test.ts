@@ -26,9 +26,9 @@ function twoDefinitions(): string {
   cpSync(DEF, join(dir, "factory-test"), { recursive: true });
   cpSync(DEF, join(dir, "second"), { recursive: true });
   const chatFactory = join(dir, "factory-test", "factory.yaml");
-  writeFileSync(chatFactory, readFileSync(chatFactory, "utf-8").replace(/^name: .*$/m, "$&\nchat: true"));
+  writeFileSync(chatFactory, readFileSync(chatFactory, "utf8").replace(/^name: .*$/m, "$&\nchat: true"));
   const second = join(dir, "second", "factory.yaml");
-  writeFileSync(second, readFileSync(second, "utf-8").replace(/^name: .*$/m, "name: second"));
+  writeFileSync(second, readFileSync(second, "utf8").replace(/^name: .*$/m, "name: second"));
   return dir;
 }
 
@@ -443,7 +443,7 @@ describe("run-record", () => {
   const validator = (() => {
     const ajv = new Ajv2020({ strict: false });
     addFormats(ajv);
-    return ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/run-record.schema.json"), "utf-8")));
+    return ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/run-record.schema.json"), "utf8")));
   })();
 
   test("prints the latest record as JSON that validates against the schema", async () => {

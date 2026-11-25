@@ -78,7 +78,7 @@ export async function startGitHubFake(
   const tokens = new Map<string, string>();
   /** The installation each token the fake minted belongs to. */
   const installationOf = new Map<string, number>();
-  const world = (): FakeWorld => (state && existsSync(state.worldFile) ? (JSON.parse(readFileSync(state.worldFile, "utf-8")) as FakeWorld) : {});
+  const world = (): FakeWorld => (state && existsSync(state.worldFile) ? (JSON.parse(readFileSync(state.worldFile, "utf8")) as FakeWorld) : {});
   const known = (login: string): FakeUser => users.find((u) => u.login === login) ?? { login, name: null };
 
   fake.on("GET", /^\/login\/oauth\/authorize$/, (req, res) => {
@@ -107,7 +107,7 @@ export async function startGitHubFake(
   });
 
   fake.on("POST", /^\/login\/oauth\/access_token$/, (req, res) => {
-    const body = JSON.parse(req.body.toString("utf-8") || "{}") as Record<string, string>;
+    const body = JSON.parse(req.body.toString("utf8") || "{}") as Record<string, string>;
     const grant = codes.get(body.code ?? "");
     codes.delete(body.code ?? "");
     if (body.client_id !== app.clientId || body.client_secret !== app.clientSecret || !grant || grant.redirectUri !== body.redirect_uri) {

@@ -35,10 +35,10 @@ describe("VERIFY", () => {
       { name: "factory test command", result: "pass", detail: "`sh run-tests.sh` exited 0" },
     ]);
     expect(w.mem.steps.get(step.id)!.evidence).toEqual(v.evidence_files);
-    expect(readFileSync(join(dir, "test-command-output.txt"), "utf-8")).toBe("tests ran\n");
-    expect(readFileSync(join(dir, "notes.txt"), "utf-8")).toBe("checked with [REDACTED]\n");
+    expect(readFileSync(join(dir, "test-command-output.txt"), "utf8")).toBe("tests ran\n");
+    expect(readFileSync(join(dir, "notes.txt"), "utf8")).toBe("checked with [REDACTED]\n");
     expect(readFileSync(join(dir, "shot.png"), "latin1")).toContain(GH_TOKEN); // media is stored as is
-    const ctxFile = JSON.parse(readFileSync(join(w.sb.roots.get("sb-2")!, "workspace/.factory/verify-context.json"), "utf-8"));
+    const ctxFile = JSON.parse(readFileSync(join(w.sb.roots.get("sb-2")!, "workspace/.factory/verify-context.json"), "utf8"));
     expect(ctxFile).toEqual({
       base_sha: w.base,
       head_sha: run.head_sha,

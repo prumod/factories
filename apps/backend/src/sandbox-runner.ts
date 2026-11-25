@@ -104,7 +104,7 @@ const validators = new Map<string, ValidateFunction>();
 function validator(path: string): ValidateFunction {
   let v = validators.get(path);
   if (!v) {
-    v = ajv.compile(JSON.parse(readFileSync(path, "utf-8")));
+    v = ajv.compile(JSON.parse(readFileSync(path, "utf8")));
     validators.set(path, v);
   }
   return v;
@@ -241,7 +241,7 @@ export class AgentSandbox {
     await this.restoreRepo(sha);
     const path = `/workspace/.factory/evidence/stake-check-${index}.txt`;
     const r = await this.sh(`cd /workspace/repo && (${command}) > ${path} 2>&1`, null, 900);
-    const output = this.ctx.redactor.text(((await this.fetch(path)) ?? Buffer.alloc(0)).toString("utf-8"));
+    const output = this.ctx.redactor.text(((await this.fetch(path)) ?? Buffer.alloc(0)).toString("utf8"));
     await this.sh(`rm -f ${path}`);
     return { exitCode: r.exitCode, output };
   }
@@ -254,7 +254,7 @@ export class AgentSandbox {
   /** Run a verification command in /workspace/repo; its combined output goes to DONE_CHECK_OUTPUT. */
   async doneCheck(command: string): Promise<{ exitCode: number; output: string }> {
     const r = await this.sh(`cd /workspace/repo && (${command}) > ${DONE_CHECK_OUTPUT} 2>&1`, null, 900);
-    const out = this.ctx.redactor.text(((await this.fetch(DONE_CHECK_OUTPUT)) ?? Buffer.alloc(0)).toString("utf-8"));
+    const out = this.ctx.redactor.text(((await this.fetch(DONE_CHECK_OUTPUT)) ?? Buffer.alloc(0)).toString("utf8"));
     return { exitCode: r.exitCode, output: tail(out, 3000) };
   }
 
@@ -319,7 +319,7 @@ export class AgentSandbox {
     (resume ? appendFileSync : writeFileSync)(tpath, transcript);
     if (stderr.toString("latin1").trim()) (resume && existsSync(spath) ? appendFileSync : writeFileSync)(spath, stderr);
     const paths = existsSync(spath) ? [tpath, spath] : [tpath];
-    const text = transcript.toString("utf-8");
+    const text = transcript.toString("utf8");
     const read = readTranscript(provider, text);
     for (const m of read.models) this.models.add(m);
     await this.ctx.db.updateStep(this.step.id, { provider, transcripts: paths, models_used: [...this.models].sort(codepointCompare) });
@@ -328,12 +328,12 @@ export class AgentSandbox {
       const fr = finalResult(read);
       throw new StepFailure(
         `${skill}: no result file (${provider} exit ${r.exitCode}; ${fr?.subtype ?? ""} ${cut(fr?.result ?? "", 200)}; ` +
-          `stderr: ${tail(stderr.toString("utf-8"), 300)})`,
+          `stderr: ${tail(stderr.toString("utf8"), 300)})`,
       );
     }
     let result: unknown;
     try {
-      result = JSON.parse(raw.toString("utf-8"));
+      result = JSON.parse(raw.toString("utf8"));
     } catch (error) {
       throw new StepFailure(`${skill}: result file is not JSON: ${(error as Error).message}`);
     }

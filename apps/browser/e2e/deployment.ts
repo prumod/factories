@@ -102,13 +102,13 @@ export class Deployment {
   /** The requests that would have changed a repository, as the fake recorded them. */
   repositoryWrites(): Array<string> {
     const file = join(this.dataDir, WRITES_FILE);
-    return existsSync(file) ? readFileSync(file, "utf-8").trim().split("\n") : [];
+    return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : [];
   }
 
   /** The installations the factory's GitHub tokens were minted for, in order. */
   tokenInstallations(): Array<number> {
     const file = join(this.dataDir, "token-installations");
-    return existsSync(file) ? readFileSync(file, "utf-8").trim().split("\n").map(Number) : [];
+    return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map(Number) : [];
   }
 
   async close(): Promise<void> {

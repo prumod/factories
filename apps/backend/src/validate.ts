@@ -92,7 +92,7 @@ export class Checker {
   schema(name: string): Dict {
     let s = this.schemaCache.get(name);
     if (s === undefined) {
-      s = JSON.parse(readFileSync(join(CORE, "schemas", name), "utf-8")) as Dict;
+      s = JSON.parse(readFileSync(join(CORE, "schemas", name), "utf8")) as Dict;
       this.schemaCache.set(name, s);
     }
     return s;
@@ -101,7 +101,7 @@ export class Checker {
   loadYamlFile(path: string): unknown {
     let text: string;
     try {
-      text = readFileSync(path, "utf-8");
+      text = readFileSync(path, "utf8");
     } catch (error) {
       this.err(path, `cannot read: ${(error as Error).message}`);
       return null;
@@ -120,7 +120,7 @@ export class Checker {
 
   /** [front matter, body] of a Markdown definition file, or [null, null] after an error. */
   frontMatter(path: string): [Dict | null, string | null] {
-    const text = readFileSync(path, "utf-8");
+    const text = readFileSync(path, "utf8");
     const m = FRONT_MATTER.exec(text);
     if (!m) {
       this.err(path, "missing YAML front matter between --- lines");
@@ -170,7 +170,7 @@ export class Checker {
       this.checked += 1;
       try {
         const ajv = newAjv();
-        const schema = JSON.parse(readFileSync(path, "utf-8")) as Dict;
+        const schema = JSON.parse(readFileSync(path, "utf8")) as Dict;
         if (!ajv.validateSchema(schema)) throw new Error(ajv.errorsText(ajv.errors));
         this.out(`ok schemas/${basename(path)} (JSON Schema 2020-12)`);
       } catch (error) {

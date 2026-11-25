@@ -49,7 +49,7 @@ export function snapshotDefinition(definition: Pick<Config, "files" | "definitio
     const { size } = statSync(real);
     if (!real.startsWith(root + sep)) snapshot.set(path, { status: 404, error: "no such file" });
     else if (size > limit) snapshot.set(path, { status: 413, error: `${path} is ${(size / 1024).toFixed(0)} KB, too large to show here.` });
-    else snapshot.set(path, { file: { path, content: redact(readFileSync(real, "utf-8")) } });
+    else snapshot.set(path, { file: { path, content: redact(readFileSync(real, "utf8")) } });
   }
   return snapshot;
 }

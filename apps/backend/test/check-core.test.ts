@@ -29,7 +29,7 @@ beforeEach(() => {
 });
 
 function check(): { status: number | null; stdout: string; stderr: string } {
-  const r = spawnSync("bash", [join(dir, "scripts/check-core.sh")], { cwd: dir, encoding: "utf-8", env: { ...process.env, FACTORY_DEFINITIONS_DIR: "" } });
+  const r = spawnSync("bash", [join(dir, "scripts/check-core.sh")], { cwd: dir, encoding: "utf8", env: { ...process.env, FACTORY_DEFINITIONS_DIR: "" } });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 

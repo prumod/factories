@@ -119,7 +119,7 @@ describe("env", () => {
     w.secretAnswer.value = "sk-secret";
     expect(await main(["env"], w.host)).toBe(0);
     const file = join(w.root, "deploy", ".env");
-    expect(readFileSync(file, "utf-8")).toBe("FACTORY_SUBNET=10.1.0.0/24\nCLAUDE_CODE_OAUTH_TOKEN=sk-secret\n");
+    expect(readFileSync(file, "utf8")).toBe("FACTORY_SUBNET=10.1.0.0/24\nCLAUDE_CODE_OAUTH_TOKEN=sk-secret\n");
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(text(w.out)).not.toContain("sk-secret");
   });
@@ -127,9 +127,9 @@ describe("env", () => {
     const f = join(w.root, "token");
     writeFileSync(f, "tok-file\n");
     expect(await main(["env", "--claude-token-file", f], w.host)).toBe(0);
-    expect(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).toContain("CLAUDE_CODE_OAUTH_TOKEN=tok-file\n");
+    expect(readFileSync(join(w.root, "deploy", ".env"), "utf8")).toContain("CLAUDE_CODE_OAUTH_TOKEN=tok-file\n");
     expect(await main(["env", "--claude-token-stdin"], w.host)).toBe(0);
-    expect(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).toContain("CLAUDE_CODE_OAUTH_TOKEN=from-stdin\n");
+    expect(readFileSync(join(w.root, "deploy", ".env"), "utf8")).toContain("CLAUDE_CODE_OAUTH_TOKEN=from-stdin\n");
     w.secretAnswer.value = "";
     writeFileSync(join(w.root, "deploy", ".env"), "");
     expect(await main(["env"], w.host)).toBe(1);
@@ -138,7 +138,7 @@ describe("env", () => {
     writeFileSync(join(w.root, "deploy", ".env"), "CLAUDE_CODE_OAUTH_TOKEN=old\n");
     w.secretAnswer.value = "new";
     expect(await main(["env"], w.host)).toBe(0);
-    expect(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).toBe("CLAUDE_CODE_OAUTH_TOKEN=old\n");
+    expect(readFileSync(join(w.root, "deploy", ".env"), "utf8")).toBe("CLAUDE_CODE_OAUTH_TOKEN=old\n");
   });
 });
 
@@ -153,12 +153,12 @@ describe("github-app", () => {
     w.github.appKeys.set("42", KEY);
     expect(await main(["github-app", "--key", keyFile(), "--app-id", "42", "--installation-id", "7"], w.host)).toBe(0);
     const dir = join(w.root, "deploy", "github-app");
-    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("42\n");
-    expect(readFileSync(join(dir, "installation-id"), "utf-8")).toBe("7\n");
-    expect(readFileSync(join(dir, "private-key.pem"), "utf-8")).toBe(KEY);
+    expect(readFileSync(join(dir, "app-id"), "utf8")).toBe("42\n");
+    expect(readFileSync(join(dir, "installation-id"), "utf8")).toBe("7\n");
+    expect(readFileSync(join(dir, "private-key.pem"), "utf8")).toBe(KEY);
     expect(statSync(join(dir, "private-key.pem")).mode & 0o777).toBe(0o600);
     expect(statSync(dir).mode & 0o777).toBe(0o700);
-    expect(parseEnvFile(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).get("FACTORY_GITHUB_APP_DIR")).toBe(dir);
+    expect(parseEnvFile(readFileSync(join(w.root, "deploy", ".env"), "utf8")).get("FACTORY_GITHUB_APP_DIR")).toBe(dir);
     expect(text(w.out)).toContain("✓ GitHub App permissions");
     expect(text(w.out)).not.toContain("BEGIN");
     expect(existsSync(join(w.root, "downloaded.pem"))).toBe(true);
@@ -175,8 +175,8 @@ describe("github-app", () => {
     w.exec.set("gh api /orgs/", { code: 0, stdout: '{"id":11,"app_id":100}\n{"id":22,"app_id":200}\n', stderr: "" });
     expect(await main(["github-app", "--key", keyFile()], w.host)).toBe(0);
     const dir = join(w.root, "deploy", "github-app");
-    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("200\n");
-    expect(readFileSync(join(dir, "installation-id"), "utf-8")).toBe("22\n");
+    expect(readFileSync(join(dir, "app-id"), "utf8")).toBe("200\n");
+    expect(readFileSync(join(dir, "installation-id"), "utf8")).toBe("22\n");
   });
 
   test("reports a key that matches no installed App and writes nothing", async () => {
@@ -261,11 +261,11 @@ describe("github-app create", () => {
     expect((await clickCreate(page)).status).toBe(200);
     expect(await exit).toBe(0);
     const dir = join(w.root, "deploy", "github-app");
-    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("314\n");
-    expect(readFileSync(join(dir, "private-key.pem"), "utf-8")).toBe(KEY);
-    expect(readFileSync(join(dir, "client-id"), "utf-8")).toBe("Iv1.clientid\n");
-    expect(readFileSync(join(dir, "client-secret"), "utf-8")).toBe("cs_very_secret\n");
-    expect(parseEnvFile(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).get("FACTORY_GITHUB_APP_DIR")).toBe(dir);
+    expect(readFileSync(join(dir, "app-id"), "utf8")).toBe("314\n");
+    expect(readFileSync(join(dir, "private-key.pem"), "utf8")).toBe(KEY);
+    expect(readFileSync(join(dir, "client-id"), "utf8")).toBe("Iv1.clientid\n");
+    expect(readFileSync(join(dir, "client-secret"), "utf8")).toBe("cs_very_secret\n");
+    expect(parseEnvFile(readFileSync(join(w.root, "deploy", ".env"), "utf8")).get("FACTORY_GITHUB_APP_DIR")).toBe(dir);
   });
 
   test("uses the App directory deploy/.env names, and refuses to replace an App there", async () => {
@@ -274,9 +274,9 @@ describe("github-app create", () => {
     const { exit, page } = await start();
     await clickCreate(page);
     expect(await exit).toBe(0);
-    expect(readFileSync(join(custom, "client-id"), "utf-8")).toBe("Iv1.clientid\n");
+    expect(readFileSync(join(custom, "client-id"), "utf8")).toBe("Iv1.clientid\n");
     expect(existsSync(join(w.root, "deploy", "github-app"))).toBe(false);
-    expect(parseEnvFile(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).get("FACTORY_GITHUB_APP_DIR")).toBe(custom);
+    expect(parseEnvFile(readFileSync(join(w.root, "deploy", ".env"), "utf8")).get("FACTORY_GITHUB_APP_DIR")).toBe(custom);
     expect(await main(["github-app", "create"], w.host)).toBe(1);
     expect(text(w.err)).toContain("--force");
   });
@@ -347,12 +347,12 @@ describe("github-app create", () => {
     expect(await main(["github-app", "create"], w.host)).toBe(1);
     expect(text(w.err)).toContain("--force");
     expect(text(w.out)).not.toMatch(/http:\/\/127\.0\.0\.1/);
-    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("1\n");
+    expect(readFileSync(join(dir, "app-id"), "utf8")).toBe("1\n");
 
     const { exit, page } = await start("--force");
     await clickCreate(page);
     expect(await exit).toBe(0);
-    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("314\n");
+    expect(readFileSync(join(dir, "app-id"), "utf8")).toBe("314\n");
     expect(existsSync(join(dir, "installation-id"))).toBe(false);
   });
 
@@ -365,11 +365,11 @@ describe("github-app create", () => {
     const { exit, page } = await start("--force");
     expect((await clickCreate(page)).status).toBe(502);
     expect(await exit).toBe(1);
-    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("1\n");
-    expect(readFileSync(join(dir, "installation-id"), "utf-8")).toBe("9\n");
-    expect(readFileSync(join(dir, "private-key.pem"), "utf-8")).toBe("old key");
-    expect(readFileSync(join(dir, "client-id"), "utf-8")).toBe("old id\n");
-    expect(readFileSync(join(dir, "client-secret"), "utf-8")).toBe("old secret\n");
+    expect(readFileSync(join(dir, "app-id"), "utf8")).toBe("1\n");
+    expect(readFileSync(join(dir, "installation-id"), "utf8")).toBe("9\n");
+    expect(readFileSync(join(dir, "private-key.pem"), "utf8")).toBe("old key");
+    expect(readFileSync(join(dir, "client-id"), "utf8")).toBe("old id\n");
+    expect(readFileSync(join(dir, "client-secret"), "utf8")).toBe("old secret\n");
     expect(existsSync(join(dir, ".app-id.new"))).toBe(false);
     expect(existsSync(join(dir, ".private-key.pem.new"))).toBe(false);
   });
@@ -391,7 +391,7 @@ describe("github-app create", () => {
     expect((await clickCreate(page)).status).toBe(502);
     expect(await exit).toBe(1);
     expect(text(w.err)).toContain("--force");
-    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("1\n");
+    expect(readFileSync(join(dir, "app-id"), "utf8")).toBe("1\n");
     expect(existsSync(join(dir, "client-secret"))).toBe(false);
   });
 

@@ -115,7 +115,7 @@ function secretFile(name: string): string {
 }
 
 function readSecret(path: string): string {
-  return readFileSync(path, "utf-8").trim();
+  return readFileSync(path, "utf8").trim();
 }
 
 /** The outside world the commands connect to. Tests replace these with fakes. */

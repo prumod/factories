@@ -32,7 +32,7 @@ async function setup(repos: ReadonlyArray<string> = [ACME_API]) {
   const starts: Array<StartingFactory> = [];
   const host: RegistryHost = {
     load: (from) => {
-      const yaml = readFileSync(join(from.dir, "factory.yaml"), "utf-8");
+      const yaml = readFileSync(join(from.dir, "factory.yaml"), "utf8");
       return { name: yaml.match(/^name: (.*)$/m)![1]!.trim(), chat: /^chat: true$/m.test(yaml) } as unknown as Config;
     },
     refusal: (cfg) => clash(running, cfg),

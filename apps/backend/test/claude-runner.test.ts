@@ -55,7 +55,7 @@ describe("command", () => {
     expect(claude.shellQuote("it's $HOME `x`")).toBe(`'it'"'"'s $HOME \`x\`'`);
     expect(claude.shellQuote("é")).toBe("'é'");
     const tricky = "line1\nit's \"quoted\" $(rm -rf /) `x` \\ ; | & *";
-    const r = spawnSync("sh", ["-c", `printf %s ${claude.shellQuote(tricky)}`], { encoding: "utf-8" });
+    const r = spawnSync("sh", ["-c", `printf %s ${claude.shellQuote(tricky)}`], { encoding: "utf8" });
     expect(r.stdout).toBe(tricky);
   });
 

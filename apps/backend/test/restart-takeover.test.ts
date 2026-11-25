@@ -48,7 +48,7 @@ function implementOk(call: AgentCall): Dict {
 }
 
 function verifyOk(call: AgentCall): Dict {
-  const head = JSON.parse(readFileSync(join(call.root, "workspace/.factory/verify-context.json"), "utf-8")).head_sha;
+  const head = JSON.parse(readFileSync(join(call.root, "workspace/.factory/verify-context.json"), "utf8")).head_sha;
   // The agent saw the token in its own run output; the factory redacts it before storing or publishing.
   writeIn(call.root, "workspace/.factory/evidence/notes.txt", `checked with ${GH_TOKEN}\n`);
   return {
@@ -245,7 +245,7 @@ describe("the whole run", () => {
         const stored = JSON.stringify([await db.getRun(run.id), steps, await db.states(run.id)]);
         expect(stored).not.toContain(GH_TOKEN);
         expect(stored).not.toContain(OAUTH);
-        const triageTranscript = readFileSync(steps.find((s) => s.state === "TRIAGE")!.transcripts![0]!, "utf-8");
+        const triageTranscript = readFileSync(steps.find((s) => s.state === "TRIAGE")!.transcripts![0]!, "utf8");
         expect(triageTranscript).toContain("[REDACTED]");
         expect(triageTranscript).not.toContain(GH_TOKEN);
         const evidenceBranch = `${branch}-evidence`;

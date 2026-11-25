@@ -26,7 +26,7 @@ export function tmp(prefix = "factory-test-"): string {
 }
 
 export function sh(cwd: string, cmd: string, env: NodeJS.ProcessEnv = {}): string {
-  return execFileSync("sh", ["-c", cmd], { cwd, env: { ...process.env, ...env }, encoding: "utf-8" }).trim();
+  return execFileSync("sh", ["-c", cmd], { cwd, env: { ...process.env, ...env }, encoding: "utf8" }).trim();
 }
 
 export const AUTHOR = { GIT_AUTHOR_NAME: "seed", GIT_AUTHOR_EMAIL: "seed@example.test", GIT_COMMITTER_NAME: "seed", GIT_COMMITTER_EMAIL: "seed@example.test" };
@@ -53,7 +53,7 @@ export function makeRemote(): { remote: string; seed: string; base: string } {
 }
 
 export function remoteSha(remote: string, ref: string): string | null {
-  const r = spawnSync("git", ["-C", remote, "rev-parse", "--verify", "--quiet", ref], { encoding: "utf-8" });
+  const r = spawnSync("git", ["-C", remote, "rev-parse", "--verify", "--quiet", ref], { encoding: "utf8" });
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
@@ -344,7 +344,7 @@ export class LocalSandboxes implements SandboxClient {
       const r = spawnSync(
         "sh",
         ["-c", `tar -xzf workspace/.factory-input.tgz -C . --no-same-owner && rm -f workspace/.factory-input.tgz && mkdir -p workspace/.factory/evidence`],
-        { cwd: root, encoding: "utf-8" },
+        { cwd: root, encoding: "utf8" },
       );
       this.extracted.push(walkFiles(root).map((f) => f.slice(root.length + 1)).sort());
       return { exitCode: r.status ?? 1, stdout: r.stdout, stderr: r.stderr };
@@ -358,7 +358,7 @@ export class LocalSandboxes implements SandboxClient {
     const r = spawnSync("sh", ["-c", local], {
       cwd: join(root, "workspace"),
       env: { PATH: process.env.PATH, HOME: join(root, "home/agent"), ...envs },
-      encoding: "utf-8",
+      encoding: "utf8",
     });
     return { exitCode: r.status ?? 1, stdout: r.stdout, stderr: r.stderr };
   }

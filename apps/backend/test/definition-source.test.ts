@@ -89,8 +89,8 @@ describe("fetching definitions through the real GitHub client", () => {
     const got = await fetchDefinitions(client(), source({ path: "config" }), null);
     expect(got).toEqual({ dir: definitionFolder(source({ path: "config" }), COMMIT), repo: "acme/definitions", path: "config", sha: COMMIT });
     // Base64 with line wraps decodes to the exact text; directories and submodules are not files; the subfolder is the root.
-    expect(readFileSync(join(got!.dir, "acme/factory.yaml"), "utf-8")).toBe("name: acme\n");
-    expect(readFileSync(join(got!.dir, "acme/agents/foreman.md"), "utf-8")).toBe(LONG_PROMPT);
+    expect(readFileSync(join(got!.dir, "acme/factory.yaml"), "utf8")).toBe("name: acme\n");
+    expect(readFileSync(join(got!.dir, "acme/agents/foreman.md"), "utf8")).toBe(LONG_PROMPT);
     expect(existsSync(join(got!.dir, "README.md"))).toBe(false);
     expect(existsSync(join(got!.dir, "vendored"))).toBe(false);
     // The App's token authorizes every call, and the tree is asked for recursively.
@@ -101,8 +101,8 @@ describe("fetching definitions through the real GitHub client", () => {
   test("the whole repo is the definitions when no subfolder is set", async () => {
     serveCommit();
     const got = await fetchDefinitions(client(), source(), null);
-    expect(readFileSync(join(got!.dir, "README.md"), "utf-8")).toBe("root");
-    expect(readFileSync(join(got!.dir, "config/acme/factory.yaml"), "utf-8")).toBe("name: acme\n");
+    expect(readFileSync(join(got!.dir, "README.md"), "utf8")).toBe("root");
+    expect(readFileSync(join(got!.dir, "config/acme/factory.yaml"), "utf8")).toBe("name: acme\n");
   });
 
   test("the commit already loaded costs one call: no tree, no blobs", async () => {
@@ -155,7 +155,7 @@ describe("the recorded folder", () => {
     recordCurrent(subfolder, accepted.sha);
     await fetchDefinitions(client(), source(), null); // the same commit, the whole repo
     expect(currentFetched(subfolder)).toEqual(accepted);
-    expect(readFileSync(join(accepted.dir, "acme/factory.yaml"), "utf-8")).toBe("name: acme\n");
+    expect(readFileSync(join(accepted.dir, "acme/factory.yaml"), "utf8")).toBe("name: acme\n");
     expect(existsSync(join(accepted.dir, "README.md"))).toBe(false);
   });
 });
@@ -181,7 +181,7 @@ function serveBranch(commits: Record<string, Record<string, string>>): { head: s
 }
 
 /** The factory-test definition as one commit's files: a folder the validator accepts. */
-const FACTORY_TEST: Record<string, string> = Object.fromEntries(walkFiles(DEF).map((p) => [relative(DEF, p), readFileSync(p, "utf-8")]));
+const FACTORY_TEST: Record<string, string> = Object.fromEntries(walkFiles(DEF).map((p) => [relative(DEF, p), readFileSync(p, "utf8")]));
 const RUNNING = "a".repeat(40);
 const BROKEN = "b".repeat(40);
 const NEW = "c".repeat(40);

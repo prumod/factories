@@ -65,7 +65,7 @@ export interface GitResult {
 /** Run git with args; never throws for a non-zero exit. */
 export function gitRun(args: Array<string>, env: NodeJS.ProcessEnv): Promise<GitResult> {
   return new Promise((resolve, reject) => {
-    execFile("git", args, { env, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_OUTPUT, encoding: "utf-8" }, (err, stdout, stderr) => {
+    execFile("git", args, { env, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_OUTPUT, encoding: "utf8" }, (err, stdout, stderr) => {
       if (err && typeof err.code !== "number") {
         // Not an exit status: git missing, killed by the timeout, or output too large.
         reject(new GitError(`git ${args[0]} failed: ${err.killed ? "timed out" : err.message.slice(-400)}`));

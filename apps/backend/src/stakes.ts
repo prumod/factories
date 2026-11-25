@@ -127,7 +127,7 @@ function stakeValidator(coreDir: string): ValidateFunction {
   const path = join(coreDir, "schemas", STAKE_SCHEMA);
   let validate = stakeValidators.get(path);
   if (validate === undefined) {
-    validate = new Ajv2020({ allErrors: true, strict: false }).compile(JSON.parse(readFileSync(path, "utf-8")) as Dict);
+    validate = new Ajv2020({ allErrors: true, strict: false }).compile(JSON.parse(readFileSync(path, "utf8")) as Dict);
     stakeValidators.set(path, validate);
   }
   return validate;
@@ -184,7 +184,7 @@ export function readStakes(definitionDir: string, coreDir: string = findCoreDir(
       errors.push(`${where}: not a stake: ${STAKES_DIR}/ holds only .md files`);
       continue;
     }
-    const m = FRONT_MATTER.exec(readFileSync(join(dir, file), "utf-8"));
+    const m = FRONT_MATTER.exec(readFileSync(join(dir, file), "utf8"));
     if (!m) {
       errors.push(`${where}: missing YAML front matter between --- lines`);
       continue;
