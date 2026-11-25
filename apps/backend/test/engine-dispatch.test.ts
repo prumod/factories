@@ -313,6 +313,20 @@ describe("advance", () => {
     expect(calls.escalations).toEqual([`triage timed out after 15 minutes`]);
   });
 
+  test("a gate's wait escalates at its own limit, counted from the time the factory was running", async () => {
+    const gateLimit = { gate_timeouts_minutes: { "approve-plan": 10 } };
+    const { eng, calls } = spyEngine({ openRuns: async () => [], downtimeS: async () => 5 * 60 }, gateLimit);
+    await eng.advance(runRow({ state: "gate:approve-plan", state_entered_at: ago(30 * 60 * 1000) }));
+    expect(calls.escalations).toEqual(["gate approve-plan timed out after 10 minutes"]);
+  });
+
+  test("downtime during a gate's wait counts toward neither its limit nor the step default", async () => {
+    const gateLimit = { gate_timeouts_minutes: { "approve-plan": 10 } };
+    const { eng, calls } = spyEngine({ openRuns: async () => [], downtimeS: async () => 25 * 60 }, gateLimit);
+    await eng.advance(runRow({ state: "gate:approve-plan", state_entered_at: ago(30 * 60 * 1000) }));
+    expect(calls.escalations).toEqual([]);
+  });
+
   test("a state within its timeout does not ask for downtime", async () => {
     const { eng } = spyEngine(); // db.downtimeS would throw
     expect(await eng.runningAgeS(runRow({ state: "triage", state_entered_at: ago(1000) }))).toBeLessThan(5);

@@ -588,11 +588,11 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  /** Seconds the factory has been running since the run entered its state: wall time minus downtime. */
-  async runningAgeS(run: Run): Promise<number> {
+  /** Seconds the factory has been running since the run entered its state: wall time minus downtime. `limitS` is the limit the caller checks the age against: a step's timeout, or a gate's own limit. */
+  async runningAgeS(run: Run, limitS: number = this.ctx.cfg.timeoutS(run.state)): Promise<number> {
     const at = now();
     const wallS = (at.getTime() - run.state_entered_at.getTime()) / 1000;
-    if (wallS <= this.ctx.cfg.timeoutS(run.state)) return wallS; // within the limit either way: skip the query
+    if (wallS <= limitS) return wallS; // within the limit either way: skip the query
     return wallS - (await this.db.downtimeS(run.state_entered_at, at));
   }
 
@@ -609,11 +609,11 @@ export class Engine<C extends Ctx = Ctx> {
     if (gate !== null) {
       // A person decides at a gate: no step runs, and the run only times out when the gate has a limit of its own.
       const limit = this.ctx.cfg.gateTimeoutS(gate);
-      if (limit !== null && (await this.runningAgeS(run)) > limit) await this.escalate(run, `gate ${gate} timed out after ${Math.floor(limit / 60)} minutes`);
+      if (limit !== null && (await this.runningAgeS(run, limit)) > limit) await this.escalate(run, `gate ${gate} timed out after ${Math.floor(limit / 60)} minutes`);
       return;
     }
     const limit = this.ctx.cfg.timeoutS(state);
-    if (state !== "RECEIVED" && (await this.runningAgeS(run)) > limit) {
+    if (state !== "RECEIVED" && (await this.runningAgeS(run, limit)) > limit) {
       await this.escalate(run, `${state} timed out after ${Math.floor(limit / 60)} minutes`);
       return;
     }

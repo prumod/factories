@@ -759,8 +759,10 @@ export interface FactorySettings {
   maxFixAttempts: number;
   maxStepRetries: number;
   pollIntervalSeconds: number;
-  /** Minutes a run may stay in a state, by state. */
+  /** Minutes a step may stay in a state, by state. */
   timeoutsMinutes: Record<string, number>;
+  /** Minutes a gate may wait for a person, by gate Stage ID (the run's state is `gate:<ID>`). A gate not listed has no limit. */
+  gateTimeoutsMinutes: Record<string, number>;
   /** Plan risks that wait for a human's approval; empty: plans never wait. */
   planApprovalRisks: string[];
   waitForCiChecks: boolean;

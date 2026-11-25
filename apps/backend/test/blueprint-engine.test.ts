@@ -661,7 +661,7 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
   dbTest("a gate with no configured timeout waits without limit, though every other state's limit has run out", async () => {
     const { o, db, eng, run } = await atGate(toGate);
     for (const state of Object.keys(o.cfg.raw.timeouts_minutes)) o.cfg.raw.timeouts_minutes[state] = 0;
-    delete o.cfg.raw.timeouts_minutes["approve-plan"];
+    delete o.cfg.raw.gate_timeouts_minutes["approve-plan"];
     await cycle(eng);
     await cycle(eng);
     expect((await db.getRun(run.id))!.state).toBe(GATE);
@@ -669,7 +669,7 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
 
   dbTest("a gate with a configured timeout escalates when its wait runs out", async () => {
     const { o, db, eng, run } = await atGate(toGate);
-    o.cfg.raw.timeouts_minutes["approve-plan"] = 0;
+    o.cfg.raw.gate_timeouts_minutes["approve-plan"] = 0;
     await cycle(eng);
     const ended = (await db.getRun(run.id))!;
     expect(ended.state).toBe("ESCALATED");

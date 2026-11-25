@@ -486,11 +486,11 @@ export class Config {
   }
 
   /**
-   * Seconds a run may wait at the gate Stage `gate` for a person, from timeouts_minutes under the Stage's ID. A gate with
+   * Seconds a run may wait at the gate Stage `gate` for a person, from gate_timeouts_minutes under the Stage's ID. A gate with
    * no entry has no limit: a person decides when they decide. Unlike a step, a wait is not capped by the default 60 minutes.
    */
   gateTimeoutS(gate: string): number | null {
-    const t = req(this.raw, "timeouts_minutes");
+    const t = (this.raw.gate_timeouts_minutes ?? {}) as Dict;
     return Object.hasOwn(t, gate) ? toInt(t[gate]) * 60 : null;
   }
 
@@ -517,9 +517,14 @@ export class Config {
     return { name: String(a.name), email: String(a.email) };
   }
 
-  /** Minutes a run may stay in a state, by state; a state not listed gets 60 (timeoutS). */
+  /** Minutes a step may stay in a state, by state; a state not listed gets 60 (timeoutS). */
   get timeoutsMinutes(): Record<string, number> {
     return Object.fromEntries(Object.entries(req(this.raw, "timeouts_minutes") as Dict).map(([state, minutes]) => [state, toInt(minutes)]));
+  }
+
+  /** Minutes a gate may wait for a person, by gate Stage ID; a gate not listed has no limit (gateTimeoutS). */
+  get gateTimeoutsMinutes(): Record<string, number> {
+    return Object.fromEntries(Object.entries((this.raw.gate_timeouts_minutes ?? {}) as Dict).map(([gate, minutes]) => [gate, toInt(minutes)]));
   }
 
   get waitForChecks(): boolean {

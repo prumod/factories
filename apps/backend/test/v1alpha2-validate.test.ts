@@ -81,9 +81,10 @@ protected_paths:
 poll_interval_seconds: 20
 timeouts_minutes:
   triage: 15
-  approve-plan: 10080
   work.implement: 40
   work.verify: 30
+gate_timeouts_minutes:
+  approve-plan: 10080
 sandbox_user:
   uid: 1000
   gid: 1000

@@ -161,6 +161,13 @@
         "minimum": 1
       }
     },
+    "gate_timeouts_minutes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
     "plan_approval": {
       "type": "object",
       "additionalProperties": false,

@@ -207,6 +207,16 @@ describe("definition: gaps the Python tests do not cover", () => {
     expect(typeof cfg.waitForChecks).toBe("boolean");
   });
 
+  test("a gate's timeout reads only gate_timeouts_minutes, and a step's timeout reads only timeouts_minutes", () => {
+    const cfg = config.load(copyDefinition());
+    cfg.raw.timeouts_minutes = { triage: 15 };
+    cfg.raw.gate_timeouts_minutes = { "approve-plan": 30 };
+    expect(cfg.gateTimeoutS("approve-plan")).toBe(30 * 60);
+    expect(cfg.gateTimeoutS("triage")).toBeNull();
+    expect(cfg.timeoutS("triage")).toBe(15 * 60);
+    expect(cfg.timeoutS("approve-plan")).toBe(3600);
+  });
+
   test("path helpers join the core and definition directories", () => {
     const cfg = config.load(DEF);
     expect(cfg.schemaPath("factory.schema.json")).toBe(join(cfg.coreDir, "schemas", "factory.schema.json"));

@@ -83,7 +83,6 @@ export function engineDefinition(): string {
     RECEIVED: 1440,
     triage: 15,
     plan: 20,
-    "approve-plan": 10080,
     implement: 40,
     verify: 30,
     GRADE: 30,
@@ -91,6 +90,7 @@ export function engineDefinition(): string {
     NEEDS_INFO: 10080,
     AWAIT_PLAN_APPROVAL: 10080,
   };
+  factory.gate_timeouts_minutes = { "approve-plan": 10080 };
   factory.code_review = { enabled: true, mode: "shadow", provider: "agy-ocr", model: "gemini-4-neon-medium", max_files_per_batch: 4, max_lines_per_batch: 400, batch_concurrency: 3, batch_timeout_seconds: 180 };
   writeFileSync(join(dir, "factory.yaml"), stringify(factory));
   write(dir, "stages/plan.md", "# Plan\nPlan the change before it is written.\n");

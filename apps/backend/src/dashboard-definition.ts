@@ -59,7 +59,7 @@ export function definitionFile(snapshot: DefinitionSnapshot, path: string): File
 }
 
 export interface SettingsSources {
-  definition: Pick<Config, "targetRepo" | "baseBranch" | "limit" | "pollIntervalS" | "timeoutsMinutes" | "planApprovalRisks" | "waitForChecks" | "protectedPaths" | "testCommand" | "gitAuthor" | "notifyAdapter" | "notifyEvents">;
+  definition: Pick<Config, "targetRepo" | "baseBranch" | "limit" | "pollIntervalS" | "timeoutsMinutes" | "gateTimeoutsMinutes" | "planApprovalRisks" | "waitForChecks" | "protectedPaths" | "testCommand" | "gitAuthor" | "notifyAdapter" | "notifyEvents">;
   githubAppId: string | null;
   notifierConfigured: boolean;
   allowedLogin: string;
@@ -76,6 +76,7 @@ export function factorySettings({ definition: d, githubAppId, notifierConfigured
     maxStepRetries: d.limit("max_step_retries"),
     pollIntervalSeconds: d.pollIntervalS,
     timeoutsMinutes: d.timeoutsMinutes,
+    gateTimeoutsMinutes: d.gateTimeoutsMinutes,
     planApprovalRisks: d.planApprovalRisks.map(redact),
     waitForCiChecks: d.waitForChecks,
     protectedPaths: d.protectedPaths.map(redact),
