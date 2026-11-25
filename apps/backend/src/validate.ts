@@ -27,7 +27,7 @@ const UNSUPPORTED_KEYS = ["scorers", "benchmarks", "hooks", "mcp"] as const;
 const TERMINAL_OUTCOMES = new Set(["done", "escalated", "rejected"]);
 const SUPPORTED_TRIGGER_PROVIDERS = new Set(["github", "schedule"]);
 
-function py(v: unknown): string {
+function formatValue(v: unknown): string {
   return v === null || v === undefined ? "None" : String(v);
 }
 
@@ -115,20 +115,20 @@ export class Checker {
     return doc ?? null;
   }
 
-  /** [front matter, body] of a Markdown definition file, or [null, null] after an error. */
-  frontMatter(path: string, required = true): [Dict | null, string | null] {
+  /** Parsed front matter and body of a Markdown definition file, or `{ ok: false }` after recording an error. */
+  frontMatter(path: string, required = true): { ok: false } | { ok: true; front: Dict | null; body: string } {
     const text = readFileSync(path, "utf-8");
     const m = FRONT_MATTER.exec(text);
     if (!m) {
       if (required) {
         this.err(path, "missing YAML front matter between --- lines");
-        return [null, null];
+        return { ok: false };
       }
       if (!text.trim()) {
         this.err(path, "body is empty");
-        return [null, null];
+        return { ok: false };
       }
-      return [null, text];
+      return { ok: true, front: null, body: text };
     }
     let front: unknown;
     try {
@@ -136,10 +136,10 @@ export class Checker {
     } catch (e) {
       if (!(e instanceof YAMLParseError)) throw e;
       this.err(path, `front matter is not valid YAML: ${e.message}`);
-      return [null, null];
+      return { ok: false };
     }
     if (!m[2]!.trim()) this.err(path, "body is empty");
-    return [(front ?? null) as Dict | null, m[2]!];
+    return { ok: true, front: (front ?? null) as Dict | null, body: m[2]! };
   }
 
   check(path: string, doc: unknown, schemaName: string): boolean {
@@ -267,8 +267,9 @@ export class Checker {
     if (files.length === 0) this.err(dir, "no workers/<name>/worker.md found");
     const defaults: Dict = factory?.workerDefaults ?? {};
     for (const path of files) {
-      const [front] = this.frontMatter(path, true);
-      if (front === null) continue;
+      const parsed = this.frontMatter(path, true);
+      if (!parsed.ok || parsed.front === null) continue;
+      const { front } = parsed;
       if (Object.hasOwn(front, "agentType")) {
         this.err(path, "legacy key 'agentType' is not supported in v1alpha2; use 'workerRole'");
       }
@@ -276,7 +277,7 @@ export class Checker {
       if (!this.check(path, front, "worker.schema.json")) continue;
       const name = basename(dirname(path));
       const runner = front.runner || defaults.runner;
-      if (factory && !runners.has(runner)) this.err(path, `runner '${py(runner)}' has no runners/${py(runner)}.yaml`);
+      if (factory && !runners.has(runner)) this.err(path, `runner '${formatValue(runner)}' has no runners/${formatValue(runner)}.yaml`);
       const localSkills = this.skills(join(dirname(path), "skills"), false);
       workerSkills.set(name, localSkills);
       if (Array.isArray(front.skills)) {
@@ -298,8 +299,9 @@ export class Checker {
     for (const path of files) {
       this.checked += 1;
       const id = basename(path).slice(0, -".md".length);
-      const [front, body] = this.frontMatter(path, false);
-      if (body === null) continue;
+      const parsed = this.frontMatter(path, false);
+      if (!parsed.ok) continue;
+      const { front } = parsed;
       if (front !== null) {
         this.checkUnsupportedKeys(path, front);
         if (!this.check(path, front, "stage.schema.json")) continue;
@@ -428,13 +430,14 @@ export class Checker {
     const files = globStar(dir, listDir(dir), (n) => isDir(join(dir, n)), "automation.md").filter(isFile);
     if (files.length === 0) this.err(dir, "no automations/<name>/automation.md found");
     for (const path of files) {
-      const [front] = this.frontMatter(path, true);
-      if (front === null) continue;
+      const parsed = this.frontMatter(path, true);
+      if (!parsed.ok || parsed.front === null) continue;
+      const { front } = parsed;
       this.checkUnsupportedKeys(path, front);
       if (Array.isArray(front.triggers)) {
-        for (const t of front.triggers as Dict[]) {
-          if (t && typeof t === "object" && typeof t.provider === "string" && !SUPPORTED_TRIGGER_PROVIDERS.has(t.provider)) {
-            this.err(path, `unsupported trigger provider '${t.provider}'; supported providers are: github, schedule`);
+        for (const trigger of front.triggers as Dict[]) {
+          if (trigger && typeof trigger === "object" && typeof trigger.provider === "string" && !SUPPORTED_TRIGGER_PROVIDERS.has(trigger.provider)) {
+            this.err(path, `unsupported trigger provider '${trigger.provider}'; supported providers are: github, schedule`);
           }
         }
       }
@@ -442,27 +445,43 @@ export class Checker {
       if (front.entryStage && stageIds.size > 0 && !stageIds.has(front.entryStage)) {
         this.err(path, `entryStage '${front.entryStage}' does not match any declared blueprint stage`);
       }
-      for (const t of front.triggers as Dict[]) {
-        if (t.provider === "github") {
-          if (t.event === "issue_labeled" && !t.filter.labels) this.err(path, "an issue_labeled trigger needs filter.labels: the labels whose addition starts a run");
-          if (t.event === "issue_assigned" && (!t.filter.assignees || !t.filter.labels)) {
-            this.err(path, "an issue_assigned trigger needs filter.assignees and filter.labels: a run starts only for an issue one of the assignees gets while it carries one of the labels");
-          }
-          const filterRepos = t.filter.repos as string[];
-          for (const r of filterRepos) {
-            if (factory && !repos.has(r)) this.err(path, `filter repo '${r}' is not in factory.yaml repositories`);
-          }
-          if (target && !filterRepos.includes(`${target.owner}/${target.name}`)) {
-            this.err(path, "filter repos must include the target (the first factory.yaml repository)");
-          }
-        } else if (t.provider === "schedule") {
-          const automation = basename(dirname(path));
-          if (!/^[A-Za-z0-9._-]+$/.test(automation)) this.err(path, `an automation with a schedule trigger must be named with letters, digits, '.', '_' and '-' only: its runs' keys carry the name`);
-          for (const problem of cronProblems(String(t.cron))) this.err(path, `schedule cron '${t.cron}': ${problem}`);
-          const timezoneIssue = t.timezone === undefined ? null : timezoneProblem(String(t.timezone));
-          if (timezoneIssue) this.err(path, `schedule ${timezoneIssue}`);
-        }
+      for (const trigger of front.triggers as Dict[]) {
+        this.checkAutomationTrigger(path, trigger, factory !== null, repos, target);
       }
+    }
+  }
+
+  private checkAutomationTrigger(
+    path: string,
+    trigger: Dict,
+    hasFactory: boolean,
+    repos: ReadonlySet<string>,
+    target: Dict | null,
+  ): void {
+    if (trigger.provider === "github") {
+      if (trigger.event === "issue_labeled" && !trigger.filter.labels) {
+        this.err(path, "an issue_labeled trigger needs filter.labels: the labels whose addition starts a run");
+      }
+      if (trigger.event === "issue_assigned" && (!trigger.filter.assignees || !trigger.filter.labels)) {
+        this.err(path, "an issue_assigned trigger needs filter.assignees and filter.labels: a run starts only for an issue one of the assignees gets while it carries one of the labels");
+      }
+      const filterRepos = trigger.filter.repos as string[];
+      for (const repo of filterRepos) {
+        if (hasFactory && !repos.has(repo)) this.err(path, `filter repo '${repo}' is not in factory.yaml repositories`);
+      }
+      if (target && !filterRepos.includes(`${target.owner}/${target.name}`)) {
+        this.err(path, "filter repos must include the target (the first factory.yaml repository)");
+      }
+      return;
+    }
+    if (trigger.provider === "schedule") {
+      const automation = basename(dirname(path));
+      if (!/^[A-Za-z0-9._-]+$/.test(automation)) {
+        this.err(path, `an automation with a schedule trigger must be named with letters, digits, '.', '_' and '-' only: its runs' keys carry the name`);
+      }
+      for (const problem of cronProblems(String(trigger.cron))) this.err(path, `schedule cron '${trigger.cron}': ${problem}`);
+      const timezoneIssue = trigger.timezone === undefined ? null : timezoneProblem(String(trigger.timezone));
+      if (timezoneIssue) this.err(path, `schedule ${timezoneIssue}`);
     }
   }
 
@@ -476,8 +495,9 @@ export class Checker {
         this.err(d, "missing SKILL.md");
         continue;
       }
-      const [front] = this.frontMatter(path, true);
-      if (front === null || !this.check(path, front, "skill.schema.json")) continue;
+      const parsed = this.frontMatter(path, true);
+      if (!parsed.ok || parsed.front === null || !this.check(path, parsed.front, "skill.schema.json")) continue;
+      const { front } = parsed;
       if (front.name !== basename(d)) {
         this.err(path, `name '${front.name}' does not match directory '${basename(d)}'`);
         continue;
