@@ -44,7 +44,6 @@ export function fnmatch(name: string, pat: string): boolean {
   return fnmatchRegex(pat).test(name);
 }
 
-
 /**
  * May the fix loop try again? Only while the attempts so far are under max_fix_attempts. At the limit the run
  * escalates, whatever the Worker asks for.
