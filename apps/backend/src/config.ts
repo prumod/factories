@@ -189,6 +189,26 @@ export interface StagePrompt {
   skills: string[];
 }
 
+export type GitHubEvent = "issue_assigned" | "issue_labeled" | "issue_comment" | "pr_comment";
+
+/** One github trigger of an automation, its filters resolved: each list is empty when the filter is absent. */
+export interface GitHubTrigger {
+  /** The automation's name. */
+  name: string;
+  event: GitHubEvent;
+  assignees: string[];
+  labels: string[];
+  authors: string[];
+}
+
+/** One schedule trigger of an automation: a five-field cron in an IANA timezone (UTC unless the trigger names one). */
+export interface ScheduleTrigger {
+  /** The automation's name. */
+  name: string;
+  cron: string;
+  timezone: string;
+}
+
 export interface Automation {
   triggers: Dict[];
   instruction: string;
@@ -351,6 +371,45 @@ export class Config {
     }
     if (out.length === 0) throw new Error("no automation has a github issue_assigned trigger");
     return out;
+  }
+
+  /**
+   * Every github trigger of every automation that applies to the target repository, ordered by automation name and then
+   * by declaration: an issue goes to the first one it matches. `labels` carry the deployment's environment suffix.
+   */
+  githubTriggers(): GitHubTrigger[] {
+    const env = this.environment;
+    const out: GitHubTrigger[] = [];
+    for (const name of [...this.automations.keys()].sort(codepointCompare)) {
+      for (const t of this.automations.get(name)!.triggers) {
+        if (t.provider !== "github" || !(t.filter?.repos ?? []).includes(this.targetRepo)) continue;
+        const labels: string[] = t.filter.labels ?? [];
+        out.push({
+          name,
+          event: t.event,
+          assignees: [...(t.filter.assignees ?? [])],
+          labels: env === null ? [...labels] : labels.map((l) => `${l}@${env}`),
+          authors: [...(t.filter.authors ?? [])],
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Every schedule trigger of every automation, ordered by automation name and then by declaration. */
+  scheduleTriggers(): ScheduleTrigger[] {
+    const out: ScheduleTrigger[] = [];
+    for (const name of [...this.automations.keys()].sort(codepointCompare)) {
+      for (const t of this.automations.get(name)!.triggers) {
+        if (t.provider === "schedule") out.push({ name, cron: String(t.cron), timezone: String(t.timezone ?? "UTC") });
+      }
+    }
+    return out;
+  }
+
+  /** The labels the automation's github triggers route by: a PR it opens carries those the ticket has. Empty for a schedule. */
+  routingLabels(automation: string): string[] {
+    return [...new Set(this.githubTriggers().filter((t) => t.name === automation).flatMap((t) => t.labels))];
   }
 
   /** Emit `event` for `run` with its data; returns the text its handler renders. */

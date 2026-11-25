@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
@@ -518,6 +518,46 @@ triggers:
     test.each(["0 2 * * *", "*/15 0-6,12 1-31/2 1,6,12 0-7", "0 0 1 1 7", "59 23 31 12 0"])("accepts '%s'", (cron) => {
       const r = validate(withCron(cron));
       expect(r.returncode, r.stderr).toBe(0);
+    });
+  });
+
+  describe("schedule automation names", () => {
+    test("an automation with a schedule trigger is named with letters, digits, '.', '_' and '-' only", () => {
+      const bad = makeValidV1Alpha2();
+      renameSync(join(bad, "automations/nightly"), join(bad, "automations/night ly"));
+      const r = validate(bad);
+      expect(r.returncode).toBe(1);
+      expect(r.stderr).toContain(
+        "INVALID automations/night ly/automation.md: an automation with a schedule trigger must be named with letters, digits, '.', '_' and '-' only: its runs' keys carry the name",
+      );
+
+      const good = makeValidV1Alpha2();
+      renameSync(join(good, "automations/nightly"), join(good, "automations/night.ly_2-x"));
+      const ok = validate(good);
+      expect(ok.returncode, ok.stderr).toBe(0);
+    });
+  });
+
+  describe("schedule timezones and issue_labeled filters", () => {
+    test("accepts an IANA timezone and rejects an unknown one", () => {
+      const good = makeValidV1Alpha2();
+      edit(join(good, "automations/nightly/automation.md"), 'cron: "0 2 * * *"', 'cron: "0 2 * * *"\n    timezone: Europe/Lisbon');
+      const ok = validate(good);
+      expect(ok.returncode, ok.stderr).toBe(0);
+
+      const bad = makeValidV1Alpha2();
+      edit(join(bad, "automations/nightly/automation.md"), 'cron: "0 2 * * *"', 'cron: "0 2 * * *"\n    timezone: Mars/Olympus');
+      const r = validate(bad);
+      expect(r.returncode).toBe(1);
+      expect(r.stderr).toContain("INVALID automations/nightly/automation.md: schedule timezone 'Mars/Olympus' is not an IANA timezone name");
+    });
+
+    test("an issue_labeled trigger must name the labels whose addition starts a run", () => {
+      const dir = makeValidV1Alpha2();
+      edit(join(dir, "automations/issue-assigned/automation.md"), "      labels: [urgent]\n", "      assignees: [acme-bot]\n");
+      const r = validate(dir);
+      expect(r.returncode).toBe(1);
+      expect(r.stderr).toContain("INVALID automations/issue-assigned/automation.md: an issue_labeled trigger needs filter.labels");
     });
   });
 
