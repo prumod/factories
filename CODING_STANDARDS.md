@@ -3,7 +3,9 @@
 These rules apply to the factory's own code (`apps/`, `packages/`, `scripts/`) and its definitions (`definitions/<name>/`).
 The target repo's agents follow that repo's own AGENTS.md and standards.
 
-- TypeScript (strict) on Node 22, Node's standard library first. New dependencies go in the `package.json` of the workspace that uses them (e.g. `apps/backend/package.json`) with an exact version.
+- TypeScript (strict) on Node 22, Node's standard library first — except for cron, timezone, and DST math, which should use a maintained library rather than hand-rolled calendar math. New dependencies go in the `package.json` of the workspace that uses them (e.g. `apps/backend/package.json`) with an exact version.
+- Naming & shapes: use full domain names (`workspace`, `matched`, not `ws`, `out`, `py`); return discriminated objects instead of positional `[null, null]` tuples; prefer flat early-return helpers or explicit state machines over deeply nested `if`/`for` blocks.
+- Linting & source files: code must pass `bun run lint` (`oxlint` with `@cloudflare/oxlint-config` and vendored `scripts/oxlint/` rules). Do not commit handwritten `.js` files under `apps/*/src` or `packages/*/src`; prefer TypeScript `private` modifiers over ES `#private` fields.
 - `packages/` holds only code that more than one app uses; code one app uses stays in that app.
 - Configuration lives in a definition (`definitions/<name>/`), never in code. Text the factory posts or sends to an agent is configuration: it goes in a `messages/` or `prompts/` template, and the core only ships components for it. Code reads the definition through `apps/backend/src/config.ts`.
 - Every definition file (everything under `definitions/`) and every schema under `apps/backend/schemas/` must pass `scripts/validate.sh`. Core code (`apps/`, `packages/`, `scripts/`, `docker/`, `deploy/`) holds no organization-specific value and must pass `scripts/check-core.sh`. Add or change a schema together with the file it checks.

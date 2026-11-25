@@ -52,7 +52,7 @@ test.describe("a registered repository becomes a running factory", () => {
     await expect(factoryButton(page, "acme-api")).toBeVisible({ timeout: 20_000 });
     await expect(registration(page, "acme/api")).toContainText("running");
     for (const factory of [FACTORY_NAME, SECOND_FACTORY_NAME]) await expect(factoryButton(page, factory)).toBeVisible();
-    expect(await (await page.request.get(`${deployment.url}${API}/factories/acme-api/settings`)).status()).toBe(200);
+    expect((await page.request.get(`${deployment.url}${API}/factories/acme-api/settings`)).status()).toBe(200);
     expect((await (await page.request.get(`${deployment.url}${API}/factories`)).json()).factories.map((f: { name: string }) => f.name)).toContain("acme-api");
     // The same process, and the other factory's step still runs (a restart would have interrupted it).
     expect(deployment.alive()).toBe(true);
