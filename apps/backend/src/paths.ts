@@ -62,8 +62,8 @@ export function globStar(
 }
 
 export function codepointCompare(a: string, b: string): number {
-  const x = [...a];
-  const y = [...b];
+  const x = Array.from(a);
+  const y = Array.from(b);
   const n = Math.min(x.length, y.length);
   for (let i = 0; i < n; i++) {
     const d = x[i]!.codePointAt(0)! - y[i]!.codePointAt(0)!;

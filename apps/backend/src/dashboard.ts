@@ -188,7 +188,7 @@ const HOST_COOKIE = { path: "/", secure: true, ...HOST_PREFIX } as const;
  * Rejects absolute and scheme-relative URLs, backslashes and control characters (open redirects).
  */
 export function safeNext(next: string | undefined | null, origin: string): string {
-  if (!next || !next.startsWith("/") || next.startsWith("//") || [...next].some((ch) => ch === "\\" || ch.charCodeAt(0) < 0x20 || ch === "\u007f")) return "/";
+  if (!next || !next.startsWith("/") || next.startsWith("//") || Array.from(next).some((ch) => ch === "\\" || ch.charCodeAt(0) < 0x20 || ch === "\u007f")) return "/";
   let u: URL;
   try {
     u = new URL(next, origin);
