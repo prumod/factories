@@ -167,6 +167,7 @@ export class Engine<C extends Ctx = Ctx> {
       syncOperatorAction: (run, action, text) => this.syncOperatorAction(run, action, text),
       askingStage: (run) => this.askingStage(run),
       approvePlan: (run, reason) => this.approvePlan(run, reason),
+      enterStage: (run, id, reason) => this.enterStage(run, id, reason),
       revisionStage: (run) => this.revisionStage(run),
       takeRoute: (run, route) => this.takeRoute(run, route),
     });
@@ -622,7 +623,7 @@ export class Engine<C extends Ctx = Ctx> {
           await this.escalate(run, `the run cannot start: ${errText(e)}`);
           return;
         }
-        await this.move(run, entry, "picked from the queue");
+        await this.enterStage(run, entry, "picked from the queue");
       }
     } else if (isStepState(this.ctx.cfg, state)) {
       await this.driveStep(run);
@@ -839,12 +840,7 @@ export class Engine<C extends Ctx = Ctx> {
     }
     const target = this.stage(next.id);
     if (target.kind === "gate") {
-      // The prompt is posted before the move, as escalate and finish post theirs: a failed post leaves the run where it was,
-      // and the next tick reads the step that routed here again and retries it. Posted after, a failure would leave the gate
-      // with no prompt on the issue, and nothing retries it.
-      await this.postGate(run, next.id, reason);
-      // The run waits there for a person: the gate's own Stage runs only once they answer.
-      await this.move(run, stateOfTarget(this.blueprint, next.id), reason, null, { ...(over.fields ?? {}), waiting_since: now() });
+      await this.enterGate(run, next.id, reason, over.fields ?? {});
       return;
     }
     const kind = assignStage(this.ctx.cfg, target).kind;
@@ -854,6 +850,23 @@ export class Engine<C extends Ctx = Ctx> {
       return;
     }
     await this.move(run, next.id, reason, kind === "implement" ? 1 : null, over.fields ?? {});
+  }
+
+  /**
+   * The run waits at the gate for a person: the gate's own Stage runs only once they answer. The prompt is posted before the
+   * move, as escalate and finish post theirs: a failed post leaves the run where it was, and the next tick reads the step that
+   * routed here again and retries it. Posted after, a failure would leave the gate with no prompt on the issue, and nothing
+   * retries it.
+   */
+  private async enterGate(run: Run, gate: string, reason: string, fields: RunFields): Promise<void> {
+    await this.postGate(run, gate, reason);
+    await this.move(run, stateOfTarget(this.blueprint, gate), reason, null, { ...fields, waiting_since: now() });
+  }
+
+  /** A fresh run enters its entry Stage; a gate entry Stage waits for a person as any gate does. */
+  async enterStage(run: Run, id: string, reason: string): Promise<void> {
+    if (this.stage(id).kind === "gate") await this.enterGate(run, id, reason, {});
+    else await this.move(run, id, reason);
   }
 
   /** The gate's prompt on the issue: what the person decides, and the routes they may choose. The key is per entry, so a gate entered again is posted again. */

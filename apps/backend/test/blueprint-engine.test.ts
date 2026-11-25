@@ -1047,3 +1047,38 @@ describe("an approved plan goes where its Worker's route leads, as any route doe
     expect(await lastReason(db, run)).toMatch(/after 0 fix attempts/);
   });
 });
+
+// ---- a gate as the entry Stage ----
+
+describe("a run whose entry Stage is a gate waits there for a person", () => {
+  const gateEntry = (f: Dict): void => {
+    f.blueprint.entry = "approve-plan";
+  };
+
+  dbTest("a new run pauses in the gate's wait, posts its prompt, and runs no Worker", async () => {
+    const o = outside(variant(gateEntry));
+    const { db } = await freshDb();
+    const eng = factory(db, o);
+    const run = await untilGate(eng, db, o);
+    expect(run.state).toBe(GATE);
+    expect(run.waiting_since).not.toBeNull();
+    expect(await history(db, run)).toEqual(["RECEIVED", GATE]);
+    expect(o.gh.comments.filter((c) => c.body.includes("Plan approval"))).toHaveLength(1);
+    await cycle(eng);
+    expect(o.agentCalls).toEqual([]);
+  });
+
+  dbTest("a restarted run pauses in the gate's wait too", async () => {
+    const o = outside(variant(gateEntry));
+    const { db } = await freshDb();
+    const eng = factory(db, o);
+    const first = await untilGate(eng, db, o);
+    await eng.stopRun(first.id);
+
+    const { run } = await eng.restartRun(first.id);
+
+    expect(run.id).not.toBe(first.id);
+    expect(run.state).toBe(GATE);
+    expect(run.waiting_since).not.toBeNull();
+  });
+});

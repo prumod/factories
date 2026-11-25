@@ -74,6 +74,8 @@ export interface EngineActionHost<C extends Ctx = Ctx> {
   askingStage(run: Run): Promise<string>;
   /** Take the route an approved plan named, as a Worker's route choice would be taken. */
   approvePlan(run: Run, reason: string): Promise<void>;
+  /** Move a fresh run into its entry Stage: a gate entry Stage waits for a person. */
+  enterStage(run: Run, id: string, reason: string): Promise<void>;
   /** The stage that revises a plan after an operator asks for changes. */
   revisionStage(run: Run): Promise<string>;
   /** Take a route of the gate the run waits at, as the Worker's route choice would take it. */
@@ -418,7 +420,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
         await host.killCurrentSandbox(run);
       }
       try {
-        await host.move(fresh, ctx.cfg.entryStage(run.automation), "restarted by operator");
+        await host.enterStage(fresh, ctx.cfg.entryStage(run.automation), "restarted by operator");
       } catch (e) {
         // The scheduler may pick up the fresh RECEIVED run on its own tick first. The run has then left RECEIVED, which is what the restart wants.
         if (!(e instanceof RunChangedError)) throw e;
