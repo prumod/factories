@@ -105,6 +105,8 @@ export class Workspace {
   readonly remote: string;
   readonly authorEnv: Record<string, string>;
   private readonly tokens: TokenSource;
+  /** The remote branch's head as this workspace last saw it: set by checkoutWorkBranch (null: no such branch) and by each push. Undefined until checkout. */
+  private observedRemoteHead?: string | null;
 
   constructor(
     readonly runId: string,
@@ -149,12 +151,17 @@ export class Workspace {
     return this.git(["rev-parse", `refs/remotes/origin/${this.base}`]);
   }
 
-  /** Check out the run branch (continuing earlier attempts) or start it from base. */
+  /**
+   * Check out the run branch (continuing earlier attempts) or start it from base. Records the remote branch head seen
+   * here, which push() leases the remote to.
+   */
   async checkoutWorkBranch(): Promise<string> {
     await this.sync();
-    const start = (await this.remoteBranchSha()) || (await this.baseSha());
+    const observed = await this.remoteBranchSha();
+    const start = observed || (await this.baseSha());
     await this.git(["checkout", "--quiet", "--force", "-B", this.branch, start]);
     await this.git(["clean", "-fdxq"]);
+    this.observedRemoteHead = observed;
     return start;
   }
 
@@ -216,15 +223,23 @@ export class Workspace {
     if (bad.length > 0) throw new PolicyError(`change touches protected paths: ${bad.join(", ")}`);
   }
 
-  /** Force-push `head`; with `expectedRemote`, only while the remote branch is still at that sha (a lease). */
-  private async forcePush(head: string, expectedRemote?: string): Promise<void> {
-    const force = expectedRemote === undefined ? "--force" : `--force-with-lease=refs/heads/${this.branch}:${expectedRemote}`;
-    await this.git(["push", "--quiet", force, "origin", `${head}:refs/heads/${this.branch}`]);
+  /**
+   * Force-push `head` to the work branch, only while the remote branch is still at `expectedRemote` (a lease). An empty
+   * `expectedRemote` means the branch must not exist. A moved remote makes git refuse, so nothing is overwritten.
+   */
+  private async forcePush(head: string, expectedRemote: string): Promise<void> {
+    await this.git(["push", "--quiet", `--force-with-lease=refs/heads/${this.branch}:${expectedRemote}`, "origin", `${head}:refs/heads/${this.branch}`]);
+    this.observedRemoteHead = head;
   }
 
+  /**
+   * Force-push `head`, leased to the remote branch head that checkoutWorkBranch observed. Throws GitError when a person
+   * pushed to the branch since then, and overwrites nothing.
+   */
   async push(head: string): Promise<void> {
+    if (this.observedRemoteHead === undefined) throw new GitError(`${this.branch} was not checked out, so its remote head is unknown`);
     await this.assertPushable(head);
-    await this.forcePush(head);
+    await this.forcePush(head, this.observedRemoteHead ?? "");
   }
 
   /**

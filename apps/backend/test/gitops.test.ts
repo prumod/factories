@@ -262,4 +262,25 @@ describe("Workspace", () => {
     );
     expect(existsSync(join(dataDir, "runs"))).toBe(false);
   });
+
+  test("push leases the remote to the head checkout saw: a branch created by a person since then is not overwritten", async () => {
+    const { remote, base } = makeRemote();
+    const w = ws(remote);
+    // The branch is absent at checkout, so the lease expects it absent.
+    await w.checkoutWorkBranch();
+    const head = await w.applyBundle(agentBundle(remote, base, { "src/a.js": "1\n" }), base);
+    const person = tmp("factory-person-");
+    sh(person, `git clone --quiet ${remote} repo && cd repo && git checkout --quiet -b ${BRANCH} && echo p > p.txt && git add -A && git commit --quiet -m person && git push --quiet origin HEAD:refs/heads/${BRANCH}`, AUTHOR);
+    const personHead = remoteSha(remote, `refs/heads/${BRANCH}`);
+    expect(personHead).toMatch(/^[0-9a-f]{40}$/);
+
+    await expect(w.push(head)).rejects.toThrow(/^git push failed \(\d+\): /);
+    expect(remoteSha(remote, `refs/heads/${BRANCH}`)).toBe(personHead);
+  });
+
+  test("push refuses a workspace that has not checked out the work branch", async () => {
+    const { remote, base } = makeRemote();
+    await expect(ws(remote).push(base)).rejects.toThrow(GitError);
+    await expect(ws(remote).push(base)).rejects.toThrow("was not checked out");
+  });
 });

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
 import { doImplement, execute, Superseded } from "../src/steps.js";
-import { remoteSha, sh } from "./fakes.js";
+import { AUTHOR, remoteSha, sh, tmp } from "./fakes.js";
 import { CFG, expectNoGitHubToken, implementResult, moveRun, PLAN_OK, stepFor, world } from "./step-harness.js";
 
 describe("IMPLEMENT and the push broker", () => {
@@ -95,5 +95,29 @@ describe("IMPLEMENT and the push broker", () => {
     await execute(w2.ctx, s2.id);
     expect(w2.mem.steps.get(s2.id)).toMatchObject({ status: "interrupted", error: "run run-1 moved to implement", outcome: null });
     expect(remoteSha(w2.remote, `refs/heads/${w2.branch}`)).toBeNull();
+  });
+
+  test("a commit a person pushes to the work branch during the run is not overwritten; the step fails", async () => {
+    const w = await world("implement", { plan: PLAN_OK });
+    await doImplement(w.ctx, w.run, stepFor(w));
+    const agentHead = remoteSha(w.remote, `refs/heads/${w.branch}`)!;
+    moveRun(w, "implement", { fix_attempts: 1, feedback: { source: "verifier", verdict: { summary: "missing test" } } });
+    let personHead = "";
+    w.results.implement = (c) => {
+      // While the sandbox runs, a person commits on top of the agent's branch and pushes it to the remote.
+      const clone = tmp("factory-person-");
+      sh(clone, `git clone --quiet ${w.remote} repo && cd repo && git checkout --quiet -B ${w.branch} origin/${w.branch} && echo person > person.txt && git add -A && git commit --quiet -m "person fix" && git push --quiet origin HEAD:refs/heads/${w.branch}`, AUTHOR);
+      personHead = remoteSha(w.remote, `refs/heads/${w.branch}`)!;
+      return implementResult(c, (repo) => writeFileSync(join(repo, "test/sub.test.js"), "test('sub', () => {});\n"));
+    };
+    const step = stepFor(w);
+    await execute(w.ctx, step.id);
+    // The push is refused: the step fails, the run keeps the agent's head, and the person's commit stays on the branch.
+    expect(personHead).not.toBe(agentHead);
+    expect(w.mem.steps.get(step.id)).toMatchObject({ status: "failed", outcome: null });
+    expect(w.mem.steps.get(step.id)!.error).toContain("git push failed");
+    expect(remoteSha(w.remote, `refs/heads/${w.branch}`)).toBe(personHead);
+    expect(sh(w.remote, `git rev-parse ${personHead}^`)).toBe(agentHead);
+    expect(w.mem.runs.get("run-1")!.head_sha).toBe(agentHead);
   });
 });
