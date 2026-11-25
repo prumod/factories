@@ -2271,7 +2271,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
         ? { state: "STOPPED", reason: "rewound to IMPLEMENT by operator", fields: { resume_state: "IMPLEMENT", fix_attempts: 0 } }
         : { state: "IMPLEMENT", reason: "rerun from IMPLEMENT by operator", fields: { resume_state: null, fix_attempts: 0 } };
     // An earlier action at this state_seq claimed the revert and has not finished (its push may not have happened).
-    expect(await db.claimRevert(run.id, run.state_seq, { token: "earlier-token", sha: commit1, branch, state_seq: run.state_seq, move: { ...move, attempt: null } })).toBe(true);
+    expect(await db.claimRevert(run.id, run.state_seq, { token: "earlier-token", sha: commit1, expected_head: commit2, branch, state_seq: run.state_seq, move: { ...move, attempt: null } })).toBe(true);
     const ctx = w.ctx(db, { gitRemote: () => remote, dataDir });
     const eng = new Engine(ctx);
 
@@ -2321,12 +2321,13 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
     // state verification
     const { db } = await freshDb();
     const w = new DbTestWorld();
-    const { run, remote, seed, branch, base, commit1 } = await runWithTwoCommits(db, "run-revert-crash");
+    const { run, remote, seed, branch, base, commit1, commit2 } = await runWithTwoCommits(db, "run-revert-crash");
     const dataDir = tmp("factory-revert-");
     // The durable state a crash leaves: the claim pins a rewind to PLAN (the run's base), and its push landed.
     const pending: RevertPending = {
       token: "crash-token",
       sha: base,
+      expected_head: commit2,
       branch,
       state_seq: run.state_seq,
       move: { state: "STOPPED", reason: "rewound to PLAN by operator", attempt: null, fields: { resume_state: "PLAN", fix_attempts: 0 } },
@@ -2360,6 +2361,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
     const pending: RevertPending = {
       token: "pending-token",
       sha: commit1,
+      expected_head: commit2,
       branch,
       state_seq: run.state_seq,
       move: { state: "STOPPED", reason: "rewound to IMPLEMENT by operator", attempt: null, fields: { resume_state: "IMPLEMENT", fix_attempts: 0 } },
@@ -2560,7 +2562,7 @@ describe("the sandbox sweep and the guarded step writes", () => {
     const created = (await db.createRun("run-revert-fence", F, makeTicket(), "v", "issue-assigned"))!;
     await db.transition(created.id, "TRIAGE", "picked from the queue");
     const run = (await db.getRun(created.id))!;
-    const pending: RevertPending = { token: "t-1", sha: "abc123", branch: "factory/x", state_seq: run.state_seq, move: { state: "TRIAGE", reason: "reverted", attempt: null, fields: {} } };
+    const pending: RevertPending = { token: "t-1", sha: "abc123", expected_head: "abc123", branch: "factory/x", state_seq: run.state_seq, move: { state: "TRIAGE", reason: "reverted", attempt: null, fields: {} } };
     expect(await db.claimRevert(run.id, run.state_seq, pending)).toBe(true);
     expect(await db.createStep(run, "triage", "m", 1, "claude")).toBeNull();
     expect(await db.stepsForRun(run.id)).toEqual([]);
