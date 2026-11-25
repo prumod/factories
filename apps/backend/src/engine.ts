@@ -293,7 +293,12 @@ export class Engine<C extends Ctx = Ctx> {
       const pending = run.revert_pending;
       if (!pending) continue;
       try {
-        if (await this.ctx.pushBroker.recover(run, () => this.killCurrentSandbox(run))) await this.announce(run, pending.move.state, pending.move.reason);
+        // Before the push, as operatorMove does for a Revert: a crash after the claim must not leave a gate without its prompt.
+        const beforePush = async () => {
+          await this.killCurrentSandbox(run);
+          await this.postGateOfWait(run, pending.move.state, pending.move.reason ?? "");
+        };
+        if (await this.ctx.pushBroker.recover(run, beforePush)) await this.announce(run, pending.move.state, pending.move.reason);
       } catch (e) {
         log.exception(`finishing the revert of run ${run.id} failed; a pinned sha the factory refuses or cannot find, or a branch that moved on GitHub, drops the revert; any other failure is retried next tick`, e);
       }

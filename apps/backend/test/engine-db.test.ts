@@ -2399,6 +2399,31 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
     expect(w.commentCalls).toEqual([]);
   });
 
+  dbTest("a crash after a rerun's Revert to a gate is claimed: recovery finishes the move and posts the gate's prompt", async () => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const { run, remote, branch, commit1, commit2 } = await runWithTwoCommits(db, "run-revert-gate-crash");
+    w.open(run.ticket as unknown as Ticket);
+    const move = {
+      state: "gate:approve-plan",
+      reason: "rerun from approve-plan by operator",
+      attempt: null,
+      fields: { resume_state: null, fix_attempts: 0, waiting_since: new Date() },
+    };
+    // The process died after the claim and before the gate's prompt was posted: only the claim survived.
+    expect(await db.claimRevert(run.id, run.state_seq, { token: "crashed-token", sha: commit1, expected_head: commit2, branch, state_seq: run.state_seq, move })).toBe(true);
+    const eng = new Engine(w.ctx(db, { gitRemote: () => remote, dataDir: tmp("factory-revert-") }));
+
+    await eng.tick();
+
+    expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(commit1);
+    const after = (await db.getRun(run.id))!;
+    expect(after.state).toBe("gate:approve-plan");
+    expect(after.revert_pending).toBeNull();
+    expect(w.commentCalls).toContain(`${run.id}:gate:approve-plan:${run.state_seq}`);
+  });
+
   dbTest("two reverts at the same state_seq: one wins, and the loser is refused without pushing", async () => {
     // state verification
     const { db } = await freshDb();
