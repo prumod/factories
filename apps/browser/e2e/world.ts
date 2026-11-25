@@ -32,7 +32,7 @@ export const workerDatabaseUrl = (i = workerIndex()): string => databaseUrlOf(i)
 export const workerDataDir = (i = workerIndex()): string => join(tmpdir(), `factory-e2e-data-${i}`);
 /** The value of CLAUDE_CODE_OAUTH_TOKEN in the server's environment: no screen and no API response may carry it. */
 export const SECRET_VALUE = "sk-ant-oat01-e2e-environment-secret-value-0123456789";
-/** Shaped like a GitHub token, so the definition's redaction policy matches it: the fixture definition's agents, skills and automations all carry it. */
+/** Shaped like a GitHub token, so the definition's redaction policy matches it: the fixture definition's Workers, skills and automations all carry it. */
 export const LEAKED_TOKEN = `ghp_${"Zq9Xw3Lm5N".repeat(4)}`;
 /** Deployment secrets the fixture holds: no screen and no API response may carry any of them. */
 export const GITHUB_APP = { id: "424242", privateKey: "e2e-github-app-private-key-body-5c1f8a77d3b2" };

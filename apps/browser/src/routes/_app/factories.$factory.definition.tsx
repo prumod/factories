@@ -15,13 +15,12 @@ export const Route = createFileRoute("/_app/factories/$factory/definition")({
 
 const KINDS: { kind: DefinitionKind; label: string }[] = [
   { kind: "factory", label: "Factory" },
-  { kind: "agents", label: "Agents" },
+  { kind: "workers", label: "Workers" },
+  { kind: "stages", label: "Stages" },
   { kind: "automations", label: "Automations" },
   { kind: "runners", label: "Runners" },
   { kind: "skills", label: "Skills" },
   { kind: "policies", label: "Policies" },
-  { kind: "messages", label: "Messages" },
-  { kind: "prompts", label: "Prompts" },
   { kind: "stakes", label: "Stakes" },
 ];
 

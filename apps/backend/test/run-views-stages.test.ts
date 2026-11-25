@@ -61,7 +61,7 @@ describe("the timeline's Stages", () => {
   test("a flat Stage has its ID, its label and no group", async () => {
     const phases = await phasesOf(variant(), ["RECEIVED", "triage", "plan"]);
 
-    expect(phases.find((p) => p.state === "plan")).toMatchObject({ state: "plan", label: "plan", group: null, kind: "work", step: true });
+    expect(phases.find((p) => p.state === "plan")).toMatchObject({ state: "plan", label: "Plan", group: null, kind: "work", step: true });
   });
 
   test("a nested Stage keeps its dot-path ID, its own label and its parent as the group", async () => {
@@ -69,10 +69,10 @@ describe("the timeline's Stages", () => {
 
     expect(phases.map((p) => [p.state, p.label, p.group, p.kind])).toEqual([
       ["RECEIVED", null, null, "queued"],
-      ["triage", "triage", null, "work"],
-      ["plan", "plan", null, "work"],
-      ["work.implement", "implement", "work", "work"],
-      ["work.verify", "verify", "work", "work"],
+      ["triage", "Triage", null, "work"],
+      ["plan", "Plan", null, "work"],
+      ["work.implement", "Implement", "work", "work"],
+      ["work.verify", "Verify", "work", "work"],
     ]);
   });
 

@@ -21,6 +21,6 @@ export {
   Verdict,
 } from "./components.js";
 export { Fragment, type Node } from "./template.js";
-export type { Agent, Config } from "./config.js";
+export type { Config } from "./config.js";
 export type { Run } from "./db.js";
 export type { DoneCheck, EnforcedRule, EventBase, EventData, EventName, EventPayload, Handler, Lapse, On, RunEvent, RunlessEvent, Verification } from "./templates.js";

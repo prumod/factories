@@ -2,7 +2,7 @@
  * The dashboard chat's tool contract, shared by the dashboard (apps/browser), the backend
  * (apps/backend/src/chat.ts, chat-routes.ts) and the E2E suite's scripted agent
  * (apps/backend/test/e2e/fake-chat-agent.ts). Names and shapes only: what the tools do, in words
- * the model reads, is the definition's chat prompt (config/prompts/chat.tsx). Types: chat.d.ts.
+ * the model reads, is the core's chat prompt (core-templates.tsx). Types: chat.d.ts.
  */
 
 /** The chat agent's id in the AG-UI routes: <base>/agent/CHAT_AGENT/run. */

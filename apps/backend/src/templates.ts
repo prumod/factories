@@ -4,17 +4,16 @@
  *
  * The event map below is the contract both sides share. The core's code paths emit an event with its payload; a
  * handler's payload type comes from the event name it registers, so it holds exactly the data that exists at that
- * moment. Every event needs exactly one handler. A definition holds no templates: the validator rejects its
- * `messages/` and `prompts/` directories.
+ * moment. Every event needs exactly one handler. A definition holds no templates.
  */
 import type { ResultKind } from "./blueprint.js";
-import type { Agent, Config, Worker } from "./config.js";
+import type { Config, Worker } from "./config.js";
 import type { Run } from "./db.js";
 
 /** What every event carries: the run and the whole loaded definition (definitions/<name>/). An event of no run (RunlessEvent) carries only the definition. */
 export interface EventBase {
   run: Run;
-  /** factory.yaml settings (e.g. `protectedPaths`, `testCommand`, `targetRepo`, `limit("max_fix_attempts")`, `raw`), agents and automations. */
+  /** factory.yaml settings (e.g. `protectedPaths`, `testCommand`, `targetRepo`, `limit("max_fix_attempts")`, `raw`), workers and automations. */
   factory: Config;
 }
 
@@ -76,7 +75,7 @@ type None = Record<string, never>;
  * Each event's own data: what exists at that moment and is not on the run yet. The run in the
  * payload already holds what the step that emits the event just stored (e.g. `run.plan`).
  */
-export interface EventData extends LegacyPromptEvents {
+export interface EventData {
   /** Issue comment: TRIAGE accepted the issue and restates the deliverable. */
   deliverable: { deliverable: string; verification: Verification };
   /** Issue comment: TRIAGE needs answers before it can start. */
@@ -89,7 +88,7 @@ export interface EventData extends LegacyPromptEvents {
   "pr-opened": None;
   /** Issue comment: the operator answered the run's questions through the dashboard; the run resumes. */
   "operator-answer": { answer: string };
-  /** Issue comment: the operator retries the run through the dashboard, with a note for the agents. */
+  /** Issue comment: the operator retries the run through the dashboard, with a note for the Workers. */
   "operator-retry": { note: string };
   /** Issue comment: the run stops and needs a person. */
   escalated: { reason: string };
@@ -115,19 +114,6 @@ export interface EventData extends LegacyPromptEvents {
   "chat-prompt": { factories: readonly Config[] };
   /** What the chat model is told, after its system prompt, in the Run Thread of `run`. */
   "run-thread-prompt": Record<string, never>;
-}
-
-/**
- * The prompt events of v1alpha1, typed only: the shipped definitions' prompts/*.tsx still register them, and
- * `tsc -p tsconfig.definition.json` checks those files. The core emits none of them and registers no handler for one.
- * #155 migrates those definitions and deletes this interface.
- */
-export interface LegacyPromptEvents {
-  "triage-prompt": { agent: Agent };
-  "plan-prompt": { agent: Agent };
-  "implement-prompt": { agent: Agent; verification: Verification | null; enforced: EnforcedRule[] };
-  "verify-prompt": { agent: Agent };
-  "grade-prompt": { agent: Agent };
 }
 
 export type EventName = keyof EventData;

@@ -64,12 +64,12 @@ test("the timeline draws nested Stages in execution order, each leaf badged with
   await openRun(page, id);
 
   // state verification: the rows stand in the order the run entered its Stages; a nested leaf carries its parent as a badge, a top-level Stage none.
-  await expect(phases(page).locator(":scope > li")).toHaveText([/queued/i, /triage/, /plan/, /work.*implement/, /work.*verify/]);
-  for (const [row, group] of [["work / implement", "work"], ["work / verify", "work"]] as const) {
+  await expect(phases(page).locator(":scope > li")).toHaveText([/queued/i, /triage/i, /plan/i, /work.*implement/i, /work.*verify/i]);
+  for (const [row, group] of [["work / Implement", "work"], ["work / Verify", "work"]] as const) {
     await expect(phaseRow(page, row).locator('[data-slot="stage-group"]')).toHaveText(group);
   }
-  await expect(phaseRow(page, "triage").locator('[data-slot="stage-group"]')).toHaveCount(0);
-  await expect(phaseRow(page, "plan").locator('[data-slot="stage-group"]')).toHaveCount(0);
+  await expect(phaseRow(page, "Triage").locator('[data-slot="stage-group"]')).toHaveCount(0);
+  await expect(phaseRow(page, "Plan").locator('[data-slot="stage-group"]')).toHaveCount(0);
   // The parent group is no Stage a run can be in: it has no row of its own.
   await expect(phaseRow(page, "work")).toHaveCount(0);
 });
@@ -83,10 +83,10 @@ test("the dashboard API names each Stage's ID, label, parent group and kind", as
   // result verification
   expect(run.phases.map((p: { state: string; label: string | null; group: string | null; kind: string }) => [p.state, p.label, p.group, p.kind])).toEqual([
     ["RECEIVED", null, null, "queued"],
-    ["triage", "triage", null, "work"],
-    ["plan", "plan", null, "work"],
-    ["work.implement", "implement", "work", "work"],
-    ["work.verify", "verify", "work", "work"],
+    ["triage", "Triage", null, "work"],
+    ["plan", "Plan", null, "work"],
+    ["work.implement", "Implement", "work", "work"],
+    ["work.verify", "Verify", "work", "work"],
   ]);
 });
 
@@ -95,7 +95,7 @@ test("Rewind and Rerun appear on each reached nested leaf, and the Revert toggle
 
   await openRun(page, id);
 
-  for (const row of ["work / implement", "work / verify"]) {
+  for (const row of ["work / Implement", "work / Verify"]) {
     await expect(phaseRow(page, row).getByRole("button", { name: `Rewind to ${row}`, exact: true })).toBeVisible();
     await expect(phaseRow(page, row).getByRole("button", { name: `Rerun from ${row}`, exact: true })).toBeVisible();
     await expect(phaseRow(page, row).getByRole("checkbox", { name: `Revert branch for ${row}`, exact: true })).toBeEnabled();
@@ -107,7 +107,7 @@ test("Rewind to a nested leaf stops the run there, keeps the branch and posts no
   const id = await seed.add(nestedRun(604, "Nested rewind", git));
 
   await openRun(page, id);
-  await page.getByRole("button", { name: "Rewind to work / implement", exact: true }).click();
+  await page.getByRole("button", { name: "Rewind to work / Implement", exact: true }).click();
 
   // result verification
   await expect(summary(page)).toContainText("Stopped");
@@ -122,10 +122,10 @@ test("Rerun with Revert from a nested leaf force-pushes the branch back to that 
 
   await openRun(page, id);
   expect(remoteSha(git.remote, `refs/heads/${git.branch}`)).toBe(git.commit2);
-  const toggle = phaseRow(page, "work / implement").getByRole("checkbox", { name: "Revert branch for work / implement", exact: true });
+  const toggle = phaseRow(page, "work / Implement").getByRole("checkbox", { name: "Revert branch for work / Implement", exact: true });
   await toggle.click();
   await expect(toggle).toBeChecked();
-  await page.getByRole("button", { name: "Rerun from work / implement", exact: true }).click();
+  await page.getByRole("button", { name: "Rerun from work / Implement", exact: true }).click();
 
   // result verification: the latest work.implement began from commit1, so the branch goes there; the run runs that Stage again.
   await expect(summary(page)).toContainText("Running");
@@ -139,9 +139,9 @@ test("Rewind with Revert to an earlier Stage resets the branch to the run's base
   const id = await seed.add(nestedRun(606, "Nested rewind to plan", git));
 
   await openRun(page, id);
-  const toggle = phaseRow(page, "plan").getByRole("checkbox", { name: "Revert branch for plan", exact: true });
+  const toggle = phaseRow(page, "Plan").getByRole("checkbox", { name: "Revert branch for Plan", exact: true });
   await toggle.click();
-  await page.getByRole("button", { name: "Rewind to plan", exact: true }).click();
+  await page.getByRole("button", { name: "Rewind to Plan", exact: true }).click();
 
   await expect(summary(page)).toContainText("Resume at plan");
   expect(remoteSha(git.remote, `refs/heads/${git.branch}`)).toBe(git.base);

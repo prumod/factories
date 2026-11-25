@@ -34,7 +34,7 @@ const atGate = (number: number, title: string) => ({
   title,
   startedAt: START,
   history: [
-    { state: "PLAN", at: after(1 * MIN), reason: "triage accepted" },
+    { state: "plan", at: after(1 * MIN), reason: "triage accepted" },
     { state: GATE, at: after(2 * MIN), reason: WHY },
   ],
 });
@@ -80,7 +80,7 @@ test("a run at a blueprint gate pauses: its thread shows the gate's reason, one 
   await expect(decide.getByRole("button", { name: "Approve" })).toBeEnabled();
   await expect(decide.getByRole("button", { name: "Request changes" })).toBeEnabled();
   await expect(decide.getByRole("button", { name: "Send reply" })).toBeDisabled(); // nothing typed yet
-  await expect(milestones(page).last()).toHaveText(/PLAN → gate:approve-plan/);
+  await expect(milestones(page).last()).toHaveText(/plan → gate:approve-plan/);
   expect(await stateOf(page, id)).toBe(GATE);
   expect(await seed.ticketComments(id)).toEqual([]);
 });

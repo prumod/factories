@@ -131,7 +131,7 @@ describe("definition", () => {
     expect(cfg.issueTrigger("bug-assigned").instruction).toBe("Reproduce the bug first.");
   });
 
-  test("messages/ and prompts/ register one handler per event, and emitting renders it for a run", () => {
+  test("core templates register one handler per event, and emitting renders it for a run", () => {
     const cfg = config.load(ENGINE_DEF);
     expect([...cfg.handlers.keys()].sort()).toEqual([...EVENTS].sort());
     const text = cfg.emit("escalated", runWith({ id: "run-1" }), { reason: "timed out" });
@@ -345,7 +345,6 @@ describe("stake scheduler settings", () => {
 
   const FULL_BLOCK = "scheduler:\n" + Object.entries(ANKI).map(([k, v]) => `  ${k}: ${JSON.stringify(v)}`).join("\n");
 
-  // The shipped definition is v1alpha1 until the cutover (#155): this one stays red until then.
   test("test_the_shipped_definitions_validate_with_a_full_scheduler_block", () => {
     expect(validate(withScheduler(FULL_BLOCK, SHIPPED_DEF)).returncode).toBe(0);
   });

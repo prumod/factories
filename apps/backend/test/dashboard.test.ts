@@ -73,9 +73,7 @@ beforeEach(async () => {
     access: new MemDb(),
   };
   const def = Object.assign(load(ENGINE_DEF), {
-    agentForRole: () => null,
-    agentForState: () => { throw new Error("none"); },
-    agents: new Map(),
+    workers: new Map(),
     automations: new Map(),
     skills: [],
     sandboxSecrets: [],
@@ -206,7 +204,7 @@ describe("sign-in", () => {
     const { callback } = await signIn("ada");
     const session = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
     expect(await (await get("/api/dashboard/factories", session)).json()).toEqual({ factories: [{ name: "f" }], registrations: [] });
-    for (const screen of ["agents", "automations", "stakes", "settings", "definition"]) {
+    for (const screen of ["workers", "automations", "stakes", "settings", "definition"]) {
       expect((await get(`/api/dashboard/factories/f/${screen}`, session)).status, screen).toBe(200);
       expect(await (await get(`/api/dashboard/factories/nope/${screen}`, session)).json()).toEqual({ error: "no such factory" });
     }
@@ -440,7 +438,7 @@ describe("the run detail", () => {
   async function toolCallsOf(transcript: string, provider?: Step["provider"]) {
     const session = await seedTry(transcript, provider);
     const detail = (await (await get("/api/dashboard/runs/run-1", session)).json()) as any;
-    return detail.phases[0].agents[0].tries[0].toolCalls;
+    return detail.phases[0].workers[0].tries[0].toolCalls;
   }
 
   /** The try's transcript response. */

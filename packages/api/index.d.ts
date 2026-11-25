@@ -102,7 +102,7 @@ export interface RunSummary {
     /** The issue on GitHub. */
     url: string;
   };
-  /** The state machine's state, e.g. IMPLEMENT. */
+  /** The run's state: a blueprint Stage's ID (e.g. `implement`) or a core state (e.g. `OPEN_PR`). */
   state: string;
   /**
    * How many moves the run has made: a gate (a plan waiting for approval) is named by it. Approve and
@@ -114,7 +114,7 @@ export interface RunSummary {
   startedAt: string;
   /** ISO 8601: when the run ended; null while it goes on. */
   endedAt: string | null;
-  /** How many times VERIFY sent the run back to IMPLEMENT. */
+  /** How many times a verify Stage sent the run back to an implement Stage. */
   fixAttempts: number;
   /** The PR on GitHub, once one is open. */
   pr: {
@@ -160,7 +160,7 @@ export interface RunDetail extends RunSummary {
   resumeState: string | null;
   /** Present when the run is STOPPED: when it stopped and why. */
   stop: RunStop | null;
-  /** One entry per phase (state of the machine) the run entered, in pipeline order. */
+  /** One entry per phase (Stage or core state) the run entered, in the order it first entered them. */
   phases: TimelinePhase[];
   /** What left the sandbox for GitHub, oldest first: the run branch's pushes and the PR's opening. */
   workspace: WorkspaceEvent[];
@@ -188,7 +188,7 @@ export type RunMilestone =
 
 /**
  * What a run needs from a person right now, derived from its records whenever its thread is read:
- * the questions TRIAGE asked, the plan waiting for approval, or why the run escalated. All text is redacted.
+ * the questions the triage Stage asked, the plan waiting for approval, or why the run escalated. All text is redacted.
  */
 export type RunThreadPrompt =
   | { kind: "needs_info"; questions: string[] }
@@ -350,31 +350,31 @@ export interface TimelinePhase {
   kind: PhaseKind;
   /** Oldest first. */
   stays: PhaseStay[];
-  /** One sub-lane per agent (and model) that worked in the phase, by its first try. */
-  agents: AgentLane[];
+  /** One sub-lane per Worker (and model) that worked in the phase, by its first try. */
+  workers: WorkerLane[];
 }
 
-/** An agent's sub-lane under a phase: every try of its steps there, from the steps table. */
-export interface AgentLane {
-  /** The agent's name in the loaded definition; the step's role when the definition has no agent for it. */
-  agent: string;
+/** A Worker's sub-lane under a phase: every try of its steps there, from the steps table. */
+export interface WorkerLane {
+  /** The Worker's name in the loaded definition; the step's role when the definition has no Worker for it. */
+  worker: string;
   /** Every model its tries ran on, in the order first used. */
   models: string[];
   /** Oldest first. */
-  tries: AgentTry[];
+  tries: WorkerTry[];
 }
 
 /**
- * How a try ended, as the timeline colours it: rejected is a VERIFY try whose verdict did not pass;
+ * How a try ended, as the timeline colours it: rejected is a verify Stage's try whose verdict did not pass;
  * interrupted is a try the engine stopped (restart, the run moved on).
  */
 export type TryResult = "queued" | "running" | "succeeded" | "rejected" | "failed" | "interrupted";
 
 /** One try of a step (a steps row). Its stored text arrives redacted. */
-export interface AgentTry {
+export interface WorkerTry {
   /** The step's id: the run page's `try` search parameter. */
   id: string;
-  /** Where it stands in its lane: 1 for the agent's first try in the phase, across every stay. */
+  /** Where it stands in its lane: 1 for the Worker's first try in the phase, across every stay. */
   position: number;
   /** The try's number within its step (1 for the first, more after retries). */
   try: number;
@@ -569,7 +569,7 @@ export interface RequestChangesRunRequest {
   feedback: string;
 }
 
-/** The body of POST /api/dashboard/runs/:id/retry: an optional note for the agents of the new run. */
+/** The body of POST /api/dashboard/runs/:id/retry: an optional note for the Workers of the new run. */
 export interface RetryRunRequest {
   note?: string;
 }
@@ -638,35 +638,35 @@ export interface ApiError {
   error: string;
 }
 
-/** One agent of the definition, for the Agents list. */
-export interface AgentSummary {
-  /** The directory name under agents/. */
+/** One Worker of the definition, for the Workers list. */
+export interface WorkerSummary {
+  /** The directory name under workers/. */
   name: string;
   description: string;
   /** FOREMAN, SPEC, IMPLEMENT, REVIEW... */
-  agentType: string;
-  /** The states whose step this agent runs (TRIAGE, PLAN, IMPLEMENT, VERIFY, GRADE), in pipeline order. */
+  workerRole: string;
+  /** The states whose step this Worker runs (Stage IDs, and GRADE), in blueprint order. */
   steps: string[];
 }
 
-/** GET /api/dashboard/agents: the foreman first, then the step agents in pipeline order. */
-export interface AgentList {
-  agents: AgentSummary[];
+/** GET /api/dashboard/workers: the foreman first, then the other Workers in blueprint order. */
+export interface WorkerList {
+  workers: WorkerSummary[];
 }
 
-export interface AgentSkill {
+export interface WorkerSkill {
   name: string;
   description: string;
-  /** "factory": skills/ (every agent has it); "agent": agents/<name>/skills (this agent only; it replaces the factory skill of the same name). */
-  scope: "factory" | "agent";
+  /** "factory": skills/ (every Worker has it); "worker": workers/<name>/skills (this Worker only; it replaces the factory skill of the same name). */
+  scope: "factory" | "worker";
 }
 
-/** A try of an agent in some run. */
-export interface AgentRecentTry {
+/** A try of a Worker in some run. */
+export interface WorkerRecentTry {
   id: string;
   runId: string;
   issue: { number: number; title: string };
-  /** The state of the step: TRIAGE, PLAN, IMPLEMENT, VERIFY or GRADE. */
+  /** The state of the step: a Stage ID, or GRADE. */
   state: string;
   try: number;
   model: string | null;
@@ -678,24 +678,24 @@ export interface AgentRecentTry {
   error: string | null;
 }
 
-/** GET /api/dashboard/agents/:name: one agent's configuration. 404 when the definition has no such agent. */
-export interface AgentDetail extends AgentSummary {
+/** GET /api/dashboard/workers/:name: one Worker's configuration. 404 when the definition has no such Worker. */
+export interface WorkerDetail extends WorkerSummary {
   model: string;
-  /** The agent does not set its model: it comes from agentDefaults in factory.yaml. */
+  /** The Worker does not set its model: it comes from workerDefaults in factory.yaml. */
   modelIsDefault: boolean;
   /** Claude Code's --effort; null: Claude Code's default. */
   effort: string | null;
   effortIsDefault: boolean;
   runner: string;
   runnerIsDefault: boolean;
-  skills: AgentSkill[];
-  /** The MCP servers the agent has; the factory configures none today. */
+  skills: WorkerSkill[];
+  /** The MCP servers the Worker has; the factory configures none today. */
   mcpServers: string[];
-  /** The names of the secrets that enter the agent's sandbox. Never their values. */
+  /** The names of the secrets that enter the Worker's sandbox. Never their values. */
   secrets: string[];
   prompt: string;
   /** Its latest tries across runs, newest first. */
-  tries: AgentRecentTry[];
+  tries: WorkerRecentTry[];
 }
 
 /** One trigger filter of an automation (repositories, assignees, labels). */
@@ -725,7 +725,7 @@ export interface AutomationList {
 }
 
 /** The kinds the Definition screen groups files by, in display order: the top of each file's path. */
-export type DefinitionKind = "factory" | "agents" | "automations" | "runners" | "skills" | "policies" | "messages" | "prompts" | "stakes";
+export type DefinitionKind = "factory" | "workers" | "stages" | "automations" | "runners" | "skills" | "policies" | "stakes";
 
 export interface DefinitionFile {
   /** Relative to the definition directory, with `/`. Also the file's id. */

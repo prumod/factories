@@ -280,8 +280,8 @@ describe("why_escalated", () => {
     ]);
     // Only the tries that did not succeed: the verifier's rejection and the crashed implement try.
     expect(r.problems).toEqual([
-      expect.objectContaining({ state: "verify", agent: "reviewer", try: 1, result: "rejected", outcome: { verdict: "fail", summary: "header missing" }, failedToolCalls: ["Bash: npm test"], transcriptEnd: { finished: true, text: "The export test fails: the CSV header is missing. [REDACTED]" } }),
-      expect.objectContaining({ state: "implement", agent: "implementer", try: 2, result: "failed", error: "sandbox died with [REDACTED]", failedToolCalls: [], transcriptEnd: null }),
+      expect.objectContaining({ state: "verify", worker: "reviewer", try: 1, result: "rejected", outcome: { verdict: "fail", summary: "header missing" }, failedToolCalls: ["Bash: npm test"], transcriptEnd: { finished: true, text: "The export test fails: the CSV header is missing. [REDACTED]" } }),
+      expect.objectContaining({ state: "implement", worker: "implementer", try: 2, result: "failed", error: "sandbox died with [REDACTED]", failedToolCalls: [], transcriptEnd: null }),
     ]);
     expect(JSON.stringify(r)).not.toContain(SECRET);
   });

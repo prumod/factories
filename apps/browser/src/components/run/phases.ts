@@ -1,4 +1,4 @@
-/** How the timeline names and colours each state of the machine. Waits on a human are amber, as in the state badge. */
+/** How the timeline names and colours the core's states; a blueprint Stage is named by its label and coloured by its kind. Waits on a human are amber, as in the state badge. */
 import type { PhaseKind, TimelinePhase, TryResult } from "@factory/api";
 
 export interface PhaseLook {
@@ -14,12 +14,8 @@ export interface PhaseLook {
 
 const LOOKS: Record<string, { label: string; bar: string }> = {
   RECEIVED: { label: "Queued", bar: "bg-zinc-400/10 border-zinc-400/60 text-zinc-300" },
-  TRIAGE: { label: "Triage", bar: "bg-sky-400/15 border-sky-400/60 text-sky-200" },
   NEEDS_INFO: { label: "Needs info", bar: "bg-amber-400/15 border-amber-400/60 text-amber-200" },
-  PLAN: { label: "Plan", bar: "bg-violet-400/15 border-violet-400/60 text-violet-200" },
   AWAIT_PLAN_APPROVAL: { label: "Plan approval", bar: "bg-amber-400/15 border-amber-400/60 text-amber-200" },
-  IMPLEMENT: { label: "Implement", bar: "bg-teal-400/15 border-teal-400/60 text-teal-200" },
-  VERIFY: { label: "Verify", bar: "bg-indigo-400/15 border-indigo-400/70 text-indigo-200" },
   GRADE: { label: "Grade", bar: "bg-fuchsia-400/15 border-fuchsia-400/60 text-fuchsia-200" },
   OPEN_PR: { label: "Open PR", bar: "bg-emerald-400/15 border-emerald-400/60 text-emerald-200" },
   STOPPED: { label: "Stopped", bar: "bg-orange-400/15 border-orange-400/60 text-orange-200" },

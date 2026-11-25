@@ -54,18 +54,18 @@ export async function seedFixture(seed: Seed): Promise<Fixture> {
     prOpenedAt: after(20 * MIN),
     done: true,
     history: [
-      { state: "TRIAGE", at: after(1 * MIN), reason: "labelled issue" },
+      { state: "triage", at: after(1 * MIN), reason: "labelled issue" },
       { state: "NEEDS_INFO", at: after(2 * MIN), reason: "asked for the file size limit" },
-      { state: "PLAN", at: after(5 * MIN), reason: "answered" },
+      { state: "plan", at: after(5 * MIN), reason: "answered" },
       { state: "AWAIT_PLAN_APPROVAL", at: after(7 * MIN), reason: "risky plan" },
       {
-        state: "IMPLEMENT",
+        state: "implement",
         at: after(10 * MIN),
         reason: "plan approved",
         attempt: 1,
         tries: [{ status: "failed", startedAt: after(10 * MIN), finishedAt: after(13 * MIN), error: "tests still fail", transcript: transcript().toString(), stderr: "warning: npm WARN config global" }],
       },
-      { state: "VERIFY", at: after(15 * MIN), reason: "candidate commit 0123456789ab", tries: [{ status: "succeeded", startedAt: after(15 * MIN), finishedAt: after(18 * MIN), outcome: { verdict: "pass" } }] },
+      { state: "verify", at: after(15 * MIN), reason: "candidate commit 0123456789ab", tries: [{ status: "succeeded", startedAt: after(15 * MIN), finishedAt: after(18 * MIN), outcome: { verdict: "pass" } }] },
       { state: "OPEN_PR", at: after(20 * MIN), reason: "verified" },
     ],
     attachments: [
@@ -79,13 +79,13 @@ export async function seedFixture(seed: Seed): Promise<Fixture> {
   await seed.stakeSchedule({ stake: "suspended-rule", phase: "review", gapDays: 7, easePercent: 250, lapses: 0, dueAt: new Date("2026-03-11T09:00:00Z") });
   await seed.stakeSchedule({ stake: "stuck-rule", phase: "relearning", gapDays: 1, easePercent: 130, lapses: 8, dueAt: new Date("2026-03-04T09:20:00Z") });
   await seed.stakeSchedule({ stake: "throwout-rule", phase: "review", gapDays: 60, easePercent: 265, lapses: 0, dueAt: new Date("2026-05-03T09:00:00Z") });
-  await seed.add({ number: 302, title: "Retry flaky uploads", startedAt: after(1 * MIN), state: "IMPLEMENT", enteredAt: after(2 * MIN) });
+  await seed.add({ number: 302, title: "Retry flaky uploads", startedAt: after(1 * MIN), state: "implement", enteredAt: after(2 * MIN) });
   await seed.add({
     number: 303,
     title: "Drop the legacy exporter",
     startedAt: after(2 * MIN),
     history: [
-      { state: "TRIAGE", at: after(3 * MIN) },
+      { state: "triage", at: after(3 * MIN) },
       { state: "ESCALATED", at: after(9 * MIN), reason: "tests still fail (after 2 fix attempts)" },
     ],
   });
@@ -94,7 +94,7 @@ export async function seedFixture(seed: Seed): Promise<Fixture> {
     title: "Rewrite the whole backend",
     startedAt: after(3 * MIN),
     history: [
-      { state: "TRIAGE", at: after(4 * MIN) },
+      { state: "triage", at: after(4 * MIN) },
       { state: "REJECTED", at: after(6 * MIN), reason: "out of scope" },
     ],
   });
@@ -103,7 +103,7 @@ export async function seedFixture(seed: Seed): Promise<Fixture> {
     title: "Which size limit applies?",
     startedAt: after(4 * MIN),
     history: [
-      { state: "TRIAGE", at: after(5 * MIN) },
+      { state: "triage", at: after(5 * MIN) },
       { state: "NEEDS_INFO", at: after(6 * MIN), reason: "asked a question" },
     ],
   });
@@ -121,7 +121,7 @@ const tab = (page: Page, name: string) => page.getByRole("tab", { name }).click(
 
 async function openTry(page: Page, runId: string, view: "Summary" | "Transcript" | "Raw") {
   await page.goto(`/runs/${runId}`);
-  await page.getByRole("list", { name: "Phases" }).getByRole("button", { name: "Implement agents" }).click();
+  await page.getByRole("list", { name: "Phases" }).getByRole("button", { name: "Implement workers" }).click();
   await page.getByRole("button", { name: /^implementer try 1\b/ }).click();
   const panel = page.getByRole("region", { name: "Try" });
   await tab(page, view);
@@ -178,32 +178,32 @@ export function signedInScreens({ runId }: Fixture): Screen[] {
       },
     },
     {
-      name: "agents",
+      name: "workers",
       open: async (page) => {
-        await page.goto("/factories/e2e-factory/agents");
-        await heading(page, "Agents");
+        await page.goto("/factories/e2e-factory/workers");
+        await heading(page, "Workers");
         await expect(page.getByRole("link", { name: /implementer/ })).toBeVisible();
       },
     },
     {
-      name: "agent-settings",
+      name: "worker-settings",
       open: async (page) => {
-        await page.goto("/factories/e2e-factory/agents/implementer");
+        await page.goto("/factories/e2e-factory/workers/implementer");
         await heading(page, "implementer");
       },
     },
     {
-      name: "agent-prompt",
+      name: "worker-prompt",
       open: async (page) => {
-        await page.goto("/factories/e2e-factory/agents/implementer");
+        await page.goto("/factories/e2e-factory/workers/implementer");
         await tab(page, "Prompt");
         await expect(page.getByRole("tabpanel")).toBeVisible();
       },
     },
     {
-      name: "agent-tries",
+      name: "worker-tries",
       open: async (page) => {
-        await page.goto("/factories/e2e-factory/agents/implementer");
+        await page.goto("/factories/e2e-factory/workers/implementer");
         await tab(page, "Tries");
         await expect(page.getByRole("tabpanel").getByRole("table")).toBeVisible();
       },

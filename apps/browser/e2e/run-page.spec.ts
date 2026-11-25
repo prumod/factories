@@ -40,10 +40,10 @@ test("opening a run from the Runs list shows its header with state, timing and l
     prUrl: prUrl(140),
     fixAttempts: 2,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN), reason: "labelled issue" },
-      { state: "PLAN", at: after(start, 3 * MIN), reason: "triage accepted" },
-      { state: "IMPLEMENT", at: after(start, 10 * MIN), reason: "plan ready", attempt: 1 },
-      { state: "VERIFY", at: after(start, 30 * MIN), reason: "candidate commit 0123456789ab" },
+      { state: "triage", at: after(start, 1 * MIN), reason: "labelled issue" },
+      { state: "plan", at: after(start, 3 * MIN), reason: "triage accepted" },
+      { state: "implement", at: after(start, 10 * MIN), reason: "plan ready", attempt: 1 },
+      { state: "verify", at: after(start, 30 * MIN), reason: "candidate commit 0123456789ab" },
       { state: "ESCALATED", at: after(start, 47 * MIN + 30 * SEC), reason: "tests still fail (after 2 fix attempts)" },
     ],
   });
@@ -68,13 +68,13 @@ test("opening a run from the Runs list shows its header with state, timing and l
 
 test("a run still going has a growing duration, no reason and no PR link yet", async ({ page }) => {
   const start = ago(5 * MIN);
-  const id = await seed.add({ number: 102, title: "Fix the login page", startedAt: start, history: [{ state: "TRIAGE", at: after(start, 1 * MIN), reason: "labelled issue" }] });
+  const id = await seed.add({ number: 102, title: "Fix the login page", startedAt: start, history: [{ state: "triage", at: after(start, 1 * MIN), reason: "labelled issue" }] });
 
   await openFromRunsList(page, "Fix the login page", id);
 
   const header = summary(page);
   await expect(header).toContainText("Running");
-  await expect(header).toContainText("TRIAGE");
+  await expect(header).toContainText("triage");
   await expect(header).toContainText(/5m \d+s/);
   await expect(header).toContainText("No fix attempts");
   await expect(header.getByRole("link", { name: "Issue #102" })).toBeVisible();
@@ -91,7 +91,7 @@ test("a rejected run shows why in its header", async ({ page }) => {
     title: "Rewrite everything in Rust",
     startedAt: start,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "triage", at: after(start, 1 * MIN) },
       { state: "REJECTED", at: after(start, 3 * MIN), reason: "out of scope for this repository" },
     ],
   });
@@ -103,15 +103,15 @@ test("a rejected run shows why in its header", async ({ page }) => {
 
 test("a run's page follows the run without a reload", async ({ page }) => {
   const start = ago(30 * MIN);
-  const id = await seed.add({ number: 104, title: "Bump the linter", startedAt: start, history: [{ state: "TRIAGE", at: after(start, 1 * MIN) }] });
+  const id = await seed.add({ number: 104, title: "Bump the linter", startedAt: start, history: [{ state: "triage", at: after(start, 1 * MIN) }] });
   await openFromRunsList(page, "Bump the linter", id);
   await expect(phases(page)).toHaveText([/^Queued/, /^Triage/]);
   await page.evaluate(() => ((window as any).loadedOnce = true));
 
-  await seed.move(id, "PLAN", "triage accepted");
+  await seed.move(id, "plan", "triage accepted");
 
   await expect(phases(page)).toHaveText([/^Queued/, /^Triage/, /^Plan/], { timeout: 15_000 });
-  await expect(summary(page)).toContainText("PLAN");
+  await expect(summary(page)).toContainText("plan");
   expect(await page.evaluate(() => (window as any).loadedOnce)).toBe(true);
 });
 
@@ -129,10 +129,10 @@ const bars = (page: Page) => page.getByRole("list", { name: "Phases" }).locator(
 test("a run's phases show in pipeline order, each bar starting where the previous ended, labelled with its duration", async ({ page }) => {
   const start = ago(2 * HOUR);
   const moves = [
-    { state: "TRIAGE", at: after(start, 1 * MIN), reason: "labelled issue" },
-    { state: "PLAN", at: after(start, 3 * MIN), reason: "triage accepted" },
+    { state: "triage", at: after(start, 1 * MIN), reason: "labelled issue" },
+    { state: "plan", at: after(start, 3 * MIN), reason: "triage accepted" },
     { state: "AWAIT_PLAN_APPROVAL", at: after(start, 10 * MIN), reason: "high risk plan" },
-    { state: "IMPLEMENT", at: after(start, 40 * MIN), reason: "plan approved", attempt: 1 },
+    { state: "implement", at: after(start, 40 * MIN), reason: "plan approved", attempt: 1 },
   ];
   const id = await seed.add({ number: 111, title: "Rework the cache", startedAt: start, history: moves });
 
@@ -167,7 +167,7 @@ test("a run's phases show in pipeline order, each bar starting where the previou
 
 test("a phase still going grows up to now", async ({ page }) => {
   const start = ago(10 * MIN);
-  const id = await seed.add({ number: 112, title: "Speed up the build", startedAt: start, history: [{ state: "TRIAGE", at: after(start, 5 * MIN) }] });
+  const id = await seed.add({ number: 112, title: "Speed up the build", startedAt: start, history: [{ state: "triage", at: after(start, 5 * MIN) }] });
   await openFromRunsList(page, "Speed up the build", id);
 
   const triage = bars(page).nth(1);
@@ -188,13 +188,13 @@ test("phases the run never entered have no row, and a phase entered twice keeps 
     title: "Clarify the export format",
     startedAt: start,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "triage", at: after(start, 1 * MIN) },
       { state: "NEEDS_INFO", at: after(start, 2 * MIN), reason: "which format?" },
-      { state: "TRIAGE", at: after(start, 30 * MIN), reason: "the author answered" },
-      { state: "PLAN", at: after(start, 32 * MIN) },
-      { state: "IMPLEMENT", at: after(start, 40 * MIN), attempt: 1 },
-      { state: "VERIFY", at: after(start, 60 * MIN) },
-      { state: "IMPLEMENT", at: after(start, 70 * MIN), reason: "fix attempt 1: tests fail", attempt: 2 },
+      { state: "triage", at: after(start, 30 * MIN), reason: "the author answered" },
+      { state: "plan", at: after(start, 32 * MIN) },
+      { state: "implement", at: after(start, 40 * MIN), attempt: 1 },
+      { state: "verify", at: after(start, 60 * MIN) },
+      { state: "implement", at: after(start, 70 * MIN), reason: "fix attempt 1: tests fail", attempt: 2 },
     ],
   });
 
@@ -214,12 +214,12 @@ test("waits on a human are drawn as waits, unlike agent work", async ({ page }) 
     title: "Migrate the scheduler",
     startedAt: start,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "triage", at: after(start, 1 * MIN) },
       { state: "NEEDS_INFO", at: after(start, 2 * MIN), reason: "which queue?" },
-      { state: "TRIAGE", at: after(start, 20 * MIN), reason: "the author answered" },
-      { state: "PLAN", at: after(start, 22 * MIN) },
+      { state: "triage", at: after(start, 20 * MIN), reason: "the author answered" },
+      { state: "plan", at: after(start, 22 * MIN) },
       { state: "AWAIT_PLAN_APPROVAL", at: after(start, 30 * MIN), reason: "high risk plan" },
-      { state: "IMPLEMENT", at: after(start, 60 * MIN), reason: "plan approved", attempt: 1 },
+      { state: "implement", at: after(start, 60 * MIN), reason: "plan approved", attempt: 1 },
     ],
   });
 
@@ -249,10 +249,10 @@ test("an escalated run ends its timeline with a marker carrying the reason", asy
     startedAt: start,
     fixAttempts: 3,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN) },
-      { state: "PLAN", at: after(start, 5 * MIN) },
-      { state: "IMPLEMENT", at: after(start, 15 * MIN), attempt: 1 },
-      { state: "VERIFY", at: after(start, 60 * MIN) },
+      { state: "triage", at: after(start, 1 * MIN) },
+      { state: "plan", at: after(start, 5 * MIN) },
+      { state: "implement", at: after(start, 15 * MIN), attempt: 1 },
+      { state: "verify", at: after(start, 60 * MIN) },
       { state: "ESCALATED", at: escalatedAt, reason },
     ],
   });
@@ -276,7 +276,7 @@ test("an escalated run ends its timeline with a marker carrying the reason", asy
 
 test("a run still going has no end marker", async ({ page }) => {
   const start = ago(10 * MIN);
-  const id = await seed.add({ number: 142, title: "Tidy the README", startedAt: start, history: [{ state: "PLAN", at: after(start, 2 * MIN) }] });
+  const id = await seed.add({ number: 142, title: "Tidy the README", startedAt: start, history: [{ state: "plan", at: after(start, 2 * MIN) }] });
   await openFromRunsList(page, "Tidy the README", id);
   await expect(phases(page)).toHaveCount(2);
   await expect(page.getByRole("region", { name: "Timeline" }).getByRole("group", { name: "End" })).toHaveCount(0);
@@ -289,12 +289,12 @@ test("hovering a bar shows its phase, duration, reason and attempt", async ({ pa
     title: "Handle empty uploads",
     startedAt: start,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN) },
-      { state: "PLAN", at: after(start, 3 * MIN) },
-      { state: "IMPLEMENT", at: after(start, 10 * MIN), reason: "plan ready", attempt: 1 },
-      { state: "VERIFY", at: after(start, 30 * MIN), reason: "candidate commit 0123456789ab" },
-      { state: "IMPLEMENT", at: after(start, 40 * MIN), reason: "fix attempt 1: the upload test fails", attempt: 2 },
-      { state: "VERIFY", at: after(start, 52 * MIN + 15 * SEC), reason: "candidate commit ba9876543210" },
+      { state: "triage", at: after(start, 1 * MIN) },
+      { state: "plan", at: after(start, 3 * MIN) },
+      { state: "implement", at: after(start, 10 * MIN), reason: "plan ready", attempt: 1 },
+      { state: "verify", at: after(start, 30 * MIN), reason: "candidate commit 0123456789ab" },
+      { state: "implement", at: after(start, 40 * MIN), reason: "fix attempt 1: the upload test fails", attempt: 2 },
+      { state: "verify", at: after(start, 52 * MIN + 15 * SEC), reason: "candidate commit ba9876543210" },
     ],
   });
 
@@ -323,8 +323,8 @@ test("a bar reached with the keyboard shows its tooltip, and Escape hides it", a
     title: "Retry the webhook",
     startedAt: start,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN), reason: "labelled issue" },
-      { state: "PLAN", at: after(start, 4 * MIN) },
+      { state: "triage", at: after(start, 1 * MIN), reason: "labelled issue" },
+      { state: "plan", at: after(start, 4 * MIN) },
     ],
   });
 
@@ -358,7 +358,7 @@ test("on a narrow screen the timeline scrolls sideways on its own, not the page"
     title: "Trim the logs",
     startedAt: start,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "triage", at: after(start, 1 * MIN) },
       { state: "REJECTED", at: after(start, 4 * MIN), reason: "out of scope" },
     ],
   });
@@ -383,7 +383,7 @@ test("the time axis has readable ticks at round offsets from the start", async (
     title: "Cache the avatars",
     startedAt: start,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "triage", at: after(start, 1 * MIN) },
       { state: "ESCALATED", at: after(start, 90 * MIN), reason: "no plan fits" },
     ],
   });
@@ -405,7 +405,7 @@ test("a secret in a recorded reason never reaches the browser", async ({ page })
     title: "Rotate the deploy key",
     startedAt: start,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN), reason: `labelled issue, see ${token}` },
+      { state: "triage", at: after(start, 1 * MIN), reason: `labelled issue, see ${token}` },
       { state: "ESCALATED", at: after(start, 5 * MIN), reason: `push refused for ${token}` },
     ],
   });
@@ -424,23 +424,23 @@ test("a secret in a recorded reason never reaches the browser", async ({ page })
   expect(await page.content()).not.toContain(token);
 });
 
-test("phases follow the pipeline's order, not the order the run first entered them", async ({ page }) => {
+test("phases follow the order the run first entered them, a wait among them", async ({ page }) => {
   const start = ago(2 * HOUR);
   const id = await seed.add({
     number: 191,
     title: "Split the settings page",
     startedAt: start,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN) },
-      { state: "PLAN", at: after(start, 3 * MIN) },
-      // The planner asked a question: NEEDS_INFO comes before PLAN in the pipeline, though entered after it.
+      { state: "triage", at: after(start, 1 * MIN) },
+      { state: "plan", at: after(start, 3 * MIN) },
+      // The planner asked a question: the blueprint fixes no order, so NEEDS_INFO stands where the run first entered it, after PLAN.
       { state: "NEEDS_INFO", at: after(start, 9 * MIN), reason: "which tabs stay?" },
-      { state: "PLAN", at: after(start, 30 * MIN), reason: "the author answered" },
-      { state: "IMPLEMENT", at: after(start, 40 * MIN), attempt: 1 },
+      { state: "plan", at: after(start, 30 * MIN), reason: "the author answered" },
+      { state: "implement", at: after(start, 40 * MIN), attempt: 1 },
     ],
   });
   await openFromRunsList(page, "Split the settings page", id);
-  await expect(phases(page)).toHaveText([/^Queued/, /^Triage/, /^Needs info/, /^Plan/, /^Implement/]);
+  await expect(phases(page)).toHaveText([/^Queued/, /^Triage/, /^Plan/, /^Needs info/, /^Implement/]);
 });
 
 test("each duration label sits on its bar: inside when it fits, right beside it when not", async ({ page }) => {
@@ -452,15 +452,15 @@ test("each duration label sits on its bar: inside when it fits, right beside it 
     title: "Retry webhook deliveries",
     startedAt: start,
     history: [
-      { state: "TRIAGE", at: at(2) },
+      { state: "triage", at: at(2) },
       { state: "NEEDS_INFO", at: at(6) },
-      { state: "TRIAGE", at: at(34) },
-      { state: "PLAN", at: at(39) },
+      { state: "triage", at: at(34) },
+      { state: "plan", at: at(39) },
       { state: "AWAIT_PLAN_APPROVAL", at: at(52) },
-      { state: "IMPLEMENT", at: at(84) },
-      { state: "VERIFY", at: at(122) },
-      { state: "IMPLEMENT", at: at(134) },
-      { state: "VERIFY", at: at(160) },
+      { state: "implement", at: at(84) },
+      { state: "verify", at: at(122) },
+      { state: "implement", at: at(134) },
+      { state: "verify", at: at(160) },
       { state: "ESCALATED", at: at(203), reason: "still failing" },
     ],
   });
@@ -498,8 +498,8 @@ test("Stop and Continue controls stop an active run, render STOPPED state and re
     title: "Stop and resume run",
     startedAt: start,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN), reason: "labelled issue" },
-      { state: "IMPLEMENT", at: after(start, 3 * MIN), reason: "plan ready", attempt: 1 },
+      { state: "triage", at: after(start, 1 * MIN), reason: "labelled issue" },
+      { state: "implement", at: after(start, 3 * MIN), reason: "plan ready", attempt: 1 },
     ],
   });
 
@@ -517,7 +517,7 @@ test("Stop and Continue controls stop an active run, render STOPPED state and re
   await expect(header).toContainText("STOPPED");
   await expect(header.locator('[data-state-class="stopped"]')).toBeVisible();
   await expect(header).toContainText("stopped by operator");
-  await expect(header).toContainText("Resume at IMPLEMENT");
+  await expect(header).toContainText("Resume at implement");
   await expect(stopBtn).toBeDisabled();
   await expect(continueBtn).toBeEnabled();
   expect(await seed.issueComments(210)).toEqual([]);
@@ -525,7 +525,7 @@ test("Stop and Continue controls stop an active run, render STOPPED state and re
   await continueBtn.click();
 
   await expect(header).toContainText("Running");
-  await expect(header).toContainText("IMPLEMENT");
+  await expect(header).toContainText("implement");
   await expect(stopBtn).toBeEnabled();
   await expect(continueBtn).toBeDisabled();
   expect(await seed.issueComments(210)).toEqual([]);
@@ -538,8 +538,8 @@ test("Continue resumes an ESCALATED run, and terminal runs disable both Stop and
     title: "Resume escalated run",
     startedAt: start,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN) },
-      { state: "VERIFY", at: after(start, 5 * MIN) },
+      { state: "triage", at: after(start, 1 * MIN) },
+      { state: "verify", at: after(start, 5 * MIN) },
       { state: "ESCALATED", at: after(start, 10 * MIN), reason: "tests failed" },
     ],
   });
@@ -548,7 +548,7 @@ test("Continue resumes an ESCALATED run, and terminal runs disable both Stop and
     title: "Rejected run controls",
     startedAt: start,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "triage", at: after(start, 1 * MIN) },
       { state: "REJECTED", at: after(start, 2 * MIN), reason: "out of scope" },
     ],
   });
@@ -559,7 +559,7 @@ test("Continue resumes an ESCALATED run, and terminal runs disable both Stop and
     prUrl: prUrl(213),
     done: true,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "triage", at: after(start, 1 * MIN) },
       { state: "OPEN_PR", at: after(start, 5 * MIN) },
     ],
   });
@@ -569,7 +569,7 @@ test("Continue resumes an ESCALATED run, and terminal runs disable both Stop and
   await expect(header.getByRole("button", { name: "Stop", exact: true })).toBeDisabled();
   await expect(header.getByRole("button", { name: "Continue", exact: true })).toBeEnabled();
   await header.getByRole("button", { name: "Continue", exact: true }).click();
-  await expect(header).toContainText("VERIFY");
+  await expect(header).toContainText("verify");
   await expect(header.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
   await expect(header.getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
 
@@ -586,19 +586,19 @@ test("clicking Stop after a concurrent state move surfaces inline conflict feedb
     number: 214,
     title: "Conflict on stop",
     startedAt: start,
-    history: [{ state: "TRIAGE", at: after(start, 1 * MIN) }],
+    history: [{ state: "triage", at: after(start, 1 * MIN) }],
   });
 
   await openFromRunsList(page, "Conflict on stop", id);
   const header = summary(page);
-  await expect(header).toContainText("TRIAGE");
+  await expect(header).toContainText("triage");
 
   // Simulate a concurrent scheduler tick advancing the run before the click.
-  await seed.move(id, "PLAN", "triage accepted");
+  await seed.move(id, "plan", "triage accepted");
   await header.getByRole("button", { name: "Stop", exact: true }).click();
 
   await expect(header.getByRole("alert")).toContainText("changed state");
-  await expect(header).toContainText("PLAN");
+  await expect(header).toContainText("plan");
 });
 
 test("Cancel permanently cancels an active run, renders CANCELLED badge and reason, and disables Cancel while keeping Restart enabled", async ({ page }) => {
@@ -608,8 +608,8 @@ test("Cancel permanently cancels an active run, renders CANCELLED badge and reas
     title: "Cancel active run",
     startedAt: start,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN), reason: "labelled issue" },
-      { state: "IMPLEMENT", at: after(start, 3 * MIN), reason: "plan ready", attempt: 1 },
+      { state: "triage", at: after(start, 1 * MIN), reason: "labelled issue" },
+      { state: "implement", at: after(start, 3 * MIN), reason: "plan ready", attempt: 1 },
     ],
   });
 
@@ -641,8 +641,8 @@ test("Restart navigates to a new TRIAGE run from an active or terminal run, and 
     title: "Restart active run",
     startedAt: start,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN) },
-      { state: "PLAN", at: after(start, 4 * MIN) },
+      { state: "triage", at: after(start, 1 * MIN) },
+      { state: "plan", at: after(start, 4 * MIN) },
     ],
   });
   const rejectedId = await seed.add({
@@ -650,7 +650,7 @@ test("Restart navigates to a new TRIAGE run from an active or terminal run, and 
     title: "Restart rejected run",
     startedAt: start,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "triage", at: after(start, 1 * MIN) },
       { state: "REJECTED", at: after(start, 2 * MIN), reason: "out of scope" },
     ],
   });
@@ -661,7 +661,7 @@ test("Restart navigates to a new TRIAGE run from an active or terminal run, and 
     prUrl: prUrl(223),
     done: true,
     history: [
-      { state: "TRIAGE", at: after(start, 1 * MIN) },
+      { state: "triage", at: after(start, 1 * MIN) },
       { state: "OPEN_PR", at: after(start, 5 * MIN) },
     ],
   });
@@ -669,7 +669,7 @@ test("Restart navigates to a new TRIAGE run from an active or terminal run, and 
   await openFromRunsList(page, "Restart active run", activeId);
   await summary(page).getByRole("button", { name: "Restart", exact: true }).click();
   await page.waitForURL((url) => url.pathname.startsWith("/runs/") && !url.pathname.endsWith(`/${activeId}`));
-  await expect(summary(page)).toContainText("TRIAGE");
+  await expect(summary(page)).toContainText("triage");
   await expect(summary(page)).toContainText("Restart active run");
   expect(await seed.issueComments(221)).toEqual([]);
 
@@ -688,7 +688,7 @@ test("Restart navigates to a new TRIAGE run from an active or terminal run, and 
   // Restarting a DONE run also navigates to a fresh TRIAGE run.
   await summary(page).getByRole("button", { name: "Restart", exact: true }).click();
   await page.waitForURL((url) => url.pathname.startsWith("/runs/") && !url.pathname.endsWith(`/${doneId}`));
-  await expect(summary(page)).toContainText("TRIAGE");
+  await expect(summary(page)).toContainText("triage");
   await expect(summary(page)).toContainText("Restart done run");
 });
 
@@ -698,16 +698,16 @@ test("clicking Cancel after a concurrent state move surfaces inline conflict fee
     number: 224,
     title: "Conflict on cancel",
     startedAt: start,
-    history: [{ state: "TRIAGE", at: after(start, 1 * MIN) }],
+    history: [{ state: "triage", at: after(start, 1 * MIN) }],
   });
 
   await openFromRunsList(page, "Conflict on cancel", id);
   const header = summary(page);
-  await expect(header).toContainText("TRIAGE");
+  await expect(header).toContainText("triage");
 
-  await seed.move(id, "PLAN", "triage accepted");
+  await seed.move(id, "plan", "triage accepted");
   await header.getByRole("button", { name: "Cancel", exact: true }).click();
 
   await expect(header.getByRole("alert")).toContainText("changed state");
-  await expect(header).toContainText("PLAN");
+  await expect(header).toContainText("plan");
 });

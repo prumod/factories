@@ -36,7 +36,7 @@ export const HOME: string = process.env.FACTORY_HOME ?? findCoreDir();
 export const DEFINITIONS_DIR: string = defaultDefinitionsDir();
 export const DATA_DIR: string = process.env.FACTORY_DATA_DIR ?? "/var/lib/factory";
 
-export const DEFINITION_FILES = ["factory.yaml", "workers", "stages", "agents", "automations", "runners", "skills", "policies", "messages", "prompts", "stakes"];
+export const DEFINITION_FILES = ["factory.yaml", "workers", "stages", "automations", "runners", "skills", "policies", "stakes"];
 // The TypeScript core (dist/ is built from src/) and what it runs on: the schemas and the dependencies,
 // locked in the repo root's bun.lock (LOCK_FILE).
 export const CORE_FILES = ["src", "schemas", "package.json"];
@@ -114,24 +114,6 @@ export interface SkillInfo {
 }
 
 export type AgentProvider = "claude" | "agy";
-
-/**
- * A v1alpha1 agent, as the shipped definitions' prompts/*.tsx still type it. Nothing loads one any more: the type stays
- * only so `tsc -p tsconfig.definition.json` still checks those files, until #155 migrates them and deletes this.
- */
-export interface Agent {
-  name: string;
-  description: string;
-  agentType: string;
-  provider: AgentProvider;
-  model: string;
-  effort?: string;
-  runner: string;
-  prompt: string;
-  skillsDir: string;
-  skills: SkillInfo[];
-  inherits: { provider: boolean; model: boolean; effort: boolean; runner: boolean };
-}
 
 export interface Trigger {
   name: string;

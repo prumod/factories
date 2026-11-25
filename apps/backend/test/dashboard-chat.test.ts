@@ -133,7 +133,7 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
       {
         name: "f",
         redactor: new Redactor(REDACTION),
-        definition: Object.assign(load(ENGINE_DEF), { agentForRole: () => null, agentForState: () => { throw new Error("none") }, agents: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] }),
+        definition: Object.assign(load(ENGINE_DEF), { workers: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] }),
         definitionFiles: snapshotDefinition(load(ENGINE_DEF), (t) => t),
       },
     ],

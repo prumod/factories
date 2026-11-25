@@ -7,7 +7,7 @@ import type { Config, GitHubFolder } from "./config.js";
 
 export const DEFINITION_FILE_LIMIT_BYTES = 1024 * 1024;
 
-const KINDS: readonly DefinitionKind[] = ["agents", "automations", "runners", "skills", "policies", "messages", "prompts", "stakes"];
+const KINDS: readonly DefinitionKind[] = ["workers", "stages", "automations", "runners", "skills", "policies", "stakes"];
 
 export type DefinitionSource = Pick<Config, "files" | "definitionDir" | "version" | "githubFolder">;
 

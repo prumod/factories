@@ -4,10 +4,10 @@ import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, FACTORY_NAME, SECOND_FACTORY_NAME } from "./world";
 
 const WORKSPACE = ["New Chat", "Inbox", "Runs", "MCPs", "Secrets"];
-const FACTORY_SCREENS = ["Chat", "Agents", "Automations", "Stakes", "Scorers", "Self-improvement", "Benchmarks", "Definition", "Settings"];
-const BUILT = ["New Chat", "Runs", "Chat", "Agents", "Automations", "Stakes", "Definition", "Settings"];
+const FACTORY_SCREENS = ["Chat", "Workers", "Automations", "Stakes", "Scorers", "Self-improvement", "Benchmarks", "Definition", "Settings"];
+const BUILT = ["New Chat", "Runs", "Chat", "Workers", "Automations", "Stakes", "Definition", "Settings"];
 /** The path of each built factory screen, below /factories/<name>. */
-const SCREEN_PATH: Record<string, string> = { Chat: "chat", Agents: "agents", Automations: "automations", Stakes: "stakes", Definition: "definition", Settings: "settings" };
+const SCREEN_PATH: Record<string, string> = { Chat: "chat", Workers: "workers", Automations: "automations", Stakes: "stakes", Definition: "definition", Settings: "settings" };
 
 test("the sidebar shows every item, only built ones are clickable, and the user's name and avatar are bottom-left", async ({ page }) => {
   await page.goto("/runs");
@@ -48,10 +48,10 @@ test("the sidebar shows every item, only built ones are clickable, and the user'
 });
 
 test("a factory screen names its factory in the header", async ({ page }) => {
-  await page.goto(`/factories/${SECOND_FACTORY_NAME}/agents`);
+  await page.goto(`/factories/${SECOND_FACTORY_NAME}/workers`);
   await signInOnGitHub(page, ALLOWED.login);
   const header = page.getByRole("main").locator("header");
-  await expect(header.getByRole("heading", { name: "Agents" })).toBeVisible();
+  await expect(header.getByRole("heading", { name: "Workers" })).toBeVisible();
   await expect(header.getByText(SECOND_FACTORY_NAME, { exact: true })).toBeVisible();
 });
 
@@ -64,13 +64,13 @@ test("each factory is a collapsible group of its screens, as in Warp", async ({ 
   const screens = nav.getByRole("list", { name: FACTORY_NAME });
   const other = nav.getByRole("list", { name: SECOND_FACTORY_NAME });
   await expect(factory).toHaveAttribute("aria-expanded", "true");
-  await expect(screens.getByText("Agents", { exact: true })).toBeVisible();
+  await expect(screens.getByText("Workers", { exact: true })).toBeVisible();
 
   await factory.click();
   await expect(factory).toHaveAttribute("aria-expanded", "false");
-  await expect(screens.getByText("Agents", { exact: true })).toBeHidden();
+  await expect(screens.getByText("Workers", { exact: true })).toBeHidden();
   // The other factory's group stays open.
-  await expect(other.getByText("Agents", { exact: true })).toBeVisible();
+  await expect(other.getByText("Workers", { exact: true })).toBeVisible();
   await expect(nav.getByRole("link", { name: "Runs", exact: true })).toBeVisible();
 
   await factory.click();
@@ -87,10 +87,10 @@ test("the factory group opens and closes from the keyboard", async ({ page }) =>
   await factory.focus();
   await page.keyboard.press("Enter");
   await expect(factory).toHaveAttribute("aria-expanded", "false");
-  await expect(screens.getByText("Agents", { exact: true })).toBeHidden();
+  await expect(screens.getByText("Workers", { exact: true })).toBeHidden();
   await expect(factory).toBeFocused();
 
   await page.keyboard.press("Space");
   await expect(factory).toHaveAttribute("aria-expanded", "true");
-  await expect(screens.getByText("Agents", { exact: true })).toBeVisible();
+  await expect(screens.getByText("Workers", { exact: true })).toBeVisible();
 });

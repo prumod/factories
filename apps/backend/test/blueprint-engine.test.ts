@@ -657,9 +657,9 @@ describe("each Stage runs in its own fresh sandbox", () => {
     const steps = await db.stepsForRun(run.id);
     const implementIdx = steps.filter((s) => s.sandbox_id !== null).findIndex((s) => s.state === "implement");
     const skills = (files: string[]) => files.filter((f) => f.includes(".claude/skills/") && f.endsWith("SKILL.md")).map((f) => f.split("/").at(-2)).sort();
-    expect(skills(o.sb.extracted[implementIdx]!)).toEqual(["implement", "local-check", "plan", "triage", "verify"]);
+    expect(skills(o.sb.extracted[implementIdx]!)).toEqual(["grade", "implement", "local-check", "plan", "triage", "verify"]);
     // The foreman's sandbox does not get the implementer's own Skill.
-    expect(skills(o.sb.extracted[0]!)).toEqual(["implement", "plan", "triage", "verify"]);
+    expect(skills(o.sb.extracted[0]!)).toEqual(["grade", "implement", "plan", "triage", "verify"]);
   });
 });
 

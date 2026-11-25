@@ -3,8 +3,8 @@ export function runPage(runId: string): { to: "/runs/$runId"; params: { runId: s
   return { to: "/runs/$runId", params: { runId } };
 }
 
-export function agentPage(factory: string, name: string): { to: "/factories/$factory/agents/$name"; params: { factory: string; name: string } } {
-  return { to: "/factories/$factory/agents/$name", params: { factory, name } };
+export function workerPage(factory: string, name: string): { to: "/factories/$factory/workers/$name"; params: { factory: string; name: string } } {
+  return { to: "/factories/$factory/workers/$name", params: { factory, name } };
 }
 
 /** Where a Run Thread lives: inside its factory's chat. */
