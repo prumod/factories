@@ -38,7 +38,7 @@ async function openTranscript(page: Page, transcript: string, provider: "claude"
 }
 
 test("an agy transcript renders its message, tool call and finish line", async ({ page }) => {
-  const update = (step_index: number, state: string, step_type: string, fields: object) => ({ event: "step_update", conversation_id: "main", step_update: { conversation_id: "main", step_index, state, step_type, ...fields } });
+  const update = (step_index: number, state: string, step_type: string, fields: Record<string, unknown>) => ({ event: "step_update", conversation_id: "main", step_update: { conversation_id: "main", step_index, state, step_type, ...fields } });
   const tool = { name: "run_command", parameters: { command: "npm test" } };
   const transcript = [
     { event: "init", conversation_id: "main", init: { model: "e2e-agy-model" } },

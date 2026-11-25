@@ -454,7 +454,7 @@ describe("the run detail", () => {
   }
 
   const claudeCall = (id: string, name: string, input: unknown, parent?: string) => ({ type: "assistant", parent_tool_use_id: parent ?? null, message: { content: [{ type: "tool_use", id, name, input }] } });
-  const claudeResult = (id: string, fields: object = {}, output?: unknown) => ({ type: "user", ...(output ? { tool_use_result: output } : {}), message: { content: [{ type: "tool_result", tool_use_id: id, content: "out", ...fields }] } });
+  const claudeResult = (id: string, fields: Record<string, unknown> = {}, output?: unknown) => ({ type: "user", ...(output ? { tool_use_result: output } : {}), message: { content: [{ type: "tool_result", tool_use_id: id, content: "out", ...fields }] } });
   const CLAUDE = [
     { type: "system", subtype: "init", model: "claude-opus-5-5" },
     claudeCall("t1", "Edit", { file_path: "/workspace/repo/src/export.ts" }),
@@ -474,7 +474,7 @@ describe("the run detail", () => {
     subagents: [{ id: "t2", type: "Explore", description: "Find the exporter", line: 3, endLine: 6, durationMs: 4000, failed: false, calls: [{ label: "Bash: npm test", line: 4, failed: true }] }],
   };
 
-  const update = (step_index: number, state: string, step_type: string, fields: object = {}, conversation_id = "main") => ({ event: "step_update", conversation_id, step_update: { conversation_id, step_index, state, step_type, ...fields } });
+  const update = (step_index: number, state: string, step_type: string, fields: Record<string, unknown> = {}, conversation_id = "main") => ({ event: "step_update", conversation_id, step_update: { conversation_id, step_index, state, step_type, ...fields } });
   const bash = { name: "run_command", parameters: { command: "npm test" } };
   const grep = { name: "grep_search", parameters: { pattern: "export" } };
   const worker = { subagents: [{ type_name: "researcher", role: "research", initial_prompt: "Find the exporter\nand report back", conversation_id: "child" }] };

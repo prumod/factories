@@ -84,7 +84,6 @@ export default defineConfig({
     'quality/no-conditional-empty-object-spread': 'off',
     // Kept off: 68 explicit dictionary, object and unknown annotations in 39 files; each fix changes a declared type, so callers in the other files must be rechecked one by one.
     'quality/no-known-value-widening': 'off',
-    'quality/no-object-parameters': 'off',
     'quality/no-reflect-get': 'off',
     'quality/no-unknown-returns': 'off',
     'quality/no-unknown-type-aliases': 'off',
