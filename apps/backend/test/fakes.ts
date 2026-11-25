@@ -87,7 +87,7 @@ function sha1(text: string): string {
 /** GitHub REST on one repository, in memory. Answers only the routes the factory calls. */
 export class FakeGitHub implements GitHubApi {
   issues = new Map<number, FakeIssue>();
-  comments: Array<{ id: number; issue: number; body: string; created_at: string; html_url: string; user: { login: string; type?: string } }> = [];
+  comments: Array<{ id: number; issue: number; body: string; created_at: string; html_url: string; user: { login: string; type?: string }; author_association?: string }> = [];
   /** The time of the next comment `comment()` leaves: tests move it to place a comment before or after a run. */
   commentClock = new Date();
   pulls: Dict[] = [];
