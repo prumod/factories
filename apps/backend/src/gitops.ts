@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { DATA_DIR } from "./config.js";
+import { protectedPathViolations } from "./guardrails.js";
 import type { TokenSource } from "./github-app.js";
 
 export class PolicyError extends Error {
@@ -85,40 +86,6 @@ export async function git(repo: string, args: string[], opts: { env: NodeJS.Proc
   return r.stdout.trim();
 }
 
-/** Python's fnmatch.translate: `*` matches any text, `/` included; `?` one character; `[...]` a set. */
-export function fnmatchRegex(pat: string): RegExp {
-  let out = "";
-  for (let i = 0; i < pat.length; i++) {
-    const c = pat[i]!;
-    if (c === "*") {
-      out += "[\\s\\S]*";
-      while (pat[i + 1] === "*") i++;
-    } else if (c === "?") {
-      out += "[\\s\\S]";
-    } else if (c === "[") {
-      let j = i + 1;
-      if (pat[j] === "!") j++;
-      if (pat[j] === "]") j++;
-      while (j < pat.length && pat[j] !== "]") j++;
-      if (j >= pat.length) {
-        out += "\\[";
-      } else {
-        let stuff = pat.slice(i + 1, j).replace(/\\/g, "\\\\");
-        if (stuff.startsWith("!")) stuff = "^" + stuff.slice(1);
-        else if (stuff.startsWith("^")) stuff = "\\" + stuff;
-        out += `[${stuff}]`;
-        i = j;
-      }
-    } else {
-      out += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-    }
-  }
-  return new RegExp(`^(?:${out})$`, "u");
-}
-
-export function fnmatch(name: string, pat: string): boolean {
-  return fnmatchRegex(pat).test(name);
-}
 
 export interface WorkspaceOptions {
   /** The GitHub token for every fetch and push; asked for at each git command, so it can be refreshed. */
@@ -239,8 +206,7 @@ export class Workspace {
 
   async protectedViolations(head: string): Promise<string[]> {
     const files = (await this.nameStatus(await this.mergeBase(head), head)).map(([, p]) => p);
-    const bad = new Set(files.filter((f) => this.protectedPaths.some((pat) => fnmatch(f, pat))));
-    return [...bad].sort();
+    return protectedPathViolations(files, this.protectedPaths);
   }
 
   /** Refuse a head off the factory/ prefix or touching protected paths. Makes no local change. */

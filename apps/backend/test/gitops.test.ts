@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
 import { load } from "../src/config.js";
-import { fnmatch, gitEnv, GitError, issueBranch, PolicyError, Workspace } from "../src/gitops.js";
+import { fnmatch } from "../src/guardrails.js";
+import { gitEnv, GitError, issueBranch, PolicyError, Workspace } from "../src/gitops.js";
 import * as tamper from "../src/tamper.js";
 import { AUTHOR, makeRemote, remoteSha, sh, tmp } from "./fakes.js";
 import { LEGACY_DEF } from "./helpers.js";

@@ -17,6 +17,7 @@ import { STATE_AGENT } from "./config.js";
 import type { Ctx, EngineCtx, SandboxInfo } from "./ctx.js";
 import { now, type Run, type RunFields, type Step } from "./db.js";
 import { createRunActions, routeRunActions, RunActionError, type RunActionOutcome, type RunActions } from "./engine-actions.js";
+import { fixAttemptsRemain } from "./guardrails.js";
 import { getLogger } from "./log.js";
 import { runPrompt } from "./run-views.js";
 import type { EventData, RunEvent } from "./templates.js";
@@ -622,7 +623,7 @@ export class Engine<C extends Ctx = Ctx> {
     const reason = `verdict invalidated: ${py(out.reason)}`;
     if (!remote) {
       await this.fixOrEscalate(run, { source: "open_pr", reason: out.reason }, reason);
-    } else if (run.fix_attempts < this.ctx.cfg.limit("max_fix_attempts")) {
+    } else if (fixAttemptsRemain(run.fix_attempts, this.ctx.cfg.limit("max_fix_attempts"))) {
       await this.move(run, "VERIFY", cut(reason, 500), null, { head_sha: remote, fix_attempts: run.fix_attempts + 1 });
     } else {
       await this.escalate(run, `${reason} (after ${run.fix_attempts} fix attempts)`);
@@ -630,7 +631,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   async fixOrEscalate(run: Run, feedback: Dict, reason: string): Promise<void> {
-    if (run.fix_attempts < this.ctx.cfg.limit("max_fix_attempts")) {
+    if (fixAttemptsRemain(run.fix_attempts, this.ctx.cfg.limit("max_fix_attempts"))) {
       const n = run.fix_attempts + 1;
       await this.move(run, "IMPLEMENT", cut(`fix attempt ${n}: ${reason}`, 500), n + 1, { fix_attempts: n, feedback });
     } else {

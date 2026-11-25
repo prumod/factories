@@ -9,6 +9,7 @@ import { withOperatorComments } from "./adapters/intake.js";
 import type { StepCtx } from "./ctx.js";
 import { now, type Run, type StakeAttachment, type StakeGrade, type Step, type StepEnd } from "./db.js";
 import { GitError, PolicyError, type Workspace } from "./gitops.js";
+import { headBindingViolations, tamperViolations } from "./guardrails.js";
 import { getLogger } from "./log.js";
 import { runOcrReview, type ShadowReviewResult } from "./ocr-review.js";
 import { SandboxError } from "./opensandbox.js";
@@ -297,12 +298,12 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     checks.push({ name: "factory done check", result: checkExit === 0 ? "pass" : "fail", detail: `\`${check}\` exited ${checkExit}` });
     if (checkExit !== 0) verdict.verdict = "fail";
   }
-  if (verdict.commit_sha !== head) {
-    checks.push({ name: "commit", result: "fail", detail: `verdict names ${verdict.commit_sha}, head is ${head}` });
+  for (const violation of headBindingViolations(verdict.commit_sha, head)) {
+    checks.push({ name: "commit", result: "fail", detail: violation });
     verdict.verdict = "fail";
-    verdict.commit_sha = head;
   }
-  if (verdict.tamper_check === "suspicious") verdict.verdict = "fail";
+  verdict.commit_sha = head;
+  if (tamperViolations(found, verdict.tamper_check).length > 0) verdict.verdict = "fail";
   verdict.model = ctx.cfg.agentForState("VERIFY").model;
   verdict.step_id = step.id;
   verdict.evidence_files = stored;
