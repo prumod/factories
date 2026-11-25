@@ -25,9 +25,14 @@ export function isTestPath(path: string): boolean {
   return TEST_PATH.test(path);
 }
 
+/** Line breaks Python's str.splitlines() accepts beyond "\r\n", "\n" and "\r". Kept out of a regex literal (no-control-regex). */
+const PY_EXTRA_LINE_BREAKS = ["\v", "\f", "\u001c", "\u001d", "\u001e", "\u0085", "\u2028", "\u2029"];
+
 /** Python's str.splitlines(): splits on more than \n and drops a trailing empty line. */
 function splitLines(s: string): Array<string> {
-  const lines = s.split(/\r\n|[\n\r\v\f\u001c\u001d\u001e\u0085\u2028\u2029]/);
+  let normalized = s.replaceAll(/\r\n|\r/g, "\n");
+  for (const lineBreak of PY_EXTRA_LINE_BREAKS) normalized = normalized.replaceAll(lineBreak, "\n");
+  const lines = normalized.split("\n");
   if (lines.length > 0 && lines.at(-1) === "") lines.pop();
   return lines;
 }
