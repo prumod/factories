@@ -199,9 +199,7 @@ export class FakeGitHub implements GitHubApi {
     const p = opts.params ?? {};
     let m: RegExpExecArray | null;
     if (method === "GET" && rest === "/issues") {
-      return [...this.issues.values()]
-        .filter((i) => i.state === p.state && i.assignees.includes(String(p.assignee)))
-        .map((i) => this.issueJson(i));
+      return [...this.issues.values()].flatMap((i) => (i.state === p.state && i.assignees.includes(String(p.assignee)) ? [this.issueJson(i)] : []));
     }
     if ((m = /^\/issues\/(\d+)$/.exec(rest))) {
       const i = this.issues.get(Number(m[1]))!;
@@ -308,7 +306,10 @@ export class LocalSandboxes implements SandboxClient {
   }
 
   async list(): Promise<Array<SandboxInfo>> {
-    return [...this.roots.keys()].map((id, i) => ({ id, metadata: this.created[i]!.metadata })).filter((s) => !this.deleted.includes(s.id));
+    return [...this.roots.keys()].flatMap((id, i) => {
+      const s = { id, metadata: this.created[i]!.metadata };
+      return this.deleted.includes(s.id) ? [] : [s];
+    });
   }
 
   async delete(id: string): Promise<void> {
@@ -584,7 +585,7 @@ export class MemDb implements Partial<Db> {
     return true;
   }
   async stepsForRun(runId: string): Promise<Array<Step>> {
-    return [...this.steps.values()].filter((s) => s.run_id === runId).map((s) => structuredClone(s));
+    return [...this.steps.values()].flatMap((s) => (s.run_id === runId ? [structuredClone(s)] : []));
   }
   async effect(key: string): Promise<Effect | null> {
     return this.effects.get(key) ?? null;
@@ -741,7 +742,7 @@ export class MemDb implements Partial<Db> {
     if (r?.revert_pending?.token === token) r.revert_pending = null;
   }
   async pendingReverts(factory: string): Promise<Array<Run>> {
-    return [...this.runs.values()].filter((r) => r.factory === factory && r.revert_pending).map((r) => structuredClone(r));
+    return [...this.runs.values()].flatMap((r) => (r.factory === factory && r.revert_pending ? [structuredClone(r)] : []));
   }
   /** As PgDb.transition: every move bumps state_seq, and any move but OPEN_PR drops the run's grades. A pending Revert refuses every move. */
   async transition(id: string, state: string, reason: string | null = null, attempt: number | null = null, fields: RunFields = {}, fromSeq?: number): Promise<boolean> {

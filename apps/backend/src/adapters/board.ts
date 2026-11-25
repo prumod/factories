@@ -110,15 +110,19 @@ export class BoardIntake implements IntakeAdapter {
   #toTicket(root: MessageView, replies: ReadonlyArray<MessageView>): Ticket {
     const [title, body] = splitTitleAndBody(root.text);
     const closed = root.deleted || root.labels["status"] === "closed" || root.labels["closed"] === "true";
-    const comments: Array<TicketComment> = replies
-      .filter((r) => !r.deleted)
-      .map((r) => ({
-        id: r.id,
-        author: formatAuthor(r.by),
-        body: r.text,
-        created_at: r.createdAt,
-        from_factory: markerKey(r.text) !== null,
-      }));
+    const comments: Array<TicketComment> = replies.flatMap((r) =>
+      r.deleted
+        ? []
+        : [
+            {
+              id: r.id,
+              author: formatAuthor(r.by),
+              body: r.text,
+              created_at: r.createdAt,
+              from_factory: markerKey(r.text) !== null,
+            },
+          ],
+    );
     return {
       source: "board",
       ref: `${BOARD_REF_PREFIX}${root.id}`,

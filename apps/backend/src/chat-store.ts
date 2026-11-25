@@ -104,12 +104,16 @@ export function keepActionResults(stored: ReadonlyArray<Message>, incoming: Mess
     return withResult(part, was);
   });
   if (refused && !stored.some((m) => m.id === incoming.id)) return { message: null, rewrite: [], refused };
-  const rewrite = stored
-    .filter((m) => m.id !== incoming.id && actionCalls(m).some((c) => c.result !== undefined && outranked.has(c.toolCallId)))
-    .map((m) => ({
-      ...m,
-      content: (m.content as Array<unknown>).map((p) => (isActionCall(p) && p.result !== undefined && outranked.has(p.toolCallId) ? withResult(p, outranked.get(p.toolCallId)!) : p)),
-    }));
+  const rewrite = stored.flatMap((m) =>
+    m.id !== incoming.id && actionCalls(m).some((c) => c.result !== undefined && outranked.has(c.toolCallId))
+      ? [
+          {
+            ...m,
+            content: (m.content as Array<unknown>).map((p) => (isActionCall(p) && p.result !== undefined && outranked.has(p.toolCallId) ? withResult(p, outranked.get(p.toolCallId)!) : p)),
+          },
+        ]
+      : [],
+  );
   if (!filled) return { message: incoming, rewrite, refused };
   // Its last call got its result back: as stored, the reply no longer waits for a decision.
   const decided = content.filter(isActionCall).every((p) => p.result !== undefined);

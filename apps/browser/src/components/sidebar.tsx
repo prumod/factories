@@ -116,9 +116,7 @@ export function Sidebar({ user }: { user: CurrentUser }) {
     <aside className="flex h-dvh w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
       <nav aria-label="Dashboard" className="flex-1 overflow-y-auto px-2 pt-4 pb-2">
         <ul className="space-y-0.5">
-          {WORKSPACE.filter((i) => !i.ownerOnly || owner).map((i) => (
-            <NavItem key={i.label} item={i} />
-          ))}
+          {WORKSPACE.flatMap((i) => (!i.ownerOnly || owner ? [<NavItem key={i.label} item={i} />] : []))}
         </ul>
         <div className="group/heading mt-6 mb-1 flex items-center px-2">
           <p className="text-xs font-medium text-sidebar-muted-foreground">{factories.length === 1 ? "Factory" : "Factories"}</p>

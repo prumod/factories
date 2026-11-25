@@ -54,10 +54,7 @@ export function globStar(
   accept: (name: string) => boolean = () => true,
   suffix = "",
 ): Array<string> {
-  return names
-    .filter((n) => !n.startsWith(".") && accept(n))
-    .map((n) => join(base, n, suffix))
-    .sort(codepointCompare);
+  return names.flatMap((n) => (!n.startsWith(".") && accept(n) ? [join(base, n, suffix)] : [])).sort(codepointCompare);
 }
 
 export function codepointCompare(a: string, b: string): number {

@@ -145,7 +145,7 @@ class DbTestWorld {
       intake: {
         // The issues that still match an automation trigger: open, labelled, assigned to the factory.
         poll: async () =>
-          [...w.tickets.values()].filter((t) => t.state === "open" && w.automation.has(t.ref)).map((t): [string, Ticket] => [w.automation.get(t.ref)!, structuredClone(t)]),
+          [...w.tickets.values()].flatMap((t): Array<[string, Ticket]> => (t.state === "open" && w.automation.has(t.ref) ? [[w.automation.get(t.ref)!, structuredClone(t)]] : [])),
         get: async (ref) => structuredClone(w.tickets.get(ref)!),
         comment: async (ref, key, body) => {
           w.commentCalls.push(key);

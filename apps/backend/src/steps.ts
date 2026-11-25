@@ -117,14 +117,18 @@ const ROUND_MIN_S = 420;
 async function runAttachments(ctx: StepCtx, run: Run, step: Step): Promise<Array<StakeAttachment>> {
   await ensureCurrent(ctx, step);
   const redact = (text: string) => ctx.redactor.text(text);
-  const stakes = [...ctx.cfg.stakes.values()]
-    .filter((s) => !s.suspended)
-    .map((s) => ({
-      name: s.name,
-      rule: redact(s.rule),
-      check: redactStakeCheck(s.check, redact),
-      content_hash: stakeContentHash(s),
-    }));
+  const stakes = [...ctx.cfg.stakes.values()].flatMap((s) =>
+    s.suspended
+      ? []
+      : [
+          {
+            name: s.name,
+            rule: redact(s.rule),
+            check: redactStakeCheck(s.check, redact),
+            content_hash: stakeContentHash(s),
+          },
+        ],
+  );
   return ctx.db.attachStakes(run, stakes, ctx.cfg.scheduler, new Date(clock(ctx).now()));
 }
 
