@@ -353,7 +353,11 @@ export class GitHubIntake implements IntakeAdapter {
     const newest = new Map<number, string>();
     for (const c of await this.gh.paged(`/repos/${this.repo}/issues/comments`, { sort: "created", direction: "asc", since })) {
       if (markerKey(c.body || "") !== null || c.created_at < since || c.user?.type === "Bot") continue;
-      if (t.authors.size > 0 && !t.authors.has(c.user?.login ?? "")) continue;
+      if (t.authors.size > 0) {
+        if (!t.authors.has(c.user?.login ?? "")) continue;
+      } else if (c.author_association !== "OWNER" && c.author_association !== "MEMBER") {
+        continue;
+      }
       const number = Number(/\/issues\/(\d+)$/.exec(c.issue_url ?? "")?.[1]);
       if (Number.isInteger(number) && number > 0 && c.created_at > (newest.get(number) ?? "")) newest.set(number, c.created_at);
     }

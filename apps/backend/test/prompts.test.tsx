@@ -75,6 +75,12 @@ describe("the implement stage's prompt, after the Worker's own prompt", () => {
     const feedback = { source: "implement", reason: "tests fail", implement: {} };
     expect(prompt("implement", { fix_attempts: 1, feedback })).toBe(golden("implement-fix-implement"));
   });
+
+  it("does not render FixAttempt on non-implement stages", () => {
+    const out = message("stage-prompt", { fix_attempts: 1, feedback: { source: "gate", gate: "approve-plan", reply: "go" } }, { stage: stageOf("stage", { id: "approve-plan" }) });
+    expect(out).not.toContain("Fix attempt");
+    expect(prompt("verify", { fix_attempts: 1, feedback: verifierFeedback })).not.toContain("Fix attempt");
+  });
 });
 
 describe("the goal loop's prompts", () => {

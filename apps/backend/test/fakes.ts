@@ -182,7 +182,7 @@ export class FakeGitHub implements GitHubApi {
   }
 
   /** A comment a person (or, with `type: "Bot"`, a bot account) left on an issue or pull request. */
-  comment(issue: number, body: string, over: { login?: string; type?: "User" | "Bot"; at?: Date } = {}): void {
+  comment(issue: number, body: string, over: { login?: string; type?: "User" | "Bot"; at?: Date; author_association?: string } = {}): void {
     const id = this.nextId++;
     this.comments.push({
       id,
@@ -191,6 +191,7 @@ export class FakeGitHub implements GitHubApi {
       created_at: (over.at ?? this.commentClock).toISOString(),
       html_url: `https://github.example.test/${this.repo}/issues/${issue}#c${id}`,
       user: { login: over.login ?? "alice", type: over.type ?? "User" },
+      author_association: over.author_association ?? "OWNER",
     });
   }
 

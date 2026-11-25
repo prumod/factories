@@ -53,7 +53,7 @@ RECEIVED → triage → plan → [AWAIT_PLAN_APPROVAL] → implement → verify 
 ```
 
 - The stage IDs (`triage`, `plan`, `implement`, `verify`, or dot paths such as `work.verify`) come from the blueprint; `GRADE` and `OPEN_PR` are the core's phases and belong to no blueprint.
-- A triage stage (the FOREMAN Worker) posts the restated deliverable on the issue before any coding, or asks a question (NEEDS_INFO) when the issue is unclear. The run resumes on the next comment that is not from the factory.
+- A triage stage (the FOREMAN Worker) posts the restated deliverable on the issue before any coding, or asks a question (NEEDS_INFO) when the issue is unclear. The run resumes on the next comment from an Owner or Member (not from the factory or a bot).
 - Each stage runs the Worker its blueprint entry, its `stages/<id>.md` or its `worker.md` names, with that stage's skills (repo-wide, the Worker's own and the ones the stage references). `GRADE` runs the definition's one GRADER Worker.
 - Plans with a risk listed in `plan_approval.required_for_risk` (empty by default) wait for a `/factory approve` comment.
 - Stake scheduling is tuned in the optional `scheduler` block of `factory.yaml` (snake_case keys such as `learning_steps_minutes` and `max_gap_days`; see `apps/backend/schemas/factory.schema.json`). A setting left out takes Anki's default.
@@ -484,8 +484,8 @@ never reachable without it.
 - Handle different labels differently: add one `automations/<name>/automation.md` per label, each with its own
   `labels` filter and its own instruction for the foreman. An issue goes to the first automation (by name) it
   matches, and that automation's name is stored on the run.
-- Answer a question: reply on the issue.
-- Approve a high-risk plan: comment `/factory approve`.
+- Answer a question: reply on the issue (Owner or Member).
+- Approve a high-risk plan: comment `/factory approve` (Owner or Member).
 - Inspect a run: `scripts/run-record.sh --issue prumod/factory-test#12` prints its record as JSON (`apps/backend/schemas/run-record.schema.json`). Transcripts and evidence are under `deploy/data/runs/<run_id>/`. Stored transcripts are redacted (the definition's `policies/redaction.yaml`).
 - Try the sandbox: `scripts/sandbox-exec.sh -- id -u` (the first factory's runner), or `scripts/sandbox-exec.sh --factory cairn -- id -u`.
 - Logs: `docker compose -f deploy/docker-compose.yml logs -f factory`.

@@ -395,7 +395,7 @@ describe("drive_step", () => {
 
 describe("waiting", () => {
   const ticket = (comments: Partial<Ticket["comments"][number]>[]): Ticket =>
-    ({ ref: "acme/api#1", state: "open", comments: comments.map((c, i) => ({ id: i, author: "a", body: "", from_factory: false, ...c })) }) as Ticket;
+    ({ ref: "acme/api#1", state: "open", comments: comments.map((c, i) => ({ id: i, author: "a", body: "", from_factory: false, author_association: "OWNER", ...c })) }) as Ticket;
 
   /** The step that put the run in its wait: a succeeded step of the stage that asked, or that wrote the plan and chose its route. */
   const asked = { state: "triage", status: "succeeded", outcome: { decision: "needs_info" } } as unknown as Step;
@@ -452,6 +452,15 @@ describe("waiting", () => {
     const ok = waitingEngine(ticket([{ created_at: "2026-03-04T05:07:00Z", body: "yes\n/factory approve" }]), [planned]);
     await ok.eng.checkWaiting(runRow({ state: "AWAIT_PLAN_APPROVAL", waiting_since: since }));
     expect(ok.calls.moves).toEqual([["implement", "plan approved", 1, {}]]);
+  });
+
+  test("NEEDS_INFO and AWAIT_PLAN_APPROVAL ignore comments from non-Owner and non-Member authors", async () => {
+    const outsiderInfo = waitingEngine(ticket([{ created_at: "2026-03-04T05:07:00Z", body: "here", author_association: "NONE" }]));
+    await outsiderInfo.eng.checkWaiting(runRow({ state: "NEEDS_INFO", waiting_since: since }));
+    expect(outsiderInfo.calls.moves).toEqual([]);
+    const outsiderApprove = waitingEngine(ticket([{ created_at: "2026-03-04T05:07:00Z", body: "/factory approve", author_association: "CONTRIBUTOR" }]), [planned]);
+    await outsiderApprove.eng.checkWaiting(runRow({ state: "AWAIT_PLAN_APPROVAL", waiting_since: since }));
+    expect(outsiderApprove.calls.moves).toEqual([]);
   });
 });
 

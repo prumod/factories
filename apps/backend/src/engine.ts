@@ -378,7 +378,7 @@ export class Engine<C extends Ctx = Ctx> {
       return;
     }
     const since = run.waiting_since?.getTime() ?? -Infinity;
-    const human = t.comments.filter((c) => !c.from_factory && !c.from_bot && Date.parse(c.created_at) > since);
+    const human = t.comments.filter((c) => !c.from_factory && !c.from_bot && GATE_REPLY_ASSOCIATIONS.includes(c.author_association ?? "") && Date.parse(c.created_at) > since);
     if (run.state === "NEEDS_INFO" && human.length > 0) {
       await this.resumeTriage(run, t, "the author answered");
       return;

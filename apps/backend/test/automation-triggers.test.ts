@@ -149,6 +149,17 @@ describe("issue_comment and pr_comment", () => {
     gh.comment(4, "wrong assignee", { login: "maintainer", at: minutesAgo(5) });
     expect(await found(intake(gh, { ...onIssue, authors: ["maintainer"], labels: ["go"], assignees: ["dev"] }))).toEqual([["auto", 1]]);
   });
+
+  test("without an authors filter, only Owner or Member comments start a run", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1);
+    gh.issue(2);
+    gh.issue(3);
+    gh.comment(1, "drive-by", { login: "stranger", author_association: "NONE", at: minutesAgo(5) });
+    gh.comment(2, "from contributor", { login: "contrib", author_association: "CONTRIBUTOR", at: minutesAgo(5) });
+    gh.comment(3, "from member", { login: "teammate", author_association: "MEMBER", at: minutesAgo(5) });
+    expect(await found(intake(gh, onIssue))).toEqual([["auto", 3]]);
+  });
 });
 
 describe("issue_assigned", () => {
