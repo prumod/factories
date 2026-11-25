@@ -69,7 +69,6 @@ export default defineConfig({
     'react/incompatible-library': 'off',
     // Kept off: templates compile JSX to Markdown, and the core's Tag type rejects key, so a key would be ignored.
     'react/jsx-key': 'off',
-    'react/no-unescaped-entities': 'off',
     'react/refs': 'off',
     'react/set-state-in-effect': 'off',
     'react/use-memo': 'off',

@@ -8,7 +8,7 @@ export default (on: On) =>
     return (
       <>
         <p>
-          The factory's plan for this issue is rated <strong>{run.plan?.risk}</strong> risk{reason}.
+          The factory&apos;s plan for this issue is rated <strong>{run.plan?.risk}</strong> risk{reason}.
         </p>
         <Plan plan={run.plan} />
         <p>
