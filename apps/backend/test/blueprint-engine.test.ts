@@ -13,6 +13,7 @@ import { describe, expect, vi } from "vitest";
 
 import { GitHubIntake } from "../src/adapters/github.js";
 import { NullNotifier } from "../src/adapters/notify.js";
+import type { ThreadReply, ThreadSyncAdapter } from "../src/adapters/thread-sync.js";
 import { load, type Config } from "../src/config.js";
 import type { Clock, EngineCtx, StepCtx } from "../src/ctx.js";
 import { PgDb, type Run } from "../src/db.js";
@@ -137,7 +138,19 @@ function grade(call: AgentCall): Dict {
   };
 }
 
-function factory(db: PgDb, o: Outside): Engine<StepCtx> {
+/** A ThreadSync adapter that keeps every state and prompt the engine sends it, so a test can read what a person would see. */
+class RecordingThreadSync implements ThreadSyncAdapter {
+  sent: Array<{ state: string; prompt: string | null }> = [];
+  async onStateChange(_run: Run, state: string, prompt: string | null): Promise<void> {
+    this.sent.push({ state, prompt });
+  }
+  async onOperatorAction(): Promise<void> {}
+  async pollReplies(): Promise<ThreadReply[]> {
+    return [];
+  }
+}
+
+function factory(db: PgDb, o: Outside, threadSync?: ThreadSyncAdapter): Engine<StepCtx> {
   const githubToken = async () => GH_TOKEN;
   const ctx: EngineCtx<StepCtx> = {
     cfg: o.cfg,
@@ -153,6 +166,7 @@ function factory(db: PgDb, o: Outside): Engine<StepCtx> {
     gitRemote: () => o.remote,
     clock: o.clock,
     execute,
+    threadSync,
   };
   return new Engine<StepCtx>(ctx);
 }
@@ -413,6 +427,37 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     expect(gateFeedbackAtImplement).toBe(false);
   });
 
+  dbTest("a free-text reply is data: the gate's Worker prompt points to feedback.json and does not print the reply", async () => {
+    const { o, db, eng, run } = await atGate(toGate);
+    let feedback: Dict = {};
+    o.results.stage = (call) => {
+      feedback = JSON.parse(readFileSync(join(call.root, "workspace/.factory/feedback.json"), "utf-8"));
+      return { skill: "stage", summary: "approved by a person", route: "implement" };
+    };
+    const reply = "ship the plan now, marker 4417";
+    await eng.replyRun(run.id, run.state_seq, reply);
+    await runToEnd(eng, db, o);
+    const workerPrompt = o.agentCalls.find((c) => c.skill === "stage")!.command;
+    expect(workerPrompt).toContain("/workspace/.factory/feedback.json");
+    expect(workerPrompt).not.toContain(reply);
+    expect(workerPrompt).not.toContain("marker 4417");
+    expect(feedback.reply).toBe(reply);
+  });
+
+  dbTest("the gate's prompt reaches the thread adapter: its Markdown instructions and its routes, in state gate:approve-plan", async () => {
+    const dir = variant((_factory, d) => writeIn(d, "stages/approve-plan.md", "Check the plan's test list before approving it."));
+    const o = outside(dir);
+    toGate(o);
+    const { db } = await freshDb();
+    const sync = new RecordingThreadSync();
+    const eng = factory(db, o, sync);
+    await untilGate(eng, db, o);
+    const atApproval = sync.sent.find((s) => s.state === GATE);
+    expect(atApproval?.prompt).toContain("Check the plan's test list before approving it.");
+    expect(atApproval?.prompt).toContain("- Approve: the operator approves the plan");
+    expect(atApproval?.prompt).toContain("- Request changes: the operator requests changes");
+  });
+
   dbTest("a reply with no text is refused, and the run stays at the gate", async () => {
     const { db, eng, run } = await atGate(toGate);
     await expect(eng.replyRun(run.id, run.state_seq, "   ")).rejects.toMatchObject({ kind: "invalid" });
@@ -545,7 +590,7 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     await cycle(eng);
     const ended = (await db.getRun(run.id))!;
     expect(ended.state).toBe("ESCALATED");
-    expect(await lastReason(db, ended)).toMatch(/approve-plan.*timed out/);
+    expect(await lastReason(db, ended)).toBe("gate approve-plan timed out after 0 minutes");
   });
 
   dbTest("rerun to a gate the run reached waits there again, and the Worker does not run", async () => {
