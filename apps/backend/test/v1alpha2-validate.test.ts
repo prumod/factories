@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
@@ -518,6 +518,23 @@ triggers:
     test.each(["0 2 * * *", "*/15 0-6,12 1-31/2 1,6,12 0-7", "0 0 1 1 7", "59 23 31 12 0"])("accepts '%s'", (cron) => {
       const r = validate(withCron(cron));
       expect(r.returncode, r.stderr).toBe(0);
+    });
+  });
+
+  describe("schedule automation names", () => {
+    test("an automation with a schedule trigger is named with letters, digits, '.', '_' and '-' only", () => {
+      const bad = makeValidV1Alpha2();
+      renameSync(join(bad, "automations/nightly"), join(bad, "automations/night ly"));
+      const r = validate(bad);
+      expect(r.returncode).toBe(1);
+      expect(r.stderr).toContain(
+        "INVALID automations/night ly/automation.md: an automation with a schedule trigger must be named with letters, digits, '.', '_' and '-' only: its runs' keys carry the name",
+      );
+
+      const good = makeValidV1Alpha2();
+      renameSync(join(good, "automations/nightly"), join(good, "automations/night.ly_2-x"));
+      const ok = validate(good);
+      expect(ok.returncode, ok.stderr).toBe(0);
     });
   });
 

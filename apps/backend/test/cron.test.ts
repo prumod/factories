@@ -1,10 +1,32 @@
 /** Level 1: the cron expressions of `schedule` triggers: what they accept and when they fire. */
 import { describe, expect, test } from "vitest";
 
-import { cronProblems, latestFiring, timezoneProblem } from "../src/cron.js";
+import { cronProblems, firingsInGrace, latestFiring, timezoneProblem } from "../src/cron.js";
 
 const at = (iso: string) => new Date(iso);
 const GRACE = 900;
+
+describe("firingsInGrace: every firing inside the grace window, oldest first", () => {
+  test("a frequent cron lists each firing still in the window, and no older one", () => {
+    expect(firingsInGrace("*/5 * * * *", "UTC", at("2026-11-25T09:14:10Z"), GRACE)).toEqual([
+      at("2026-11-25T09:00:00Z"),
+      at("2026-11-25T09:05:00Z"),
+      at("2026-11-25T09:10:00Z"),
+    ]);
+  });
+
+  test("a firing exactly one grace window old is dropped", () => {
+    expect(firingsInGrace("*/5 * * * *", "UTC", at("2026-11-25T09:15:00Z"), GRACE)).toEqual([
+      at("2026-11-25T09:05:00Z"),
+      at("2026-11-25T09:10:00Z"),
+      at("2026-11-25T09:15:00Z"),
+    ]);
+  });
+
+  test("no firing in the window is an empty list", () => {
+    expect(firingsInGrace("0 9 * * *", "UTC", at("2026-11-25T09:20:00Z"), GRACE)).toEqual([]);
+  });
+});
 
 describe("latestFiring: the newest firing inside the grace window", () => {
   test("a daily cron fires at its minute and is still due until the grace window ends", () => {

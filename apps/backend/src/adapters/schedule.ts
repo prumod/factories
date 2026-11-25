@@ -3,12 +3,13 @@
  * minute (`schedule:<automation>:<YYYYMMDDTHHMMZ>`): that ref is the run's idempotency key, so the engine, which starts
  * one run per ref, starts one run per firing however often it polls and however often it restarts.
  *
- * Only the newest firing inside the grace window is due. A firing missed for longer than the window (the factory was
- * down, or the automation is new) is dropped, not replayed. A scheduled run has no issue: nothing is commented on one,
- * and its ticket is rebuilt from its ref alone.
+ * Every firing inside the grace window is due, and each one is its own ticket: a poll after missed polls starts a run for
+ * each firing it missed. A firing missed for longer than the window (the factory was down, or the automation is new) is
+ * dropped, not replayed. A scheduled run has no issue: nothing is commented on one, and its ticket is rebuilt from its
+ * ref alone.
  */
 import type { ScheduleTrigger } from "../config.js";
-import { latestFiring } from "../cron.js";
+import { firingsInGrace } from "../cron.js";
 import { getLogger } from "../log.js";
 import { positiveIntFromId, type IntakeAdapter, type Ticket } from "./intake.js";
 
@@ -76,15 +77,18 @@ export class ScheduleIntake implements IntakeAdapter {
     };
   }
 
-  /** One ticket per automation whose cron fired inside the grace window, oldest first. */
+  /**
+   * One ticket per firing inside the grace window of each automation, oldest first. The engine starts a run only for a
+   * ref with none.
+   */
   async poll(): Promise<Array<[automation: string, ticket: Ticket]>> {
     const out = new Map<string, [string, Ticket]>();
     for (const t of this.#triggers) {
       try {
-        const firing = latestFiring(t.cron, t.timezone, this.#now(), this.#graceS);
-        if (firing === null) continue;
-        const ref = scheduleRef(t.name, firing);
-        if (!out.has(ref)) out.set(ref, [t.name, this.#ticket(ref)]);
+        for (const firing of firingsInGrace(t.cron, t.timezone, this.#now(), this.#graceS)) {
+          const ref = scheduleRef(t.name, firing);
+          if (!out.has(ref)) out.set(ref, [t.name, this.#ticket(ref)]);
+        }
       } catch (e) {
         log.exception(`the schedule trigger of automation ${t.name} cannot be evaluated`, e);
       }

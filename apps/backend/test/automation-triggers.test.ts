@@ -270,12 +270,12 @@ NIGHTLY-INSTRUCTION: check the repository.
 `,
 };
 
-/** A definition whose only automations are AUTOMATIONS. */
-function definitionDir(): string {
+/** A definition whose only automations are `automations` (AUTOMATIONS by default). */
+function definitionDir(automations: Record<string, string> = AUTOMATIONS): string {
   return variant((factory, dir) => {
     rmSync(join(dir, "automations"), { recursive: true, force: true });
     const repo = `${factory.repositories[0].owner}/${factory.repositories[0].name}`;
-    for (const [name, text] of Object.entries(AUTOMATIONS)) {
+    for (const [name, text] of Object.entries(automations)) {
       mkdirSync(join(dir, "automations", name), { recursive: true });
       write(join(dir, "automations", name, "automation.md"), text.replace("PRUMOD", repo));
     }
@@ -308,8 +308,8 @@ interface World {
   intake: IntakeAdapter;
 }
 
-function world(): World {
-  const cfg = load(definitionDir());
+function world(automations: Record<string, string> = AUTOMATIONS): World {
+  const cfg = load(definitionDir(automations));
   cfg.raw.test_command = "sh run-tests.sh";
   const { remote } = makeRemote();
   const gh = new FakeGitHub(cfg.targetRepo);
@@ -557,5 +557,67 @@ describe("a schedule automation", () => {
     expect(w.gh.pulls[0]!.labels).toEqual([]);
     expect(w.gh.comments).toEqual([]);
     expect(w.gh.pulls[0]!.merged_at).toBeNull();
+  });
+});
+
+describe("a schedule that fires more often than the engine polls", () => {
+  const FREQUENT = {
+    frequent: `---
+entryStage: plan
+triggers:
+  - provider: schedule
+    cron: "*/5 * * * *"
+---
+FREQUENT-INSTRUCTION: check the repository.
+`,
+  };
+  const ref = (stamp: string) => `schedule:frequent:${stamp}`;
+  const frequentRefs = async (db: PgDb) =>
+    (await allRuns(db))
+      .filter((r) => r.automation === "frequent")
+      .map((r) => r.issue_ref)
+      .sort();
+
+  dbTest("every firing inside the grace window starts its own run: a poll at 09:14 after the polls at 09:05 and 09:10 were missed starts both", async () => {
+    const w = world(FREQUENT);
+    const { db } = await freshDb();
+    const eng = engine(db, w);
+    w.time = new Date("2026-11-25T09:00:20Z");
+    await cycle(eng); // 08:50, 08:55 and 09:00 are all inside this poll's window (15 minutes): each starts its run
+    expect(await frequentRefs(db)).toEqual([ref("20261125T0850Z"), ref("20261125T0855Z"), ref("20261125T0900Z")]);
+    w.time = new Date("2026-11-25T09:14:10Z"); // the polls at 09:05 and 09:10 did not happen; 08:50 and 08:55 are now too old
+    await cycle(eng);
+    expect(await frequentRefs(db)).toEqual([
+      ref("20261125T0850Z"),
+      ref("20261125T0855Z"),
+      ref("20261125T0900Z"),
+      ref("20261125T0905Z"),
+      ref("20261125T0910Z"),
+    ]);
+  });
+
+  dbTest("a firing older than the grace window is not started, even on the first poll", async () => {
+    const w = world(FREQUENT);
+    const { db } = await freshDb();
+    w.time = new Date("2026-11-25T09:20:10Z"); // 09:05 is 15 minutes and 10 seconds old: outside the window
+    await cycle(engine(db, w));
+    expect(await frequentRefs(db)).toEqual([ref("20261125T0910Z"), ref("20261125T0915Z"), ref("20261125T0920Z")]);
+  });
+
+  dbTest("repeated polls and restarts start each firing's run once", async () => {
+    const w = world(FREQUENT);
+    const { db } = await freshDb();
+    w.time = new Date("2026-11-25T09:00:20Z");
+    await cycle(engine(db, w));
+    w.time = new Date("2026-11-25T09:14:10Z");
+    await cycle(engine(db, w), 3);
+    await cycle(engine(db, w), 2); // a new engine over the same database: the process restarted
+    expect(await frequentRefs(db)).toEqual([
+      ref("20261125T0850Z"),
+      ref("20261125T0855Z"),
+      ref("20261125T0900Z"),
+      ref("20261125T0905Z"),
+      ref("20261125T0910Z"),
+    ]);
   });
 });

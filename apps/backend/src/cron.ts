@@ -1,6 +1,6 @@
 /**
  * Five-field cron expressions (minute, hour, day of month, month, day of week) for `schedule` triggers: the problems of
- * an expression, and its newest firing. A field is `*`, a number, a range (`1-5`), a step (`10-50/20`, or a star with a step) or a
+ * an expression, and its firings in a grace window. A field is `*`, a number, a range (`1-5`), a step (`10-50/20`, or a star with a step) or a
  * comma-separated list of those. Day of week 0 and 7 are both Sunday. As in cron, a day of month and a day of week that
  * are both restricted fire on either.
  */
@@ -84,19 +84,26 @@ function wallClock(instant: Date, timezone: string): [minute: number, hour: numb
 }
 
 /**
- * The newest minute in the `graceS` seconds up to `now` (inclusive) that `expr` fires in `timezone`, or null when none
- * does. The grace window bounds how late a firing is still due: a firing missed for longer is dropped, not replayed.
+ * Every minute in the `graceS` seconds up to `now` (inclusive) that `expr` fires in `timezone`, oldest first. The grace
+ * window bounds how late a firing is still due: a firing missed for longer is dropped, not replayed.
  * Throws when `expr` is not valid or `timezone` is unknown.
  */
-export function latestFiring(expr: string, timezone: string, now: Date, graceS: number): Date | null {
+export function firingsInGrace(expr: string, timezone: string, now: Date, graceS: number): Date[] {
   const parsed = parse(expr);
   if ("problems" in parsed) throw new Error(`invalid cron '${expr}': ${parsed.problems.join("; ")}`);
   const [minute, hour, dayOfMonth, month, dayOfWeek] = parsed.fields as [ParsedField, ParsedField, ParsedField, ParsedField, ParsedField];
   const newest = Math.floor(now.getTime() / MINUTE_MS) * MINUTE_MS;
+  const due: Date[] = [];
   for (let t = newest; t > now.getTime() - graceS * 1000; t -= MINUTE_MS) {
     const [mi, h, d, mo, w] = wallClock(new Date(t), timezone);
     const days = dayOfMonth.star || dayOfWeek.star ? dayOfMonth.values.has(d) && dayOfWeek.values.has(w) : dayOfMonth.values.has(d) || dayOfWeek.values.has(w);
-    if (minute.values.has(mi) && hour.values.has(h) && month.values.has(mo) && days) return new Date(t);
+    if (minute.values.has(mi) && hour.values.has(h) && month.values.has(mo) && days) due.push(new Date(t));
   }
-  return null;
+  return due.reverse();
+}
+
+/** The newest firing in the grace window (see firingsInGrace), or null when none does. */
+export function latestFiring(expr: string, timezone: string, now: Date, graceS: number): Date | null {
+  const due = firingsInGrace(expr, timezone, now, graceS);
+  return due.length > 0 ? due[due.length - 1]! : null;
 }
