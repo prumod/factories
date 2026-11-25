@@ -846,6 +846,19 @@ describe("no route a Worker chooses gets past the hard guardrails", () => {
     expect(o.gh.pulls).toEqual([]);
   });
 
+  dbTest("a verifier that keeps failing a nested Stage's change escalates after max_fix_attempts, as a flat one does", async () => {
+    const { o, db, run } = await play(variant(nested), (o) => {
+      routeNested(o);
+      o.results.verify = (call) => verdict(call, { verdict: "fail", summary: "still wrong", route: "work.implement" });
+    });
+    const limit = o.cfg.limit("max_fix_attempts");
+    expect(run.state).toBe("ESCALATED");
+    expect(run.fix_attempts).toBe(limit);
+    expect((await history(db, run)).filter((s) => s === "work.implement")).toHaveLength(limit + 1);
+    expect(await lastReason(db, run)).toContain(`${limit} fix attempts`);
+    expect(o.gh.pulls).toEqual([]);
+  });
+
   dbTest("a verifier that routes to done while the factory's own tamper finding stands does not open a PR", async () => {
     const { o, run } = await play(variant(), (o) => {
       o.results.implement = (call) => {
