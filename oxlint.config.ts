@@ -88,6 +88,7 @@ export default defineConfig({
     'quality/no-reflect-get': 'off',
     // Kept off: 10 functions return values that are truly unknown (parsed YAML, parsed JSON, template exports, test callbacks); a named type needs a parser or schema at each boundary, not a small edit.
     'quality/no-unknown-returns': 'off',
+    // Kept off: 102 findings in 49 files are Record<string, unknown> or Record<string, any>; each needs an owner or schema-derived value type, a design change, not a small edit.
     'quality/no-unsafe-dictionary-type': 'off',
   },
 });
