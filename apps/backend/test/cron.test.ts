@@ -28,6 +28,36 @@ describe("firingsInGrace: every firing inside the grace window, oldest first", (
   });
 });
 
+describe("a fall-back repeats a local time: a fixed hour fires once, at its first occurrence", () => {
+  // New York's clocks go back at 06:00Z on 2026-11-01: 01:30 happens at 05:30Z (EDT) and again at 06:30Z (EST).
+  test("30 1 * * * fires once on the fall-back day, and once on the normal days either side", () => {
+    expect(firingsInGrace("30 1 * * *", "America/New_York", at("2026-11-02T07:00:00Z"), 3 * 24 * 3600)).toEqual([
+      at("2026-10-31T05:30:00Z"),
+      at("2026-11-01T05:30:00Z"),
+      at("2026-11-02T06:30:00Z"),
+    ]);
+  });
+
+  test("the repeated 01:30 is not due, and the first 01:30 is", () => {
+    expect(latestFiring("30 1 * * *", "America/New_York", at("2026-11-01T05:35:00Z"), GRACE)).toEqual(at("2026-11-01T05:30:00Z"));
+    expect(latestFiring("30 1 * * *", "America/New_York", at("2026-11-01T06:35:00Z"), GRACE)).toBeNull();
+  });
+
+  // Lord Howe's clocks go back by 30 minutes at 02:00 LDT on 2026-04-05 (14:00Z): 01:30 happens at 14:30Z and again at 15:00Z.
+  test("a fall-back that repeats the time by 30 minutes fires once, at its first occurrence", () => {
+    expect(firingsInGrace("30 1 * * *", "Australia/Lord_Howe", at("2026-04-04T15:10:00Z"), 3600)).toEqual([at("2026-04-04T14:30:00Z")]);
+    expect(latestFiring("30 1 * * *", "Australia/Lord_Howe", at("2026-04-04T15:00:00Z"), GRACE)).toBeNull();
+  });
+
+  test("an hour field of * fires in each repeated hour, as it always has", () => {
+    expect(firingsInGrace("30 * * * *", "America/New_York", at("2026-11-01T06:40:00Z"), 3 * 3600)).toEqual([
+      at("2026-11-01T04:30:00Z"),
+      at("2026-11-01T05:30:00Z"),
+      at("2026-11-01T06:30:00Z"),
+    ]);
+  });
+});
+
 describe("latestFiring: the newest firing inside the grace window", () => {
   test("a daily cron fires at its minute and is still due until the grace window ends", () => {
     expect(latestFiring("0 9 * * *", "UTC", at("2026-11-25T09:00:30Z"), GRACE)).toEqual(at("2026-11-25T09:00:00Z"));

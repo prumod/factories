@@ -83,21 +83,38 @@ function wallClock(instant: Date, timezone: string): [minute: number, hour: numb
   return [Number(part("minute")), Number(part("hour")), Number(part("day")), Number(part("month")), WEEKDAYS[part("weekday")]!];
 }
 
+const HALF_HOUR_MS = 30 * MINUTE_MS;
+const HOUR_MS = 2 * HALF_HOUR_MS;
+
+/**
+ * Whether the wall-clock time of `t` also occurs an hour or 30 minutes earlier in `timezone`: `t` is the second of the two
+ * instants a fall-back makes one local time (01:30 happens at 05:30Z and at 06:30Z in New York on 2026-11-01).
+ */
+function repeatsEarlier(t: number, timezone: string): boolean {
+  const here = wallClock(new Date(t), timezone).join();
+  return [HOUR_MS, HALF_HOUR_MS].some((back) => wallClock(new Date(t - back), timezone).join() === here);
+}
+
 /**
  * Every minute in the `graceS` seconds up to `now` (inclusive) that `expr` fires in `timezone`, oldest first. The grace
  * window bounds how late a firing is still due: a firing missed for longer is dropped, not replayed.
+ * A fixed hour (an hour field other than `*`) fires once per wall-clock time: where a fall-back repeats the time, only
+ * its first occurrence fires.
  * Throws when `expr` is not valid or `timezone` is unknown.
  */
 export function firingsInGrace(expr: string, timezone: string, now: Date, graceS: number): Date[] {
   const parsed = parse(expr);
   if ("problems" in parsed) throw new Error(`invalid cron '${expr}': ${parsed.problems.join("; ")}`);
   const [minute, hour, dayOfMonth, month, dayOfWeek] = parsed.fields as [ParsedField, ParsedField, ParsedField, ParsedField, ParsedField];
+  const fixedHour = expr.trim().split(/\s+/)[1] !== "*";
   const newest = Math.floor(now.getTime() / MINUTE_MS) * MINUTE_MS;
   const due: Date[] = [];
   for (let t = newest; t > now.getTime() - graceS * 1000; t -= MINUTE_MS) {
     const [mi, h, d, mo, w] = wallClock(new Date(t), timezone);
     const days = dayOfMonth.star || dayOfWeek.star ? dayOfMonth.values.has(d) && dayOfWeek.values.has(w) : dayOfMonth.values.has(d) || dayOfWeek.values.has(w);
-    if (minute.values.has(mi) && hour.values.has(h) && month.values.has(mo) && days) due.push(new Date(t));
+    if (!(minute.values.has(mi) && hour.values.has(h) && month.values.has(mo) && days)) continue;
+    if (fixedHour && repeatsEarlier(t, timezone)) continue;
+    due.push(new Date(t));
   }
   return due.reverse();
 }
