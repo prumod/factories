@@ -69,6 +69,7 @@ export default defineConfig({
     'react/incompatible-library': 'off',
     // Kept off: templates compile JSX to Markdown, and the core's Tag type rejects key, so a key would be ignored.
     'react/jsx-key': 'off',
+    // Kept off: run-thread-gate.tsx reads its submit ref during render, and thread.tsx passes a ref Map to children during render; moving either to state changes when renders happen.
     'react/refs': 'off',
     'react/set-state-in-effect': 'off',
     'react/use-memo': 'off',
