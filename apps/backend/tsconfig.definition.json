@@ -10,5 +10,5 @@
       "factory/jsx-dev-runtime": ["./src/jsx-dev-runtime.ts"]
     }
   },
-  "include": ["../../definitions/*/messages/**/*.tsx", "../../definitions/*/prompts/**/*.tsx", "test/legacy-definition/messages/**/*.tsx", "test/legacy-definition/prompts/**/*.tsx"]
+  "include": ["../../definitions/*/messages/**/*.tsx", "../../definitions/*/prompts/**/*.tsx"]
 }

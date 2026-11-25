@@ -72,6 +72,14 @@ const INVALID: Case[] = [
     stderr: "someone/elsewhere",
   },
   {
+    name: "automation filter lacks the target repository",
+    mutate: (d) => {
+      edit(join(d, "factory.yaml"), "repositories:\n  - owner: prumod\n    name: factory-test\n", "repositories:\n  - owner: prumod\n    name: factory-test\n  - owner: other\n    name: repo\n");
+      edit(join(d, AUTOMATION), "repos: [prumod/factory-test]", "repos: [other/repo]");
+    },
+    stderr: "filter repos must include the target",
+  },
+  {
     name: "test_skill_name_must_match_directory",
     mutate: (d) => edit(join(d, "skills/triage/SKILL.md"), "name: triage", "name: other"),
   },

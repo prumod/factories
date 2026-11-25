@@ -435,6 +435,7 @@ export class Checker {
   automations(factory: Dict | null, stageIds: Set<string>): void {
     const repositories: Dict[] = factory?.repositories ?? [];
     const repos = new Set(repositories.map((r) => `${r.owner}/${r.name}`));
+    const target = repositories[0] ?? null;
     const dir = join(this.root, "automations");
     const files = globStar(dir, listDir(dir), (n) => isDir(join(dir, n)), "automation.md").filter(isFile);
     if (files.length === 0) this.err(dir, "no automations/<name>/automation.md found");
@@ -455,8 +456,12 @@ export class Checker {
       }
       for (const t of front.triggers as Dict[]) {
         if (t.provider === "github") {
-          for (const r of t.filter.repos as string[]) {
+          const filterRepos = t.filter.repos as string[];
+          for (const r of filterRepos) {
             if (factory && !repos.has(r)) this.err(path, `filter repo '${r}' is not in factory.yaml repositories`);
+          }
+          if (target && !filterRepos.includes(`${target.owner}/${target.name}`)) {
+            this.err(path, "filter repos must include the target (the first factory.yaml repository)");
           }
         } else if (t.provider === "schedule") {
           for (const problem of cronProblems(String(t.cron))) this.err(path, `schedule cron '${t.cron}': ${problem}`);
