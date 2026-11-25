@@ -13,7 +13,7 @@ import type { ChatServices } from "../src/chat-routes.js";
 import type { DashboardServices, DashboardSettings } from "../src/dashboard.js";
 import { cmdRunRecord, cmdSandboxExec, cmdServe, main, parseArgs, shellJoin, shellQuote, UsageError, type Io, type Services } from "../src/cli.js";
 import { FakeGitHub, LocalSandboxes, MemDb, tmp } from "./fakes.js";
-import { ROOT, DEFINITIONS } from "./helpers.js";
+import { ROOT } from "./helpers.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
 // ajv-formats is CommonJS: under NodeNext its default import is the module object.
@@ -301,11 +301,13 @@ describe("serve", () => {
     expect(cfgs.length).toBeGreaterThan(1);
     const second = cfgs[1]!;
     const db = new CliDb();
-    db.addRun({ id: "run-second", factory: second.name, state: "AWAIT_PLAN_APPROVAL", waiting_since: new Date(), ticket: { ref: `${second.targetRepo}#5` } });
+    const waiting = db.addRun({ id: "run-second", factory: second.name, state: "AWAIT_PLAN_APPROVAL", waiting_since: new Date(), ticket: { ref: `${second.targetRepo}#5` } });
+    // The plan the operator approves was written by the plan stage's Worker, which chose the route it goes on.
+    db.addStep(waiting, { id: "run-second-s2-t1", state: "plan", role: "planner", status: "succeeded", outcome: { route: "implement" } });
     const served = await servedDashboard(tmp("factory-data-"), { db, cfgs });
     const { run } = await served.actions.approveRun("run-second", db.runs.get("run-second")!.state_seq);
-    expect(run).toMatchObject({ id: "run-second", factory: second.name, state: "IMPLEMENT" });
-    expect(db.runs.get("run-second")!.state).toBe("IMPLEMENT");
+    expect(run).toMatchObject({ id: "run-second", factory: second.name, state: "implement" });
+    expect(db.runs.get("run-second")!.state).toBe("implement");
   });
 
   test("the chat is the services' chat, so a test backend can serve one without a model", async () => {
@@ -519,7 +521,7 @@ describe("sandbox-exec", () => {
   });
 
   test("--factory picks that factory's runner; an unknown name exits 2 before any sandbox", async () => {
-    const cfgs = config.loadAll(DEFINITIONS);
+    const cfgs = config.loadAll(ENGINE_DEF);
     const target = cfgs.at(-1)!;
     const order: string[] = [];
     const { client, seen } = fakeSandboxes({ exitCode: 0, stdout: "", stderr: "" }, order);

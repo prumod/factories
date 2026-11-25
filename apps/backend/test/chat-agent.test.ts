@@ -27,8 +27,8 @@ import { viewsOfRun } from "../src/run-threads.js";
 import type { RunViews } from "../src/run-views.js";
 import { load, loadAll } from "../src/config.js";
 import { PgDb, type Db } from "../src/db.js";
-import { edit, tmpPath, DEFINITIONS } from "./helpers.js";
-import { copyEngineDefinition } from "./engine-definition.js";
+import { edit, tmpPath } from "./helpers.js";
+import { ENGINE_DEF, copyEngineDefinition } from "./engine-definition.js";
 
 type Options = Record<string, any>;
 type Message = Record<string, any>;
@@ -426,8 +426,8 @@ describe("a pending approval", () => {
 describe("the chat's own text, which belongs to no one factory", () => {
   /** Two factories, each with its own redaction policy, and each policy redacts only its own secret. */
   const factories = [
-    { name: "alpha", redactor: { text: (s: string) => s.replaceAll("alpha-secret-1", "[ALPHA]") }, definition: { agentForRole: () => null } },
-    { name: "beta", redactor: { text: (s: string) => s.replaceAll("beta-secret-2", "[BETA]") }, definition: { agentForRole: () => null } },
+    { name: "alpha", redactor: { text: (s: string) => s.replaceAll("alpha-secret-1", "[ALPHA]") }, definition: { workerForRole: () => null } },
+    { name: "beta", redactor: { text: (s: string) => s.replaceAll("beta-secret-2", "[BETA]") }, definition: { workerForRole: () => null } },
   ];
   const BOTH = "alpha-secret-1 and beta-secret-2";
 
@@ -449,7 +449,7 @@ describe("the chat's own text, which belongs to no one factory", () => {
   test("every factory's policy redacts the chat's history and its paused approvals", async () => {
     const { db, bindings } = chatDb();
     const env: NodeJS.ProcessEnv = { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-test-token" };
-    const chat = chatServices(loadAll(DEFINITIONS), { factories, dataDir: tmpPath() }, db, env);
+    const chat = chatServices(loadAll(ENGINE_DEF), { factories, dataDir: tmpPath() }, db, env);
     if ("missing" in chat) throw new Error(`chat off: missing ${chat.missing.join(", ")}`);
 
     await chat.history.append("t-both", {

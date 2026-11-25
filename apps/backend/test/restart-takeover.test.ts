@@ -1,5 +1,5 @@
 /**
- * One run through the whole pipeline, TRIAGE -> PLAN -> IMPLEMENT -> VERIFY -> OPEN_PR.
+ * One run through the whole blueprint, triage -> plan -> implement -> verify, and the core's OPEN_PR phase.
  *
  * The factory's own parts are real: the engine, the step handlers, the redaction, Postgres
  * and a git remote on disk. Only the outside services are fakes: GitHub,
@@ -40,12 +40,13 @@ const TRIAGE = {
   summary: "clear",
   deliverable: `A subtract function; the key used in the check is ${GH_TOKEN}`,
   verification: "unit test",
+  route: "plan",
 };
-const PLAN = { skill: "plan", summary: "Add subtract", steps: ["write it", "test it"], files: ["src/sub.js"], tests: ["test/index.test.js"], risk: "low" };
+const PLAN = { skill: "plan", summary: "Add subtract", steps: ["write it", "test it"], files: ["src/sub.js"], tests: ["test/index.test.js"], risk: "low", route: "implement" };
 
 function implementOk(call: AgentCall): Dict {
   writeFileSync(join(call.root, "workspace/repo/src/sub.js"), "module.exports = (a, b) => a - b;\n");
-  return { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "" };
+  return { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "", route: "verify" };
 }
 
 function verifyOk(call: AgentCall): Dict {
@@ -60,6 +61,7 @@ function verifyOk(call: AgentCall): Dict {
     summary: "looks right",
     checks: [{ name: "unit tests", result: "pass", detail: "1 passed" }],
     evidence: [{ kind: "log", path: ".factory/evidence/notes.txt" }],
+    route: "done",
   };
 }
 

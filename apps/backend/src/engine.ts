@@ -68,11 +68,19 @@ export function isRewindable(cfg: Pick<Config, "blueprint">, state: string): boo
  */
 export type RunPhase = "queued" | "active" | "waiting" | "done";
 
+const STAGE_ID = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
+
+/** Whether a state could be a blueprint stage or a core phase: for a reader that has no definition to ask (the stage IDs are lowercase; every other state is fixed and uppercase). */
+export function looksLikeStepState(state: string): boolean {
+  return STAGE_ID.test(state) || CORE_PHASES.includes(state);
+}
+
 export function runPhase(run: { state: string; pr: { done?: boolean } | null }): RunPhase {
   if (TERMINAL.includes(run.state) || (run.state === "OPEN_PR" && run.pr?.done)) return "done";
   if (WAIT_STATES.includes(run.state) || run.state === "STOPPED") return "waiting";
   if (run.state === "RECEIVED") return "queued";
-  return "active";
+  // A stage ID (lowercase, never a fixed state) or a core phase is work; a state this engine does not know waits for a person.
+  return looksLikeStepState(run.state) ? "active" : "waiting";
 }
 export const TICK_INTERVAL_MS = 5000;
 /**
@@ -767,7 +775,7 @@ export class Engine<C extends Ctx = Ctx> {
       return;
     }
     const kind = assignStage(this.ctx.cfg, this.stage(next.id)).kind;
-    if (kind === "implement" && run.head_sha !== null) {
+    if (kind === "implement" && run.head_sha) {
       const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, summary: about };
       await this.fixOrEscalate(run, feedback, `${stage.id} sent the change back to ${next.id}: ${about}`, next.id);
       return;

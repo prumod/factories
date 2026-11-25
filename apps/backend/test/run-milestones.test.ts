@@ -11,22 +11,22 @@ const states = (m: RunState[], pr: Run["pr"] = null, effects: Effect[] = []) => 
 
 describe("runMilestones", () => {
   test("state moves keep their recorded order when the clock stepped back", () => {
-    const out = states([move("RECEIVED", "2026-03-04T09:00:00Z"), move("TRIAGE", "2026-03-04T09:10:00Z"), move("PLAN", "2026-03-04T09:05:00Z"), move("IMPLEMENT", "2026-03-04T09:20:00Z")]);
-    expect(out.map((m) => (m.kind === "state" ? `${m.from}>${m.to}` : m.kind))).toEqual(["null>RECEIVED", "RECEIVED>TRIAGE", "TRIAGE>PLAN", "PLAN>IMPLEMENT"]);
+    const out = states([move("RECEIVED", "2026-03-04T09:00:00Z"), move("triage", "2026-03-04T09:10:00Z"), move("plan", "2026-03-04T09:05:00Z"), move("implement", "2026-03-04T09:20:00Z")]);
+    expect(out.map((m) => (m.kind === "state" ? `${m.from}>${m.to}` : m.kind))).toEqual(["null>RECEIVED", "RECEIVED>triage", "triage>plan", "plan>implement"]);
   });
 
   test("a same-state fix attempt stays a separate milestone with its reason", () => {
-    const out = states([move("IMPLEMENT", "2026-03-04T09:01:00Z", "plan ready"), move("IMPLEMENT", "2026-03-04T09:02:00Z", "fix attempt 1: tests failed")]);
+    const out = states([move("implement", "2026-03-04T09:01:00Z", "plan ready"), move("implement", "2026-03-04T09:02:00Z", "fix attempt 1: tests failed")]);
     expect(out).toHaveLength(2);
-    expect(out[1]).toMatchObject({ kind: "state", from: "IMPLEMENT", to: "IMPLEMENT", reason: "fix attempt 1: tests failed" });
+    expect(out[1]).toMatchObject({ kind: "state", from: "implement", to: "implement", reason: "fix attempt 1: tests failed" });
   });
 
   test("the PR opening follows the move into OPEN_PR, even when the clock stepped back", () => {
     const out = states(
-      [move("IMPLEMENT", "2026-03-04T09:10:00Z"), move("OPEN_PR", "2026-03-04T09:05:00Z"), move("DONE", "2026-03-04T09:06:00Z")],
+      [move("implement", "2026-03-04T09:10:00Z"), move("OPEN_PR", "2026-03-04T09:05:00Z"), move("DONE", "2026-03-04T09:06:00Z")],
       { url: "https://github.com/o/r/pull/9", number: 9 },
       [],
     );
-    expect(out.map((m) => (m.kind === "state" ? m.to : m.kind))).toEqual(["IMPLEMENT", "OPEN_PR", "pull_request", "DONE"]);
+    expect(out.map((m) => (m.kind === "state" ? m.to : m.kind))).toEqual(["implement", "OPEN_PR", "pull_request", "DONE"]);
   });
 });
