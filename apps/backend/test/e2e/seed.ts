@@ -6,11 +6,15 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { STATE_AGENT, type AgentProvider } from "../../src/config.js";
+import { RECORD_ROLE } from "../../src/blueprint.js";
+import type { AgentProvider } from "../../src/config.js";
 import { j, PgDb, type AccessRequestRow, type CitedLine, type CodeHostConnection, type ConnectionDraft, type Registration } from "../../src/db.js";
 import type { AttachmentKind, Grade, Phase } from "../../src/schedule.js";
 import type { StakeCheck } from "../../src/stakes.js";
 import { recordPullRequest, recordPush } from "../../src/push-broker.js";
+
+/** The role the engine records for a step of each stage of the engine definition, and for Grading. */
+const STATE_ROLE: Record<string, string> = { triage: RECORD_ROLE.triage, plan: RECORD_ROLE.plan, implement: RECORD_ROLE.implement, verify: RECORD_ROLE.verify, grade: RECORD_ROLE.grade };
 
 export const REPO = "example-org/example-repo";
 export const issueUrl = (n: number) => `https://github.com/${REPO}/issues/${n}`;
@@ -39,7 +43,7 @@ export interface SeedTry {
   /** The step's result (plan, verdict, implement result), as stored. */
   outcome?: Record<string, unknown>;
   error?: string;
-  /** Defaults to the state's agent role (config.ts STATE_AGENT). */
+  /** Defaults to the role the engine records for the state (blueprint.ts RECORD_ROLE). */
   role?: string;
   model?: string;
   /** The Agent provider that ran it; "claude" when unset. */
@@ -318,7 +322,7 @@ export class Seed {
   /** A try of the run's current step (the stay it just entered). */
   private async addTry(id: string, tryNo: number, t: SeedTry): Promise<void> {
     const run = (await this.db.getRun(id))!;
-    const role = t.role ?? STATE_AGENT[run.state]?.[1] ?? null;
+    const role = t.role ?? STATE_ROLE[run.state.toLowerCase()] ?? null;
     const step = (await this.db.createStep(run, role, t.model ?? "e2e-model-small", tryNo, t.provider ?? "claude"))!;
     await this.db.updateStep(step.id, {
       status: t.status,

@@ -7,6 +7,7 @@ import { loadAll } from "../src/config.js";
 import type { Run } from "../src/db.js";
 import { assignmentFor } from "../src/blueprint.js";
 import { doPlan } from "../src/steps.js";
+import type { StageContext } from "../src/templates.js";
 import { DEFINITIONS } from "./helpers.js";
 import { CFG, PLAN_OK, stepFor, world, type Dict } from "./step-harness.js";
 
@@ -58,7 +59,7 @@ describe("PLAN after the operator asked for changes", () => {
 
 // Every definition owns its plan prompt and skill: each must tell the planner what the operator's feedback is.
 describe.each(loadAll(DEFINITIONS).map((cfg) => [cfg.name, cfg] as const))("the plan prompt and skill of %s", (name, cfg) => {
-  const planStage = { id: "plan", kind: "plan", label: "Plan", workerPrompt: "AGENT PROMPT", instructions: "", verification: null, enforced: [], routes: [], skills: [], goalRounds: false } as const;
+  const planStage = { id: "plan", kind: "plan", label: "Plan", workerPrompt: "AGENT PROMPT", instructions: "", verification: null, enforced: [], routes: [], skills: [], goalRounds: false } satisfies StageContext;
   const asPlanned = (plan: unknown) => cfg.emit("stage-prompt", { id: "run-1", plan } as unknown as Run, { stage: planStage });
 
   test("the first plan's prompt is the agent's own: it does not say the operator sent a plan back", () => {

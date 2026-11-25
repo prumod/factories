@@ -17,7 +17,7 @@ import { codepointCompare, defaultDefinitionsDir, findCoreDir, globStar, isDir, 
 import { render } from "./template.js";
 import { loadStakes, type Stake } from "./stakes.js";
 import { coreHandlers } from "./core-templates.js";
-import type { EventData, EventName, Handler, RunEvent } from "./templates.js";
+import type { EventData, RunEvent } from "./templates.js";
 
 /** A folder of a GitHub repo at one commit: where a fetched definition came from. `path` is the folder in the repo, "" for the root. */
 export interface GitHubFolder {

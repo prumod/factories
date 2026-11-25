@@ -384,8 +384,8 @@ describe("waiting", () => {
     ({ ref: "acme/api#1", state: "open", comments: comments.map((c, i) => ({ id: i, author: "a", body: "", from_factory: false, ...c })) }) as Ticket;
 
   /** The step that put the run in its wait: a succeeded step of the stage that asked, or that wrote the plan and chose its route. */
-  const asked = { state: "triage", status: "succeeded", outcome: { decision: "needs_info" } } as Step;
-  const planned = { state: "plan", status: "succeeded", outcome: { route: "implement" } } as Step;
+  const asked = { state: "triage", status: "succeeded", outcome: { decision: "needs_info" } } as unknown as Step;
+  const planned = { state: "plan", status: "succeeded", outcome: { route: "implement" } } as unknown as Step;
 
   function waitingEngine(t: Ticket, steps: Step[] = [asked]) {
     const s = spyEngine({ stepsForRun: async () => steps });

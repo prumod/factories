@@ -22,7 +22,7 @@ export default (on: On) =>
             <h2>Verifier verdict</h2>
             <p>
               <strong>{String(verdict.verdict).toUpperCase()}</strong> on <code>{verdict.commit_sha}</code> by <code>{verdict.model}</code> (coder:{" "}
-              <code>{factory.agentForState("IMPLEMENT").model}</code>). Tamper check: <strong>{verdict.tamper_check}</strong>.
+              <code>{factory.workerForRole("coder")?.model ?? factory.defaultModel}</code>). Tamper check: <strong>{verdict.tamper_check}</strong>.
             </p>
             <p>{verdict.summary}</p>
             <ChecksTable checks={verdict.checks} />
