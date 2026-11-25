@@ -1,0 +1,103 @@
+/**
+ * IntakeAdapter for `schedule` triggers. A firing of a cron is a ticket whose ref names the automation and the firing
+ * minute (`schedule:<automation>:<YYYYMMDDTHHMMZ>`): that ref is the run's idempotency key, so the engine, which starts
+ * one run per ref, starts one run per firing however often it polls and however often it restarts.
+ *
+ * Only the newest firing inside the grace window is due. A firing missed for longer than the window (the factory was
+ * down, or the automation is new) is dropped, not replayed. A scheduled run has no issue: nothing is commented on one,
+ * and its ticket is rebuilt from its ref alone.
+ */
+import type { ScheduleTrigger } from "../config.js";
+import { latestFiring } from "../cron.js";
+import { getLogger } from "../log.js";
+import { positiveIntFromId, type IntakeAdapter, type Ticket } from "./intake.js";
+
+const log = getLogger("schedule");
+
+const PREFIX = "schedule:";
+const REF = /^schedule:([A-Za-z0-9._-]+):(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})Z$/;
+
+/** How late a firing may still start its run, unless the factory sets another window. */
+export const DEFAULT_GRACE_S = 15 * 60;
+
+export function isScheduleRef(ref: string): boolean {
+  return ref.startsWith(PREFIX);
+}
+
+/** The ref of one firing: the automation and the UTC minute. */
+export function scheduleRef(automation: string, firing: Date): string {
+  return `${PREFIX}${automation}:${firing.toISOString().slice(0, 16).replace(/[-:]/g, "")}Z`;
+}
+
+function parseRef(ref: string): { automation: string; firing: Date } {
+  const m = REF.exec(ref);
+  if (!m) throw new Error(`invalid schedule ref ${JSON.stringify(ref)}: expected 'schedule:<automation>:<YYYYMMDDTHHMMZ>'`);
+  return { automation: m[1]!, firing: new Date(`${m[2]}-${m[3]}-${m[4]}T${m[5]}:${m[6]}:00Z`) };
+}
+
+export interface ScheduleIntakeOptions {
+  /** The repository the runs work on. */
+  repo: string;
+  triggers: readonly ScheduleTrigger[];
+  /** The clock (default: the system clock). */
+  now?: () => Date;
+  /** How late a firing may still start its run, in seconds (default: DEFAULT_GRACE_S). */
+  graceS?: number;
+}
+
+export class ScheduleIntake implements IntakeAdapter {
+  readonly #repo: string;
+  readonly #triggers: readonly ScheduleTrigger[];
+  readonly #now: () => Date;
+  readonly #graceS: number;
+
+  constructor(opts: ScheduleIntakeOptions) {
+    this.#repo = opts.repo;
+    this.#triggers = opts.triggers;
+    this.#now = opts.now ?? (() => new Date());
+    this.#graceS = opts.graceS ?? DEFAULT_GRACE_S;
+  }
+
+  #ticket(ref: string): Ticket {
+    const { automation, firing } = parseRef(ref);
+    return {
+      source: "schedule",
+      ref,
+      repo: this.#repo,
+      number: positiveIntFromId(ref),
+      title: `Scheduled run: ${automation} (${firing.toISOString().slice(0, 16)}Z)`,
+      body: `The schedule of the automation ${automation} fired at ${firing.toISOString()}. The automation's instruction says what to do.`,
+      url: `https://github.com/${this.#repo}`,
+      author: "schedule",
+      labels: [],
+      state: "open",
+      created_at: firing.toISOString(),
+      comments: [],
+    };
+  }
+
+  /** One ticket per automation whose cron fired inside the grace window, oldest first. */
+  async poll(): Promise<Array<[automation: string, ticket: Ticket]>> {
+    const out = new Map<string, [string, Ticket]>();
+    for (const t of this.#triggers) {
+      try {
+        const firing = latestFiring(t.cron, t.timezone, this.#now(), this.#graceS);
+        if (firing === null) continue;
+        const ref = scheduleRef(t.name, firing);
+        if (!out.has(ref)) out.set(ref, [t.name, this.#ticket(ref)]);
+      } catch (e) {
+        log.exception(`the schedule trigger of automation ${t.name} cannot be evaluated`, e);
+      }
+    }
+    return [...out.values()].sort((a, b) => Date.parse(a[1].created_at) - Date.parse(b[1].created_at));
+  }
+
+  async get(ref: string): Promise<Ticket> {
+    return this.#ticket(ref);
+  }
+
+  /** A scheduled run has no issue to comment on: the comment is dropped, and the run stays visible on the dashboard. */
+  async comment(ref: string, _key: string, _body: string): Promise<string> {
+    return this.#ticket(ref).url;
+  }
+}

@@ -1,4 +1,15 @@
 /** IntakeAdapter interface and the marker the factory puts in its own comments. */
+import { createHash } from "node:crypto";
+
+/** A ticket number for a source whose ids are not positive integers: the id itself when it is one, else a stable number derived from it. */
+export function positiveIntFromId(id: string): number {
+  if (/^[1-9][0-9]*$/.test(id)) {
+    const n = Number(id);
+    if (Number.isSafeInteger(n) && n <= 2_147_483_647) return n;
+  }
+  const digest = createHash("sha256").update(id).digest();
+  return (digest.readUInt32BE(0) % 2_147_483_646) + 1;
+}
 
 // Every comment the factory posts carries an invisible marker with an idempotency
 // key, so a restarted run can tell which comments it already posted.
@@ -44,7 +55,7 @@ export function withOperatorComments(fresh: Ticket, known: { comments?: readonly
   return { ...fresh, comments };
 }
 
-/** A ticket validates against schemas/ticket.schema.json. */
+/** A ticket validates against schemas/ticket.schema.json. `source` is where it came from: GitHub, the Board or a schedule. */
 export interface Ticket {
   source: string;
   ref: string;
@@ -57,7 +68,7 @@ export interface Ticket {
   labels: string[];
   state: string;
   created_at: string;
-  /** When the issue was last assigned to the factory in a way that meets the trigger (from poll only). */
+  /** When the event that matched the trigger last happened: the assignment, the labeling or the comment (from poll only). */
   assigned_at?: string;
   comments: TicketComment[];
 }

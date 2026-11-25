@@ -16,8 +16,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { BoardIntake, BoardNotifier, BoardThreadSync, createBoardClient, isBoardRef, type BoardHandle } from "./adapters/board.js";
-import { GitHub, GitHubIntake, type GitHubApi, type Trigger } from "./adapters/github.js";
-import { CompositeIntake, type IntakeAdapter } from "./adapters/intake.js";
+import { automationIntake, type IntakeSource } from "./adapters/automations.js";
+import { GitHub, type GitHubApi } from "./adapters/github.js";
 import { CompositeNotifier, NullNotifier, SlackNotifier, type Notifier } from "./adapters/notify.js";
 import { NullThreadSync } from "./adapters/thread-sync.js";
 import { Ready, serve as serveApi } from "./api.js";
@@ -274,15 +274,12 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     // database, GitHub App, sandboxes and notifier. A registered repository's engine reads GitHub with
     // the token of the connection that holds it (`github`, `tokens`).
     const engineFor = (cfg: Config, github: GitHubApi = gh, tokens: TokenSource = githubToken): Engine<StepCtx> => {
-      const triggers: Trigger[] = cfg.issueTriggers().map((t) => [t.name, t.filter.assignees, t.filter.labels]);
-      const ghIntake = new GitHubIntake(github, cfg.targetRepo, triggers);
-      const intake: IntakeAdapter =
+      const boardTriggers = cfg.githubTriggers().filter((t) => t.event === "issue_assigned");
+      const extra: IntakeSource[] =
         boardHandle && boardIntakeChannel
-          ? new CompositeIntake([
-              { matches: isBoardRef, adapter: new BoardIntake({ board: boardHandle, repo: cfg.targetRepo, channel: boardIntakeChannel, triggers: triggers.map(([n, , l]) => [n, l]) }) },
-              { matches: () => true, adapter: ghIntake },
-            ])
-          : ghIntake;
+          ? [{ matches: isBoardRef, adapter: new BoardIntake({ board: boardHandle, repo: cfg.targetRepo, channel: boardIntakeChannel, triggers: boardTriggers.map((t) => [t.name, t.labels]) }) }]
+          : [];
+      const intake = automationIntake(cfg, github, { extra });
       const ctx: EngineCtx<StepCtx> = {
         cfg,
         db,
@@ -300,8 +297,11 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       return new Engine<StepCtx>(ctx);
     };
     const describe = (cfg: Config) => {
-      const automations = cfg.issueTriggers().map((t) => `${t.name} labels [${t.filter.labels.join(", ")}]`);
-      return `factory ${cfg.name} ${cfg.version} for ${cfg.targetRepo} (issue_assigned automations: ${automations.join(", ")})`;
+      const automations = [
+        ...cfg.githubTriggers().map((t) => `${t.name} ${t.event} labels [${t.labels.join(", ")}]`),
+        ...cfg.scheduleTriggers().map((t) => `${t.name} schedule ${t.cron} ${t.timezone}`),
+      ];
+      return `factory ${cfg.name} ${cfg.version} for ${cfg.targetRepo} (automations: ${automations.join(", ")})`;
     };
     // The factories that run, which grows when the registry starts one. The dashboard and its operator actions read these live.
     const live: Config[] = [...cfgs];

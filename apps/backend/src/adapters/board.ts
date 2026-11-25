@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { board, type Board, type MessageView } from "@vercel/board";
 
 import type { Run } from "../db.js";
-import { marker, markerKey, type IntakeAdapter, type Ticket, type TicketComment } from "./intake.js";
+import { marker, markerKey, positiveIntFromId, type IntakeAdapter, type Ticket, type TicketComment } from "./intake.js";
 import type { Notifier } from "./notify.js";
 import type { ThreadReply, ThreadSyncAdapter } from "./thread-sync.js";
 
@@ -43,15 +43,6 @@ export function boardThreadId(ref: string): string {
   const id = ref.slice(BOARD_REF_PREFIX.length);
   if (!id) throw new Error(`empty board thread id in ref: ${ref}`);
   return id;
-}
-
-function positiveIntFromId(id: string): number {
-  if (/^[1-9][0-9]*$/.test(id)) {
-    const n = Number(id);
-    if (Number.isSafeInteger(n) && n <= 2_147_483_647) return n;
-  }
-  const digest = createHash("sha256").update(id).digest();
-  return (digest.readUInt32BE(0) % 2_147_483_646) + 1;
 }
 
 function formatAuthor(by: MessageView["by"]): string {

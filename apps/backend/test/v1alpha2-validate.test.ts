@@ -521,6 +521,29 @@ triggers:
     });
   });
 
+  describe("schedule timezones and issue_labeled filters", () => {
+    test("accepts an IANA timezone and rejects an unknown one", () => {
+      const good = makeValidV1Alpha2();
+      edit(join(good, "automations/nightly/automation.md"), 'cron: "0 2 * * *"', 'cron: "0 2 * * *"\n    timezone: Europe/Lisbon');
+      const ok = validate(good);
+      expect(ok.returncode, ok.stderr).toBe(0);
+
+      const bad = makeValidV1Alpha2();
+      edit(join(bad, "automations/nightly/automation.md"), 'cron: "0 2 * * *"', 'cron: "0 2 * * *"\n    timezone: Mars/Olympus');
+      const r = validate(bad);
+      expect(r.returncode).toBe(1);
+      expect(r.stderr).toContain("INVALID automations/nightly/automation.md: schedule timezone 'Mars/Olympus' is not an IANA timezone name");
+    });
+
+    test("an issue_labeled trigger must name the labels whose addition starts a run", () => {
+      const dir = makeValidV1Alpha2();
+      edit(join(dir, "automations/issue-assigned/automation.md"), "      labels: [urgent]\n", "      assignees: [acme-bot]\n");
+      const r = validate(dir);
+      expect(r.returncode).toBe(1);
+      expect(r.stderr).toContain("INVALID automations/issue-assigned/automation.md: an issue_labeled trigger needs filter.labels");
+    });
+  });
+
   test("no third-party factory product references remain in schemas or layout docs", () => {
     const schemasDir = join(ROOT, "schemas");
     for (const file of readdirSync(schemasDir).filter((f) => f.endsWith(".json"))) {
