@@ -222,6 +222,28 @@ describe("gaps: intake", () => {
     expect(t.comments.map((c) => [c.id, c.author, c.from_factory])).toEqual([[1, "h", false], [2, "", true], [3, "", false]]);
   });
 
+  test("get marks a bot account's comment, so a gate does not take it for a person's reply", async () => {
+    const gh = new FakeGitHub([], {}, {
+      7: [
+        { id: 1, user: { login: "h", type: "User" }, body: "a person", created_at: "t1" },
+        { id: 2, user: { login: "ci-app[bot]", type: "Bot" }, body: "a bot", created_at: "t2" },
+      ],
+    }, [issue(7, ["bug"], [])]);
+    const t = await new GitHubIntake(gh, "acme/api", []).get("acme/api#7");
+    expect(t.comments.map((c) => [c.author, c.from_bot])).toEqual([["h", false], ["ci-app[bot]", true]]);
+  });
+
+  test("get keeps the author association of a comment, so a gate can tell an Owner or a Member from anyone else", async () => {
+    const gh = new FakeGitHub([], {}, {
+      7: [
+        { id: 1, user: { login: "h", type: "User" }, body: "the owner", created_at: "t1", author_association: "OWNER" },
+        { id: 2, user: { login: "g", type: "User" }, body: "a passer-by", created_at: "t2" },
+      ],
+    }, [issue(7, ["bug"], [])]);
+    const t = await new GitHubIntake(gh, "acme/api", []).get("acme/api#7");
+    expect(t.comments.map((c) => [c.author, c.author_association])).toEqual([["h", "OWNER"], ["g", undefined]]);
+  });
+
   test("comment returns the URL of an existing comment with the same key and posts nothing", async () => {
     const gh = new FakeGitHub([], {}, { 7: [{ id: 1, body: `x ${marker("k1")}`, html_url: "https://c/1" }] });
     expect(await new GitHubIntake(gh, "acme/api", []).comment("acme/api#7", "k1", "text")).toBe("https://c/1");

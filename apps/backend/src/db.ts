@@ -246,6 +246,8 @@ export interface RevertPending {
   /** Unique per claim. Names the effect that records the push. */
   token: string;
   sha: string;
+  /** The run's head_sha when the claim was taken: the push goes through only while the remote branch is still here. */
+  expected_head: string;
   branch: string;
   /** The state_seq the claim was taken at; the claim fences moves from that state. */
   state_seq: number;

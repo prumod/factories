@@ -132,7 +132,7 @@ export interface TimelineEvent {
   event?: string;
   label?: { name?: string | null } | null;
   assignee?: { login?: string | null } | null;
-  actor?: { type?: string | null } | null;
+  actor?: { type?: string | null; login?: string | null } | null;
   created_at?: string | null;
 }
 
@@ -146,8 +146,16 @@ export function assignedWithLabel(events: readonly TimelineEvent[], assignees: R
   return lastAssignment(events, assignees, labels) !== null;
 }
 
-/** When the latest assignment that meets the issue_assigned trigger happened (its event's created_at), or null. */
-export function lastAssignment(events: readonly TimelineEvent[], assignees: ReadonlySet<string>, labels: ReadonlySet<string>): string | null {
+/**
+ * When the latest assignment that meets the issue_assigned trigger happened (its event's created_at), or null. `authors`
+ * (when not empty) are the logins that may have made the assignment.
+ */
+export function lastAssignment(
+  events: readonly TimelineEvent[],
+  assignees: ReadonlySet<string>,
+  labels: ReadonlySet<string>,
+  authors: ReadonlySet<string> = new Set(),
+): string | null {
   let last: string | null = null;
   const present = new Set<string>();
   for (const ev of events) {
@@ -158,29 +166,108 @@ export function lastAssignment(events: readonly TimelineEvent[], assignees: Read
     } else if (kind === "unlabeled" && name) {
       present.delete(name);
     } else if (kind === "assigned") {
-      const who = ev.assignee?.login;
-      const byBot = ev.actor?.type === "Bot";
-      if (who != null && assignees.has(who) && !byBot && [...present].some((l) => labels.has(l))) last = ev.created_at ?? "";
+      // Policy: an assignment triggers a run only when the assignee is targeted, a human in `authors`
+      // performed the assignment, and the issue already carried a trigger label at that moment.
+      const assigneeLogin = ev.assignee?.login;
+      const hasTriggerLabel = [...present].some((label) => labels.has(label));
+      if (assigneeLogin != null && assignees.has(assigneeLogin) && byPerson(ev, authors) && hasTriggerLabel) {
+        last = ev.created_at ?? "";
+      }
     }
   }
   return last;
 }
 
-export type Trigger = readonly [name: string, assignees: readonly string[], labels: readonly string[]];
+/** The event was made by a person (not a bot) and, when `authors` is not empty, by one of them. */
+function byPerson(ev: TimelineEvent, authors: ReadonlySet<string>): boolean {
+  return ev.actor?.type !== "Bot" && (authors.size === 0 || authors.has(ev.actor?.login ?? ""));
+}
 
 /**
- * IntakeAdapter for GitHub Issues on one repository. Each trigger is an automation's
- * issue_assigned trigger, (name, assignees, labels), whose filters combine with AND.
- * An issue is handled by the first trigger, in the order given, that it matches.
+ * When the latest labeling that meets the issue_labeled trigger happened (its event's created_at), or null: a label in
+ * `labels` that a person (one of `authors`, when not empty) added and that the issue still carries.
+ */
+export function lastLabeling(events: readonly TimelineEvent[], labels: ReadonlySet<string>, authors: ReadonlySet<string> = new Set()): string | null {
+  const at = new Map<string, string>();
+  for (const ev of events) {
+    const name = ev.label?.name;
+    if (!name || !labels.has(name)) continue;
+    if (ev.event === "labeled" && byPerson(ev, authors)) at.set(name, ev.created_at ?? "");
+    else if (ev.event === "unlabeled") at.delete(name);
+  }
+  return [...at.values()].sort().at(-1) ?? null;
+}
+
+/** An issue_assigned trigger: automation name, assignees, labels and (optionally) the people who may assign. */
+export type Trigger = readonly [name: string, assignees: readonly string[], labels: readonly string[], authors?: readonly string[]];
+
+/** An automation's issue_labeled, issue_comment or pr_comment trigger. Empty labels/assignees restrict nothing; empty authors on comment triggers defaults to OWNER or MEMBER. */
+export interface EventTrigger {
+  name: string;
+  event: "issue_labeled" | "issue_comment" | "pr_comment";
+  assignees: readonly string[];
+  labels: readonly string[];
+  authors: readonly string[];
+}
+
+export interface GitHubIntakeOptions {
+  /** The clock the comment lookback reads (default: the system clock). */
+  now?: () => Date;
+}
+
+/** How far back a comment still starts a run: comments are events, not state, so only recent ones count. */
+const COMMENT_LOOKBACK_MS = 24 * 3_600_000;
+
+interface Filters {
+  name: string;
+  event: "issue_assigned" | EventTrigger["event"];
+  assignees: Set<string>;
+  labels: Set<string>;
+  authors: Set<string>;
+}
+
+function isEventTrigger(t: Trigger | EventTrigger): t is EventTrigger {
+  return !Array.isArray(t);
+}
+
+/** The issue has no assignee filter, or is assigned to one of `assignees`. */
+function assignedTo(issue: any, assignees: ReadonlySet<string>): boolean {
+  return assignees.size === 0 || (issue.assignees ?? []).some((a: any) => assignees.has(a.login));
+}
+
+/** The issue has no label filter, or carries one of `labels`. */
+function carries(issue: any, labels: ReadonlySet<string>): boolean {
+  return labels.size === 0 || (issue.labels ?? []).some((l: any) => labels.has(l.name));
+}
+
+/**
+ * IntakeAdapter for GitHub Issues and pull requests on one repository. Each trigger is an automation's github trigger,
+ * and its filters combine with AND:
+ *
+ * - issue_assigned: an issue assigned to one of `assignees` (by a person, one of `authors` when given) while it carried
+ *   a label in `labels`, and still carrying one.
+ * - issue_labeled: an open issue that carries a label in `labels`, which a person (one of `authors` when given) added;
+ *   it is assigned to one of `assignees` when given.
+ * - issue_comment / pr_comment: an open issue / pull request with a comment of the last day from a person other than the
+ *   factory (one of `authors` when given, otherwise an OWNER or MEMBER); it carries a label in `labels` and is assigned to one of `assignees`, when given.
+ *
+ * An issue is handled by the first trigger, in the order given, that it matches. The ticket carries the time of the
+ * event that matched (`assigned_at`), so a later event after a finished run starts a new one.
  */
 export class GitHubIntake implements IntakeAdapter {
-  readonly #triggers: Array<[string, Set<string>, Set<string>]>;
+  private readonly triggers: Filters[];
+  private readonly now: () => Date;
 
-  constructor(readonly gh: GitHubApi, readonly repo: string, triggers: readonly Trigger[]) {
-    this.#triggers = triggers.map(([name, assignees, labels]) => [name, new Set(assignees), new Set(labels)]);
+  constructor(readonly gh: GitHubApi, readonly repo: string, triggers: ReadonlyArray<Trigger | EventTrigger>, options: GitHubIntakeOptions = {}) {
+    this.triggers = triggers.map((t) =>
+      isEventTrigger(t)
+        ? { name: t.name, event: t.event, assignees: new Set(t.assignees), labels: new Set(t.labels), authors: new Set(t.authors) }
+        : { name: t[0], event: "issue_assigned", assignees: new Set(t[1]), labels: new Set(t[2]), authors: new Set(t[3] ?? []) },
+    );
+    this.now = options.now ?? (() => new Date());
   }
 
-  #ticket(issue: any, comments: any[]): Ticket {
+  private ticket(issue: any, comments: any[]): Ticket {
     return {
       source: "github",
       ref: `${this.repo}#${issue.number}`,
@@ -199,56 +286,104 @@ export class GitHubIntake implements IntakeAdapter {
         body: c.body || "",
         created_at: c.created_at,
         from_factory: markerKey(c.body || "") !== null,
+        from_bot: c.user?.type === "Bot",
+        ...(c.author_association ? { author_association: String(c.author_association) } : {}),
       })),
     };
   }
 
-  #comments(number: number): Promise<any[]> {
+  private comments(number: number): Promise<any[]> {
     return this.gh.paged(`/repos/${this.repo}/issues/${number}/comments`);
   }
 
   /**
-   * (automation, ticket) for each open issue, oldest first, that a login in a trigger's
-   * `assignees` was assigned to while the issue already carried a label in that trigger's
-   * `labels`, and that still carries one of them.
+   * (automation, ticket) for each open issue or pull request, oldest first, that a trigger matches (see the class).
+   * An event-based trigger reads the issue's timeline or the repository's recent comments on every poll.
    */
   async poll(): Promise<Array<[string, Ticket]>> {
-    const out = new Map<number, [string, Ticket]>();
-    for (const [name, assignees, labels] of this.#triggers) {
-      const found = new Map<number, any>();
-      for (const login of [...assignees].sort()) {
-        const issues = await this.gh.paged(`/repos/${this.repo}/issues`, {
-          state: "open",
-          assignee: login,
-          sort: "created",
-          direction: "asc",
-        });
-        for (const issue of issues) {
-          if ("pull_request" in issue || !(issue.labels ?? []).some((lbl: any) => labels.has(lbl.name))) continue;
-          found.set(issue.number, issue);
-        }
-      }
-      for (const number of [...found.keys()].sort((a, b) => a - b)) {
-        if (out.has(number)) continue;
-        // Read the timeline on every poll: a reassignment after a finished run starts a new one.
-        const events = await this.gh.paged(`/repos/${this.repo}/issues/${number}/events`);
-        const assignedAt = lastAssignment(events, assignees, labels);
-        if (assignedAt === null) continue;
-        out.set(number, [name, { ...this.#ticket(found.get(number), []), assigned_at: assignedAt }]);
+    const matched = new Map<number, [string, Ticket]>();
+    for (const trigger of this.triggers) {
+      if (trigger.event === "issue_assigned") await this.assigned(trigger, matched);
+      else if (trigger.event === "issue_labeled") await this.labeled(trigger, matched);
+      else await this.commented(trigger, matched);
+    }
+    return [...matched.keys()].sort((a, b) => a - b).map((n) => matched.get(n)!);
+  }
+
+  private async assigned(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
+    const found = new Map<number, any>();
+    for (const login of [...t.assignees].sort()) {
+      const issues = await this.gh.paged(`/repos/${this.repo}/issues`, {
+        state: "open",
+        assignee: login,
+        sort: "created",
+        direction: "asc",
+      });
+      for (const issue of issues) {
+        if ("pull_request" in issue || !carries(issue, t.labels)) continue;
+        found.set(issue.number, issue);
       }
     }
-    return [...out.keys()].sort((a, b) => a - b).map((n) => out.get(n)!);
+    for (const number of [...found.keys()].sort((a, b) => a - b)) {
+      if (matched.has(number)) continue;
+      // Read the timeline on every poll: a reassignment after a finished run starts a new one.
+      const events = await this.gh.paged(`/repos/${this.repo}/issues/${number}/events`);
+      const assignedAt = lastAssignment(events, t.assignees, t.labels, t.authors);
+      if (assignedAt === null) continue;
+      matched.set(number, [t.name, { ...this.ticket(found.get(number), []), assigned_at: assignedAt }]);
+    }
+  }
+
+  private async labeled(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
+    const found = new Map<number, any>();
+    for (const label of [...t.labels].sort()) {
+      const issues = await this.gh.paged(`/repos/${this.repo}/issues`, { state: "open", labels: label, sort: "created", direction: "asc" });
+      for (const issue of issues) {
+        if ("pull_request" in issue || !assignedTo(issue, t.assignees)) continue;
+        found.set(issue.number, issue);
+      }
+    }
+    for (const number of [...found.keys()].sort((a, b) => a - b)) {
+      if (matched.has(number)) continue;
+      // Read the timeline on every poll: a label added again after a finished run starts a new one.
+      const events = await this.gh.paged(`/repos/${this.repo}/issues/${number}/events`);
+      const labeledAt = lastLabeling(events, t.labels, t.authors);
+      if (labeledAt === null) continue;
+      matched.set(number, [t.name, { ...this.ticket(found.get(number), []), assigned_at: labeledAt }]);
+    }
+  }
+
+  private async commented(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
+    const since = new Date(this.now().getTime() - COMMENT_LOOKBACK_MS).toISOString();
+    const newest = new Map<number, string>();
+    for (const c of await this.gh.paged(`/repos/${this.repo}/issues/comments`, { sort: "created", direction: "asc", since })) {
+      if (markerKey(c.body || "") !== null || c.created_at < since || c.user?.type === "Bot") continue;
+      if (t.authors.size > 0) {
+        if (!t.authors.has(c.user?.login ?? "")) continue;
+      } else if (c.author_association !== "OWNER" && c.author_association !== "MEMBER") {
+        continue;
+      }
+      const number = Number(/\/issues\/(\d+)$/.exec(c.issue_url ?? "")?.[1]);
+      if (Number.isInteger(number) && number > 0 && c.created_at > (newest.get(number) ?? "")) newest.set(number, c.created_at);
+    }
+    for (const number of [...newest.keys()].sort((a, b) => a - b)) {
+      if (matched.has(number)) continue;
+      const issue = await this.gh.json("GET", `/repos/${this.repo}/issues/${number}`);
+      if (issue.state !== "open" || "pull_request" in issue !== (t.event === "pr_comment")) continue;
+      if (!carries(issue, t.labels) || !assignedTo(issue, t.assignees)) continue;
+      matched.set(number, [t.name, { ...this.ticket(issue, []), assigned_at: newest.get(number)! }]);
+    }
   }
 
   async get(ref: string): Promise<Ticket> {
     const [repo, number] = splitRef(ref);
     const issue = await this.gh.json("GET", `/repos/${repo}/issues/${number}`);
-    return this.#ticket(issue, await this.#comments(number));
+    return this.ticket(issue, await this.comments(number));
   }
 
   async comment(ref: string, key: string, body: string): Promise<string> {
     const [repo, number] = splitRef(ref);
-    for (const c of await this.#comments(number)) {
+    for (const c of await this.comments(number)) {
       if (markerKey(c.body || "") === key) return c.html_url;
     }
     const c = await this.gh.json("POST", `/repos/${repo}/issues/${number}/comments`, { json: { body: `${body}\n\n${marker(key)}` } });
