@@ -1,5 +1,5 @@
 /** IMPLEMENT and the push broker (doImplement in src/steps.ts). The world they run in is in step-harness.ts. */
-import { writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
@@ -73,6 +73,22 @@ describe("IMPLEMENT and the push broker", () => {
     const w = await world("implement");
     w.sb.before.push((_id, cmd) => (cmd.startsWith("cd /workspace/repo && git add -A") ? { exitCode: 1, stdout: "", stderr: "fatal: no" } : undefined));
     await expect(doImplement(w.ctx, w.run, stepFor(w))).rejects.toThrow("could not commit the agent's changes: fatal: no");
+  });
+
+  test("repo pre-commit hooks installed in the sandbox do not block committing the agent's changes", async () => {
+    const w = await world("implement", { plan: PLAN_OK });
+    w.results.implement = (c) =>
+      implementResult(c, (repo) => {
+        const hooks = join(repo, ".git/hooks");
+        mkdirSync(hooks, { recursive: true });
+        const hook = join(hooks, "pre-commit");
+        writeFileSync(hook, "#!/bin/sh\necho \"env: 'node': No such file or directory\" >&2\nexit 127\n");
+        chmodSync(hook, 0o755);
+        writeFileSync(join(repo, "src/sub.js"), "module.exports = (a, b) => a - b;\n");
+      });
+    const out = await doImplement(w.ctx, w.run, stepFor(w));
+    expect(out.ok).toBe(true);
+    expect(remoteSha(w.remote, `refs/heads/${w.branch}`)).toBe(out.head_sha);
   });
 
   test("ensure_current: a run that moved on while the agent worked drops the step's push", async () => {
