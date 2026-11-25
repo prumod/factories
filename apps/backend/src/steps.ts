@@ -120,7 +120,9 @@ export const doTriage = (ctx: StepCtx, run: Run, step: Step): Promise<Dict> => d
 
 export const doPlan = (ctx: StepCtx, run: Run, step: Step): Promise<Dict> => doRead(ctx, run, step, async (r) => ({ "deliverable.json": await deliverable(ctx, r) }));
 
-export const doStage = (ctx: StepCtx, run: Run, step: Step): Promise<Dict> => doRead(ctx, run, step, async (r) => ({ "deliverable.json": await deliverable(ctx, r), "plan.json": r.plan || {} }));
+/** A plain stage reads the run's feedback too: a gate's Worker gets the person's reply there (engine.ts resumeGate). */
+export const doStage = (ctx: StepCtx, run: Run, step: Step): Promise<Dict> =>
+  doRead(ctx, run, step, async (r) => ({ "deliverable.json": await deliverable(ctx, r), "plan.json": r.plan || {}, ...(r.feedback ? { "feedback.json": r.feedback } : {}) }));
 
 async function freshBase(ws: Workspace): Promise<string> {
   await ws.sync();

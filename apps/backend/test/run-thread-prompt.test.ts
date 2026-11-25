@@ -7,7 +7,7 @@ import { runThreads } from "../src/run-threads.js";
 const at = (iso: string) => new Date(iso);
 const SECRET = "tok-secret";
 
-function setup(run: Partial<Run>, states: RunState[], steps: Partial<Step>[] = []) {
+function setup(run: Partial<Run>, states: RunState[], steps: Partial<Step>[] = [], definition: Record<string, unknown> = {}) {
   const full = {
     id: "r1",
     factory: "f",
@@ -34,7 +34,7 @@ function setup(run: Partial<Run>, states: RunState[], steps: Partial<Step>[] = [
     effectsForRun: async () => [],
     stepsForRun: async () => steps as Step[],
   };
-  const settings = { factories: [{ name: "f", redactor: { text: (s: string) => s.replaceAll(SECRET, "[REDACTED]") }, definition: { agentForRole: () => undefined } }] };
+  const settings = { factories: [{ name: "f", redactor: { text: (s: string) => s.replaceAll(SECRET, "[REDACTED]") }, definition: { agentForRole: () => undefined, ...definition } }] };
   return runThreads(settings as never, db as never);
 }
 
@@ -94,3 +94,54 @@ describe("the prompt of a Run Thread", () => {
     expect((await threads.read("f", "t1"))?.prompt).toBeNull();
   });
 });
+
+describe("the prompt of a Run Thread at a blueprint gate", () => {
+  const gateDefinition = {
+    blueprint: {
+      entry: "plan",
+      order: ["plan", "approve-plan"],
+      stages: new Map([
+        ["plan", { id: "plan", leafId: "plan", label: "plan", parent: null, kind: "work", skills: [], goalRounds: false, routes: [{ to: "approve-plan", when: "ready" }] }],
+        [
+          "approve-plan",
+          {
+            id: "approve-plan",
+            leafId: "approve-plan",
+            label: "Plan approval",
+            parent: null,
+            kind: "gate",
+            skills: [],
+            goalRounds: false,
+            routes: [
+              { to: "implement", when: "the operator approves the plan", label: "Approve" },
+              { to: "plan", when: "the operator requests changes" },
+            ],
+          },
+        ],
+      ]),
+    },
+    stages: new Map([["approve-plan", { id: "approve-plan", body: `Approve the plan. Key ${SECRET}?`, skills: [] }]]),
+  };
+  const enteredGate = [move("plan", "2026-03-04T09:01:00Z"), move("gate:approve-plan", "2026-03-04T09:02:00Z", "the plan needs a person")];
+
+  test("a run waiting at a gate shows the gate's instructions, redacted, and its routes with their button labels", async () => {
+    const threads = setup({ state: "gate:approve-plan", state_seq: 4 }, enteredGate, [], gateDefinition);
+    expect((await threads.read("f", "t1"))?.prompt).toEqual({
+      kind: "gate",
+      stage: "approve-plan",
+      label: "Plan approval",
+      text: "Approve the plan. Key [REDACTED]?",
+      routes: [
+        { to: "implement", when: "the operator approves the plan", label: "Approve" },
+        { to: "plan", when: "the operator requests changes", label: null },
+      ],
+    });
+  });
+
+  test("a gate with no instructions of its own shows the redacted reason the run entered it", async () => {
+    const bare = { ...gateDefinition, stages: new Map() };
+    const threads = setup({ state: "gate:approve-plan", state_seq: 4 }, [move("plan", "2026-03-04T09:01:00Z"), move("gate:approve-plan", "2026-03-04T09:02:00Z", `ready, see ${SECRET}`)], [], bare);
+    expect((await threads.read("f", "t1"))?.prompt).toMatchObject({ kind: "gate", text: "ready, see [REDACTED]" });
+  });
+});
+

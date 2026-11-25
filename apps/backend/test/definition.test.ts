@@ -305,7 +305,7 @@ describe("templates", () => {
   test("the event table lists every text the factory needs: its comments, the PR body, the stage, goal-round and grading prompts and the chat prompt", () => {
     expect([...EVENTS].sort()).toEqual(
       [
-        "deliverable", "escalated", "needs-info", "operator-answer", "operator-retry", "plan-approval", "pr-body", "pr-opened", "rejected",
+        "deliverable", "escalated", "gate", "needs-info", "operator-answer", "operator-retry", "plan-approval", "pr-body", "pr-opened", "rejected",
         "stage-prompt", "goal-round-prompt", "grading-prompt", "chat-prompt", "run-thread-prompt",
       ].sort(),
     );

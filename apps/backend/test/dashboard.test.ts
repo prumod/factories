@@ -136,7 +136,7 @@ beforeEach(async () => {
     if (stepRefusal) throw stepRefusal;
     return { run: stored.run! };
   };
-  server = await serveDashboard(settings, { db, actions: { answerRun: refuse, approveRun: async () => ({ run: stored.run! }), requestChangesRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: refuse, rewindRun: stepAction("rewind"), rerunRun: stepAction("rerun") } }, port, "127.0.0.1");
+  server = await serveDashboard(settings, { db, actions: { answerRun: refuse, approveRun: async () => ({ run: stored.run! }), requestChangesRun: refuse, routeRun: refuse, replyRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: refuse, rewindRun: stepAction("rewind"), rerunRun: stepAction("rerun") } }, port, "127.0.0.1");
   stderr = [];
   const write = process.stderr.write.bind(process.stderr);
   vi.spyOn(process.stderr, "write").mockImplementation((chunk: any, ...rest: any[]) => {

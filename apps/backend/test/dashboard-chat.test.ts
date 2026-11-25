@@ -158,6 +158,8 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
     answerRun: (id, answer) => reply("answer", id, answer),
     approveRun: (id, stateSeq) => reply("approve", id, stateSeq),
     requestChangesRun: (id, stateSeq, feedback) => reply("request-changes", id, stateSeq, feedback),
+    routeRun: (id, stateSeq, route) => reply("route", id, stateSeq, route),
+    replyRun: (id, stateSeq, text) => reply("reply", id, stateSeq, text),
     retryRun: (id, note) => reply("retry", id, note),
     stopRun: (id, stateSeq) => reply("stop", id, stateSeq),
     continueRun: (id, stateSeq) => reply("continue", id, stateSeq),

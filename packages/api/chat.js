@@ -29,11 +29,14 @@ export const ACTION_STATES = {
 /** The request header that names the factory a Run Thread is used through (chat-routes.ts). */
 export const RUN_THREAD_FACTORY_HEADER = "X-Run-Thread-Factory";
 
-/** The states in which a run waits at a gate: a Run Thread's messages do not go to the Foreman there. */
+/** The fixed states in which a run waits at a gate: a Run Thread's messages do not go to the Foreman there. */
 export const RUN_THREAD_GATES = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
 
-/** Whether a run state is one of RUN_THREAD_GATES. */
-export const isRunThreadGate = (state) => RUN_THREAD_GATES.includes(state);
+/** The prefix of a blueprint gate's wait state: `gate:` and the gate's Stage ID (apps/backend/src/blueprint.ts gateWaitOf). */
+export const GATE_WAIT_PREFIX = "gate:";
+
+/** Whether a run state is a gate's wait: one of RUN_THREAD_GATES, or a blueprint gate's `gate:<stage>`. */
+export const isRunThreadGate = (state) => RUN_THREAD_GATES.includes(state) || state.startsWith(GATE_WAIT_PREFIX);
 
 /**
  * The action tools, which the browser declares and runs after the operator approves: each one's

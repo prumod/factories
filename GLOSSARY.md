@@ -106,6 +106,9 @@ _Avoid_: Undo, go back
 An Owner or Member action on a run that has reached a step state that stops any active sandbox, marks running or pending steps as interrupted, and transitions the run directly to that step, which runs again. Run history and Transcripts are kept. It makes no Code host issue or pull request mutations.
 _Avoid_: Retry (for a step the run already left), restart (Restart is Cancel-and-Restart, not this)
 
+**Gate**:
+A blueprint Stage of `kind: gate` where a run waits for a person's route choice or reply. The run is in the state `gate:<stage ID>` until then.
+
 **Revert**:
 An explicit, opt-in toggle (off by default) on Rewind and Rerun that resets the run's `factory/` branch to the target step's baseline commit (or the run's initial base branch commit for steps reached before any commit was pushed) and force-pushes it through the push broker, enforcing the `factory/` branch prefix and protected-path policy even when a pull request is already open. When toggled off or when the run has no branch, the remote branch is left untouched. It makes no Code host issue or pull request mutations.
 _Avoid_: Reset (alone), force-push (for the dashboard toggle), rollback

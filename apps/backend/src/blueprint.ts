@@ -3,10 +3,49 @@
  * Worker, Runner, Skills and settings of a stage. Every lookup fails closed: a stage, Worker, Runner or Skill the definition does
  * not declare throws, and a value that matches no declared route chooses nothing.
  */
-import type { AgentProvider, Blueprint, BlueprintRoute, Config, FlatStage, Worker } from "./config.js";
+import { GATE_WAIT_PREFIX } from "@factory/api/chat";
+
+import type { AgentProvider, Blueprint, BlueprintRoute, Config, FlatStage, StagePrompt, Worker } from "./config.js";
 
 /** The outcomes a route may end a run with, besides a stage (validated on load: validate.ts). */
 export const TERMINAL_OUTCOMES: readonly string[] = ["done", "escalated", "rejected"];
+
+/** The wait a run is in while it waits at the gate Stage `id` for a person's route choice or reply. */
+export function gateWaitOf(id: string): string {
+  return `${GATE_WAIT_PREFIX}${id}`;
+}
+
+/** The gate Stage a wait state belongs to; null for any state that is no gate's wait. */
+export function gateOfWait(state: string): string | null {
+  return state.startsWith(GATE_WAIT_PREFIX) ? state.slice(GATE_WAIT_PREFIX.length) : null;
+}
+
+/** The state a route into a Stage enters: the gate's wait for a gate, the Stage's own ID otherwise. */
+export function stateOfTarget(bp: Blueprint, id: string): string {
+  return bp.stages.get(id)?.kind === "gate" ? gateWaitOf(id) : id;
+}
+
+/** The wait states of the blueprint's gates, one per gate Stage. */
+export function gateWaitStates(bp: Blueprint | null): string[] {
+  return [...(bp?.stages.values() ?? [])].filter((s) => s.kind === "gate").map((s) => gateWaitOf(s.id));
+}
+
+/**
+ * What a Run Thread and the dashboard show of a gate: its label, the instructions its stages/<id>.md (or inline prompt)
+ * give (empty when it gives none), and its routes. Null for a Stage that is no gate.
+ */
+export interface GateView {
+  label: string;
+  instructions: string;
+  routes: BlueprintRoute[];
+}
+
+export function gateView(cfg: { blueprint?: Blueprint | null; stages?: ReadonlyMap<string, StagePrompt> }, id: string): GateView | null {
+  const stage = cfg.blueprint?.stages.get(id);
+  if (!stage || stage.kind !== "gate") return null;
+  const file: StagePrompt | undefined = cfg.stages?.get(id);
+  return { label: stage.label, instructions: file?.body ?? stage.prompt ?? "", routes: stage.routes };
+}
 
 /** Where a route leads: a leaf stage (by dot-path ID) or a terminal outcome. */
 export type Next = { kind: "stage"; id: string } | { kind: "terminal"; outcome: string };
@@ -108,10 +147,12 @@ export function assignStage(cfg: Assignable, stage: FlatStage): StageAssignment 
   const worker = workerName === null ? undefined : cfg.workers.get(workerName);
   if (workerName !== null && worker === undefined) throw new Error(`stage ${stage.id} names worker ${workerName}, which the definition does not have`);
   if (worker?.workerRole === "GRADER") throw new Error(`stage ${stage.id} names worker ${workerName}, a GRADER: Grading is a core phase after verification, not a stage`);
-  return assignment(cfg, stage.id, worker, {
+  const a = assignment(cfg, stage.id, worker, {
     runner: stage.runner ?? file?.runner,
     referenced: [...stage.skills, ...(file?.skills ?? [])],
   });
+  // A gate's result only picks a route from the gate's own routes, whatever role its Worker has: never a triage or a verdict.
+  return stage.kind === "gate" ? { ...a, kind: "stage" } : a;
 }
 
 /** The grading phase's state: a core phase between verification and the PR, never a stage of the blueprint. */

@@ -17,7 +17,7 @@ import type { RunThreadPrompt } from "@factory/api";
 import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
 
 import { operatorComment, withOperatorComments, type Ticket } from "./adapters/intake.js";
-import { assignGrader, assignStage, chosenRoute, GRADE_STATE, nextOf, RECORD_ROLE, selectRoute, stageOf, type Next } from "./blueprint.js";
+import { assignGrader, assignStage, chosenRoute, GRADE_STATE, gateOfWait, gateView, gateWaitOf, gateWaitStates, nextOf, RECORD_ROLE, selectRoute, stageOf, stateOfTarget, type Next } from "./blueprint.js";
 import type { BlueprintRoute, Config, FlatStage } from "./config.js";
 import type { Ctx, EngineCtx, SandboxInfo } from "./ctx.js";
 import { now, type Run, type RunFields, type Step } from "./db.js";
@@ -54,7 +54,7 @@ export function isAgentState(cfg: Pick<Config, "blueprint">, state: string): boo
 
 /** States a run can be stopped from via Stop (OPEN_PR also requires pr.done !== true). */
 export function isStoppable(cfg: Pick<Config, "blueprint">, state: string): boolean {
-  return state === "RECEIVED" || isStepState(cfg, state) || WAIT_STATES.includes(state);
+  return state === "RECEIVED" || isStepState(cfg, state) || WAIT_STATES.includes(state) || gateOfWait(state) !== null;
 }
 
 /** States a run can be rewound or rerun from (OPEN_PR also requires pr.done !== true): every state Stop or Continue acts on. */
@@ -77,7 +77,7 @@ export function looksLikeStepState(state: string): boolean {
 
 export function runPhase(run: { state: string; pr: { done?: boolean } | null }): RunPhase {
   if (TERMINAL.includes(run.state) || (run.state === "OPEN_PR" && run.pr?.done)) return "done";
-  if (WAIT_STATES.includes(run.state) || run.state === "STOPPED") return "waiting";
+  if (WAIT_STATES.includes(run.state) || run.state === "STOPPED" || gateOfWait(run.state) !== null) return "waiting";
   if (run.state === "RECEIVED") return "queued";
   // A stage ID (lowercase, never a fixed state) or a core phase is work; a state this engine does not know waits for a person.
   return looksLikeStepState(run.state) ? "active" : "waiting";
@@ -121,11 +121,6 @@ interface Picked {
   next: Next;
 }
 
-/** Why a run cannot enter a gate stage: gate behavior is #153's, so the interpreter fails closed on it. */
-function gateError(id: string): string {
-  return `stage ${id} is a gate, and gate stages are not supported yet (#153), so the run stops here`;
-}
-
 /** A move was refused because another move came first: the engine acted on a run it had read before. */
 export class RunChangedError extends Error {
   constructor(run: Pick<Run, "id" | "state">) {
@@ -137,6 +132,7 @@ export class RunChangedError extends Error {
 function formatThreadPrompt(prompt: RunThreadPrompt | null): string | null {
   if (!prompt) return null;
   if (prompt.kind === "needs_info") return prompt.questions.map((q) => `- ${q}`).join("\n");
+  if (prompt.kind === "gate") return [prompt.text, ...prompt.routes.map((r) => `- ${r.label ?? r.to}: ${r.when}`)].join("\n\n");
   if (prompt.kind === "plan_approval") {
     return `${prompt.plan.summary}\n\nRisk: ${prompt.plan.risk}${prompt.plan.riskReason ? ` (${prompt.plan.riskReason})` : ""}`;
   }
@@ -172,6 +168,7 @@ export class Engine<C extends Ctx = Ctx> {
       askingStage: (run) => this.askingStage(run),
       approvalTarget: (run) => this.approvalTarget(run),
       revisionStage: (run) => this.revisionStage(run),
+      takeRoute: (run, route) => this.takeRoute(run, route),
     });
   }
 
@@ -330,7 +327,7 @@ export class Engine<C extends Ctx = Ctx> {
             continue;
           }
         }
-        if (WAIT_STATES.includes(run.state)) await this.checkWaiting(run);
+        if (WAIT_STATES.includes(run.state) || gateOfWait(run.state) !== null) await this.checkWaiting(run);
       } catch (e) {
         if (!(e instanceof RunChangedError)) throw e;
         log.info(e.message); // an operator action moved the run meanwhile; the next tick reads it again
@@ -365,6 +362,11 @@ export class Engine<C extends Ctx = Ctx> {
 
   async checkWaiting(run: Run): Promise<void> {
     const t: Ticket = await this.ctx.intake.get(run.issue_ref);
+    const gate = gateOfWait(run.state);
+    if (gate !== null) {
+      await this.checkGate(run, gate, t);
+      return;
+    }
     const since = run.waiting_since ? run.waiting_since.toISOString() : "";
     const human = t.comments.filter((c) => !c.from_factory && c.created_at > since.slice(0, 19));
     if (run.state === "NEEDS_INFO" && human.length > 0) {
@@ -389,6 +391,33 @@ export class Engine<C extends Ctx = Ctx> {
     ) {
       await this.move(run, await this.approvalTarget(run), "plan approved via synced thread", 1);
     }
+  }
+
+  /**
+   * A gate waits for a person's reply: a Code host comment made since the gate opened, or a reply synced to the Board, resumes
+   * it. Comments from before the gate opened are not replies to it.
+   */
+  private async checkGate(run: Run, gate: string, t: Ticket): Promise<void> {
+    const since = run.waiting_since ? run.waiting_since.toISOString().slice(0, 19) : "";
+    const human = t.comments.filter((c) => !c.from_factory && c.created_at > since);
+    if (human.length > 0) {
+      await this.resumeGate(run, gate, human.map((c) => c.body).join("\n\n"), t);
+      return;
+    }
+    if (!this.ctx.threadSync) return;
+    const synced = await this.ctx.threadSync.pollReplies(run);
+    if (synced.length > 0) await this.resumeGate(run, gate, synced.map((r) => r.body).join("\n\n"));
+  }
+
+  /**
+   * The gate's Stage runs again with the person's reply, and its Worker picks the route the reply calls for. The reply is
+   * redacted before the run keeps it; the ticket, when given, carries the Code host's comments with it.
+   */
+  private async resumeGate(run: Run, gate: string, text: string, ticket?: Ticket): Promise<void> {
+    const reply = this.ctx.redactor.text(text);
+    const fields: RunFields = { feedback: { source: "gate", gate, reply } };
+    if (ticket) fields.ticket = withOperatorComments(ticket, run.ticket) as unknown as Dict;
+    await this.move(run, gate, "the reply came in at the gate", null, fields);
   }
 
   /** NEEDS_INFO -> the stage that asked: the ticket now holds the answer (and the operator's earlier comments). */
@@ -475,6 +504,14 @@ export class Engine<C extends Ctx = Ctx> {
     return this.actions.rerunRun(runId, step, stateSeq, revert);
   }
 
+  routeRun(runId: string, stateSeq: number, route: string): Promise<RunActionOutcome> {
+    return this.actions.routeRun(runId, stateSeq, route);
+  }
+
+  replyRun(runId: string, stateSeq: number, reply: string): Promise<RunActionOutcome> {
+    return this.actions.replyRun(runId, stateSeq, reply);
+  }
+
   // ---- transitions ----
 
   /**
@@ -489,7 +526,7 @@ export class Engine<C extends Ctx = Ctx> {
   /** What a committed move leaves behind: its log line, and a Run Thread when the state needs a person. */
   private async announce(run: Run, state: string, reason: string | null): Promise<void> {
     log.info(`run ${run.id}: ${run.state} -> ${state} (${reason})`);
-    if (ATTENTION_STATES.includes(state)) await this.openThread(run.id);
+    if (ATTENTION_STATES.includes(state) || gateOfWait(state) !== null) await this.openThread(run.id);
   }
 
   /**
@@ -500,7 +537,7 @@ export class Engine<C extends Ctx = Ctx> {
    */
   async repairThreads(): Promise<void> {
     try {
-      for (const runId of await this.db.runsWithoutThread(this.ctx.cfg.name, ATTENTION_STATES)) await this.openThread(runId);
+      for (const runId of await this.db.runsWithoutThread(this.ctx.cfg.name, [...ATTENTION_STATES, ...gateWaitStates(this.ctx.cfg.blueprint)])) await this.openThread(runId);
     } catch (e) {
       log.warning(`could not look for runs without a thread: ${errText(e)}`);
     }
@@ -526,7 +563,7 @@ export class Engine<C extends Ctx = Ctx> {
       const run = await this.db.getRun(runId);
       if (!run) return;
       const [states, steps] = await Promise.all([this.db.states(runId), this.db.stepsForRun(runId)]);
-      const prompt = formatThreadPrompt(runPrompt(run, states, steps, (text) => this.ctx.redactor.text(text)));
+      const prompt = formatThreadPrompt(runPrompt(run, states, steps, (text) => this.ctx.redactor.text(text), (id) => gateView(this.ctx.cfg, id)));
       await sync.onStateChange(run, run.state, prompt);
     } catch (e) {
       log.warning(`could not sync thread state for run ${runId}: ${errText(e)}`);
@@ -559,6 +596,13 @@ export class Engine<C extends Ctx = Ctx> {
     if (run.revert_pending) return;
     const state = run.state;
     if (state === "STOPPED") return;
+    const gate = gateOfWait(state);
+    if (gate !== null) {
+      // A person decides at a gate: no step runs, and the run only times out when the gate has a limit of its own.
+      const limit = this.ctx.cfg.gateTimeoutS(gate);
+      if (limit !== null && (await this.runningAgeS(run)) > limit) await this.escalate(run, `gate ${gate} timed out after ${Math.floor(limit / 60)} minutes`);
+      return;
+    }
     const limit = this.ctx.cfg.timeoutS(state);
     if (state !== "RECEIVED" && (await this.runningAgeS(run)) > limit) {
       await this.escalate(run, `${state} timed out after ${Math.floor(limit / 60)} minutes`);
@@ -616,7 +660,7 @@ export class Engine<C extends Ctx = Ctx> {
 
   /**
    * What a new step of the state records: the run-record role, model and Agent provider of the Worker its stage resolves
-   * to. OPEN_PR runs no agent. A gate stage is #153's and fails closed; a state that is no stage throws.
+   * to. OPEN_PR runs no agent. A state that is no stage throws.
    */
   private stepRecord(state: string): { role: string | null; model: string | null; provider: Step["provider"] } {
     if (state === "OPEN_PR") return { role: null, model: null, provider: "claude" };
@@ -624,9 +668,7 @@ export class Engine<C extends Ctx = Ctx> {
       const a = assignGrader(this.ctx.cfg);
       return { role: RECORD_ROLE[a.kind], model: a.model, provider: a.provider };
     }
-    const stage = this.stage(state);
-    if (stage.kind === "gate") throw new Error(gateError(stage.id));
-    const a = assignStage(this.ctx.cfg, stage);
+    const a = assignStage(this.ctx.cfg, this.stage(state));
     return { role: RECORD_ROLE[a.kind], model: a.model, provider: a.provider };
   }
 
@@ -677,7 +719,8 @@ export class Engine<C extends Ctx = Ctx> {
           return this.onVerify(run, stage, out);
         default: {
           const picked = await this.pick(run, stage, out.route);
-          if (picked) await this.go(run, stage, picked, out.summary);
+          // A gate's reply is consumed by the Worker that picks the route: the next Stage does not inherit it.
+          if (picked) await this.go(run, stage, picked, out.summary, stage.kind === "gate" ? { fields: { feedback: null } } : {});
         }
       }
     }
@@ -762,15 +805,13 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /**
-   * The route a Worker chose and where it leads, or null after escalating the run: a route the stage does not declare, a
-   * target that is no stage, and a gate (#153) all fail closed. Nothing has changed yet when this returns.
+   * The route a Worker chose and where it leads, or null after escalating the run: a route the stage does not declare and a
+   * target that is no stage fail closed. Nothing has changed yet when this returns.
    */
   private async pick(run: Run, stage: FlatStage, chosen: unknown): Promise<Picked | null> {
     try {
       const route = selectRoute(stage, chosen);
-      const next = nextOf(this.blueprint, route);
-      if (next.kind === "stage" && this.stage(next.id).kind === "gate") throw new Error(gateError(next.id));
-      return { route, next };
+      return { route, next: nextOf(this.blueprint, route) };
     } catch (e) {
       await this.escalate(run, errText(e));
       return null;
@@ -791,13 +832,38 @@ export class Engine<C extends Ctx = Ctx> {
       else await this.deliver(run, reason);
       return;
     }
-    const kind = assignStage(this.ctx.cfg, this.stage(next.id)).kind;
+    const target = this.stage(next.id);
+    if (target.kind === "gate") {
+      // The run waits there for a person: the gate's own Stage runs only once they answer.
+      await this.move(run, stateOfTarget(this.blueprint, next.id), reason, null, { ...(over.fields ?? {}), waiting_since: now() });
+      await this.postGate(run, next.id, reason);
+      return;
+    }
+    const kind = assignStage(this.ctx.cfg, target).kind;
     if (kind === "implement" && run.head_sha) {
       const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, summary: about };
       await this.fixOrEscalate(run, feedback, `${stage.id} sent the change back to ${next.id}: ${about}`, next.id);
       return;
     }
     await this.move(run, next.id, reason, kind === "implement" ? 1 : null, over.fields ?? {});
+  }
+
+  /** The gate's prompt on the issue: what the person decides, and the routes they may choose. The key is per entry, so a gate entered again is posted again. */
+  private async postGate(run: Run, gate: string, reason: string): Promise<void> {
+    const view = gateView(this.ctx.cfg, gate);
+    if (view === null) return;
+    const text = view.instructions.trim() === "" ? reason : view.instructions;
+    await this.comment(run, `${run.id}:gate:${gate}:${run.state_seq}`, this.ctx.cfg.emit("gate", run, { label: view.label, text, routes: view.routes }));
+  }
+
+  /**
+   * An operator's route choice at the gate the run waits at: the run takes that route as the Worker's choice would be taken,
+   * so a route into a work Stage, into another gate, or to a terminal outcome each go where the blueprint says.
+   */
+  async takeRoute(run: Run, route: BlueprintRoute): Promise<void> {
+    const gate = gateOfWait(run.state);
+    if (gate === null) throw new Error(`run ${run.id} is in ${run.state}, not at a gate`);
+    await this.go(run, this.stage(gate), { route, next: nextOf(this.blueprint, route) }, `the operator chose ${route.to} at the gate`, { about: route.when });
   }
 
   /**

@@ -16,7 +16,7 @@ import { NullNotifier } from "../src/adapters/notify.js";
 import { load, type Config } from "../src/config.js";
 import type { Clock, EngineCtx, StepCtx } from "../src/ctx.js";
 import { PgDb, type Run } from "../src/db.js";
-import { Engine } from "../src/engine.js";
+import { Engine, RunActionError } from "../src/engine.js";
 import { issueBranch } from "../src/gitops.js";
 import { createPushBroker } from "../src/push-broker.js";
 import { Redactor } from "../src/redact.js";
@@ -299,14 +299,271 @@ describe("a run walks the blueprint", () => {
     expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", "OPEN_PR"]);
   });
 
-  dbTest("a gate Stage fails closed: gates arrive with #153, so a route into one escalates and names it", async () => {
-    const { o, db, run } = await play(variant(), (o) => {
-      o.results.plan = () => ({ ...PLAN, route: "approve-plan" });
-    });
-    expect(run.state).toBe("ESCALATED");
-    expect(await lastReason(db, run)).toMatch(/gate.*#153|#153.*gate/);
-    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "ESCALATED"]);
+  dbTest("a route into a gate Stage pauses the run there, and no Worker runs at the gate until a person answers", async () => {
+    const { o, db, run } = await atGate(toGate);
+    expect(run.state).toBe(GATE);
+    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", GATE]);
     expect(o.agentCalls.map((c) => c.skill)).toEqual(["triage", "plan"]);
+    expect(run.waiting_since).not.toBeNull();
+    expect(await db.runThreadOfRun(o.cfg.name, run.id)).not.toBeNull();
+  });
+
+});
+
+// ---- gate Stages (#153): a person resolves the gate ----
+
+/** The wait a run is in at the gate `approve-plan` of the engine definition: `gate:` and the gate's Stage ID. */
+const GATE = "gate:approve-plan";
+
+/** A plan whose Worker routes the run into the gate `approve-plan`. */
+function toGate(o: Outside): void {
+  o.results.plan = () => ({ ...PLAN, route: "approve-plan" });
+}
+
+
+/** A human comment on the issue as GitHub returns it: no factory marker, so it is the person's. */
+function issueComment(id: number, issue: number, body: string, created_at: string, login: string) {
+  return { id, issue, body, created_at, html_url: `https://github.example.test/${issue}#comment-${id}`, user: { login } };
+}
+
+/** The time a comment made now carries: after every wait that started before this test ran. */
+const later = (): string => new Date(Date.now() + 60_000).toISOString();
+
+/** Tick until the run waits at a gate. A run that ends first fails the test. */
+async function untilGate(eng: Engine<StepCtx>, db: PgDb, o: Outside, max = 40): Promise<Run> {
+  const ref = `${o.gh.repo}#${ISSUE}`;
+  for (let i = 0; i < max; i++) {
+    const run = await db.runForIssue(ref);
+    if (run?.state.startsWith("gate:")) return run;
+    if (run && ENDED.includes(run.state)) throw new Error(`the run ended in ${run.state} before it reached a gate`);
+    await cycle(eng);
+  }
+  throw new Error(`the run did not reach a gate; it is in ${(await db.runForIssue(ref))?.state}`);
+}
+
+/** Start a world on `dir`, run it until its first gate and hand back what a test looks at. */
+async function atGate(setup: (o: Outside) => void = () => undefined, dir = variant()) {
+  const o = outside(dir);
+  setup(o);
+  const { db } = await freshDb();
+  const eng = factory(db, o);
+  const run = await untilGate(eng, db, o);
+  return { o, db, eng, run };
+}
+
+describe("a gate Stage waits for a person and resolves by its route buttons or a reply", () => {
+  dbTest("a route button moves the run directly to the route's target Stage, and the gate's Worker does not run", async () => {
+    const { o, db, eng, run } = await atGate(toGate);
+    const after = await eng.routeRun(run.id, run.state_seq, "implement");
+    expect(after.run.state).toBe("implement");
+    const done = await runToEnd(eng, db, o);
+    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "implement", "verify", "OPEN_PR"]);
+    expect(o.agentCalls.map((c) => c.skill)).not.toContain("stage");
+    expect(done.pr).toMatchObject({ done: true });
+  });
+
+  dbTest("a route the gate does not declare is refused, and the run stays at the gate", async () => {
+    const { db, eng, run } = await atGate(toGate);
+    await expect(eng.routeRun(run.id, run.state_seq, "verify")).rejects.toBeInstanceOf(RunActionError);
+    expect((await db.getRun(run.id))!.state).toBe(GATE);
+  });
+
+  dbTest("a route with a stale stateSeq is refused: the gate has moved on since the operator read it", async () => {
+    const { db, eng, run } = await atGate(toGate);
+    await expect(eng.routeRun(run.id, run.state_seq - 1, "implement")).rejects.toMatchObject({ kind: "wrong_state" });
+    expect((await db.getRun(run.id))!.state).toBe(GATE);
+  });
+
+  dbTest("a second resolution of the same gate is refused once the first one moved the run on", async () => {
+    const { db, eng, run } = await atGate(toGate);
+    await eng.routeRun(run.id, run.state_seq, "plan");
+    await expect(eng.routeRun(run.id, run.state_seq, "implement")).rejects.toMatchObject({ kind: "wrong_state" });
+    expect((await db.getRun(run.id))!.state).toBe("plan");
+  });
+
+  dbTest("a free-text reply resumes the gate's Worker with the redacted reply, and the route the Worker picks moves the run on", async () => {
+    const { o, db, eng, run } = await atGate(toGate);
+    // The gate's sandbox is gone once its step ends: the Worker's own inputs are read while it runs.
+    let feedback: Dict = {};
+    o.results.stage = (call) => {
+      feedback = JSON.parse(readFileSync(join(call.root, "workspace/.factory/feedback.json"), "utf-8"));
+      return { skill: "stage", summary: "approved by a person", route: "implement" };
+    };
+    const reply = `go ahead with the plan, the token is ${GH_TOKEN}`;
+    await eng.replyRun(run.id, run.state_seq, reply);
+    const done = await runToEnd(eng, db, o);
+    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "implement", "verify", "OPEN_PR"]);
+    expect(feedback).toMatchObject({ source: "gate", gate: "approve-plan" });
+    expect(feedback.reply).toContain("go ahead with the plan");
+    expect(feedback.reply).not.toContain(GH_TOKEN);
+    expect(JSON.stringify(done.ticket)).not.toContain(GH_TOKEN);
+  });
+
+  dbTest("the step after a gate does not get the gate's reply: the implement step finds no feedback file", async () => {
+    const { o, db, eng, run } = await atGate(toGate);
+    o.results.stage = () => ({ skill: "stage", summary: "approved by a person", route: "implement" });
+    let gateFeedbackAtImplement: boolean | null = null;
+    o.results.implement = (call) => {
+      gateFeedbackAtImplement = existsSync(join(call.root, "workspace/.factory/feedback.json"));
+      return implementOk(call);
+    };
+    await eng.replyRun(run.id, run.state_seq, "go ahead with the plan");
+    const done = await runToEnd(eng, db, o);
+    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "implement", "verify", "OPEN_PR"]);
+    expect(gateFeedbackAtImplement).toBe(false);
+  });
+
+  dbTest("a reply with no text is refused, and the run stays at the gate", async () => {
+    const { db, eng, run } = await atGate(toGate);
+    await expect(eng.replyRun(run.id, run.state_seq, "   ")).rejects.toMatchObject({ kind: "invalid" });
+    expect((await db.getRun(run.id))!.state).toBe(GATE);
+  });
+
+  dbTest("a reply with a stale stateSeq is refused, and nothing is recorded", async () => {
+    const { db, eng, run } = await atGate(toGate);
+    await expect(eng.replyRun(run.id, run.state_seq - 1, "go ahead")).rejects.toMatchObject({ kind: "wrong_state" });
+    expect((await db.getRun(run.id))!.feedback).toBeNull();
+  });
+
+  dbTest("a Worker resumed at a gate that names no declared route escalates instead of guessing", async () => {
+    const { o, db, eng, run } = await atGate(toGate);
+    o.results.stage = () => ({ skill: "stage", summary: "unsure" });
+    await eng.replyRun(run.id, run.state_seq, "hmm");
+    const ended = await runToEnd(eng, db, o);
+    expect(ended.state).toBe("ESCALATED");
+    expect(await lastReason(db, ended)).toMatch(/several routes|route/);
+  });
+
+  dbTest("a Worker resumed at a gate that routes back to plan plans again, and the run returns to the gate with a new waiting time", async () => {
+    const { o, db, eng, run } = await atGate(toGate);
+    const first = run.waiting_since!;
+    o.results.stage = () => ({ skill: "stage", summary: "plan again", route: "plan" });
+    await eng.replyRun(run.id, run.state_seq, "rework the plan");
+    const back = await untilGate(eng, db, o);
+    expect(await history(db, back)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "plan", GATE]);
+    expect(back.waiting_since!.getTime()).toBeGreaterThan(first.getTime());
+  });
+
+  dbTest("a Code host comment resumes the gate with its redacted text; one made before the gate opened does not", async () => {
+    const { o, db, eng, run } = await atGate(toGate);
+    let feedback: Dict = {};
+    o.results.stage = (call) => {
+      feedback = JSON.parse(readFileSync(join(call.root, "workspace/.factory/feedback.json"), "utf-8"));
+      return { skill: "stage", summary: "approved by a comment", route: "implement" };
+    };
+    o.gh.comments.push(issueComment(1, ISSUE, "an old remark", "2000-01-01T00:00:00Z", "alice"));
+    await cycle(eng);
+    expect((await db.getRun(run.id))!.state).toBe(GATE);
+    o.gh.comments.push(issueComment(2, ISSUE, `approved, use ${GH_TOKEN}`, later(), "alice"));
+    await cycle(eng);
+    const done = await runToEnd(eng, db, o);
+    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "implement", "verify", "OPEN_PR"]);
+    expect(feedback.reply).toContain("approved, use");
+    expect(feedback.reply).not.toContain(GH_TOKEN);
+  });
+
+  dbTest("the factory's own gate comment on the issue does not resume the gate, though it is what a person sees", async () => {
+    const { o, db, eng, run } = await atGate(toGate);
+    expect(o.gh.comments.some((c) => c.body.includes("Plan approval"))).toBe(true);
+    await cycle(eng);
+    await cycle(eng);
+    expect((await db.getRun(run.id))!.state).toBe(GATE);
+  });
+
+  dbTest("a gate after verification holds the change until a route to done delivers it", async () => {
+    const dir = variant((f) => {
+      stageOf(f, "verify").routes.push({ to: "approve-plan", when: "a person checks the change" });
+      stageOf(f, "approve-plan").routes.push({ to: "done", when: "the change is accepted", label: "Deliver" });
+    });
+    const { o, db, eng, run } = await atGate(
+      (o) => {
+        o.results.verify = (call) => verdict(call, { route: "approve-plan" });
+      },
+      dir,
+    );
+    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", GATE]);
+    await eng.routeRun(run.id, run.state_seq, "done");
+    const done = await runToEnd(eng, db, o);
+    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", GATE, "OPEN_PR"]);
+    expect(done.pr).toMatchObject({ done: true });
+    expect(o.gh.pulls).toHaveLength(1);
+  });
+
+  dbTest("a route from the gate into a terminal outcome ends the run there, and names its reason on the issue", async () => {
+    const dir = variant((f) => {
+      stageOf(f, "approve-plan").routes.push({ to: "rejected", when: "the plan is out of scope" });
+    });
+    const { o, db, eng, run } = await atGate(toGate, dir);
+    await eng.routeRun(run.id, run.state_seq, "rejected");
+    const ended = (await db.getRun(run.id))!;
+    expect(ended.state).toBe("REJECTED");
+    expect(o.gh.comments.some((c) => c.body.includes("the plan is out of scope"))).toBe(true);
+  });
+
+  dbTest("a gate's route back into implement after a change is a fix attempt, and escalates at max_fix_attempts", async () => {
+    const dir = variant((f) => {
+      f.max_fix_attempts = 0;
+      stageOf(f, "implement").routes.push({ to: "approve-plan", when: "a person checks the change first" });
+    });
+    const { o, db, eng, run } = await atGate(
+      (o) => {
+        o.results.implement = (call) => ({ ...implementOk(call), route: "approve-plan" });
+      },
+      dir,
+    );
+    expect(run.state).toBe(GATE);
+    await eng.routeRun(run.id, run.state_seq, "implement");
+    const ended = await runToEnd(eng, db, o);
+    expect(ended.state).toBe("ESCALATED");
+    expect(await lastReason(db, ended)).toMatch(/after 0 fix attempts/);
+  });
+
+  dbTest("Stop keeps a run waiting at its gate, Continue returns it there, and Cancel ends it", async () => {
+    const { db, eng, run } = await atGate(toGate);
+    await eng.stopRun(run.id);
+    expect((await db.getRun(run.id))!.resume_state).toBe(GATE);
+    await eng.continueRun(run.id);
+    const back = (await db.getRun(run.id))!;
+    expect(back.state).toBe(GATE);
+    expect(back.waiting_since).not.toBeNull();
+    await eng.cancelRun(run.id);
+    expect((await db.getRun(run.id))!.state).toBe("CANCELLED");
+  });
+
+  dbTest("a gate with no configured timeout waits without limit, though every other state's limit has run out", async () => {
+    const { o, db, eng, run } = await atGate(toGate);
+    for (const state of Object.keys(o.cfg.raw.timeouts_minutes)) o.cfg.raw.timeouts_minutes[state] = 0;
+    delete o.cfg.raw.timeouts_minutes["approve-plan"];
+    await cycle(eng);
+    await cycle(eng);
+    expect((await db.getRun(run.id))!.state).toBe(GATE);
+  });
+
+  dbTest("a gate with a configured timeout escalates when its wait runs out", async () => {
+    const { o, db, eng, run } = await atGate(toGate);
+    o.cfg.raw.timeouts_minutes["approve-plan"] = 0;
+    await cycle(eng);
+    const ended = (await db.getRun(run.id))!;
+    expect(ended.state).toBe("ESCALATED");
+    expect(await lastReason(db, ended)).toMatch(/approve-plan.*timed out/);
+  });
+
+  dbTest("rerun to a gate the run reached waits there again, and the Worker does not run", async () => {
+    const { o, db, eng, run } = await atGate(toGate);
+    await eng.routeRun(run.id, run.state_seq, "implement");
+    await eng.stopRun(run.id);
+    await eng.rerunRun(run.id, "approve-plan");
+    const again = (await db.getRun(run.id))!;
+    expect(again.state).toBe(GATE);
+    expect(again.waiting_since).not.toBeNull();
+    expect(o.agentCalls.map((c) => c.skill)).not.toContain("stage");
+  });
+
+  dbTest("rerun to a gate the run never reached is refused", async () => {
+    const { db, eng, run } = await atGate(toGate);
+    await eng.stopRun(run.id);
+    await expect(eng.rerunRun(run.id, "verify")).rejects.toMatchObject({ kind: "invalid" });
+    expect((await db.getRun(run.id))!.state).toBe("STOPPED");
   });
 });
 

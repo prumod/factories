@@ -68,6 +68,7 @@ const MESSAGE_EVENTS: { [N in MessageEvent]: EventData[N][] } = {
     { deliverable: "A CSV button.", verification: { run: "npm test -- csv" } },
   ],
   "needs-info": [{ questions: ["Include hidden columns?", "Is there a row limit?"] }],
+  gate: [{ label: "Plan approval", text: "Approve the plan before any code is written?", routes: [{ to: "implement", when: "the operator approves", label: "Approve" }, { to: "plan", when: "the operator asks for changes" }] }],
   "operator-answer": [{ answer: "Yes, include hidden columns." }],
   "operator-retry": [{ note: "Use the v2 client." }],
   "plan-approval": [{}],

@@ -444,6 +444,15 @@ export class Config {
     return toInt(Object.hasOwn(t, state) ? t[state] : 60) * 60;
   }
 
+  /**
+   * Seconds a run may wait at the gate Stage `gate` for a person, from timeouts_minutes under the Stage's ID. A gate with
+   * no entry has no limit: a person decides when they decide. Unlike a step, a wait is not capped by the default 60 minutes.
+   */
+  gateTimeoutS(gate: string): number | null {
+    const t = req(this.raw, "timeouts_minutes");
+    return Object.hasOwn(t, gate) ? toInt(t[gate]) * 60 : null;
+  }
+
   get sandboxUser(): [number, number] {
     const u = req(this.raw, "sandbox_user");
     return [toInt(u.uid), toInt(u.gid)];

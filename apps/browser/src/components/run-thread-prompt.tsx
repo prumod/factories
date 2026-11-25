@@ -1,7 +1,7 @@
 /** What a run asks of a person in its Run Thread: the questions, the plan to approve, or why it escalated. */
 import type { RunThreadPrompt } from "@factory/api";
 
-const TITLES: Record<RunThreadPrompt["kind"], string> = { needs_info: "Questions for you", plan_approval: "Plan awaiting approval", escalation: "Why the run escalated" };
+const TITLES: Record<RunThreadPrompt["kind"], string> = { needs_info: "Questions for you", plan_approval: "Plan awaiting approval", gate: "Waiting at a gate", escalation: "Why the run escalated" };
 
 function List({ label, items }: { label: string; items: string[] }) {
   if (items.length === 0) return null;
@@ -32,6 +32,12 @@ export function RunThreadPromptCard({ prompt }: { prompt: RunThreadPrompt }) {
           <List label="Steps" items={prompt.plan.steps} />
           <List label="Files" items={prompt.plan.files} />
           <List label="Tests" items={prompt.plan.tests} />
+        </>
+      )}
+      {prompt.kind === "gate" && (
+        <>
+          <p className="mt-2 whitespace-pre-wrap">{prompt.text}</p>
+          <List label="Routes" items={prompt.routes.map((r) => `${r.label ?? r.to}: ${r.when}`)} />
         </>
       )}
       {prompt.kind === "escalation" && <p className="mt-2">{prompt.reason}</p>}

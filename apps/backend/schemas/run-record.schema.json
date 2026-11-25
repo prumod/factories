@@ -80,6 +80,11 @@
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$",
                 "description": "a leaf stage of the blueprint, by its canonical dot-path ID"
+              },
+              {
+                "type": "string",
+                "pattern": "^gate:[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$",
+                "description": "waiting at a blueprint gate Stage for a person's route choice or reply, by the gate's canonical dot-path ID"
               }
             ]
           },
