@@ -9,12 +9,11 @@ on:
         required: false
         default: "main"
 
-concurrency:
-  group: deploy-factory-staging
-  cancel-in-progress: true
-
 jobs:
   build-image:
+    concurrency:
+      group: build-staging-image-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -49,6 +48,9 @@ jobs:
 
   deploy-staging:
     needs: [build-image]
+    concurrency:
+      group: deploy-factory-staging
+      cancel-in-progress: true
     runs-on: [self-hosted, Linux, X64, factory-host]
     timeout-minutes: 20
     steps:

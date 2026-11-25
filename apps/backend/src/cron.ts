@@ -24,29 +24,46 @@ interface ParsedField {
 
 type Parsed = { problems: string[] } | { fields: ParsedField[] };
 
+function parseFieldItem(
+  item: string,
+  field: string,
+  spec: readonly [name: string, lo: number, hi: number],
+  values: Set<number>,
+): string | null {
+  const [name, lo, hi] = spec;
+  const match = /^(\*|\d+(?:-\d+)?)(?:\/(\d+))?$/.exec(item);
+  if (!match) return `${name} '${field}' is not valid cron syntax`;
+
+  const [, range, stepText] = match;
+  const step = stepText === undefined ? 1 : Number(stepText);
+  if (step < 1) return `${name} '${field}' has a step below 1`;
+
+  const [from, to] = range === "*" ? [lo, hi] : (range!.split("-").map(Number) as [number, number | undefined]);
+  const end = to ?? (stepText === undefined ? from : hi);
+  if (range !== "*") {
+    if (from < lo || from > hi || end < lo || end > hi) return `${name} '${field}' is outside ${lo}-${hi}`;
+    if (end < from) return `${name} '${field}' is a range that runs backwards`;
+  }
+
+  for (let value = from; value <= end; value += step) {
+    values.add(name === "day of week" && value === 7 ? 0 : value);
+  }
+  return null;
+}
+
 function parse(expr: string): Parsed {
   const fields = expr.trim().split(/\s+/);
   if (fields.length !== FIELDS.length) return { problems: [`must have 5 fields, found ${fields.length}`] };
   const problems: string[] = [];
-  const parsed = fields.map((field, i): ParsedField => {
-    const [name, lo, hi] = FIELDS[i]!;
+  const parsed = fields.map((field, index): ParsedField => {
+    const spec = FIELDS[index]!;
     const values = new Set<number>();
     for (const item of field.split(",")) {
-      const m = /^(\*|\d+(?:-\d+)?)(?:\/(\d+))?$/.exec(item);
-      if (!m) {
-        problems.push(`${name} '${field}' is not valid cron syntax`);
+      const problem = parseFieldItem(item, field, spec, values);
+      if (problem) {
+        problems.push(problem);
         break;
       }
-      const [, range, stepText] = m;
-      const step = stepText === undefined ? 1 : Number(stepText);
-      if (step < 1) problems.push(`${name} '${field}' has a step below 1`);
-      const [from, to] = range === "*" ? [lo, hi] : (range!.split("-").map(Number) as [number, number | undefined]);
-      const end = to ?? (stepText === undefined ? from : hi);
-      if (range !== "*") {
-        if (from < lo || from > hi || end < lo || end > hi) problems.push(`${name} '${field}' is outside ${lo}-${hi}`);
-        else if (end < from) problems.push(`${name} '${field}' is a range that runs backwards`);
-      }
-      for (let v = from; v <= end && step >= 1; v += step) values.add(name === "day of week" && v === 7 ? 0 : v);
     }
     return { values, star: field.startsWith("*") };
   });

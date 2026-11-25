@@ -204,25 +204,25 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
         const current = await currentRun(run.id);
         const pending = current.revert_pending;
         if (!pending) return false;
-        const ws = workspaceOn(current, pending.branch);
+        const workspace = workspaceOn(current, pending.branch);
         // A failed fetch is transient: the claim stays, and the next call tries again.
-        await ws.sync();
+        await workspace.sync();
         try {
-          await ws.checkTarget(pending.sha);
+          await workspace.checkTarget(pending.sha);
         } catch (err) {
           // The pinned sha is refused or missing after a good fetch: no retry can push it. Drop the claim, so the run can move again.
           if (err instanceof PolicyError || err instanceof GitError) await db.releaseRevert(run.id, pending.token);
           throw err;
         }
         // Read after the sync. The push may have landed before a crash: then only the move is left to make.
-        const remote = await ws.remoteBranchSha();
+        const remote = await workspace.remoteBranchSha();
         if (remote !== pending.sha && remote !== pending.expected_head) {
           // Someone else moved the branch: do not rewrite it. Release the claim before the sandbox stops; the run stays where it was.
           await db.releaseRevert(run.id, pending.token);
           throw new GitError(`${pending.branch} is at ${remote ?? "nothing"} on the remote, not at ${pending.expected_head}: the revert is dropped`);
         }
         await beforePush();
-        if (remote !== pending.sha) await ws.pushRevert(pending.sha, pending.expected_head);
+        if (remote !== pending.sha) await workspace.pushRevert(pending.sha, pending.expected_head);
         return db.finishRevert(run.id, pending.token, revertEffect(run.id, pending.token, pending.branch, pending.sha));
       });
     },

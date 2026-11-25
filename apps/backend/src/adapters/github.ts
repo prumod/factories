@@ -166,8 +166,13 @@ export function lastAssignment(
     } else if (kind === "unlabeled" && name) {
       present.delete(name);
     } else if (kind === "assigned") {
-      const who = ev.assignee?.login;
-      if (who != null && assignees.has(who) && byPerson(ev, authors) && [...present].some((l) => labels.has(l))) last = ev.created_at ?? "";
+      // Policy: an assignment triggers a run only when the assignee is targeted, a human in `authors`
+      // performed the assignment, and the issue already carried a trigger label at that moment.
+      const assigneeLogin = ev.assignee?.login;
+      const hasTriggerLabel = [...present].some((label) => labels.has(label));
+      if (assigneeLogin != null && assignees.has(assigneeLogin) && byPerson(ev, authors) && hasTriggerLabel) {
+        last = ev.created_at ?? "";
+      }
     }
   }
   return last;
@@ -250,19 +255,19 @@ function carries(issue: any, labels: ReadonlySet<string>): boolean {
  * event that matched (`assigned_at`), so a later event after a finished run starts a new one.
  */
 export class GitHubIntake implements IntakeAdapter {
-  readonly #triggers: Filters[];
-  readonly #now: () => Date;
+  private readonly triggers: Filters[];
+  private readonly now: () => Date;
 
   constructor(readonly gh: GitHubApi, readonly repo: string, triggers: ReadonlyArray<Trigger | EventTrigger>, options: GitHubIntakeOptions = {}) {
-    this.#triggers = triggers.map((t) =>
+    this.triggers = triggers.map((t) =>
       isEventTrigger(t)
         ? { name: t.name, event: t.event, assignees: new Set(t.assignees), labels: new Set(t.labels), authors: new Set(t.authors) }
         : { name: t[0], event: "issue_assigned", assignees: new Set(t[1]), labels: new Set(t[2]), authors: new Set(t[3] ?? []) },
     );
-    this.#now = options.now ?? (() => new Date());
+    this.now = options.now ?? (() => new Date());
   }
 
-  #ticket(issue: any, comments: any[]): Ticket {
+  private ticket(issue: any, comments: any[]): Ticket {
     return {
       source: "github",
       ref: `${this.repo}#${issue.number}`,
@@ -287,7 +292,7 @@ export class GitHubIntake implements IntakeAdapter {
     };
   }
 
-  #comments(number: number): Promise<any[]> {
+  private comments(number: number): Promise<any[]> {
     return this.gh.paged(`/repos/${this.repo}/issues/${number}/comments`);
   }
 
@@ -296,16 +301,16 @@ export class GitHubIntake implements IntakeAdapter {
    * An event-based trigger reads the issue's timeline or the repository's recent comments on every poll.
    */
   async poll(): Promise<Array<[string, Ticket]>> {
-    const out = new Map<number, [string, Ticket]>();
-    for (const t of this.#triggers) {
-      if (t.event === "issue_assigned") await this.#assigned(t, out);
-      else if (t.event === "issue_labeled") await this.#labeled(t, out);
-      else await this.#commented(t, out);
+    const matched = new Map<number, [string, Ticket]>();
+    for (const trigger of this.triggers) {
+      if (trigger.event === "issue_assigned") await this.assigned(trigger, matched);
+      else if (trigger.event === "issue_labeled") await this.labeled(trigger, matched);
+      else await this.commented(trigger, matched);
     }
-    return [...out.keys()].sort((a, b) => a - b).map((n) => out.get(n)!);
+    return [...matched.keys()].sort((a, b) => a - b).map((n) => matched.get(n)!);
   }
 
-  async #assigned(t: Filters, out: Map<number, [string, Ticket]>): Promise<void> {
+  private async assigned(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
     const found = new Map<number, any>();
     for (const login of [...t.assignees].sort()) {
       const issues = await this.gh.paged(`/repos/${this.repo}/issues`, {
@@ -320,16 +325,16 @@ export class GitHubIntake implements IntakeAdapter {
       }
     }
     for (const number of [...found.keys()].sort((a, b) => a - b)) {
-      if (out.has(number)) continue;
+      if (matched.has(number)) continue;
       // Read the timeline on every poll: a reassignment after a finished run starts a new one.
       const events = await this.gh.paged(`/repos/${this.repo}/issues/${number}/events`);
       const assignedAt = lastAssignment(events, t.assignees, t.labels, t.authors);
       if (assignedAt === null) continue;
-      out.set(number, [t.name, { ...this.#ticket(found.get(number), []), assigned_at: assignedAt }]);
+      matched.set(number, [t.name, { ...this.ticket(found.get(number), []), assigned_at: assignedAt }]);
     }
   }
 
-  async #labeled(t: Filters, out: Map<number, [string, Ticket]>): Promise<void> {
+  private async labeled(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
     const found = new Map<number, any>();
     for (const label of [...t.labels].sort()) {
       const issues = await this.gh.paged(`/repos/${this.repo}/issues`, { state: "open", labels: label, sort: "created", direction: "asc" });
@@ -339,17 +344,17 @@ export class GitHubIntake implements IntakeAdapter {
       }
     }
     for (const number of [...found.keys()].sort((a, b) => a - b)) {
-      if (out.has(number)) continue;
+      if (matched.has(number)) continue;
       // Read the timeline on every poll: a label added again after a finished run starts a new one.
       const events = await this.gh.paged(`/repos/${this.repo}/issues/${number}/events`);
       const labeledAt = lastLabeling(events, t.labels, t.authors);
       if (labeledAt === null) continue;
-      out.set(number, [t.name, { ...this.#ticket(found.get(number), []), assigned_at: labeledAt }]);
+      matched.set(number, [t.name, { ...this.ticket(found.get(number), []), assigned_at: labeledAt }]);
     }
   }
 
-  async #commented(t: Filters, out: Map<number, [string, Ticket]>): Promise<void> {
-    const since = new Date(this.#now().getTime() - COMMENT_LOOKBACK_MS).toISOString();
+  private async commented(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
+    const since = new Date(this.now().getTime() - COMMENT_LOOKBACK_MS).toISOString();
     const newest = new Map<number, string>();
     for (const c of await this.gh.paged(`/repos/${this.repo}/issues/comments`, { sort: "created", direction: "asc", since })) {
       if (markerKey(c.body || "") !== null || c.created_at < since || c.user?.type === "Bot") continue;
@@ -362,23 +367,23 @@ export class GitHubIntake implements IntakeAdapter {
       if (Number.isInteger(number) && number > 0 && c.created_at > (newest.get(number) ?? "")) newest.set(number, c.created_at);
     }
     for (const number of [...newest.keys()].sort((a, b) => a - b)) {
-      if (out.has(number)) continue;
+      if (matched.has(number)) continue;
       const issue = await this.gh.json("GET", `/repos/${this.repo}/issues/${number}`);
       if (issue.state !== "open" || "pull_request" in issue !== (t.event === "pr_comment")) continue;
       if (!carries(issue, t.labels) || !assignedTo(issue, t.assignees)) continue;
-      out.set(number, [t.name, { ...this.#ticket(issue, []), assigned_at: newest.get(number)! }]);
+      matched.set(number, [t.name, { ...this.ticket(issue, []), assigned_at: newest.get(number)! }]);
     }
   }
 
   async get(ref: string): Promise<Ticket> {
     const [repo, number] = splitRef(ref);
     const issue = await this.gh.json("GET", `/repos/${repo}/issues/${number}`);
-    return this.#ticket(issue, await this.#comments(number));
+    return this.ticket(issue, await this.comments(number));
   }
 
   async comment(ref: string, key: string, body: string): Promise<string> {
     const [repo, number] = splitRef(ref);
-    for (const c of await this.#comments(number)) {
+    for (const c of await this.comments(number)) {
       if (markerKey(c.body || "") === key) return c.html_url;
     }
     const c = await this.gh.json("POST", `/repos/${repo}/issues/${number}/comments`, { json: { body: `${body}\n\n${marker(key)}` } });

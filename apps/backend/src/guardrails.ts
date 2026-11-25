@@ -9,7 +9,7 @@ import { codepointCompare } from "./paths.js";
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/;
 
-/** Python's fnmatch.translate: `*` matches any text, `/` included; `?` one character; `[...]` a set. */
+/** Glob-to-RegExp compiler: `*` matches any text (`/` included), `?` matches one character, `[...]` matches a character class. */
 export function fnmatchRegex(pat: string): RegExp {
   let out = "";
   for (let i = 0; i < pat.length; i++) {
