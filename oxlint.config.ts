@@ -74,6 +74,7 @@ export default defineConfig({
     // Kept off: add-factory-dialog.tsx and run-actions.tsx set state inside effects that sync the URL and kept-card state; moving that to render changes when renders happen.
     'react/set-state-in-effect': 'off',
     'react-hooks/exhaustive-deps': 'off',
+    // Kept off: its findings are non-React functions named use*, such as AgentSandbox.use in steps.ts and the usePostgres test fixture; renaming them changes the sandbox API.
     'react-hooks/rules-of-hooks': 'off',
     '@nkzw/no-instanceof': 'off',
     'quality/no-array-filter-map': 'off',
