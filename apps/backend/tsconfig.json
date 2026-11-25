@@ -28,8 +28,5 @@
     "src/**/*.tsx",
     "test/**/*.ts",
     "test/**/*.tsx"
-  ],
-  "exclude": [
-    "test/legacy-definition"
   ]
 }

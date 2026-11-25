@@ -33,13 +33,13 @@ import type { Config } from "../../src/config.js";
 import { dashboardFromDeployment, serveDashboard } from "../../src/dashboard.js";
 import { PgDb } from "../../src/db.js";
 import { gitHubAppFromDir, type TokenSource } from "../../src/github-app.js";
-import { LEGACY_DEF } from "../definition-paths.js";
 import { runThreadScopes } from "../../src/run-threads.js";
 import { redactAll, runViews } from "../../src/run-views.js";
 import { FakeGitHub, LocalSandboxes, makeRemote } from "../fakes.js";
 import { FACTORY_FOLDER } from "./factory-folder.js";
 import { fakeChatAgent } from "./fake-chat-agent.js";
 import { startGitHubFake } from "./github-fake.js";
+import { ENGINE_DEF } from "../engine-definition.js";
 
 function need(name: string): string {
   const v = process.env[name];
@@ -128,7 +128,7 @@ const dir = (name: string) => {
 
 // The fixture definition: this repo's, renamed.
 const definition = dir("definition");
-cpSync(LEGACY_DEF, definition, { recursive: true });
+cpSync(ENGINE_DEF, definition, { recursive: true });
 const factoryYaml = join(definition, "factory.yaml");
 // The live chat runs on the definition's default model, a real one.
 const named = readFileSync(factoryYaml, "utf-8").replace(/^name: .*$/m, `name: ${FACTORY_NAME}`);
@@ -242,7 +242,7 @@ Object.assign(process.env, env);
 
 // The second factory: this repo's definition for another repository, untouched but for its name.
 const secondDefinition = dir("second-definition");
-cpSync(LEGACY_DEF, secondDefinition, { recursive: true });
+cpSync(ENGINE_DEF, secondDefinition, { recursive: true });
 const secondYaml = join(secondDefinition, "factory.yaml");
 writeFileSync(secondYaml, readFileSync(secondYaml, "utf-8").replace(/^name: .*$/m, `name: ${SECOND_FACTORY_NAME}`).replace(/^(\s+)name: factory-test$/m, "$1name: second-repo").replace(/^(\s+)- owner: .*$/m, "$1- owner: example-org"));
 

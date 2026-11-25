@@ -464,7 +464,7 @@ export class MemDb implements Partial<Db> {
     const run: Run = {
       factory: "factory-test",
       issue_ref: over.ticket.ref,
-      state: "TRIAGE",
+      state: "triage",
       state_seq: 2,
       state_entered_at: t,
       arrival_at: t,

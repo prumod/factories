@@ -5,9 +5,9 @@ import type { Run } from "../src/db.js";
 import { render } from "../src/template.js";
 import type { EventData, EventName } from "../src/templates.js";
 import { golden, runWith } from "./fixtures.js";
-import { LEGACY_DEF } from "./helpers.js";
+import { ENGINE_DEF } from "./engine-definition.js";
 
-const cfg = load(LEGACY_DEF);
+const cfg = load(ENGINE_DEF);
 /** This repo's definition, with the members a test fixes (e.g. `limit`) replaced. */
 const factory = (over: Record<string, unknown> = {}): Config =>
   new Proxy(cfg, { get: (t, k) => (Object.hasOwn(over, k) ? over[k as string] : Reflect.get(t, k, t)) });

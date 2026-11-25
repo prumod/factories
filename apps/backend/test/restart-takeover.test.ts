@@ -22,8 +22,9 @@ import { issueBranch } from "../src/gitops.js";
 import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
 import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, remoteSha, sh, tmp, walkFiles, writeIn, type AgentCall } from "./fakes.js";
-import { LEGACY_DEF, REDACTION } from "./helpers.js";
+import { REDACTION } from "./helpers.js";
 import { GH_TOKEN, OAUTH, usePostgres, type Dict } from "./step-harness.js";
+import { ENGINE_DEF } from "./engine-definition.js";
 
 const { dbTest, freshDb, opened } = usePostgres("restart-takeover.test.ts");
 
@@ -89,7 +90,7 @@ interface Outside {
 }
 
 function outside(): Outside {
-  const cfg = load(LEGACY_DEF);
+  const cfg = load(ENGINE_DEF);
   cfg.raw.test_command = "sh run-tests.sh";
   const { remote } = makeRemote();
   const repo = cfg.targetRepo;
@@ -204,13 +205,13 @@ describe("the whole run", () => {
 
         // ---- the run: the state history and the step rows ----
         expect(run.id).toBe(died.id);
-        expect((await db.states(run.id)).map((s) => s.state)).toEqual(["RECEIVED", "TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "OPEN_PR"]);
+        expect((await db.states(run.id)).map((s) => s.state)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", "OPEN_PR"]);
         const steps = await db.stepsForRun(run.id);
         expect(steps.map((s) => `${s.state}:${s.status}`)).toEqual([
-          "TRIAGE:succeeded",
-          "PLAN:succeeded",
-          "IMPLEMENT:succeeded",
-          "VERIFY:succeeded",
+          "triage:succeeded",
+          "plan:succeeded",
+          "implement:succeeded",
+          "verify:succeeded",
           "OPEN_PR:interrupted",
           "OPEN_PR:succeeded",
         ]);
@@ -245,7 +246,7 @@ describe("the whole run", () => {
         const stored = JSON.stringify([await db.getRun(run.id), steps, await db.states(run.id)]);
         expect(stored).not.toContain(GH_TOKEN);
         expect(stored).not.toContain(OAUTH);
-        const triageTranscript = readFileSync(steps.find((s) => s.state === "TRIAGE")!.transcripts![0]!, "utf-8");
+        const triageTranscript = readFileSync(steps.find((s) => s.state === "triage")!.transcripts![0]!, "utf-8");
         expect(triageTranscript).toContain("[REDACTED]");
         expect(triageTranscript).not.toContain(GH_TOKEN);
         const evidenceBranch = `${branch}-evidence`;

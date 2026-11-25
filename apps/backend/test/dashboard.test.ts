@@ -18,8 +18,9 @@ import { Redactor } from "../src/redact.js";
 import { stakeContentHash, type Stake } from "../src/stakes.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
 import { MemDb } from "./fakes.js";
-import { tmpPath, LEGACY_DEF, REDACTION } from "./helpers.js";
+import { tmpPath, REDACTION } from "./helpers.js";
 import type { HttpFake } from "./httpfake.js";
+import { ENGINE_DEF } from "./engine-definition.js";
 
 const APP = { clientId: "Iv23client", clientSecret: "client-secret-value" };
 const SESSION_SECRET = "session-secret-0123456789abcdef0123456789";
@@ -71,7 +72,7 @@ beforeEach(async () => {
     scheduler: { ...SCHEDULER_DEFAULTS },
     access: new MemDb(),
   };
-  const def = Object.assign(load(LEGACY_DEF), {
+  const def = Object.assign(load(ENGINE_DEF), {
     agentForRole: () => null,
     agentForState: () => { throw new Error("none"); },
     agents: new Map(),
@@ -89,7 +90,7 @@ beforeEach(async () => {
         name: "f",
         redactor: new Redactor(REDACTION),
         definition: def,
-        definitionFiles: snapshotDefinition(load(LEGACY_DEF), (t) => t),
+        definitionFiles: snapshotDefinition(load(ENGINE_DEF), (t) => t),
       },
     ],
     publicUrl: base,
@@ -684,9 +685,9 @@ describe("settings from the deployment", () => {
   }
 
   test("reads the App's OAuth client next to its other settings, and defaults GitHub's URLs", () => {
-    const s = dashboardFromDeployment([load(LEGACY_DEF)], deployment());
+    const s = dashboardFromDeployment([load(ENGINE_DEF)], deployment());
     expect(s).toMatchObject({
-      factories: [{ name: load(LEGACY_DEF).name }],
+      factories: [{ name: load(ENGINE_DEF).name }],
       publicUrl: "https://factory.example.test",
       allowedLogin: "ada",
       clientId: "Iv23x",
@@ -700,7 +701,7 @@ describe("settings from the deployment", () => {
     const dep = deployment();
     delete dep.env.FACTORY_DASHBOARD_LOGIN;
     writeFileSync(join(dep.env.FACTORY_SECRETS_DIR!, "dashboard-session-secret"), "short");
-    const s = dashboardFromDeployment([load(LEGACY_DEF)], dep);
+    const s = dashboardFromDeployment([load(ENGINE_DEF)], dep);
     expect(s).toEqual({ missing: ["FACTORY_DASHBOARD_LOGIN", expect.stringContaining("dashboard-session-secret")] });
     expect(JSON.stringify(s)).not.toContain("s3cret");
   });

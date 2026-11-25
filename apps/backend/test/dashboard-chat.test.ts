@@ -23,8 +23,9 @@ import { RunActionError, type RunActions } from "../src/engine.js";
 import { Redactor } from "../src/redact.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
 import { MemDb } from "./fakes.js";
-import { LEGACY_DEF, REDACTION, tmpPath } from "./helpers.js";
+import { REDACTION, tmpPath } from "./helpers.js";
 import type { HttpFake } from "./httpfake.js";
+import { ENGINE_DEF } from "./engine-definition.js";
 
 const APP = { clientId: "Iv23client", clientSecret: "client-secret-value" };
 const SESSION_SECRET = "session-secret-0123456789abcdef0123456789";
@@ -132,8 +133,8 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
       {
         name: "f",
         redactor: new Redactor(REDACTION),
-        definition: Object.assign(load(LEGACY_DEF), { agentForRole: () => null, agentForState: () => { throw new Error("none") }, agents: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] }),
-        definitionFiles: snapshotDefinition(load(LEGACY_DEF), (t) => t),
+        definition: Object.assign(load(ENGINE_DEF), { agentForRole: () => null, agentForState: () => { throw new Error("none") }, agents: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] }),
+        definitionFiles: snapshotDefinition(load(ENGINE_DEF), (t) => t),
       },
     ],
     publicUrl: base,

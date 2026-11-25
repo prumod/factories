@@ -3,11 +3,19 @@ import { mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
+import { assignmentFor } from "../src/blueprint.js";
 import * as config from "../src/config.js";
 import { issueBranch } from "../src/gitops.js";
+import { registerCoreTemplates } from "../src/core-templates.js";
 import { EVENTS } from "../src/templates.js";
 import { runWith } from "./fixtures.js";
-import { AUTOMATION, DEF, LEGACY_DEF, SHIPPED_DEF, copyDefinition, copyLegacyDefinition, read, tmpPath, validate, write } from "./helpers.js";
+import { AUTOMATION, DEF, SHIPPED_DEF, copyDefinition, read, tmpPath, validate, write } from "./helpers.js";
+import { ENGINE_DEF, copyEngineDefinition } from "./engine-definition.js";
+
+/** The workerRole of the Worker that runs a state. */
+function workerRole(cfg: config.Config, state: string): string {
+  return assignmentFor(cfg, state).workerRole;
+}
 
 /** A copy of this repo's definition rewritten for another organization. */
 function otherOrg(tmp: string): string {
@@ -29,39 +37,33 @@ function otherOrg(tmp: string): string {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("definition", () => {
-  test("test_states_map_to_agents_by_agent_type", () => {
-    const cfg = config.load(LEGACY_DEF);
+  test("test_states_map_to_workers_by_worker_role", () => {
+    const cfg = config.load(ENGINE_DEF);
     const byState: Record<string, string> = {};
-    for (const s of Object.keys(config.STATE_AGENT)) byState[s] = cfg.agentForState(s).agentType;
-    expect(byState).toEqual({ TRIAGE: "FOREMAN", PLAN: "FOREMAN", IMPLEMENT: "IMPLEMENT", VERIFY: "REVIEW", GRADE: "GRADER" });
-    expect(cfg.agentForState("VERIFY").model).not.toBe(cfg.agentForState("IMPLEMENT").model);
-    expect(cfg.agentForRole("coder")!.agentType).toBe("IMPLEMENT");
-    expect(cfg.agentForRole("verifier")!.agentType).toBe("REVIEW");
+    for (const s of [...cfg.blueprint!.order.filter((id) => id !== "approve-plan"), "GRADE"]) byState[s] = workerRole(cfg, s);
+    expect(byState).toEqual({ triage: "FOREMAN", plan: "SPEC", implement: "IMPLEMENT", verify: "REVIEW", GRADE: "GRADER" });
+    expect(assignmentFor(cfg, "verify").model).not.toBe(assignmentFor(cfg, "implement").model);
+    expect(cfg.workerForRole("coder")!.workerRole).toBe("IMPLEMENT");
+    expect(cfg.workerForRole("verifier")!.workerRole).toBe("REVIEW");
   });
 
-  test("test_plan_uses_a_spec_agent_when_the_definition_has_one", () => {
-    const d = copyLegacyDefinition();
-    mkdirSync(join(d, "agents/spec"));
-    write(
-      join(d, "agents/spec/agent.md"),
-      "---\ndescription: Writes the implementation plan for the scoped deliverable.\nagentType: SPEC\n---\n# Spec\n",
-    );
-    const cfg = config.load(d);
-    expect(cfg.agentForState("PLAN").agentType).toBe("SPEC");
-    expect(cfg.agentForRole("planner")!.name).toBe("spec");
+  test("test_plan_uses_a_spec_worker_when_the_definition_has_one", () => {
+    const cfg = config.load(ENGINE_DEF);
+    expect(assignmentFor(cfg, "plan").workerRole).toBe("SPEC");
+    expect(cfg.workerForRole("planner")!.name).toBe("planner");
   });
 
-  test("test_agent_prompt_is_the_body_without_license_comments", () => {
-    const cfg = config.load(LEGACY_DEF);
-    const p = cfg.agentForState("TRIAGE").prompt;
+  test("test_worker_prompt_is_the_body_without_license_comments", () => {
+    const cfg = config.load(ENGINE_DEF);
+    const p = cfg.workers.get("foreman")!.prompt;
     expect(p.startsWith("# Foreman")).toBe(true);
     expect(p).not.toContain("<!--");
     expect(p).not.toContain("agentType");
   });
 
   test("test_runner_maps_to_a_sandbox_spec", () => {
-    const cfg = config.load(LEGACY_DEF);
-    const spec = cfg.runner(cfg.agentForState("IMPLEMENT").runner);
+    const cfg = config.load(ENGINE_DEF);
+    const spec = cfg.runner(assignmentFor(cfg, "implement").runner);
     expect(new Set(Object.keys(spec))).toEqual(new Set(["image", "cpu", "memory", "setup", "egress"]));
     expect(spec.memory.endsWith("Gi")).toBe(true);
   });
@@ -130,7 +132,7 @@ describe("definition", () => {
   });
 
   test("messages/ and prompts/ register one handler per event, and emitting renders it for a run", () => {
-    const cfg = config.load(LEGACY_DEF);
+    const cfg = config.load(ENGINE_DEF);
     expect([...cfg.handlers.keys()].sort()).toEqual([...EVENTS].sort());
     const text = cfg.emit("escalated", runWith({ id: "run-1" }), { reason: "timed out" });
     expect(text).toContain("run-1");
@@ -147,40 +149,36 @@ describe("definition", () => {
     expect(r.stderr).toContain("INVALID factory.yaml: blueprint stage 'verify' has no inline prompt and no stages/verify.md");
   });
 
-  test("the core cannot start when an event has no handler", () => {
-    const d = copyLegacyDefinition();
-    rmSync(join(d, "messages", "pr-opened.tsx"));
-    expect(() => config.load(d)).toThrow(/no handler for event "pr-opened"/);
-    const e = copyLegacyDefinition();
-    rmSync(join(e, "prompts", "verify.tsx"));
-    expect(() => config.load(e)).toThrow(/no handler for event "verify-prompt"/);
+  test("an event with no handler cannot be emitted", () => {
+    const cfg = config.load(copyEngineDefinition());
+    cfg.handlers.delete("pr-opened");
+    expect(() => cfg.emit("pr-opened", runWith({}), { url: "u", number: 1 } as never)).toThrow(/no handler for event "pr-opened"/);
+    cfg.handlers.delete("stage-prompt");
+    expect(() => cfg.emit("stage-prompt", runWith({}), {} as never)).toThrow(/no handler for event "stage-prompt"/);
   });
 
-  test("an event registered twice or an unknown event stops the load", () => {
-    const d = copyLegacyDefinition();
-    write(join(d, "messages", "extra.tsx"), 'export default (on) => { on("escalated", () => "again"); on("nope", () => "x"); };\n');
-    expect(() => config.load(d)).toThrow(/messages\/extra\.tsx: event "escalated" already has a handler in messages\/escalated\.tsx/);
-    expect(() => config.load(d)).toThrow(/messages\/extra\.tsx: unknown event "nope"/);
+  test("the core registers each event once, and only events of the event table", () => {
+    const registered: string[] = [];
+    registerCoreTemplates((event) => void registered.push(event));
+    expect(new Set(registered).size).toBe(registered.length);
+    expect(registered.filter((e) => !(EVENTS as readonly string[]).includes(e))).toEqual([]);
+    expect([...EVENTS].filter((e) => !registered.includes(e))).toEqual([]);
   });
 
-  test("one file may register several events, under any name", () => {
-    const d = copyLegacyDefinition();
-    rmSync(join(d, "messages", "escalated.tsx"));
-    rmSync(join(d, "messages", "rejected.tsx"));
-    write(join(d, "messages", "stops.tsx"), 'export default (on) => { on("escalated", ({ reason }) => `E ${reason}`); on("rejected", ({ reason }) => `R ${reason}`); };\n');
-    const cfg = config.load(d);
-    expect(cfg.emit("escalated", runWith({}), { reason: "x" })).toBe("E x");
-    expect(cfg.emit("rejected", runWith({}), { reason: "y" })).toBe("R y");
+  test("one core template file renders several events", () => {
+    const cfg = config.load(copyEngineDefinition());
+    expect(cfg.emit("escalated", runWith({}), { reason: "x" })).toContain("x");
+    expect(cfg.emit("rejected", runWith({}), { reason: "y" })).toContain("y");
   });
 });
 
 describe("definition: gaps the Python tests do not cover", () => {
   test("the factory version is stable for one definition and changes with its content", () => {
-    const d = copyLegacyDefinition();
+    const d = copyEngineDefinition();
     const v = config.load(d).version;
     expect(v).toMatch(/^sha256:[0-9a-f]{16}$/);
     expect(config.load(d).version).toBe(v);
-    write(join(d, "messages", "escalated.tsx"), 'export default (on) => on("escalated", () => "Stopped");\n');
+    write(join(d, "stages", "plan.md"), "# Plan\nA different plan stage.\n");
     expect(config.load(d).version).not.toBe(v);
   });
 
@@ -215,21 +213,23 @@ describe("definition: gaps the Python tests do not cover", () => {
     expect(cfg.definitionPath("factory.yaml")).toBe(join(DEF, "factory.yaml"));
   });
 
-  test("two agents of one type make the agent lookup fail", () => {
-    const d = copyLegacyDefinition();
-    const src = join(d, "agents/foreman");
-    const dst = join(d, "agents/foreman-two");
+  test("two workers of one role make the role lookup ambiguous, and a stage names its own worker regardless", () => {
+    const d = copyEngineDefinition();
+    const src = join(d, "workers/foreman");
+    const dst = join(d, "workers/foreman-two");
     mkdirSync(dst);
-    write(join(dst, "agent.md"), read(join(src, "agent.md")));
-    expect(() => config.load(d).agentForState("TRIAGE")).toThrow(/at most one FOREMAN agent, found 2/);
+    write(join(dst, "worker.md"), read(join(src, "worker.md")));
+    const cfg = config.load(d);
+    expect(cfg.workerForRole("triage")).toBeNull();
+    expect(assignmentFor(cfg, "triage").worker).toBe("foreman");
   });
 
-  test("a missing agent type makes the agent lookup fail; an unknown role has no agent", () => {
-    const d = copyLegacyDefinition();
-    rmSync(join(d, "agents/reviewer"), { recursive: true });
+  test("a missing worker makes the stage assignment fail; an unknown role has no worker", () => {
+    const d = copyEngineDefinition();
+    rmSync(join(d, "workers/reviewer"), { recursive: true });
     const cfg = config.load(d);
-    expect(() => cfg.agentForState("VERIFY")).toThrow(/no REVIEW agent for VERIFY/);
-    expect(cfg.agentForRole("nobody")).toBeNull();
+    expect(() => assignmentFor(cfg, "verify")).toThrow(/stage verify names worker reviewer, which the definition does not have/);
+    expect(cfg.workerForRole("nobody")).toBeNull();
   });
 
   test("a definition without an issue_assigned automation has no triggers", () => {
@@ -248,16 +248,15 @@ describe("definition: gaps the Python tests do not cover", () => {
     expect(() => cfg.emit("nope" as never, runWith({}), {} as never)).toThrow(/no handler for event "nope"/);
   });
 
-  test("a template may import only the core's \"factory\" module", () => {
-    const d = copyLegacyDefinition();
+  test("a definition's own templates are not loaded: the core's templates render every event", () => {
+    const d = copyEngineDefinition();
+    mkdirSync(join(d, "messages"));
+    mkdirSync(join(d, "prompts"));
     write(join(d, "messages", "escalated.tsx"), 'import { readFileSync } from "node:fs";\nexport default () => String(readFileSync);\n');
-    expect(() => config.load(d)).toThrow(/escalated\.tsx/);
-  });
-
-  test("a template needs a default export function", () => {
-    const d = copyLegacyDefinition();
     write(join(d, "prompts", "plan.tsx"), "export const Plan = () => <p>x</p>;\n");
-    expect(() => config.load(d)).toThrow(/plan\.tsx: has no default export function/);
+    const cfg = config.load(d);
+    expect(cfg.emit("escalated", runWith({ id: "run-1" }), { reason: "timed out" })).toContain("timed out");
+    expect([...cfg.handlers.keys()].sort()).toEqual([...EVENTS].sort());
   });
 
   test("env reads the environment and fails when a variable has no value", () => {
@@ -272,13 +271,13 @@ describe("definition: gaps the Python tests do not cover", () => {
     expect(config.splitFrontMatter("---\na: 1\n---\nbody\n")).toEqual([{ a: 1 }, "body\n"]);
   });
 
-  test("loading reads only directories under agents/ and ignores stray files and dotfiles", () => {
-    const d = copyLegacyDefinition();
-    write(join(d, "agents", "README.md"), "not an agent\n");
-    mkdirSync(join(d, "agents", ".hidden"));
-    write(join(d, "agents", ".hidden", "agent.md"), "---\nagentType: SPEC\n---\nx\n");
+  test("loading reads only directories under workers/ and ignores stray files and dotfiles", () => {
+    const d = copyEngineDefinition();
+    write(join(d, "workers", "README.md"), "not a worker\n");
+    mkdirSync(join(d, "workers", ".hidden"));
+    write(join(d, "workers", ".hidden", "worker.md"), "---\nworkerRole: SPEC\n---\nx\n");
     const cfg = config.load(d);
-    expect([...cfg.agents.keys()].sort()).toEqual(readdirSync(join(LEGACY_DEF, "agents")).sort());
+    expect([...cfg.workers.keys()].sort()).toEqual(readdirSync(join(ENGINE_DEF, "workers")).sort());
   });
 
   test("renaming the runner file removes the runner from the loaded definition", () => {
@@ -291,22 +290,23 @@ describe("definition: gaps the Python tests do not cover", () => {
 });
 
 describe("templates", () => {
-  test("the chat's system prompt is the definition's chat-prompt template, rendered without a run for every factory", () => {
-    const d = copyLegacyDefinition();
-    write(join(d, "prompts/chat.tsx"), 'import type { On } from "factory";\nexport default (on: On) => on("chat-prompt", ({ factory, factories }) => <>{`You help with ${factory.targetRepo} among ${factories.map((f) => f.name).join(", ")}.`}</>);\n');
-    const cfg = config.load(d);
-    expect(cfg.chatPrompt([cfg, config.load(LEGACY_DEF)])).toBe(`You help with ${cfg.targetRepo} among ${cfg.name}, ${cfg.name}.`);
+  test("the chat's system prompt is the core's chat-prompt template, rendered without a run for every factory", () => {
+    const cfg = config.load(copyEngineDefinition());
+    const prompt = cfg.chatPrompt([cfg, config.load(ENGINE_DEF)]);
+    expect(prompt).toContain(cfg.targetRepo);
+    // One line per factory the chat covers.
+    expect(prompt.match(new RegExp(`- \`${cfg.name}\`: issues of ${cfg.targetRepo}`, "g"))).toHaveLength(2);
   });
 
   test("the chat runs on the definition's default model", () => {
     expect(config.load(DEF).defaultModel).toBe("claude-sonnet-5-5");
   });
 
-  test("the event table lists every text the factory needs: its comments, the PR body, step prompts and the chat prompt", () => {
+  test("the event table lists every text the factory needs: its comments, the PR body, the stage, goal-round and grading prompts and the chat prompt", () => {
     expect([...EVENTS].sort()).toEqual(
       [
         "deliverable", "escalated", "needs-info", "operator-answer", "operator-retry", "plan-approval", "pr-body", "pr-opened", "rejected",
-        "triage-prompt", "plan-prompt", "implement-prompt", "goal-round-prompt", "verify-prompt", "grade-prompt", "chat-prompt", "run-thread-prompt",
+        "stage-prompt", "goal-round-prompt", "grading-prompt", "chat-prompt", "run-thread-prompt",
       ].sort(),
     );
   });

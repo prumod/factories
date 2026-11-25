@@ -8,7 +8,7 @@ import { fnmatch } from "../src/guardrails.js";
 import { gitEnv, GitError, issueBranch, PolicyError, Workspace } from "../src/gitops.js";
 import * as tamper from "../src/tamper.js";
 import { AUTHOR, makeRemote, remoteSha, sh, tmp } from "./fakes.js";
-import { LEGACY_DEF } from "./helpers.js";
+import { ENGINE_DEF } from "./engine-definition.js";
 
 const BRANCH = issueBranch(3, "Fix it");
 const TOKENS = async () => "tok-123";
@@ -189,7 +189,7 @@ describe("Workspace", () => {
 
   test("evidence goes to an orphan <branch>-evidence commit by the configured author; none when empty", async () => {
     const { remote } = makeRemote();
-    const author = load(LEGACY_DEF).gitAuthorEnv;
+    const author = load(ENGINE_DEF).gitAuthorEnv;
     const w = ws(remote, { author });
     expect(await w.pushEvidence(new Map())).toBeNull();
     const b = await w.pushEvidence(new Map([["a.txt", Buffer.from("A")], ["shot.png", Buffer.from([0x89, 0x50])]]));

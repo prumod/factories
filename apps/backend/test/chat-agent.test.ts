@@ -27,7 +27,8 @@ import { viewsOfRun } from "../src/run-threads.js";
 import type { RunViews } from "../src/run-views.js";
 import { load, loadAll } from "../src/config.js";
 import { PgDb, type Db } from "../src/db.js";
-import { copyLegacyDefinition, edit, tmpPath, DEFINITIONS } from "./helpers.js";
+import { edit, tmpPath, DEFINITIONS } from "./helpers.js";
+import { copyEngineDefinition } from "./engine-definition.js";
 
 type Options = Record<string, any>;
 type Message = Record<string, any>;
@@ -469,9 +470,9 @@ describe("the chat's own text, which belongs to no one factory", () => {
   });
 
   test("chatDefinition picks the definition with chat: true, or the sole definition", () => {
-    const first = copyLegacyDefinition();
+    const first = copyEngineDefinition();
     edit(join(first, "factory.yaml"), "name: factory-test", "name: alpha");
-    const second = copyLegacyDefinition();
+    const second = copyEngineDefinition();
     edit(join(second, "factory.yaml"), "name: factory-test", "name: beta");
     edit(join(second, "factory.yaml"), "model: claude-sonnet-5-5", "model: claude-opus-5-5");
     edit(join(second, "factory.yaml"), "wait_for_ci_checks: true", "wait_for_ci_checks: true\nchat: true");
@@ -486,9 +487,9 @@ describe("the chat's own text, which belongs to no one factory", () => {
   });
 
   test("chatDefinition refuses multiple definitions unless exactly one sets chat: true", () => {
-    const first = copyLegacyDefinition();
+    const first = copyEngineDefinition();
     edit(join(first, "factory.yaml"), "name: factory-test", "name: alpha");
-    const second = copyLegacyDefinition();
+    const second = copyEngineDefinition();
     edit(join(second, "factory.yaml"), "name: factory-test", "name: beta");
 
     expect(() => chatDefinition([load(first), load(second)])).toThrow(/set chat: true in one factory\.yaml/);
