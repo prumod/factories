@@ -141,5 +141,5 @@ export function firingsInGrace(expr: string, timezone: string, now: Date, graceS
 /** The newest firing in the grace window (see firingsInGrace), or null when none does. */
 export function latestFiring(expr: string, timezone: string, now: Date, graceS: number): Date | null {
   const due = firingsInGrace(expr, timezone, now, graceS);
-  return due.length > 0 ? due[due.length - 1]! : null;
+  return due.length > 0 ? due.at(-1)! : null;
 }

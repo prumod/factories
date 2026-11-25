@@ -73,7 +73,7 @@ export function listRuns(runs: Array<RunSummary>, needsMe: boolean): Array<RunSu
 }
 
 /** Tries that did not succeed: what an explanation of a run's end is built from. */
-const PROBLEM_RESULTS: ReadonlyArray<AgentTry["result"]> = ["failed", "rejected", "interrupted"];
+const PROBLEM_RESULTS: ReadonlySet<AgentTry["result"]> = new Set(["failed", "rejected", "interrupted"]);
 
 const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }] });
 const refuse = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
@@ -133,7 +133,7 @@ async function explainRun(views: RunViews, run: RunDetail) {
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const tries = run.phases
     .flatMap((p) => p.agents.flatMap((a) => a.tries.map((t) => ({ state: p.state, agent: a.agent, t }))))
-    .filter(({ t }) => PROBLEM_RESULTS.includes(t.result))
+    .filter(({ t }) => PROBLEM_RESULTS.has(t.result))
     .sort((a, b) => Date.parse(a.t.startedAt) - Date.parse(b.t.startedAt));
   const problems = await Promise.all(
     tries.map(async ({ state, agent, t }) => ({

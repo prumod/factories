@@ -153,7 +153,7 @@ function factory(db: PgDb, o: Outside): Engine<StepCtx> {
 async function cycle(eng: Engine<StepCtx>): Promise<void> {
   eng.lastIntake = 0;
   await eng.tick();
-  await Promise.all([...eng.inflight]);
+  await Promise.all(eng.inflight);
 }
 
 async function runUntilDone(eng: Engine<StepCtx>, db: PgDb, ref: string, max = 30): Promise<Run> {

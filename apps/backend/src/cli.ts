@@ -411,11 +411,11 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       }
       for (const engine of engines) await engine.recover();
       ready.set();
-      for (const engine of [...engines]) track(engine.loop(running));
+      for (const engine of engines) track(engine.loop(running));
       if (poller) track(poller.run(running));
       try {
         await new Promise<void>((resolve) => (running.aborted ? resolve() : running.addEventListener("abort", () => resolve(), { once: true })));
-        while (loops.size > 0) await Promise.all([...loops]);
+        while (loops.size > 0) await Promise.all(loops);
       } finally {
         stop.abort();
       }

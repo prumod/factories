@@ -220,11 +220,11 @@ export async function watchDefinitions(gh: GitHubApi, source: DefinitionSource, 
 
 /** Remove this source's fetched folders, finished or partial, except its commits in `keep` and its record. */
 function pruneFetched(source: DefinitionSource, keep: readonly [string, ...Array<string>]): void {
-  const kept = keep.map((sha) => definitionFolder(source, sha));
+  const kept = new Set(keep.map((sha) => definitionFolder(source, sha)));
   const own = join(root(source), sourceKey(source));
   for (const name of readdirSync(own)) {
     const path = join(own, name);
-    if (name !== "current.json" && !kept.includes(path)) rmSync(path, { recursive: true, force: true });
+    if (name !== "current.json" && !kept.has(path)) rmSync(path, { recursive: true, force: true });
   }
 }
 

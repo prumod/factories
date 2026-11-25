@@ -125,7 +125,7 @@ export function measureStatic(mode = "rest"): Array<Finding> {
     if (!el || !(n.textContent ?? "").trim() || ["SCRIPT", "STYLE", "OPTION"].includes(el.tagName) || !visible(el) || inactive(el)) continue;
     const cs = getComputedStyle(el);
     const cum = opacityAt(chainOf(el)).at(-1)!;
-    const size = parseFloat(cs.fontSize);
+    const size = Number.parseFloat(cs.fontSize);
     const large = size >= 24 || (size >= 18.66 && Number(cs.fontWeight) >= 700);
     const need = large ? LARGE_TEXT : TEXT;
     const color = parse(cs.color);
@@ -152,7 +152,7 @@ export function measureStatic(mode = "rest"): Array<Finding> {
     const cum = opacityAt(chainOf(el)).at(-1)!;
     const edges: Array<{ c: { rgb: Rgb; a: number }; kind: string }> = [];
     for (const side of ["Top", "Right", "Bottom", "Left"] as const) {
-      if (parseFloat(cs.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 && cs.getPropertyValue(`border-${side.toLowerCase()}-style`) !== "none") {
+      if (Number.parseFloat(cs.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 && cs.getPropertyValue(`border-${side.toLowerCase()}-style`) !== "none") {
         edges.push({ c: parse(cs.getPropertyValue(`border-${side.toLowerCase()}-color`)), kind: "border" });
       }
     }
@@ -215,7 +215,7 @@ export function measureFocus(): Finding | null {
   const name = el.getAttribute("aria-label") ?? el.textContent?.trim().replaceAll(/\s+/g, " ").slice(0, 40) ?? "";
   const what = `<${el.tagName.toLowerCase()}${el.getAttribute("data-slot") ? ` data-slot=${el.getAttribute("data-slot")}` : ""}> ${JSON.stringify(name)}`;
   const surround = under(el.parentElement);
-  const outline = cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0 ? parse(cs.outlineColor) : null;
+  const outline = cs.outlineStyle !== "none" && Number.parseFloat(cs.outlineWidth) > 0 ? parse(cs.outlineColor) : null;
   const shadow = /^(rgba?\([^)]*\)|color\([^)]*\)|oklab\([^)]*\)|oklch\([^)]*\))\s/.exec(cs.boxShadow);
   const ring = outline ?? (shadow ? parse(shadow[1]!) : null);
   if (!ring || ring.a === 0) return { kind: "focus", need: 3, ratio: 1, what: `${what} (no focus indicator)`, fg: "none", bg: hex(surround) };

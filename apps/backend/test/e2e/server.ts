@@ -274,7 +274,7 @@ class RunsIssues extends OneRepoGitHub {
       const rows = await this.db.q<{ issue_ref: string }>("SELECT DISTINCT issue_ref FROM runs WHERE factory = $1", FACTORY_NAME);
       const withRuns = new Set(rows.map(({ issue_ref }) => Number(issue_ref.split("#")[1])));
       // A test's reset removes its runs: their issues go too, or the intake would start runs of them.
-      for (const n of [...this.issues.keys()]) if (!withRuns.has(n)) this.issues.delete(n);
+      for (const n of this.issues.keys()) if (!withRuns.has(n)) this.issues.delete(n);
       for (const n of withRuns) {
         if (this.issues.has(n)) continue;
         this.issue(n, {

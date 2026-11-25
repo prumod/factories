@@ -201,7 +201,7 @@ export class Workspace {
     for (const line of out.split("\n")) {
       if (line === "") continue;
       const parts = line.split("\t");
-      pairs.push([parts[0]!, parts[parts.length - 1]!]);
+      pairs.push([parts[0]!, parts.at(-1)!]);
       if (parts[0]!.startsWith("R") && parts.length === 3) pairs.push(["D" + parts[0]!.slice(1), parts[1]!]);
     }
     return pairs;

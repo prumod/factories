@@ -179,7 +179,7 @@ class DbTestWorld {
 
   /** Wait for the steps the engine started. */
   async deliver(eng: Engine): Promise<void> {
-    await Promise.all([...eng.inflight]);
+    await Promise.all(eng.inflight);
   }
 }
 
@@ -540,7 +540,7 @@ describe("engine on Postgres", () => {
     expect((await db.states(run.id)).at(-1)!.reason).toBe("TRIAGE timed out after 15 minutes");
     expect(w.deletedSandboxes).toEqual(["sb-1"]);
     release();
-    await Promise.all([...eng.inflight]);
+    await Promise.all(eng.inflight);
     // The late result lands on its own step row only; the run stays ESCALATED.
     expect((await db.getRun(run.id))!.state).toBe("ESCALATED");
     expect(await db.openRuns(F)).toEqual([]);

@@ -28,7 +28,7 @@ export function isTestPath(path: string): boolean {
 /** Python's str.splitlines(): splits on more than \n and drops a trailing empty line. */
 function splitLines(s: string): Array<string> {
   const lines = s.split(/\r\n|[\n\r\v\f\u001c\u001d\u001e\u0085\u2028\u2029]/);
-  if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  if (lines.length > 0 && lines.at(-1) === "") lines.pop();
   return lines;
 }
 

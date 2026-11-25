@@ -241,7 +241,7 @@ export class OpenSandbox implements SandboxClient {
         code = e.exit_code ?? null;
         if (code === null) {
           const v = String(e.evalue ?? "").trim();
-          if (/^[+-]?\d+$/.test(v)) code = parseInt(v, 10);
+          if (/^[+-]?\d+$/.test(v)) code = Number.parseInt(v, 10);
           else {
             err.push(`${e.ename ?? "error"}: ${e.evalue ?? ""}\n`);
             code = 127;

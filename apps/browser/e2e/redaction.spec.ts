@@ -98,7 +98,7 @@ async function signInOn(page: Page, path: string, heading: string) {
 }
 
 // The fixture's symlink out of the definition and its file over the size limit: the dashboard shows neither.
-const REFUSED = ["policies/stray-link.yaml", "policies/large-notes.txt"];
+const REFUSED = new Set(["policies/stray-link.yaml", "policies/large-notes.txt"]);
 
 const fileUrl = (path: string) => `/api/dashboard/factories/e2e-factory/definition/file?path=${encodeURIComponent(path)}`;
 
@@ -110,7 +110,7 @@ test("the Definition endpoints serve every listed file redacted and no secret", 
   const files = (JSON.parse(list) as { files: Array<{ path: string }> }).files.map((f) => f.path);
   expect(files.length).toBeGreaterThan(25);
 
-  for (const path of files.filter((p) => !REFUSED.includes(p))) {
+  for (const path of files.filter((p) => !REFUSED.has(p))) {
     expectNoSecrets(await body(page, fileUrl(path)), path);
   }
 
