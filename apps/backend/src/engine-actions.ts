@@ -84,6 +84,8 @@ export interface EngineActionHost<C extends Ctx = Ctx> {
   takeRoute(run: Run, route: BlueprintRoute): Promise<void>;
   /** Post the gate's prompt before a move into the gate's wait, as enterGate does; a state that is no gate's wait posts nothing. */
   postGateOfWait(run: Run, state: string, reason: string): Promise<void>;
+  /** End a mid-Stage wait with the person's redacted reply: the asking Stage resumes from the wait's snapshot (engine.ts resumeWait). */
+  resumeWait(run: Run, reply: string, reason: string): Promise<void>;
 }
 
 function errText(e: unknown): string {
@@ -282,6 +284,18 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       if (answer.trim() === "") throw new RunActionError("invalid", "the answer is empty");
       // The operator may paste a secret: what the run stores, and the key it derives, are of the redacted text.
       const text = ctx.redactor.text(answer);
+      if (run.state === "AWAIT_ANSWER") {
+        // A Worker's Question: a chosen option or free text goes back to the asking Stage's Worker.
+        try {
+          await host.resumeWait(run, text, `the operator answered: ${text}`);
+        } catch (error) {
+          if (error instanceof RunChangedError) throw changedWhileActing("answer", run);
+          throw error;
+        }
+        const resumed = await loadRun(run.id);
+        await host.syncOperatorAction(resumed, "answer", text);
+        return { run: resumed };
+      }
       const key = `${run.id}:answer:${run.state_seq}:${digest(text)}`;
       const comments = [...(run.ticket.comments ?? []), operatorComment(key, text, now())];
       const resumed = await moveForOperator(run, "answer", await host.askingStage(run), "the operator answered", null, { ticket: { ...run.ticket, comments } });

@@ -54,6 +54,7 @@ RECEIVED → triage → plan → [AWAIT_PLAN_APPROVAL] → implement → verify 
 
 - The stage IDs (`triage`, `plan`, `implement`, `verify`, or dot paths such as `work.verify`) come from the blueprint; `GRADE` and `OPEN_PR` are the core's phases and belong to no blueprint.
 - A triage stage (the FOREMAN Worker) posts the restated deliverable on the issue before any coding, or asks a question (NEEDS_INFO) when the issue is unclear. The run resumes on the next comment from an Owner or Member (not from the factory or a bot).
+- A Worker in any stage can ask a Question with options or for free text. The run waits in `AWAIT_ANSWER` with no sandbox running (a snapshot keeps the sandbox's files and the Worker's session), and its Run Thread shows the Question with a button per option and a reply box. The answer resumes the asking stage, whose Worker continues where it stopped. Set its limit with `timeouts_minutes.AWAIT_ANSWER`; the run escalates when it runs out.
 - Each stage runs the Worker its blueprint entry, its `stages/<id>.md` or its `worker.md` names, with that stage's skills (repo-wide, the Worker's own and the ones the stage references). `GRADE` runs the definition's one GRADER Worker.
 - Plans with a risk listed in `plan_approval.required_for_risk` (empty by default) wait for a `/factory approve` comment.
 - Stake scheduling is tuned in the optional `scheduler` block of `factory.yaml` (snake_case keys such as `learning_steps_minutes` and `max_gap_days`; see `apps/backend/schemas/factory.schema.json`). A setting left out takes Anki's default.
@@ -286,10 +287,10 @@ it reads the runs of every factory through its own read tools, each run redacted
 policy, and an action that changes a run runs only after the operator approves it in the chat; the approval
 calls the operator action routes, which go to the engine of the run's factory, need the dashboard session
 and refuse a request from another origin:
-`POST /api/dashboard/runs/:id/answer` (body `{"answer": "…", "stateSeq": N}`, for a NEEDS_INFO run),
+`POST /api/dashboard/runs/:id/answer` (body `{"answer": "…", "stateSeq": N}`, for a NEEDS_INFO run, or an AWAIT_ANSWER run's Question: a choice or free text),
 `POST /api/dashboard/runs/:id/approve` (an AWAIT_PLAN_APPROVAL run) and
 `POST /api/dashboard/runs/:id/retry` (an ESCALATED or REJECTED run; body `{"note": "…"}`, optional).
-An answer or a note is also posted on the issue; the response's `recorded` says whether that post worked.
+An answer to NEEDS_INFO or a note is also posted on the issue; the response's `recorded` says whether that post worked. An answer to a Question is not posted: the Run Thread is where it is asked and answered.
 Without `CLAUDE_CODE_OAUTH_TOKEN` the chat stays off and the `factory` log says so. Its Claude Code keeps
 session transcripts in its own `CLAUDE_CONFIG_DIR`, `$FACTORY_DATA_DIR/chat/claude`, so a paused approval
 survives a restart. The chat's history and paused approvals are in Postgres. The factory turns CopilotKit's
