@@ -54,6 +54,7 @@ export default defineConfig({
     // (adopted per https://github.com/cloudflare/oxlint-config#migrating-an-existing-project)
     'typescript/no-explicit-any': 'off',
     'typescript/no-non-null-assertion': 'off',
+    // Kept off: 44 findings in 11 files pass `any` values (GitHub API JSON, parsed config and front matter, hono Context<any>); each needs a response type or parser, not a small edit.
     'typescript/no-unsafe-argument': 'off',
     'typescript/no-unsafe-assignment': 'off',
     'typescript/no-unsafe-call': 'off',
