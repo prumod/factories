@@ -182,7 +182,7 @@ async function startDashboard({
     getRun: async () => null,
     states: async () => [],
     stepsForRun: async () => [],
-    effectsForRun: async () => [],
+    eventsForRun: async () => [],
     recentSteps: async () => [],
     attachmentsForRun: async () => [],
     stakeSchedules: async () => [],

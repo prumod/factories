@@ -40,6 +40,9 @@ import type { BlueprintRoute, Config, FlatStage } from "./config.js";
 import type { Ctx, EngineCtx, SandboxInfo } from "./ctx.js";
 import { now } from "./db.js";
 import type { Run, RunFields, Step } from "./db.js";
+import { createEngineBus } from "./event-subscribers.js";
+import { dispatchPending, notificationEvent } from "./events.js";
+import type { EventBus, NewEvent } from "./events.js";
 import { createRunActions, routeRunActions, RunActionError } from "./engine-actions.js";
 import type { RunActionOutcome, RunActions } from "./engine-actions.js";
 import { fixAttemptsRemain, headBindingViolations } from "./guardrails.js";
@@ -175,8 +178,11 @@ export class Engine<C extends Ctx = Ctx> {
   /** Step executions started by this engine and not yet finished. */
   readonly inflight = new Set<Promise<void>>();
   private readonly actions: RunActions;
+  /** The subscribers of this factory's events, wired once at startup. */
+  private readonly bus: EventBus;
 
   constructor(readonly ctx: EngineCtx<C>) {
+    this.bus = createEngineBus(ctx);
     const schema = JSON.parse(readFileSync(ctx.cfg.schemaPath("ticket.schema.json"), "utf8"));
     // Like jsonschema.validate: strict off, and "format" is an annotation, not an assertion.
     this.validateTicket = new Ajv2020({ strict: false, validateFormats: false }).compile(schema);
@@ -303,8 +309,18 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
+  /** Deliver this factory's pending events. A failure is logged: a later tick tries again, and the run does not wait for it. */
+  async dispatchEvents(): Promise<void> {
+    try {
+      await dispatchPending(this.db, this.bus, this.ctx.cfg.name, (text) => this.ctx.redactor.text(text));
+    } catch (error) {
+      log.warning(`could not dispatch events: ${errText(error)}`);
+    }
+  }
+
   async tick(): Promise<void> {
     await this.db.heartbeat(now(), DOWNTIME_GAP_S);
+    await this.dispatchEvents();
     try {
       if (Date.now() / 1000 - this.lastIntake >= this.ctx.cfg.pollIntervalS) {
         this.lastIntake = Date.now() / 1000;
@@ -560,8 +576,8 @@ export class Engine<C extends Ctx = Ctx> {
    * The only way a run changes state: one transaction that also writes run_states. It applies only
    * if the run is still as `run` was read; otherwise it throws RunChangedError and changes nothing.
    */
-  async move(run: Run, state: string, reason: string, attempt: number | null = null, fields: RunFields = {}): Promise<void> {
-    if (!(await this.db.transition(run.id, state, reason, attempt, fields, run.state_seq))) throw new RunChangedError(run);
+  async move(run: Run, state: string, reason: string, attempt: number | null = null, fields: RunFields = {}, events: Array<NewEvent> = []): Promise<void> {
+    if (!(await this.db.transition(run.id, state, reason, attempt, fields, run.state_seq, events))) throw new RunChangedError(run);
     await this.announce(run, state, reason);
   }
 
@@ -778,8 +794,7 @@ export class Engine<C extends Ctx = Ctx> {
     } else if (out.decision === "needs_info") {
       const body = this.ctx.cfg.emit("needs-info", run, { questions: out.questions as Array<string> });
       await this.comment(run, `${run.id}:needs_info:${run.state_seq}`, body);
-      await this.notify(run, "NEEDS_INFO", `needs information: ${out.questions[0]}`, String(run.state_seq));
-      await this.move(run, "NEEDS_INFO", out.summary, null, { waiting_since: now() });
+      await this.move(run, "NEEDS_INFO", out.summary, null, { waiting_since: now() }, this.notice(run, "NEEDS_INFO", `needs information: ${out.questions[0]}`, String(run.state_seq)));
     } else {
       await this.finish(run, "REJECTED", out.reason, true);
     }
@@ -1013,11 +1028,10 @@ export class Engine<C extends Ctx = Ctx> {
 
   async escalate(run: Run, reason: string): Promise<void> {
     await this.comment(run, `${run.id}:escalated`, this.ctx.cfg.emit("escalated", run, { reason }));
-    await this.notify(run, "ESCALATED", reason);
     await this.killCurrentSandbox(run);
     // Escalating from a fixed wait clears resume_state so Continue cannot re-enter a wait with no request record; gates keep their target.
     const resume_state = isFixedWait(run.state) ? null : run.state;
-    await this.move(run, "ESCALATED", cut(reason, 1000), null, { resume_state });
+    await this.move(run, "ESCALATED", cut(reason, 1000), null, { resume_state }, this.notice(run, "ESCALATED", reason));
   }
 
   /** End the run. With `explain`, post the reason on the issue; the issue stays open for the maintainer. */
@@ -1036,20 +1050,16 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  // ---- side channels (idempotent) ----
+  // ---- side channels (the events outbox; comments by marker) ----
 
-  async notify(run: Run, event: string, message: string, key = ""): Promise<void> {
-    if (!this.ctx.cfg.notifyEvents.includes(event)) return;
-    const k = `${run.id}:notify:${event}:${key}`;
-    if (await this.db.effect(k)) return;
-    message = this.ctx.redactor.text(message);
-    try {
-      await this.ctx.notifier.notify(event, run.id, run.issue_ref, run.ticket.url, message);
-      await this.db.recordEffect(k, run.id, "notification", { event, message, at: now().toISOString() });
-    } catch (error) {
-      // A failed notice must not block the run.
-      log.warning(`notification ${event} for ${run.id} failed: ${errText(error)}`);
-    }
+  /**
+   * The notice of `event` as a `notification` event, to record in the move that causes it (`move`'s `events`); none
+   * when the factory does not notify that event. The notifier gets it on a later tick (the dispatcher), once per key.
+   * The message is redacted before it is stored.
+   */
+  notice(run: Run, event: string, message: string, key = ""): Array<NewEvent> {
+    if (!this.ctx.cfg.notifyEvents.includes(event)) return [];
+    return [notificationEvent(event, key, { message: this.ctx.redactor.text(message), issue_ref: run.issue_ref, ticket_url: run.ticket.url, at: now().toISOString() })];
   }
 
   /** Post on the issue once per key. Agent text is redacted before it leaves the factory. */

@@ -13,13 +13,14 @@ import { isTerminalState } from "@factory/api/chat";
 import { gateOfWait } from "./blueprint.js";
 import type { GateView } from "./blueprint.js";
 import type { AgentProvider, Config } from "./config.js";
-import type { Db, Effect, Run, RunState, StakeAttachment, Step } from "./db.js";
+import type { Db, Run, RunState, StakeAttachment, Step } from "./db.js";
 import { isStepState, looksLikeStepState, runPhase } from "./engine.js";
 import type { RunPhase } from "./engine.js";
 import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
 import { redactStakeCheck } from "./stakes.js";
 import { readTranscript, toolCalls as transcriptToolCalls, transcriptEnd } from "./transcript.js";
+import type { EventRow } from "./events.js";
 import { pullRequestOf, pushOf } from "./push-broker.js";
 
 const log = getLogger("factory.dashboard");
@@ -165,25 +166,25 @@ function timelinePhases(states: Array<RunState>, steps: Array<Step>, endedAt: st
 }
 
 /**
- * The workspace lane's markers: the run branch's pushes, and the PR's opening, from the effects the
+ * The workspace lane's markers: the run branch's pushes, and the PR's opening, from the events the
  * step handlers record (push-broker.ts). The PR marker links the run's PR. A run from before
- * those effects were recorded has none for its PR: its marker stands where the run first entered OPEN_PR.
+ * those events were recorded has none for its PR: its marker stands where the run first entered OPEN_PR.
  */
-function workspaceEvents(effects: Array<Effect>, states: Array<RunState>, repoUrl: string, pr: RunSummary["pr"], redact: (text: string) => string): Array<WorkspaceEvent> {
-  const events: Array<WorkspaceEvent> = [];
-  for (const e of effects) {
+function workspaceEvents(events: Array<EventRow>, states: Array<RunState>, repoUrl: string, pr: RunSummary["pr"], redact: (text: string) => string): Array<WorkspaceEvent> {
+  const markers: Array<WorkspaceEvent> = [];
+  for (const e of events) {
     const push = pushOf(e);
-    if (push) events.push({ kind: "push", at: e.at.toISOString(), branch: redact(push.branch), sha: push.sha, url: `${repoUrl}/commit/${push.sha}` });
+    if (push) markers.push({ kind: "push", at: e.created_at.toISOString(), branch: redact(push.branch), sha: push.sha, url: `${repoUrl}/commit/${push.sha}` });
   }
-  const prOpened = pullRequestOpenedAt(effects, states, pr);
-  if (pr && prOpened) events.push({ kind: "pull_request", at: prOpened.toISOString(), number: pr.number, url: pr.url });
-  return events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const prOpened = pullRequestOpenedAt(events, states, pr);
+  if (pr && prOpened) markers.push({ kind: "pull_request", at: prOpened.toISOString(), number: pr.number, url: pr.url });
+  return markers.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
-/** When the run's PR opened: its recorded effect, or where a run from before those effects first entered OPEN_PR. */
-function pullRequestOpenedAt(effects: Array<Effect>, states: Array<RunState>, pr: RunSummary["pr"]): Date | null {
+/** When the run's PR opened: its recorded event, or where a run from before those events first entered OPEN_PR. */
+function pullRequestOpenedAt(events: Array<EventRow>, states: Array<RunState>, pr: RunSummary["pr"]): Date | null {
   if (!pr) return null;
-  return effects.find((e) => pullRequestOf(e)?.number === pr.number)?.at ?? states.find((s) => s.state === "OPEN_PR")?.at ?? null;
+  return events.find((e) => pullRequestOf(e)?.number === pr.number)?.created_at ?? states.find((s) => s.state === "OPEN_PR")?.at ?? null;
 }
 
 /**
@@ -191,7 +192,7 @@ function pullRequestOpenedAt(effects: Array<Effect>, states: Array<RunState>, pr
  * record: every recorded move, including a fix attempt that re-enters IMPLEMENT with its failure
  * reason, and the PR's opening. Nothing here is stored with the thread.
  */
-export function runMilestones(run: Run, states: Array<RunState>, effects: Array<Effect>, redact: (text: string) => string): Array<RunMilestone> {
+export function runMilestones(run: Run, states: Array<RunState>, events: Array<EventRow>, redact: (text: string) => string): Array<RunMilestone> {
   const milestones: Array<RunMilestone> = [];
   let from: string | null = null;
   for (const move of states) {
@@ -199,7 +200,7 @@ export function runMilestones(run: Run, states: Array<RunState>, effects: Array<
     from = move.state;
   }
   const { pr } = summary(run, redact);
-  const opened = pullRequestOpenedAt(effects, states, pr);
+  const opened = pullRequestOpenedAt(events, states, pr);
   if (pr && opened) {
     const milestone: RunMilestone = { kind: "pull_request", at: opened.toISOString(), number: pr.number, url: pr.url };
     // State moves keep their recorded order: a clock that stepped back must not reorder them. The PR
@@ -340,7 +341,7 @@ function runAttachment(a: StakeAttachment, redact: (text: string) => string): Ru
 }
 
 /** Recorded reasons, outcomes and errors can hold agent text: they are redacted like everything else the factory shows. */
-function detail(run: Run, states: Array<RunState>, steps: Array<Step>, effects: Array<Effect>, attachments: Array<StakeAttachment>, disclosure: Disclosure): RunDetail {
+function detail(run: Run, states: Array<RunState>, steps: Array<Step>, events: Array<EventRow>, attachments: Array<StakeAttachment>, disclosure: Disclosure): RunDetail {
   const { redact } = disclosure;
   const ticket = ticketOf(run);
   // On the GitHub the issue lives on.
@@ -355,7 +356,7 @@ function detail(run: Run, states: Array<RunState>, steps: Array<Step>, effects: 
     resumeState: run.resume_state ?? null,
     stop: run.state === "STOPPED" && last?.state === "STOPPED" ?{ at: last.at.toISOString(), reason: last.reason && redact(last.reason) } : null,
     phases: timelinePhases(states, steps, base.endedAt, disclosure),
-    workspace: workspaceEvents(effects, states, repoUrl, base.pr, redact),
+    workspace: workspaceEvents(events, states, repoUrl, base.pr, redact),
     attachments: attachments.map((a) => runAttachment(a, redact)),
   };
 }
@@ -453,7 +454,7 @@ export function disclosureOf(settings: Pick<RunViewSettings, "factories">): (fac
 }
 
 /** The runs of every factory, each shown as its own factory's definition says. */
-export function runViews(settings: RunViewSettings, db: Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun" | "attachmentsForRun">): RunViews {
+export function runViews(settings: RunViewSettings, db: Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "eventsForRun" | "attachmentsForRun">): RunViews {
   const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
   const disclosure = disclosureOf(settings);
   return {
@@ -464,7 +465,7 @@ export function runViews(settings: RunViewSettings, db: Pick<Db, "listRuns" | "g
       const steps = await db.stepsForRun(run.id);
       const calls = new Map(await Promise.all(steps.map(async (step) => [step.id, await storedToolCalls((await recordedFiles(settings.dataDir, run.id, step)).transcript, step.provider, limit)] as const)));
       const toolCalls = (stepId: string) => calls.get(stepId) ?? null;
-      return detail(run, await db.states(run.id), steps, await db.effectsForRun(run.id), await db.attachmentsForRun(run.id), { ...disclosure(run.factory), toolCalls });
+      return detail(run, await db.states(run.id), steps, await db.eventsForRun(run.id), await db.attachmentsForRun(run.id), { ...disclosure(run.factory), toolCalls });
     },
     async transcriptEnd(runId, tryId) {
       const run = await db.getRun(runId);

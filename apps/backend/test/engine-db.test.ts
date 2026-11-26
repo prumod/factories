@@ -18,7 +18,8 @@ import { PgDb, SCHEMA } from "../src/db.js";
 import type { RevertPending, Run, Step } from "../src/db.js";
 import { Engine, RunActionError, routeRunActions, TERMINAL } from "../src/engine.js";
 import { issueBranch } from "../src/gitops.js";
-import { createPushBroker, revertKey } from "../src/push-broker.js";
+import { eventId } from "../src/event-id.js";
+import { createPushBroker } from "../src/push-broker.js";
 import { execute, StepFailure, STAGE_HANDLERS, ticket as ticketForAgent } from "../src/steps.js";
 import { AUTHOR, makeRemote, remoteSha, sh, tmp } from "./fakes.js";
 import { ENGINE_DEF } from "./engine-definition.js";
@@ -304,7 +305,7 @@ describe("store", () => {
     );
     const byTable: Record<string, Array<string>> = {};
     for (const c of cols) (byTable[c.table_name] ??= []).push(c.column_name);
-    expect(Object.keys(byTable).sort()).toEqual(["access_requests", "chat_messages", "chat_session_bindings", "code_host_connections", "connection_drafts", "downtime", "effects", "heartbeat", "registrations", "run_states", "run_threads", "runs", "stake_attachments", "stake_schedules", "steps"]);
+    expect(Object.keys(byTable).sort()).toEqual(["access_requests", "chat_messages", "chat_session_bindings", "code_host_connections", "connection_drafts", "downtime", "effects", "events", "heartbeat", "registrations", "run_states", "run_threads", "runs", "stake_attachments", "stake_schedules", "steps"]);
     expect(byTable.runs).toContain("automation");
     // Every column of SCHEMA's CREATE TABLE statements exists.
     for (const [, table, body] of SCHEMA.matchAll(/CREATE TABLE IF NOT EXISTS (\w+) \(([\s\S]*?)\n\);/g)) {
@@ -446,15 +447,16 @@ describe("store", () => {
     expect((await db.stepsForRun("r")).map((x) => x.try)).toEqual([1, 2]);
   });
 
-  dbTest("effects are recorded once per key", async () => {
+  dbTest("events are recorded once per business key", async () => {
     const { db } = await freshDb();
-    await db.recordEffect("k1", "r", "notification", { n: 1 });
-    await db.recordEffect("k1", "r", "notification", { n: 2 });
-    await db.recordEffect("k2", "r", "push", ["x"]);
-    expect((await db.effect("k1"))!.value).toEqual({ n: 1 });
-    expect(await db.effect("nope")).toBeNull();
-    expect((await db.effectsForRun("r")).map((e) => e.key)).toEqual(["k1", "k2"]);
-    expect((await db.effectsForRun("r", "push")).map((e) => e.value)).toEqual([["x"]]);
+    const run = (await db.createRun("r", F, makeTicket(), "v", "x"))!;
+    await db.updateRun(run.id, {}, [{ kind: "notification", subject: "k1", payload: { n: 1 } }]);
+    await db.updateRun(run.id, {}, [{ kind: "notification", subject: "k1", payload: { n: 2 } }]);
+    await db.updateRun(run.id, {}, [{ kind: "pushed", subject: "k2", payload: { n: 3 } }]);
+    expect((await db.eventsForRun(run.id)).map((e) => e.id)).toEqual([eventId(run.id, "notification", "k1"), eventId(run.id, "pushed", "k2")]);
+    expect((await db.eventsForRun(run.id, "notification")).map((e) => e.payload)).toEqual([{ n: 1 }]);
+    expect((await db.eventsForRun(run.id, "pushed")).map((e) => e.payload)).toEqual([{ n: 3 }]);
+    expect(await db.eventsForRun("nope")).toEqual([]);
   });
 });
 
@@ -478,6 +480,7 @@ describe("engine on Postgres", () => {
     let run = await runUntil(eng, w, db, t.ref, "NEEDS_INFO");
     expect(run.waiting_since).toBeInstanceOf(Date);
     expect(w.comments.get(`${run.id}:needs_info:2`)!.body).toContain("[REDACTED]");
+    await eng.dispatchEvents(); // the notice is an event: the tick delivers it
     expect(w.notices).toEqual([["NEEDS_INFO", run.id, "needs information: Which endpoint? [REDACTED]"]]);
     await cycle(eng, w);
     expect((await db.getRun(run.id))!.state).toBe("NEEDS_INFO"); // nobody answered yet
@@ -568,6 +571,7 @@ describe("engine on Postgres", () => {
     const names = await stateNames(db, run.id);
     expect(names.filter((s) => s === "implement")).toHaveLength(limit + 1);
     expect((await db.states(run.id)).at(-1)!.reason).toBe(`implement: broken ${limit} (after ${limit} fix attempts)`);
+    await eng.dispatchEvents();
     expect(w.notices.map((n) => n[0])).toEqual(["ESCALATED"]);
     expect(w.comments.get(`${run.id}:escalated`)!.body).toContain("after 2 fix attempts");
   });
@@ -683,8 +687,9 @@ describe("engine on Postgres", () => {
     expect((await db.getRun(run.id))!.state).toBe("NEEDS_INFO");
     expect(w.commentCalls).toEqual([`${run.id}:needs_info:2`, `${run.id}:needs_info:2`]);
     expect(w.comments.size).toBe(1);
+    await eng.dispatchEvents();
     expect(w.notices).toHaveLength(1);
-    expect((await db.effectsForRun(run.id, "notification")).map((e) => e.key)).toEqual([`${run.id}:notify:NEEDS_INFO:2`]);
+    expect((await db.eventsForRun(run.id, "notification")).map((e) => e.id)).toEqual([eventId(run.id, "notification", "NEEDS_INFO:2")]);
   });
 
   dbTest("each engine sees only its own factory's runs and running steps", async () => {
@@ -2291,9 +2296,9 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
     return sh(seed, "git rev-parse HEAD");
   }
 
-  /** The Revert pushes a run recorded. Their keys carry each claim's token. */
+  /** The Revert pushes a run recorded. A step's push is named by its sha, a Revert's by its claim's token. */
   async function revertEffects(db: PgDb, runId: string) {
-    return (await db.effectsForRun(runId, "push")).filter((e) => e.key.startsWith(`${runId}:revert:`));
+    return (await db.eventsForRun(runId, "pushed")).filter((e) => e.id !== eventId(runId, "pushed", String(e.payload.sha)));
   }
 
   /**
@@ -2475,8 +2480,8 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
 
     const { run: atImpl } = await eng.rewindRun(run.id, "implement", firstSeq, true);
     expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(commit1);
-    expect(await revertEffects(db, run.id)).toEqual([expect.objectContaining({ kind: "push", value: { branch, sha: commit1 } })]);
-    expect(await db.effect(`${run.id}:push:${commit1}`)).toBeNull();
+    expect(await revertEffects(db, run.id)).toEqual([expect.objectContaining({ kind: "pushed", payload: { branch, sha: commit1 } })]);
+    expect((await db.eventsForRun(run.id, "pushed")).map((e) => e.id)).not.toContain(eventId(run.id, "pushed", commit1));
 
     // The rewind moved state_seq, so this rerun is a new action: it pushes the verify baseline (commit2) again.
     const { run: atVerify } = await eng.rerunRun(atImpl.id, "verify", atImpl.state_seq, true);
@@ -2484,7 +2489,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
     expect(atVerify.head_sha).toBe(commit2);
     const reverts = await revertEffects(db, run.id);
     expect(reverts).toHaveLength(2);
-    expect(reverts.map((e) => e.value)).toEqual(expect.arrayContaining([{ branch, sha: commit1 }, { branch, sha: commit2 }]));
+    expect(reverts.map((e) => e.payload)).toEqual(expect.arrayContaining([{ branch, sha: commit1 }, { branch, sha: commit2 }]));
   });
 
   dbTest.each(["rewindRun", "rerunRun"] as const)("%s with revert: true answers revert_failed when the remote refuses the push, and the run and its effects stay unchanged", async (action) => {
@@ -2536,7 +2541,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
     expect(after.state).toBe(move.state);
     expect(after.head_sha).toBe(commit1);
     expect(after.revert_pending).toBeNull();
-    expect(await db.effect(revertKey(run.id, "earlier-token"))).toMatchObject({ kind: "push", value: { branch, sha: commit1 } });
+    expect(await db.eventsForRun(run.id, "pushed")).toMatchObject([{ id: eventId(run.id, "pushed", "revert:earlier-token"), payload: { branch, sha: commit1 } }]);
     expect(w.commentCalls).toEqual([]);
   });
 
@@ -2587,7 +2592,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
     const after = (await db.getRun(run.id))!;
     expect(after.state_seq).toBe(run.state_seq + 1);
     expect(after.revert_pending).toBeNull();
-    expect((await revertEffects(db, run.id)).map((e) => e.value)).toEqual([{ branch, sha: expected }]);
+    expect((await revertEffects(db, run.id)).map((e) => e.payload)).toEqual([{ branch, sha: expected }]);
     expect(w.commentCalls).toEqual([]);
   });
 
@@ -2622,7 +2627,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
     expect(after.resume_state).toBe("plan");
     expect(after.head_sha).toBe(base);
     expect(after.state_seq).toBe(run.state_seq + 1);
-    expect(await db.effect(revertKey(run.id, pending.token))).toMatchObject({ kind: "push", value: { branch, sha: base } });
+    expect(await db.eventsForRun(run.id, "pushed")).toMatchObject([{ id: eventId(run.id, "pushed", `revert:${pending.token}`), payload: { branch, sha: base } }]);
     expect(w.commentCalls).toEqual([]);
   });
 

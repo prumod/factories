@@ -278,7 +278,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     async answerRun(runId, answer) {
       const run = await loadRunInState(runId, "answer");
       if (answer.trim() === "") throw new RunActionError("invalid", "the answer is empty");
-      // The operator may paste a secret: what the run stores, and the key an effects row keeps, are of the redacted text.
+      // The operator may paste a secret: what the run stores, and the key it derives, are of the redacted text.
       const text = ctx.redactor.text(answer);
       const key = `${run.id}:answer:${run.state_seq}:${digest(text)}`;
       const comments = [...(run.ticket.comments ?? []), operatorComment(key, text, now())];
@@ -351,7 +351,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     async replyRun(runId, stateSeq, reply) {
       const run = await loadGateWait(runId, "reply", stateSeq);
       if (reply.trim() === "") throw new RunActionError("invalid", "the reply is empty");
-      // The operator may paste a secret: what the run keeps, and the key an effects row keeps, are of the redacted text.
+      // The operator may paste a secret: what the run keeps, and the key it derives, are of the redacted text.
       const text = ctx.redactor.text(reply);
       const gate = gateOfWait(run.state)!;
       const key = `${run.id}:gate-reply:${run.state_seq}:${digest(text)}`;

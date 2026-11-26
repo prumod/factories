@@ -1,13 +1,14 @@
 import { describe, expect, test } from "vitest";
 
-import type { Effect, Run, RunState } from "../src/db.js";
+import type { Run, RunState } from "../src/db.js";
+import type { EventRow } from "../src/events.js";
 import { runMilestones } from "../src/run-views.js";
 
 const at = (iso: string) => new Date(iso);
 const move = (state: string, time: string, reason: string | null = null): RunState => ({ state, at: at(time), reason, attempt: null });
 const run = (pr: Run["pr"] = null) =>
   ({ id: "r1", factory: "f", issue_ref: "o/r#1", ticket: { repo: "o/r", number: 1, title: "t", url: "u" }, state: "OPEN_PR", pr, fix_attempts: 0, created_at: at("2026-03-04T09:00:00Z"), updated_at: at("2026-03-04T09:00:00Z"), state_entered_at: at("2026-03-04T09:00:00Z") }) as unknown as Run;
-const states = (m: Array<RunState>, pr: Run["pr"] = null, effects: Array<Effect> = []) => runMilestones(run(pr), m, effects, (s) => s);
+const states = (m: Array<RunState>, pr: Run["pr"] = null, events: Array<EventRow> = []) => runMilestones(run(pr), m, events, (s) => s);
 
 describe("runMilestones", () => {
   test("state moves keep their recorded order when the clock stepped back", () => {
