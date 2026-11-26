@@ -16,7 +16,7 @@ import { assignmentFor, RECORD_ROLE } from "./blueprint.js";
 import type { StageAssignment } from "./blueprint.js";
 import { DATA_DIR } from "./config.js";
 import type { SandboxSpec, Worker } from "./config.js";
-import type { Clock, CommandResult, ProviderCredentials, StepCtx } from "./ctx.js";
+import type { Clock, CommandResult, ProviderCredentials, RestoreSandbox, StepCtx } from "./ctx.js";
 import type { Run, Step } from "./db.js";
 import type { Workspace } from "./gitops.js";
 import { SANDBOX_HOME } from "./opensandbox.js";
@@ -136,6 +136,8 @@ export class AgentSandbox {
   private startedMs = 0;
   /** Models of every Claude Code session in this sandbox. */
   private models = new Set<string>();
+  /** The sandbox was restored from a snapshot: its Claude Code turns continue the Worker's session. */
+  private restored = false;
 
   constructor(readonly ctx: StepCtx, readonly run: Run, readonly step: Step) {
     this.assignment = assignmentFor(ctx.cfg, step.state);
@@ -157,15 +159,45 @@ export class AgentSandbox {
   }
 
   /**
-   * Create the sandbox and record its id on the step, fenced. A run that moved on before the creation gets no sandbox;
-   * one that moved on during it loses the sandbox at once. Either way the step throws Superseded.
+   * Restore a paused step's sandbox from its snapshot, run fn with it, and delete the sandbox afterwards. When fn returns, the
+   * step has finished, so the snapshot goes too. A step that throws keeps the snapshot: a retry restores from it.
    */
-  async enter(): Promise<void> {
-    this.startedMs = clock(this.ctx).now();
-    await ensureCurrent(this.ctx, this.step);
+  static async resume<T>(ctx: StepCtx, run: Run, step: Step, snapshotId: string, fn: (sb: AgentSandbox) => Promise<T>): Promise<T> {
+    const sb = new AgentSandbox(ctx, run, step);
+    await sb.restore(snapshotId);
+    let out: T;
+    try {
+      out = await fn(sb);
+    } finally {
+      await sb.exit();
+    }
+    await ctx.sandboxes.deleteSnapshot(snapshotId);
+    await ctx.db.updateRun(run.id, { wait_snapshot_id: null });
+    return out;
+  }
+
+  /**
+   * Pause the step for a wait: snapshot its sandbox, keep the snapshot's id on the run (the wait record), and delete the
+   * sandbox. The Worker's process has already ended, since the step's Claude Code command returns before this runs.
+   */
+  async pause(): Promise<string> {
+    if (this.sid === null) throw new StepFailure(`step ${this.step.id} has no sandbox to pause`);
+    const snapshot = await this.ctx.sandboxes.snapshot(this.sid);
+    try {
+      await ensureCurrent(this.ctx, this.step);
+      await this.ctx.db.updateRun(this.run.id, { wait_snapshot_id: snapshot });
+    } catch (error) {
+      await this.ctx.sandboxes.deleteSnapshot(snapshot);
+      throw error;
+    }
+    await this.exit();
+    return snapshot;
+  }
+
+  /** The create arguments of this step's sandbox: everything but its start (an image, or a snapshot to restore). */
+  private startOptions(): RestoreSandbox {
     const sb = this.spec;
-    this.sid = await this.ctx.sandboxes.create({
-      image: sb.image,
+    return {
       env: {},
       uid: this.uid,
       gid: this.gid,
@@ -180,9 +212,32 @@ export class AgentSandbox {
       cpu: sb.cpu,
       memory: sb.memory,
       timeoutS: this.ctx.cfg.timeoutS(this.step.state) + 600,
-    });
+    };
+  }
+
+  /**
+   * Create the sandbox and record its id on the step, fenced. A run that moved on before the creation gets no sandbox;
+   * one that moved on during it loses the sandbox at once. Either way the step throws Superseded.
+   */
+  async enter(): Promise<void> {
+    this.startedMs = clock(this.ctx).now();
+    await ensureCurrent(this.ctx, this.step);
+    await this.adopt(await this.ctx.sandboxes.create({ ...this.startOptions(), image: this.spec.image }));
+  }
+
+  /** Restore the paused step's sandbox from its snapshot, fenced as enter() is. The step's Claude Code session continues. */
+  async restore(snapshotId: string): Promise<void> {
+    this.startedMs = clock(this.ctx).now();
+    this.restored = true;
+    await ensureCurrent(this.ctx, this.step);
+    await this.adopt(await this.ctx.sandboxes.restore(snapshotId, this.startOptions()));
+  }
+
+  /** Keep a new sandbox on the step, fenced. A run that moved on meanwhile loses it at once. */
+  private async adopt(sid: string): Promise<void> {
+    this.sid = sid;
     try {
-      await this.ctx.db.updateStep(this.step.id, { sandbox_id: this.sid });
+      await this.ctx.db.updateStep(this.step.id, { sandbox_id: sid });
       await ensureCurrent(this.ctx, this.step);
     } catch (error) {
       await this.exit();
@@ -191,7 +246,10 @@ export class AgentSandbox {
   }
 
   async exit(): Promise<void> {
-    if (this.sid) await this.ctx.sandboxes.delete(this.sid);
+    const sid = this.sid;
+    if (sid === null) return;
+    this.sid = null;
+    await this.ctx.sandboxes.delete(sid);
   }
 
   sh(command: string, envs: Record<string, string> | null = null, timeoutS = 600): Promise<CommandResult> {
@@ -281,7 +339,7 @@ export class AgentSandbox {
   async claude(prompt: string, round = 1): Promise<Dict> {
     const { kind, model, provider } = this.assignment;
     const role = RECORD_ROLE[kind];
-    const resume = round > 1;
+    const resume = round > 1 || this.restored;
     if (resume) await this.sh(`rm -f ${claude.RESULT_FILE}`);
     const timeout = Math.max(300, this.remainingS() - 120);
     const fullPrompt = claude.prompt(prompt, kind);
