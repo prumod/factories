@@ -581,6 +581,38 @@ test("Continue resumes an ESCALATED run, and terminal runs disable both Stop and
   }
 });
 
+test("Continue is disabled on ESCALATED and STOPPED runs when resumeState is null", async ({ page }) => {
+  // state verification
+  const start = ago(25 * MIN);
+  const escalatedNoTarget = await seed.add({
+    number: 215,
+    title: "Escalated without resume target",
+    startedAt: start,
+    resumeState: null,
+    history: [
+      { state: "triage", at: after(start, 1 * MIN) },
+      { state: "NEEDS_INFO", at: after(start, 2 * MIN) },
+      { state: "ESCALATED", at: after(start, 10 * MIN), reason: "NEEDS_INFO timed out" },
+    ],
+  });
+  const stoppedNoTarget = await seed.add({
+    number: 216,
+    title: "Stopped without resume target",
+    startedAt: start,
+    resumeState: null,
+    history: [
+      { state: "triage", at: after(start, 1 * MIN) },
+      { state: "STOPPED", at: after(start, 4 * MIN), reason: "stopped without target" },
+    ],
+  });
+
+  await openFromRunsList(page, "Escalated without resume target", escalatedNoTarget);
+  await expect(summary(page).getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
+
+  await page.goto(`/runs/${stoppedNoTarget}`);
+  await expect(summary(page).getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
+});
+
 test("clicking Stop after a concurrent state move surfaces inline conflict feedback and refreshes", async ({ page }) => {
   const start = ago(15 * MIN);
   const id = await seed.add({

@@ -234,7 +234,7 @@ describe("on_success", () => {
     ]);
   });
 
-  test("OPEN_PR invalidated re-verifies; CI failure goes to the fix loop; CI success marks the PR done", async () => {
+  test("OPEN_PR invalidated re-verifies; CI failure goes to the fix loop; CI success moves the run to DONE", async () => {
     const { eng, calls, writes } = spyEngine();
     await eng.onSuccess(run("OPEN_PR"), stepRow({ invalidated: true, remote_sha: "n", reason: "moved" }));
     expect(calls.moves).toEqual([["verify", "verdict invalidated: moved", null, { head_sha: "n", fix_attempts: 1 }]]);
@@ -245,8 +245,8 @@ describe("on_success", () => {
     ]);
     calls.moves.length = 0;
     await eng.onSuccess(run("OPEN_PR", { pr: { url: "u", number: 4 } }), stepRow({ ci: "success" }));
-    expect(writes).toContainEqual(["run", "r1", { pr: { url: "u", number: 4, ci: "success", done: true } }]);
-    expect(calls.moves).toEqual([]);
+    expect(calls.moves).toEqual([["DONE", "PR ready (CI success)", null, { pr: { url: "u", number: 4, ci: "success", done: true } }]]);
+    expect(writes).toEqual([]);
   });
 });
 

@@ -71,6 +71,7 @@
                   "AWAIT_PLAN_APPROVAL",
                   "NEEDS_INFO",
                   "STOPPED",
+                  "DONE",
                   "REJECTED",
                   "ESCALATED",
                   "CANCELLED"

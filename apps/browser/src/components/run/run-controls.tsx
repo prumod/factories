@@ -1,4 +1,5 @@
 import type { RunDetail } from "@factory/api";
+import { canCancelRunState, canContinueRun, canStopRunState } from "@factory/api/chat";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";
@@ -43,10 +44,9 @@ export type StepControls = ReturnType<typeof useStepControls>;
 export function useRunLifecycleControls(run: RunDetail) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const isDone = run.state === "OPEN_PR" && run.stateClass === "succeeded";
-  const canStop = !["STOPPED", "ESCALATED", "CANCELLED", "REJECTED"].includes(run.state) && !isDone;
-  const canContinue = run.state === "STOPPED" || run.state === "ESCALATED";
-  const canCancel = !["CANCELLED", "REJECTED"].includes(run.state) && !isDone;
+  const canStop = canStopRunState(run.state);
+  const canContinue = canContinueRun(run.state, run.resumeState);
+  const canCancel = canCancelRunState(run.state);
   const canRestart = true;
 
   const mutation = useMutation<RunActionResponse, Error, LifecycleAction>({

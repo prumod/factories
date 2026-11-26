@@ -223,7 +223,7 @@ test("Events-only hides the conversation and keeps the draft; Conversation View 
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("an unsent draft");
 });
 
-for (const state of ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"]) {
+for (const state of ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL", "gate:approve-plan"]) {
   test(`a run in ${state} does not reach the Foreman: the composer is closed and the backend refuses`, async ({ page }) => {
     const id = await seed.add({ number: 312, title: "At a gate", state, startedAt: ago(15) });
     const threadId = await openThread(page, FACTORY_NAME, id);

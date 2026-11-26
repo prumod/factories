@@ -7,7 +7,7 @@
 import type { ToolCallMessagePartComponent, ToolCallMessagePartProps } from "@assistant-ui/react";
 import type { RunSummary } from "@factory/api";
 import { READ_TOOL_PREFIX } from "@factory/api/chat";
-import type { RunAction } from "@factory/api/chat";
+import type { RunNeedAction } from "@factory/api/chat";
 import { Link } from "@tanstack/react-router";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { CircleAlert, FileSearch, ListFilter, LoaderCircle, SearchCheck, Wrench } from "lucide-react";
@@ -21,7 +21,7 @@ import { isRecord, parseToolResult } from "@/lib/tool-result";
 import { cn } from "@/lib/utils";
 
 /** A run as list_runs finds it: `needs` is what the operator would do (chat.ts listRuns). */
-type FoundRun = RunSummary & { needs?: Array<RunAction> };
+type FoundRun = RunSummary & { needs?: Array<RunNeedAction> };
 
 /** The refusal text of a failed call, or null. A refusal comes back as `{error: true, content}`. */
 function refusal(result: unknown, isError: boolean | undefined): string | null {

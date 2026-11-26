@@ -8,12 +8,13 @@ import { open, readFile, realpath, stat } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 
 import type { WorkerLane, WorkerTry, PhaseKind, RunDetail, RunMilestone, RunStakeAttachment, RunStateClass, RunSummary, RunThreadPrompt, TimelinePhase, TryResult, TryToolCalls, WorkspaceEvent } from "@factory/api";
+import { isTerminalState } from "@factory/api/chat";
 
 import { gateOfWait } from "./blueprint.js";
 import type { GateView } from "./blueprint.js";
 import type { AgentProvider, Config } from "./config.js";
 import type { Db, Effect, Run, RunState, StakeAttachment, Step } from "./db.js";
-import { isStepState, looksLikeStepState, runPhase, TERMINAL } from "./engine.js";
+import { isStepState, looksLikeStepState, runPhase } from "./engine.js";
 import type { RunPhase } from "./engine.js";
 import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
@@ -31,13 +32,14 @@ const log = getLogger("factory.dashboard");
 export const TRANSCRIPT_LIMIT_BYTES = 16 * 1024 * 1024;
 
 /** The group of states a run's state belongs to, in the words the Runs list shows. */
-export function stateClass(run: Pick<Run, "state" | "pr">): RunStateClass {
+export function stateClass(run: Pick<Run, "state">): RunStateClass {
   if (run.state === "STOPPED") return "stopped";
   if (run.state === "CANCELLED") return "cancelled";
+  if (run.state === "REJECTED") return "rejected";
+  if (run.state === "ESCALATED") return "escalated";
+  if (run.state === "DONE") return "succeeded";
   const phase = runPhase(run);
-  if (phase === "waiting") return "waiting";
-  if (phase !== "done") return "running";
-  return run.state === "REJECTED" ? "rejected" : run.state === "ESCALATED" ? "escalated" : "succeeded";
+  return phase === "waiting" ? "waiting" : "running";
 }
 
 /** The ticket fields the dashboard shows (intake.ts Ticket, stored as JSON on the run). */
@@ -47,8 +49,7 @@ export const ticketOf = (run: Pick<Run, "ticket">) => run.ticket as { repo: stri
 export function summary(run: Run, redact: (text: string) => string): RunSummary {
   const ticket = ticketOf(run);
   const klass = stateClass(run);
-  // A rejected or escalated run ended when it entered that state; a succeeded one when its PR was last updated.
-  const endedAt = TERMINAL.includes(run.state) ? run.state_entered_at : klass === "succeeded" ? run.updated_at : null;
+  const endedAt = isTerminalState(run.state) ? run.state_entered_at : null;
   const pr = run.pr && typeof run.pr.url === "string" && typeof run.pr.number === "number" ? { url: redact(run.pr.url), number: run.pr.number } : null;
   return {
     id: run.id,
@@ -138,7 +139,7 @@ function timelinePhases(states: Array<RunState>, steps: Array<Step>, endedAt: st
   const workers = workerLanes(steps, disclosure);
   const phases = new Map<string, TimelinePhase>();
   states.forEach((move, i) => {
-    const phase = runPhase({ state: move.state, pr: null });
+    const phase = runPhase({ state: move.state });
     if (phase === "done") return;
     const next = states[i + 1];
     const stay = { startedAt: move.at.toISOString(), endedAt: next ? next.at.toISOString() : endedAt, reason: move.reason && redact(move.reason), attempt: move.attempt };
@@ -350,7 +351,7 @@ function detail(run: Run, states: Array<RunState>, steps: Array<Step>, effects: 
     ...base,
     repo: ticket.repo,
     branch: run.branch ? { name: redact(run.branch), url: `${repoUrl}/tree/${redact(run.branch)}` } : null,
-    end: TERMINAL.includes(run.state) && last?.state === run.state ? { state: last.state, at: last.at.toISOString(), reason: last.reason && redact(last.reason) } : null,
+    end: isTerminalState(run.state) && last?.state === run.state ? { state: last.state, at: last.at.toISOString(), reason: last.reason && redact(last.reason) } : null,
     resumeState: run.resume_state ?? null,
     stop: run.state === "STOPPED" && last?.state === "STOPPED" ?{ at: last.at.toISOString(), reason: last.reason && redact(last.reason) } : null,
     phases: timelinePhases(states, steps, base.endedAt, disclosure),

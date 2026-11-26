@@ -4,7 +4,7 @@
  * the owning Engine, and tears down any active sandbox or posts an idempotent record when required.
  */
 import { createHash } from "node:crypto";
-import { ACTION_STATES } from "@factory/api/chat";
+import { ACTION_STATES, isPermanentTerminalState, isResumableState, isWaitState, RESUMABLE_STATES } from "@factory/api/chat";
 import type { RunAction } from "@factory/api/chat";
 
 import { operatorComment } from "./adapters/intake.js";
@@ -17,7 +17,7 @@ import { getLogger } from "./log.js";
 import type { EventData } from "./templates.js";
 import { chosenRoute, gateOfWait, stateOfTarget } from "./blueprint.js";
 import type { BlueprintRoute } from "./config.js";
-import { isRewindable, isStepState, isStoppable, RESUMABLE_STATES, RunChangedError } from "./engine.js";
+import { isRewindable, isStepState, isStoppable, RunChangedError } from "./engine.js";
 import type { Engine } from "./engine.js";
 
 const log = getLogger("factory.engine");
@@ -91,11 +91,11 @@ function errText(e: unknown): string {
 }
 
 /**
- * The fields a move into `state` sets for the wait it starts: a gate's wait starts now, so only the replies made after it
- * count as the gate's replies. Any other state starts no wait.
+ * The fields a move into `state` sets for the wait it starts: every wait state (fixed wait or blueprint gate)
+ * starts waiting now, so only replies made after it count. Any other state starts no wait.
  */
 function waitStart(state: string): RunFields {
-  return gateOfWait(state) === null ? {} : { waiting_since: now() };
+  return isWaitState(state) ? { waiting_since: now() } : {};
 }
 
 /** The first characters of the SHA-256 of `text`: a key part that differs for a different text. */
@@ -106,11 +106,6 @@ function digest(text: string): string {
 /** The refusal an operator action gets when another move or Revert came first while the action ran. */
 function changedWhileActing(action: string, run: Pick<Run, "id">): RunActionError {
   return new RunActionError("wrong_state", `cannot ${action} run ${run.id}: it changed state while the action ran`);
-}
-
-/** Whether a run is already permanently ended (CANCELLED, REJECTED, or DONE) and cannot be cancelled. */
-function isPermanentTerminal(run: Pick<Run, "state" | "pr">): boolean {
-  return run.state === "CANCELLED" || run.state === "REJECTED" || (run.state === "OPEN_PR" && !!run.pr?.done);
 }
 
 /**
@@ -227,9 +222,8 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     if (!isStepState(ctx.cfg, stage)) {
       throw new RunActionError("invalid", `cannot ${action} run ${runId} to ${step}: it is not a step`);
     }
-    const done = run.state === "OPEN_PR" && !!run.pr?.done;
-    if (!isRewindable(ctx.cfg, run.state) || done) {
-      throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it is in ${done ? "DONE" : run.state}`);
+    if (!isRewindable(ctx.cfg, run.state)) {
+      throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it is in ${run.state}`);
     }
     if (stateSeq !== undefined && run.state_seq !== stateSeq) {
       throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it changed state since you saw it; refresh and try again`);
@@ -372,9 +366,8 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
 
     async stopRun(runId, stateSeq) {
       const run = await loadRun(runId);
-      const done = run.state === "OPEN_PR" && !!run.pr?.done;
-      if (!isStoppable(ctx.cfg, run.state) || done) {
-        throw new RunActionError("wrong_state", `cannot stop run ${runId}: it is in ${done ? "DONE" : run.state}`);
+      if (!isStoppable(ctx.cfg, run.state)) {
+        throw new RunActionError("wrong_state", `cannot stop run ${runId}: it is in ${run.state}`);
       }
       if (stateSeq !== undefined && run.state_seq !== stateSeq) {
         throw new RunActionError("wrong_state", `cannot stop run ${runId}: it changed state since you saw it; refresh and try again`);
@@ -386,7 +379,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
 
     async continueRun(runId, stateSeq) {
       const run = await loadRun(runId);
-      if (!RESUMABLE_STATES.includes(run.state)) {
+      if (!isResumableState(run.state)) {
         throw new RunActionError("wrong_state", `cannot continue run ${runId}: it is in ${run.state}, not ${RESUMABLE_STATES.join(" or ")}`);
       }
       if (stateSeq !== undefined && run.state_seq !== stateSeq) {
@@ -402,9 +395,8 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
 
     async cancelRun(runId, stateSeq) {
       const run = await loadRun(runId);
-      if (isPermanentTerminal(run)) {
-        const label = run.state === "OPEN_PR" && run.pr?.done ? "DONE" : run.state;
-        throw new RunActionError("wrong_state", `cannot cancel run ${runId}: it is already ${label}`);
+      if (isPermanentTerminalState(run.state)) {
+        throw new RunActionError("wrong_state", `cannot cancel run ${runId}: it is already ${run.state}`);
       }
       if (stateSeq !== undefined && run.state_seq !== stateSeq) {
         throw new RunActionError("wrong_state", `cannot cancel run ${runId}: it changed state since you saw it; refresh and try again`);
@@ -423,7 +415,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       const automation = run.automation ?? "";
       host.assertTicket(ticket);
       let fresh: Run | null;
-      if (isPermanentTerminal(run)) {
+      if (isPermanentTerminalState(run.state)) {
         fresh = await host.startRun(ticket, automation, run.id);
         if (!fresh) throw new RunActionError("wrong_state", `cannot restart run ${runId}: a newer run for ${ticket.ref} exists`);
       } else {

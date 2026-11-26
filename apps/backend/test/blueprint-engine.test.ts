@@ -184,14 +184,14 @@ async function cycle(eng: Engine<StepCtx>): Promise<void> {
   await Promise.all(eng.inflight);
 }
 
-const ENDED = new Set(["ESCALATED", "REJECTED", "CANCELLED"]);
+const ENDED = new Set(["DONE", "ESCALATED", "REJECTED", "CANCELLED"]);
 
-/** Tick until the run ends: finished with its PR, escalated, rejected or cancelled. */
+/** Tick until the run ends: finished with its PR (DONE), escalated, rejected or cancelled. */
 async function runToEnd(eng: Engine<StepCtx>, db: PgDb, o: Outside, max = 40): Promise<Run> {
   const ref = `${o.gh.repo}#${ISSUE}`;
   for (let i = 0; i < max; i++) {
     const run = await db.runForIssue(ref);
-    if (run && (ENDED.has(run.state) || (run.state === "OPEN_PR" && run.pr?.done))) return run;
+    if (run && ENDED.has(run.state)) return run;
     await cycle(eng);
   }
   const run = await db.runForIssue(ref);
@@ -229,8 +229,9 @@ function routeNested(o: Outside): void {
 describe("a run walks the blueprint", () => {
   dbTest("through flat Stages on the routes its Workers choose, recording each Stage's ID, and opens one PR that nobody merges", async () => {
     const { o, db, run } = await play(variant());
-    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", "OPEN_PR"]);
+    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", "OPEN_PR", "DONE"]);
     expect(await stepStates(db, run)).toEqual(["triage", "plan", "implement", "verify", "OPEN_PR"]);
+    expect(run.state).toBe("DONE");
     expect(run.pr).toMatchObject({ done: true });
     expect(o.gh.pulls).toHaveLength(1);
     // The factory opens the PR and leaves the merge to a person.
@@ -241,7 +242,7 @@ describe("a run walks the blueprint", () => {
 
   dbTest("through nested Stages, which a run records by their dot-path IDs", async () => {
     const { db, run } = await play(variant(nested), routeNested);
-    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "work.implement", "work.verify", "OPEN_PR"]);
+    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "work.implement", "work.verify", "OPEN_PR", "DONE"]);
     expect(await stepStates(db, run)).toEqual(["triage", "plan", "work.implement", "work.verify", "OPEN_PR"]);
   });
 
@@ -258,7 +259,7 @@ describe("a run walks the blueprint", () => {
       };
       o.results.verify = (call) => (++n === 1 ? verdict(call, { verdict: "fail", summary: "off by one", route: "work.implement" }) : verdict(call));
     });
-    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "work.implement", "work.verify", "work.implement", "work.verify", "OPEN_PR"]);
+    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "work.implement", "work.verify", "work.implement", "work.verify", "OPEN_PR", "DONE"]);
     expect(run.fix_attempts).toBe(1);
   });
 
@@ -317,7 +318,7 @@ describe("a run walks the blueprint", () => {
         return rest;
       };
     });
-    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", "OPEN_PR"]);
+    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", "OPEN_PR", "DONE"]);
   });
 
   dbTest("a route into a gate Stage pauses the run there, and no Worker runs at the gate until a person answers", async () => {
@@ -378,8 +379,9 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     const after = await eng.routeRun(run.id, run.state_seq, "implement");
     expect(after.run.state).toBe("implement");
     const done = await runToEnd(eng, db, o);
-    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "implement", "verify", "OPEN_PR"]);
+    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "implement", "verify", "OPEN_PR", "DONE"]);
     expect(o.agentCalls.map((c) => c.skill)).not.toContain("stage");
+    expect(done.state).toBe("DONE");
     expect(done.pr).toMatchObject({ done: true });
   });
 
@@ -420,7 +422,7 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     const reply = `go ahead with the plan, the token is ${GH_TOKEN}`;
     await eng.replyRun(run.id, run.state_seq, reply);
     const done = await runToEnd(eng, db, o);
-    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "implement", "verify", "OPEN_PR"]);
+    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "implement", "verify", "OPEN_PR", "DONE"]);
     expect(feedback).toMatchObject({ source: "gate", gate: "approve-plan" });
     expect(feedback.reply).toContain("go ahead with the plan");
     expect(feedback.reply).not.toContain(GH_TOKEN);
@@ -437,7 +439,7 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     };
     await eng.replyRun(run.id, run.state_seq, "go ahead with the plan");
     const done = await runToEnd(eng, db, o);
-    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "implement", "verify", "OPEN_PR"]);
+    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "implement", "verify", "OPEN_PR", "DONE"]);
     expect(gateFeedbackAtImplement).toBe(false);
   });
 
@@ -548,7 +550,7 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     o.gh.comments.push(issueComment(2, ISSUE, `approved, use ${GH_TOKEN}`, later(), "alice"));
     await cycle(eng);
     const done = await runToEnd(eng, db, o);
-    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "implement", "verify", "OPEN_PR"]);
+    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "implement", "verify", "OPEN_PR", "DONE"]);
     expect(feedback.reply).toContain("approved, use");
     expect(feedback.reply).not.toContain(GH_TOKEN);
   });
@@ -562,7 +564,7 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     expect((await db.getRun(run.id))!.state).toBe(GATE);
     o.gh.comments.push(issueComment(2, ISSUE, "approved", later(), "alice"));
     const done = await runToEnd(eng, db, o);
-    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "implement", "verify", "OPEN_PR"]);
+    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "implement", "verify", "OPEN_PR", "DONE"]);
   });
 
   dbTest("only an Owner's or a Member's comment resumes the gate: a Contributor's and an unaffiliated person's do not", async () => {
@@ -575,7 +577,7 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     expect(o.agentCalls.map((c) => c.skill)).toEqual(["triage", "plan"]);
     o.gh.comments.push(issueComment(3, ISSUE, "approved", later(), "erin", "MEMBER"));
     const done = await runToEnd(eng, db, o);
-    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "implement", "verify", "OPEN_PR"]);
+    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "implement", "verify", "OPEN_PR", "DONE"]);
   });
 
   dbTest("an Owner's comment resumes the gate", async () => {
@@ -583,7 +585,7 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     o.results.stage = () => ({ skill: "stage", summary: "approved by the owner", route: "implement" });
     o.gh.comments.push(issueComment(1, ISSUE, "approved", later(), "alice", "OWNER"));
     const done = await runToEnd(eng, db, o);
-    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "implement", "verify", "OPEN_PR"]);
+    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", GATE, "approve-plan", "implement", "verify", "OPEN_PR", "DONE"]);
   });
 
   dbTest("the factory's own gate comment on the issue does not resume the gate, though it is what a person sees", async () => {
@@ -608,7 +610,8 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", GATE]);
     await eng.routeRun(run.id, run.state_seq, "done");
     const done = await runToEnd(eng, db, o);
-    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", GATE, "OPEN_PR"]);
+    expect(await history(db, done)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", GATE, "OPEN_PR", "DONE"]);
+    expect(done.state).toBe("DONE");
     expect(done.pr).toMatchObject({ done: true });
     expect(o.gh.pulls).toHaveLength(1);
   });
@@ -877,7 +880,7 @@ describe("no route a Worker chooses gets past the hard guardrails", () => {
         return implementOk(call);
       };
     });
-    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "implement", "implement", "verify", "OPEN_PR"]);
+    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "implement", "implement", "verify", "OPEN_PR", "DONE"]);
     expect(run.fix_attempts).toBe(1);
     expect(JSON.stringify(run.feedback)).toContain(".github/workflows/ci.yml");
     expect(await read2(o, run, ".github/workflows/ci.yml")).toBe("on: push\n");
@@ -1012,7 +1015,7 @@ describe("Grading of unaided Stake attachments is a core phase after verificatio
     await cycle(eng); // intake creates the run
     await attachUnaided(db, o);
     const run = await runToEnd(eng, db, o);
-    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", "GRADE", "OPEN_PR"]);
+    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", "GRADE", "OPEN_PR", "DONE"]);
     expect(o.cfg.blueprint!.stages.has("GRADE")).toBe(false);
     const attachments = await db.attachmentsForRun(run.id);
     expect(attachments).toMatchObject([{ stake: "no-any", kind: "unaided", grade: "good" }]);

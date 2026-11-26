@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AbstractAgent, EventType } from "@ag-ui/client";
 import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
 import type { ChatHistoryItem, RunActionResult } from "@factory/api";
+import { RUN_THREAD_FACTORY_HEADER } from "@factory/api/chat";
 import { Observable } from "rxjs";
 
 import { load } from "../src/config.js";
@@ -126,7 +127,11 @@ interface Dashboard {
 const started: Array<Dashboard> = [];
 
 /** A dashboard that lets `allowedLogin` sign in; `history` lets two dashboards share one store. */
-async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() }: { allowedLogin?: string; history?: ChatHistoryStore } = {}): Promise<Dashboard> {
+async function startDashboard({
+  allowedLogin = "Ada",
+  history = memoryHistory(),
+  threadsById = new Map<string, Run>(),
+}: { allowedLogin?: string; history?: ChatHistoryStore; threadsById?: Map<string, Run> } = {}): Promise<Dashboard> {
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const staticDir = tmpPath();
@@ -184,7 +189,10 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
     stakeGradeHistory: async () => [],
     runThreads: async () => [],
     runThread: async () => null,
-    runThreadById: async () => null,
+    runThreadById: async (id: string) => {
+      const bound = threadsById.get(id);
+      return bound ? { id, created_at: bound.created_at, run: bound } : null;
+    },
     runThreadOfRun: async () => null,
     getOrCreateRunThread: async () => null,
     accessRequests: () => access.accessRequests(),
@@ -624,5 +632,38 @@ describe("Cancel and Restart HTTP routes", () => {
     engineReply = new RunActionError("wrong_state", "cannot cancel run run-1: it is already CANCELLED");
     expect((await post("/api/dashboard/runs/run-1/cancel", { stateSeq: 1 }, ada)).status).toBe(409);
     expect((await post("/api/dashboard/runs/run-1/restart", { stateSeq: 1 }, ada)).status).toBe(409);
+  });
+});
+
+describe("Run Thread 423 chat lock at wait states", () => {
+  test.each(["NEEDS_INFO", "AWAIT_PLAN_APPROVAL", "gate:approve-plan"])("refuses user history append and agent turns with 423 when the bound run waits in %s", async (state) => {
+    // result verification
+    const threadsById = new Map<string, Run>([["thread-gate", run({ id: "run-gate", state })]]);
+    const { base: gateBase } = await startDashboard({ threadsById });
+    const cookie = await signIn("Ada", gateBase);
+    const headers = { Cookie: cookie, "Content-Type": "application/json", [RUN_THREAD_FACTORY_HEADER]: "f" };
+
+    const historyRes = await fetch(`${gateBase}/api/dashboard/chat/history/thread-gate`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ message: { id: "u1", role: "user", content: [] }, parentId: null }),
+    });
+    expect(historyRes.status).toBe(423);
+
+    const agentRes = await fetch(`${gateBase}/api/dashboard/chat/agent/factory/run`, {
+      method: "POST",
+      headers: { ...headers, Accept: "text/event-stream" },
+      body: JSON.stringify({
+        threadId: "thread-gate",
+        runId: "ag-1",
+        messages: [{ id: "u1", role: "user", content: "hello" }],
+        tools: [],
+        context: [],
+        state: {},
+        forwardedProps: {},
+      }),
+    });
+    expect(agentRes.status).toBe(423);
+    expect(EchoAgent.runs).toEqual([]);
   });
 });

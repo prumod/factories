@@ -75,11 +75,13 @@ describe("run record", () => {
     ["verify", null, "active"],
     ["NEEDS_INFO", null, "waiting"],
     ["AWAIT_PLAN_APPROVAL", null, "waiting"],
+    ["DONE", null, "done"],
     ["REJECTED", null, "done"],
     ["ESCALATED", null, "done"],
+    ["CANCELLED", null, "done"],
     ["OPEN_PR", { done: false }, "active"],
     ["OPEN_PR", null, "active"],
-    ["OPEN_PR", { done: true }, "done"],
+    ["OPEN_PR", { done: true }, "active"],
     ["SOMETHING_ELSE", null, "waiting"],
   ])("state %s with pr %j has status %s", async (state, pr, status) => {
     expect((await build(run({ state, pr }), store([]))).status).toBe(status);
