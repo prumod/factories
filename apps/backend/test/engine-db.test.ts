@@ -442,9 +442,34 @@ describe("store", () => {
     expect(await db.claimStep("r-s1-t2")).toBe(true);
     expect(await db.claimStep("r-s1-t2")).toBe(false);
     expect((await db.runningSteps(F)).map((x) => x.id)).toEqual(["r-s1-t2"]);
-    await db.updateStep("r-s1-t1", { models_used: ["a", "b"], transcripts: ["t"], outcome: { k: [1] }, error: "e" });
-    expect(await db.getStep("r-s1-t1")).toMatchObject({ models_used: ["a", "b"], transcripts: ["t"], outcome: { k: [1] }, error: "e" });
+    // updateStep only updates running steps: pending r-s1-t1 is left untouched, running r-s1-t2 takes the JSONB fields.
+    expect(await db.updateStep("r-s1-t1", { models_used: ["a"], error: "e" })).toBe(false);
+    expect(await db.getStep("r-s1-t1")).toMatchObject({ models_used: [], error: null });
+    expect(await db.updateStep("r-s1-t2", { models_used: ["a", "b"], transcripts: ["t"], outcome: { k: [1] }, error: "e" })).toBe(true);
+    expect(await db.getStep("r-s1-t2")).toMatchObject({ models_used: ["a", "b"], transcripts: ["t"], outcome: { k: [1] }, error: "e" });
     expect((await db.stepsForRun("r")).map((x) => x.try)).toEqual([1, 2]);
+  });
+
+  dbTest("steps.status enforces the allowed StepStatus values via CHECK constraint and additive migration", async () => {
+    // state verification
+    const { db, url } = await freshDb();
+    const run = (await db.createRun("r-status", F, makeTicket(), "v", "x"))!;
+    const client = new pg.Client({ connectionString: url });
+    await client.connect();
+    try {
+      await expect(
+        client.query("INSERT INTO steps (id, run_id, state, state_seq, try, status) VALUES ('bad', $1, 'triage', 1, 1, 'bogus')", [run.id]),
+      ).rejects.toThrow(/steps_status_check/);
+      // Drop the constraint to simulate a pre-migration database, then re-run migrate() to verify the additive migration restores it idempotently.
+      await client.query("ALTER TABLE steps DROP CONSTRAINT steps_status_check");
+      await db.migrate();
+      await db.migrate();
+      await expect(
+        client.query("INSERT INTO steps (id, run_id, state, state_seq, try, status) VALUES ('bad2', $1, 'triage', 1, 2, 'bogus')", [run.id]),
+      ).rejects.toThrow(/steps_status_check/);
+    } finally {
+      await client.end();
+    }
   });
 
   dbTest("events are recorded once per business key", async () => {
@@ -1393,6 +1418,7 @@ async function runInImplement(db: PgDb, name: string): Promise<{ run: Run; plan:
   await db.transition(created.id, "triage", "triage accepted");
   await db.transition(created.id, "plan", "triage accepted");
   const plan = (await db.createStep((await db.getRun(created.id))!, "planner", "m", 1, "claude"))!;
+  await db.claimStep(plan.id);
   await db.updateStep(plan.id, { status: "succeeded", transcripts: ["plan-transcript"] });
   await db.transition(created.id, "implement", "plan approved");
   const run = (await db.getRun(created.id))!;
@@ -2874,14 +2900,21 @@ describe("the sandbox sweep and the guarded step writes", () => {
     expect(await db.stepsForRun(run.id)).toEqual([]);
   });
 
-  dbTest("interruptStep and completeStep never overwrite a step that already ended", async () => {
+  dbTest("interruptStep, completeStep, and updateStep never overwrite a step that already ended", async () => {
+    // state verification
     const { db } = await freshDb();
     const { step } = await runningStep(db, "run-ended", "sb-ended");
     await db.updateStep(step.id, { status: "succeeded", outcome: { ok: true }, finished_at: new Date() });
 
     expect(await db.interruptStep(step.id, "late stop")).toBe(false);
     expect(await db.completeStep(step.id, { status: "failed", error: "late failure", finished_at: new Date() })).toBe(false);
-    expect(await db.getStep(step.id)).toMatchObject({ status: "succeeded", outcome: { ok: true }, error: null });
+    expect(await db.updateStep(step.id, { sandbox_id: "sb-late", transcripts: ["late.jsonl"] })).toBe(false);
+    expect(await db.getStep(step.id)).toMatchObject({ status: "succeeded", outcome: { ok: true }, error: null, sandbox_id: "sb-ended", transcripts: [] });
+
+    const { step: interrupted } = await runningStep(db, "run-interrupted-guard", "sb-int");
+    expect(await db.interruptStep(interrupted.id, "stopped")).toBe(true);
+    expect(await db.updateStep(interrupted.id, { sandbox_id: "sb-late", evidence: ["late.txt"] })).toBe(false);
+    expect(await db.getStep(interrupted.id)).toMatchObject({ status: "interrupted", sandbox_id: "sb-int", evidence: [] });
   });
 
   dbTest("killCurrentSandbox does not overwrite a step that succeeded after it was read as running", async () => {

@@ -369,7 +369,10 @@ describe("drive_step", () => {
       currentStep: async () => ({ id: "s1", try: 1, role: "triage", model: "m", state_seq: 2, ...step }) as Step,
       createStep: async (_r, role, model, tryNo, provider) => ({ id: `s${tryNo}`, try: tryNo, role, model, provider, status: "pending" }) as Step,
       stepsForRun: async () => steps as Array<Step>,
-      updateStep: async (id, f) => void updates.push([id, f]),
+      updateStep: async (id, f) => {
+        updates.push([id, f]);
+        return true;
+      },
     };
     return { db, updates };
   }

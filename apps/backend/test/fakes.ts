@@ -342,19 +342,26 @@ export class LocalSandboxes implements SandboxClient {
 
   constructor(public agent: Agent) {}
 
+  /** A fresh sandbox, or, when `restoreFrom` names a snapshot, one with a copy of that snapshot's filesystem. */
   async create(opts: CreateSandbox): Promise<string> {
     this.created.push(opts);
     return this.#boot(opts);
   }
 
-  /** A new sandbox with an empty filesystem: its workspace and home. */
+  /** A new sandbox: a copy of the snapshot's filesystem when `restoreFrom` is set, else empty; either way its workspace and home exist. */
   #boot(opts: RestoreSandbox): string {
     const id = `sb-${++this.n}`;
     const root = tmp("factory-sandbox-");
+    if (opts.restoreFrom !== undefined) {
+      const snapDir = this.snapshotDirs.get(opts.restoreFrom);
+      if (!snapDir) throw new Error(`no snapshot ${opts.restoreFrom}`);
+      cpSync(snapDir, root, { recursive: true, verbatimSymlinks: true });
+    }
     mkdirSync(join(root, "workspace"), { recursive: true });
     mkdirSync(join(root, opts.home), { recursive: true });
     this.roots.set(id, root);
     this.metadata.set(id, opts.metadata);
+    if (opts.restoreFrom !== undefined) this.restores.push({ snapshot: opts.restoreFrom, sandbox: id });
     return id;
   }
 
@@ -386,7 +393,7 @@ export class LocalSandboxes implements SandboxClient {
     const root = this.root(id);
     const snapshot = `snap-${id}-${this.snapshots.length + 1}`;
     const dir = tmp("factory-snapshot-");
-    cpSync(root, join(dir, "root"), { recursive: true });
+    cpSync(root, dir, { recursive: true, verbatimSymlinks: true });
     this.snapshotDirs.set(snapshot, dir);
     this.snapshots.push({ sandbox: id, snapshot });
     return snapshot;
@@ -394,13 +401,8 @@ export class LocalSandboxes implements SandboxClient {
 
   /** A new sandbox with a copy of the snapshot's filesystem. Its options carry no image: the snapshot holds it. */
   async restore(snapshot: string, opts: RestoreSandbox): Promise<string> {
-    const dir = this.snapshotDirs.get(snapshot);
-    if (!dir) throw new Error(`no snapshot ${snapshot}`);
     this.restoreOpts.push(opts);
-    const sandbox = this.#boot(opts);
-    cpSync(join(dir, "root"), this.root(sandbox), { recursive: true });
-    this.restores.push({ snapshot, sandbox });
-    return sandbox;
+    return this.create({ ...opts, image: "", restoreFrom: snapshot });
   }
 
   async deleteSnapshot(snapshot: string): Promise<void> {
@@ -462,6 +464,7 @@ export class LocalSandboxes implements SandboxClient {
 
   cleanup(): void {
     for (const r of this.roots.values()) rmSync(r, { recursive: true, force: true });
+    for (const dir of this.snapshotDirs.values()) rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -648,8 +651,12 @@ export class MemDb implements Partial<Db> {
     Object.assign(this.runs.get(id)!, structuredClone(fields));
     this.recordEvents(id, events);
   }
-  async updateStep(id: string, fields: StepFields): Promise<void> {
-    Object.assign(this.steps.get(id)!, structuredClone(fields));
+  /** As PgDb.updateStep: only a running step may be updated. */
+  async updateStep(id: string, fields: StepFields): Promise<boolean> {
+    const s = this.steps.get(id);
+    if (!s || s.status !== "running") return false;
+    Object.assign(s, structuredClone(fields));
+    return true;
   }
   /** As PgDb.createStep: a pending step of the run's state and seq, unless the run moved on or a Revert is pending. */
   async createStep(run: Pick<Run, "id" | "state" | "state_seq">, role: string | null, model: string | null, tryNo: number, provider: AgentProvider): Promise<Step | null> {

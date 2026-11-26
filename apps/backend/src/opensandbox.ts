@@ -29,7 +29,9 @@ function head(s: string, n: number): string {
 
 /** The request body of POST /sandboxes: image, sandbox user dirs, limits, env and the egress allowlist. */
 export function sandboxSpec(opts: CreateSandbox, toolsVolume: string | null = null): Record<string, unknown> {
-  return { image: { uri: opts.image }, ...startSpec(opts, toolsVolume) };
+  // A create names the image, or the snapshot to restore when the caller sets restoreFrom.
+  const source = opts.restoreFrom ? { snapshotId: opts.restoreFrom } : { image: { uri: opts.image } };
+  return { ...source, ...startSpec(opts, toolsVolume) };
 }
 
 /**

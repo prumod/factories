@@ -62,6 +62,8 @@ export type EngineCtx<C extends Ctx = Ctx> = C & { execute: StepExecutor<C> };
 /** opensandbox.OpenSandbox.create keyword arguments. */
 export interface CreateSandbox {
   image: string;
+  /** Snapshot id to restore from instead of starting fresh from `image`. */
+  restoreFrom?: string;
   env: Record<string, string>;
   metadata: Record<string, string>;
   egressAllow: Array<string>;

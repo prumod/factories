@@ -68,6 +68,23 @@ describe("the sandbox spec", () => {
       volumes: [{ name: "factory-tools", mountPath: TOOLS_DIR, readOnly: true, pvc: { claimName: "tools-pvc", createIfNotExists: false } }],
     });
   });
+
+  test("restoreFrom emits snapshotId without image while keeping tools volume, egress, and create-time env", () => {
+    // result verification
+    const body = sandboxSpec(opts({ restoreFrom: "snap-42", timeoutS: 900 }), "tools-pvc");
+    expect(body).not.toHaveProperty("image");
+    expect(body.snapshotId).toBe("snap-42");
+    expect(body.env).toEqual({ PATH: SANDBOX_PATH, HOME: SANDBOX_HOME, A: "1" });
+    expect(body.networkPolicy).toEqual({
+      defaultAction: "deny",
+      egress: [
+        { action: "allow", target: "github.com" },
+        { action: "allow", target: "registry.example" },
+      ],
+    });
+    expect(body.volumes).toEqual([{ name: "factory-tools", mountPath: TOOLS_DIR, readOnly: true, pvc: { claimName: "tools-pvc", createIfNotExists: false } }]);
+    expect(JSON.stringify(body)).not.toMatch(/CLAUDE_CODE_OAUTH_TOKEN|GITHUB|ANTHROPIC/);
+  });
 });
 
 describe("lifecycle", () => {
@@ -126,6 +143,28 @@ describe("lifecycle", () => {
     await new OpenSandbox("http://127.0.0.1:1", KEY).delete("x"); // connection refused: logged, not thrown
     fake.on("GET", /^\/v1\/sandboxes$/, (_r, res) => void res.writeHead(503).end());
     await expect(client.list()).rejects.toThrow("list sandboxes: HTTP 503");
+  });
+
+  test("snapshot posts to /sandboxes/:id/snapshots and waits until Ready; deleteSnapshot tolerates 404 and errors", async () => {
+    // communication verification
+    let polls = 0;
+    fake.on("POST", /^\/v1\/sandboxes\/sb-1\/snapshots$/, (_r, res) => json(res, 202, { id: "snap-1" }));
+    fake.on("GET", /^\/v1\/snapshots\/snap-1$/, (_r, res) => json(res, 200, { status: { state: ++polls < 2 ? "Creating" : "Ready" } }));
+    expect(await client.snapshot("sb-1")).toBe("snap-1");
+    expect(polls).toBe(2);
+    expect(slept).toEqual([2000]);
+
+    fake.on("POST", /^\/v1\/sandboxes\/sb-bad\/snapshots$/, (_r, res) => void res.writeHead(500).end("disk full"));
+    await expect(client.snapshot("sb-bad")).rejects.toThrow("snapshot sandbox sb-bad: HTTP 500: disk full");
+
+    fake.on("POST", /^\/v1\/sandboxes\/sb-fail\/snapshots$/, (_r, res) => json(res, 202, { id: "snap-fail" }));
+    fake.on("GET", /^\/v1\/snapshots\/snap-fail$/, (_r, res) => json(res, 200, { status: { state: "Failed", reason: "CommitError", message: "out of space" } }));
+    await expect(client.snapshot("sb-fail")).rejects.toThrow("snapshot snap-fail Failed: CommitError out of space");
+
+    fake.on("DELETE", /^\/v1\/snapshots\/.+$/, (r, res) => void res.writeHead(r.path.endsWith("gone") ? 404 : 500).end());
+    await client.deleteSnapshot("gone");
+    await client.deleteSnapshot("boom");
+    await new OpenSandbox("http://127.0.0.1:1", KEY).deleteSnapshot("x");
   });
 });
 
