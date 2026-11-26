@@ -578,8 +578,10 @@ export class Engine<C extends Ctx = Ctx> {
    */
   /** `rework` names the Stage this move sends the work back to, when it counts as a send-back: its rework count rises with the move. */
   async move(run: Run, state: string, reason: string, attempt: number | null = null, fields: RunFields = {}, events: Array<NewEvent> = [], rework: string | null = null): Promise<void> {
-    if (!(await this.db.transition(run.id, state, reason, attempt, fields, run.state_seq, events, rework))) throw new RunChangedError(run);
-    await this.announce(run, state, reason);
+    // The one write to run_states: its reason is redacted here, whatever text the caller built it from.
+    const stored = this.ctx.redactor.text(reason);
+    if (!(await this.db.transition(run.id, state, stored, attempt, fields, run.state_seq, events, rework))) throw new RunChangedError(run);
+    await this.announce(run, state, stored);
   }
 
   /** What a committed move leaves behind: its log line, and a Run Thread when the state needs a person. */
@@ -876,10 +878,10 @@ export class Engine<C extends Ctx = Ctx> {
   /**
    * Take the run along a picked route. `reason` is the move's reason; `about` says what the stage found when the route ends
    * the run. A route into an implement stage after the run has a change is a fix attempt, capped at max_fix_attempts
-   * whichever stage sent the run back; a route to `done` goes through deliver. A Worker's route back to a Stage counts
-   * against that Stage's rework_limit; an operator's choice at a gate (`operator`) does not.
+   * whichever stage sent the run back; a route to `done` goes through deliver. A route back to a Stage counts
+   * against that Stage's rework_limit, whether a Worker or an operator at a gate chose it.
    */
-  private async go(run: Run, stage: FlatStage, picked: Picked, reason: string, over: { fields?: RunFields; feedback?: Dict; about?: string; operator?: boolean } = {}): Promise<void> {
+  private async go(run: Run, stage: FlatStage, picked: Picked, reason: string, over: { fields?: RunFields; feedback?: Dict; about?: string } = {}): Promise<void> {
     const { route, next } = picked;
     const about = over.about ?? reason;
     if (next.kind === "terminal") {
@@ -894,7 +896,7 @@ export class Engine<C extends Ctx = Ctx> {
       return;
     }
     const kind = assignStage(this.ctx.cfg, target).kind;
-    const sendBack = over.operator !== true && this.isRouteBack(stage.id, next.id);
+    const sendBack = this.isRouteBack(stage.id, next.id);
     if (kind === "implement" && run.head_sha && run.head_sha !== run.base_sha) {
       const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
       await this.fixOrEscalate(run, feedback, `${stage.id} sent the change back to ${next.id}: ${about}`, next.id, { rework: sendBack });
@@ -960,7 +962,7 @@ export class Engine<C extends Ctx = Ctx> {
   async takeRoute(run: Run, route: BlueprintRoute): Promise<void> {
     const gate = gateOfWait(run.state);
     if (gate === null) throw new Error(`run ${run.id} is in ${run.state}, not at a gate`);
-    await this.go(run, this.stage(gate), { route, next: nextOf(this.blueprint, route) }, `the operator chose ${route.to} at the gate`, { about: route.when, operator: true });
+    await this.go(run, this.stage(gate), { route, next: nextOf(this.blueprint, route) }, `the operator chose ${route.to} at the gate`, { about: route.when });
   }
 
   /**
@@ -1051,7 +1053,7 @@ export class Engine<C extends Ctx = Ctx> {
     const rework = options.rework === true ? target : null;
     if (rework !== null && !(await this.reworkRoom(run, rework, reason))) return;
     const n = run.fix_attempts + 1;
-    await this.move(run, target, cut(`fix attempt ${n}: ${reason}`, 500), n + 1, { fix_attempts: n, feedback }, [], rework);
+    await this.move(run, target, cut(this.ctx.redactor.text(`fix attempt ${n}: ${reason}`), 500), n + 1, { fix_attempts: n, feedback }, [], rework);
   }
 
   async escalate(run: Run, reason: string): Promise<void> {
@@ -1059,14 +1061,15 @@ export class Engine<C extends Ctx = Ctx> {
     await this.killCurrentSandbox(run);
     // Escalating from a fixed wait clears resume_state so Continue cannot re-enter a wait with no request record; gates keep their target.
     const resume_state = isFixedWait(run.state) ? null : run.state;
-    await this.move(run, "ESCALATED", cut(reason, 1000), null, { resume_state }, this.notice(run, "ESCALATED", reason));
+    // Redacted before the cut: a cut through a secret would otherwise store the start of it.
+    await this.move(run, "ESCALATED", cut(this.ctx.redactor.text(reason), 1000), null, { resume_state }, this.notice(run, "ESCALATED", reason));
   }
 
   /** End the run. With `explain`, post the reason on the issue; the issue stays open for the maintainer. */
   async finish(run: Run, state: string, reason: string, explain: boolean): Promise<void> {
     if (explain) await this.comment(run, `${run.id}:rejected`, this.ctx.cfg.emit("rejected", run, { reason }));
     await this.killCurrentSandbox(run);
-    await this.move(run, state, cut(reason, 1000));
+    await this.move(run, state, cut(this.ctx.redactor.text(reason), 1000));
   }
 
   async killCurrentSandbox(run: Run): Promise<void> {

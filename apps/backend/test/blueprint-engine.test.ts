@@ -982,6 +982,32 @@ describe("no route a Worker chooses gets past the hard guardrails", () => {
     expect(o.gh.pulls).toEqual([]);
   });
 
+  dbTest("an operator's gate route back into a Stage counts against that Stage's rework limit, and the route past it escalates", async () => {
+    const dir = variant((factory) => {
+      stageOf(factory, "plan").rework_limit = 1;
+    });
+    const { o, db, eng, run } = await atGate(toGate, dir);
+    await eng.routeRun(run.id, run.state_seq, "plan");
+    const back = await untilGate(eng, db, o);
+    expect(await db.reworkCount(run.id, "plan")).toBe(1);
+    await eng.routeRun(run.id, back.state_seq, "plan");
+    const ended = (await db.getRun(run.id))!;
+    expect(ended.state).toBe("ESCALATED");
+    expect(await db.reworkCount(run.id, "plan")).toBe(1);
+    expect(await lastReason(db, ended)).toContain("plan reached its rework limit of 1");
+    expect(o.gh.pulls).toEqual([]);
+  });
+
+  dbTest("a state's reason is stored redacted, including a secret that the 1000-character cut would split", async () => {
+    const SECRET = "sk-ant-TESTSECRET0123456789";
+    const { db, eng, run } = await atGate(toGate);
+    await eng.escalate(run, `${"a".repeat(990)}${SECRET}`);
+    const ended = (await db.getRun(run.id))!;
+    expect(ended.state).toBe("ESCALATED");
+    expect(await lastReason(db, ended)).toContain("[REDACTED]");
+    expect((await db.states(run.id)).some((s) => (s.reason ?? "").includes("sk-ant"))).toBe(false);
+  });
+
   dbTest("a verifier that routes to done while the factory's own tamper finding stands does not open a PR", async () => {
     const { o, run } = await play(variant(), (o) => {
       o.results.implement = (call) => {

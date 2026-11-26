@@ -46,7 +46,8 @@ function makeEngine(over: Partial<Db> = {}) {
   const writes: Array<Write> = [];
   const started: Array<string> = [];
   const execute = async (_ctx: unknown, stepId: string) => void started.push(stepId);
-  const ctx = { cfg: load(ENGINE_DEF), db: fakeDb(writes, over), execute } as unknown as EngineCtx;
+  // Identity redactor: the engine redacts every reason it stores; a test that needs real redaction sets its own.
+  const ctx = { cfg: load(ENGINE_DEF), db: fakeDb(writes, over), execute, redactor: { text: (s: string) => s } } as unknown as EngineCtx;
   return { eng: new Engine(ctx), started, writes, ctx };
 }
 
