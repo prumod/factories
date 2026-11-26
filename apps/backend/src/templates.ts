@@ -1,31 +1,19 @@
 /**
- * The definition's templates, as events: at each moment the factory needs text (an issue comment,
- * the PR body, a step's prompt), the core emits an event and the handler the
- * definition registered for it returns Markdown.
+ * The core's templates, as events: at each moment the factory needs text (an issue comment, the PR body, a stage's
+ * prompt), the core emits an event and the core's handler for it (core-templates.tsx) returns Markdown.
  *
- * The event map below is the contract both sides share. The core's code paths emit an event with
- * its payload; a template registers a handler for it. A handler's payload type comes from the
- * event name it registers, so it holds exactly the data that exists at that moment.
- *
- * Every .tsx file in messages/ and prompts/ default-exports `(on) => { on("event", handler); ... }`.
- * It imports the core only as "factory" (src/factory.ts). The core compiles each file with
- * esbuild and runs it against its own modules. Every event needs exactly one handler.
+ * The event map below is the contract both sides share. The core's code paths emit an event with its payload; a
+ * handler's payload type comes from the event name it registers, so it holds exactly the data that exists at that
+ * moment. Every event needs exactly one handler. A definition holds no templates.
  */
-import { buildSync } from 'esbuild';
-import type { BuildFailure } from 'esbuild';
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
-
-import * as api from "./factory.js";
-import * as runtime from "./jsx-runtime.js";
-import type { Agent, Config } from "./config.js";
+import type { ResultKind } from "./blueprint.js";
+import type { Config, Worker } from "./config.js";
 import type { Run } from "./db.js";
-import { isDir } from "./paths.js";
 
 /** What every event carries: the run and the whole loaded definition (definitions/<name>/). An event of no run (RunlessEvent) carries only the definition. */
 export interface EventBase {
   run: Run;
-  /** factory.yaml settings (e.g. `protectedPaths`, `testCommand`, `targetRepo`, `limit("max_fix_attempts")`, `raw`), agents and automations. */
+  /** factory.yaml settings (e.g. `protectedPaths`, `testCommand`, `targetRepo`, `limit("max_fix_attempts")`, `raw`), workers and automations. */
   factory: Config;
 }
 
@@ -57,6 +45,29 @@ export interface Lapse {
   reason: string;
 }
 
+/** What a stage's prompt is built from. */
+export interface StageContext {
+  /** The stage's dot-path ID. */
+  id: string;
+  /** The kind of result the stage writes, which its Worker's role decides (blueprint.ts ResultKind). */
+  kind: ResultKind;
+  label: string;
+  /** The stage's Worker prompt (the worker.md body); empty for a stage with no Worker. */
+  workerPrompt: string;
+  /** The stage's instructions: stages/<id>.md, or the blueprint entry's inline `prompt`. */
+  instructions: string;
+  /** The verification the run's triage accepted, when it has one: a command the factory runs, or a criterion the reviewer judges. */
+  verification: Verification | null;
+  /** The rules of the run's enforced attachments. */
+  enforced: Array<EnforcedRule>;
+  /** The stage's outgoing routes: where each leads and when a Worker chooses it. */
+  routes: Array<{ to: string; when: string; label?: string }>;
+  /** The Skills the stage and its Worker name. */
+  skills: Array<string>;
+  /** Whether the stage runs the verification command as a goal loop. */
+  goalRounds: boolean;
+}
+
 /** No data beyond EventBase. */
 type None = Record<string, never>;
 
@@ -69,13 +80,15 @@ export interface EventData {
   deliverable: { deliverable: string; verification: Verification };
   /** Issue comment: TRIAGE needs answers before it can start. */
   "needs-info": { questions: Array<string> };
+  /** Issue comment: the run waits at a blueprint gate for a person: what the gate asks, and the routes it offers (`routes[].label`, when set, names its button). */
+  gate: { label: string; text: string; routes: Array<{ to: string; when: string; label?: string }> };
   /** Issue comment: the plan (`run.plan`) waits for `/factory approve`. */
   "plan-approval": None;
   /** Issue comment: the pull request (`run.pr`) is open. */
   "pr-opened": None;
   /** Issue comment: the operator answered the run's questions through the dashboard; the run resumes. */
   "operator-answer": { answer: string };
-  /** Issue comment: the operator retries the run through the dashboard, with a note for the agents. */
+  /** Issue comment: the operator retries the run through the dashboard, with a note for the Workers. */
   "operator-retry": { note: string };
   /** Issue comment: the run stops and needs a person. */
   escalated: { reason: string };
@@ -83,18 +96,16 @@ export interface EventData {
   rejected: { reason: string };
   /** The pull request description: the evidence branch the factory pushed, the verifier's test output and the run's lapses. */
   "pr-body": { evidenceBranch: string | null; evidenceNames: Array<string>; testOutput: string; lapses: Array<Lapse> };
-  /** The TRIAGE agent's prompt. `agent.prompt` is its agent.md body. */
-  "triage-prompt": { agent: Agent };
-  /** The PLAN agent's prompt. */
-  "plan-prompt": { agent: Agent };
-  /** The IMPLEMENT agent's prompt. `verification` is the accepted TRIAGE outcome's (null when there is none); `enforced` holds the rules of the run's enforced attachments. */
-  "implement-prompt": { agent: Agent; verification: Verification | null; enforced: Array<EnforcedRule> };
-  /** The prompt of a `claude -p --continue` round in IMPLEMENT: the verification command still fails. */
-  "goal-round-prompt": { agent: Agent; check: DoneCheck };
-  /** The VERIFY agent's prompt. */
-  "verify-prompt": { agent: Agent };
-  /** The GRADE agent's prompt. The rules it grades are in its input files, not here. */
-  "grade-prompt": { agent: Agent };
+  /**
+   * A stage's prompt for its Worker: the Worker's own prompt, the stage's instructions, then the run context the core adds
+   * (the enforced Stake rules, the protected paths, the test command, the last fix attempt's feedback, the stage's Skills
+   * and its outgoing routes).
+   */
+  "stage-prompt": { stage: StageContext };
+  /** The prompt of a `claude -p --continue` round of a stage with goal-rounds: the verification command still fails. */
+  "goal-round-prompt": { stage: StageContext; check: DoneCheck };
+  /** The prompt of the core's Grading phase for its GRADER Worker. The rules it grades are in its input files, not here. */
+  "grading-prompt": { worker: Worker };
   /**
    * The dashboard chat model's system prompt. A chat belongs to no run: the payload has no `run`.
    * One chat serves every factory the process runs (`factories`, in definition order); the
@@ -117,9 +128,11 @@ export type Handler<N extends EventName> = (payload: EventPayload<N>) => string;
 /** Registers the handler of one event; a definition file's default export receives it. */
 export type On = <N extends EventName>(event: N, handler: Handler<N>) => void;
 
+/** The events the core renders, each with one handler in core-templates.tsx. */
 export const EVENTS: ReadonlyArray<EventName> = [
   "deliverable",
   "needs-info",
+  "gate",
   "operator-answer",
   "operator-retry",
   "plan-approval",
@@ -127,120 +140,9 @@ export const EVENTS: ReadonlyArray<EventName> = [
   "escalated",
   "rejected",
   "pr-body",
-  "triage-prompt",
-  "plan-prompt",
-  "implement-prompt",
+  "stage-prompt",
   "goal-round-prompt",
-  "verify-prompt",
-  "grade-prompt",
+  "grading-prompt",
   "chat-prompt",
   "run-thread-prompt",
 ];
-
-/** The definition directories that hold template files. */
-export const TEMPLATE_DIRS: ReadonlyArray<string> = ["messages", "prompts"];
-
-/** A compiled definition file: its default export, which registers handlers. */
-type Register = (on: On) => void;
-
-/** The core modules a template may import, by specifier. */
-const MODULES: Record<string, unknown> = { factory: api, "factory/jsx-runtime": runtime, "factory/jsx-dev-runtime": runtime };
-
-function buildError(e: unknown): string {
-  const errors = (e as Partial<BuildFailure>).errors;
-  if (!errors || errors.length === 0) return e instanceof Error ? e.message : String(e);
-  const first = errors[0]!;
-  const at = first.location ? `${first.location.line}:${first.location.column}: ` : "";
-  return `${at}${first.text}`;
-}
-
-/** Compile one template file; returns its default export. Throws with the file's path on any problem. */
-export function compile(path: string): (...args: Array<any>) => unknown {
-  let code: string;
-  try {
-    const out = buildSync({
-      entryPoints: [path],
-      bundle: true,
-      write: false,
-      format: "cjs",
-      platform: "neutral",
-      target: "es2022",
-      jsx: "automatic",
-      jsxImportSource: "factory",
-      external: ["factory", "factory/*"],
-      logLevel: "silent",
-    });
-    code = out.outputFiles[0]!.text;
-  } catch (error) {
-    throw new Error(`${path}: ${buildError(error)}`);
-  }
-  const module = { exports: {} as Record<string, unknown> };
-  const require = (id: string): unknown => {
-    if (!Object.hasOwn(MODULES, id)) throw new Error(`${path}: imports "${id}"; a template may import only "factory" and definition files`);
-    return MODULES[id];
-  };
-  try {
-    new Function("require", "module", "exports", code)(require, module, module.exports);
-  } catch (error) {
-    throw new Error(`${path}: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  const fn = module.exports.default;
-  if (typeof fn !== "function") throw new Error(`${path}: has no default export function`);
-  return fn as (...args: Array<any>) => unknown;
-}
-
-/** The .tsx files directly in dir. */
-export function templateFiles(dir: string): Array<string> {
-  if (!isDir(dir)) return [];
-  return readdirSync(dir)
-    .filter((n) => n.endsWith(".tsx") && !n.startsWith("."))
-    .sort()
-    .map((n) => join(dir, n));
-}
-
-export interface Handlers {
-  /** event -> its handler */
-  handlers: Map<EventName, Handler<any>>;
-  /** One line per problem: a file that does not compile, an unknown or repeated event, an event without a handler. */
-  errors: Array<string>;
-  /** The files that compiled and registered without problems. */
-  files: Array<string>;
-}
-
-/** Compile every template file of `root` and collect the handlers they register. */
-export function loadHandlers(root: string): Handlers {
-  const handlers = new Map<EventName, Handler<any>>();
-  const where = new Map<EventName, string>();
-  const errors: Array<string> = [];
-  const files: Array<string> = [];
-  for (const sub of TEMPLATE_DIRS) {
-    for (const path of templateFiles(join(root, sub))) {
-      const rel = `${sub}/${path.slice(join(root, sub).length + 1)}`;
-      let register: Register;
-      try {
-        register = compile(path);
-      } catch (error) {
-        errors.push((error as Error).message.replace(`${path}: `, `${rel}: `));
-        continue;
-      }
-      const before = errors.length;
-      const on: On = (event, handler) => {
-        if (!EVENTS.includes(event)) errors.push(`${rel}: unknown event "${event}" (known: ${EVENTS.join(", ")})`);
-        else if (where.has(event)) errors.push(`${rel}: event "${event}" already has a handler in ${where.get(event)}`);
-        else if (typeof handler !== "function") errors.push(`${rel}: the handler of "${event}" is not a function`);
-        else {
-          handlers.set(event, handler);
-          where.set(event, rel);
-        }
-      };
-      try {
-        register(on);
-      } catch (error) {
-        errors.push(`${rel}: ${error instanceof Error ? error.message : String(error)}`);
-      }
-      if (errors.length === before) files.push(rel);
-    }
-  }
-  for (const event of EVENTS) if (!handlers.has(event)) errors.push(`no handler for event "${event}" (register it with on("${event}", ...) in messages/ or prompts/)`);
-  return { handlers, errors, files };
-}

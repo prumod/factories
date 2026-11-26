@@ -10,8 +10,8 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, 
 import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { GitHubError } from './adapters/github.js';
-import type { GitHubApi } from './adapters/github.js';
+import { GitHubError } from "./adapters/github.js";
+import type { GitHubApi } from "./adapters/github.js";
 import type { GitHubFolder } from "./config.js";
 import { getLogger } from "./log.js";
 import { main as validate } from "./validate.js";

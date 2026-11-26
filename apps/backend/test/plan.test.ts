@@ -5,18 +5,20 @@ import { describe, expect, test } from "vitest";
 
 import { loadAll } from "../src/config.js";
 import type { Run } from "../src/db.js";
+import { assignmentFor } from "../src/blueprint.js";
 import { doPlan } from "../src/steps.js";
+import type { StageContext } from "../src/templates.js";
 import { DEFINITIONS } from "./helpers.js";
-import { CFG, PLAN_OK, stepFor, world } from './step-harness.js';
-import type { Dict } from './step-harness.js';
+import { CFG, PLAN_OK, stepFor, world } from "./step-harness.js";
+import type { Dict } from "./step-harness.js";
 
 describe("PLAN", () => {
   test("gets the latest accepted TRIAGE outcome as deliverable.json", async () => {
-    const w = await world("PLAN", { state_seq: 5 });
-    const old = { ...w.run, state: "TRIAGE", state_seq: 2 };
-    w.mem.addStep(old, { id: "run-1-s2-t1", state: "TRIAGE", status: "succeeded", outcome: { decision: "accept", deliverable: "old", verification: "v1" } });
-    w.mem.addStep({ ...old, state_seq: 4 }, { id: "run-1-s4-t1", state: "TRIAGE", status: "succeeded", outcome: { decision: "accept", deliverable: "new", verification: "v2" } });
-    w.mem.addStep({ ...old, state_seq: 4 }, { id: "run-1-s4-t2", state: "TRIAGE", try: 2, status: "failed", outcome: { decision: "accept", deliverable: "failed" } });
+    const w = await world("plan", { state_seq: 5 });
+    const old = { ...w.run, state: "triage", state_seq: 2 };
+    w.mem.addStep(old, { id: "run-1-s2-t1", state: "triage", role: "triage", status: "succeeded", outcome: { decision: "accept", deliverable: "old", verification: "v1" } });
+    w.mem.addStep({ ...old, state_seq: 4 }, { id: "run-1-s4-t1", state: "triage", role: "triage", status: "succeeded", outcome: { decision: "accept", deliverable: "new", verification: "v2" } });
+    w.mem.addStep({ ...old, state_seq: 4 }, { id: "run-1-s4-t2", state: "triage", role: "triage", try: 2, status: "failed", outcome: { decision: "accept", deliverable: "failed" } });
     let seen: Dict = {};
     w.results.plan = (call) => {
       seen = JSON.parse(readFileSync(join(call.root, "workspace/.factory/deliverable.json"), "utf8"));
@@ -26,7 +28,7 @@ describe("PLAN", () => {
     const out = await doPlan(w.ctx, w.run, stepFor(w));
     expect(out).toEqual(PLAN_OK);
     expect(seen).toEqual({ deliverable: "new", verification: "v2" });
-    expect(w.agentCalls[0]!.command).toContain(`--model ${CFG.agentForState("PLAN").model}`);
+    expect(w.agentCalls[0]!.command).toContain(`--model ${assignmentFor(CFG, "plan").model}`);
   });
 });
 
@@ -35,7 +37,7 @@ describe("PLAN after the operator asked for changes", () => {
   const asked = { id: "run-1:request-changes:5:abc", author: "operator", body: feedback, created_at: "2026-11-22T10:00:00.000Z", from_factory: false };
 
   test("the planner's input ticket.json carries the operator's feedback, and what the planner is given says to act on it", async () => {
-    const w = await world("PLAN", { state_seq: 6 });
+    const w = await world("plan", { state_seq: 6 });
     w.run.ticket = { ...w.run.ticket, comments: [asked] };
     w.run.plan = PLAN_OK;
     let ticketJson: Dict = {};
@@ -58,7 +60,8 @@ describe("PLAN after the operator asked for changes", () => {
 
 // Every definition owns its plan prompt and skill: each must tell the planner what the operator's feedback is.
 describe.each(loadAll(DEFINITIONS).map((cfg) => [cfg.name, cfg] as const))("the plan prompt and skill of %s", (name, cfg) => {
-  const asPlanned = (plan: unknown) => cfg.emit("plan-prompt", { id: "run-1", plan } as unknown as Run, { agent: { prompt: "AGENT PROMPT" } } as never);
+  const planStage = { id: "plan", kind: "plan", label: "Plan", workerPrompt: "AGENT PROMPT", instructions: "", verification: null, enforced: [], routes: [], skills: [], goalRounds: false } satisfies StageContext;
+  const asPlanned = (plan: unknown) => cfg.emit("stage-prompt", { id: "run-1", plan } as unknown as Run, { stage: planStage });
 
   test("the first plan's prompt is the agent's own: it does not say the operator sent a plan back", () => {
     const first = asPlanned(null);

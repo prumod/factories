@@ -14,40 +14,40 @@ import { readFileSync, realpathSync } from "node:fs";
 import type { Server } from "node:http";
 import { join } from "node:path";
 
-import { BoardIntake, BoardNotifier, BoardThreadSync, createBoardClient, isBoardRef } from './adapters/board.js';
-import type { BoardHandle } from './adapters/board.js';
-import { GitHub, GitHubIntake } from './adapters/github.js';
-import type { GitHubApi, Trigger } from './adapters/github.js';
-import { CompositeIntake } from './adapters/intake.js';
-import type { IntakeAdapter } from './adapters/intake.js';
-import { CompositeNotifier, NullNotifier, SlackNotifier } from './adapters/notify.js';
-import type { Notifier } from './adapters/notify.js';
+import { BoardIntake, BoardNotifier, BoardThreadSync, createBoardClient, isBoardRef } from "./adapters/board.js";
+import type { BoardHandle } from "./adapters/board.js";
+import { automationIntake } from "./adapters/automations.js";
+import type { IntakeSource } from "./adapters/automations.js";
+import { GitHub } from "./adapters/github.js";
+import type { GitHubApi } from "./adapters/github.js";
+import { CompositeNotifier, NullNotifier, SlackNotifier } from "./adapters/notify.js";
+import type { Notifier } from "./adapters/notify.js";
 import { NullThreadSync } from "./adapters/thread-sync.js";
 import { Ready, serve as serveApi } from "./api.js";
 import * as config from "./config.js";
-import { NoDefinitionsError } from './config.js';
-import type { Config } from './config.js';
+import { NoDefinitionsError } from "./config.js";
+import type { Config } from "./config.js";
 import type { EngineCtx, SandboxClient, StepCtx } from "./ctx.js";
 import { chatFromDeployment, chatServices } from "./chat.js";
 import type { ChatServices } from "./chat-routes.js";
 import { connectOnDemand, createConnector } from "./connections.js";
-import { dashboardFromDeployment, serveDashboard } from './dashboard.js';
-import type { DashboardServices, DashboardSettings } from './dashboard.js';
-import { PgDb } from './db.js';
-import type { Db } from './db.js';
-import { errorMessage, pollSecondsFromEnv, watchDefinitions } from './definition-source.js';
-import type { DefinitionSource, FetchedDefinitions } from './definition-source.js';
+import { dashboardFromDeployment, serveDashboard } from "./dashboard.js";
+import type { DashboardServices, DashboardSettings } from "./dashboard.js";
+import { PgDb } from "./db.js";
+import type { Db } from "./db.js";
+import { errorMessage, pollSecondsFromEnv, watchDefinitions } from "./definition-source.js";
+import type { DefinitionSource, FetchedDefinitions } from "./definition-source.js";
 import { Engine, routeRunActions } from "./engine.js";
-import { gitHubAppFromDir } from './github-app.js';
-import type { GitHubApp, TokenSource } from './github-app.js';
+import { gitHubAppFromDir } from "./github-app.js";
+import type { GitHubApp, TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
 import { OpenSandbox, SANDBOX_HOME } from "./opensandbox.js";
 import { createPushBroker } from "./push-broker.js";
 import { Redactor } from "./redact.js";
 import * as records from "./records.js";
 import { createRegistry } from "./registry.js";
-import { createRegistryPoller } from './registry-poller.js';
-import type { RegistryPoller, StartingFactory } from './registry-poller.js';
+import { createRegistryPoller } from "./registry-poller.js";
+import type { RegistryPoller, StartingFactory } from "./registry-poller.js";
 import { execute } from "./steps.js";
 
 export const USAGE = `usage: factory <command>
@@ -283,15 +283,12 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     // database, GitHub App, sandboxes and notifier. A registered repository's engine reads GitHub with
     // the token of the connection that holds it (`github`, `tokens`).
     const engineFor = (cfg: Config, github: GitHubApi = gh, tokens: TokenSource = githubToken): Engine<StepCtx> => {
-      const triggers: Array<Trigger> = cfg.issueTriggers().map((t) => [t.name, t.filter.assignees, t.filter.labels]);
-      const ghIntake = new GitHubIntake(github, cfg.targetRepo, triggers);
-      const intake: IntakeAdapter =
+      const boardTriggers = cfg.githubTriggers().filter((t) => t.event === "issue_assigned");
+      const extra: Array<IntakeSource> =
         boardHandle && boardIntakeChannel
-          ? new CompositeIntake([
-              { matches: isBoardRef, adapter: new BoardIntake({ board: boardHandle, repo: cfg.targetRepo, channel: boardIntakeChannel, triggers: triggers.map(([n, , l]) => [n, l]) }) },
-              { matches: () => true, adapter: ghIntake },
-            ])
-          : ghIntake;
+          ? [{ matches: isBoardRef, adapter: new BoardIntake({ board: boardHandle, repo: cfg.targetRepo, channel: boardIntakeChannel, triggers: boardTriggers.map((t) => [t.name, t.labels]) }) }]
+          : [];
+      const intake = automationIntake(cfg, github, { extra });
       const ctx: EngineCtx<StepCtx> = {
         cfg,
         db,
@@ -309,8 +306,11 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       return new Engine<StepCtx>(ctx);
     };
     const describe = (cfg: Config) => {
-      const automations = cfg.issueTriggers().map((t) => `${t.name} labels [${t.filter.labels.join(", ")}]`);
-      return `factory ${cfg.name} ${cfg.version} for ${cfg.targetRepo} (issue_assigned automations: ${automations.join(", ")})`;
+      const automations = [
+        ...cfg.githubTriggers().map((t) => `${t.name} ${t.event} labels [${t.labels.join(", ")}]`),
+        ...cfg.scheduleTriggers().map((t) => `${t.name} schedule ${t.cron} ${t.timezone}`),
+      ];
+      return `factory ${cfg.name} ${cfg.version} for ${cfg.targetRepo} (automations: ${automations.join(", ")})`;
     };
     // The factories that run, which grows when the registry starts one. The dashboard and its operator actions read these live.
     const live: Array<Config> = [...cfgs];
@@ -464,7 +464,11 @@ export async function cmdSandboxExec(svc: Services, factory: string | null, comm
   const sid = await client.create({
     image: spec.image,
     env: {},
-    metadata: { factory: cfg.name, "factory-run": "sandbox-exec" },
+    metadata: {
+      factory: cfg.name,
+      ...(cfg.environment ? { "factory-env": cfg.environment } : {}),
+      "factory-run": "sandbox-exec",
+    },
     egressAllow: spec.egress,
     cpu: spec.cpu,
     memory: spec.memory,

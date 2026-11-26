@@ -5,14 +5,14 @@
  */
 import { AssistantRuntimeProvider, AuiConfig, AuiProvider, Tools, useAui, useAuiState } from "@assistant-ui/react";
 import { useAgUiRuntime } from "@assistant-ui/react-ag-ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { RefObject } from "react";
 
 import { runActions } from "@/components/assistant-ui/run-actions";
-import { Thread } from '@/components/assistant-ui/thread';
-import type { RunThreadView } from '@/components/assistant-ui/thread';
-import { chatAgent, chatHistory, ChatHistoryContext, chatTabs, ChatTabsContext, RunThreadContext } from '@/lib/chat';
-import type { ChatHistoryAdapter, ChatTabs } from '@/lib/chat';
+import { Thread } from "@/components/assistant-ui/thread";
+import type { RunThreadView } from "@/components/assistant-ui/thread";
+import { chatAgent, chatHistory, ChatHistoryContext, chatTabs, ChatTabsContext, RunThreadContext } from "@/lib/chat";
+import type { ChatHistoryAdapter, ChatTabs } from "@/lib/chat";
 
 type RunThreadProps = RunThreadView & { factory: string; runId: string };
 

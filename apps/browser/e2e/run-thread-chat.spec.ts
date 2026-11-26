@@ -3,8 +3,8 @@
  * open. The model is the E2E backend's scripted agent (apps/backend/test/e2e/fake-chat-agent.ts),
  * reading through the same run-scoped views as the real one.
  */
-import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
@@ -163,22 +163,22 @@ test("a thread's action route acts only on the thread's own run", async ({ page 
 
 /** What Conversation View shows, top to bottom: "m" for a milestone divider, "u" and "a" for messages. */
 const timeline = (page: Page) =>
-  page.locator('[role="separator"], [data-role="user"], [data-role="assistant"]').evaluateAll((els) => els.map((e) => (e.getAttribute("role") === "separator" ? `m:${/[A-Z_]+(?= ·|$)/.exec(e.querySelector(".font-mono")?.textContent ?? "")?.[0] ?? ""}` : (e.getAttribute("data-role") ?? "").charAt(0))));
+  page.locator('[role="separator"], [data-role="user"], [data-role="assistant"]').evaluateAll((els) => els.map((e) => (e.getAttribute("role") === "separator" ? `m:${/[A-Za-z_.-]+(?= ·|$)/.exec(e.querySelector(".font-mono")?.textContent ?? "")?.[0] ?? ""}` : (e.getAttribute("data-role") ?? "").charAt(0))));
 
 test("Conversation View places milestones between messages by time, and a new move follows the reply", async ({ page }) => {
-  const id = await seed.add({ number: 313, title: "Interleaved", startedAt: ago(60), history: [{ state: "TRIAGE", at: ago(50), reason: "labelled issue" }] });
+  const id = await seed.add({ number: 313, title: "Interleaved", startedAt: ago(60), history: [{ state: "triage", at: ago(50), reason: "labelled issue" }] });
   const threadId = await openThread(page, FACTORY_NAME, id);
   await ask(page, "Hello");
   await expect(page.getByText(/stand-in for the chat model/)).toBeVisible();
-  await expect.poll(() => timeline(page)).toEqual(["m:RECEIVED", "m:TRIAGE", "u", "a"]);
+  await expect.poll(() => timeline(page)).toEqual(["m:RECEIVED", "m:triage", "u", "a"]);
   // The reply is finished and stored before the run moves on.
   await expect.poll(() => seed.chatMessageCount(threadId)).toBe(2);
 
-  await seed.move(id, "PLAN", "triage accepted");
+  await seed.move(id, "plan", "triage accepted");
 
-  await expect.poll(() => timeline(page), { timeout: 15_000 }).toEqual(["m:RECEIVED", "m:TRIAGE", "u", "a", "m:PLAN"]);
+  await expect.poll(() => timeline(page), { timeout: 15_000 }).toEqual(["m:RECEIVED", "m:triage", "u", "a", "m:plan"]);
   await page.reload();
-  await expect.poll(() => timeline(page)).toEqual(["m:RECEIVED", "m:TRIAGE", "u", "a", "m:PLAN"]);
+  await expect.poll(() => timeline(page)).toEqual(["m:RECEIVED", "m:triage", "u", "a", "m:plan"]);
 });
 
 test("milestones keep the API's order around a message, even when a clock stepped back", async ({ page }) => {
@@ -188,9 +188,9 @@ test("milestones keep the API's order around a message, even when a clock steppe
     title: "Clock stepped back",
     startedAt: ago(60),
     history: [
-      { state: "TRIAGE", at: ago(50), reason: "labelled issue" },
-      { state: "PLAN", at: future, reason: "stamped ahead" },
-      { state: "IMPLEMENT", at: ago(40), reason: "stamped behind", attempt: 1 },
+      { state: "triage", at: ago(50), reason: "labelled issue" },
+      { state: "plan", at: future, reason: "stamped ahead" },
+      { state: "implement", at: ago(40), reason: "stamped behind", attempt: 1 },
     ],
   });
   await openThread(page, FACTORY_NAME, id);
@@ -198,7 +198,7 @@ test("milestones keep the API's order around a message, even when a clock steppe
   await ask(page, "Hello");
   await expect(page.getByText(/stand-in for the chat model/)).toBeVisible();
 
-  await expect.poll(() => timeline(page)).toEqual(["m:RECEIVED", "m:TRIAGE", "u", "a", "m:PLAN", "m:IMPLEMENT"]);
+  await expect.poll(() => timeline(page)).toEqual(["m:RECEIVED", "m:triage", "u", "a", "m:plan", "m:implement"]);
 });
 
 test("Events-only hides the conversation and keeps the draft; Conversation View brings both back", async ({ page }) => {
@@ -353,7 +353,7 @@ test("a waiting card cannot be decided once its run is at a gate", async ({ page
 });
 
 test("a message sent as the run enters a gate leaves no reply without its question in the stored history", async ({ page }) => {
-  const id = await seed.add({ number: 401, title: "Race into gate", state: "IMPLEMENT", startedAt: ago(30) });
+  const id = await seed.add({ number: 401, title: "Race into gate", state: "implement", startedAt: ago(30) });
   const threadId = await openThread(page, FACTORY_NAME, id);
   const saved: Array<{ role: unknown; status: number }> = [];
   page.on("response", (res) => {

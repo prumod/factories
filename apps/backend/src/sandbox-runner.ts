@@ -5,15 +5,17 @@
  *
  * steps.ts holds the step handlers that drive a sandbox; the engine reads the step rows this module writes.
  */
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { Ajv2020 } from 'ajv/dist/2020.js';
-import type { ErrorObject, ValidateFunction } from 'ajv/dist/2020.js';
+import { Ajv2020 } from "ajv/dist/2020.js";
+import type { ErrorObject, ValidateFunction } from "ajv/dist/2020.js";
 
 import * as agy from "./agy.js";
 import * as claude from "./claude.js";
-import { DATA_DIR, STATE_AGENT } from './config.js';
-import type { Agent, SandboxSpec } from './config.js';
+import { assignmentFor, RECORD_ROLE } from "./blueprint.js";
+import type { StageAssignment } from "./blueprint.js";
+import { DATA_DIR } from "./config.js";
+import type { SandboxSpec, Worker } from "./config.js";
 import type { Clock, CommandResult, ProviderCredentials, StepCtx } from "./ctx.js";
 import type { Run, Step } from "./db.js";
 import type { Workspace } from "./gitops.js";
@@ -116,10 +118,16 @@ function errorPath(e: ErrorObject): string {
   return e.instancePath.split("/").slice(1).map((p) => p.replaceAll("~1", "/").replaceAll("~0", "~")).join("/");
 }
 
-/** One fresh sandbox for one agent step. Use with AgentSandbox.use(). Satisfies ocr-review's ReviewSandbox. */
+/**
+ * One fresh sandbox for one step: one stage of the blueprint, or the core's Grading phase. Use with AgentSandbox.use().
+ * It runs what the step's stage resolves to (blueprint.ts assignmentFor): its Worker, Runner and Skills. Satisfies
+ * ocr-review's ReviewSandbox.
+ */
 export class AgentSandbox {
   sid: string | null = null;
-  readonly agent: Agent;
+  readonly assignment: StageAssignment;
+  /** The step's Worker; undefined for a stage with none. */
+  readonly worker: Worker | undefined;
   readonly spec: SandboxSpec;
   readonly uid: number;
   readonly gid: number;
@@ -130,8 +138,9 @@ export class AgentSandbox {
   private models = new Set<string>();
 
   constructor(readonly ctx: StepCtx, readonly run: Run, readonly step: Step) {
-    this.agent = ctx.cfg.agentForState(step.state);
-    this.spec = ctx.cfg.runner(this.agent.runner);
+    this.assignment = assignmentFor(ctx.cfg, step.state);
+    this.worker = this.assignment.worker === null ? undefined : ctx.cfg.workers.get(this.assignment.worker);
+    this.spec = ctx.cfg.runner(this.assignment.runner);
     [this.uid, this.gid] = ctx.cfg.sandboxUser;
     this.credentials = ctx.credentials ?? HOST_CREDENTIALS;
   }
@@ -161,7 +170,12 @@ export class AgentSandbox {
       uid: this.uid,
       gid: this.gid,
       home: SANDBOX_HOME,
-      metadata: { factory: this.ctx.cfg.name, "factory-run": this.run.id, "factory-step": this.step.id },
+      metadata: {
+        factory: this.ctx.cfg.name,
+        ...(this.ctx.cfg.environment ? { "factory-env": this.ctx.cfg.environment } : {}),
+        "factory-run": this.run.id,
+        "factory-step": this.step.id,
+      },
       egressAllow: sb.egress,
       cpu: sb.cpu,
       memory: sb.memory,
@@ -192,16 +206,12 @@ export class AgentSandbox {
   async loadInputs(ws: Workspace | null, inputs: Record<string, unknown>): Promise<void> {
     const entries = new Map<string, Uint8Array>();
     for (const [k, v] of Object.entries(inputs)) entries.set(`workspace/.factory/${k}`, Buffer.from(jsonIndent(v)));
-    // Repo-wide skills, then the agent's own skills (agents/<name>/skills), as Claude Code skills.
+    // The stage's Skills as Claude Code skills: the repo-wide ones, then the Worker's own, which replace a repo-wide skill of the same name.
     const skills = SANDBOX_HOME.replace(/^\/+/, "") + "/.claude/skills";
-    const dirs = new Map<string, string>([
-      ["workspace/schemas", join(this.ctx.cfg.coreDir, "schemas")],
-      [skills, this.ctx.cfg.definitionPath("skills")],
-    ]);
-    if (isDir(this.agent.skillsDir)) {
-      for (const name of readdirSync(this.agent.skillsDir).sort(codepointCompare)) {
-        dirs.set(`${skills}/${name}`, join(this.agent.skillsDir, name));
-      }
+    const dirs = new Map<string, string>([["workspace/schemas", join(this.ctx.cfg.coreDir, "schemas")]]);
+    for (const name of this.assignment.skills) {
+      const own = this.worker === undefined ? null : join(this.worker.skillsDir, name);
+      dirs.set(`${skills}/${name}`, own !== null && isDir(own) ? own : this.ctx.cfg.definitionPath(`skills/${name}`));
     }
     if (ws !== null) dirs.set("workspace/repo", ws.path);
     // execd writes the upload as root; /workspace belongs to the sandbox user and is not
@@ -216,7 +226,7 @@ export class AgentSandbox {
       // runners/<name>.yaml setupCommands
       r = await this.sh(`cd /workspace/repo 2>/dev/null || cd /workspace; ${cmd}`, null, 900);
       if (r.exitCode !== 0) {
-        throw new StepFailure(`runner ${this.agent.runner} setup command failed (${r.exitCode}): ${tail(r.stderr, 400)}`);
+        throw new StepFailure(`runner ${this.assignment.runner} setup command failed (${r.exitCode}): ${tail(r.stderr, 400)}`);
       }
     }
   }
@@ -266,16 +276,15 @@ export class AgentSandbox {
   }
 
   /** Run the step's agent (Claude Code or `agy`); store the redacted transcript; return the validated result. */
-  /** `prompt` is the step's rendered prompts/<step>.tsx; the core adds the step protocol. */
+  /** `prompt` is the step's rendered stage prompt; the core adds the step protocol. */
   /** `round` > 1 continues the sandbox's last session (`--continue`) and needs a fresh result file. */
   async claude(prompt: string, round = 1): Promise<Dict> {
-    const [, role, skill] = STATE_AGENT[this.step.state]!;
-    const model = this.agent.model;
-    const provider = this.agent.provider;
+    const { kind, model, provider } = this.assignment;
+    const role = RECORD_ROLE[kind];
     const resume = round > 1;
     if (resume) await this.sh(`rm -f ${claude.RESULT_FILE}`);
     const timeout = Math.max(300, this.remainingS() - 120);
-    const fullPrompt = claude.prompt(prompt, skill);
+    const fullPrompt = claude.prompt(prompt, kind);
 
     let r: CommandResult;
     let transcriptFile: string;
@@ -295,10 +304,10 @@ export class AgentSandbox {
       );
       if (staged.exitCode !== 0) {
         await this.sh(`rm -f ${claude.shellQuote(agy.SANDBOX_AUTH_STAGE)} "$HOME/${agy.SANDBOX_AUTH_REL}"`, null, 30).catch(() => undefined);
-        throw new StepFailure(`${skill}: failed to stage agy auth: ${tail(staged.stderr, 300)}`);
+        throw new StepFailure(`${kind}: failed to stage agy auth: ${tail(staged.stderr, 300)}`);
       }
       try {
-        r = await this.sh(agy.command(fullPrompt, model, this.agent.effort, resume), agy.env(), timeout);
+        r = await this.sh(agy.command(fullPrompt, model, this.assignment.effort, resume), agy.env(), timeout);
       } finally {
         await this.sh(`rm -f ${claude.shellQuote(agy.SANDBOX_AUTH_STAGE)} "$HOME/${agy.SANDBOX_AUTH_REL}"`, null, 30).catch(() => undefined);
       }
@@ -307,7 +316,7 @@ export class AgentSandbox {
     } else {
       const token = this.credentials.claudeOauthToken() ?? "";
       if (!token) throw new StepFailure("CLAUDE_CODE_OAUTH_TOKEN is not set");
-      r = await this.sh(claude.command(fullPrompt, model, undefined, this.agent.effort, resume), claude.env(token), timeout);
+      r = await this.sh(claude.command(fullPrompt, model, undefined, this.assignment.effort, resume), claude.env(token), timeout);
       transcriptFile = claude.TRANSCRIPT_FILE;
       stderrFile = claude.STDERR_FILE;
     }
@@ -329,7 +338,7 @@ export class AgentSandbox {
     if (raw === null) {
       const fr = finalResult(read);
       throw new StepFailure(
-        `${skill}: no result file (${provider} exit ${r.exitCode}; ${fr?.subtype ?? ""} ${cut(fr?.result ?? "", 200)}; ` +
+        `${kind}: no result file (${provider} exit ${r.exitCode}; ${fr?.subtype ?? ""} ${cut(fr?.result ?? "", 200)}; ` +
           `stderr: ${tail(stderr.toString("utf8"), 300)})`,
       );
     }
@@ -337,13 +346,13 @@ export class AgentSandbox {
     try {
       result = JSON.parse(raw.toString("utf8"));
     } catch (error) {
-      throw new StepFailure(`${skill}: result file is not JSON: ${(error as Error).message}`);
+      throw new StepFailure(`${kind}: result file is not JSON: ${(error as Error).message}`);
     }
-    const validate = validator(this.ctx.cfg.schemaPath(`${skill}.result.schema.json`));
+    const validate = validator(this.ctx.cfg.schemaPath(`${kind}.result.schema.json`));
     if (!validate(result)) {
       const errors = [...(validate.errors ?? [])].sort((a, b) => codepointCompare(a.instancePath, b.instancePath));
       throw new StepFailure(
-        `${skill}: result does not match its schema: ` + errors.slice(0, 5).map((e) => `${errorPath(e) || "(root)"}: ${e.message}`).join("; "),
+        `${kind}: result does not match its schema: ` + errors.slice(0, 5).map((e) => `${errorPath(e) || "(root)"}: ${e.message}`).join("; "),
       );
     }
     return result as Dict;

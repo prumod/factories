@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vitest";
-import { AGENT_STATES, TERMINAL, WAIT_STATES } from "../src/engine.js";
-import { build } from '../src/records.js';
-import type { EffectRow, RecordStore, RunRow, StepRow } from '../src/records.js';
+import { load } from "../src/config.js";
+import { isAgentState, TERMINAL, WAIT_STATES } from "../src/engine.js";
+import { ENGINE_DEF } from "./engine-definition.js";
+import { build } from "../src/records.js";
+import type { EffectRow, RecordStore, RunRow, StepRow } from "../src/records.js";
 
 const T = new Date("2026-01-02T03:04:05.000Z");
 
@@ -12,7 +14,7 @@ function run(over: Partial<RunRow> = {}): RunRow {
     issue_ref: "o/r#1",
     ticket: { ref: "o/r#1" },
     factory_version: "v",
-    state: "TRIAGE",
+    state: "triage",
     plan: null,
     verdict: null,
     verdict_history: null,
@@ -30,7 +32,7 @@ function step(over: Partial<StepRow> = {}): StepRow {
     role: "triage",
     model: "m",
     models_used: null,
-    state: "TRIAGE",
+    state: "triage",
     status: "done",
     try: 1,
     error: null,
@@ -45,7 +47,7 @@ function step(over: Partial<StepRow> = {}): StepRow {
 function store(steps: Array<StepRow>, notifications: Array<EffectRow> = []): RecordStore {
   return {
     stepsForRun: async () => steps,
-    states: async () => [{ state: "RECEIVED", at: T, reason: null, attempt: null }, { state: "TRIAGE", at: T, reason: "go", attempt: 1 }],
+    states: async () => [{ state: "RECEIVED", at: T, reason: null, attempt: null }, { state: "triage", at: T, reason: "go", attempt: 1 }],
     effectsForRun: async (_id, kind) => (kind === "notification" ? notifications : []),
     attachmentsForRun: async () => [],
   };
@@ -67,10 +69,10 @@ describe("run record", () => {
 
   test.each([
     ["RECEIVED", null, "queued"],
-    ["TRIAGE", null, "active"],
-    ["PLAN", null, "active"],
-    ["IMPLEMENT", null, "active"],
-    ["VERIFY", null, "active"],
+    ["triage", null, "active"],
+    ["plan", null, "active"],
+    ["implement", null, "active"],
+    ["verify", null, "active"],
     ["NEEDS_INFO", null, "waiting"],
     ["AWAIT_PLAN_APPROVAL", null, "waiting"],
     ["REJECTED", null, "done"],
@@ -84,7 +86,9 @@ describe("run record", () => {
   });
 
   test("the status follows the engine's state sets", async () => {
-    for (const [states, status] of [[AGENT_STATES, "active"], [WAIT_STATES, "waiting"], [TERMINAL, "done"]] as const) {
+    const cfg = load(ENGINE_DEF);
+    const agentStates = [...cfg.blueprint!.order, "GRADE"].filter((state) => isAgentState(cfg, state));
+    for (const [states, status] of [[agentStates, "active"], [WAIT_STATES, "waiting"], [TERMINAL, "done"]] as const) {
       for (const state of states) expect((await build(run({ state }), store([]))).status).toBe(status);
     }
   });
@@ -94,12 +98,12 @@ describe("run record", () => {
       step({ id: "s1", models_used: ["a", "b"], transcripts: ["t1"], evidence: ["e1"] }),
       step({ id: "s2", role: null, state: "OPEN_PR", transcripts: ["t2"], evidence: ["e2", "e3"], finished_at: "2026-01-03T00:00:00Z", error: "x" }),
     ];
-    const rec = await build(run(), store(steps), { agentForRole: (r) => (r === "triage" ? { name: "foreman" } : null) });
-    expect(rec.agents).toEqual([{ role: "triage", model: "m", models_used: ["a", "b"], state: "TRIAGE", step_id: "s1", status: "done", agent: "foreman" }]);
+    const rec = await build(run(), store(steps), { workerForRole: (r) => (r === "triage" ? { name: "foreman" } : null) });
+    expect(rec.agents).toEqual([{ role: "triage", model: "m", models_used: ["a", "b"], state: "triage", step_id: "s1", status: "done", agent: "foreman" }]);
     expect(rec.transcripts).toEqual(["t1", "t2"]);
     expect(rec.evidence).toEqual(["e1", "e2", "e3"]);
     expect(rec.steps).toEqual([
-      { id: "s1", state: "TRIAGE", try: 1, status: "done", error: null, started_at: "2026-01-02T03:04:05.000Z", finished_at: null },
+      { id: "s1", state: "triage", try: 1, status: "done", error: null, started_at: "2026-01-02T03:04:05.000Z", finished_at: null },
       { id: "s2", state: "OPEN_PR", try: 1, status: "done", error: "x", started_at: "2026-01-02T03:04:05.000Z", finished_at: "2026-01-03T00:00:00Z" },
     ]);
   });
@@ -107,7 +111,7 @@ describe("run record", () => {
   test("without a config, or when it knows no agent for the role, the agent entry has no agent key", async () => {
     const steps = [step()];
     expect(((await build(run(), store(steps))).agents as Array<any>)[0]).not.toHaveProperty("agent");
-    expect(((await build(run(), store(steps), { agentForRole: () => null })).agents as Array<any>)[0]).not.toHaveProperty("agent");
+    expect(((await build(run(), store(steps), { workerForRole: () => null })).agents as Array<any>)[0]).not.toHaveProperty("agent");
   });
 
   test("states, pr, verdicts and notifications are copied", async () => {
@@ -118,7 +122,7 @@ describe("run record", () => {
     );
     expect(rec.states).toEqual([
       { state: "RECEIVED", at: "2026-01-02T03:04:05.000Z", reason: null, attempt: null },
-      { state: "TRIAGE", at: "2026-01-02T03:04:05.000Z", reason: "go", attempt: 1 },
+      { state: "triage", at: "2026-01-02T03:04:05.000Z", reason: "go", attempt: 1 },
     ]);
     expect(rec.pr).toEqual({ url: "u", number: 3, branch: "b", head_sha: "h", merged_at: "m", ci: { state: "ok" } });
     expect(rec.plan).toEqual({ p: 1 });

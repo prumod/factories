@@ -3,16 +3,17 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
+import { assignmentFor } from "../src/blueprint.js";
 import { doImplement, doVerify } from "../src/steps.js";
-import { CFG, GH_TOKEN, implementResult, moveRun, PLAN_OK, stepFor, verifyResult, world } from './step-harness.js';
-import type { World } from './step-harness.js';
+import { CFG, GH_TOKEN, implementResult, moveRun, PLAN_OK, stepFor, verifyResult, world } from "./step-harness.js";
+import type { World } from "./step-harness.js";
 
 describe("VERIFY", () => {
   async function implemented(edit?: (repo: string) => void): Promise<World> {
-    const w = await world("IMPLEMENT", { plan: PLAN_OK });
+    const w = await world("implement", { plan: PLAN_OK });
     if (edit) w.results.implement = (c) => implementResult(c, edit);
     await doImplement(w.ctx, w.run, stepFor(w));
-    moveRun(w, "VERIFY", { head_sha: w.mem.runs.get("run-1")!.head_sha });
+    moveRun(w, "verify", { head_sha: w.mem.runs.get("run-1")!.head_sha });
     return w;
   }
 
@@ -27,7 +28,7 @@ describe("VERIFY", () => {
       tamper_check: "clean",
       tamper_reasons: [],
       commit_sha: run.head_sha,
-      model: CFG.agentForState("VERIFY").model,
+      model: assignmentFor(CFG, "verify").model,
       step_id: step.id,
       evidence_files: [join(dir, "test-command-output.txt"), join(dir, "notes.txt"), join(dir, "shot.png")],
     });

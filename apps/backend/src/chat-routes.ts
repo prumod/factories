@@ -8,8 +8,8 @@ import { CopilotRuntime } from "@copilotkit/runtime/v2";
 import { createCopilotHonoHandler } from "@copilotkit/runtime/v2/hono";
 import type { ChatHistory, ChatHistoryItem, CurrentUser } from "@factory/api";
 import { CHAT_AGENT, RUN_THREAD_FACTORY_HEADER, RUN_THREAD_GATES } from "@factory/api/chat";
-import { Hono } from 'hono';
-import type { Context } from 'hono';
+import { Hono } from "hono";
+import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 
 import type { ChatHistoryStore } from "./chat-store.js";

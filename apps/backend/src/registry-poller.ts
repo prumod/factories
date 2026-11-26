@@ -16,8 +16,8 @@ import type { GitHubApi } from "./adapters/github.js";
 import type { Config } from "./config.js";
 import { connectionTokens } from "./connections.js";
 import type { CodeHostConnection, RegistryStore } from "./db.js";
-import { branchCommit, currentFetched, errorMessage, fetchDefinitions, NoFilesError, recordCurrent, validationProblems, withScratchCommit } from './definition-source.js';
-import type { DefinitionSource, FetchedDefinitions } from './definition-source.js';
+import { branchCommit, currentFetched, errorMessage, fetchDefinitions, NoFilesError, recordCurrent, validationProblems, withScratchCommit } from "./definition-source.js";
+import type { DefinitionSource, FetchedDefinitions } from "./definition-source.js";
 import type { GitHubApp, TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
 

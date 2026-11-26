@@ -8,8 +8,8 @@
 import type { SubagentRun, ToolTick, TranscriptEvent, TranscriptFinish, TranscriptMessage, TranscriptToolCall, TryToolCalls } from "@factory/api";
 
 import type { AgentProvider } from "./config.js";
-import { isObject } from './json.js';
-import type { Json } from './json.js';
+import { isObject } from "./json.js";
+import type { Json } from "./json.js";
 import { codepointCompare } from "./paths.js";
 
 export interface Transcript {

@@ -1,6 +1,6 @@
 /** A local HTTP server whose routes a test defines; records every request. */
-import { createServer } from 'node:http';
-import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import { createServer } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
 
 export interface Seen {
   method: string;

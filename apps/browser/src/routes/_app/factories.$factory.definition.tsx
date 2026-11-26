@@ -1,8 +1,8 @@
 import type { DefinitionFile, DefinitionKind } from "@factory/api";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Tree, TreeGroup, TreeItem, TreeItemIndicator, TreeItemLabel } from '@ui-sdk/react/tree';
-import type { TreeItemData } from '@ui-sdk/react/tree';
+import { Tree, TreeGroup, TreeItem, TreeItemIndicator, TreeItemLabel } from "@ui-sdk/react/tree";
+import type { TreeItemData } from "@ui-sdk/react/tree";
 import { ChevronRight, File, Folder } from "lucide-react";
 
 import { Code } from "@/components/code";
@@ -16,13 +16,12 @@ export const Route = createFileRoute("/_app/factories/$factory/definition")({
 
 const KINDS: Array<{ kind: DefinitionKind; label: string }> = [
   { kind: "factory", label: "Factory" },
-  { kind: "agents", label: "Agents" },
+  { kind: "workers", label: "Workers" },
+  { kind: "stages", label: "Stages" },
   { kind: "automations", label: "Automations" },
   { kind: "runners", label: "Runners" },
   { kind: "skills", label: "Skills" },
   { kind: "policies", label: "Policies" },
-  { kind: "messages", label: "Messages" },
-  { kind: "prompts", label: "Prompts" },
   { kind: "stakes", label: "Stakes" },
 ];
 

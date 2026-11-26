@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, GITHUB_APP } from "./world";
@@ -30,9 +30,9 @@ test("Settings shows the factory's own settings from the definition", async ({ p
   await expect(field(page, "Runs", "Wait for CI checks")).toHaveText("Yes");
 
   const timeouts = page.getByRole("region", { name: "Timeouts" }).getByRole("listitem");
-  await expect(timeouts).toHaveCount(9);
-  await expect(field(page, "Timeouts", "TRIAGE")).toHaveText("15 min");
-  await expect(field(page, "Timeouts", "IMPLEMENT")).toHaveText("40 min");
+  await expect(timeouts).toHaveCount(10);
+  await expect(field(page, "Timeouts", "triage")).toHaveText("15 min");
+  await expect(field(page, "Timeouts", "implement")).toHaveText("40 min");
   await expect(field(page, "Timeouts", "NEEDS_INFO")).toHaveText("7 d");
 
   await expect(field(page, "Plan approval", "Plan risks that wait for approval")).toHaveText("None");

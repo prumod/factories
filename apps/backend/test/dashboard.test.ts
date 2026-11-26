@@ -9,20 +9,21 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { load, SCHEDULER_DEFAULTS } from '../src/config.js';
-import type { SchedulerSettings } from '../src/config.js';
+import { load, SCHEDULER_DEFAULTS } from "../src/config.js";
+import type { SchedulerSettings } from "../src/config.js";
 import { snapshotDefinition } from "../src/dashboard-definition.js";
-import { dashboardFromDeployment, safeNext, serveDashboard, SESSION_TTL_S } from '../src/dashboard.js';
-import type { DashboardSettings } from '../src/dashboard.js';
+import { dashboardFromDeployment, safeNext, serveDashboard, SESSION_TTL_S } from "../src/dashboard.js";
+import type { DashboardSettings } from "../src/dashboard.js";
 import type { Run, RunState, StakeAttachment, StakeGradeEntry, StakeScheduleRow, Step } from "../src/db.js";
 import { RunActionError } from "../src/engine.js";
 import { Redactor } from "../src/redact.js";
-import { stakeContentHash } from '../src/stakes.js';
-import type { Stake } from '../src/stakes.js';
+import { stakeContentHash } from "../src/stakes.js";
+import type { Stake } from "../src/stakes.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
 import { MemDb } from "./fakes.js";
-import { tmpPath, DEF, REDACTION } from "./helpers.js";
+import { tmpPath, REDACTION } from "./helpers.js";
 import type { HttpFake } from "./httpfake.js";
+import { ENGINE_DEF } from "./engine-definition.js";
 
 const APP = { clientId: "Iv23client", clientSecret: "client-secret-value" };
 const SESSION_SECRET = "session-secret-0123456789abcdef0123456789";
@@ -74,10 +75,8 @@ beforeEach(async () => {
     scheduler: { ...SCHEDULER_DEFAULTS },
     access: new MemDb(),
   };
-  const def = Object.assign(load(DEF), {
-    agentForRole: () => null,
-    agentForState: () => { throw new Error("none"); },
-    agents: new Map(),
+  const def = Object.assign(load(ENGINE_DEF), {
+    workers: new Map(),
     automations: new Map(),
     skills: [],
     sandboxSecrets: [],
@@ -92,7 +91,7 @@ beforeEach(async () => {
         name: "f",
         redactor: new Redactor(REDACTION),
         definition: def,
-        definitionFiles: snapshotDefinition(load(DEF), (t) => t),
+        definitionFiles: snapshotDefinition(load(ENGINE_DEF), (t) => t),
       },
     ],
     publicUrl: base,
@@ -138,7 +137,7 @@ beforeEach(async () => {
     if (stepRefusal) throw stepRefusal;
     return { run: stored.run! };
   };
-  server = await serveDashboard(settings, { db, actions: { answerRun: refuse, approveRun: async () => ({ run: stored.run! }), requestChangesRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: refuse, rewindRun: stepAction("rewind"), rerunRun: stepAction("rerun") } }, port, "127.0.0.1");
+  server = await serveDashboard(settings, { db, actions: { answerRun: refuse, approveRun: async () => ({ run: stored.run! }), requestChangesRun: refuse, routeRun: refuse, replyRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: refuse, rewindRun: stepAction("rewind"), rerunRun: stepAction("rerun") } }, port, "127.0.0.1");
   stderr = [];
   const write = process.stderr.write.bind(process.stderr);
   vi.spyOn(process.stderr, "write").mockImplementation((chunk: any, ...rest: Array<any>) => {
@@ -208,7 +207,7 @@ describe("sign-in", () => {
     const { callback } = await signIn("ada");
     const session = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
     expect(await (await get("/api/dashboard/factories", session)).json()).toEqual({ factories: [{ name: "f" }], registrations: [] });
-    for (const screen of ["agents", "automations", "stakes", "settings", "definition"]) {
+    for (const screen of ["workers", "automations", "stakes", "settings", "definition"]) {
       expect((await get(`/api/dashboard/factories/f/${screen}`, session)).status, screen).toBe(200);
       expect(await (await get(`/api/dashboard/factories/nope/${screen}`, session)).json()).toEqual({ error: "no such factory" });
     }
@@ -423,7 +422,7 @@ describe("the run detail", () => {
       factory: "f",
       issue_ref: "acme/app#7",
       ticket: { repo: "acme/app", number: 7, title: "Export", url: "https://github.com/acme/app/issues/7" },
-      state: "IMPLEMENT",
+      state: "implement",
       state_entered_at: at(0),
       fix_attempts: 0,
       branch: null,
@@ -431,9 +430,9 @@ describe("the run detail", () => {
       created_at: at(0),
       updated_at: at(0),
     } as unknown as Run;
-    stored.states = [{ state: "IMPLEMENT", at: at(0), reason: "plan ready", attempt: 1 }];
+    stored.states = [{ state: "implement", at: at(0), reason: "plan ready", attempt: 1 }];
     // A step from before the provider column has none.
-    stored.steps = [{ id: "step-1", run_id: "run-1", state: "IMPLEMENT", try: 1, role: "implementer", model: "m", ...(provider ? { provider } : {}), status: "succeeded", created_at: at(0), started_at: at(0), finished_at: at(1), outcome: null, error: null, transcripts: [path] } as Step];
+    stored.steps = [{ id: "step-1", run_id: "run-1", state: "implement", try: 1, role: "implementer", model: "m", ...(provider ? { provider } : {}), status: "succeeded", created_at: at(0), started_at: at(0), finished_at: at(1), outcome: null, error: null, transcripts: [path] } as Step];
     const { callback } = await signIn("ada");
     return cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
   }
@@ -442,7 +441,7 @@ describe("the run detail", () => {
   async function toolCallsOf(transcript: string, provider?: Step["provider"]) {
     const session = await seedTry(transcript, provider);
     const detail = (await (await get("/api/dashboard/runs/run-1", session)).json());
-    return detail.phases[0].agents[0].tries[0].toolCalls;
+    return detail.phases[0].workers[0].tries[0].toolCalls;
   }
 
   /** The try's transcript response. */
@@ -496,16 +495,16 @@ describe("the run detail", () => {
   test("the timeline marks only the step states as ones Rewind and Rerun can target", async () => {
     const session = await seedTry("");
     stored.states = [
-      { state: "TRIAGE", at: at(0), reason: "triage accepted", attempt: 1 },
+      { state: "triage", at: at(0), reason: "triage accepted", attempt: 1 },
       { state: "AWAIT_PLAN_APPROVAL", at: at(1), reason: "plan ready", attempt: 1 },
-      { state: "IMPLEMENT", at: at(2), reason: "plan approved", attempt: 1 },
+      { state: "implement", at: at(2), reason: "plan approved", attempt: 1 },
     ] as typeof stored.states;
     const detail = (await (await get("/api/dashboard/runs/run-1", session)).json());
     // result verification: the run detail's phases carry the step flag for each state.
     expect(detail.phases.map((p: any) => [p.state, p.step])).toEqual([
-      ["TRIAGE", true],
+      ["triage", true],
       ["AWAIT_PLAN_APPROVAL", false],
-      ["IMPLEMENT", true],
+      ["implement", true],
     ]);
   });
 
@@ -687,9 +686,9 @@ describe("settings from the deployment", () => {
   }
 
   test("reads the App's OAuth client next to its other settings, and defaults GitHub's URLs", () => {
-    const s = dashboardFromDeployment([load(DEF)], deployment());
+    const s = dashboardFromDeployment([load(ENGINE_DEF)], deployment());
     expect(s).toMatchObject({
-      factories: [{ name: load(DEF).name }],
+      factories: [{ name: load(ENGINE_DEF).name }],
       publicUrl: "https://factory.example.test",
       allowedLogin: "ada",
       clientId: "Iv23x",
@@ -703,7 +702,7 @@ describe("settings from the deployment", () => {
     const dep = deployment();
     delete dep.env.FACTORY_DASHBOARD_LOGIN;
     writeFileSync(join(dep.env.FACTORY_SECRETS_DIR!, "dashboard-session-secret"), "short");
-    const s = dashboardFromDeployment([load(DEF)], dep);
+    const s = dashboardFromDeployment([load(ENGINE_DEF)], dep);
     expect(s).toEqual({ missing: ["FACTORY_DASHBOARD_LOGIN", expect.stringContaining("dashboard-session-secret")] });
     expect(JSON.stringify(s)).not.toContain("s3cret");
   });
@@ -1030,7 +1029,7 @@ describe("the rewind and rerun routes", () => {
       factory: "f",
       issue_ref: "example-org/example-repo#1",
       ticket: { repo: "example-org/example-repo", number: 1, title: "Fix the leak", url: "https://github.com/example-org/example-repo/issues/1" },
-      state: "IMPLEMENT",
+      state: "implement",
       state_seq: 3,
       state_entered_at: at,
       arrival_at: at,
@@ -1073,7 +1072,7 @@ describe("the rewind and rerun routes", () => {
     const session = await ownerCookie();
     const r = await postStep(action, "run-1", { step: "PLAN", stateSeq: 3 }, session);
     expect(r.status).toBe(200);
-    expect(await r.json()).toMatchObject({ run: { id: "run-1", state: "IMPLEMENT" } });
+    expect(await r.json()).toMatchObject({ run: { id: "run-1", state: "implement" } });
     expect(stepCalls).toEqual([[action, "run-1", "PLAN", 3, undefined]]);
   });
 

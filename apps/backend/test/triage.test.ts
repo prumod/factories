@@ -5,15 +5,16 @@ import { beforeEach, describe, expect, test } from "vitest";
 
 import * as claude from "../src/claude.js";
 import { SANDBOX_HOME } from "../src/opensandbox.js";
-import { doTriage } from "../src/steps.js";
+import { assignmentFor } from "../src/blueprint.js";
+import { doTriage, stageContext } from "../src/steps.js";
 import { writeIn } from "./fakes.js";
-import { CFG, expectNoGitHubToken, GH_TOKEN, OAUTH, stepFor, TRIAGE_OK, world } from './step-harness.js';
-import type { World } from './step-harness.js';
+import { CFG, expectNoGitHubToken, GH_TOKEN, OAUTH, stepFor, TRIAGE_OK, world } from "./step-harness.js";
+import type { World } from "./step-harness.js";
 
 describe("TRIAGE", () => {
   let w: World;
   beforeEach(async () => {
-    w = await world("TRIAGE");
+    w = await world("triage");
   });
 
   test("runs the foreman in a fresh sandbox with the runner's spec and the base checkout, then deletes it", async () => {
@@ -21,8 +22,8 @@ describe("TRIAGE", () => {
     const out = await doTriage(w.ctx, w.run, step);
     expect(out).toEqual(TRIAGE_OK);
 
-    const agent = CFG.agentForState("TRIAGE");
-    const spec = CFG.runner(agent.runner);
+    const assignment = assignmentFor(CFG, "triage");
+    const spec = CFG.runner(assignment.runner);
     expect(w.sb.created).toEqual([
       {
         image: spec.image,
@@ -34,11 +35,11 @@ describe("TRIAGE", () => {
         egressAllow: spec.egress,
         cpu: spec.cpu,
         memory: spec.memory,
-        timeoutS: CFG.timeoutS("TRIAGE") + 600,
+        timeoutS: CFG.timeoutS("triage") + 600,
       },
     ]);
     // The egress allowlist is the core policy plus the runner's own hosts, nothing else.
-    expect(spec.egress).toEqual([...new Set([...CFG.egressAllow, ...(CFG.runners.get(agent.runner)!.egress ?? [])])]);
+    expect(spec.egress).toEqual([...new Set([...CFG.egressAllow, ...(CFG.runners.get(assignment.runner)!.egress ?? [])])]);
     expect(w.sb.deleted).toEqual(["sb-1"]);
     expect(w.mem.steps.get(step.id)!.sandbox_id).toBe("sb-1");
 
@@ -58,10 +59,11 @@ describe("TRIAGE", () => {
     expect(call.envs).toEqual(claude.env(OAUTH));
     expect(call.command.startsWith("unset ANTHROPIC_API_KEY;")).toBe(true);
     expect(call.command).not.toContain("--bare");
-    expect(call.command).toContain(`--model ${CFG.agentForState("TRIAGE").model}`);
+    expect(call.command).toContain(`--model ${assignmentFor(CFG, "triage").model}`);
     const instruction = CFG.issueTrigger(w.run.automation!).instruction;
-    expect(CFG.emit("triage-prompt", w.run, { agent: CFG.agentForState("TRIAGE") })).toContain(instruction);
-    expect(call.command).toContain(claude.shellQuote(claude.prompt(CFG.emit("triage-prompt", w.run, { agent: CFG.agentForState("TRIAGE") }), "triage")).slice(0, 200));
+    const prompt = CFG.emit("stage-prompt", w.run, { stage: stageContext(w.ctx, assignmentFor(CFG, "triage")) });
+    expect(prompt).toContain(instruction);
+    expect(call.command).toContain(claude.shellQuote(claude.prompt(prompt, "triage")).slice(0, 200));
     expectNoGitHubToken(w);
   });
 

@@ -2,15 +2,16 @@ import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, test } from "vitest";
 import * as config from "../src/config.js";
-import { PgDb } from '../src/db.js';
+import { PgDb } from "../src/db.js";
 import { build } from "../src/records.js";
 import { doImplement, doPlan, doTriage, doVerify, execute } from "../src/steps.js";
 import type { AgentCall } from "./fakes.js";
-import { copyDefinition, read, ROOT } from "./helpers.js";
-import { GH_TOKEN, moveRun, stepFor } from './step-harness.js';
-import type { Dict } from './step-harness.js';
-import { CRITERION_STAKE, DAY_MS, MINUTE_MS, NEW_STAKE, RULE, RUN_STAKE, STORES, attachmentsOf, dbTest, deleteStake, dueAfter, editStakes, enforced, good, grade, gradedWithLapse, graderSays, graduate, implement, implemented, inMemory, inPostgres, lapseTimes, memorized, nextRun, onPostgres, openPr, recalled, renameStake, stakeOf, stakesApi, withStakes } from './stakes-harness.js';
-import type { Staked } from './stakes-harness.js';
+import { read, ROOT } from "./helpers.js";
+import { GH_TOKEN, moveRun, stepFor } from "./step-harness.js";
+import type { Dict } from "./step-harness.js";
+import { CRITERION_STAKE, DAY_MS, MINUTE_MS, NEW_STAKE, RULE, RUN_STAKE, STORES, attachmentsOf, dbTest, deleteStake, dueAfter, editStakes, enforced, good, grade, gradedWithLapse, graderSays, graduate, implement, implemented, inMemory, inPostgres, lapseTimes, memorized, nextRun, onPostgres, openPr, recalled, renameStake, stakeOf, stakesApi, withStakes } from "./stakes-harness.js";
+import type { Staked } from "./stakes-harness.js";
+import { copyEngineDefinition } from "./engine-definition.js";
 
 describe("stakes: loading", () => {
   test("a stake file loads, its file name without extension is its identity", () => {
@@ -26,7 +27,7 @@ describe("stakes: loading", () => {
   });
 
   test("a definition without a stakes directory has no stakes", () => {
-    expect(config.load(copyDefinition()).stakes.size).toBe(0);
+    expect(config.load(copyEngineDefinition()).stakes.size).toBe(0);
   });
 
   test("a malformed stake stops the load and names the file", () => {
@@ -39,10 +40,10 @@ describe("stakes: only the IMPLEMENT prompt carries an enforced rule", () => {
   test("TRIAGE, PLAN and VERIFY prompts do not", async () => {
     const s = await inMemory({ "no-any.md": NEW_STAKE });
     const { w } = s;
-    await doTriage(w.ctx, moveRun(w, "TRIAGE"), stepFor(w));
-    await doPlan(w.ctx, moveRun(w, "PLAN"), stepFor(w));
-    await doImplement(w.ctx, moveRun(w, "IMPLEMENT"), stepFor(w));
-    await doVerify(w.ctx, moveRun(w, "VERIFY"), stepFor(w));
+    await doTriage(w.ctx, moveRun(w, "triage"), stepFor(w));
+    await doPlan(w.ctx, moveRun(w, "plan"), stepFor(w));
+    await doImplement(w.ctx, moveRun(w, "implement"), stepFor(w));
+    await doVerify(w.ctx, moveRun(w, "verify"), stepFor(w));
     expect(w.agentCalls.map((c) => [c.skill, c.command.includes(RULE)])).toEqual([
       ["triage", false],
       ["plan", false],

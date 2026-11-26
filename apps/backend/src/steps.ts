@@ -1,19 +1,23 @@
 /**
- * Step handlers (orchestrator/steps.py). Each run state with work is one step; agent steps run in a sandbox
- * (sandbox-runner.ts) that is destroyed when the step ends.
+ * Step handlers (orchestrator/steps.py). Each blueprint stage a run is in, and each core phase (GRADE, OPEN_PR), is one
+ * step; agent steps run in a fresh sandbox (sandbox-runner.ts) that is destroyed when the step ends. A stage's handler
+ * is the one for the kind of result its Worker's role writes (blueprint.ts ResultKind).
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import { withOperatorComments } from "./adapters/intake.js";
+import { assignmentFor, stageOf } from "./blueprint.js";
+import type { StageAssignment } from "./blueprint.js";
 import type { StepCtx } from "./ctx.js";
-import { now } from './db.js';
-import type { Run, StakeAttachment, StakeGrade, Step, StepEnd } from './db.js';
-import { GitError, PolicyError } from './gitops.js';
-import type { Workspace } from './gitops.js';
+import { now } from "./db.js";
+import type { Run, StakeAttachment, StakeGrade, Step, StepEnd } from "./db.js";
+import { GitError, PolicyError } from "./gitops.js";
+import type { Workspace } from "./gitops.js";
+import { headBindingViolations, tamperViolations } from "./guardrails.js";
 import { getLogger } from "./log.js";
-import { runOcrReview } from './ocr-review.js';
-import type { ShadowReviewResult } from './ocr-review.js';
+import { runOcrReview } from "./ocr-review.js";
+import type { ShadowReviewResult } from "./ocr-review.js";
 import { SandboxError } from "./opensandbox.js";
 import { codepointCompare, isFile } from "./paths.js";
 import { redactJson } from "./redact.js";
@@ -33,7 +37,7 @@ import {
 } from "./sandbox-runner.js";
 import { redactStakeCheck, stakeContentHash } from "./stakes.js";
 import * as tamper from "./tamper.js";
-import type { Lapse } from "./templates.js";
+import type { EnforcedRule, Lapse, StageContext, Verification } from "./templates.js";
 import { recordPullRequest, recordPush } from "./push-broker.js";
 
 export { AgentSandbox, buildTar, StepFailure, Superseded } from "./sandbox-runner.js";
@@ -55,11 +59,11 @@ function get(d: Dict, k: string, dflt: unknown): any {
   return Object.hasOwn(d, k) ? d[k] : dflt;
 }
 
-/** The foreman's restated deliverable: the latest accepted TRIAGE outcome. */
+/** The foreman's restated deliverable: the latest accepted triage outcome. */
 export async function deliverable(ctx: StepCtx, run: Run): Promise<Dict> {
   const steps = await ctx.db.stepsForRun(run.id);
   for (const s of [...steps].reverse()) {
-    if (s.state === "TRIAGE" && s.status === "succeeded" && (s.outcome || {}).decision === "accept") {
+    if (s.role === "triage" && s.status === "succeeded" && (s.outcome || {}).decision === "accept") {
       return { deliverable: s.outcome!.deliverable, verification: s.outcome!.verification };
     }
   }
@@ -81,23 +85,48 @@ export async function ticket(ctx: StepCtx, run: Run): Promise<Dict> {
 
 // ---- handlers: each returns the step outcome (an object) ----
 
-export async function doTriage(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
+/**
+ * What a stage's prompt is built from: its Worker's prompt, its instructions (the blueprint entry's inline `prompt`, else
+ * stages/<id>.md), its outgoing routes and Skills, and the run's context.
+ */
+export function stageContext(ctx: StepCtx, a: StageAssignment, over: { verification?: Verification | null; enforced?: Array<EnforcedRule> } = {}): StageContext {
+  const stage = stageOf(ctx.cfg.blueprint!, a.stage);
+  const file = ctx.cfg.stages.get(stage.id) ?? ctx.cfg.stages.get(stage.leafId);
+  const worker = a.worker === null ? undefined : ctx.cfg.workers.get(a.worker);
+  return {
+    id: stage.id,
+    kind: a.kind,
+    label: stage.label,
+    workerPrompt: worker?.prompt ?? "",
+    instructions: stage.prompt ?? file?.body ?? "",
+    verification: over.verification ?? null,
+    enforced: over.enforced ?? [],
+    routes: stage.routes,
+    skills: a.referencedSkills,
+    goalRounds: stage.goalRounds,
+  };
+}
+
+/**
+ * A stage that only reads: triage, plan and a plain stage. Its sandbox holds the ticket and the repository (the run's head
+ * when it has one, else the base branch) and the Worker writes its result from them.
+ */
+async function doRead(ctx: StepCtx, run: Run, step: Step, extra: (run: Run) => Promise<Dict>): Promise<Dict> {
   const ws = ctx.pushBroker.workspace(run);
-  await ws.checkout(await freshBase(ws));
+  await ws.checkout(run.head_sha ?? (await freshBase(ws)));
   return AgentSandbox.use(ctx, run, step, async (sb) => {
-    await sb.loadInputs(ws, { "ticket.json": await ticket(ctx, run) });
-    return sb.claude(ctx.cfg.emit("triage-prompt", run, { agent: sb.agent }));
+    await sb.loadInputs(ws, { "ticket.json": await ticket(ctx, run), ...(await extra(run)) });
+    return sb.claude(ctx.cfg.emit("stage-prompt", run, { stage: stageContext(ctx, sb.assignment) }));
   });
 }
 
-export async function doPlan(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
-  const ws = ctx.pushBroker.workspace(run);
-  await ws.checkout(await freshBase(ws));
-  return AgentSandbox.use(ctx, run, step, async (sb) => {
-    await sb.loadInputs(ws, { "ticket.json": await ticket(ctx, run), "deliverable.json": await deliverable(ctx, run) });
-    return sb.claude(ctx.cfg.emit("plan-prompt", run, { agent: sb.agent }));
-  });
-}
+export const doTriage = (ctx: StepCtx, run: Run, step: Step): Promise<Dict> => doRead(ctx, run, step, async () => ({}));
+
+export const doPlan = (ctx: StepCtx, run: Run, step: Step): Promise<Dict> => doRead(ctx, run, step, async (r) => ({ "deliverable.json": await deliverable(ctx, r) }));
+
+/** A plain stage reads the run's feedback too: a gate's Worker gets the person's reply there (engine.ts resumeGate). */
+export const doStage = (ctx: StepCtx, run: Run, step: Step): Promise<Dict> =>
+  doRead(ctx, run, step, async (r) => ({ "deliverable.json": await deliverable(ctx, r), "plan.json": r.plan || {}, ...(r.feedback ? { "feedback.json": r.feedback } : {}) }));
 
 async function freshBase(ws: Workspace): Promise<string> {
   await ws.sync();
@@ -106,7 +135,7 @@ async function freshBase(ws: Workspace): Promise<string> {
 
 export const COMMIT_AND_BUNDLE =
   "cd /workspace/repo && git add -A && " +
-  '(git diff --cached --quiet || git commit -q -m "$STEP_COMMIT_MESSAGE") && ' +
+  '(git diff --cached --quiet || git commit --no-verify -q -m "$STEP_COMMIT_MESSAGE") && ' +
   'if [ "$(git rev-parse HEAD)" = "$STEP_START_SHA" ]; then echo NO_CHANGES; else ' +
   'git bundle create /workspace/.factory/out.bundle "$STEP_START_SHA..HEAD" && echo BUNDLED; fi';
 
@@ -138,7 +167,8 @@ export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<D
   const ws = ctx.pushBroker.workspace(run);
   const start = await ctx.pushBroker.fenced(run.id, fenceOf(step), () => ws.checkoutWorkBranch());
   const d = await deliverable(ctx, run);
-  const check = doneCheckCommand(d);
+  // The verification command is a goal loop only in a stage that asks for goal-rounds.
+  const check = stageOf(ctx.cfg.blueprint!, step.state).goalRounds ? doneCheckCommand(d) : null;
   const inputs: Dict = {
     "ticket.json": await ticket(ctx, run),
     "deliverable.json": d,
@@ -150,7 +180,8 @@ export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<D
   let failing: { exitCode: number; output: string } | null = null;
   const bundle = await AgentSandbox.use(ctx, run, step, async (sb): Promise<Buffer | null | "NO_CHANGES"> => {
     await sb.loadInputs(ws, inputs);
-    result = await sb.claude(ctx.cfg.emit("implement-prompt", run, { agent: sb.agent, verification: d.verification ?? null, enforced }));
+    const stage = stageContext(ctx, sb.assignment, { verification: d.verification ?? null, enforced });
+    result = await sb.claude(ctx.cfg.emit("stage-prompt", run, { stage }));
     if (check !== null) {
       // The goal loop: continue the session while the verification command fails, up to max_goal_rounds sessions.
       const of = ctx.cfg.limit("max_goal_rounds");
@@ -160,7 +191,7 @@ export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<D
         failing = c.exitCode === 0 ? null : c;
         if (failing === null || result.status === "blocked" || round >= of || sb.remainingS() < ROUND_MIN_S) break;
         const prompt = ctx.cfg.emit("goal-round-prompt", run, {
-          agent: sb.agent,
+          stage,
           check: { command: check, exitCode: c.exitCode, output: c.output, round: round + 1, of },
         });
         result = await sb.claude(prompt, round + 1);
@@ -210,6 +241,8 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   const base = await ws.mergeBase(head);
   const nameStatus = await ws.nameStatus(base, head);
   const found = tamper.findings(nameStatus, await ws.diff(base, head));
+  // A commit that landed outside the implement push (an external commit) is checked here, so no head is delivered unchecked.
+  const protectedHits = await ws.protectedViolations(head);
   const context = {
     base_sha: base,
     head_sha: head,
@@ -220,6 +253,7 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   const evidenceDir = runDir(ctx, run.id, "evidence", step.id);
   const d = await deliverable(ctx, run);
   const check = doneCheckCommand(d);
+  const assignment = assignmentFor(ctx.cfg, step.state);
   let testExit = null as number | null;
   let checkExit = null as number | null;
   let shadowReview: ShadowReviewResult | null = null;
@@ -240,7 +274,7 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
       testExit = t.exitCode;
     }
     if (check !== null) checkExit = (await sb.doneCheck(check)).exitCode;
-    const verdict = await sb.claude(ctx.cfg.emit("verify-prompt", run, { agent: sb.agent }));
+    const verdict = await sb.claude(ctx.cfg.emit("stage-prompt", run, { stage: stageContext(ctx, sb.assignment) }));
     const files = new Map<string, string>([
       ["test-command-output.txt", "/workspace/.factory/evidence/test-command-output.txt"],
       ["done-check-output.txt", DONE_CHECK_OUTPUT],
@@ -304,13 +338,18 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     checks.push({ name: "factory done check", result: checkExit === 0 ? "pass" : "fail", detail: `\`${check}\` exited ${checkExit}` });
     if (checkExit !== 0) verdict.verdict = "fail";
   }
-  if (verdict.commit_sha !== head) {
-    checks.push({ name: "commit", result: "fail", detail: `verdict names ${verdict.commit_sha}, head is ${head}` });
+  for (const violation of headBindingViolations(verdict.commit_sha, head)) {
+    checks.push({ name: "commit", result: "fail", detail: violation });
     verdict.verdict = "fail";
-    verdict.commit_sha = head;
   }
-  if (verdict.tamper_check === "suspicious") verdict.verdict = "fail";
-  verdict.model = ctx.cfg.agentForState("VERIFY").model;
+  if (protectedHits.length > 0) {
+    checks.push({ name: "protected paths", result: "fail", detail: `change touches protected paths: ${protectedHits.join(", ")}` });
+    verdict.summary = `${verdict.summary ? `${verdict.summary} ` : ""}[protected paths: ${protectedHits.join(", ")}]`;
+    verdict.verdict = "fail";
+  }
+  verdict.commit_sha = head;
+  if (tamperViolations(found, verdict.tamper_check).length > 0) verdict.verdict = "fail";
+  verdict.model = assignment.model;
   verdict.step_id = step.id;
   verdict.evidence_files = stored;
   if (shadowReview !== null) {
@@ -328,11 +367,11 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   return verdict;
 }
 
-/** The redacted transcript of the IMPLEMENT step that produced the run's head. */
+/** The redacted transcript of the implement stage's step that produced the run's head. */
 function implementTranscript(steps: Array<Step>): string {
-  const implement = steps.filter((s) => s.state === "IMPLEMENT" && s.status === "succeeded").at(-1);
+  const implement = steps.filter((s) => s.role === "coder" && s.status === "succeeded").at(-1);
   const path = implement?.transcripts?.find((p) => p.endsWith(".jsonl"));
-  if (!path || !isFile(path)) throw new StepFailure("GRADE: the run has no IMPLEMENT transcript");
+  if (!path || !isFile(path)) throw new StepFailure("GRADE: the run has no implement transcript");
   return readFileSync(path, "utf8");
 }
 
@@ -400,7 +439,7 @@ export async function doGrade(ctx: StepCtx, run: Run, step: Step): Promise<Dict>
       "change.diff": diff,
       "implement-transcript.jsonl": transcript,
     });
-    return sb.claude(ctx.cfg.emit("grade-prompt", run, { agent: sb.agent }));
+    return sb.claude(ctx.cfg.emit("grading-prompt", run, { worker: sb.worker! }));
   });
   const grades = redactJson(gradesFor(result, unaided, commands), (text) => ctx.redactor.text(text)) as Array<StakeGrade>;
   if (!(await ctx.db.recordGrades(run, grades))) throw new Superseded(`run ${run.id} left GRADE`);
@@ -452,7 +491,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   });
   // The PR carries the routing label(s) that started the run: the issue's labels that are in
   // the automation's `labels` filter (adding a label the PR already has is a no-op).
-  const filterLabels: Array<string> = ctx.cfg.issueTrigger(run.automation!).filter.labels;
+  const filterLabels = ctx.cfg.routingLabels(run.automation!);
   const routing = ((run.ticket.labels ?? []) as Array<string>).filter((x) => filterLabels.includes(x));
   if (routing.length > 0) await ctx.gh.json("POST", `/repos/${repo}/issues/${pr.number}/labels`, { json: { labels: routing } });
   if (!(existing && existing.length > 0)) {
@@ -512,14 +551,27 @@ export async function waitForChecks(ctx: StepCtx, sha: string): Promise<[string,
 
 export type Handler = (ctx: StepCtx, run: Run, step: Step) => Promise<Dict>;
 
-export const HANDLERS: Readonly<Record<string, Handler>> = {
-  TRIAGE: doTriage,
-  PLAN: doPlan,
-  IMPLEMENT: doImplement,
-  VERIFY: doVerify,
+/** The handler of each kind of result a stage writes. */
+export const STAGE_HANDLERS: Readonly<Record<string, Handler>> = {
+  triage: doTriage,
+  plan: doPlan,
+  implement: doImplement,
+  verify: doVerify,
+  stage: doStage,
+};
+
+/** The handler of each core phase, by its state. A stage ID is lower case, so none can name a phase. */
+export const PHASE_HANDLERS: Readonly<Record<string, Handler>> = {
   GRADE: doGrade,
   OPEN_PR: doOpenPr,
 };
+
+/** The handler of the step's state: a core phase's own, else the one for the kind of its stage. */
+function handlerOf(ctx: StepCtx, state: string): Handler {
+  const handler = Object.hasOwn(PHASE_HANDLERS, state) ? PHASE_HANDLERS[state]! : STAGE_HANDLERS[assignmentFor(ctx.cfg, state).kind];
+  if (!handler) throw new Error(`no handler for state ${state}`);
+  return handler;
+}
 
 /**
  * Record how a claimed step ended. The write holds only while the step is still running: a step that Stop, Cancel,
@@ -537,8 +589,7 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
   const run = (await ctx.db.getRun(step.run_id))!;
   log.info(`step ${stepId} (${step.state}) started`);
   try {
-    const handler = Object.hasOwn(HANDLERS, step.state) ? HANDLERS[step.state]! : null;
-    if (!handler) throw new Error(`no handler for state ${step.state}`);
+    const handler = handlerOf(ctx, step.state);
     // The run may have moved on since the step was claimed: a step that no longer counts does no work.
     await ensureCurrent(ctx, step);
     let outcome = await handler(ctx, run, step);

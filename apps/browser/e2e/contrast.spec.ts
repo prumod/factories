@@ -3,14 +3,14 @@
  * 3:1), and control edges, state fills, icons and focus rings 3:1. Translucent colours are blended over
  * what is really behind them. Inactive (disabled) components are exempt, as in WCAG.
  */
-import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
-import { measureFocus, measureStatic } from './contrast-page';
-import type { Finding } from './contrast-page';
-import { seedFixture, signIn, signedInScreens, signedOutScreens } from './screens';
-import type { Fixture } from './screens';
+import { measureFocus, measureStatic } from "./contrast-page";
+import type { Finding } from "./contrast-page";
+import { seedFixture, signIn, signedInScreens, signedOutScreens } from "./screens";
+import type { Fixture } from "./screens";
 import { FACTORY_NAME, workerBaseUrl, workerDatabaseUrl, workerDataDir } from "./world";
 
 test.use({ timezoneId: "UTC", locale: "en-US" });
@@ -74,7 +74,7 @@ test.describe("signed in", () => {
   });
   test.afterAll(() => page.context().close());
 
-  for (const name of ["runs", "run", "run-try-summary", "run-try-transcript", "run-try-raw", "run-tooltip", "agents", "agent-settings", "agent-prompt", "agent-tries", "automations", "stakes", "definition", "definition-file", "settings", "access"]) {
+  for (const name of ["runs", "run", "run-try-summary", "run-try-transcript", "run-try-raw", "run-tooltip", "workers", "worker-settings", "worker-prompt", "worker-tries", "automations", "stakes", "definition", "definition-file", "settings", "access"]) {
     test(`${name}: text, edges and focus rings have enough contrast`, async () => {
       await signedInScreens(fixture).find((s) => s.name === name)!.open(page);
       expect(report(await measure(page, KEEP_POINTER.has(name)))).toBe("");

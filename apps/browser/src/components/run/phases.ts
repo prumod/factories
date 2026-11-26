@@ -1,20 +1,21 @@
-/** How the timeline names and colours each state of the machine. Waits on a human are amber, as in the state badge. */
+/** How the timeline names and colours the core's states; a blueprint Stage is named by its label and coloured by its kind. Waits on a human are amber, as in the state badge. */
 import type { PhaseKind, TimelinePhase, TryResult } from "@factory/api";
 
 export interface PhaseLook {
+  /** The phase's name where one name must tell phases apart (button and row names): `work / implement` for a nested Stage. */
   label: string;
+  /** The phase's own name, as the row's title shows it. */
+  title: string;
+  /** The parent Stage a nested Stage's row is badged with. */
+  group: string | null;
   /** Classes for a bar of this phase: fill, border and text. */
   bar: string;
 }
 
-const LOOKS: Record<string, PhaseLook> = {
+const LOOKS: Record<string, { label: string; bar: string }> = {
   RECEIVED: { label: "Queued", bar: "bg-zinc-400/10 border-zinc-400/60 text-zinc-300" },
-  TRIAGE: { label: "Triage", bar: "bg-sky-400/15 border-sky-400/60 text-sky-200" },
   NEEDS_INFO: { label: "Needs info", bar: "bg-amber-400/15 border-amber-400/60 text-amber-200" },
-  PLAN: { label: "Plan", bar: "bg-violet-400/15 border-violet-400/60 text-violet-200" },
   AWAIT_PLAN_APPROVAL: { label: "Plan approval", bar: "bg-amber-400/15 border-amber-400/60 text-amber-200" },
-  IMPLEMENT: { label: "Implement", bar: "bg-teal-400/15 border-teal-400/60 text-teal-200" },
-  VERIFY: { label: "Verify", bar: "bg-indigo-400/15 border-indigo-400/70 text-indigo-200" },
   GRADE: { label: "Grade", bar: "bg-fuchsia-400/15 border-fuchsia-400/60 text-fuchsia-200" },
   OPEN_PR: { label: "Open PR", bar: "bg-emerald-400/15 border-emerald-400/60 text-emerald-200" },
   STOPPED: { label: "Stopped", bar: "bg-orange-400/15 border-orange-400/60 text-orange-200" },
@@ -27,7 +28,12 @@ const BY_KIND: Record<PhaseKind, string> = {
   wait: LOOKS.NEEDS_INFO!.bar,
 };
 
-export const phaseLook = ({ state, kind }: Pick<TimelinePhase, "state" | "kind">): PhaseLook => LOOKS[state] ?? { label: state, bar: BY_KIND[kind] };
+/** A blueprint Stage reads as its label and, when nested, its parent's ID; a core state as its fixed name; any other state as itself. */
+export function phaseLook({ state, kind, label, group }: Pick<TimelinePhase, "state" | "kind" | "label" | "group">): PhaseLook {
+  const known = LOOKS[state];
+  const title = known?.label ?? label ?? state;
+  return { title, group, label: group ? `${group} / ${title}` : title, bar: known?.bar ?? BY_KIND[kind] };
+}
 
 const FAILURE = "bg-red-600/50 border-red-400 text-red-50";
 

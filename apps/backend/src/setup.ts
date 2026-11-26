@@ -20,15 +20,15 @@ import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import type { HttpBindings } from "@hono/node-server";
 import { createAppAuth } from "@octokit/auth-app";
-import { Hono } from 'hono';
-import type { Context } from 'hono';
+import { Hono } from "hono";
+import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 import { listen } from "./api.js";
 import * as config from "./config.js";
 import type { Config } from "./config.js";
-import { appCredentialsFromDir } from './github-app.js';
-import type { AppCredentials } from './github-app.js';
+import { appCredentialsFromDir } from "./github-app.js";
+import type { AppCredentials } from "./github-app.js";
 import { repoRoot } from "./paths.js";
 
 export const USAGE = `usage: setup <command>
@@ -259,7 +259,7 @@ export function requiredImages(h: Host): Array<string> {
 }
 
 function routingLabels(cfg: Config): Array<string> {
-  return [...new Set(cfg.issueTriggers().flatMap((t) => t.filter.labels as Array<string>))];
+  return [...new Set(cfg.githubTriggers().flatMap((t) => t.labels))];
 }
 
 /** Every factory's target repository, once each. */

@@ -5,19 +5,19 @@ import { describe, expect, test } from "vitest";
 
 import { doImplement, doVerify } from "../src/steps.js";
 import { remoteSha, sh } from "./fakes.js";
-import { CFG, implementResult, moveRun, PLAN_OK, stepFor, world } from './step-harness.js';
-import type { World } from './step-harness.js';
+import { CFG, implementResult, moveRun, PLAN_OK, stepFor, world } from "./step-harness.js";
+import type { World } from "./step-harness.js";
 
 describe("IMPLEMENT: the goal loop on a verification command", () => {
   /** An accepted TRIAGE whose verification is `command`. */
   function withCheck(w: World, command: string): void {
-    const old = { ...w.run, state: "TRIAGE", state_seq: 0 };
-    w.mem.addStep(old, { id: "run-1-s0-t1", state: "TRIAGE", status: "succeeded", outcome: { decision: "accept", deliverable: "subtract", verification: { run: command } } });
+    const old = { ...w.run, state: "triage", state_seq: 0 };
+    w.mem.addStep(old, { id: "run-1-s0-t1", state: "triage", role: "triage", status: "succeeded", outcome: { decision: "accept", deliverable: "subtract", verification: { run: command } } });
   }
   const DONE = (repo: string) => writeFileSync(join(repo, "done.txt"), "ok\n");
 
   test("a failing check gets a --continue round with its output; the step is ok once it passes", async () => {
-    const w = await world("IMPLEMENT", { plan: PLAN_OK });
+    const w = await world("implement", { plan: PLAN_OK });
     withCheck(w, "test -f done.txt || { echo 'done.txt is missing'; exit 3; }");
     let calls = 0;
     w.results.implement = (c) => (++calls === 1 ? implementResult(c) : implementResult(c, DONE));
@@ -38,7 +38,7 @@ describe("IMPLEMENT: the goal loop on a verification command", () => {
   });
 
   test("a check that still fails after max_goal_rounds sessions: not ok, with the check as the reason", async () => {
-    const w = await world("IMPLEMENT", { plan: PLAN_OK });
+    const w = await world("implement", { plan: PLAN_OK });
     withCheck(w, "test -f done.txt");
     const out = await doImplement(w.ctx, w.run, stepFor(w));
     expect(w.agentCalls).toHaveLength(CFG.limit("max_goal_rounds"));
@@ -48,7 +48,7 @@ describe("IMPLEMENT: the goal loop on a verification command", () => {
   });
 
   test("a blocked agent gets no --continue round", async () => {
-    const w = await world("IMPLEMENT", { plan: PLAN_OK });
+    const w = await world("implement", { plan: PLAN_OK });
     withCheck(w, "test -f done.txt");
     w.results.implement = (c) => ({ ...implementResult(c), status: "blocked", notes: "needs a decision" });
     const out = await doImplement(w.ctx, w.run, stepFor(w));
@@ -57,10 +57,10 @@ describe("IMPLEMENT: the goal loop on a verification command", () => {
   });
 
   test("no round starts when too little of the state's timeout is left", async () => {
-    const w = await world("IMPLEMENT", { plan: PLAN_OK });
+    const w = await world("implement", { plan: PLAN_OK });
     withCheck(w, "test -f done.txt");
     w.results.implement = (c) => {
-      w.clock.t += (CFG.timeoutS("IMPLEMENT") - 60) * 1000;
+      w.clock.t += (CFG.timeoutS("implement") - 60) * 1000;
       return implementResult(c);
     };
     const out = await doImplement(w.ctx, w.run, stepFor(w));
@@ -69,7 +69,7 @@ describe("IMPLEMENT: the goal loop on a verification command", () => {
   });
 
   test("a criterion as verification: one session, no check", async () => {
-    const w = await world("IMPLEMENT", { plan: PLAN_OK });
+    const w = await world("implement", { plan: PLAN_OK });
     const out = await doImplement(w.ctx, w.run, stepFor(w));
     expect(w.agentCalls).toHaveLength(1);
     expect(w.agentCalls[0]!.command).not.toContain("Done check");
@@ -77,10 +77,10 @@ describe("IMPLEMENT: the goal loop on a verification command", () => {
   });
 
   test("VERIFY runs the check too: a failing check fails the verdict whatever the reviewer says", async () => {
-    const w = await world("IMPLEMENT", { plan: PLAN_OK });
+    const w = await world("implement", { plan: PLAN_OK });
     withCheck(w, "test -f src/sub.js && echo present");
     await doImplement(w.ctx, w.run, stepFor(w));
-    moveRun(w, "VERIFY", { head_sha: w.mem.runs.get("run-1")!.head_sha });
+    moveRun(w, "verify", { head_sha: w.mem.runs.get("run-1")!.head_sha });
     const step = stepFor(w);
     const v = await doVerify(w.ctx, structuredClone(w.mem.runs.get("run-1")!), step);
     expect(v.verdict).toBe("pass");
@@ -88,7 +88,7 @@ describe("IMPLEMENT: the goal loop on a verification command", () => {
     expect(readFileSync(join(w.ctx.dataDir!, "runs", "run-1", "evidence", step.id, "done-check-output.txt"), "utf8")).toBe("present\n");
 
     w.sb.before.push((_id, cmd) => (cmd.includes("(test -f src/sub.js && echo present)") ? { exitCode: 1, stdout: "", stderr: "" } : undefined));
-    moveRun(w, "VERIFY");
+    moveRun(w, "verify");
     const v2 = await doVerify(w.ctx, structuredClone(w.mem.runs.get("run-1")!), stepFor(w));
     expect(v2.verdict).toBe("fail");
     expect(v2.checks).toContainEqual({ name: "factory done check", result: "fail", detail: "`test -f src/sub.js && echo present` exited 1" });

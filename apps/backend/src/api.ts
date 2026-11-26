@@ -5,8 +5,8 @@
 import type { Server } from "node:http";
 
 import { serve as honoServe } from "@hono/node-server";
-import { Hono } from 'hono';
-import type { Context, Env } from 'hono';
+import { Hono } from "hono";
+import type { Context, Env } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 import type { Db } from "./db.js";

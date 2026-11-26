@@ -7,8 +7,8 @@
  *
  * Run it with `bun run e2e:live` (playwright.live.config.ts); every test is one conversation.
  */
-import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "../e2e/sign-in-helper";
@@ -156,11 +156,11 @@ test("asked to retry with a note, it raises the retry card for that run, and App
   const other = await seed.add({ number: 13, title: "Fix the cache key", state: "ESCALATED", startedAt: ago(30) });
   await openChat(page);
 
-  await ask(page, "Retry the escalated run of issue #12 with this note for the agents: add a test for the empty input.");
+  await ask(page, "Retry the escalated run of issue #12 with this note for the Workers: add a test for the empty input.");
 
   const retry = card(page, "Retry the run");
   await expect(retry.getByRole("link", { name: "#12 Add rate limiting" })).toBeVisible();
-  await expect(retry.getByRole("textbox", { name: "Note for the agents" })).toHaveValue(/empty input/i);
+  await expect(retry.getByRole("textbox", { name: "Note for the Workers" })).toHaveValue(/empty input/i);
   expect(await runsOf(page)).toHaveLength(2);
 
   await decide(page, "Retry the run", "Approve", "Retry started");

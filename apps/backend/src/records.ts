@@ -68,7 +68,7 @@ export interface RecordStore {
 
 /** The part of Config a run record uses (Config.agent_for_role). */
 export interface AgentLookup {
-  agentForRole(role: string): { name: string } | null | undefined;
+  workerForRole(role: string): { name: string } | null | undefined;
 }
 
 function iso(v: Instant): string | null {
@@ -91,7 +91,7 @@ export async function build(run: RunRow, store: RecordStore, cfg?: AgentLookup |
         step_id: s.id,
         status: s.status,
       };
-      const agent = cfg ? cfg.agentForRole(s.role) : null;
+      const agent = cfg ? cfg.workerForRole(s.role) : null;
       if (agent) a.agent = agent.name;
       agents.push(a);
     }

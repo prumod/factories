@@ -7,10 +7,10 @@ import addFormats from "ajv-formats";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { BoardIntake, BoardNotifier, BoardThreadSync, isBoardRef } from "../src/adapters/board.js";
-import { CompositeIntake } from '../src/adapters/intake.js';
-import type { IntakeAdapter, Ticket } from '../src/adapters/intake.js';
-import { CompositeNotifier } from '../src/adapters/notify.js';
-import type { Notifier } from '../src/adapters/notify.js';
+import { CompositeIntake } from "../src/adapters/intake.js";
+import type { IntakeAdapter, Ticket } from "../src/adapters/intake.js";
+import { CompositeNotifier } from "../src/adapters/notify.js";
+import type { Notifier } from "../src/adapters/notify.js";
 import type { Run } from "../src/db.js";
 
 const ticketSchema = JSON.parse(readFileSync(join(import.meta.dirname, "../schemas/ticket.schema.json"), "utf8"));

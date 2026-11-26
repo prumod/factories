@@ -1,9 +1,9 @@
-import type { AgentLane, AgentTry, RunDetail } from "@factory/api";
+import type { WorkerLane, WorkerTry, RunDetail } from "@factory/api";
 import { Button } from "@ui-sdk/react/button";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { X } from "lucide-react";
-import { lazy, Suspense } from 'react';
-import type { ReactNode } from 'react';
+import { lazy, Suspense } from "react";
+import type { ReactNode } from "react";
 
 import { phaseLook, TRY_RESULTS } from "@/components/run/phases";
 import { RawLines } from "@/components/run/raw-lines";
@@ -14,13 +14,13 @@ import { cn } from "@/lib/utils";
 
 export interface SelectedTry {
   phase: { state: string; label: string };
-  lane: AgentLane;
-  try: AgentTry;
+  lane: WorkerLane;
+  try: WorkerTry;
 }
 
 export function findTry(run: RunDetail, id: string | undefined): SelectedTry | null {
   for (const phase of run.phases) {
-    for (const lane of phase.agents) {
+    for (const lane of phase.workers) {
       const found = lane.tries.find((t) => t.id === id);
       if (found) return { phase: { state: phase.state, label: phaseLook(phase).label }, lane, try: found };
     }
@@ -28,12 +28,13 @@ export function findTry(run: RunDetail, id: string | undefined): SelectedTry | n
   return null;
 }
 
-const OUTCOME_KIND: Record<string, string> = { PLAN: "Plan", VERIFY: "Verdict" };
+/** What a try's stored result is, by its content: a verdict, a plan, or any other result. */
+const outcomeKind = (outcome: Record<string, unknown>) => ("verdict" in outcome ? "Verdict" : "steps" in outcome || "risk" in outcome ? "Plan" : "Result");
 
 const text = (v: unknown) => (typeof v === "string" && v.trim() !== "" ? v : null);
 
-function Outcome({ state, outcome }: { state: string; outcome: Record<string, unknown> }) {
-  const verdict = state === "VERIFY" ? text(outcome.verdict) : null;
+function Outcome({ outcome }: { outcome: Record<string, unknown> }) {
+  const verdict = text(outcome.verdict);
   const headline = text(outcome.summary) ?? text(outcome.reason);
   return (
     <div className="space-y-2">
@@ -58,7 +59,7 @@ function Field({ term, wide, children }: { term: string; wide?: boolean; childre
 }
 
 function Summary({ selected, now }: { selected: SelectedTry; now: number }) {
-  const { lane, phase, try: t } = selected;
+  const { lane, try: t } = selected;
   const result = TRY_RESULTS[t.result];
   const ms = (t.endedAt ? Date.parse(t.endedAt) : now) - Date.parse(t.startedAt);
   return (
@@ -69,13 +70,13 @@ function Summary({ selected, now }: { selected: SelectedTry; now: number }) {
       <Field term="Duration">
         <span className="tabular-nums">{duration(ms)}</span>
       </Field>
-      <Field term="Agent">{lane.agent}</Field>
+      <Field term="Worker">{lane.worker}</Field>
       <Field term="Model">
         <span className="font-mono text-xs">{t.model ?? "unknown"}</span>
       </Field>
       {t.outcome !== null && typeof t.outcome === "object" && (
-        <Field term={OUTCOME_KIND[phase.state] ?? "Result"} wide>
-          <Outcome state={phase.state} outcome={t.outcome as Record<string, unknown>} />
+        <Field term={outcomeKind(t.outcome as Record<string, unknown>)} wide>
+          <Outcome outcome={t.outcome as Record<string, unknown>} />
         </Field>
       )}
       {t.error && (
@@ -130,7 +131,7 @@ export function TryPanel({ runId, selected, now, onClose }: { runId: string; sel
     <section aria-label="Try" className="px-6 pb-8">
       <div className="mb-3 flex items-center justify-between gap-4">
         <h2 className="text-sm font-semibold">
-          {selected.lane.agent} try {selected.try.position} <span className="font-normal text-muted-foreground">· {selected.phase.label}</span>
+          {selected.lane.worker} try {selected.try.position} <span className="font-normal text-muted-foreground">· {selected.phase.label}</span>
         </h2>
         <Button data-variant="ghost" aria-label="Close try" onClick={onClose} className="text-muted-foreground hover:text-accent-foreground">
           <X aria-hidden />

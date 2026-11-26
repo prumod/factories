@@ -4,8 +4,8 @@
  * The suite owns the runs' state (seed.ts): where the engine would run PLAN again, the test moves the
  * run back to the gate itself; the engine's own round trip is tested in engine-db.test.ts.
  */
-import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
@@ -32,7 +32,7 @@ const needsInfoRun = (number: number, title: string) => ({
   title,
   startedAt: START,
   history: [
-    { state: "TRIAGE", at: after(1 * MIN), reason: "picked from the queue", tries: [{ status: "succeeded" as const, startedAt: after(1 * MIN), finishedAt: after(2 * MIN), outcome: asked }] },
+    { state: "triage", at: after(1 * MIN), reason: "picked from the queue", tries: [{ status: "succeeded" as const, startedAt: after(1 * MIN), finishedAt: after(2 * MIN), outcome: asked }] },
     { state: "NEEDS_INFO", at: after(3 * MIN), reason: "unclear" },
   ],
 });
@@ -42,7 +42,7 @@ const planRun = (number: number, title: string) => ({
   startedAt: START,
   plan: plan("First plan"),
   history: [
-    { state: "PLAN", at: after(1 * MIN), reason: "triage accepted" },
+    { state: "plan", at: after(1 * MIN), reason: "triage accepted" },
     { state: "AWAIT_PLAN_APPROVAL", at: after(2 * MIN), reason: "high risk plan" },
   ],
 });
@@ -82,15 +82,15 @@ test("replying in a thread whose run is in NEEDS_INFO resolves the gate with the
   await reply.getByRole("textbox", { name: "Reply" }).fill(`the /users one, key ${LEAKED_TOKEN}`);
   await reply.getByRole("button", { name: "Send answer" }).click();
 
-  await expect(milestones(page).last()).toHaveText(/NEEDS_INFO → TRIAGE.*the operator answered/, { timeout: 15_000 });
+  await expect(milestones(page).last()).toHaveText(/NEEDS_INFO → triage.*the operator answered/, { timeout: 15_000 });
   await expect(reply).toHaveCount(0);
-  expect(await stateOf(page, id)).toBe("TRIAGE");
+  expect(await stateOf(page, id)).toBe("triage");
   const comments = await seed.ticketComments(id);
   expect(comments).toEqual([expect.objectContaining({ author: "operator", from_factory: false, body: "the /users one, key [REDACTED]" })]);
   expect(JSON.stringify(comments)).not.toContain(LEAKED_TOKEN);
   // The resolved state is the run's own: it holds across a reload.
   await page.reload();
-  await expect(milestones(page).last()).toHaveText(/NEEDS_INFO → TRIAGE.*the operator answered/);
+  await expect(milestones(page).last()).toHaveText(/NEEDS_INFO → triage.*the operator answered/);
   await expect(gate(page, "Answer the run's questions")).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText(LEAKED_TOKEN);
 });
@@ -117,7 +117,7 @@ test("a double click on Send answer sends one request, and the gate cannot be su
   await expect(send).toBeDisabled();
   release();
 
-  await expect(milestones(page).last()).toHaveText(/NEEDS_INFO → TRIAGE/, { timeout: 15_000 });
+  await expect(milestones(page).last()).toHaveText(/NEEDS_INFO → triage/, { timeout: 15_000 });
   expect(posts).toBe(1);
   expect(await seed.ticketComments(id)).toHaveLength(1);
 });
@@ -131,9 +131,9 @@ test("a run in AWAIT_PLAN_APPROVAL offers Approve and Request changes in its thr
   await expect(review.getByRole("button", { name: "Request changes" })).toBeDisabled(); // no feedback yet
   await review.getByRole("button", { name: "Approve" }).click();
 
-  await expect(milestones(page).last()).toHaveText(/AWAIT_PLAN_APPROVAL → IMPLEMENT.*plan approved by the operator/, { timeout: 15_000 });
+  await expect(milestones(page).last()).toHaveText(/AWAIT_PLAN_APPROVAL → implement.*plan approved by the operator/, { timeout: 15_000 });
   await expect(review).toHaveCount(0);
-  expect(await stateOf(page, id)).toBe("IMPLEMENT");
+  expect(await stateOf(page, id)).toBe("implement");
   expect(await seed.ticketComments(id)).toEqual([]);
 });
 
@@ -145,9 +145,9 @@ test("Request changes saves the redacted feedback and returns the run to PLAN; i
   await review.getByRole("textbox", { name: "Reply" }).fill(`split the migration out, use ${LEAKED_TOKEN} for the API`);
   await review.getByRole("button", { name: "Request changes" }).click();
 
-  await expect(milestones(page).last()).toHaveText(/AWAIT_PLAN_APPROVAL → PLAN.*the operator asked for changes to the plan/, { timeout: 15_000 });
+  await expect(milestones(page).last()).toHaveText(/AWAIT_PLAN_APPROVAL → plan.*the operator asked for changes to the plan/, { timeout: 15_000 });
   await expect(gate(page, "Review the plan")).toHaveCount(0);
-  expect(await stateOf(page, id)).toBe("PLAN");
+  expect(await stateOf(page, id)).toBe("plan");
   const comments = await seed.ticketComments(id);
   expect(comments).toEqual([expect.objectContaining({ author: "operator", from_factory: false, body: "split the migration out, use [REDACTED] for the API" })]);
   expect(JSON.stringify(comments)).not.toContain(LEAKED_TOKEN);
@@ -157,14 +157,14 @@ test("Request changes saves the redacted feedback and returns the run to PLAN; i
   await seed.move(id, "AWAIT_PLAN_APPROVAL", "high risk plan");
   await expect(page.getByRole("region", { name: "Prompt" })).toContainText("Second plan, migration split out", { timeout: 30_000 });
   await expect(page).toHaveURL(new RegExp(`/chat/${threadId}$`));
-  await expect(milestones(page).last()).toHaveText(/PLAN → AWAIT_PLAN_APPROVAL/);
+  await expect(milestones(page).last()).toHaveText(/plan → AWAIT_PLAN_APPROVAL/);
   const again = gate(page, "Review the plan");
   await expect(again.getByRole("button", { name: "Approve" })).toBeEnabled();
   expect((await (await page.request.get(`/api/dashboard/factories/${FACTORY_NAME}/threads`)).json() as { threads: Array<unknown> }).threads).toHaveLength(1);
 
   await again.getByRole("button", { name: "Approve" }).click();
-  await expect(milestones(page).last()).toHaveText(/AWAIT_PLAN_APPROVAL → IMPLEMENT/, { timeout: 15_000 });
-  expect(await stateOf(page, id)).toBe("IMPLEMENT");
+  await expect(milestones(page).last()).toHaveText(/AWAIT_PLAN_APPROVAL → implement/, { timeout: 15_000 });
+  expect(await stateOf(page, id)).toBe("implement");
 });
 
 test("a stale action is refused and changes nothing; a thread acts only on its own run", async ({ page }) => {
@@ -173,11 +173,11 @@ test("a stale action is refused and changes nothing; a thread acts only on its o
   const askingThread = await openThread(page, asking);
 
   // The run already moved on: neither the answer nor Request changes applies to it any more.
-  await seed.move(asking, "TRIAGE", "answered elsewhere");
+  await seed.move(asking, "triage", "answered elsewhere");
   const stale = await page.request.post(actionUrl(askingThread, asking, "answer"), { data: { answer: "late" } });
   expect(stale.status()).toBe(409);
   expect((await page.request.post(actionUrl(askingThread, asking, "request-changes"), { data: { stateSeq: 1, feedback: "late" } })).status()).toBe(409);
-  expect(await stateOf(page, asking)).toBe("TRIAGE");
+  expect(await stateOf(page, asking)).toBe("triage");
   expect(await seed.ticketComments(asking)).toEqual([]);
 
   // Another run's id through this thread is refused, and that run is untouched.
@@ -222,7 +222,7 @@ test("a tab that still shows plan 1 cannot approve plan 2: it is refused, and pl
   await page.reload();
   await expect(page.getByRole("region", { name: "Prompt" })).toContainText("Second plan the operator never saw");
   await gate(page, "Review the plan").getByRole("button", { name: "Approve" }).click();
-  await expect(milestones(page).last()).toHaveText(/AWAIT_PLAN_APPROVAL → IMPLEMENT/, { timeout: 15_000 });
+  await expect(milestones(page).last()).toHaveText(/AWAIT_PLAN_APPROVAL → implement/, { timeout: 15_000 });
 });
 
 test("feedback typed about plan 1 does not send plan 2 back: it is refused and not stored", async ({ page }) => {
@@ -282,7 +282,7 @@ test("a gate that comes back after a revised plan is a new set of controls, even
   await first.getByRole("textbox", { name: "Reply" }).fill("split the migration");
   hold = true;
   await first.getByRole("button", { name: "Request changes" }).click();
-  await expect.poll(() => stateOf(page, id)).toBe("PLAN");
+  await expect.poll(() => stateOf(page, id)).toBe("plan");
   await seed.setPlan(id, plan("Second plan"));
   await seed.move(id, "AWAIT_PLAN_APPROVAL", "high risk plan");
   release();
@@ -293,5 +293,5 @@ test("a gate that comes back after a revised plan is a new set of controls, even
   await expect(again.getByRole("textbox", { name: "Reply" })).toBeEnabled();
   await expect(again.getByRole("button", { name: "Approve" })).toBeEnabled();
   await again.getByRole("button", { name: "Approve" }).click();
-  await expect(milestones(page).last()).toHaveText(/AWAIT_PLAN_APPROVAL → IMPLEMENT/, { timeout: 15_000 });
+  await expect(milestones(page).last()).toHaveText(/AWAIT_PLAN_APPROVAL → implement/, { timeout: 15_000 });
 });

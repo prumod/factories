@@ -12,17 +12,19 @@ import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 
 import { GitHubIntake } from "../src/adapters/github.js";
 import { NullNotifier } from "../src/adapters/notify.js";
-import { load } from '../src/config.js';
-import type { Config } from '../src/config.js';
+import { assignmentFor, RECORD_ROLE } from "../src/blueprint.js";
+import { load } from "../src/config.js";
+import type { Config } from "../src/config.js";
 import type { Clock, StepCtx } from "../src/ctx.js";
 import { createPushBroker } from "../src/push-broker.js";
-import { PgDb } from '../src/db.js';
-import type { Run, Step } from '../src/db.js';
+import { PgDb } from "../src/db.js";
+import type { Run, Step } from "../src/db.js";
 import { issueBranch } from "../src/gitops.js";
 import { Redactor } from "../src/redact.js";
-import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, MemDb, tmp, walkFiles, writeIn } from './fakes.js';
-import type { AgentCall } from './fakes.js';
-import { DEF, REDACTION } from "./helpers.js";
+import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, MemDb, tmp, walkFiles, writeIn } from "./fakes.js";
+import type { AgentCall } from "./fakes.js";
+import { REDACTION } from "./helpers.js";
+import { ENGINE_DEF } from "./engine-definition.js";
 
 export type Dict = Record<string, any>;
 
@@ -45,7 +47,7 @@ afterAll(() => {
 
 export let CFG: Config;
 beforeAll(() => {
-  CFG = load(DEF);
+  CFG = load(ENGINE_DEF);
 });
 
 export function fakeClock(): Clock & { slept: Array<number>; t: number } {
@@ -102,7 +104,7 @@ export interface World {
   results: Record<string, (call: AgentCall) => Dict>;
 }
 
-export async function world(state = "TRIAGE", runOver: Partial<Run> = {}): Promise<World> {
+export async function world(state = "triage", runOver: Partial<Run> = {}): Promise<World> {
   const cfg = CFG;
   cfg.raw.test_command = "sh run-tests.sh";
   const { remote, base } = makeRemote();
@@ -148,9 +150,20 @@ export async function world(state = "TRIAGE", runOver: Partial<Run> = {}): Promi
   return { ctx, mem, gh, sb, clock, remote, base, run, branch: issueBranch(7, "Add subtraction"), agentCalls, results };
 }
 
+/** The role the engine records for a step in `state` (OPEN_PR and states with no stage run no agent). */
+export function roleFor(cfg: Config, state: string): string | null {
+  if (state === "OPEN_PR") return null;
+  try {
+    return RECORD_ROLE[assignmentFor(cfg, state).kind];
+  } catch {
+    return null;
+  }
+}
+
+/** A step of the run's current state, with the role the engine records for it. */
 export function stepFor(w: World, over: Partial<Step> = {}): Step {
   const run = w.mem.runs.get(w.run.id)!;
-  return w.mem.addStep(run, over);
+  return w.mem.addStep(run, { role: roleFor(w.ctx.cfg, over.state ?? run.state), ...over });
 }
 
 /** Move the run to a state, as the engine's transition would. */

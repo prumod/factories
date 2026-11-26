@@ -2,8 +2,8 @@
 
 import { stringify } from "yaml";
 import { SANDBOX_HOME } from "./opensandbox.js";
-import { setFrontmatter } from './template.js';
-import type { Node } from './template.js';
+import { setFrontmatter } from "./template.js";
+import type { Node } from "./template.js";
 
 const flat = (children: Node): string =>
   [children]
@@ -145,17 +145,51 @@ export function CommandOutput(props: { text: string }): string {
   return `${fence}\n${text}\n${fence}`;
 }
 
-/** The step contract every agent prompt ends with: which skill, where inputs and the result go. */
-export function StepProtocol(props: { skill: string }) {
-  const { skill } = props;
+/** The step contract every agent prompt ends with: the kind of result, where inputs and the result go. */
+export function StepProtocol(props: { kind: string }) {
+  const { kind } = props;
   return (
     <>
       ---
       <p>
-        This is the factory&apos;s <code>{skill}</code> step. Follow the <code>{skill}</code> skill ({SANDBOX_HOME}/.claude/skills/{skill}/SKILL.md).
-        Your inputs are in /workspace/.factory/. Write one JSON object that matches /workspace/schemas/{skill}.result.schema.json to the
+        This is the factory&apos;s <code>{kind}</code> step. Follow the stage instructions above; the skills you may use are in {SANDBOX_HOME}/.claude/skills/.
+        Your inputs are in /workspace/.factory/. Write one JSON object that matches /workspace/schemas/{kind}.result.schema.json to the
         file named by the FACTORY_RESULT_FILE environment variable.
       </p>
+    </>
+  );
+}
+
+/** The stage's outgoing routes: where each leads and when to take it. The Worker writes the stage it takes as `route`. */
+export function Routes(props: { routes: Array<{ to: string; when: string; label?: string }> }) {
+  const { routes } = props;
+  if (routes.length === 0) return "";
+  return (
+    <>
+      <h2>Next stage</h2>
+      <p>
+        {routes.length === 1
+          ? "When you finish, the run goes to the stage below. Write it as `route` in the result file, or leave `route` out."
+          : "When you finish, choose where the run goes next and write that stage as `route` in the result file. The routes are:"}
+      </p>
+      <ul>
+        {routes.map((r) => (
+          <li>
+            <code>{r.to}</code>: {r.when}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+/** The Skills the stage and its Worker name, which the Worker uses for this stage. */
+export function StageSkills(props: { skills: Array<string> }) {
+  if (props.skills.length === 0) return "";
+  return (
+    <>
+      <h2>Skills for this stage</h2>
+      <ul>{props.skills.map((s) => <li><code>{s}</code></li>)}</ul>
     </>
   );
 }

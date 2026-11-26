@@ -30,7 +30,7 @@ concurrency:
 jobs:
   cloudflare:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, factory-host]
     environment: production
     timeout-minutes: 15
     steps:

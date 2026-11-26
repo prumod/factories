@@ -7,6 +7,7 @@
   "required": ["skill", "verdict", "tamper_check", "commit_sha", "summary", "checks", "evidence"],
   "properties": {
     "skill": {"const": "verify"},
+    "route": {"type": "string", "minLength": 1, "description": "The stage the run goes to next: the target of one of the stage's outgoing routes. May be left out when the stage declares one route."},
     "verdict": {"enum": ["pass", "fail"]},
     "tamper_check": {"enum": ["clean", "suspicious"]},
     "tamper_reasons": {"type": "array", "items": {"type": "string"}},

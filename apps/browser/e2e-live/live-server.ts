@@ -4,8 +4,8 @@
  * FACTORY_DATA_DIR. With LIVE_CHAT_SCRIPTED=1 it runs the scripted agent instead: to debug the spec
  * without a token or usage.
  */
-import { spawn } from 'node:child_process';
-import type { ChildProcess } from 'node:child_process';
+import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { createWriteStream, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 

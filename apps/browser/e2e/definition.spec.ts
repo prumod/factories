@@ -1,13 +1,14 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, DEFINITION_DIR_FILE, VERSION_FILE } from "./world";
 
-const KINDS = ["Factory", "Agents", "Automations", "Runners", "Skills", "Policies", "Messages", "Prompts", "Stakes"];
+const KINDS = ["Factory", "Workers", "Stages", "Automations", "Runners", "Skills", "Policies", "Stakes"];
+const REVIEWER_PROMPT = "Run the tests and review the diff.";
 
 async function open(page: Page, path = "/factories/e2e-factory/definition") {
   await page.goto(path);
@@ -25,13 +26,12 @@ test("the Definition screen lists every file of the definition, grouped by kind"
 
   const files = (kind: string) => groups.nth(KINDS.indexOf(kind)).getByRole("group").getByRole("treeitem");
   await expect(files("Factory")).toHaveText(["factory.yaml"]);
-  await expect(files("Agents")).toHaveText(["foreman/agent.md", "grader/agent.md", "implementer/agent.md", "implementer/skills/local-check/SKILL.md", "implementer/skills/plan/SKILL.md", "reviewer/agent.md"]);
+  await expect(files("Workers")).toHaveText(["foreman/worker.md", "grader/worker.md", "implementer/skills/local-check/SKILL.md", "implementer/skills/plan/SKILL.md", "implementer/worker.md", "planner/worker.md", "reviewer/worker.md"]);
+  await expect(files("Stages")).toHaveText(["implement.md", "plan.md", "triage.md", "verify.md"]);
   await expect(files("Automations")).toHaveText(["issue-assigned/automation.md", "label-bug/automation.md"]);
   await expect(files("Runners")).toHaveText(["linux-small.yaml"]);
   await expect(files("Skills")).toHaveText(["grade/SKILL.md", "implement/SKILL.md", "plan/SKILL.md", "triage/SKILL.md", "verify/SKILL.md"]);
   await expect(files("Policies")).toHaveText(["agent-permissions.yaml", "egress.yaml", "large-notes.txt", "redaction.yaml", "stray-link.yaml"]);
-  await expect(files("Messages")).toHaveCount(9);
-  await expect(files("Prompts")).toHaveText(["chat.tsx", "grade.tsx", "implement.tsx", "plan.tsx", "run-thread.tsx", "triage.tsx", "verify.tsx"]);
   await expect(files("Stakes")).toHaveText(["learning-rule.md", "relearning-rule.md", "review-rule.md", "stuck-rule.md", "suspended-rule.md", "throwout-rule.md"]);
 });
 
@@ -39,19 +39,19 @@ test("opening a file shows its content with syntax highlighting, and its URL nam
   await open(page);
   await expect(page.getByText("Select a file to read it.")).toBeVisible();
 
-  await page.getByRole("tree", { name: "Definition files" }).getByRole("treeitem", { name: "reviewer/agent.md" }).click();
-  await expect(page).toHaveURL(/\/definition\?file=agents%2Freviewer%2Fagent\.md$/);
-  const file = page.getByRole("region", { name: "Contents of agents/reviewer/agent.md" });
-  await expect(file).toContainText("You are the code review agent of the software factory");
+  await page.getByRole("tree", { name: "Definition files" }).getByRole("treeitem", { name: "reviewer/worker.md" }).click();
+  await expect(page).toHaveURL(/\/definition\?file=workers%2Freviewer%2Fworker\.md$/);
+  const file = page.getByRole("region", { name: "Contents of workers/reviewer/worker.md" });
+  await expect(file).toContainText(REVIEWER_PROMPT);
   await expect(file.locator("pre.shiki")).toBeVisible();
 
-  await page.getByRole("tree", { name: "Definition files" }).getByRole("treeitem", { name: "implement.tsx" }).click();
-  await expect(page.getByRole("region", { name: "Contents of prompts/implement.tsx" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Contents of agents/reviewer/agent.md" })).toHaveCount(0);
+  await page.getByRole("tree", { name: "Definition files" }).getByRole("treeitem", { name: "implement.md" }).click();
+  await expect(page.getByRole("region", { name: "Contents of stages/implement.md" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Contents of workers/reviewer/worker.md" })).toHaveCount(0);
 
   await page.reload();
-  await expect(page.getByRole("region", { name: "Contents of prompts/implement.tsx" }).locator("pre.shiki")).toBeVisible();
-  await expect(page.getByRole("treeitem", { name: "implement.tsx" }).first()).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("region", { name: "Contents of stages/implement.md" }).locator("pre.shiki")).toBeVisible();
+  await expect(page.getByRole("treeitem", { name: "implement.md" }).first()).toHaveAttribute("aria-selected", "true");
 });
 
 test("the keyboard opens a file: arrows move through the tree and Enter opens", async ({ page }) => {
@@ -64,9 +64,9 @@ test("the keyboard opens a file: arrows move through the tree and Enter opens", 
   await expect(item).toBeFocused();
 
   await page.keyboard.press("ArrowDown");
-  await expect(page.getByRole("treeitem", { name: "Agents", exact: true })).toBeFocused();
+  await expect(page.getByRole("treeitem", { name: "Workers", exact: true })).toBeFocused();
   await page.keyboard.press("ArrowLeft");
-  await expect(page.getByRole("treeitem", { name: "Agents", exact: true })).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("treeitem", { name: "Workers", exact: true })).toHaveAttribute("aria-expanded", "false");
 });
 
 test("the loaded factory version is shown", async ({ page }) => {
@@ -78,7 +78,7 @@ test("the loaded factory version is shown", async ({ page }) => {
 });
 
 test("a file that is not in the definition has no content", async ({ page }) => {
-  await open(page, "/factories/e2e-factory/definition?file=agents%2Fnobody%2Fagent.md");
+  await open(page, "/factories/e2e-factory/definition?file=workers%2Fnobody%2Fworker.md");
   await expect(page.getByText("There is no such file in the definition.")).toBeVisible();
 });
 

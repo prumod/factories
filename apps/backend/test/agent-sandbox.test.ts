@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
-import { AgentSandbox, buildTar, doTriage, execute, HANDLERS, StepFailure } from "../src/steps.js";
+import { assignmentFor } from "../src/blueprint.js";
+import { AgentSandbox, buildTar, doTriage, execute, PHASE_HANDLERS, StepFailure, STAGE_HANDLERS } from "../src/steps.js";
 import { tmp, writeIn } from "./fakes.js";
 import { CFG, GH_TOKEN, OAUTH, stepFor, TRIAGE_OK, world } from "./step-harness.js";
 
@@ -68,7 +69,7 @@ describe("Claude result handling", () => {
 
   test("a failing runner setup command fails the step and the sandbox is still deleted", async () => {
     const w = await world();
-    const name = CFG.agentForState("TRIAGE").runner;
+    const name = assignmentFor(CFG, "triage").runner;
     const r = CFG.runners.get(name)!;
     const before = r.setupCommands;
     r.setupCommands = ["echo ready > /workspace/ready.txt", "echo nope >&2; exit 3"];
@@ -91,7 +92,7 @@ describe("Claude result handling", () => {
 
 describe("execute", () => {
   test("records the outcome redacted, or the failure redacted, and never throws", async () => {
-    const w = await world("TRIAGE");
+    const w = await world("triage");
     w.results.triage = () => ({ ...TRIAGE_OK, summary: `clear ${GH_TOKEN}` });
     const ok = stepFor(w);
     await execute(w.ctx, ok.id);
@@ -113,12 +114,13 @@ describe("execute", () => {
     expect(w.mem.steps.get(crashed.id)).toMatchObject({ status: "failed", error: "TypeError: socket hang up [REDACTED]" });
   });
 
-  test("an unknown state fails its step; the handler table covers every step state", async () => {
+  test("an unknown state fails its step; the handler tables cover every stage kind and core phase", async () => {
     const w = await world("RECEIVED");
     const s = stepFor(w);
     await execute(w.ctx, s.id);
-    expect(w.mem.steps.get(s.id)).toMatchObject({ status: "failed", error: "Error: no handler for state RECEIVED" });
-    expect(Object.keys(HANDLERS)).toEqual(["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE", "OPEN_PR"]);
+    expect(w.mem.steps.get(s.id)).toMatchObject({ status: "failed", error: "Error: blueprint has no leaf stage RECEIVED" });
+    expect(Object.keys(STAGE_HANDLERS)).toEqual(["triage", "plan", "implement", "verify", "stage"]);
+    expect(Object.keys(PHASE_HANDLERS)).toEqual(["GRADE", "OPEN_PR"]);
   });
 });
 
@@ -131,6 +133,27 @@ describe("AgentSandbox", () => {
     };
     await expect(AgentSandbox.use(w.ctx, w.run, step, async () => 1)).rejects.toThrow("db down");
     expect(w.sb.deleted).toEqual(["sb-1"]);
+  });
+
+  test("tags sandbox metadata with factory-env when cfg.environment is set", async () => {
+    const w = await world();
+    const seen: Array<Record<string, string> | undefined> = [];
+    const origCreate = w.ctx.sandboxes.create.bind(w.ctx.sandboxes);
+    w.ctx.sandboxes.create = async (opts) => {
+      seen.push(opts.metadata);
+      return origCreate(opts);
+    };
+    const prevEnv = w.ctx.cfg.environment;
+    try {
+      w.ctx.cfg.environment = "staging";
+      await AgentSandbox.use(w.ctx, w.run, stepFor(w), async () => 1);
+      w.ctx.cfg.environment = null;
+      await AgentSandbox.use(w.ctx, w.run, stepFor(w, { id: "run-1-s2-t2", try: 2 }), async () => 1);
+    } finally {
+      w.ctx.cfg.environment = prevEnv;
+    }
+    expect(seen[0]?.["factory-env"]).toBe("staging");
+    expect(seen[1]?.["factory-env"]).toBeUndefined();
   });
 });
 

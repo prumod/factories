@@ -1,10 +1,10 @@
 /**
  * The run's swimlane timeline, hand-made: a time axis, then one group row per phase the run entered,
  * with one bar per stay placed as a percentage of the run's length. A phase still going ends at now.
- * Every row is a Lane (label column + time lane) and every stay a Bar, so later lanes (agents, the
+ * Every row is a Lane (label column + time lane) and every stay a Bar, so later lanes (Workers, the
  * workspace) can sit under a phase's group row with the same frame and bars.
  */
-import type { AgentLane, AgentTry, RunDetail, RunEnd, RunStateClass, SubagentRun, TimelinePhase, ToolTick, WorkspaceEvent } from "@factory/api";
+import type { WorkerLane, WorkerTry, RunDetail, RunEnd, RunStateClass, SubagentRun, TimelinePhase, ToolTick, WorkspaceEvent } from "@factory/api";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { ScrollArea, ScrollAreaContent, ScrollAreaScrollbar, ScrollAreaThumb, ScrollAreaViewport } from "@ui-sdk/react/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
@@ -12,14 +12,14 @@ import { scaleUtc } from "d3-scale";
 import { Button } from "@ui-sdk/react/button";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Check, CircleX, GitCommitHorizontal, GitPullRequest, Hourglass, RotateCcw, Rewind } from "lucide-react";
-import { createContext, Fragment, useContext, useLayoutEffect, useRef, useState } from 'react';
-import type { HTMLAttributes, ReactNode } from 'react';
+import { createContext, Fragment, useContext, useLayoutEffect, useRef, useState } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 
 import { Chevron } from "@/components/chevron";
-import { phaseLook, TRY_RESULTS } from '@/components/run/phases';
-import type { PhaseLook } from '@/components/run/phases';
-import { useStepControls } from '@/components/run/run-controls';
-import type { StepControls } from '@/components/run/run-controls';
+import { phaseLook, TRY_RESULTS } from "@/components/run/phases";
+import type { PhaseLook } from "@/components/run/phases";
+import { useStepControls } from "@/components/run/run-controls";
+import type { StepControls } from "@/components/run/run-controls";
 import { RUN_STATE_CLASSES } from "@/components/run-state";
 import { duration, startTime, subagentName } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -90,10 +90,22 @@ function Lane({ label, children }: { label: ReactNode; children: ReactNode }) {
   );
 }
 
-function LaneLabel({ title, code, className }: { title: string; code: string; className?: string }) {
+function LaneLabel({ title, code, group, gate, className }: { title: string; code: string; group?: string | null; gate?: boolean; className?: string }) {
   return (
     <span className="block min-w-0">
-      <span className={cn("block truncate text-sm font-medium", className)}>{title}</span>
+      <span className={cn("flex items-center gap-1.5 text-sm font-medium", className)}>
+        {group && (
+          <span data-slot="stage-group" className="shrink-0 rounded border border-border px-1 font-mono text-[10px] font-normal leading-4 text-muted-foreground">
+            {group}
+          </span>
+        )}
+        {gate && (
+          <span data-slot="stage-gate" className="shrink-0 rounded border border-amber-400/60 px-1 font-mono text-[10px] font-normal leading-4 text-amber-200">
+            gate
+          </span>
+        )}
+        <span className="truncate">{title}</span>
+      </span>
       <span className="block truncate font-mono text-[11px] text-muted-foreground">{code}</span>
     </span>
   );
@@ -215,7 +227,7 @@ interface SubagentSpan {
 
 // A subagent's bar starts where its call stands in the try's lines and lasts as long as Claude Code
 // recorded, else up to its answer's line.
-function subagentSpans(t: AgentTry, now: number): Array<SubagentSpan> {
+function subagentSpans(t: WorkerTry, now: number): Array<SubagentSpan> {
   const calls = t.toolCalls;
   if (!calls) return [];
   const start = Date.parse(t.startedAt);
@@ -228,15 +240,15 @@ function subagentSpans(t: AgentTry, now: number): Array<SubagentSpan> {
   });
 }
 
-function SubagentLanes({ lane, onSelect }: { lane: AgentLane; onSelect: (id: string) => void }) {
+function SubagentLanes({ lane, onSelect }: { lane: WorkerLane; onSelect: (id: string) => void }) {
   const { now } = useTimeline();
   return lane.tries
     .flatMap((t) => subagentSpans(t, now))
     .map(({ run, tryId, from, to, lastLine }) => {
       const name = subagentName(run);
       return (
-        <div key={run.id} role="group" aria-label={`${name}, subagent of ${lane.agent}`}>
-          <Lane label={<LaneLabel title={run.type} code={run.description || `subagent of ${lane.agent}`} className="pl-4 font-normal text-violet-200" />}>
+        <div key={run.id} role="group" aria-label={`${name}, subagent of ${lane.worker}`}>
+          <Lane label={<LaneLabel title={run.type} code={run.description || `subagent of ${lane.worker}`} className="pl-4 font-normal text-violet-200" />}>
             <Bar
               name={name}
               from={from}
@@ -245,7 +257,7 @@ function SubagentLanes({ lane, onSelect }: { lane: AgentLane; onSelect: (id: str
               failed={run.failed}
               wait={false}
               onClick={() => onSelect(tryId)}
-              tooltip={<div className="mt-1 text-muted-foreground">Started by {lane.agent}</div>}
+              tooltip={<div className="mt-1 text-muted-foreground">Started by {lane.worker}</div>}
             />
             <Ticks name={name} from={from} to={to} calls={run.calls} first={run.line} last={lastLine} />
           </Lane>
@@ -254,18 +266,18 @@ function SubagentLanes({ lane, onSelect }: { lane: AgentLane; onSelect: (id: str
     });
 }
 
-function AgentLaneRow({ lane, look, selected, onSelect }: { lane: AgentLane; look: PhaseLook } & TrySelection) {
+function WorkerLaneRow({ lane, look, selected, onSelect }: { lane: WorkerLane; look: PhaseLook } & TrySelection) {
   const models = lane.models.length > 0 ? lane.models.join(", ") : "model unknown";
   return (
     <>
-    <div role="group" aria-label={`${lane.agent}, ${models}`}>
-      <Lane label={<LaneLabel title={lane.agent} code={models} className="font-normal" />}>
+    <div role="group" aria-label={`${lane.worker}, ${models}`}>
+      <Lane label={<LaneLabel title={lane.worker} code={models} className="font-normal" />}>
         {lane.tries.map((t) => {
           const result = TRY_RESULTS[t.result];
           return (
             <Fragment key={t.id}>
             <Bar
-              name={`${lane.agent} try ${t.position}${result.word ? `, ${result.word}` : ""}`}
+              name={`${lane.worker} try ${t.position}${result.word ? `, ${result.word}` : ""}`}
               from={t.startedAt}
               to={t.endedAt}
               look={result.bar ? { bar: result.bar } : look}
@@ -281,7 +293,7 @@ function AgentLaneRow({ lane, look, selected, onSelect }: { lane: AgentLane; loo
                 </>
               }
             />
-            {t.toolCalls && <Ticks name={`${lane.agent} try ${t.position}`} from={t.startedAt} to={t.endedAt} calls={t.toolCalls.calls} first={0} last={t.toolCalls.lines - 1} />}
+            {t.toolCalls && <Ticks name={`${lane.worker} try ${t.position}`} from={t.startedAt} to={t.endedAt} calls={t.toolCalls.calls} first={0} last={t.toolCalls.lines - 1} />}
             </Fragment>
           );
         })}
@@ -350,10 +362,10 @@ function StepButtons({ phase, step, hasBranch }: { phase: TimelinePhase; step: S
 
 function PhaseGroup({ phase, selected, onSelect, step, hasBranch }: { phase: TimelinePhase; step: StepControls; hasBranch: boolean } & TrySelection) {
   const look = phaseLook(phase);
-  const [open, setOpen] = useState(() => phase.agents.some((lane) => lane.tries.some((t) => t.id === selected)));
-  const title = <LaneLabel title={look.label} code={phase.state} />;
-  const label = phase.agents.length > 0 ? (
-    <CollapsibleTrigger aria-label={`${look.label} agents`} className="-ml-1 flex items-start gap-1 rounded">
+  const [open, setOpen] = useState(() => phase.workers.some((lane) => lane.tries.some((t) => t.id === selected)));
+  const title = <LaneLabel title={look.title} code={phase.state} group={look.group} gate={phase.gate} />;
+  const label = phase.workers.length > 0 ? (
+    <CollapsibleTrigger aria-label={`${look.label} workers`} className="-ml-1 flex items-start gap-1 rounded">
       <Chevron className="mt-0.5 text-muted-foreground" />
       {title}
     </CollapsibleTrigger>
@@ -392,8 +404,8 @@ function PhaseGroup({ phase, selected, onSelect, step, hasBranch }: { phase: Tim
           ))}
         </Lane>
         <CollapsiblePanel>
-          {phase.agents.map((lane) => (
-            <AgentLaneRow key={lane.agent} lane={lane} look={look} selected={selected} onSelect={onSelect} />
+          {phase.workers.map((lane) => (
+            <WorkerLaneRow key={lane.worker} lane={lane} look={look} selected={selected} onSelect={onSelect} />
           ))}
         </CollapsiblePanel>
       </Collapsible>

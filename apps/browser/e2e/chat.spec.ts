@@ -5,8 +5,8 @@
  * in the run's state (the dashboard API, as the Runs screens read it) and in the effects it recorded.
  * Edge cases of the cards: chat-approvals.spec.ts.
  */
-import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { RESUME_FAILS } from "../../backend/dist/test/e2e/fake-chat-agent.js";
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
@@ -97,8 +97,8 @@ test("asking why a run escalated explains it from the run's history", async ({ p
     title: "Add rate limiting",
     startedAt: ago(90),
     history: [
-      { state: "IMPLEMENT", at: ago(80) },
-      { state: "VERIFY", at: ago(60) },
+      { state: "implement", at: ago(80) },
+      { state: "verify", at: ago(60) },
       { state: "ESCALATED", at: ago(10), reason: "the reviewer rejected the change 2 times" },
     ],
   });
@@ -107,7 +107,7 @@ test("asking why a run escalated explains it from the run's history", async ({ p
   await ask(page, "Why did the rate limiting run escalate?");
 
   const reply = page.locator('[data-role="assistant"]');
-  await expect(reply.getByText("escalated in VERIFY")).toBeVisible();
+  await expect(reply.getByText("escalated in verify")).toBeVisible();
   await expect(reply.getByText("the reviewer rejected the change 2 times").first()).toBeVisible();
   await expect(reply.getByRole("link", { name: "#12 Add rate limiting" }).first()).toHaveAttribute("href", `/runs/${id}`);
 });
@@ -120,7 +120,7 @@ test("answering: the card shows the effect, Approve resumes the run, records the
 
   const answer = card(page, "Answer the run's questions");
   await expect(answer.getByRole("link", { name: "#8 Fix the date test" })).toBeVisible();
-  await expect(answer.getByText(/goes back to TRIAGE with your answer/)).toBeVisible();
+  await expect(answer.getByText(/goes back to the Stage that asked, with your answer/)).toBeVisible();
   await expect(answer.getByText("Nothing changes until you approve.")).toBeVisible();
   await expect(answer.getByRole("textbox", { name: "Answer" })).toHaveValue("use the v2 endpoint");
   // Nothing happened yet.
@@ -128,9 +128,9 @@ test("answering: the card shows the effect, Approve resumes the run, records the
 
   await answer.getByRole("button", { name: "Approve" }).click();
 
-  await expect(card(page, "Answer sent")).toContainText("The run is now in TRIAGE.");
-  await expect(page.getByText("Answered the questions of #8. It is now in TRIAGE.")).toBeVisible();
-  expect(await stateOf(page, id)).toBe("TRIAGE");
+  await expect(card(page, "Answer sent")).toContainText("The run is now in triage.");
+  await expect(page.getByText("Answered the questions of #8. It is now in triage.")).toBeVisible();
+  expect(await stateOf(page, id)).toBe("triage");
   // The answer is on the issue too, as GitHub's record; the card has no warning that posting failed.
   await expect(card(page, "Answer sent").getByRole("status")).toHaveCount(0);
   expect(await seed.issueComments(8)).toEqual([expect.stringContaining("use the v2 endpoint")]);
@@ -144,14 +144,14 @@ test("approving: Approve moves the plan's run to IMPLEMENT and the reply follows
 
   const approval = card(page, "Approve the plan");
   await expect(approval.getByRole("link", { name: "#7 Add a health check" })).toBeVisible();
-  await expect(approval.getByText(/The run moves on to IMPLEMENT/)).toBeVisible();
+  await expect(approval.getByText(/The run moves on to the Stage its plan routed to/)).toBeVisible();
   expect(await stateOf(page, id)).toBe("AWAIT_PLAN_APPROVAL");
 
   await approval.getByRole("button", { name: "Approve" }).click();
 
-  await expect(card(page, "Plan approved")).toContainText("The run is now in IMPLEMENT.");
-  await expect(page.getByText("Approved the plan of #7. It is now in IMPLEMENT.")).toBeVisible();
-  expect(await stateOf(page, id)).toBe("IMPLEMENT");
+  await expect(card(page, "Plan approved")).toContainText("The run is now in implement.");
+  await expect(page.getByText("Approved the plan of #7. It is now in implement.")).toBeVisible();
+  expect(await stateOf(page, id)).toBe("implement");
 });
 
 test("retrying with a note starts a new run of the issue and keeps the old one as it ended", async ({ page }) => {
@@ -162,7 +162,7 @@ test("retrying with a note starts a new run of the issue and keeps the old one a
 
   const retry = card(page, "Retry the run");
   await expect(retry.getByText(/Starts a new run of issue #12/)).toBeVisible();
-  await expect(retry.getByRole("textbox", { name: "Note for the agents" })).toHaveValue("The reviewer wants a test for the empty input.");
+  await expect(retry.getByRole("textbox", { name: "Note for the Workers" })).toHaveValue("The reviewer wants a test for the empty input.");
   expect(await runsOf(page)).toHaveLength(1);
 
   await retry.getByRole("button", { name: "Approve" }).click();
@@ -200,15 +200,15 @@ test("a refusal is shown in the card and the run is unchanged", async ({ page })
   const approval = card(page, "Approve the plan");
   await expect(approval).toBeVisible();
   // The run moves on while the card waits: the factory takes the approval only in AWAIT_PLAN_APPROVAL.
-  await seed.move(id, "IMPLEMENT");
+  await seed.move(id, "implement");
 
   await approval.getByRole("button", { name: "Approve" }).click();
 
   const refused = card(page, "The factory refused to approve the plan");
   await expect(refused).toBeVisible();
-  await expect(refused).toContainText("IMPLEMENT");
+  await expect(refused).toContainText("implement");
   await expect(page.getByText(/^The factory refused: /)).toBeVisible();
-  expect(await stateOf(page, id)).toBe("IMPLEMENT");
+  expect(await stateOf(page, id)).toBe("implement");
 });
 
 test("Stop ends a streaming reply, and the next message works", async ({ page }) => {
@@ -240,8 +240,8 @@ test("a reply that cannot resume after an approval shows the error, and the next
   await card(page, "Approve the plan").getByRole("button", { name: "Approve" }).click();
 
   // The action ran: the card shows its outcome, and the model's resumed reply failed.
-  await expect(card(page, "Plan approved")).toContainText("The run is now in IMPLEMENT.");
-  expect(await stateOf(page, id)).toBe("IMPLEMENT");
+  await expect(card(page, "Plan approved")).toContainText("The run is now in implement.");
+  expect(await stateOf(page, id)).toBe("implement");
   await expect(page.getByRole("alert").filter({ hasText: RESUME_FAILS })).toBeVisible();
   await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
 
@@ -253,7 +253,7 @@ test("a reply that cannot resume after an approval shows the error, and the next
   await expect(page.locator("[data-pending-action]")).toHaveCount(0);
   await page.waitForLoadState("networkidle");
   await page.reload();
-  await expect(card(page, "Plan approved")).toContainText("The run is now in IMPLEMENT.");
+  await expect(card(page, "Plan approved")).toContainText("The run is now in implement.");
   await expect(page.getByText("I am the E2E suite's stand-in for the chat model.")).toBeVisible();
   await expect(page.locator("[data-pending-action]")).toHaveCount(0);
 });
@@ -263,16 +263,16 @@ test("after a reload the conversation is still there, with the decided approval 
   await openChat(page);
   await ask(page, "Approve the plan");
   await card(page, "Approve the plan").getByRole("button", { name: "Approve" }).click();
-  await expect(page.getByText("Approved the plan of #7. It is now in IMPLEMENT.")).toBeVisible();
+  await expect(page.getByText("Approved the plan of #7. It is now in implement.")).toBeVisible();
   await page.waitForLoadState("networkidle");
 
   await page.reload();
 
   await expect(page.getByText("Approve the plan", { exact: true }).first()).toBeVisible();
-  await expect(card(page, "Plan approved")).toContainText("The run is now in IMPLEMENT.");
-  await expect(page.getByText("Approved the plan of #7. It is now in IMPLEMENT.")).toBeVisible();
+  await expect(card(page, "Plan approved")).toContainText("The run is now in implement.");
+  await expect(page.getByText("Approved the plan of #7. It is now in implement.")).toBeVisible();
   await expect(page.locator("[data-pending-action]")).toHaveCount(0);
-  expect(await stateOf(page, id)).toBe("IMPLEMENT");
+  expect(await stateOf(page, id)).toBe("implement");
 });
 
 test("a reply with a code block shows formatted code, a list and a table", async ({ page }) => {

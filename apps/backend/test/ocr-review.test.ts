@@ -3,13 +3,13 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
-import { buildBatches, mergeBatchResults, parseAgyOutput, parseNumstat, parseOcrRuleGroups } from '../src/ocr-review.js';
-import type { BatchRunResult } from '../src/ocr-review.js';
+import { buildBatches, mergeBatchResults, parseAgyOutput, parseNumstat, parseOcrRuleGroups } from "../src/ocr-review.js";
+import type { BatchRunResult } from "../src/ocr-review.js";
 import type { CodeReviewConfig } from "../src/config.js";
 import { doImplement, doVerify } from "../src/steps.js";
 import { tmp } from "./fakes.js";
-import { implementResult, moveRun, PLAN_OK, stepFor, world } from './step-harness.js';
-import type { World } from './step-harness.js';
+import { implementResult, moveRun, PLAN_OK, stepFor, world } from "./step-harness.js";
+import type { World } from "./step-harness.js";
 
 const BASE_CFG: CodeReviewConfig = {
   enabled: true,
@@ -142,10 +142,10 @@ describe("ocr-review pure helpers", () => {
 
 describe("VERIFY code_review integration", () => {
   async function implemented(edit?: (repo: string) => void): Promise<World> {
-    const w = await world("IMPLEMENT", { plan: PLAN_OK });
+    const w = await world("implement", { plan: PLAN_OK });
     if (edit) w.results.implement = (c) => implementResult(c, edit);
     await doImplement(w.ctx, w.run, stepFor(w));
-    moveRun(w, "VERIFY", { head_sha: w.mem.runs.get("run-1")!.head_sha });
+    moveRun(w, "verify", { head_sha: w.mem.runs.get("run-1")!.head_sha });
     return w;
   }
 

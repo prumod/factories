@@ -11,8 +11,8 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { join } from "node:path";
 
-import { HttpFake, json } from '../httpfake.js';
-import type { Seen } from '../httpfake.js';
+import { HttpFake, json } from "../httpfake.js";
+import type { Seen } from "../httpfake.js";
 
 export interface FakeUser {
   login: string;

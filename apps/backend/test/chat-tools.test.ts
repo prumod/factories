@@ -105,8 +105,8 @@ beforeEach(async () => {
     getOrCreateRunThread: async () => null,
   };
   const factories = [
-    { name: "app", redactor, definition: { agentForRole: (role: string) => (role === "verifier" ? ({ name: "reviewer" } as any) : null) } },
-    { name: "web", redactor: otherRedactor, definition: { agentForRole: () => null } },
+    { name: "app", redactor, definition: { workerForRole: (role: string) => (role === "verifier" ? ({ name: "reviewer" } as any) : null) } },
+    { name: "web", redactor: otherRedactor, definition: { workerForRole: () => null } },
   ];
   const views = runViews({ factories, dataDir, transcriptLimitBytes: TRANSCRIPT_LIMIT }, db);
   const server = readTools(views);
@@ -140,15 +140,15 @@ describe("list_runs", () => {
       run("r-plan", 2, "AWAIT_PLAN_APPROVAL", 2),
       run("r-stuck", 3, "ESCALATED", 3),
       run("r-old-stuck", 4, "ESCALATED", 4),
-      run("r-retried", 4, "IMPLEMENT", 5),
-      run("r-busy", 5, "VERIFY", 6),
+      run("r-retried", 4, "implement", 5),
+      run("r-busy", 5, "verify", 6),
     ];
   });
 
   test("lists every run, newest first, each with its factory and dashboard page", async () => {
     const { runs: listed } = await call("list_runs");
     expect(listed.map((r: any) => r.id)).toEqual(["r-busy", "r-retried", "r-old-stuck", "r-stuck", "r-plan", "r-question"]);
-    expect(listed[0]).toMatchObject({ id: "r-busy", factory: "app", state: "VERIFY", page: "/runs/r-busy", issue: { number: 5, url: "https://github.com/acme/app/issues/5" } });
+    expect(listed[0]).toMatchObject({ id: "r-busy", factory: "app", state: "verify", page: "/runs/r-busy", issue: { number: 5, url: "https://github.com/acme/app/issues/5" } });
   });
 
   test("an issue title or PR link with a secret reaches the model redacted, by its own factory's policy", async () => {
@@ -187,18 +187,18 @@ describe("get_run", () => {
     runs = [
       run("r-first", 7, "ESCALATED", 1),
       run("r-second", 7, "OPEN_PR", 2, { pr: { url: "https://github.com/acme/app/pull/40", number: 40 } }),
-      run("r-other", 8, "TRIAGE", 3),
+      run("r-other", 8, "triage", 3),
     ];
     states.set("r-second", [
       { state: "RECEIVED", at: at(2), reason: "assigned", attempt: null },
-      { state: "TRIAGE", at: at(3), reason: `token ${SECRET} in the issue`, attempt: 1 },
+      { state: "triage", at: at(3), reason: `token ${SECRET} in the issue`, attempt: 1 },
     ]);
   });
 
   test("by run id: the run's details as the run page shows them, redacted", async () => {
     const r = await call("get_run", { run_id: "r-second" });
     expect(r).toMatchObject({ id: "r-second", state: "OPEN_PR", page: "/runs/r-second", pr: { number: 40 } });
-    expect(r.phases.map((p: any) => p.state)).toEqual(["RECEIVED", "TRIAGE"]);
+    expect(r.phases.map((p: any) => p.state)).toEqual(["RECEIVED", "triage"]);
     expect(JSON.stringify(r)).not.toContain(SECRET);
     expect(JSON.stringify(r)).toContain("[REDACTED]");
   });
@@ -212,15 +212,15 @@ describe("get_run", () => {
   });
 
   test("each run's text goes through its own factory's policy", async () => {
-    runs.push(run("r-web", 3, "TRIAGE", 4, { factory: "web", issue_ref: "acme/web#3", ticket: { repo: "acme/web", number: 3, title: "Issue 3", url: "https://github.com/acme/web/issues/3" } }));
-    states.set("r-web", [{ state: "TRIAGE", at: at(4), reason: `${OTHER_SECRET} and ${SECRET}`, attempt: 1 }]);
+    runs.push(run("r-web", 3, "triage", 4, { factory: "web", issue_ref: "acme/web#3", ticket: { repo: "acme/web", number: 3, title: "Issue 3", url: "https://github.com/acme/web/issues/3" } }));
+    states.set("r-web", [{ state: "triage", at: at(4), reason: `${OTHER_SECRET} and ${SECRET}`, attempt: 1 }]);
     const r = await call("get_run", { run_id: "r-web" });
     expect(r).toMatchObject({ id: "r-web", factory: "web" });
     expect(r.phases[0].stays[0].reason).toBe(`[OTHER] and ${SECRET}`);
   });
 
   test("an issue number two factories share needs the factory; with it, that factory's run", async () => {
-    runs.push(run("r-web-7", 7, "TRIAGE", 4, { factory: "web", issue_ref: "acme/web#7", ticket: { repo: "acme/web", number: 7, title: "Issue 7", url: "https://github.com/acme/web/issues/7" } }));
+    runs.push(run("r-web-7", 7, "triage", 4, { factory: "web", issue_ref: "acme/web#7", ticket: { repo: "acme/web", number: 7, title: "Issue 7", url: "https://github.com/acme/web/issues/7" } }));
     expect(await call("get_run", { issue: 7 })).toEqual({ error: expect.stringContaining("give the factory too") });
     expect(await call("get_run", { issue: 7, factory: "web" })).toMatchObject({ id: "r-web-7", factory: "web" });
     expect(await call("get_run", { issue: 7, factory: "app" })).toMatchObject({ id: "r-second", factory: "app" });
@@ -240,8 +240,8 @@ describe("why_escalated", () => {
     runs = [run("r-esc", 9, "ESCALATED", 1, { fix_attempts: 2 })];
     states.set("r-esc", [
       { state: "RECEIVED", at: at(1), reason: "assigned", attempt: null },
-      { state: "IMPLEMENT", at: at(2), reason: "plan ready", attempt: 1 },
-      { state: "VERIFY", at: at(3), reason: "candidate ready", attempt: 1 },
+      { state: "implement", at: at(2), reason: "plan ready", attempt: 1 },
+      { state: "verify", at: at(3), reason: "candidate ready", attempt: 1 },
       { state: "ESCALATED", at: at(4), reason: "fix attempts used up", attempt: null },
     ]);
     const dir = join(dataDir, "runs", "r-esc", "transcripts");
@@ -256,17 +256,17 @@ describe("why_escalated", () => {
       ].join("\n") + "\n",
     );
     steps = [
-      step({ id: "s-impl", run_id: "r-esc", state: "IMPLEMENT", role: "implementer", started_at: at(2) }),
+      step({ id: "s-impl", run_id: "r-esc", state: "implement", role: "implementer", started_at: at(2) }),
       step({
         id: "s-verify",
         run_id: "r-esc",
-        state: "VERIFY",
+        state: "verify",
         role: "verifier",
         outcome: { verdict: "fail", summary: "header missing" },
         transcripts: [transcript],
         started_at: at(3),
       }),
-      step({ id: "s-crash", run_id: "r-esc", state: "IMPLEMENT", try: 2, role: "implementer", status: "failed", error: `sandbox died with ${SECRET}`, started_at: at(5) }),
+      step({ id: "s-crash", run_id: "r-esc", state: "implement", try: 2, role: "implementer", status: "failed", error: `sandbox died with ${SECRET}`, started_at: at(5) }),
     ];
   });
 
@@ -276,14 +276,14 @@ describe("why_escalated", () => {
     expect(r.end).toMatchObject({ state: "ESCALATED", reason: "fix attempts used up" });
     expect(r.history.map((h: any) => [h.state, h.reason])).toEqual([
       ["RECEIVED", "assigned"],
-      ["IMPLEMENT", "plan ready"],
-      ["VERIFY", "candidate ready"],
+      ["implement", "plan ready"],
+      ["verify", "candidate ready"],
       ["ESCALATED", "fix attempts used up"],
     ]);
     // Only the tries that did not succeed: the verifier's rejection and the crashed implement try.
     expect(r.problems).toEqual([
-      expect.objectContaining({ state: "VERIFY", agent: "reviewer", try: 1, result: "rejected", outcome: { verdict: "fail", summary: "header missing" }, failedToolCalls: ["Bash: npm test"], transcriptEnd: { finished: true, text: "The export test fails: the CSV header is missing. [REDACTED]" } }),
-      expect.objectContaining({ state: "IMPLEMENT", agent: "implementer", try: 2, result: "failed", error: "sandbox died with [REDACTED]", failedToolCalls: [], transcriptEnd: null }),
+      expect.objectContaining({ state: "verify", worker: "reviewer", try: 1, result: "rejected", outcome: { verdict: "fail", summary: "header missing" }, failedToolCalls: ["Bash: npm test"], transcriptEnd: { finished: true, text: "The export test fails: the CSV header is missing. [REDACTED]" } }),
+      expect.objectContaining({ state: "implement", worker: "implementer", try: 2, result: "failed", error: "sandbox died with [REDACTED]", failedToolCalls: [], transcriptEnd: null }),
     ]);
     expect(JSON.stringify(r)).not.toContain(SECRET);
   });
@@ -298,7 +298,7 @@ describe("why_escalated", () => {
     writeFileSync(transcript, lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n") + "\n");
     steps[2] = { ...steps[2]!, transcripts: [transcript] };
     const r = await call("why_escalated", { run_id: "r-esc" });
-    return r.problems.find((p: any) => p.try === 2 && p.state === "IMPLEMENT");
+    return r.problems.find((p: any) => p.try === 2 && p.state === "implement");
   }
   const said = (text: string) => ({ type: "assistant", message: { content: [{ type: "text", text }] } });
   const calls = (id: string, command: string) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command } }] } });

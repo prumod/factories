@@ -24,8 +24,8 @@ describe("Callout", () => {
 
 describe("Frontmatter", () => {
   it("prints the data as YAML between fences", () => {
-    const out = render(() => <Frontmatter data={{ description: "Implements: the plan", agentType: "IMPLEMENT" }} />);
-    expect(out).toBe('---\ndescription: "Implements: the plan"\nagentType: IMPLEMENT\n---');
+    const out = render(() => <Frontmatter data={{ description: "Implements: the plan", workerRole: "IMPLEMENT" }} />);
+    expect(out).toBe('---\ndescription: "Implements: the plan"\nworkerRole: IMPLEMENT\n---');
   });
 
   it("renders nothing for empty data", () => {
@@ -104,6 +104,14 @@ describe("FixAttempt", () => {
     const out = render(() => <FixAttempt attempt={1} of={2} feedback={feedback} />);
     expect(out).toBe(
       "## Fix attempt 1 of 2\n\nThe previous attempt failed: tests fail\n\nFull feedback: /workspace/.factory/feedback.json",
+    );
+  });
+
+  it("states the reason a route sent the change back, from the field the engine writes", () => {
+    const feedback = { source: "route", from: "approve-plan", route: "implement", reason: "the operator approves the plan" };
+    const out = render(() => <FixAttempt attempt={1} of={2} feedback={feedback} />);
+    expect(out).toBe(
+      "## Fix attempt 1 of 2\n\nThe previous attempt failed: the operator approves the plan\n\nFull feedback: /workspace/.factory/feedback.json",
     );
   });
 
@@ -216,12 +224,12 @@ describe("TestOutput", () => {
 });
 
 describe("StepProtocol", () => {
-  it("names the step's skill, the inputs directory and the result file contract", () => {
-    expect(render(<StepProtocol skill="plan" />)).toBe(
+  it("names the step's kind, the skills and inputs directories and the result file contract", () => {
+    expect(render(<StepProtocol kind="plan" />)).toBe(
       [
         "---",
         "",
-        "This is the factory's `plan` step. Follow the `plan` skill (/home/agent/.claude/skills/plan/SKILL.md). " +
+        "This is the factory's `plan` step. Follow the stage instructions above; the skills you may use are in /home/agent/.claude/skills/. " +
           "Your inputs are in /workspace/.factory/. Write one JSON object that matches " +
           "/workspace/schemas/plan.result.schema.json to the file named by the FACTORY_RESULT_FILE environment variable.",
       ].join("\n"),

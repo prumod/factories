@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { createHighlighterCore } from 'shiki/core';
-import type { HighlighterCore } from 'shiki/core';
+import { createHighlighterCore } from "shiki/core";
+import type { HighlighterCore } from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
-import { bundledLanguages } from 'shiki/langs';
-import type { BundledLanguage } from 'shiki/langs';
+import { bundledLanguages } from "shiki/langs";
+import type { BundledLanguage } from "shiki/langs";
 
 import { cn } from "@/lib/utils";
 

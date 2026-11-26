@@ -10,8 +10,8 @@ import { describe, expect, test } from "vitest";
 import { clash } from "../src/cli.js";
 import type { GitHubApp } from "../src/github-app.js";
 import type { Config } from "../src/config.js";
-import { createRegistryPoller } from '../src/registry-poller.js';
-import type { RegistryHost, StartingFactory } from '../src/registry-poller.js';
+import { createRegistryPoller } from "../src/registry-poller.js";
+import type { RegistryHost, StartingFactory } from "../src/registry-poller.js";
 import { FakeGitHub, MemDb, tmp } from "./fakes.js";
 import { FACTORY_FOLDER, INVALID_FIRST_REASON, invalidFactoryFolder, validFactoryFolder } from "./e2e/factory-folder.js";
 

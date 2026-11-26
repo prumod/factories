@@ -1,26 +1,33 @@
 /**
- * The run state machine (orchestrator/engine.py).
+ * The blueprint interpreter: the run state machine of a factory.
  *
- * RECEIVED -> TRIAGE -> PLAN -> IMPLEMENT -> VERIFY -> [GRADE] -> OPEN_PR, plus NEEDS_INFO,
- * REJECTED, AWAIT_PLAN_APPROVAL and ESCALATED. One scheduler loop owns every
- * transition; step executions only write their own step row. All state is in Postgres,
- * so a restarted orchestrator resumes each run from its last completed state.
+ * A run starts in RECEIVED, moves to its entry stage and from there along the routes its Workers choose, each stage a
+ * state named by its dot-path ID (`implement`, `work.verify`). A route to `done` ends the blueprint; the core then runs
+ * its own phases, GRADE (when the run holds unaided Stake attachments) and OPEN_PR, which no route can skip. A run can
+ * also wait (NEEDS_INFO, AWAIT_PLAN_APPROVAL), stop (STOPPED) or end (REJECTED, ESCALATED, CANCELLED). Hard guardrails
+ * hold whatever route a Worker chooses: the fix loop is capped at max_fix_attempts, a PR opens only for a change whose
+ * verdict names its head commit, and the factory never merges. One scheduler loop owns every transition; step
+ * executions only write their own step row. All state is in Postgres, so a restarted orchestrator resumes each run
+ * from its last completed state.
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RunThreadPrompt } from "@factory/api";
-import { Ajv2020 } from 'ajv/dist/2020.js';
-import type { ValidateFunction } from 'ajv/dist/2020.js';
+import { Ajv2020 } from "ajv/dist/2020.js";
+import type { ValidateFunction } from "ajv/dist/2020.js";
 
-import { operatorComment, withOperatorComments } from './adapters/intake.js';
-import type { Ticket } from './adapters/intake.js';
-import { STATE_AGENT } from "./config.js";
+import { operatorComment, withOperatorComments } from "./adapters/intake.js";
+import type { Ticket } from "./adapters/intake.js";
+import { assignGrader, assignStage, chosenRoute, GRADE_STATE, gateOfWait, gateView, gateWaitStates, nextOf, RECORD_ROLE, selectRoute, stageOf, stateOfTarget } from "./blueprint.js";
+import type { Next } from "./blueprint.js";
+import type { BlueprintRoute, Config, FlatStage } from "./config.js";
 import type { Ctx, EngineCtx, SandboxInfo } from "./ctx.js";
-import { now } from './db.js';
-import type { Run, RunFields, Step } from './db.js';
-import { createRunActions, routeRunActions, RunActionError } from './engine-actions.js';
-import type { RunActionOutcome, RunActions } from './engine-actions.js';
+import { now } from "./db.js";
+import type { Run, RunFields, Step } from "./db.js";
+import { createRunActions, routeRunActions, RunActionError } from "./engine-actions.js";
+import type { RunActionOutcome, RunActions } from "./engine-actions.js";
+import { fixAttemptsRemain, headBindingViolations } from "./guardrails.js";
 import { getLogger } from "./log.js";
 import { runPrompt } from "./run-views.js";
 import type { EventData, RunEvent } from "./templates.js";
@@ -31,20 +38,34 @@ const log = getLogger("factory.engine");
 
 type Dict = Record<string, any>;
 
-export const STEP_STATES: ReadonlyArray<string> = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE", "OPEN_PR"];
-export const AGENT_STATES: ReadonlyArray<string> = ["TRIAGE", "PLAN", "IMPLEMENT", "VERIFY", "GRADE"];
+/** The core's phases after the blueprint: a step each, and none of them a stage a route can name. */
+export const CORE_PHASES: ReadonlyArray<string> = [GRADE_STATE, "OPEN_PR"];
 export const WAIT_STATES: ReadonlyArray<string> = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
 export const TERMINAL: ReadonlyArray<string> = ["REJECTED", "ESCALATED", "CANCELLED"];
-/** States a run can be stopped from via Stop (OPEN_PR also requires pr.done !== true). */
-export const STOPPABLE_STATES: ReadonlyArray<string> = ["RECEIVED", ...STEP_STATES, ...WAIT_STATES];
 /** States a run can be resumed from via Continue. */
 export const RESUMABLE_STATES: ReadonlyArray<string> = ["STOPPED", "ESCALATED"];
-/** States a run can be rewound or rerun from (OPEN_PR also requires pr.done !== true): every state Stop or Continue acts on. */
-export const REWINDABLE_STATES: ReadonlyArray<string> = [...STOPPABLE_STATES, ...RESUMABLE_STATES];
 /** The states a run needs a person in: each has a Run Thread (run-threads.ts) from the moment the run enters it. */
 export const ATTENTION_STATES: ReadonlyArray<string> = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL", "ESCALATED"];
-/** Every non-terminal state in the order a run goes through them. */
-export const PIPELINE: ReadonlyArray<string> = ["RECEIVED", "TRIAGE", "NEEDS_INFO", "PLAN", "AWAIT_PLAN_APPROVAL", "IMPLEMENT", "VERIFY", "GRADE", "OPEN_PR", "STOPPED"];
+
+/** Whether a step runs in this state: a leaf stage of the blueprint, or a core phase. */
+export function isStepState(cfg: Pick<Config, "blueprint">, state: string): boolean {
+  return CORE_PHASES.includes(state) || (cfg.blueprint?.stages.has(state) ?? false);
+}
+
+/** Whether an agent runs in this state: a stage or the Grading phase (OPEN_PR runs no agent). */
+export function isAgentState(cfg: Pick<Config, "blueprint">, state: string): boolean {
+  return state !== "OPEN_PR" && isStepState(cfg, state);
+}
+
+/** States a run can be stopped from via Stop (OPEN_PR also requires pr.done !== true). */
+export function isStoppable(cfg: Pick<Config, "blueprint">, state: string): boolean {
+  return state === "RECEIVED" || isStepState(cfg, state) || WAIT_STATES.includes(state) || gateOfWait(state) !== null;
+}
+
+/** States a run can be rewound or rerun from (OPEN_PR also requires pr.done !== true): every state Stop or Continue acts on. */
+export function isRewindable(cfg: Pick<Config, "blueprint">, state: string): boolean {
+  return isStoppable(cfg, state) || RESUMABLE_STATES.includes(state);
+}
 
 /**
  * Where a run is in its life: not started (queued), being worked on (active), waiting on a human,
@@ -52,11 +73,19 @@ export const PIPELINE: ReadonlyArray<string> = ["RECEIVED", "TRIAGE", "NEEDS_INF
  */
 export type RunPhase = "queued" | "active" | "waiting" | "done";
 
+const STAGE_ID = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
+
+/** Whether a state could be a blueprint stage or a core phase: for a reader that has no definition to ask (the stage IDs are lowercase; every other state is fixed and uppercase). */
+export function looksLikeStepState(state: string): boolean {
+  return STAGE_ID.test(state) || CORE_PHASES.includes(state);
+}
+
 export function runPhase(run: { state: string; pr: { done?: boolean } | null }): RunPhase {
   if (TERMINAL.includes(run.state) || (run.state === "OPEN_PR" && run.pr?.done)) return "done";
-  if (WAIT_STATES.includes(run.state)) return "waiting";
+  if (WAIT_STATES.includes(run.state) || run.state === "STOPPED" || gateOfWait(run.state) !== null) return "waiting";
   if (run.state === "RECEIVED") return "queued";
-  return AGENT_STATES.includes(run.state) || run.state === "OPEN_PR" ? "active" : "waiting";
+  // A stage ID (lowercase, never a fixed state) or a core phase is work; a state this engine does not know waits for a person.
+  return looksLikeStepState(run.state) ? "active" : "waiting";
 }
 export const TICK_INTERVAL_MS = 5000;
 /**
@@ -91,6 +120,15 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** A route a Worker chose and where it leads. */
+interface Picked {
+  route: BlueprintRoute;
+  next: Next;
+}
+
+/** The Code host author associations whose comments may answer a gate: an Owner or Member of the repository. */
+const GATE_REPLY_ASSOCIATIONS: ReadonlySet<string> = new Set(["OWNER", "MEMBER"]);
+
 /** A move was refused because another move came first: the engine acted on a run it had read before. */
 export class RunChangedError extends Error {
   constructor(run: Pick<Run, "id" | "state">) {
@@ -102,6 +140,7 @@ export class RunChangedError extends Error {
 function formatThreadPrompt(prompt: RunThreadPrompt | null): string | null {
   if (!prompt) return null;
   if (prompt.kind === "needs_info") return prompt.questions.map((q) => `- ${q}`).join("\n");
+  if (prompt.kind === "gate") return [prompt.text, ...prompt.routes.map((r) => `- ${r.label ?? r.to}: ${r.when}`)].join("\n\n");
   if (prompt.kind === "plan_approval") {
     return `${prompt.plan.summary}\n\nRisk: ${prompt.plan.risk}${prompt.plan.riskReason ? ` (${prompt.plan.riskReason})` : ""}`;
   }
@@ -134,6 +173,12 @@ export class Engine<C extends Ctx = Ctx> {
       killCurrentSandbox: (run) => this.killCurrentSandbox(run),
       comment: (run, key, body) => this.comment(run, key, body),
       syncOperatorAction: (run, action, text) => this.syncOperatorAction(run, action, text),
+      askingStage: (run) => this.askingStage(run),
+      approvePlan: (run, reason) => this.approvePlan(run, reason),
+      enterStage: (run, id, reason) => this.enterStage(run, id, reason),
+      revisionStage: (run) => this.revisionStage(run),
+      takeRoute: (run, route) => this.takeRoute(run, route),
+      postGateOfWait: (run, state, reason) => this.postGateOfWait(run, state, reason),
     });
   }
 
@@ -163,7 +208,10 @@ export class Engine<C extends Ctx = Ctx> {
 
   /** The sandboxes this factory created. Another factory on the same Docker host may list the same sandboxes, so only its own. */
   private async ownSandboxes(): Promise<Array<SandboxInfo>> {
-    return (await this.ctx.sandboxes.list()).filter((sb) => (sb.metadata || {}).factory === this.ctx.cfg.name);
+    const env = this.ctx.cfg.environment ?? null;
+    return (await this.ctx.sandboxes.list()).filter(
+      (sb) => (sb.metadata || {}).factory === this.ctx.cfg.name && ((sb.metadata || {})["factory-env"] || null) === env,
+    );
   }
 
   /**
@@ -208,7 +256,7 @@ export class Engine<C extends Ctx = Ctx> {
     const stepId = sb.metadata?.["factory-step"];
     if (!runId || !stepId) return false;
     const run = await this.db.getRun(runId);
-    if (!run || run.revert_pending || !STEP_STATES.includes(run.state)) return false;
+    if (!run || run.revert_pending || !isStepState(this.ctx.cfg, run.state)) return false;
     const step = await this.db.getStep(stepId);
     if (!step || step.run_id !== run.id || step.state !== run.state || step.state_seq !== run.state_seq || step.status !== "running") return false;
     return step.sandbox_id === null || step.sandbox_id === sb.id;
@@ -253,9 +301,14 @@ export class Engine<C extends Ctx = Ctx> {
       const pending = run.revert_pending;
       if (!pending) continue;
       try {
-        if (await this.ctx.pushBroker.recover(run, () => this.killCurrentSandbox(run))) await this.announce(run, pending.move.state, pending.move.reason);
+        // Before the push, as operatorMove does for a Revert: a crash after the claim must not leave a gate without its prompt.
+        const beforePush = async () => {
+          await this.killCurrentSandbox(run);
+          await this.postGateOfWait(run, pending.move.state, pending.move.reason ?? "");
+        };
+        if (await this.ctx.pushBroker.recover(run, beforePush)) await this.announce(run, pending.move.state, pending.move.reason);
       } catch (error) {
-        log.exception(`finishing the revert of run ${run.id} failed; the run stays paused and the next tick retries`, error);
+        log.exception(`finishing the revert of run ${run.id} failed; a pinned sha the factory refuses or cannot find, or a branch that moved on GitHub, drops the revert; any other failure is retried next tick`, error);
       }
     }
     if (Date.now() / 1000 - this.lastSandboxSweep >= SANDBOX_SWEEP_INTERVAL_S) {
@@ -278,7 +331,7 @@ export class Engine<C extends Ctx = Ctx> {
     const matches = await this.ctx.intake.poll();
     const openRefs = new Set(matches.map(([, t]) => t.ref));
     for (const [automation, t] of matches) {
-      const last = await this.db.runForIssue(t.ref);
+      const last = await this.db.runForIssue(t.ref, this.ctx.cfg.name);
       if (last && !(TERMINAL.includes(last.state) && reassignedAfter(t, last))) continue;
       await this.startRun(t, automation, last?.id ?? null);
     }
@@ -292,7 +345,7 @@ export class Engine<C extends Ctx = Ctx> {
             continue;
           }
         }
-        if (WAIT_STATES.includes(run.state)) await this.checkWaiting(run);
+        if (WAIT_STATES.includes(run.state) || gateOfWait(run.state) !== null) await this.checkWaiting(run);
       } catch (error) {
         if (!(error instanceof RunChangedError)) throw error;
         log.info(error.message); // an operator action moved the run meanwhile; the next tick reads it again
@@ -329,8 +382,13 @@ export class Engine<C extends Ctx = Ctx> {
 
   async checkWaiting(run: Run): Promise<void> {
     const t: Ticket = await this.ctx.intake.get(run.issue_ref);
-    const since = run.waiting_since ? run.waiting_since.toISOString() : "";
-    const human = t.comments.filter((c) => !c.from_factory && c.created_at > since.slice(0, 19));
+    const gate = gateOfWait(run.state);
+    if (gate !== null) {
+      await this.checkGate(run, gate, t);
+      return;
+    }
+    const since = run.waiting_since?.getTime() ?? -Infinity;
+    const human = t.comments.filter((c) => !c.from_factory && !c.from_bot && GATE_REPLY_ASSOCIATIONS.has(c.author_association ?? "") && Date.parse(c.created_at) > since);
     if (run.state === "NEEDS_INFO" && human.length > 0) {
       await this.resumeTriage(run, t, "the author answered");
       return;
@@ -338,7 +396,7 @@ export class Engine<C extends Ctx = Ctx> {
     if (run.state === "AWAIT_PLAN_APPROVAL" && run.waiting_since && human.some((c) => c.body.includes("/factory approve") && Date.parse(c.created_at) > run.waiting_since!.getTime())) {
       // Strictly after this gate opened: GitHub stamps whole seconds, so a comment of the gate's own
       // second may belong to an earlier plan.
-      await this.move(run, "IMPLEMENT", "plan approved", 1);
+      await this.approvePlan(run, "plan approved");
       return;
     }
     if (!this.ctx.threadSync) return;
@@ -351,14 +409,82 @@ export class Engine<C extends Ctx = Ctx> {
       run.waiting_since &&
       synced.some((s) => s.body.includes("/factory approve") && Date.parse(s.created_at) > run.waiting_since!.getTime())
     ) {
-      await this.move(run, "IMPLEMENT", "plan approved via synced thread", 1);
+      await this.approvePlan(run, "plan approved via synced thread");
     }
   }
 
-  /** NEEDS_INFO -> TRIAGE: the ticket now holds the answer (and the operator's earlier comments). */
+  /**
+   * A gate waits for a person's reply: a Code host comment made since the gate opened by an Owner or Member of the repository
+   * (never a bot), or a reply synced to the Board, resumes it. Comments from before the gate opened are not replies to it.
+   */
+  private async checkGate(run: Run, gate: string, t: Ticket): Promise<void> {
+    const since = run.waiting_since?.getTime() ?? -Infinity;
+    const human = t.comments.filter((c) => !c.from_factory && !c.from_bot && GATE_REPLY_ASSOCIATIONS.has(c.author_association ?? "") && Date.parse(c.created_at) > since);
+    if (human.length > 0) {
+      await this.resumeGate(run, gate, human.map((c) => c.body).join("\n\n"), t);
+      return;
+    }
+    if (!this.ctx.threadSync) return;
+    const synced = await this.ctx.threadSync.pollReplies(run);
+    if (synced.length > 0) await this.resumeGate(run, gate, synced.map((r) => r.body).join("\n\n"));
+  }
+
+  /**
+   * The gate's Stage runs again with the person's reply, and its Worker picks the route the reply calls for. The reply is
+   * redacted before the run keeps it; the ticket, when given, carries the Code host's comments with it.
+   */
+  private async resumeGate(run: Run, gate: string, text: string, ticket?: Ticket): Promise<void> {
+    const reply = this.ctx.redactor.text(text);
+    const fields: RunFields = { feedback: { source: "gate", gate, reply } };
+    if (ticket) fields.ticket = withOperatorComments(ticket, run.ticket) as unknown as Dict;
+    await this.move(run, gate, "the reply came in at the gate", null, fields);
+  }
+
+  /** NEEDS_INFO -> the stage that asked: the ticket now holds the answer (and the operator's earlier comments). */
   private async resumeTriage(run: Run, ticket: Ticket, reason: string): Promise<void> {
     // The ticket moves with the run: a run that changed since it was read keeps what it has (the operator's answer).
-    await this.move(run, "TRIAGE", reason, null, { ticket: withOperatorComments(ticket, run.ticket) as unknown as Dict });
+    await this.move(run, await this.askingStage(run), reason, null, { ticket: withOperatorComments(ticket, run.ticket) as unknown as Dict });
+  }
+
+  /** The step that put the run in its wait: the latest one that succeeded. A run waits only after a step, and no step runs while it waits. */
+  private async waitingStep(run: Run): Promise<Step> {
+    const step = (await this.db.stepsForRun(run.id)).filter((s) => s.status === "succeeded").at(-1);
+    if (!step) throw new Error(`run ${run.id} waits in ${run.state} with no step that put it there`);
+    return step;
+  }
+
+  /** The stage whose Worker asked the author a question: it runs again once the author answers. */
+  async askingStage(run: Run): Promise<string> {
+    return (await this.waitingStep(run)).state;
+  }
+
+  /** The stage whose plan waits for a person: the revision of an operator's change request goes back to it. */
+  async revisionStage(run: Run): Promise<string> {
+    return (await this.waitingStep(run)).state;
+  }
+
+  /**
+   * An approved plan takes the route its Worker named when it wrote the plan (the route was checked before the run waited), as
+   * go() takes any route: a gate posts its prompt and waits, and a route into an implement stage after the run has a change is
+   * a fix attempt.
+   */
+  async approvePlan(run: Run, reason: string): Promise<void> {
+    const step = await this.waitingStep(run);
+    const stage = this.stage(step.state);
+    const route = selectRoute(stage, (step.outcome ?? {}).route);
+    const next = nextOf(this.blueprint, route);
+    if (next.kind !== "stage") throw new Error(`the plan of run ${run.id} routes to ${route.to}, which is no stage to approve into`);
+    await this.go(run, stage, { route, next }, reason);
+  }
+
+  private get blueprint() {
+    const bp = this.ctx.cfg.blueprint;
+    if (bp === null) throw new Error("the definition declares no blueprint stages");
+    return bp;
+  }
+
+  private stage(id: string): FlatStage {
+    return stageOf(this.blueprint, id);
   }
 
   // ---- operator actions (delegated to engine-actions.ts) ----
@@ -403,6 +529,14 @@ export class Engine<C extends Ctx = Ctx> {
     return this.actions.rerunRun(runId, step, stateSeq, revert);
   }
 
+  routeRun(runId: string, stateSeq: number, route: string): Promise<RunActionOutcome> {
+    return this.actions.routeRun(runId, stateSeq, route);
+  }
+
+  replyRun(runId: string, stateSeq: number, reply: string): Promise<RunActionOutcome> {
+    return this.actions.replyRun(runId, stateSeq, reply);
+  }
+
   // ---- transitions ----
 
   /**
@@ -417,7 +551,7 @@ export class Engine<C extends Ctx = Ctx> {
   /** What a committed move leaves behind: its log line, and a Run Thread when the state needs a person. */
   private async announce(run: Run, state: string, reason: string | null): Promise<void> {
     log.info(`run ${run.id}: ${run.state} -> ${state} (${reason})`);
-    if (ATTENTION_STATES.includes(state)) await this.openThread(run.id);
+    if (ATTENTION_STATES.includes(state) || gateOfWait(state) !== null) await this.openThread(run.id);
   }
 
   /**
@@ -428,7 +562,7 @@ export class Engine<C extends Ctx = Ctx> {
    */
   async repairThreads(): Promise<void> {
     try {
-      for (const runId of await this.db.runsWithoutThread(this.ctx.cfg.name, ATTENTION_STATES)) await this.openThread(runId);
+      for (const runId of await this.db.runsWithoutThread(this.ctx.cfg.name, [...ATTENTION_STATES, ...gateWaitStates(this.ctx.cfg.blueprint)])) await this.openThread(runId);
     } catch (error) {
       log.warning(`could not look for runs without a thread: ${errText(error)}`);
     }
@@ -454,7 +588,7 @@ export class Engine<C extends Ctx = Ctx> {
       const run = await this.db.getRun(runId);
       if (!run) return;
       const [states, steps] = await Promise.all([this.db.states(runId), this.db.stepsForRun(runId)]);
-      const prompt = formatThreadPrompt(runPrompt(run, states, steps, (text) => this.ctx.redactor.text(text)));
+      const prompt = formatThreadPrompt(runPrompt(run, states, steps, (text) => this.ctx.redactor.text(text), (id) => gateView(this.ctx.cfg, id)));
       await sync.onStateChange(run, run.state, prompt);
     } catch (error) {
       log.warning(`could not sync thread state for run ${runId}: ${errText(error)}`);
@@ -470,16 +604,16 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  /** Seconds the factory has been running since the run entered its state: wall time minus downtime. */
-  async runningAgeS(run: Run): Promise<number> {
+  /** Seconds the factory has been running since the run entered its state: wall time minus downtime. `limitS` is the limit the caller checks the age against: a step's timeout, or a gate's own limit. */
+  async runningAgeS(run: Run, limitS: number = this.ctx.cfg.timeoutS(run.state)): Promise<number> {
     const at = now();
     const wallS = (at.getTime() - run.state_entered_at.getTime()) / 1000;
-    if (wallS <= this.ctx.cfg.timeoutS(run.state)) return wallS; // within the limit either way: skip the query
+    if (wallS <= limitS) return wallS; // within the limit either way: skip the query
     return wallS - (await this.db.downtimeS(run.state_entered_at, at));
   }
 
   async activeRuns(): Promise<number> {
-    return (await this.db.openRuns(this.ctx.cfg.name)).filter((r) => AGENT_STATES.includes(r.state)).length;
+    return (await this.db.openRuns(this.ctx.cfg.name)).filter((r) => isAgentState(this.ctx.cfg, r.state)).length;
   }
 
   async advance(run: Run): Promise<void> {
@@ -487,16 +621,30 @@ export class Engine<C extends Ctx = Ctx> {
     if (run.revert_pending) return;
     const state = run.state;
     if (state === "STOPPED") return;
+    const gate = gateOfWait(state);
+    if (gate !== null) {
+      // A person decides at a gate: no step runs, and the run only times out when the gate has a limit of its own.
+      const limit = this.ctx.cfg.gateTimeoutS(gate);
+      if (limit !== null && (await this.runningAgeS(run, limit)) > limit) await this.escalate(run, `gate ${gate} timed out after ${Math.floor(limit / 60)} minutes`);
+      return;
+    }
     const limit = this.ctx.cfg.timeoutS(state);
-    if (state !== "RECEIVED" && (await this.runningAgeS(run)) > limit) {
+    if (state !== "RECEIVED" && (await this.runningAgeS(run, limit)) > limit) {
       await this.escalate(run, `${state} timed out after ${Math.floor(limit / 60)} minutes`);
       return;
     }
     if (state === "RECEIVED") {
       if ((await this.activeRuns()) < this.ctx.cfg.limit("max_concurrent_runs")) {
-        await this.move(run, "TRIAGE", "picked from the queue");
+        let entry: string;
+        try {
+          entry = this.ctx.cfg.entryStage(run.automation);
+        } catch (error) {
+          await this.escalate(run, `the run cannot start: ${errText(error)}`);
+          return;
+        }
+        await this.enterStage(run, entry, "picked from the queue");
       }
-    } else if (STEP_STATES.includes(state)) {
+    } else if (isStepState(this.ctx.cfg, state)) {
       await this.driveStep(run);
     }
   }
@@ -504,13 +652,14 @@ export class Engine<C extends Ctx = Ctx> {
   async driveStep(run: Run): Promise<void> {
     let step = await this.db.currentStep(run);
     if (step === null) {
-      const agent = STATE_AGENT[run.state];
-      if (agent) {
-        const { model, provider } = this.ctx.cfg.agentForState(run.state);
-        step = await this.db.createStep(run, agent[1], model, 1, provider);
-      } else {
-        step = await this.db.createStep(run, null, null, 1, "claude");
+      let created: { role: string | null; model: string | null; provider: Step["provider"] };
+      try {
+        created = this.stepRecord(run.state);
+      } catch (error) {
+        await this.escalate(run, `${run.state} cannot run: ${errText(error)}`);
+        return;
       }
+      step = await this.db.createStep(run, created.role, created.model, 1, created.provider);
       if (step === null) {
         // The run moved on after it was read (a Stop, a move): the next tick reads it again and acts on its new state.
         log.info(`run ${run.id}: ${run.state} moved before its step was created; the next tick reads it again`);
@@ -534,6 +683,20 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
+  /**
+   * What a new step of the state records: the run-record role, model and Agent provider of the Worker its stage resolves
+   * to. OPEN_PR runs no agent. A state that is no stage throws.
+   */
+  private stepRecord(state: string): { role: string | null; model: string | null; provider: Step["provider"] } {
+    if (state === "OPEN_PR") return { role: null, model: null, provider: "claude" };
+    if (state === GRADE_STATE) {
+      const a = assignGrader(this.ctx.cfg);
+      return { role: RECORD_ROLE[a.kind], model: a.model, provider: a.provider };
+    }
+    const a = assignStage(this.ctx.cfg, this.stage(state));
+    return { role: RECORD_ROLE[a.kind], model: a.model, provider: a.provider };
+  }
+
   async retry(run: Run, step: Step, count: boolean): Promise<void> {
     const fresh = await this.db.createStep(run, step.role, step.model, step.try + 1, step.provider);
     if (fresh === null) return; // the run moved on since it was read: as driveStep, the next tick decides
@@ -548,62 +711,15 @@ export class Engine<C extends Ctx = Ctx> {
 
   // ---- outcomes ----
 
+  /**
+   * A step succeeded: read its outcome and take the run where it goes. A stage's Worker chooses the route (its result's
+   * `route`); the core decides what the outcome is worth. A failed implementation or verdict goes back through the fix
+   * loop whatever route the Worker chose, and a route to `done` leads to the core's own phases, never past them.
+   */
   async onSuccess(run: Run, step: Step): Promise<void> {
     const out = step.outcome as Dict;
     const s = run.state;
-    if (s === "TRIAGE") {
-      if (out.decision === "accept") {
-        // The foreman's restatement goes on the issue before any coding starts.
-        await this.comment(
-          run,
-          `${run.id}:deliverable:${run.state_seq}`,
-          this.ctx.cfg.emit("deliverable", run, { deliverable: out.deliverable, verification: out.verification }),
-        );
-        await this.move(run, "PLAN", out.summary);
-      } else if (out.decision === "needs_info") {
-        const body = this.ctx.cfg.emit("needs-info", run, { questions: out.questions as Array<string> });
-        await this.comment(run, `${run.id}:needs_info:${run.state_seq}`, body);
-        await this.notify(run, "NEEDS_INFO", `needs information: ${out.questions[0]}`, String(run.state_seq));
-        await this.move(run, "NEEDS_INFO", out.summary, null, { waiting_since: now() });
-      } else {
-        await this.finish(run, "REJECTED", out.reason, true);
-      }
-    } else if (s === "PLAN") {
-      await this.db.updateRun(run.id, { plan: out });
-      if (this.ctx.cfg.planApprovalRisks.includes(out.risk)) {
-        await this.comment(
-          run,
-          `${run.id}:approval:${run.state_seq}`,
-          this.markdown("plan-approval", run, { plan: out }, {}),
-        );
-        await this.move(run, "AWAIT_PLAN_APPROVAL", `${out.risk} risk plan`, null, { waiting_since: now() });
-      } else {
-        await this.move(run, "IMPLEMENT", "plan ready", 1, { fix_attempts: 0, feedback: null });
-      }
-    } else if (s === "IMPLEMENT") {
-      if (out.ok) {
-        await this.move(run, "VERIFY", `candidate commit ${cut(out.head_sha, 12)}`);
-      } else {
-        await this.fixOrEscalate(
-          run,
-          { source: "implement", reason: out.reason ?? null, implement: out.implement ?? null },
-          `implement: ${py(out.reason)}`,
-        );
-      }
-    } else if (s === "VERIFY") {
-      const hist = [...(run.verdict_history || []), out];
-      await this.db.updateRun(run.id, { verdict: out, verdict_history: hist });
-      if (out.verdict === "pass") {
-        const recall = (await this.db.attachmentsForRun(run.id)).some((a) => a.kind === "unaided");
-        await this.move(run, recall ? "GRADE" : "OPEN_PR", `verifier passed ${cut(out.commit_sha, 12)}`);
-      } else {
-        await this.fixOrEscalate(
-          run,
-          { source: "verifier", verdict: out },
-          `verifier failed (tamper_check ${py(out.tamper_check)}): ${py(out.summary)}`,
-        );
-      }
-    } else if (s === "GRADE") {
+    if (s === GRADE_STATE) {
       await this.move(run, "OPEN_PR", `graded ${out.grades.length} unaided attachment(s)`);
     } else if (s === "OPEN_PR") {
       if (out.invalidated) {
@@ -615,33 +731,271 @@ export class Engine<C extends Ctx = Ctx> {
         await this.db.updateRun(run.id, { pr });
         log.info(`run ${run.id} finished: PR ${py(pr.url)}, CI ${py(out.ci)}`);
       }
+    } else {
+      const stage = this.stage(s);
+      switch (assignStage(this.ctx.cfg, stage).kind) {
+        case "triage":
+          return this.onTriage(run, stage, out);
+        case "plan":
+          return this.onPlan(run, stage, out);
+        case "implement":
+          return this.onImplement(run, stage, out);
+        case "verify":
+          return this.onVerify(run, stage, out);
+        default: {
+          const picked = await this.pick(run, stage, out.route);
+          // A gate's reply is consumed by the Worker that picks the route: the next Stage does not inherit it.
+          if (picked) await this.go(run, stage, picked, out.summary, stage.kind === "gate" ? { fields: { feedback: null } } : {});
+        }
+      }
     }
+  }
+
+  private async onTriage(run: Run, stage: FlatStage, out: Dict): Promise<void> {
+    if (out.decision === "accept") {
+      const picked = await this.pick(run, stage, out.route);
+      if (!picked) return;
+      // The foreman's restatement goes on the issue before any coding starts.
+      await this.comment(
+        run,
+        `${run.id}:deliverable:${run.state_seq}`,
+        this.ctx.cfg.emit("deliverable", run, { deliverable: out.deliverable, verification: out.verification }),
+      );
+      await this.go(run, stage, picked, out.summary);
+    } else if (out.decision === "needs_info") {
+      const body = this.ctx.cfg.emit("needs-info", run, { questions: out.questions as Array<string> });
+      await this.comment(run, `${run.id}:needs_info:${run.state_seq}`, body);
+      await this.notify(run, "NEEDS_INFO", `needs information: ${out.questions[0]}`, String(run.state_seq));
+      await this.move(run, "NEEDS_INFO", out.summary, null, { waiting_since: now() });
+    } else {
+      await this.finish(run, "REJECTED", out.reason, true);
+    }
+  }
+
+  private async onPlan(run: Run, stage: FlatStage, out: Dict): Promise<void> {
+    // The route is checked before the run waits for a person, so an approval always has somewhere to go.
+    const picked = await this.pick(run, stage, out.route);
+    if (!picked) return;
+    await this.db.updateRun(run.id, { plan: out });
+    // A terminal route has no stage to approve into, so the run never waits for an approval it could not use.
+    if (picked.next.kind === "terminal") {
+      await this.go(run, stage, picked, "plan ready");
+    } else if (this.ctx.cfg.planApprovalRisks.includes(out.risk)) {
+      await this.comment(run, `${run.id}:approval:${run.state_seq}`, this.markdown("plan-approval", run, { plan: out }, {}));
+      await this.move(run, "AWAIT_PLAN_APPROVAL", `${out.risk} risk plan`, null, { waiting_since: now() });
+    } else {
+      await this.go(run, stage, picked, "plan ready", { fields: { feedback: null } });
+    }
+  }
+
+  private async onImplement(run: Run, stage: FlatStage, out: Dict): Promise<void> {
+    if (out.ok) {
+      const picked = await this.pick(run, stage, (out.implement ?? {}).route);
+      if (picked) await this.go(run, stage, picked, `candidate commit ${cut(out.head_sha, 12)}`);
+    } else {
+      await this.fixOrEscalate(run, { source: "implement", reason: out.reason ?? null, implement: out.implement ?? null }, `implement: ${py(out.reason)}`, stage.id);
+    }
+  }
+
+  private async onVerify(run: Run, stage: FlatStage, out: Dict): Promise<void> {
+    const hist = [...(run.verdict_history || []), out];
+    await this.db.updateRun(run.id, { verdict: out, verdict_history: hist });
+    const judged: Run = { ...run, verdict: out, verdict_history: hist };
+    if (out.verdict === "pass") {
+      const picked = await this.pick(judged, stage, out.route);
+      if (picked) await this.go(judged, stage, picked, `verifier passed ${cut(out.commit_sha, 12)}`, { about: out.summary, feedback: { source: "verifier", verdict: out } });
+      return;
+    }
+    // A terminal outcome the Worker declared (escalated, rejected) ends the run whatever the verdict: a failed verdict
+    // must not turn it into another fix round.
+    const terminal = await this.terminalPick(stage, out.route);
+    if (terminal) {
+      await this.go(judged, stage, terminal, `verifier failed (tamper_check ${py(out.tamper_check)}): ${py(out.summary)}`, { about: out.summary });
+      return;
+    }
+    // A verdict the verifier or the core failed sends the change back, whatever route the Worker chose.
+    await this.fixOrEscalate(
+      judged,
+      { source: "verifier", verdict: out },
+      `verifier failed (tamper_check ${py(out.tamper_check)}): ${py(out.summary)}`,
+      await this.reworkStage(judged, stage, out.route),
+    );
+  }
+
+  /** The route the Worker chose when it is a declared escalated or rejected outcome of the stage, else null. Never escalates. */
+  private async terminalPick(stage: FlatStage, chosen: unknown): Promise<Picked | null> {
+    const route = chosenRoute(stage, chosen);
+    if (route === null || (route.to !== "escalated" && route.to !== "rejected")) return null;
+    return { route, next: nextOf(this.blueprint, route) };
+  }
+
+  /**
+   * The route a Worker chose and where it leads, or null after escalating the run: a route the stage does not declare and a
+   * target that is no stage fail closed. Nothing has changed yet when this returns.
+   */
+  private async pick(run: Run, stage: FlatStage, chosen: unknown): Promise<Picked | null> {
+    try {
+      const route = selectRoute(stage, chosen);
+      return { route, next: nextOf(this.blueprint, route) };
+    } catch (error) {
+      await this.escalate(run, errText(error));
+      return null;
+    }
+  }
+
+  /**
+   * Take the run along a picked route. `reason` is the move's reason; `about` says what the stage found when the route ends
+   * the run. A route into an implement stage after the run has a change is a fix attempt, capped at max_fix_attempts
+   * whichever stage sent the run back; a route to `done` goes through deliver.
+   */
+  private async go(run: Run, stage: FlatStage, picked: Picked, reason: string, over: { fields?: RunFields; feedback?: Dict; about?: string } = {}): Promise<void> {
+    const { route, next } = picked;
+    const about = over.about ?? reason;
+    if (next.kind === "terminal") {
+      if (next.outcome === "rejected") await this.finish(run, "REJECTED", about || route.when, true);
+      else if (next.outcome === "escalated") await this.escalate(run, about || route.when);
+      else await this.deliver(run, reason);
+      return;
+    }
+    const target = this.stage(next.id);
+    if (target.kind === "gate") {
+      await this.enterGate(run, next.id, reason, over.fields ?? {});
+      return;
+    }
+    const kind = assignStage(this.ctx.cfg, target).kind;
+    if (kind === "implement" && run.head_sha && run.head_sha !== run.base_sha) {
+      const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
+      await this.fixOrEscalate(run, feedback, `${stage.id} sent the change back to ${next.id}: ${about}`, next.id);
+      return;
+    }
+    await this.move(run, next.id, reason, kind === "implement" ? 1 : null, over.fields ?? {});
+  }
+
+  /**
+   * The run waits at the gate for a person: the gate's own Stage runs only once they answer. The prompt is posted before the
+   * move, as escalate and finish post theirs: a failed post leaves the run where it was, and the next tick reads the step that
+   * routed here again and retries it. Posted after, a failure would leave the gate with no prompt on the issue, and nothing
+   * retries it.
+   */
+  private async enterGate(run: Run, gate: string, reason: string, fields: RunFields): Promise<void> {
+    await this.postGate(run, gate, reason);
+    await this.move(run, stateOfTarget(this.blueprint, gate), reason, null, { ...fields, waiting_since: now() });
+  }
+
+  /** A fresh run enters its entry Stage; a gate entry Stage waits for a person as any gate does. */
+  async enterStage(run: Run, id: string, reason: string): Promise<void> {
+    if (this.stage(id).kind === "gate") await this.enterGate(run, id, reason, {});
+    else await this.move(run, id, reason);
+  }
+
+  /** The gate's prompt on the issue: what the person decides, and the routes they may choose. The key is per entry, so a gate entered again is posted again. */
+  private async postGate(run: Run, gate: string, reason: string): Promise<void> {
+    const view = gateView(this.ctx.cfg, gate);
+    if (view === null) return;
+    const text = view.instructions.trim() === "" ? reason : view.instructions;
+    await this.comment(run, `${run.id}:gate:${gate}:${run.state_seq}`, this.ctx.cfg.emit("gate", run, { label: view.label, text, routes: view.routes }));
+  }
+
+  /** A move into a gate's wait posts that gate's prompt first, as enterGate does. Any other state posts nothing. */
+  async postGateOfWait(run: Run, state: string, reason: string): Promise<void> {
+    const gate = gateOfWait(state);
+    if (gate !== null) await this.postGate(run, gate, reason);
+  }
+
+  /**
+   * An operator's route choice at the gate the run waits at: the run takes that route as the Worker's choice would be taken,
+   * so a route into a work Stage, into another gate, or to a terminal outcome each go where the blueprint says.
+   */
+  async takeRoute(run: Run, route: BlueprintRoute): Promise<void> {
+    const gate = gateOfWait(run.state);
+    if (gate === null) throw new Error(`run ${run.id} is in ${run.state}, not at a gate`);
+    await this.go(run, this.stage(gate), { route, next: nextOf(this.blueprint, route) }, `the operator chose ${route.to} at the gate`, { about: route.when });
+  }
+
+  /**
+   * The route to `done`: the end of the blueprint, and the start of what the core does itself. The change is delivered only
+   * with passing verification evidence bound to its head commit; anything else escalates. Then Grading runs when the run
+   * holds unaided attachments, and OPEN_PR opens the PR. No route skips either.
+   */
+  private async deliver(run: Run, reason: string): Promise<void> {
+    const head = run.head_sha;
+    if (head === null || head === run.base_sha) {
+      await this.escalate(run, "the run reached done with no change to deliver");
+      return;
+    }
+    const verdict = run.verdict;
+    const problems = verdict?.verdict === "pass" ? headBindingViolations(verdict.commit_sha, head) : ["no passing verification of the change"];
+    if (problems.length > 0) {
+      await this.escalate(run, `the change cannot be delivered: ${problems.join("; ")}`);
+      return;
+    }
+    const recall = (await this.db.attachmentsForRun(run.id)).some((a) => a.kind === "unaided");
+    await this.move(run, recall ? GRADE_STATE : "OPEN_PR", reason);
+  }
+
+  /** The implement stage a change goes back to: the one the Worker's route names when it names one, else the run's own. */
+  private async reworkStage(run: Run, stage: FlatStage, chosen: unknown): Promise<string | undefined> {
+    try {
+      const next = nextOf(this.blueprint, selectRoute(stage, chosen));
+      if (next.kind === "stage" && assignStage(this.ctx.cfg, this.stage(next.id)).kind === "implement") return next.id;
+    } catch {
+      // The Worker's route is no help; the core's own choice below does not depend on it.
+    }
+    return undefined;
+  }
+
+  /** The stages of a kind, in blueprint order. */
+  private stagesOf(kind: "implement" | "verify"): Array<string> {
+    return this.blueprint.order.filter((id) => assignStage(this.ctx.cfg, this.stage(id)).kind === kind);
+  }
+
+  /**
+   * The stage that handles `kind` for the run: the blueprint's only one, or, when it has several, the one whose Worker last
+   * handled it for this run (the first when none has).
+   */
+  private async stageForRun(run: Run, kind: "implement" | "verify"): Promise<string | null> {
+    const candidates = this.stagesOf(kind);
+    if (candidates.length <= 1) return candidates[0] ?? null;
+    const role = RECORD_ROLE[kind];
+    const last = (await this.db.stepsForRun(run.id)).filter((s) => s.role === role && s.status === "succeeded" && candidates.includes(s.state)).at(-1);
+    return last?.state ?? candidates[0]!;
   }
 
   /**
    * A new commit on the run branch invalidated the verdict. Verify that commit; each
    * re-verification counts as a fix attempt, so the loop is bounded by max_fix_attempts.
-   * A deleted branch goes back to IMPLEMENT through the normal fix loop.
+   * A deleted branch goes back to the implement stage through the normal fix loop.
    */
   async reverifyOrEscalate(run: Run, out: Dict): Promise<void> {
     const remote = out.remote_sha;
     const reason = `verdict invalidated: ${py(out.reason)}`;
     if (!remote) {
       await this.fixOrEscalate(run, { source: "open_pr", reason: out.reason }, reason);
-    } else if (run.fix_attempts < this.ctx.cfg.limit("max_fix_attempts")) {
-      await this.move(run, "VERIFY", cut(reason, 500), null, { head_sha: remote, fix_attempts: run.fix_attempts + 1 });
+      return;
+    }
+    const verify = await this.stageForRun(run, "verify");
+    if (verify === null) {
+      await this.escalate(run, `${reason} (the blueprint has no verify stage to check the new commit)`);
+    } else if (fixAttemptsRemain(run.fix_attempts, this.ctx.cfg.limit("max_fix_attempts"))) {
+      await this.move(run, verify, cut(reason, 500), null, { head_sha: remote, fix_attempts: run.fix_attempts + 1 });
     } else {
       await this.escalate(run, `${reason} (after ${run.fix_attempts} fix attempts)`);
     }
   }
 
-  async fixOrEscalate(run: Run, feedback: Dict, reason: string): Promise<void> {
-    if (run.fix_attempts < this.ctx.cfg.limit("max_fix_attempts")) {
-      const n = run.fix_attempts + 1;
-      await this.move(run, "IMPLEMENT", cut(`fix attempt ${n}: ${reason}`, 500), n + 1, { fix_attempts: n, feedback });
-    } else {
+  /** Send the change back to an implement stage for a fix attempt, or escalate when max_fix_attempts is spent. `to` defaults to the run's own implement stage. */
+  async fixOrEscalate(run: Run, feedback: Dict, reason: string, to?: string): Promise<void> {
+    if (!fixAttemptsRemain(run.fix_attempts, this.ctx.cfg.limit("max_fix_attempts"))) {
       await this.escalate(run, `${reason} (after ${run.fix_attempts} fix attempts)`);
+      return;
     }
+    const target = to ?? (await this.stageForRun(run, "implement"));
+    if (target === null) {
+      await this.escalate(run, `${reason} (the blueprint has no implement stage to fix it in)`);
+      return;
+    }
+    const n = run.fix_attempts + 1;
+    await this.move(run, target, cut(`fix attempt ${n}: ${reason}`, 500), n + 1, { fix_attempts: n, feedback });
   }
 
   async escalate(run: Run, reason: string): Promise<void> {

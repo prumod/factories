@@ -3,14 +3,14 @@
  * no leaked JavaScript values, no loose HTML tags, no broken spacing.
  */
 import { describe, expect, it } from "vitest";
-import { load } from '../src/config.js';
-import type { Agent, Config } from '../src/config.js';
+import { load } from "../src/config.js";
+import type { Config } from "../src/config.js";
 import type { Run } from "../src/db.js";
 import { render } from "../src/template.js";
-import { EVENTS } from '../src/templates.js';
-import type { EventData, EventName } from '../src/templates.js';
+import { EVENTS } from "../src/templates.js";
+import type { EventData, EventName, StageContext } from "../src/templates.js";
 import { runWith } from "./fixtures.js";
-import { DEF } from "./helpers.js";
+import { ENGINE_DEF } from "./engine-definition.js";
 
 const base = { id: "run-1", ticket: { number: 7 }, automation: "issue-assigned", pr: { url: "https://github.com/acme/api/pull/9" } };
 const plan = { summary: "Add CSV export.", steps: ["Add toCsv", "Add the button"], files: ["src/csv.ts"], risk: "low" };
@@ -41,15 +41,28 @@ const RUNS: Record<string, Record<string, unknown>> = {
 
 const prData = { evidenceBranch: "factory/issue-7-evidence", evidenceNames: ["log.txt", "s.png"], testOutput: "1 failed", lapses: [] };
 
-const cfg = load(DEF);
+const cfg = load(ENGINE_DEF);
 /** The definition with no protected paths and no test command. */
 const bare: Config = new Proxy(cfg, {
   get: (t, k) => (k === "protectedPaths" ? [] : k === "testCommand" ? null : Reflect.get(t, k, t)),
 });
-const agent = { prompt: "# Agent\nDo the step." } as Agent;
+/** A stage for the prompts: its Worker's prompt and the members a test fixes. */
+const stageOf = (kind: StageContext["kind"], over: Partial<StageContext> = {}): StageContext => ({
+  id: kind,
+  kind,
+  label: kind[0]!.toUpperCase() + kind.slice(1),
+  workerPrompt: "# Worker\nDo the stage.",
+  instructions: "Do what the stage says.",
+  verification: null,
+  enforced: [],
+  routes: [{ to: "next", when: "the stage is done" }, { to: "rejected", when: "the issue is out of scope", label: "Reject" }],
+  skills: ["triage", "local-check"],
+  goalRounds: false,
+  ...over,
+});
 
-/** The event data for each message of this repo's definition (messages/<name>.tsx). */
-const PROMPT_EVENTS = ["triage-prompt", "plan-prompt", "implement-prompt", "goal-round-prompt", "verify-prompt", "grade-prompt"] as const;
+/** The event data for each message of the core's templates. */
+const PROMPT_EVENTS = ["stage-prompt", "goal-round-prompt", "grading-prompt"] as const;
 type MessageEvent = Exclude<EventName, (typeof PROMPT_EVENTS)[number] | "chat-prompt">;
 const MESSAGE_EVENTS: { [N in MessageEvent]: Array<EventData[N]> } = {
   deliverable: [
@@ -57,6 +70,7 @@ const MESSAGE_EVENTS: { [N in MessageEvent]: Array<EventData[N]> } = {
     { deliverable: "A CSV button.", verification: { run: "npm test -- csv" } },
   ],
   "needs-info": [{ questions: ["Include hidden columns?", "Is there a row limit?"] }],
+  gate: [{ label: "Plan approval", text: "Approve the plan before any code is written?", routes: [{ to: "implement", when: "the operator approves", label: "Approve" }, { to: "plan", when: "the operator asks for changes" }] }],
   "operator-answer": [{ answer: "Yes, include hidden columns." }],
   "operator-retry": [{ note: "Use the v2 client." }],
   "plan-approval": [{}],
@@ -78,20 +92,30 @@ for (const [event, list] of Object.entries(MESSAGE_EVENTS)) {
   list.forEach((data, i) => (TEMPLATES[`${event} #${i + 1}`] = (run) => handler(event as EventName)({ run, factory: cfg, ...data })));
 }
 const check = { command: "npm test -- csv", exitCode: 1, output: "1 failed\n", round: 2, of: 3 };
-const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: Array<[Config, Omit<EventData[N], "agent">]> } = {
-  "triage-prompt": [[cfg, {}]],
-  "plan-prompt": [[cfg, {}]],
-  "implement-prompt": [
-    [cfg, { verification: { run: "npm test -- csv" }, enforced: [{ stake: "no-any", rule: "Never use `any`." }, { stake: "docs", rule: "Document it.\n\nEvery function." }] }],
-    [bare, { verification: "Click it.", enforced: [] }],
-    [bare, { verification: null, enforced: [] }],
+const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: Array<[Config, EventData[N]]> } = {
+  "stage-prompt": [
+    [cfg, { stage: stageOf("triage") }],
+    [cfg, { stage: stageOf("plan") }],
+    [cfg, { stage: stageOf("verify", { routes: [] }) }],
+    [cfg, { stage: stageOf("stage", { skills: [], workerPrompt: "" }) }],
+    [
+      cfg,
+      {
+        stage: stageOf("implement", {
+          goalRounds: true,
+          verification: { run: "npm test -- csv" },
+          enforced: [{ stake: "no-any", rule: "Never use `any`." }, { stake: "docs", rule: "Document it.\n\nEvery function." }],
+        }),
+      },
+    ],
+    [bare, { stage: stageOf("implement", { goalRounds: true, verification: "Click it." }) }],
+    [bare, { stage: stageOf("implement", { verification: null }) }],
   ],
-  "goal-round-prompt": [[cfg, { check }], [cfg, { check: { ...check, output: "" } }]],
-  "verify-prompt": [[cfg, {}]],
-  "grade-prompt": [[cfg, {}]],
+  "goal-round-prompt": [[cfg, { stage: stageOf("implement", { goalRounds: true }), check }], [cfg, { stage: stageOf("implement", { goalRounds: true }), check: { ...check, output: "" } }]],
+  "grading-prompt": [[cfg, { worker: cfg.workers.get("grader")! }]],
 };
 for (const [event, list] of Object.entries(PROMPT_DATA)) {
-  list.forEach(([factory, data], i) => (TEMPLATES[`${event} #${i + 1}`] = (run) => handler(event as EventName)({ run, factory, agent, ...data })));
+  list.forEach(([factory, data], i) => (TEMPLATES[`${event} #${i + 1}`] = (run) => handler(event as EventName)({ run, factory, ...data })));
 }
 // The chat prompt belongs to no run: every kind of run renders the same text.
 TEMPLATES["chat-prompt #1"] = () => handler("chat-prompt")({ factory: cfg, factories: [cfg, bare] });

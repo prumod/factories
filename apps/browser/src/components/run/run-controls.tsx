@@ -4,8 +4,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";
 import { Ban, Pause, Play, RotateCcw } from "lucide-react";
 
-import { cancelRun, continueRun, rerunRun, restartRun, rewindRun, stopRun } from '@/lib/api';
-import type { RunActionResponse } from '@/lib/api';
+import { cancelRun, continueRun, rerunRun, restartRun, rewindRun, stopRun } from "@/lib/api";
+import type { RunActionResponse } from "@/lib/api";
 import { invalidateAfterRunAction } from "@/lib/run-action-cache";
 
 type LifecycleAction = "stop" | "continue" | "cancel" | "restart";
