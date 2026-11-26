@@ -548,9 +548,13 @@ export interface ReplyRunRequest {
   reply: string;
 }
 
-/** The body of POST /api/dashboard/runs/:id/answer: the answer to the run's NEEDS_INFO questions. */
+/**
+ * The body of POST /api/dashboard/runs/:id/answer: the answer to the run's NEEDS_INFO questions, and
+ * the run's `stateSeq` when the operator saw them; a run that has moved since refuses with 409.
+ */
 export interface AnswerRunRequest {
   answer: string;
+  stateSeq: number;
 }
 
 /**

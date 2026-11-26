@@ -163,7 +163,7 @@ async function startDashboard({
     return { run: engineReply, ...(engineRecorded === undefined ? {} : { recorded: engineRecorded }) };
   };
   const actions: RunActions = {
-    answerRun: (id, answer) => reply("answer", id, answer),
+    answerRun: (id, answer, stateSeq) => reply("answer", id, answer, stateSeq),
     approveRun: (id, stateSeq) => reply("approve", id, stateSeq),
     requestChangesRun: (id, stateSeq, feedback) => reply("request-changes", id, stateSeq, feedback),
     routeRun: (id, stateSeq, route) => reply("route", id, stateSeq, route),
@@ -270,9 +270,9 @@ describe("operator actions", () => {
   });
 
   test("answering passes the operator's answer to the engine", async () => {
-    const r = await post("/api/dashboard/runs/run-1/answer", { answer: "Include hidden columns." }, await signIn());
+    const r = await post("/api/dashboard/runs/run-1/answer", { answer: "Include hidden columns.", stateSeq: 3 }, await signIn());
     expect(r.status).toBe(200);
-    expect(calls).toEqual([["answer", "run-1", "Include hidden columns."]]);
+    expect(calls).toEqual([["answer", "run-1", "Include hidden columns.", 3]]);
   });
 
   test("approving and requesting changes must name the plan's gate: a body without a whole-number stateSeq is refused before the engine sees it", async () => {
@@ -282,6 +282,14 @@ describe("operator actions", () => {
       expect((await post("/api/dashboard/runs/run-1/request-changes", { stateSeq, feedback: "x" }, cookie)).status).toBe(400);
     }
     expect((await post("/api/dashboard/runs/run-1/approve", {}, cookie)).status).toBe(400);
+    expect(calls).toEqual([]);
+  });
+
+  test("an answer must name the stateSeq of the questions it answers: a body without a whole-number stateSeq is refused before the engine sees it", async () => {
+    const cookie = await signIn();
+    for (const stateSeq of [undefined, "3", 3.5, -1, null]) {
+      expect((await post("/api/dashboard/runs/run-1/answer", { answer: "x", stateSeq }, cookie)).status).toBe(400);
+    }
     expect(calls).toEqual([]);
   });
 
@@ -337,10 +345,10 @@ describe("operator actions", () => {
     const cookie = await signIn();
     const recorded = async (path: string, body: unknown) => ((await (await post(path, body, cookie)).json()) as RunActionResult).recorded;
     engineRecorded = false;
-    expect(await recorded("/api/dashboard/runs/run-1/answer", { answer: "x" })).toBe(false);
+    expect(await recorded("/api/dashboard/runs/run-1/answer", { answer: "x", stateSeq: 3 })).toBe(false);
     expect(await recorded("/api/dashboard/runs/run-1/retry", { note: "x" })).toBe(false);
     engineRecorded = true;
-    expect(await recorded("/api/dashboard/runs/run-1/answer", { answer: "x" })).toBe(true);
+    expect(await recorded("/api/dashboard/runs/run-1/answer", { answer: "x", stateSeq: 3 })).toBe(true);
     // Nothing to record (approve, retry without a note): the field is absent.
     engineRecorded = undefined;
     expect(await recorded("/api/dashboard/runs/run-1/approve", { stateSeq: 3 })).toBeUndefined();
@@ -379,10 +387,10 @@ describe("cross-site requests", () => {
     const r = await fetch(`${base}/api/dashboard/runs/run-1/answer`, {
       method: "POST",
       headers: { "Content-Type": "text/plain", Origin: base, Cookie: await signIn() },
-      body: JSON.stringify({ answer: "Include hidden columns." }),
+      body: JSON.stringify({ answer: "Include hidden columns.", stateSeq: 3 }),
     });
     expect(r.status).toBe(200);
-    expect(calls).toEqual([["answer", "run-1", "Include hidden columns."]]);
+    expect(calls).toEqual([["answer", "run-1", "Include hidden columns.", 3]]);
   });
 });
 

@@ -286,7 +286,7 @@ it reads the runs of every factory through its own read tools, each run redacted
 policy, and an action that changes a run runs only after the operator approves it in the chat; the approval
 calls the operator action routes, which go to the engine of the run's factory, need the dashboard session
 and refuse a request from another origin:
-`POST /api/dashboard/runs/:id/answer` (body `{"answer": "…"}`, for a NEEDS_INFO run),
+`POST /api/dashboard/runs/:id/answer` (body `{"answer": "…", "stateSeq": N}`, for a NEEDS_INFO run),
 `POST /api/dashboard/runs/:id/approve` (an AWAIT_PLAN_APPROVAL run) and
 `POST /api/dashboard/runs/:id/retry` (an ESCALATED or REJECTED run; body `{"note": "…"}`, optional).
 An answer or a note is also posted on the issue; the response's `recorded` says whether that post worked.

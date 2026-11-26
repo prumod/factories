@@ -1,6 +1,5 @@
 /** A Run Thread inside its factory's chat: its Foreman conversation with the run's milestones between the messages, or an Events-only log. */
 import type { RunMilestone } from "@factory/api";
-import { isRunThreadGate } from "@factory/api/chat";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
@@ -8,7 +7,7 @@ import { useCallback, useState } from "react";
 import { ChatConversation } from "@/components/assistant-ui/conversation";
 import { PageHeader } from "@/components/page-header";
 import { RunStateBadge } from "@/components/run-state";
-import { RunThreadGate } from "@/components/run-thread-gate";
+import { isGatePrompt, RunThreadGate } from "@/components/run-thread-gate";
 import { RunThreadPromptCard } from "@/components/run-thread-prompt";
 import { api, NotFound } from "@/lib/api";
 import { useFactoryList } from "@/lib/factories";
@@ -118,7 +117,7 @@ function RunThreadPage() {
               issue: thread.run.issue.number,
               milestones: thread.milestones,
               renderMilestones,
-              ...(isRunThreadGate(thread.run.state)
+              ...(isGatePrompt(thread.prompt)
                 ? {
                     closed: "This run is waiting at a gate.",
                     // Keyed by the run's moves: a gate that comes back after a revised plan gets new controls.
@@ -130,8 +129,7 @@ function RunThreadPage() {
                           threadId: thread.id,
                           runId: thread.runId,
                           stateSeq: thread.run.stateSeq,
-                          state: thread.run.state,
-                          ...(thread.prompt?.kind === "gate" ? { gate: { label: thread.prompt.label, routes: thread.prompt.routes } } : {}),
+                          prompt: thread.prompt,
                         }}
                       />
                     ),
