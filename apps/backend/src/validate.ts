@@ -14,6 +14,7 @@ import type { ErrorObject, ValidateFunction } from "ajv/dist/2020.js";
 import addFormatsModule from "ajv-formats";
 import { YAMLParseError } from "yaml";
 
+import { isTerminalOutcome, stageNodes } from "./blueprint.js";
 import { FRONT_MATTER, loadYaml } from "./config.js";
 import type { Dict } from "./config.js";
 import { cronProblems, timezoneProblem } from "./cron.js";
@@ -25,7 +26,6 @@ const addFormats = (addFormatsModule).default;
 const CORE = findCoreDir();
 
 const UNSUPPORTED_KEYS = ["scorers", "benchmarks", "hooks", "mcp"] as const;
-const TERMINAL_OUTCOMES = new Set(["done", "escalated", "rejected"]);
 const SUPPORTED_TRIGGER_PROVIDERS = new Set(["github", "schedule"]);
 
 function formatValue(v: unknown): string {
@@ -345,33 +345,27 @@ export class Checker {
     const stepTimeouts = (factory.timeouts_minutes ?? {}) as Dict;
     const gateTimeouts = (factory.gate_timeouts_minutes ?? {}) as Dict;
 
-    const walk = (stages: Array<Dict>, parentId: string | null): void => {
-      for (const s of stages) {
-        const id = parentId ? `${parentId}.${s.id}` : String(s.id);
-        if (allIds.has(id)) {
-          this.err(factoryPath, `blueprint: duplicate stage id '${id}'`);
-        }
-        // A route to one of these names always ends the run, so a stage with the name could never be reached.
-        if (TERMINAL_OUTCOMES.has(id)) {
-          this.err(factoryPath, `blueprint: stage id '${id}' is reserved for a terminal outcome (done, escalated, rejected)`);
-        }
-        allIds.add(id);
-        if (Array.isArray(s.stages) && s.stages.length > 0) {
-          // A group's settings belong to its child Stages; a key set on the group would be dropped when the blueprint is flattened.
-          for (const key of Object.keys(s)) {
-            if (!["id", "label", "stages"].includes(key)) {
-              this.err(factoryPath, `blueprint stage '${id}' holds child stages, so it cannot set '${key}'; set '${key}' on its child stages`);
-            }
-          }
-          walk(s.stages, id);
-        } else {
-          leafIds.add(id);
-          leafStages.push({ id, leafId: String(s.id), raw: s });
-        }
+    for (const { id, leafId, group, raw } of stageNodes(factory.blueprint.stages)) {
+      if (allIds.has(id)) {
+        this.err(factoryPath, `blueprint: duplicate stage id '${id}'`);
       }
-    };
-
-    walk(factory.blueprint.stages, null);
+      // A route to one of these names always ends the run, so a stage with the name could never be reached.
+      if (isTerminalOutcome(id)) {
+        this.err(factoryPath, `blueprint: stage id '${id}' is reserved for a terminal outcome (done, escalated, rejected)`);
+      }
+      allIds.add(id);
+      if (group) {
+        // A group's settings belong to its child Stages; a key set on the group would be dropped when the blueprint is flattened.
+        for (const key of Object.keys(raw)) {
+          if (!["id", "label", "stages"].includes(key)) {
+            this.err(factoryPath, `blueprint stage '${id}' holds child stages, so it cannot set '${key}'; set '${key}' on its child stages`);
+          }
+        }
+      } else {
+        leafIds.add(id);
+        leafStages.push({ id, leafId, raw });
+      }
+    }
 
     if (factory.blueprint.entry && !leafIds.has(factory.blueprint.entry)) {
       this.err(factoryPath, `blueprint.entry '${factory.blueprint.entry}' does not match any declared leaf stage`);
@@ -413,7 +407,7 @@ export class Checker {
       if (Array.isArray(raw.routes)) {
         for (const r of raw.routes as Array<Dict>) {
           const target = String(r.to);
-          if (!leafIds.has(target) && !TERMINAL_OUTCOMES.has(target)) {
+          if (!leafIds.has(target) && !isTerminalOutcome(target)) {
             this.err(factoryPath, `blueprint stage '${id}' route target '${target}' does not match any declared stage or terminal outcome`);
           }
         }
