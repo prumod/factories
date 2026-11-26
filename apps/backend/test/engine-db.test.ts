@@ -230,7 +230,7 @@ async function cycle(eng: Engine, w: DbTestWorld): Promise<void> {
 async function runUntil(eng: Engine, w: DbTestWorld, db: PgDb, ref: string, state: string, max = 30): Promise<Run> {
   for (let i = 0; i < max; i++) {
     const run = await db.runForIssue(ref);
-    if (run?.state === state && !(state === "OPEN_PR" && !run.pr?.done)) return run;
+    if (run?.state === state) return run;
     await cycle(eng, w);
   }
   const run = await db.runForIssue(ref);
@@ -258,13 +258,13 @@ describe("the GRADE step", () => {
     return t;
   }
 
-  dbTest("a run with an unaided attachment goes through GRADE to OPEN_PR", async () => {
+  dbTest("a run with an unaided attachment goes through GRADE to OPEN_PR and DONE", async () => {
     const { db } = await freshDb();
     const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = await unaidedRun(db, w, { commit_sha: "1111", grades: [] });
-    const run = await runUntil(eng, w, db, t.ref, "OPEN_PR");
-    expect((await stateNames(db, run.id)).slice(-3)).toEqual(["verify", "GRADE", "OPEN_PR"]);
+    const run = await runUntil(eng, w, db, t.ref, "DONE");
+    expect((await stateNames(db, run.id)).slice(-4)).toEqual(["verify", "GRADE", "OPEN_PR", "DONE"]);
   });
 
   dbTest("a failed GRADE step retries only GRADE", async () => {
@@ -275,7 +275,7 @@ describe("the GRADE step", () => {
       throw new Error("no result file");
     };
     const t = await unaidedRun(db, w, fail, { commit_sha: "1111", grades: [] });
-    const run = await runUntil(eng, w, db, t.ref, "OPEN_PR");
+    const run = await runUntil(eng, w, db, t.ref, "DONE");
     expect(w.executed).toEqual(["triage#1", "plan#1", "implement#1", "verify#1", "GRADE#1", "GRADE#2", "OPEN_PR#1"]);
     expect((await stateNames(db, run.id)).filter((s) => s === "GRADE")).toHaveLength(1);
   });
@@ -385,18 +385,36 @@ describe("store", () => {
     expect(await db.states("run-a")).toHaveLength(2);
   });
 
-  dbTest("open_runs leaves out terminal runs and finished PRs, oldest arrival first", async () => {
+  dbTest("open_runs leaves out terminal runs including DONE, oldest arrival first", async () => {
     const { db } = await freshDb();
     const t1 = makeTicket({ created_at: "2026-01-02T00:00:00Z" });
     const t2 = makeTicket({ created_at: "2026-01-01T00:00:00Z" });
     const t3 = makeTicket();
     const t4 = makeTicket();
-    for (const [id, t] of [["a", t1], ["b", t2], ["c", t3], ["d", t4]] as const) await db.createRun(id, F, t, "v", "x");
+    const t5 = makeTicket();
+    for (const [id, t] of [["a", t1], ["b", t2], ["c", t3], ["d", t4], ["e", t5]] as const) await db.createRun(id, F, t, "v", "x");
     await db.transition("c", "ESCALATED", "x");
-    await db.transition("d", "OPEN_PR", "x", null, { pr: { done: true } });
-    expect((await db.openRuns(F)).map((r) => r.id)).toEqual(["b", "a"]);
-    await db.updateRun("d", { pr: { done: false } });
-    expect((await db.openRuns(F)).map((r) => r.id)).toEqual(["b", "a", "d"]);
+    await db.transition("d", "DONE", "PR ready");
+    await db.transition("e", "OPEN_PR", "x");
+    expect((await db.openRuns(F)).map((r) => r.id)).toEqual(["b", "a", "e"]);
+  });
+
+  dbTest("migrate idempotently converts legacy OPEN_PR runs with pr.done = true to DONE", async () => {
+    // state verification
+    const { db } = await freshDb();
+    const legacy = (await db.createRun("legacy-done", F, makeTicket(), "v", "x"))!;
+    const active = (await db.createRun("active-pr", F, makeTicket(), "v", "x"))!;
+    await db.transition(legacy.id, "OPEN_PR", "opened", null, { pr: { url: "https://example.test/pull/1", number: 1, done: true } });
+    await db.transition(active.id, "OPEN_PR", "opened", null, { pr: { url: "https://example.test/pull/2", number: 2, done: false } });
+
+    await db.migrate();
+    expect((await db.getRun(legacy.id))!.state).toBe("DONE");
+    expect((await db.getRun(active.id))!.state).toBe("OPEN_PR");
+    expect((await db.openRuns(F)).map((r) => r.id)).toEqual([active.id]);
+
+    // Running migrate a second time is a no-op.
+    await db.migrate();
+    expect((await db.getRun(legacy.id))!.state).toBe("DONE");
   });
 
   dbTest("a step records its Agent provider; a row from before the column reads as Claude", async () => {
@@ -477,15 +495,15 @@ describe("engine on Postgres", () => {
     expect((await db.getRun(run.id))!.state).toBe("AWAIT_PLAN_APPROVAL");
 
     w.say(t.ref, "/factory approve");
-    run = await runUntil(eng, w, db, t.ref, "OPEN_PR");
+    run = await runUntil(eng, w, db, t.ref, "DONE");
     expect(run.pr).toEqual({ ci: "success", done: true });
     expect(run.fix_attempts).toBe(1);
     expect(run.feedback).toMatchObject({ source: "verifier" });
     expect((run.verdict_history ?? []).map((v) => v.verdict)).toEqual(["fail", "pass"]);
     expect(await stateNames(db, run.id)).toEqual([
-      "RECEIVED", "triage", "NEEDS_INFO", "triage", "plan", "AWAIT_PLAN_APPROVAL", "implement", "verify", "implement", "verify", "OPEN_PR",
+      "RECEIVED", "triage", "NEEDS_INFO", "triage", "plan", "AWAIT_PLAN_APPROVAL", "implement", "verify", "implement", "verify", "OPEN_PR", "DONE",
     ]);
-    expect((await db.states(run.id)).map((s) => s.attempt)).toEqual([null, null, null, null, null, null, 1, null, 2, null, null]);
+    expect((await db.states(run.id)).map((s) => s.attempt)).toEqual([null, null, null, null, null, null, 1, null, 2, null, null, null]);
     expect(w.executed).toEqual(["triage#1", "triage#1", "plan#1", "implement#1", "verify#1", "implement#1", "verify#1", "OPEN_PR#1"]);
     expect(run.factory).toBe(F);
     // A finished run leaves the scheduler.
@@ -747,7 +765,7 @@ describe("Run Threads for runs that need a person", () => {
     w.plan("implement", { ok: true, head_sha: "1".repeat(40) });
     w.plan("verify", { verdict: "pass", commit_sha: "1".repeat(40), tamper_check: "pass", summary: "ok", checks: [] });
     w.plan("OPEN_PR", { ci: "success" });
-    await runUntil(eng, w, db, t.ref, "OPEN_PR");
+    await runUntil(eng, w, db, t.ref, "DONE");
     expect(await db.runThreads(F)).toEqual([]);
   });
 
@@ -1632,6 +1650,126 @@ describe("Stop and Continue lifecycle controls", () => {
     expect(w.commentCalls.length).toBe(commentsBefore);
   });
 
+  dbTest.each(["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"] as const)(
+    "escalating from fixed wait %s sets resume_state to null and continueRun refuses it",
+    async (waitState) => {
+      // state verification
+      const { db } = await freshDb();
+      const w = new DbTestWorld();
+      const eng = new Engine(w.ctx(db));
+      const t = w.open(makeTicket());
+      const created = (await db.createRun(`run-esc-${waitState}`, F, t, "v", "issue-assigned"))!;
+      await db.transition(created.id, waitState, "waiting", null, { waiting_since: new Date() });
+      const waiting = (await db.getRun(created.id))!;
+
+      await eng.escalate(waiting, `${waitState} timed out`);
+
+      const escalated = (await db.getRun(created.id))!;
+      expect(escalated.state).toBe("ESCALATED");
+      expect(escalated.resume_state).toBeNull();
+      await expect(eng.continueRun(escalated.id, escalated.state_seq)).rejects.toMatchObject({
+        kind: "wrong_state",
+        message: expect.stringContaining("no resume state"),
+      });
+    },
+  );
+
+  dbTest("escalating from a blueprint gate keeps resume_state so continueRun returns to the gate with waiting_since set", async () => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const created = (await db.createRun("run-esc-gate", F, t, "v", "issue-assigned"))!;
+    await db.transition(created.id, "gate:approve-plan", "waiting at gate", null, { waiting_since: new Date(Date.now() - 60_000) });
+    const atGate = (await db.getRun(created.id))!;
+
+    await eng.escalate(atGate, "gate approve-plan timed out");
+
+    const escalated = (await db.getRun(created.id))!;
+    expect(escalated.state).toBe("ESCALATED");
+    expect(escalated.resume_state).toBe("gate:approve-plan");
+
+    const before = Date.now();
+    const { run: resumed } = await eng.continueRun(escalated.id, escalated.state_seq);
+    expect(resumed.state).toBe("gate:approve-plan");
+    expect(resumed.resume_state).toBeNull();
+    expect(resumed.waiting_since).not.toBeNull();
+    expect(resumed.waiting_since!.getTime()).toBeGreaterThanOrEqual(before);
+  });
+
+  dbTest("continueRun refuses STOPPED when resume_state is null", async () => {
+    // result verification
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const created = (await db.createRun("run-stop-null-resume", F, t, "v", "issue-assigned"))!;
+    await db.transition(created.id, "STOPPED", "seeded without target", null, { resume_state: null });
+    const stopped = (await db.getRun(created.id))!;
+
+    await expect(eng.continueRun(stopped.id, stopped.state_seq)).rejects.toMatchObject({
+      kind: "wrong_state",
+      message: expect.stringContaining("no resume state"),
+    });
+  });
+
+  dbTest.each(["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"] as const)(
+    "continueRun into fixed wait %s refreshes waiting_since",
+    async (waitState) => {
+      // state verification
+      const { db } = await freshDb();
+      const w = new DbTestWorld();
+      const eng = new Engine(w.ctx(db));
+      const t = w.open(makeTicket());
+      const created = (await db.createRun(`run-wait-start-${waitState}`, F, t, "v", "issue-assigned"))!;
+      const earlier = new Date(Date.now() - 60_000);
+      await db.transition(created.id, waitState, "waiting", null, { waiting_since: earlier });
+      const { run: stopped } = await eng.stopRun(created.id);
+      const before = Date.now();
+      const { run: resumed } = await eng.continueRun(stopped.id, stopped.state_seq);
+      expect(resumed.state).toBe(waitState);
+      expect(resumed.waiting_since).not.toBeNull();
+      expect(resumed.waiting_since!.getTime()).toBeGreaterThanOrEqual(before);
+    },
+  );
+
+  dbTest("finishing OPEN_PR enters DONE via transition, preserves stake grades, and allows reassignment to start a new run", async () => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const created = (await db.createRun("run-done-reassign", F, t, "v", "issue-assigned"))!;
+    await db.transition(created.id, "GRADE", "verified");
+    await db.q("INSERT INTO stake_attachments (run_id, stake, kind, rule, stake_check, grade, violation_count, reason, attached_at) VALUES ($1, 'no-any', 'unaided', 'R', '\"C\"', 'good', 0, 'clean', now())", created.id);
+    await db.transition(created.id, "OPEN_PR", "graded");
+    const atPr = (await db.getRun(created.id))!;
+    const step = (await db.createStep(atPr, null, null, 1, "claude"))!;
+    await db.claimStep(step.id);
+    await db.completeStep(step.id, { status: "succeeded", outcome: { ci: "success" }, finished_at: new Date() });
+
+    await eng.advance(atPr);
+
+    const finished = (await db.getRun(created.id))!;
+    expect(finished.state).toBe("DONE");
+    expect(finished.state_seq).toBe(atPr.state_seq + 1);
+    expect((await stateNames(db, created.id)).at(-1)).toBe("DONE");
+    expect(await db.openRuns(F)).toEqual([]);
+    expect((await db.attachmentsForRun(created.id))[0]!.grade).toBe("good");
+
+    // Without reassignment after DONE, intake starts no new run.
+    await eng.intake();
+    expect((await db.listRuns()).filter((r) => r.issue_ref === t.ref)).toHaveLength(1);
+
+    // Reassignment after DONE starts a new run for the same issue.
+    w.tickets.set(t.ref, { ...t, assigned_at: new Date(finished.state_entered_at.getTime() + 1000).toISOString() });
+    await eng.intake();
+    const runs = (await db.listRuns()).filter((r) => r.issue_ref === t.ref);
+    expect(runs).toHaveLength(2);
+    expect((await db.runForIssue(t.ref))!.state).toBe("RECEIVED");
+  });
+
   dbTest("stopRun and continueRun reject disallowed states, missing runs, and stale or concurrent state_seq conflicts", async () => {
     const { db } = await freshDb();
     const w = new DbTestWorld();
@@ -1641,12 +1779,12 @@ describe("Stop and Continue lifecycle controls", () => {
     await expect(eng.stopRun("no-such-run")).rejects.toMatchObject({ kind: "not_found" });
     await expect(eng.continueRun("no-such-run")).rejects.toMatchObject({ kind: "not_found" });
 
-    // Disallowed states for stopRun: STOPPED, ESCALATED, REJECTED, DONE (OPEN_PR with pr.done = true)
+    // Disallowed states for stopRun: STOPPED, ESCALATED, REJECTED, DONE
     for (const [label, state, pr] of [
       ["STOPPED", "STOPPED", {}],
       ["ESCALATED", "ESCALATED", {}],
       ["REJECTED", "REJECTED", {}],
-      ["DONE", "OPEN_PR", { done: true, url: "https://example.test/pull/1", number: 1 }],
+      ["DONE", "DONE", { url: "https://example.test/pull/1", number: 1 }],
     ] as const) {
       const t = w.open(makeTicket());
       const r = (await db.createRun(`run-disallow-stop-${label}`, F, t, "v", "issue-assigned"))!;
@@ -1749,7 +1887,7 @@ describe("Cancel and Restart lifecycle controls", () => {
     for (const [label, state, pr] of [
       ["CANCELLED", "CANCELLED", {}],
       ["REJECTED", "REJECTED", {}],
-      ["DONE", "OPEN_PR", { done: true, url: "https://example.test/pull/1", number: 1 }],
+      ["DONE", "DONE", { url: "https://example.test/pull/1", number: 1 }],
     ] as const) {
       const t = w.open(makeTicket());
       const r = (await db.createRun(`run-disallow-cancel-${label}`, F, t, "v", "issue-assigned"))!;
@@ -1802,7 +1940,7 @@ describe("Cancel and Restart lifecycle controls", () => {
   dbTest.each([
     ["CANCELLED", "CANCELLED", {}],
     ["REJECTED", "REJECTED", {}],
-    ["DONE", "OPEN_PR", { done: true, url: "https://example.test/pull/99", number: 99 }],
+    ["DONE", "DONE", { url: "https://example.test/pull/99", number: 99 }],
   ] as const)("restartRun on a terminal %s run leaves it unchanged and creates a new triage run from stored ticket with zero Code host mutations", async (label, state, pr) => {
     // state verification
     const { db } = await freshDb();
@@ -1870,7 +2008,7 @@ describe("Cancel and Restart lifecycle controls", () => {
 
   dbTest.each([
     ["CANCELLED", "CANCELLED", {}],
-    ["DONE", "OPEN_PR", { done: true, url: "https://example.test/pull/7", number: 7 }],
+    ["DONE", "DONE", { url: "https://example.test/pull/7", number: 7 }],
   ] as const)("restartRun on a terminal %s run, twice from the same state_seq: the second is refused and inserts no run", async (label, state, pr) => {
     // result verification
     const { db } = await freshDb();
@@ -2104,11 +2242,12 @@ describe("Rewind and Rerun step controls", () => {
     await db.transition(done.id, "triage", "triage accepted");
     await db.transition(done.id, "plan", "triage accepted");
     await db.transition(done.id, "implement", "plan approved");
-    await db.transition(done.id, "OPEN_PR", "pull request opened", null, { pr: { done: true, url: "https://example.test/pull/8", number: 8 } });
+    await db.transition(done.id, "OPEN_PR", "pull request opened", null, { pr: { url: "https://example.test/pull/8", number: 8 } });
+    await db.transition(done.id, "DONE", "PR ready");
     await expect(eng[action](done.id, "implement")).rejects.toMatchObject({ kind: "wrong_state" });
 
     expect((await db.getRun(rejected.id))!.state).toBe("REJECTED");
-    expect((await db.getRun(done.id))!.state).toBe("OPEN_PR");
+    expect((await db.getRun(done.id))!.state).toBe("DONE");
     expect(w.deletedSandboxes).toEqual([]);
   });
 

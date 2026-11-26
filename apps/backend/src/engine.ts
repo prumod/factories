@@ -14,6 +14,21 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RunThreadPrompt } from "@factory/api";
+import {
+  ATTENTION_STATES,
+  CORE_PHASES,
+  describeRunState,
+  FIXED_WAIT_STATES,
+  isAttentionState,
+  isFixedWait,
+  isResumableState,
+  isTerminalState,
+  isWaitState,
+  looksLikeStepState,
+  QUEUED_STATE,
+  RESUMABLE_STATES,
+  TERMINAL_STATES,
+} from "@factory/api/chat";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { ValidateFunction } from "ajv/dist/2020.js";
 
@@ -41,14 +56,10 @@ const log = getLogger("factory.engine");
 
 type Dict = Record<string, any>;
 
-/** The core's phases after the blueprint: a step each, and none of them a stage a route can name. */
-export const CORE_PHASES: ReadonlyArray<string> = [GRADE_STATE, "OPEN_PR"];
-export const WAIT_STATES: ReadonlyArray<string> = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
-export const TERMINAL: ReadonlyArray<string> = ["REJECTED", "ESCALATED", "CANCELLED"];
-/** States a run can be resumed from via Continue. */
-export const RESUMABLE_STATES: ReadonlyArray<string> = ["STOPPED", "ESCALATED"];
-/** The states a run needs a person in: each has a Run Thread (run-threads.ts) from the moment the run enters it. */
-export const ATTENTION_STATES: ReadonlyArray<string> = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL", "ESCALATED"];
+/** Re-exported from the shared run-state descriptor (@factory/api/chat). */
+export { ATTENTION_STATES, CORE_PHASES, looksLikeStepState, RESUMABLE_STATES };
+export const WAIT_STATES: ReadonlyArray<string> = FIXED_WAIT_STATES;
+export const TERMINAL: ReadonlyArray<string> = TERMINAL_STATES;
 
 /** Whether a step runs in this state: a leaf stage of the blueprint, or a core phase. */
 export function isStepState(cfg: Pick<Config, "blueprint">, state: string): boolean {
@@ -60,35 +71,41 @@ export function isAgentState(cfg: Pick<Config, "blueprint">, state: string): boo
   return state !== "OPEN_PR" && isStepState(cfg, state);
 }
 
-/** States a run can be stopped from via Stop (OPEN_PR also requires pr.done !== true). */
+/** States a run can be stopped from via Stop: queued, active steps, or waits. */
 export function isStoppable(cfg: Pick<Config, "blueprint">, state: string): boolean {
-  return state === "RECEIVED" || isStepState(cfg, state) || WAIT_STATES.includes(state) || gateOfWait(state) !== null;
+  return state === QUEUED_STATE || isStepState(cfg, state) || isWaitState(state);
 }
 
-/** States a run can be rewound or rerun from (OPEN_PR also requires pr.done !== true): every state Stop or Continue acts on. */
+/** States a run can be rewound or rerun from: every state Stop or Continue acts on. */
 export function isRewindable(cfg: Pick<Config, "blueprint">, state: string): boolean {
-  return isStoppable(cfg, state) || RESUMABLE_STATES.includes(state);
+  return isStoppable(cfg, state) || isResumableState(state);
+}
+
+/**
+ * Seconds a run may stay in `state` before escalating, or null when the state has no timeout.
+ * Queued, resumable, and permanent terminal states never time out; blueprint gates use
+ * gate_timeouts_minutes (unlimited when unlisted); active steps and fixed waits use timeouts_minutes.
+ */
+export function stateTimeoutS(cfg: Pick<Config, "timeoutS" | "gateTimeoutS">, state: string): number | null {
+  const desc = describeRunState(state);
+  if (desc.lifecycle === "Queued" || desc.lifecycle === "Resumable" || desc.lifecycle === "PermanentTerminal") return null;
+  const gate = gateOfWait(state);
+  if (gate !== null) return cfg.gateTimeoutS(gate);
+  return cfg.timeoutS(state);
 }
 
 /**
  * Where a run is in its life: not started (queued), being worked on (active), waiting on a human,
- * or over (done: REJECTED, ESCALATED, or OPEN_PR with its PR finished).
+ * or over (done: DONE, REJECTED, ESCALATED, CANCELLED).
  */
 export type RunPhase = "queued" | "active" | "waiting" | "done";
 
-const STAGE_ID = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
-
-/** Whether a state could be a blueprint stage or a core phase: for a reader that has no definition to ask (the stage IDs are lowercase; every other state is fixed and uppercase). */
-export function looksLikeStepState(state: string): boolean {
-  return STAGE_ID.test(state) || CORE_PHASES.includes(state);
-}
-
-export function runPhase(run: { state: string; pr: { done?: boolean } | null }): RunPhase {
-  if (TERMINAL.includes(run.state) || (run.state === "OPEN_PR" && run.pr?.done)) return "done";
-  if (WAIT_STATES.includes(run.state) || run.state === "STOPPED" || gateOfWait(run.state) !== null) return "waiting";
-  if (run.state === "RECEIVED") return "queued";
-  // A stage ID (lowercase, never a fixed state) or a core phase is work; a state this engine does not know waits for a person.
-  return looksLikeStepState(run.state) ? "active" : "waiting";
+export function runPhase(run: { state: string }): RunPhase {
+  const desc = describeRunState(run.state);
+  if (desc.terminal) return "done";
+  if (desc.lifecycle === "Queued") return "queued";
+  if (desc.lifecycle === "Active") return "active";
+  return "waiting";
 }
 export const TICK_INTERVAL_MS = 5000;
 /**
@@ -348,7 +365,7 @@ export class Engine<C extends Ctx = Ctx> {
     const openRefs = new Set(matches.map(([, t]) => t.ref));
     for (const [automation, t] of matches) {
       const last = await this.db.runForIssue(t.ref, this.ctx.cfg.name);
-      if (last && !(TERMINAL.includes(last.state) && reassignedAfter(t, last))) continue;
+      if (last && !(isTerminalState(last.state) && reassignedAfter(t, last))) continue;
       await this.startRun(t, automation, last?.id ?? null);
     }
     for (const run of await this.db.openRuns(this.ctx.cfg.name)) {
@@ -361,7 +378,7 @@ export class Engine<C extends Ctx = Ctx> {
             continue;
           }
         }
-        if (WAIT_STATES.includes(run.state) || gateOfWait(run.state) !== null) await this.checkWaiting(run);
+        if (isWaitState(run.state)) await this.checkWaiting(run);
       } catch (error) {
         if (!(error instanceof RunChangedError)) throw error;
         log.info(error.message); // an operator action moved the run meanwhile; the next tick reads it again
@@ -567,7 +584,7 @@ export class Engine<C extends Ctx = Ctx> {
   /** What a committed move leaves behind: its log line, and a Run Thread when the state needs a person. */
   private async announce(run: Run, state: string, reason: string | null): Promise<void> {
     log.info(`run ${run.id}: ${run.state} -> ${state} (${reason})`);
-    if (ATTENTION_STATES.includes(state) || gateOfWait(state) !== null) await this.openThread(run.id);
+    if (isAttentionState(state)) await this.openThread(run.id);
   }
 
   /**
@@ -636,20 +653,16 @@ export class Engine<C extends Ctx = Ctx> {
     // A pending Revert holds the run until tick's recovery pushes its branch and makes its move.
     if (run.revert_pending) return;
     const state = run.state;
-    if (state === "STOPPED") return;
-    const gate = gateOfWait(state);
-    if (gate !== null) {
-      // A person decides at a gate: no step runs, and the run only times out when the gate has a limit of its own.
-      const limit = this.ctx.cfg.gateTimeoutS(gate);
-      if (limit !== null && (await this.runningAgeS(run, limit)) > limit) await this.escalate(run, `gate ${gate} timed out after ${Math.floor(limit / 60)} minutes`);
+    const desc = describeRunState(state);
+    if (desc.lifecycle === "Resumable" || desc.lifecycle === "PermanentTerminal") return;
+    const limit = stateTimeoutS(this.ctx.cfg, state);
+    if (limit !== null && (await this.runningAgeS(run, limit)) > limit) {
+      const gate = gateOfWait(state);
+      const label = gate !== null ? `gate ${gate}` : state;
+      await this.escalate(run, `${label} timed out after ${Math.floor(limit / 60)} minutes`);
       return;
     }
-    const limit = this.ctx.cfg.timeoutS(state);
-    if (state !== "RECEIVED" && (await this.runningAgeS(run, limit)) > limit) {
-      await this.escalate(run, `${state} timed out after ${Math.floor(limit / 60)} minutes`);
-      return;
-    }
-    if (state === "RECEIVED") {
+    if (desc.lifecycle === "Queued") {
       if ((await this.activeRuns()) < this.ctx.cfg.limit("max_concurrent_runs")) {
         let entry: string;
         try {
@@ -744,7 +757,7 @@ export class Engine<C extends Ctx = Ctx> {
         await this.fixOrEscalate(run, { source: "ci", checks: out.ci_detail }, "CI failed on the PR");
       } else {
         const pr: Dict = { ...(run.pr || {}), ci: out.ci, done: true };
-        await this.db.updateRun(run.id, { pr });
+        await this.move(run, "DONE", `PR ready (CI ${py(out.ci)})`, null, { pr });
         log.info(`run ${run.id} finished: PR ${py(pr.url)}, CI ${py(out.ci)}`);
       }
     } else {
@@ -1016,7 +1029,9 @@ export class Engine<C extends Ctx = Ctx> {
   async escalate(run: Run, reason: string): Promise<void> {
     await this.comment(run, `${run.id}:escalated`, this.ctx.cfg.emit("escalated", run, { reason }));
     await this.killCurrentSandbox(run);
-    await this.move(run, "ESCALATED", cut(reason, 1000), null, { resume_state: run.state }, this.notice(run, "ESCALATED", reason));
+    // Escalating from a fixed wait clears resume_state so Continue cannot re-enter a wait with no request record; gates keep their target.
+    const resume_state = isFixedWait(run.state) ? null : run.state;
+    await this.move(run, "ESCALATED", cut(reason, 1000), null, { resume_state }, this.notice(run, "ESCALATED", reason));
   }
 
   /** End the run. With `explain`, post the reason on the issue; the issue stays open for the maintainer. */
