@@ -5,7 +5,7 @@
  * through the server proxy). Specs: OpenSandbox specs/sandbox-lifecycle.yml and
  * specs/execd-api.yaml, release-1.2.0.
  */
-import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo } from "./ctx.js";
+import type { CommandResult, CreateSandbox, RestoreSandbox, RunOptions, SandboxClient, SandboxInfo } from "./ctx.js";
 import { getLogger } from "./log.js";
 
 const log = getLogger("factory.sandbox");
@@ -29,14 +29,28 @@ function head(s: string, n: number): string {
 
 /** The request body of POST /sandboxes: image, sandbox user dirs, limits, env and the egress allowlist. */
 export function sandboxSpec(opts: CreateSandbox, toolsVolume: string | null = null): Record<string, unknown> {
+  // A create names the image, or the snapshot to restore when the caller sets restoreFrom.
+  const source = opts.restoreFrom ? { snapshotId: opts.restoreFrom } : { image: { uri: opts.image } };
+  return { ...source, ...startSpec(opts, toolsVolume) };
+}
+
+/**
+ * The request body of POST /sandboxes that restores a snapshot. It names no image: the snapshot holds the filesystem
+ * and the image it was taken from. The other fields are the create spec's, so a restored sandbox has the same volume,
+ * egress allowlist and create-time environment.
+ */
+export function restoreSpec(opts: RestoreSandbox, toolsVolume: string | null, snapshotId: string): Record<string, unknown> {
+  return { snapshotId, ...startSpec(opts, toolsVolume) };
+}
+
+/** The body fields a create and a restore share. */
+function startSpec(opts: RestoreSandbox, toolsVolume: string | null): Record<string, unknown> {
   const uid = Math.trunc(opts.uid);
   const gid = Math.trunc(opts.gid);
   // The container's own user (root in most images) only prepares the directories
   // the non-root sandbox user writes; every command then runs as uid:gid.
   const prepare = `mkdir -p /workspace ${opts.home} && chown ${uid}:${gid} /workspace ${opts.home} || true; exec tail -f /dev/null`;
-  const source = opts.restoreFrom ? { snapshotId: opts.restoreFrom } : { image: { uri: opts.image } };
   const body: Record<string, unknown> = {
-    ...source,
     entrypoint: ["sh", "-c", prepare],
     timeout: Math.max(60, Math.trunc(opts.timeoutS)),
     resourceLimits: { cpu: opts.cpu, memory: opts.memory },
@@ -121,10 +135,18 @@ export class OpenSandbox implements SandboxClient {
   // ---- lifecycle ----
 
   async create(opts: CreateSandbox): Promise<string> {
-    // The server answers only once the image is pulled, which on a cold host takes minutes.
-    const r = await this.#api("POST", "/sandboxes", { json: sandboxSpec(opts, this.toolsVolume), timeoutMs: this.#readyTimeoutS * 1000 });
+    return this.#start(sandboxSpec(opts, this.toolsVolume), "create sandbox");
+  }
+
+  async restore(snapshotId: string, opts: RestoreSandbox): Promise<string> {
+    return this.#start(restoreSpec(opts, this.toolsVolume, snapshotId), "restore sandbox");
+  }
+
+  /** POST /sandboxes, then waits for Running. The server answers only once the image is pulled, which on a cold host takes minutes. */
+  async #start(body: Record<string, unknown>, what: string): Promise<string> {
+    const r = await this.#api("POST", "/sandboxes", { json: body, timeoutMs: this.#readyTimeoutS * 1000 });
     if (![200, 201, 202].includes(r.status)) {
-      throw new SandboxError(`create sandbox: HTTP ${r.status}: ${head(await r.text(), 500)}`);
+      throw new SandboxError(`${what}: HTTP ${r.status}: ${head(await r.text(), 500)}`);
     }
     const sid: string = (await r.json()).id;
     await this.waitRunning(sid);
@@ -179,36 +201,40 @@ export class OpenSandbox implements SandboxClient {
     }
   }
 
+  // ---- snapshots: a wait releases its sandbox and restores it later (docs/adr/0002-waits-snapshot-the-sandbox.md) ----
+
   async snapshot(sid: string): Promise<string> {
-    const r = await this.#api("POST", `/sandboxes/${sid}/snapshots`, { timeoutMs: this.#readyTimeoutS * 1000 });
+    const r = await this.#api("POST", `/sandboxes/${sid}/snapshots`, { json: {}, timeoutMs: this.#readyTimeoutS * 1000 });
     if (![200, 201, 202].includes(r.status)) {
       throw new SandboxError(`snapshot sandbox ${sid}: HTTP ${r.status}: ${head(await r.text(), 500)}`);
     }
-    const snapshotId: string = (await r.json()).id;
-    await this.waitSnapshotReady(snapshotId);
-    return snapshotId;
+    const id: string = (await r.json()).id;
+    await this.#waitSnapshotReady(id);
+    return id;
   }
 
-  async waitSnapshotReady(snapshotId: string, timeoutS = this.#readyTimeoutS): Promise<void> {
-    const deadline = Date.now() + timeoutS * 1000;
+  /** Polls the snapshot until it is Ready. A Failed or Deleting snapshot, or one not Ready in time, is an error. */
+  async #waitSnapshotReady(id: string): Promise<void> {
+    const deadline = Date.now() + this.#readyTimeoutS * 1000;
     let state = "?";
     while (Date.now() < deadline) {
-      const r = await this.#api("GET", `/snapshots/${snapshotId}`);
+      const r = await this.#api("GET", `/snapshots/${id}`);
       if (r.status === 200) {
         const status = (await r.json()).status ?? {};
         state = status.state ?? "?";
         if (state === "Ready") return;
-        if (["Failed", "Error", "Deleted"].includes(state)) {
-          throw new SandboxError(`snapshot ${snapshotId} ${state}: ${status.reason ?? "None"} ${status.message ?? "None"}`);
+        if (state === "Failed" || state === "Deleting") {
+          throw new SandboxError(`snapshot ${id} ${state}: ${status.reason ?? "None"} ${status.message ?? "None"}`);
         }
       } else {
         await r.body?.cancel();
       }
       await this.#sleep(2000);
     }
-    throw new SandboxError(`snapshot ${snapshotId} not ready after ${timeoutS}s (state ${state})`);
+    throw new SandboxError(`snapshot ${id} not ready after ${this.#readyTimeoutS}s (state ${state})`);
   }
 
+  /** Deletes a snapshot no longer needed. A snapshot already gone is fine; other failures are logged, as delete() logs them. */
   async deleteSnapshot(snapshotId: string): Promise<void> {
     try {
       const r = await this.#api("DELETE", `/snapshots/${snapshotId}`);

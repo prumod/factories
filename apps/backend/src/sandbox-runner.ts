@@ -17,7 +17,7 @@ import { assignmentFor, RECORD_ROLE } from "./blueprint.js";
 import type { StageAssignment } from "./blueprint.js";
 import { DATA_DIR } from "./config.js";
 import type { SandboxSpec, Worker } from "./config.js";
-import type { Clock, CommandResult, ProviderCredentials, RunOptions, SandboxClient, StepCtx } from "./ctx.js";
+import type { Clock, CommandResult, ProviderCredentials, RestoreSandbox, RunOptions, SandboxClient, StepCtx } from "./ctx.js";
 import type { Run, Step } from "./db.js";
 import type { Workspace } from "./gitops.js";
 import { SANDBOX_HOME } from "./opensandbox.js";
@@ -283,9 +283,8 @@ export class AgentSandbox {
     const [uid, gid] = ctx.cfg.sandboxUser;
 
     await ensureCurrent(ctx, step);
-    const sid = await ctx.sandboxes.create({
-      image: spec.image,
-      ...(opts.restoreFrom !== undefined ? { restoreFrom: opts.restoreFrom } : {}),
+    // Everything but the start: the create-time env is empty, so the agent's token travels only on the command.
+    const start: RestoreSandbox = {
       env: {},
       uid,
       gid,
@@ -300,7 +299,11 @@ export class AgentSandbox {
       cpu: spec.cpu,
       memory: spec.memory,
       timeoutS: ctx.cfg.timeoutS(step.state) + 600,
-    });
+    };
+    const sid =
+      opts.restoreFrom !== undefined
+        ? await ctx.sandboxes.restore(opts.restoreFrom, start)
+        : await ctx.sandboxes.create({ ...start, image: spec.image });
     const live = new LiveSandbox(sid, ctx.sandboxes, opts.restoreFrom !== undefined);
     try {
       const updated = await ctx.db.updateStep(step.id, { sandbox_id: live.sid });
@@ -335,6 +338,34 @@ export class AgentSandbox {
 
   snapshotAndRelease(): Promise<string> {
     return this.live.snapshotAndRelease();
+  }
+
+  /**
+   * Restore a paused step's sandbox from its snapshot, run fn with it, and release the sandbox afterwards. When fn returns, the
+   * step has finished, so the snapshot goes too and the run's wait record clears. A step that throws keeps the snapshot:
+   * a retry restores from it.
+   */
+  static async resume<T>(ctx: StepCtx, run: Run, step: Step, snapshotId: string, fn: (sb: AgentSandbox) => Promise<T>): Promise<T> {
+    const out = await AgentSandbox.use(ctx, run, step, fn, { restoreFrom: snapshotId });
+    await ctx.sandboxes.deleteSnapshot(snapshotId);
+    await ctx.db.updateRun(run.id, { wait_snapshot_id: null });
+    return out;
+  }
+
+  /**
+   * Pause the step for a wait: snapshot its sandbox, keep the snapshot's id on the run (the wait record), and release the
+   * sandbox. The Worker's process has already ended, since the step's agent command returns before this runs.
+   */
+  async pause(): Promise<string> {
+    const snapshot = await this.snapshotAndRelease();
+    try {
+      await ensureCurrent(this.ctx, this.step);
+      await this.ctx.db.updateRun(this.run.id, { wait_snapshot_id: snapshot });
+    } catch (error) {
+      await this.ctx.sandboxes.deleteSnapshot(snapshot);
+      throw error;
+    }
+    return snapshot;
   }
 
   sh(command: string, envs: Record<string, string> | null = null, timeoutS = 600): Promise<CommandResult> {

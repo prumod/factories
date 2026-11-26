@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS runs (
   stakes_scheduled_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  revert_pending JSONB
+  revert_pending JSONB,
+  wait_snapshot_id TEXT
 );
 CREATE TABLE IF NOT EXISTS run_states (
   id BIGSERIAL PRIMARY KEY,
@@ -129,6 +130,8 @@ ALTER TABLE runs ADD COLUMN IF NOT EXISTS base_sha TEXT;
 ALTER TABLE run_states ADD COLUMN IF NOT EXISTS baseline_sha TEXT;
 -- A Revert in flight: the branch reset is claimed and pinned to a sha. The run's move waits for the push (finishRevert).
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS revert_pending JSONB;
+-- The snapshot of the sandbox a wait paused (the run's wait record): restored when the wait's answer arrives, deleted when the resumed Stage finishes or the run ends.
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS wait_snapshot_id TEXT;
 -- One row per (factory, stake): where the stake stands in its schedule. A stake whose file is gone keeps its row.
 CREATE TABLE IF NOT EXISTS stake_schedules (
   factory TEXT NOT NULL,
@@ -271,6 +274,8 @@ export interface Run {
   resume_state: string | null;
   /** A Revert claimed but not yet pushed or finished. Set while the branch reset is pending; cleared by finishRevert or releaseRevert. */
   revert_pending?: RevertPending | null;
+  /** The snapshot of the sandbox the run's wait paused; null when no wait holds one. */
+  wait_snapshot_id?: string | null;
   created_at: Date;
   updated_at: Date;
 }

@@ -75,6 +75,9 @@ export interface CreateSandbox {
   home: string;
 }
 
+/** opensandbox.OpenSandbox.restore keyword arguments: the create arguments without the image, which the snapshot holds. */
+export type RestoreSandbox = Omit<CreateSandbox, "image">;
+
 export interface RunOptions {
   uid: number;
   gid: number;
@@ -92,14 +95,15 @@ export interface CommandResult {
 /** The whole OpenSandbox client (opensandbox.OpenSandbox). */
 export interface SandboxClient extends Sandboxes {
   create(opts: CreateSandbox): Promise<string>;
+  /** Snapshots a running sandbox; resolves with the snapshot id once it is Ready. */
+  snapshot(sid: string): Promise<string>;
+  /** Creates a sandbox from a snapshot, with no image; resolves with the new sandbox id once it runs. */
+  restore(snapshotId: string, opts: RestoreSandbox): Promise<string>;
+  deleteSnapshot(snapshotId: string): Promise<void>;
   run(id: string, command: string, opts: RunOptions): Promise<CommandResult>;
   upload(id: string, path: string, data: Uint8Array, mode?: number): Promise<void>;
   /** The file's bytes; null when it does not exist. */
   download(id: string, path: string): Promise<Buffer | null>;
-  /** Snapshot a running sandbox and return its snapshot id once Ready. */
-  snapshot(id: string): Promise<string>;
-  /** Delete a stored snapshot (idempotent; a missing snapshot is a no-op). */
-  deleteSnapshot(snapshotId: string): Promise<void>;
 }
 
 /** Text and byte redaction (redact.Redactor). */
