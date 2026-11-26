@@ -105,8 +105,8 @@ function renderGateView(
         actions: (
           <div className="flex flex-wrap items-center justify-end gap-2">
             {/* A choice is the answer as the Worker wrote it: one click sends it, whatever the box holds. */}
-            {prompt.choices.map((choice) => (
-              <Button key={choice} data-variant="ghost" disabled={busy} onClick={() => onSubmit("answer", choice)} className="h-8">
+            {prompt.choices.map((choice, i) => (
+              <Button key={`${i}:${choice}`} data-variant="ghost" disabled={busy} onClick={() => onSubmit("answer", choice)} className="h-8">
                 {choice}
               </Button>
             ))}
