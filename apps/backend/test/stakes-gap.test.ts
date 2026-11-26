@@ -228,7 +228,7 @@ describe.each(STORES)("stakes: the gap (%s)", (_store, storeTest, start) => {
     await grade(s, "ci-run");
 
     // First OPEN_PR hits CI failure: schedule must stay untouched.
-    s.w.gh.workflowRuns = async () => [{ name: "ci", status: "completed", conclusion: "failure", html_url: "https://ci.example.test/fail" }];
+    s.w.gh.workflowRuns = async () => [{ id: 9, name: "ci", status: "completed", conclusion: "failure", html_url: "https://ci.example.test/fail" }];
     await openPr(s, "ci-run");
 
     // Fix attempt drops old grades, re-grades as Hard (2d, not Easy's 4d), then CI passes.

@@ -25,6 +25,8 @@ export interface RequestOptions {
 export interface GitHubApi {
   paged(path: string, params?: Params, limit?: number): Promise<Array<any>>;
   json(method: string, path: string, opts?: RequestOptions & { ok?: ReadonlyArray<number> }): Promise<any>;
+  /** The body of a GET that answers plain text, such as a job's log. */
+  text(path: string, params?: Params): Promise<string>;
 }
 
 export interface GitHubResponse {
@@ -106,6 +108,12 @@ export class GitHub implements GitHubApi {
       throw new GitHubError(`${method} ${path}: HTTP ${r.status}: ${head(r.text, 300)}`, r.status);
     }
     return r.text.length > 0 ? JSON.parse(r.text) : null;
+  }
+
+  async text(path: string, params?: Params): Promise<string> {
+    const r = await this.request("GET", path, { params });
+    if (r.status !== 200) throw new GitHubError(`GET ${path}: HTTP ${r.status}: ${head(r.text, 300)}`, r.status);
+    return r.text;
   }
 
   async paged(path: string, params?: Params, limit = 1000): Promise<Array<any>> {

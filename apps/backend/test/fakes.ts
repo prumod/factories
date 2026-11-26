@@ -96,6 +96,10 @@ export class FakeGitHub implements GitHubApi {
   calls: Array<string> = [];
   /** Actions workflow runs per head sha; a function may hang (a process that dies mid-wait). */
   workflowRuns: (sha: string) => Promise<Array<Dict>> = async () => [{ name: "ci", status: "completed", conclusion: "success", html_url: "https://ci.example.test/1" }];
+  /** The jobs of one workflow run, by run id. */
+  workflowJobs: (runId: number) => Promise<Array<Dict>> = async () => [];
+  /** The plain-text log of one job, by job id. */
+  jobLog: (jobId: number) => Promise<string> = async () => "";
   private nextId = 100;
   /** Definitions repos the App is installed on, by `owner/name`. Any other repo answers 404, as GitHub does for an uninstalled App. */
   private repos = new Map<string, FakeDefinitionsRepo>();
@@ -211,6 +215,13 @@ export class FakeGitHub implements GitHubApi {
     return this.json("GET", path, { params });
   }
 
+  async text(path: string): Promise<string> {
+    this.calls.push(`GET ${path}`);
+    const m = /\/actions\/jobs\/(\d+)\/logs$/.exec(path);
+    if (m) return this.jobLog(Number(m[1]));
+    throw new Error(`FakeGitHub: no text route for ${path}`);
+  }
+
   async json(method: string, path: string, opts: { params?: Params; json?: any } = {}): Promise<any> {
     this.calls.push(`${method} ${path}`);
     const defs = this.definitionsRoute(method, path, opts.params ?? {});
@@ -271,6 +282,11 @@ export class FakeGitHub implements GitHubApi {
       return pr;
     }
     if (rest === "/actions/runs" && method === "GET") return { workflow_runs: await this.workflowRuns(String(p.head_sha)) };
+    if ((m = /^\/actions\/runs\/(\d+)\/jobs$/.exec(rest)) && method === "GET") {
+      const page = Number(p.page ?? 1);
+      const perPage = Number(p.per_page ?? 30);
+      return { jobs: (await this.workflowJobs(Number(m[1]))).slice((page - 1) * perPage, page * perPage) };
+    }
     throw new Error(`FakeGitHub: no route for ${method} ${path}`);
   }
 }

@@ -529,6 +529,46 @@ async function scheduleStakes(ctx: StepCtx, run: Run, step: Step): Promise<void>
   if (!moved) throw new Superseded(`run ${run.id} left OPEN_PR`);
 }
 
+/** The last lines of each failed job's log that a fix attempt gets. */
+const CI_LOG_TAIL_LINES = 200;
+
+/**
+ * One failed workflow run, with the redacted tail of each failed job's log. The core holds the GitHub App token and the
+ * coder's sandbox holds none, so a fix attempt can only see what failed if the log comes through here.
+ */
+async function failedRunDetail(ctx: StepCtx, repo: string, run: Dict): Promise<Dict> {
+  const base = { name: run.name, conclusion: run.conclusion, url: run.html_url };
+  const jobs: Array<Dict> = [];
+  try {
+    for (let page = 1; ; page++) {
+      const batch: Array<Dict> = (await ctx.gh.json("GET", `/repos/${repo}/actions/runs/${run.id}/jobs`, { params: { filter: "latest", per_page: 100, page } })).jobs;
+      jobs.push(...batch);
+      if (batch.length < 100) break;
+    }
+  } catch (error) {
+    return { ...base, log: logUnavailable(ctx, `the jobs of ${run.name}`, error) };
+  }
+  // Every concluded job that does not pass, as waitForChecks counts runs: a timed-out or cancelled job has a log too.
+  const failed = jobs.filter((j) => j.conclusion && !["success", "neutral", "skipped"].includes(j.conclusion));
+  if (failed.length === 0) return base;
+  const logs = await Promise.all(
+    failed.map(async (j) => {
+      try {
+        return ctx.redactor.text((await ctx.gh.text(`/repos/${repo}/actions/jobs/${j.id}/logs`)).split("\n").slice(-CI_LOG_TAIL_LINES).join("\n"));
+      } catch (error) {
+        return logUnavailable(ctx, `the log of ${j.name}`, error);
+      }
+    }),
+  );
+  return { ...base, log: logs.join("\n") };
+}
+
+/** The stand-in for a log GitHub would not give, with the reason redacted. The fix attempt still runs and sees that the log is missing. */
+function logUnavailable(ctx: StepCtx, what: string, error: unknown): string {
+  const reason = error instanceof Error ? error.message : String(error);
+  return `(${what} unavailable: ${cut(ctx.redactor.text(reason), 300)})`;
+}
+
 export async function waitForChecks(ctx: StepCtx, sha: string): Promise<[string, Array<Dict>]> {
   const repo = ctx.cfg.targetRepo;
   const c = clock(ctx);
@@ -541,7 +581,7 @@ export async function waitForChecks(ctx: StepCtx, sha: string): Promise<[string,
     if (runs.length === 0 && c.now() > firstSeen) return ["none", []];
     if (runs.length > 0 && runs.every((r) => r.status === "completed")) {
       const bad = runs.filter((r) => !["success", "neutral", "skipped"].includes(r.conclusion));
-      const detail = bad.map((r) => ({ name: r.name, conclusion: r.conclusion, url: r.html_url }));
+      const detail = await Promise.all(bad.map((r) => failedRunDetail(ctx, repo, r)));
       return [bad.length > 0 ? "failure" : "success", detail];
     }
     await c.sleep(20_000);
