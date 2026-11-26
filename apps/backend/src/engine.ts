@@ -1137,7 +1137,7 @@ export class Engine<C extends Ctx = Ctx> {
     const fields: RunFields = { wait_snapshot_id: null, ...(run.feedback?.source === "wait" ? { feedback: null } : {}) };
     await this.db.updateRun(run.id, fields);
     await this.discardSnapshot(run.wait_snapshot_id!);
-    return { ...run, ...fields } as Run;
+    return { ...run, ...fields };
   }
 
   /** Delete a snapshot nothing resumes from. A failure is logged: a leaked snapshot costs disk, not the run. */
