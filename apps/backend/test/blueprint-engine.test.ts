@@ -250,6 +250,22 @@ describe("a run walks the blueprint", () => {
     expect(remoteSha(o.remote, `refs/heads/${issueBranch(ISSUE, TITLE)}`)).toBe(run.head_sha);
   });
 
+  dbTest("a secret in the intake ticket is stored redacted: its title, body and comments keep their text, with the secret replaced", async () => {
+    const SECRET = "sk-ant-TESTSECRET0123456789";
+    const { db, run } = await play(variant(), (o) => {
+      const issue = o.gh.issues.get(ISSUE)!;
+      issue.title = `${TITLE} ${SECRET}`;
+      issue.body = `Use ${SECRET} for the API.`;
+      o.gh.comments.push(issueComment(1, ISSUE, `The key is ${SECRET}.`, "2000-01-01T00:00:00Z", "alice"));
+    });
+    expect(run.ticket).toMatchObject({
+      title: `${TITLE} [REDACTED]`,
+      body: "Use [REDACTED] for the API.",
+      comments: expect.arrayContaining([expect.objectContaining({ id: 1, body: "The key is [REDACTED]." })]),
+    });
+    expect(JSON.stringify(await db.getRun(run.id))).not.toContain(SECRET);
+  });
+
   dbTest("through nested Stages, which a run records by their dot-path IDs", async () => {
     const { db, run } = await play(variant(nested), routeNested);
     expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "work.implement", "work.verify", "OPEN_PR", "DONE"]);

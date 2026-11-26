@@ -34,6 +34,7 @@ import type { ValidateFunction } from "ajv/dist/2020.js";
 
 import { operatorComment, withOperatorComments } from "./adapters/intake.js";
 import type { Ticket } from "./adapters/intake.js";
+import { redactTicket } from "./redact.js";
 import { assignGrader, assignStage, chosenRoute, GRADE_STATE, gateOfWait, gateView, gateWaitStates, nextOf, RECORD_ROLE, selectRoute, stageOf, stateOfTarget } from "./blueprint.js";
 import type { Next } from "./blueprint.js";
 import type { BlueprintRoute, Config, FlatStage } from "./config.js";
@@ -393,9 +394,14 @@ export class Engine<C extends Ctx = Ctx> {
   private async startRun(t: Ticket, automation: string, after?: string | null): Promise<Run | null> {
     this.assertTicket(t);
     const runId = this.newRunId();
-    const run = await this.db.createRun(runId, this.ctx.cfg.name, t, this.ctx.cfg.version, automation, after);
+    const run = await this.db.createRun(runId, this.ctx.cfg.name, this.storedTicket(t), this.ctx.cfg.version, automation, after);
     if (run) log.info(`new run ${runId} for ${t.ref}`);
     return run;
+  }
+
+  /** The ticket as a run stores it: its title, body and comments redacted, like every other stored text. */
+  private storedTicket(t: Ticket): Ticket {
+    return redactTicket(t, (text) => this.ctx.redactor.text(text));
   }
 
   /** Throws when the ticket does not match ticket.schema.json, so no run can start from it. */
@@ -464,19 +470,19 @@ export class Engine<C extends Ctx = Ctx> {
 
   /**
    * The gate's Stage runs again with the person's reply, and its Worker picks the route the reply calls for. The reply is
-   * redacted before the run keeps it; the ticket, when given, carries the Code host's comments with it.
+   * redacted before the run keeps it; the ticket, when given, carries the Code host's comments with it, redacted too.
    */
   private async resumeGate(run: Run, gate: string, text: string, ticket?: Ticket): Promise<void> {
     const reply = this.ctx.redactor.text(text);
     const fields: RunFields = { feedback: { source: "gate", gate, reply } };
-    if (ticket) fields.ticket = withOperatorComments(ticket, run.ticket) as unknown as Dict;
+    if (ticket) fields.ticket = this.storedTicket(withOperatorComments(ticket, run.ticket)) as unknown as Dict;
     await this.move(run, gate, "the reply came in at the gate", null, fields);
   }
 
   /** NEEDS_INFO -> the stage that asked: the ticket now holds the answer (and the operator's earlier comments). */
   private async resumeTriage(run: Run, ticket: Ticket, reason: string): Promise<void> {
     // The ticket moves with the run: a run that changed since it was read keeps what it has (the operator's answer).
-    await this.move(run, await this.askingStage(run), reason, null, { ticket: withOperatorComments(ticket, run.ticket) as unknown as Dict });
+    await this.move(run, await this.askingStage(run), reason, null, { ticket: this.storedTicket(withOperatorComments(ticket, run.ticket)) as unknown as Dict });
   }
 
   /** The step that put the run in its wait: the latest one that succeeded. A run waits only after a step, and no step runs while it waits. */

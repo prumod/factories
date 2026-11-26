@@ -20,7 +20,7 @@ import { runOcrReview } from "./ocr-review.js";
 import type { ShadowReviewResult } from "./ocr-review.js";
 import { SandboxError } from "./opensandbox.js";
 import { codepointCompare, isFile } from "./paths.js";
-import { redactJson } from "./redact.js";
+import { redactJson, redactTicket } from "./redact.js";
 import * as schedule from "./schedule.js";
 import {
   AgentSandbox,
@@ -81,7 +81,8 @@ export function doneCheckCommand(d: Dict): string | null {
 /** The ticket the agents read: the source's current ticket, with the operator's comments the run holds. */
 export async function ticket(ctx: StepCtx, run: Run): Promise<Dict> {
   const t = withOperatorComments(await ctx.intake.get(run.issue_ref), run.ticket);
-  await ctx.db.updateRun(run.id, { ticket: t });
+  // The agents read the ticket as the source has it; the run stores it redacted.
+  await ctx.db.updateRun(run.id, { ticket: redactTicket(t, (text) => ctx.redactor.text(text)) });
   return t;
 }
 
