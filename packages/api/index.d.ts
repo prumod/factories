@@ -551,6 +551,7 @@ export interface ReplyRunRequest {
 /** The body of POST /api/dashboard/runs/:id/answer: the answer to the run's NEEDS_INFO questions. */
 export interface AnswerRunRequest {
   answer: string;
+  stateSeq?: number;
 }
 
 /**

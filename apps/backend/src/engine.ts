@@ -522,8 +522,8 @@ export class Engine<C extends Ctx = Ctx> {
 
   // ---- operator actions (delegated to engine-actions.ts) ----
 
-  answerRun(runId: string, answer: string): Promise<RunActionOutcome> {
-    return this.actions.answerRun(runId, answer);
+  answerRun(runId: string, answer: string, stateSeq?: number): Promise<RunActionOutcome> {
+    return this.actions.answerRun(runId, answer, stateSeq);
   }
 
   retryRun(runId: string, note?: string): Promise<RunActionOutcome> {

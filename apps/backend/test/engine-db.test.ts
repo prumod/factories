@@ -1375,6 +1375,20 @@ describe("operator actions: answer, approve, request changes, retry", () => {
       expect((await db.getRun(run.id))!.state).toBe("NEEDS_INFO");
     });
 
+    dbTest("an answer with a stale stateSeq is refused and changes nothing", async () => {
+      const { db } = await freshDb();
+      const w = new DbTestWorld();
+      const eng = new Engine(w.ctx(db));
+      const run = await seed(db, w, "NEEDS_INFO");
+      await expect(eng.answerRun(run.id, "the /users one", run.state_seq - 1)).rejects.toMatchObject({
+        name: "RunActionError",
+        kind: "wrong_state",
+        message: expect.stringContaining("changed state since you saw it"),
+      });
+      expect((await db.getRun(run.id))!.state).toBe("NEEDS_INFO");
+      expect(w.comments.size).toBe(0);
+    });
+
     dbTest("a retry of a run that a newer run replaced, and of a run whose issue is closed", async () => {
       const { db } = await freshDb();
       const w = new DbTestWorld();
