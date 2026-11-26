@@ -312,6 +312,7 @@ const svc: Services = {
     return {
       paged: (path, params) => inMemory().paged(path, params),
       json: (method, path, opts) => (path.startsWith(`/repos/${githubApi.repo}/`) ? inMemory().json(method, path, opts) : remote.json(method, path, opts)),
+      text: (path) => (path.startsWith(`/repos/${githubApi.repo}/`) ? inMemory().text(path) : remote.text(path)),
     };
   },
   sandboxes: () => new LocalSandboxes(() => undefined),

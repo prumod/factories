@@ -1,5 +1,5 @@
 /** OPEN_PR, its wait for CI checks and the PR body (doOpenPr, waitForChecks and prBody in src/steps.ts). The world they run in is in step-harness.ts. */
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
@@ -7,7 +7,7 @@ import { assignmentFor } from "../src/blueprint.js";
 import type { Run } from "../src/db.js";
 import { doImplement, doOpenPr, doVerify, prBody, Superseded, waitForChecks } from "../src/steps.js";
 import { remoteSha, sh, tmp } from "./fakes.js";
-import { CFG, expectNoGitHubToken, GH_TOKEN, moveRun, PLAN_OK, stepFor, world } from "./step-harness.js";
+import { CFG, expectNoGitHubToken, GH_TOKEN, implementResult, moveRun, PLAN_OK, stepFor, world } from "./step-harness.js";
 import type { World } from "./step-harness.js";
 
 describe("OPEN_PR", () => {
@@ -103,14 +103,110 @@ describe("OPEN_PR", () => {
     const w = await verified();
     const run = structuredClone(w.mem.runs.get("run-1")!);
     w.gh.workflowRuns = async () => [
-      { name: "lint", status: "completed", conclusion: "success", html_url: "u1" },
-      { name: "test", status: "completed", conclusion: "failure", html_url: "u2" },
-      { name: "skip", status: "completed", conclusion: "skipped", html_url: "u3" },
+      { id: 1, name: "lint", status: "completed", conclusion: "success", html_url: "u1" },
+      { id: 2, name: "test", status: "completed", conclusion: "failure", html_url: "u2" },
+      { id: 3, name: "skip", status: "completed", conclusion: "skipped", html_url: "u3" },
     ];
     const out = await doOpenPr(w.ctx, run, stepFor(w));
     expect(out.ci).toBe("failure");
     expect(out.ci_detail).toEqual([{ name: "test", conclusion: "failure", url: "u2" }]);
     expect(w.gh.calls).toContain(`GET /repos/${CFG.targetRepo}/actions/runs`);
+  });
+
+  test("a failed CI job's log reaches the fix feedback, so the coder can see the failing assertion", async () => {
+    const w = await verified();
+    const run = structuredClone(w.mem.runs.get("run-1")!);
+    w.gh.workflowRuns = async () => [{ id: 7, name: "Agent checks", status: "completed", conclusion: "failure", html_url: "https://ci.example.test/runs/7" }];
+    w.gh.workflowJobs = async () => [{ id: 70, name: "Agent checks", conclusion: "failure" }];
+    w.gh.jobLog = async () =>
+      [
+        "2026-11-25T22:09:11.4575323Z   1) [chromium] › theme-choice › the page does not show the wrong theme before it appears",
+        '2026-11-25T22:09:11.4576531Z     Expected: "dark|loading"',
+        "2026-11-25T22:09:11.4576532Z     Received: null",
+      ].join("\n");
+    const out = await doOpenPr(w.ctx, run, stepFor(w));
+    expect(out.ci).toBe("failure");
+    expect(out.ci_detail).toHaveLength(1);
+    expect(out.ci_detail[0]).toMatchObject({ name: "Agent checks", url: "https://ci.example.test/runs/7" });
+    expect(out.ci_detail[0].log).toContain("Received: null");
+  });
+
+  test("the fix attempt after a CI failure reads the failing job's log in feedback.json", async () => {
+    const w = await verified();
+    const run = structuredClone(w.mem.runs.get("run-1")!);
+    w.gh.workflowRuns = async () => [{ id: 7, name: "Agent checks", status: "completed", conclusion: "failure", html_url: "https://ci.example.test/runs/7" }];
+    w.gh.workflowJobs = async () => [{ id: 70, name: "Agent checks", conclusion: "failure" }];
+    w.gh.jobLog = async () => ['2026-11-25T22:09:11.4576531Z     Expected: "dark|loading"', "2026-11-25T22:09:11.4576532Z     Received: null"].join("\n");
+    const out = await doOpenPr(w.ctx, run, stepFor(w));
+    // The engine turns a CI failure into the next attempt's feedback (fixOrEscalate with source "ci").
+    const fixRun = moveRun(w, "implement", { fix_attempts: 1, feedback: { source: "ci", checks: out.ci_detail } });
+    let seen = "";
+    w.results.implement = (call) => {
+      seen = readFileSync(join(call.root, "workspace/.factory/feedback.json"), "utf8");
+      return implementResult(call);
+    };
+    await doImplement(w.ctx, fixRun, stepFor(w));
+    expect(JSON.parse(seen).checks[0].log).toContain("Received: null");
+  });
+
+  test("only the last 200 lines of a failed job's log reach the feedback", async () => {
+    const w = await verified();
+    const run = structuredClone(w.mem.runs.get("run-1")!);
+    w.gh.workflowRuns = async () => [{ id: 7, name: "Agent checks", status: "completed", conclusion: "failure", html_url: "https://ci.example.test/runs/7" }];
+    w.gh.workflowJobs = async () => [{ id: 70, name: "Agent checks", conclusion: "failure" }];
+    w.gh.jobLog = async () => Array.from({ length: 300 }, (_, i) => `line ${i + 1}`).join("\n");
+    const out = await doOpenPr(w.ctx, run, stepFor(w));
+    const lines = out.ci_detail[0].log.split("\n");
+    expect(lines).toHaveLength(200);
+    expect(lines.at(-1)).toBe("line 300");
+    expect(lines).not.toContain("line 100");
+  });
+
+  test("a log GitHub will not give does not stop the fix attempt: the run is still a CI failure, and the feedback says so", async () => {
+    const w = await verified();
+    const run = structuredClone(w.mem.runs.get("run-1")!);
+    w.gh.workflowRuns = async () => [{ id: 7, name: "Agent checks", status: "completed", conclusion: "failure", html_url: "https://ci.example.test/runs/7" }];
+    w.gh.workflowJobs = async () => [{ id: 70, name: "Agent checks", conclusion: "failure" }];
+    w.gh.jobLog = async () => {
+      throw new Error("GET /repos/o/r/actions/jobs/70/logs: HTTP 410: logs expired");
+    };
+    const out = await doOpenPr(w.ctx, run, stepFor(w));
+    expect(out.ci).toBe("failure");
+    expect(out.ci_detail[0].log).toContain("the log of Agent checks unavailable");
+    expect(out.ci_detail[0].log).toContain("logs expired");
+  });
+
+  test("a failed job past the first 100 jobs of the run still reaches the feedback", async () => {
+    const w = await verified();
+    const run = structuredClone(w.mem.runs.get("run-1")!);
+    w.gh.workflowRuns = async () => [{ id: 7, name: "Agent checks", status: "completed", conclusion: "failure", html_url: "https://ci.example.test/runs/7" }];
+    w.gh.workflowJobs = async () => [
+      ...Array.from({ length: 149 }, (_, i) => ({ id: 1000 + i, name: `job ${i}`, conclusion: "success" })),
+      { id: 150, name: "last job", conclusion: "failure" },
+    ];
+    w.gh.jobLog = async (id) => `log of job ${id}`;
+    const out = await doOpenPr(w.ctx, run, stepFor(w));
+    expect(out.ci_detail[0].log).toBe("log of job 150");
+  });
+
+  test("a timed-out job's log reaches the feedback", async () => {
+    const w = await verified();
+    const run = structuredClone(w.mem.runs.get("run-1")!);
+    w.gh.workflowRuns = async () => [{ id: 7, name: "Agent checks", status: "completed", conclusion: "failure", html_url: "https://ci.example.test/runs/7" }];
+    w.gh.workflowJobs = async () => [{ id: 71, name: "slow suite", conclusion: "timed_out" }];
+    w.gh.jobLog = async () => "the job ran past its limit";
+    const out = await doOpenPr(w.ctx, run, stepFor(w));
+    expect(out.ci_detail[0].log).toBe("the job ran past its limit");
+  });
+
+  test("a CI log is redacted before it reaches the feedback", async () => {
+    const w = await verified();
+    const run = structuredClone(w.mem.runs.get("run-1")!);
+    w.gh.workflowRuns = async () => [{ id: 7, name: "Agent checks", status: "completed", conclusion: "failure", html_url: "https://ci.example.test/runs/7" }];
+    w.gh.workflowJobs = async () => [{ id: 70, name: "Agent checks", conclusion: "failure" }];
+    w.gh.jobLog = async () => `Authorization: Bearer ${GH_TOKEN}`;
+    const out = await doOpenPr(w.ctx, run, stepFor(w));
+    expect(out.ci_detail[0].log).not.toContain(GH_TOKEN);
   });
 
   test("wait_for_ci_checks false skips the wait", async () => {

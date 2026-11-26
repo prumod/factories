@@ -98,6 +98,10 @@ class FakeGitHub implements GitHubApi {
     return this.issues.filter((i) => params && i.assignees.includes(params.assignee as string));
   }
 
+  async text(path: string): Promise<string> {
+    throw new Error(`adapters.test: no text route for ${path}`);
+  }
+
   async json(method: string, path: string, opts?: RequestOptions): Promise<any> {
     this.requests.push([method, path, opts]);
     return this.replies.shift();
@@ -292,6 +296,19 @@ describe("gaps: GitHub client", () => {
     return { gh, calls, sleeps };
   }
   const ok = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+  test("text returns a log's plain-text body as it is, not parsed as JSON", async () => {
+    const log = "2026-11-25T22:09:11.4576531Z     Received: null\n";
+    const { gh, calls } = client([new Response(log, { status: 200 })]);
+    expect(await gh.text("/repos/o/r/actions/jobs/70/logs")).toBe(log);
+    expect(calls[0]!.url.toString()).toBe("https://api.github.com/repos/o/r/actions/jobs/70/logs");
+    expect(calls[0]!.init.method).toBe("GET");
+  });
+
+  test("text throws a GitHubError with the status when GitHub refuses the log", async () => {
+    const { gh } = client([new Response('{"message":"Must have admin rights to Repository."}', { status: 403 })]);
+    await expect(gh.text("/repos/o/r/actions/jobs/70/logs")).rejects.toMatchObject({ status: 403 });
+  });
 
   test("a request carries the headers, the base URL and the query", async () => {
     const { gh, calls } = client([ok({ a: 1 })]);
