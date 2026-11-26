@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as AwaitingApprovalRouteImport } from './routes/awaiting-approval'
 import { Route as NotAllowedRouteImport } from './routes/not-allowed'
+import { Route as PrototypeTicketsRouteImport } from './routes/prototype-tickets'
 import { Route as SignedOutRouteImport } from './routes/signed-out'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppSplatRouteImport } from './routes/_app/$'
@@ -40,6 +41,11 @@ const AwaitingApprovalRoute = AwaitingApprovalRouteImport.update({
 const NotAllowedRoute = NotAllowedRouteImport.update({
   id: '/not-allowed',
   path: '/not-allowed',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PrototypeTicketsRoute = PrototypeTicketsRouteImport.update({
+  id: '/prototype-tickets',
+  path: '/prototype-tickets',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SignedOutRoute = SignedOutRouteImport.update({
@@ -129,6 +135,7 @@ export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/awaiting-approval': typeof AwaitingApprovalRoute
   '/not-allowed': typeof NotAllowedRoute
+  '/prototype-tickets': typeof PrototypeTicketsRoute
   '/signed-out': typeof SignedOutRoute
   '/$': typeof AppSplatRoute
   '/access': typeof AppAccessRoute
@@ -147,6 +154,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/awaiting-approval': typeof AwaitingApprovalRoute
   '/not-allowed': typeof NotAllowedRoute
+  '/prototype-tickets': typeof PrototypeTicketsRoute
   '/signed-out': typeof SignedOutRoute
   '/$': typeof AppSplatRoute
   '/access': typeof AppAccessRoute
@@ -168,6 +176,7 @@ export interface FileRoutesById {
   '/_app': typeof AppRouteWithChildren
   '/awaiting-approval': typeof AwaitingApprovalRoute
   '/not-allowed': typeof NotAllowedRoute
+  '/prototype-tickets': typeof PrototypeTicketsRoute
   '/signed-out': typeof SignedOutRoute
   '/_app/$': typeof AppSplatRoute
   '/_app/access': typeof AppAccessRoute
@@ -190,6 +199,7 @@ export interface FileRouteTypes {
     | '/'
     | '/awaiting-approval'
     | '/not-allowed'
+    | '/prototype-tickets'
     | '/signed-out'
     | '/$'
     | '/access'
@@ -208,6 +218,7 @@ export interface FileRouteTypes {
   to:
     | '/awaiting-approval'
     | '/not-allowed'
+    | '/prototype-tickets'
     | '/signed-out'
     | '/$'
     | '/access'
@@ -228,6 +239,7 @@ export interface FileRouteTypes {
     | '/_app'
     | '/awaiting-approval'
     | '/not-allowed'
+    | '/prototype-tickets'
     | '/signed-out'
     | '/_app/$'
     | '/_app/access'
@@ -249,6 +261,7 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   AwaitingApprovalRoute: typeof AwaitingApprovalRoute
   NotAllowedRoute: typeof NotAllowedRoute
+  PrototypeTicketsRoute: typeof PrototypeTicketsRoute
   SignedOutRoute: typeof SignedOutRoute
 }
 
@@ -273,6 +286,13 @@ declare module '@tanstack/react-router' {
       path: '/not-allowed'
       fullPath: '/not-allowed'
       preLoaderRoute: typeof NotAllowedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/prototype-tickets': {
+      id: '/prototype-tickets'
+      path: '/prototype-tickets'
+      fullPath: '/prototype-tickets'
+      preLoaderRoute: typeof PrototypeTicketsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/signed-out': {
@@ -423,6 +443,7 @@ const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   AwaitingApprovalRoute: AwaitingApprovalRoute,
   NotAllowedRoute: NotAllowedRoute,
+  PrototypeTicketsRoute: PrototypeTicketsRoute,
   SignedOutRoute: SignedOutRoute,
 }
 export const routeTree = rootRouteImport

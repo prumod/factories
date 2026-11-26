@@ -6,8 +6,9 @@ import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "
 import { Zap } from "lucide-react";
 import { useMemo } from "react";
 
-import { PageHeader } from "@/components/page-header";
+import { TicketPrototype } from "@/components/prototype/ticket-prototype";
 import { RUN_STATE_CLASSES, RunStateBadge } from "@/components/run-state";
+import { PageHeader } from "@/components/page-header";
 import { api } from "@/lib/api";
 import { useFactoryList } from "@/lib/factories";
 import { duration, startTime } from "@/lib/format";
@@ -21,12 +22,15 @@ interface RunsSearch {
   state?: RunStateClass;
   /** ?factory= : show only one factory's runs. */
   factory?: string;
+  /** ?variant= : PROTOTYPE, the ticket view variants. Remove with the prototype. */
+  variant?: string;
 }
 
 export const Route = createFileRoute("/_app/runs")({
   validateSearch: (search: Record<string, unknown>): RunsSearch => ({
     ...(isClass(search.state) ? { state: search.state } : {}),
     ...(typeof search.factory === "string" && search.factory ? { factory: search.factory } : {}),
+    ...(typeof search.variant === "string" && search.variant ? { variant: search.variant } : {}),
   }),
   component: Runs,
 });
@@ -83,12 +87,17 @@ function Duration({ run }: { run: RunSummary }) {
 
 function Runs() {
   const { data } = useQuery({ queryKey: ["runs"], queryFn: api.runs, refetchInterval: POLL_MS });
-  const { state: filter, factory } = Route.useSearch();
+  const { state: filter, factory, variant } = Route.useSearch();
   const { factories } = useFactoryList();
   const navigate = useNavigate({ from: Route.fullPath });
   // useReactTable needs `data` to keep its identity between renders.
   const runs = useMemo(() => (data?.runs ?? []).filter((r) => (!filter || r.stateClass === filter) && (!factory || r.factory === factory)), [data, filter, factory]);
   const table = useReactTable({ data: runs, columns, getCoreRowModel: getCoreRowModel() });
+
+  // PROTOTYPE (Q13b): ?variant= swaps the table for the ticket layouts. Remove with the prototype.
+  if (variant) {
+    return <TicketPrototype variant={variant} onVariant={(key) => void navigate({ search: { state: filter, factory, variant: key } })} />;
+  }
 
   return (
     <>
