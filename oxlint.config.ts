@@ -61,6 +61,7 @@ export default defineConfig({
     // Kept off: 72 calls of any-typed values in 36 files, mostly on untyped GitHub API objects and parsed config; each needs a typed value or type guard, a design change across the files.
     'typescript/no-unsafe-call': 'off',
     'typescript/no-unsafe-member-access': 'off',
+    // Kept off: 97 returns of any-typed values in 42 files, mostly from untyped API and parsed-config helpers; each needs a declared return type or parser, a design change across the callers.
     'typescript/no-unsafe-return': 'off',
     'typescript/no-unsafe-type-assertion': 'off',
     // Kept off: 129 helpers in 43 files would move out of their test or handler scope; a large refactor, not a small edit.
