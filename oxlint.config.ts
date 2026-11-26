@@ -50,8 +50,6 @@ export default defineConfig({
     'preserve-caught-error': 'off',
     // Kept off: 20 namespace imports across about 15 files, with about 150 call sites; named imports would be a large refactor.
     'import/no-namespace': 'off',
-    // TODO(oxlint-migration): pre-existing @cloudflare/oxlint-config violations on main
-    // (adopted per https://github.com/cloudflare/oxlint-config#migrating-an-existing-project)
     // Kept off: 47 explicit any annotations in 15 files, 15 of them in the GitHub adapter; unknown would force a parse at each use, a design change across the adapter and its callers.
     'typescript/no-explicit-any': 'off',
     // Kept off: 218 non-null assertions in 44 files; the suggested fix (?.) changes a throw into undefined, so each site needs its own guard, not a mechanical edit.
