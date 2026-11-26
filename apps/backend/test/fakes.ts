@@ -14,7 +14,9 @@ import type { GitHubApi, Params } from "../src/adapters/github.js";
 import { markerKey } from "../src/adapters/intake.js";
 import type { AgentProvider, SchedulerSettings } from "../src/config.js";
 import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo } from "../src/ctx.js";
-import type { AccessRequestRow, AttachableStake, CodeHostConnection, ConnectionDraft, Db, DecideAccessOutcome, Effect, Registration, RevertPending, Run, RunFields, RunState, StakeAttachment, StakeGrade, StakeGradeEntry, StakeScheduleRow, Step, StepEnd, StepFields } from "../src/db.js";
+import type { AccessRequestRow, AttachableStake, CodeHostConnection, ConnectionDraft, Db, DecideAccessOutcome, Registration, RevertPending, Run, RunFields, RunState, StakeAttachment, StakeGrade, StakeGradeEntry, StakeScheduleRow, Step, StepEnd, StepFields } from "../src/db.js";
+import { eventId } from "../src/event-id.js";
+import type { EventKind, EventRow, NewEvent } from "../src/events.js";
 import { codepointCompare } from "../src/paths.js";
 import { attachmentKind } from "../src/schedule.js";
 import type { Schedule } from "../src/schedule.js";
@@ -465,7 +467,8 @@ export function cannedAgent(results: Record<string, (call: AgentCall) => Dict>, 
 export class MemDb implements Partial<Db> {
   runs = new Map<string, Run>();
   steps = new Map<string, Step>();
-  effects = new Map<string, Effect>();
+  /** The outbox, as PgDb.eventsForRun lists it: insertion order, one row per business key. */
+  outbox: Array<EventRow> = [];
   private connections: Array<CodeHostConnection> = [];
   private registered: Array<Registration> = [];
   private drafts = new Map<string, ConnectionDraft>();
@@ -595,8 +598,9 @@ export class MemDb implements Partial<Db> {
     const s = this.steps.get(id);
     return s ? structuredClone(s) : null;
   }
-  async updateRun(id: string, fields: RunFields): Promise<void> {
+  async updateRun(id: string, fields: RunFields, events: Array<NewEvent> = []): Promise<void> {
     Object.assign(this.runs.get(id)!, structuredClone(fields));
+    this.recordEvents(id, events);
   }
   async updateStep(id: string, fields: StepFields): Promise<void> {
     Object.assign(this.steps.get(id)!, structuredClone(fields));
@@ -655,19 +659,31 @@ export class MemDb implements Partial<Db> {
   async stepsForRun(runId: string): Promise<Array<Step>> {
     return [...this.steps.values()].flatMap((s) => (s.run_id === runId ? [structuredClone(s)] : []));
   }
-  async effect(key: string): Promise<Effect | null> {
-    return this.effects.get(key) ?? null;
-  }
-  async recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void> {
-    if (!this.effects.has(key)) this.effects.set(key, { key, run_id: runId, kind, value, at: new Date() });
+  /** As PgDb: one row per (run, kind, subject), the first kept. */
+  private recordEvents(runId: string, events: Array<NewEvent>): void {
+    for (const e of events) {
+      const id = eventId(runId, e.kind, e.subject);
+      if (!this.outbox.some((x) => x.id === id)) this.outbox.push({ id, run_id: runId, kind: e.kind, payload: structuredClone(e.payload), created_at: new Date(), delivered_at: null, attempts: 0, last_error: null });
+    }
   }
 
   runStates = new Map<string, Array<RunState>>();
   async states(runId: string): Promise<Array<RunState>> {
     return structuredClone(this.runStates.get(runId) ?? []);
   }
-  async effectsForRun(runId: string, kind: string | null = null): Promise<Array<Effect>> {
-    return [...this.effects.values()].filter((e) => e.run_id === runId && (kind === null || e.kind === kind));
+  async eventsForRun(runId: string, kind: EventKind | null = null): Promise<Array<EventRow>> {
+    return structuredClone(this.outbox.filter((e) => e.run_id === runId && (kind === null || e.kind === kind)));
+  }
+  async pendingEvents(factory: string, limit: number): Promise<Array<EventRow>> {
+    return structuredClone(this.outbox.filter((e) => e.delivered_at === null && this.runs.get(e.run_id)?.factory === factory).slice(0, limit));
+  }
+  async markEventDelivered(id: string, at: Date): Promise<void> {
+    const e = this.outbox.find((x) => x.id === id);
+    if (e && e.delivered_at === null) e.delivered_at = at;
+  }
+  async markEventFailed(id: string, error: string): Promise<void> {
+    const e = this.outbox.find((x) => x.id === id);
+    if (e && e.delivered_at === null) Object.assign(e, { attempts: e.attempts + 1, last_error: error });
   }
 
   /** Schedule by "factory/stake". */
@@ -795,14 +811,14 @@ export class MemDb implements Partial<Db> {
     r.revert_pending = structuredClone(pending);
     return true;
   }
-  /** As PgDb.finishRevert: clear the claim, make its move with head_sha set to the claimed sha, and record the effect. */
-  async finishRevert(id: string, token: string, effect: { key: string; kind: string; value: unknown }): Promise<boolean> {
+  /** As PgDb.finishRevert: clear the claim, make its move with head_sha set to the claimed sha, and record the event. */
+  async finishRevert(id: string, token: string, event: NewEvent): Promise<boolean> {
     const r = this.runs.get(id);
     const p = r?.revert_pending;
     if (!r || !p || p.token !== token) return false;
     r.revert_pending = null;
     await this.transition(id, p.move.state, p.move.reason, p.move.attempt, { ...(structuredClone(p.move.fields) as RunFields), head_sha: p.sha });
-    await this.recordEffect(effect.key, id, effect.kind, effect.value);
+    this.recordEvents(id, [event]);
     return true;
   }
   async releaseRevert(id: string, token: string): Promise<void> {
@@ -813,7 +829,7 @@ export class MemDb implements Partial<Db> {
     return [...this.runs.values()].flatMap((r) => (r.factory === factory && r.revert_pending ? [structuredClone(r)] : []));
   }
   /** As PgDb.transition: every move bumps state_seq, and any move but OPEN_PR drops the run's grades. A pending Revert refuses every move. */
-  async transition(id: string, state: string, reason: string | null = null, attempt: number | null = null, fields: RunFields = {}, fromSeq?: number): Promise<boolean> {
+  async transition(id: string, state: string, reason: string | null = null, attempt: number | null = null, fields: RunFields = {}, fromSeq?: number, events: Array<NewEvent> = []): Promise<boolean> {
     const r = this.runs.get(id)!;
     if (fromSeq !== undefined && r.state_seq !== fromSeq) return false;
     if (r.revert_pending) return false;
@@ -826,6 +842,7 @@ export class MemDb implements Partial<Db> {
     if (state !== "OPEN_PR") {
       for (const a of this.attachments.filter((x) => x.run_id === id)) Object.assign(a, { grade: null, violation_count: null, cited_lines: null, reason: null });
     }
+    this.recordEvents(id, events);
     return true;
   }
 

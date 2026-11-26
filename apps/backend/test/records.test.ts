@@ -3,7 +3,7 @@ import { load } from "../src/config.js";
 import { isAgentState, TERMINAL, WAIT_STATES } from "../src/engine.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 import { build } from "../src/records.js";
-import type { EffectRow, RecordStore, RunRow, StepRow } from "../src/records.js";
+import type { EventPayloadRow, RecordStore, RunRow, StepRow } from "../src/records.js";
 
 const T = new Date("2026-01-02T03:04:05.000Z");
 
@@ -44,11 +44,11 @@ function step(over: Partial<StepRow> = {}): StepRow {
   };
 }
 
-function store(steps: Array<StepRow>, notifications: Array<EffectRow> = []): RecordStore {
+function store(steps: Array<StepRow>, notifications: Array<EventPayloadRow> = []): RecordStore {
   return {
     stepsForRun: async () => steps,
     states: async () => [{ state: "RECEIVED", at: T, reason: null, attempt: null }, { state: "triage", at: T, reason: "go", attempt: 1 }],
-    effectsForRun: async (_id, kind) => (kind === "notification" ? notifications : []),
+    eventsForRun: async (_id, kind) => (kind === "notification" ? notifications : []),
     attachmentsForRun: async () => [],
   };
 }
@@ -118,7 +118,7 @@ describe("run record", () => {
     const pr = { url: "u", number: 3, branch: "b", head_sha: "h", merged_at: "m", ci: { state: "ok" }, done: true };
     const rec = await build(
       run({ state: "OPEN_PR", pr, plan: { p: 1 }, verdict: { v: 1 }, verdict_history: [{ v: 0 }], fix_attempts: 2 }),
-      store([], [{ value: { event: "ESCALATED" } }, { value: "n2" }]),
+      store([], [{ payload: { event: "ESCALATED" } }, { payload: "n2" }]),
     );
     expect(rec.states).toEqual([
       { state: "RECEIVED", at: "2026-01-02T03:04:05.000Z", reason: null, attempt: null },

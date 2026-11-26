@@ -93,7 +93,7 @@ beforeEach(async () => {
     getRun: async (id) => runs.find((r) => r.id === id) ?? null,
     states: async (id) => states.get(id) ?? [],
     stepsForRun: async (id) => steps.filter((s) => s.run_id === id),
-    effectsForRun: async () => [],
+    eventsForRun: async () => [],
     recentSteps: async () => [],
     attachmentsForRun: async () => [],
     stakeSchedules: async () => [],
