@@ -266,6 +266,31 @@ describe("a run walks the blueprint", () => {
     expect(JSON.stringify(await db.getRun(run.id))).not.toContain(SECRET);
   });
 
+  dbTest("a secret in an intake label is stored redacted", async () => {
+    const SECRET = "sk-ant-TESTSECRET0123456789";
+    const { db, run } = await play(variant(), (o) => {
+      o.gh.issues.get(ISSUE)!.labels.push(`ops-${SECRET}`);
+    });
+    expect(run.ticket).toMatchObject({ labels: expect.arrayContaining(["ops-[REDACTED]"]) });
+    expect(JSON.stringify(await db.getRun(run.id))).not.toContain(SECRET);
+  });
+
+  dbTest("the ticket.json a Worker reads has no secret: it is the redacted ticket the run stores", async () => {
+    const SECRET = "sk-ant-TESTSECRET0123456789";
+    let read: Dict = {};
+    await play(variant(), (o) => {
+      const issue = o.gh.issues.get(ISSUE)!;
+      issue.title = `${TITLE} ${SECRET}`;
+      issue.body = `Use ${SECRET} for the API.`;
+      o.results.triage = (call) => {
+        read = JSON.parse(readFileSync(join(call.root, "workspace/.factory/ticket.json"), "utf8"));
+        return TRIAGE;
+      };
+    });
+    expect(read).toMatchObject({ title: `${TITLE} [REDACTED]`, body: "Use [REDACTED] for the API." });
+    expect(JSON.stringify(read)).not.toContain(SECRET);
+  });
+
   dbTest("through nested Stages, which a run records by their dot-path IDs", async () => {
     const { db, run } = await play(variant(nested), routeNested);
     expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "work.implement", "work.verify", "OPEN_PR", "DONE"]);

@@ -414,7 +414,7 @@ describe("drive_step", () => {
 
 describe("waiting", () => {
   const ticket = (comments: Array<Partial<Ticket["comments"][number]>>): Ticket =>
-    ({ ref: "acme/api#1", state: "open", comments: comments.map((c, i) => ({ id: i, author: "a", body: "", from_factory: false, author_association: "OWNER", ...c })) }) as Ticket;
+    ({ ref: "acme/api#1", state: "open", labels: [] as Array<string>, comments: comments.map((c, i) => ({ id: i, author: "a", body: "", from_factory: false, author_association: "OWNER", ...c })) }) as Ticket;
 
   /** The step that put the run in its wait: a succeeded step of the stage that asked, or that wrote the plan and chose its route. */
   const asked = { state: "triage", status: "succeeded", outcome: { decision: "needs_info" } } as unknown as Step;
