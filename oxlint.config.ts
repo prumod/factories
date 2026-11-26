@@ -58,6 +58,7 @@ export default defineConfig({
     // Kept off: 44 findings in 11 files pass `any` values (GitHub API JSON, parsed config and front matter, hono Context<any>); each needs a response type or parser, not a small edit.
     'typescript/no-unsafe-argument': 'off',
     'typescript/no-unsafe-assignment': 'off',
+    // Kept off: 72 calls of any-typed values in 36 files, mostly on untyped GitHub API objects and parsed config; each needs a typed value or type guard, a design change across the files.
     'typescript/no-unsafe-call': 'off',
     'typescript/no-unsafe-member-access': 'off',
     'typescript/no-unsafe-return': 'off',
