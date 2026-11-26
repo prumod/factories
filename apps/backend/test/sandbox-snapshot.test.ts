@@ -23,8 +23,7 @@ describe("a paused step's sandbox (ADR 0002)", () => {
     // result verification
     const w = await world("triage");
     const paused = stepFor(w);
-    const pausedSandbox = new AgentSandbox(w.ctx, w.run, paused);
-    await pausedSandbox.enter();
+    const pausedSandbox = await AgentSandbox.enter(w.ctx, w.run, paused);
     await pausedSandbox.sh("echo kept > /workspace/notes.txt");
     await pausedSandbox.claude("Look at the issue.");
     const snapshot = await pausedSandbox.pause();
@@ -37,11 +36,11 @@ describe("a paused step's sandbox (ADR 0002)", () => {
     const out = await AgentSandbox.resume(w.ctx, w.run, resumed, snapshot, async (sb) => {
       const notes = await sb.sh("cat /workspace/notes.txt");
       const result = await sb.claude("The reviewer answered: use option B.");
-      return { notes: notes.stdout, result, sandbox: sb.sid! };
+      return { notes: notes.stdout, result, sandbox: sb.sid };
     });
 
     expect(out.notes).toBe("kept\n");
-    expect(out.result).toEqual(TRIAGE_OK);
+    expect(out.result).toEqual({ kind: "result", result: TRIAGE_OK });
     expect(w.sb.restores).toEqual([{ snapshot, sandbox: out.sandbox }]);
     expect(w.sb.restoreOpts).toHaveLength(1);
     expect(w.sb.restoreOpts[0]!.env).toEqual({});
@@ -59,8 +58,7 @@ describe("a paused step's sandbox (ADR 0002)", () => {
   test("a resumed step that fails keeps its snapshot for a retry", async () => {
     // state verification
     const w = await world("triage");
-    const pausedSandbox = new AgentSandbox(w.ctx, w.run, stepFor(w));
-    await pausedSandbox.enter();
+    const pausedSandbox = await AgentSandbox.enter(w.ctx, w.run, stepFor(w));
     await pausedSandbox.claude("Look at the issue.");
     const snapshot = await pausedSandbox.pause();
 

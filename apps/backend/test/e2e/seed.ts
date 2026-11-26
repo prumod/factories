@@ -365,26 +365,32 @@ export class Seed {
     const run = (await this.db.getRun(id))!;
     const role = t.role ?? STATE_ROLE[run.state.toLowerCase()] ?? null;
     const step = (await this.db.createStep(run, role, t.model ?? "e2e-model-small", tryNo, t.provider ?? "claude"))!;
-    await this.db.updateStep(step.id, {
-      status: t.status,
-      created_at: t.startedAt,
-      started_at: t.startedAt,
-      finished_at: t.finishedAt ?? null,
-      outcome: t.outcome ?? null,
-      error: t.error ?? null,
-    });
-    if (t.transcript === undefined) return;
-    // Where and how AgentSandbox.claude (steps.ts) stores them.
-    if (!this.dataDir) throw new Error("seed: a try with a transcript needs the Seed's dataDir");
-    const dir = join(this.dataDir, "runs", id, "transcripts");
-    mkdirSync(dir, { recursive: true });
-    const paths = [join(dir, `${step.id}-${role}.jsonl`)];
-    writeFileSync(paths[0]!, t.transcript);
-    if (t.stderr !== undefined) {
-      paths.push(join(dir, `${step.id}-${role}.stderr.txt`));
-      writeFileSync(paths[1]!, t.stderr);
+    let paths: Array<string> = [];
+    if (t.transcript !== undefined) {
+      // Where and how AgentSandbox.claude (steps.ts) stores them.
+      if (!this.dataDir) throw new Error("seed: a try with a transcript needs the Seed's dataDir");
+      const dir = join(this.dataDir, "runs", id, "transcripts");
+      mkdirSync(dir, { recursive: true });
+      paths = [join(dir, `${step.id}-${role}.jsonl`)];
+      writeFileSync(paths[0]!, t.transcript);
+      if (t.stderr !== undefined) {
+        paths.push(join(dir, `${step.id}-${role}.stderr.txt`));
+        writeFileSync(paths[1]!, t.stderr);
+      }
     }
-    await this.db.updateStep(step.id, { transcripts: paths });
+    await this.db.q(
+      `UPDATE steps
+       SET status = $2, created_at = $3, started_at = $4, finished_at = $5, outcome = $6, error = $7, transcripts = $8
+       WHERE id = $1`,
+      step.id,
+      t.status,
+      t.startedAt,
+      t.startedAt,
+      t.finishedAt ?? null,
+      JSON.stringify(t.outcome ?? null),
+      t.error ?? null,
+      JSON.stringify(paths),
+    );
   }
 
   /** Record an event for the run, dated `at`. */

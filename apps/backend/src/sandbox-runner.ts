@@ -9,6 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { dirname, join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { ErrorObject, ValidateFunction } from "ajv/dist/2020.js";
+import { z } from "zod";
 
 import * as agy from "./agy.js";
 import * as claude from "./claude.js";
@@ -16,7 +17,7 @@ import { assignmentFor, RECORD_ROLE } from "./blueprint.js";
 import type { StageAssignment } from "./blueprint.js";
 import { DATA_DIR } from "./config.js";
 import type { SandboxSpec, Worker } from "./config.js";
-import type { Clock, CommandResult, ProviderCredentials, RestoreSandbox, StepCtx } from "./ctx.js";
+import type { Clock, CommandResult, ProviderCredentials, RestoreSandbox, RunOptions, SandboxClient, StepCtx } from "./ctx.js";
 import type { Run, Step } from "./db.js";
 import type { Workspace } from "./gitops.js";
 import { SANDBOX_HOME } from "./opensandbox.js";
@@ -118,71 +119,245 @@ function errorPath(e: ErrorObject): string {
   return e.instancePath.split("/").slice(1).map((p) => p.replaceAll("~1", "/").replaceAll("~0", "~")).join("/");
 }
 
+export const APPROVAL_KINDS = ["content", "tool use", "stage move"] as const;
+export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
+
+const ApprovalWaitSchema = z
+  .object({
+    skill: z.literal("approval"),
+    kind: z.enum(APPROVAL_KINDS),
+    text: z.string().min(1),
+  })
+  .strict();
+
+const QuestionWaitSchema = z
+  .object({
+    skill: z.literal("question"),
+    prompt: z.string().min(1),
+    choices: z.array(z.string().min(1)).min(1).optional(),
+  })
+  .strict();
+
+export type ApprovalWaitRequest = z.infer<typeof ApprovalWaitSchema>;
+export type QuestionWaitRequest = z.infer<typeof QuestionWaitSchema>;
+export type WaitRequest = ApprovalWaitRequest | QuestionWaitRequest;
+
+/** What one agent turn in an AgentSandbox produced: a validated stage result, or a wait request whose sandbox was snapshotted and released. */
+export type StepAgentOutcome =
+  | { kind: "result"; result: Dict }
+  | { kind: "wait"; wait: WaitRequest; snapshotId: string };
+
+/** Options for entering a step's sandbox: fresh from the runner image, or restored from a wait snapshot. */
+export interface SandboxEntryOptions {
+  restoreFrom?: string;
+}
+
+/** Options for one agent turn inside an AgentSandbox. */
+export interface AgentTurnOptions {
+  /** Continue the sandbox's prior agent session (`--continue`). Defaults to `true` when the sandbox was restored or `round > 1`. */
+  continueSession?: boolean;
+  /** 1-based goal-loop round number. Rounds > 1 imply `continueSession: true` and append to the step's transcript. */
+  round?: number;
+}
+
+function waitSkillOf(value: unknown): "approval" | "question" | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const skill = (value as Record<string, unknown>).skill;
+  return skill === "approval" || skill === "question" ? skill : null;
+}
+
+function parseWaitRequest(stageKind: string, skill: "approval" | "question", raw: unknown): WaitRequest {
+  if (stageKind === "grade") {
+    throw new StepFailure("grade: wait requests are not allowed in GRADE");
+  }
+  const parsed = skill === "approval" ? ApprovalWaitSchema.safeParse(raw) : QuestionWaitSchema.safeParse(raw);
+  if (!parsed.success) {
+    const detail = parsed.error.issues
+      .slice(0, 5)
+      .map((issue) => `${issue.path.join("/") || "(root)"}: ${issue.message}`)
+      .join("; ");
+    throw new StepFailure(`${stageKind}: invalid ${skill} wait request: ${detail}`);
+  }
+  return parsed.data;
+}
+
 /**
- * One fresh sandbox for one step: one stage of the blueprint, or the core's Grading phase. Use with AgentSandbox.use().
- * It runs what the step's stage resolves to (blueprint.ts assignmentFor): its Worker, Runner and Skills. Satisfies
- * ocr-review's ReviewSandbox.
+ * Explicit handle for a live (created) sandbox. Always holds a non-null `sid`, guarantees idempotent release,
+ * and rejects I/O or snapshotting after release.
+ */
+export class LiveSandbox {
+  private released = false;
+
+  constructor(
+    readonly sid: string,
+    private readonly client: SandboxClient,
+    readonly restored: boolean,
+  ) {}
+
+  get isReleased(): boolean {
+    return this.released;
+  }
+
+  private assertLive(): void {
+    if (this.released) throw new StepFailure(`sandbox ${this.sid} is already released`);
+  }
+
+  async run(command: string, opts: RunOptions): Promise<CommandResult> {
+    this.assertLive();
+    return this.client.run(this.sid, command, opts);
+  }
+
+  async upload(path: string, data: Uint8Array, mode?: number): Promise<void> {
+    this.assertLive();
+    return this.client.upload(this.sid, path, data, mode);
+  }
+
+  async download(path: string): Promise<Buffer | null> {
+    this.assertLive();
+    return this.client.download(this.sid, path);
+  }
+
+  /** Delete the sandbox at most once; subsequent calls are no-ops. */
+  async release(): Promise<void> {
+    if (this.released) return;
+    this.released = true;
+    await this.client.delete(this.sid);
+  }
+
+  /** Snapshot the live sandbox and release it afterwards (always releasing even if snapshotting fails). */
+  async snapshotAndRelease(): Promise<string> {
+    this.assertLive();
+    try {
+      return await this.client.snapshot(this.sid);
+    } finally {
+      await this.release();
+    }
+  }
+}
+
+/**
+ * One sandbox for one step: one stage of the blueprint, or the core's Grading phase. Use with AgentSandbox.use().
+ * Always holds a non-null LiveSandbox handle (fresh or restored from a snapshot). It runs what the step's stage
+ * resolves to (blueprint.ts assignmentFor): its Worker, Runner and Skills. Satisfies ocr-review's ReviewSandbox.
  */
 export class AgentSandbox {
-  sid: string | null = null;
-  readonly assignment: StageAssignment;
-  /** The step's Worker; undefined for a stage with none. */
-  readonly worker: Worker | undefined;
-  readonly spec: SandboxSpec;
-  readonly uid: number;
-  readonly gid: number;
   private readonly credentials: ProviderCredentials;
-  /** When the sandbox was created: the step's Claude Code sessions share its state's timeout from here. */
-  private startedMs = 0;
-  /** Models of every Claude Code session in this sandbox. */
+  /** Models of every agent session in this sandbox. */
   private models = new Set<string>();
-  /** The sandbox was restored from a snapshot: its Claude Code turns continue the Worker's session. */
-  private restored = false;
 
-  constructor(readonly ctx: StepCtx, readonly run: Run, readonly step: Step) {
-    this.assignment = assignmentFor(ctx.cfg, step.state);
-    this.worker = this.assignment.worker === null ? undefined : ctx.cfg.workers.get(this.assignment.worker);
-    this.spec = ctx.cfg.runner(this.assignment.runner);
-    [this.uid, this.gid] = ctx.cfg.sandboxUser;
+  private constructor(
+    readonly ctx: StepCtx,
+    readonly run: Run,
+    readonly step: Step,
+    readonly assignment: StageAssignment,
+    /** The step's Worker; undefined for a stage with none. */
+    readonly worker: Worker | undefined,
+    readonly spec: SandboxSpec,
+    readonly uid: number,
+    readonly gid: number,
+    readonly live: LiveSandbox,
+    /** When the sandbox was entered: the step's sessions share its state's timeout from here. */
+    private readonly startedMs: number,
+  ) {
     this.credentials = ctx.credentials ?? HOST_CREDENTIALS;
   }
 
-  /** Create the sandbox, run fn with it, and delete it afterwards (the Python context manager). */
-  static async use<T>(ctx: StepCtx, run: Run, step: Step, fn: (sb: AgentSandbox) => Promise<T>): Promise<T> {
-    const sb = new AgentSandbox(ctx, run, step);
-    await sb.enter();
-    try {
-      return await fn(sb);
-    } finally {
-      await sb.exit();
-    }
+  get sid(): string {
+    return this.live.sid;
+  }
+
+  get restored(): boolean {
+    return this.live.restored;
   }
 
   /**
-   * Restore a paused step's sandbox from its snapshot, run fn with it, and delete the sandbox afterwards. When fn returns, the
-   * step has finished, so the snapshot goes too. A step that throws keeps the snapshot: a retry restores from it.
+   * Create (or restore from snapshot) a sandbox and record its id on the step, fenced. A run that moved on
+   * before creation gets no sandbox; one that moved on or whose step left `running` during creation loses the
+   * sandbox at once. Either way this throws Superseded.
+   */
+  static async enter(ctx: StepCtx, run: Run, step: Step, opts: SandboxEntryOptions = {}): Promise<AgentSandbox> {
+    const startedMs = clock(ctx).now();
+    const assignment = assignmentFor(ctx.cfg, step.state);
+    const worker = assignment.worker === null ? undefined : ctx.cfg.workers.get(assignment.worker);
+    const spec = ctx.cfg.runner(assignment.runner);
+    const [uid, gid] = ctx.cfg.sandboxUser;
+
+    await ensureCurrent(ctx, step);
+    // Everything but the start: the create-time env is empty, so the agent's token travels only on the command.
+    const start: RestoreSandbox = {
+      env: {},
+      uid,
+      gid,
+      home: SANDBOX_HOME,
+      metadata: {
+        factory: ctx.cfg.name,
+        ...(ctx.cfg.environment ? { "factory-env": ctx.cfg.environment } : {}),
+        "factory-run": run.id,
+        "factory-step": step.id,
+      },
+      egressAllow: spec.egress,
+      cpu: spec.cpu,
+      memory: spec.memory,
+      timeoutS: ctx.cfg.timeoutS(step.state) + 600,
+    };
+    const sid =
+      opts.restoreFrom !== undefined
+        ? await ctx.sandboxes.restore(opts.restoreFrom, start)
+        : await ctx.sandboxes.create({ ...start, image: spec.image });
+    const live = new LiveSandbox(sid, ctx.sandboxes, opts.restoreFrom !== undefined);
+    try {
+      const updated = await ctx.db.updateStep(step.id, { sandbox_id: live.sid });
+      await ensureCurrent(ctx, step);
+      if (!updated) throw new Superseded(`step ${step.id} is no longer running`);
+    } catch (error) {
+      await live.release();
+      throw error;
+    }
+    return new AgentSandbox(ctx, run, step, assignment, worker, spec, uid, gid, live, startedMs);
+  }
+
+  /** Enter the sandbox (fresh or restored), run fn with it, and release it afterwards (idempotently). */
+  static async use<T>(
+    ctx: StepCtx,
+    run: Run,
+    step: Step,
+    fn: (sb: AgentSandbox) => Promise<T>,
+    opts: SandboxEntryOptions = {},
+  ): Promise<T> {
+    const sb = await AgentSandbox.enter(ctx, run, step, opts);
+    try {
+      return await fn(sb);
+    } finally {
+      await sb.release();
+    }
+  }
+
+  release(): Promise<void> {
+    return this.live.release();
+  }
+
+  snapshotAndRelease(): Promise<string> {
+    return this.live.snapshotAndRelease();
+  }
+
+  /**
+   * Restore a paused step's sandbox from its snapshot, run fn with it, and release the sandbox afterwards. When fn returns, the
+   * step has finished, so the snapshot goes too and the run's wait record clears. A step that throws keeps the snapshot:
+   * a retry restores from it.
    */
   static async resume<T>(ctx: StepCtx, run: Run, step: Step, snapshotId: string, fn: (sb: AgentSandbox) => Promise<T>): Promise<T> {
-    const sb = new AgentSandbox(ctx, run, step);
-    await sb.restore(snapshotId);
-    let out: T;
-    try {
-      out = await fn(sb);
-    } finally {
-      await sb.exit();
-    }
+    const out = await AgentSandbox.use(ctx, run, step, fn, { restoreFrom: snapshotId });
     await ctx.sandboxes.deleteSnapshot(snapshotId);
     await ctx.db.updateRun(run.id, { wait_snapshot_id: null });
     return out;
   }
 
   /**
-   * Pause the step for a wait: snapshot its sandbox, keep the snapshot's id on the run (the wait record), and delete the
-   * sandbox. The Worker's process has already ended, since the step's Claude Code command returns before this runs.
+   * Pause the step for a wait: snapshot its sandbox, keep the snapshot's id on the run (the wait record), and release the
+   * sandbox. The Worker's process has already ended, since the step's agent command returns before this runs.
    */
   async pause(): Promise<string> {
-    if (this.sid === null) throw new StepFailure(`step ${this.step.id} has no sandbox to pause`);
-    const snapshot = await this.ctx.sandboxes.snapshot(this.sid);
+    const snapshot = await this.snapshotAndRelease();
     try {
       await ensureCurrent(this.ctx, this.step);
       await this.ctx.db.updateRun(this.run.id, { wait_snapshot_id: snapshot });
@@ -190,75 +365,16 @@ export class AgentSandbox {
       await this.ctx.sandboxes.deleteSnapshot(snapshot);
       throw error;
     }
-    await this.exit();
     return snapshot;
   }
 
-  /** The create arguments of this step's sandbox: everything but its start (an image, or a snapshot to restore). */
-  private startOptions(): RestoreSandbox {
-    const sb = this.spec;
-    return {
-      env: {},
-      uid: this.uid,
-      gid: this.gid,
-      home: SANDBOX_HOME,
-      metadata: {
-        factory: this.ctx.cfg.name,
-        ...(this.ctx.cfg.environment ? { "factory-env": this.ctx.cfg.environment } : {}),
-        "factory-run": this.run.id,
-        "factory-step": this.step.id,
-      },
-      egressAllow: sb.egress,
-      cpu: sb.cpu,
-      memory: sb.memory,
-      timeoutS: this.ctx.cfg.timeoutS(this.step.state) + 600,
-    };
-  }
-
-  /**
-   * Create the sandbox and record its id on the step, fenced. A run that moved on before the creation gets no sandbox;
-   * one that moved on during it loses the sandbox at once. Either way the step throws Superseded.
-   */
-  async enter(): Promise<void> {
-    this.startedMs = clock(this.ctx).now();
-    await ensureCurrent(this.ctx, this.step);
-    await this.adopt(await this.ctx.sandboxes.create({ ...this.startOptions(), image: this.spec.image }));
-  }
-
-  /** Restore the paused step's sandbox from its snapshot, fenced as enter() is. The step's Claude Code session continues. */
-  async restore(snapshotId: string): Promise<void> {
-    this.startedMs = clock(this.ctx).now();
-    this.restored = true;
-    await ensureCurrent(this.ctx, this.step);
-    await this.adopt(await this.ctx.sandboxes.restore(snapshotId, this.startOptions()));
-  }
-
-  /** Keep a new sandbox on the step, fenced. A run that moved on meanwhile loses it at once. */
-  private async adopt(sid: string): Promise<void> {
-    this.sid = sid;
-    try {
-      await this.ctx.db.updateStep(this.step.id, { sandbox_id: sid });
-      await ensureCurrent(this.ctx, this.step);
-    } catch (error) {
-      await this.exit();
-      throw error;
-    }
-  }
-
-  async exit(): Promise<void> {
-    const sid = this.sid;
-    if (sid === null) return;
-    this.sid = null;
-    await this.ctx.sandboxes.delete(sid);
-  }
-
   sh(command: string, envs: Record<string, string> | null = null, timeoutS = 600): Promise<CommandResult> {
-    return this.ctx.sandboxes.run(this.sid!, command, { uid: this.uid, gid: this.gid, envs, timeoutS });
+    return this.live.run(command, { uid: this.uid, gid: this.gid, envs, timeoutS });
   }
 
   /** Upload a file into the sandbox. `mode` is the file's permission as execd reads it (decimal octal: 644, not 0o644). */
   upload(path: string, data: Uint8Array, mode?: number): Promise<void> {
-    return this.ctx.sandboxes.upload(this.sid!, path, data, mode);
+    return this.live.upload(path, data, mode);
   }
 
   async loadInputs(ws: Workspace | null, inputs: Record<string, unknown>): Promise<void> {
@@ -274,7 +390,7 @@ export class AgentSandbox {
     if (ws !== null) dirs.set("workspace/repo", ws.path);
     // execd writes the upload as root; /workspace belongs to the sandbox user and is not
     // sticky (unlike /tmp), so that user can remove the archive after extracting it.
-    await this.ctx.sandboxes.upload(this.sid!, "/workspace/.factory-input.tgz", buildTar(entries, dirs));
+    await this.live.upload("/workspace/.factory-input.tgz", buildTar(entries, dirs));
     let r = await this.sh(
       "tar -xzf /workspace/.factory-input.tgz -C / --no-same-owner && rm -f /workspace/.factory-input.tgz && " +
         "mkdir -p /workspace/.factory/evidence && git config --global --add safe.directory '*'",
@@ -330,16 +446,20 @@ export class AgentSandbox {
 
   async fetch(path: string): Promise<Buffer | null> {
     const r = await this.sh(`test -f ${path}`);
-    return r.exitCode === 0 ? this.ctx.sandboxes.download(this.sid!, path) : null;
+    return r.exitCode === 0 ? this.live.download(path) : null;
   }
 
-  /** Run the step's agent (Claude Code or `agy`); store the redacted transcript; return the validated result. */
-  /** `prompt` is the step's rendered stage prompt; the core adds the step protocol. */
-  /** `round` > 1 continues the sandbox's last session (`--continue`) and needs a fresh result file. */
-  async claude(prompt: string, round = 1): Promise<Dict> {
+  /**
+   * Run the step's agent (Claude Code or `agy`); store the redacted transcript; return a typed StepAgentOutcome.
+   * `prompt` is the step's rendered stage prompt; the core adds the step protocol.
+   * Continuing a session (`--continue`) is enabled automatically when restored from a snapshot or on `round > 1`.
+   * If the Worker submits an Approval request or Question, the sandbox is snapshotted and released here before returning `wait`.
+   */
+  async claude(prompt: string, opts: AgentTurnOptions = {}): Promise<StepAgentOutcome> {
     const { kind, model, provider } = this.assignment;
     const role = RECORD_ROLE[kind];
-    const resume = round > 1 || this.restored;
+    const round = opts.round ?? 1;
+    const resume = opts.continueSession ?? (this.restored || round > 1);
     if (resume) await this.sh(`rm -f ${claude.RESULT_FILE}`);
     const timeout = Math.max(300, this.remainingS() - 120);
     const fullPrompt = claude.prompt(prompt, kind);
@@ -385,8 +505,9 @@ export class AgentSandbox {
     // single transcript, with a "Finished" line after each session.
     const tpath = runDir(this.ctx, this.run.id, "transcripts", `${this.step.id}-${role}.jsonl`);
     const spath = runDir(this.ctx, this.run.id, "transcripts", `${this.step.id}-${role}.stderr.txt`);
-    (resume ? appendFileSync : writeFileSync)(tpath, transcript);
-    if (stderr.toString("latin1").trim()) (resume && existsSync(spath) ? appendFileSync : writeFileSync)(spath, stderr);
+    const appendTranscript = round > 1 || (resume && existsSync(tpath));
+    (appendTranscript ? appendFileSync : writeFileSync)(tpath, transcript);
+    if (stderr.toString("latin1").trim()) (appendTranscript && existsSync(spath) ? appendFileSync : writeFileSync)(spath, stderr);
     const paths = existsSync(spath) ? [tpath, spath] : [tpath];
     const text = transcript.toString("utf8");
     const read = readTranscript(provider, text);
@@ -406,6 +527,12 @@ export class AgentSandbox {
     } catch (error) {
       throw new StepFailure(`${kind}: result file is not JSON: ${(error as Error).message}`);
     }
+    const waitSkill = waitSkillOf(result);
+    if (waitSkill !== null) {
+      const wait = parseWaitRequest(kind, waitSkill, result);
+      const snapshotId = await this.snapshotAndRelease();
+      return { kind: "wait", wait, snapshotId };
+    }
     const validate = validator(this.ctx.cfg.schemaPath(`${kind}.result.schema.json`));
     if (!validate(result)) {
       const errors = [...(validate.errors ?? [])].sort((a, b) => codepointCompare(a.instancePath, b.instancePath));
@@ -413,6 +540,6 @@ export class AgentSandbox {
         `${kind}: result does not match its schema: ` + errors.slice(0, 5).map((e) => `${errorPath(e) || "(root)"}: ${e.message}`).join("; "),
       );
     }
-    return result as Dict;
+    return { kind: "result", result: result as Dict };
   }
 }

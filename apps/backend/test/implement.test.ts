@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
-import { doImplement, execute, Superseded } from "../src/steps.js";
+import { doImplement, execute, runImplement, Superseded } from "../src/steps.js";
 import { AUTHOR, remoteSha, sh, tmp } from "./fakes.js";
 import { CFG, expectNoGitHubToken, implementResult, moveRun, PLAN_OK, stepFor, world } from "./step-harness.js";
 
@@ -135,5 +135,50 @@ describe("IMPLEMENT and the push broker", () => {
     expect(remoteSha(w.remote, `refs/heads/${w.branch}`)).toBe(personHead);
     expect(sh(w.remote, `git rev-parse ${personHead}^`)).toBe(agentHead);
     expect(w.mem.runs.get("run-1")!.head_sha).toBe(agentHead);
+  });
+
+  test.each([
+    ["bundled", (c: Parameters<typeof implementResult>[0]) => implementResult(c)],
+    ["no_changes", (c: Parameters<typeof implementResult>[0]) => implementResult(c, () => undefined)],
+    ["policy_rejected", (c: Parameters<typeof implementResult>[0]) => implementResult(c, (repo) => writeFileSync(join(repo, ".github/workflows/ci.yml"), "on: pull_request\n"))],
+    ["blocked", (c: Parameters<typeof implementResult>[0]) => ({ ...implementResult(c), status: "blocked", notes: "needs decision" })],
+  ] as const)("runImplement returns explicit ImplementOutcome kind %s", async (expectedKind, makeResult) => {
+    // result verification
+    const w = await world("implement", { plan: PLAN_OK });
+    w.results.implement = makeResult;
+    const outcome = await runImplement(w.ctx, w.run, stepFor(w));
+    expect(outcome.kind).toBe(expectedKind);
+  });
+
+  test("a Worker wait request short-circuits doImplement before commit/bundle/push, snapshots once, and resumes with --continue from the snapshot", async () => {
+    // state verification
+    const w = await world("implement", { plan: PLAN_OK });
+    w.results.implement = (c) => {
+      writeFileSync(join(c.root, "workspace/repo/src/draft.js"), "module.exports = 'wip';\n");
+      return { skill: "approval", kind: "content", text: "Review draft.js before committing" };
+    };
+
+    const waitOut = await doImplement(w.ctx, w.run, stepFor(w));
+    expect(waitOut).toEqual({
+      skill: "approval",
+      kind: "content",
+      text: "Review draft.js before committing",
+      snapshot_id: "snap-sb-1-1",
+    });
+    expect(remoteSha(w.remote, `refs/heads/${w.branch}`)).toBeNull();
+    expect(w.sb.commands.some((c) => c.command.includes("git bundle create"))).toBe(false);
+    expect(w.sb.snapshots).toEqual([{ sandbox: "sb-1", snapshot: "snap-sb-1-1" }]);
+    expect(w.sb.deleted).toEqual(["sb-1"]);
+
+    // Resuming from the snapshot skips loadInputs, keeps draft.js, runs claude --continue, and commits + pushes it.
+    w.results.implement = (c) => {
+      expect(c.command).toContain("claude -p --continue ");
+      return { skill: "implement", status: "done", summary: "committed draft", commit_message: "Add draft", notes: "" };
+    };
+    const resumedOut = await doImplement(w.ctx, w.run, stepFor(w, { id: "run-1-s2-t2", try: 2 }), { restoreFrom: "snap-sb-1-1" });
+    expect(resumedOut.ok).toBe(true);
+    expect(sh(w.remote, `git show ${resumedOut.head_sha}:src/draft.js`)).toBe("module.exports = 'wip';");
+    expect(w.sb.restores).toEqual([{ snapshot: "snap-sb-1-1", sandbox: "sb-2" }]);
+    expect(w.sb.deleted).toEqual(["sb-1", "sb-2"]);
   });
 });

@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
 import { assignmentFor } from "../src/blueprint.js";
-import { AgentSandbox, buildTar, doTriage, execute, PHASE_HANDLERS, StepFailure, STAGE_HANDLERS } from "../src/steps.js";
+import { AgentSandbox, buildTar, doImplement, doTriage, doVerify, execute, PHASE_HANDLERS, StepFailure, STAGE_HANDLERS } from "../src/steps.js";
 import { tmp, writeIn } from "./fakes.js";
-import { CFG, GH_TOKEN, OAUTH, stepFor, TRIAGE_OK, world } from "./step-harness.js";
+import { CFG, GH_TOKEN, moveRun, OAUTH, PLAN_OK, stepFor, TRIAGE_OK, world } from "./step-harness.js";
 
 describe("Claude result handling", () => {
   test("no result file: StepFailure with the final result event and the stderr tail", async () => {
@@ -154,6 +154,30 @@ describe("AgentSandbox", () => {
     }
     expect(seen[0]?.["factory-env"]).toBe("staging");
     expect(seen[1]?.["factory-env"]).toBeUndefined();
+  });
+
+  test("doTriage short-circuits on a Worker wait request with snapshot and single release", async () => {
+    // state verification
+    const wTriage = await world("triage");
+    wTriage.results.triage = () => ({ skill: "question", prompt: "Clarify scope?" });
+    const triageOut = await doTriage(wTriage.ctx, wTriage.run, stepFor(wTriage));
+    expect(triageOut).toEqual({ skill: "question", prompt: "Clarify scope?", snapshot_id: "snap-sb-1-1" });
+    expect(wTriage.sb.snapshots).toEqual([{ sandbox: "sb-1", snapshot: "snap-sb-1-1" }]);
+    expect(wTriage.sb.deleted).toEqual(["sb-1"]);
+  });
+
+  test("doVerify short-circuits on a Worker wait request before evidence collection", async () => {
+    // state verification
+    const wVerify = await world("implement", { plan: PLAN_OK });
+    await doImplement(wVerify.ctx, wVerify.run, stepFor(wVerify));
+    const verifyRun = moveRun(wVerify, "verify", { head_sha: wVerify.mem.runs.get("run-1")!.head_sha });
+    wVerify.results.verify = () => ({ skill: "approval", kind: "tool use", text: "Run destructive check?" });
+    const verifyStep = stepFor(wVerify);
+    const verifyOut = await doVerify(wVerify.ctx, verifyRun, verifyStep);
+    expect(verifyOut).toEqual({ skill: "approval", kind: "tool use", text: "Run destructive check?", snapshot_id: "snap-sb-2-1" });
+    expect(wVerify.mem.steps.get(verifyStep.id)!.evidence).toEqual([]);
+    expect(wVerify.sb.snapshots).toEqual([{ sandbox: "sb-2", snapshot: "snap-sb-2-1" }]);
+    expect(wVerify.sb.deleted).toEqual(["sb-1", "sb-2"]);
   });
 });
 
