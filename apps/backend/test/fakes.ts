@@ -4,7 +4,7 @@
  * callback that writes the result file), and a git remote on disk.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -13,7 +13,7 @@ import { GitHubError } from "../src/adapters/github.js";
 import type { GitHubApi, Params } from "../src/adapters/github.js";
 import { markerKey } from "../src/adapters/intake.js";
 import type { AgentProvider, SchedulerSettings } from "../src/config.js";
-import type { CommandResult, CreateSandbox, RunOptions, SandboxClient, SandboxInfo } from "../src/ctx.js";
+import type { CommandResult, CreateSandbox, RestoreSandbox, RunOptions, SandboxClient, SandboxInfo } from "../src/ctx.js";
 import type { AccessRequestRow, AttachableStake, CodeHostConnection, ConnectionDraft, Db, DecideAccessOutcome, Registration, RevertPending, Run, RunFields, RunState, StakeAttachment, StakeGrade, StakeGradeEntry, StakeScheduleRow, Step, StepEnd, StepFields } from "../src/db.js";
 import { eventId } from "../src/event-id.js";
 import type { EventKind, EventRow, NewEvent } from "../src/events.js";
@@ -343,18 +343,24 @@ export class LocalSandboxes implements SandboxClient {
   constructor(public agent: Agent) {}
 
   async create(opts: CreateSandbox): Promise<string> {
+    this.created.push(opts);
+    return this.#boot(opts);
+  }
+
+  /** A new sandbox with an empty filesystem: its workspace and home. */
+  #boot(opts: RestoreSandbox): string {
     const id = `sb-${++this.n}`;
     const root = tmp("factory-sandbox-");
     mkdirSync(join(root, "workspace"), { recursive: true });
     mkdirSync(join(root, opts.home), { recursive: true });
     this.roots.set(id, root);
-    this.created.push(opts);
+    this.metadata.set(id, opts.metadata);
     return id;
   }
 
   async list(): Promise<Array<SandboxInfo>> {
-    return [...this.roots.keys()].flatMap((id, i) => {
-      const s = { id, metadata: this.created[i]!.metadata };
+    return [...this.roots.keys()].flatMap((id) => {
+      const s = { id, metadata: this.metadata.get(id) };
       return this.deleted.includes(s.id) ? [] : [s];
     });
   }
@@ -363,27 +369,45 @@ export class LocalSandboxes implements SandboxClient {
     this.deleted.push(id);
   }
 
-  /** Snapshots a sandbox for a wait (spec #178): the snapshot's id, and every call in order. */
+  /** Snapshots taken, by sandbox, in order (spec #178). */
   snapshots: Array<{ sandbox: string; snapshot: string }> = [];
-  /** Restores a snapshot into a new sandbox (spec #178). */
+  /** Sandboxes restored from a snapshot, in order (spec #178). */
   restores: Array<{ snapshot: string; sandbox: string }> = [];
+  /** The options of each restore, in order: a test checks their create-time environment (spec #178). */
+  restoreOpts: Array<RestoreSandbox> = [];
   /** Snapshots deleted, by id (spec #178). */
   snapshotsDeleted: Array<string> = [];
+  /** Each live snapshot's directory, which holds a copy of the sandbox's filesystem as it was when snapshotted. */
+  private snapshotDirs = new Map<string, string>();
+  private metadata = new Map<string, Record<string, string>>();
 
+  /** Snapshots a live sandbox: a copy of its filesystem under a new id. A deleted sandbox cannot be snapshotted. */
   async snapshot(id: string): Promise<string> {
+    const root = this.root(id);
     const snapshot = `snap-${id}-${this.snapshots.length + 1}`;
+    const dir = tmp("factory-snapshot-");
+    cpSync(root, join(dir, "root"), { recursive: true });
+    this.snapshotDirs.set(snapshot, dir);
     this.snapshots.push({ sandbox: id, snapshot });
     return snapshot;
   }
 
-  async restore(snapshot: string, opts: CreateSandbox): Promise<string> {
-    const sandbox = await this.create(opts);
+  /** A new sandbox with a copy of the snapshot's filesystem. Its options carry no image: the snapshot holds it. */
+  async restore(snapshot: string, opts: RestoreSandbox): Promise<string> {
+    const dir = this.snapshotDirs.get(snapshot);
+    if (!dir) throw new Error(`no snapshot ${snapshot}`);
+    this.restoreOpts.push(opts);
+    const sandbox = this.#boot(opts);
+    cpSync(join(dir, "root"), this.root(sandbox), { recursive: true });
     this.restores.push({ snapshot, sandbox });
     return sandbox;
   }
 
   async deleteSnapshot(snapshot: string): Promise<void> {
     this.snapshotsDeleted.push(snapshot);
+    const dir = this.snapshotDirs.get(snapshot);
+    if (dir) rmSync(dir, { recursive: true, force: true });
+    this.snapshotDirs.delete(snapshot);
   }
 
   root(id: string): string {
@@ -441,17 +465,39 @@ export class LocalSandboxes implements SandboxClient {
   }
 }
 
-/** A Claude Code stand-in: a canned result per skill, plus optional extra work in the sandbox. */
+/** Claude Code's session file in the sandbox's home: what `claude --continue` resumes (spec #178). */
+const SESSION_FILE = "home/agent/.claude/projects/-workspace-repo/session.json";
+
+/**
+ * The session of one Claude Code turn. A fresh turn starts a session named after its sandbox. A continued turn resumes the
+ * session in the sandbox's files, so a restored sandbox keeps its session only if its filesystem does. Null: nothing to continue.
+ */
+function claudeSession(call: AgentCall): string | null {
+  const file = join(call.root, SESSION_FILE);
+  if (!/ -p --continue /.test(call.command)) {
+    writeIn(call.root, SESSION_FILE, JSON.stringify({ session_id: `session-${call.sandbox}` }));
+  } else if (!existsSync(file)) {
+    return null;
+  }
+  return JSON.parse(readFileSync(file, "utf8")).session_id;
+}
+
+/**
+ * A Claude Code stand-in: a canned result per skill, plus optional extra work in the sandbox. Each turn's transcript names
+ * its session; `claude --continue` with no session to continue fails as Claude Code does (exit 1, no result).
+ */
 export function cannedAgent(results: Record<string, (call: AgentCall) => Dict>, transcriptExtra = ""): Agent {
   return (call) => {
     const make = results[call.skill];
     if (!make) throw new Error(`no canned result for ${call.skill}`);
+    const session = call.command.startsWith("unset ANTHROPIC_API_KEY;") ? claudeSession(call) : undefined;
+    if (session === null) return 1;
     const result = make(call);
     writeIn(
       call.root,
       "workspace/.factory/transcript.jsonl",
       [
-        JSON.stringify({ type: "system", subtype: "init", model: "model-a" }),
+        JSON.stringify({ type: "system", subtype: "init", model: "model-a", session_id: session }),
         JSON.stringify({ type: "assistant", message: { model: "model-a", content: [{ type: "text", text: `working ${transcriptExtra}` }] } }),
         JSON.stringify({ type: "result", is_error: false, modelUsage: { "model-a": {}, "model-b": {} } }),
       ].join("\n") + "\n",
