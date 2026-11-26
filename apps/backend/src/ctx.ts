@@ -62,6 +62,8 @@ export type EngineCtx<C extends Ctx = Ctx> = C & { execute: StepExecutor<C> };
 /** opensandbox.OpenSandbox.create keyword arguments. */
 export interface CreateSandbox {
   image: string;
+  /** Snapshot id to restore from instead of starting fresh from `image`. */
+  restoreFrom?: string;
   env: Record<string, string>;
   metadata: Record<string, string>;
   egressAllow: Array<string>;
@@ -94,6 +96,10 @@ export interface SandboxClient extends Sandboxes {
   upload(id: string, path: string, data: Uint8Array, mode?: number): Promise<void>;
   /** The file's bytes; null when it does not exist. */
   download(id: string, path: string): Promise<Buffer | null>;
+  /** Snapshot a running sandbox and return its snapshot id once Ready. */
+  snapshot(id: string): Promise<string>;
+  /** Delete a stored snapshot (idempotent; a missing snapshot is a no-op). */
+  deleteSnapshot(snapshotId: string): Promise<void>;
 }
 
 /** Text and byte redaction (redact.Redactor). */

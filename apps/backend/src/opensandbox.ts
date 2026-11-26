@@ -34,8 +34,9 @@ export function sandboxSpec(opts: CreateSandbox, toolsVolume: string | null = nu
   // The container's own user (root in most images) only prepares the directories
   // the non-root sandbox user writes; every command then runs as uid:gid.
   const prepare = `mkdir -p /workspace ${opts.home} && chown ${uid}:${gid} /workspace ${opts.home} || true; exec tail -f /dev/null`;
+  const source = opts.restoreFrom ? { snapshotId: opts.restoreFrom } : { image: { uri: opts.image } };
   const body: Record<string, unknown> = {
-    image: { uri: opts.image },
+    ...source,
     entrypoint: ["sh", "-c", prepare],
     timeout: Math.max(60, Math.trunc(opts.timeoutS)),
     resourceLimits: { cpu: opts.cpu, memory: opts.memory },
@@ -175,6 +176,46 @@ export class OpenSandbox implements SandboxClient {
       if (![200, 202, 204, 404].includes(r.status)) log.warning(`delete sandbox ${sid}: HTTP ${r.status}`);
     } catch (error) {
       log.warning(`delete sandbox ${sid}: ${error instanceof Error ? error.name : "Error"}`);
+    }
+  }
+
+  async snapshot(sid: string): Promise<string> {
+    const r = await this.#api("POST", `/sandboxes/${sid}/snapshots`, { timeoutMs: this.#readyTimeoutS * 1000 });
+    if (![200, 201, 202].includes(r.status)) {
+      throw new SandboxError(`snapshot sandbox ${sid}: HTTP ${r.status}: ${head(await r.text(), 500)}`);
+    }
+    const snapshotId: string = (await r.json()).id;
+    await this.waitSnapshotReady(snapshotId);
+    return snapshotId;
+  }
+
+  async waitSnapshotReady(snapshotId: string, timeoutS = this.#readyTimeoutS): Promise<void> {
+    const deadline = Date.now() + timeoutS * 1000;
+    let state = "?";
+    while (Date.now() < deadline) {
+      const r = await this.#api("GET", `/snapshots/${snapshotId}`);
+      if (r.status === 200) {
+        const status = (await r.json()).status ?? {};
+        state = status.state ?? "?";
+        if (state === "Ready") return;
+        if (["Failed", "Error", "Deleted"].includes(state)) {
+          throw new SandboxError(`snapshot ${snapshotId} ${state}: ${status.reason ?? "None"} ${status.message ?? "None"}`);
+        }
+      } else {
+        await r.body?.cancel();
+      }
+      await this.#sleep(2000);
+    }
+    throw new SandboxError(`snapshot ${snapshotId} not ready after ${timeoutS}s (state ${state})`);
+  }
+
+  async deleteSnapshot(snapshotId: string): Promise<void> {
+    try {
+      const r = await this.#api("DELETE", `/snapshots/${snapshotId}`);
+      await r.body?.cancel();
+      if (![200, 202, 204, 404].includes(r.status)) log.warning(`delete snapshot ${snapshotId}: HTTP ${r.status}`);
+    } catch (error) {
+      log.warning(`delete snapshot ${snapshotId}: ${error instanceof Error ? error.name : "Error"}`);
     }
   }
 

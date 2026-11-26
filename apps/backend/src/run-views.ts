@@ -91,7 +91,7 @@ export function tryResult(step: Step): TryResult {
       return "failed";
     case "interrupted":
       return "interrupted";
-    default:
+    case "succeeded":
       // A verifier's verdict that did not pass rejects the candidate.
       return step.role === "verifier" && typeof step.outcome?.verdict === "string" && step.outcome.verdict !== "pass" ? "rejected" : "succeeded";
   }

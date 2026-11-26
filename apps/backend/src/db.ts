@@ -17,6 +17,10 @@ import { attachmentKind } from "./schedule.js";
 import type { AttachmentKind, Grade, Phase, Schedule } from "./schedule.js";
 import type { StakeCheck } from "./stakes.js";
 
+/** Every valid lifecycle status of a step row (steps.status CHECK constraint). */
+export const STEP_STATUSES = ["pending", "running", "succeeded", "failed", "interrupted"] as const;
+export type StepStatus = (typeof STEP_STATUSES)[number];
+
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY,
@@ -63,7 +67,7 @@ CREATE TABLE IF NOT EXISTS steps (
   try INTEGER NOT NULL,
   role TEXT,
   model TEXT,
-  status TEXT NOT NULL,
+  status TEXT NOT NULL CONSTRAINT steps_status_check CHECK (status IN (${STEP_STATUSES.map((status) => `'${status}'`).join(", ")})),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   started_at TIMESTAMPTZ,
   finished_at TIMESTAMPTZ,
@@ -220,6 +224,15 @@ CREATE TABLE IF NOT EXISTS access_requests (
   decided_at TIMESTAMPTZ
 );
 CREATE UNIQUE INDEX IF NOT EXISTS access_requests_login ON access_requests (lower(login));
+-- Enforce the allowed step statuses on databases created before steps_status_check existed.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'steps_status_check' AND conrelid = 'steps'::regclass
+  ) THEN
+    ALTER TABLE steps ADD CONSTRAINT steps_status_check CHECK (status IN (${STEP_STATUSES.map((status) => `'${status}'`).join(", ")}));
+  END IF;
+END $$;
 `;
 
 export const RUN_JSON: ReadonlyArray<string> = ["ticket", "plan", "verdict", "verdict_history", "feedback", "pr"];
@@ -285,7 +298,7 @@ export interface Step {
   role: string | null;
   model: string | null;
   provider: AgentProvider;
-  status: string;
+  status: StepStatus;
   created_at: Date;
   started_at: Date | null;
   finished_at: Date | null;
@@ -514,7 +527,8 @@ export interface Db {
    */
   createStep(run: Pick<Run, "id" | "state" | "state_seq">, role: string | null, model: string | null, tryNo: number, provider: AgentProvider): Promise<Step | null>;
   getStep(stepId: string): Promise<Step | null>;
-  updateStep(stepId: string, fields: StepFields): Promise<void>;
+  /** Update fields of a `running` step. False, with nothing changed, when the step is not running. */
+  updateStep(stepId: string, fields: StepFields): Promise<boolean>;
   /** Interrupt a step that is `running` or `pending`. False, with nothing changed, when it has already ended. */
   interruptStep(stepId: string, error: string): Promise<boolean>;
   /** Record how a claimed step ended. Only a `running` step takes it: false, with nothing changed, when the step has already ended. */
@@ -960,8 +974,8 @@ export class PgDb implements Db {
     return this.one<Step>("SELECT * FROM steps WHERE id = $1", stepId);
   }
 
-  async updateStep(stepId: string, fields: StepFields): Promise<void> {
-    await this.setStep(stepId, fields, "");
+  updateStep(stepId: string, fields: StepFields): Promise<boolean> {
+    return this.setStep(stepId, fields, "status = 'running'");
   }
 
   interruptStep(stepId: string, error: string): Promise<boolean> {
