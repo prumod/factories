@@ -52,6 +52,7 @@ export default defineConfig({
     'import/no-namespace': 'off',
     // TODO(oxlint-migration): pre-existing @cloudflare/oxlint-config violations on main
     // (adopted per https://github.com/cloudflare/oxlint-config#migrating-an-existing-project)
+    // Kept off: 47 explicit any annotations in 15 files, 15 of them in the GitHub adapter; unknown would force a parse at each use, a design change across the adapter and its callers.
     'typescript/no-explicit-any': 'off',
     'typescript/no-non-null-assertion': 'off',
     // Kept off: 44 findings in 11 files pass `any` values (GitHub API JSON, parsed config and front matter, hono Context<any>); each needs a response type or parser, not a small edit.
