@@ -1030,7 +1030,7 @@ export class Engine<C extends Ctx = Ctx> {
     if (verify === null) {
       await this.escalate(run, `${reason} (the blueprint has no verify stage to check the new commit)`);
     } else if (fixAttemptsRemain(run.fix_attempts, this.ctx.cfg.limit("max_fix_attempts"))) {
-      await this.move(run, verify, cut(reason, 500), null, { head_sha: remote, fix_attempts: run.fix_attempts + 1 });
+      await this.move(run, verify, cut(this.ctx.redactor.text(reason), 500), null, { head_sha: remote, fix_attempts: run.fix_attempts + 1 });
     } else {
       await this.escalate(run, `${reason} (after ${run.fix_attempts} fix attempts)`);
     }
