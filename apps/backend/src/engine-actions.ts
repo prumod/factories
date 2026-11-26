@@ -45,7 +45,7 @@ export class RunActionError extends Error {
 
 /** The operator actions an engine offers (the dashboard and its chat call them). */
 export interface RunActions {
-  answerRun(runId: string, answer: string, stateSeq?: number): Promise<RunActionOutcome>;
+  answerRun(runId: string, answer: string, stateSeq: number): Promise<RunActionOutcome>;
   approveRun(runId: string, stateSeq: number): Promise<RunActionOutcome>;
   requestChangesRun(runId: string, stateSeq: number, feedback: string): Promise<RunActionOutcome>;
   /** A route button at a gate: the run takes that route (its target Stage, another gate, or a terminal outcome). */

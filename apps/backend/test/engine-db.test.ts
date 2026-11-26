@@ -949,7 +949,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     w.plan("triage", { decision: "accept", summary: "clear now", deliverable: "D", verification: "V" });
     const waiting = await runUntil(eng, w, db, t.ref, "NEEDS_INFO");
 
-    const { run: resumed } = await eng.answerRun(waiting.id, "the /users one");
+    const { run: resumed } = await eng.answerRun(waiting.id, "the /users one", waiting.state_seq);
 
     expect(resumed).toMatchObject({ id: waiting.id, state: "triage" });
     const posted = [...w.comments.entries()].filter(([k]) => k.startsWith(`${waiting.id}:answer`));
@@ -969,8 +969,8 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const run = await seed(db, w, "NEEDS_INFO");
-    await eng.answerRun(run.id, "yes");
-    await expect(eng.answerRun(run.id, "yes")).rejects.toBeInstanceOf(RunActionError);
+    await eng.answerRun(run.id, "yes", run.state_seq);
+    await expect(eng.answerRun(run.id, "yes", run.state_seq)).rejects.toBeInstanceOf(RunActionError);
     expect([...w.comments.keys()].filter((k) => k.startsWith(`${run.id}:answer`))).toHaveLength(1);
   });
 
@@ -1107,7 +1107,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     const actions = routeRunActions([ours, theirs]);
     expect((await actions.approveRun(created.id, (await db.getRun(created.id))!.state_seq)).run).toMatchObject({ id: created.id, factory: "other-factory", state: "implement" });
     await expect(routeRunActions([ours]).approveRun(created.id, 2)).rejects.toMatchObject({ kind: "not_found" });
-    await expect(actions.answerRun("no-such-run", "yes")).rejects.toMatchObject({ kind: "not_found" });
+    await expect(actions.answerRun("no-such-run", "yes", 0)).rejects.toMatchObject({ kind: "not_found" });
   });
 
   dbTest("the operator's answer and note are redacted before the run stores them, as before they are posted", async () => {
@@ -1117,7 +1117,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     const waiting = await seed(db, w, "NEEDS_INFO");
     const escalated = await seed(db, w, "ESCALATED", { number: 8 });
 
-    await eng.answerRun(waiting.id, "use tok-secret for the API");
+    await eng.answerRun(waiting.id, "use tok-secret for the API", waiting.state_seq);
     const { run: fresh } = await eng.retryRun(escalated.id, "retry with tok-secret");
 
     const stored = JSON.stringify([(await db.getRun(waiting.id))!.ticket, fresh.ticket, (await db.runForIssue(escalated.issue_ref))!.ticket]);
@@ -1140,11 +1140,11 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     const plain = await seed(db, w, "ESCALATED", { number: 10 });
     const post = ctx.intake.comment;
 
-    expect(await eng.answerRun(first.id, "yes")).toMatchObject({ run: { state: "triage" }, recorded: true });
+    expect(await eng.answerRun(first.id, "yes", first.state_seq)).toMatchObject({ run: { state: "triage" }, recorded: true });
     ctx.intake.comment = async () => {
       throw new Error("GitHub is down");
     };
-    expect(await eng.answerRun(second.id, "yes")).toMatchObject({ run: { state: "triage" }, recorded: false });
+    expect(await eng.answerRun(second.id, "yes", second.state_seq)).toMatchObject({ run: { state: "triage" }, recorded: false });
     expect(await eng.retryRun(escalated.id, "a note")).toMatchObject({ run: { state: "RECEIVED" }, recorded: false });
     // Nothing to record: no note.
     expect((await eng.retryRun(plain.id)).recorded).toBeUndefined();
@@ -1161,7 +1161,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
         const run = await seed(db, w, "NEEDS_INFO");
         interleaveAfterRead(db, (id) => db.transition(id, tick, "the tick"));
 
-        await expect(eng.answerRun(run.id, "an answer")).rejects.toMatchObject({ name: "RunActionError", kind: "wrong_state" });
+        await expect(eng.answerRun(run.id, "an answer", run.state_seq)).rejects.toMatchObject({ name: "RunActionError", kind: "wrong_state" });
 
         expect(await stateNamesOf(db, run.id)).toEqual(["RECEIVED", "NEEDS_INFO", tick]);
         expect(w.comments.size).toBe(0);
@@ -1246,7 +1246,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
         const run = await seed(db, w, "NEEDS_INFO");
         w.say(run.issue_ref, "Which endpoint?", true);
 
-        const { run: resumed } = await eng.answerRun(run.id, "the /users one");
+        const { run: resumed } = await eng.answerRun(run.id, "the /users one", run.state_seq);
 
         const comments = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, resumed)).comments as Array<TicketComment>;
         expect(comments.filter((c) => c.body.includes("the /users one"))).toEqual([expect.objectContaining({ from_factory: false, body: "the /users one" })]);
@@ -1279,7 +1279,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
       w.plan("triage", { decision: "needs_info", summary: "unclear", questions: ["Which endpoint?"] });
       w.plan("triage", { decision: "needs_info", summary: "still unclear", questions: ["Which version?"] });
       const first = await runUntil(eng, w, db, t.ref, "NEEDS_INFO");
-      await eng.answerRun(first.id, "the /users one");
+      await eng.answerRun(first.id, "the /users one", first.state_seq);
       await runUntil(eng, w, db, t.ref, "triage");
       for (let i = 0; i < 4; i++) await cycle(eng, w);
 
@@ -1300,8 +1300,8 @@ describe("operator actions: answer, approve, request changes, retry", () => {
       return transition(...args);
     };
 
-    await expect(eng.answerRun(run.id, "first answer")).rejects.toThrow("database blip");
-    await eng.answerRun(run.id, "second answer");
+    await expect(eng.answerRun(run.id, "first answer", run.state_seq)).rejects.toThrow("database blip");
+    await eng.answerRun(run.id, "second answer", run.state_seq);
 
     const bodies = [...w.comments.values()].map((c) => c.body);
     expect(bodies.some((b) => b.includes("second answer"))).toBe(true);
@@ -1335,8 +1335,8 @@ describe("operator actions: answer, approve, request changes, retry", () => {
   });
 
   describe("each action is refused when the run is in the wrong state", () => {
-    const actions: Array<[string, ReadonlyArray<string>, (eng: Engine, id: string) => Promise<unknown>]> = [
-      ["answer", ACTION_STATES.answer, (eng, id) => eng.answerRun(id, "an answer")],
+    const actions: Array<[string, ReadonlyArray<string>, (eng: Engine, id: string, stateSeq: number) => Promise<unknown>]> = [
+      ["answer", ACTION_STATES.answer, (eng, id, stateSeq) => eng.answerRun(id, "an answer", stateSeq)],
       ["approve", ACTION_STATES.approve, (eng, id) => eng.approveRun(id, 1)],
       ["retry", ACTION_STATES.retry, (eng, id) => eng.retryRun(id, "a note")],
     ];
@@ -1348,7 +1348,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
           const w = new DbTestWorld();
           const eng = new Engine(w.ctx(db));
           const run = await seed(db, w, state);
-          await expect(call(eng, run.id)).rejects.toMatchObject({
+          await expect(call(eng, run.id, run.state_seq)).rejects.toMatchObject({
             name: "RunActionError",
             kind: "wrong_state",
             message: `cannot ${action} run ${run.id}: it is in ${state}, not ${allowed.join(" or ")}`,
@@ -1363,7 +1363,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     dbTest("an unknown run", async () => {
       const { db } = await freshDb();
       const eng = new Engine(new DbTestWorld().ctx(db));
-      for (const [, , call] of actions) await expect(call(eng, "run-nope")).rejects.toMatchObject({ kind: "not_found", message: "no run run-nope" });
+      for (const [, , call] of actions) await expect(call(eng, "run-nope", 0)).rejects.toMatchObject({ kind: "not_found", message: "no run run-nope" });
     });
 
     dbTest("a blank answer", async () => {
@@ -1371,7 +1371,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
       const w = new DbTestWorld();
       const eng = new Engine(w.ctx(db));
       const run = await seed(db, w, "NEEDS_INFO");
-      await expect(eng.answerRun(run.id, "  \n")).rejects.toMatchObject({ kind: "invalid" });
+      await expect(eng.answerRun(run.id, "  \n", run.state_seq)).rejects.toMatchObject({ kind: "invalid" });
       expect((await db.getRun(run.id))!.state).toBe("NEEDS_INFO");
     });
 
@@ -1564,7 +1564,7 @@ describe("a gate decision names the plan it decides", () => {
     };
     const tick = eng.checkWaiting(waiting);
     await entered;
-    await eng.answerRun(run.id, "the operator's answer");
+    await eng.answerRun(run.id, "the operator's answer", waiting.state_seq);
     release();
     await tick.catch(() => undefined);
 
