@@ -12,7 +12,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 
-import { stageNodes } from "./blueprint.js";
+import { reworkLimitOf, stageNodes } from "./blueprint.js";
 import type { Run } from "./db.js";
 import { codepointCompare, defaultDefinitionsDir, findCoreDir, globStar, isDir, isFile, repoRoot } from "./paths.js";
 import { render } from "./template.js";
@@ -156,6 +156,8 @@ export interface FlatStage {
   prompt?: string;
   skills: Array<string>;
   goalRounds: boolean;
+  /** The Stage's own rework limit (factory.schema.json, stage); null when it sets none. */
+  reworkLimit: number | null;
   routes: Array<BlueprintRoute>;
 }
 
@@ -677,6 +679,7 @@ function flattenBlueprint(rawBlueprint: Dict | undefined): Blueprint | null {
       prompt: s.prompt,
       skills: Array.isArray(s.skills) ? s.skills.map(String) : [],
       goalRounds: s.goal_rounds === true,
+      reworkLimit: reworkLimitOf(id, s),
       routes: Array.isArray(s.routes)
         ? s.routes.map((r: Dict) => ({
             to: String(r.to),

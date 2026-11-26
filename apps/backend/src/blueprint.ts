@@ -45,6 +45,24 @@ export function stageNodes(rawStages: ReadonlyArray<RawStage>, parent: string | 
   });
 }
 
+/** The bounds of a Stage's `rework_limit`; factory.schema.json (stage) holds the same values. */
+const REWORK_LIMIT_MIN = 1;
+const REWORK_LIMIT_MAX = 10;
+
+/** The error for a Stage whose `rework_limit` is not a whole number in its bounds; null when it sets none or a valid one. */
+export function reworkLimitProblem(id: string, raw: RawStage): string | null {
+  const value = raw.rework_limit;
+  if (value === undefined || (Number.isInteger(value) && value >= REWORK_LIMIT_MIN && value <= REWORK_LIMIT_MAX)) return null;
+  return `blueprint stage '${id}': rework_limit must be an integer from ${REWORK_LIMIT_MIN} to ${REWORK_LIMIT_MAX}, got ${JSON.stringify(value)}`;
+}
+
+/** The Stage's rework limit, or null when it sets none. A value the schema refuses throws, so a bad limit never loads as none. */
+export function reworkLimitOf(id: string, raw: RawStage): number | null {
+  const problem = reworkLimitProblem(id, raw);
+  if (problem !== null) throw new Error(problem);
+  return raw.rework_limit ?? null;
+}
+
 /** The approval request kinds a stage may make (GLOSSARY.md, Approval request). */
 export const APPROVAL_KINDS: ReadonlyArray<string> = ["content", "tool use", "stage move"];
 

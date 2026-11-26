@@ -14,7 +14,7 @@ import type { ErrorObject, ValidateFunction } from "ajv/dist/2020.js";
 import addFormatsModule from "ajv-formats";
 import { YAMLParseError } from "yaml";
 
-import { isTerminalOutcome, stageNodes } from "./blueprint.js";
+import { isTerminalOutcome, reworkLimitProblem, stageNodes } from "./blueprint.js";
 import { FRONT_MATTER, loadYaml } from "./config.js";
 import type { Dict } from "./config.js";
 import { cronProblems, timezoneProblem } from "./cron.js";
@@ -233,16 +233,21 @@ export class Checker {
         this.err(path, "legacy key 'agents' is not supported in v1alpha2; use 'workers/<name>/worker.md'");
       }
       this.checkUnsupportedKeys(path, obj);
-      // The schema rejects an out-of-scope key on a stage with a generic message and stops the graph checks: name it here.
-      const walk = (stages: unknown): void => {
+      // The schema rejects an out-of-scope key or a bad rework_limit on a stage with a generic message and stops the graph
+      // checks: name them here, by the stage's dot-path ID.
+      const walk = (stages: unknown, parent: string | null): void => {
         if (!Array.isArray(stages)) return;
         for (const stage of stages) {
           if (stage === null || typeof stage !== "object") continue;
-          this.checkUnsupportedKeys(path, stage as Dict);
-          walk((stage as Dict).stages);
+          const node = stage as Dict;
+          const id = parent === null ? String(node.id) : `${parent}.${node.id}`;
+          this.checkUnsupportedKeys(path, node);
+          const problem = reworkLimitProblem(id, node);
+          if (problem !== null) this.err(path, problem);
+          walk(node.stages, id);
         }
       };
-      walk((obj.blueprint as Dict | undefined)?.stages);
+      walk((obj.blueprint as Dict | undefined)?.stages, null);
     }
     if (!this.check(path, doc, "factory.schema.json")) return null;
     return doc as Dict;

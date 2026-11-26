@@ -1,13 +1,16 @@
 /**
  * The blueprint's own traversal and routing (src/blueprint.ts), which config.ts and validate.ts share: the stage tree in
- * declaration order, the terminal outcomes, and the route an approved approval request of each kind takes. Each rule is
- * checked against the test definition loaded from disk.
+ * declaration order, the terminal outcomes, the route an approved approval request of each kind takes, and each Stage's
+ * rework limit. Each rule is checked against the test definition loaded from disk.
  */
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { parse, stringify } from "yaml";
 
-import { approvedRoute, isTerminalOutcome, stageNodes } from "../src/blueprint.js";
+import { approvedRoute, isTerminalOutcome, stageNodes, stageOf } from "../src/blueprint.js";
 import { load } from "../src/config.js";
-import { copyDefinition } from "./helpers.js";
+import { copyDefinition, validate } from "./helpers.js";
 
 describe("stage tree", () => {
   test("a flat list is one leaf per stage, in declaration order, with no parent", () => {
@@ -78,5 +81,49 @@ describe("per-kind approval routing", () => {
   test("a target that is no declared stage or terminal outcome is refused, never followed", () => {
     expect(() => approvedRoute(bp, { content: { approve: "nowhere" } }, "content")).toThrow(/nowhere/);
     expect(() => approvedRoute(bp, { content: { approve: "work" } }, "content")).toThrow(/work/);
+  });
+});
+
+describe("rework limit", () => {
+  /** A copy of the test definition whose `implement` Stage sets `rework_limit` to `value`. */
+  function definitionWithReworkLimit(value: unknown): string {
+    const dir = copyDefinition();
+    const file = join(dir, "factory.yaml");
+    const raw = parse(readFileSync(file, "utf8"));
+    const implement = raw.blueprint.stages.find((stage: { id: string }) => stage.id === "implement");
+    implement.rework_limit = value;
+    writeFileSync(file, stringify(raw));
+    return dir;
+  }
+
+  test("a Stage that sets rework_limit loads it on its flat Stage", () => {
+    const bp = load(definitionWithReworkLimit(2)).blueprint!;
+    expect(stageOf(bp, "implement").reworkLimit).toBe(2);
+  });
+
+  test("a Stage without rework_limit loads with no limit, and keeps its other settings", () => {
+    const bp = load(copyDefinition()).blueprint!;
+    expect(stageOf(bp, "implement")).toMatchObject({ reworkLimit: null, goalRounds: true });
+  });
+
+  test("a valid rework_limit passes validation", () => {
+    const result = validate(definitionWithReworkLimit(2));
+    expect(result.stderr).toBe("");
+    expect(result.returncode).toBe(0);
+  });
+
+  test.each([
+    ["a fraction", 1.5],
+    ["a string", "2"],
+    ["zero, below the minimum", 0],
+    ["above the maximum", 11],
+  ])("validation rejects %s and names the Stage", (_label, value) => {
+    const result = validate(definitionWithReworkLimit(value));
+    expect(result.returncode).not.toBe(0);
+    expect(result.stderr).toContain("blueprint stage 'implement': rework_limit must be an integer from 1 to 10");
+  });
+
+  test("load refuses a rework_limit that validation refuses, so a bad value never loads as no limit", () => {
+    expect(() => load(definitionWithReworkLimit(0))).toThrow(/blueprint stage 'implement': rework_limit must be an integer from 1 to 10/);
   });
 });
