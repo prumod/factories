@@ -129,6 +129,22 @@ _Avoid_: Retry (for a Stage the run already left), restart (Restart is Cancel-an
 **Gate**:
 A Stage of `kind: gate` where a run waits for a person's route choice or reply. The run is in the state `gate:<stage ID>` until then.
 
+**Approval request**:
+A request an agent makes during a Stage for a person to approve a text before the work continues. Each request has a kind: `content`, `tool use` or `stage move`. The blueprint sets where each answer leads, per kind. The run waits in the state `AWAIT_APPROVAL` until a person approves or declines it. If no one answers within 7 days, the run ends in `ESCALATED`.
+_Avoid_: Approval gate (Gate is a blueprint checkpoint), plan approval, sign-off, needs info
+
+**Question**:
+A request an agent makes during a Stage for a person to choose one of the options the agent wrote, or to answer in free text. The run waits in the state `AWAIT_ANSWER` until a person answers. The answer goes back to the asking Stage, whose Worker picks the next step. If no one answers within 7 days, the run ends in `ESCALATED`.
+_Avoid_: Approval request (its answers are fixed), needs info (the retired `NEEDS_INFO`), clarification
+
+**Decline**:
+An Owner or Member's answer to an approval request that sends the run back to the same Stage with a note, so the Stage runs again. The run does not end. Each decline counts toward the Rework limit of that Stage.
+_Avoid_: Reject (the run ends as `REJECTED`), request changes, revise, return, deny (Access requests use deny)
+
+**Rework limit**:
+The number of times the work may go back to a Stage for another pass, counted per Stage, before the run ends in `ESCALATED`. A decline, an answer to a question that sends the work back, and a failed verify all count against the limit of the Stage the work returns to.
+_Avoid_: Fix attempt, retry, revision, attempt, round
+
 **Revert**:
 An explicit, opt-in toggle (off by default) on Rewind and Rerun that resets the run's `factory/` branch to the target Stage's baseline commit (or the run's initial base branch commit for Stages reached before any commit was pushed) and force-pushes it through the push broker, enforcing the `factory/` branch prefix and protected-path policy even when a pull request is already open. When toggled off or when the run has no branch, the remote branch is left untouched. It makes no Code host issue or pull request mutations.
 _Avoid_: Reset (alone), force-push (for the dashboard toggle), rollback
