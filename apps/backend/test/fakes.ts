@@ -361,6 +361,29 @@ export class LocalSandboxes implements SandboxClient {
     this.deleted.push(id);
   }
 
+  /** Snapshots a sandbox for a wait (spec #178): the snapshot's id, and every call in order. */
+  snapshots: Array<{ sandbox: string; snapshot: string }> = [];
+  /** Restores a snapshot into a new sandbox (spec #178). */
+  restores: Array<{ snapshot: string; sandbox: string }> = [];
+  /** Snapshots deleted, by id (spec #178). */
+  snapshotsDeleted: Array<string> = [];
+
+  async snapshot(id: string): Promise<string> {
+    const snapshot = `snap-${id}-${this.snapshots.length + 1}`;
+    this.snapshots.push({ sandbox: id, snapshot });
+    return snapshot;
+  }
+
+  async restore(snapshot: string, opts: CreateSandbox): Promise<string> {
+    const sandbox = await this.create(opts);
+    this.restores.push({ snapshot, sandbox });
+    return sandbox;
+  }
+
+  async deleteSnapshot(snapshot: string): Promise<void> {
+    this.snapshotsDeleted.push(snapshot);
+  }
+
   root(id: string): string {
     const r = this.roots.get(id);
     if (!r) throw new Error(`no sandbox ${id}`);
