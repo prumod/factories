@@ -875,7 +875,16 @@ export class MemDb implements Partial<Db> {
     return [...this.runs.values()].flatMap((r) => (r.factory === factory && r.revert_pending ? [structuredClone(r)] : []));
   }
   /** As PgDb.transition: every move bumps state_seq, and any move but OPEN_PR or DONE drops the run's grades. A pending Revert refuses every move. */
-  async transition(id: string, state: string, reason: string | null = null, attempt: number | null = null, fields: RunFields = {}, fromSeq?: number, events: Array<NewEvent> = []): Promise<boolean> {
+  async transition(
+    id: string,
+    state: string,
+    reason: string | null = null,
+    attempt: number | null = null,
+    fields: RunFields = {},
+    fromSeq?: number,
+    events: Array<NewEvent> = [],
+    rework: string | null = null,
+  ): Promise<boolean> {
     const r = this.runs.get(id)!;
     if (fromSeq !== undefined && r.state_seq !== fromSeq) return false;
     if (r.revert_pending) return false;
@@ -888,8 +897,15 @@ export class MemDb implements Partial<Db> {
     if (state !== "OPEN_PR" && state !== "DONE") {
       for (const a of this.attachments.filter((x) => x.run_id === id)) Object.assign(a, { grade: null, violation_count: null, cited_lines: null, reason: null });
     }
+    if (rework !== null) this.reworkCounts.set(`${id}\u0000${rework}`, (this.reworkCounts.get(`${id}\u0000${rework}`) ?? 0) + 1);
     this.recordEvents(id, events);
     return true;
+  }
+
+  /** Send-backs per run and Stage, keyed by the run's ID and the Stage's, joined by a NUL. */
+  reworkCounts = new Map<string, number>();
+  async reworkCount(id: string, stage: string): Promise<number> {
+    return this.reworkCounts.get(`${id}\u0000${stage}`) ?? 0;
   }
 
   lastHeartbeat: Date | null = null;

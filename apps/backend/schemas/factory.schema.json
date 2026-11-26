@@ -466,7 +466,7 @@
           "type": "boolean"
         },
         "rework_limit": {
-          "description": "Returns to this Stage the run allows (a decline, a question answer that sends the work back, or a failed verify) before it escalates. The engine reads it once per-Stage rework counting lands; until then it is parsed only.",
+          "description": "Send-backs to this Stage the run allows (a failed verify, or a Worker's route back into it) before it escalates. A gate's operator choice does not count.",
           "type": "integer",
           "minimum": 1,
           "maximum": 10

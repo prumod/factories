@@ -45,7 +45,7 @@ import { dispatchPending, notificationEvent } from "./events.js";
 import type { EventBus, NewEvent } from "./events.js";
 import { createRunActions, routeRunActions, RunActionError } from "./engine-actions.js";
 import type { RunActionOutcome, RunActions } from "./engine-actions.js";
-import { fixAttemptsRemain, headBindingViolations } from "./guardrails.js";
+import { fixAttemptsRemain, headBindingViolations, reworkRemains } from "./guardrails.js";
 import { getLogger } from "./log.js";
 import { runPrompt } from "./run-views.js";
 import type { EventData, RunEvent } from "./templates.js";
@@ -576,8 +576,9 @@ export class Engine<C extends Ctx = Ctx> {
    * The only way a run changes state: one transaction that also writes run_states. It applies only
    * if the run is still as `run` was read; otherwise it throws RunChangedError and changes nothing.
    */
-  async move(run: Run, state: string, reason: string, attempt: number | null = null, fields: RunFields = {}, events: Array<NewEvent> = []): Promise<void> {
-    if (!(await this.db.transition(run.id, state, reason, attempt, fields, run.state_seq, events))) throw new RunChangedError(run);
+  /** `rework` names the Stage this move sends the work back to, when it counts as a send-back: its rework count rises with the move. */
+  async move(run: Run, state: string, reason: string, attempt: number | null = null, fields: RunFields = {}, events: Array<NewEvent> = [], rework: string | null = null): Promise<void> {
+    if (!(await this.db.transition(run.id, state, reason, attempt, fields, run.state_seq, events, rework))) throw new RunChangedError(run);
     await this.announce(run, state, reason);
   }
 
@@ -847,6 +848,7 @@ export class Engine<C extends Ctx = Ctx> {
       { source: "verifier", verdict: out },
       `verifier failed (tamper_check ${py(out.tamper_check)}): ${py(out.summary)}`,
       await this.reworkStage(judged, stage, out.route),
+      { rework: true },
     );
   }
 
@@ -874,9 +876,10 @@ export class Engine<C extends Ctx = Ctx> {
   /**
    * Take the run along a picked route. `reason` is the move's reason; `about` says what the stage found when the route ends
    * the run. A route into an implement stage after the run has a change is a fix attempt, capped at max_fix_attempts
-   * whichever stage sent the run back; a route to `done` goes through deliver.
+   * whichever stage sent the run back; a route to `done` goes through deliver. A Worker's route back to a Stage counts
+   * against that Stage's rework_limit; an operator's choice at a gate (`operator`) does not.
    */
-  private async go(run: Run, stage: FlatStage, picked: Picked, reason: string, over: { fields?: RunFields; feedback?: Dict; about?: string } = {}): Promise<void> {
+  private async go(run: Run, stage: FlatStage, picked: Picked, reason: string, over: { fields?: RunFields; feedback?: Dict; about?: string; operator?: boolean } = {}): Promise<void> {
     const { route, next } = picked;
     const about = over.about ?? reason;
     if (next.kind === "terminal") {
@@ -891,12 +894,32 @@ export class Engine<C extends Ctx = Ctx> {
       return;
     }
     const kind = assignStage(this.ctx.cfg, target).kind;
+    const sendBack = over.operator !== true && this.isRouteBack(stage.id, next.id);
     if (kind === "implement" && run.head_sha && run.head_sha !== run.base_sha) {
       const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
-      await this.fixOrEscalate(run, feedback, `${stage.id} sent the change back to ${next.id}: ${about}`, next.id);
+      await this.fixOrEscalate(run, feedback, `${stage.id} sent the change back to ${next.id}: ${about}`, next.id, { rework: sendBack });
       return;
     }
-    await this.move(run, next.id, reason, kind === "implement" ? 1 : null, over.fields ?? {});
+    if (sendBack && !(await this.reworkRoom(run, next.id, `${stage.id} sent the work back to ${next.id}: ${about}`))) return;
+    await this.move(run, next.id, reason, kind === "implement" ? 1 : null, over.fields ?? {}, [], sendBack ? next.id : null);
+  }
+
+  /** A route back: its target stands at or before its source in the blueprint's order. Every loop contains one, so counting them bounds every loop. */
+  private isRouteBack(from: string, to: string): boolean {
+    const order = this.blueprint.order;
+    return order.indexOf(to) <= order.indexOf(from);
+  }
+
+  /**
+   * May `stage` take one more send-back? When its rework_limit is spent, escalates the run with `reason` and returns false.
+   * A Stage with no rework_limit is uncapped, so its count is not read.
+   */
+  private async reworkRoom(run: Run, stage: string, reason: string): Promise<boolean> {
+    const limit = this.stage(stage).reworkLimit;
+    if (limit === null) return true;
+    if (reworkRemains(await this.db.reworkCount(run.id, stage), limit)) return true;
+    await this.escalate(run, `${reason} (${stage} reached its rework limit of ${limit})`);
+    return false;
   }
 
   /**
@@ -937,7 +960,7 @@ export class Engine<C extends Ctx = Ctx> {
   async takeRoute(run: Run, route: BlueprintRoute): Promise<void> {
     const gate = gateOfWait(run.state);
     if (gate === null) throw new Error(`run ${run.id} is in ${run.state}, not at a gate`);
-    await this.go(run, this.stage(gate), { route, next: nextOf(this.blueprint, route) }, `the operator chose ${route.to} at the gate`, { about: route.when });
+    await this.go(run, this.stage(gate), { route, next: nextOf(this.blueprint, route) }, `the operator chose ${route.to} at the gate`, { about: route.when, operator: true });
   }
 
   /**
@@ -1011,8 +1034,11 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  /** Send the change back to an implement stage for a fix attempt, or escalate when max_fix_attempts is spent. `to` defaults to the run's own implement stage. */
-  async fixOrEscalate(run: Run, feedback: Dict, reason: string, to?: string): Promise<void> {
+  /**
+   * Send the change back to an implement stage for a fix attempt, or escalate when max_fix_attempts is spent. `to` defaults to
+   * the run's own implement stage. With `rework`, the send-back also counts against that Stage's rework_limit, checked first.
+   */
+  async fixOrEscalate(run: Run, feedback: Dict, reason: string, to?: string, options: { rework?: boolean } = {}): Promise<void> {
     if (!fixAttemptsRemain(run.fix_attempts, this.ctx.cfg.limit("max_fix_attempts"))) {
       await this.escalate(run, `${reason} (after ${run.fix_attempts} fix attempts)`);
       return;
@@ -1022,8 +1048,10 @@ export class Engine<C extends Ctx = Ctx> {
       await this.escalate(run, `${reason} (the blueprint has no implement stage to fix it in)`);
       return;
     }
+    const rework = options.rework === true ? target : null;
+    if (rework !== null && !(await this.reworkRoom(run, rework, reason))) return;
     const n = run.fix_attempts + 1;
-    await this.move(run, target, cut(`fix attempt ${n}: ${reason}`, 500), n + 1, { fix_attempts: n, feedback });
+    await this.move(run, target, cut(`fix attempt ${n}: ${reason}`, 500), n + 1, { fix_attempts: n, feedback }, [], rework);
   }
 
   async escalate(run: Run, reason: string): Promise<void> {

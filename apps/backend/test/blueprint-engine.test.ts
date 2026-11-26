@@ -48,6 +48,16 @@ function implementOk(call: AgentCall): Dict {
   return { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "", route: "verify" };
 }
 
+/** An implement Worker that changes the file on every round, so each round commits something new. */
+function implementEachRound(o: Outside): void {
+  let round = 0;
+  o.results.implement = (call) => {
+    round++;
+    writeFileSync(join(call.root, "workspace/repo/src/sub.js"), `module.exports = (a, b) => a - b; // round ${round}\n`);
+    return { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "", route: "verify" };
+  };
+}
+
 function verdict(call: AgentCall, over: Dict = {}): Dict {
   const head = JSON.parse(readFileSync(join(call.root, "workspace/.factory/verify-context.json"), "utf8")).head_sha;
   return {
@@ -934,6 +944,41 @@ describe("no route a Worker chooses gets past the hard guardrails", () => {
     expect(run.fix_attempts).toBe(limit);
     expect((await history(db, run)).filter((s) => s === "work.implement")).toHaveLength(limit + 1);
     expect(await lastReason(db, run)).toContain(`${limit} fix attempts`);
+    expect(o.gh.pulls).toEqual([]);
+  });
+
+  dbTest("a failed verdict sends the change back to implement until its rework limit, then escalates before max_fix_attempts", async () => {
+    const { o, db, run } = await play(
+      variant((factory) => {
+        stageOf(factory, "implement").rework_limit = 1;
+      }),
+      (o) => {
+        implementEachRound(o);
+        o.results.verify = (call) => verdict(call, { verdict: "fail", summary: "still wrong", route: "implement" });
+      },
+    );
+    expect(o.cfg.limit("max_fix_attempts")).toBeGreaterThan(run.fix_attempts);
+    expect(run.state).toBe("ESCALATED");
+    expect(run.fix_attempts).toBe(1);
+    expect((await history(db, run)).filter((s) => s === "implement")).toHaveLength(2);
+    expect(await lastReason(db, run)).toContain("implement reached its rework limit of 1");
+    expect(o.gh.pulls).toEqual([]);
+  });
+
+  dbTest("a route back to a Stage counts against that Stage's rework limit, and the route past it escalates", async () => {
+    const { o, db, run } = await play(
+      variant((factory) => {
+        stageOf(factory, "plan").rework_limit = 1;
+        stageOf(factory, "verify").routes.push({ to: "plan", when: "the plan must change" });
+      }),
+      (o) => {
+        implementEachRound(o);
+        o.results.verify = (call) => verdict(call, { route: "plan" });
+      },
+    );
+    expect(run.state).toBe("ESCALATED");
+    expect((await history(db, run)).filter((s) => s === "plan")).toHaveLength(2);
+    expect(await lastReason(db, run)).toContain("plan reached its rework limit of 1");
     expect(o.gh.pulls).toEqual([]);
   });
 
