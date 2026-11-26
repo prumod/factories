@@ -51,7 +51,7 @@ export function operatorComment(key: string, body: string, at: Date): TicketComm
  * copy of such a comment, found by its marker key, is dropped, so the ticket does not depend on the
  * source listing a comment that was just posted, and the operator's words are not read twice.
  */
-export function withOperatorComments(fresh: Ticket, known: { comments?: readonly TicketComment[] }): Ticket {
+export function withOperatorComments(fresh: Ticket, known: { comments?: ReadonlyArray<TicketComment> }): Ticket {
   const ours = (known.comments ?? []).filter((c) => typeof c.id === "string");
   const keys = new Set(ours.map((c) => c.id));
   const comments = [...fresh.comments.filter((c) => !keys.has(markerKey(c.body) ?? "")), ...ours];
@@ -69,12 +69,12 @@ export interface Ticket {
   body: string;
   url: string;
   author: string;
-  labels: string[];
+  labels: Array<string>;
   state: string;
   created_at: string;
   /** When the event that matched the trigger last happened: the assignment, the labeling or the comment (from poll only). */
   assigned_at?: string;
-  comments: TicketComment[];
+  comments: Array<TicketComment>;
 }
 
 /** A ticket source. */

@@ -40,9 +40,9 @@ function run(state: string): Run {
   };
 }
 
-async function phasesOf(dir: string, states: string[], current = states.at(-1)!) {
+async function phasesOf(dir: string, states: Array<string>, current = states.at(-1)!) {
   const definition = load(dir);
-  const moves: RunState[] = states.map((state, i) => ({ state, at: at(i), reason: null, attempt: null }));
+  const moves: Array<RunState> = states.map((state, i) => ({ state, at: at(i), reason: null, attempt: null }));
   const views = runViews(
     { factories: [{ name: "factory-test", redactor: { text: (t: string) => t }, definition }], dataDir: tmpPath() },
     {

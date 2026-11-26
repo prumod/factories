@@ -25,7 +25,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   server.closeAllConnections();
-  await new Promise((r) => server.close(r));
+  await new Promise((r) => { server.close(r); });
 });
 
 async function call(method: string, path: string): Promise<[number, any]> {

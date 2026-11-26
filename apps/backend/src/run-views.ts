@@ -5,14 +5,16 @@
  * can use it.
  */
 import { open, readFile, realpath, stat } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { resolve, sep } from "node:path";
 
 import type { WorkerLane, WorkerTry, PhaseKind, RunDetail, RunMilestone, RunStakeAttachment, RunStateClass, RunSummary, RunThreadPrompt, TimelinePhase, TryResult, TryToolCalls, WorkspaceEvent } from "@factory/api";
 
-import { gateOfWait, type GateView } from "./blueprint.js";
+import { gateOfWait } from "./blueprint.js";
+import type { GateView } from "./blueprint.js";
 import type { AgentProvider, Config } from "./config.js";
 import type { Db, Effect, Run, RunState, StakeAttachment, Step } from "./db.js";
-import { isStepState, looksLikeStepState, runPhase, TERMINAL, type RunPhase } from "./engine.js";
+import { isStepState, looksLikeStepState, runPhase, TERMINAL } from "./engine.js";
+import type { RunPhase } from "./engine.js";
 import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
 import { redactStakeCheck } from "./stakes.js";
@@ -110,7 +112,7 @@ function workerTry(step: Step, position: number, { redact, toolCalls }: Disclosu
 }
 
 /** The Worker sub-lanes of each state: one per Worker, ordered by first try. Steps without a Worker (OPEN_PR) have none. */
-function workerLanes(steps: Step[], disclosure: Disclosure): Map<string, WorkerLane[]> {
+function workerLanes(steps: Array<Step>, disclosure: Disclosure): Map<string, Array<WorkerLane>> {
   const byState = new Map<string, Map<string, WorkerLane>>();
   const ordered = [...steps].sort((a, b) => (a.started_at ?? a.created_at).getTime() - (b.started_at ?? b.created_at).getTime());
   for (const step of ordered) {
@@ -131,7 +133,7 @@ function workerLanes(steps: Step[], disclosure: Disclosure): Map<string, WorkerL
  * next row, or until `endedAt` (null: still there) for the last. A terminal state is no stay.
  * A state the engine does not know counts as a wait, as runPhase classifies it.
  */
-function timelinePhases(states: RunState[], steps: Step[], endedAt: string | null, disclosure: Disclosure): TimelinePhase[] {
+function timelinePhases(states: Array<RunState>, steps: Array<Step>, endedAt: string | null, disclosure: Disclosure): Array<TimelinePhase> {
   const { redact } = disclosure;
   const workers = workerLanes(steps, disclosure);
   const phases = new Map<string, TimelinePhase>();
@@ -166,8 +168,8 @@ function timelinePhases(states: RunState[], steps: Step[], endedAt: string | nul
  * step handlers record (push-broker.ts). The PR marker links the run's PR. A run from before
  * those effects were recorded has none for its PR: its marker stands where the run first entered OPEN_PR.
  */
-function workspaceEvents(effects: Effect[], states: RunState[], repoUrl: string, pr: RunSummary["pr"], redact: (text: string) => string): WorkspaceEvent[] {
-  const events: WorkspaceEvent[] = [];
+function workspaceEvents(effects: Array<Effect>, states: Array<RunState>, repoUrl: string, pr: RunSummary["pr"], redact: (text: string) => string): Array<WorkspaceEvent> {
+  const events: Array<WorkspaceEvent> = [];
   for (const e of effects) {
     const push = pushOf(e);
     if (push) events.push({ kind: "push", at: e.at.toISOString(), branch: redact(push.branch), sha: push.sha, url: `${repoUrl}/commit/${push.sha}` });
@@ -178,7 +180,7 @@ function workspaceEvents(effects: Effect[], states: RunState[], repoUrl: string,
 }
 
 /** When the run's PR opened: its recorded effect, or where a run from before those effects first entered OPEN_PR. */
-function pullRequestOpenedAt(effects: Effect[], states: RunState[], pr: RunSummary["pr"]): Date | null {
+function pullRequestOpenedAt(effects: Array<Effect>, states: Array<RunState>, pr: RunSummary["pr"]): Date | null {
   if (!pr) return null;
   return effects.find((e) => pullRequestOf(e)?.number === pr.number)?.at ?? states.find((s) => s.state === "OPEN_PR")?.at ?? null;
 }
@@ -188,8 +190,8 @@ function pullRequestOpenedAt(effects: Effect[], states: RunState[], pr: RunSumma
  * record: every recorded move, including a fix attempt that re-enters IMPLEMENT with its failure
  * reason, and the PR's opening. Nothing here is stored with the thread.
  */
-export function runMilestones(run: Run, states: RunState[], effects: Effect[], redact: (text: string) => string): RunMilestone[] {
-  const milestones: RunMilestone[] = [];
+export function runMilestones(run: Run, states: Array<RunState>, effects: Array<Effect>, redact: (text: string) => string): Array<RunMilestone> {
+  const milestones: Array<RunMilestone> = [];
   let from: string | null = null;
   for (const move of states) {
     milestones.push({ kind: "state", at: move.at.toISOString(), from, to: move.state, reason: move.reason && redact(move.reason) });
@@ -208,7 +210,7 @@ export function runMilestones(run: Run, states: RunState[], effects: Effect[], r
   return milestones;
 }
 
-const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
+const strings = (value: unknown): Array<string> => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
 
 /**
  * What the run needs from a person in its current state, from what the engine stored when it entered
@@ -217,8 +219,8 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
  */
 export function runPrompt(
   run: Run,
-  states: RunState[],
-  steps: Step[],
+  states: Array<RunState>,
+  steps: Array<Step>,
   redact: (text: string) => string,
   gateOf: (stage: string) => GateView | null = () => null,
 ): RunThreadPrompt | null {
@@ -315,7 +317,7 @@ async function storedToolCalls(file: StoredFile | undefined, provider: AgentProv
   const key = `${provider} ${file.mtimeMs} ${file.size}`;
   const cached = toolCallsCache.get(file.path);
   if (cached?.key === key) return cached.value;
-  const value = transcriptToolCalls(readTranscript(provider, await readFile(file.path, "utf-8")));
+  const value = transcriptToolCalls(readTranscript(provider, await readFile(file.path, "utf8")));
   toolCallsCache.delete(file.path);
   toolCallsCache.set(file.path, { key, value });
   if (toolCallsCache.size > TOOL_CALLS_CACHE_SIZE) toolCallsCache.delete(toolCallsCache.keys().next().value!);
@@ -337,7 +339,7 @@ function runAttachment(a: StakeAttachment, redact: (text: string) => string): Ru
 }
 
 /** Recorded reasons, outcomes and errors can hold agent text: they are redacted like everything else the factory shows. */
-function detail(run: Run, states: RunState[], steps: Step[], effects: Effect[], attachments: StakeAttachment[], disclosure: Disclosure): RunDetail {
+function detail(run: Run, states: Array<RunState>, steps: Array<Step>, effects: Array<Effect>, attachments: Array<StakeAttachment>, disclosure: Disclosure): RunDetail {
   const { redact } = disclosure;
   const ticket = ticketOf(run);
   // On the GitHub the issue lives on.
@@ -363,7 +365,7 @@ function detail(run: Run, states: RunState[], steps: Step[], effects: Effect[], 
  */
 export interface RunViews {
   /** Every run, newest first. */
-  runs(): Promise<RunSummary[]>;
+  runs(): Promise<Array<RunSummary>>;
   /** One run with its timeline; null when there is no such run. */
   run(id: string): Promise<RunDetail | null>;
   /** How a try's stored transcript ends (transcript.ts transcriptEnd), redacted; null without a transcript. */
@@ -380,7 +382,7 @@ async function tail(path: string, size: number, bytes: number): Promise<string> 
     const length = Math.min(size, bytes);
     const buffer = Buffer.alloc(length);
     await file.read(buffer, 0, length, size - length);
-    return buffer.toString("utf-8");
+    return buffer.toString("utf8");
   } finally {
     await file.close();
   }
@@ -399,7 +401,7 @@ export interface RunViewFactory {
 /** What the views need of the dashboard's settings. */
 export interface RunViewSettings {
   /** Every factory the process runs. */
-  factories: readonly RunViewFactory[];
+  factories: ReadonlyArray<RunViewFactory>;
   /** The run data root (FACTORY_DATA_DIR): a try's transcripts live in <dataDir>/runs/<run>/transcripts. */
   dataDir: string;
   /** The largest transcript or stderr file read (TRANSCRIPT_LIMIT_BYTES unless a test sets it). */

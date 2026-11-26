@@ -14,21 +14,26 @@ import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 
 import { automationIntake } from "../src/adapters/automations.js";
-import { GitHubIntake, type EventTrigger } from "../src/adapters/github.js";
+import { GitHubIntake } from "../src/adapters/github.js";
+import type { EventTrigger } from "../src/adapters/github.js";
 import type { IntakeAdapter } from "../src/adapters/intake.js";
 import { NullNotifier } from "../src/adapters/notify.js";
-import { load, type Config } from "../src/config.js";
+import { load } from "../src/config.js";
+import type { Config } from "../src/config.js";
 import type { Clock, EngineCtx, StepCtx } from "../src/ctx.js";
-import { PgDb, type Run } from "../src/db.js";
+import type { PgDb} from "../src/db.js";
+import type { Run } from "../src/db.js";
 import { Engine } from "../src/engine.js";
 import { issueBranch } from "../src/gitops.js";
 import { createPushBroker } from "../src/push-broker.js";
 import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
-import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, remoteSha, tmp, type AgentCall } from "./fakes.js";
+import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, remoteSha, tmp } from "./fakes.js";
+import type { AgentCall } from "./fakes.js";
 import { variant } from "./engine-definition.js";
 import { REDACTION, write } from "./helpers.js";
-import { GH_TOKEN, usePostgres, type Dict } from "./step-harness.js";
+import { GH_TOKEN, usePostgres } from "./step-harness.js";
+import type { Dict } from "./step-harness.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -48,7 +53,7 @@ function event(over: Partial<EventTrigger> & Pick<EventTrigger, "event">): Event
   return { name: "auto", assignees: [], labels: [], authors: [], ...over };
 }
 
-function intake(gh: FakeGitHub, ...events: EventTrigger[]): GitHubIntake {
+function intake(gh: FakeGitHub, ...events: Array<EventTrigger>): GitHubIntake {
   return new GitHubIntake(gh, REPO, events, { now: () => NOW });
 }
 
@@ -241,7 +246,7 @@ function implementOk(call: AgentCall): Dict {
 }
 
 function verdict(call: AgentCall): Dict {
-  const head = JSON.parse(readFileSync(join(call.root, "workspace/.factory/verify-context.json"), "utf-8")).head_sha;
+  const head = JSON.parse(readFileSync(join(call.root, "workspace/.factory/verify-context.json"), "utf8")).head_sha;
   return {
     skill: "verify",
     verdict: "pass",
@@ -333,7 +338,7 @@ interface World {
   sb: LocalSandboxes;
   remote: string;
   dataDir: string;
-  agentCalls: AgentCall[];
+  agentCalls: Array<AgentCall>;
   results: Record<string, (call: AgentCall) => Dict>;
   clock: FakeClock;
   /** The time the schedule and the comment lookback see. */
@@ -346,7 +351,7 @@ function world(automations: Record<string, string> = AUTOMATIONS, name?: string)
   cfg.raw.test_command = "sh run-tests.sh";
   const { remote } = makeRemote();
   const gh = new FakeGitHub(cfg.targetRepo);
-  const agentCalls: AgentCall[] = [];
+  const agentCalls: Array<AgentCall> = [];
   const results: World["results"] = { triage: () => TRIAGE, plan: () => PLAN, implement: implementOk, verify: (call) => verdict(call) };
   const agent = cannedAgent(results, `token ${GH_TOKEN}`);
   const sb = new LocalSandboxes((call) => {
@@ -387,24 +392,24 @@ async function cycle(eng: Engine<StepCtx>, times = 1): Promise<void> {
   for (let i = 0; i < times; i++) {
     eng.lastIntake = 0;
     await eng.tick();
-    await Promise.all([...eng.inflight]);
+    await Promise.all(eng.inflight);
   }
 }
 
-const ENDED = ["ESCALATED", "REJECTED", "CANCELLED"];
+const ENDED = new Set(["ESCALATED", "REJECTED", "CANCELLED"]);
 
 async function toEnd(eng: Engine<StepCtx>, db: PgDb, ref: string): Promise<Run> {
   for (let i = 0; i < 40; i++) {
     const run = await db.runForIssue(ref);
-    if (run && (ENDED.includes(run.state) || (run.state === "OPEN_PR" && run.pr?.done))) return run;
+    if (run && (ENDED.has(run.state) || (run.state === "OPEN_PR" && run.pr?.done))) return run;
     await cycle(eng);
   }
   throw new Error(`run for ${ref} did not end`);
 }
 
-const history = async (db: PgDb, run: Run): Promise<string[]> => (await db.states(run.id)).map((s) => s.state);
+const history = async (db: PgDb, run: Run): Promise<Array<string>> => (await db.states(run.id)).map((s) => s.state);
 const promptOf = (call: AgentCall): string => call.command;
-const allRuns = async (db: PgDb): Promise<Run[]> => (await db.listRuns()).reverse();
+const allRuns = async (db: PgDb): Promise<Array<Run>> => (await db.listRuns()).reverse();
 
 describe("a GitHub automation starts a run at its entry Stage with its instruction", () => {
   dbTest("issue_assigned: at the automation's entryStage, with the assigned automation's instruction", async () => {
@@ -556,7 +561,7 @@ describe("a schedule automation", () => {
 
     await cycle(a, 2);
     await cycle(b, 2);
-    expect((await scheduleRuns(db)).map((r) => [r.factory, r.issue_ref]).sort()).toEqual([
+    expect((await scheduleRuns(db)).map((r) => [r.factory, r.issue_ref]).sort((a, b) => (a.join() < b.join() ? -1 : a.join() > b.join() ? 1 : 0))).toEqual([
       ["factory-test", ref("20261125T0900Z")],
       ["second", ref("20261125T0900Z")],
     ]);

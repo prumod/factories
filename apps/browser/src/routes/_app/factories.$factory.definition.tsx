@@ -1,7 +1,8 @@
 import type { DefinitionFile, DefinitionKind } from "@factory/api";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Tree, TreeGroup, TreeItem, TreeItemIndicator, TreeItemLabel, type TreeItemData } from "@ui-sdk/react/tree";
+import { Tree, TreeGroup, TreeItem, TreeItemIndicator, TreeItemLabel } from "@ui-sdk/react/tree";
+import type { TreeItemData } from "@ui-sdk/react/tree";
 import { ChevronRight, File, Folder } from "lucide-react";
 
 import { Code } from "@/components/code";
@@ -13,7 +14,7 @@ export const Route = createFileRoute("/_app/factories/$factory/definition")({
   component: Definition,
 });
 
-const KINDS: { kind: DefinitionKind; label: string }[] = [
+const KINDS: Array<{ kind: DefinitionKind; label: string }> = [
   { kind: "factory", label: "Factory" },
   { kind: "workers", label: "Workers" },
   { kind: "stages", label: "Stages" },
@@ -26,7 +27,7 @@ const KINDS: { kind: DefinitionKind; label: string }[] = [
 
 const branch = (kind: DefinitionKind) => `kind:${kind}`;
 
-function tree(files: DefinitionFile[]): TreeItemData[] {
+function tree(files: Array<DefinitionFile>): Array<TreeItemData> {
   return KINDS.flatMap(({ kind, label }) => {
     const own = files.filter((f) => f.kind === kind);
     if (own.length === 0) return [];
@@ -34,7 +35,7 @@ function tree(files: DefinitionFile[]): TreeItemData[] {
   });
 }
 
-function Items({ items }: { items: TreeItemData[] }) {
+function Items({ items }: { items: Array<TreeItemData> }) {
   return items.map((item) => (
     <TreeItem key={item.value} value={item.value}>
       <TreeItemLabel className="flex items-center gap-1.5 rounded-md border border-transparent px-[5px] py-[3px] text-sm hover:bg-accent/50 data-selected:border-ring data-selected:bg-accent">
@@ -61,7 +62,7 @@ function Items({ items }: { items: TreeItemData[] }) {
 
 function FileView({ path }: { path: string }) {
   const { factory } = Route.useParams();
-  const { data, error } = useQuery({ queryKey: ["definition-file", factory, path], queryFn: () => api.definitionFile(factory, path), refetchInterval: 5_000, retry: (n, e) => !(e instanceof NotFound || e instanceof TooLarge) && n < 3 });
+  const { data, error } = useQuery({ queryKey: ["definition-file", factory, path], queryFn: () => api.definitionFile(factory, path), refetchInterval: 5000, retry: (n, e) => !(e instanceof NotFound || e instanceof TooLarge) && n < 3 });
   if (data) {
     return (
       <section aria-label={`Contents of ${data.path}`}>
@@ -80,7 +81,7 @@ function Definition() {
   const { file } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const { factory } = Route.useParams();
-  const { data } = useQuery({ queryKey: ["definition", factory], queryFn: () => api.definition(factory), refetchInterval: 5_000 });
+  const { data } = useQuery({ queryKey: ["definition", factory], queryFn: () => api.definition(factory), refetchInterval: 5000 });
   const items = data ? tree(data.files) : [];
   const paths = new Set(data?.files.map((f) => f.path));
   return (

@@ -2,7 +2,8 @@ import type { WorkerLane, WorkerTry, RunDetail } from "@factory/api";
 import { Button } from "@ui-sdk/react/button";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { X } from "lucide-react";
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense } from "react";
+import type { ReactNode } from "react";
 
 import { phaseLook, TRY_RESULTS } from "@/components/run/phases";
 import { RawLines } from "@/components/run/raw-lines";
@@ -58,7 +59,7 @@ function Field({ term, wide, children }: { term: string; wide?: boolean; childre
 }
 
 function Summary({ selected, now }: { selected: SelectedTry; now: number }) {
-  const { lane, phase, try: t } = selected;
+  const { lane, try: t } = selected;
   const result = TRY_RESULTS[t.result];
   const ms = (t.endedAt ? Date.parse(t.endedAt) : now) - Date.parse(t.startedAt);
   return (

@@ -16,7 +16,8 @@ import type { GitHubApi } from "./adapters/github.js";
 import type { Config } from "./config.js";
 import { connectionTokens } from "./connections.js";
 import type { CodeHostConnection, RegistryStore } from "./db.js";
-import { branchCommit, currentFetched, errorMessage, fetchDefinitions, NoFilesError, recordCurrent, validationProblems, withScratchCommit, type DefinitionSource, type FetchedDefinitions } from "./definition-source.js";
+import { branchCommit, currentFetched, errorMessage, fetchDefinitions, NoFilesError, recordCurrent, validationProblems, withScratchCommit } from "./definition-source.js";
+import type { DefinitionSource, FetchedDefinitions } from "./definition-source.js";
 import type { GitHubApp, TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
 
@@ -51,7 +52,7 @@ export interface RegistryPollerDeps {
   db: RegistryStore;
   app: GitHubApp;
   /** A GitHub client that authenticates with `tokens`. */
-  github(tokens: TokenSource): GitHubApi;
+  github: (tokens: TokenSource) => GitHubApi;
   /** The folder of a default branch that holds the factory (the deployment's FACTORY_DEFINITIONS_PATH). */
   folder: string;
   pollSeconds: number;
@@ -64,7 +65,7 @@ export interface RegistryPoller {
   /** What the last pass found of each registered repository, by lower-case name. */
   states: ReadonlyMap<string, RegistrationState>;
   /** One pass over the registrations. Passes run one at a time, and a failure is logged, never thrown. */
-  sync(): Promise<void>;
+  sync: () => Promise<void>;
   /** Pass now and then every `pollSeconds`, until `signal` aborts. */
   run(signal: AbortSignal): Promise<void>;
 }
@@ -111,9 +112,9 @@ export function createRegistryPoller({ db, app, github, folder, pollSeconds, dat
     let fetched: FetchedDefinitions | null;
     try {
       fetched = await fetchDefinitions(gh, source, null, earlier?.sha ?? null);
-    } catch (e) {
-      if (e instanceof NoFilesError) return NO_CONFIGURATION;
-      throw e;
+    } catch (error) {
+      if (error instanceof NoFilesError) return NO_CONFIGURATION;
+      throw error;
     }
     // The commit turned down last time: the same verdict.
     if (fetched === null) return earlier!.state;
@@ -142,8 +143,8 @@ export function createRegistryPoller({ db, app, github, folder, pollSeconds, dat
     let cfg: Config;
     try {
       cfg = host.load(candidate);
-    } catch (e) {
-      return turnDown(candidate, invalid(errorMessage(e)));
+    } catch (error) {
+      return turnDown(candidate, invalid(errorMessage(error)));
     }
     const refusal = host.refusal(cfg);
     if (refusal !== null) return turnDown(candidate, invalid(refusal));
@@ -152,9 +153,9 @@ export function createRegistryPoller({ db, app, github, folder, pollSeconds, dat
     running.set(key, candidate.sha);
     try {
       await host.start({ cfg, source, sha: candidate.sha, gh, tokens });
-    } catch (e) {
+    } catch (error) {
       running.delete(key);
-      throw e;
+      throw error;
     }
     if (broken !== null) {
       turnedDown.set(key, { sha: fetched.sha, state: broken });
@@ -180,8 +181,8 @@ export function createRegistryPoller({ db, app, github, folder, pollSeconds, dat
         const problems = validationProblems(from.dir);
         return problems === null ? RUNNING : invalid(firstReason(problems, from.dir, folder));
       });
-    } catch (e) {
-      if (!(e instanceof NoFilesError)) throw e;
+    } catch (error) {
+      if (!(error instanceof NoFilesError)) throw error;
       state = NO_CONFIGURATION;
     }
     turnedDown.set(key, { sha: head, state });
@@ -199,17 +200,17 @@ export function createRegistryPoller({ db, app, github, folder, pollSeconds, dat
       }
       try {
         states.set(key, await check(repo, key, clientOf(connection)));
-      } catch (e) {
+      } catch (error) {
         // One repository GitHub cannot be asked about does not stop the others.
-        states.set(key, { status: "unreachable", reason: errorMessage(e) });
+        states.set(key, { status: "unreachable", reason: errorMessage(error) });
       }
     }
   }
 
   let queue: Promise<void> = Promise.resolve();
   const sync = () =>
-    (queue = queue.then(pass).catch((e: unknown) => {
-      log.warning(`registry poll failed; retrying on the next poll: ${errorMessage(e)}`);
+    (queue = queue.then(pass).catch((error: unknown) => {
+      log.warning(`registry poll failed; retrying on the next poll: ${errorMessage(error)}`);
     }));
 
   return {

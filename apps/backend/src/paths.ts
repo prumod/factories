@@ -1,10 +1,9 @@
 import { existsSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 /** The core directory (apps/backend): the closest parent of this module that holds package.json (src/ or dist/src/ below it). */
 export function findCoreDir(): string {
-  let dir = dirname(fileURLToPath(import.meta.url));
+  let dir = import.meta.dirname;
   for (;;) {
     if (existsSync(join(dir, "package.json"))) return dir;
     const parent = dirname(dir);
@@ -51,19 +50,16 @@ export function isFile(path: string): boolean {
  */
 export function globStar(
   base: string,
-  names: string[],
+  names: Array<string>,
   accept: (name: string) => boolean = () => true,
   suffix = "",
-): string[] {
-  return names
-    .filter((n) => !n.startsWith(".") && accept(n))
-    .map((n) => join(base, n, suffix))
-    .sort(codepointCompare);
+): Array<string> {
+  return names.flatMap((n) => (!n.startsWith(".") && accept(n) ? [join(base, n, suffix)] : [])).sort(codepointCompare);
 }
 
 export function codepointCompare(a: string, b: string): number {
-  const x = [...a];
-  const y = [...b];
+  const x = Array.from(a);
+  const y = Array.from(b);
   const n = Math.min(x.length, y.length);
   for (let i = 0; i < n; i++) {
     const d = x[i]!.codePointAt(0)! - y[i]!.codePointAt(0)!;

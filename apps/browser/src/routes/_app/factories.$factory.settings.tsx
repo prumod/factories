@@ -32,7 +32,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 const Mono = ({ children }: { children: ReactNode }) => <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{children}</code>;
 
-const list = (items: string[]) =>
+const list = (items: Array<string>) =>
   items.length === 0 ? (
     "None"
   ) : (
@@ -51,7 +51,7 @@ function minutes(n: number): string {
 
 function Settings() {
   const { factory } = Route.useParams();
-  const { data } = useQuery({ queryKey: ["settings", factory], queryFn: () => api.settings(factory), refetchInterval: 5_000 });
+  const { data } = useQuery({ queryKey: ["settings", factory], queryFn: () => api.settings(factory), refetchInterval: 5000 });
   return (
     <>
       <PageHeader factory={factory} title="Settings" />

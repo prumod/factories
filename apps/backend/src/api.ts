@@ -5,7 +5,8 @@
 import type { Server } from "node:http";
 
 import { serve as honoServe } from "@hono/node-server";
-import { Hono, type Context, type Env } from "hono";
+import { Hono } from "hono";
+import type { Context, Env } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 import type { Db } from "./db.js";
@@ -47,8 +48,8 @@ function createApp(db: Pick<Db, "one">, ready: Ready): Hono {
   app.get("/healthz", async (c) => {
     try {
       await db.one("SELECT 1 AS ok");
-    } catch (e) {
-      return send(c, 503, { ok: false, error: e instanceof Error ? e.name : "Error" });
+    } catch (error) {
+      return send(c, 503, { ok: false, error: error instanceof Error ? error.name : "Error" });
     }
     return send(c, ready.isSet() ? 200 : 503, { ok: ready.isSet() });
   });

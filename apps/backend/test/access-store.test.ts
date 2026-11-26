@@ -7,8 +7,8 @@ import { usePostgres } from "./step-harness.js";
 
 const { dbTest, freshDb } = usePostgres("access-store.test.ts");
 
-const STORES: [string, typeof test.skip, () => Promise<AccessStore>][] = [
-  ["in memory", test, async () => new MemDb() as unknown as AccessStore],
+const STORES: Array<[string, typeof test.skip, () => Promise<AccessStore>]> = [
+  ["in memory", test, async () => new MemDb()],
   ["Postgres", dbTest, async () => (await freshDb()).db],
 ];
 

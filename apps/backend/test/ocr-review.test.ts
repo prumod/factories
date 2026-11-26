@@ -3,18 +3,13 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
-import {
-  buildBatches,
-  mergeBatchResults,
-  parseAgyOutput,
-  parseNumstat,
-  parseOcrRuleGroups,
-  type BatchRunResult,
-} from "../src/ocr-review.js";
+import { buildBatches, mergeBatchResults, parseAgyOutput, parseNumstat, parseOcrRuleGroups } from "../src/ocr-review.js";
+import type { BatchRunResult } from "../src/ocr-review.js";
 import type { CodeReviewConfig } from "../src/config.js";
 import { doImplement, doVerify } from "../src/steps.js";
 import { tmp } from "./fakes.js";
-import { implementResult, moveRun, PLAN_OK, stepFor, world, type World } from "./step-harness.js";
+import { implementResult, moveRun, PLAN_OK, stepFor, world } from "./step-harness.js";
+import type { World } from "./step-harness.js";
 
 const BASE_CFG: CodeReviewConfig = {
   enabled: true,
@@ -87,7 +82,7 @@ describe("ocr-review pure helpers", () => {
       JSON.stringify({
         status: "SUCCESS",
         duration_seconds: 12.34,
-        usage: { total_tokens: 42000 },
+        usage: { total_tokens: 42_000 },
         structured_output: {
           verdict: "fail",
           tamper_check: "clean",
@@ -104,12 +99,12 @@ describe("ocr-review pure helpers", () => {
       summary: "Missing CSRF guard",
       checks: [{ name: "csrf", result: "fail", detail: "add csrf() middleware" }],
       durationS: 12.3,
-      totalTokens: 42000,
+      totalTokens: 42_000,
     });
   });
 
   test("mergeBatchResults reports partial failures without dropping passing findings", () => {
-    const batchResults: BatchRunResult[] = [
+    const batchResults: Array<BatchRunResult> = [
       {
         index: 1,
         label: "custom:src (1/2)",

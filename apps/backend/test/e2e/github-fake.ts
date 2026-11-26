@@ -11,7 +11,8 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { join } from "node:path";
 
-import { HttpFake, json, type Seen } from "../httpfake.js";
+import { HttpFake, json } from "../httpfake.js";
+import type { Seen } from "../httpfake.js";
 
 export interface FakeUser {
   login: string;
@@ -21,7 +22,7 @@ export interface FakeUser {
 /** A 1x1 PNG: every user's avatar. */
 const AVATAR = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkqPj/HwAEuAJ9Ixa4WQAAAABJRU5ErkJggg==", "base64");
 
-const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const escape = (s: string) => s.replaceAll(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** The GitHub App as GitHub knows it: its OAuth client and, when given, its registered Callback URL. */
 export interface FakeApp {
@@ -46,13 +47,13 @@ export interface FakeInstallations {
 /** What GitHub holds, as a suite sets it. */
 export interface FakeWorld {
   /** The repositories (`owner/name`) each installation can see, by installation id. */
-  installations?: Record<string, string[]>;
+  installations?: Record<string, Array<string>>;
   /**
    * The account behind each installation: its name, and the logins that own it (who GitHub lists it
    * for, `GET /user/installations`; unset: every login). An installation without an entry is named
    * by the fake's default account name.
    */
-  accounts?: Record<string, { name: string; owners?: string[] }>;
+  accounts?: Record<string, { name: string; owners?: Array<string> }>;
   /** The installation's repository listing answers 500. */
   listingFails?: boolean;
   /** The user's installation list, which the return from the install page is checked against, answers 500. */
@@ -68,7 +69,7 @@ const sha1 = (text: string) => createHash("sha1").update(text).digest("hex");
 
 export async function startGitHubFake(
   app: FakeApp,
-  users: FakeUser[],
+  users: Array<FakeUser>,
   installations: FakeInstallations = { accountName: "example-account", onTokenMinted: () => undefined },
   /** The world file and the directory the fake records writes in. */
   state?: { worldFile: string; dataDir: string },
@@ -78,7 +79,7 @@ export async function startGitHubFake(
   const tokens = new Map<string, string>();
   /** The installation each token the fake minted belongs to. */
   const installationOf = new Map<string, number>();
-  const world = (): FakeWorld => (state && existsSync(state.worldFile) ? (JSON.parse(readFileSync(state.worldFile, "utf-8")) as FakeWorld) : {});
+  const world = (): FakeWorld => (state && existsSync(state.worldFile) ? (JSON.parse(readFileSync(state.worldFile, "utf8")) as FakeWorld) : {});
   const known = (login: string): FakeUser => users.find((u) => u.login === login) ?? { login, name: null };
 
   fake.on("GET", /^\/login\/oauth\/authorize$/, (req, res) => {
@@ -107,7 +108,7 @@ export async function startGitHubFake(
   });
 
   fake.on("POST", /^\/login\/oauth\/access_token$/, (req, res) => {
-    const body = JSON.parse(req.body.toString("utf-8") || "{}") as Record<string, string>;
+    const body = JSON.parse(req.body.toString("utf8") || "{}") as Record<string, string>;
     const grant = codes.get(body.code ?? "");
     codes.delete(body.code ?? "");
     if (body.client_id !== app.clientId || body.client_secret !== app.clientSecret || !grant || grant.redirectUri !== body.redirect_uri) {

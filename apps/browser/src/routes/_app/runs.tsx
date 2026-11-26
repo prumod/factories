@@ -32,7 +32,7 @@ export const Route = createFileRoute("/_app/runs")({
 });
 
 /** How often the screen asks for the runs again. */
-const POLL_MS = 3_000;
+const POLL_MS = 3000;
 
 const column = createColumnHelper<RunSummary>();
 
@@ -114,7 +114,7 @@ function Runs() {
           className="mb-3 h-8 rounded-md border border-input bg-card px-2 text-sm"
         >
           <option value="">All states</option>
-          {(Object.keys(RUN_STATE_CLASSES) as RunStateClass[]).map((stateClass) => (
+          {(Object.keys(RUN_STATE_CLASSES) as Array<RunStateClass>).map((stateClass) => (
             <option key={stateClass} value={stateClass}>
               {RUN_STATE_CLASSES[stateClass].label}
             </option>

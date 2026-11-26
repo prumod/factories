@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import * as config from "../src/config.js";
-import { main, missingPermissions, parseArgs, parseEnvFile, requiredImages, upsertEnv, UsageError, type ExecResult, type Host } from "../src/setup.js";
+import { main, missingPermissions, parseArgs, parseEnvFile, requiredImages, upsertEnv, UsageError } from "../src/setup.js";
+import type { ExecResult, Host } from "../src/setup.js";
 import { tmp } from "./fakes.js";
 import { HttpFake, json } from "./httpfake.js";
 import { ENGINE_DEF } from "./engine-definition.js";
@@ -16,14 +17,14 @@ const GRANTED = { actions: "read", checks: "read", contents: "write", issues: "w
 
 interface World {
   host: Host;
-  out: string[];
-  err: string[];
+  out: Array<string>;
+  err: Array<string>;
   root: string;
-  calls: string[];
+  calls: Array<string>;
   /** command line ("docker version ...") -> result; unlisted commands succeed with no output. */
   exec: Map<string, ExecResult>;
   secretAnswer: { value: string };
-  github: { permissions: Record<string, string>; repos: string[]; appKeys: Map<string, string> };
+  github: { permissions: Record<string, string>; repos: Array<string>; appKeys: Map<string, string> };
 }
 
 function world(): World {
@@ -31,13 +32,13 @@ function world(): World {
   mkdirSync(join(root, "deploy"), { recursive: true });
   writeFileSync(join(root, "deploy", "opensandbox.toml"), 'execd_image = "exec:1"\n[egress]\nimage = "egress:1"\n');
   const w = {
-    out: [] as string[],
-    err: [] as string[],
+    out: [] as Array<string>,
+    err: [] as Array<string>,
     root,
-    calls: [] as string[],
+    calls: [] as Array<string>,
     exec: new Map<string, ExecResult>(),
     secretAnswer: { value: "" },
-    github: { permissions: { ...GRANTED }, repos: [] as string[], appKeys: new Map<string, string>() },
+    github: { permissions: { ...GRANTED }, repos: [] as Array<string>, appKeys: new Map<string, string>() },
   } as unknown as World;
   const cfg = config.load(ENGINE_DEF);
   w.github.repos = [cfg.targetRepo];
@@ -77,7 +78,7 @@ let w: World;
 beforeEach(() => {
   w = world();
 });
-const text = (a: string[]) => a.join("");
+const text = (a: Array<string>) => a.join("");
 
 describe("argument parsing", () => {
   test("accepts each command", () => {
@@ -119,7 +120,7 @@ describe("env", () => {
     w.secretAnswer.value = "sk-secret";
     expect(await main(["env"], w.host)).toBe(0);
     const file = join(w.root, "deploy", ".env");
-    expect(readFileSync(file, "utf-8")).toBe("FACTORY_SUBNET=10.1.0.0/24\nCLAUDE_CODE_OAUTH_TOKEN=sk-secret\n");
+    expect(readFileSync(file, "utf8")).toBe("FACTORY_SUBNET=10.1.0.0/24\nCLAUDE_CODE_OAUTH_TOKEN=sk-secret\n");
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(text(w.out)).not.toContain("sk-secret");
   });
@@ -127,9 +128,9 @@ describe("env", () => {
     const f = join(w.root, "token");
     writeFileSync(f, "tok-file\n");
     expect(await main(["env", "--claude-token-file", f], w.host)).toBe(0);
-    expect(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).toContain("CLAUDE_CODE_OAUTH_TOKEN=tok-file\n");
+    expect(readFileSync(join(w.root, "deploy", ".env"), "utf8")).toContain("CLAUDE_CODE_OAUTH_TOKEN=tok-file\n");
     expect(await main(["env", "--claude-token-stdin"], w.host)).toBe(0);
-    expect(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).toContain("CLAUDE_CODE_OAUTH_TOKEN=from-stdin\n");
+    expect(readFileSync(join(w.root, "deploy", ".env"), "utf8")).toContain("CLAUDE_CODE_OAUTH_TOKEN=from-stdin\n");
     w.secretAnswer.value = "";
     writeFileSync(join(w.root, "deploy", ".env"), "");
     expect(await main(["env"], w.host)).toBe(1);
@@ -138,7 +139,7 @@ describe("env", () => {
     writeFileSync(join(w.root, "deploy", ".env"), "CLAUDE_CODE_OAUTH_TOKEN=old\n");
     w.secretAnswer.value = "new";
     expect(await main(["env"], w.host)).toBe(0);
-    expect(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).toBe("CLAUDE_CODE_OAUTH_TOKEN=old\n");
+    expect(readFileSync(join(w.root, "deploy", ".env"), "utf8")).toBe("CLAUDE_CODE_OAUTH_TOKEN=old\n");
   });
 });
 
@@ -153,12 +154,12 @@ describe("github-app", () => {
     w.github.appKeys.set("42", KEY);
     expect(await main(["github-app", "--key", keyFile(), "--app-id", "42", "--installation-id", "7"], w.host)).toBe(0);
     const dir = join(w.root, "deploy", "github-app");
-    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("42\n");
-    expect(readFileSync(join(dir, "installation-id"), "utf-8")).toBe("7\n");
-    expect(readFileSync(join(dir, "private-key.pem"), "utf-8")).toBe(KEY);
+    expect(readFileSync(join(dir, "app-id"), "utf8")).toBe("42\n");
+    expect(readFileSync(join(dir, "installation-id"), "utf8")).toBe("7\n");
+    expect(readFileSync(join(dir, "private-key.pem"), "utf8")).toBe(KEY);
     expect(statSync(join(dir, "private-key.pem")).mode & 0o777).toBe(0o600);
     expect(statSync(dir).mode & 0o777).toBe(0o700);
-    expect(parseEnvFile(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).get("FACTORY_GITHUB_APP_DIR")).toBe(dir);
+    expect(parseEnvFile(readFileSync(join(w.root, "deploy", ".env"), "utf8")).get("FACTORY_GITHUB_APP_DIR")).toBe(dir);
     expect(text(w.out)).toContain("✓ GitHub App permissions");
     expect(text(w.out)).not.toContain("BEGIN");
     expect(existsSync(join(w.root, "downloaded.pem"))).toBe(true);
@@ -175,8 +176,8 @@ describe("github-app", () => {
     w.exec.set("gh api /orgs/", { code: 0, stdout: '{"id":11,"app_id":100}\n{"id":22,"app_id":200}\n', stderr: "" });
     expect(await main(["github-app", "--key", keyFile()], w.host)).toBe(0);
     const dir = join(w.root, "deploy", "github-app");
-    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("200\n");
-    expect(readFileSync(join(dir, "installation-id"), "utf-8")).toBe("22\n");
+    expect(readFileSync(join(dir, "app-id"), "utf8")).toBe("200\n");
+    expect(readFileSync(join(dir, "installation-id"), "utf8")).toBe("22\n");
   });
 
   test("reports a key that matches no installed App and writes nothing", async () => {
@@ -188,9 +189,9 @@ describe("github-app", () => {
 
   test("reports a network failure instead of claiming the key matches no App", async () => {
     w.exec.set("gh api /orgs/", { code: 0, stdout: '{"id":22,"app_id":200}\n', stderr: "" });
-    w.host.fetch = (async () => {
+    w.host.fetch = async () => {
       throw Object.assign(new TypeError("fetch failed"), { cause: { code: "EAI_AGAIN" } });
-    }) as unknown as typeof fetch;
+    };
     expect(await main(["github-app", "--key", keyFile()], w.host)).toBe(1);
     expect(text(w.err)).toContain("cannot check the key against GitHub");
     expect(text(w.err)).toContain("EAI_AGAIN");
@@ -205,7 +206,7 @@ describe("github-app", () => {
 
   test("fails when the App lacks a permission", async () => {
     w.github.appKeys.set("42", KEY);
-    delete (w.github.permissions as Record<string, string>).actions;
+    delete (w.github.permissions).actions;
     expect(await main(["github-app", "--key", keyFile(), "--app-id", "42", "--installation-id", "7"], w.host)).toBe(1);
     expect(text(w.out)).toContain("missing actions: read");
   });
@@ -216,7 +217,7 @@ describe("github-app create", () => {
   const CONVERSION = { id: 314, slug: "my-factory", html_url: "https://github.example/apps/my-factory", client_id: "Iv1.clientid", client_secret: "cs_very_secret", webhook_secret: null, pem: KEY };
   let gh: HttpFake;
   /** The manifests GitHub received, and the owner each was posted for. */
-  let posted: { owner: string | null; manifest: Json }[];
+  let posted: Array<{ owner: string | null; manifest: Json }>;
   type Json = Record<string, any>;
 
   beforeEach(async () => {
@@ -238,12 +239,12 @@ describe("github-app create", () => {
   afterEach(() => gh.stop());
 
   /** Start the command; resolve with its exit promise and the local page's address once it listens. */
-  async function start(...args: string[]): Promise<{ exit: Promise<number>; page: string }> {
+  async function start(...args: Array<string>): Promise<{ exit: Promise<number>; page: string }> {
     const exit = main(["github-app", "create", ...args], w.host);
     for (let i = 0; i < 200; i++) {
       const m = /http:\/\/127\.0\.0\.1:\d+\//.exec(text(w.out));
       if (m) return { exit, page: m[0] };
-      if (await Promise.race([exit.then(() => true), new Promise((r) => setTimeout(() => r(false), 10))])) break;
+      if (await Promise.race([exit.then(() => true), new Promise((r) => { setTimeout(() => r(false), 10); })])) break;
     }
     throw new Error(`the command did not serve its page: ${text(w.out)}${text(w.err)}`);
   }
@@ -251,8 +252,8 @@ describe("github-app create", () => {
   /** What a browser does: open the page, then submit its one form to GitHub, following redirects. */
   async function clickCreate(page: string): Promise<Response> {
     const html = await (await fetch(page)).text();
-    const action = /<form[^>]*action="([^"]+)"/.exec(html)![1]!.replace(/&amp;/g, "&");
-    const manifest = /name="manifest" value="([^"]*)"/.exec(html)![1]!.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+    const action = /<form[^>]*action="([^"]+)"/.exec(html)![1]!.replaceAll('&amp;', "&");
+    const manifest = /name="manifest" value="([^"]*)"/.exec(html)![1]!.replaceAll('&quot;', '"').replaceAll('&lt;', "<").replaceAll('&gt;', ">").replaceAll('&amp;', "&");
     return fetch(action, { method: "POST", body: new URLSearchParams({ manifest }) });
   }
 
@@ -261,11 +262,11 @@ describe("github-app create", () => {
     expect((await clickCreate(page)).status).toBe(200);
     expect(await exit).toBe(0);
     const dir = join(w.root, "deploy", "github-app");
-    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("314\n");
-    expect(readFileSync(join(dir, "private-key.pem"), "utf-8")).toBe(KEY);
-    expect(readFileSync(join(dir, "client-id"), "utf-8")).toBe("Iv1.clientid\n");
-    expect(readFileSync(join(dir, "client-secret"), "utf-8")).toBe("cs_very_secret\n");
-    expect(parseEnvFile(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).get("FACTORY_GITHUB_APP_DIR")).toBe(dir);
+    expect(readFileSync(join(dir, "app-id"), "utf8")).toBe("314\n");
+    expect(readFileSync(join(dir, "private-key.pem"), "utf8")).toBe(KEY);
+    expect(readFileSync(join(dir, "client-id"), "utf8")).toBe("Iv1.clientid\n");
+    expect(readFileSync(join(dir, "client-secret"), "utf8")).toBe("cs_very_secret\n");
+    expect(parseEnvFile(readFileSync(join(w.root, "deploy", ".env"), "utf8")).get("FACTORY_GITHUB_APP_DIR")).toBe(dir);
   });
 
   test("uses the App directory deploy/.env names, and refuses to replace an App there", async () => {
@@ -274,9 +275,9 @@ describe("github-app create", () => {
     const { exit, page } = await start();
     await clickCreate(page);
     expect(await exit).toBe(0);
-    expect(readFileSync(join(custom, "client-id"), "utf-8")).toBe("Iv1.clientid\n");
+    expect(readFileSync(join(custom, "client-id"), "utf8")).toBe("Iv1.clientid\n");
     expect(existsSync(join(w.root, "deploy", "github-app"))).toBe(false);
-    expect(parseEnvFile(readFileSync(join(w.root, "deploy", ".env"), "utf-8")).get("FACTORY_GITHUB_APP_DIR")).toBe(custom);
+    expect(parseEnvFile(readFileSync(join(w.root, "deploy", ".env"), "utf8")).get("FACTORY_GITHUB_APP_DIR")).toBe(custom);
     expect(await main(["github-app", "create"], w.host)).toBe(1);
     expect(text(w.err)).toContain("--force");
   });
@@ -347,12 +348,12 @@ describe("github-app create", () => {
     expect(await main(["github-app", "create"], w.host)).toBe(1);
     expect(text(w.err)).toContain("--force");
     expect(text(w.out)).not.toMatch(/http:\/\/127\.0\.0\.1/);
-    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("1\n");
+    expect(readFileSync(join(dir, "app-id"), "utf8")).toBe("1\n");
 
     const { exit, page } = await start("--force");
     await clickCreate(page);
     expect(await exit).toBe(0);
-    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("314\n");
+    expect(readFileSync(join(dir, "app-id"), "utf8")).toBe("314\n");
     expect(existsSync(join(dir, "installation-id"))).toBe(false);
   });
 
@@ -365,11 +366,11 @@ describe("github-app create", () => {
     const { exit, page } = await start("--force");
     expect((await clickCreate(page)).status).toBe(502);
     expect(await exit).toBe(1);
-    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("1\n");
-    expect(readFileSync(join(dir, "installation-id"), "utf-8")).toBe("9\n");
-    expect(readFileSync(join(dir, "private-key.pem"), "utf-8")).toBe("old key");
-    expect(readFileSync(join(dir, "client-id"), "utf-8")).toBe("old id\n");
-    expect(readFileSync(join(dir, "client-secret"), "utf-8")).toBe("old secret\n");
+    expect(readFileSync(join(dir, "app-id"), "utf8")).toBe("1\n");
+    expect(readFileSync(join(dir, "installation-id"), "utf8")).toBe("9\n");
+    expect(readFileSync(join(dir, "private-key.pem"), "utf8")).toBe("old key");
+    expect(readFileSync(join(dir, "client-id"), "utf8")).toBe("old id\n");
+    expect(readFileSync(join(dir, "client-secret"), "utf8")).toBe("old secret\n");
     expect(existsSync(join(dir, ".app-id.new"))).toBe(false);
     expect(existsSync(join(dir, ".private-key.pem.new"))).toBe(false);
   });
@@ -391,7 +392,7 @@ describe("github-app create", () => {
     expect((await clickCreate(page)).status).toBe(502);
     expect(await exit).toBe(1);
     expect(text(w.err)).toContain("--force");
-    expect(readFileSync(join(dir, "app-id"), "utf-8")).toBe("1\n");
+    expect(readFileSync(join(dir, "app-id"), "utf8")).toBe("1\n");
     expect(existsSync(join(dir, "client-secret"))).toBe(false);
   });
 
@@ -437,13 +438,13 @@ describe("github-app create", () => {
 
   test("a second redirect while the code is being exchanged gets 409, and the code is exchanged once", async () => {
     gh.on("POST", /^\/app-manifests\/c0de\/conversions$/, async (_r, res) => {
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => { setTimeout(r, 300); });
       json(res, 201, CONVERSION);
     });
     const { exit, page } = await start();
     const state = /state=([0-9a-f]+)/.exec(await (await fetch(page)).text())![1]!;
     const first = fetch(`${page}created?code=c0de&state=${state}`);
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => { setTimeout(r, 100); });
     const second = await fetch(`${page}created?code=c0de&state=${state}`);
     expect(second.status).toBe(409);
     expect((await first).status).toBe(200);
@@ -528,7 +529,7 @@ describe("doctor", () => {
     writeFileSync(join(dir, "installation-id"), "7\n");
     writeFileSync(join(dir, "private-key.pem"), KEY);
     writeFileSync(join(w.root, "deploy", ".env"), `CLAUDE_CODE_OAUTH_TOKEN=t\nFACTORY_GITHUB_APP_DIR=${dir}\n`);
-    const labels = JSON.stringify(w.host.cfgs()[0]!.issueTriggers().flatMap((t) => t.filter.labels as string[]).map((name: string) => ({ name })));
+    const labels = JSON.stringify(w.host.cfgs()[0]!.issueTriggers().flatMap((t) => t.filter.labels as Array<string>).map((name: string) => ({ name })));
     w.exec.set("gh label list", { code: 0, stdout: labels, stderr: "" });
   }
 
@@ -558,7 +559,7 @@ describe("doctor", () => {
 
   test("flags a missing Actions permission, an unreachable repo and missing images", async () => {
     ready();
-    delete (w.github.permissions as Record<string, string>).actions;
+    delete (w.github.permissions).actions;
     w.github.repos = ["elsewhere/other"];
     w.exec.set("docker image inspect", { code: 1, stdout: "", stderr: "no such image" });
     expect(await main(["doctor"], w.host)).toBe(1);

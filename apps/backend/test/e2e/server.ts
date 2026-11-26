@@ -17,7 +17,8 @@ import { appendFileSync, cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { EventType, type CustomEvent } from "@ag-ui/client";
+import { EventType } from "@ag-ui/client";
+import type { CustomEvent } from "@ag-ui/client";
 import { CHAT_AGENT } from "@factory/api/chat";
 import { request } from "@octokit/request";
 import pg from "pg";
@@ -27,12 +28,14 @@ import { GitHub } from "../../src/adapters/github.js";
 import { serve } from "../../src/api.js";
 import { chatServices, FactoryChatAgent } from "../../src/chat.js";
 import { chatHistory } from "../../src/chat-store.js";
-import { cmdServe, type Services } from "../../src/cli.js";
+import { cmdServe } from "../../src/cli.js";
+import type { Services } from "../../src/cli.js";
 import { load, loadFolders } from "../../src/config.js";
 import type { Config } from "../../src/config.js";
 import { dashboardFromDeployment, serveDashboard } from "../../src/dashboard.js";
 import { PgDb } from "../../src/db.js";
-import { gitHubAppFromDir, type TokenSource } from "../../src/github-app.js";
+import { gitHubAppFromDir } from "../../src/github-app.js";
+import type { TokenSource } from "../../src/github-app.js";
 import { runThreadScopes } from "../../src/run-threads.js";
 import { redactAll, runViews } from "../../src/run-views.js";
 import { FakeGitHub, LocalSandboxes, makeRemote } from "../fakes.js";
@@ -57,7 +60,7 @@ class OneRepoGitHub extends FakeGitHub {
   /** The factory's token source: like the real adapter, each request asks it for a token. */
   tokens: TokenSource = async () => "";
 
-  override async paged(path: string, params?: Parameters<FakeGitHub["paged"]>[1]): Promise<any[]> {
+  override async paged(path: string, params?: Parameters<FakeGitHub["paged"]>[1]): Promise<Array<any>> {
     await this.tokens();
     return path.startsWith(`/repos/${this.repo}/`) ? super.paged(path, params) : [];
   }
@@ -83,12 +86,12 @@ const LIVE_CHAT = process.env.FACTORY_E2E_LIVE_CHAT === "1";
 if (LIVE_CHAT && !process.env.CLAUDE_CODE_OAUTH_TOKEN?.trim()) throw new Error("FACTORY_E2E_LIVE_CHAT=1 needs CLAUDE_CODE_OAUTH_TOKEN");
 if (LIVE_CHAT) {
   // The live check's record, in its server log, of what each Claude session started with: tool names and MCP status only.
-  const run = FactoryChatAgent.prototype.run;
+  const run = Reflect.get(FactoryChatAgent.prototype, "run");
   FactoryChatAgent.prototype.run = function (this: FactoryChatAgent, input) {
     return run.call(this, input).pipe(
       tap((event) => {
         if (event.type !== EventType.CUSTOM || (event as CustomEvent).name !== "system:init") return;
-        const { tools, mcp_servers } = (event as CustomEvent).value as { tools?: string[]; mcp_servers?: { name: string; status: string }[] };
+        const { tools, mcp_servers } = (event as CustomEvent).value as { tools?: Array<string>; mcp_servers?: Array<{ name: string; status: string }> };
         const mcpServers = mcp_servers?.map(({ name, status }) => ({ name, status }));
         console.log(`chat session init: ${JSON.stringify({ thread: input.threadId, afterDecision: input.messages.at(-1)?.role === "tool", tools, mcpServers })}`);
       }),
@@ -131,15 +134,15 @@ const definition = dir("definition");
 cpSync(ENGINE_DEF, definition, { recursive: true });
 const factoryYaml = join(definition, "factory.yaml");
 // The live chat runs on the definition's default model, a real one.
-const named = readFileSync(factoryYaml, "utf-8").replace(/^name: .*$/m, `name: ${FACTORY_NAME}`);
+const named = readFileSync(factoryYaml, "utf8").replace(/^name: .*$/m, `name: ${FACTORY_NAME}`);
 const configured = LIVE_CHAT ? named : named.replace(/^(\s+model): .*$/m, "$1: claude-e2e-default");
 writeFileSync(factoryYaml, `${configured.trimEnd()}\nchat: true\n`);
 const reviewer = join(definition, "workers", "reviewer", "worker.md");
-writeFileSync(reviewer, readFileSync(reviewer, "utf-8").replace(/^model: .*$/m, "model: claude-e2e-review"));
+writeFileSync(reviewer, readFileSync(reviewer, "utf8").replace(/^model: .*$/m, "model: claude-e2e-review"));
 const first = join(definition, "automations", "issue-assigned", "automation.md");
 writeFileSync(
   first,
-  readFileSync(first, "utf-8")
+  readFileSync(first, "utf8")
     .replace(/repos: .*/, "repos: [example-org/example-repo]")
     .replace(/assignees: .*/, "assignees: [e2e-assignee]")
     .replace(/labels: .*/, "labels: [e2e-label]"),
@@ -147,10 +150,10 @@ writeFileSync(
 
 // Text in the definition that holds a secret: the dashboard shows it redacted.
 const LEAKED = need("E2E_LEAKED_TOKEN");
-const leak = (file: string, edit: (text: string) => string) => writeFileSync(file, edit(readFileSync(file, "utf-8")));
+const leak = (file: string, edit: (text: string) => string) => writeFileSync(file, edit(readFileSync(file, "utf8")));
 writeFileSync(
   factoryYaml,
-  readFileSync(factoryYaml, "utf-8")
+  readFileSync(factoryYaml, "utf8")
     .replace(/^(\s+)- owner: .*$/m, "$1- owner: example-org")
     .replace(/^(\s+)name: factory-test$/m, "$1name: example-repo")
     .replace(/^(git_author:\n\s+name): .*$/m, "$1: e2e-author")
@@ -205,9 +208,9 @@ writeFileSync(join(appDir, "app-id"), `${need("E2E_GITHUB_APP_ID")}\n`);
 writeFileSync(join(appDir, "private-key.pem"), `-----BEGIN RSA PRIVATE KEY-----\n${need("E2E_GITHUB_APP_PRIVATE_KEY")}\n-----END RSA PRIVATE KEY-----\n`);
 
 // The dashboard's own secrets in a definition text, and a file over the size limit.
-const PRIVATE_KEY_PEM = readFileSync(join(appDir, "private-key.pem"), "utf-8");
+const PRIVATE_KEY_PEM = readFileSync(join(appDir, "private-key.pem"), "utf8");
 leak(join(definition, "skills", "implement", "SKILL.md"), (t) =>
-  `${t.trimEnd()}\n\nsession: ${readFileSync(join(secrets, "dashboard-session-secret"), "utf-8").trim()}\nclient: ${app.clientSecret}\nhook: ${process.env.FACTORY_SLACK_WEBHOOK_URL}\nkey:\n${PRIVATE_KEY_PEM}\n`,
+  `${t.trimEnd()}\n\nsession: ${readFileSync(join(secrets, "dashboard-session-secret"), "utf8").trim()}\nclient: ${app.clientSecret}\nhook: ${process.env.FACTORY_SLACK_WEBHOOK_URL}\nkey:\n${PRIVATE_KEY_PEM}\n`,
 );
 writeFileSync(join(definition, "policies", "large-notes.txt"), `${"a line of notes\n".repeat(80_000)}`);
 
@@ -244,10 +247,10 @@ Object.assign(process.env, env);
 const secondDefinition = dir("second-definition");
 cpSync(variant(nested), secondDefinition, { recursive: true });
 const secondYaml = join(secondDefinition, "factory.yaml");
-writeFileSync(secondYaml, readFileSync(secondYaml, "utf-8").replace(/^name: .*$/m, `name: ${SECOND_FACTORY_NAME}`).replace(/^(\s+)name: factory-test$/m, "$1name: second-repo").replace(/^(\s+)- owner: .*$/m, "$1- owner: example-org"));
+writeFileSync(secondYaml, readFileSync(secondYaml, "utf8").replace(/^name: .*$/m, `name: ${SECOND_FACTORY_NAME}`).replace(/^(\s+)name: factory-test$/m, "$1name: second-repo").replace(/^(\s+)- owner: .*$/m, "$1- owner: example-org"));
 
 const cfg = load(definition);
-const cfgs: Config[] = [cfg, load(secondDefinition)];
+const cfgs: Array<Config> = [cfg, load(secondDefinition)];
 const e2eGit = makeRemote();
 mkdirSync(need("FACTORY_DATA_DIR"), { recursive: true });
 writeFileSync(join(need("FACTORY_DATA_DIR"), "definition-dir"), definition);
@@ -271,7 +274,7 @@ class RunsIssues extends OneRepoGitHub {
       const rows = await this.db.q<{ issue_ref: string }>("SELECT DISTINCT issue_ref FROM runs WHERE factory = $1", FACTORY_NAME);
       const withRuns = new Set(rows.map(({ issue_ref }) => Number(issue_ref.split("#")[1])));
       // A test's reset removes its runs: their issues go too, or the intake would start runs of them.
-      for (const n of [...this.issues.keys()]) if (!withRuns.has(n)) this.issues.delete(n);
+      for (const n of this.issues.keys()) if (!withRuns.has(n)) this.issues.delete(n);
       for (const n of withRuns) {
         if (this.issues.has(n)) continue;
         this.issue(n, {
@@ -308,7 +311,7 @@ const svc: Services = {
     };
     return {
       paged: (path, params) => inMemory().paged(path, params),
-      json: (method, path, opts) => (path.startsWith(`/repos/${githubApi.repo}/`) ? inMemory().json(method, path, opts as never) : remote.json(method, path, opts)),
+      json: (method, path, opts) => (path.startsWith(`/repos/${githubApi.repo}/`) ? inMemory().json(method, path, opts) : remote.json(method, path, opts)),
     };
   },
   sandboxes: () => new LocalSandboxes(() => undefined),

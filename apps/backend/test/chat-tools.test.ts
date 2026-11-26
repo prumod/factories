@@ -76,9 +76,9 @@ function step(fields: Partial<Step> & Pick<Step, "id" | "run_id" | "state">): St
   };
 }
 
-let runs: Run[];
-let steps: Step[];
-let states: Map<string, RunState[]>;
+let runs: Array<Run>;
+let steps: Array<Step>;
+let states: Map<string, Array<RunState>>;
 let dataDir: string;
 let client: Client;
 
@@ -122,7 +122,7 @@ afterEach(async () => {
 
 /** Call a tool; its JSON result, or the error text when the tool refused. */
 async function call(name: string, args: Record<string, unknown> = {}): Promise<{ error: string } | any> {
-  const r = (await client.callTool({ name, arguments: args })) as { content: { type: string; text: string }[]; isError?: boolean };
+  const r = (await client.callTool({ name, arguments: args })) as { content: Array<{ type: string; text: string }>; isError?: boolean };
   const text = r.content.map((c) => c.text).join("");
   return r.isError ? { error: text } : JSON.parse(text);
 }
@@ -152,8 +152,10 @@ describe("list_runs", () => {
   });
 
   test("an issue title or PR link with a secret reaches the model redacted, by its own factory's policy", async () => {
-    runs.push(run("r-leak", 6, "OPEN_PR", 7, { ticket: { repo: "acme/app", number: 6, title: `Fix ${SECRET}`, url: `https://github.com/acme/app/issues/6?t=${SECRET}` }, pr: { url: `https://github.com/acme/app/pull/9?t=${SECRET}`, number: 9, done: false } }));
-    runs.push(run("r-leak-web", 7, "OPEN_PR", 8, { factory: "web", ticket: { repo: "acme/web", number: 7, title: `Fix ${OTHER_SECRET}`, url: "https://github.com/acme/web/issues/7" } }));
+    runs.push(
+      run("r-leak", 6, "OPEN_PR", 7, { ticket: { repo: "acme/app", number: 6, title: `Fix ${SECRET}`, url: `https://github.com/acme/app/issues/6?t=${SECRET}` }, pr: { url: `https://github.com/acme/app/pull/9?t=${SECRET}`, number: 9, done: false } }),
+      run("r-leak-web", 7, "OPEN_PR", 8, { factory: "web", ticket: { repo: "acme/web", number: 7, title: `Fix ${OTHER_SECRET}`, url: "https://github.com/acme/web/issues/7" } }),
+    );
     const { runs: listed } = await call("list_runs");
     expect(JSON.stringify(listed)).not.toContain(SECRET);
     expect(JSON.stringify(listed)).not.toContain(OTHER_SECRET);
@@ -291,7 +293,7 @@ describe("why_escalated", () => {
   });
 
   /** Give the crashed implement try a transcript with these lines; the problem why_escalated reports for it. */
-  async function crashedTry(lines: unknown[]) {
+  async function crashedTry(lines: Array<unknown>) {
     const transcript = join(dataDir, "runs", "r-esc", "transcripts", "implement-2.jsonl");
     writeFileSync(transcript, lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n") + "\n");
     steps[2] = { ...steps[2]!, transcripts: [transcript] };

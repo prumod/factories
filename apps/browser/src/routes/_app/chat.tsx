@@ -15,7 +15,7 @@ export const Route = createFileRoute("/_app/chat")({ component: Chat });
 
 function Chat() {
   const { factories } = useFactoryList();
-  const threadId = useMemo(chatThreadId, []);
+  const threadId = useMemo(() => chatThreadId(), []);
   return (
     <div className="flex h-full flex-col">
       <PageHeader title="Chat" />

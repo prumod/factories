@@ -48,7 +48,7 @@ describe("Claude result handling", () => {
     w.sb.agent = (call) => writeIn(call.root, "workspace/.factory/result.json", "{nope");
     await expect(doTriage(w.ctx, w.run, stepFor(w))).rejects.toThrow(/^triage: result file is not JSON/);
     w.sb.agent = (call) => writeIn(call.root, "workspace/.factory/result.json", JSON.stringify({ skill: "triage", decision: "maybe", summary: "", extra: 1 }));
-    const err = await doTriage(w.ctx, w.run, stepFor(w, { id: "run-1-s2-t2", try: 2 })).catch((e) => e);
+    const err = (await doTriage(w.ctx, w.run, stepFor(w, { id: "run-1-s2-t2", try: 2 })).catch((error: unknown) => error)) as Error;
     expect(err).toBeInstanceOf(StepFailure);
     expect(err.message).toMatch(/^triage: result does not match its schema: /);
     expect(err.message).toContain("(root): must NOT have additional properties");
@@ -169,13 +169,13 @@ describe("the input tarball", () => {
     const tgz = buildTar(new Map([["workspace/.factory/t.json", Buffer.from('{"a": "ü"}')]]), new Map([["workspace/repo", src]]));
     const out = tmp();
     writeFileSync(join(out, "in.tgz"), tgz);
-    const r = spawnSync("tar", ["-xzf", "in.tgz", "--no-same-owner"], { cwd: out, encoding: "utf-8" });
+    const r = spawnSync("tar", ["-xzf", "in.tgz", "--no-same-owner"], { cwd: out, encoding: "utf8" });
     expect(r.stderr).toBe("");
     expect(r.status).toBe(0);
-    expect(readFileSync(join(out, "workspace/repo", long, "f".repeat(30) + ".txt"), "utf-8")).toBe("deep");
-    expect(readFileSync(join(out, "workspace/.factory/t.json"), "utf-8")).toBe('{"a": "ü"}');
+    expect(readFileSync(join(out, "workspace/repo", long, "f".repeat(30) + ".txt"), "utf8")).toBe("deep");
+    expect(readFileSync(join(out, "workspace/.factory/t.json"), "utf8")).toBe('{"a": "ü"}');
     expect(spawnSync("test", ["-x", join(out, "workspace/repo/run.sh")]).status).toBe(0);
-    expect(execFileSync("readlink", [join(out, "workspace/repo/link")], { encoding: "utf-8" }).trim()).toBe("run.sh");
+    expect(execFileSync("readlink", [join(out, "workspace/repo/link")], { encoding: "utf8" }).trim()).toBe("run.sh");
     expect(existsSync(join(out, "workspace/repo"))).toBe(true);
   });
 });

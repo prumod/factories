@@ -2,7 +2,8 @@
  * The model's text, as Markdown while it streams: Streamdown, with Shiki for code blocks. Links to
  * the dashboard (a run's `page` path) stay in the app; others open GitHub and the like in a new tab.
  */
-import { StreamdownTextPrimitive, type StreamdownTextComponents } from "@assistant-ui/react-streamdown";
+import { StreamdownTextPrimitive } from "@assistant-ui/react-streamdown";
+import type { StreamdownTextComponents } from "@assistant-ui/react-streamdown";
 import { code } from "@streamdown/code";
 import { Link } from "@tanstack/react-router";
 import { memo } from "react";

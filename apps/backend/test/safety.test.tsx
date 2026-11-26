@@ -3,10 +3,12 @@
  * no leaked JavaScript values, no loose HTML tags, no broken spacing.
  */
 import { describe, expect, it } from "vitest";
-import { load, type Config } from "../src/config.js";
+import { load } from "../src/config.js";
+import type { Config } from "../src/config.js";
 import type { Run } from "../src/db.js";
 import { render } from "../src/template.js";
-import { EVENTS, type EventData, type EventName, type StageContext } from "../src/templates.js";
+import { EVENTS } from "../src/templates.js";
+import type { EventData, EventName, StageContext } from "../src/templates.js";
 import { runWith } from "./fixtures.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
@@ -62,7 +64,7 @@ const stageOf = (kind: StageContext["kind"], over: Partial<StageContext> = {}): 
 /** The event data for each message of the core's templates. */
 const PROMPT_EVENTS = ["stage-prompt", "goal-round-prompt", "grading-prompt"] as const;
 type MessageEvent = Exclude<EventName, (typeof PROMPT_EVENTS)[number] | "chat-prompt">;
-const MESSAGE_EVENTS: { [N in MessageEvent]: EventData[N][] } = {
+const MESSAGE_EVENTS: { [N in MessageEvent]: Array<EventData[N]> } = {
   deliverable: [
     { deliverable: "A CSV button.", verification: "Click it." },
     { deliverable: "A CSV button.", verification: { run: "npm test -- csv" } },
@@ -90,7 +92,7 @@ for (const [event, list] of Object.entries(MESSAGE_EVENTS)) {
   list.forEach((data, i) => (TEMPLATES[`${event} #${i + 1}`] = (run) => handler(event as EventName)({ run, factory: cfg, ...data })));
 }
 const check = { command: "npm test -- csv", exitCode: 1, output: "1 failed\n", round: 2, of: 3 };
-const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: [Config, EventData[N]][] } = {
+const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: Array<[Config, EventData[N]]> } = {
   "stage-prompt": [
     [cfg, { stage: stageOf("triage") }],
     [cfg, { stage: stageOf("plan") }],
@@ -113,12 +115,12 @@ const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: [Config, EventData[N
   "grading-prompt": [[cfg, { worker: cfg.workers.get("grader")! }]],
 };
 for (const [event, list] of Object.entries(PROMPT_DATA)) {
-  list.forEach(([factory, data], i) => (TEMPLATES[`${event} #${i + 1}`] = (run) => handler(event as EventName)({ run, factory, ...data } as never)));
+  list.forEach(([factory, data], i) => (TEMPLATES[`${event} #${i + 1}`] = (run) => handler(event as EventName)({ run, factory, ...data })));
 }
 // The chat prompt belongs to no run: every kind of run renders the same text.
 TEMPLATES["chat-prompt #1"] = () => handler("chat-prompt")({ factory: cfg, factories: [cfg, bare] });
 
-const PROBLEMS: [string, RegExp][] = [
+const PROBLEMS: Array<[string, RegExp]> = [
   ["a leaked JavaScript value", /\b(undefined|null|NaN)\b|\[object Object\]/],
   ["an HTML tag the runtime should have printed as Markdown", /<\/?(p|ul|ol|li|h[1-6]|strong|em|code|a)[\s>]/],
   ["more than one blank line in a row", /\n\n\n/],
@@ -130,14 +132,14 @@ describe("every template, against every kind of run", () => {
   for (const [template, view] of Object.entries(TEMPLATES)) {
     for (const [kind, fields] of Object.entries(RUNS)) {
       it(`${template}: ${kind}`, () => {
-        const out = render(() => view(runWith(fields as never)));
+        const out = render(() => view(runWith(fields)));
         for (const [problem, pattern] of PROBLEMS) expect(out, `has ${problem}`).not.toMatch(pattern);
       });
     }
   }
 
   it("covers every event the core emits", () => {
-    const listed = new Set(Object.keys(TEMPLATES).map((name) => name.split(" ")[0]));
+    const listed = new Set(Object.keys(TEMPLATES).map((name) => name.split(" ")[0]!));
     expect([...listed].sort()).toEqual([...EVENTS].sort());
   });
 });

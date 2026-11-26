@@ -1,17 +1,9 @@
-import { createServer, type IncomingMessage } from "node:http";
+import { createServer } from "node:http";
+import type { IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, test } from "vitest";
-import {
-  assignedWithLabel,
-  GitHub,
-  GitHubError,
-  GitHubIntake,
-  splitRef,
-  type GitHubApi,
-  type Params,
-  type RequestOptions,
-  type TimelineEvent,
-} from "../src/adapters/github.js";
+import { assignedWithLabel, GitHub, GitHubError, GitHubIntake, splitRef } from "../src/adapters/github.js";
+import type { GitHubApi, Params, RequestOptions, TimelineEvent } from "../src/adapters/github.js";
 import { marker, markerKey } from "../src/adapters/intake.js";
 import { NullNotifier, SlackNotifier } from "../src/adapters/notify.js";
 
@@ -27,18 +19,20 @@ test("split ref", () => {
 });
 
 async function readBody(req: IncomingMessage): Promise<string> {
-  const chunks: Buffer[] = [];
+  const chunks: Array<Buffer> = [];
   for await (const c of req) chunks.push(c as Buffer);
   return Buffer.concat(chunks).toString("utf8");
 }
 
 test("slack payload names the run", async () => {
-  const received: unknown[] = [];
-  const server = createServer(async (req, res) => {
-    received.push(JSON.parse(await readBody(req)));
-    res.writeHead(200).end();
+  const received: Array<unknown> = [];
+  const server = createServer((req, res) => {
+    void readBody(req).then((body) => {
+      received.push(JSON.parse(body));
+      res.writeHead(200).end();
+    });
   });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  await new Promise<void>((r) => { server.listen(0, "127.0.0.1", r); });
   try {
     const { port } = server.address() as AddressInfo;
     await new SlackNotifier(`http://127.0.0.1:${port}/slack`).notify("ESCALATED", "run-42", "o/r#1", "https://example.invalid/1", "needs a human");
@@ -91,13 +85,13 @@ class FakeGitHub implements GitHubApi {
   calls: Array<[string, Params | undefined]> = [];
   requests: Array<[string, string, RequestOptions | undefined]> = [];
   constructor(
-    public issues: Issue[],
-    public events: Record<number, TimelineEvent[]>,
-    public comments: Record<number, any[]> = {},
-    public replies: any[] = [],
+    public issues: Array<Issue>,
+    public events: Record<number, Array<TimelineEvent>>,
+    public comments: Record<number, Array<any>> = {},
+    public replies: Array<any> = [],
   ) {}
 
-  async paged(path: string, params?: Params): Promise<any[]> {
+  async paged(path: string, params?: Params): Promise<Array<any>> {
     this.calls.push([path, params]);
     if (path.endsWith("/events")) return this.events[Number(path.split("/").at(-2))]!;
     if (path.endsWith("/comments")) return this.comments[Number(path.split("/").at(-2))] ?? [];
@@ -110,7 +104,7 @@ class FakeGitHub implements GitHubApi {
   }
 }
 
-function issue(n: number, labels: string[], assignees: string[]) {
+function issue(n: number, labels: Array<string>, assignees: Array<string>) {
   return {
     number: n,
     title: `t${n}`,
@@ -284,8 +278,8 @@ describe("gaps: marker and ref helpers", () => {
 describe("gaps: GitHub client", () => {
   type Call = { url: URL; init: RequestInit };
 
-  function client(responses: Array<Response | Error>, opts: { sleeps?: number[] } = {}) {
-    const calls: Call[] = [];
+  function client(responses: Array<Response | Error>, opts: { sleeps?: Array<number> } = {}) {
+    const calls: Array<Call> = [];
     const sleeps = opts.sleeps ?? [];
     const fetchFake = (async (url: URL, init: RequestInit) => {
       calls.push({ url, init });
@@ -328,7 +322,7 @@ describe("gaps: GitHub client", () => {
 
   test("an unexpected status raises with the status and the first 300 characters of the body", async () => {
     const { gh } = client([new Response("n".repeat(400), { status: 404 })]);
-    const err = await gh.json("GET", "/x").catch((e) => e);
+    const err = (await gh.json("GET", "/x").catch((error: unknown) => error)) as Error;
     expect(err).toBeInstanceOf(GitHubError);
     expect(err.message).toBe(`GET /x: HTTP 404: ${"n".repeat(300)}`);
   });
@@ -343,7 +337,7 @@ describe("gaps: GitHub client", () => {
     const r = await gh.request("GET", "/x");
     expect(r.status).toBe(503);
     expect(calls).toHaveLength(4);
-    expect(sleeps).toEqual([5000, 10000, 20000, 40000]);
+    expect(sleeps).toEqual([5000, 10_000, 20_000, 40_000]);
   });
 
   test("a rate-limit 403 is retried but another 403 is not", async () => {
@@ -358,7 +352,7 @@ describe("gaps: GitHub client", () => {
   test("a transport error is retried with 1, 2, 4 second waits, then raised without the message or the token", async () => {
     const boom = () => Object.assign(new TypeError("fetch failed: tok-SECRET-123"), { name: "TypeError" });
     const { gh, calls, sleeps } = client([boom(), boom(), boom(), boom()]);
-    const err = await gh.json("GET", "/x").catch((e) => e);
+    const err = (await gh.json("GET", "/x").catch((error: unknown) => error)) as Error;
     expect(err).toBeInstanceOf(GitHubError);
     expect(err.message).toBe("GET /x: TypeError");
     expect(err.message).not.toContain("SECRET");
@@ -392,16 +386,18 @@ describe("gaps: GitHub client", () => {
 
 describe("gaps: notifier", () => {
   function webhook(status: number) {
-    const received: any[] = [];
-    const server = createServer(async (req, res) => {
-      received.push({ method: req.method, type: req.headers["content-type"], body: JSON.parse(await readBody(req)) });
-      res.writeHead(status).end();
+    const received: Array<any> = [];
+    const server = createServer((req, res) => {
+      void readBody(req).then((body) => {
+        received.push({ method: req.method, type: req.headers["content-type"], body: JSON.parse(body) });
+        res.writeHead(status).end();
+      });
     });
-    return new Promise<{ url: string; received: any[]; close: () => void }>((resolve) =>
+    return new Promise<{ url: string; received: Array<any>; close: () => void }>((resolve) => {
       server.listen(0, "127.0.0.1", () =>
         resolve({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/hook`, received, close: () => server.close() }),
-      ),
-    );
+      );
+    });
   }
 
   test("the payload has text, one mrkdwn block and metadata", async () => {
@@ -445,7 +441,7 @@ describe("gaps: notifier", () => {
 
   test("a connection failure raises without the webhook URL", async () => {
     const url = "http://127.0.0.1:1/services/T0/B0/SECRETPART";
-    const err = await new SlackNotifier(url).notify("E", "r", "o/r#1", "u", "m").catch((e) => e);
+    const err = (await new SlackNotifier(url).notify("E", "r", "o/r#1", "u", "m").catch((error: unknown) => error)) as Error;
     expect(err).toBeInstanceOf(Error);
     expect(err.message).toMatch(/^Slack webhook request failed: /);
     expect(err.message).not.toContain("SECRETPART");

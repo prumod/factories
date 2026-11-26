@@ -7,8 +7,10 @@ import addFormats from "ajv-formats";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { BoardIntake, BoardNotifier, BoardThreadSync, isBoardRef } from "../src/adapters/board.js";
-import { CompositeIntake, type IntakeAdapter, type Ticket } from "../src/adapters/intake.js";
-import { CompositeNotifier, type Notifier } from "../src/adapters/notify.js";
+import { CompositeIntake } from "../src/adapters/intake.js";
+import type { IntakeAdapter, Ticket } from "../src/adapters/intake.js";
+import { CompositeNotifier } from "../src/adapters/notify.js";
+import type { Notifier } from "../src/adapters/notify.js";
 import type { Run } from "../src/db.js";
 
 const ticketSchema = JSON.parse(readFileSync(join(import.meta.dirname, "../schemas/ticket.schema.json"), "utf8"));
@@ -165,7 +167,7 @@ describe("Vercel Board adapters", () => {
     });
     const post = await handle.post("factory/intake", "Board task");
 
-    const ghCalls: string[] = [];
+    const ghCalls: Array<string> = [];
     const fakeGh: IntakeAdapter = {
       poll: async () => [],
       get: async (ref) => {
@@ -203,7 +205,7 @@ describe("Vercel Board adapters", () => {
     await composite.get("prumod/factory-test#9");
     expect(ghCalls).toEqual(["get:prumod/factory-test#9"]);
 
-    const seen: string[] = [];
+    const seen: Array<string> = [];
     const n1: Notifier = { notify: async (_e, id) => void seen.push(`n1:${id}`) };
     const n2: Notifier = { notify: async (_e, id) => void seen.push(`n2:${id}`) };
     await new CompositeNotifier([n1, n2]).notify("ESCALATED", "run-9", "o/r#1", "https://u", "msg");

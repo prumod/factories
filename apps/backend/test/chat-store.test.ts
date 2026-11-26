@@ -19,8 +19,8 @@ if (!ADMIN_URL) {
 }
 const dbTest = ADMIN_URL ? test : test.skip;
 
-const opened: PgDb[] = [];
-const created: string[] = [];
+const opened: Array<PgDb> = [];
+const created: Array<string> = [];
 
 /** A fresh, migrated database; `connect()` opens another PgDb on it, the way a restarted backend does. */
 async function freshDatabase(): Promise<{ connect: () => PgDb }> {
@@ -129,7 +129,7 @@ describe("an action call's stored result (a card decides once)", () => {
   });
   const storedCall = async (store: ReturnType<typeof chatHistory>) => {
     const { messages } = await store.load("thread-1");
-    return (messages[0]!.message.content as Record<string, unknown>[])[0]!;
+    return (messages[0]!.message.content as Array<Record<string, unknown>>)[0]!;
   };
 
   dbTest("a stale tab's cancel does not replace the factory's outcome, and its sender is told", async () => {
@@ -176,7 +176,7 @@ describe("an action call's stored result (a card decides once)", () => {
   /** The reply that resumes after a decision: a new message holding the same call, as the runtime stores it. */
   const resumed = (id: string, result: unknown, text: string): ChatHistoryItem => {
     const { message, parentId } = reply(result, { type: "complete", reason: "unknown" });
-    return { parentId, message: { ...message, id, content: [...(message.content as unknown[]), { type: "text", text }] } };
+    return { parentId, message: { ...message, id, content: [...(message.content as Array<unknown>), { type: "text", text }] } };
   };
 
   dbTest("a stale tab's resumed reply, under a new id, is not stored over the factory's outcome", async () => {
@@ -201,7 +201,7 @@ describe("an action call's stored result (a card decides once)", () => {
     expect(await store.append("thread-1", reply(DONE, { type: "complete", reason: "unknown" }))).toBe(true);
 
     const { messages } = await store.load("thread-1");
-    for (const { message } of messages) expect((message.content as Record<string, unknown>[])[0]!.result).toEqual(DONE);
+    for (const { message } of messages) expect((message.content as Array<Record<string, unknown>>)[0]!.result).toEqual(DONE);
   });
 
   dbTest("two saves at once cannot both win: the done stays", async () => {

@@ -18,16 +18,17 @@ import type { AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
-import { fileURLToPath } from "node:url";
 import type { HttpBindings } from "@hono/node-server";
 import { createAppAuth } from "@octokit/auth-app";
-import { Hono, type Context } from "hono";
+import { Hono } from "hono";
+import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 import { listen } from "./api.js";
 import * as config from "./config.js";
 import type { Config } from "./config.js";
-import { appCredentialsFromDir, type AppCredentials } from "./github-app.js";
+import { appCredentialsFromDir } from "./github-app.js";
+import type { AppCredentials } from "./github-app.js";
 import { repoRoot } from "./paths.js";
 
 export const USAGE = `usage: setup <command>
@@ -50,22 +51,22 @@ export type SetupCommand =
 export class UsageError extends Error {}
 
 /** Flags `--name value`, `--name=value` and bare `--name`; anything else is an error. */
-function flags(rest: readonly string[], valued: readonly string[], bare: readonly string[]): Map<string, string> {
+function flags(rest: ReadonlyArray<string>, valued: ReadonlyArray<string>, bare: ReadonlyArray<string>): Map<string, string> {
   const out = new Map<string, string>();
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!;
     const [name, inline] = a.startsWith("--") ? a.slice(2).split(/=(.*)/s, 2) : [a, undefined];
-    if (bare.includes(name!) && inline === undefined) out.set(name!, "");
-    else if (valued.includes(name!)) {
+    if (bare.includes(name) && inline === undefined) out.set(name, "");
+    else if (valued.includes(name)) {
       const v = inline ?? rest[++i];
       if (v === undefined) throw new UsageError(`argument --${name}: expected one argument`);
-      out.set(name!, v);
+      out.set(name, v);
     } else throw new UsageError(`unrecognized arguments: ${a}`);
   }
   return out;
 }
 
-export function parseArgs(argv: readonly string[]): SetupCommand {
+export function parseArgs(argv: ReadonlyArray<string>): SetupCommand {
   const [cmd, ...rest] = argv;
   switch (cmd) {
     case undefined:
@@ -117,7 +118,7 @@ export const REQUIRED_PERMISSIONS: Readonly<Record<string, "read" | "write">> = 
 const LEVEL: Record<string, number> = { read: 1, write: 2, admin: 3 };
 
 /** The required permissions that `granted` lacks or holds at a lower level, as "name: level". */
-export function missingPermissions(granted: Readonly<Record<string, string>>): string[] {
+export function missingPermissions(granted: Readonly<Record<string, string>>): Array<string> {
   return Object.entries(REQUIRED_PERMISSIONS)
     .filter(([name, need]) => (LEVEL[granted[name] ?? ""] ?? 0) < LEVEL[need]!)
     .map(([name, need]) => `${name}: ${need}`);
@@ -133,8 +134,8 @@ export interface Host {
   /** Absolute path of the core checkout (deploy/ lives in it). */
   root: string;
   /** Every factory definition (config.loadAll). */
-  cfgs(): Config[];
-  exec(cmd: string, args: readonly string[]): Promise<ExecResult>;
+  cfgs(): Array<Config>;
+  exec(cmd: string, args: ReadonlyArray<string>): Promise<ExecResult>;
   fetch: typeof fetch;
   out(text: string): void;
   err(text: string): void;
@@ -173,7 +174,7 @@ export function upsertEnv(text: string, key: string, value: string): string {
 
 function readEnvFile(h: Host): string {
   const p = paths(h).env;
-  return existsSync(p) ? readFileSync(p, "utf-8") : "";
+  return existsSync(p) ? readFileSync(p, "utf8") : "";
 }
 
 /** The GitHub App settings directory: FACTORY_GITHUB_APP_DIR from deploy/.env, else deploy/github-app/. */
@@ -209,7 +210,7 @@ async function appJwt(appId: string, privateKey: string): Promise<string> {
 
 export interface AppCheck {
   permissions: Record<string, string>;
-  repositories: string[];
+  repositories: Array<string>;
 }
 
 /** Use the credentials as the factory does: mint an installation token, then list what it reaches. */
@@ -241,7 +242,7 @@ interface Check {
   fix?: string;
 }
 
-function versionAtLeast(v: string, min: readonly number[]): boolean {
+function versionAtLeast(v: string, min: ReadonlyArray<number>): boolean {
   const parts = v.replace(/^v/, "").split(".").map((x) => Number.parseInt(x, 10) || 0);
   for (let i = 0; i < min.length; i++) {
     if ((parts[i] ?? 0) !== min[i]) return (parts[i] ?? 0) > min[i]!;
@@ -250,19 +251,19 @@ function versionAtLeast(v: string, min: readonly number[]): boolean {
 }
 
 /** Container images the stack needs: every factory's default runner's, and the ones deploy/opensandbox.toml names. */
-export function requiredImages(h: Host): string[] {
+export function requiredImages(h: Host): Array<string> {
   const images = h.cfgs().map((cfg) => cfg.runner(cfg.defaultRunner).image);
-  const toml = existsSync(paths(h).sandboxToml) ? readFileSync(paths(h).sandboxToml, "utf-8") : "";
+  const toml = existsSync(paths(h).sandboxToml) ? readFileSync(paths(h).sandboxToml, "utf8") : "";
   for (const m of toml.matchAll(/^\s*(?:execd_)?image\s*=\s*"([^"]+)"/gm)) images.push(m[1]!);
   return [...new Set(images)];
 }
 
-function routingLabels(cfg: Config): string[] {
+function routingLabels(cfg: Config): Array<string> {
   return [...new Set(cfg.githubTriggers().flatMap((t) => t.labels))];
 }
 
 /** Every factory's target repository, once each. */
-function targetRepos(h: Host): string[] {
+function targetRepos(h: Host): Array<string> {
   return [...new Set(h.cfgs().map((cfg) => cfg.targetRepo))];
 }
 
@@ -273,8 +274,8 @@ function appOwner(h: Host): string {
   return owners[0]!;
 }
 
-export async function runChecks(h: Host): Promise<Check[]> {
-  const out: Check[] = [];
+export async function runChecks(h: Host): Promise<Array<Check>> {
+  const out: Array<Check> = [];
   const add = (name: string, ok: boolean, detail: string, fix?: string) => out.push({ name, ok, detail, ...(fix && { fix }) });
   const repos = targetRepos(h);
   const p = paths(h);
@@ -297,21 +298,21 @@ export async function runChecks(h: Host): Promise<Check[]> {
   add("FACTORY_GITHUB_APP_DIR in deploy/.env", (env.get("FACTORY_GITHUB_APP_DIR") ?? "") !== "", env.get("FACTORY_GITHUB_APP_DIR") ?? "not set", "scripts/setup.sh github-app create (a new App), or scripts/setup.sh github-app --key PATH (an existing App)");
 
   const appDir = appDirOf(h);
-  let creds: AppCredentials | null = null;
+  let creds: AppCredentials | null;
   try {
     creds = appCredentialsFromDir(appDir);
     if (!isPrivateKey(creds.privateKey)) throw new Error("private-key.pem is not an RSA private key");
     add("GitHub App files", true, appDir);
-  } catch (e) {
+  } catch (error) {
     creds = null;
-    const missing = (e as NodeJS.ErrnoException).code === "ENOENT";
+    const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
     const key = join(appDir, "private-key.pem");
     // github-app create stores the App but not its installation, which is made by hand afterwards.
     const created = existsSync(join(appDir, "app-id")) && existsSync(key) && !existsSync(join(appDir, "installation-id"));
     add(
       "GitHub App files",
       false,
-      created ? "no installation-id yet" : missing ? `not set up (nothing in ${appDir})` : (e as Error).message,
+      created ? "no installation-id yet" : missing ? `not set up (nothing in ${appDir})` : (error as Error).message,
       created
         ? `install the App on ${repos.join(", ")}, then scripts/setup.sh github-app --key ${key}`
         : "scripts/setup.sh github-app create, or for an existing App scripts/setup.sh github-app --key PATH (the key is generated on the App's settings page, under Private keys)",
@@ -326,8 +327,8 @@ export async function runChecks(h: Host): Promise<Check[]> {
       }
       const missing = missingPermissions(v.permissions);
       add("GitHub App permissions", missing.length === 0, missing.length === 0 ? "complete" : `missing ${missing.join(", ")}`, "App settings → Permissions & events, then accept the change on the installation page");
-    } catch (e) {
-      add("GitHub App token works", false, (e as Error).message, "check the key belongs to this App and the ids are right: scripts/setup.sh github-app --key PATH");
+    } catch (error) {
+      add("GitHub App token works", false, (error as Error).message, "check the key belongs to this App and the ids are right: scripts/setup.sh github-app --key PATH");
     }
   }
 
@@ -335,7 +336,7 @@ export async function runChecks(h: Host): Promise<Check[]> {
     const repo = cfg.targetRepo;
     const labels = routingLabels(cfg);
     const found = await h.exec("gh", ["label", "list", "-R", repo, "--json", "name", "--limit", "200"]);
-    const have = found.code === 0 ? (JSON.parse(found.stdout || "[]") as { name: string }[]).map((l) => l.name) : [];
+    const have = found.code === 0 ? (JSON.parse(found.stdout || "[]") as Array<{ name: string }>).map((l) => l.name) : [];
     const lacking = labels.filter((l) => !have.includes(l));
     add(`Routing label on ${repo}`, found.code === 0 && lacking.length === 0, found.code === 0 ? labels.join(", ") : "cannot list labels", "scripts/setup.sh prepare");
   }
@@ -370,8 +371,8 @@ const SECRETS_VOLUME = "factory_secrets";
  * The dashboard's settings (dashboard.ts, dashboardFromDeployment). The dashboard is optional: these never
  * fail doctor, and each missing one names its own next step.
  */
-export async function dashboardChecks(h: Host): Promise<Check[]> {
-  const out: Check[] = [];
+export async function dashboardChecks(h: Host): Promise<Array<Check>> {
+  const out: Array<Check> = [];
   const add = (name: string, ok: boolean, detail: string, fix: string) => out.push({ name, ok, detail, fix });
   const env = parseEnvFile(readEnvFile(h));
   const setting = (key: string) => (h.env[key] || env.get(key) || "").trim();
@@ -380,10 +381,10 @@ export async function dashboardChecks(h: Host): Promise<Check[]> {
     const path = join(appDir, name);
     let detail: string;
     try {
-      detail = readFileSync(path, "utf-8").trim() !== "" ? "" : "empty";
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      detail = code === "ENOENT" ? "not set" : `unreadable: ${path} (${code ?? (e as Error).message})`;
+      detail = readFileSync(path, "utf8").trim() !== "" ? "" : "empty";
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      detail = code === "ENOENT" ? "not set" : `unreadable: ${path} (${code ?? (error as Error).message})`;
     }
     add(label, detail === "", detail || path, `scripts/setup.sh github-app create (a new App), or ${how} ${path}`);
   };
@@ -435,10 +436,10 @@ async function discover(h: Host, key: string): Promise<{ appId: string; installa
     try {
       await github(h, await appJwt(String(c.app_id), key), "/app");
       return { appId: String(c.app_id), installationId: c.id };
-    } catch (e) {
+    } catch (error) {
       // GitHub answers 401 when this App is not the key's; any other error is a real failure.
-      const cause = (e as { cause?: { code?: string } }).cause?.code;
-      errors.add(cause ? `${(e as Error).message} (${cause})` : (e as Error).message);
+      const cause = (error as { cause?: { code?: string } }).cause?.code;
+      errors.add(cause ? `${(error as Error).message} (${cause})` : (error as Error).message);
     }
   }
   const real = [...errors].filter((m) => !/: 401\b/.test(m));
@@ -452,7 +453,7 @@ export async function cmdGithubApp(h: Host, a: Extract<SetupCommand, { cmd: "git
     h.err(`setup: ${src} does not exist\n`);
     return 1;
   }
-  const pem = readFileSync(src, "utf-8");
+  const pem = readFileSync(src, "utf8");
   if (!isPrivateKey(pem)) {
     h.err(`setup: ${src} is not an RSA private key in PEM form\n`);
     return 1;
@@ -502,7 +503,7 @@ function appDirRefusal(dir: string, force: boolean): string | null {
 function storeAppFiles(dir: string, files: Readonly<Record<string, string>>): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
-  const staged: [string, string][] = [];
+  const staged: Array<[string, string]> = [];
   try {
     for (const [name, value] of Object.entries(files)) {
       const tmp = join(dir, `.${name}.new`);
@@ -510,15 +511,15 @@ function storeAppFiles(dir: string, files: Readonly<Record<string, string>>): vo
       writeFileSync(tmp, value, { mode: 0o600, flag: "wx" });
       staged.push([tmp, join(dir, name)]);
     }
-  } catch (e) {
+  } catch (error) {
     for (const [tmp] of staged) rmSync(tmp, { force: true });
-    throw e;
+    throw error;
   }
   for (const [tmp, final] of staged) renameSync(tmp, final);
   rmSync(join(dir, "installation-id"), { force: true });
 }
 
-const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const escapeHtml = (s: string) => s.replaceAll('&', "&amp;").replaceAll('"', "&quot;").replaceAll('<', "&lt;").replaceAll('>', "&gt;");
 
 type Ctx = Context<{ Bindings: HttpBindings }>;
 
@@ -639,9 +640,9 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
           `<h1>GitHub App created</h1><p>The App's id, key, client id and client secret are stored in <code>${escapeHtml(dir)}</code>.</p>` +
             `<p>Next: <a href="${escapeHtml(install)}">install the App</a> on <code>${escapeHtml(repos)}</code> only, then run <code>${escapeHtml(record)}</code>.</p>`,
         );
-      } catch (e) {
+      } catch (error) {
         // One try: a code cannot be exchanged twice, so a failure ends the command.
-        const message = (e as Error).message;
+        const message = (error as Error).message;
         h.err(`setup: ${message}\n`);
         finish(c, 1);
         return sendPage(c, 502, "GitHub App not created", `<p>${escapeHtml(message)}</p><p>See the terminal, then run the command again.</p>`);
@@ -656,8 +657,8 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
         });
         h.out(`Open http://127.0.0.1:${(s.address() as AddressInfo).port}/ in your browser and click "Create GitHub App".\n`);
       },
-      (e: Error) => {
-        h.err(`setup: cannot serve the local page: ${e.message}\n`);
+      (error: unknown) => {
+        h.err(`setup: cannot serve the local page: ${(error as Error).message}\n`);
         done(1);
       },
     );
@@ -669,7 +670,7 @@ export async function cmdCreateGithubApp(h: Host, a: Extract<SetupCommand, { cmd
 export async function cmdEnv(h: Host, a: Extract<SetupCommand, { cmd: "env" }>): Promise<number> {
   const existing = parseEnvFile(readEnvFile(h)).get("CLAUDE_CODE_OAUTH_TOKEN") ?? "";
   let token: string;
-  if (a.tokenFile !== null) token = readFileSync(resolve(a.tokenFile), "utf-8").trim();
+  if (a.tokenFile !== null) token = readFileSync(resolve(a.tokenFile), "utf8").trim();
   else if (a.tokenStdin) token = (await h.stdin()).trim();
   else if (existing !== "") {
     h.out("deploy/.env already holds a Claude token; pass --claude-token-file or --claude-token-stdin to replace it.\n");
@@ -688,7 +689,7 @@ export async function cmdEnv(h: Host, a: Extract<SetupCommand, { cmd: "env" }>):
 
 export async function cmdPrepare(h: Host): Promise<number> {
   let ok = true;
-  const step = async (name: string, cmd: string, args: string[]) => {
+  const step = async (name: string, cmd: string, args: Array<string>) => {
     const r = await h.exec(cmd, args);
     h.out(`${r.code === 0 ? "✓" : "✗"} ${name}${r.code === 0 ? "" : ` — ${r.stderr.trim().split("\n")[0]}`}\n`);
     ok &&= r.code === 0;
@@ -708,7 +709,7 @@ export async function cmdPrepare(h: Host): Promise<number> {
 
 // --- main -----------------------------------------------------------------------------------
 
-function run(cmd: string, args: readonly string[]): Promise<ExecResult> {
+function run(cmd: string, args: ReadonlyArray<string>): Promise<ExecResult> {
   return new Promise((done) => {
     const child = spawn(cmd, [...args], { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
@@ -730,7 +731,7 @@ export const realHost = (): Host => ({
   secret: async (prompt) => {
     const rl = createInterface({ input: process.stdin, output: new Writable({ write: (_c, _e, cb) => cb() }), terminal: true });
     process.stderr.write(`${prompt}: `);
-    const v = await new Promise<string>((r) => rl.question("", r));
+    const v = await new Promise<string>((r) => { rl.question("", r); });
     rl.close();
     process.stderr.write("\n");
     return v.trim();
@@ -743,13 +744,13 @@ export const realHost = (): Host => ({
   env: process.env,
 });
 
-export async function main(argv: readonly string[], host: Host = realHost()): Promise<number> {
+export async function main(argv: ReadonlyArray<string>, host: Host = realHost()): Promise<number> {
   let c: SetupCommand;
   try {
     c = parseArgs(argv);
-  } catch (e) {
-    if (!(e instanceof UsageError)) throw e;
-    host.err(`${USAGE}\nsetup: error: ${e.message}\n`);
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    host.err(`${USAGE}\nsetup: error: ${error.message}\n`);
     return 2;
   }
   try {
@@ -765,8 +766,8 @@ export async function main(argv: readonly string[], host: Host = realHost()): Pr
       case "prepare":
         return await cmdPrepare(host);
     }
-  } catch (e) {
-    host.err(`setup: ${(e as Error).message}\n`);
+  } catch (error) {
+    host.err(`setup: ${(error as Error).message}\n`);
     return 1;
   }
 }
@@ -775,18 +776,17 @@ function isMain(): boolean {
   const entry = process.argv[1];
   if (!entry) return false;
   try {
-    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+    return realpathSync(entry) === realpathSync(import.meta.filename);
   } catch {
     return false;
   }
 }
 
 if (isMain()) {
-  main(process.argv.slice(2)).then(
-    (code) => void (process.exitCode = code),
-    (e) => {
-      process.stderr.write(`setup failed: ${(e as Error).message}\n`);
-      process.exitCode = 1;
-    },
-  );
+  try {
+    process.exitCode = await main(process.argv.slice(2));
+  } catch (error: unknown) {
+    process.stderr.write(`setup failed: ${(error as Error).message}\n`);
+    process.exitCode = 1;
+  }
 }

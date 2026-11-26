@@ -4,21 +4,20 @@ import { runPhase } from "./engine.js";
 import type { AttachmentKind, Grade } from "./schedule.js";
 
 type Instant = Date | string | null;
-type Json = unknown;
 
 // Rows keep the database column names (snake_case), as orchestrator/db.py returns them.
 export interface RunRow {
   id: string;
   factory: string;
   issue_ref: string;
-  ticket: Json;
+  ticket: unknown;
   factory_version: string;
   state: string;
-  plan: Json;
-  verdict: Json;
-  verdict_history: Json[] | null;
+  plan: unknown;
+  verdict: unknown;
+  verdict_history: Array<unknown> | null;
   fix_attempts: number;
-  pr: { url?: string | null; number?: number | null; branch?: string | null; head_sha?: string | null; merged_at?: string | null; ci?: Json; done?: boolean } | null;
+  pr: { url?: string | null; number?: number | null; branch?: string | null; head_sha?: string | null; merged_at?: string | null; ci?: unknown; done?: boolean } | null;
   created_at: Instant;
   updated_at: Instant;
 }
@@ -27,13 +26,13 @@ export interface StepRow {
   id: string;
   role: string | null;
   model: string | null;
-  models_used: string[] | null;
+  models_used: Array<string> | null;
   state: string;
   status: string;
   try: number;
   error: string | null;
-  transcripts: string[] | null;
-  evidence: string[] | null;
+  transcripts: Array<string> | null;
+  evidence: Array<string> | null;
   started_at: Instant;
   finished_at: Instant;
 }
@@ -46,7 +45,7 @@ export interface RunStateRow {
 }
 
 export interface EffectRow {
-  value: Json;
+  value: unknown;
 }
 
 export interface AttachmentRow {
@@ -55,16 +54,16 @@ export interface AttachmentRow {
   kind: AttachmentKind;
   grade: Grade | null;
   violation_count: number | null;
-  cited_lines: { path: string; line: number }[] | null;
+  cited_lines: Array<{ path: string; line: number }> | null;
   reason: string | null;
 }
 
 /** The database reads a run record needs. */
 export interface RecordStore {
-  stepsForRun(runId: string): Promise<StepRow[]>;
-  states(runId: string): Promise<RunStateRow[]>;
-  effectsForRun(runId: string, kind: string): Promise<EffectRow[]>;
-  attachmentsForRun(runId: string): Promise<AttachmentRow[]>;
+  stepsForRun(runId: string): Promise<Array<StepRow>>;
+  states(runId: string): Promise<Array<RunStateRow>>;
+  effectsForRun(runId: string, kind: string): Promise<Array<EffectRow>>;
+  attachmentsForRun(runId: string): Promise<Array<AttachmentRow>>;
 }
 
 /** The part of Config a run record uses (Config.agent_for_role). */
@@ -79,9 +78,9 @@ function iso(v: Instant): string | null {
 
 export async function build(run: RunRow, store: RecordStore, cfg?: AgentLookup | null): Promise<Record<string, unknown>> {
   const steps = await store.stepsForRun(run.id);
-  const agents: Record<string, unknown>[] = [];
-  const transcripts: string[] = [];
-  const evidence: string[] = [];
+  const agents: Array<Record<string, unknown>> = [];
+  const transcripts: Array<string> = [];
+  const evidence: Array<string> = [];
   for (const s of steps) {
     if (s.role) {
       const a: Record<string, unknown> = {

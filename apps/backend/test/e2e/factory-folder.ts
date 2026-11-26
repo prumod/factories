@@ -11,7 +11,7 @@ function filesOf(dir: string, prefix = ""): Record<string, string> {
   return Object.fromEntries(
     readdirSync(dir).flatMap((name) => {
       const path = join(dir, name);
-      return statSync(path).isDirectory() ? Object.entries(filesOf(path, `${prefix}${name}/`)) : [[`${prefix}${name}`, readFileSync(path, "utf-8")]];
+      return statSync(path).isDirectory() ? Object.entries(filesOf(path, `${prefix}${name}/`)) : [[`${prefix}${name}`, readFileSync(path, "utf8")]];
     }),
   );
 }

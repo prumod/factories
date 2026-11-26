@@ -25,7 +25,7 @@ export interface OcrRuleGroup {
   source: string;
   pattern: string;
   rule: string;
-  files: string[];
+  files: Array<string>;
 }
 
 export interface ReviewBatch {
@@ -33,7 +33,7 @@ export interface ReviewBatch {
   source: string;
   pattern: string;
   rule: string;
-  files: string[];
+  files: Array<string>;
   lines: number;
 }
 
@@ -46,13 +46,13 @@ export interface ReviewCheck {
 export interface BatchRunResult {
   index: number;
   label: string;
-  files: string[];
+  files: Array<string>;
   lines: number;
   ok: boolean;
   verdict: "pass" | "fail" | "error";
   tamperCheck?: string;
   summary?: string;
-  checks: ReviewCheck[];
+  checks: Array<ReviewCheck>;
   durationS: number;
   totalTokens: number | null;
   error?: string;
@@ -65,10 +65,10 @@ export interface ShadowReviewResult {
   status: "ok" | "partial" | "error" | "skipped";
   verdict: "pass" | "fail" | "error";
   summary: string;
-  checks: ReviewCheck[];
+  checks: Array<ReviewCheck>;
   batches: Array<{
     label: string;
-    files: string[];
+    files: Array<string>;
     lines: number;
     ok: boolean;
     verdict: "pass" | "fail" | "error";
@@ -100,7 +100,7 @@ export function parseNumstat(output: string): Map<string, number> {
     let filePath = parts.slice(2).join("\t").trim();
     // Handle rename notation: `dir/{old => new}/file` or `old => new`.
     if (filePath.includes(" => ")) {
-      filePath = filePath.replace(/\{[^{}]* => ([^{}]*)\}/g, "$1");
+      filePath = filePath.replaceAll(/\{[^{}]* => ([^{}]*)\}/g, "$1");
       if (filePath.includes(" => ")) filePath = filePath.split(" => ").pop()!.trim();
     }
     counts.set(filePath, (counts.get(filePath) ?? 0) + added + deleted);
@@ -109,10 +109,10 @@ export function parseNumstat(output: string): Map<string, number> {
 }
 
 /** Parse `ocr delegate rule --format json` stdout into rule groups; falls back to a single default group. */
-export function parseOcrRuleGroups(jsonText: string, fallbackFiles: readonly string[]): OcrRuleGroup[] {
-  const parsed = JSON.parse(jsonText) as { groups?: Array<{ source?: string; pattern?: string; rule?: string; files?: string[] }> };
+export function parseOcrRuleGroups(jsonText: string, fallbackFiles: ReadonlyArray<string>): Array<OcrRuleGroup> {
+  const parsed = JSON.parse(jsonText) as { groups?: Array<{ source?: string; pattern?: string; rule?: string; files?: Array<string> }> };
   const rawGroups = Array.isArray(parsed?.groups) ? parsed.groups : [];
-  const groups: OcrRuleGroup[] = [];
+  const groups: Array<OcrRuleGroup> = [];
   for (const g of rawGroups) {
     const files = Array.isArray(g.files) ? g.files.filter((f): f is string => typeof f === "string" && f.length > 0) : [];
     if (files.length === 0) continue;
@@ -134,18 +134,18 @@ export function parseOcrRuleGroups(jsonText: string, fallbackFiles: readonly str
  * A single file larger than `maxLines` runs alone in its own batch.
  */
 export function buildBatches(
-  groups: readonly OcrRuleGroup[],
+  groups: ReadonlyArray<OcrRuleGroup>,
   lineCounts: ReadonlyMap<string, number>,
   maxFiles: number,
   maxLines: number,
-): ReviewBatch[] {
+): Array<ReviewBatch> {
   const safeMaxFiles = Math.max(1, maxFiles);
   const safeMaxLines = Math.max(1, maxLines);
-  const out: ReviewBatch[] = [];
+  const out: Array<ReviewBatch> = [];
 
   for (const g of groups) {
-    const chunks: Array<{ files: string[]; lines: number }> = [];
-    let currentFiles: string[] = [];
+    const chunks: Array<{ files: Array<string>; lines: number }> = [];
+    let currentFiles: Array<string> = [];
     let currentLines = 0;
 
     for (const file of g.files) {
@@ -184,7 +184,7 @@ export function buildBatches(
 export function buildBatchPrompt(opts: {
   baseSha: string;
   headSha: string;
-  allFiles: readonly string[];
+  allFiles: ReadonlyArray<string>;
   batch: ReviewBatch;
   batchIndex: number;
   totalBatches: number;
@@ -220,7 +220,7 @@ export interface ParsedAgyOutput {
   verdict: "pass" | "fail" | "error";
   tamperCheck?: string;
   summary?: string;
-  checks: ReviewCheck[];
+  checks: Array<ReviewCheck>;
   durationS?: number;
   totalTokens: number | null;
   error?: string;
@@ -250,7 +250,7 @@ export function parseAgyOutput(stdout: string, stderr: string, exitCode: number)
 
   if (parsed?.status === "SUCCESS" && parsed.structured_output && typeof parsed.structured_output === "object") {
     const out = parsed.structured_output as Record<string, any>;
-    const checks: ReviewCheck[] = Array.isArray(out.checks)
+    const checks: Array<ReviewCheck> = Array.isArray(out.checks)
       ? out.checks
           .filter((c: unknown): c is Record<string, unknown> => c !== null && typeof c === "object")
           .map((c) => ({
@@ -286,13 +286,13 @@ export function parseAgyOutput(stdout: string, stderr: string, exitCode: number)
 }
 
 /** Merge per-batch results into a single ShadowReviewResult. */
-export function mergeBatchResults(cfg: CodeReviewConfig, results: readonly BatchRunResult[], wallS: number): ShadowReviewResult {
+export function mergeBatchResults(cfg: CodeReviewConfig, results: ReadonlyArray<BatchRunResult>, wallS: number): ShadowReviewResult {
   const okBatches = results.filter((b) => b.ok);
   const failedBatches = results.filter((b) => !b.ok);
   const failVerdicts = okBatches.filter((b) => b.verdict === "fail");
   const totalTokens = results.reduce((acc, b) => acc + (b.totalTokens ?? 0), 0);
 
-  const checks: ReviewCheck[] = [];
+  const checks: Array<ReviewCheck> = [];
   for (const b of results) {
     if (!b.ok) {
       checks.push({
@@ -371,7 +371,7 @@ export async function runOcrReview(
     cfg: CodeReviewConfig;
     baseSha: string;
     headSha: string;
-    changedFiles: readonly string[];
+    changedFiles: ReadonlyArray<string>;
     authFile?: string | null;
   },
 ): Promise<ShadowReviewResult> {
@@ -465,12 +465,12 @@ export async function runOcrReview(
       ...reviewFiles,
     ];
     const ocrRes = await sb.sh(`cd /workspace/repo && ${ocrArgs.map(shellQuote).join(" ")}`, null, 120);
-    let groups: OcrRuleGroup[];
+    let groups: Array<OcrRuleGroup>;
     if (ocrRes.exitCode === 0 && ocrRes.stdout.trim()) {
       try {
         groups = parseOcrRuleGroups(ocrRes.stdout, reviewFiles);
-      } catch (e) {
-        log.warning(`ocr-review: could not parse ocr output (${(e as Error).message}); falling back to default group`);
+      } catch (error) {
+        log.warning(`ocr-review: could not parse ocr output (${(error as Error).message}); falling back to default group`);
         groups = [{ source: "system", pattern: "default", rule: "", files: reviewFiles }];
       }
     } else {
@@ -515,7 +515,7 @@ export async function runOcrReview(
             totalTokens: parsed.totalTokens,
             error: parsed.error,
           };
-        } catch (e) {
+        } catch (error) {
           results[idx] = {
             index: idx + 1,
             label: batch.label,
@@ -526,7 +526,7 @@ export async function runOcrReview(
             checks: [],
             durationS: Number(((Date.now() - batchStart) / 1000).toFixed(1)),
             totalTokens: null,
-            error: e instanceof Error ? e.message : String(e),
+            error: error instanceof Error ? error.message : String(error),
           };
         }
       }

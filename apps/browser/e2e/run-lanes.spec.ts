@@ -1,5 +1,6 @@
 /** The run page's agent sub-lanes, workspace lane and try panel (issue #24). */
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { prUrl, REPO, Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
@@ -151,7 +152,7 @@ test("expanding and collapsing a phase shows and hides its agent sub-lanes", asy
 test("every phase toggle opens and closes with Enter and with Space", async ({ page }) => {
   const id = await seed.add(fixLoopRun(ago(2 * HOUR)));
   await openRun(page, id);
-  const lanes: [string, string][] = [
+  const lanes: Array<[string, string]> = [
     ["Triage", "foreman"],
     ["Plan", "planner"],
     ["Implement", "implementer"],
@@ -252,7 +253,7 @@ test("a secret in a pushed branch's name never reaches the browser", async ({ pa
     pushes: [{ sha: "abcdefabcdefabcdefabcdefabcdefabcdefabcd", at: after(start, 20 * MIN) }],
     history: [{ state: "implement", at: after(start, 5 * MIN), attempt: 1 }],
   });
-  const bodies: string[] = [];
+  const bodies: Array<string> = [];
   page.on("response", async (r) => {
     if (r.url().includes(`/api/dashboard/runs/${id}`)) bodies.push(await r.text());
   });
@@ -356,7 +357,7 @@ test("a secret in a try's outcome or error never reaches the browser", async ({ 
       },
     ],
   });
-  const bodies: string[] = [];
+  const bodies: Array<string> = [];
   page.on("response", async (r) => {
     if (r.url().includes(`/api/dashboard/runs/${id}`)) bodies.push(await r.text());
   });
@@ -387,7 +388,7 @@ async function tabTo(page: Page, target: Locator) {
 test("each try is reachable by keyboard and opens its Summary; focus stays on the try, and closing returns it there", async ({ page }) => {
   const id = await seed.add(fixLoopRun(ago(2 * HOUR)));
   await openRun(page, id);
-  const lanes: [string, string, number][] = [
+  const lanes: Array<[string, string, number]> = [
     ["Triage", "foreman", 2],
     ["Plan", "planner", 1],
     ["Implement", "implementer", 2],

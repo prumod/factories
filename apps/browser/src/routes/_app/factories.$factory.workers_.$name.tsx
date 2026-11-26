@@ -61,7 +61,7 @@ function Settings({ worker }: { worker: WorkerDetail }) {
   );
 }
 
-function Tries({ tries, now }: { tries: WorkerRecentTry[]; now: number }) {
+function Tries({ tries, now }: { tries: Array<WorkerRecentTry>; now: number }) {
   if (tries.length === 0) return <p className="py-6 text-center text-sm text-muted-foreground">No tries yet: this Worker has not worked on a run.</p>;
   return (
     <table className="w-full table-fixed text-sm">
@@ -108,7 +108,7 @@ function Tries({ tries, now }: { tries: WorkerRecentTry[]; now: number }) {
 function WorkerPage() {
   const { factory, name } = Route.useParams();
   const now = useNow();
-  const { data: worker, error } = useQuery({ queryKey: ["worker", factory, name], queryFn: () => api.worker(factory, name), refetchInterval: 3_000, retry: (n, e) => !(e instanceof NotFound) && n < 3 });
+  const { data: worker, error } = useQuery({ queryKey: ["worker", factory, name], queryFn: () => api.worker(factory, name), refetchInterval: 3000, retry: (n, e) => !(e instanceof NotFound) && n < 3 });
   if (!worker) {
     return (
       <>

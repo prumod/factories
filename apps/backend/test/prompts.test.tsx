@@ -1,6 +1,7 @@
 /** The core's templates (core-templates.tsx) against golden Markdown. */
 import { describe, expect, it } from "vitest";
-import { load, type Config } from "../src/config.js";
+import { load } from "../src/config.js";
+import type { Config } from "../src/config.js";
 import type { Run } from "../src/db.js";
 import { render } from "../src/template.js";
 import type { EventData, EventName, StageContext } from "../src/templates.js";
@@ -137,7 +138,7 @@ describe("the pull request body", () => {
   });
 
   it("is only the header and the footer when there is nothing else to show", () => {
-    const out = body({ id: "run-1", ticket: { number: 7 } } as never, { evidenceBranch: null, evidenceNames: [], testOutput: "", lapses: [] });
+    const out = body({ id: "run-1", ticket: { number: 7 } }, { evidenceBranch: null, evidenceNames: [], testOutput: "", lapses: [] });
     expect(out).toBe(golden("pr-body-minimal"));
   });
 });

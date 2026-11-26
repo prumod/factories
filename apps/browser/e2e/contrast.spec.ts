@@ -3,11 +3,14 @@
  * 3:1), and control edges, state fills, icons and focus rings 3:1. Translucent colours are blended over
  * what is really behind them. Inactive (disabled) components are exempt, as in WCAG.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
-import { measureFocus, measureStatic, type Finding } from "./contrast-page";
-import { seedFixture, signIn, signedInScreens, signedOutScreens, type Fixture } from "./screens";
+import { measureFocus, measureStatic } from "./contrast-page";
+import type { Finding } from "./contrast-page";
+import { seedFixture, signIn, signedInScreens, signedOutScreens } from "./screens";
+import type { Fixture } from "./screens";
 import { FACTORY_NAME, workerBaseUrl, workerDatabaseUrl, workerDataDir } from "./world";
 
 test.use({ timezoneId: "UTC", locale: "en-US" });
@@ -24,9 +27,9 @@ const KEEP_POINTER = new Set(["run-tooltip"]);
 
 const FOCUSABLE = 'a[href], button, select, input, textarea, [role="tab"], [data-slot="tree-label"]';
 
-const report = (findings: Finding[]) => findings.map((f) => `${f.kind} ${f.ratio.toFixed(2)}:1 (needs ${f.need}) ${f.what} ${f.fg} on ${f.bg}`).join("\n");
+const report = (findings: Array<Finding>) => findings.map((f) => `${f.kind} ${f.ratio.toFixed(2)}:1 (needs ${f.need}) ${f.what} ${f.fg} on ${f.bg}`).join("\n");
 
-async function measure(page: Page, keepPointer = false): Promise<Finding[]> {
+async function measure(page: Page, keepPointer = false): Promise<Array<Finding>> {
   if (!keepPointer) await page.mouse.move(0, 0);
   else await expect(page.getByRole("tooltip")).toBeVisible();
   const findings = await page.evaluate(measureStatic, "rest");

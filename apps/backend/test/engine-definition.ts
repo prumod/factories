@@ -77,7 +77,7 @@ function write(dir: string, path: string, text: string): void {
 export function engineDefinition(): string {
   const dir = tmpPath();
   for (const name of DEFINITION) cpSync(join(DEF, name), join(dir, name), { recursive: true });
-  const factory = parse(readFileSync(join(dir, "factory.yaml"), "utf-8")) as Dict;
+  const factory = parse(readFileSync(join(dir, "factory.yaml"), "utf8")) as Dict;
   factory.blueprint = structuredClone(BLUEPRINT);
   factory.timeouts_minutes = {
     RECEIVED: 1440,
@@ -87,10 +87,10 @@ export function engineDefinition(): string {
     verify: 30,
     GRADE: 30,
     OPEN_PR: 30,
-    NEEDS_INFO: 10080,
-    AWAIT_PLAN_APPROVAL: 10080,
+    NEEDS_INFO: 10_080,
+    AWAIT_PLAN_APPROVAL: 10_080,
   };
-  factory.gate_timeouts_minutes = { "approve-plan": 10080 };
+  factory.gate_timeouts_minutes = { "approve-plan": 10_080 };
   factory.code_review = { enabled: true, mode: "shadow", provider: "agy-ocr", model: "gemini-4-neon-medium", max_files_per_batch: 4, max_lines_per_batch: 400, batch_concurrency: 3, batch_timeout_seconds: 180 };
   writeFileSync(join(dir, "factory.yaml"), stringify(factory));
   write(dir, "stages/plan.md", "# Plan\nPlan the change before it is written.\n");
@@ -119,19 +119,19 @@ export function copyEngineDefinition(dest: string = tmpPath()): string {
 export function variant(edit: (factory: Dict, dir: string) => void = () => undefined): string {
   const dir = tmpPath();
   cpSync(ENGINE_DEF, dir, { recursive: true });
-  const factory = parse(readFileSync(join(dir, "factory.yaml"), "utf-8")) as Dict;
+  const factory = parse(readFileSync(join(dir, "factory.yaml"), "utf8")) as Dict;
   edit(factory, dir);
   writeFileSync(join(dir, "factory.yaml"), stringify(factory));
   return dir;
 }
 
 export function stageOf(factory: Dict, id: string): Dict {
-  return (factory.blueprint.stages as Dict[]).find((s) => s.id === id)!;
+  return (factory.blueprint.stages as Array<Dict>).find((s) => s.id === id)!;
 }
 
 /** Nest implement and verify in a `work` group: their IDs become work.implement and work.verify. */
 export function nested(factory: Dict, dir: string): void {
-  const stages = factory.blueprint.stages as Dict[];
+  const stages = factory.blueprint.stages as Array<Dict>;
   const [implement, verify] = [stageOf(factory, "implement"), stageOf(factory, "verify")];
   stageOf(factory, "plan").routes[0].to = "work.implement";
   stageOf(factory, "approve-plan").routes[0].to = "work.implement";

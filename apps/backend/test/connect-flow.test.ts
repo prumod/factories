@@ -47,7 +47,7 @@ describe("the connect flow", () => {
   });
 
   test("a failed account-name lookup still stores the connection, with no name", async () => {
-    const { db, connector: flow } = connector({ accountName: async () => Promise.reject(new Error("GitHub is down")) });
+    const { db, connector: flow } = connector({ accountName: async () => { throw new Error("GitHub is down"); } });
     const draft = (await flow.draft(new URL(await flow.start("the-owner")).searchParams.get("state")!))!;
 
     await flow.complete(draft, 4242);

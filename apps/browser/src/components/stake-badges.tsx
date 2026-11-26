@@ -1,5 +1,6 @@
 import type { StakeAttachmentKind, StakeCitedLine, StakeGrade, StakeState } from "@factory/api";
-import { BookOpen, CheckCircle2, OctagonAlert, PauseCircle, RefreshCw, RotateCcw, type LucideIcon } from "lucide-react";
+import { BookOpen, CheckCircle2, OctagonAlert, PauseCircle, RefreshCw, RotateCcw } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
@@ -52,7 +53,7 @@ export function StakeKindBadge({ kind }: { kind: StakeAttachmentKind }) {
   );
 }
 
-export function CitedLines({ lines }: { lines: StakeCitedLine[] }) {
+export function CitedLines({ lines }: { lines: Array<StakeCitedLine> }) {
   if (lines.length === 0) return null;
   return (
     <ul aria-label="Cited lines" className="mt-1.5 flex flex-wrap gap-1.5">

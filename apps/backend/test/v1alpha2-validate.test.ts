@@ -400,7 +400,7 @@ triggers:
 
   test("rejects a factory.yaml without a blueprint", () => {
     const dir = makeValidV1Alpha2();
-    const yaml = readFileSync(join(dir, "factory.yaml"), "utf-8");
+    const yaml = readFileSync(join(dir, "factory.yaml"), "utf8");
     write(join(dir, "factory.yaml"), yaml.replace(/^blueprint:[\s\S]*?(?=^max_fix_attempts:)/m, ""));
     const r = validate(dir);
     expect(r.returncode).toBe(1);
@@ -657,11 +657,11 @@ triggers:
   test("no third-party factory product references remain in schemas or layout docs", () => {
     const schemasDir = join(ROOT, "schemas");
     for (const file of readdirSync(schemasDir).filter((f) => f.endsWith(".json"))) {
-      const content = readFileSync(join(schemasDir, file), "utf-8");
+      const content = readFileSync(join(schemasDir, file), "utf8");
       expect(content.toLowerCase(), `schemas/${file} should not mention third-party factory products`).not.toContain("warp");
     }
     for (const doc of ["docs/layout.md", "docs/running.md"]) {
-      const text = readFileSync(join(REPO, doc), "utf-8");
+      const text = readFileSync(join(REPO, doc), "utf8");
       expect(text.toLowerCase(), `${doc} should not mention third-party factory products`).not.toContain("warp");
     }
   });

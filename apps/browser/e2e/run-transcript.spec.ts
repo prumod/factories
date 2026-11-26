@@ -1,5 +1,6 @@
 /** A try's transcript: the try panel's Transcript and Raw tabs, and the timeline's tool ticks and subagent lanes (issue #25). */
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
@@ -49,7 +50,6 @@ async function openTry(page: Page, id: string, tab: string) {
 }
 
 const UPLOAD_OLD = "export function upload(file: File) {\n  return store.put(file);\n}\n";
-const UPLOAD_NEW = "export function upload(file: File) {\n  if (file.size === 0) throw new EmptyUpload();\n  return store.put(file);\n}\n";
 
 /** An implementer that reads the plan, runs the tests, edits a file and reports. */
 function implementTranscript() {
@@ -200,7 +200,7 @@ for (const [what, transcript] of [
 
 test("an agent bar shows one tick per tool call, inside the bar, without the page fetching the transcript", async ({ page }) => {
   const id = await implementRun({ transcript: implementTranscript().toString() });
-  const fetched: string[] = [];
+  const fetched: Array<string> = [];
   page.on("request", (r) => {
     if (r.url().endsWith("/transcript")) fetched.push(r.url());
   });
@@ -214,7 +214,7 @@ test("an agent bar shows one tick per tool call, inside the bar, without the pag
   await expect(ticks.nth(0)).toHaveAccessibleName("Bash: npm test -- upload");
   await expect(ticks.nth(1)).toHaveAccessibleName("Edit: src/upload.ts");
   const b = (await bar.boundingBox())!;
-  const xs: number[] = [];
+  const xs: Array<number> = [];
   for (const tick of await ticks.all()) {
     const t = (await tick.boundingBox())!;
     expect(t.x, "the tick starts inside the bar").toBeGreaterThanOrEqual(b.x);
@@ -240,7 +240,7 @@ function delegatingTranscript() {
   return new Transcript()
     .say("I will have a subagent find the callers.")
     .call(task, "Task", { description: "Find upload callers", subagent_type: "Explore", prompt: "List every caller of upload()." })
-    .call("toolu_grep_1", "Grep", { pattern: "upload\\(" }, task)
+    .call("toolu_grep_1", "Grep", { pattern: String.raw`upload\(` }, task)
     .result("toolu_grep_1", "src/api.ts\nsrc/cli.ts", { parent: task })
     .call("toolu_read_1", "Read", { file_path: "/workspace/repo/src/api.ts" }, task)
     .result("toolu_read_1", "     1\timport { upload } from './upload';", { parent: task })
@@ -274,7 +274,7 @@ test("a subagent appears as a sub-lane under the agent that started it, and as a
   await expect(bar).toBeVisible();
   const subTicks = page.getByRole("list", { name: "Explore subagent: Find upload callers tool calls" }).getByRole("listitem");
   await expect(subTicks).toHaveCount(2);
-  await expect(subTicks.nth(0)).toHaveAccessibleName("Grep: upload\\(");
+  await expect(subTicks.nth(0)).toHaveAccessibleName(String.raw`Grep: upload\(`);
   await expect(subTicks.nth(1)).toHaveAccessibleName("Read: src/api.ts");
   await expect(page.getByRole("list", { name: "Explore subagent: Check the tests tool calls" }).getByRole("listitem")).toHaveCount(1);
   // It sits inside the agent's try.
@@ -341,9 +341,9 @@ test("an opened Read or Write row shows the file's content, a MultiEdit row its 
 
 // Markup under `root`, shadow roots included, that could run script: script-bearing elements,
 // `on*` handler attributes and `javascript:` URLs.
-async function unsafeMarkup(root: Locator): Promise<string[]> {
+async function unsafeMarkup(root: Locator): Promise<Array<string>> {
   return root.evaluate((el) => {
-    const found: string[] = [];
+    const found: Array<string> = [];
     const visit = (node: Element) => {
       const tag = node.tagName.toLowerCase();
       if (["script", "iframe", "img", "object", "embed"].includes(tag)) found.push(`<${tag}>`);

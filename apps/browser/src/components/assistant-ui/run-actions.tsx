@@ -8,20 +8,26 @@
  * in words the model reads, is the core's chat prompt (core-templates.tsx): the tools
  * carry no description of their own, and the result is data, not sentences.
  */
-import { defineToolkit, type ToolCallMessagePartComponent, type ToolCallMessagePartProps } from "@assistant-ui/react";
-import type { RunDetail, RunStateClass } from "@factory/api";
-import { ACTION_STATES, ACTION_TOOLS, type ActionToolArgs, type ActionToolName, type ActionToolResult } from "@factory/api/chat";
+import { defineToolkit } from "@assistant-ui/react";
+import type { ToolCallMessagePartComponent, ToolCallMessagePartProps } from "@assistant-ui/react";
+import type { RunDetail } from "@factory/api";
+import { ACTION_STATES, ACTION_TOOLS } from "@factory/api/chat";
+import type { ActionToolArgs, ActionToolName, ActionToolResult } from "@factory/api/chat";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";
 import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
 import { Textarea } from "@ui-sdk/react/textarea";
-import { Ban, CircleCheck, ClipboardCheck, ClipboardPen, LoaderCircle, MessageSquareReply, OctagonX, RotateCcw, TriangleAlert, type LucideIcon } from "lucide-react";
-import { useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Ban, CircleCheck, ClipboardCheck, ClipboardPen, LoaderCircle, MessageSquareReply, OctagonX, RotateCcw, TriangleAlert } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { ReactNode } from "react";
 
 import { RunStateBadge } from "@/components/run-state";
-import { api, NotFound, runAction, SignedOut, type RunActionResponse } from "@/lib/api";
-import { ChatTabsContext, keptCards, RunThreadContext, startDecision, type DecisionEnd } from "@/lib/chat";
+import { api, NotFound, runAction, SignedOut } from "@/lib/api";
+import type { RunActionResponse } from "@/lib/api";
+import { ChatTabsContext, keptCards, RunThreadContext, startDecision } from "@/lib/chat";
+import type { DecisionEnd } from "@/lib/chat";
 import { runPage } from "@/lib/paths";
 import { invalidateAfterRunAction } from "@/lib/run-action-cache";
 import { isRecord, parseToolResult } from "@/lib/tool-result";
@@ -67,7 +73,7 @@ const VIEWS: Record<ActionToolName, ActionView> = {
   request_changes_run: {
     title: "Request changes to the plan",
     icon: ClipboardPen,
-    effect: (issue) => <>Sends the plan back to the Stage that wrote it, with your feedback, which that Stage's Worker reads. A revised plan that still needs approval returns to this gate. The feedback is kept on the run, not posted on {issue}.</>,
+    effect: (issue) => <>Sends the plan back to the Stage that wrote it, with your feedback, which that Stage&apos;s Worker reads. A revised plan that still needs approval returns to this gate. The feedback is kept on the run, not posted on {issue}.</>,
     text: { arg: "feedback", label: "Feedback", description: () => "What the new plan should change.", required: true },
     doneTitle: "Changes requested",
     verb: "request changes to the plan",
@@ -100,7 +106,7 @@ function RunHeader({ runId, run, loading, missing }: { runId: string | undefined
         <Link {...runPage(run.id)} className="min-w-0 truncate font-medium hover:underline">
           <span className="text-muted-foreground">#{run.issue.number}</span> {run.issue.title}
         </Link>
-        <RunStateBadge stateClass={run.stateClass as RunStateClass} state={run.state} />
+        <RunStateBadge stateClass={run.stateClass} state={run.state} />
       </div>
     );
   }
@@ -295,8 +301,8 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
         let response: RunActionResponse;
         try {
           response = await runAction(runId!, action, body, runThread ?? undefined);
-        } catch (e) {
-          return { failed: e instanceof SignedOut ? "Your session ended. Reload the page to sign in again." : `The request failed: ${e instanceof Error ? e.message : String(e)}` };
+        } catch (error_) {
+          return { failed: error_ instanceof SignedOut ? "Your session ended. Reload the page to sign in again." : `The request failed: ${error_ instanceof Error ? error_.message : String(error_)}` };
         } finally {
           // Done or refused, the factory has the action's outcome: the copies of the run are read again.
           void invalidateAfterRunAction(queryClient, runId!, runThread ?? undefined);

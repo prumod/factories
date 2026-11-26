@@ -13,17 +13,21 @@ import { describe, expect } from "vitest";
 
 import { GitHubIntake } from "../src/adapters/github.js";
 import { NullNotifier } from "../src/adapters/notify.js";
-import { load, type Config } from "../src/config.js";
+import { load } from "../src/config.js";
+import type { Config } from "../src/config.js";
 import type { Clock, EngineCtx, StepCtx } from "../src/ctx.js";
 import { createPushBroker } from "../src/push-broker.js";
-import { PgDb, type Run } from "../src/db.js";
+import { PgDb } from "../src/db.js";
+import type { Run } from "../src/db.js";
 import { Engine } from "../src/engine.js";
 import { issueBranch } from "../src/gitops.js";
 import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
-import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, remoteSha, sh, tmp, walkFiles, writeIn, type AgentCall } from "./fakes.js";
+import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, remoteSha, sh, tmp, walkFiles, writeIn } from "./fakes.js";
+import type { AgentCall } from "./fakes.js";
 import { REDACTION } from "./helpers.js";
-import { GH_TOKEN, OAUTH, usePostgres, type Dict } from "./step-harness.js";
+import { GH_TOKEN, OAUTH, usePostgres } from "./step-harness.js";
+import type { Dict } from "./step-harness.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
 const { dbTest, freshDb, opened } = usePostgres("restart-takeover.test.ts");
@@ -50,7 +54,7 @@ function implementOk(call: AgentCall): Dict {
 }
 
 function verifyOk(call: AgentCall): Dict {
-  const head = JSON.parse(readFileSync(join(call.root, "workspace/.factory/verify-context.json"), "utf-8")).head_sha;
+  const head = JSON.parse(readFileSync(join(call.root, "workspace/.factory/verify-context.json"), "utf8")).head_sha;
   // The agent saw the token in its own run output; the factory redacts it before storing or publishing.
   writeIn(call.root, "workspace/.factory/evidence/notes.txt", `checked with ${GH_TOKEN}\n`);
   return {
@@ -70,7 +74,7 @@ function verifyOk(call: AgentCall): Dict {
 /** A clock whose sleeps only advance time, so the 1.5 s comment ordering and CI waits cost nothing. */
 class FakeClock implements Clock {
   t = 1_000_000;
-  slept: number[] = [];
+  slept: Array<number> = [];
   now(): number {
     return this.t;
   }
@@ -88,7 +92,7 @@ interface Outside {
   clock: FakeClock;
   remote: string;
   dataDir: string;
-  agentCalls: AgentCall[];
+  agentCalls: Array<AgentCall>;
 }
 
 function outside(): Outside {
@@ -109,7 +113,7 @@ function outside(): Outside {
       { event: "assigned", assignee: { login }, actor: { type: "User", login: "alice" } },
     ],
   });
-  const agentCalls: AgentCall[] = [];
+  const agentCalls: Array<AgentCall> = [];
   const agent = cannedAgent({ triage: () => TRIAGE, plan: () => PLAN, implement: implementOk, verify: verifyOk }, `token ${GH_TOKEN}`);
   const sb = new LocalSandboxes((call) => {
     agentCalls.push(call);
@@ -152,7 +156,7 @@ function factory(db: PgDb, o: Outside): Engine<StepCtx> {
 async function cycle(eng: Engine<StepCtx>): Promise<void> {
   eng.lastIntake = 0;
   await eng.tick();
-  await Promise.all([...eng.inflight]);
+  await Promise.all(eng.inflight);
 }
 
 async function runUntilDone(eng: Engine<StepCtx>, db: PgDb, ref: string, max = 30): Promise<Run> {
@@ -248,7 +252,7 @@ describe("the whole run", () => {
         const stored = JSON.stringify([await db.getRun(run.id), steps, await db.states(run.id)]);
         expect(stored).not.toContain(GH_TOKEN);
         expect(stored).not.toContain(OAUTH);
-        const triageTranscript = readFileSync(steps.find((s) => s.state === "triage")!.transcripts![0]!, "utf-8");
+        const triageTranscript = readFileSync(steps.find((s) => s.state === "triage")!.transcripts![0]!, "utf8");
         expect(triageTranscript).toContain("[REDACTED]");
         expect(triageTranscript).not.toContain(GH_TOKEN);
         const evidenceBranch = `${branch}-evidence`;

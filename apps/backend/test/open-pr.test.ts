@@ -7,7 +7,8 @@ import { assignmentFor } from "../src/blueprint.js";
 import type { Run } from "../src/db.js";
 import { doImplement, doOpenPr, doVerify, prBody, Superseded, waitForChecks } from "../src/steps.js";
 import { remoteSha, sh, tmp } from "./fakes.js";
-import { CFG, expectNoGitHubToken, GH_TOKEN, moveRun, PLAN_OK, stepFor, world, type World } from "./step-harness.js";
+import { CFG, expectNoGitHubToken, GH_TOKEN, moveRun, PLAN_OK, stepFor, world } from "./step-harness.js";
+import type { World } from "./step-harness.js";
 
 describe("OPEN_PR", () => {
   async function verified(): Promise<World> {
@@ -208,7 +209,7 @@ describe("the PR body", () => {
 
   test("without a plan, a verdict or evidence, it is the header and the footer", async () => {
     const w = await world("OPEN_PR");
-    const body = prBody(w.ctx, { ...w.run, plan: null, verdict: null } as Run, null, [], []);
+    const body = prBody(w.ctx, { ...w.run, plan: null, verdict: null }, null, [], []);
     expect(body).toBe("Factory run `run-1` for #7. Closes #7.\n\nA human reviews and merges this PR. The factory never merges.");
   });
 });

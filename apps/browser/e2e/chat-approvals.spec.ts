@@ -2,7 +2,8 @@
  * The chat's approval cards: deciding an action call, and keeping the reply that holds it in the
  * chat's history. The chat's model is the E2E backend's scripted agent (apps/backend/test/e2e/fake-chat-agent.ts).
  */
-import { expect, test, type Page, type Request } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import type { Page, Request } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
@@ -35,7 +36,7 @@ const historySaves = (r: Request) => r.method() === "POST" && r.url().includes("
 test("while Approve's request runs, Reject cannot be pressed, and the call gets one result", async ({ page }) => {
   await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
   let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
+  const held = new Promise<void>((r) => { release = r; });
   await page.route("**/api/dashboard/runs/*/approve", async (route) => {
     await held;
     await route.continue();
@@ -90,7 +91,7 @@ test("opening the chat again saves nothing: a reply is saved only when its state
   await approvedReplySaved;
   await page.waitForLoadState("networkidle");
 
-  const saves: string[] = [];
+  const saves: Array<string> = [];
   page.on("request", (r) => historySaves(r) && saves.push(r.url()));
   await page.reload();
   await expect(page.getByRole("region", { name: "Plan approved" })).toBeVisible();
@@ -132,7 +133,7 @@ test("after a chat card's action, the card's run is fetched again", async ({ pag
   const approval = card(page, "Approve the plan");
   await expect(approval.getByRole("button", { name: "Approve" })).toBeEnabled();
 
-  const runReads: string[] = [];
+  const runReads: Array<string> = [];
   page.on("request", (r) => r.method() === "GET" && r.url().endsWith(`/api/dashboard/runs/${id}`) && runReads.push(r.url()));
   await approval.getByRole("button", { name: "Approve" }).click();
   await expect(page.getByRole("region", { name: "Plan approved" })).toBeVisible();

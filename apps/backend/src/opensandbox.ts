@@ -10,7 +10,7 @@ import { getLogger } from "./log.js";
 
 const log = getLogger("factory.sandbox");
 
-export const EXECD_PORT = 44772;
+export const EXECD_PORT = 44_772;
 // The factory's own agent tools (Claude Code, the screenshot helper, git, curl), mounted
 // read-only into every sandbox on top of whatever image the runner names. Last on PATH,
 // so the runner image's own tools win.
@@ -96,7 +96,7 @@ export class OpenSandbox implements SandboxClient {
     this.#apiKey = apiKey;
     this.toolsVolume = opts.toolsVolume ?? null;
     this.#fetch = opts.fetch ?? fetch;
-    this.#sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.#sleep = opts.sleep ?? ((ms) => new Promise((r) => { setTimeout(r, ms); }));
     this.#readyTimeoutS = opts.readyTimeoutS ?? 300;
     this.#requestTimeoutMs = (opts.requestTimeoutS ?? 60) * 1000;
   }
@@ -159,8 +159,8 @@ export class OpenSandbox implements SandboxClient {
         const p = await this.#fetch(ex.base + "/ping", { headers: ex.headers, signal: AbortSignal.timeout(this.#requestTimeoutMs) });
         await p.body?.cancel();
         if (p.status === 200) return;
-      } catch (e) {
-        if (e instanceof SandboxError) throw e;
+      } catch (error) {
+        if (error instanceof SandboxError) throw error;
         // a transport error: execd is not up yet
       }
       await this.#sleep(2000);
@@ -173,13 +173,13 @@ export class OpenSandbox implements SandboxClient {
       const r = await this.#api("DELETE", `/sandboxes/${sid}`);
       await r.body?.cancel();
       if (![200, 202, 204, 404].includes(r.status)) log.warning(`delete sandbox ${sid}: HTTP ${r.status}`);
-    } catch (e) {
-      log.warning(`delete sandbox ${sid}: ${e instanceof Error ? e.name : "Error"}`);
+    } catch (error) {
+      log.warning(`delete sandbox ${sid}: ${error instanceof Error ? error.name : "Error"}`);
     }
   }
 
-  async list(): Promise<SandboxInfo[]> {
-    const out: SandboxInfo[] = [];
+  async list(): Promise<Array<SandboxInfo>> {
+    const out: Array<SandboxInfo> = [];
     for (let page = 1; ; page++) {
       const r = await this.#api("GET", "/sandboxes", { params: { page, pageSize: 100 } });
       if (r.status !== 200) {
@@ -224,8 +224,8 @@ export class OpenSandbox implements SandboxClient {
       signal: AbortSignal.timeout((timeoutS + 120) * 1000),
     });
     if (r.status !== 200) throw new SandboxError(`run command: HTTP ${r.status}: ${head(await r.text(), 300)}`);
-    const out: string[] = [];
-    const err: string[] = [];
+    const out: Array<string> = [];
+    const err: Array<string> = [];
     let code: number | null = null;
     const onLine = (raw: string): void => {
       let line = raw.trim();
@@ -241,7 +241,7 @@ export class OpenSandbox implements SandboxClient {
         code = e.exit_code ?? null;
         if (code === null) {
           const v = String(e.evalue ?? "").trim();
-          if (/^[+-]?\d+$/.test(v)) code = parseInt(v, 10);
+          if (/^[+-]?\d+$/.test(v)) code = Number.parseInt(v, 10);
           else {
             err.push(`${e.ename ?? "error"}: ${e.evalue ?? ""}\n`);
             code = 127;
@@ -254,7 +254,7 @@ export class OpenSandbox implements SandboxClient {
     const decoder = new TextDecoder();
     let buf = "";
     for await (const chunk of r.body ?? []) {
-      buf += decoder.decode(chunk as Uint8Array, { stream: true });
+      buf += decoder.decode(chunk, { stream: true });
       let i: number;
       while ((i = buf.search(/\r\n|\r|\n/)) >= 0) {
         const sep = buf.startsWith("\r\n", i) ? 2 : 1;

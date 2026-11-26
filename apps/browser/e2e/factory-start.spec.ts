@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { FACTORY_FOLDER, folderWithoutFactory, INVALID_FIRST_REASON, invalidFactoryFolder, validFactoryFolder } from "../../backend/dist/test/e2e/factory-folder.js";
 import { Deployment } from "./deployment";
@@ -115,7 +116,7 @@ test.describe("a registered repository becomes a running factory", () => {
 
     deployment.setGitHub({ installations: { [INSTALLATION_ID]: ["acme/steady"] }, repos: { "acme/steady": { files: invalidFactoryFolder() } } });
     // Several polls pass (the harness polls every second).
-    await page.waitForTimeout(4_000);
+    await page.waitForTimeout(4000);
     await page.reload();
 
     // The broken folder is shown, and the factory keeps running on its last good commit (no restart).

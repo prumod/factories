@@ -8,7 +8,7 @@ import type { Ticket } from "../src/adapters/intake.js";
 import * as config from "../src/config.js";
 import { createDashboardApp } from "../src/dashboard.js";
 import { Redactor } from "../src/redact.js";
-import { DASHBOARD_STATIC, sessionCookiePromise, TEST_SESSION_SECRET } from "./stakes-harness.js";
+import { DASHBOARD_STATIC, sessionCookie, TEST_SESSION_SECRET } from "./stakes-harness.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 import { REDACTION, tmpPath } from "./helpers.js";
 import { roleFor, usePostgres } from "./step-harness.js";
@@ -91,7 +91,7 @@ describe("a Worker's recent tries", () => {
         },
       },
     );
-    const cookie = await sessionCookiePromise;
+    const cookie = sessionCookie;
     const res = await app.request("/api/dashboard/factories/f/workers/implementer", { headers: { Cookie: cookie } });
     expect(res.status).toBe(200);
     const body = (await res.json()) as { tries: Array<{ state: string }> };

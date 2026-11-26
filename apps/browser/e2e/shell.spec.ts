@@ -5,7 +5,7 @@ import { ALLOWED, FACTORY_NAME, SECOND_FACTORY_NAME } from "./world";
 
 const WORKSPACE = ["New Chat", "Inbox", "Runs", "MCPs", "Secrets"];
 const FACTORY_SCREENS = ["Chat", "Workers", "Automations", "Stakes", "Scorers", "Self-improvement", "Benchmarks", "Definition", "Settings"];
-const BUILT = ["New Chat", "Runs", "Chat", "Workers", "Automations", "Stakes", "Definition", "Settings"];
+const BUILT = new Set(["New Chat", "Runs", "Chat", "Workers", "Automations", "Stakes", "Definition", "Settings"]);
 /** The path of each built factory screen, below /factories/<name>. */
 const SCREEN_PATH: Record<string, string> = { Chat: "chat", Workers: "workers", Automations: "automations", Stakes: "stakes", Definition: "definition", Settings: "settings" };
 
@@ -17,7 +17,7 @@ test("the sidebar shows every item, only built ones are clickable, and the user'
   const nav = sidebar.getByRole("navigation");
   for (const item of WORKSPACE) {
     await expect(nav.getByText(item, { exact: true })).toBeVisible();
-    await expect(nav.getByRole("link", { name: item, exact: true })).toHaveCount(BUILT.includes(item) ? 1 : 0);
+    await expect(nav.getByRole("link", { name: item, exact: true })).toHaveCount(BUILT.has(item) ? 1 : 0);
   }
   // Every factory the process runs is a group of its own screens.
   for (const factory of [FACTORY_NAME, SECOND_FACTORY_NAME]) {
@@ -26,13 +26,13 @@ test("the sidebar shows every item, only built ones are clickable, and the user'
     for (const item of FACTORY_SCREENS) {
       await expect(screens.getByText(item, { exact: true })).toBeVisible();
       const link = screens.getByRole("link", { name: item, exact: true });
-      if (BUILT.includes(item)) await expect(link).toHaveAttribute("href", `/factories/${factory}/${SCREEN_PATH[item]}`);
+      if (BUILT.has(item)) await expect(link).toHaveAttribute("href", `/factories/${factory}/${SCREEN_PATH[item]}`);
       else await expect(link).toHaveCount(0);
     }
   }
 
   // Greyed-out items are marked disabled for assistive technology too.
-  for (const item of [...WORKSPACE, ...FACTORY_SCREENS].filter((i) => !BUILT.includes(i))) {
+  for (const item of [...WORKSPACE, ...FACTORY_SCREENS].filter((i) => !BUILT.has(i))) {
     for (const greyed of await nav.getByText(item, { exact: true }).all()) await expect(greyed).toHaveAttribute("aria-disabled", "true");
   }
 

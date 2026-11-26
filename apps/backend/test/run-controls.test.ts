@@ -11,7 +11,8 @@ import { tmpdir } from "node:os";
 import { describe, expect, test, vi } from "vitest";
 
 import type { Ticket } from "../src/adapters/intake.js";
-import { load, type Config } from "../src/config.js";
+import { load } from "../src/config.js";
+import type { Config } from "../src/config.js";
 import type { EngineCtx } from "../src/ctx.js";
 import type { PgDb, RevertPending, Run } from "../src/db.js";
 import { Engine } from "../src/engine.js";
@@ -62,9 +63,9 @@ function assertLocalRemote(remote: string): void {
 class World {
   readonly cfg: Config = load(variant(nested));
   /** Everything the factory would have written to the Code host or a notifier. */
-  readonly writes: string[] = [];
+  readonly writes: Array<string> = [];
   sandboxes: Array<{ id: string }> = [];
-  deletedSandboxes: string[] = [];
+  deletedSandboxes: Array<string> = [];
   /** The ticket intake returns for a restart. */
   readonly tickets = new Map<string, Ticket>();
 
@@ -90,7 +91,7 @@ class World {
       },
       notifier: { notify: async (event: string, runId: string) => void this.writes.push(`notify ${event} ${runId}`) },
       sandboxes: {
-        list: async () => this.sandboxes as never,
+        list: async () => this.sandboxes,
         delete: async (id: string) => {
           this.deletedSandboxes.push(id);
         },
@@ -98,7 +99,7 @@ class World {
       gitRemote,
       dataDir,
       pushBroker: createPushBroker({ db, cfg: this.cfg, gitRemote, dataDir }),
-    } as unknown as EngineCtx;
+    };
   }
 }
 

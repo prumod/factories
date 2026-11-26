@@ -2,13 +2,15 @@ import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, test } from "vitest";
 import * as config from "../src/config.js";
-import { PgDb, type Run } from "../src/db.js";
+import { PgDb } from "../src/db.js";
 import { build } from "../src/records.js";
 import { doImplement, doPlan, doTriage, doVerify, execute } from "../src/steps.js";
 import type { AgentCall } from "./fakes.js";
 import { read, ROOT } from "./helpers.js";
-import { GH_TOKEN, moveRun, stepFor, type Dict } from "./step-harness.js";
-import { CRITERION_STAKE, DAY_MS, MINUTE_MS, NEW_STAKE, RULE, RUN_STAKE, STORES, type Staked, attachmentsOf, dbTest, deleteStake, dueAfter, editStakes, enforced, good, grade, gradedWithLapse, graderSays, graduate, implement, implemented, inMemory, inPostgres, lapseTimes, memorized, nextRun, onPostgres, openPr, recalled, renameStake, stakeOf, stakesApi, withStakes } from "./stakes-harness.js";
+import { GH_TOKEN, moveRun, stepFor } from "./step-harness.js";
+import type { Dict } from "./step-harness.js";
+import { CRITERION_STAKE, DAY_MS, MINUTE_MS, NEW_STAKE, RULE, RUN_STAKE, STORES, attachmentsOf, dbTest, deleteStake, dueAfter, editStakes, enforced, good, grade, gradedWithLapse, graderSays, graduate, implement, implemented, inMemory, inPostgres, lapseTimes, memorized, nextRun, onPostgres, openPr, recalled, renameStake, stakeOf, stakesApi, withStakes } from "./stakes-harness.js";
+import type { Staked } from "./stakes-harness.js";
 import { copyEngineDefinition } from "./engine-definition.js";
 
 describe("stakes: loading", () => {
@@ -123,7 +125,7 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
     await s.unaided("run-1", "a-dirty", "b-clean");
     await implemented(s, "run-1");
     let index = "";
-    let exits: number[] = [];
+    let exits: Array<number> = [];
     s.w.results.grade = (c: AgentCall) => {
       index = read(join(c.root, "workspace/repo/src/index.js"));
       exits = JSON.parse(read(join(c.root, "workspace/.factory/grade-context.json"))).attachments.map((a: Dict) => a.command.exit_code);
@@ -152,7 +154,7 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
       return { status: row.status, error: row.error, graded: graded.length };
     };
 
-    const INVALID: [string, Dict, RegExp][] = [
+    const INVALID: Array<[string, Dict, RegExp]> = [
       ["a result that breaks the schema", { skill: "grade", grades: [{ stake: "docs", grade: "great" }] }, /does not match its schema/],
       ["a passed grade with a violation", { skill: "grade", grades: [good("docs", { violation_count: 1 }), good("no-any")] }, /does not match its schema/],
       ["a reason on two lines", { skill: "grade", grades: [good("docs", { reason: "One.\nTwo." }), good("no-any")] }, /does not match its schema/],
@@ -170,7 +172,7 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
     });
 
     storeTest("no result file fails the step, even when a command check planted one", async () => {
-      const planted = JSON.stringify({ skill: "grade", grades: [good("no-any")] }).replaceAll('"', '\\"');
+      const planted = JSON.stringify({ skill: "grade", grades: [good("no-any")] }).replaceAll('"', String.raw`\"`);
       const s = await start({ "no-any.md": `---\ncheck:\n  run: 'echo "${planted}" > /workspace/.factory/result.json'\nsuspended: false\n---\n${RULE}\n` });
       await s.unaided("run-1", "no-any");
       await implemented(s, "run-1");
@@ -239,16 +241,16 @@ describe.each(STORES)("stakes: ready to throw out (%s)", (_store, storeTest, sta
     expect(await stakeOf(s)).toMatchObject({ state: "relearning", gapDays: 1, easePercent: 230, lapses: 1 });
 
     s.w.clock.t = at + 10 * MINUTE_MS;
-    at = await memorized(s, "relearn-after-ready");
+    await memorized(s, "relearn-after-ready");
     expect(await stakeOf(s)).toMatchObject({ state: "review", gapDays: 1, easePercent: 230, lapses: 1 });
   });
 
   storeTest("exact boundary at max_gap_days: 59 days is review, 60 days is ready_to_throw_out, and custom max_gap_days is respected", async () => {
     // 24d at 250% ease -> Good = round(24 * 2.5) = 60d (exact default threshold).
     const exact = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1], graduating_interval_days: 24 });
-    let at = await graduate(exact);
+    const at = await graduate(exact);
     expect(await stakeOf(exact)).toMatchObject({ state: "review", gapDays: 24 });
-    at = await dueAfter(exact, at, 24, "hit-60", "good");
+    await dueAfter(exact, at, 24, "hit-60", "good");
     expect(await stakeOf(exact)).toMatchObject({ state: "ready_to_throw_out", gapDays: 60 });
 
     // 59d stays review (graduating 59d < 60d), and custom max_gap_days: 10 marks 10d ready_to_throw_out.
@@ -518,8 +520,8 @@ describe("stakes: the schedule survives a restart", () => {
 
   dbTest("after a restart, ready_to_throw_out state, suspended schedules, and deleted grade history persist", async () => {
     const s = await inPostgres({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1], graduating_interval_days: 24 });
-    let at = await graduate(s);
-    at = await dueAfter(s, at, 24, "hit-60", "good");
+    const at = await graduate(s);
+    await dueAfter(s, at, 24, "hit-60", "good");
     editStakes(s, { "no-any.md": NEW_STAKE.replace("suspended: false", "suspended: true") });
 
     const after = new PgDb({ connectionString: s.url });

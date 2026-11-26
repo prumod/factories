@@ -8,7 +8,8 @@ import { join } from "node:path";
 
 import { RECORD_ROLE } from "../../src/blueprint.js";
 import type { AgentProvider } from "../../src/config.js";
-import { j, PgDb, type AccessRequestRow, type CitedLine, type CodeHostConnection, type ConnectionDraft, type Registration } from "../../src/db.js";
+import { j, PgDb } from "../../src/db.js";
+import type { AccessRequestRow, CitedLine, CodeHostConnection, ConnectionDraft, Registration } from "../../src/db.js";
 import type { AttachmentKind, Grade, Phase } from "../../src/schedule.js";
 import type { StakeCheck } from "../../src/stakes.js";
 import { recordPullRequest, recordPush } from "../../src/push-broker.js";
@@ -37,7 +38,7 @@ export interface SeedMove {
   /** The step's try the move starts (the engine's `attempt`), when it records one. */
   attempt?: number;
   /** The tries of the stay's step, in order (steps rows, try 1, 2...). */
-  tries?: SeedTry[];
+  tries?: Array<SeedTry>;
   /** Branch commit SHA at entry to this state (run_states.baseline_sha). */
   baselineSha?: string | null;
 }
@@ -67,8 +68,8 @@ export interface SeedTry {
  * The history with the step that put the run into each core wait: the moves before the wait get a succeeded try of the
  * cause's stage when they have none, and a run seeded straight into the wait gets the stage's move first.
  */
-function withWaitCauses(history: SeedMove[]): SeedMove[] {
-  const out: SeedMove[] = [];
+function withWaitCauses(history: Array<SeedMove>): Array<SeedMove> {
+  const out: Array<SeedMove> = [];
   for (const move of history) {
     const cause = WAIT_CAUSE[move.state];
     if (cause) {
@@ -101,7 +102,7 @@ export interface SeedRun {
   /** When it reached `state`; defaults to now. */
   enteredAt?: Date;
   /** Every state the run entered after RECEIVED, in order; the last one is its state. */
-  history?: SeedMove[];
+  history?: Array<SeedMove>;
   /** When the run started (entered RECEIVED). */
   startedAt: Date;
   /** The run's branch on REPO. */
@@ -118,11 +119,11 @@ export interface SeedRun {
   /** For OPEN_PR: the PR's CI has finished (`pr.done`), so the run succeeded. */
   done?: boolean;
   /** Pushes of the run's branch (`branch`), as the IMPLEMENT step records them. */
-  pushes?: { sha: string; at: Date }[];
+  pushes?: Array<{ sha: string; at: Date }>;
   /** When the factory opened the PR (`prUrl`), as the OPEN_PR step records it. */
   prOpenedAt?: Date;
   /** Stakes attached to the run (enforced or unaided), optionally with grades. */
-  attachments?: SeedStakeAttachment[];
+  attachments?: Array<SeedStakeAttachment>;
   /** Target state for Continue when seeded in STOPPED or ESCALATED. */
   resumeState?: string | null;
 }
@@ -136,7 +137,7 @@ export interface SeedStakeAttachment {
   attachedAt: Date;
   grade?: Grade;
   violationCount?: number;
-  citedLines?: CitedLine[];
+  citedLines?: Array<CitedLine>;
   reason?: string;
 }
 
@@ -284,8 +285,8 @@ export class Seed {
   }
 
   /** The comments of the run's ticket as the run stores them: the operator's answers and feedback are in here. */
-  async ticketComments(id: string): Promise<{ author: string; body: string; from_factory: boolean }[]> {
-    return ((await this.db.getRun(id))!.ticket.comments ?? []) as { author: string; body: string; from_factory: boolean }[];
+  async ticketComments(id: string): Promise<Array<{ author: string; body: string; from_factory: boolean }>> {
+    return ((await this.db.getRun(id))!.ticket.comments ?? []) as Array<{ author: string; body: string; from_factory: boolean }>;
   }
 
   /** What the planner does when it writes a new plan: the run's plan is replaced. */
@@ -294,7 +295,7 @@ export class Seed {
   }
 
   /** The bodies of the comments the factory posted on the issue, in order (the E2E server's GitHub keeps them). */
-  async issueComments(issue: number): Promise<string[]> {
+  async issueComments(issue: number): Promise<Array<string>> {
     const rows = await this.db.q<{ value: { body: string } }>("SELECT value FROM effects WHERE run_id = $1 AND kind = 'e2e-issue-comment' ORDER BY at, key", `issue#${issue}`);
     return rows.map((r) => r.value.body);
   }
@@ -311,22 +312,22 @@ export class Seed {
   }
 
   /** The Code host connections the factory holds. */
-  connections(): Promise<CodeHostConnection[]> {
+  connections(): Promise<Array<CodeHostConnection>> {
     return this.db.codeHostConnections();
   }
 
   /** The status of every step try, oldest first. */
-  async stepStatuses(): Promise<string[]> {
+  async stepStatuses(): Promise<Array<string>> {
     return (await this.db.q<{ status: string }>("SELECT status FROM steps ORDER BY created_at, id")).map((r) => r.status);
   }
 
   /** The repositories registered, oldest first. */
-  registrations(): Promise<Registration[]> {
+  registrations(): Promise<Array<Registration>> {
     return this.db.registrations();
   }
 
   /** The connect flows in progress: a draft the factory keeps while the owner is on GitHub. */
-  drafts(): Promise<ConnectionDraft[]> {
+  drafts(): Promise<Array<ConnectionDraft>> {
     return this.db.q<ConnectionDraft>("SELECT id, owner_login, expires_at FROM connection_drafts ORDER BY id");
   }
 
@@ -341,7 +342,7 @@ export class Seed {
   }
 
   /** Every dashboard access request, oldest first. */
-  accessRequests(): Promise<AccessRequestRow[]> {
+  accessRequests(): Promise<Array<AccessRequestRow>> {
     return this.db.accessRequests();
   }
 

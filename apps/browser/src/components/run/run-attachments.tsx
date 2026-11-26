@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 
 import { CitedLines, StakeGradeBadge, StakeKindBadge } from "@/components/stake-badges";
 
-export function RunAttachments({ factory, attachments }: { factory: string; attachments: RunStakeAttachment[] }) {
+export function RunAttachments({ factory, attachments }: { factory: string; attachments: Array<RunStakeAttachment> }) {
   if (attachments.length === 0) return null;
   return (
     <section aria-labelledby="run-stakes-heading" className="border-t px-6 py-5">

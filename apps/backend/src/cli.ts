@@ -13,32 +13,41 @@
 import { readFileSync, realpathSync } from "node:fs";
 import type { Server } from "node:http";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
-import { BoardIntake, BoardNotifier, BoardThreadSync, createBoardClient, isBoardRef, type BoardHandle } from "./adapters/board.js";
-import { automationIntake, type IntakeSource } from "./adapters/automations.js";
-import { GitHub, type GitHubApi } from "./adapters/github.js";
-import { CompositeNotifier, NullNotifier, SlackNotifier, type Notifier } from "./adapters/notify.js";
+import { BoardIntake, BoardNotifier, BoardThreadSync, createBoardClient, isBoardRef } from "./adapters/board.js";
+import type { BoardHandle } from "./adapters/board.js";
+import { automationIntake } from "./adapters/automations.js";
+import type { IntakeSource } from "./adapters/automations.js";
+import { GitHub } from "./adapters/github.js";
+import type { GitHubApi } from "./adapters/github.js";
+import { CompositeNotifier, NullNotifier, SlackNotifier } from "./adapters/notify.js";
+import type { Notifier } from "./adapters/notify.js";
 import { NullThreadSync } from "./adapters/thread-sync.js";
 import { Ready, serve as serveApi } from "./api.js";
 import * as config from "./config.js";
-import { NoDefinitionsError, type Config } from "./config.js";
+import { NoDefinitionsError } from "./config.js";
+import type { Config } from "./config.js";
 import type { EngineCtx, SandboxClient, StepCtx } from "./ctx.js";
 import { chatFromDeployment, chatServices } from "./chat.js";
 import type { ChatServices } from "./chat-routes.js";
 import { connectOnDemand, createConnector } from "./connections.js";
-import { dashboardFromDeployment, serveDashboard, type DashboardServices, type DashboardSettings } from "./dashboard.js";
-import { PgDb, type Db } from "./db.js";
-import { errorMessage, pollSecondsFromEnv, watchDefinitions, type DefinitionSource, type FetchedDefinitions } from "./definition-source.js";
+import { dashboardFromDeployment, serveDashboard } from "./dashboard.js";
+import type { DashboardServices, DashboardSettings } from "./dashboard.js";
+import { PgDb } from "./db.js";
+import type { Db } from "./db.js";
+import { errorMessage, pollSecondsFromEnv, watchDefinitions } from "./definition-source.js";
+import type { DefinitionSource, FetchedDefinitions } from "./definition-source.js";
 import { Engine, routeRunActions } from "./engine.js";
-import { gitHubAppFromDir, type GitHubApp, type TokenSource } from "./github-app.js";
+import { gitHubAppFromDir } from "./github-app.js";
+import type { GitHubApp, TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
 import { OpenSandbox, SANDBOX_HOME } from "./opensandbox.js";
 import { createPushBroker } from "./push-broker.js";
 import { Redactor } from "./redact.js";
 import * as records from "./records.js";
 import { createRegistry } from "./registry.js";
-import { createRegistryPoller, type RegistryPoller, type StartingFactory } from "./registry-poller.js";
+import { createRegistryPoller } from "./registry-poller.js";
+import type { RegistryPoller, StartingFactory } from "./registry-poller.js";
 import { execute } from "./steps.js";
 
 export const USAGE = `usage: factory <command>
@@ -49,13 +58,13 @@ export const USAGE = `usage: factory <command>
 export type Command =
   | { cmd: "serve" }
   | { cmd: "run-record"; issue: string }
-  | { cmd: "sandbox-exec"; factory: string | null; command: string[] };
+  | { cmd: "sandbox-exec"; factory: string | null; command: Array<string> };
 
 /** A bad command line: the message goes to stderr with the usage, exit code 2 (argparse's). */
 export class UsageError extends Error {}
 
 /** argparse's grammar for the three verbs. */
-export function parseArgs(argv: readonly string[]): Command {
+export function parseArgs(argv: ReadonlyArray<string>): Command {
   const [cmd, ...rest] = argv;
   if (cmd === undefined) throw new UsageError("a command is required");
   switch (cmd) {
@@ -64,7 +73,7 @@ export function parseArgs(argv: readonly string[]): Command {
       return { cmd };
     case "run-record": {
       let issue: string | undefined;
-      const extra: string[] = [];
+      const extra: Array<string> = [];
       for (let i = 0; i < rest.length; i++) {
         const a = rest[i]!;
         if (a === "--issue") {
@@ -106,7 +115,7 @@ export function shellQuote(word: string): string {
 }
 
 /** shlex.join. */
-export function shellJoin(words: readonly string[]): string {
+export function shellJoin(words: ReadonlyArray<string>): string {
   return words.map(shellQuote).join(" ");
 }
 
@@ -115,33 +124,33 @@ function secretFile(name: string): string {
 }
 
 function readSecret(path: string): string {
-  return readFileSync(path, "utf-8").trim();
+  return readFileSync(path, "utf8").trim();
 }
 
 /** The outside world the commands connect to. Tests replace these with fakes. */
 export interface Services {
   /** Every factory definition (config.loadAll): from the folder in the image, or from `from`, a fetched definitions folder. */
-  configs(from?: readonly FetchedDefinitions[]): Config[];
+  configs(from?: ReadonlyArray<FetchedDefinitions>): Array<Config>;
   db(): Db & { close(): Promise<void> };
   /** The factory's GitHub App (github-app.ts). */
   githubApp(): GitHubApp;
-  github(tokens: TokenSource): GitHubApi;
+  github: (tokens: TokenSource) => GitHubApi;
   sandboxes(): SandboxClient;
   notifier(webhookUrl: string): Notifier;
   board?(): BoardHandle;
   /** The dashboard's settings from the deployment (dashboard.ts), or the names of the missing ones. */
-  dashboard(cfgs: Config[]): DashboardSettings | { missing: string[] };
+  dashboard(cfgs: Array<Config>): DashboardSettings | { missing: Array<string> };
   /**
    * The dashboard's chat (chat.ts): one for every factory, on the first factory's model and chat
    * prompt; or the names of the deployment settings it lacks. A test backend swaps in a fake agent.
    */
-  chat(cfgs: Config[], dashboard: DashboardSettings, db: Db): ChatServices | { missing: string[] };
+  chat(cfgs: Array<Config>, dashboard: DashboardSettings, db: Db): ChatServices | { missing: Array<string> };
   /** Start the health check (port 8080, internal); resolves when it listens. */
   api(db: Db, ready: Ready): Promise<Pick<Server, "close">>;
   /** Start the dashboard on its own listener (port 8081, published); resolves when it listens. */
   dashboardServer(settings: DashboardSettings, services: DashboardServices): Promise<Pick<Server, "close">>;
   /** Override the git remote URL for a repository (tests use a local bare remote). */
-  gitRemote?(repo: string): string;
+  gitRemote?: (repo: string) => string;
 }
 
 export const realServices: Services = {
@@ -179,7 +188,7 @@ export const processIo: Io = {
  * build them. It has no side effects: building the chat itself (svc.chat) also creates its config
  * dir and sets environment variables, so a poll checks only the prompt, which that build renders.
  */
-function deriveStart(svc: Services, cfgs: Config[]): DashboardSettings | { missing: string[] } {
+function deriveStart(svc: Services, cfgs: Array<Config>): DashboardSettings | { missing: Array<string> } {
   const dashboard = svc.dashboard(cfgs);
   // No factory yet (a deployment that starts with nothing registered): no chat to derive.
   if (!("missing" in dashboard) && cfgs.length > 0) chatFromDeployment(cfgs, process.env, dashboard.dataDir);
@@ -194,7 +203,7 @@ function loadOne(svc: Services, from: FetchedDefinitions): Config {
 }
 
 /** Why `cfg` cannot join the factories that `running` holds by name or by chat role: a newcomer never takes either from a running factory. Null when it can. */
-export function clash(running: readonly Config[], cfg: Config): string | null {
+export function clash(running: ReadonlyArray<Config>, cfg: Config): string | null {
   if (running.some((c) => c.name === cfg.name)) return `the factory name ${cfg.name} is already used by a running factory`;
   const chatting = running.find((c) => c.chat);
   if (cfg.chat && chatting) return `chat: true is already set by the running factory ${chatting.name}`;
@@ -206,12 +215,12 @@ export function clash(running: readonly Config[], cfg: Config): string | null {
  * included. With the registry on (`noneIsFine`) the folder may hold no factory: the registered
  * repositories bring them. The dashboard's settings are derived here, so a start that cannot build them throws.
  */
-function startingConfigs(svc: Services, noneIsFine: boolean): { cfgs: Config[]; dashboard: DashboardSettings | { missing: string[] } } {
-  let cfgs: Config[];
+function startingConfigs(svc: Services, noneIsFine: boolean): { cfgs: Array<Config>; dashboard: DashboardSettings | { missing: Array<string> } } {
+  let cfgs: Array<Config>;
   try {
     cfgs = svc.configs();
-  } catch (e) {
-    if (!noneIsFine || !(e instanceof NoDefinitionsError)) throw e;
+  } catch (error) {
+    if (!noneIsFine || !(error instanceof NoDefinitionsError)) throw error;
     cfgs = [];
   }
   return { cfgs, dashboard: deriveStart(svc, cfgs) };
@@ -231,7 +240,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
   const githubToken = connections.tokens;
   const gh = svc.github(githubToken);
   // The folder of a factory repo that holds its factory: the deployment names it (compose defaults it).
-  const registryFolder = process.env.FACTORY_DEFINITIONS_PATH?.trim().replace(/^\/+|\/+$/g, "") ?? "";
+  const registryFolder = process.env.FACTORY_DEFINITIONS_PATH?.trim().replaceAll(/^\/+|\/+$/g, "") ?? "";
   const registryOn = registryFolder !== "";
   try {
     const { cfgs, dashboard } = startingConfigs(svc, registryOn);
@@ -239,8 +248,8 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     if (registryOn) {
       try {
         pollSeconds = pollSecondsFromEnv(process.env);
-      } catch (e) {
-        log.error(`cannot start: ${errorMessage(e)}. Refusing to start.`);
+      } catch (error) {
+        log.error(`cannot start: ${errorMessage(error)}. Refusing to start.`);
         return 2;
       }
     }
@@ -256,7 +265,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     );
     const boardHandle = boardEnabled ? (svc.board ? svc.board() : createBoardClient()) : null;
 
-    const notifiers: Notifier[] = [];
+    const notifiers: Array<Notifier> = [];
     if (hook) notifiers.push(svc.notifier(hook));
     if (boardHandle && (boardNotifyChannel || boardEscalationChannel)) {
       notifiers.push(
@@ -275,7 +284,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     // the token of the connection that holds it (`github`, `tokens`).
     const engineFor = (cfg: Config, github: GitHubApi = gh, tokens: TokenSource = githubToken): Engine<StepCtx> => {
       const boardTriggers = cfg.githubTriggers().filter((t) => t.event === "issue_assigned");
-      const extra: IntakeSource[] =
+      const extra: Array<IntakeSource> =
         boardHandle && boardIntakeChannel
           ? [{ matches: isBoardRef, adapter: new BoardIntake({ board: boardHandle, repo: cfg.targetRepo, channel: boardIntakeChannel, triggers: boardTriggers.map((t) => [t.name, t.labels]) }) }]
           : [];
@@ -304,7 +313,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       return `factory ${cfg.name} ${cfg.version} for ${cfg.targetRepo} (automations: ${automations.join(", ")})`;
     };
     // The factories that run, which grows when the registry starts one. The dashboard and its operator actions read these live.
-    const live: Config[] = [...cfgs];
+    const live: Array<Config> = [...cfgs];
     const engines = cfgs.map((cfg) => {
       const engine = engineFor(cfg);
       log.info(describe(cfg));
@@ -324,7 +333,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       p.then(() => loops.delete(p), () => loops.delete(p));
     };
     /** One watch per registered repository; a new commit of any of them restarts the factory. */
-    const watches: Promise<boolean>[] = [];
+    const watches: Array<Promise<boolean>> = [];
     const watch = (source: DefinitionSource, sha: string, github: GitHubApi, build: (from: FetchedDefinitions) => void) =>
       watches.push(
         watchDefinitions(github, source, sha, build, running).then((ready) => {
@@ -351,8 +360,8 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
               try {
                 deriveStart(svc, [...live, cfg]);
                 return null;
-              } catch (e) {
-                return errorMessage(e);
+              } catch (error) {
+                return errorMessage(error);
               }
             },
             async start({ cfg, source, sha, gh: repoGh, tokens }: StartingFactory) {
@@ -401,11 +410,14 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       }
       for (const engine of engines) await engine.recover();
       ready.set();
-      for (const engine of [...engines]) track(engine.loop(running));
+      for (const engine of engines) track(engine.loop(running));
       if (poller) track(poller.run(running));
       try {
-        await new Promise<void>((resolve) => (running.aborted ? resolve() : running.addEventListener("abort", () => resolve(), { once: true })));
-        while (loops.size > 0) await Promise.all([...loops]);
+        await new Promise<void>((resolve) => {
+          if (running.aborted) resolve();
+          else running.addEventListener("abort", () => resolve(), { once: true });
+        });
+        while (loops.size > 0) await Promise.all(loops);
       } finally {
         stop.abort();
       }
@@ -421,7 +433,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
 }
 
 /** The factory named `name`; null means the first one. */
-function pick(cfgs: Config[], name: string | null): Config {
+function pick(cfgs: Array<Config>, name: string | null): Config {
   const cfg = name === null ? cfgs[0] : cfgs.find((c) => c.name === name);
   if (!cfg) throw new UsageError(`no factory named ${name} (factories: ${cfgs.map((c) => c.name).join(", ")})`);
   return cfg;
@@ -444,7 +456,7 @@ export async function cmdRunRecord(svc: Services, issue: string, io: Io = proces
 }
 
 /** Run CMD in a fresh sandbox with the factory's agent image, user and egress policy (default: the first factory). */
-export async function cmdSandboxExec(svc: Services, factory: string | null, command: readonly string[], io: Io = processIo): Promise<number> {
+export async function cmdSandboxExec(svc: Services, factory: string | null, command: ReadonlyArray<string>, io: Io = processIo): Promise<number> {
   const cfg = pick(svc.configs(), factory);
   const spec = cfg.runner(cfg.defaultRunner); // the same sandbox spec agent steps get
   const [uid, gid] = cfg.sandboxUser;
@@ -476,13 +488,13 @@ export async function cmdSandboxExec(svc: Services, factory: string | null, comm
   return r.exitCode;
 }
 
-export async function main(argv: readonly string[], svc: Services = realServices, io: Io = processIo): Promise<number> {
+export async function main(argv: ReadonlyArray<string>, svc: Services = realServices, io: Io = processIo): Promise<number> {
   let parsed: Command;
   try {
     parsed = parseArgs(argv);
-  } catch (e) {
-    if (!(e instanceof UsageError)) throw e;
-    io.err(`${USAGE}\nfactory: error: ${e.message}\n`);
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    io.err(`${USAGE}\nfactory: error: ${error.message}\n`);
     return 2;
   }
   switch (parsed.cmd) {
@@ -493,9 +505,9 @@ export async function main(argv: readonly string[], svc: Services = realServices
     case "sandbox-exec":
       try {
         return await cmdSandboxExec(svc, parsed.factory, parsed.command, io);
-      } catch (e) {
-        if (!(e instanceof UsageError)) throw e;
-        io.err(`factory: error: ${e.message}\n`);
+      } catch (error) {
+        if (!(error instanceof UsageError)) throw error;
+        io.err(`factory: error: ${error.message}\n`);
         return 2;
       }
   }
@@ -505,19 +517,20 @@ function isMain(): boolean {
   const entry = process.argv[1];
   if (!entry) return false;
   try {
-    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+    return realpathSync(entry) === realpathSync(import.meta.filename);
   } catch {
     return false;
   }
 }
 
 if (isMain()) {
-  main(process.argv.slice(2)).then(
+  try {
     // Steps still running would keep the process alive, so a restart exits now; they run again after it.
-    (code) => (code === RESTART_EXIT_CODE ? process.exit(code) : void (process.exitCode = code)),
-    (e) => {
-      getLogger("factory").exception("factory failed", e);
-      process.exitCode = 1;
-    },
-  );
+    const code = await main(process.argv.slice(2));
+    if (code === RESTART_EXIT_CODE) process.exit(code);
+    process.exitCode = code;
+  } catch (error: unknown) {
+    getLogger("factory").exception("factory failed", error);
+    process.exitCode = 1;
+  }
 }

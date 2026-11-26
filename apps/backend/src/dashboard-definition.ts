@@ -7,7 +7,7 @@ import type { Config, GitHubFolder } from "./config.js";
 
 export const DEFINITION_FILE_LIMIT_BYTES = 1024 * 1024;
 
-const KINDS: readonly DefinitionKind[] = ["workers", "stages", "automations", "runners", "skills", "policies", "stakes"];
+const KINDS: ReadonlyArray<DefinitionKind> = ["workers", "stages", "automations", "runners", "skills", "policies", "stakes"];
 
 export type DefinitionSource = Pick<Config, "files" | "definitionDir" | "version" | "githubFolder">;
 
@@ -18,7 +18,7 @@ function kindOf(path: string): DefinitionKind | null {
 }
 
 export function definitionList(definition: DefinitionSource, githubWebUrl: string): DefinitionList {
-  const files = definition.files.flatMap((path): DefinitionFile[] => {
+  const files = definition.files.flatMap((path): Array<DefinitionFile> => {
     const kind = kindOf(path);
     return kind ? [{ path, kind }] : [];
   });
@@ -49,7 +49,7 @@ export function snapshotDefinition(definition: Pick<Config, "files" | "definitio
     const { size } = statSync(real);
     if (!real.startsWith(root + sep)) snapshot.set(path, { status: 404, error: "no such file" });
     else if (size > limit) snapshot.set(path, { status: 413, error: `${path} is ${(size / 1024).toFixed(0)} KB, too large to show here.` });
-    else snapshot.set(path, { file: { path, content: redact(readFileSync(real, "utf-8")) } });
+    else snapshot.set(path, { file: { path, content: redact(readFileSync(real, "utf8")) } });
   }
   return snapshot;
 }

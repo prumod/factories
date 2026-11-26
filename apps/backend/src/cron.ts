@@ -22,7 +22,7 @@ interface ParsedField {
   star: boolean;
 }
 
-type Parsed = { problems: string[] } | { fields: ParsedField[] };
+type Parsed = { problems: Array<string> } | { fields: Array<ParsedField> };
 
 function parseFieldItem(
   item: string,
@@ -54,7 +54,7 @@ function parseFieldItem(
 function parse(expr: string): Parsed {
   const fields = expr.trim().split(/\s+/);
   if (fields.length !== FIELDS.length) return { problems: [`must have 5 fields, found ${fields.length}`] };
-  const problems: string[] = [];
+  const problems: Array<string> = [];
   const parsed = fields.map((field, index): ParsedField => {
     const spec = FIELDS[index]!;
     const values = new Set<number>();
@@ -71,7 +71,7 @@ function parse(expr: string): Parsed {
 }
 
 /** The problems of a 5-field cron expression: each field's syntax and range. Empty when it is valid. */
-export function cronProblems(expr: string): string[] {
+export function cronProblems(expr: string): Array<string> {
   const parsed = parse(expr);
   return "problems" in parsed ? parsed.problems : [];
 }
@@ -121,13 +121,13 @@ function repeatsEarlier(t: number, timezone: string): boolean {
  * that time, so no minute matches it (`30 1 * * *` in Europe/Lisbon has no firing on the day the clocks jump from 01:00 to 02:00).
  * Throws when `expr` is not valid or `timezone` is unknown.
  */
-export function firingsInGrace(expr: string, timezone: string, now: Date, graceS: number): Date[] {
+export function firingsInGrace(expr: string, timezone: string, now: Date, graceS: number): Array<Date> {
   const parsed = parse(expr);
   if ("problems" in parsed) throw new Error(`invalid cron '${expr}': ${parsed.problems.join("; ")}`);
   const [minute, hour, dayOfMonth, month, dayOfWeek] = parsed.fields as [ParsedField, ParsedField, ParsedField, ParsedField, ParsedField];
   const fixedHour = expr.trim().split(/\s+/)[1] !== "*";
   const newest = Math.floor(now.getTime() / MINUTE_MS) * MINUTE_MS;
-  const due: Date[] = [];
+  const due: Array<Date> = [];
   for (let t = newest; t > now.getTime() - graceS * 1000; t -= MINUTE_MS) {
     const [mi, h, d, mo, w] = wallClock(new Date(t), timezone);
     const days = dayOfMonth.star || dayOfWeek.star ? dayOfMonth.values.has(d) && dayOfWeek.values.has(w) : dayOfMonth.values.has(d) || dayOfWeek.values.has(w);
@@ -141,5 +141,5 @@ export function firingsInGrace(expr: string, timezone: string, now: Date, graceS
 /** The newest firing in the grace window (see firingsInGrace), or null when none does. */
 export function latestFiring(expr: string, timezone: string, now: Date, graceS: number): Date | null {
   const due = firingsInGrace(expr, timezone, now, graceS);
-  return due.length > 0 ? due[due.length - 1]! : null;
+  return due.length > 0 ? due.at(-1)! : null;
 }

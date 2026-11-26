@@ -4,19 +4,19 @@ export declare const CHAT_AGENT: "factory";
 
 export declare const READ_TOOL_SERVER: "factory";
 export type ReadToolName = "list_runs" | "get_run" | "why_escalated";
-export declare const READ_TOOL_NAMES: readonly ReadToolName[];
+export declare const READ_TOOL_NAMES: ReadonlyArray<ReadToolName>;
 export declare const READ_TOOL_PREFIX: "mcp__factory__";
 
 /** An operator action on a run: POST /api/dashboard/runs/:id/<action>. */
 export type RunAction = "answer" | "approve" | "request-changes" | "retry";
 /** The states each action accepts a run in. */
-export declare const ACTION_STATES: { readonly [A in RunAction]: readonly string[] };
+export declare const ACTION_STATES: { readonly [A in RunAction]: ReadonlyArray<string> };
 export declare const RUN_THREAD_FACTORY_HEADER: "X-Run-Thread-Factory";
 /** The prefix of a blueprint gate's wait state: `gate:` and the gate's dot-path Stage ID. */
 export declare const GATE_WAIT_PREFIX: "gate:";
 /** The states in which a run waits at a gate: the fixed waits, and a blueprint gate's `gate:<stage>` wait. */
 export type RunThreadGateState = "NEEDS_INFO" | "AWAIT_PLAN_APPROVAL" | `gate:${string}`;
-export declare const RUN_THREAD_GATES: readonly string[];
+export declare const RUN_THREAD_GATES: ReadonlyArray<string>;
 export declare function isRunThreadGate(state: string): state is RunThreadGateState;
 export type ActionToolName = "answer_run" | "approve_run" | "request_changes_run" | "retry_run";
 
@@ -24,7 +24,7 @@ export type ActionToolName = "answer_run" | "approve_run" | "request_changes_run
 export interface ActionToolParameters {
   type: "object";
   properties: { [name: string]: { type: "string" } };
-  required: string[];
+  required: Array<string>;
 }
 
 export declare const ACTION_TOOLS: {

@@ -15,7 +15,8 @@ import { parse as parseYaml } from "yaml";
 import type { Run } from "./db.js";
 import { codepointCompare, defaultDefinitionsDir, findCoreDir, globStar, isDir, isFile, repoRoot } from "./paths.js";
 import { render } from "./template.js";
-import { loadStakes, type Stake } from "./stakes.js";
+import { loadStakes } from "./stakes.js";
+import type { Stake } from "./stakes.js";
 import { coreHandlers } from "./core-templates.js";
 import type { EventData, RunEvent } from "./templates.js";
 
@@ -62,7 +63,7 @@ export function splitFrontMatter(text: string): [Dict | null, string] {
   return [loadYaml(m[1]!) as Dict | null, m[2]!];
 }
 
-function walk(dir: string, out: string[]): void {
+function walk(dir: string, out: Array<string>): void {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
     if (e.isDirectory()) walk(p, out);
@@ -71,14 +72,14 @@ function walk(dir: string, out: string[]): void {
 }
 
 /** The definition's files, as the version hashes them: factory.yaml and everything under the definition's directories. Paths are relative, with `/`, in code point order. */
-export function definitionFiles(definitionDir: string): string[] {
-  const out: string[] = [];
+export function definitionFiles(definitionDir: string): Array<string> {
+  const out: Array<string> = [];
   for (const top of DEFINITION_FILES) {
     const path = join(definitionDir, top);
     if (!existsSync(path)) continue;
     if (isFile(path)) out.push(top);
     else {
-      const files: string[] = [];
+      const files: Array<string> = [];
       walk(path, files);
       out.push(...files.map((f) => relative(definitionDir, f).split(sep).join("/")).sort(codepointCompare));
     }
@@ -89,11 +90,11 @@ export function definitionFiles(definitionDir: string): string[] {
 /** Content hash of the definition and the core code: the factory_version of a run. */
 function computeVersion(definitionDir: string, coreDir: string): string {
   const h = createHash("sha256");
-  const parts: [string, string][] = [...DEFINITION_FILES.map((t): [string, string] => [definitionDir, t]), ...CORE_FILES.map((t): [string, string] => [coreDir, t]), [repoRoot(coreDir), LOCK_FILE]];
+  const parts: Array<[string, string]> = [...DEFINITION_FILES.map((t): [string, string] => [definitionDir, t]), ...CORE_FILES.map((t): [string, string] => [coreDir, t]), [repoRoot(coreDir), LOCK_FILE]];
   for (const [root, top] of parts) {
     const path = join(root, top);
     if (!existsSync(path)) continue;
-    let files: string[];
+    let files: Array<string>;
     if (isFile(path)) files = [path];
     else {
       files = [];
@@ -132,8 +133,8 @@ export interface Worker {
   runner: string;
   prompt: string;
   skillsDir: string;
-  skills: SkillInfo[];
-  referencedSkills: string[];
+  skills: Array<SkillInfo>;
+  referencedSkills: Array<string>;
   inherits: { provider: boolean; model: boolean; effort: boolean; runner: boolean };
 }
 
@@ -152,15 +153,15 @@ export interface FlatStage {
   worker?: string;
   runner?: string;
   prompt?: string;
-  skills: string[];
+  skills: Array<string>;
   goalRounds: boolean;
-  routes: BlueprintRoute[];
+  routes: Array<BlueprintRoute>;
 }
 
 export interface Blueprint {
   entry: string;
   stages: Map<string, FlatStage>;
-  order: string[];
+  order: Array<string>;
 }
 
 export interface StagePrompt {
@@ -168,7 +169,7 @@ export interface StagePrompt {
   body: string;
   worker?: string;
   runner?: string;
-  skills: string[];
+  skills: Array<string>;
 }
 
 export type GitHubEvent = "issue_assigned" | "issue_labeled" | "issue_comment" | "pr_comment";
@@ -178,9 +179,9 @@ export interface GitHubTrigger {
   /** The automation's name. */
   name: string;
   event: GitHubEvent;
-  assignees: string[];
-  labels: string[];
-  authors: string[];
+  assignees: Array<string>;
+  labels: Array<string>;
+  authors: Array<string>;
 }
 
 /** One schedule trigger of an automation: a five-field cron in an IANA timezone (UTC unless the trigger names one). */
@@ -192,7 +193,7 @@ export interface ScheduleTrigger {
 }
 
 export interface Automation {
-  triggers: Dict[];
+  triggers: Array<Dict>;
   instruction: string;
   entryStage?: string;
 }
@@ -201,8 +202,8 @@ export interface SandboxSpec {
   image: string;
   cpu: string;
   memory: string;
-  setup: string[];
-  egress: string[];
+  setup: Array<string>;
+  egress: Array<string>;
 }
 
 export interface CodeReviewConfig {
@@ -221,7 +222,7 @@ export interface CodeReviewConfig {
 function toInt(v: unknown): number {
   if (typeof v === "boolean") return v ? 1 : 0;
   if (typeof v === "number" && Number.isFinite(v)) return Math.trunc(v);
-  if (typeof v === "string" && /^\s*[+-]?\d+\s*$/.test(v)) return parseInt(v, 10);
+  if (typeof v === "string" && /^\s*[+-]?\d+\s*$/.test(v)) return Number.parseInt(v, 10);
   throw new Error(`invalid integer: ${String(v)}`);
 }
 
@@ -239,14 +240,14 @@ function req(raw: Dict, key: string): any {
 
 /** Stake scheduler settings (`scheduler` in factory.yaml), every one resolved. */
 export interface SchedulerSettings {
-  learning_steps_minutes: number[];
+  learning_steps_minutes: Array<number>;
   graduating_interval_days: number;
   easy_interval_days: number;
   starting_ease_percent: number;
   easy_bonus_percent: number;
   hard_interval_percent: number;
   interval_modifier_percent: number;
-  relearning_steps_minutes: number[];
+  relearning_steps_minutes: Array<number>;
   new_interval_percent: number;
   minimum_interval_days: number;
   stuck_threshold_lapses: number;
@@ -278,7 +279,7 @@ export interface WorkerDefaults {
 }
 
 /** The workerRoles each run-record role stands for (what a step's `role` column holds). */
-const RECORD_ROLE_WORKER_ROLES: Readonly<Record<string, readonly string[]>> = {
+const RECORD_ROLE_WORKER_ROLES: Readonly<Record<string, ReadonlyArray<string>>> = {
   triage: ["FOREMAN", "TRIAGE"],
   planner: ["SPEC"],
   coder: ["IMPLEMENT"],
@@ -302,13 +303,13 @@ export class Config {
   runners = new Map<string, Dict>();
   /** event -> handler (pre-populated with core-owned .tsx templates) */
   handlers = coreHandlers();
-  egressAllow: string[] = [];
+  egressAllow: Array<string> = [];
   /** skills/<name>: every worker has them */
-  skills: SkillInfo[] = [];
+  skills: Array<SkillInfo> = [];
   /** The files of the loaded definition (definitionFiles), relative to its directory. */
-  files: string[] = [];
+  files: Array<string> = [];
   /** Names of the environment variables that may enter a sandbox (policies/agent-permissions.yaml). */
-  sandboxSecrets: string[] = [];
+  sandboxSecrets: Array<string> = [];
   /**
    * The deployment's environment (FACTORY_ENVIRONMENT), e.g. "staging"; null for production. Factories
    * in different environments share the target repo, so each automation label `L` becomes `L@<environment>`
@@ -337,8 +338,8 @@ export class Config {
    * One entry per automation with a github issue_assigned trigger, ordered by automation
    * name: {name, filter, instruction}. An issue is handled by the first one it matches.
    */
-  issueTriggers(): Trigger[] {
-    const out: Trigger[] = [];
+  issueTriggers(): Array<Trigger> {
+    const out: Array<Trigger> = [];
     const names = [...this.automations.keys()].sort(codepointCompare);
     for (const name of names) {
       const a = this.automations.get(name)!;
@@ -359,13 +360,13 @@ export class Config {
    * Every github trigger of every automation that applies to the target repository, ordered by automation name and then
    * by declaration: an issue goes to the first one it matches. `labels` carry the deployment's environment suffix.
    */
-  githubTriggers(): GitHubTrigger[] {
+  githubTriggers(): Array<GitHubTrigger> {
     const env = this.environment;
-    const out: GitHubTrigger[] = [];
+    const out: Array<GitHubTrigger> = [];
     for (const name of [...this.automations.keys()].sort(codepointCompare)) {
       for (const t of this.automations.get(name)!.triggers) {
         if (t.provider !== "github" || !(t.filter?.repos ?? []).includes(this.targetRepo)) continue;
-        const labels: string[] = t.filter.labels ?? [];
+        const labels: Array<string> = t.filter.labels ?? [];
         out.push({
           name,
           event: t.event,
@@ -379,8 +380,8 @@ export class Config {
   }
 
   /** Every schedule trigger of every automation, ordered by automation name and then by declaration. */
-  scheduleTriggers(): ScheduleTrigger[] {
-    const out: ScheduleTrigger[] = [];
+  scheduleTriggers(): Array<ScheduleTrigger> {
+    const out: Array<ScheduleTrigger> = [];
     for (const name of [...this.automations.keys()].sort(codepointCompare)) {
       for (const t of this.automations.get(name)!.triggers) {
         if (t.provider === "schedule") out.push({ name, cron: String(t.cron), timezone: String(t.timezone ?? "UTC") });
@@ -390,7 +391,7 @@ export class Config {
   }
 
   /** The labels the automation's github triggers route by: a PR it opens carries those the ticket has. Empty for a schedule. */
-  routingLabels(automation: string): string[] {
+  routingLabels(automation: string): Array<string> {
     return [...new Set(this.githubTriggers().filter((t) => t.name === automation).flatMap((t) => t.labels))];
   }
 
@@ -402,7 +403,7 @@ export class Config {
   }
 
   /** The dashboard chat model's system prompt for a chat over `factories`: the chat-prompt event, which belongs to no run. */
-  chatPrompt(factories: readonly Config[]): string {
+  chatPrompt(factories: ReadonlyArray<Config>): string {
     const handler = this.handlers.get("chat-prompt");
     if (handler === undefined) throw new Error(`no handler for event "chat-prompt"`);
     return render(() => handler({ factory: this, factories }));
@@ -442,7 +443,7 @@ export class Config {
     return req(this.raw, "base_branch");
   }
 
-  get protectedPaths(): string[] {
+  get protectedPaths(): Array<string> {
     return req(this.raw, "protected_paths");
   }
 
@@ -499,12 +500,12 @@ export class Config {
     return [toInt(u.uid), toInt(u.gid)];
   }
 
-  get planApprovalRisks(): string[] {
+  get planApprovalRisks(): Array<string> {
     const p = this.raw.plan_approval;
     return (truthy(p) ? p : {}).required_for_risk ?? [];
   }
 
-  get notifyEvents(): string[] {
+  get notifyEvents(): Array<string> {
     return req(req(this.raw, "notify"), "events");
   }
 
@@ -599,12 +600,12 @@ export class Config {
 }
 
 function read(path: string): string {
-  return readFileSync(path, "utf-8");
+  return readFileSync(path, "utf8");
 }
 
 /** The skills under `dir` (<name>/SKILL.md), ordered by name. */
-function loadSkills(dir: string): SkillInfo[] {
-  const out: SkillInfo[] = [];
+function loadSkills(dir: string): Array<SkillInfo> {
+  const out: Array<SkillInfo> = [];
   for (const name of dirNames(dir).sort(codepointCompare)) {
     const file = join(dir, name, "SKILL.md");
     if (!existsSync(file)) continue;
@@ -614,7 +615,7 @@ function loadSkills(dir: string): SkillInfo[] {
   return out;
 }
 
-function dirNames(base: string): string[] {
+function dirNames(base: string): Array<string> {
   return isDir(base) ? readdirSync(base) : [];
 }
 
@@ -624,13 +625,13 @@ export class NoDefinitionsError extends Error {
 }
 
 /** The definition directories under `dir`: `dir` itself when it holds factory.yaml, else its subdirectories that do, by name. */
-export function definitionDirs(dir: string = DEFINITIONS_DIR): string[] {
+export function definitionDirs(dir: string = DEFINITIONS_DIR): Array<string> {
   if (isFile(join(dir, "factory.yaml"))) return [dir];
   return globStar(dir, dirNames(dir), (n) => isFile(join(dir, n, "factory.yaml")));
 }
 
 /** Load every definition under `dir` (default FACTORY_DEFINITIONS_DIR). Factory names must be unique. */
-export function loadAll(dir: string = DEFINITIONS_DIR, coreDir: string = HOME): Config[] {
+export function loadAll(dir: string = DEFINITIONS_DIR, coreDir: string = HOME): Array<Config> {
   return loadFolders([{ dir, githubFolder: null }], coreDir);
 }
 
@@ -642,7 +643,7 @@ function factoryFolder(dir: string, d: string, githubFolder: GitHubFolder | null
 }
 
 /** Load every definition under each folder, each folder fetched from its `githubFolder` (null: not fetched). Factory names must be unique across all of them. */
-export function loadFolders(folders: ReadonlyArray<{ dir: string; githubFolder: GitHubFolder | null }>, coreDir: string = HOME): Config[] {
+export function loadFolders(folders: ReadonlyArray<{ dir: string; githubFolder: GitHubFolder | null }>, coreDir: string = HOME): Array<Config> {
   const cfgs = folders.flatMap(({ dir, githubFolder }) => {
     const dirs = definitionDirs(dir);
     if (dirs.length === 0) throw new NoDefinitionsError(`no factory definition (factory.yaml in it, or in a subdirectory) in ${dir}`);
@@ -660,9 +661,9 @@ export function loadFolders(folders: ReadonlyArray<{ dir: string; githubFolder: 
 function flattenBlueprint(rawBlueprint: Dict | undefined): Blueprint | null {
   if (!rawBlueprint || !Array.isArray(rawBlueprint.stages)) return null;
   const stages = new Map<string, FlatStage>();
-  const order: string[] = [];
+  const order: Array<string> = [];
 
-  function walkStages(list: Dict[], parentId: string | null): void {
+  function walkStages(list: Array<Dict>, parentId: string | null): void {
     for (const s of list) {
       const id = parentId ? `${parentId}.${s.id}` : String(s.id);
       if (Array.isArray(s.stages) && s.stages.length > 0) {
@@ -721,7 +722,7 @@ export function load(root: string, coreDir: string = HOME, githubFolder: GitHubF
       model: front.model || defaults.model,
       effort: front.effort || defaults.effort,
       runner: front.runner || defaults.runner,
-      prompt: body.replace(HTML_COMMENT, "").trim(),
+      prompt: body.replaceAll(HTML_COMMENT, "").trim(),
       skillsDir,
       skills: loadSkills(skillsDir),
       referencedSkills: Array.isArray(front.skills) ? front.skills.map(String) : [],
@@ -735,7 +736,7 @@ export function load(root: string, coreDir: string = HOME, githubFolder: GitHubF
     const [front, body] = splitFrontMatter(read(path));
     cfg.stages.set(id, {
       id,
-      body: body.replace(HTML_COMMENT, "").trim(),
+      body: body.replaceAll(HTML_COMMENT, "").trim(),
       worker: front?.worker,
       runner: front?.runner,
       skills: Array.isArray(front?.skills) ? front.skills.map(String) : [],
@@ -751,7 +752,7 @@ export function load(root: string, coreDir: string = HOME, githubFolder: GitHubF
     if (front === null) throw new Error(`${path}: no front matter`);
     cfg.automations.set(basename(dirname(path)), {
       triggers: front.triggers,
-      instruction: body.replace(HTML_COMMENT, "").trim(),
+      instruction: body.replaceAll(HTML_COMMENT, "").trim(),
       ...(front.entryStage ? { entryStage: String(front.entryStage) } : {}),
     });
   }

@@ -4,24 +4,24 @@
  */
 
 /** What a template can put in a child slot. `false`, `true`, `null` and `undefined` render nothing. */
-export type Node = string | number | boolean | null | undefined | Node[];
+export type Node = string | number | boolean | null | undefined | Array<Node>;
 
 type Props = Record<string, unknown>;
-type Component = (props: Props & { children: Node[] }) => string;
+type Component = (props: Props & { children: Array<Node> }) => string;
 
 /** The pieces a child list prints: arrays are flattened, empty values are dropped. */
-function parts(children: Node[]): string[] {
-  return children.flat(Infinity as 1).flatMap((c) => (c == null || typeof c === "boolean" || c === "" ? [] : [String(c)]));
+function parts(children: Array<Node>): Array<string> {
+  return children.flat(Infinity as 1).flatMap((c) => (c === null || c === undefined || typeof c === "boolean" || c === "" ? [] : [String(c)]));
 }
 
-export function Fragment(props: { children?: Node[] }): string {
+export function Fragment(props: { children?: Array<Node> }): string {
   return parts(props.children ?? []).join("\n\n");
 }
 
 /** The JSX factory the compiler calls (through jsx-runtime.ts) for every element. */
 export function jsx(type: string | Component, props: Props): string {
   const { children: raw, ...rest } = props;
-  const children: Node[] = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw as Node];
+  const children: Array<Node> = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw as Node];
   if (typeof type === "function") return type({ ...rest, children });
   props = rest;
   const items = parts(children);

@@ -10,7 +10,8 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, 
 import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { GitHubError, type GitHubApi } from "./adapters/github.js";
+import { GitHubError } from "./adapters/github.js";
+import type { GitHubApi } from "./adapters/github.js";
 import type { GitHubFolder } from "./config.js";
 import { getLogger } from "./log.js";
 import { main as validate } from "./validate.js";
@@ -78,7 +79,7 @@ export function definitionFolder(source: DefinitionSource, sha: string): string 
 /** The newest fetched folder the factory accepted for this source, or null (first boot, or another source was fetched). */
 export function currentFetched(source: DefinitionSource): FetchedDefinitions | null {
   try {
-    const rec = JSON.parse(readFileSync(pointer(source), "utf-8")) as Record<string, unknown>;
+    const rec = JSON.parse(readFileSync(pointer(source), "utf8")) as Record<string, unknown>;
     const identity: Record<string, unknown> = sourceIdentity(source);
     if (Object.keys(identity).some((k) => rec[k] !== identity[k]) || !isSha(rec.sha)) return null;
     const dir = definitionFolder(source, rec.sha);
@@ -103,11 +104,11 @@ export async function branchCommit(gh: GitHubApi, source: DefinitionSource): Pro
   let sha: string;
   try {
     sha = (await gh.json("GET", `/repos/${repo}/git/ref/heads/${branch}`))?.object?.sha;
-  } catch (e) {
-    if (e instanceof GitHubError && e.status === 404) {
+  } catch (error) {
+    if (error instanceof GitHubError && error.status === 404) {
       throw new DefinitionsError(`definitions repo ${repo}: branch ${branch} not found, or the GitHub App is not installed on ${repo} (install it with Contents: read access)`);
     }
-    throw e;
+    throw error;
   }
   if (!isSha(sha)) throw new DefinitionsError(`definitions repo ${repo}: GitHub returned no commit for branch ${branch}`);
   return sha;
@@ -152,9 +153,9 @@ export async function downloadCommit(gh: GitHubApi, source: DefinitionSource, sh
     writeFileSync(join(partial, ".fetched"), sha);
     rmSync(dir, { recursive: true, force: true });
     renameSync(partial, dir);
-  } catch (e) {
+  } catch (error) {
     rmSync(partial, { recursive: true, force: true });
-    throw e;
+    throw error;
   }
   return { dir, repo, path: source.path, sha };
 }
@@ -175,7 +176,7 @@ export async function withScratchCommit<T>(gh: GitHubApi, source: DefinitionSour
 
 /** The definitions validator, in this process: null when `dir` is valid, else its output. */
 export function validationProblems(dir: string): string | null {
-  const lines: string[] = [];
+  const lines: Array<string> = [];
   const code = validate([dir], { out: (l) => void lines.push(l), err: (l) => void lines.push(l) });
   return code === 0 ? null : lines.join("\n");
 }
@@ -207,23 +208,23 @@ export async function watchDefinitions(gh: GitHubApi, source: DefinitionSource, 
       recordCurrent(source, fetched.sha);
       try {
         pruneFetched(source, [fetched.sha, runningSha]);
-      } catch (e) {
-        log.warning(`could not prune old definitions folders: ${errorMessage(e)}`);
+      } catch (error) {
+        log.warning(`could not prune old definitions folders: ${errorMessage(error)}`);
       }
       return true;
-    } catch (e) {
-      log.warning(`definitions poll of ${source.repo}@${source.branch} failed, still running commit ${runningSha}; retrying on the next poll: ${errorMessage(e)}`);
+    } catch (error) {
+      log.warning(`definitions poll of ${source.repo}@${source.branch} failed, still running commit ${runningSha}; retrying on the next poll: ${errorMessage(error)}`);
     }
   }
 }
 
 /** Remove this source's fetched folders, finished or partial, except its commits in `keep` and its record. */
-function pruneFetched(source: DefinitionSource, keep: readonly [string, ...string[]]): void {
-  const kept = keep.map((sha) => definitionFolder(source, sha));
+function pruneFetched(source: DefinitionSource, keep: readonly [string, ...Array<string>]): void {
+  const kept = new Set(keep.map((sha) => definitionFolder(source, sha)));
   const own = join(root(source), sourceKey(source));
   for (const name of readdirSync(own)) {
     const path = join(own, name);
-    if (name !== "current.json" && !kept.includes(path)) rmSync(path, { recursive: true, force: true });
+    if (name !== "current.json" && !kept.has(path)) rmSync(path, { recursive: true, force: true });
   }
 }
 
@@ -234,7 +235,7 @@ function whyRejected(from: FetchedDefinitions, build: (from: FetchedDefinitions)
     if (problems !== null) return problems;
     build(from);
     return null;
-  } catch (e) {
-    return errorMessage(e);
+  } catch (error) {
+    return errorMessage(error);
   }
 }

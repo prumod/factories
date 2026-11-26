@@ -34,7 +34,7 @@ function WorkerCard({ factory, worker, foreman }: { factory: string; worker: Wor
 
 function Workers() {
   const { factory } = Route.useParams();
-  const { data } = useQuery({ queryKey: ["workers", factory], queryFn: () => api.workers(factory), refetchInterval: 3_000 });
+  const { data } = useQuery({ queryKey: ["workers", factory], queryFn: () => api.workers(factory), refetchInterval: 3000 });
   return (
     <>
       <PageHeader factory={factory} title="Workers" />

@@ -7,12 +7,15 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { Ajv2020, type ErrorObject, type ValidateFunction } from "ajv/dist/2020.js";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import type { ErrorObject, ValidateFunction } from "ajv/dist/2020.js";
 
 import * as agy from "./agy.js";
 import * as claude from "./claude.js";
-import { assignmentFor, RECORD_ROLE, type StageAssignment } from "./blueprint.js";
-import { DATA_DIR, type SandboxSpec, type Worker } from "./config.js";
+import { assignmentFor, RECORD_ROLE } from "./blueprint.js";
+import type { StageAssignment } from "./blueprint.js";
+import { DATA_DIR } from "./config.js";
+import type { SandboxSpec, Worker } from "./config.js";
 import type { Clock, CommandResult, ProviderCredentials, StepCtx } from "./ctx.js";
 import type { Run, Step } from "./db.js";
 import type { Workspace } from "./gitops.js";
@@ -39,7 +42,7 @@ export const HOST_CREDENTIALS: ProviderCredentials = {
   agyAuthFile: () => agy.resolveAuthFile(),
 };
 
-const REAL_CLOCK: Clock = { now: () => Date.now(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
+const REAL_CLOCK: Clock = { now: () => Date.now(), sleep: (ms) => new Promise((r) => { setTimeout(r, ms); }) };
 
 /** The step's clock: the context's, or real time. */
 export function clock(ctx: StepCtx): Clock {
@@ -59,9 +62,9 @@ export function tail(s: string, n: number): string {
 }
 
 /** <dataDir>/runs/<run>/<parts...>; creates the directory (the parent when the last part names a file). */
-export function runDir(ctx: StepCtx, runId: string, ...parts: string[]): string {
+export function runDir(ctx: StepCtx, runId: string, ...parts: Array<string>): string {
   const p = join(ctx.dataDir ?? DATA_DIR, "runs", runId, ...parts);
-  const last = parts[parts.length - 1];
+  const last = parts.at(-1);
   mkdirSync(last !== undefined && last.includes(".") ? dirname(p) : p, { recursive: true });
   return p;
 }
@@ -96,7 +99,7 @@ export function buildTar(entries: Map<string, Uint8Array>, dirs: Map<string, str
 
 /** Python's json.dumps(v, indent=2): non-ASCII escaped as \uXXXX. */
 export function jsonIndent(v: unknown): string {
-  return JSON.stringify(v, null, 2).replace(/[\u007f-￿]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+  return JSON.stringify(v, null, 2).replaceAll(/[\u007f-￿]/g, (c) => String.raw`\u` + c.charCodeAt(0).toString(16).padStart(4, "0"));
 }
 
 const ajv = new Ajv2020({ strict: false, validateFormats: false, allErrors: true });
@@ -105,7 +108,7 @@ const validators = new Map<string, ValidateFunction>();
 function validator(path: string): ValidateFunction {
   let v = validators.get(path);
   if (!v) {
-    v = ajv.compile(JSON.parse(readFileSync(path, "utf-8")));
+    v = ajv.compile(JSON.parse(readFileSync(path, "utf8")));
     validators.set(path, v);
   }
   return v;
@@ -181,9 +184,9 @@ export class AgentSandbox {
     try {
       await this.ctx.db.updateStep(this.step.id, { sandbox_id: this.sid });
       await ensureCurrent(this.ctx, this.step);
-    } catch (e) {
+    } catch (error) {
       await this.exit();
-      throw e;
+      throw error;
     }
   }
 
@@ -250,7 +253,7 @@ export class AgentSandbox {
     await this.restoreRepo(sha);
     const path = `/workspace/.factory/evidence/stake-check-${index}.txt`;
     const r = await this.sh(`cd /workspace/repo && (${command}) > ${path} 2>&1`, null, 900);
-    const output = this.ctx.redactor.text(((await this.fetch(path)) ?? Buffer.alloc(0)).toString("utf-8"));
+    const output = this.ctx.redactor.text(((await this.fetch(path)) ?? Buffer.alloc(0)).toString("utf8"));
     await this.sh(`rm -f ${path}`);
     return { exitCode: r.exitCode, output };
   }
@@ -263,7 +266,7 @@ export class AgentSandbox {
   /** Run a verification command in /workspace/repo; its combined output goes to DONE_CHECK_OUTPUT. */
   async doneCheck(command: string): Promise<{ exitCode: number; output: string }> {
     const r = await this.sh(`cd /workspace/repo && (${command}) > ${DONE_CHECK_OUTPUT} 2>&1`, null, 900);
-    const out = this.ctx.redactor.text(((await this.fetch(DONE_CHECK_OUTPUT)) ?? Buffer.alloc(0)).toString("utf-8"));
+    const out = this.ctx.redactor.text(((await this.fetch(DONE_CHECK_OUTPUT)) ?? Buffer.alloc(0)).toString("utf8"));
     return { exitCode: r.exitCode, output: tail(out, 3000) };
   }
 
@@ -327,7 +330,7 @@ export class AgentSandbox {
     (resume ? appendFileSync : writeFileSync)(tpath, transcript);
     if (stderr.toString("latin1").trim()) (resume && existsSync(spath) ? appendFileSync : writeFileSync)(spath, stderr);
     const paths = existsSync(spath) ? [tpath, spath] : [tpath];
-    const text = transcript.toString("utf-8");
+    const text = transcript.toString("utf8");
     const read = readTranscript(provider, text);
     for (const m of read.models) this.models.add(m);
     await this.ctx.db.updateStep(this.step.id, { provider, transcripts: paths, models_used: [...this.models].sort(codepointCompare) });
@@ -336,14 +339,14 @@ export class AgentSandbox {
       const fr = finalResult(read);
       throw new StepFailure(
         `${kind}: no result file (${provider} exit ${r.exitCode}; ${fr?.subtype ?? ""} ${cut(fr?.result ?? "", 200)}; ` +
-          `stderr: ${tail(stderr.toString("utf-8"), 300)})`,
+          `stderr: ${tail(stderr.toString("utf8"), 300)})`,
       );
     }
     let result: unknown;
     try {
-      result = JSON.parse(raw.toString("utf-8"));
-    } catch (e) {
-      throw new StepFailure(`${kind}: result file is not JSON: ${(e as Error).message}`);
+      result = JSON.parse(raw.toString("utf8"));
+    } catch (error) {
+      throw new StepFailure(`${kind}: result file is not JSON: ${(error as Error).message}`);
     }
     const validate = validator(this.ctx.cfg.schemaPath(`${kind}.result.schema.json`));
     if (!validate(result)) {

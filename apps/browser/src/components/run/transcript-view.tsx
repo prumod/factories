@@ -3,8 +3,9 @@ import { parseDiffFromFile } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { CircleX } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { defaultRemarkPlugins, Streamdown, type Components } from "streamdown";
+import { useMemo } from "react";
+import { defaultRemarkPlugins, Streamdown } from "streamdown";
+import type { Components } from "streamdown";
 
 import { Chevron } from "@/components/chevron";
 import { Code } from "@/components/code";
@@ -21,7 +22,7 @@ const MARKDOWN_COMPONENTS: Components = { strong: ({ children }) => <strong clas
 interface MdNode {
   type: string;
   value?: string;
-  children?: MdNode[];
+  children?: Array<MdNode>;
 }
 
 // An agent's message is Markdown, never HTML: raw HTML stays text the operator reads, so no tag of it
@@ -64,7 +65,7 @@ interface Replacement {
   replace_all: boolean;
 }
 
-function replacements(call: ToolCall): Replacement[] {
+function replacements(call: ToolCall): Array<Replacement> {
   const one = (r: Record<string, unknown>): Replacement => ({ old_string: str(r.old_string), new_string: str(r.new_string), replace_all: r.replace_all === true });
   return Array.isArray(call.input.edits) ? call.input.edits.filter(isObject).map(one) : [one(call.input)];
 }
@@ -120,7 +121,7 @@ function SubagentActivity({ call, subagent }: { call: ToolCall; subagent: NonNul
 }
 
 // Read prefixes each line with its number for the model; the file itself has none.
-const withoutLineNumbers = (text: string) => text.replace(/^ *\d+(\t|→)/gm, "");
+const withoutLineNumbers = (text: string) => text.replaceAll(/^ *\d+(\t|→)/gm, "");
 
 function fileContents(call: ToolCall): string {
   if (call.name === "Write") return str(call.input.content);
@@ -192,7 +193,7 @@ function FinishItem({ finish }: { finish: TranscriptFinish }) {
   );
 }
 
-export function TranscriptEvents({ events }: { events: TranscriptEvent[] }) {
+export function TranscriptEvents({ events }: { events: Array<TranscriptEvent> }) {
   return (
     <ol className="space-y-3">
       {events.map((e) => (

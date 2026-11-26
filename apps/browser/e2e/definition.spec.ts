@@ -1,7 +1,8 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, DEFINITION_DIR_FILE, VERSION_FILE } from "./world";
@@ -70,7 +71,7 @@ test("the keyboard opens a file: arrows move through the tree and Enter opens", 
 
 test("the loaded factory version is shown", async ({ page }) => {
   await open(page);
-  const version = readFileSync(VERSION_FILE, "utf-8").trim();
+  const version = readFileSync(VERSION_FILE, "utf8").trim();
   expect(version).toMatch(/^sha256:[0-9a-f]{16}$/);
   await expect(page.getByText("Factory version")).toBeVisible();
   await expect(page.getByText(version, { exact: true })).toBeVisible();
@@ -90,8 +91,8 @@ test("a file over the size limit shows why it is not shown, not its content", as
 });
 
 test("a file shows the content the definition loaded with, even when it changes on disk afterwards", async ({ page }) => {
-  const runner = join(readFileSync(DEFINITION_DIR_FILE, "utf-8"), "runners", "linux-small.yaml");
-  const original = readFileSync(runner, "utf-8");
+  const runner = join(readFileSync(DEFINITION_DIR_FILE, "utf8"), "runners", "linux-small.yaml");
+  const original = readFileSync(runner, "utf8");
   try {
     appendFileSync(runner, "# edited after the factory loaded\n");
     await open(page, "/factories/e2e-factory/definition?file=runners%2Flinux-small.yaml");

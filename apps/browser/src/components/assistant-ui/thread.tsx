@@ -5,11 +5,14 @@
  * a composer docked at the bottom. The viewport follows the stream and stays put once the reader
  * scrolls up.
  */
-import { ActionBarPrimitive, AuiIf, ComposerPrimitive, ErrorPrimitive, MessagePrimitive, ThreadPrimitive, useAui, useAuiState, type AssistantState } from "@assistant-ui/react";
+import { ActionBarPrimitive, AuiIf, ComposerPrimitive, ErrorPrimitive, MessagePrimitive, ThreadPrimitive, useAui, useAuiState } from "@assistant-ui/react";
+import type { AssistantState } from "@assistant-ui/react";
 import { Button } from "@ui-sdk/react/button";
-import { ArrowDown, ArrowUp, Check, Copy, Factory, Inbox, OctagonAlert, Square, Zap, type LucideIcon } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Copy, Factory, Inbox, OctagonAlert, Square, Zap } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import type { RunMilestone } from "@factory/api";
-import { useContext, useMemo, useRef, useSyncExternalStore, type FC, type ReactNode } from "react";
+import { useContext, useMemo, useRef, useSyncExternalStore } from "react";
+import type { FC, ReactNode } from "react";
 
 import { KeptReply } from "@/components/assistant-ui/kept-reply";
 import { MarkdownText } from "@/components/assistant-ui/markdown-text";
@@ -29,12 +32,12 @@ export interface RunThreadView {
   /** What resolves the gate that closed the composer, shown under the notice. */
   gate?: ReactNode;
   /** The run's milestones in the API's order, drawn between the messages. */
-  milestones: readonly RunMilestone[];
-  renderMilestones: (milestones: readonly RunMilestone[]) => ReactNode;
+  milestones: ReadonlyArray<RunMilestone>;
+  renderMilestones: (milestones: ReadonlyArray<RunMilestone>) => ReactNode;
 }
 
 /** `factories`: the names of every factory the chat serves (the welcome names them). `runThread`: this conversation is one run's. */
-export function Thread({ factories, runThread }: { factories: readonly string[]; runThread?: RunThreadView }) {
+export function Thread({ factories, runThread }: { factories: ReadonlyArray<string>; runThread?: RunThreadView }) {
   const messageTimes = useRef(new Map<string, Date>());
   return (
     <ThreadPrimitive.Root className="flex h-full min-h-0 flex-col">
@@ -80,13 +83,13 @@ function AssistantBadge({ className }: { className?: string }) {
   );
 }
 
-const STARTERS: { icon: LucideIcon; title: string; prompt: string }[] = [
+const STARTERS: Array<{ icon: LucideIcon; title: string; prompt: string }> = [
   { icon: Inbox, title: "What needs me?", prompt: "What needs me?" },
   { icon: OctagonAlert, title: "Why did a run escalate?", prompt: "Why did the latest escalated run escalate?" },
   { icon: Zap, title: "What ran lately?", prompt: "Summarize the ten newest runs." },
 ];
 
-function Welcome({ factories }: { factories: readonly string[] }) {
+function Welcome({ factories }: { factories: ReadonlyArray<string> }) {
   const aui = useAui();
   return (
     <div className="my-auto flex flex-col items-center pb-10 text-center">

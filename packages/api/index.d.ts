@@ -31,7 +31,7 @@ export interface AccessRequest {
 
 /** GET /api/dashboard/access-requests: every pending, approved and denied request. */
 export interface AccessRequestList {
-  requests: AccessRequest[];
+  requests: Array<AccessRequest>;
 }
 
 /** GET /api/dashboard/factory: the loaded factory definition's identity. */
@@ -42,8 +42,8 @@ export interface FactorySummary {
 
 /** Every factory the dashboard's process runs, and every repository the owner registered (GET /factories). */
 export interface FactoryList {
-  factories: FactorySummary[];
-  registrations: RegisteredRepository[];
+  factories: Array<FactorySummary>;
+  registrations: Array<RegisteredRepository>;
 }
 
 /**
@@ -70,7 +70,7 @@ export interface RepositoryChoice {
 
 /** Every repository the connected GitHub accounts let the factory see, read from GitHub now (GET /repositories). */
 export interface RepositoryList {
-  repositories: RepositoryChoice[];
+  repositories: Array<RepositoryChoice>;
   /** How many GitHub accounts are connected. With none, the owner connects one first. */
   connections: number;
 }
@@ -126,7 +126,7 @@ export interface RunSummary {
 
 /** GET /api/dashboard/runs: every run, newest first. */
 export interface RunList {
-  runs: RunSummary[];
+  runs: Array<RunSummary>;
 }
 
 /**
@@ -161,11 +161,11 @@ export interface RunDetail extends RunSummary {
   /** Present when the run is STOPPED: when it stopped and why. */
   stop: RunStop | null;
   /** One entry per phase (Stage or core state) the run entered, in the order it first entered them. */
-  phases: TimelinePhase[];
+  phases: Array<TimelinePhase>;
   /** What left the sandbox for GitHub, oldest first: the run branch's pushes and the PR's opening. */
-  workspace: WorkspaceEvent[];
+  workspace: Array<WorkspaceEvent>;
   /** The stakes attached to this run (enforced or unaided), by stake name, with grades once graded. */
-  attachments: RunStakeAttachment[];
+  attachments: Array<RunStakeAttachment>;
 }
 
 /** One curated event of a run, derived from its recorded states and PR whenever its thread is read. */
@@ -191,10 +191,10 @@ export type RunMilestone =
  * the questions the triage Stage asked, the plan waiting for approval, or why the run escalated. All text is redacted.
  */
 export type RunThreadPrompt =
-  | { kind: "needs_info"; questions: string[] }
+  | { kind: "needs_info"; questions: Array<string> }
   | {
       kind: "plan_approval";
-      plan: { summary: string; steps: string[]; files: string[]; tests: string[]; risk: string; riskReason: string | null };
+      plan: { summary: string; steps: Array<string>; files: Array<string>; tests: Array<string>; risk: string; riskReason: string | null };
     }
   | {
       /** A blueprint gate: `text` is what the gate asks (its instructions, or the reason the run entered it), `routes` are its buttons. */
@@ -202,7 +202,7 @@ export type RunThreadPrompt =
       stage: string;
       label: string;
       text: string;
-      routes: { to: string; when: string; label: string | null }[];
+      routes: Array<{ to: string; when: string; label: string | null }>;
     }
   | { kind: "escalation"; reason: string };
 
@@ -217,12 +217,12 @@ export interface RunThreadSummary {
 
 /** GET /api/dashboard/factories/:factory/threads: the factory's Run Threads, newest first. */
 export interface RunThreadList {
-  threads: RunThreadSummary[];
+  threads: Array<RunThreadSummary>;
 }
 
 /** GET /api/dashboard/factories/:factory/threads/:threadId: a thread with its run's milestones. 404 when the factory has no such thread. */
 export interface RunThreadDetail extends RunThreadSummary {
-  milestones: RunMilestone[];
+  milestones: Array<RunMilestone>;
   /** The gate the run waits at (NEEDS_INFO, AWAIT_PLAN_APPROVAL, or a blueprint gate) or its escalation; null in any other state. */
   prompt: RunThreadPrompt | null;
 }
@@ -263,7 +263,7 @@ export interface RunStakeAttachment {
   /** The grader's grade for an unaided attachment; null on enforced attachments or before grading. */
   grade: StakeGrade | null;
   violationCount: number | null;
-  citedLines: StakeCitedLine[];
+  citedLines: Array<StakeCitedLine>;
   reason: string | null;
 }
 
@@ -278,7 +278,7 @@ export interface StakeGradeHistoryEntry {
   };
   grade: StakeGrade;
   violationCount: number;
-  citedLines: StakeCitedLine[];
+  citedLines: Array<StakeCitedLine>;
   reason: string;
   /** ISO 8601: when the run took the stake. */
   attachedAt: string;
@@ -301,20 +301,20 @@ export interface StakeSummary {
   /** ISO 8601: next due time, or null when stuck (waits until edited) or not yet scheduled (due on the next run). */
   dueAt: string | null;
   /** Graded unaided attachments of this stake, newest first. */
-  grades: StakeGradeHistoryEntry[];
+  grades: Array<StakeGradeHistoryEntry>;
 }
 
 /** A stake whose file was removed from the definition, keeping its past grades. */
 export interface DeletedStakeHistory {
   name: string;
   /** Graded unaided attachments of this stake, newest first. */
-  grades: StakeGradeHistoryEntry[];
+  grades: Array<StakeGradeHistoryEntry>;
 }
 
 /** GET /api/dashboard/factories/:factory/stakes: active stakes with schedules and grades, plus deleted stakes that have grade history. */
 export interface StakeList {
-  stakes: StakeSummary[];
-  deletedStakes: DeletedStakeHistory[];
+  stakes: Array<StakeSummary>;
+  deletedStakes: Array<DeletedStakeHistory>;
 }
 
 /** A marker on the timeline's workspace lane. */
@@ -349,9 +349,9 @@ export interface TimelinePhase {
   /** Who the run waits for there: the queue (RECEIVED), a Worker (work) or a human (NEEDS_INFO, AWAIT_PLAN_APPROVAL). */
   kind: PhaseKind;
   /** Oldest first. */
-  stays: PhaseStay[];
+  stays: Array<PhaseStay>;
   /** One sub-lane per Worker (and model) that worked in the phase, by its first try. */
-  workers: WorkerLane[];
+  workers: Array<WorkerLane>;
   /** True on a gate Stage's rows: its wait for a person, and its routing Worker's row after a reply. Absent on every other row. */
   gate?: true;
 }
@@ -361,9 +361,9 @@ export interface WorkerLane {
   /** The Worker's name in the loaded definition; the step's role when the definition has no Worker for it. */
   worker: string;
   /** Every model its tries ran on, in the order first used. */
-  models: string[];
+  models: Array<string>;
   /** Oldest first. */
-  tries: WorkerTry[];
+  tries: Array<WorkerTry>;
 }
 
 /**
@@ -404,9 +404,9 @@ export interface TryToolCalls {
   /** How many lines the transcript has. */
   lines: number;
   /** The calls the try's agent made itself, in order. */
-  calls: ToolTick[];
+  calls: Array<ToolTick>;
   /** The subagents the agent started, in order. */
-  subagents: SubagentRun[];
+  subagents: Array<SubagentRun>;
 }
 
 export interface ToolTick {
@@ -431,7 +431,7 @@ export interface SubagentRun {
   durationMs: number | null;
   failed: boolean;
   /** The calls it made, in order. */
-  calls: ToolTick[];
+  calls: Array<ToolTick>;
 }
 
 export interface TranscriptMessage {
@@ -466,7 +466,7 @@ export interface TranscriptToolCall {
   line: number;
   parentId: string | null;
   /** What a subagent did: its messages and calls, in order. */
-  activity: TranscriptEvent[];
+  activity: Array<TranscriptEvent>;
   /** Set when this call started a subagent. */
   subagent: { type: string; description: string } | null;
 }
@@ -499,7 +499,7 @@ export interface TryTranscript {
   /** The agent's stderr, unchanged; null when it wrote none. */
   stderr: string | null;
   /** The agent's own events, in order; a subagent's are nested in its call's `activity`. Empty without a transcript. */
-  events: TranscriptEvent[];
+  events: Array<TranscriptEvent>;
   /** How many lines the transcript has: the count the raw view and the ticks share. */
   lineCount: number;
 }
@@ -632,7 +632,7 @@ export interface ChatHistoryItem {
  */
 export interface ChatHistory {
   headId: string | null;
-  messages: ChatHistoryItem[];
+  messages: Array<ChatHistoryItem>;
 }
 
 /** The body of every error response. */
@@ -648,12 +648,12 @@ export interface WorkerSummary {
   /** FOREMAN, SPEC, IMPLEMENT, REVIEW... */
   workerRole: string;
   /** The states whose step this Worker runs (Stage IDs, and GRADE), in blueprint order. */
-  steps: string[];
+  steps: Array<string>;
 }
 
 /** GET /api/dashboard/workers: the foreman first, then the other Workers in blueprint order. */
 export interface WorkerList {
-  workers: WorkerSummary[];
+  workers: Array<WorkerSummary>;
 }
 
 export interface WorkerSkill {
@@ -690,21 +690,21 @@ export interface WorkerDetail extends WorkerSummary {
   effortIsDefault: boolean;
   runner: string;
   runnerIsDefault: boolean;
-  skills: WorkerSkill[];
+  skills: Array<WorkerSkill>;
   /** The MCP servers the Worker has; the factory configures none today. */
-  mcpServers: string[];
+  mcpServers: Array<string>;
   /** The names of the secrets that enter the Worker's sandbox. Never their values. */
-  secrets: string[];
+  secrets: Array<string>;
   prompt: string;
   /** Its latest tries across runs, newest first. */
-  tries: WorkerRecentTry[];
+  tries: Array<WorkerRecentTry>;
 }
 
 /** One trigger filter of an automation (repositories, assignees, labels). */
 export interface AutomationFilter {
-  repositories: string[];
-  assignees: string[];
-  labels: string[];
+  repositories: Array<string>;
+  assignees: Array<string>;
+  labels: Array<string>;
 }
 
 export interface AutomationSummary {
@@ -718,12 +718,12 @@ export interface AutomationSummary {
   /** What the foreman receives. */
   instruction: string;
   /** The runs that recorded this automation as the one that started them (runs.automation), newest first. */
-  runs: RunSummary[];
+  runs: Array<RunSummary>;
 }
 
 /** GET /api/dashboard/automations */
 export interface AutomationList {
-  automations: AutomationSummary[];
+  automations: Array<AutomationSummary>;
 }
 
 /** The kinds the Definition screen groups files by, in display order: the top of each file's path. */
@@ -739,7 +739,7 @@ export interface DefinitionFile {
 export interface DefinitionList {
   /** The factory_version runs record: a hash of the definition and the core code. */
   version: string;
-  files: DefinitionFile[];
+  files: Array<DefinitionFile>;
   /** The GitHub page of the definition's folder at the commit the factory runs; null when the definition was not fetched from GitHub (it came from the image). */
   folderUrl: string | null;
 }
@@ -764,16 +764,16 @@ export interface FactorySettings {
   /** Minutes a gate may wait for a person, by gate Stage ID (the run's state is `gate:<ID>`). A gate not listed has no limit. */
   gateTimeoutsMinutes: Record<string, number>;
   /** Plan risks that wait for a human's approval; empty: plans never wait. */
-  planApprovalRisks: string[];
+  planApprovalRisks: Array<string>;
   waitForCiChecks: boolean;
-  protectedPaths: string[];
+  protectedPaths: Array<string>;
   /** null when the definition sets none. */
   testCommand: string | null;
   gitAuthor: { name: string; email: string };
   notifications: {
     /** e.g. "slack" */
     adapter: string;
-    events: string[];
+    events: Array<string>;
     /** Whether the notifier's webhook URL is set in the deployment. The URL itself is never sent. */
     configured: boolean;
   };

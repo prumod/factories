@@ -5,7 +5,8 @@
  * Request changes to `plan`, and a reply goes back to the gate's own stage. The suite owns the runs' state
  * (seed.ts); the engine's own resolution is tested in blueprint-engine.test.ts.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
@@ -63,7 +64,6 @@ async function openThread(page: Page, runId: string): Promise<string> {
 const milestones = (page: Page) => page.getByRole("list", { name: "Run milestones" }).getByRole("listitem");
 const gate = (page: Page, name: string) => page.getByRole("region", { name });
 const stateOf = async (page: Page, id: string) => ((await (await page.request.get(`/api/dashboard/runs/${id}`)).json()) as { state: string }).state;
-const actionUrl = (threadId: string, runId: string, action: string) => `/api/dashboard/factories/${FACTORY_NAME}/threads/${threadId}/runs/${runId}/${action}`;
 
 /** Keeps the page showing the thread it already has: a tab that has not read the run's newer state yet. */
 async function freezeThread(page: Page, threadId: string) {

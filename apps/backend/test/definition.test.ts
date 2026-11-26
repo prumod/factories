@@ -158,10 +158,10 @@ describe("definition", () => {
   });
 
   test("the core registers each event once, and only events of the event table", () => {
-    const registered: string[] = [];
+    const registered: Array<string> = [];
     registerCoreTemplates((event) => void registered.push(event));
     expect(new Set(registered).size).toBe(registered.length);
-    expect(registered.filter((e) => !(EVENTS as readonly string[]).includes(e))).toEqual([]);
+    expect(registered.filter((e) => !(EVENTS as ReadonlyArray<string>).includes(e))).toEqual([]);
     expect([...EVENTS].filter((e) => !registered.includes(e))).toEqual([]);
   });
 

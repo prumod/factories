@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { load } from "../src/config.js";
 import type { CreateSandbox } from "../src/ctx.js";
-import { OpenSandbox, SANDBOX_HOME, SANDBOX_PATH, SandboxError, sandboxSpec, TOOLS_DIR } from "../src/opensandbox.js";
+import { OpenSandbox, SANDBOX_HOME, SANDBOX_PATH, sandboxSpec, TOOLS_DIR } from "../src/opensandbox.js";
 import { HttpFake, json } from "./httpfake.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
@@ -28,7 +28,7 @@ function opts(over: Partial<CreateSandbox> = {}): CreateSandbox {
 
 let fake: HttpFake;
 let client: OpenSandbox;
-const slept: number[] = [];
+const slept: Array<number> = [];
 
 function sse(events: Array<Record<string, unknown> | string>): string {
   return events.map((e) => (typeof e === "string" ? e : `data: ${JSON.stringify(e)}`)).join("\n\n") + "\n";
@@ -98,7 +98,7 @@ describe("lifecycle", () => {
   });
 
   test("create waits past the request timeout while the server pulls the image; other requests do not", async () => {
-    const slow = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const slow = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
     fake.on("POST", /^\/v1\/sandboxes$/, async (_r, res) => (await slow(300), json(res, 202, { id: "sb-1" })));
     fake.on("GET", /^\/v1\/sandboxes\/sb-1$/, (_r, res) => json(res, 200, { status: { state: "Running" } }));
     fake.on("GET", new RegExp(`^${PROXY}/ping$`), (_r, res) => void res.writeHead(200).end());
@@ -110,7 +110,7 @@ describe("lifecycle", () => {
 
   test("a sandbox that never runs times out", async () => {
     fake.on("GET", /^\/v1\/sandboxes\/sb-1$/, (_r, res) => json(res, 200, { status: { state: "Pending" } }));
-    const quick = new OpenSandbox(fake.url, KEY, { sleep: () => new Promise((r) => setTimeout(r, 5)), readyTimeoutS: 0.05 });
+    const quick = new OpenSandbox(fake.url, KEY, { sleep: () => new Promise((r) => { setTimeout(r, 5); }), readyTimeoutS: 0.05 });
     await expect(quick.waitRunning("sb-1")).rejects.toThrow(/^sandbox sb-1 not running after 0.05s \(state Pending\)$/);
   });
 
@@ -131,7 +131,7 @@ describe("lifecycle", () => {
 
 describe("execd", () => {
   test("run streams stdout and stderr and takes the exit code from the error or completion event", async () => {
-    const bodies: any[] = [];
+    const bodies: Array<any> = [];
     let n = 0;
     const streams = [
       sse([{ type: "init" }, { type: "stdout", text: "hel" }, { type: "stdout", text: "lo\n" }, "data: ping", "", { type: "stderr", text: "warn\n" }, { type: "error", error: { ename: "CommandExecError", evalue: "3" } }, { type: "execution_complete", exit_code: 0 }]),
@@ -151,7 +151,7 @@ describe("execd", () => {
     expect(await client.run("sb-1", "echo hi", { uid: 1000, gid: 1000, envs: { K: "v" }, timeoutS: 9 })).toEqual({ exitCode: 3, stdout: "hello\n", stderr: "warn\n" });
     expect(bodies[0]).toEqual({ command: "echo hi", cwd: "/workspace", background: false, timeout: 9000, uid: 1000, gid: 1000, envs: { K: "v" }, execd: "e" });
     expect(await client.run("sb-1", "x", { uid: 1, gid: 1 })).toEqual({ exitCode: 0, stdout: "ok", stderr: "" });
-    expect(bodies[1]).toMatchObject({ timeout: 600000, envs: {} });
+    expect(bodies[1]).toMatchObject({ timeout: 600_000, envs: {} });
     expect((await client.run("sb-1", "x", { uid: 1, gid: 1 })).exitCode).toBe(7);
     expect(await client.run("sb-1", "x", { uid: 1, gid: 1 })).toEqual({ exitCode: 127, stdout: "", stderr: "Timeout: took too long\n" });
     await expect(client.run("sb-1", "x", { uid: 1, gid: 1 })).rejects.toThrow("command stream ended without completion event");

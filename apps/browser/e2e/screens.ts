@@ -2,9 +2,11 @@
  * Every built screen of the dashboard, reachable the way a person reaches it. The contrast spec
  * measures each one; a screenshot run can walk the same list.
  */
-import { expect, type Browser, type Page } from "@playwright/test";
+import { expect } from "@playwright/test";
+import type { Browser, Page } from "@playwright/test";
 
-import { prUrl, type Seed } from "../../backend/dist/test/e2e/seed.js";
+import { prUrl } from "../../backend/dist/test/e2e/seed.js";
+import type { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
 import { Transcript } from "./transcripts";
 import { ALLOWED, OTHER, workerBaseUrl } from "./world";
@@ -15,7 +17,6 @@ const START = new Date("2026-03-04T09:00:00Z");
 const after = (ms: number) => new Date(START.getTime() + ms);
 
 const UPLOAD_OLD = "export function upload(file: File) {\n  return store.put(file);\n}\n";
-const UPLOAD_NEW = "export function upload(file: File) {\n  if (file.size === 0) throw new EmptyUpload();\n  return store.put(file);\n}\n";
 
 /** An implementer that runs the tests (they fail), edits a file, hands a search to a subagent and reports. */
 function transcript() {
@@ -28,7 +29,7 @@ function transcript() {
       output: { filePath: "/workspace/repo/src/upload.ts", oldString: "  return store.put(file);", newString: "  if (file.size === 0) throw new EmptyUpload();\n  return store.put(file);", originalFile: UPLOAD_OLD },
     })
     .call("toolu_task_1", "Task", { description: "Find upload callers", subagent_type: "Explore", prompt: "List every caller of upload()." })
-    .call("toolu_sub_1", "Grep", { pattern: "upload\\(" }, "toolu_task_1")
+    .call("toolu_sub_1", "Grep", { pattern: String.raw`upload\(` }, "toolu_task_1")
     .result("toolu_sub_1", "src/routes.ts:12: upload(file)", { parent: "toolu_task_1" })
     .result("toolu_task_1", "One caller: src/routes.ts.")
     .say("The handler now rejects empty uploads.")
@@ -129,7 +130,7 @@ async function openTry(page: Page, runId: string, view: "Summary" | "Transcript"
 }
 
 /** The screens a signed-in person sees, in the order the contrast spec visits them. */
-export function signedInScreens({ runId }: Fixture): Screen[] {
+export function signedInScreens({ runId }: Fixture): Array<Screen> {
   return [
     {
       name: "runs",
@@ -266,7 +267,7 @@ export async function signIn(page: Page): Promise<void> {
 }
 
 /** The screens a person sees without being allowed in: each opens in a fresh browser context. */
-export const signedOutScreens: { name: string; open: (browser: Browser) => Promise<Page> }[] = [
+export const signedOutScreens: Array<{ name: string; open: (browser: Browser) => Promise<Page> }> = [
   {
     name: "signed-out",
     open: async (browser) => {

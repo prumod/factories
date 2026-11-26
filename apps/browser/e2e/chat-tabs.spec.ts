@@ -3,7 +3,8 @@
  * (lib/chat.ts chatThreadId). Each tab follows what the other stores (lib/chat.ts onSavedElsewhere).
  * The chat's model is the E2E backend's scripted agent (apps/backend/test/e2e/fake-chat-agent.ts).
  */
-import { expect, test, type BrowserContext, type Page, type Request } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import type { BrowserContext, Page, Request } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
@@ -116,7 +117,7 @@ test("a message sent in one tab while the other tab's reply runs is refused with
 });
 
 /** Lets a save another tab just made reach this tab, and any reload it causes begin. */
-const settle = (page: Page) => page.evaluate(() => new Promise((r) => setTimeout(r, 600)));
+const settle = (page: Page) => page.evaluate(() => new Promise((r) => { setTimeout(r, 600); }));
 /** Requests that start a model run, from any tab. */
 const modelRuns = (r: Request) => r.method() === "POST" && /\/api\/dashboard\/chat\/agent\/[^/]+\/run$/.test(r.url());
 
@@ -174,12 +175,12 @@ test("another tab's save during Approve's request does not lose the result, and 
   await ask(a, "Approve the plan, and answer: use the v2 endpoint");
   await expect(card(b, "Approve the plan").getByRole("button", { name: "Approve" })).toBeEnabled();
   let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
+  const held = new Promise<void>((r) => { release = r; });
   await b.route("**/api/dashboard/runs/*/approve", async (route) => {
     await held;
     await route.continue();
   });
-  const runs: string[] = [];
+  const runs: Array<string> = [];
   context.on("request", (r) => modelRuns(r) && runs.push(r.url()));
 
   await card(b, "Approve the plan").getByRole("button", { name: "Approve" }).click();
@@ -211,15 +212,15 @@ test("a decision that returns after the chat was left starts no model run until 
   await ask(a, "Approve the plan");
   await expect(card(a, "Approve the plan").getByRole("button", { name: "Approve" })).toBeEnabled();
   let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
+  const held = new Promise<void>((r) => { release = r; });
   let answered!: () => void;
-  const responded = new Promise<void>((r) => (answered = r));
+  const responded = new Promise<void>((r) => { answered = r; });
   await a.route("**/api/dashboard/runs/*/approve", async (route) => {
     await held;
     await route.continue();
     answered();
   });
-  const runs: string[] = [];
+  const runs: Array<string> = [];
   context.on("request", (r) => modelRuns(r) && runs.push(r.url()));
 
   await card(a, "Approve the plan").getByRole("button", { name: "Approve" }).click();
@@ -239,9 +240,9 @@ test("a decision that returns after the chat was left starts no model run until 
 /** Holds `page`'s action requests until `release`; `responded` settles once the factory's response is back. */
 async function holdActions(page: Page, action: "approve" | "answer") {
   let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
+  const held = new Promise<void>((r) => { release = r; });
   let answered!: () => void;
-  const responded = new Promise<void>((r) => (answered = r));
+  const responded = new Promise<void>((r) => { answered = r; });
   await page.route(`**/api/dashboard/runs/*/${action}`, async (route) => {
     await held;
     await route.continue().catch(() => undefined);
@@ -316,7 +317,7 @@ test("a card left during Approve's request and reopened before the response show
   await ask(a, "Approve the plan");
   await expect(card(a, "Approve the plan").getByRole("button", { name: "Approve" })).toBeEnabled();
   const { release, responded } = await holdActions(a, "approve");
-  const runs: string[] = [];
+  const runs: Array<string> = [];
   context.on("request", (r) => modelRuns(r) && runs.push(r.url()));
 
   await card(a, "Approve the plan").getByRole("button", { name: "Approve" }).click();
@@ -325,8 +326,8 @@ test("a card left during Approve's request and reopened before the response show
   await a.getByRole("link", { name: "New Chat", exact: true }).click();
   const reject = card(a, "Approve the plan").getByRole("button", { name: "Reject" });
   await expect(reject).toBeVisible();
-  await expect.soft(reject).toBeDisabled({ timeout: 2_000 });
-  await expect.soft(card(a, "Approve the plan").getByRole("button", { name: "Approve" })).toBeDisabled({ timeout: 2_000 });
+  await expect.soft(reject).toBeDisabled({ timeout: 2000 });
+  await expect.soft(card(a, "Approve the plan").getByRole("button", { name: "Approve" })).toBeDisabled({ timeout: 2000 });
 
   release();
   await responded;
@@ -347,7 +348,7 @@ test("a message cannot be sent while a returning chat loads over a decision, and
   await ask(a, "Approve the plan");
   await expect(card(a, "Approve the plan").getByRole("button", { name: "Approve" })).toBeEnabled();
   const { release, responded } = await holdActions(a, "approve");
-  const sent: string[] = [];
+  const sent: Array<string> = [];
   context.on("request", (r) => modelRuns(r) && sent.push(r.postData() ?? ""));
 
   await card(a, "Approve the plan").getByRole("button", { name: "Approve" }).click();
@@ -355,7 +356,7 @@ test("a message cannot be sent while a returning chat loads over a decision, and
   await expect(a).toHaveURL(/\/runs$/);
   // The conversation does not load until the test lets it.
   let loadHistory!: () => void;
-  const historyHeld = new Promise<void>((r) => (loadHistory = r));
+  const historyHeld = new Promise<void>((r) => { loadHistory = r; });
   await a.route("**/api/dashboard/chat/history/*", async (route) => {
     if (route.request().method() === "GET") await historyHeld;
     await route.continue().catch(() => undefined);
@@ -451,7 +452,7 @@ test("while one tab's Approve is on its way another tab cannot reject that card,
   await card(a, "Approve the plan").getByRole("button", { name: "Approve" }).click();
   await expect(card(a, "Approve the plan").getByRole("button", { name: "Reject" })).toBeDisabled();
   const rejectB = card(b, "Approve the plan").getByRole("button", { name: "Reject" });
-  await expect.soft(rejectB).toBeDisabled({ timeout: 2_000 });
+  await expect.soft(rejectB).toBeDisabled({ timeout: 2000 });
   if (await rejectB.isEnabled()) await rejectB.click();
   await settle(b);
 
@@ -473,7 +474,7 @@ test("a Reject whose save lands after another tab's Approve loses to what the fa
   await expect(card(b, "Approve the plan").getByRole("button", { name: "Reject" })).toBeEnabled();
   // B's save is still on its way when A decides, so A has not heard of B's Reject.
   let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
+  const held = new Promise<void>((r) => { release = r; });
   await b.route("**/api/dashboard/chat/history/*", async (route) => {
     if (route.request().method() === "POST") await held;
     await route.continue().catch(() => undefined);
@@ -526,7 +527,7 @@ test("a tab closed during Approve's request gives the card back to the other tab
 test("a tab that was running when another tab saved catches up when its run ends, and its next message follows the reply", async ({ context }) => {
   const [a, b] = await twoTabs(context);
   let fail!: () => void;
-  const held = new Promise<void>((r) => (fail = r));
+  const held = new Promise<void>((r) => { fail = r; });
   await a.route("**/api/dashboard/chat/agent/*/run", async (route) => {
     await held;
     await route.abort();

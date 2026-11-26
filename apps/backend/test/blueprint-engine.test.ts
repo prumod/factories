@@ -14,18 +14,22 @@ import { describe, expect, vi } from "vitest";
 import { GitHubIntake } from "../src/adapters/github.js";
 import { NullNotifier } from "../src/adapters/notify.js";
 import type { ThreadReply, ThreadSyncAdapter } from "../src/adapters/thread-sync.js";
-import { load, type Config } from "../src/config.js";
+import { load } from "../src/config.js";
+import type { Config } from "../src/config.js";
 import type { Clock, EngineCtx, StepCtx } from "../src/ctx.js";
-import { PgDb, type Run } from "../src/db.js";
+import type { PgDb} from "../src/db.js";
+import type { Run } from "../src/db.js";
 import { Engine, RunActionError } from "../src/engine.js";
 import { issueBranch } from "../src/gitops.js";
 import { createPushBroker } from "../src/push-broker.js";
 import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
-import { AUTHOR, cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, remoteSha, sh, tmp, writeIn, type AgentCall } from "./fakes.js";
+import { AUTHOR, cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, remoteSha, sh, tmp, writeIn } from "./fakes.js";
+import type { AgentCall } from "./fakes.js";
 import { variant, stageOf, nested } from "./engine-definition.js";
 import { write, REDACTION } from "./helpers.js";
-import { GH_TOKEN, usePostgres, type Dict } from "./step-harness.js";
+import { GH_TOKEN, usePostgres } from "./step-harness.js";
+import type { Dict } from "./step-harness.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -45,7 +49,7 @@ function implementOk(call: AgentCall): Dict {
 }
 
 function verdict(call: AgentCall, over: Dict = {}): Dict {
-  const head = JSON.parse(readFileSync(join(call.root, "workspace/.factory/verify-context.json"), "utf-8")).head_sha;
+  const head = JSON.parse(readFileSync(join(call.root, "workspace/.factory/verify-context.json"), "utf8")).head_sha;
   return {
     skill: "verify",
     verdict: "pass",
@@ -78,7 +82,7 @@ interface Outside {
   remote: string;
   base: string;
   dataDir: string;
-  agentCalls: AgentCall[];
+  agentCalls: Array<AgentCall>;
   /** The canned result per step kind; a test replaces one to change what its Worker answers. */
   results: Record<string, (call: AgentCall) => Dict>;
   intake: GitHubIntake;
@@ -102,7 +106,7 @@ function outside(dir: string): Outside {
       { event: "assigned", assignee: { login }, actor: { type: "User", login: "alice" } },
     ],
   });
-  const agentCalls: AgentCall[] = [];
+  const agentCalls: Array<AgentCall> = [];
   const results: Outside["results"] = {
     triage: () => TRIAGE,
     plan: () => PLAN,
@@ -131,7 +135,7 @@ function outside(dir: string): Outside {
 
 /** The grader's answer: Good for every unaided attachment it is given. */
 function grade(call: AgentCall): Dict {
-  const context = JSON.parse(readFileSync(join(call.root, "workspace/.factory/grade-context.json"), "utf-8"));
+  const context = JSON.parse(readFileSync(join(call.root, "workspace/.factory/grade-context.json"), "utf8"));
   return {
     skill: "grade",
     grades: context.attachments.map((a: Dict) => ({ stake: a.stake, grade: "good", violation_count: 0, cited_lines: [], reason: "kept the rule" })),
@@ -141,14 +145,14 @@ function grade(call: AgentCall): Dict {
 /** A ThreadSync adapter that keeps every state and prompt the engine sends it, so a test can read what a person would see. */
 class RecordingThreadSync implements ThreadSyncAdapter {
   sent: Array<{ state: string; prompt: string | null }> = [];
-  operator: string[] = [];
+  operator: Array<string> = [];
   async onStateChange(_run: Run, state: string, prompt: string | null): Promise<void> {
     this.sent.push({ state, prompt });
   }
   async onOperatorAction(_run: Run, action: string): Promise<void> {
     this.operator.push(action);
   }
-  async pollReplies(): Promise<ThreadReply[]> {
+  async pollReplies(): Promise<Array<ThreadReply>> {
     return [];
   }
 }
@@ -177,28 +181,28 @@ function factory(db: PgDb, o: Outside, threadSync?: ThreadSyncAdapter): Engine<S
 async function cycle(eng: Engine<StepCtx>): Promise<void> {
   eng.lastIntake = 0;
   await eng.tick();
-  await Promise.all([...eng.inflight]);
+  await Promise.all(eng.inflight);
 }
 
-const ENDED = ["ESCALATED", "REJECTED", "CANCELLED"];
+const ENDED = new Set(["ESCALATED", "REJECTED", "CANCELLED"]);
 
 /** Tick until the run ends: finished with its PR, escalated, rejected or cancelled. */
 async function runToEnd(eng: Engine<StepCtx>, db: PgDb, o: Outside, max = 40): Promise<Run> {
   const ref = `${o.gh.repo}#${ISSUE}`;
   for (let i = 0; i < max; i++) {
     const run = await db.runForIssue(ref);
-    if (run && (ENDED.includes(run.state) || (run.state === "OPEN_PR" && run.pr?.done))) return run;
+    if (run && (ENDED.has(run.state) || (run.state === "OPEN_PR" && run.pr?.done))) return run;
     await cycle(eng);
   }
   const run = await db.runForIssue(ref);
   throw new Error(`run for ${ref} did not end; it is in ${run?.state} (${JSON.stringify((await db.states(run!.id)).map((s) => s.state))})`);
 }
 
-async function history(db: PgDb, run: Run): Promise<string[]> {
+async function history(db: PgDb, run: Run): Promise<Array<string>> {
   return (await db.states(run.id)).map((s) => s.state);
 }
 
-async function stepStates(db: PgDb, run: Run): Promise<string[]> {
+async function stepStates(db: PgDb, run: Run): Promise<Array<string>> {
   return (await db.stepsForRun(run.id)).map((s) => s.state);
 }
 
@@ -352,7 +356,7 @@ async function untilGate(eng: Engine<StepCtx>, db: PgDb, o: Outside, max = 40): 
   for (let i = 0; i < max; i++) {
     const run = await db.runForIssue(ref);
     if (run?.state.startsWith("gate:")) return run;
-    if (run && ENDED.includes(run.state)) throw new Error(`the run ended in ${run.state} before it reached a gate`);
+    if (run && ENDED.has(run.state)) throw new Error(`the run ended in ${run.state} before it reached a gate`);
     await cycle(eng);
   }
   throw new Error(`the run did not reach a gate; it is in ${(await db.runForIssue(ref))?.state}`);
@@ -410,7 +414,7 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     // The gate's sandbox is gone once its step ends: the Worker's own inputs are read while it runs.
     let feedback: Dict = {};
     o.results.stage = (call) => {
-      feedback = JSON.parse(readFileSync(join(call.root, "workspace/.factory/feedback.json"), "utf-8"));
+      feedback = JSON.parse(readFileSync(join(call.root, "workspace/.factory/feedback.json"), "utf8"));
       return { skill: "stage", summary: "approved by a person", route: "implement" };
     };
     const reply = `go ahead with the plan, the token is ${GH_TOKEN}`;
@@ -441,7 +445,7 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     const { o, db, eng, run } = await atGate(toGate);
     let feedback: Dict = {};
     o.results.stage = (call) => {
-      feedback = JSON.parse(readFileSync(join(call.root, "workspace/.factory/feedback.json"), "utf-8"));
+      feedback = JSON.parse(readFileSync(join(call.root, "workspace/.factory/feedback.json"), "utf8"));
       return { skill: "stage", summary: "approved by a person", route: "implement" };
     };
     const reply = "ship the plan now, marker 4417";
@@ -535,7 +539,7 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
     const { o, db, eng, run } = await atGate(toGate);
     let feedback: Dict = {};
     o.results.stage = (call) => {
-      feedback = JSON.parse(readFileSync(join(call.root, "workspace/.factory/feedback.json"), "utf-8"));
+      feedback = JSON.parse(readFileSync(join(call.root, "workspace/.factory/feedback.json"), "utf8"));
       return { skill: "stage", summary: "approved by a comment", route: "implement" };
     };
     o.gh.comments.push(issueComment(1, ISSUE, "an old remark", "2000-01-01T00:00:00Z", "alice"));
@@ -564,8 +568,7 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
   dbTest("only an Owner's or a Member's comment resumes the gate: a Contributor's and an unaffiliated person's do not", async () => {
     const { o, db, eng, run } = await atGate(toGate);
     o.results.stage = () => ({ skill: "stage", summary: "approved by a member", route: "implement" });
-    o.gh.comments.push(issueComment(1, ISSUE, "approved", later(), "carol", "CONTRIBUTOR"));
-    o.gh.comments.push(issueComment(2, ISSUE, "approved", later(), "dave", "NONE"));
+    o.gh.comments.push(issueComment(1, ISSUE, "approved", later(), "carol", "CONTRIBUTOR"), issueComment(2, ISSUE, "approved", later(), "dave", "NONE"));
     await cycle(eng);
     await cycle(eng);
     expect((await db.getRun(run.id))!.state).toBe(GATE);
@@ -576,7 +579,7 @@ describe("a gate Stage waits for a person and resolves by its route buttons or a
   });
 
   dbTest("an Owner's comment resumes the gate", async () => {
-    const { o, db, eng, run } = await atGate(toGate);
+    const { o, db, eng } = await atGate(toGate);
     o.results.stage = () => ({ skill: "stage", summary: "approved by the owner", route: "implement" });
     o.gh.comments.push(issueComment(1, ISSUE, "approved", later(), "alice", "OWNER"));
     const done = await runToEnd(eng, db, o);
@@ -785,7 +788,7 @@ describe("each Stage runs in its own fresh sandbox", () => {
     const { o, db, run } = await play(variant());
     const steps = await db.stepsForRun(run.id);
     const implementIdx = steps.filter((s) => s.sandbox_id !== null).findIndex((s) => s.state === "implement");
-    const skills = (files: string[]) => files.filter((f) => f.includes(".claude/skills/") && f.endsWith("SKILL.md")).map((f) => f.split("/").at(-2)).sort();
+    const skills = (files: Array<string>) => files.flatMap((f) => (f.includes(".claude/skills/") && f.endsWith("SKILL.md") ? [f.split("/").at(-2)!] : [])).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     expect(skills(o.sb.extracted[implementIdx]!)).toEqual(["grade", "implement", "local-check", "plan", "triage", "verify"]);
     // The foreman's sandbox does not get the implementer's own Skill.
     expect(skills(o.sb.extracted[0]!)).toEqual(["grade", "implement", "plan", "triage", "verify"]);
@@ -837,7 +840,7 @@ describe("the core wraps each Stage's Markdown in the run's context", () => {
     const { o, db, eng, run } = await atGate((o) => {
       o.results.implement = (call) => {
         const attempt = o.agentCalls.filter((c) => c.skill === "implement").length;
-        if (attempt === 2) feedback = JSON.parse(readFileSync(join(call.root, "workspace/.factory/feedback.json"), "utf-8"));
+        if (attempt === 2) feedback = JSON.parse(readFileSync(join(call.root, "workspace/.factory/feedback.json"), "utf8"));
         return attempt === 1 ? { ...implementOk(call), route: "approve-plan" } : implementOk(call);
       };
     }, dir);
@@ -1043,7 +1046,7 @@ describe("Grading of unaided Stake attachments is a core phase after verificatio
 /** The content of a file on the run's pushed branch. */
 async function read2(o: Outside, run: Run, path: string): Promise<string> {
   const { spawnSync } = await import("node:child_process");
-  const r = spawnSync("git", ["-C", o.remote, "show", `${run.head_sha}:${path}`], { encoding: "utf-8" });
+  const r = spawnSync("git", ["-C", o.remote, "show", `${run.head_sha}:${path}`], { encoding: "utf8" });
   return r.stdout;
 }
 
@@ -1056,7 +1059,7 @@ async function untilState(eng: Engine<StepCtx>, db: PgDb, o: Outside, state: str
   for (let i = 0; i < max; i++) {
     const run = await db.runForIssue(ref);
     if (run?.state === state) return run;
-    if (run && ENDED.includes(run.state)) throw new Error(`the run ended in ${run.state} before it reached ${state}`);
+    if (run && ENDED.has(run.state)) throw new Error(`the run ended in ${run.state} before it reached ${state}`);
     await cycle(eng);
   }
   throw new Error(`the run did not reach ${state}; it is in ${(await db.runForIssue(ref))?.state}`);

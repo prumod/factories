@@ -33,8 +33,8 @@ export function issueBranch(number: number, title: string): string {
   const slug =
     title
       .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
+      .replaceAll(/[^a-z0-9]+/g, "-")
+      .replaceAll(/^-+|-+$/g, "")
       .slice(0, 40)
       .replace(/-+$/, "") || "change";
   return `${BRANCH_PREFIX}issue-${Math.trunc(number)}-${slug}`;
@@ -63,9 +63,9 @@ export interface GitResult {
 }
 
 /** Run git with args; never throws for a non-zero exit. */
-export function gitRun(args: string[], env: NodeJS.ProcessEnv): Promise<GitResult> {
+export function gitRun(args: Array<string>, env: NodeJS.ProcessEnv): Promise<GitResult> {
   return new Promise((resolve, reject) => {
-    execFile("git", args, { env, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_OUTPUT, encoding: "utf-8" }, (err, stdout, stderr) => {
+    execFile("git", args, { env, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_OUTPUT, encoding: "utf8" }, (err, stdout, stderr) => {
       if (err && typeof err.code !== "number") {
         // Not an exit status: git missing, killed by the timeout, or output too large.
         reject(new GitError(`git ${args[0]} failed: ${err.killed ? "timed out" : err.message.slice(-400)}`));
@@ -77,7 +77,7 @@ export function gitRun(args: string[], env: NodeJS.ProcessEnv): Promise<GitResul
 }
 
 /** git -C repo args; its stdout, stripped. Throws GitError on a non-zero exit. */
-export async function git(repo: string, args: string[], opts: { env: NodeJS.ProcessEnv; check?: boolean }): Promise<string> {
+export async function git(repo: string, args: Array<string>, opts: { env: NodeJS.ProcessEnv; check?: boolean }): Promise<string> {
   const r = await gitRun(["-C", repo, ...args], opts.env);
   if ((opts.check ?? true) && r.code !== 0) {
     // git never echoes the extraheader; keep stderr short anyway.
@@ -113,7 +113,7 @@ export class Workspace {
     readonly repo: string,
     readonly base: string,
     readonly branch: string,
-    readonly protectedPaths: string[],
+    readonly protectedPaths: Array<string>,
     opts: WorkspaceOptions,
   ) {
     if (!branch.startsWith(BRANCH_PREFIX) || branch === base) throw new PolicyError(`refusing branch ${branch}`);
@@ -128,7 +128,7 @@ export class Workspace {
     return gitEnv(await this.tokens(), extra);
   }
 
-  private async git(args: string[], check = true): Promise<string> {
+  private async git(args: Array<string>, check = true): Promise<string> {
     return git(this.path, args, { check, env: await this.env() });
   }
 
@@ -201,7 +201,7 @@ export class Workspace {
     for (const line of out.split("\n")) {
       if (line === "") continue;
       const parts = line.split("\t");
-      pairs.push([parts[0]!, parts[parts.length - 1]!]);
+      pairs.push([parts[0]!, parts.at(-1)!]);
       if (parts[0]!.startsWith("R") && parts.length === 3) pairs.push(["D" + parts[0]!.slice(1), parts[1]!]);
     }
     return pairs;
@@ -211,7 +211,7 @@ export class Workspace {
     return this.git(["diff", "-U0", `${base}..${head}`]);
   }
 
-  async protectedViolations(head: string): Promise<string[]> {
+  async protectedViolations(head: string): Promise<Array<string>> {
     const files = (await this.nameStatus(await this.mergeBase(head), head)).map(([, p]) => p);
     return protectedPathViolations(files, this.protectedPaths);
   }

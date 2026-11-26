@@ -3,15 +3,15 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
-import type { Run } from "../src/db.js";
 import { doImplement, doVerify } from "../src/steps.js";
 import { remoteSha, sh } from "./fakes.js";
-import { CFG, implementResult, moveRun, PLAN_OK, stepFor, world, type World } from "./step-harness.js";
+import { CFG, implementResult, moveRun, PLAN_OK, stepFor, world } from "./step-harness.js";
+import type { World } from "./step-harness.js";
 
 describe("IMPLEMENT: the goal loop on a verification command", () => {
   /** An accepted TRIAGE whose verification is `command`. */
   function withCheck(w: World, command: string): void {
-    const old = { ...w.run, state: "triage", state_seq: 0 } as Run;
+    const old = { ...w.run, state: "triage", state_seq: 0 };
     w.mem.addStep(old, { id: "run-1-s0-t1", state: "triage", role: "triage", status: "succeeded", outcome: { decision: "accept", deliverable: "subtract", verification: { run: command } } });
   }
   const DONE = (repo: string) => writeFileSync(join(repo, "done.txt"), "ok\n");
@@ -33,7 +33,7 @@ describe("IMPLEMENT: the goal loop on a verification command", () => {
     // Both sessions are in the step's one transcript, in order.
     const transcripts = w.mem.steps.get(step.id)!.transcripts ?? [];
     expect(transcripts.map((p) => p.split("/").pop())).toEqual([`${step.id}-coder.jsonl`]);
-    expect(readFileSync(transcripts[0]!, "utf-8").split("\n").filter((l) => l.includes('"type":"result"'))).toHaveLength(2);
+    expect(readFileSync(transcripts[0]!, "utf8").split("\n").filter((l) => l.includes('"type":"result"'))).toHaveLength(2);
     expect(w.sb.created).toHaveLength(1); // one sandbox for every round
   });
 
@@ -85,7 +85,7 @@ describe("IMPLEMENT: the goal loop on a verification command", () => {
     const v = await doVerify(w.ctx, structuredClone(w.mem.runs.get("run-1")!), step);
     expect(v.verdict).toBe("pass");
     expect(v.checks).toContainEqual({ name: "factory done check", result: "pass", detail: "`test -f src/sub.js && echo present` exited 0" });
-    expect(readFileSync(join(w.ctx.dataDir!, "runs", "run-1", "evidence", step.id, "done-check-output.txt"), "utf-8")).toBe("present\n");
+    expect(readFileSync(join(w.ctx.dataDir!, "runs", "run-1", "evidence", step.id, "done-check-output.txt"), "utf8")).toBe("present\n");
 
     w.sb.before.push((_id, cmd) => (cmd.includes("(test -f src/sub.js && echo present)") ? { exitCode: 1, stdout: "", stderr: "" } : undefined));
     moveRun(w, "verify");

@@ -10,7 +10,7 @@ const SESSION = "e2e-session";
 type Block = Record<string, unknown>;
 
 export class Transcript {
-  private readonly lines: Record<string, unknown>[] = [];
+  private readonly lines: Array<Record<string, unknown>> = [];
   private turn = 0;
   private time: string | null = null;
 
@@ -35,7 +35,7 @@ export class Transcript {
   }
 
   /** One assistant turn: each block on its own line, all with the turn's message id. */
-  assistant(blocks: Block[], parent: string | null = null): this {
+  assistant(blocks: Array<Block>, parent: string | null = null): this {
     const id = `msg_e2e_${++this.turn}`;
     const stamp = this.stamp();
     for (const block of blocks) {
@@ -79,7 +79,7 @@ export class Transcript {
   }
 
   /** The stored file's lines. */
-  get jsonl(): string[] {
+  get jsonl(): Array<string> {
     return this.lines.map((l) => JSON.stringify(l));
   }
 

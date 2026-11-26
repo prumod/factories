@@ -21,7 +21,7 @@ export const Route = createFileRoute("/_app/runs_/$runId")({
 });
 
 /** How often the page asks for the run again. */
-const POLL_MS = 3_000;
+const POLL_MS = 3000;
 
 function RunPage() {
   const { runId } = Route.useParams();
@@ -37,7 +37,7 @@ function RunPage() {
       {run && (
         <>
           <RunSummary run={run} action={<RunThreadAction run={run} />} />
-          <Timeline run={run} now={now} selected={tryId} onSelect={(id) => navigate({ search: { try: id } })} />
+          <Timeline run={run} now={now} selected={tryId} onSelect={(id) => void navigate({ search: { try: id } })} />
           {selected && (
             <TryPanel
               runId={runId}

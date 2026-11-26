@@ -6,7 +6,8 @@
 import { HttpAgent } from "@ag-ui/client";
 import type { ThreadHistoryAdapter, ThreadMessage, ToolCallMessagePart } from "@assistant-ui/react";
 import type { ChatHistory, ChatHistoryItem, RunMilestone } from "@factory/api";
-import { ACTION_TOOLS, CHAT_AGENT, RUN_THREAD_FACTORY_HEADER, type ActionToolResult } from "@factory/api/chat";
+import { ACTION_TOOLS, CHAT_AGENT, RUN_THREAD_FACTORY_HEADER } from "@factory/api/chat";
+import type { ActionToolResult } from "@factory/api/chat";
 import { createContext } from "react";
 
 import { DASHBOARD_API, SignedOut } from "@/lib/api";
@@ -65,7 +66,7 @@ export interface ActionCallsState {
   /** Every call has its result. */
   decided: boolean;
   /** The calls that have their result, each as "id:status", in the reply's order: a changed outcome is a new state. */
-  answered: readonly string[];
+  answered: ReadonlyArray<string>;
 }
 
 const resultStatus = (result: unknown) => {
@@ -205,10 +206,10 @@ export function chatHistory(threadId: string, factory?: string): ChatHistoryAdap
     saving++;
     let kept: boolean;
     try {
-      kept = await send(threadId, item as unknown as ChatHistoryItem, factory);
-    } catch (e) {
+      kept = await send(threadId, item, factory);
+    } catch (error) {
       undo();
-      throw e;
+      throw error;
     } finally {
       saving--;
     }
@@ -308,7 +309,7 @@ export function startDecision(toolCallId: string, tabs: Pick<ChatTabs, "claimDec
     // Always ends: Send stays off until it does.
     .then(
       (end): DecisionEnd => end ?? { taken: true },
-      (e: unknown): DecisionEnd => ({ failed: `The request failed: ${e instanceof Error ? e.message : String(e)}` }),
+      (error: unknown): DecisionEnd => ({ failed: `The request failed: ${error instanceof Error ? error.message : String(error)}` }),
     )
     .then((ended) => {
       const { flight: _done, ...kept } = keptCards.get(toolCallId) ?? {};
@@ -344,7 +345,7 @@ export interface ChatTabs {
    */
   composer(): ComposerState;
   /** Calls `listener` when composer() or decidingElsewhere() may have changed. Returns the unsubscribe. */
-  subscribe(listener: () => void): () => void;
+  subscribe: (listener: () => void) => () => void;
   /** Starts listening to the other tabs. Returns the stop. */
   start(): () => void;
 }
@@ -356,7 +357,7 @@ const SETTLE_MS = 50;
 /** The Web Lock of one card's decision: this prefix, the thread id, the tool call id. */
 const DECISION_LOCK = "factory.chat.decision.";
 /** How long a card stays locked after another tab's decision ended, for that tab's save to arrive. */
-const DECISION_SETTLE_MS = 1_000;
+const DECISION_SETTLE_MS = 1000;
 
 /**
  * Loads the conversation again when another tab stored a message, once that destroys nothing: not
@@ -381,7 +382,7 @@ export function chatTabs(history: ChatHistoryAdapter, agent: Pick<HttpAgent, "is
   const changed = () => {
     for (const listener of listeners) listener();
   };
-  const pause = () => new Promise((r) => setTimeout(r, SETTLE_MS));
+  const pause = () => new Promise((r) => { setTimeout(r, SETTLE_MS); });
   /** `idle`: nothing of this tab just ended, so a save it is about to start cannot be missed. */
   const check = async (idle = false) => {
     if (waiting || stopped || !due()) return;
@@ -461,7 +462,7 @@ export function chatTabs(history: ChatHistoryAdapter, agent: Pick<HttpAgent, "is
  * and the last entry those after every message. Milestones keep the API's order, which is final: one
  * stamped later than a message holds back every milestone behind it, even after a clock stepped back.
  */
-export function milestonesBetween(milestones: readonly RunMilestone[], messageTimes: readonly Date[]): RunMilestone[][] {
+export function milestonesBetween(milestones: ReadonlyArray<RunMilestone>, messageTimes: ReadonlyArray<Date>): Array<Array<RunMilestone>> {
   let next = 0;
   const groups = messageTimes.map((time) => {
     const from = next;

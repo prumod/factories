@@ -59,11 +59,11 @@ export interface StageContext {
   /** The verification the run's triage accepted, when it has one: a command the factory runs, or a criterion the reviewer judges. */
   verification: Verification | null;
   /** The rules of the run's enforced attachments. */
-  enforced: EnforcedRule[];
+  enforced: Array<EnforcedRule>;
   /** The stage's outgoing routes: where each leads and when a Worker chooses it. */
-  routes: { to: string; when: string; label?: string }[];
+  routes: Array<{ to: string; when: string; label?: string }>;
   /** The Skills the stage and its Worker name. */
-  skills: string[];
+  skills: Array<string>;
   /** Whether the stage runs the verification command as a goal loop. */
   goalRounds: boolean;
 }
@@ -79,9 +79,9 @@ export interface EventData {
   /** Issue comment: TRIAGE accepted the issue and restates the deliverable. */
   deliverable: { deliverable: string; verification: Verification };
   /** Issue comment: TRIAGE needs answers before it can start. */
-  "needs-info": { questions: string[] };
+  "needs-info": { questions: Array<string> };
   /** Issue comment: the run waits at a blueprint gate for a person: what the gate asks, and the routes it offers (`routes[].label`, when set, names its button). */
-  gate: { label: string; text: string; routes: { to: string; when: string; label?: string }[] };
+  gate: { label: string; text: string; routes: Array<{ to: string; when: string; label?: string }> };
   /** Issue comment: the plan (`run.plan`) waits for `/factory approve`. */
   "plan-approval": None;
   /** Issue comment: the pull request (`run.pr`) is open. */
@@ -95,7 +95,7 @@ export interface EventData {
   /** Issue comment: the run is rejected; no work on the issue. */
   rejected: { reason: string };
   /** The pull request description: the evidence branch the factory pushed, the verifier's test output and the run's lapses. */
-  "pr-body": { evidenceBranch: string | null; evidenceNames: string[]; testOutput: string; lapses: Lapse[] };
+  "pr-body": { evidenceBranch: string | null; evidenceNames: Array<string>; testOutput: string; lapses: Array<Lapse> };
   /**
    * A stage's prompt for its Worker: the Worker's own prompt, the stage's instructions, then the run context the core adds
    * (the enforced Stake rules, the protected paths, the test command, the last fix attempt's feedback, the stage's Skills
@@ -111,7 +111,7 @@ export interface EventData {
    * One chat serves every factory the process runs (`factories`, in definition order); the
    * definition with `chat: true` (or the only definition) writes its prompt.
    */
-  "chat-prompt": { factories: readonly Config[] };
+  "chat-prompt": { factories: ReadonlyArray<Config> };
   /** What the chat model is told, after its system prompt, in the Run Thread of `run`. */
   "run-thread-prompt": Record<string, never>;
 }
@@ -129,7 +129,7 @@ export type Handler<N extends EventName> = (payload: EventPayload<N>) => string;
 export type On = <N extends EventName>(event: N, handler: Handler<N>) => void;
 
 /** The events the core renders, each with one handler in core-templates.tsx. */
-export const EVENTS: readonly EventName[] = [
+export const EVENTS: ReadonlyArray<EventName> = [
   "deliverable",
   "needs-info",
   "gate",

@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, CLIENT_SECRET, GITHUB_APP, LEAKED_TOKEN, SECRET_VALUE, SESSION_SECRET, SLACK_WEBHOOK } from "./world";
@@ -28,7 +29,7 @@ test("the definition's text is redacted in every endpoint", async ({ page }) => 
   for (const name of WORKERS) {
     const worker = await body(page, `/api/dashboard/factories/e2e-factory/workers/${name}`);
     expect(worker, name).not.toContain(LEAKED_TOKEN);
-    const parsed = JSON.parse(worker) as { description: string; prompt: string; skills: { name: string; description: string }[] };
+    const parsed = JSON.parse(worker) as { description: string; prompt: string; skills: Array<{ name: string; description: string }> };
     expect(parsed.description, name).toContain("See [REDACTED]");
     expect(parsed.prompt, name).toContain("The deploy key is [REDACTED].");
     expect(parsed.skills.find((s) => s.name === "plan")!.description, name).toContain("See [REDACTED]");
@@ -37,11 +38,11 @@ test("the definition's text is redacted in every endpoint", async ({ page }) => 
 
   const automations = await body(page, "/api/dashboard/factories/e2e-factory/automations");
   expect(automations).not.toContain(LEAKED_TOKEN);
-  for (const a of (JSON.parse(automations) as { automations: { name: string; instruction: string }[] }).automations) expect(a.instruction, a.name).toContain("The deploy key is [REDACTED].");
+  for (const a of (JSON.parse(automations) as { automations: Array<{ name: string; instruction: string }> }).automations) expect(a.instruction, a.name).toContain("The deploy key is [REDACTED].");
 
   const stakes = await body(page, "/api/dashboard/factories/e2e-factory/stakes");
   expect(stakes).not.toContain(LEAKED_TOKEN);
-  const parsedStakes = (JSON.parse(stakes) as { stakes: { name: string; rule: string; check: string | { run: string } }[] }).stakes;
+  const parsedStakes = (JSON.parse(stakes) as { stakes: Array<{ name: string; rule: string; check: string | { run: string } }> }).stakes;
   expect(parsedStakes.find((s) => s.name === "learning-rule")!.rule).toContain("See [REDACTED].");
   expect(parsedStakes.find((s) => s.name === "review-rule")!.check).toEqual({ run: "npm run check:queries --token [REDACTED]" });
 });
@@ -97,7 +98,7 @@ async function signInOn(page: Page, path: string, heading: string) {
 }
 
 // The fixture's symlink out of the definition and its file over the size limit: the dashboard shows neither.
-const REFUSED = ["policies/stray-link.yaml", "policies/large-notes.txt"];
+const REFUSED = new Set(["policies/stray-link.yaml", "policies/large-notes.txt"]);
 
 const fileUrl = (path: string) => `/api/dashboard/factories/e2e-factory/definition/file?path=${encodeURIComponent(path)}`;
 
@@ -106,10 +107,10 @@ test("the Definition endpoints serve every listed file redacted and no secret", 
 
   const list = await body(page, "/api/dashboard/factories/e2e-factory/definition");
   expectNoSecrets(list, "the file list");
-  const files = (JSON.parse(list) as { files: { path: string }[] }).files.map((f) => f.path);
+  const files = (JSON.parse(list) as { files: Array<{ path: string }> }).files.map((f) => f.path);
   expect(files.length).toBeGreaterThan(25);
 
-  for (const path of files.filter((p) => !REFUSED.includes(p))) {
+  for (const path of files.filter((p) => !REFUSED.has(p))) {
     expectNoSecrets(await body(page, fileUrl(path)), path);
   }
 
@@ -149,7 +150,7 @@ test("the Definition screen shows every file redacted and no secret", async ({ p
   test.setTimeout(120_000);
   await signInOn(page, "/factories/e2e-factory/definition", "Definition");
 
-  const files = (JSON.parse(await body(page, "/api/dashboard/factories/e2e-factory/definition")) as { files: { path: string }[] }).files.map((f) => f.path);
+  const files = (JSON.parse(await body(page, "/api/dashboard/factories/e2e-factory/definition")) as { files: Array<{ path: string }> }).files.map((f) => f.path);
   for (const path of files) {
     await page.goto(`/factories/e2e-factory/definition?file=${encodeURIComponent(path)}`);
     if (path === "policies/stray-link.yaml") await expect(page.getByText("There is no such file in the definition.")).toBeVisible();
@@ -163,7 +164,7 @@ test("the Definition screen shows every file redacted and no secret", async ({ p
 });
 
 test("Settings shows the planted setting redacted and no secret, on the screen and in the endpoint", async ({ page }) => {
-  const bodies: string[] = [];
+  const bodies: Array<string> = [];
   page.on("response", async (r) => {
     if (r.url().includes("/api/dashboard/factories/e2e-factory/settings")) bodies.push(await r.text());
   });

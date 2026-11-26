@@ -9,13 +9,14 @@ import { describe, expect, test } from "vitest";
 import { parse, stringify } from "yaml";
 
 import { assignGrader, assignStage, chosenRoute, gateOfWait, gateView, gateWaitOf, gateWaitStates, nextOf, selectRoute, stageOf, stateOfTarget } from "../src/blueprint.js";
-import { load, type Config } from "../src/config.js";
+import { load } from "../src/config.js";
+import type { Config } from "../src/config.js";
 import { copyDefinition } from "./helpers.js";
 
 /** Load a copy of the test definition after `edit` rewrites its factory.yaml (and any other files). */
 function definitionWith(edit: (raw: Record<string, any>, dir: string) => void): Config {
   const dir = copyDefinition();
-  const raw = parse(readFileSync(join(dir, "factory.yaml"), "utf-8"));
+  const raw = parse(readFileSync(join(dir, "factory.yaml"), "utf8"));
   edit(raw, dir);
   writeFileSync(join(dir, "factory.yaml"), stringify(raw));
   return load(dir);
@@ -142,7 +143,7 @@ describe("what a stage runs with", () => {
 
   test("the stage's own runner wins over its Worker's, which wins over workerDefaults", () => {
     const cfg = definitionWith((raw, dir) => {
-      writeFileSync(join(dir, "runners", "big.yaml"), readFileSync(join(dir, "runners", "linux-small.yaml"), "utf-8"));
+      writeFileSync(join(dir, "runners", "big.yaml"), readFileSync(join(dir, "runners", "linux-small.yaml"), "utf8"));
       raw.blueprint.stages[2].runner = "big";
     });
     expect(assignStage(cfg, stageOf(cfg.blueprint!, "implement")).runner).toBe("big");
@@ -171,7 +172,7 @@ describe("stage setting precedence: blueprint entry > stage Markdown front matte
   function layered(edit: (raw: Record<string, any>, dir: string) => void = () => {}): Config {
     return definitionWith((raw, dir) => {
       for (const name of ["entry-runner", "file-runner", "worker-runner"]) {
-        writeFileSync(join(dir, "runners", `${name}.yaml`), readFileSync(join(dir, "runners", "linux-small.yaml"), "utf-8"));
+        writeFileSync(join(dir, "runners", `${name}.yaml`), readFileSync(join(dir, "runners", "linux-small.yaml"), "utf8"));
       }
       mkdirSync(join(dir, "workers", "other"), { recursive: true });
       writeFileSync(join(dir, "workers", "other", "worker.md"), "---\ndescription: Another worker.\nworkerRole: IMPLEMENT\nrunner: worker-runner\nmodel: worker-model\nprovider: agy\neffort: high\n---\n# Other\n");

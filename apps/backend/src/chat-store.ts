@@ -53,14 +53,14 @@ function withResult(part: ToolCall, from: ToolCall): ToolCall {
   return { ...call, result: from.result, ...(from.isError === undefined ? {} : { isError: from.isError }) };
 }
 
-const actionCalls = (m: Message): ToolCall[] => (Array.isArray(m.content) ? m.content.filter(isActionCall) : []);
+const actionCalls = (m: Message): Array<ToolCall> => (Array.isArray(m.content) ? m.content.filter(isActionCall) : []);
 
 /** What one save of a message writes (keepActionResults). */
 export interface ChatMerge {
   /** The message to store; null when it is not stored. */
   message: Message | null;
   /** Stored copies of the message's calls that get the factory's `done`. */
-  rewrite: Message[];
+  rewrite: Array<Message>;
   /** A different result in the save was dropped. */
   refused: boolean;
 }
@@ -75,7 +75,7 @@ export interface ChatMerge {
  * in every copy, because the action did run. A new message built on a result that lost is not
  * stored: it would become the conversation's last message and show the false outcome.
  */
-export function keepActionResults(stored: readonly Message[], incoming: Message): ChatMerge {
+export function keepActionResults(stored: ReadonlyArray<Message>, incoming: Message): ChatMerge {
   if (!Array.isArray(incoming.content)) return { message: incoming, rewrite: [], refused: false };
   const held = new Map<string, ToolCall>();
   for (const message of stored) {
@@ -104,12 +104,16 @@ export function keepActionResults(stored: readonly Message[], incoming: Message)
     return withResult(part, was);
   });
   if (refused && !stored.some((m) => m.id === incoming.id)) return { message: null, rewrite: [], refused };
-  const rewrite = stored
-    .filter((m) => m.id !== incoming.id && actionCalls(m).some((c) => c.result !== undefined && outranked.has(c.toolCallId)))
-    .map((m) => ({
-      ...m,
-      content: (m.content as unknown[]).map((p) => (isActionCall(p) && p.result !== undefined && outranked.has(p.toolCallId) ? withResult(p, outranked.get(p.toolCallId)!) : p)),
-    }));
+  const rewrite = stored.flatMap((m) =>
+    m.id !== incoming.id && actionCalls(m).some((c) => c.result !== undefined && outranked.has(c.toolCallId))
+      ? [
+          {
+            ...m,
+            content: (m.content as Array<unknown>).map((p) => (isActionCall(p) && p.result !== undefined && outranked.has(p.toolCallId) ? withResult(p, outranked.get(p.toolCallId)!) : p)),
+          },
+        ]
+      : [],
+  );
   if (!filled) return { message: incoming, rewrite, refused };
   // Its last call got its result back: as stored, the reply no longer waits for a decision.
   const decided = content.filter(isActionCall).every((p) => p.result !== undefined);

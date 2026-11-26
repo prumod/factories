@@ -1,7 +1,7 @@
 import { describe, expect } from "vitest";
 import { doOpenPr, Superseded } from "../src/steps.js";
 import type { Dict } from "./step-harness.js";
-import { DAY_MS, MINUTE_MS, NEW_STAKE, RULE, STORES, attachmentsOf, dueAfter, editStakes, enforced, good, grade, graderSays, graduate, implemented, memorized, nextRun, openPr } from "./stakes-harness.js";
+import { DAY_MS, MINUTE_MS, NEW_STAKE, RULE, STORES, attachmentsOf, dueAfter, editStakes, good, grade, graderSays, graduate, implemented, memorized, nextRun, openPr } from "./stakes-harness.js";
 
 describe.each(STORES)("stakes: the gap (%s)", (_store, storeTest, start) => {
   storeTest("a new stake stays enforced through its learning steps, then waits out the graduating interval and comes back unaided", async () => {

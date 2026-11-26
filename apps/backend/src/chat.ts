@@ -15,31 +15,38 @@
  * shows. Actions that change a run (answer, approve, retry) are not here: they are frontend
  * tools the chat declares, and run only after the operator approves them in the browser.
  */
-import { EventType, type AbstractAgent, type BaseEvent, type RunAgentInput } from "@ag-ui/client";
+import { EventType } from "@ag-ui/client";
+import type { AbstractAgent, BaseEvent, RunAgentInput } from "@ag-ui/client";
 import { ClaudeAgentAdapter } from "@ag-ui/claude-agent-sdk";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance, type Query } from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
+import type { McpSdkServerConfigWithInstance, Query } from "@anthropic-ai/claude-agent-sdk";
 import type { WorkerTry, RunDetail, RunSummary } from "@factory/api";
-import { ACTION_STATES, CHAT_AGENT, READ_TOOL_NAMES, READ_TOOL_PREFIX, READ_TOOL_SERVER, type ReadToolName, type RunAction } from "@factory/api/chat";
-import { concatMap, from, switchMap, type Observable } from "rxjs";
+import { ACTION_STATES, CHAT_AGENT, READ_TOOL_NAMES, READ_TOOL_PREFIX, READ_TOOL_SERVER } from "@factory/api/chat";
+import type { ReadToolName, RunAction } from "@factory/api/chat";
+import { concatMap, from, switchMap } from "rxjs";
+import type { Observable } from "rxjs";
 import { z } from "zod";
 
-import { chatHistory, sessionBindings, type ChatSessionBindings } from "./chat-store.js";
+import { chatHistory, sessionBindings } from "./chat-store.js";
+import type { ChatSessionBindings } from "./chat-store.js";
 import type { ChatServices } from "./chat-routes.js";
 import type { Config } from "./config.js";
 import type { TextRedactor } from "./ctx.js";
 import type { Db } from "./db.js";
 import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
-import { runThreadScopes, type RunThreadScope, type RunThreadScopes } from "./run-threads.js";
-import { redactAll, runViews, type RunViews, type RunViewSettings } from "./run-views.js";
+import { runThreadScopes } from "./run-threads.js";
+import type { RunThreadScope, RunThreadScopes } from "./run-threads.js";
+import { redactAll, runViews } from "./run-views.js";
+import type { RunViews, RunViewSettings } from "./run-views.js";
 
 const log = getLogger("factory.chat");
 
 /** The read tools' call names (mcp__<server>__<tool>), as the agent's allowedTools lists them: pre-approved, so they run without asking. */
-export const READ_TOOL_CALL_NAMES: readonly string[] = READ_TOOL_NAMES.map((name) => `${READ_TOOL_PREFIX}${name}`);
+export const READ_TOOL_CALL_NAMES: ReadonlyArray<string> = READ_TOOL_NAMES.map((name) => `${READ_TOOL_PREFIX}${name}`);
 
 /** The run's page in the dashboard: the chat renders it as a link. */
 const runPageUrl = (id: string) => `/runs/${id}`;
@@ -49,8 +56,8 @@ const runPageUrl = (id: string) => `/runs/${id}`;
  * ACTION_STATES), except REJECTED. The engine accepts a retry there (the operator may overrule a
  * triage rejection), but a REJECTED run waits for nobody: it is a decision, not a stop.
  */
-const NEEDS: Record<string, RunAction[]> = {};
-for (const action of Object.keys(ACTION_STATES) as RunAction[]) {
+const NEEDS: Record<string, Array<RunAction>> = {};
+for (const action of Object.keys(ACTION_STATES) as Array<RunAction>) {
   for (const state of ACTION_STATES[action].filter((s) => s !== "REJECTED")) (NEEDS[state] ??= []).push(action);
 }
 
@@ -58,7 +65,7 @@ for (const action of Object.keys(ACTION_STATES) as RunAction[]) {
  * What list_runs answers: every run, newest first, or with `needsMe` only the latest run of each
  * issue that waits for the operator. `needs` lists what the operator could do, on the latest runs.
  */
-export function listRuns(runs: RunSummary[], needsMe: boolean): (RunSummary & { page: string; needs?: RunAction[] })[] {
+export function listRuns(runs: Array<RunSummary>, needsMe: boolean): Array<RunSummary & { page: string; needs?: Array<RunAction> }> {
   const seen = new Set<string>();
   const latest = runs.filter((r) => !seen.has(r.issue.ref) && seen.add(r.issue.ref));
   const listed = needsMe ? latest.filter((r) => NEEDS[r.state]) : runs;
@@ -66,7 +73,7 @@ export function listRuns(runs: RunSummary[], needsMe: boolean): (RunSummary & { 
 }
 
 /** Tries that did not succeed: what an explanation of a run's end is built from. */
-const PROBLEM_RESULTS: readonly WorkerTry["result"][] = ["failed", "rejected", "interrupted"];
+const PROBLEM_RESULTS: ReadonlySet<WorkerTry["result"]> = new Set(["failed", "rejected", "interrupted"]);
 
 const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }] });
 const refuse = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
@@ -126,7 +133,7 @@ async function explainRun(views: RunViews, run: RunDetail) {
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const tries = run.phases
     .flatMap((p) => p.workers.flatMap((w) => w.tries.map((t) => ({ state: p.state, worker: w.worker, t }))))
-    .filter(({ t }) => PROBLEM_RESULTS.includes(t.result))
+    .filter(({ t }) => PROBLEM_RESULTS.has(t.result))
     .sort((a, b) => Date.parse(a.t.startedAt) - Date.parse(b.t.startedAt));
   const problems = await Promise.all(
     tries.map(async ({ state, worker, t }) => ({
@@ -249,7 +256,7 @@ export class FactoryChatAgent extends ClaudeAgentAdapter {
   override abortRun(): void {
     // Private in the adapter, and shared by every clone (its clone()): the thread's running query.
     const query = (this as unknown as { activeQueries: Map<string, Pick<Query, "interrupt">> }).activeQueries.get(this.threadId);
-    query?.interrupt().catch((e: unknown) => log.warning(`chat: could not interrupt thread ${this.threadId}: ${this.redactor.text(e instanceof Error ? e.message : String(e))}`));
+    query?.interrupt().catch((error: unknown) => log.warning(`chat: could not interrupt thread ${this.threadId}: ${this.redactor.text(error instanceof Error ? error.message : String(error))}`));
   }
 
   override run(input: RunAgentInput): Observable<BaseEvent> {
@@ -288,7 +295,7 @@ export class FactoryChatAgent extends ClaudeAgentAdapter {
 
 /** The process environment Claude Code needs, without anything else of the factory's. */
 function claudeEnv(settings: ChatAgentSettings): Record<string, string> {
-  const pass = (name: string) => (process.env[name] ? { [name]: process.env[name]! } : {});
+  const pass = (name: string) => (process.env[name] ? { [name]: process.env[name] } : {});
   return {
     ...pass("PATH"),
     ...pass("HOME"),
@@ -331,7 +338,7 @@ export function chatAgent(settings: ChatAgentSettings, views: RunViews, bindings
  * The definition that supplies the dashboard chat's model and system prompt: the one with
  * `chat: true` in factory.yaml, or the sole definition when only one is loaded.
  */
-export function chatDefinition(cfgs: readonly Config[]): Config {
+export function chatDefinition(cfgs: ReadonlyArray<Config>): Config {
   if (cfgs.length === 0) throw new Error("the chat needs at least one factory definition");
   const chosen = cfgs.filter((c) => c.chat);
   if (chosen.length > 1) {
@@ -349,7 +356,7 @@ export function chatDefinition(cfgs: readonly Config[]): Config {
  *   CLAUDE_CODE_OAUTH_TOKEN   the subscription token (required)
  *   `dataDir`                 FACTORY_DATA_DIR: the chat's CLAUDE_CONFIG_DIR is <dataDir>/chat/claude
  */
-export function chatFromDeployment(cfgs: readonly Config[], env: NodeJS.ProcessEnv, dataDir: string): ChatAgentSettings | { missing: string[] } {
+export function chatFromDeployment(cfgs: ReadonlyArray<Config>, env: NodeJS.ProcessEnv, dataDir: string): ChatAgentSettings | { missing: Array<string> } {
   const cfg = chatDefinition(cfgs);
   const oauthToken = env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
   if (!oauthToken) return { missing: ["CLAUDE_CODE_OAUTH_TOKEN"] };
@@ -362,7 +369,7 @@ export function chatFromDeployment(cfgs: readonly Config[], env: NodeJS.ProcessE
  * agent steps run in sandboxes with their own environment. A chat's own text (its history, paused
  * calls and logs) belongs to no one factory, so every factory's policy redacts it.
  */
-export function chatServices(cfgs: readonly Config[], dashboard: RunViewSettings, db: Db, env: NodeJS.ProcessEnv = process.env): ChatServices | { missing: string[] } {
+export function chatServices(cfgs: ReadonlyArray<Config>, dashboard: RunViewSettings, db: Db, env: NodeJS.ProcessEnv = process.env): ChatServices | { missing: Array<string> } {
   const settings = chatFromDeployment(cfgs, env, dashboard.dataDir);
   if ("missing" in settings) return settings;
   mkdirSync(settings.claudeConfigDir, { recursive: true });

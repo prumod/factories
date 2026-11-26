@@ -17,7 +17,7 @@ function octal(n: number, width: number): string {
 
 function header(name: string, opts: { size: number; mode: number; mtime: number; type: string; linkname?: string }): Buffer {
   const h = Buffer.alloc(BLOCK);
-  h.write(name, 0, 100, "utf-8");
+  h.write(name, 0, 100, "utf8");
   h.write(octal(opts.mode & 0o7777, 8), 100, 8, "ascii");
   h.write(octal(0, 8), 108, 8, "ascii");
   h.write(octal(0, 8), 116, 8, "ascii");
@@ -25,7 +25,7 @@ function header(name: string, opts: { size: number; mode: number; mtime: number;
   h.write(octal(Math.max(0, Math.floor(opts.mtime)), 12), 136, 12, "ascii");
   h.fill(" ", 148, 156);
   h.write(opts.type, 156, 1, "ascii");
-  if (opts.linkname) h.write(opts.linkname, 157, 100, "utf-8");
+  if (opts.linkname) h.write(opts.linkname, 157, 100, "utf8");
   h.write("ustar\0", 257, 6, "ascii");
   h.write("00", 263, 2, "ascii");
   let sum = 0;
@@ -34,7 +34,7 @@ function header(name: string, opts: { size: number; mode: number; mtime: number;
   return h;
 }
 
-function pad(data: Buffer): Buffer[] {
+function pad(data: Buffer): Array<Buffer> {
   const rest = data.length % BLOCK;
   return rest ? [data, Buffer.alloc(BLOCK - rest)] : [data];
 }
@@ -48,17 +48,17 @@ function paxRecord(key: string, value: string): string {
 }
 
 export class TarWriter {
-  private readonly parts: Buffer[] = [];
+  private readonly parts: Array<Buffer> = [];
 
   private entry(name: string, data: Buffer, mode: number, mtime: number, type: string, linkname = ""): void {
-    const pax: string[] = [];
+    const pax: Array<string> = [];
     if (Buffer.byteLength(name) > 100) pax.push(paxRecord("path", name));
     if (Buffer.byteLength(linkname) > 100) pax.push(paxRecord("linkpath", linkname));
     if (pax.length > 0) {
-      const body = Buffer.from(pax.join(""), "utf-8");
+      const body = Buffer.from(pax.join(""), "utf8");
       this.parts.push(header("././@PaxHeader", { size: body.length, mode: 0o644, mtime, type: "x" }), ...pad(body));
     }
-    const short = Buffer.from(name, "utf-8").subarray(0, 100).toString("utf-8");
+    const short = Buffer.from(name, "utf8").subarray(0, 100).toString("utf8");
     this.parts.push(header(short, { size: data.length, mode, mtime, type, linkname: linkname.slice(0, 100) }));
     if (data.length > 0) this.parts.push(...pad(data));
   }

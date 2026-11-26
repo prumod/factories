@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { issueUrl, prUrl, REPO, Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
@@ -81,7 +82,7 @@ test("a run still going has a growing duration, no reason and no PR link yet", a
   await expect(header.getByRole("link", { name: /^PR/ })).toHaveCount(0);
   await expect(header.getByRole("link", { name: /^Branch/ })).toHaveCount(0);
   const before = await header.getByLabel("Total duration").textContent();
-  await expect(header.getByLabel("Total duration")).not.toHaveText(before!, { timeout: 5_000 });
+  await expect(header.getByLabel("Total duration")).not.toHaveText(before!, { timeout: 5000 });
 });
 
 test("a rejected run shows why in its header", async ({ page }) => {
@@ -174,7 +175,7 @@ test("a phase still going grows up to now", async ({ page }) => {
   const label = phases(page).nth(1);
   await expect(label).toContainText(/5m \d+s/);
   const text = await label.textContent();
-  await expect(label).not.toHaveText(text!, { timeout: 5_000 });
+  await expect(label).not.toHaveText(text!, { timeout: 5000 });
   // The axis ends at now, and the running bar reaches it.
   const lane = (await page.getByRole("list", { name: "Phases" }).getByTestId("lane").nth(1).boundingBox())!;
   const bar = (await triage.boundingBox())!;
@@ -409,7 +410,7 @@ test("a secret in a recorded reason never reaches the browser", async ({ page })
       { state: "ESCALATED", at: after(start, 5 * MIN), reason: `push refused for ${token}` },
     ],
   });
-  const bodies: string[] = [];
+  const bodies: Array<string> = [];
   page.on("response", async (r) => {
     if (r.url().includes(`/api/dashboard/runs/${id}`)) bodies.push(await r.text());
   });
@@ -468,7 +469,7 @@ test("each duration label sits on its bar: inside when it fits, right beside it 
 
   const expected = ["2m 0s", "4m 0s", "5m 0s", "28m 0s", "13m 0s", "32m 0s", "38m 0s", "26m 0s", "12m 0s", "43m 0s"];
   await expect(bars(page)).toHaveCount(expected.length);
-  const inside: string[] = [];
+  const inside: Array<string> = [];
   for (const [i, text] of expected.entries()) {
     const bar = bars(page).nth(i);
     const label = bar.getByText(text, { exact: true });

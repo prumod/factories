@@ -12,7 +12,7 @@ import { startTime } from "@/lib/format";
 
 export const Route = createFileRoute("/_app/access")({ component: Access });
 
-const POLL_MS = 3_000;
+const POLL_MS = 3000;
 
 function initials(name: string): string {
   return name
@@ -65,7 +65,7 @@ function RequestRow({
   );
 }
 
-const SECTIONS: { status: AccessRequestStatus; title: string; empty: string }[] = [
+const SECTIONS: Array<{ status: AccessRequestStatus; title: string; empty: string }> = [
   { status: "pending", title: "Pending", empty: "No pending requests." },
   { status: "approved", title: "Approved", empty: "No approved members." },
   { status: "denied", title: "Denied", empty: "No denied requests." },

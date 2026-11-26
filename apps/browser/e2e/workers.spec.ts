@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
@@ -75,7 +76,7 @@ test("a Worker opens from the list with the keyboard and its page has Settings, 
 });
 
 test("a Worker page shows model, effort, runner, skills, MCP servers and secret names, never a secret value", async ({ page }) => {
-  const bodies: string[] = [];
+  const bodies: Array<string> = [];
   page.on("response", async (r) => {
     if (r.url().includes("/api/dashboard/factories/e2e-factory/workers")) bodies.push(await r.text());
   });
@@ -160,7 +161,7 @@ test("a Worker page lists its recent tries across runs with their outcome, newes
       },
     ],
   });
-  const bodies: string[] = [];
+  const bodies: Array<string> = [];
   page.on("response", async (r) => {
     if (r.url().includes("/api/dashboard/factories/e2e-factory/workers")) bodies.push(await r.text());
   });

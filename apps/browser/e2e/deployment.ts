@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,7 +10,8 @@ import { fileURLToPath } from "node:url";
 import { expect } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
-import { WRITES_FILE, type FakeWorld } from "../../backend/dist/test/e2e/github-fake.js";
+import { WRITES_FILE } from "../../backend/dist/test/e2e/github-fake.js";
+import type { FakeWorld } from "../../backend/dist/test/e2e/github-fake.js";
 import { namedDatabaseUrl } from "../../backend/dist/test/e2e/workers.js";
 import { FACTORY_NAME, INSTALLATION_ID, SERVER_ENV } from "./world";
 
@@ -87,9 +89,9 @@ export class Deployment {
     const server = this.server;
     this.server = null;
     if (!server || server.exitCode !== null) return;
-    const exited = new Promise((resolve) => server.once("exit", resolve));
+    const exited = new Promise((resolve) => { server.once("exit", resolve); });
     server.kill("SIGTERM");
-    const forced = setTimeout(() => server.kill("SIGKILL"), 3_000);
+    const forced = setTimeout(() => server.kill("SIGKILL"), 3000);
     await exited;
     clearTimeout(forced);
   }
@@ -100,15 +102,15 @@ export class Deployment {
   }
 
   /** The requests that would have changed a repository, as the fake recorded them. */
-  repositoryWrites(): string[] {
+  repositoryWrites(): Array<string> {
     const file = join(this.dataDir, WRITES_FILE);
-    return existsSync(file) ? readFileSync(file, "utf-8").trim().split("\n") : [];
+    return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : [];
   }
 
   /** The installations the factory's GitHub tokens were minted for, in order. */
-  tokenInstallations(): number[] {
+  tokenInstallations(): Array<number> {
     const file = join(this.dataDir, "token-installations");
-    return existsSync(file) ? readFileSync(file, "utf-8").trim().split("\n").map(Number) : [];
+    return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map(Number) : [];
   }
 
   async close(): Promise<void> {

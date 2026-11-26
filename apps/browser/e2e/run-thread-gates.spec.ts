@@ -4,7 +4,8 @@
  * The suite owns the runs' state (seed.ts): where the engine would run PLAN again, the test moves the
  * run back to the gate itself; the engine's own round trip is tested in engine-db.test.ts.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
@@ -98,7 +99,7 @@ test("a double click on Send answer sends one request, and the gate cannot be su
   const id = await seed.add(needsInfoRun(502, "Double submit"));
   const threadId = await openThread(page, id);
   let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
+  const held = new Promise<void>((r) => { release = r; });
   let posts = 0;
   await page.route(`**${actionUrl(threadId, id, "answer")}`, async (route) => {
     posts++;
@@ -159,7 +160,7 @@ test("Request changes saves the redacted feedback and returns the run to PLAN; i
   await expect(milestones(page).last()).toHaveText(/plan → AWAIT_PLAN_APPROVAL/);
   const again = gate(page, "Review the plan");
   await expect(again.getByRole("button", { name: "Approve" })).toBeEnabled();
-  expect((await (await page.request.get(`/api/dashboard/factories/${FACTORY_NAME}/threads`)).json() as { threads: unknown[] }).threads).toHaveLength(1);
+  expect((await (await page.request.get(`/api/dashboard/factories/${FACTORY_NAME}/threads`)).json() as { threads: Array<unknown> }).threads).toHaveLength(1);
 
   await again.getByRole("button", { name: "Approve" }).click();
   await expect(milestones(page).last()).toHaveText(/AWAIT_PLAN_APPROVAL → implement/, { timeout: 15_000 });
@@ -272,7 +273,7 @@ test("a gate that comes back after a revised plan is a new set of controls, even
   // The page reads the thread again only once the revised plan is already at the gate.
   let hold = false;
   let release!: () => void;
-  const held = new Promise<void>((resolve) => (release = resolve));
+  const held = new Promise<void>((resolve) => { release = resolve; });
   await page.route(`**/api/dashboard/factories/${FACTORY_NAME}/threads/${threadId}`, async (route) => {
     if (hold) await held;
     await route.continue();

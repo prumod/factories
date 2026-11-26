@@ -19,7 +19,7 @@ export interface SandboxInfo {
 
 /** The OpenSandbox client, as the engine uses it (opensandbox.OpenSandbox list and delete). */
 export interface Sandboxes {
-  list(): Promise<SandboxInfo[]>;
+  list(): Promise<Array<SandboxInfo>>;
   delete(id: string): Promise<void>;
 }
 
@@ -64,7 +64,7 @@ export interface CreateSandbox {
   image: string;
   env: Record<string, string>;
   metadata: Record<string, string>;
-  egressAllow: string[];
+  egressAllow: Array<string>;
   cpu: string;
   memory: string;
   timeoutS: number;

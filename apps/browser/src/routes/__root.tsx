@@ -7,7 +7,7 @@ import styles from "@/styles.css?url";
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   head: () => ({
-    meta: [{ charSet: "utf-8" }, { name: "viewport", content: "width=device-width, initial-scale=1" }, { title: "Factory" }],
+    meta: [{ charSet: "utf8" }, { name: "viewport", content: "width=device-width, initial-scale=1" }, { title: "Factory" }],
     links: [{ rel: "stylesheet", href: styles }],
   }),
   shellComponent: Shell,

@@ -8,7 +8,8 @@ import { SANDBOX_HOME } from "../src/opensandbox.js";
 import { assignmentFor } from "../src/blueprint.js";
 import { doTriage, stageContext } from "../src/steps.js";
 import { writeIn } from "./fakes.js";
-import { CFG, expectNoGitHubToken, GH_TOKEN, OAUTH, stepFor, TRIAGE_OK, world, type World } from "./step-harness.js";
+import { CFG, expectNoGitHubToken, GH_TOKEN, OAUTH, stepFor, TRIAGE_OK, world } from "./step-harness.js";
+import type { World } from "./step-harness.js";
 
 describe("TRIAGE", () => {
   let w: World;
@@ -72,7 +73,7 @@ describe("TRIAGE", () => {
     await doTriage(w.ctx, w.run, step);
     const s = w.mem.steps.get(step.id)!;
     expect(s.transcripts).toEqual([join(w.ctx.dataDir!, "runs", "run-1", "transcripts", `${step.id}-triage.jsonl`)]);
-    const text = readFileSync(s.transcripts![0]!, "utf-8");
+    const text = readFileSync(s.transcripts![0]!, "utf8");
     expect(text).toContain("[REDACTED]");
     expect(text).not.toContain(GH_TOKEN);
     expect(s.models_used).toEqual(["model-a", "model-b"]);
@@ -89,6 +90,6 @@ describe("TRIAGE", () => {
     await doTriage(w.ctx, w.run, step);
     const paths = w.mem.steps.get(step.id)!.transcripts!;
     expect(paths[1]).toMatch(/-triage\.stderr\.txt$/);
-    expect(readFileSync(paths[1]!, "utf-8")).toBe("warn [REDACTED]\n");
+    expect(readFileSync(paths[1]!, "utf8")).toBe("warn [REDACTED]\n");
   });
 });

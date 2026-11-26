@@ -5,7 +5,8 @@
  * in the run's state (the dashboard API, as the Runs screens read it) and in the effects it recorded.
  * Edge cases of the cards: chat-approvals.spec.ts.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { RESUME_FAILS } from "../../backend/dist/test/e2e/fake-chat-agent.js";
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
@@ -41,10 +42,10 @@ interface ListedRun {
   issue: { number: number };
 }
 /** The runs as the Runs screen lists them. */
-async function runsOf(page: Page): Promise<ListedRun[]> {
+async function runsOf(page: Page): Promise<Array<ListedRun>> {
   const r = await page.request.get("/api/dashboard/runs");
   expect(r.ok()).toBe(true);
-  return ((await r.json()) as { runs: ListedRun[] }).runs;
+  return ((await r.json()) as { runs: Array<ListedRun> }).runs;
 }
 const stateOf = async (page: Page, id: string) => (await runsOf(page)).find((r) => r.id === id)?.state;
 

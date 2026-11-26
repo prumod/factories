@@ -10,16 +10,19 @@ import { join } from "node:path";
 import { writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import { AbstractAgent, EventType, type BaseEvent, type RunAgentInput } from "@ag-ui/client";
+import { AbstractAgent, EventType } from "@ag-ui/client";
+import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
 import type { ChatHistoryItem, RunActionResult } from "@factory/api";
 import { Observable } from "rxjs";
 
 import { load } from "../src/config.js";
 import { snapshotDefinition } from "../src/dashboard-definition.js";
 import type { ChatHistoryStore } from "../src/chat-store.js";
-import { serveDashboard, type DashboardSettings } from "../src/dashboard.js";
+import { serveDashboard } from "../src/dashboard.js";
+import type { DashboardSettings } from "../src/dashboard.js";
 import type { Run } from "../src/db.js";
-import { RunActionError, type RunActions } from "../src/engine.js";
+import { RunActionError } from "../src/engine.js";
+import type { RunActions } from "../src/engine.js";
 import { Redactor } from "../src/redact.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
 import { MemDb } from "./fakes.js";
@@ -33,7 +36,7 @@ const SESSION_SECRET = "session-secret-0123456789abcdef0123456789";
 let github: HttpFake;
 let base: string;
 /** The calls the fake engine received, in order. */
-let calls: [string, ...unknown[]][];
+let calls: Array<[string, ...Array<unknown>]>;
 /** What the fake engine does with the next action: return this run, or throw this error. */
 let engineReply: Run | Error;
 /** Whether the fake engine's next answer or retry recorded the operator's words on the issue (undefined: nothing to record). */
@@ -70,9 +73,9 @@ function run(fields: Partial<Run> = {}): Run {
 
 async function freePort(): Promise<number> {
   const probe = createServer();
-  await new Promise<void>((r) => probe.listen(0, "127.0.0.1", r));
+  await new Promise<void>((r) => { probe.listen(0, "127.0.0.1", r); });
   const port = (probe.address() as { port: number }).port;
-  await new Promise((r) => probe.close(r));
+  await new Promise((r) => { probe.close(r); });
   return port;
 }
 
@@ -81,24 +84,24 @@ async function freePort(): Promise<number> {
  * Stands in for the Claude agent: no model runs.
  */
 class EchoAgent extends AbstractAgent {
-  static runs: RunAgentInput[] = [];
+  static runs: Array<RunAgentInput> = [];
   run(input: RunAgentInput): Observable<BaseEvent> {
     EchoAgent.runs.push(input);
     return new Observable<BaseEvent>((sub) => {
       const ids = { threadId: input.threadId, runId: input.runId };
-      sub.next({ type: EventType.RUN_STARTED, ...ids } as BaseEvent);
-      sub.next({ type: EventType.TEXT_MESSAGE_START, messageId: "a1", role: "assistant" } as BaseEvent);
-      sub.next({ type: EventType.TEXT_MESSAGE_CONTENT, messageId: "a1", delta: "Two runs need you." } as BaseEvent);
-      sub.next({ type: EventType.TEXT_MESSAGE_END, messageId: "a1" } as BaseEvent);
-      sub.next({ type: EventType.RUN_FINISHED, ...ids } as BaseEvent);
+      sub.next({ type: EventType.RUN_STARTED, ...ids });
+      sub.next({ type: EventType.TEXT_MESSAGE_START, messageId: "a1", role: "assistant" });
+      sub.next({ type: EventType.TEXT_MESSAGE_CONTENT, messageId: "a1", delta: "Two runs need you." });
+      sub.next({ type: EventType.TEXT_MESSAGE_END, messageId: "a1" });
+      sub.next({ type: EventType.RUN_FINISHED, ...ids });
       sub.complete();
     });
   }
 }
 
 /** History kept in memory, by the key the dashboard stores it under. */
-function memoryHistory(): ChatHistoryStore & { keys(): string[] } {
-  const threads = new Map<string, ChatHistoryItem[]>();
+function memoryHistory(): ChatHistoryStore & { keys(): Array<string> } {
+  const threads = new Map<string, Array<ChatHistoryItem>>();
   return {
     keys: () => [...threads.keys()],
     async load(threadId) {
@@ -120,7 +123,7 @@ interface Dashboard {
   base: string;
   server: Server;
 }
-const started: Dashboard[] = [];
+const started: Array<Dashboard> = [];
 
 /** A dashboard that lets `allowedLogin` sign in; `history` lets two dashboards share one store. */
 async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() }: { allowedLogin?: string; history?: ChatHistoryStore } = {}): Promise<Dashboard> {
@@ -149,7 +152,7 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
     notifierConfigured: false,
     dataDir: tmpPath(),
   };
-  const reply = async (name: string, ...args: unknown[]) => {
+  const reply = async (name: string, ...args: Array<unknown>) => {
     calls.push([name, ...args]);
     if (engineReply instanceof Error) throw engineReply;
     return { run: engineReply, ...(engineRecorded === undefined ? {} : { recorded: engineRecorded }) };
@@ -210,7 +213,7 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const { server } of started.splice(0)) {
     server.closeAllConnections();
-    await new Promise((r) => server.close(r));
+    await new Promise((r) => { server.close(r); });
   }
   await github.stop();
 });

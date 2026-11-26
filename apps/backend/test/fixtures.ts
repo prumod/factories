@@ -10,5 +10,5 @@ import { readFileSync } from "node:fs";
 
 /** The expected Markdown in test/golden/<name>.md, without its final newline. */
 export function golden(name: string): string {
-  return readFileSync(new URL(`./golden/${name}.md`, import.meta.url), "utf-8").replace(/\n$/, "");
+  return readFileSync(new URL(`./golden/${name}.md`, import.meta.url), "utf8").replace(/\n$/, "");
 }

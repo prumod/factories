@@ -12,6 +12,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
 import type { SessionBinding } from "@ag-ui/claude-agent-sdk";
+import type * as ClaudeAgentSdk from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -20,13 +21,17 @@ import { lastValueFrom, toArray } from "rxjs";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { ChatHistoryItem, CurrentUser } from "@factory/api";
-import { chatAgent, chatDefinition, chatFromDeployment, chatServices, READ_TOOL_CALL_NAMES, type ChatAgentSettings } from "../src/chat.js";
-import { chatRoutes, type ChatAccess, type ChatServices } from "../src/chat-routes.js";
-import { sessionBindings, type ChatHistoryStore, type ChatSessionBindings } from "../src/chat-store.js";
+import { chatAgent, chatDefinition, chatFromDeployment, chatServices, READ_TOOL_CALL_NAMES } from "../src/chat.js";
+import type { ChatAgentSettings } from "../src/chat.js";
+import { chatRoutes } from "../src/chat-routes.js";
+import type { ChatAccess, ChatServices } from "../src/chat-routes.js";
+import { sessionBindings } from "../src/chat-store.js";
+import type { ChatHistoryStore, ChatSessionBindings } from "../src/chat-store.js";
 import { viewsOfRun } from "../src/run-threads.js";
 import type { RunViews } from "../src/run-views.js";
 import { load, loadAll } from "../src/config.js";
-import { PgDb, type Db } from "../src/db.js";
+import { PgDb } from "../src/db.js";
+import type { Db } from "../src/db.js";
 import { edit, tmpPath } from "./helpers.js";
 import { ENGINE_DEF, copyEngineDefinition } from "./engine-definition.js";
 
@@ -43,21 +48,21 @@ interface QueryCall {
 
 const sdk = vi.hoisted(() => ({
   /** What the fake Claude Code does in each query, in order of the calls. */
-  scripts: [] as ((call: QueryCall) => AsyncGenerator<Message>)[],
-  calls: [] as QueryCall[],
+  scripts: [] as Array<(call: QueryCall) => AsyncGenerator<Message>>,
+  calls: [] as Array<QueryCall>,
   /** Session transcripts by session id: the fake's CLAUDE_CONFIG_DIR. */
-  transcripts: new Map<string, Message[]>(),
+  transcripts: new Map<string, Array<Message>>(),
   /** What interrupting a query throws, if anything. */
   interruptError: null as Error | null,
 }));
 
 vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@anthropic-ai/claude-agent-sdk")>();
+  const real = await importOriginal<typeof ClaudeAgentSdk>();
   return {
     ...real,
     query: ({ options }: { options: Options }) => {
       let stop!: () => void;
-      const whenInterrupted = new Promise<void>((resolve) => (stop = resolve));
+      const whenInterrupted = new Promise<void>((resolve) => { stop = resolve; });
       const call: QueryCall = { options, interrupted: false, whenInterrupted };
       sdk.calls.push(call);
       const script = sdk.scripts.shift();
@@ -99,14 +104,14 @@ async function callFrontendTool(call: QueryCall, name: string, args: Record<stri
   const client = new Client({ name: "fake-claude-code", version: "1" });
   await client.connect(new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: server.headers } }));
   try {
-    const r = (await client.callTool({ name, arguments: args })) as { content: { text: string }[] };
+    const r = (await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }> };
     return r.content.map((c) => c.text).join("");
   } finally {
     await client.close();
   }
 }
 
-const textMessage = (text: string): Message[] => [
+const textMessage = (text: string): Array<Message> => [
   { type: "stream_event", event: { type: "message_start", message: { id: `msg_${randomUUID()}` } } },
   { type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } } },
   { type: "stream_event", event: { type: "message_stop" } },
@@ -186,8 +191,8 @@ const approved: RunAgentInput["messages"] = [
 ];
 
 /** Every event of one run, as the runtime would stream them. */
-const runToEnd = (agent: ReturnType<typeof chatAgent>, i: RunAgentInput) => lastValueFrom(agent.run(i).pipe(toArray())) as Promise<(BaseEvent & Record<string, any>)[]>;
-const ofType = (events: (BaseEvent & Record<string, any>)[], type: string) => events.filter((e) => e.type === type);
+const runToEnd = (agent: ReturnType<typeof chatAgent>, i: RunAgentInput) => lastValueFrom<Array<BaseEvent & Record<string, any>>>(agent.run(i).pipe(toArray()));
+const ofType = (events: Array<BaseEvent & Record<string, any>>, type: string) => events.filter((e) => e.type === type);
 
 beforeEach(() => {
   sdk.scripts = [];
@@ -230,8 +235,7 @@ describe("what the agent runs Claude Code with", () => {
 describe("what the operator's decision carries to the model", () => {
   test("a secret in the operator's note is redacted before the model reads the action's result", async () => {
     const seen: { sessionId?: string; decision?: string; resumed?: string; toolResult?: string } = {};
-    sdk.scripts.push(asksToApprove(seen));
-    sdk.scripts.push(resumesApproval(seen));
+    sdk.scripts.push(asksToApprove(seen), resumesApproval(seen));
     const agent = chatAgent(settings, views, memoryStore(), redactor);
     await runToEnd(agent.clone(), input("t-note", "r1", [ask]));
     const noted = JSON.stringify({ status: "done", run: { id: "run-7", state: "IMPLEMENT" }, text: `use ${settings.oauthToken} for the retry` });
@@ -251,7 +255,7 @@ describe("in a Run Thread", () => {
     await server.instance.connect(serverSide);
     const client = new Client({ name: "test", version: "1" });
     await client.connect(clientSide);
-    const r = (await client.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean };
+    const r = (await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }>; isError?: boolean };
     await client.close();
     return { text: r.content.map((c) => c.text).join(""), isError: r.isError === true };
   }
@@ -266,7 +270,7 @@ describe("in a Run Thread", () => {
     const { options } = sdk.calls[0]!;
     expect(options.systemPrompt).toContain("Only run mine.");
     const listed = await callTool(options.mcpServers.factory, "list_runs", {});
-    expect((JSON.parse(listed.text) as { runs: { id: string }[] }).runs.map((r) => r.id)).toEqual(["mine"]);
+    expect((JSON.parse(listed.text) as { runs: Array<{ id: string }> }).runs.map((r) => r.id)).toEqual(["mine"]);
   });
 
   test("a read tool refuses another run by id", async () => {
@@ -291,21 +295,23 @@ describe("in a Run Thread", () => {
 
 describe("stop", () => {
   test("abortRun interrupts the thread's query, the run ends, and the thread takes the next message", async () => {
-    sdk.scripts.push(async function* (call) {
-      const sessionId = randomUUID();
-      sdk.transcripts.set(sessionId, []);
-      yield { type: "system", subtype: "init", session_id: sessionId };
-      yield* textMessage("Let me look at every run");
-      // A long answer: it goes on until Claude Code is interrupted.
-      await call.whenInterrupted;
-    });
-    sdk.scripts.push(async function* (call) {
-      // The same Claude session goes on with the next message.
-      const sessionId = call.options.resume as string;
-      yield { type: "system", subtype: "init", session_id: sessionId };
-      yield* textMessage("Here is the short answer.");
-      yield { type: "result", subtype: "success", is_error: false, result: "", session_id: sessionId, stop_reason: "end_turn" };
-    });
+    sdk.scripts.push(
+      async function* (call) {
+        const sessionId = randomUUID();
+        sdk.transcripts.set(sessionId, []);
+        yield { type: "system", subtype: "init", session_id: sessionId };
+        yield* textMessage("Let me look at every run");
+        // A long answer: it goes on until Claude Code is interrupted.
+        await call.whenInterrupted;
+      },
+      async function* (call) {
+        // The same Claude session goes on with the next message.
+        const sessionId = call.options.resume as string;
+        yield { type: "system", subtype: "init", session_id: sessionId };
+        yield* textMessage("Here is the short answer.");
+        yield { type: "result", subtype: "success", is_error: false, result: "", session_id: sessionId, stop_reason: "end_turn" };
+      },
+    );
     const agent = chatAgent(settings, views, memoryStore(), redactor);
     // The CopilotKit runtime runs and stops a per-request clone that carries the thread id.
     const running = agent.clone();
@@ -328,7 +334,7 @@ describe("stop", () => {
       yield { type: "system", subtype: "init", session_id: randomUUID() };
       await call.whenInterrupted;
     });
-    const logged: string[] = [];
+    const logged: Array<string> = [];
     vi.spyOn(process.stderr, "write").mockImplementation((chunk) => (logged.push(String(chunk)), true));
     const running = chatAgent(settings, views, memoryStore(), redactor).clone();
     running.threadId = "t-stop-fails";
@@ -396,18 +402,20 @@ describe("a pending approval", () => {
 
   test("a failed resume is shown as an error, and the next message on the thread starts over so the model can ask again", async () => {
     const first: { sessionId?: string } = {};
-    sdk.scripts.push(asksToApprove(first));
-    // The resumed Claude Code dies before it replays the approved call.
-    sdk.scripts.push(async function* (call) {
-      yield { type: "system", subtype: "init", session_id: call.options.resume as string };
-      throw new Error("Claude Code process exited with code 1");
-    });
-    sdk.scripts.push(async function* () {
-      const sessionId = randomUUID();
-      yield { type: "system", subtype: "init", session_id: sessionId };
-      yield* textMessage("Shall I approve run-7's plan again?");
-      yield { type: "result", subtype: "success", is_error: false, result: "", session_id: sessionId, stop_reason: "end_turn" };
-    });
+    sdk.scripts.push(
+      asksToApprove(first),
+      // The resumed Claude Code dies before it replays the approved call.
+      async function* (call) {
+        yield { type: "system", subtype: "init", session_id: call.options.resume as string };
+        throw new Error("Claude Code process exited with code 1");
+      },
+      async function* () {
+        const sessionId = randomUUID();
+        yield { type: "system", subtype: "init", session_id: sessionId };
+        yield* textMessage("Shall I approve run-7's plan again?");
+        yield { type: "result", subtype: "success", is_error: false, result: "", session_id: sessionId, stop_reason: "end_turn" };
+      },
+    );
     const agent = chatAgent(settings, views, memoryStore(), redactor);
 
     await runToEnd(agent.clone(), input("t-failed", "r1", [ask]));
@@ -433,7 +441,7 @@ describe("the chat's own text, which belongs to no one factory", () => {
 
   /** The chat's stores in memory: what chatServices writes to the database. */
   function chatDb() {
-    const messages = new Map<string, ChatHistoryItem[]>();
+    const messages = new Map<string, Array<ChatHistoryItem>>();
     const bindings = new Map<string, Record<string, unknown>>();
     const db = {
       appendChatMessage: async (id: string, item: ChatHistoryItem) => void messages.set(id, [...(messages.get(id) ?? []), structuredClone(item)]),
@@ -504,8 +512,8 @@ describe("the chat's own text, which belongs to no one factory", () => {
 
 const ADMIN_URL = process.env.FACTORY_TEST_DATABASE_URL;
 const dbTest = ADMIN_URL ? test : test.skip;
-const opened: PgDb[] = [];
-const created: string[] = [];
+const opened: Array<PgDb> = [];
+const created: Array<string> = [];
 
 async function freshDatabase(): Promise<{ connect: () => PgDb }> {
   const name = `factory_t_${randomBytes(6).toString("hex")}`;

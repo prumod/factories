@@ -7,7 +7,8 @@ import { load } from "../src/config.js";
 import type { RunState } from "../src/db.js";
 import { fnmatch } from "../src/guardrails.js";
 import { gitEnv, GitError, issueBranch, PolicyError, Workspace } from "../src/gitops.js";
-import { createPushBroker, type RevertRequest } from "../src/push-broker.js";
+import { createPushBroker } from "../src/push-broker.js";
+import type { RevertRequest } from "../src/push-broker.js";
 import * as tamper from "../src/tamper.js";
 import { AUTHOR, makeRemote, MemDb, remoteSha, sh, tmp } from "./fakes.js";
 import { ENGINE_DEF } from "./engine-definition.js";
@@ -15,7 +16,7 @@ import { ENGINE_DEF } from "./engine-definition.js";
 const BRANCH = issueBranch(3, "Fix it");
 const TOKENS = async () => "tok-123";
 
-function ws(remote: string, opts: { protected?: string[]; author?: Record<string, string> } = {}): Workspace {
+function ws(remote: string, opts: { protected?: Array<string>; author?: Record<string, string> } = {}): Workspace {
   return new Workspace("run-x", "acme/app", "main", BRANCH, opts.protected ?? [".github/workflows/**", ".github/CODEOWNERS"], {
     tokens: TOKENS,
     dataDir: tmp("factory-data-"),
@@ -61,7 +62,7 @@ function brokerRun(remote: string) {
 
 /** A Revert to `baseline`, named by the step IMPLEMENT. With no baseline the run's base sha is the target. */
 function revertTo(baseline: string | null): RevertRequest {
-  const states: RunState[] = baseline === null ? [] : [{ state: "IMPLEMENT", at: new Date(), reason: null, attempt: 1, baseline_sha: baseline }];
+  const states: Array<RunState> = baseline === null ? [] : [{ state: "IMPLEMENT", at: new Date(), reason: null, attempt: 1, baseline_sha: baseline }];
   return { step: "IMPLEMENT", states, move: { state: "OPEN_PR", reason: "reverted", fields: {} }, beforePush: async () => {} };
 }
 
@@ -131,7 +132,7 @@ describe("Workspace", () => {
     const w = ws(remote);
     expect(await w.checkoutWorkBranch()).toBe(base);
     expect(sh(w.path, "git rev-parse --abbrev-ref HEAD")).toBe(BRANCH);
-    expect(readFileSync(join(w.path, ".git/config"), "utf-8")).not.toMatch(/token|extraheader/i);
+    expect(readFileSync(join(w.path, ".git/config"), "utf8")).not.toMatch(/token|extraheader/i);
     writeFileSync(join(w.path, "junk.txt"), "x");
     const head = await w.applyBundle(agentBundle(remote, base, { "src/new.js": "1\n" }), base);
     await w.push(head);
@@ -174,7 +175,7 @@ describe("Workspace", () => {
 
   test("the push broker refuses protected paths, renames and deletes included; the remote keeps its state", async () => {
     const { remote, base } = makeRemote();
-    const cases: Record<string, string | null>[] = [
+    const cases: Array<Record<string, string | null>> = [
       { ".github/workflows/ci.yml": "on: pull_request\n" },
       { ".github/workflows/new/deep.yml": "x\n" },
       { ".github/CODEOWNERS": "* @someone\n" },

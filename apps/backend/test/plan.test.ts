@@ -9,19 +9,20 @@ import { assignmentFor } from "../src/blueprint.js";
 import { doPlan } from "../src/steps.js";
 import type { StageContext } from "../src/templates.js";
 import { DEFINITIONS } from "./helpers.js";
-import { CFG, PLAN_OK, stepFor, world, type Dict } from "./step-harness.js";
+import { CFG, PLAN_OK, stepFor, world } from "./step-harness.js";
+import type { Dict } from "./step-harness.js";
 
 describe("PLAN", () => {
   test("gets the latest accepted TRIAGE outcome as deliverable.json", async () => {
     const w = await world("plan", { state_seq: 5 });
-    const old = { ...w.run, state: "triage", state_seq: 2 } as Run;
+    const old = { ...w.run, state: "triage", state_seq: 2 };
     w.mem.addStep(old, { id: "run-1-s2-t1", state: "triage", role: "triage", status: "succeeded", outcome: { decision: "accept", deliverable: "old", verification: "v1" } });
-    w.mem.addStep({ ...old, state_seq: 4 } as Run, { id: "run-1-s4-t1", state: "triage", role: "triage", status: "succeeded", outcome: { decision: "accept", deliverable: "new", verification: "v2" } });
-    w.mem.addStep({ ...old, state_seq: 4 } as Run, { id: "run-1-s4-t2", state: "triage", role: "triage", try: 2, status: "failed", outcome: { decision: "accept", deliverable: "failed" } });
+    w.mem.addStep({ ...old, state_seq: 4 }, { id: "run-1-s4-t1", state: "triage", role: "triage", status: "succeeded", outcome: { decision: "accept", deliverable: "new", verification: "v2" } });
+    w.mem.addStep({ ...old, state_seq: 4 }, { id: "run-1-s4-t2", state: "triage", role: "triage", try: 2, status: "failed", outcome: { decision: "accept", deliverable: "failed" } });
     let seen: Dict = {};
     w.results.plan = (call) => {
-      seen = JSON.parse(readFileSync(join(call.root, "workspace/.factory/deliverable.json"), "utf-8"));
-      expect(readFileSync(join(call.root, "workspace/.factory/deliverable.json"), "utf-8")).toBe('{\n  "deliverable": "new",\n  "verification": "v2"\n}');
+      seen = JSON.parse(readFileSync(join(call.root, "workspace/.factory/deliverable.json"), "utf8"));
+      expect(readFileSync(join(call.root, "workspace/.factory/deliverable.json"), "utf8")).toBe('{\n  "deliverable": "new",\n  "verification": "v2"\n}');
       return PLAN_OK;
     };
     const out = await doPlan(w.ctx, w.run, stepFor(w));
@@ -41,7 +42,7 @@ describe("PLAN after the operator asked for changes", () => {
     w.run.plan = PLAN_OK;
     let ticketJson: Dict = {};
     w.results.plan = (call) => {
-      ticketJson = JSON.parse(readFileSync(join(call.root, "workspace/.factory/ticket.json"), "utf-8"));
+      ticketJson = JSON.parse(readFileSync(join(call.root, "workspace/.factory/ticket.json"), "utf8"));
       return PLAN_OK;
     };
 
@@ -52,7 +53,7 @@ describe("PLAN after the operator asked for changes", () => {
     expect(w.agentCalls[0]!.command).toContain("The operator asked for changes");
     expect(w.agentCalls[0]!.command).toContain("/workspace/.factory/ticket.json");
     // And so does the skill it follows.
-    const skill = readFileSync(join(w.agentCalls[0]!.root, "home/agent/.claude/skills/plan/SKILL.md"), "utf-8");
+    const skill = readFileSync(join(w.agentCalls[0]!.root, "home/agent/.claude/skills/plan/SKILL.md"), "utf8");
     expect(skill).toMatch(/operator's: when you already wrote a plan/);
   });
 });
@@ -76,7 +77,7 @@ describe.each(loadAll(DEFINITIONS).map((cfg) => [cfg.name, cfg] as const))("the 
   });
 
   test("the skill tells the planner to address the operator's feedback", () => {
-    const skill = readFileSync(join(DEFINITIONS, name, "skills/plan/SKILL.md"), "utf-8");
+    const skill = readFileSync(join(DEFINITIONS, name, "skills/plan/SKILL.md"), "utf8");
     expect(skill).toMatch(/operator's: when you already wrote a plan for this run, it is their feedback on that plan, and your new plan must address it/);
   });
 });

@@ -1,5 +1,6 @@
 /** A local HTTP server whose routes a test defines; records every request. */
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
 
 export interface Seen {
   method: string;
@@ -12,7 +13,7 @@ export interface Seen {
 export type Route = (req: Seen, res: ServerResponse) => void | Promise<void>;
 
 export class HttpFake {
-  seen: Seen[] = [];
+  seen: Array<Seen> = [];
   routes: Array<[string, RegExp, Route]> = [];
   server!: Server;
   url = "";
@@ -24,7 +25,7 @@ export class HttpFake {
 
   async start(): Promise<this> {
     this.server = createServer((req, res) => {
-      const chunks: Buffer[] = [];
+      const chunks: Array<Buffer> = [];
       req.on("data", (c: Buffer) => chunks.push(c));
       req.on("end", () => {
         const u = new URL(req.url ?? "/", "http://x");
@@ -35,10 +36,10 @@ export class HttpFake {
           res.writeHead(599).end(`no route for ${req.method} ${u.pathname}`);
           return;
         }
-        Promise.resolve(r[2](seen, res)).catch((e) => res.writeHead(598).end(String(e)));
+        Promise.resolve(r[2](seen, res)).catch((error: unknown) => res.writeHead(598).end(String(error)));
       });
     });
-    await new Promise<void>((r) => this.server.listen(0, "127.0.0.1", r));
+    await new Promise<void>((r) => { this.server.listen(0, "127.0.0.1", r); });
     const a = this.server.address() as { port: number };
     this.url = `http://127.0.0.1:${a.port}`;
     return this;
@@ -46,7 +47,7 @@ export class HttpFake {
 
   async stop(): Promise<void> {
     this.server.closeAllConnections();
-    await new Promise((r) => this.server.close(r));
+    await new Promise((r) => { this.server.close(r); });
   }
 }
 

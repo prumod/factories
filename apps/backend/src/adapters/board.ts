@@ -5,10 +5,12 @@
  * - BoardThreadSync (ThreadSyncAdapter)
  */
 import { createHash } from "node:crypto";
-import { board, type Board, type MessageView } from "@vercel/board";
+import { board } from "@vercel/board";
+import type { Board, MessageView } from "@vercel/board";
 
 import type { Run } from "../db.js";
-import { marker, markerKey, positiveIntFromId, type IntakeAdapter, type Ticket, type TicketComment } from "./intake.js";
+import { marker, markerKey, positiveIntFromId } from "./intake.js";
+import type { IntakeAdapter, Ticket, TicketComment } from "./intake.js";
 import type { Notifier } from "./notify.js";
 import type { ThreadReply, ThreadSyncAdapter } from "./thread-sync.js";
 
@@ -61,7 +63,7 @@ function splitTitleAndBody(text: string): [title: string, body: string] {
   return [title, body];
 }
 
-function formatLabels(labels: Record<string, string>): string[] {
+function formatLabels(labels: Record<string, string>): Array<string> {
   return Object.entries(labels).map(([k, v]) => (v ? `${k}=${v}` : k));
 }
 
@@ -70,13 +72,13 @@ function threadUrl(baseUrl: string, threadId: string, messageId?: string): strin
   return messageId ? `${base}/threads/${threadId}#${messageId}` : `${base}/threads/${threadId}`;
 }
 
-export type BoardTrigger = readonly [name: string, labels: readonly string[]];
+export type BoardTrigger = readonly [name: string, labels: ReadonlyArray<string>];
 
 export interface BoardIntakeOptions {
   board: BoardHandle;
   repo: string;
   channel: string;
-  triggers: readonly BoardTrigger[];
+  triggers: ReadonlyArray<BoardTrigger>;
 }
 
 /**
@@ -96,18 +98,22 @@ export class BoardIntake implements IntakeAdapter {
     this.#triggers = opts.triggers.map(([name, labels]) => [name, new Set(labels)]);
   }
 
-  #toTicket(root: MessageView, replies: readonly MessageView[]): Ticket {
+  #toTicket(root: MessageView, replies: ReadonlyArray<MessageView>): Ticket {
     const [title, body] = splitTitleAndBody(root.text);
     const closed = root.deleted || root.labels["status"] === "closed" || root.labels["closed"] === "true";
-    const comments: TicketComment[] = replies
-      .filter((r) => !r.deleted)
-      .map((r) => ({
-        id: r.id,
-        author: formatAuthor(r.by),
-        body: r.text,
-        created_at: r.createdAt,
-        from_factory: markerKey(r.text) !== null,
-      }));
+    const comments: Array<TicketComment> = replies.flatMap((r) =>
+      r.deleted
+        ? []
+        : [
+            {
+              id: r.id,
+              author: formatAuthor(r.by),
+              body: r.text,
+              created_at: r.createdAt,
+              from_factory: markerKey(r.text) !== null,
+            },
+          ],
+    );
     return {
       source: "board",
       ref: `${BOARD_REF_PREFIX}${root.id}`,
@@ -241,7 +247,7 @@ export class BoardThreadSync implements ThreadSyncAdapter {
     await this.#board.reply(threadId, { text: body, id: key });
   }
 
-  async pollReplies(run: Run): Promise<ThreadReply[]> {
+  async pollReplies(run: Run): Promise<Array<ThreadReply>> {
     const threadId = await this.#findRunThread(run.id);
     if (!threadId) return [];
     const view = await this.#board.thread(threadId);

@@ -5,11 +5,13 @@
  * and output.
  */
 import type { ToolCallMessagePartComponent, ToolCallMessagePartProps } from "@assistant-ui/react";
-import type { RunStateClass, RunSummary } from "@factory/api";
-import { READ_TOOL_PREFIX, type RunAction } from "@factory/api/chat";
+import type { RunSummary } from "@factory/api";
+import { READ_TOOL_PREFIX } from "@factory/api/chat";
+import type { RunAction } from "@factory/api/chat";
 import { Link } from "@tanstack/react-router";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
-import { CircleAlert, FileSearch, ListFilter, LoaderCircle, SearchCheck, Wrench, type LucideIcon } from "lucide-react";
+import { CircleAlert, FileSearch, ListFilter, LoaderCircle, SearchCheck, Wrench } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Chevron } from "@/components/chevron";
@@ -19,7 +21,7 @@ import { isRecord, parseToolResult } from "@/lib/tool-result";
 import { cn } from "@/lib/utils";
 
 /** A run as list_runs finds it: `needs` is what the operator would do (chat.ts listRuns). */
-type FoundRun = RunSummary & { needs?: RunAction[] };
+type FoundRun = RunSummary & { needs?: Array<RunAction> };
 
 /** The refusal text of a failed call, or null. A refusal comes back as `{error: true, content}`. */
 function refusal(result: unknown, isError: boolean | undefined): string | null {
@@ -41,7 +43,7 @@ function runRef(args: Record<string, unknown>): string {
 function RunLine({ run }: { run: FoundRun }) {
   return (
     <li className="flex min-w-0 items-center gap-2.5 py-1">
-      <RunStateBadge stateClass={run.stateClass as RunStateClass} state={run.state} />
+      <RunStateBadge stateClass={run.stateClass} state={run.state} />
       <Link {...runPage(run.id)} className="min-w-0 truncate hover:underline">
         <span className="text-muted-foreground">#{run.issue.number}</span> {run.issue.title}
       </Link>
@@ -66,7 +68,7 @@ function describe(tool: string, args: Record<string, unknown>, result: unknown):
   const v = parseToolResult(result);
   switch (tool) {
     case "list_runs": {
-      const runs = isRecord(v) && Array.isArray(v.runs) ? (v.runs as FoundRun[]) : null;
+      const runs = isRecord(v) && Array.isArray(v.runs) ? (v.runs as Array<FoundRun>) : null;
       const needsMe = args.needs_me === true;
       return {
         icon: ListFilter,
@@ -94,7 +96,7 @@ function describe(tool: string, args: Record<string, unknown>, result: unknown):
       };
     }
     case "why_escalated": {
-      const explained = isRecord(v) && isRecord(v.run) ? (v as { run: FoundRun; end: { reason: string | null } | null; problems: unknown[] }) : null;
+      const explained = isRecord(v) && isRecord(v.run) ? (v as { run: FoundRun; end: { reason: string | null } | null; problems: Array<unknown> }) : null;
       const problems = explained?.problems.length ?? 0;
       return {
         icon: SearchCheck,

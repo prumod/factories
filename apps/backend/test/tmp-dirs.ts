@@ -5,7 +5,7 @@
  */
 import { rmSync } from "node:fs";
 
-const dirs: string[] = [];
+const dirs: Array<string> = [];
 
 export function trackTmpDir(dir: string): string {
   dirs.push(dir);

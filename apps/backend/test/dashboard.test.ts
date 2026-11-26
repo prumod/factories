@@ -9,13 +9,16 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { load, SCHEDULER_DEFAULTS, type SchedulerSettings } from "../src/config.js";
+import { load, SCHEDULER_DEFAULTS } from "../src/config.js";
+import type { SchedulerSettings } from "../src/config.js";
 import { snapshotDefinition } from "../src/dashboard-definition.js";
-import { dashboardFromDeployment, safeNext, serveDashboard, SESSION_TTL_S, type DashboardSettings } from "../src/dashboard.js";
+import { dashboardFromDeployment, safeNext, serveDashboard, SESSION_TTL_S } from "../src/dashboard.js";
+import type { DashboardSettings } from "../src/dashboard.js";
 import type { Run, RunState, StakeAttachment, StakeGradeEntry, StakeScheduleRow, Step } from "../src/db.js";
 import { RunActionError } from "../src/engine.js";
 import { Redactor } from "../src/redact.js";
-import { stakeContentHash, type Stake } from "../src/stakes.js";
+import { stakeContentHash } from "../src/stakes.js";
+import type { Stake } from "../src/stakes.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
 import { MemDb } from "./fakes.js";
 import { tmpPath, REDACTION } from "./helpers.js";
@@ -29,19 +32,19 @@ const TRANSCRIPT_LIMIT = 4096;
 let github: HttpFake;
 let server: Server;
 let base: string;
-let stderr: string[];
+let stderr: Array<string>;
 let dataDir: string;
 /** Calls the rewind and rerun stubs received, and the refusal they throw (null: they succeed). */
-let stepCalls: unknown[][] = [];
+let stepCalls: Array<Array<unknown>> = [];
 let stepRefusal: RunActionError | null = null;
 /** What the dashboard's database holds: one run, its steps/attachments, and stake schedules/history. */
 let stored: {
   run: Run | null;
-  states: RunState[];
-  steps: Step[];
-  attachments: StakeAttachment[];
-  schedules: StakeScheduleRow[];
-  grades: StakeGradeEntry[];
+  states: Array<RunState>;
+  steps: Array<Step>;
+  attachments: Array<StakeAttachment>;
+  schedules: Array<StakeScheduleRow>;
+  grades: Array<StakeGradeEntry>;
   stakes: Map<string, Stake>;
   scheduler: SchedulerSettings;
   access: MemDb;
@@ -55,9 +58,9 @@ beforeEach(async () => {
   ]);
   // The public URL must be known before the port is: listen once to learn a free port, then serve on it.
   const probe = createServer();
-  await new Promise<void>((r) => probe.listen(0, "127.0.0.1", r));
+  await new Promise<void>((r) => { probe.listen(0, "127.0.0.1", r); });
   const port = (probe.address() as { port: number }).port;
-  await new Promise((r) => probe.close(r));
+  await new Promise((r) => { probe.close(r); });
   base = `http://127.0.0.1:${port}`;
   const staticDir = tmpPath();
   writeFileSync(join(staticDir, "_shell.html"), "<!doctype html><title>shell</title>");
@@ -137,7 +140,7 @@ beforeEach(async () => {
   server = await serveDashboard(settings, { db, actions: { answerRun: refuse, approveRun: async () => ({ run: stored.run! }), requestChangesRun: refuse, routeRun: refuse, replyRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: refuse, rewindRun: stepAction("rewind"), rerunRun: stepAction("rerun") } }, port, "127.0.0.1");
   stderr = [];
   const write = process.stderr.write.bind(process.stderr);
-  vi.spyOn(process.stderr, "write").mockImplementation((chunk: any, ...rest: any[]) => {
+  vi.spyOn(process.stderr, "write").mockImplementation((chunk: any, ...rest: Array<any>) => {
     stderr.push(String(chunk));
     return write(chunk, ...rest);
   });
@@ -146,7 +149,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   server.closeAllConnections();
-  await new Promise((r) => server.close(r));
+  await new Promise((r) => { server.close(r); });
   await github.stop();
 });
 
@@ -339,7 +342,7 @@ describe("sign-out", () => {
 
 describe("a try's transcript", () => {
   /** A run with one step that recorded `transcripts`; returns the signed-in session cookie. */
-  async function runWithStep(transcripts: string[]): Promise<string> {
+  async function runWithStep(transcripts: Array<string>): Promise<string> {
     stored.run = { id: "run-1" } as Run;
     stored.steps = [{ id: "step-1", run_id: "run-1", transcripts } as Step];
     const { callback } = await signIn("ada");
@@ -406,7 +409,7 @@ describe("a try's transcript", () => {
 
 describe("the run detail", () => {
   const at = (minute: number) => new Date(Date.UTC(2026, 10, 19, 10, minute));
-  const jsonl = (lines: unknown[]) => lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n") + "\n";
+  const jsonl = (lines: Array<unknown>) => lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n") + "\n";
 
   /** A run with one IMPLEMENT try that stored `transcript`; returns the signed-in session cookie. */
   async function seedTry(transcript: string, provider?: Step["provider"]): Promise<string> {
@@ -437,7 +440,7 @@ describe("the run detail", () => {
   /** The tool calls the try's run detail reports. */
   async function toolCallsOf(transcript: string, provider?: Step["provider"]) {
     const session = await seedTry(transcript, provider);
-    const detail = (await (await get("/api/dashboard/runs/run-1", session)).json()) as any;
+    const detail = (await (await get("/api/dashboard/runs/run-1", session)).json());
     return detail.phases[0].workers[0].tries[0].toolCalls;
   }
 
@@ -446,11 +449,11 @@ describe("the run detail", () => {
     const session = await seedTry(transcript, provider);
     const r = await get("/api/dashboard/runs/run-1/tries/step-1/transcript", session);
     expect(r.status).toBe(200);
-    return (await r.json()) as any;
+    return (await r.json());
   }
 
   const claudeCall = (id: string, name: string, input: unknown, parent?: string) => ({ type: "assistant", parent_tool_use_id: parent ?? null, message: { content: [{ type: "tool_use", id, name, input }] } });
-  const claudeResult = (id: string, fields: object = {}, output?: unknown) => ({ type: "user", ...(output ? { tool_use_result: output } : {}), message: { content: [{ type: "tool_result", tool_use_id: id, content: "out", ...fields }] } });
+  const claudeResult = (id: string, fields: Record<string, unknown> = {}, output?: unknown) => ({ type: "user", ...(output ? { tool_use_result: output } : {}), message: { content: [{ type: "tool_result", tool_use_id: id, content: "out", ...fields }] } });
   const CLAUDE = [
     { type: "system", subtype: "init", model: "claude-opus-5-5" },
     claudeCall("t1", "Edit", { file_path: "/workspace/repo/src/export.ts" }),
@@ -470,7 +473,7 @@ describe("the run detail", () => {
     subagents: [{ id: "t2", type: "Explore", description: "Find the exporter", line: 3, endLine: 6, durationMs: 4000, failed: false, calls: [{ label: "Bash: npm test", line: 4, failed: true }] }],
   };
 
-  const update = (step_index: number, state: string, step_type: string, fields: object = {}, conversation_id = "main") => ({ event: "step_update", conversation_id, step_update: { conversation_id, step_index, state, step_type, ...fields } });
+  const update = (step_index: number, state: string, step_type: string, fields: Record<string, unknown> = {}, conversation_id = "main") => ({ event: "step_update", conversation_id, step_update: { conversation_id, step_index, state, step_type, ...fields } });
   const bash = { name: "run_command", parameters: { command: "npm test" } };
   const grep = { name: "grep_search", parameters: { pattern: "export" } };
   const worker = { subagents: [{ type_name: "researcher", role: "research", initial_prompt: "Find the exporter\nand report back", conversation_id: "child" }] };
@@ -496,7 +499,7 @@ describe("the run detail", () => {
       { state: "AWAIT_PLAN_APPROVAL", at: at(1), reason: "plan ready", attempt: 1 },
       { state: "implement", at: at(2), reason: "plan approved", attempt: 1 },
     ] as typeof stored.states;
-    const detail = (await (await get("/api/dashboard/runs/run-1", session)).json()) as any;
+    const detail = (await (await get("/api/dashboard/runs/run-1", session)).json());
     // result verification: the run detail's phases carry the step flag for each state.
     expect(detail.phases.map((p: any) => [p.state, p.step])).toEqual([
       ["triage", true],
@@ -570,7 +573,7 @@ describe("the run detail", () => {
     lineCount: 10,
     events: [
       { kind: "message", text: "First.\n\nSecond.", line: 1 },
-      { kind: "tool", id: "t1", name: "Edit", summary: "src/export.ts", path: "src/export.ts", durationMs: 12000, line: 3, subagent: null, result: { isError: false, line: 4 } },
+      { kind: "tool", id: "t1", name: "Edit", summary: "src/export.ts", path: "src/export.ts", durationMs: 12_000, line: 3, subagent: null, result: { isError: false, line: 4 } },
       {
         kind: "tool",
         id: "t2",
@@ -657,7 +660,7 @@ describe("safeNext", () => {
     ["runs", "/"],
     ["https://evil.example/", "/"],
     ["//evil.example/", "/"],
-    ["/\\evil.example/", "/"],
+    [String.raw`/\evil.example/`, "/"],
     ["/\t/evil.example/", "/"],
     ["/auth/signout", "/"],
     ["/auth/signin?next=//evil.example", "/"],
@@ -665,7 +668,7 @@ describe("safeNext", () => {
     ["/..//evil.com", "/"],
     ["/a/..//evil.com", "/"],
     ["/%2e%2e//evil.com", "/"],
-    ["/./\\evil.com", "/"],
+    [String.raw`/./\evil.com`, "/"],
   ])("%s -> %s", (next, expected) => {
     expect(safeNext(next, origin)).toBe(expected);
   });
@@ -716,7 +719,7 @@ describe("stakes and run attachments", () => {
   test("GET /api/dashboard/factories/:factory/stakes derives all 6 states, redacts text, and includes deleted stakes with grades", async () => {
     const due = (iso: string) => new Date(iso);
     const stuckStake: Stake = { name: "e-stuck", check: { run: `lint --token ${SECRET}` }, suspended: false, rule: `Never leak ${SECRET}.` };
-    const active: Stake[] = [
+    const active: Array<Stake> = [
       { name: "a-learning", check: `Check without ${SECRET}`, suspended: false, rule: `Rule with ${SECRET}` },
       { name: "b-review", check: "No raw SQL", suspended: false, rule: "Use query builders." },
       { name: "c-relearning", check: { run: "npm run check:docs" }, suspended: false, rule: "Update docs." },
@@ -1044,7 +1047,7 @@ describe("the rewind and rerun routes", () => {
       resume_state: null,
       created_at: at,
       updated_at: at,
-    }) as Run;
+    });
   const postStep = (action: "rewind" | "rerun", runId: string, body: unknown, cookie = "") =>
     fetch(`${base}/api/dashboard/runs/${runId}/${action}`, {
       method: "POST",

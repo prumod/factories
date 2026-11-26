@@ -8,20 +8,21 @@
 import type { SubagentRun, ToolTick, TranscriptEvent, TranscriptFinish, TranscriptMessage, TranscriptToolCall, TryToolCalls } from "@factory/api";
 
 import type { AgentProvider } from "./config.js";
-import { isObject, type Json } from "./json.js";
+import { isObject } from "./json.js";
+import type { Json } from "./json.js";
 import { codepointCompare } from "./paths.js";
 
 export interface Transcript {
   /** The agent's own events, in order. A subagent's events are nested in its call's `activity`. */
-  events: TranscriptEvent[];
+  events: Array<TranscriptEvent>;
   /** How many lines the file has: the count the raw view and the ticks share. */
   lineCount: number;
   /** Every model the transcript names, once each, sorted by code point. */
-  models: string[];
+  models: Array<string>;
   /** Failed tool results whose call is not in the text, as in a tail read from the middle of a file. */
-  unmatchedErrors: { text: string; line: number; parentId: string | null }[];
+  unmatchedErrors: Array<{ text: string; line: number; parentId: string | null }>;
   /** The text blocks a merged message came from, in order: transcriptEnd bounds each one on its own. */
-  textBlocks: Map<TranscriptMessage, { text: string; line: number }[]>;
+  textBlocks: Map<TranscriptMessage, Array<{ text: string; line: number }>>;
 }
 
 type ParsedLine = { index: number; value: Json };
@@ -80,9 +81,9 @@ function resultText(content: unknown): string {
 }
 
 /** Claude Code's `stream-json` lines. */
-function readClaude(lines: ParsedLine[]): Adapted {
-  const events: TranscriptEvent[] = [];
-  const models: string[] = [];
+function readClaude(lines: Array<ParsedLine>): Adapted {
+  const events: Array<TranscriptEvent> = [];
+  const models: Array<string> = [];
   const unmatchedErrors: Transcript["unmatchedErrors"] = [];
   const calls = new Map<string, TranscriptToolCall>();
   const times = new Map<number, number>();
@@ -159,9 +160,9 @@ function readClaude(lines: ParsedLine[]): Adapted {
  * updates under one `step_index` of its conversation, and a subagent's steps carry the subagent's
  * own `conversation_id`. A resumed session may count its steps from zero again.
  */
-function readAgy(lines: ParsedLine[]): Adapted {
-  const events: TranscriptEvent[] = [];
-  const models: string[] = [];
+function readAgy(lines: Array<ParsedLine>): Adapted {
+  const events: Array<TranscriptEvent> = [];
+  const models: Array<string> = [];
   const calls = new Map<string, TranscriptToolCall>();
   const messages = new Map<string, TranscriptMessage>();
   const subagentCalls = new Map<string, TranscriptToolCall>();
@@ -233,7 +234,7 @@ function readAgy(lines: ParsedLine[]): Adapted {
 }
 
 /** The adapter of each Agent provider: a new one is a type error until it has an adapter here. */
-const ADAPTERS: Record<AgentProvider, (lines: ParsedLine[]) => Adapted> = { claude: readClaude, agy: readAgy };
+const ADAPTERS: Record<AgentProvider, (lines: Array<ParsedLine>) => Adapted> = { claude: readClaude, agy: readAgy };
 
 /**
  * The events of a stored transcript. The step's Agent provider picks the adapter; a step with none
@@ -243,7 +244,7 @@ const ADAPTERS: Record<AgentProvider, (lines: ParsedLine[]) => Adapted> = { clau
 export function readTranscript(provider: AgentProvider, stored: string): Transcript {
   const raw = stored.split("\n");
   if (raw.at(-1) === "") raw.pop();
-  const lines: ParsedLine[] = [];
+  const lines: Array<ParsedLine> = [];
   raw.forEach((line, index) => {
     try {
       const value: unknown = JSON.parse(line);
@@ -260,7 +261,7 @@ export function readTranscript(provider: AgentProvider, stored: string): Transcr
 export function toolCalls(transcript: Transcript): TryToolCalls {
   const tick = (c: TranscriptToolCall): ToolTick => ({ label: toolLabel(c), line: c.line, failed: c.result?.isError === true });
   const top = transcript.events.filter(isToolCall);
-  const subagents: SubagentRun[] = top.flatMap((c) =>
+  const subagents: Array<SubagentRun> = top.flatMap((c) =>
     c.subagent
       ? [{ id: c.id, type: c.subagent.type, description: c.subagent.description, line: c.line, endLine: c.result?.line ?? null, durationMs: c.durationMs, failed: c.result?.isError === true, calls: c.activity.filter(isToolCall).map(tick) }]
       : [],
@@ -294,7 +295,7 @@ function cut(s: string, max: number, end: boolean): string {
 export function transcriptEnd(transcript: Transcript): { finished: boolean; text: string } | null {
   const finish = transcript.events.filter((e): e is TranscriptFinish => e.kind === "finish" && e.text !== null).at(-1);
   if (finish) return { finished: true, text: cut(finish.text!, TRANSCRIPT_END_CHARS, false) };
-  const steps: { line: number; text: string }[] = [];
+  const steps: Array<{ line: number; text: string }> = [];
   for (const event of transcript.events) {
     if (event.kind === "finish" || event.parentId !== null) continue;
     if (event.kind === "message") {
@@ -308,7 +309,7 @@ export function transcriptEnd(transcript: Transcript): { finished: boolean; text
   }
   for (const error of transcript.unmatchedErrors) if (error.parentId === null) steps.push({ line: error.line, text: `[tool error] ${error.text}` });
   steps.sort((a, b) => a.line - b.line);
-  const kept: string[] = [];
+  const kept: Array<string> = [];
   let size = 0;
   for (const step of steps.reverse()) {
     const shown = cut(step.text, Math.min(STEP_CHARS, TRANSCRIPT_END_CHARS - size), true);

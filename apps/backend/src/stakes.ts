@@ -5,10 +5,12 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { Ajv2020, type ErrorObject, type ValidateFunction } from "ajv/dist/2020.js";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import type { ErrorObject, ValidateFunction } from "ajv/dist/2020.js";
 import { YAMLParseError } from "yaml";
 
-import { FRONT_MATTER, loadYaml, type Dict, type SchedulerSettings } from "./config.js";
+import { FRONT_MATTER, loadYaml } from "./config.js";
+import type { Dict, SchedulerSettings } from "./config.js";
 import { codepointCompare, findCoreDir, isDir } from "./paths.js";
 import type { Phase, Schedule } from "./schedule.js";
 
@@ -109,9 +111,9 @@ export function stakeSummary(
 /** Build summaries for every active stake in a definition, ordered by stake name. */
 export function summarizeStakes(
   stakes: ReadonlyMap<string, Stake>,
-  schedules: readonly (StoredStakeSchedule & { stake: string })[],
+  schedules: ReadonlyArray<StoredStakeSchedule & { stake: string }>,
   settings: Pick<SchedulerSettings, "starting_ease_percent" | "stuck_threshold_lapses" | "max_gap_days">,
-): StakeSummary[] {
+): Array<StakeSummary> {
   const byName = new Map(schedules.map((s) => [s.stake, s]));
   return [...stakes.values()]
     .sort((a, b) => codepointCompare(a.name, b.name))
@@ -127,20 +129,20 @@ function stakeValidator(coreDir: string): ValidateFunction {
   const path = join(coreDir, "schemas", STAKE_SCHEMA);
   let validate = stakeValidators.get(path);
   if (validate === undefined) {
-    validate = new Ajv2020({ allErrors: true, strict: false }).compile(JSON.parse(readFileSync(path, "utf-8")) as Dict);
+    validate = new Ajv2020({ allErrors: true, strict: false }).compile(JSON.parse(readFileSync(path, "utf8")) as Dict);
     stakeValidators.set(path, validate);
   }
   return validate;
 }
 
-function pathSegments(e: ErrorObject): string[] {
+function pathSegments(e: ErrorObject): Array<string> {
   return e.instancePath
     .split("/")
     .slice(1)
-    .map((s) => s.replace(/~1/g, "/").replace(/~0/g, "~"));
+    .map((s) => s.replaceAll('~1', "/").replaceAll('~0', "~"));
 }
 
-function compareSegments(a: string[], b: string[]): number {
+function compareSegments(a: Array<string>, b: Array<string>): number {
   for (let i = 0; i < Math.min(a.length, b.length); i++) {
     const x = a[i]!;
     const y = b[i]!;
@@ -162,20 +164,20 @@ function describeSchemaError(e: ErrorObject): string {
 export interface ReadStakesResult {
   stakes: Map<string, Stake>;
   /** Relative paths (`stakes/<file>`) of files whose front matter was schema-checked. */
-  checked: string[];
+  checked: Array<string>;
   /** Relative paths (`stakes/<file>`) of files whose front matter passed schema validation. */
-  ok: string[];
+  ok: Array<string>;
   /** Errors formatted as `stakes/<file>: <message>`. */
-  errors: string[];
+  errors: Array<string>;
 }
 
 /** Walk and validate every file under stakes/ in a definition directory. Shared by config loading and validate.ts. */
 export function readStakes(definitionDir: string, coreDir: string = findCoreDir()): ReadStakesResult {
   const dir = join(definitionDir, STAKES_DIR);
   const stakes = new Map<string, Stake>();
-  const checked: string[] = [];
-  const ok: string[] = [];
-  const errors: string[] = [];
+  const checked: Array<string> = [];
+  const ok: Array<string> = [];
+  const errors: Array<string> = [];
   if (!isDir(dir)) return { stakes, checked, ok, errors };
   const validate = stakeValidator(coreDir);
   for (const file of readdirSync(dir).sort(codepointCompare)) {
@@ -184,7 +186,7 @@ export function readStakes(definitionDir: string, coreDir: string = findCoreDir(
       errors.push(`${where}: not a stake: ${STAKES_DIR}/ holds only .md files`);
       continue;
     }
-    const m = FRONT_MATTER.exec(readFileSync(join(dir, file), "utf-8"));
+    const m = FRONT_MATTER.exec(readFileSync(join(dir, file), "utf8"));
     if (!m) {
       errors.push(`${where}: missing YAML front matter between --- lines`);
       continue;
@@ -192,9 +194,9 @@ export function readStakes(definitionDir: string, coreDir: string = findCoreDir(
     let front: unknown;
     try {
       front = loadYaml(m[1]!);
-    } catch (e) {
-      if (!(e instanceof YAMLParseError)) throw e;
-      errors.push(`${where}: front matter is not valid YAML: ${e.message}`);
+    } catch (error) {
+      if (!(error instanceof YAMLParseError)) throw error;
+      errors.push(`${where}: front matter is not valid YAML: ${error.message}`);
       continue;
     }
     const before = errors.length;

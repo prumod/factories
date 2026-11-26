@@ -11,7 +11,8 @@
 import type { ScheduleTrigger } from "../config.js";
 import { firingsInGrace } from "../cron.js";
 import { getLogger } from "../log.js";
-import { positiveIntFromId, type IntakeAdapter, type Ticket } from "./intake.js";
+import { positiveIntFromId } from "./intake.js";
+import type { IntakeAdapter, Ticket } from "./intake.js";
 
 const log = getLogger("schedule");
 
@@ -27,7 +28,7 @@ export function isScheduleRef(ref: string): boolean {
 
 /** The ref of one firing: the automation and the UTC minute. */
 export function scheduleRef(automation: string, firing: Date): string {
-  return `${PREFIX}${automation}:${firing.toISOString().slice(0, 16).replace(/[-:]/g, "")}Z`;
+  return `${PREFIX}${automation}:${firing.toISOString().slice(0, 16).replaceAll(/[-:]/g, "")}Z`;
 }
 
 function parseRef(ref: string): { automation: string; firing: Date } {
@@ -39,7 +40,7 @@ function parseRef(ref: string): { automation: string; firing: Date } {
 export interface ScheduleIntakeOptions {
   /** The repository the runs work on. */
   repo: string;
-  triggers: readonly ScheduleTrigger[];
+  triggers: ReadonlyArray<ScheduleTrigger>;
   /** The clock (default: the system clock). */
   now?: () => Date;
   /** How late a firing may still start its run, in seconds (default: DEFAULT_GRACE_S). */
@@ -48,7 +49,7 @@ export interface ScheduleIntakeOptions {
 
 export class ScheduleIntake implements IntakeAdapter {
   readonly #repo: string;
-  readonly #triggers: readonly ScheduleTrigger[];
+  readonly #triggers: ReadonlyArray<ScheduleTrigger>;
   readonly #now: () => Date;
   readonly #graceS: number;
 
@@ -89,8 +90,8 @@ export class ScheduleIntake implements IntakeAdapter {
           const ref = scheduleRef(t.name, firing);
           if (!out.has(ref)) out.set(ref, [t.name, this.#ticket(ref)]);
         }
-      } catch (e) {
-        log.exception(`the schedule trigger of automation ${t.name} cannot be evaluated`, e);
+      } catch (error) {
+        log.exception(`the schedule trigger of automation ${t.name} cannot be evaluated`, error);
       }
     }
     return [...out.values()].sort((a, b) => Date.parse(a[1].created_at) - Date.parse(b[1].created_at));

@@ -9,18 +9,19 @@
  */
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { Ajv2020, type ErrorObject, type ValidateFunction } from "ajv/dist/2020.js";
-import addFormatsModule, { type FormatsPlugin } from "ajv-formats";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import type { ErrorObject, ValidateFunction } from "ajv/dist/2020.js";
+import addFormatsModule from "ajv-formats";
 import { YAMLParseError } from "yaml";
 
-import { FRONT_MATTER, loadYaml, type Dict } from "./config.js";
+import { FRONT_MATTER, loadYaml } from "./config.js";
+import type { Dict } from "./config.js";
 import { cronProblems, timezoneProblem } from "./cron.js";
 import { findCoreDir, globStar, isDir, isFile } from "./paths.js";
 import { readStakes, STAKE_SCHEMA } from "./stakes.js";
 
 // ajv-formats is CommonJS: under NodeNext its default import is the module object.
-const addFormats = (addFormatsModule as unknown as { default: FormatsPlugin }).default;
+const addFormats = (addFormatsModule).default;
 const CORE = findCoreDir();
 
 const UNSUPPORTED_KEYS = ["scorers", "benchmarks", "hooks", "mcp"] as const;
@@ -31,7 +32,7 @@ function formatValue(v: unknown): string {
   return v === null || v === undefined ? "None" : String(v);
 }
 
-function listDir(base: string): string[] {
+function listDir(base: string): Array<string> {
   return isDir(base) ? readdirSync(base) : [];
 }
 
@@ -42,14 +43,14 @@ function newAjv(): Ajv2020 {
   return ajv;
 }
 
-function pathSegments(e: ErrorObject): string[] {
+function pathSegments(e: ErrorObject): Array<string> {
   return e.instancePath
     .split("/")
     .slice(1)
-    .map((s) => s.replace(/~1/g, "/").replace(/~0/g, "~"));
+    .map((s) => s.replaceAll('~1', "/").replaceAll('~0', "~"));
 }
 
-function compareSegments(a: string[], b: string[]): number {
+function compareSegments(a: Array<string>, b: Array<string>): number {
   for (let i = 0; i < Math.min(a.length, b.length); i++) {
     const x = a[i]!;
     const y = b[i]!;
@@ -71,7 +72,7 @@ function describe(e: ErrorObject): string {
 export type Sink = (line: string) => void;
 
 export class Checker {
-  errors: string[] = [];
+  errors: Array<string> = [];
   checked = 0;
   private schemaCache = new Map<string, Dict>();
   private validators = new Map<string, ValidateFunction>();
@@ -89,7 +90,7 @@ export class Checker {
   schema(name: string): Dict {
     let s = this.schemaCache.get(name);
     if (s === undefined) {
-      s = JSON.parse(readFileSync(join(CORE, "schemas", name), "utf-8")) as Dict;
+      s = JSON.parse(readFileSync(join(CORE, "schemas", name), "utf8")) as Dict;
       this.schemaCache.set(name, s);
     }
     return s;
@@ -98,17 +99,17 @@ export class Checker {
   loadYamlFile(path: string): unknown {
     let text: string;
     try {
-      text = readFileSync(path, "utf-8");
-    } catch (e) {
-      this.err(path, `cannot read: ${(e as Error).message}`);
+      text = readFileSync(path, "utf8");
+    } catch (error) {
+      this.err(path, `cannot read: ${(error as Error).message}`);
       return null;
     }
     let doc: unknown;
     try {
       doc = loadYaml(text);
-    } catch (e) {
-      if (!(e instanceof YAMLParseError)) throw e;
-      this.err(path, `not valid YAML: ${e.message}`);
+    } catch (error) {
+      if (!(error instanceof YAMLParseError)) throw error;
+      this.err(path, `not valid YAML: ${error.message}`);
       return null;
     }
     if (doc === null || doc === undefined) this.err(path, "empty document");
@@ -117,7 +118,7 @@ export class Checker {
 
   /** Parsed front matter and body of a Markdown definition file, or `{ ok: false }` after recording an error. */
   frontMatter(path: string, required = true): { ok: false } | { ok: true; front: Dict | null; body: string } {
-    const text = readFileSync(path, "utf-8");
+    const text = readFileSync(path, "utf8");
     const m = FRONT_MATTER.exec(text);
     if (!m) {
       if (required) {
@@ -133,9 +134,9 @@ export class Checker {
     let front: unknown;
     try {
       front = loadYaml(m[1]!);
-    } catch (e) {
-      if (!(e instanceof YAMLParseError)) throw e;
-      this.err(path, `front matter is not valid YAML: ${e.message}`);
+    } catch (error) {
+      if (!(error instanceof YAMLParseError)) throw error;
+      this.err(path, `front matter is not valid YAML: ${error.message}`);
       return { ok: false };
     }
     if (!m[2]!.trim()) this.err(path, "body is empty");
@@ -148,8 +149,8 @@ export class Checker {
     if (validate === undefined) {
       try {
         validate = newAjv().compile(this.schema(schemaName));
-      } catch (e) {
-        this.err(path, `cannot load schema ${schemaName}: ${(e as Error).message}`);
+      } catch (error) {
+        this.err(path, `cannot load schema ${schemaName}: ${(error as Error).message}`);
         return false;
       }
       this.validators.set(schemaName, validate);
@@ -174,11 +175,11 @@ export class Checker {
       this.checked += 1;
       try {
         const ajv = newAjv();
-        const schema = JSON.parse(readFileSync(path, "utf-8")) as Dict;
+        const schema = JSON.parse(readFileSync(path, "utf8")) as Dict;
         if (!ajv.validateSchema(schema)) throw new Error(ajv.errorsText(ajv.errors));
         this.out(`ok schemas/${basename(path)} (JSON Schema 2020-12)`);
-      } catch (e) {
-        this.errors.push(`schemas/${basename(path)}: not a valid JSON Schema: ${(e as Error).message}`);
+      } catch (error) {
+        this.errors.push(`schemas/${basename(path)}: not a valid JSON Schema: ${(error as Error).message}`);
       }
     }
   }
@@ -281,7 +282,7 @@ export class Checker {
       const localSkills = this.skills(join(dirname(path), "skills"), false);
       workerSkills.set(name, localSkills);
       if (Array.isArray(front.skills)) {
-        for (const s of front.skills as string[]) {
+        for (const s of front.skills as Array<string>) {
           if (!repoSkills.has(s) && !localSkills.has(s)) {
             this.err(path, `skill '${s}' not found in skills/ or workers/${name}/skills/`);
           }
@@ -313,7 +314,7 @@ export class Checker {
         }
         if (Array.isArray(front.skills)) {
           const wSkills = front.worker ? workers.get(front.worker) : undefined;
-          for (const s of front.skills as string[]) {
+          for (const s of front.skills as Array<string>) {
             if (!repoSkills.has(s) && !wSkills?.has(s)) {
               this.err(path, `skill '${s}' not found in skills/ or worker skills`);
             }
@@ -339,12 +340,12 @@ export class Checker {
     if (!factory?.blueprint || !Array.isArray(factory.blueprint.stages)) return leafIds;
     const factoryPath = join(this.root, "factory.yaml");
     const allIds = new Set<string>();
-    const leafStages: { id: string; leafId: string; raw: Dict }[] = [];
+    const leafStages: Array<{ id: string; leafId: string; raw: Dict }> = [];
     // The core reads a gate's limit only from gate_timeouts_minutes and a step's only from timeouts_minutes (config.ts).
     const stepTimeouts = (factory.timeouts_minutes ?? {}) as Dict;
     const gateTimeouts = (factory.gate_timeouts_minutes ?? {}) as Dict;
 
-    const walk = (stages: Dict[], parentId: string | null): void => {
+    const walk = (stages: Array<Dict>, parentId: string | null): void => {
       for (const s of stages) {
         const id = parentId ? `${parentId}.${s.id}` : String(s.id);
         if (allIds.has(id)) {
@@ -402,7 +403,7 @@ export class Checker {
       }
       if (Array.isArray(raw.skills)) {
         const wSkills = raw.worker ? workers.get(raw.worker) : undefined;
-        for (const skill of raw.skills as string[]) {
+        for (const skill of raw.skills as Array<string>) {
           if (!repoSkills.has(skill) && !wSkills?.has(skill)) {
             this.err(factoryPath, `blueprint stage '${id}' references unknown skill '${skill}'`);
           }
@@ -410,7 +411,7 @@ export class Checker {
       }
 
       if (Array.isArray(raw.routes)) {
-        for (const r of raw.routes as Dict[]) {
+        for (const r of raw.routes as Array<Dict>) {
           const target = String(r.to);
           if (!leafIds.has(target) && !TERMINAL_OUTCOMES.has(target)) {
             this.err(factoryPath, `blueprint stage '${id}' route target '${target}' does not match any declared stage or terminal outcome`);
@@ -423,7 +424,7 @@ export class Checker {
   }
 
   automations(factory: Dict | null, stageIds: Set<string>): void {
-    const repositories: Dict[] = factory?.repositories ?? [];
+    const repositories: Array<Dict> = factory?.repositories ?? [];
     const repos = new Set(repositories.map((r) => `${r.owner}/${r.name}`));
     const target = repositories[0] ?? null;
     const dir = join(this.root, "automations");
@@ -435,7 +436,7 @@ export class Checker {
       const { front } = parsed;
       this.checkUnsupportedKeys(path, front);
       if (Array.isArray(front.triggers)) {
-        for (const trigger of front.triggers as Dict[]) {
+        for (const trigger of front.triggers as Array<Dict>) {
           if (trigger && typeof trigger === "object" && typeof trigger.provider === "string" && !SUPPORTED_TRIGGER_PROVIDERS.has(trigger.provider)) {
             this.err(path, `unsupported trigger provider '${trigger.provider}'; supported providers are: github, schedule`);
           }
@@ -445,7 +446,7 @@ export class Checker {
       if (front.entryStage && stageIds.size > 0 && !stageIds.has(front.entryStage)) {
         this.err(path, `entryStage '${front.entryStage}' does not match any declared blueprint stage`);
       }
-      for (const trigger of front.triggers as Dict[]) {
+      for (const trigger of front.triggers as Array<Dict>) {
         this.checkAutomationTrigger(path, trigger, factory !== null, repos, target);
       }
     }
@@ -465,7 +466,7 @@ export class Checker {
       if (trigger.event === "issue_assigned" && (!trigger.filter.assignees || !trigger.filter.labels)) {
         this.err(path, "an issue_assigned trigger needs filter.assignees and filter.labels: a run starts only for an issue one of the assignees gets while it carries one of the labels");
       }
-      const filterRepos = trigger.filter.repos as string[];
+      const filterRepos = trigger.filter.repos as Array<string>;
       for (const repo of filterRepos) {
         if (hasFactory && !repos.has(repo)) this.err(path, `filter repo '${repo}' is not in factory.yaml repositories`);
       }
@@ -560,7 +561,7 @@ export interface Io {
 }
 
 /** The validator's command line: `validate DIR`. Returns the exit code. */
-export function main(argv: string[], io: Io = { out: (l) => void process.stdout.write(l + "\n"), err: (l) => void process.stderr.write(l + "\n") }): number {
+export function main(argv: Array<string>, io: Io = { out: (l) => void process.stdout.write(l + "\n"), err: (l) => void process.stderr.write(l + "\n") }): number {
   if (argv.length !== 1 || !isDir(argv[0]!)) {
     io.err("usage: validate DIR");
     return 2;
@@ -571,7 +572,7 @@ export function main(argv: string[], io: Io = { out: (l) => void process.stdout.
   if (defs.length === 0) return new Checker(dir, io.out, io.err).run();
   let code = 0;
   const names = new Map<string, string>();
-  const chatDefs: string[] = [];
+  const chatDefs: Array<string> = [];
   for (const def of defs) {
     const rel = relative(dir, def);
     io.out(`definition ${rel}`);
@@ -603,7 +604,7 @@ function isMain(): boolean {
   const entry = process.argv[1];
   if (!entry) return false;
   try {
-    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+    return realpathSync(entry) === realpathSync(import.meta.filename);
   } catch {
     return false;
   }

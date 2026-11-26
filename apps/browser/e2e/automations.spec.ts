@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
@@ -23,7 +24,7 @@ async function open(page: Page) {
 const automation = (page: Page, name: string) => page.getByRole("region", { name });
 
 test("each automation shows its trigger, its filters and the instruction the foreman receives", async ({ page }) => {
-  const bodies: string[] = [];
+  const bodies: Array<string> = [];
   page.on("response", async (r) => {
     if (r.url().includes("/api/dashboard/factories/e2e-factory/automations")) bodies.push(await r.text());
   });

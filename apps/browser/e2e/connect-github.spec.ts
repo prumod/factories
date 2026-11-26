@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { Deployment } from "./deployment";
 import { signInOnGitHub } from "./sign-in-helper";
@@ -61,7 +62,7 @@ test.describe("connecting a GitHub account from the dashboard", () => {
 
   test("the install URL carries only the draft's opaque id as state: no login, name or other value", async ({ page }) => {
     deployment.setGitHub({ installations: { [ACME]: ["acme/api"] }, accounts: { [ACME]: { name: "acme" } } });
-    const installPages: string[] = [];
+    const installPages: Array<string> = [];
     page.on("request", (request) => {
       if (request.url().includes("/installations/new")) installPages.push(request.url());
     });
@@ -193,7 +194,7 @@ test.describe("connecting a GitHub account from the dashboard", () => {
       installations: { [ACME]: ["acme/api", "acme/web"], [GLOBEX]: ["globex/secret"] },
       accounts: { [ACME]: { name: "acme" }, [GLOBEX]: { name: "globex", owners: ["mallory"] } },
     });
-    const installPages: string[] = [];
+    const installPages: Array<string> = [];
     page.on("request", (request) => {
       if (request.url().includes("/installations/new")) installPages.push(request.url());
     });

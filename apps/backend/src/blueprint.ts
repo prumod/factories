@@ -8,7 +8,7 @@ import { GATE_WAIT_PREFIX } from "@factory/api/chat";
 import type { AgentProvider, Blueprint, BlueprintRoute, Config, FlatStage, StagePrompt, Worker } from "./config.js";
 
 /** The outcomes a route may end a run with, besides a stage (validated on load: validate.ts). */
-export const TERMINAL_OUTCOMES: readonly string[] = ["done", "escalated", "rejected"];
+export const TERMINAL_OUTCOMES: ReadonlyArray<string> = ["done", "escalated", "rejected"];
 
 /** The wait a run is in while it waits at the gate Stage `id` for a person's route choice or reply. */
 export function gateWaitOf(id: string): string {
@@ -26,8 +26,8 @@ export function stateOfTarget(bp: Blueprint, id: string): string {
 }
 
 /** The wait states of the blueprint's gates, one per gate Stage. */
-export function gateWaitStates(bp: Blueprint | null): string[] {
-  return [...(bp?.stages.values() ?? [])].filter((s) => s.kind === "gate").map((s) => gateWaitOf(s.id));
+export function gateWaitStates(bp: Blueprint | null): Array<string> {
+  return [...(bp?.stages.values() ?? [])].flatMap((s) => (s.kind === "gate" ? [gateWaitOf(s.id)] : []));
 }
 
 /**
@@ -37,7 +37,7 @@ export function gateWaitStates(bp: Blueprint | null): string[] {
 export interface GateView {
   label: string;
   instructions: string;
-  routes: BlueprintRoute[];
+  routes: Array<BlueprintRoute>;
 }
 
 export function gateView(cfg: { blueprint?: Blueprint | null; stages?: ReadonlyMap<string, StagePrompt> }, id: string): GateView | null {
@@ -129,9 +129,9 @@ export interface StageAssignment {
   provider: AgentProvider;
   effort?: string;
   /** Every Skill the stage's sandbox gets: the repo-wide ones, the Worker's own, then those the stage and its Worker reference. */
-  skills: string[];
+  skills: Array<string>;
   /** The Skills the stage and its Worker name: the ones the prompt tells the Worker to use. */
-  referencedSkills: string[];
+  referencedSkills: Array<string>;
 }
 
 /**
@@ -169,10 +169,10 @@ export function assignmentFor(cfg: Assignable & Pick<Config, "blueprint">, state
 export function assignGrader(cfg: Assignable): StageAssignment {
   const graders = [...cfg.workers.values()].filter((w) => w.workerRole === "GRADER");
   if (graders.length !== 1) throw new Error(`Grading needs exactly one GRADER Worker; the definition has ${graders.length}`);
-  return assignment(cfg, GRADE_STATE, graders[0]!, {});
+  return assignment(cfg, GRADE_STATE, graders[0], {});
 }
 
-function assignment(cfg: Assignable, stage: string, worker: Worker | undefined, own: { runner?: string | undefined; referenced?: string[] }): StageAssignment {
+function assignment(cfg: Assignable, stage: string, worker: Worker | undefined, own: { runner?: string | undefined; referenced?: Array<string> }): StageAssignment {
   const defaults = cfg.workerDefaults;
   const repo = cfg.skills.map((s) => s.name);
   const local = worker?.skills.map((s) => s.name) ?? [];

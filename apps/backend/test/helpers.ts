@@ -1,7 +1,6 @@
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
 import { expect } from "vitest";
 
 import { main } from "../src/validate.js";
@@ -11,7 +10,7 @@ import { trackTmpDir } from "./tmp-dirs.js";
 export { DEF };
 
 /** The core directory (apps/backend). */
-export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+export const ROOT = resolve(import.meta.dirname, "..");
 /** The repo root: the bun workspace root, which holds the definition, scripts/ and deploy/. */
 export const REPO = resolve(ROOT, "..", "..");
 /** This repo's factory definitions, one per subdirectory. */
@@ -35,7 +34,7 @@ export function copyDefinition(dest: string = tmpPath(), src: string = DEF): str
 }
 
 export function read(path: string): string {
-  return readFileSync(path, "utf-8");
+  return readFileSync(path, "utf8");
 }
 
 export function write(path: string, text: string): void {
@@ -56,8 +55,8 @@ export interface Result {
 
 /** Run the TypeScript validator on a definition directory. */
 export function validate(dir: string): Result {
-  const out: string[] = [];
-  const err: string[] = [];
+  const out: Array<string> = [];
+  const err: Array<string> = [];
   const returncode = main([dir], { out: (l) => out.push(l), err: (l) => err.push(l) });
   return { returncode, stdout: out.map((l) => l + "\n").join(""), stderr: err.map((l) => l + "\n").join("") };
 }

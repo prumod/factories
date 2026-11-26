@@ -81,9 +81,9 @@ patterns:
   - "(?s)<a.b>"
   - "tab[\\s]end"
 `;
-const PARITY: Case[] = [
+const PARITY: Array<Case> = [
   {
-    "name": "custom policy: unicode digits match \\d",
+    "name": String.raw`custom policy: unicode digits match \d`,
     "env": {},
     "kind": "policy",
     "input": "secret\u0663\u0664 SECRET12 secret",
@@ -506,7 +506,7 @@ describe("matches the Python redactor", () => {
 test("redactJson redacts every string of a value, keys too, even when a pattern eats a quote or a backslash", () => {
   // A pattern that runs to the end of the string: on the escaped JSON text it would remove the closing quote.
   const redact = (s: string) => s.replace(/secret.*$/s, REDACTED);
-  const value = { summary: 'the secret is "x" \\ y', nested: [1, null, true, { "secret-key": "ok" }] };
+  const value = { summary: String.raw`the secret is "x" \ y`, nested: [1, null, true, { "secret-key": "ok" }] };
   expect(redactJson(value, redact)).toEqual({ summary: `the ${REDACTED}`, nested: [1, null, true, { [REDACTED]: "ok" }] });
   expect(() => JSON.parse(redact(JSON.stringify(value)))).toThrow();
 });

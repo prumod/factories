@@ -1,4 +1,5 @@
-import { expect, type Page } from "@playwright/test";
+import { expect } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 /** On the GitHub fake's sign-in page: sign in as `login` and authorize the factory. */
 export async function signInOnGitHub(page: Page, login: string): Promise<void> {

@@ -12,11 +12,14 @@ import { scaleUtc } from "d3-scale";
 import { Button } from "@ui-sdk/react/button";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Check, CircleX, GitCommitHorizontal, GitPullRequest, Hourglass, RotateCcw, Rewind } from "lucide-react";
-import { createContext, Fragment, useContext, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useLayoutEffect, useRef, useState } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 
 import { Chevron } from "@/components/chevron";
-import { phaseLook, TRY_RESULTS, type PhaseLook } from "@/components/run/phases";
-import { useStepControls, type StepControls } from "@/components/run/run-controls";
+import { phaseLook, TRY_RESULTS } from "@/components/run/phases";
+import type { PhaseLook } from "@/components/run/phases";
+import { useStepControls } from "@/components/run/run-controls";
+import type { StepControls } from "@/components/run/run-controls";
 import { RUN_STATE_CLASSES } from "@/components/run-state";
 import { duration, startTime, subagentName } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -30,9 +33,9 @@ const LABEL_ROOM_PX = 10;
 function tickLabel(ms: number): string {
   if (ms === 0) return "0";
   const s = Math.round(ms / 1000);
-  const parts: [number, string][] = [
-    [Math.floor(s / 86400), "d"],
-    [Math.floor((s % 86400) / 3600), "h"],
+  const parts: Array<[number, string]> = [
+    [Math.floor(s / 86_400), "d"],
+    [Math.floor((s % 86_400) / 3600), "h"],
     [Math.floor((s % 3600) / 60), "m"],
     [s % 60, "s"],
   ];
@@ -48,7 +51,7 @@ interface Axis {
   /** Percent of the axis's width at time `t` (ms since the epoch). */
   x: (t: number) => number;
   /** Offsets from the start (ms) that get a tick. */
-  ticks: number[];
+  ticks: Array<number>;
 }
 
 function timeAxis(startedAt: string, end: number): Axis {
@@ -117,7 +120,7 @@ function useSpan(from: string, to: string | null) {
 }
 
 // The calls of one bar as ticks, each where its line stands between the bar's first line and its last.
-function Ticks({ name, from, to, calls, first, last }: { name: string; from: string; to: string | null; calls: ToolTick[]; first: number; last: number }) {
+function Ticks({ name, from, to, calls, first, last }: { name: string; from: string; to: string | null; calls: Array<ToolTick>; first: number; last: number }) {
   const { left, width } = useSpan(from, to);
   if (calls.length === 0) return null;
   const at = (line: number) => (line - first) / Math.max(last - first, 1);
@@ -224,7 +227,7 @@ interface SubagentSpan {
 
 // A subagent's bar starts where its call stands in the try's lines and lasts as long as Claude Code
 // recorded, else up to its answer's line.
-function subagentSpans(t: WorkerTry, now: number): SubagentSpan[] {
+function subagentSpans(t: WorkerTry, now: number): Array<SubagentSpan> {
   const calls = t.toolCalls;
   if (!calls) return [];
   const start = Date.parse(t.startedAt);
@@ -473,7 +476,7 @@ function WorkspaceMarker({ event }: { event: WorkspaceEvent }) {
   );
 }
 
-function WorkspaceRow({ events }: { events: WorkspaceEvent[] }) {
+function WorkspaceRow({ events }: { events: Array<WorkspaceEvent> }) {
   return (
     <div role="group" aria-label="Workspace">
       <Lane label={<LaneLabel title="Workspace" code="pushes, PR" />}>

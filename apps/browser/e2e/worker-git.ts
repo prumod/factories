@@ -26,18 +26,18 @@ function assertLocalRemote(remote: string): string {
 export function workerGit() {
   const dir = workerDataDir();
   return {
-    remote: assertLocalRemote(readFileSync(join(dir, "e2e-git-remote"), "utf-8").trim()),
-    seedRepo: readFileSync(join(dir, "e2e-git-seed"), "utf-8").trim(),
-    base: readFileSync(join(dir, "e2e-git-base"), "utf-8").trim(),
+    remote: assertLocalRemote(readFileSync(join(dir, "e2e-git-remote"), "utf8").trim()),
+    seedRepo: readFileSync(join(dir, "e2e-git-seed"), "utf8").trim(),
+    base: readFileSync(join(dir, "e2e-git-base"), "utf8").trim(),
   };
 }
 
 function sh(cwd: string, cmd: string): string {
-  return execFileSync("sh", ["-c", cmd], { cwd, env: { ...process.env, ...AUTHOR }, encoding: "utf-8" }).trim();
+  return execFileSync("sh", ["-c", cmd], { cwd, env: { ...process.env, ...AUTHOR }, encoding: "utf8" }).trim();
 }
 
 export function remoteSha(remote: string, ref: string): string | null {
-  const r = spawnSync("git", ["-C", remote, "rev-parse", "--verify", "--quiet", ref], { encoding: "utf-8" });
+  const r = spawnSync("git", ["-C", remote, "rev-parse", "--verify", "--quiet", ref], { encoding: "utf8" });
   return r.status === 0 ? r.stdout.trim() : null;
 }
 

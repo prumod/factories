@@ -5,7 +5,8 @@ import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { GitHub } from "../src/adapters/github.js";
-import { currentFetched, definitionFolder, DefinitionsError, fetchDefinitions, recordCurrent, watchDefinitions, type DefinitionSource } from "../src/definition-source.js";
+import { currentFetched, definitionFolder, DefinitionsError, fetchDefinitions, recordCurrent, watchDefinitions } from "../src/definition-source.js";
+import type { DefinitionSource } from "../src/definition-source.js";
 import { tmp, walkFiles } from "./fakes.js";
 import { DEF } from "./helpers.js";
 import { HttpFake, json } from "./httpfake.js";
@@ -18,7 +19,7 @@ const BLOB_DEEP = "5c2c7de7e3a4c9a2b3a2e7b9b1e9d4a7f2fa1cbb";
 
 /** The body GitHub sends for GET /git/blobs/{sha}: base64 wrapped at 60 characters, with newlines. */
 function blob(sha: string, text: string) {
-  const content = Buffer.from(text).toString("base64").replace(/(.{60})/g, "$1\n") + "\n";
+  const content = Buffer.from(text).toString("base64").replaceAll(/(.{60})/g, "$1\n") + "\n";
   return {
     sha,
     node_id: "MDQ6QmxvYjE=",
@@ -89,8 +90,8 @@ describe("fetching definitions through the real GitHub client", () => {
     const got = await fetchDefinitions(client(), source({ path: "config" }), null);
     expect(got).toEqual({ dir: definitionFolder(source({ path: "config" }), COMMIT), repo: "acme/definitions", path: "config", sha: COMMIT });
     // Base64 with line wraps decodes to the exact text; directories and submodules are not files; the subfolder is the root.
-    expect(readFileSync(join(got!.dir, "acme/factory.yaml"), "utf-8")).toBe("name: acme\n");
-    expect(readFileSync(join(got!.dir, "acme/workers/foreman/worker.md"), "utf-8")).toBe(LONG_PROMPT);
+    expect(readFileSync(join(got!.dir, "acme/factory.yaml"), "utf8")).toBe("name: acme\n");
+    expect(readFileSync(join(got!.dir, "acme/workers/foreman/worker.md"), "utf8")).toBe(LONG_PROMPT);
     expect(existsSync(join(got!.dir, "README.md"))).toBe(false);
     expect(existsSync(join(got!.dir, "vendored"))).toBe(false);
     // The App's token authorizes every call, and the tree is asked for recursively.
@@ -101,8 +102,8 @@ describe("fetching definitions through the real GitHub client", () => {
   test("the whole repo is the definitions when no subfolder is set", async () => {
     serveCommit();
     const got = await fetchDefinitions(client(), source(), null);
-    expect(readFileSync(join(got!.dir, "README.md"), "utf-8")).toBe("root");
-    expect(readFileSync(join(got!.dir, "config/acme/factory.yaml"), "utf-8")).toBe("name: acme\n");
+    expect(readFileSync(join(got!.dir, "README.md"), "utf8")).toBe("root");
+    expect(readFileSync(join(got!.dir, "config/acme/factory.yaml"), "utf8")).toBe("name: acme\n");
   });
 
   test("the commit already loaded costs one call: no tree, no blobs", async () => {
@@ -113,7 +114,7 @@ describe("fetching definitions through the real GitHub client", () => {
 
   test("a 404 on the branch says the repo, the branch and the App installation", async () => {
     github.on("GET", /.*/, (_req, res) => json(res, 404, { message: "Not Found", documentation_url: "https://docs.github.com/rest" }));
-    const err = await fetchDefinitions(client(), source(), null).catch((e) => e);
+    const err = (await fetchDefinitions(client(), source(), null).catch((error: unknown) => error)) as Error;
     expect(err).toBeInstanceOf(DefinitionsError);
     expect(err.message).toContain("acme/definitions");
     expect(err.message).toContain("not installed");
@@ -155,7 +156,7 @@ describe("the recorded folder", () => {
     recordCurrent(subfolder, accepted.sha);
     await fetchDefinitions(client(), source(), null); // the same commit, the whole repo
     expect(currentFetched(subfolder)).toEqual(accepted);
-    expect(readFileSync(join(accepted.dir, "acme/factory.yaml"), "utf-8")).toBe("name: acme\n");
+    expect(readFileSync(join(accepted.dir, "acme/factory.yaml"), "utf8")).toBe("name: acme\n");
     expect(existsSync(join(accepted.dir, "README.md"))).toBe(false);
   });
 });
@@ -181,7 +182,7 @@ function serveBranch(commits: Record<string, Record<string, string>>): { head: s
 }
 
 /** The factory-test definition as one commit's files: a folder the validator accepts. */
-const FACTORY_TEST: Record<string, string> = Object.fromEntries(walkFiles(DEF).map((p) => [relative(DEF, p), readFileSync(p, "utf-8")]));
+const FACTORY_TEST: Record<string, string> = Object.fromEntries(walkFiles(DEF).map((p) => [relative(DEF, p), readFileSync(p, "utf8")]));
 const RUNNING = "a".repeat(40);
 const BROKEN = "b".repeat(40);
 const NEW = "c".repeat(40);
@@ -194,7 +195,7 @@ describe("watching a registered repository for a new commit", () => {
 
   /** Resolves once `cond` holds; fails after about five seconds. */
   async function until(cond: () => boolean): Promise<void> {
-    for (let i = 0; i < 500 && !cond(); i++) await new Promise((r) => setTimeout(r, 10));
+    for (let i = 0; i < 500 && !cond(); i++) await new Promise((r) => { setTimeout(r, 10); });
     if (!cond()) throw new Error("the condition never held");
   }
 

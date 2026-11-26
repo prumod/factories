@@ -14,14 +14,19 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RunThreadPrompt } from "@factory/api";
-import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import type { ValidateFunction } from "ajv/dist/2020.js";
 
-import { operatorComment, withOperatorComments, type Ticket } from "./adapters/intake.js";
-import { assignGrader, assignStage, chosenRoute, GRADE_STATE, gateOfWait, gateView, gateWaitOf, gateWaitStates, nextOf, RECORD_ROLE, selectRoute, stageOf, stateOfTarget, type Next } from "./blueprint.js";
+import { operatorComment, withOperatorComments } from "./adapters/intake.js";
+import type { Ticket } from "./adapters/intake.js";
+import { assignGrader, assignStage, chosenRoute, GRADE_STATE, gateOfWait, gateView, gateWaitStates, nextOf, RECORD_ROLE, selectRoute, stageOf, stateOfTarget } from "./blueprint.js";
+import type { Next } from "./blueprint.js";
 import type { BlueprintRoute, Config, FlatStage } from "./config.js";
 import type { Ctx, EngineCtx, SandboxInfo } from "./ctx.js";
-import { now, type Run, type RunFields, type Step } from "./db.js";
-import { createRunActions, routeRunActions, RunActionError, type RunActionOutcome, type RunActions } from "./engine-actions.js";
+import { now } from "./db.js";
+import type { Run, RunFields, Step } from "./db.js";
+import { createRunActions, routeRunActions, RunActionError } from "./engine-actions.js";
+import type { RunActionOutcome, RunActions } from "./engine-actions.js";
 import { fixAttemptsRemain, headBindingViolations } from "./guardrails.js";
 import { getLogger } from "./log.js";
 import { runPrompt } from "./run-views.js";
@@ -34,13 +39,13 @@ const log = getLogger("factory.engine");
 type Dict = Record<string, any>;
 
 /** The core's phases after the blueprint: a step each, and none of them a stage a route can name. */
-export const CORE_PHASES: readonly string[] = [GRADE_STATE, "OPEN_PR"];
-export const WAIT_STATES: readonly string[] = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
-export const TERMINAL: readonly string[] = ["REJECTED", "ESCALATED", "CANCELLED"];
+export const CORE_PHASES: ReadonlyArray<string> = [GRADE_STATE, "OPEN_PR"];
+export const WAIT_STATES: ReadonlyArray<string> = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
+export const TERMINAL: ReadonlyArray<string> = ["REJECTED", "ESCALATED", "CANCELLED"];
 /** States a run can be resumed from via Continue. */
-export const RESUMABLE_STATES: readonly string[] = ["STOPPED", "ESCALATED"];
+export const RESUMABLE_STATES: ReadonlyArray<string> = ["STOPPED", "ESCALATED"];
 /** The states a run needs a person in: each has a Run Thread (run-threads.ts) from the moment the run enters it. */
-export const ATTENTION_STATES: readonly string[] = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL", "ESCALATED"];
+export const ATTENTION_STATES: ReadonlyArray<string> = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL", "ESCALATED"];
 
 /** Whether a step runs in this state: a leaf stage of the blueprint, or a core phase. */
 export function isStepState(cfg: Pick<Config, "blueprint">, state: string): boolean {
@@ -122,7 +127,7 @@ interface Picked {
 }
 
 /** The Code host author associations whose comments may answer a gate: an Owner or Member of the repository. */
-const GATE_REPLY_ASSOCIATIONS: readonly string[] = ["OWNER", "MEMBER"];
+const GATE_REPLY_ASSOCIATIONS: ReadonlySet<string> = new Set(["OWNER", "MEMBER"]);
 
 /** A move was refused because another move came first: the engine acted on a run it had read before. */
 export class RunChangedError extends Error {
@@ -155,7 +160,7 @@ export class Engine<C extends Ctx = Ctx> {
   private readonly actions: RunActions;
 
   constructor(readonly ctx: EngineCtx<C>) {
-    const schema = JSON.parse(readFileSync(ctx.cfg.schemaPath("ticket.schema.json"), "utf-8"));
+    const schema = JSON.parse(readFileSync(ctx.cfg.schemaPath("ticket.schema.json"), "utf8"));
     // Like jsonschema.validate: strict off, and "format" is an annotation, not an assertion.
     this.validateTicket = new Ajv2020({ strict: false, validateFormats: false }).compile(schema);
     this.actions = createRunActions({
@@ -196,13 +201,13 @@ export class Engine<C extends Ctx = Ctx> {
         await this.ctx.sandboxes.delete(sb.id);
         log.info(`deleted leftover sandbox ${sb.id}`);
       }
-    } catch (e) {
-      log.warning(`could not list leftover sandboxes: ${errText(e)}`);
+    } catch (error) {
+      log.warning(`could not list leftover sandboxes: ${errText(error)}`);
     }
   }
 
   /** The sandboxes this factory created. Another factory on the same Docker host may list the same sandboxes, so only its own. */
-  private async ownSandboxes(): Promise<SandboxInfo[]> {
+  private async ownSandboxes(): Promise<Array<SandboxInfo>> {
     const env = this.ctx.cfg.environment ?? null;
     return (await this.ctx.sandboxes.list()).filter(
       (sb) => (sb.metadata || {}).factory === this.ctx.cfg.name && ((sb.metadata || {})["factory-env"] || null) === env,
@@ -215,11 +220,11 @@ export class Engine<C extends Ctx = Ctx> {
    * so it deletes only what sandboxIsLive says no step needs. A failure is logged per sandbox; the sweep never throws.
    */
   async sweepSandboxes(): Promise<void> {
-    let sandboxes: SandboxInfo[];
+    let sandboxes: Array<SandboxInfo>;
     try {
       sandboxes = await this.ownSandboxes();
-    } catch (e) {
-      log.warning(`could not list sandboxes to sweep: ${errText(e)}`);
+    } catch (error) {
+      log.warning(`could not list sandboxes to sweep: ${errText(error)}`);
       return;
     }
     for (const sb of sandboxes) {
@@ -233,8 +238,8 @@ export class Engine<C extends Ctx = Ctx> {
         if (step && ["running", "pending"].includes(step.status) && (step.sandbox_id === null || step.sandbox_id === sb.id)) {
           await this.db.interruptStep(step.id, "orphaned sandbox reaped");
         }
-      } catch (e) {
-        log.warning(`could not sweep sandbox ${sb.id}: ${errText(e)}`);
+      } catch (error) {
+        log.warning(`could not sweep sandbox ${sb.id}: ${errText(error)}`);
       }
     }
   }
@@ -261,7 +266,7 @@ export class Engine<C extends Ctx = Ctx> {
   startStep(stepId: string): void {
     const p = this.ctx
       .execute(this.ctx, stepId)
-      .catch((e) => log.exception(`step ${stepId} failed outside its handler`, e))
+      .catch((error: unknown) => log.exception(`step ${stepId} failed outside its handler`, error))
       .finally(() => this.inflight.delete(p));
     this.inflight.add(p);
   }
@@ -270,8 +275,8 @@ export class Engine<C extends Ctx = Ctx> {
     while (!signal?.aborted) {
       try {
         await this.tick();
-      } catch (e) {
-        log.exception("scheduler tick failed", e);
+      } catch (error) {
+        log.exception("scheduler tick failed", error);
       }
       try {
         await sleep(TICK_INTERVAL_MS, undefined, { signal });
@@ -302,8 +307,8 @@ export class Engine<C extends Ctx = Ctx> {
           await this.postGateOfWait(run, pending.move.state, pending.move.reason ?? "");
         };
         if (await this.ctx.pushBroker.recover(run, beforePush)) await this.announce(run, pending.move.state, pending.move.reason);
-      } catch (e) {
-        log.exception(`finishing the revert of run ${run.id} failed; a pinned sha the factory refuses or cannot find, or a branch that moved on GitHub, drops the revert; any other failure is retried next tick`, e);
+      } catch (error) {
+        log.exception(`finishing the revert of run ${run.id} failed; a pinned sha the factory refuses or cannot find, or a branch that moved on GitHub, drops the revert; any other failure is retried next tick`, error);
       }
     }
     if (Date.now() / 1000 - this.lastSandboxSweep >= SANDBOX_SWEEP_INTERVAL_S) {
@@ -313,9 +318,9 @@ export class Engine<C extends Ctx = Ctx> {
     for (const run of await this.db.openRuns(this.ctx.cfg.name)) {
       try {
         await this.advance(run);
-      } catch (e) {
-        if (e instanceof RunChangedError) log.info(e.message);
-        else log.exception(`advancing run ${run.id} failed`, e);
+      } catch (error) {
+        if (error instanceof RunChangedError) log.info(error.message);
+        else log.exception(`advancing run ${run.id} failed`, error);
       }
     }
   }
@@ -341,9 +346,9 @@ export class Engine<C extends Ctx = Ctx> {
           }
         }
         if (WAIT_STATES.includes(run.state) || gateOfWait(run.state) !== null) await this.checkWaiting(run);
-      } catch (e) {
-        if (!(e instanceof RunChangedError)) throw e;
-        log.info(e.message); // an operator action moved the run meanwhile; the next tick reads it again
+      } catch (error) {
+        if (!(error instanceof RunChangedError)) throw error;
+        log.info(error.message); // an operator action moved the run meanwhile; the next tick reads it again
       }
     }
   }
@@ -362,7 +367,9 @@ export class Engine<C extends Ctx = Ctx> {
 
   /** Throws when the ticket does not match ticket.schema.json, so no run can start from it. */
   private assertTicket(t: Ticket): void {
-    if (!(this.validateTicket(t) as boolean)) {
+    // Typed as boolean so the ajv type predicate does not narrow `t` to never in the throw branch.
+    const valid: boolean = this.validateTicket(t);
+    if (!valid) {
       throw new Error(`ticket ${t.ref} does not match ticket.schema.json: ${JSON.stringify(this.validateTicket.errors)}`);
     }
   }
@@ -381,7 +388,7 @@ export class Engine<C extends Ctx = Ctx> {
       return;
     }
     const since = run.waiting_since?.getTime() ?? -Infinity;
-    const human = t.comments.filter((c) => !c.from_factory && !c.from_bot && GATE_REPLY_ASSOCIATIONS.includes(c.author_association ?? "") && Date.parse(c.created_at) > since);
+    const human = t.comments.filter((c) => !c.from_factory && !c.from_bot && GATE_REPLY_ASSOCIATIONS.has(c.author_association ?? "") && Date.parse(c.created_at) > since);
     if (run.state === "NEEDS_INFO" && human.length > 0) {
       await this.resumeTriage(run, t, "the author answered");
       return;
@@ -412,7 +419,7 @@ export class Engine<C extends Ctx = Ctx> {
    */
   private async checkGate(run: Run, gate: string, t: Ticket): Promise<void> {
     const since = run.waiting_since?.getTime() ?? -Infinity;
-    const human = t.comments.filter((c) => !c.from_factory && !c.from_bot && GATE_REPLY_ASSOCIATIONS.includes(c.author_association ?? "") && Date.parse(c.created_at) > since);
+    const human = t.comments.filter((c) => !c.from_factory && !c.from_bot && GATE_REPLY_ASSOCIATIONS.has(c.author_association ?? "") && Date.parse(c.created_at) > since);
     if (human.length > 0) {
       await this.resumeGate(run, gate, human.map((c) => c.body).join("\n\n"), t);
       return;
@@ -556,8 +563,8 @@ export class Engine<C extends Ctx = Ctx> {
   async repairThreads(): Promise<void> {
     try {
       for (const runId of await this.db.runsWithoutThread(this.ctx.cfg.name, [...ATTENTION_STATES, ...gateWaitStates(this.ctx.cfg.blueprint)])) await this.openThread(runId);
-    } catch (e) {
-      log.warning(`could not look for runs without a thread: ${errText(e)}`);
+    } catch (error) {
+      log.warning(`could not look for runs without a thread: ${errText(error)}`);
     }
   }
 
@@ -568,8 +575,8 @@ export class Engine<C extends Ctx = Ctx> {
   private async openThread(runId: string): Promise<void> {
     try {
       await this.db.getOrCreateRunThread(this.ctx.cfg.name, runId, randomUUID());
-    } catch (e) {
-      log.warning(`could not create the thread of run ${runId}: ${errText(e)}`);
+    } catch (error) {
+      log.warning(`could not create the thread of run ${runId}: ${errText(error)}`);
     }
     await this.syncThreadState(runId);
   }
@@ -583,8 +590,8 @@ export class Engine<C extends Ctx = Ctx> {
       const [states, steps] = await Promise.all([this.db.states(runId), this.db.stepsForRun(runId)]);
       const prompt = formatThreadPrompt(runPrompt(run, states, steps, (text) => this.ctx.redactor.text(text), (id) => gateView(this.ctx.cfg, id)));
       await sync.onStateChange(run, run.state, prompt);
-    } catch (e) {
-      log.warning(`could not sync thread state for run ${runId}: ${errText(e)}`);
+    } catch (error) {
+      log.warning(`could not sync thread state for run ${runId}: ${errText(error)}`);
     }
   }
 
@@ -592,8 +599,8 @@ export class Engine<C extends Ctx = Ctx> {
     if (!this.ctx.threadSync) return;
     try {
       await this.ctx.threadSync.onOperatorAction(run, action, text);
-    } catch (e) {
-      log.warning(`could not sync operator action ${action} for run ${run.id}: ${errText(e)}`);
+    } catch (error) {
+      log.warning(`could not sync operator action ${action} for run ${run.id}: ${errText(error)}`);
     }
   }
 
@@ -631,8 +638,8 @@ export class Engine<C extends Ctx = Ctx> {
         let entry: string;
         try {
           entry = this.ctx.cfg.entryStage(run.automation);
-        } catch (e) {
-          await this.escalate(run, `the run cannot start: ${errText(e)}`);
+        } catch (error) {
+          await this.escalate(run, `the run cannot start: ${errText(error)}`);
           return;
         }
         await this.enterStage(run, entry, "picked from the queue");
@@ -648,8 +655,8 @@ export class Engine<C extends Ctx = Ctx> {
       let created: { role: string | null; model: string | null; provider: Step["provider"] };
       try {
         created = this.stepRecord(run.state);
-      } catch (e) {
-        await this.escalate(run, `${run.state} cannot run: ${errText(e)}`);
+      } catch (error) {
+        await this.escalate(run, `${run.state} cannot run: ${errText(error)}`);
         return;
       }
       step = await this.db.createStep(run, created.role, created.model, 1, created.provider);
@@ -756,7 +763,7 @@ export class Engine<C extends Ctx = Ctx> {
       );
       await this.go(run, stage, picked, out.summary);
     } else if (out.decision === "needs_info") {
-      const body = this.ctx.cfg.emit("needs-info", run, { questions: out.questions as string[] });
+      const body = this.ctx.cfg.emit("needs-info", run, { questions: out.questions as Array<string> });
       await this.comment(run, `${run.id}:needs_info:${run.state_seq}`, body);
       await this.notify(run, "NEEDS_INFO", `needs information: ${out.questions[0]}`, String(run.state_seq));
       await this.move(run, "NEEDS_INFO", out.summary, null, { waiting_since: now() });
@@ -830,8 +837,8 @@ export class Engine<C extends Ctx = Ctx> {
     try {
       const route = selectRoute(stage, chosen);
       return { route, next: nextOf(this.blueprint, route) };
-    } catch (e) {
-      await this.escalate(run, errText(e));
+    } catch (error) {
+      await this.escalate(run, errText(error));
       return null;
     }
   }
@@ -938,7 +945,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /** The stages of a kind, in blueprint order. */
-  private stagesOf(kind: "implement" | "verify"): string[] {
+  private stagesOf(kind: "implement" | "verify"): Array<string> {
     return this.blueprint.order.filter((id) => assignStage(this.ctx.cfg, this.stage(id)).kind === kind);
   }
 
@@ -1024,9 +1031,9 @@ export class Engine<C extends Ctx = Ctx> {
     try {
       await this.ctx.notifier.notify(event, run.id, run.issue_ref, run.ticket.url, message);
       await this.db.recordEffect(k, run.id, "notification", { event, message, at: now().toISOString() });
-    } catch (e) {
+    } catch (error) {
       // A failed notice must not block the run.
-      log.warning(`notification ${event} for ${run.id} failed: ${errText(e)}`);
+      log.warning(`notification ${event} for ${run.id} failed: ${errText(error)}`);
     }
   }
 

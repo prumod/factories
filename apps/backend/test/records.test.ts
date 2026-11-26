@@ -2,7 +2,8 @@ import { describe, expect, test } from "vitest";
 import { load } from "../src/config.js";
 import { isAgentState, TERMINAL, WAIT_STATES } from "../src/engine.js";
 import { ENGINE_DEF } from "./engine-definition.js";
-import { build, type EffectRow, type RecordStore, type RunRow, type StepRow } from "../src/records.js";
+import { build } from "../src/records.js";
+import type { EffectRow, RecordStore, RunRow, StepRow } from "../src/records.js";
 
 const T = new Date("2026-01-02T03:04:05.000Z");
 
@@ -43,7 +44,7 @@ function step(over: Partial<StepRow> = {}): StepRow {
   };
 }
 
-function store(steps: StepRow[], notifications: EffectRow[] = []): RecordStore {
+function store(steps: Array<StepRow>, notifications: Array<EffectRow> = []): RecordStore {
   return {
     stepsForRun: async () => steps,
     states: async () => [{ state: "RECEIVED", at: T, reason: null, attempt: null }, { state: "triage", at: T, reason: "go", attempt: 1 }],
@@ -109,8 +110,8 @@ describe("run record", () => {
 
   test("without a config, or when it knows no agent for the role, the agent entry has no agent key", async () => {
     const steps = [step()];
-    expect(((await build(run(), store(steps))).agents as any[])[0]).not.toHaveProperty("agent");
-    expect(((await build(run(), store(steps), { workerForRole: () => null })).agents as any[])[0]).not.toHaveProperty("agent");
+    expect(((await build(run(), store(steps))).agents as Array<any>)[0]).not.toHaveProperty("agent");
+    expect(((await build(run(), store(steps), { workerForRole: () => null })).agents as Array<any>)[0]).not.toHaveProperty("agent");
   });
 
   test("states, pr, verdicts and notifications are copied", async () => {

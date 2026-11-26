@@ -74,7 +74,7 @@ export interface RevertRequest {
   /** The step the rewind or rerun names. Its last baseline sha is the target; the run's base sha is the fallback. */
   step: string;
   /** The run's state history, for that baseline. */
-  states: RunState[];
+  states: Array<RunState>;
   /** The move made once the branch is pushed. The pushed sha becomes the run's head_sha. */
   move: { state: string; reason: string; fields: RunFields };
   /** Runs after the claim and before the push: stops the step's sandbox. */
@@ -126,7 +126,7 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
   async function locked<T>(runId: string, work: () => Promise<T>): Promise<T> {
     const previous = locks.get(runId) ?? Promise.resolve();
     let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
+    const held = new Promise<void>((resolve) => { release = resolve; });
     const tail = previous.then(() => held);
     locks.set(runId, tail);
     await previous;
@@ -185,15 +185,15 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
           expected_head: expectedHead,
           branch,
           state_seq: run.state_seq,
-          move: { state: req.move.state, reason: req.move.reason, attempt: null, fields: req.move.fields as RevertPending["move"]["fields"] },
+          move: { state: req.move.state, reason: req.move.reason, attempt: null, fields: req.move.fields },
         };
         if (!(await db.claimRevert(run.id, run.state_seq, pending))) return false;
         try {
           await req.beforePush();
           await ws.pushRevert(sha, expectedHead);
-        } catch (e) {
+        } catch (error) {
           await db.releaseRevert(run.id, token);
-          throw e;
+          throw error;
         }
         return db.finishRevert(run.id, token, revertEffect(run.id, token, branch, sha));
       });
@@ -209,10 +209,10 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
         await workspace.sync();
         try {
           await workspace.checkTarget(pending.sha);
-        } catch (err) {
+        } catch (error) {
           // The pinned sha is refused or missing after a good fetch: no retry can push it. Drop the claim, so the run can move again.
-          if (err instanceof PolicyError || err instanceof GitError) await db.releaseRevert(run.id, pending.token);
-          throw err;
+          if (error instanceof PolicyError || error instanceof GitError) await db.releaseRevert(run.id, pending.token);
+          throw error;
         }
         // Read after the sync. The push may have landed before a crash: then only the move is left to make.
         const remote = await workspace.remoteBranchSha();

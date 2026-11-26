@@ -10,10 +10,12 @@ import { ACTION_STATES } from "@factory/api/chat";
 import pg from "pg";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { marker, type Ticket, type TicketComment } from "../src/adapters/intake.js";
+import { marker } from "../src/adapters/intake.js";
+import type { Ticket, TicketComment } from "../src/adapters/intake.js";
 import { load } from "../src/config.js";
 import type { EngineCtx, SandboxInfo, StepCtx, StepExecutor } from "../src/ctx.js";
-import { PgDb, SCHEMA, type RevertPending, type Run, type Step } from "../src/db.js";
+import { PgDb, SCHEMA } from "../src/db.js";
+import type { RevertPending, Run, Step } from "../src/db.js";
 import { Engine, RunActionError, routeRunActions, TERMINAL } from "../src/engine.js";
 import { issueBranch } from "../src/gitops.js";
 import { createPushBroker, revertKey } from "../src/push-broker.js";
@@ -31,8 +33,8 @@ if (!ADMIN_URL) {
 }
 const dbTest = ADMIN_URL ? test : test.skip;
 
-const opened: PgDb[] = [];
-const created: string[] = [];
+const opened: Array<PgDb> = [];
+const created: Array<string> = [];
 
 /** A fresh, migrated database for one test. */
 async function freshDb(): Promise<{ db: PgDb; url: string }> {
@@ -124,18 +126,18 @@ class DbTestWorld {
   automation = new Map<string, string>();
   /** Posted comments by idempotency key, as GitHubIntake finds them by marker. */
   comments = new Map<string, { ref: string; body: string }>();
-  commentCalls: string[] = [];
+  commentCalls: Array<string> = [];
   /** GitHub is slow to show a new comment: it is posted, but a read right after does not list it. */
   lagging = false;
-  notices: [string, string, string][] = [];
+  notices: Array<[string, string, string]> = [];
   /** The sandboxes OpenSandbox lists: a delete removes one, unless `silentDeletes` makes the delete fail quietly. */
-  sandboxes: SandboxInfo[] = [];
-  deletedSandboxes: string[] = [];
+  sandboxes: Array<SandboxInfo> = [];
+  deletedSandboxes: Array<string> = [];
   /** As OpenSandbox.delete when the service fails: it logs and returns, and the sandbox stays listed. */
   silentDeletes = false;
   /** Scripted step results per state, used in order; a function result may also hang or fail. */
   script = new Map<string, Array<Dict | ((step: Step) => Promise<Dict>)>>();
-  executed: string[] = [];
+  executed: Array<string> = [];
 
   open(t: Ticket, automation = "issue-assigned"): Ticket {
     this.tickets.set(t.ref, t);
@@ -167,8 +169,8 @@ class DbTestWorld {
         // What the implement handler does when it pushes: the run's head is the commit it made.
         if (out.ok === true && typeof out.head_sha === "string") await ctx.db.updateRun(step.run_id, { head_sha: out.head_sha });
         await ctx.db.updateStep(stepId, { status: "succeeded", outcome: out, finished_at: new Date() });
-      } catch (e) {
-        await ctx.db.updateStep(stepId, { status: "failed", error: (e as Error).message, finished_at: new Date() });
+      } catch (error) {
+        await ctx.db.updateStep(stepId, { status: "failed", error: (error as Error).message, finished_at: new Date() });
       }
     };
     return {
@@ -179,7 +181,7 @@ class DbTestWorld {
       intake: {
         // The issues that still match an automation trigger: open, labelled, assigned to the factory.
         poll: async () =>
-          [...w.tickets.values()].filter((t) => t.state === "open" && w.automation.has(t.ref)).map((t): [string, Ticket] => [w.automation.get(t.ref)!, structuredClone(t)]),
+          [...w.tickets.values()].flatMap((t): Array<[string, Ticket]> => (t.state === "open" && w.automation.has(t.ref) ? [[w.automation.get(t.ref)!, structuredClone(t)]] : [])),
         get: async (ref) => structuredClone(w.tickets.get(ref)!),
         comment: async (ref, key, body) => {
           w.commentCalls.push(key);
@@ -213,7 +215,7 @@ class DbTestWorld {
 
   /** Wait for the steps the engine started. */
   async deliver(eng: Engine): Promise<void> {
-    await Promise.all([...eng.inflight]);
+    await Promise.all(eng.inflight);
   }
 }
 
@@ -234,7 +236,7 @@ async function runUntil(eng: Engine, w: DbTestWorld, db: PgDb, ref: string, stat
   throw new Error(`run for ${ref} did not reach ${state}; it is in ${run?.state} (${JSON.stringify(await db.states(run!.id))})`);
 }
 
-async function stateNames(db: PgDb, runId: string): Promise<string[]> {
+async function stateNames(db: PgDb, runId: string): Promise<Array<string>> {
   return (await db.states(runId)).map((s) => s.state);
 }
 
@@ -300,7 +302,7 @@ describe("store", () => {
     const cols = await db.q<{ table_name: string; column_name: string }>(
       "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public' ORDER BY table_name, ordinal_position",
     );
-    const byTable: Record<string, string[]> = {};
+    const byTable: Record<string, Array<string>> = {};
     for (const c of cols) (byTable[c.table_name] ??= []).push(c.column_name);
     expect(Object.keys(byTable).sort()).toEqual(["access_requests", "chat_messages", "chat_session_bindings", "code_host_connections", "connection_drafts", "downtime", "effects", "heartbeat", "registrations", "run_states", "run_threads", "runs", "stake_attachments", "stake_schedules", "steps"]);
     expect(byTable.runs).toContain("automation");
@@ -504,7 +506,7 @@ describe("engine on Postgres", () => {
     const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
-    w.plan("triage", () => new Promise<Dict>(() => undefined)); // still working when the issue closes
+    w.plan("triage", () => new Promise<Dict>(() => {})); // still working when the issue closes
     // Ticks without waiting for steps: the triage step never finishes.
     const tick = async () => {
       eng.lastIntake = 0;
@@ -577,13 +579,13 @@ describe("engine on Postgres", () => {
     let release!: () => void;
     w.plan("triage", async (step) => {
       await db.updateStep(step.id, { sandbox_id: "sb-1" });
-      await new Promise<void>((r) => (release = r));
+      await new Promise<void>((r) => { release = r; });
       return { decision: "accept", summary: "late", deliverable: "D", verification: "V" };
     });
     await cycle(eng, w); // RECEIVED -> triage
     eng.lastIntake = 0;
     await eng.tick(); // starts the step
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => { setTimeout(r, 50); });
     const run = (await db.runForIssue(t.ref))!;
     expect((await db.currentStep(run))!.status).toBe("running");
     await db.q("UPDATE runs SET state_entered_at = now() - interval '16 minutes' WHERE id = $1", run.id);
@@ -592,7 +594,7 @@ describe("engine on Postgres", () => {
     expect((await db.states(run.id)).at(-1)!.reason).toBe("triage timed out after 15 minutes");
     expect(w.deletedSandboxes).toEqual(["sb-1"]);
     release();
-    await Promise.all([...eng.inflight]);
+    await Promise.all(eng.inflight);
     // The late result lands on its own step row only; the run stays ESCALATED.
     expect((await db.getRun(run.id))!.state).toBe("ESCALATED");
     expect(await db.openRuns(F)).toEqual([]);
@@ -603,7 +605,7 @@ describe("engine on Postgres", () => {
     const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
-    w.plan("triage", () => new Promise<Dict>(() => undefined)); // the old process dies mid-step
+    w.plan("triage", () => new Promise<Dict>(() => {})); // the old process dies mid-step
     await cycle(eng, w); // RECEIVED -> triage
     eng.lastIntake = 0;
     await eng.tick();
@@ -686,7 +688,7 @@ describe("engine on Postgres", () => {
     const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
-    w.plan("triage", () => new Promise<Dict>(() => undefined));
+    w.plan("triage", () => new Promise<Dict>(() => {}));
     await cycle(eng, w);
     eng.lastIntake = 0;
     await eng.tick();
@@ -953,11 +955,11 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
     expect(back).toMatchObject({ id: run.id, state: "plan" });
     expect((await db.states(run.id)).at(-1)).toMatchObject({ state: "plan", reason: "the operator asked for changes to the plan" });
-    const stored = (await db.getRun(run.id))!.ticket.comments as TicketComment[];
+    const stored = (await db.getRun(run.id))!.ticket.comments as Array<TicketComment>;
     expect(stored).toEqual([expect.objectContaining({ author: "operator", from_factory: false, body: "split the migration, and use [REDACTED] for the API" })]);
     expect(JSON.stringify(await db.getRun(run.id))).not.toContain("tok-secret");
     // The planner's ticket carries it as a person's words.
-    const seen = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, back)).comments as TicketComment[];
+    const seen = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, back)).comments as Array<TicketComment>;
     expect(seen.filter((c) => c.body.includes("split the migration"))).toHaveLength(1);
   });
 
@@ -974,7 +976,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     await eng.requestChangesRun(waiting.id, waiting.state_seq, "again please");
     await expect(eng.requestChangesRun(waiting.id, waiting.state_seq, "again please")).rejects.toMatchObject({ kind: "wrong_state" });
     await expect(eng.approveRun(waiting.id, waiting.state_seq)).rejects.toMatchObject({ kind: "wrong_state" });
-    expect(((await db.getRun(waiting.id))!.ticket.comments as TicketComment[]).filter((c) => c.body === "again please")).toHaveLength(1);
+    expect(((await db.getRun(waiting.id))!.ticket.comments as Array<TicketComment>).filter((c) => c.body === "again please")).toHaveLength(1);
     expect(await stateNamesOf(db, waiting.id)).toEqual(["RECEIVED", "AWAIT_PLAN_APPROVAL", "plan"]);
   });
 
@@ -1198,7 +1200,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
         const { run: resumed } = await eng.answerRun(run.id, "the /users one");
 
-        const comments = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, resumed)).comments as TicketComment[];
+        const comments = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, resumed)).comments as Array<TicketComment>;
         expect(comments.filter((c) => c.body.includes("the /users one"))).toEqual([expect.objectContaining({ from_factory: false, body: "the /users one" })]);
         expect(comments.find((c) => c.body.includes("Which endpoint?"))).toMatchObject({ from_factory: true });
         expect(comments.filter((c) => c.from_factory).map((c) => c.body)).not.toContain(expect.stringContaining("the /users one"));
@@ -1213,10 +1215,10 @@ describe("operator actions: answer, approve, request changes, retry", () => {
 
         const { run: fresh } = await eng.retryRun(old.id, "use the v2 client");
 
-        const comments = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, fresh)).comments as TicketComment[];
+        const comments = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, fresh)).comments as Array<TicketComment>;
         expect(comments.filter((c) => c.body.includes("use the v2 client"))).toEqual([expect.objectContaining({ from_factory: false, body: "use the v2 client" })]);
         // The note stays in the ticket of the next steps too.
-        const again = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, (await db.getRun(fresh.id))!)).comments as TicketComment[];
+        const again = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, (await db.getRun(fresh.id))!)).comments as Array<TicketComment>;
         expect(again.filter((c) => c.body.includes("use the v2 client"))).toHaveLength(1);
       });
     }
@@ -1285,7 +1287,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
   });
 
   describe("each action is refused when the run is in the wrong state", () => {
-    const actions: [string, readonly string[], (eng: Engine, id: string) => Promise<unknown>][] = [
+    const actions: Array<[string, ReadonlyArray<string>, (eng: Engine, id: string) => Promise<unknown>]> = [
       ["answer", ACTION_STATES.answer, (eng, id) => eng.answerRun(id, "an answer")],
       ["approve", ACTION_STATES.approve, (eng, id) => eng.approveRun(id, 1)],
       ["retry", ACTION_STATES.retry, (eng, id) => eng.retryRun(id, "a note")],
@@ -1344,7 +1346,7 @@ async function gateOf(run: Run): Promise<[string, number]> {
   return [run.id, run.state_seq];
 }
 
-async function stateNamesOf(db: PgDb, runId: string): Promise<string[]> {
+async function stateNamesOf(db: PgDb, runId: string): Promise<Array<string>> {
   return (await db.states(runId)).map((s) => s.state);
 }
 
@@ -1387,7 +1389,7 @@ describe("a gate decision names the plan it decides", () => {
     ctx.cfg.raw.plan_approval = { required_for_risk: ["high"] };
     return { w, ctx, eng: new Engine(ctx) };
   }
-  const operatorsWords = (run: Run) => (run.ticket.comments as TicketComment[]).filter((c) => c.author === "operator" && !c.from_factory);
+  const operatorsWords = (run: Run) => (run.ticket.comments as Array<TicketComment>).filter((c) => c.author === "operator" && !c.from_factory);
 
   dbTest("approve of plan 1 is refused once plan 2 is at the gate, and plan 2 still waits", async () => {
     const { db } = await freshDb();
@@ -1483,9 +1485,9 @@ describe("a gate decision names the plan it decides", () => {
     const waiting = (await db.getRun(run.id))!;
     w.say(t.ref, "a person also replied on GitHub");
     let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
+    const held = new Promise<void>((resolve) => { release = resolve; });
     let reading!: () => void;
-    const entered = new Promise<void>((resolve) => (reading = resolve));
+    const entered = new Promise<void>((resolve) => { reading = resolve; });
     const read = ctx.intake.get;
     let first = true;
     ctx.intake.get = async (ref) => {
@@ -1569,7 +1571,7 @@ describe("Stop and Continue lifecycle controls", () => {
     await eng.stopRun(waiting.id, waiting.state_seq);
 
     // Age state_entered_at far past any state timeout, close the issue, and add a human reply.
-    await db.q("UPDATE runs SET state_entered_at = $2 WHERE id = $1", created.id, new Date(Date.now() - 7 * 24 * 3600_000));
+    await db.q("UPDATE runs SET state_entered_at = $2 WHERE id = $1", created.id, new Date(Date.now() - 7 * 24 * 3_600_000));
     w.say(t.ref, "human answered while stopped");
     w.tickets.get(t.ref)!.state = "closed";
 
@@ -1643,7 +1645,7 @@ describe("Stop and Continue lifecycle controls", () => {
     ] as const) {
       const t = w.open(makeTicket());
       const r = (await db.createRun(`run-disallow-stop-${label}`, F, t, "v", "issue-assigned"))!;
-      await db.transition(r.id, state, "seeded", null, { pr: pr as Dict });
+      await db.transition(r.id, state, "seeded", null, { pr });
       await expect(eng.stopRun(r.id)).rejects.toMatchObject({ kind: "wrong_state" });
     }
 
@@ -1746,7 +1748,7 @@ describe("Cancel and Restart lifecycle controls", () => {
     ] as const) {
       const t = w.open(makeTicket());
       const r = (await db.createRun(`run-disallow-cancel-${label}`, F, t, "v", "issue-assigned"))!;
-      await db.transition(r.id, state, "seeded", null, { pr: pr as Dict });
+      await db.transition(r.id, state, "seeded", null, { pr });
       await expect(eng.cancelRun(r.id)).rejects.toMatchObject({ kind: "wrong_state" });
     }
 
@@ -1803,7 +1805,7 @@ describe("Cancel and Restart lifecycle controls", () => {
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     const created = (await db.createRun(`run-restart-term-${label.toLowerCase()}`, F, t, "v", "issue-assigned"))!;
-    await db.transition(created.id, state, "seeded", null, { pr: pr as Dict });
+    await db.transition(created.id, state, "seeded", null, { pr });
     const term = (await db.getRun(created.id))!;
     w.tickets.delete(t.ref);
 
@@ -1853,11 +1855,11 @@ describe("Cancel and Restart lifecycle controls", () => {
 
     expect(run.state).toBe("triage");
     expect((await db.getRun(r.id))!.state).toBe("CANCELLED");
-    expect((await db.listRuns()).filter((x) => x.issue_ref === t.ref).map((x) => [x.id, x.state]).sort()).toEqual(
+    expect((await db.listRuns()).filter((x) => x.issue_ref === t.ref).map((x) => [x.id, x.state]).sort((a, b) => (a.join() < b.join() ? -1 : a.join() > b.join() ? 1 : 0))).toEqual(
       [
         [r.id, "CANCELLED"],
         [run.id, "triage"],
-      ].sort(),
+      ].sort((a, b) => (a.join() < b.join() ? -1 : a.join() > b.join() ? 1 : 0)),
     );
   });
 
@@ -1871,7 +1873,7 @@ describe("Cancel and Restart lifecycle controls", () => {
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     const created = (await db.createRun(`run-restart-twice-${label.toLowerCase()}`, F, t, "v", "issue-assigned"))!;
-    await db.transition(created.id, state, "seeded", null, { pr: pr as Dict });
+    await db.transition(created.id, state, "seeded", null, { pr });
     const term = (await db.getRun(created.id))!;
 
     const { run: first } = await eng.restartRun(term.id, term.state_seq);

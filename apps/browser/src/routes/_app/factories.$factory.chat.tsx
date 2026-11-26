@@ -18,7 +18,7 @@ function FactoryChat() {
       <PageHeader factory={factory} title="Chat" />
       <div className="px-6 py-5">
         {error && <p className="text-sm text-muted-foreground">The threads could not be loaded.</p>}
-        {data?.threads.length === 0 && <p className="text-sm text-muted-foreground">No Run Threads yet. Create one from a run's page.</p>}
+        {data?.threads.length === 0 && <p className="text-sm text-muted-foreground">No Run Threads yet. Create one from a run&apos;s page.</p>}
         {data && data.threads.length > 0 && (
           <ul aria-label="Run Threads" className="divide-y rounded-md border">
             {data.threads.map((thread) => (

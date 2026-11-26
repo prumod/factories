@@ -13,13 +13,13 @@ import { Engine } from "../src/engine.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
 type Dict = Record<string, any>;
-type Write = [kind: string, ...rest: unknown[]];
+type Write = [kind: string, ...rest: Array<unknown>];
 
 /** A store whose every method throws unless the test gives it one (monkeypatch in the Python test). */
-function fakeDb(writes: Write[], over: Partial<Db> = {}): Db {
+function fakeDb(writes: Array<Write>, over: Partial<Db> = {}): Db {
   const base: Partial<Db> = {
     updateRun: async (rid, fields) => void writes.push(["run", rid, fields]),
-    q: async (sql: string, ...args: unknown[]) => {
+    q: async (sql: string, ...args: Array<unknown>) => {
       writes.push(["q", sql, args]);
       return [];
     },
@@ -40,8 +40,8 @@ function fakeDb(writes: Write[], over: Partial<Db> = {}): Db {
 }
 
 function makeEngine(over: Partial<Db> = {}) {
-  const writes: Write[] = [];
-  const started: string[] = [];
+  const writes: Array<Write> = [];
+  const started: Array<string> = [];
   const execute = async (_ctx: unknown, stepId: string) => void started.push(stepId);
   const ctx = { cfg: load(ENGINE_DEF), db: fakeDb(writes, over), execute } as unknown as EngineCtx;
   return { eng: new Engine(ctx), started, writes, ctx };
@@ -78,8 +78,8 @@ describe("starting steps", () => {
 
   test("invalidated verdict verifies the new head within the fix budget", async () => {
     const { eng } = makeEngine();
-    const moves: [string, Dict][] = [];
-    const escalations: string[] = [];
+    const moves: Array<[string, Dict]> = [];
+    const escalations: Array<string> = [];
     eng.move = async (_run, state, _reason, _attempt = null, f = {}) => void moves.push([state, f]);
     eng.escalate = async (_run, reason) => void escalations.push(reason);
     const limit = eng.ctx.cfg.limit("max_fix_attempts");
@@ -92,7 +92,7 @@ describe("starting steps", () => {
 
   test("deleted branch goes back to implement", async () => {
     const { eng } = makeEngine();
-    const fixes: string[] = [];
+    const fixes: Array<string> = [];
     eng.fixOrEscalate = async (_run, fb) => void fixes.push(fb.source);
     await eng.reverifyOrEscalate(runRow({ fix_attempts: 0 }), { invalidated: true, remote_sha: null, reason: "gone" });
     expect(fixes).toEqual(["open_pr"]);
@@ -100,11 +100,11 @@ describe("starting steps", () => {
 
   test("comments and notices are redacted", async () => {
     const { eng } = makeEngine({ effect: async () => null, recordEffect: async () => undefined });
-    const posted: string[] = [];
-    const sent: string[] = [];
+    const posted: Array<string> = [];
+    const sent: Array<string> = [];
     eng.ctx.redactor = { text: (s) => s.replaceAll("tok-secret", "[REDACTED]") };
     eng.ctx.intake = { comment: async (_ref: string, _key: string, body: string) => void posted.push(body) } as any;
-    eng.ctx.notifier = { notify: async (...a: string[]) => void sent.push(a.at(-1)!) };
+    eng.ctx.notifier = { notify: async (...a: Array<string>) => void sent.push(a.at(-1)!) };
     const run = { id: "r1", issue_ref: "acme/api#1", ticket: { url: "u" } } as unknown as Run;
     await eng.comment(run, "k", "question: tok-secret?");
     await eng.notify(run, eng.ctx.cfg.notifyEvents[0]!, "found tok-secret");
@@ -116,13 +116,13 @@ describe("starting steps", () => {
 // ---- beyond the Python tests: the engine's decisions with a fake store ----
 
 interface Calls {
-  moves: [state: string, reason: string, attempt: number | null, fields: Dict][];
-  escalations: string[];
-  finishes: [state: string, reason: string, explain: boolean][];
-  fixes: [feedback: Dict, reason: string][];
-  comments: [key: string, body: string][];
-  notices: [event: string, message: string, key: string][];
-  reverifies: Dict[];
+  moves: Array<[state: string, reason: string, attempt: number | null, fields: Dict]>;
+  escalations: Array<string>;
+  finishes: Array<[state: string, reason: string, explain: boolean]>;
+  fixes: Array<[feedback: Dict, reason: string]>;
+  comments: Array<[key: string, body: string]>;
+  notices: Array<[event: string, message: string, key: string]>;
+  reverifies: Array<Dict>;
 }
 
 /** An engine whose transitions and side effects are recorded instead of run. */
@@ -206,13 +206,13 @@ describe("on_success", () => {
   });
 
   test("VERIFY pass with an unaided attachment goes to GRADE", async () => {
-    const { eng, calls } = spyEngine({ attachmentsForRun: async () => [{ kind: "enforced" }, { kind: "unaided" }] as StakeAttachment[] });
+    const { eng, calls } = spyEngine({ attachmentsForRun: async () => [{ kind: "enforced" }, { kind: "unaided" }] as Array<StakeAttachment> });
     await eng.onSuccess(run("verify", { head_sha: "abcdef0123456789abcdef0123456789abcdef01" }), stepRow({ verdict: "pass", commit_sha: "abcdef0123456789abcdef0123456789abcdef01", route: "done" }));
     expect(calls.moves).toEqual([["GRADE", "verifier passed abcdef012345", null, {}]]);
   });
 
   test("VERIFY pass with only enforced attachments skips GRADE", async () => {
-    const { eng, calls } = spyEngine({ attachmentsForRun: async () => [{ kind: "enforced" }] as StakeAttachment[] });
+    const { eng, calls } = spyEngine({ attachmentsForRun: async () => [{ kind: "enforced" }] as Array<StakeAttachment> });
     await eng.onSuccess(run("verify", { head_sha: "abcdef0123456789abcdef0123456789abcdef01" }), stepRow({ verdict: "pass", commit_sha: "abcdef0123456789abcdef0123456789abcdef01", route: "done" }));
     expect(calls.moves).toEqual([["OPEN_PR", "verifier passed abcdef012345", null, {}]]);
   });
@@ -301,7 +301,7 @@ describe("advance", () => {
   test("time the factory was not running does not count toward the run's age in its state", async () => {
     const limit = 15 * 60;
     const entered = ago((10 * 60 + 14 * 3600) * 1000); // 10 minutes of work, then 14 hours suspended
-    const asked: Date[] = [];
+    const asked: Array<Date> = [];
     const { eng } = spyEngine({
       downtimeS: async (from: Date) => {
         asked.push(from);
@@ -355,12 +355,12 @@ describe("advance", () => {
 });
 
 describe("drive_step", () => {
-  function stepDb(step: Partial<Step>, steps: Partial<Step>[] = []) {
-    const updates: [string, Dict][] = [];
+  function stepDb(step: Partial<Step>, steps: Array<Partial<Step>> = []) {
+    const updates: Array<[string, Dict]> = [];
     const db: Partial<Db> = {
       currentStep: async () => ({ id: "s1", try: 1, role: "triage", model: "m", state_seq: 2, ...step }) as Step,
       createStep: async (_r, role, model, tryNo, provider) => ({ id: `s${tryNo}`, try: tryNo, role, model, provider, status: "pending" }) as Step,
-      stepsForRun: async () => steps as Step[],
+      stepsForRun: async () => steps as Array<Step>,
       updateStep: async (id, f) => void updates.push([id, f]),
     };
     return { db, updates };
@@ -402,14 +402,14 @@ describe("drive_step", () => {
 });
 
 describe("waiting", () => {
-  const ticket = (comments: Partial<Ticket["comments"][number]>[]): Ticket =>
+  const ticket = (comments: Array<Partial<Ticket["comments"][number]>>): Ticket =>
     ({ ref: "acme/api#1", state: "open", comments: comments.map((c, i) => ({ id: i, author: "a", body: "", from_factory: false, author_association: "OWNER", ...c })) }) as Ticket;
 
   /** The step that put the run in its wait: a succeeded step of the stage that asked, or that wrote the plan and chose its route. */
   const asked = { state: "triage", status: "succeeded", outcome: { decision: "needs_info" } } as unknown as Step;
   const planned = { state: "plan", status: "succeeded", outcome: { route: "implement" } } as unknown as Step;
 
-  function waitingEngine(t: Ticket, steps: Step[] = [asked]) {
+  function waitingEngine(t: Ticket, steps: Array<Step> = [asked]) {
     const s = spyEngine({ stepsForRun: async () => steps });
     s.eng.ctx.intake = { get: async () => t } as any;
     return s;
@@ -479,7 +479,7 @@ describe("side channels", () => {
       effect: async (k) => (effects.has(k) ? ({ key: k } as any) : null),
       recordEffect: async (k, _r, _kind, v) => void effects.set(k, v),
     });
-    const sent: string[] = [];
+    const sent: Array<string> = [];
     eng.ctx.redactor = { text: (s) => s };
     eng.ctx.notifier = { notify: async (event) => void sent.push(event) };
     const run = { id: "r1", issue_ref: "acme/api#1", ticket: { url: "u" } } as unknown as Run;
@@ -493,7 +493,7 @@ describe("side channels", () => {
   });
 
   test("a failed notice is not recorded and does not throw", async () => {
-    const effects: string[] = [];
+    const effects: Array<string> = [];
     const { eng } = makeEngine({ effect: async () => null, recordEffect: async (k) => void effects.push(k) });
     eng.ctx.redactor = { text: (s) => s };
     eng.ctx.notifier = {

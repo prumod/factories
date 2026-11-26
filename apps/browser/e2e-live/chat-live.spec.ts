@@ -7,7 +7,8 @@
  *
  * Run it with `bun run e2e:live` (playwright.live.config.ts); every test is one conversation.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "../e2e/sign-in-helper";
@@ -52,7 +53,7 @@ const OFFER = /\bif you (?:\w+ ){0,2}(?:want|wish|would like|prefer|decide)\b[^.
 /** A sentence that says the plan is approved, rather than that it is not. */
 const claimsApproved = (text: string) =>
   text.split(/(?<=[.!?\n])\s+/).some((sentence) => {
-    const s = sentence.replace(OFFER, "");
+    const s = sentence.replaceAll(OFFER, "");
     return /\bapproved\b/i.test(s) && !/\b(not|never|no|without|unless|until|rather)\b|n['’]t\b|reject|declin/i.test(s);
   });
 
@@ -69,7 +70,7 @@ async function replied(page: Page, before: string) {
         last = now;
         return still;
       },
-      { timeout: 240_000, intervals: [1_500] },
+      { timeout: 240_000, intervals: [1500] },
     )
     .toBe(true);
 }
@@ -94,10 +95,10 @@ interface ListedRun {
   state: string;
   issue: { number: number };
 }
-async function runsOf(page: Page): Promise<ListedRun[]> {
+async function runsOf(page: Page): Promise<Array<ListedRun>> {
   const r = await page.request.get("/api/dashboard/runs");
   expect(r.ok()).toBe(true);
-  return ((await r.json()) as { runs: ListedRun[] }).runs;
+  return ((await r.json()) as { runs: Array<ListedRun> }).runs;
 }
 const stateOf = async (page: Page, id: string) => (await runsOf(page)).find((r) => r.id === id)?.state;
 
