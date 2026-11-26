@@ -66,6 +66,7 @@ export default defineConfig({
     'typescript/no-unsafe-member-access': 'off',
     // Kept off: 97 returns of any-typed values in 42 files, mostly from untyped API and parsed-config helpers; each needs a declared return type or parser, a design change across the callers.
     'typescript/no-unsafe-return': 'off',
+    // Kept off: 331 type assertions in 80 files; each needs a type guard or parser at the boundary, a large change across the codebase, not a small edit.
     'typescript/no-unsafe-type-assertion': 'off',
     // Kept off: 129 helpers in 43 files would move out of their test or handler scope; a large refactor, not a small edit.
     'unicorn/consistent-function-scoping': 'off',
