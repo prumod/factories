@@ -177,7 +177,7 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
     getRun: async () => null,
     states: async () => [],
     stepsForRun: async () => [],
-    effectsForRun: async () => [],
+    eventsForRun: async () => [],
     recentSteps: async () => [],
     attachmentsForRun: async () => [],
     stakeSchedules: async () => [],

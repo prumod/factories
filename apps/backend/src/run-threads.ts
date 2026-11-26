@@ -62,7 +62,7 @@ function threadSummary(thread: RunThread, redact: (text: string) => string): Run
   };
 }
 
-export function runThreads(settings: Pick<RunViewSettings, "factories">, db: Pick<Db, "getRun" | "runThreads" | "runThread" | "runThreadOfRun" | "getOrCreateRunThread" | "states" | "stepsForRun" | "effectsForRun">): RunThreads {
+export function runThreads(settings: Pick<RunViewSettings, "factories">, db: Pick<Db, "getRun" | "runThreads" | "runThread" | "runThreadOfRun" | "getOrCreateRunThread" | "states" | "stepsForRun" | "eventsForRun">): RunThreads {
   const disclosure = disclosureOf(settings);
   const view = (thread: RunThread) => threadSummary(thread, disclosure(thread.run.factory).redact);
   return {
@@ -70,11 +70,11 @@ export function runThreads(settings: Pick<RunViewSettings, "factories">, db: Pic
     async read(factory, threadId) {
       const thread = await db.runThread(factory, threadId);
       if (!thread) return null;
-      const [states, steps, effects] = await Promise.all([db.states(thread.run.id), db.stepsForRun(thread.run.id), db.effectsForRun(thread.run.id)]);
+      const [states, steps, events] = await Promise.all([db.states(thread.run.id), db.stepsForRun(thread.run.id), db.eventsForRun(thread.run.id)]);
       const { redact } = disclosure(factory);
       const definition = settings.factories.find((f) => f.name === factory)?.definition;
       const gateOf = (stage: string) => (definition ? gateView(definition, stage) : null);
-      return { ...view(thread), milestones: runMilestones(thread.run, states, effects, redact), prompt: runPrompt(thread.run, states, steps, redact, gateOf) };
+      return { ...view(thread), milestones: runMilestones(thread.run, states, events, redact), prompt: runPrompt(thread.run, states, steps, redact, gateOf) };
     },
     async ofRun(factory, runId) {
       const run = await db.getRun(runId);

@@ -18,7 +18,8 @@ import type { PgDb, RevertPending, Run } from "../src/db.js";
 import { Engine } from "../src/engine.js";
 import { fnmatch } from "../src/guardrails.js";
 import { issueBranch, Workspace } from "../src/gitops.js";
-import { createPushBroker, revertKey } from "../src/push-broker.js";
+import { eventId } from "../src/event-id.js";
+import { createPushBroker } from "../src/push-broker.js";
 import { AUTHOR, makeRemote, remoteSha, sh, tmp } from "./fakes.js";
 import { nested, variant } from "./engine-definition.js";
 import { usePostgres } from "./step-harness.js";
@@ -225,7 +226,7 @@ describe("Revert respects the protected-path check", () => {
     expect(after.state_seq).toBe(s.run.state_seq);
     expect(after.head_sha).toBe(s.commit2);
     expect(after.revert_pending).toBeNull();
-    expect((await db.effectsForRun(s.run.id, "push")).filter((e) => e.key.includes(":revert:"))).toEqual([]);
+    expect((await db.eventsForRun(s.run.id, "pushed")).filter((e) => e.id !== eventId(s.run.id, "pushed", String(e.payload.sha)))).toEqual([]);
     expect(w.writes).toEqual([]);
   });
 
@@ -273,7 +274,7 @@ describe("Cancel stays off the branch", () => {
     expect(w.deletedSandboxes).toEqual(["sb-verify"]);
     expect((await db.getStep(active.id))!.status).toBe("interrupted");
     expect(remoteSha(s.remote, `refs/heads/${s.branch}`)).toBe(s.commit2);
-    expect(await db.effectsForRun(s.run.id, "push")).toEqual([]);
+    expect(await db.eventsForRun(s.run.id, "pushed")).toEqual([]);
     expect(w.writes).toEqual([]);
   });
 
@@ -362,7 +363,7 @@ describe("Revert is a lease on the run's head", () => {
 
     expect(remoteSha(s.remote, `refs/heads/${s.branch}`)).toBe(person);
     expect(await db.getRun(s.run.id)).toMatchObject({ state: "OPEN_PR", state_seq: s.run.state_seq, head_sha: s.commit2, revert_pending: null });
-    expect((await db.effectsForRun(s.run.id, "push")).filter((e) => e.key.includes(":revert:"))).toEqual([]);
+    expect((await db.eventsForRun(s.run.id, "pushed")).filter((e) => e.id !== eventId(s.run.id, "pushed", String(e.payload.sha)))).toEqual([]);
   });
 
   dbTest("a Revert of a run with no recorded head is refused before any claim", async () => {
@@ -397,7 +398,7 @@ describe("Revert is a lease on the run's head", () => {
 
     expect(remoteSha(s.remote, `refs/heads/${s.branch}`)).toBe(s.commit1);
     expect(await db.getRun(s.run.id)).toMatchObject({ state: "STOPPED", head_sha: s.commit1, revert_pending: null });
-    expect(await db.effect(revertKey(s.run.id, "before-push"))).toMatchObject({ kind: "push", value: { branch: s.branch, sha: s.commit1 } });
+    expect(await db.eventsForRun(s.run.id, "pushed")).toMatchObject([{ id: eventId(s.run.id, "pushed", "revert:before-push"), payload: { branch: s.branch, sha: s.commit1 } }]);
   });
 
   dbTest("recovery after a push that landed before the crash finishes the Revert with no second push", async () => {
@@ -418,7 +419,7 @@ describe("Revert is a lease on the run's head", () => {
 
     expect(remoteSha(s.remote, `refs/heads/${s.branch}`)).toBe(s.commit1);
     expect(await db.getRun(s.run.id)).toMatchObject({ state: "STOPPED", head_sha: s.commit1, revert_pending: null });
-    expect(await db.effect(revertKey(s.run.id, "landed"))).toMatchObject({ kind: "push", value: { branch: s.branch, sha: s.commit1 } });
+    expect(await db.eventsForRun(s.run.id, "pushed")).toMatchObject([{ id: eventId(s.run.id, "pushed", "revert:landed"), payload: { branch: s.branch, sha: s.commit1 } }]);
   });
 
   dbTest("recovery drops a Revert when the branch moved on: the claim is released, nothing is stopped or pushed, and the person's commit stays", async () => {
@@ -574,8 +575,8 @@ describe("Revert keeps the PR head binding", () => {
     const { run } = await eng.rewindRun(s.run.id, IMPLEMENT, s.run.state_seq, true);
 
     expect(run.head_sha).toBe(remoteSha(s.remote, `refs/heads/${s.branch}`));
-    const pushes = (await db.effectsForRun(s.run.id, "push")).filter((e) => e.key.startsWith(`${s.run.id}:revert:`));
-    expect(pushes.map((e) => e.value)).toEqual([{ branch: s.branch, sha: s.commit1 }]);
+    const pushes = (await db.eventsForRun(s.run.id, "pushed")).filter((e) => e.id !== eventId(s.run.id, "pushed", String(e.payload.sha)));
+    expect(pushes.map((e) => e.payload)).toEqual([{ branch: s.branch, sha: s.commit1 }]);
   });
 });
 

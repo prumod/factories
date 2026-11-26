@@ -50,7 +50,7 @@ async function phasesOf(dir: string, states: Array<string>, current = states.at(
       getRun: async () => run(current),
       states: async () => moves,
       stepsForRun: async () => [],
-      effectsForRun: async () => [],
+      eventsForRun: async () => [],
       attachmentsForRun: async () => [],
     },
   );
