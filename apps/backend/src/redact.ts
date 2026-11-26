@@ -127,3 +127,21 @@ export function redactJson(value: unknown, redact: (text: string) => string): un
   if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [redact(k), redactJson(v, redact)]));
   return value;
 }
+
+/**
+ * An intake ticket with every text it holds passed through `redact`, for storing it: its title, body, author and labels,
+ * and each comment's body and author. The other fields (refs, URLs, numbers, comment ids and timestamps) keep their
+ * values, so the ticket keeps its shape and its lookups.
+ */
+export function redactTicket<
+  T extends { title: string; body: string; author: string; labels: ReadonlyArray<string>; comments: ReadonlyArray<{ body: string; author: string }> },
+>(t: T, redact: (text: string) => string): T {
+  return {
+    ...t,
+    title: redact(t.title),
+    body: redact(t.body),
+    author: redact(t.author),
+    labels: t.labels.map((label) => redact(label)),
+    comments: t.comments.map((c) => ({ ...c, body: redact(c.body), author: redact(c.author) })),
+  };
+}

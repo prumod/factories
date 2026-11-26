@@ -34,6 +34,7 @@ import type { ValidateFunction } from "ajv/dist/2020.js";
 
 import { operatorComment, withOperatorComments } from "./adapters/intake.js";
 import type { Ticket } from "./adapters/intake.js";
+import { redactTicket } from "./redact.js";
 import { assignGrader, assignStage, chosenRoute, GRADE_STATE, gateOfWait, gateView, gateWaitStates, nextOf, RECORD_ROLE, selectRoute, stageOf, stateOfTarget } from "./blueprint.js";
 import type { Next } from "./blueprint.js";
 import type { BlueprintRoute, Config, FlatStage } from "./config.js";
@@ -45,7 +46,7 @@ import { dispatchPending, notificationEvent } from "./events.js";
 import type { EventBus, NewEvent } from "./events.js";
 import { createRunActions, routeRunActions, RunActionError } from "./engine-actions.js";
 import type { RunActionOutcome, RunActions } from "./engine-actions.js";
-import { fixAttemptsRemain, headBindingViolations } from "./guardrails.js";
+import { fixAttemptsRemain, headBindingViolations, reworkRemains } from "./guardrails.js";
 import { getLogger } from "./log.js";
 import { runPrompt } from "./run-views.js";
 import type { EventData, RunEvent } from "./templates.js";
@@ -393,9 +394,14 @@ export class Engine<C extends Ctx = Ctx> {
   private async startRun(t: Ticket, automation: string, after?: string | null): Promise<Run | null> {
     this.assertTicket(t);
     const runId = this.newRunId();
-    const run = await this.db.createRun(runId, this.ctx.cfg.name, t, this.ctx.cfg.version, automation, after);
+    const run = await this.db.createRun(runId, this.ctx.cfg.name, this.storedTicket(t), this.ctx.cfg.version, automation, after);
     if (run) log.info(`new run ${runId} for ${t.ref}`);
     return run;
+  }
+
+  /** The ticket as a run stores it: its title, body and comments redacted, like every other stored text. */
+  private storedTicket(t: Ticket): Ticket {
+    return redactTicket(t, (text) => this.ctx.redactor.text(text));
   }
 
   /** Throws when the ticket does not match ticket.schema.json, so no run can start from it. */
@@ -464,19 +470,19 @@ export class Engine<C extends Ctx = Ctx> {
 
   /**
    * The gate's Stage runs again with the person's reply, and its Worker picks the route the reply calls for. The reply is
-   * redacted before the run keeps it; the ticket, when given, carries the Code host's comments with it.
+   * redacted before the run keeps it; the ticket, when given, carries the Code host's comments with it, redacted too.
    */
   private async resumeGate(run: Run, gate: string, text: string, ticket?: Ticket): Promise<void> {
     const reply = this.ctx.redactor.text(text);
     const fields: RunFields = { feedback: { source: "gate", gate, reply } };
-    if (ticket) fields.ticket = withOperatorComments(ticket, run.ticket) as unknown as Dict;
+    if (ticket) fields.ticket = this.storedTicket(withOperatorComments(ticket, run.ticket)) as unknown as Dict;
     await this.move(run, gate, "the reply came in at the gate", null, fields);
   }
 
   /** NEEDS_INFO -> the stage that asked: the ticket now holds the answer (and the operator's earlier comments). */
   private async resumeTriage(run: Run, ticket: Ticket, reason: string): Promise<void> {
     // The ticket moves with the run: a run that changed since it was read keeps what it has (the operator's answer).
-    await this.move(run, await this.askingStage(run), reason, null, { ticket: withOperatorComments(ticket, run.ticket) as unknown as Dict });
+    await this.move(run, await this.askingStage(run), reason, null, { ticket: this.storedTicket(withOperatorComments(ticket, run.ticket)) as unknown as Dict });
   }
 
   /** The step that put the run in its wait: the latest one that succeeded. A run waits only after a step, and no step runs while it waits. */
@@ -576,9 +582,12 @@ export class Engine<C extends Ctx = Ctx> {
    * The only way a run changes state: one transaction that also writes run_states. It applies only
    * if the run is still as `run` was read; otherwise it throws RunChangedError and changes nothing.
    */
-  async move(run: Run, state: string, reason: string, attempt: number | null = null, fields: RunFields = {}, events: Array<NewEvent> = []): Promise<void> {
-    if (!(await this.db.transition(run.id, state, reason, attempt, fields, run.state_seq, events))) throw new RunChangedError(run);
-    await this.announce(run, state, reason);
+  /** `rework` names the Stage this move sends the work back to, when it counts as a send-back: its rework count rises with the move. */
+  async move(run: Run, state: string, reason: string, attempt: number | null = null, fields: RunFields = {}, events: Array<NewEvent> = [], rework: string | null = null): Promise<void> {
+    // The one write to run_states: its reason is redacted here, whatever text the caller built it from.
+    const stored = this.ctx.redactor.text(reason);
+    if (!(await this.db.transition(run.id, state, stored, attempt, fields, run.state_seq, events, rework))) throw new RunChangedError(run);
+    await this.announce(run, state, stored);
   }
 
   /** What a committed move leaves behind: its log line, and a Run Thread when the state needs a person. */
@@ -847,6 +856,7 @@ export class Engine<C extends Ctx = Ctx> {
       { source: "verifier", verdict: out },
       `verifier failed (tamper_check ${py(out.tamper_check)}): ${py(out.summary)}`,
       await this.reworkStage(judged, stage, out.route),
+      { rework: true },
     );
   }
 
@@ -874,7 +884,8 @@ export class Engine<C extends Ctx = Ctx> {
   /**
    * Take the run along a picked route. `reason` is the move's reason; `about` says what the stage found when the route ends
    * the run. A route into an implement stage after the run has a change is a fix attempt, capped at max_fix_attempts
-   * whichever stage sent the run back; a route to `done` goes through deliver.
+   * whichever stage sent the run back; a route to `done` goes through deliver. A route back to a Stage counts
+   * against that Stage's rework_limit, whether a Worker or an operator at a gate chose it.
    */
   private async go(run: Run, stage: FlatStage, picked: Picked, reason: string, over: { fields?: RunFields; feedback?: Dict; about?: string } = {}): Promise<void> {
     const { route, next } = picked;
@@ -891,12 +902,32 @@ export class Engine<C extends Ctx = Ctx> {
       return;
     }
     const kind = assignStage(this.ctx.cfg, target).kind;
+    const sendBack = this.isRouteBack(stage.id, next.id);
     if (kind === "implement" && run.head_sha && run.head_sha !== run.base_sha) {
       const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
-      await this.fixOrEscalate(run, feedback, `${stage.id} sent the change back to ${next.id}: ${about}`, next.id);
+      await this.fixOrEscalate(run, feedback, `${stage.id} sent the change back to ${next.id}: ${about}`, next.id, { rework: sendBack });
       return;
     }
-    await this.move(run, next.id, reason, kind === "implement" ? 1 : null, over.fields ?? {});
+    if (sendBack && !(await this.reworkRoom(run, next.id, `${stage.id} sent the work back to ${next.id}: ${about}`))) return;
+    await this.move(run, next.id, reason, kind === "implement" ? 1 : null, over.fields ?? {}, [], sendBack ? next.id : null);
+  }
+
+  /** A route back: its target stands at or before its source in the blueprint's order. Every loop contains one, so counting them bounds every loop. */
+  private isRouteBack(from: string, to: string): boolean {
+    const order = this.blueprint.order;
+    return order.indexOf(to) <= order.indexOf(from);
+  }
+
+  /**
+   * May `stage` take one more send-back? When its rework_limit is spent, escalates the run with `reason` and returns false.
+   * A Stage with no rework_limit is uncapped, so its count is not read.
+   */
+  private async reworkRoom(run: Run, stage: string, reason: string): Promise<boolean> {
+    const limit = this.stage(stage).reworkLimit;
+    if (limit === null) return true;
+    if (reworkRemains(await this.db.reworkCount(run.id, stage), limit)) return true;
+    await this.escalate(run, `${reason} (${stage} reached its rework limit of ${limit})`);
+    return false;
   }
 
   /**
@@ -1005,14 +1036,17 @@ export class Engine<C extends Ctx = Ctx> {
     if (verify === null) {
       await this.escalate(run, `${reason} (the blueprint has no verify stage to check the new commit)`);
     } else if (fixAttemptsRemain(run.fix_attempts, this.ctx.cfg.limit("max_fix_attempts"))) {
-      await this.move(run, verify, cut(reason, 500), null, { head_sha: remote, fix_attempts: run.fix_attempts + 1 });
+      await this.move(run, verify, cut(this.ctx.redactor.text(reason), 500), null, { head_sha: remote, fix_attempts: run.fix_attempts + 1 });
     } else {
       await this.escalate(run, `${reason} (after ${run.fix_attempts} fix attempts)`);
     }
   }
 
-  /** Send the change back to an implement stage for a fix attempt, or escalate when max_fix_attempts is spent. `to` defaults to the run's own implement stage. */
-  async fixOrEscalate(run: Run, feedback: Dict, reason: string, to?: string): Promise<void> {
+  /**
+   * Send the change back to an implement stage for a fix attempt, or escalate when max_fix_attempts is spent. `to` defaults to
+   * the run's own implement stage. With `rework`, the send-back also counts against that Stage's rework_limit, checked first.
+   */
+  async fixOrEscalate(run: Run, feedback: Dict, reason: string, to?: string, options: { rework?: boolean } = {}): Promise<void> {
     if (!fixAttemptsRemain(run.fix_attempts, this.ctx.cfg.limit("max_fix_attempts"))) {
       await this.escalate(run, `${reason} (after ${run.fix_attempts} fix attempts)`);
       return;
@@ -1022,8 +1056,10 @@ export class Engine<C extends Ctx = Ctx> {
       await this.escalate(run, `${reason} (the blueprint has no implement stage to fix it in)`);
       return;
     }
+    const rework = options.rework === true ? target : null;
+    if (rework !== null && !(await this.reworkRoom(run, rework, reason))) return;
     const n = run.fix_attempts + 1;
-    await this.move(run, target, cut(`fix attempt ${n}: ${reason}`, 500), n + 1, { fix_attempts: n, feedback });
+    await this.move(run, target, cut(this.ctx.redactor.text(`fix attempt ${n}: ${reason}`), 500), n + 1, { fix_attempts: n, feedback }, [], rework);
   }
 
   async escalate(run: Run, reason: string): Promise<void> {
@@ -1031,14 +1067,15 @@ export class Engine<C extends Ctx = Ctx> {
     await this.killCurrentSandbox(run);
     // Escalating from a fixed wait clears resume_state so Continue cannot re-enter a wait with no request record; gates keep their target.
     const resume_state = isFixedWait(run.state) ? null : run.state;
-    await this.move(run, "ESCALATED", cut(reason, 1000), null, { resume_state }, this.notice(run, "ESCALATED", reason));
+    // Redacted before the cut: a cut through a secret would otherwise store the start of it.
+    await this.move(run, "ESCALATED", cut(this.ctx.redactor.text(reason), 1000), null, { resume_state }, this.notice(run, "ESCALATED", reason));
   }
 
   /** End the run. With `explain`, post the reason on the issue; the issue stays open for the maintainer. */
   async finish(run: Run, state: string, reason: string, explain: boolean): Promise<void> {
     if (explain) await this.comment(run, `${run.id}:rejected`, this.ctx.cfg.emit("rejected", run, { reason }));
     await this.killCurrentSandbox(run);
-    await this.move(run, state, cut(reason, 1000));
+    await this.move(run, state, cut(this.ctx.redactor.text(reason), 1000));
   }
 
   async killCurrentSandbox(run: Run): Promise<void> {

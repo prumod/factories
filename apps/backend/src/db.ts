@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS runs (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   revert_pending JSONB,
-  wait_snapshot_id TEXT
+  wait_snapshot_id TEXT,
+  rework_counts JSONB NOT NULL DEFAULT '{}'::jsonb
 );
 CREATE TABLE IF NOT EXISTS run_states (
   id BIGSERIAL PRIMARY KEY,
@@ -132,6 +133,8 @@ ALTER TABLE run_states ADD COLUMN IF NOT EXISTS baseline_sha TEXT;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS revert_pending JSONB;
 -- The snapshot of the sandbox a wait paused (the run's wait record): restored when the wait's answer arrives, deleted when the resumed Stage finishes or the run ends.
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS wait_snapshot_id TEXT;
+-- How many send-backs each Stage has taken in the run, keyed by Stage id. A move that sends the run back raises its Stage's count in the same transaction.
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS rework_counts JSONB NOT NULL DEFAULT '{}'::jsonb;
 -- One row per (factory, stake): where the stake stands in its schedule. A stake whose file is gone keeps its row.
 CREATE TABLE IF NOT EXISTS stake_schedules (
   factory TEXT NOT NULL,
@@ -506,9 +509,20 @@ export interface Db {
   /**
    * Move a run to a new state. With `fromSeq` the move applies only if the run is still at that
    * state_seq (no other move came first); false when it is not, with nothing changed. `events` are recorded in the
-   * move's transaction, only when the move applies.
+   * move's transaction, only when the move applies. With `rework`, the move also adds one send-back to that Stage's count.
    */
-  transition(runId: string, state: string, reason?: string | null, attempt?: number | null, fields?: RunFields, fromSeq?: number, events?: Array<NewEvent>): Promise<boolean>;
+  transition(
+    runId: string,
+    state: string,
+    reason?: string | null,
+    attempt?: number | null,
+    fields?: RunFields,
+    fromSeq?: number,
+    events?: Array<NewEvent>,
+    rework?: string | null,
+  ): Promise<boolean>;
+  /** How many send-backs the run has sent to `stage`: the counts `transition` raises with `rework`. Zero when there are none. */
+  reworkCount(runId: string, stage: string): Promise<number>;
   /**
    * Claim a Revert: pin `pending` on the run when it is still at `fromSeq` and no claim is pending. The run's state
    * does not move. False, with nothing written, when either check fails. While a claim is pending, transition() refuses.
@@ -861,17 +875,23 @@ export class PgDb implements Db {
     fields: RunFields = {},
     fromSeq?: number,
     events: Array<NewEvent> = [],
+    rework: string | null = null,
   ): Promise<boolean> {
     return this.inTx(async (c) => {
-      const moved = await this.transitionOn(c, runId, state, reason, attempt, fields, fromSeq);
+      const moved = await this.transitionOn(c, runId, state, reason, attempt, fields, fromSeq, rework);
       if (moved) await this.insertEventsOn(c, runId, events);
       return moved;
     });
   }
 
+  async reworkCount(runId: string, stage: string): Promise<number> {
+    const row = await this.one<{ count: number }>("SELECT COALESCE((rework_counts ->> $2::text)::int, 0) AS count FROM runs WHERE id = $1", runId, stage);
+    return row?.count ?? 0;
+  }
+
   /**
    * The move on the caller's transaction. With `fromSeq` it applies only if the run is still at that state_seq;
-   * false, with nothing written, when it is not.
+   * false, with nothing written, when it is not. A move that applies with `rework` adds one to that Stage's count.
    */
   private async transitionOn(
     c: Queryable,
@@ -881,6 +901,7 @@ export class PgDb implements Db {
     attempt: number | null,
     fields: RunFields,
     fromSeq?: number,
+    rework: string | null = null,
   ): Promise<boolean> {
     const current = await this.exec<{ state_seq: number; head_sha: string | null; revert_pending: unknown }>(
       c,
@@ -890,7 +911,14 @@ export class PgDb implements Db {
     if (fromSeq !== undefined && current[0]?.state_seq !== fromSeq) return false;
     // A pending Revert fences every move: its push decides the next state (finishRevert).
     if (current[0]?.revert_pending) return false;
-    return this.moveOn(c, runId, state, reason, attempt, fields, current[0]?.head_sha ?? null);
+    const moved = await this.moveOn(c, runId, state, reason, attempt, fields, current[0]?.head_sha ?? null);
+    if (moved && rework !== null) {
+      await c.query(
+        "UPDATE runs SET rework_counts = jsonb_set(rework_counts, ARRAY[$2::text], to_jsonb(COALESCE((rework_counts ->> $2::text)::int, 0) + 1)) WHERE id = $1",
+        [runId, rework],
+      );
+    }
+    return moved;
   }
 
   /** The move itself, on a transaction that already holds the run's row lock. `headBefore` is the head the move leaves. */

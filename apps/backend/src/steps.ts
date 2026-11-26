@@ -20,7 +20,7 @@ import { runOcrReview } from "./ocr-review.js";
 import type { ShadowReviewResult } from "./ocr-review.js";
 import { SandboxError } from "./opensandbox.js";
 import { codepointCompare, isFile } from "./paths.js";
-import { redactJson } from "./redact.js";
+import { redactJson, redactTicket } from "./redact.js";
 import * as schedule from "./schedule.js";
 import {
   AgentSandbox,
@@ -78,9 +78,12 @@ export function doneCheckCommand(d: Dict): string | null {
   return v !== null && typeof v === "object" && typeof v.run === "string" ? v.run : null;
 }
 
-/** The ticket the agents read: the source's current ticket, with the operator's comments the run holds. */
+/**
+ * The ticket the agents read: the source's current ticket, with the operator's comments the run holds, redacted. The run
+ * stores this same value. The raw source ticket is not returned: no step reads it except to store it redacted.
+ */
 export async function ticket(ctx: StepCtx, run: Run): Promise<Dict> {
-  const t = withOperatorComments(await ctx.intake.get(run.issue_ref), run.ticket);
+  const t = redactTicket(withOperatorComments(await ctx.intake.get(run.issue_ref), run.ticket), (text) => ctx.redactor.text(text));
   await ctx.db.updateRun(run.id, { ticket: t });
   return t;
 }
