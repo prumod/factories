@@ -828,7 +828,7 @@ export class MemDb implements Partial<Db> {
   async pendingReverts(factory: string): Promise<Array<Run>> {
     return [...this.runs.values()].flatMap((r) => (r.factory === factory && r.revert_pending ? [structuredClone(r)] : []));
   }
-  /** As PgDb.transition: every move bumps state_seq, and any move but OPEN_PR drops the run's grades. A pending Revert refuses every move. */
+  /** As PgDb.transition: every move bumps state_seq, and any move but OPEN_PR or DONE drops the run's grades. A pending Revert refuses every move. */
   async transition(id: string, state: string, reason: string | null = null, attempt: number | null = null, fields: RunFields = {}, fromSeq?: number, events: Array<NewEvent> = []): Promise<boolean> {
     const r = this.runs.get(id)!;
     if (fromSeq !== undefined && r.state_seq !== fromSeq) return false;
@@ -839,7 +839,7 @@ export class MemDb implements Partial<Db> {
     const list = this.runStates.get(id) ?? [];
     list.push({ state, at, reason, attempt, baseline_sha });
     this.runStates.set(id, list);
-    if (state !== "OPEN_PR") {
+    if (state !== "OPEN_PR" && state !== "DONE") {
       for (const a of this.attachments.filter((x) => x.run_id === id)) Object.assign(a, { grade: null, violation_count: null, cited_lines: null, reason: null });
     }
     this.recordEvents(id, events);

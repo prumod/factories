@@ -186,6 +186,9 @@ export class Seed {
     const given = run.history ?? (run.state ? [{ state: run.state, at: run.enteredAt ?? new Date(), reason: "seeded" }] : null);
     if (!given) throw new Error("seed: give a run its state or its history");
     const history = withWaitCauses(given);
+    if (run.done && history.at(-1)?.state !== "DONE") {
+      history.push({ state: "DONE", at: history.at(-1)!.at });
+    }
     const id = `run-e2e-${run.number}-${Math.random().toString(16).slice(2, 8)}`;
     const ref = `${REPO}#${run.number}`;
     const ticket = {

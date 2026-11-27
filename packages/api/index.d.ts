@@ -154,7 +154,7 @@ export interface RunDetail extends RunSummary {
     name: string;
     url: string;
   } | null;
-  /** The REJECTED or ESCALATED state the run ended in; null for any other state. */
+  /** The terminal state (DONE, REJECTED, ESCALATED, or CANCELLED) the run ended in; null for any other state. */
   end: RunEnd | null;
   /** The state Continue will resume this run into (set when STOPPED or ESCALATED); null otherwise. */
   resumeState: string | null;
@@ -506,7 +506,7 @@ export interface TryTranscript {
 
 /** The terminal move that ended a run. */
 export interface RunEnd {
-  /** REJECTED, ESCALATED, or CANCELLED. */
+  /** DONE, REJECTED, ESCALATED, or CANCELLED. */
   state: string;
   /** ISO 8601. */
   at: string;

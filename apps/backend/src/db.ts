@@ -4,12 +4,14 @@ import { join } from "node:path";
 import pg from "pg";
 
 import type { ChatHistoryItem } from "@factory/api";
+import { TERMINAL_STATES } from "@factory/api/chat";
 
 import type { AgentProvider, SchedulerSettings } from "./config.js";
 import { isScheduleRef } from "./adapters/schedule.js";
 import { eventId } from "./event-id.js";
 import { effectAsEvent, EVENT_KINDS } from "./events.js";
 import type { EffectRow, EventKind, EventRow, NewEvent } from "./events.js";
+import { getLogger } from "./log.js";
 import { codepointCompare } from "./paths.js";
 import { attachmentKind } from "./schedule.js";
 import type { AttachmentKind, Grade, Phase, Schedule } from "./schedule.js";
@@ -223,6 +225,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS access_requests_login ON access_requests (lowe
 export const RUN_JSON: ReadonlyArray<string> = ["ticket", "plan", "verdict", "verdict_history", "feedback", "pr"];
 export const STEP_JSON: ReadonlyArray<string> = ["outcome", "models_used", "transcripts", "evidence"];
 const MIGRATE_LOCK = 4242;
+const log = getLogger("factory.db");
 /** installation_id is a BIGINT, which the driver would return as text. */
 const CONNECTION_COLUMNS = "id, kind, installation_id::float8 AS installation_id, account_name, created_at";
 
@@ -679,6 +682,11 @@ export class PgDb implements Db {
       await c.query(`SELECT pg_advisory_lock(${MIGRATE_LOCK})`);
       try {
         await c.query(SCHEMA);
+        const migrated = await c.query(
+          `UPDATE runs SET state = 'DONE', state_entered_at = updated_at
+           WHERE state = 'OPEN_PR' AND COALESCE(pr->>'done', 'false') = 'true'`,
+        );
+        if (migrated.rowCount) log.info(`migrated ${migrated.rowCount} finished OPEN_PR run(s) to DONE`);
         await this.copyEffectsToEvents(c);
       } finally {
         await c.query(`SELECT pg_advisory_unlock(${MIGRATE_LOCK})`);
@@ -785,10 +793,10 @@ export class PgDb implements Db {
 
   openRuns(factory: string): Promise<Array<Run>> {
     return this.q<Run>(
-      `SELECT * FROM runs WHERE factory = $1 AND state NOT IN ('REJECTED', 'ESCALATED', 'CANCELLED')
-                AND NOT (state = 'OPEN_PR' AND COALESCE(pr->>'done', 'false') = 'true')
+      `SELECT * FROM runs WHERE factory = $1 AND NOT (state = ANY($2))
                 ORDER BY arrival_at, created_at`,
       factory,
+      TERMINAL_STATES,
     );
   }
 
@@ -881,8 +889,8 @@ export class PgDb implements Db {
     await this.updateRunOn(c, runId, { state, state_entered_at: t, ...fields });
     await c.query("UPDATE runs SET state_seq = state_seq + 1 WHERE id = $1", [runId]);
     await c.query("INSERT INTO run_states (run_id, state, at, reason, attempt, baseline_sha) VALUES ($1, $2, $3, $4, $5, $6)", [runId, state, t, reason, attempt, baselineSha]);
-    // A grade holds for the commit that goes to the PR. Any other move drops it: a fix attempt is graded again, and an escalated or rejected run has none.
-    if (state !== "OPEN_PR") {
+    // A grade holds for the commit that goes to the PR and survives completion. Any other move drops it: a fix attempt is graded again, and an escalated or rejected run has none.
+    if (state !== "OPEN_PR" && state !== "DONE") {
       await c.query("UPDATE stake_attachments SET grade = NULL, violation_count = NULL, cited_lines = NULL, reason = NULL WHERE run_id = $1 AND grade IS NOT NULL", [runId]);
     }
     return true;
