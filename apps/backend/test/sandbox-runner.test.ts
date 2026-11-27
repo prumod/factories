@@ -49,6 +49,26 @@ describe("AgentSandbox's provider credentials", () => {
     expect(receivedEnv).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-injected" });
   });
 
+  test("a gateway replaces the subscription token, and the step runs without one", async () => {
+    const w = await world();
+    w.ctx.credentials = {
+      claudeOauthToken: () => undefined,
+      claudeGateway: () => ({ url: "http://gateway.test:8317", token: "gateway-key" }),
+      agyAuthFile: () => "/nonexistent/agy-token",
+    };
+    let receivedEnv: Record<string, string> | null = null;
+    w.sb.agent = (call) => {
+      receivedEnv = call.envs;
+      writeIn(call.root, "workspace/.factory/result.json", JSON.stringify(TRIAGE_OK));
+      return 0;
+    };
+
+    await doTriage(w.ctx, w.run, stepFor(w));
+
+    expect(receivedEnv).toMatchObject({ ANTHROPIC_BASE_URL: "http://gateway.test:8317", ANTHROPIC_AUTH_TOKEN: "gateway-key" });
+    expect(receivedEnv).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
+  });
+
   test("a context with no subscription token fails the step, even though the environment has one", async () => {
     const w = await world();
     w.ctx.credentials = { claudeOauthToken: () => undefined, agyAuthFile: () => "/nonexistent/agy-token" };

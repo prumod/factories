@@ -22,6 +22,20 @@ describe("tests/test_claude_runner.py", () => {
     expect(e).not.toHaveProperty("ANTHROPIC_API_KEY");
   });
 
+  test("with a gateway, env carries its url and key and no subscription token", () => {
+    const e = claude.env("value", { url: "http://172.17.0.1:8317", token: "gateway-key" });
+    expect(e.ANTHROPIC_BASE_URL).toBe("http://172.17.0.1:8317");
+    expect(e.ANTHROPIC_AUTH_TOKEN).toBe("gateway-key");
+    expect(e).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
+    expect(e).not.toHaveProperty("ANTHROPIC_API_KEY");
+  });
+
+  test("without a gateway, env has no gateway variables", () => {
+    const e = claude.env("value");
+    expect(e).not.toHaveProperty("ANTHROPIC_BASE_URL");
+    expect(e).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
+  });
+
   test("prompt is the step's rendered prompt, then the step contract", () => {
     const p = claude.prompt("# Foreman\nScope the issue.\n\n## Automation\nA label was added.", "triage");
     expect(p.startsWith("# Foreman\nScope the issue.\n\n## Automation\nA label was added.\n\n---")).toBe(true);

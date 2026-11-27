@@ -84,6 +84,10 @@ services:
       opensandbox: {condition: service_healthy}
     environment:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?set CLAUDE_CODE_OAUTH_TOKEN in deploy/.env}
+      # Optional Claude gateway for agent sandboxes (an Anthropic-compatible proxy). Both set: Claude Code in a
+      # sandbox uses them instead of CLAUDE_CODE_OAUTH_TOKEN. The sandbox's egress policy must allow the gateway's host.
+      FACTORY_CLAUDE_GATEWAY_URL: ${FACTORY_CLAUDE_GATEWAY_URL:-}
+      FACTORY_CLAUDE_GATEWAY_TOKEN: ${FACTORY_CLAUDE_GATEWAY_TOKEN:-}
       # Named volume with the agent tools bundle; every agent sandbox mounts it read-only.
       FACTORY_TOOLS_VOLUME: ${FACTORY_TOOLS_VOLUME:-factory-agent-tools}
       # Unset in production. Elsewhere (e.g. staging), automation labels gain "@<environment>".
