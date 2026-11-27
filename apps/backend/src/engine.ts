@@ -936,7 +936,7 @@ export class Engine<C extends Ctx = Ctx> {
       await this.fixOrEscalate(run, feedback, `${stage.id} sent the change back to ${next.id}: ${about}`, next.id, { rework: sendBack });
       return;
     }
-    if (sendBack && !(await this.reworkRoom(run, next.id, `${stage.id} sent the work back to ${next.id}: ${about}`))) return;
+    if (sendBack && !(await this.takeSendBackOrEscalate(run, next.id, `${stage.id} sent the work back to ${next.id}: ${about}`))) return;
     await this.move(run, next.id, reason, kind === "implement" ? 1 : null, over.fields ?? {}, [], sendBack ? next.id : null);
   }
 
@@ -947,10 +947,10 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /**
-   * May `stage` take one more send-back? When its rework_limit is spent, escalates the run with `reason` and returns false.
+   * Allows one more send-back to `stage` and returns true. When its rework_limit is spent, escalates the run with `reason` and returns false.
    * A Stage with no rework_limit is uncapped, so its count is not read.
    */
-  private async reworkRoom(run: Run, stage: string, reason: string): Promise<boolean> {
+  private async takeSendBackOrEscalate(run: Run, stage: string, reason: string): Promise<boolean> {
     const limit = this.stage(stage).reworkLimit;
     if (limit === null) return true;
     if (reworkRemains(await this.db.reworkCount(run.id, stage), limit)) return true;
@@ -1085,7 +1085,7 @@ export class Engine<C extends Ctx = Ctx> {
       return;
     }
     const rework = options.rework === true ? target : null;
-    if (rework !== null && !(await this.reworkRoom(run, rework, reason))) return;
+    if (rework !== null && !(await this.takeSendBackOrEscalate(run, rework, reason))) return;
     const n = run.fix_attempts + 1;
     await this.move(run, target, cut(this.ctx.redactor.text(`fix attempt ${n}: ${reason}`), 500), n + 1, { fix_attempts: n, feedback }, [], rework);
   }
@@ -1181,7 +1181,7 @@ export class Engine<C extends Ctx = Ctx> {
       await this.enterGate(run, targetId, reason, { wait_snapshot_id: null });
       return;
     }
-    if (!(await this.reworkRoom(run, targetId, reason))) return;
+    if (!(await this.takeSendBackOrEscalate(run, targetId, reason))) return;
     const request = this.ctx.redactor.text(requestText(asking.outcome));
     const redactedNote = this.ctx.redactor.text(note);
     await this.move(
