@@ -1004,7 +1004,7 @@ export class Engine<C extends Ctx = Ctx> {
    * with passing verification evidence bound to its head commit; anything else escalates. Then Grading runs when the run
    * holds unaided attachments, and OPEN_PR opens the PR. No route skips either.
    */
-  private async deliver(run: Run, reason: string): Promise<void> {
+  private async deliver(run: Run, reason: string, fields: RunFields = {}): Promise<void> {
     const head = run.head_sha;
     if (head === null || head === run.base_sha) {
       await this.escalate(run, "the run reached done with no change to deliver");
@@ -1017,7 +1017,7 @@ export class Engine<C extends Ctx = Ctx> {
       return;
     }
     const recall = (await this.db.attachmentsForRun(run.id)).some((a) => a.kind === "unaided");
-    await this.move(run, recall ? GRADE_STATE : "OPEN_PR", reason);
+    await this.move(run, recall ? GRADE_STATE : "OPEN_PR", reason, null, fields);
   }
 
   /** The implement stage a change goes back to: the one the Worker's route names when it names one, else the run's own. */
@@ -1133,7 +1133,7 @@ export class Engine<C extends Ctx = Ctx> {
   /**
    * An Owner or Member approved a mid-Stage Approval request (AWAIT_APPROVAL): follow the blueprint's per-kind `approve`
    * route (defaulting to the asking Stage), restore the sandbox from the wait's snapshot for a work Stage so the Worker
-   * continues its session (`claude --continue`), or discard the snapshot when routing to a gate or terminal outcome.
+   * continues its session (`claude --continue`), or clear the snapshot in the move that ends the wait when routing to a gate or a terminal outcome.
    */
   async approveApproval(run: Run, reason: string): Promise<void> {
     const asking = askingStep(await this.db.stepsForRun(run.id), run.state);
@@ -1143,14 +1143,7 @@ export class Engine<C extends Ctx = Ctx> {
     if (next?.kind === "terminal") {
       if (next.outcome === "rejected") await this.finish(run, "REJECTED", reason, true);
       else if (next.outcome === "escalated") await this.escalate(run, reason);
-      else {
-        const snap = run.wait_snapshot_id;
-        if (snap) {
-          await this.db.updateRun(run.id, { wait_snapshot_id: null });
-          await this.discardSnapshot(snap);
-        }
-        await this.deliver({ ...run, wait_snapshot_id: null }, reason);
-      }
+      else await this.deliver(run, reason, { wait_snapshot_id: null });
       return;
     }
     const targetId = next ? next.id : asking.state;
@@ -1179,14 +1172,7 @@ export class Engine<C extends Ctx = Ctx> {
     if (next?.kind === "terminal") {
       if (next.outcome === "rejected") await this.finish(run, "REJECTED", reason, true);
       else if (next.outcome === "escalated") await this.escalate(run, reason);
-      else {
-        const snap = run.wait_snapshot_id;
-        if (snap) {
-          await this.db.updateRun(run.id, { wait_snapshot_id: null });
-          await this.discardSnapshot(snap);
-        }
-        await this.deliver({ ...run, wait_snapshot_id: null }, reason);
-      }
+      else await this.deliver(run, reason, { wait_snapshot_id: null });
       return;
     }
     const targetId = next ? next.id : asking.state;

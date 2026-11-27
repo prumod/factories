@@ -7,17 +7,23 @@
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
+import { NullNotifier } from "../src/adapters/notify.js";
 import { assignmentFor } from "../src/blueprint.js";
 import { load } from "../src/config.js";
-import type { StepCtx } from "../src/ctx.js";
-import { RunActionError } from "../src/engine-actions.js";
+import type { EngineCtx, StepCtx } from "../src/ctx.js";
+import type { PgDb } from "../src/db.js";
+import { Engine, RunChangedError } from "../src/engine.js";
+import { RunActionError, routeRunActions } from "../src/engine-actions.js";
+import { createPushBroker } from "../src/push-broker.js";
+import { Redactor } from "../src/redact.js";
 import { runPrompt } from "../src/run-views.js";
 import { sandboxStart } from "../src/sandbox-runner.js";
 import { doImplement, sandboxEntry, stageContext } from "../src/steps.js";
+import { LocalSandboxes, makeRemote, tmp } from "./fakes.js";
 import { variant } from "./engine-definition.js";
-import { validate } from "./helpers.js";
+import { REDACTION, validate } from "./helpers.js";
 import { moveRun, OAUTH, stepFor, usePostgres, world } from "./step-harness.js";
-import { atStateSeq, enterWait, startWaits } from "./waits-harness.js";
+import { atStateSeq, enterWait, FACTORY, makeTicket, startWaits, Waits } from "./waits-harness.js";
 
 const { dbTest, freshDb } = usePostgres("approval-waits.test.ts");
 
@@ -241,4 +247,76 @@ describe("the step an approved request resumes", () => {
     expect(JSON.stringify(w.sb.restoreOpts)).not.toContain(OAUTH);
     expect(w.sb.deleted).toContain(sid);
   });
+});
+
+/** The head commit of the run in the approval-waits scenarios: its passing verdict names it. */
+const DELIVERED_SHA = "0123456789abcdef0123456789abcdef01234567";
+
+/**
+ * A run in `implement` waiting in a content approval request whose `route` (approve or decline) leads to `done`, with a passing
+ * verdict on its head commit: the terminal route that delivers the change. waits-harness fixes its approvals to `implement`, so
+ * this builds the same run on a definition whose route is `done`.
+ */
+async function waitingForDone(db: PgDb, route: "approve" | "decline"): Promise<{ w: Waits; snapshot: string }> {
+  const cfg = load(variant((factory) => {
+    factory.blueprint.approvals = { content: { [route]: "done" } };
+  }));
+  const { remote } = makeRemote();
+  const dataDir = tmp("factory-data-");
+  const sb = new LocalSandboxes(() => undefined);
+  const ctx = {
+    cfg,
+    db,
+    execute: async () => undefined,
+    redactor: new Redactor(REDACTION),
+    intake: { poll: async () => [], get: async () => makeTicket(), comment: async () => "" },
+    notifier: new NullNotifier(),
+    sandboxes: sb,
+    gitRemote: () => remote,
+    dataDir,
+    pushBroker: createPushBroker({ db, cfg, gitRemote: () => remote, dataDir }),
+  } as unknown as EngineCtx;
+  const engine = new Engine(ctx);
+  const run = await db.createRun("run-1", FACTORY, makeTicket(), "v", "issue-assigned");
+  if (!run) throw new Error("the run was not created");
+  await db.transition(run.id, "implement", "entered for the test");
+  const w = new Waits(cfg, db, sb, engine, routeRunActions([engine]), run.id);
+  await enterWait(w, "AWAIT_APPROVAL", APPROVAL_CONTENT);
+  await db.updateRun(run.id, {
+    head_sha: DELIVERED_SHA,
+    verdict: { verdict: "pass", commit_sha: DELIVERED_SHA, tamper_check: "clean", summary: "ok", checks: [] },
+  });
+  expect(sb.snapshots).toHaveLength(1);
+  return { w, snapshot: sb.snapshots[0]!.snapshot };
+}
+
+describe("approve or decline routed to done (the terminal route that delivers the change)", () => {
+  for (const route of ["approve", "decline"] as const) {
+    dbTest(`${route} to done clears the wait snapshot and deletes it once, in the move that delivers the change`, async () => {
+      const { db } = await freshDb();
+      const { w, snapshot } = await waitingForDone(db, route);
+
+      if (route === "approve") await w.actions.approveRun(w.runId, (await w.run()).state_seq);
+      else await w.actions.declineRun(w.runId, (await w.run()).state_seq, "Looks finished");
+
+      expect(await w.run()).toMatchObject({ state: "OPEN_PR", wait_snapshot_id: null });
+      expect(w.sb.snapshotsDeleted).toEqual([snapshot]);
+    });
+
+    dbTest(`${route} to done that loses the run to a newer transition keeps the wait snapshot and does not delete it`, async () => {
+      const { db } = await freshDb();
+      const { w, snapshot } = await waitingForDone(db, route);
+      const stale = await w.run();
+      // A newer transition moves the run on after the operator read it: the route's move is refused.
+      await w.atSeq(stale.state_seq + 1);
+
+      const attempt = route === "approve"
+        ? w.engine.approveApproval(stale, "the operator approved")
+        : w.engine.declineApproval(stale, "Looks finished", "the operator declined");
+      await expect(attempt).rejects.toBeInstanceOf(RunChangedError);
+
+      expect(await w.run()).toMatchObject({ state: "AWAIT_APPROVAL", wait_snapshot_id: snapshot });
+      expect(w.sb.snapshotsDeleted).toEqual([]);
+    });
+  }
 });

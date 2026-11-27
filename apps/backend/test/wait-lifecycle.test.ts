@@ -13,13 +13,11 @@ import { afterEach, describe, expect, vi } from "vitest";
 import { DOWNTIME_GAP_S } from "../src/engine.js";
 import type { PgDb } from "../src/db.js";
 import { usePostgres } from "./step-harness.js";
-import { DAY_MS, enterWait, makeTicket, startWaits } from "./waits-harness.js";
+import { DAY_MS, enterWait, makeTicket, startWaits, tickedHourly } from "./waits-harness.js";
 import type { Waits } from "./waits-harness.js";
 
 const { dbTest, freshDb } = usePostgres("wait-lifecycle.test.ts");
 
-const HOUR_MS = 60 * 60 * 1000;
-const RUNNING_GAP_S = 30 * DAY_MS / 1000;
 const ENTERED = Date.parse("2026-11-01T09:00:00Z");
 
 const QUESTION = { skill: "question", prompt: "Which API version should the change target?", choices: ["v1", "v2"] };
@@ -34,11 +32,6 @@ async function waitingAt(db: PgDb, stage: string, state: "AWAIT_ANSWER" | "AWAIT
   const held = w.sb.snapshots;
   expect(held).toHaveLength(1);
   return { w, snapshot: held[0]!.snapshot };
-}
-
-/** Heartbeats of a running factory, one an hour from `from` (exclusive) to `to`. */
-async function tickedHourly(db: PgDb, from: number, to: number): Promise<void> {
-  for (let at = from + HOUR_MS; at <= to; at += HOUR_MS) await db.heartbeat(new Date(at), RUNNING_GAP_S);
 }
 
 describe("Stop and Continue on a waiting run (features/waits, ADR 0002)", () => {
