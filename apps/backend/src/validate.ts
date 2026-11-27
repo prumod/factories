@@ -171,10 +171,11 @@ export class Checker {
     const dir = join(CORE, "schemas");
     const files = globStar(dir, listDir(dir), (n) => n.endsWith(".json"));
     if (files.length === 0) this.errors.push("schemas/: no schemas found");
+    // One Ajv for all files: each new one rebuilds the JSON Schema meta-schema, and that cost was most of a check.
+    const ajv = newAjv();
     for (const path of files) {
       this.checked += 1;
       try {
-        const ajv = newAjv();
         const schema = JSON.parse(readFileSync(path, "utf8")) as Dict;
         if (!ajv.validateSchema(schema)) throw new Error(ajv.errorsText(ajv.errors));
         this.out(`ok schemas/${basename(path)} (JSON Schema 2020-12)`);
