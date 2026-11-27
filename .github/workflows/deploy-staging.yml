@@ -1,7 +1,7 @@
 name: deploy-staging
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       ref:
@@ -11,6 +11,9 @@ on:
 
 jobs:
   build-image:
+    # A draft pull request is not deployed: there is one staging stack, and a stack of draft pull requests
+    # would each replace the last deploy. Marking a draft ready deploys it.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     concurrency:
       group: build-staging-image-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true
