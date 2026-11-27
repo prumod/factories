@@ -12,6 +12,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 
+import { reworkLimitOf, stageNodes } from "./blueprint.js";
 import type { Run } from "./db.js";
 import { codepointCompare, defaultDefinitionsDir, findCoreDir, globStar, isDir, isFile, repoRoot } from "./paths.js";
 import { render } from "./template.js";
@@ -155,6 +156,8 @@ export interface FlatStage {
   prompt?: string;
   skills: Array<string>;
   goalRounds: boolean;
+  /** The Stage's own rework limit (factory.schema.json, stage); null when it sets none. */
+  reworkLimit: number | null;
   routes: Array<BlueprintRoute>;
 }
 
@@ -663,38 +666,32 @@ function flattenBlueprint(rawBlueprint: Dict | undefined): Blueprint | null {
   const stages = new Map<string, FlatStage>();
   const order: Array<string> = [];
 
-  function walkStages(list: Array<Dict>, parentId: string | null): void {
-    for (const s of list) {
-      const id = parentId ? `${parentId}.${s.id}` : String(s.id);
-      if (Array.isArray(s.stages) && s.stages.length > 0) {
-        walkStages(s.stages, id);
-      } else {
-        const flat: FlatStage = {
-          id,
-          leafId: String(s.id),
-          label: String(s.label ?? s.id),
-          parent: parentId,
-          kind: s.kind === "gate" ? "gate" : "work",
-          worker: s.worker,
-          runner: s.runner,
-          prompt: s.prompt,
-          skills: Array.isArray(s.skills) ? s.skills.map(String) : [],
-          goalRounds: s.goal_rounds === true,
-          routes: Array.isArray(s.routes)
-            ? s.routes.map((r: Dict) => ({
-                to: String(r.to),
-                when: String(r.when),
-                ...(r.label ? { label: String(r.label) } : {}),
-              }))
-            : [],
-        };
-        stages.set(id, flat);
-        order.push(id);
-      }
-    }
+  for (const { id, leafId, parent, group, raw: s } of stageNodes(rawBlueprint.stages)) {
+    if (group) continue;
+    const flat: FlatStage = {
+      id,
+      leafId,
+      label: String(s.label ?? s.id),
+      parent,
+      kind: s.kind === "gate" ? "gate" : "work",
+      worker: s.worker,
+      runner: s.runner,
+      prompt: s.prompt,
+      skills: Array.isArray(s.skills) ? s.skills.map(String) : [],
+      goalRounds: s.goal_rounds === true,
+      reworkLimit: reworkLimitOf(id, s),
+      routes: Array.isArray(s.routes)
+        ? s.routes.map((r: Dict) => ({
+            to: String(r.to),
+            when: String(r.when),
+            ...(r.label ? { label: String(r.label) } : {}),
+          }))
+        : [],
+    };
+    stages.set(id, flat);
+    order.push(id);
   }
 
-  walkStages(rawBlueprint.stages, null);
   const entry = rawBlueprint.entry ? String(rawBlueprint.entry) : (order[0] ?? "");
   return { entry, stages, order };
 }

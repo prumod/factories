@@ -10,6 +10,76 @@ import type { AgentProvider, Blueprint, BlueprintRoute, Config, FlatStage, Stage
 /** The outcomes a route may end a run with, besides a stage (validated on load: validate.ts). */
 export const TERMINAL_OUTCOMES: ReadonlyArray<string> = ["done", "escalated", "rejected"];
 
+export function isTerminalOutcome(id: string): boolean {
+  return TERMINAL_OUTCOMES.includes(id);
+}
+
+/** A stage as the definition declares it, before it is flattened. */
+export type RawStage = Record<string, any>;
+
+/**
+ * One stage of a blueprint: a group (it holds child stages) or a leaf (a stage a run can be in). A leaf's `id` is its dot path,
+ * so it is the one the routes name.
+ */
+export interface StageNode {
+  id: string;
+  /** The stage's own ID, as the definition writes it. */
+  leafId: string;
+  /** The parent group's ID; null at the top level. */
+  parent: string | null;
+  group: boolean;
+  /** The declaration this node came from, unchanged. */
+  raw: RawStage;
+}
+
+/**
+ * Every stage of a blueprint in declaration order, each group before its children (depth first). A repeated ID is listed each
+ * time it is declared, so the validator can report it.
+ */
+export function stageNodes(rawStages: ReadonlyArray<RawStage>, parent: string | null = null): Array<StageNode> {
+  return rawStages.flatMap((raw) => {
+    const id = parent === null ? String(raw.id) : `${parent}.${raw.id}`;
+    const group = Array.isArray(raw.stages) && raw.stages.length > 0;
+    const node: StageNode = { id, leafId: String(raw.id), parent, group, raw };
+    return group ? [node, ...stageNodes(raw.stages, id)] : [node];
+  });
+}
+
+/** The bounds of a Stage's `rework_limit`; factory.schema.json (stage) holds the same values. */
+const REWORK_LIMIT_MIN = 1;
+const REWORK_LIMIT_MAX = 10;
+
+/** The error for a Stage whose `rework_limit` is not a whole number in its bounds; null when it sets none or a valid one. */
+export function reworkLimitProblem(id: string, raw: RawStage): string | null {
+  const value = raw.rework_limit;
+  if (value === undefined || (Number.isInteger(value) && value >= REWORK_LIMIT_MIN && value <= REWORK_LIMIT_MAX)) return null;
+  return `blueprint stage '${id}': rework_limit must be an integer from ${REWORK_LIMIT_MIN} to ${REWORK_LIMIT_MAX}, got ${JSON.stringify(value)}`;
+}
+
+/** The Stage's rework limit, or null when it sets none. A value the schema refuses throws, so a bad limit never loads as none. */
+export function reworkLimitOf(id: string, raw: RawStage): number | null {
+  const problem = reworkLimitProblem(id, raw);
+  if (problem !== null) throw new Error(problem);
+  return raw.rework_limit ?? null;
+}
+
+/** The approval request kinds a stage may make (GLOSSARY.md, Approval request). */
+export const APPROVAL_KINDS: ReadonlyArray<string> = ["content", "tool use", "stage move"];
+
+/** Where an approved request of each kind leads: the blueprint's `approvals` map. A kind it does not name leads nowhere. */
+export type ApprovalRoutes = Partial<Record<string, { approve?: string }>>;
+
+/**
+ * Where an approved request of `kind` leads, or null when the map names no route for that kind. A kind the blueprint does not
+ * know, or a target that is no declared stage or terminal outcome, throws.
+ */
+export function approvedRoute(bp: Blueprint, approvals: ApprovalRoutes, kind: string): Next | null {
+  if (!APPROVAL_KINDS.includes(kind)) throw new Error(`approval kind ${kind} is not one of ${APPROVAL_KINDS.join(", ")}`);
+  const target = approvals[kind]?.approve;
+  if (target === undefined) return null;
+  return nextOf(bp, { to: target, when: `an approved ${kind} request` });
+}
+
 /** The wait a run is in while it waits at the gate Stage `id` for a person's route choice or reply. */
 export function gateWaitOf(id: string): string {
   return `${GATE_WAIT_PREFIX}${id}`;
@@ -82,7 +152,7 @@ export function selectRoute(stage: FlatStage, chosen: unknown): BlueprintRoute {
 
 /** Where a declared route leads. A target that is neither a leaf stage nor a terminal outcome throws. */
 export function nextOf(bp: Blueprint, route: BlueprintRoute): Next {
-  if (TERMINAL_OUTCOMES.includes(route.to)) return { kind: "terminal", outcome: route.to };
+  if (isTerminalOutcome(route.to)) return { kind: "terminal", outcome: route.to };
   if (bp.stages.has(route.to)) return { kind: "stage", id: route.to };
   throw new Error(`route to ${route.to} leads to no leaf stage or terminal outcome`);
 }

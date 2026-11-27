@@ -48,6 +48,16 @@ function implementOk(call: AgentCall): Dict {
   return { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "", route: "verify" };
 }
 
+/** An implement Worker that changes the file on every round, so each round commits something new. */
+function implementEachRound(o: Outside): void {
+  let round = 0;
+  o.results.implement = (call) => {
+    round++;
+    writeFileSync(join(call.root, "workspace/repo/src/sub.js"), `module.exports = (a, b) => a - b; // round ${round}\n`);
+    return { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "", route: "verify" };
+  };
+}
+
 function verdict(call: AgentCall, over: Dict = {}): Dict {
   const head = JSON.parse(readFileSync(join(call.root, "workspace/.factory/verify-context.json"), "utf8")).head_sha;
   return {
@@ -238,6 +248,47 @@ describe("a run walks the blueprint", () => {
     expect(o.gh.calls.filter((c) => /merge/.test(c))).toEqual([]);
     expect(o.gh.pulls[0]!.merged_at).toBeNull();
     expect(remoteSha(o.remote, `refs/heads/${issueBranch(ISSUE, TITLE)}`)).toBe(run.head_sha);
+  });
+
+  dbTest("a secret in the intake ticket is stored redacted: its title, body and comments keep their text, with the secret replaced", async () => {
+    const SECRET = "sk-ant-TESTSECRET0123456789";
+    const { db, run } = await play(variant(), (o) => {
+      const issue = o.gh.issues.get(ISSUE)!;
+      issue.title = `${TITLE} ${SECRET}`;
+      issue.body = `Use ${SECRET} for the API.`;
+      o.gh.comments.push(issueComment(1, ISSUE, `The key is ${SECRET}.`, "2000-01-01T00:00:00Z", "alice"));
+    });
+    expect(run.ticket).toMatchObject({
+      title: `${TITLE} [REDACTED]`,
+      body: "Use [REDACTED] for the API.",
+      comments: expect.arrayContaining([expect.objectContaining({ id: 1, body: "The key is [REDACTED]." })]),
+    });
+    expect(JSON.stringify(await db.getRun(run.id))).not.toContain(SECRET);
+  });
+
+  dbTest("a secret in an intake label is stored redacted", async () => {
+    const SECRET = "sk-ant-TESTSECRET0123456789";
+    const { db, run } = await play(variant(), (o) => {
+      o.gh.issues.get(ISSUE)!.labels.push(`ops-${SECRET}`);
+    });
+    expect(run.ticket).toMatchObject({ labels: expect.arrayContaining(["ops-[REDACTED]"]) });
+    expect(JSON.stringify(await db.getRun(run.id))).not.toContain(SECRET);
+  });
+
+  dbTest("the ticket.json a Worker reads has no secret: it is the redacted ticket the run stores", async () => {
+    const SECRET = "sk-ant-TESTSECRET0123456789";
+    let read: Dict = {};
+    await play(variant(), (o) => {
+      const issue = o.gh.issues.get(ISSUE)!;
+      issue.title = `${TITLE} ${SECRET}`;
+      issue.body = `Use ${SECRET} for the API.`;
+      o.results.triage = (call) => {
+        read = JSON.parse(readFileSync(join(call.root, "workspace/.factory/ticket.json"), "utf8"));
+        return TRIAGE;
+      };
+    });
+    expect(read).toMatchObject({ title: `${TITLE} [REDACTED]`, body: "Use [REDACTED] for the API." });
+    expect(JSON.stringify(read)).not.toContain(SECRET);
   });
 
   dbTest("through nested Stages, which a run records by their dot-path IDs", async () => {
@@ -935,6 +986,67 @@ describe("no route a Worker chooses gets past the hard guardrails", () => {
     expect((await history(db, run)).filter((s) => s === "work.implement")).toHaveLength(limit + 1);
     expect(await lastReason(db, run)).toContain(`${limit} fix attempts`);
     expect(o.gh.pulls).toEqual([]);
+  });
+
+  dbTest("a failed verdict sends the change back to implement until its rework limit, then escalates before max_fix_attempts", async () => {
+    const { o, db, run } = await play(
+      variant((factory) => {
+        stageOf(factory, "implement").rework_limit = 1;
+      }),
+      (o) => {
+        implementEachRound(o);
+        o.results.verify = (call) => verdict(call, { verdict: "fail", summary: "still wrong", route: "implement" });
+      },
+    );
+    expect(o.cfg.limit("max_fix_attempts")).toBeGreaterThan(run.fix_attempts);
+    expect(run.state).toBe("ESCALATED");
+    expect(run.fix_attempts).toBe(1);
+    expect((await history(db, run)).filter((s) => s === "implement")).toHaveLength(2);
+    expect(await lastReason(db, run)).toContain("implement reached its rework limit of 1");
+    expect(o.gh.pulls).toEqual([]);
+  });
+
+  dbTest("a route back to a Stage counts against that Stage's rework limit, and the route past it escalates", async () => {
+    const { o, db, run } = await play(
+      variant((factory) => {
+        stageOf(factory, "plan").rework_limit = 1;
+        stageOf(factory, "verify").routes.push({ to: "plan", when: "the plan must change" });
+      }),
+      (o) => {
+        implementEachRound(o);
+        o.results.verify = (call) => verdict(call, { route: "plan" });
+      },
+    );
+    expect(run.state).toBe("ESCALATED");
+    expect((await history(db, run)).filter((s) => s === "plan")).toHaveLength(2);
+    expect(await lastReason(db, run)).toContain("plan reached its rework limit of 1");
+    expect(o.gh.pulls).toEqual([]);
+  });
+
+  dbTest("an operator's gate route back into a Stage counts against that Stage's rework limit, and the route past it escalates", async () => {
+    const dir = variant((factory) => {
+      stageOf(factory, "plan").rework_limit = 1;
+    });
+    const { o, db, eng, run } = await atGate(toGate, dir);
+    await eng.routeRun(run.id, run.state_seq, "plan");
+    const back = await untilGate(eng, db, o);
+    expect(await db.reworkCount(run.id, "plan")).toBe(1);
+    await eng.routeRun(run.id, back.state_seq, "plan");
+    const ended = (await db.getRun(run.id))!;
+    expect(ended.state).toBe("ESCALATED");
+    expect(await db.reworkCount(run.id, "plan")).toBe(1);
+    expect(await lastReason(db, ended)).toContain("plan reached its rework limit of 1");
+    expect(o.gh.pulls).toEqual([]);
+  });
+
+  dbTest("a state's reason is stored redacted, including a secret that the 1000-character cut would split", async () => {
+    const SECRET = "sk-ant-TESTSECRET0123456789";
+    const { db, eng, run } = await atGate(toGate);
+    await eng.escalate(run, `${"a".repeat(990)}${SECRET}`);
+    const ended = (await db.getRun(run.id))!;
+    expect(ended.state).toBe("ESCALATED");
+    expect(await lastReason(db, ended)).toContain("[REDACTED]");
+    expect((await db.states(run.id)).some((s) => (s.reason ?? "").includes("sk-ant"))).toBe(false);
   });
 
   dbTest("a verifier that routes to done while the factory's own tamper finding stands does not open a PR", async () => {
