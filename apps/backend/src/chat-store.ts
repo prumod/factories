@@ -65,6 +65,27 @@ export interface ChatMerge {
   refused: boolean;
 }
 
+/** How far a call got: no result yet, a result that says nothing happened (Reject, cancel), or the factory's `done`. */
+const ActionOutcome = { Pending: 0, NonDone: 1, Done: 2 } as const;
+type ActionOutcome = (typeof ActionOutcome)[keyof typeof ActionOutcome];
+
+const outcomeOf = (call: ToolCall): ActionOutcome => (call.result === undefined ? ActionOutcome.Pending : isDone(call.result) ? ActionOutcome.Done : ActionOutcome.NonDone);
+
+/** The call that got further; the first one when both got as far (their results may still differ). Monotonic: a call never goes back. */
+const further = (a: ToolCall, b: ToolCall): ToolCall => (outcomeOf(b) > outcomeOf(a) ? b : a);
+
+/** What `incoming` becomes against `held`, the furthest stored copy of the same call. */
+type CallMerge = { call: ToolCall; filled: boolean; refused: boolean; outranks: boolean };
+
+function mergeCall(held: ToolCall, incoming: ToolCall): CallMerge {
+  const kept = { call: incoming, filled: false, refused: false, outranks: false };
+  if (incoming.result !== undefined) {
+    if (outcome(incoming.result) === outcome(held.result)) return kept;
+    if (outcomeOf(incoming) > outcomeOf(held)) return { ...kept, outranks: true };
+  }
+  return { call: withResult(incoming, held), filled: true, refused: incoming.result !== undefined, outranks: false };
+}
+
 /**
  * What to store of `incoming`, given the thread's stored messages. A card decides once, but a tab
  * that is behind can save its old copy: without a result, or with a cancel or a Reject over what
@@ -73,7 +94,8 @@ export interface ChatMerge {
  *
  * A stored result stays, except that the factory's `done` replaces one that says nothing happened,
  * in every copy, because the action did run. A new message built on a result that lost is not
- * stored: it would become the conversation's last message and show the false outcome.
+ * stored: it would become the conversation's last message and show the false outcome. Each call is
+ * merged alone: one call's refusal never drops the `done` another call of the same save brings.
  */
 export function keepActionResults(stored: ReadonlyArray<Message>, incoming: Message): ChatMerge {
   if (!Array.isArray(incoming.content)) return { message: incoming, rewrite: [], refused: false };
@@ -82,7 +104,7 @@ export function keepActionResults(stored: ReadonlyArray<Message>, incoming: Mess
     for (const call of actionCalls(message)) {
       if (call.result === undefined) continue;
       const was = held.get(call.toolCallId);
-      if (!was || (isDone(call.result) && !isDone(was.result))) held.set(call.toolCallId, call);
+      held.set(call.toolCallId, was ? further(was, call) : call);
     }
   }
   let refused = false;
@@ -92,18 +114,12 @@ export function keepActionResults(stored: ReadonlyArray<Message>, incoming: Mess
     if (!isActionCall(part)) return part;
     const was = held.get(part.toolCallId);
     if (!was) return part;
-    if (part.result !== undefined) {
-      if (outcome(part.result) === outcome(was.result)) return part;
-      if (isDone(part.result) && !isDone(was.result)) {
-        outranked.set(part.toolCallId, part);
-        return part;
-      }
-      refused = true;
-    }
-    filled = true;
-    return withResult(part, was);
+    const merged = mergeCall(was, part);
+    refused ||= merged.refused;
+    filled ||= merged.filled;
+    if (merged.outranks) outranked.set(part.toolCallId, part);
+    return merged.call;
   });
-  if (refused && !stored.some((m) => m.id === incoming.id)) return { message: null, rewrite: [], refused };
   const rewrite = stored.flatMap((m) =>
     m.id !== incoming.id && actionCalls(m).some((c) => c.result !== undefined && outranked.has(c.toolCallId))
       ? [
@@ -114,6 +130,7 @@ export function keepActionResults(stored: ReadonlyArray<Message>, incoming: Mess
         ]
       : [],
   );
+  if (refused && !stored.some((m) => m.id === incoming.id)) return { message: null, rewrite, refused };
   if (!filled) return { message: incoming, rewrite, refused };
   // Its last call got its result back: as stored, the reply no longer waits for a decision.
   const decided = content.filter(isActionCall).every((p) => p.result !== undefined);

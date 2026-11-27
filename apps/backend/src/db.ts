@@ -568,9 +568,13 @@ export interface Db {
   /** Register `repo` on a stored connection; null when the repository is already registered, in any letter case. */
   addRegistration(repo: string, connectionId: number): Promise<Registration | null>;
   addConnectionDraft(draft: ConnectionDraft): Promise<void>;
-  /** The draft, unless it is unknown or has expired at `at`. */
-  connectionDraft(id: string, at: Date): Promise<ConnectionDraft | null>;
-  deleteConnectionDraft(id: string): Promise<void>;
+  /**
+   * Takes the draft out: it is returned once, to one caller, unless it is unknown or has expired at
+   * `at`. Drafts that have expired at `at` are deleted too.
+   */
+  consumeConnectionDraft(id: string, at: Date): Promise<ConnectionDraft | null>;
+  /** Whether the draft exists and has not expired at `at`; it stays. */
+  hasConnectionDraft(id: string, at: Date): Promise<boolean>;
   /** Every access request, oldest first. */
   accessRequests(): Promise<Array<AccessRequestRow>>;
   /** One access request by GitHub login (case-insensitive), or null. */
@@ -587,7 +591,7 @@ export type AccessStore = Pick<Db, "accessRequests" | "accessRequest" | "recordA
 /** The registry's part of the store. */
 export type RegistryStore = Pick<
   Db,
-  "codeHostConnections" | "addCodeHostConnection" | "registrations" | "addRegistration" | "addConnectionDraft" | "connectionDraft" | "deleteConnectionDraft"
+  "codeHostConnections" | "addCodeHostConnection" | "registrations" | "addRegistration" | "addConnectionDraft" | "consumeConnectionDraft" | "hasConnectionDraft"
 >;
 
 /** FACTORY_DATABASE_URL when set; otherwise the compose database with the generated password. */
@@ -1289,12 +1293,15 @@ export class PgDb implements Db {
     await this.q("INSERT INTO connection_drafts (id, owner_login, expires_at) VALUES ($1, $2, $3)", id, owner_login, expires_at);
   }
 
-  connectionDraft(id: string, at: Date): Promise<ConnectionDraft | null> {
-    return this.one<ConnectionDraft>("SELECT id, owner_login, expires_at FROM connection_drafts WHERE id = $1 AND expires_at > $2", id, at);
+  async consumeConnectionDraft(id: string, at: Date): Promise<ConnectionDraft | null> {
+    // Abandoned flows leave drafts behind: every consume removes the ones that have expired.
+    await this.q("DELETE FROM connection_drafts WHERE expires_at <= $1", at);
+    // One statement: of concurrent callbacks with the same id, only one gets the row.
+    return this.one<ConnectionDraft>("DELETE FROM connection_drafts WHERE id = $1 AND expires_at > $2 RETURNING id, owner_login, expires_at", id, at);
   }
 
-  async deleteConnectionDraft(id: string): Promise<void> {
-    await this.q("DELETE FROM connection_drafts WHERE id = $1", id);
+  async hasConnectionDraft(id: string, at: Date): Promise<boolean> {
+    return (await this.one("SELECT 1 FROM connection_drafts WHERE id = $1 AND expires_at > $2", id, at)) !== null;
   }
 
   // ---- access requests ----
