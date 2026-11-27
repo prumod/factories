@@ -148,6 +148,7 @@ The factory takes its GitHub token from a stored Code host connection ([ADR 0001
    FACTORY_SLACK_WEBHOOK_URL=...                    # optional; Slack incoming webhook
    ```
 
+   Optional: `FACTORY_CLAUDE_GATEWAY_URL` and `FACTORY_CLAUDE_GATEWAY_TOKEN` (the base URL and the key of an Anthropic-compatible proxy such as CLIProxyAPI). When both are set, Claude Code in an agent sandbox sends its requests to that URL with that key, and the sandbox gets no `CLAUDE_CODE_OAUTH_TOKEN`; with only one set, the subscription token is used. The URL must be reachable from a sandbox, and its host must be in the definition's `policies/egress.yaml`. The dashboard chat still runs on `CLAUDE_CODE_OAUTH_TOKEN`. Add `FACTORY_CLAUDE_GATEWAY_TOKEN` to the definition's `policies/redaction.yaml` `env_values`.
    Optional: `FACTORY_DEFINITIONS_DIR` (absolute path of a directory of factory definitions; default the repo's `definitions/`),
    `FACTORY_DATA_DIR` (host directory for run data, default `deploy/data`),
    `FACTORY_SUBNET` (compose network, default `10.213.47.0/24`; change it if it overlaps a network on the host).
@@ -553,7 +554,7 @@ CI (`validate`) and the deploys run on self-hosted GitHub Actions runners on the
 ## Security
 
 - The GitHub App's key stays in the `factory` service. Sandboxes return their work as a git bundle; the factory checks it, refuses changes to `protected_paths`, and pushes only to `factory/` branches.
-- Claude receives `CLAUDE_CODE_OAUTH_TOKEN` only in the environment of the one command that runs it. `ANTHROPIC_API_KEY` is unset; the factory refuses to start if it is set.
+- Claude receives `CLAUDE_CODE_OAUTH_TOKEN` (or, with a gateway set, `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`) only in the environment of the one command that runs it. `ANTHROPIC_API_KEY` is unset; the factory refuses to start if it is set.
 - Sandboxes run as uid 1000 and reach only the core hosts in their definition's `policies/egress.yaml` and their runner's `egress` hosts. Each sandbox is destroyed after its step.
 - The dashboard is reached only through the Cloudflare Tunnel to `127.0.0.1:8780`, behind Cloudflare Access that allows one email. The health check (port 8080) is never published.
 - The dashboard changes runs only through the operator actions (answer, approve, retry: `POST /api/dashboard/runs/:id/…`), which the chat calls after the operator approves them; each goes to the engine of the run's factory. Every dashboard page and API request needs a session: a cookie signed with a deployment secret, `HttpOnly`, `Secure` and `SameSite`, issued only to `FACTORY_DASHBOARD_LOGIN`. Sign-in checks the OAuth `state`, returns only to paths on the dashboard, and keeps no GitHub user token (the connect flow uses it once, to ask GitHub which installations the user can access, and drops it). The App's client secret and the session secret never reach the browser or the logs.

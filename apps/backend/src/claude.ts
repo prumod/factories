@@ -6,6 +6,7 @@
  * and --bare is not used because it ignores the token.
  */
 import { StepProtocol } from "./components.js";
+import type { ClaudeGateway } from "./ctx.js";
 import { SANDBOX_HOME } from "./opensandbox.js";
 
 export const RESULT_FILE = "/workspace/.factory/result.json";
@@ -33,9 +34,16 @@ export function command(prompt: string, model: string, maxTurns = 80, effort?: s
   return `unset ANTHROPIC_API_KEY; cd /workspace/repo && ${args.map(shellQuote).join(" ")} > ${TRANSCRIPT_FILE} 2> ${STDERR_FILE}`;
 }
 
-export function env(oauthTokenValue: string): Record<string, string> {
+/**
+ * The environment of the command that runs Claude. With a gateway, Claude Code gets its URL and key and no subscription
+ * token, so every request goes to the gateway; without one it gets the subscription token.
+ */
+export function env(oauthTokenValue: string, gateway?: ClaudeGateway): Record<string, string> {
+  const credentials: Record<string, string> = gateway
+    ? { ANTHROPIC_BASE_URL: gateway.url, ANTHROPIC_AUTH_TOKEN: gateway.token }
+    : { CLAUDE_CODE_OAUTH_TOKEN: oauthTokenValue };
   return {
-    CLAUDE_CODE_OAUTH_TOKEN: oauthTokenValue,
+    ...credentials,
     FACTORY_RESULT_FILE: RESULT_FILE,
     HOME: SANDBOX_HOME,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",

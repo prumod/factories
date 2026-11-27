@@ -40,6 +40,11 @@ export class Superseded extends Error {
 /** The host's credentials: the subscription token from the environment, the agy token file from the host. */
 export const HOST_CREDENTIALS: ProviderCredentials = {
   claudeOauthToken: () => process.env.CLAUDE_CODE_OAUTH_TOKEN,
+  claudeGateway: () => {
+    const url = process.env.FACTORY_CLAUDE_GATEWAY_URL?.trim();
+    const token = process.env.FACTORY_CLAUDE_GATEWAY_TOKEN?.trim();
+    return url && token ? { url, token } : undefined;
+  },
   agyAuthFile: () => agy.resolveAuthFile(),
 };
 
@@ -505,9 +510,10 @@ export class AgentSandbox {
       transcriptFile = agy.TRANSCRIPT_FILE;
       stderrFile = agy.STDERR_FILE;
     } else {
+      const gateway = this.credentials.claudeGateway?.();
       const token = this.credentials.claudeOauthToken() ?? "";
-      if (!token) throw new StepFailure("CLAUDE_CODE_OAUTH_TOKEN is not set");
-      r = await this.sh(claude.command(fullPrompt, model, undefined, this.assignment.effort, resume), claude.env(token), timeout);
+      if (!gateway && !token) throw new StepFailure("CLAUDE_CODE_OAUTH_TOKEN is not set");
+      r = await this.sh(claude.command(fullPrompt, model, undefined, this.assignment.effort, resume), claude.env(token, gateway), timeout);
       transcriptFile = claude.TRANSCRIPT_FILE;
       stderrFile = claude.STDERR_FILE;
     }

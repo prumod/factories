@@ -111,6 +111,12 @@ export interface ByteRedactor extends TextRedactor {
   bytes(b: Uint8Array): Buffer;
 }
 
+/** Where Claude Code sends its requests instead of api.anthropic.com, and the key the gateway accepts. */
+export interface ClaudeGateway {
+  url: string;
+  token: string;
+}
+
 /**
  * The host secrets the agent providers run on. The sandbox runner reads them through this, so a step's code never
  * touches the environment or the host's files (sandbox-runner.ts: HOST_CREDENTIALS is the default).
@@ -118,6 +124,11 @@ export interface ByteRedactor extends TextRedactor {
 export interface ProviderCredentials {
   /** The Claude Code subscription token (CLAUDE_CODE_OAUTH_TOKEN), or undefined when it is not set. */
   claudeOauthToken(): string | undefined;
+  /**
+   * A Claude gateway (an Anthropic-compatible proxy) the agent's Claude Code uses instead of the subscription token, or
+   * undefined when none is set. Both values must be set for it to count.
+   */
+  claudeGateway?(): ClaudeGateway | undefined;
   /** The host path of the agy OAuth token file. The file may not exist; the runner checks it. */
   agyAuthFile(): string;
 }
