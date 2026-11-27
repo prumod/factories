@@ -24,7 +24,7 @@ export declare const PERMANENT_TERMINAL_STATES: ReadonlyArray<string>;
 export declare const TERMINAL_STATES: ReadonlyArray<string>;
 export declare const ATTENTION_STATES: ReadonlyArray<string>;
 /** The states in which a run waits at a gate: the fixed waits, and a blueprint gate's `gate:<stage>` wait. */
-export type RunThreadGateState = "NEEDS_INFO" | "AWAIT_PLAN_APPROVAL" | `gate:${string}`;
+export type RunThreadGateState = "NEEDS_INFO" | "AWAIT_PLAN_APPROVAL" | "AWAIT_ANSWER" | `gate:${string}`;
 export declare const RUN_THREAD_GATES: ReadonlyArray<string>;
 export type RunLifecycleClass = "Queued" | "Active" | "Wait" | "Resumable" | "PermanentTerminal";
 export interface RunStateDescriptor {

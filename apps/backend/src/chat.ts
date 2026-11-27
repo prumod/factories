@@ -174,7 +174,7 @@ export function readTools(views: RunViews): McpSdkServerConfigWithInstance {
         "list_runs" satisfies ReadToolName,
         "List the runs of every factory (each names its `factory`), newest first, each with its dashboard page. With factory, only that factory's runs. " +
           "With needs_me, only the runs that wait for the operator: " +
-          "NEEDS_INFO (questions to answer), AWAIT_PLAN_APPROVAL (a plan to approve), blueprint gates (gate:<stage>, to route or reply) and ESCALATED (to retry; only when no newer run of the issue replaced it). " +
+          "NEEDS_INFO (questions to answer), AWAIT_ANSWER (a Worker's Question to answer: a choice or free text), AWAIT_PLAN_APPROVAL (a plan to approve), blueprint gates (gate:<stage>, to route or reply) and ESCALATED (to retry; only when no newer run of the issue replaced it). " +
           "`needs` lists what the operator could do: for a plan, approve or request-changes; for a gate, route or reply.",
         { needs_me: z.boolean().optional().describe("Only the runs that wait for the operator."), factory: FACTORY },
         async ({ needs_me, factory }) => json({ runs: listRuns((await views.runs()).filter((r) => factory === undefined || r.factory === factory), needs_me === true) }),

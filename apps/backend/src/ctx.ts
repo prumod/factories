@@ -17,10 +17,15 @@ export interface SandboxInfo {
   metadata?: Record<string, string> | null;
 }
 
-/** The OpenSandbox client, as the engine uses it (opensandbox.OpenSandbox list and delete). */
+/** The OpenSandbox client, as the engine uses it (opensandbox.OpenSandbox list and delete, and the snapshots of mid-Stage waits). */
 export interface Sandboxes {
   list(): Promise<Array<SandboxInfo>>;
   delete(id: string): Promise<void>;
+  /** Snapshots a running sandbox; resolves with the snapshot id once it is Ready. */
+  snapshot(sid: string): Promise<string>;
+  /** Creates a sandbox from a snapshot, with no image; resolves with the new sandbox id once it runs. */
+  restore(snapshotId: string, opts: RestoreSandbox): Promise<string>;
+  deleteSnapshot(snapshotId: string): Promise<void>;
 }
 
 /** Text redaction (redact.Redactor). */
@@ -95,11 +100,6 @@ export interface CommandResult {
 /** The whole OpenSandbox client (opensandbox.OpenSandbox). */
 export interface SandboxClient extends Sandboxes {
   create(opts: CreateSandbox): Promise<string>;
-  /** Snapshots a running sandbox; resolves with the snapshot id once it is Ready. */
-  snapshot(sid: string): Promise<string>;
-  /** Creates a sandbox from a snapshot, with no image; resolves with the new sandbox id once it runs. */
-  restore(snapshotId: string, opts: RestoreSandbox): Promise<string>;
-  deleteSnapshot(snapshotId: string): Promise<void>;
   run(id: string, command: string, opts: RunOptions): Promise<CommandResult>;
   upload(id: string, path: string, data: Uint8Array, mode?: number): Promise<void>;
   /** The file's bytes; null when it does not exist. */

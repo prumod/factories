@@ -202,6 +202,14 @@ class DbTestWorld {
           w.deletedSandboxes.push(id);
           w.sandboxes = w.sandboxes.filter((s) => s.id !== id);
         },
+        // No run of this world waits on a Worker's request: none takes or restores a snapshot.
+        snapshot: async (id) => {
+          throw new Error(`unexpected snapshot of ${id}`);
+        },
+        restore: async (id) => {
+          throw new Error(`unexpected restore of ${id}`);
+        },
+        deleteSnapshot: async () => undefined,
       },
       ...(extra.gitRemote ? { gitRemote: extra.gitRemote } : {}),
       ...(extra.dataDir ? { dataDir: extra.dataDir } : {}),

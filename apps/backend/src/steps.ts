@@ -40,6 +40,7 @@ import { redactStakeCheck, stakeContentHash } from "./stakes.js";
 import * as tamper from "./tamper.js";
 import type { EnforcedRule, Lapse, StageContext, Verification } from "./templates.js";
 import { pullRequestOpenedEvent, pushedEvent } from "./push-broker.js";
+import { waitReplyOf } from "./waits.js";
 
 export { AgentSandbox, buildTar, LiveSandbox, StepFailure, Superseded } from "./sandbox-runner.js";
 export type { AgentTurnOptions, SandboxEntryOptions, StepAgentOutcome, WaitRequest } from "./sandbox-runner.js";
@@ -112,6 +113,27 @@ export function stageContext(ctx: StepCtx, a: StageAssignment, over: { verificat
   };
 }
 
+/**
+ * The prompt of a step's first turn: in a sandbox restored from a wait, the person's reply to what its Worker asked (the
+ * Worker continues its session); otherwise the stage's own prompt.
+ */
+function firstPrompt(ctx: StepCtx, run: Run, sb: AgentSandbox, stage: StageContext): string {
+  const reply = sb.restored ? waitReplyOf(run.feedback) : null;
+  if (reply === null) return ctx.cfg.emit("stage-prompt", run, { stage });
+  return ctx.cfg.emit("wait-reply-prompt", run, { stage, request: reply.request, reply: reply.reply });
+}
+
+/**
+ * Where a step's sandbox comes from: the one the engine restored for it when the person replied (engine.ts resumeWait);
+ * else, for a step of the Stage a wait's reply resumes, the wait's snapshot (a retry, or a restore the engine could not
+ * make); else a fresh sandbox.
+ */
+export function sandboxEntry(run: Run, step: Step): SandboxEntryOptions {
+  if (step.sandbox_id) return { adopt: step.sandbox_id };
+  if (run.wait_snapshot_id && waitReplyOf(run.feedback)?.stage === step.state) return { restoreFrom: run.wait_snapshot_id };
+  return {};
+}
+
 /** Serialize a Worker wait request with its snapshot reference for the step outcome record. */
 export function waitStepOutcome(wait: WaitRequest, snapshotId: string): WaitRequest & { snapshot_id: string } {
   return { ...wait, snapshot_id: snapshotId };
@@ -136,7 +158,7 @@ async function doRead(
     step,
     async (sb) => {
       if (!sb.restored) await sb.loadInputs(ws, { "ticket.json": await ticket(ctx, run), ...(await extra(run)) });
-      const turn = await sb.claude(ctx.cfg.emit("stage-prompt", run, { stage: stageContext(ctx, sb.assignment) }));
+      const turn = await sb.claude(firstPrompt(ctx, run, sb, stageContext(ctx, sb.assignment)));
       return turn.kind === "wait" ? waitStepOutcome(turn.wait, turn.snapshotId) : turn.result;
     },
     entry,
@@ -286,7 +308,7 @@ export async function runImplement(ctx: StepCtx, run: Run, step: Step, entry?: S
     async (sb): Promise<SandboxImplementResult> => {
       if (!sb.restored) await sb.loadInputs(ws, inputs);
       const stage = stageContext(ctx, sb.assignment, { verification: d.verification ?? null, enforced });
-      let turn = await sb.claude(ctx.cfg.emit("stage-prompt", run, { stage }));
+      let turn = await sb.claude(firstPrompt(ctx, run, sb, stage));
       if (turn.kind === "wait") return turn;
 
       let implement = turn.result;
@@ -436,7 +458,7 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
         testExit = t.exitCode;
       }
       if (check !== null) checkExit = (await sb.doneCheck(check)).exitCode;
-      const turn = await sb.claude(ctx.cfg.emit("stage-prompt", run, { stage: stageContext(ctx, sb.assignment) }));
+      const turn = await sb.claude(firstPrompt(ctx, run, sb, stageContext(ctx, sb.assignment)));
       if (turn.kind === "wait") return turn;
       const verdict = turn.result;
       const files = new Map<string, string>([
@@ -758,7 +780,7 @@ export async function waitForChecks(ctx: StepCtx, sha: string): Promise<[string,
   return ["timeout", []];
 }
 
-export type Handler = (ctx: StepCtx, run: Run, step: Step) => Promise<Dict>;
+export type Handler = (ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntryOptions) => Promise<Dict>;
 
 /** The handler of each kind of result a stage writes. */
 export const STAGE_HANDLERS: Readonly<Record<string, Handler>> = {
@@ -801,7 +823,7 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
     const handler = handlerOf(ctx, step.state);
     // The run may have moved on since the step was claimed: a step that no longer counts does no work.
     await ensureCurrent(ctx, step);
-    let outcome = await handler(ctx, run, step);
+    let outcome = await handler(ctx, run, step, sandboxEntry(run, step));
     outcome = redactJson(outcome, (text) => ctx.redactor.text(text)) as Dict; // agent text is stored redacted
     if (await endStep(ctx, stepId, { status: "succeeded", outcome, finished_at: now() })) log.info(`step ${stepId} succeeded`);
   } catch (error) {
