@@ -51,7 +51,7 @@ import { fixAttemptsRemain, headBindingViolations, reworkRemains } from "./guard
 import { getLogger } from "./log.js";
 import { runPrompt } from "./run-views.js";
 import { sandboxStart } from "./sandbox-runner.js";
-import { approvalOf, askingStep, requestText, waitStateOf } from "./waits.js";
+import { approvalOf, askingStep, requestText, spentSnapshot, waitStateOf } from "./waits.js";
 import type { WaitReply } from "./waits.js";
 import type { EventData, RunEvent } from "./templates.js";
 
@@ -212,6 +212,7 @@ export class Engine<C extends Ctx = Ctx> {
       resumeWait: (run, reply, reason) => this.resumeWait(run, reply, reason),
       approveApproval: (run, reason) => this.approveApproval(run, reason),
       declineApproval: (run, note, reason) => this.declineApproval(run, note, reason),
+      discardSnapshot: (snapshot) => this.discardSnapshot(snapshot),
     });
   }
 
@@ -349,7 +350,12 @@ export class Engine<C extends Ctx = Ctx> {
           await this.killCurrentSandbox(run);
           await this.postGateOfWait(run, pending.move.state, pending.move.reason ?? "");
         };
-        if (await this.ctx.pushBroker.recover(run, beforePush)) await this.announce(run, pending.move.state, pending.move.reason);
+        if (await this.ctx.pushBroker.recover(run, beforePush)) {
+          // The Revert's move makes the state change in its own transaction: the snapshot it spends is deleted here, as move() does.
+          const spent = spentSnapshot(run, pending.move.state, pending.move.fields);
+          if (spent) await this.discardSnapshot(spent);
+          await this.announce(run, pending.move.state, pending.move.reason);
+        }
       } catch (error) {
         log.exception(`finishing the revert of run ${run.id} failed; a pinned sha the factory refuses or cannot find, or a branch that moved on GitHub, drops the revert; any other failure is retried next tick`, error);
       }
@@ -599,9 +605,8 @@ export class Engine<C extends Ctx = Ctx> {
   async move(run: Run, state: string, reason: string, attempt: number | null = null, fields: RunFields = {}, events: Array<NewEvent> = [], rework: string | null = null): Promise<void> {
     // The one write to run_states: its reason is redacted here, whatever text the caller built it from.
     const stored = this.ctx.redactor.text(reason);
-    // A run that ends spends its wait's snapshot: nothing resumes from it any more.
-    const spent = isTerminalState(state) && run.wait_snapshot_id ? run.wait_snapshot_id : null;
-    const applied: RunFields = spent ? { wait_snapshot_id: null, ...fields } : fields;
+    const spent = spentSnapshot(run, state, fields);
+    const applied: RunFields = spent ? { ...fields, wait_snapshot_id: null } : fields;
     if (!(await this.db.transition(run.id, state, stored, attempt, applied, run.state_seq, events, rework))) throw new RunChangedError(run);
     if (spent) await this.discardSnapshot(spent);
     await this.announce(run, state, stored);
@@ -1148,10 +1153,9 @@ export class Engine<C extends Ctx = Ctx> {
       return;
     }
     const targetId = next ? next.id : asking.state;
+    // A gate's move clears the snapshot, and move() deletes it.
     if (this.stage(targetId).kind === "gate") {
-      const snap = run.wait_snapshot_id;
       await this.enterGate(run, targetId, reason, { wait_snapshot_id: null });
-      if (snap) await this.discardSnapshot(snap);
       return;
     }
     const request = this.ctx.redactor.text(requestText(asking.outcome));
@@ -1185,14 +1189,12 @@ export class Engine<C extends Ctx = Ctx> {
       return;
     }
     const targetId = next ? next.id : asking.state;
+    // A gate's move, and the decline's own move below, clear the snapshot; move() deletes it, once.
     if (this.stage(targetId).kind === "gate") {
-      const snap = run.wait_snapshot_id;
       await this.enterGate(run, targetId, reason, { wait_snapshot_id: null });
-      if (snap) await this.discardSnapshot(snap);
       return;
     }
     if (!(await this.reworkRoom(run, targetId, reason))) return;
-    const snap = run.wait_snapshot_id;
     const request = this.ctx.redactor.text(requestText(asking.outcome));
     const redactedNote = this.ctx.redactor.text(note);
     await this.move(
@@ -1204,7 +1206,6 @@ export class Engine<C extends Ctx = Ctx> {
       [],
       targetId,
     );
-    if (snap) await this.discardSnapshot(snap);
   }
 
   /** Start the run's step in a sandbox restored from `snapshot`. A run that moved meanwhile gets no step: the next tick decides. */
@@ -1231,7 +1232,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /** Delete a snapshot nothing resumes from. A failure is logged: a leaked snapshot costs disk, not the run. */
-  private async discardSnapshot(snapshot: string): Promise<void> {
+  async discardSnapshot(snapshot: string): Promise<void> {
     try {
       await this.ctx.sandboxes.deleteSnapshot(snapshot);
     } catch (error) {

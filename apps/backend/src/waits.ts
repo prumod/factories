@@ -8,9 +8,21 @@
  * reads them. The engine makes the moves (engine.ts enterWait, resumeWait) and the step handlers resume the sandbox
  * (steps.ts sandboxEntry, firstPrompt).
  */
-import type { Step } from "./db.js";
+import { isTerminalState } from "@factory/api/chat";
+
+import type { Run, RunFields, Step } from "./db.js";
 
 type Dict = Record<string, any>;
+
+/**
+ * The wait snapshot a move spends, or null when it spends none. A move spends the run's snapshot when it ends the run, or when it
+ * clears `wait_snapshot_id` (a Rewind or Rerun past the wait): nothing resumes from the snapshot any more. A Stop or a Continue
+ * keeps it, so the caller deletes the snapshot the returned id names, once, after the move commits.
+ */
+export function spentSnapshot(run: Pick<Run, "wait_snapshot_id">, state: string, fields: RunFields): string | null {
+  if (!run.wait_snapshot_id) return null;
+  return isTerminalState(state) || fields.wait_snapshot_id === null ? run.wait_snapshot_id : null;
+}
 
 /** The wait state each kind of Worker request puts a run in, by the request's `skill`. */
 export const WAIT_REQUEST_STATES: Readonly<Record<string, string>> = {
