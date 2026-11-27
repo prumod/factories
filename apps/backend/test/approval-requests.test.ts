@@ -7,7 +7,7 @@ import { afterEach, describe, expect, vi } from "vitest";
 
 import { RunActionError } from "../src/engine-actions.js";
 import { usePostgres } from "./step-harness.js";
-import { atStateSeq, DAY_MS, enterWait, startWaits } from "./waits-harness.js";
+import { atStateSeq, DAY_MS, enterWait, startWaits, tickedHourly } from "./waits-harness.js";
 
 const { dbTest, freshDb } = usePostgres("approval-requests.test.ts");
 
@@ -100,6 +100,7 @@ describe("Approval requests (features/waits/approval-requests.feature)", () => {
     const w = await startWaits(db, "implement");
     await enterWait(w, "AWAIT_APPROVAL", { skill: "approval", kind: "content", text: "Review this text" });
     const snapshot = w.sb.snapshots[0]!.snapshot;
+    await tickedHourly(db, entered, entered + 7 * DAY_MS);
     vi.setSystemTime(entered + 7 * DAY_MS + 60_000);
 
     await w.engine.tick();

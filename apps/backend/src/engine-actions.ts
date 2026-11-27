@@ -19,6 +19,7 @@ import { chosenRoute, gateOfWait, stateOfTarget } from "./blueprint.js";
 import type { BlueprintRoute } from "./config.js";
 import { isRewindable, isStepState, isStoppable, RunChangedError } from "./engine.js";
 import type { Engine } from "./engine.js";
+import { spentSnapshot } from "./waits.js";
 
 const log = getLogger("factory.engine");
 
@@ -91,6 +92,8 @@ export interface EngineActionHost<C extends Ctx = Ctx> {
   approveApproval(run: Run, reason: string): Promise<void>;
   /** Decline a mid-Stage Approval request (AWAIT_APPROVAL) with a redacted note, counting toward Rework limit (engine.ts declineApproval). */
   declineApproval(run: Run, note: string, reason: string): Promise<void>;
+  /** Delete a wait snapshot that nothing resumes from any more, once its move has committed (engine.ts discardSnapshot). */
+  discardSnapshot(snapshot: string): Promise<void>;
 }
 
 function errText(e: unknown): string {
@@ -272,6 +275,9 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
         throw error;
       }
       if (!moved) throw changedWhileActing(action, run);
+      // The Revert's move committed in the push broker's transaction: the snapshot it spends is deleted here, once.
+      const spent = spentSnapshot(run, move.state, move.fields);
+      if (spent) await host.discardSnapshot(spent);
       await host.announce(run, move.state, move.reason);
       return loadRun(run.id);
     }
@@ -462,7 +468,8 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
         fresh = await host.startRun(ticket, automation, run.id);
         if (!fresh) throw new RunActionError("wrong_state", `cannot restart run ${runId}: a newer run for ${ticket.ref} exists`);
       } else {
-        fresh = await db.replaceRun(run.id, run.state_seq, "cancelled by operator (restarted)", { resume_state: null }, {
+        const replaceFields = { resume_state: null, wait_snapshot_id: null };
+        fresh = await db.replaceRun(run.id, run.state_seq, "cancelled by operator (restarted)", replaceFields, {
           runId: host.newRunId(),
           factory: ctx.cfg.name,
           ticket,
@@ -470,6 +477,9 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
           automation,
         });
         if (!fresh) throw new RunActionError("wrong_state", `cannot restart run ${runId}: it changed state while the action ran`);
+        // The old run is CANCELLED and its wait snapshot went with it: the snapshot is deleted once, after the commit.
+        const spent = spentSnapshot(run, "CANCELLED", replaceFields);
+        if (spent) await host.discardSnapshot(spent);
         await host.killCurrentSandbox(run);
       }
       try {
@@ -486,7 +496,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       const rewound = await operatorMove(run, states, "rewind", target, revert, {
         state: "STOPPED",
         reason: `rewound to ${step} by operator`,
-        fields: { resume_state: target, fix_attempts: 0 },
+        fields: { resume_state: target, fix_attempts: 0, wait_snapshot_id: null },
       });
       return { run: rewound };
     },
@@ -496,7 +506,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       const rerun = await operatorMove(run, states, "rerun", target, revert, {
         state: target,
         reason: `rerun from ${step} by operator`,
-        fields: { resume_state: null, fix_attempts: 0, ...waitStart(target) },
+        fields: { resume_state: null, fix_attempts: 0, wait_snapshot_id: null, ...waitStart(target) },
       });
       return { run: rerun };
     },
