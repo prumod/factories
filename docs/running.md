@@ -536,6 +536,20 @@ production's issues and production never picks up its issues.
 - Reset all state: `docker compose -f deploy/docker-compose.yml down -v` and remove `deploy/data/`.
 - Continuous delivery: `.github/workflows/deploy.yml` builds and pushes the image on the self-hosted runner (`[self-hosted, Linux, X64, factory-host]`) to `ghcr.io` after `validate` succeeds on `main` (or on `workflow_dispatch`), then the self-hosted runner (`[self-hosted, Linux, X64, factory-host]`) pulls the image, updates `/home/tiago/Desktop/repos/factory` to the validated commit, runs `docker compose -f deploy/docker-compose.yml up -d --no-build --wait --remove-orphans`, and checks the dashboard listener on `127.0.0.1:8780` (`factory.prumod.eu`). `.github/workflows/deploy-staging.yml` builds and pushes pull requests (or a chosen ref via `workflow_dispatch`) on the self-hosted runner to `ghcr.io`, then the self-hosted runner pulls the image, updates `/home/tiago/Desktop/repos/factory-staging`, runs `docker compose -f deploy/docker-compose.yml --env-file deploy/.env --env-file deploy/staging.env up -d --no-build --wait --remove-orphans`, and checks `127.0.0.1:8782` (`factory-staging.prumod.eu`).
 
+## CI runner host
+
+CI (`validate`) and the deploys run on self-hosted GitHub Actions runners on the same machine as the factory, labelled `self-hosted, Linux, X64, factory-host`. Each runner is a systemd service (`actions.runner.*`) in its own directory under `~/.local/share/`.
+
+| Runner | Directory | `.env` | State |
+| --- | --- | --- | --- |
+| `dell-precision-5810-factory` | `actions-runner` | `TMPDIR=/mnt/nvme/ci-tmp` | enabled |
+| `dell-precision-5810-factory-2` | `actions-runner-2` | `TMPDIR=/mnt/nvme/ci-tmp-2`, `E2E_PORT=4273` | registered, stopped and disabled |
+
+- A runner's `.env` reaches the job processes (the Worker), not the Listener. Restart the service after you edit it.
+- `TMPDIR` points at the NVMe disk. `/tmp` is a 16 GB tmpfs, and test runs filled it (`ENOSPC`).
+- Two runners at once overload the shared host: tests hit their 5 s timeouts and ports collide (`EADDRINUSE`; see #238). Runner 2 is off until that is fixed. Its `E2E_PORT` keeps its e2e servers off runner 1's ports (`apps/browser/e2e/world.ts`). To turn it on, run `sudo systemctl enable --now` with the name of its `actions.runner.*` service.
+- `validate` cancels the older run of the same pull request when you push again. A pull request that is a draft does not build a staging image.
+
 ## Security
 
 - The GitHub App's key stays in the `factory` service. Sandboxes return their work as a git bundle; the factory checks it, refuses changes to `protected_paths`, and pushes only to `factory/` branches.
