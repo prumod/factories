@@ -40,6 +40,27 @@ describe("Questions (AWAIT_ANSWER)", () => {
     expect(run.wait_snapshot_id).toBeNull();
   });
 
+  dbTest("an answer adds nothing to the Stage's Rework count: the Worker's route back after it counts once, and the next one escalates", async () => {
+    // state verification
+    const { db } = await freshDb();
+    const w = await startWaits(db, "spec");
+    await enterWait(w, "AWAIT_ANSWER", QUESTION);
+
+    await w.actions.answerRun(w.runId, "v1", (await w.run()).state_seq);
+    expect(await db.reworkCount(w.runId, "spec")).toBe(0);
+    await w.engine.tick();
+    await w.submit(PLAN_BACK_TO_SPEC);
+
+    expect((await w.run()).state).toBe("spec");
+    expect(await db.reworkCount(w.runId, "spec")).toBe(1);
+
+    await w.startWorker();
+    await w.submit(PLAN_BACK_TO_SPEC);
+
+    expect((await w.run()).state).toBe("ESCALATED");
+    expect((await w.lastTransition()).reason).toContain("reached its rework limit of 1");
+  });
+
   dbTest("the Question, its choices and the answer are redacted wherever the run keeps or shows them", async () => {
     // state verification
     const { db } = await freshDb();
