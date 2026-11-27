@@ -53,6 +53,9 @@ export const TRIGGER = ["github", "issue_assigned"] as const;
 export const FRONT_MATTER = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
 const HTML_COMMENT = /<!--[\s\S]*?-->\n?/g;
 
+/** Minutes a fixed wait for a person may last when timeouts_minutes does not list its state (spec #178: 7 days). */
+const WAIT_DEFAULT_MINUTES: Readonly<Record<string, number>> = { AWAIT_APPROVAL: 7 * 24 * 60, AWAIT_ANSWER: 7 * 24 * 60 };
+
 /** yaml.safe_load: duplicate keys are allowed (the last wins), as in PyYAML. */
 export function loadYaml(text: string): unknown {
   return parseYaml(text, { uniqueKeys: false });
@@ -486,9 +489,14 @@ export class Config {
     return toInt(req(this.raw, name));
   }
 
+  /**
+   * Seconds a step or a fixed wait may stay in `state`, from timeouts_minutes. A state not listed gets 60 minutes, except the
+   * waits for a person (AWAIT_APPROVAL, AWAIT_ANSWER), which get 7 days (spec #178).
+   */
   timeoutS(state: string): number {
     const t = req(this.raw, "timeouts_minutes");
-    return toInt(Object.hasOwn(t, state) ? t[state] : 60) * 60;
+    const unlisted = Object.hasOwn(WAIT_DEFAULT_MINUTES, state) ? WAIT_DEFAULT_MINUTES[state]! : 60;
+    return toInt(Object.hasOwn(t, state) ? t[state] : unlisted) * 60;
   }
 
   /**
@@ -523,7 +531,7 @@ export class Config {
     return { name: String(a.name), email: String(a.email) };
   }
 
-  /** Minutes a step may stay in a state, by state; a state not listed gets 60 (timeoutS). */
+  /** Minutes a step may stay in a state, by state; a state not listed gets its default (timeoutS). */
   get timeoutsMinutes(): Record<string, number> {
     return Object.fromEntries(Object.entries(req(this.raw, "timeouts_minutes") as Dict).map(([state, minutes]) => [state, toInt(minutes)]));
   }

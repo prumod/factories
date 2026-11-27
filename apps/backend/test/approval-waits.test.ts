@@ -25,6 +25,7 @@ const SECRET = "sk-ant-abcdefghijklmnop";
 const APPROVAL_CONTENT = { skill: "approval", kind: "content", text: "Review this text" };
 const IMPLEMENT_DONE = { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "" };
 const IMPLEMENT_OK = { ok: true, head_sha: "0123456789abcdef0123456789abcdef01234567", implement: {} };
+const DAY_S = 24 * 60 * 60;
 
 describe("blueprint.approvals schema and definition validation", () => {
   test("accepts content, tool use, and stage move with declared stage and terminal targets", () => {
@@ -181,6 +182,27 @@ describe("Approval requests (AWAIT_APPROVAL)", () => {
     const prompt = w.cfg.emit("stage-prompt", back, { stage });
     expect(prompt).not.toContain("Your approval request was declined");
     expect(prompt).not.toContain("Use subtract, not minus");
+  });
+});
+
+describe("the timeout of a wait with no entry in timeouts_minutes", () => {
+  test("AWAIT_APPROVAL and AWAIT_ANSWER default to 7 days, other states keep 60 minutes", () => {
+    const dir = variant((factory) => {
+      delete factory.timeouts_minutes.AWAIT_APPROVAL;
+      delete factory.timeouts_minutes.AWAIT_ANSWER;
+      delete factory.timeouts_minutes.AWAIT_PLAN_APPROVAL;
+    });
+    const cfg = load(dir);
+    expect(cfg.timeoutS("AWAIT_APPROVAL")).toBe(7 * DAY_S);
+    expect(cfg.timeoutS("AWAIT_ANSWER")).toBe(7 * DAY_S);
+    expect(cfg.timeoutS("AWAIT_PLAN_APPROVAL")).toBe(60 * 60);
+  });
+
+  test("a value the definition lists wins over the 7-day default", () => {
+    const dir = variant((factory) => {
+      factory.timeouts_minutes.AWAIT_APPROVAL = 5;
+    });
+    expect(load(dir).timeoutS("AWAIT_APPROVAL")).toBe(5 * 60);
   });
 });
 
