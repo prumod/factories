@@ -194,12 +194,14 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
   const { data: run, isLoading, error: runError } = useQuery({ queryKey: ["run", runId], queryFn: () => api.run(runId!), enabled: !!runId && !streaming && !foreign });
   // A plan is decided at the gate the card first showed: a newer plan is never approved on this card's say-so.
   const decidesPlan = action === "approve" || action === "request-changes";
+  // An answer, too, names the questions the card first showed: a run that moved since refuses it (409).
+  const pinsSeq = decidesPlan || action === "answer";
   const [seenSeq, setSeenSeq] = useState<number | null>(() => keptCards.get(toolCallId)?.stateSeq ?? null);
   useEffect(() => {
-    if (!decidesPlan || seenSeq !== null || !run) return;
+    if (!pinsSeq || seenSeq !== null || !run) return;
     setSeenSeq(run.stateSeq);
     keptCards.set(toolCallId, { ...keptCards.get(toolCallId), stateSeq: run.stateSeq });
-  }, [decidesPlan, seenSeq, run, toolCallId]);
+  }, [pinsSeq, seenSeq, run, toolCallId]);
   const [edited, setEdited] = useState<string | null>(() => keptCards.get(toolCallId)?.edit ?? null);
   const [recheck] = useState(() => keptCards.get(toolCallId)?.recheck === true);
   const [error, setError] = useState<string | null>(null);
@@ -214,7 +216,7 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
   const text = view.text ? (edited ?? args[view.text.arg] ?? "") : "";
   const wrongState = run && !accepts.includes(run.state);
   const atGate = runThread?.gated === true;
-  const blocked = streaming || !runId || foreign || (view.text?.required && !text.trim()) || (decidesPlan && seenSeq === null);
+  const blocked = streaming || !runId || foreign || (view.text?.required && !text.trim()) || (pinsSeq && seenSeq === null);
   const moved = decidesPlan && run !== undefined && seenSeq !== null && run.stateSeq !== seenSeq;
   const hasEdit = !!view.text && edited !== null && edited !== (args[view.text.arg] ?? "");
 
@@ -295,7 +297,7 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
   function approve() {
     if (decided.current || catchUpFirst() || !tabs) return;
     setError(null);
-    const body = { ...(decidesPlan ? { stateSeq: seenSeq! } : {}), ...(view.text && (view.text.required || text.trim()) ? { [view.text.arg]: text } : {}) };
+    const body = { ...(pinsSeq ? { stateSeq: seenSeq! } : {}), ...(view.text && (view.text.required || text.trim()) ? { [view.text.arg]: text } : {}) };
     void follow(
       startDecision(toolCallId, tabs, async () => {
         let response: RunActionResponse;

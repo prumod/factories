@@ -252,7 +252,7 @@ const gateSchema = z.number().int().min(0);
 const GATE_BODY = 'it must carry "stateSeq", the run\'s stateSeq when the operator saw the plan';
 
 const approveBodySchema = z.object({ stateSeq: gateSchema }) satisfies z.ZodType<ApproveRunRequest>;
-const answerBodySchema = z.object({ answer: z.string() }) satisfies z.ZodType<AnswerRunRequest>;
+const answerBodySchema = z.object({ answer: z.string(), stateSeq: gateSchema }) satisfies z.ZodType<AnswerRunRequest>;
 const requestChangesBodySchema = z.object({ stateSeq: gateSchema, feedback: z.string() }) satisfies z.ZodType<RequestChangesRunRequest>;
 const routeBodySchema = z.object({ stateSeq: gateSchema, route: z.string() }) satisfies z.ZodType<RouteRunRequest>;
 const replyBodySchema = z.object({ stateSeq: gateSchema, reply: z.string() }) satisfies z.ZodType<ReplyRunRequest>;
@@ -685,8 +685,8 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     },
     answer: async (c, id) => {
       const parsed = answerBodySchema.safeParse(await jsonBody(c));
-      if (!parsed.success) return badRequest(c, 'the body must be {"answer": string}');
-      return act(c, () => actions.answerRun(id, parsed.data.answer));
+      if (!parsed.success) return badRequest(c, `the body must be {"answer": string, "stateSeq": number}: it must carry "stateSeq", the run's stateSeq when the operator saw its questions`);
+      return act(c, () => actions.answerRun(id, parsed.data.answer, parsed.data.stateSeq));
     },
     "request-changes": async (c, id) => {
       const parsed = requestChangesBodySchema.safeParse(await jsonBody(c));
