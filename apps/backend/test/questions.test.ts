@@ -6,7 +6,7 @@ import { afterEach, describe, expect, vi } from "vitest";
 
 import { RunActionError } from "../src/engine-actions.js";
 import { usePostgres } from "./step-harness.js";
-import { atStateSeq, DAY_MS, enterWait, startWaits } from "./waits-harness.js";
+import { atStateSeq, DAY_MS, enterWait, startWaits, tickedHourly } from "./waits-harness.js";
 
 const { dbTest, freshDb } = usePostgres("questions.test.ts");
 
@@ -101,6 +101,7 @@ describe("Questions (features/waits/questions.feature)", () => {
     const w = await startWaits(db, "triage");
     await enterWait(w, "AWAIT_ANSWER", QUESTION);
     const snapshot = w.sb.snapshots[0]!.snapshot;
+    await tickedHourly(db, entered, entered + 7 * DAY_MS);
     vi.setSystemTime(entered + 7 * DAY_MS + 60_000);
 
     await w.engine.tick();

@@ -191,3 +191,15 @@ export async function atStateSeq(w: Waits, state: string, seq: number): Promise<
   expect((await w.run()).state).toBe(state);
   await w.atSeq(seq);
 }
+
+const HOUR_MS = 60 * 60 * 1000;
+/** A gap threshold above any test span, so no heartbeat gap counts as downtime (the engine's DOWNTIME_GAP_S is shorter). */
+const RUNNING_GAP_S = (30 * DAY_MS) / 1000;
+
+/**
+ * Heartbeats of a running factory, one an hour from `from` (exclusive) to `to`. A test that jumps the clock past a wait's timeout
+ * needs them: without them the whole jump is stored as downtime and the wait never counts its days as running time.
+ */
+export async function tickedHourly(db: PgDb, from: number, to: number): Promise<void> {
+  for (let at = from + HOUR_MS; at <= to; at += HOUR_MS) await db.heartbeat(new Date(at), RUNNING_GAP_S);
+}
