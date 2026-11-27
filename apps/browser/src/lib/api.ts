@@ -1,5 +1,5 @@
 /** The dashboard API client. Every call sends the session cookie; a 401 means "no session". */
-import type { AccessRequest, AccessRequestList, WorkerDetail, WorkerList, AnswerRunRequest, ApiError, ApproveRunRequest, AutomationList, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RegisterRepositoryRequest, RepositoryList, ReplyRunRequest, RequestChangesRunRequest, RerunRunRequest, RestartRunRequest, RetryRunRequest, RewindRunRequest, RouteRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeList, StopRunRequest, TryTranscript } from "@factory/api";
+import type { AccessRequest, AccessRequestList, WorkerDetail, WorkerList, AnswerRunRequest, ApiError, ApproveRunRequest, AutomationList, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DeclineRunRequest, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RegisterRepositoryRequest, RepositoryList, ReplyRunRequest, RequestChangesRunRequest, RerunRunRequest, RestartRunRequest, RetryRunRequest, RewindRunRequest, RouteRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeList, StopRunRequest, TryTranscript } from "@factory/api";
 import type { RunAction } from "@factory/api/chat";
 
 export const DASHBOARD_API = "/api/dashboard";
@@ -125,7 +125,7 @@ export type RunThreadAction = RunAction | "route" | "reply";
 export async function runAction(
   id: string,
   action: RunThreadAction,
-  body: Partial<AnswerRunRequest & ApproveRunRequest & RequestChangesRunRequest & RetryRunRequest & RouteRunRequest & ReplyRunRequest> = {},
+  body: Partial<AnswerRunRequest & ApproveRunRequest & DeclineRunRequest & RequestChangesRunRequest & RetryRunRequest & RouteRunRequest & ReplyRunRequest> = {},
   thread?: { factory: string; threadId: string },
 ): Promise<RunActionResponse> {
   const scope = thread ? `${of(thread.factory)}/threads/${encodeURIComponent(thread.threadId)}` : "";

@@ -173,7 +173,7 @@ export async function startWaits(db: PgDb, stage: string): Promise<Waits> {
   const run = await db.createRun("run-1", FACTORY, makeTicket(), "v", "issue-assigned");
   if (!run) throw new Error("the run was not created");
   await db.transition(run.id, stage, "entered for the test");
-  return new Waits(cfg, db, sb, engine, routeRunActions([engine]) as unknown as WaitActions, run.id);
+  return new Waits(cfg, db, sb, engine, routeRunActions([engine]), run.id);
 }
 
 /**
@@ -190,4 +190,16 @@ export async function enterWait(w: Waits, state: "AWAIT_APPROVAL" | "AWAIT_ANSWE
 export async function atStateSeq(w: Waits, state: string, seq: number): Promise<void> {
   expect((await w.run()).state).toBe(state);
   await w.atSeq(seq);
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+/** A gap threshold above any test span, so no heartbeat gap counts as downtime (the engine's DOWNTIME_GAP_S is shorter). */
+const RUNNING_GAP_S = (30 * DAY_MS) / 1000;
+
+/**
+ * Heartbeats of a running factory, one an hour from `from` (exclusive) to `to`. A test that jumps the clock past a wait's timeout
+ * needs them: without them the whole jump is stored as downtime and the wait never counts its days as running time.
+ */
+export async function tickedHourly(db: PgDb, from: number, to: number): Promise<void> {
+  for (let at = from + HOUR_MS; at <= to; at += HOUR_MS) await db.heartbeat(new Date(at), RUNNING_GAP_S);
 }

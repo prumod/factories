@@ -36,7 +36,7 @@ import type { ValidateFunction } from "ajv/dist/2020.js";
 import { operatorComment, withOperatorComments } from "./adapters/intake.js";
 import type { Ticket } from "./adapters/intake.js";
 import { redactTicket } from "./redact.js";
-import { assignGrader, assignStage, chosenRoute, GRADE_STATE, gateOfWait, gateView, gateWaitStates, nextOf, RECORD_ROLE, selectRoute, stageOf, stateOfTarget } from "./blueprint.js";
+import { approvedRoute, assignGrader, assignStage, chosenRoute, declinedRoute, GRADE_STATE, gateOfWait, gateView, gateWaitStates, nextOf, RECORD_ROLE, selectRoute, stageOf, stateOfTarget } from "./blueprint.js";
 import type { Next } from "./blueprint.js";
 import type { BlueprintRoute, Config, FlatStage } from "./config.js";
 import type { Ctx, EngineCtx, SandboxInfo } from "./ctx.js";
@@ -51,7 +51,7 @@ import { fixAttemptsRemain, headBindingViolations, reworkRemains } from "./guard
 import { getLogger } from "./log.js";
 import { runPrompt } from "./run-views.js";
 import { sandboxStart } from "./sandbox-runner.js";
-import { askingStep, requestText, waitStateOf } from "./waits.js";
+import { approvalOf, askingStep, requestText, spentSnapshot, waitStateOf } from "./waits.js";
 import type { WaitReply } from "./waits.js";
 import type { EventData, RunEvent } from "./templates.js";
 
@@ -166,6 +166,7 @@ function formatThreadPrompt(prompt: RunThreadPrompt | null): string | null {
   if (!prompt) return null;
   if (prompt.kind === "needs_info") return prompt.questions.map((q) => `- ${q}`).join("\n");
   if (prompt.kind === "question") return [prompt.prompt, ...prompt.choices.map((c) => `- ${c}`)].join("\n\n");
+  if (prompt.kind === "approval_request") return prompt.approvalKind ? `[${prompt.approvalKind}] ${prompt.text}` : prompt.text;
   if (prompt.kind === "gate") return [prompt.text, ...prompt.routes.map((r) => `- ${r.label ?? r.to}: ${r.when}`)].join("\n\n");
   if (prompt.kind === "plan_approval") {
     return `${prompt.plan.summary}\n\nRisk: ${prompt.plan.risk}${prompt.plan.riskReason ? ` (${prompt.plan.riskReason})` : ""}`;
@@ -209,6 +210,9 @@ export class Engine<C extends Ctx = Ctx> {
       takeRoute: (run, route) => this.takeRoute(run, route),
       postGateOfWait: (run, state, reason) => this.postGateOfWait(run, state, reason),
       resumeWait: (run, reply, reason) => this.resumeWait(run, reply, reason),
+      approveApproval: (run, reason) => this.approveApproval(run, reason),
+      declineApproval: (run, note, reason) => this.declineApproval(run, note, reason),
+      discardSnapshot: (snapshot) => this.discardSnapshot(snapshot),
     });
   }
 
@@ -346,7 +350,12 @@ export class Engine<C extends Ctx = Ctx> {
           await this.killCurrentSandbox(run);
           await this.postGateOfWait(run, pending.move.state, pending.move.reason ?? "");
         };
-        if (await this.ctx.pushBroker.recover(run, beforePush)) await this.announce(run, pending.move.state, pending.move.reason);
+        if (await this.ctx.pushBroker.recover(run, beforePush)) {
+          // The Revert's move makes the state change in its own transaction: the snapshot it spends is deleted here, as move() does.
+          const spent = spentSnapshot(run, pending.move.state, pending.move.fields);
+          if (spent) await this.discardSnapshot(spent);
+          await this.announce(run, pending.move.state, pending.move.reason);
+        }
       } catch (error) {
         log.exception(`finishing the revert of run ${run.id} failed; a pinned sha the factory refuses or cannot find, or a branch that moved on GitHub, drops the revert; any other failure is retried next tick`, error);
       }
@@ -546,6 +555,10 @@ export class Engine<C extends Ctx = Ctx> {
     return this.actions.approveRun(runId, stateSeq);
   }
 
+  declineRun(runId: string, stateSeq: number, note: string): Promise<RunActionOutcome> {
+    return this.actions.declineRun(runId, stateSeq, note);
+  }
+
   requestChangesRun(runId: string, stateSeq: number, feedback: string): Promise<RunActionOutcome> {
     return this.actions.requestChangesRun(runId, stateSeq, feedback);
   }
@@ -592,9 +605,8 @@ export class Engine<C extends Ctx = Ctx> {
   async move(run: Run, state: string, reason: string, attempt: number | null = null, fields: RunFields = {}, events: Array<NewEvent> = [], rework: string | null = null): Promise<void> {
     // The one write to run_states: its reason is redacted here, whatever text the caller built it from.
     const stored = this.ctx.redactor.text(reason);
-    // A run that ends spends its wait's snapshot: nothing resumes from it any more.
-    const spent = isTerminalState(state) && run.wait_snapshot_id ? run.wait_snapshot_id : null;
-    const applied: RunFields = spent ? { wait_snapshot_id: null, ...fields } : fields;
+    const spent = spentSnapshot(run, state, fields);
+    const applied: RunFields = spent ? { ...fields, wait_snapshot_id: null } : fields;
     if (!(await this.db.transition(run.id, state, stored, attempt, applied, run.state_seq, events, rework))) throw new RunChangedError(run);
     if (spent) await this.discardSnapshot(spent);
     await this.announce(run, state, stored);
@@ -768,9 +780,10 @@ export class Engine<C extends Ctx = Ctx> {
     const out = step.outcome as Dict;
     // The step resumed from a wait has ended: the snapshot it resumed from is spent, whatever the step chose next.
     if (run.wait_snapshot_id) run = await this.spendWaitSnapshot(run);
-    // A Worker's request in any Stage: the run waits for a person.
+    // A Worker's request in any Stage: the run waits for a person. The decline note stays until the Stage succeeds.
     const wait = waitStateOf(out);
     if (wait !== null) return this.enterWait(run, step, wait);
+    if (run.feedback?.source === "decline" && run.feedback.stage === run.state) run = await this.spendDeclineNote(run);
     const s = run.state;
     if (s === GRADE_STATE) {
       await this.move(run, "OPEN_PR", `graded ${out.grades.length} unaided attachment(s)`);
@@ -991,7 +1004,7 @@ export class Engine<C extends Ctx = Ctx> {
    * with passing verification evidence bound to its head commit; anything else escalates. Then Grading runs when the run
    * holds unaided attachments, and OPEN_PR opens the PR. No route skips either.
    */
-  private async deliver(run: Run, reason: string): Promise<void> {
+  private async deliver(run: Run, reason: string, fields: RunFields = {}): Promise<void> {
     const head = run.head_sha;
     if (head === null || head === run.base_sha) {
       await this.escalate(run, "the run reached done with no change to deliver");
@@ -1004,7 +1017,7 @@ export class Engine<C extends Ctx = Ctx> {
       return;
     }
     const recall = (await this.db.attachmentsForRun(run.id)).some((a) => a.kind === "unaided");
-    await this.move(run, recall ? GRADE_STATE : "OPEN_PR", reason);
+    await this.move(run, recall ? GRADE_STATE : "OPEN_PR", reason, null, fields);
   }
 
   /** The implement stage a change goes back to: the one the Worker's route names when it names one, else the run's own. */
@@ -1117,6 +1130,71 @@ export class Engine<C extends Ctx = Ctx> {
     if (resumed && run.wait_snapshot_id) await this.startRestored(resumed, run.wait_snapshot_id);
   }
 
+  /**
+   * An Owner or Member approved a mid-Stage Approval request (AWAIT_APPROVAL): follow the blueprint's per-kind `approve`
+   * route (defaulting to the asking Stage), restore the sandbox from the wait's snapshot for a work Stage so the Worker
+   * continues its session (`claude --continue`), or clear the snapshot in the move that ends the wait when routing to a gate or a terminal outcome.
+   */
+  async approveApproval(run: Run, reason: string): Promise<void> {
+    const asking = askingStep(await this.db.stepsForRun(run.id), run.state);
+    if (!asking) throw new Error(`run ${run.id} waits in ${run.state} with no step that asked`);
+    const { kind } = approvalOf(asking.outcome);
+    const next = approvedRoute(this.blueprint, this.blueprint.approvals, kind);
+    if (next?.kind === "terminal") {
+      if (next.outcome === "rejected") await this.finish(run, "REJECTED", reason, true);
+      else if (next.outcome === "escalated") await this.escalate(run, reason);
+      else await this.deliver(run, reason, { wait_snapshot_id: null });
+      return;
+    }
+    const targetId = next ? next.id : asking.state;
+    // A gate's move clears the snapshot, and move() deletes it.
+    if (this.stage(targetId).kind === "gate") {
+      await this.enterGate(run, targetId, reason, { wait_snapshot_id: null });
+      return;
+    }
+    const request = this.ctx.redactor.text(requestText(asking.outcome));
+    const feedback: WaitReply = { source: "wait", wait: run.state, stage: targetId, request, reply: "Approved" };
+    await this.move(run, targetId, reason, null, { feedback: feedback as unknown as Dict });
+    const resumed = await this.db.getRun(run.id);
+    if (resumed && run.wait_snapshot_id) await this.startRestored(resumed, run.wait_snapshot_id);
+  }
+
+  /**
+   * An Owner or Member declined a mid-Stage Approval request (AWAIT_APPROVAL) with a redacted note: follow the blueprint's
+   * per-kind `decline` route (defaulting to the asking Stage), counting toward that Stage's Rework limit. At the limit the
+   * run escalates and deletes the snapshot; otherwise it returns to the Stage fresh with the note and deletes the snapshot.
+   */
+  async declineApproval(run: Run, note: string, reason: string): Promise<void> {
+    const asking = askingStep(await this.db.stepsForRun(run.id), run.state);
+    if (!asking) throw new Error(`run ${run.id} waits in ${run.state} with no step that asked`);
+    const { kind } = approvalOf(asking.outcome);
+    const next = declinedRoute(this.blueprint, this.blueprint.approvals, kind);
+    if (next?.kind === "terminal") {
+      if (next.outcome === "rejected") await this.finish(run, "REJECTED", reason, true);
+      else if (next.outcome === "escalated") await this.escalate(run, reason);
+      else await this.deliver(run, reason, { wait_snapshot_id: null });
+      return;
+    }
+    const targetId = next ? next.id : asking.state;
+    // A gate's move, and the decline's own move below, clear the snapshot; move() deletes it, once.
+    if (this.stage(targetId).kind === "gate") {
+      await this.enterGate(run, targetId, reason, { wait_snapshot_id: null });
+      return;
+    }
+    if (!(await this.takeSendBackOrEscalate(run, targetId, reason))) return;
+    const request = this.ctx.redactor.text(requestText(asking.outcome));
+    const redactedNote = this.ctx.redactor.text(note);
+    await this.move(
+      run,
+      targetId,
+      reason,
+      null,
+      { wait_snapshot_id: null, feedback: { source: "decline", stage: targetId, request, note: redactedNote } },
+      [],
+      targetId,
+    );
+  }
+
   /** Start the run's step in a sandbox restored from `snapshot`. A run that moved meanwhile gets no step: the next tick decides. */
   private async startRestored(run: Run, snapshot: string): Promise<void> {
     const record = this.stepRecord(run.state);
@@ -1140,8 +1218,14 @@ export class Engine<C extends Ctx = Ctx> {
     return { ...run, ...fields };
   }
 
+  /** The Stage a declined approval request returned to has succeeded: its note is spent, so a later entry does not repeat it. */
+  private async spendDeclineNote(run: Run): Promise<Run> {
+    await this.db.updateRun(run.id, { feedback: null });
+    return { ...run, feedback: null };
+  }
+
   /** Delete a snapshot nothing resumes from. A failure is logged: a leaked snapshot costs disk, not the run. */
-  private async discardSnapshot(snapshot: string): Promise<void> {
+  async discardSnapshot(snapshot: string): Promise<void> {
     try {
       await this.ctx.sandboxes.deleteSnapshot(snapshot);
     } catch (error) {

@@ -78,6 +78,7 @@ describe("a Worker's recent tries", () => {
         actions: {
           answerRun: refuse,
           approveRun: refuse,
+          declineRun: refuse,
           requestChangesRun: refuse,
           routeRun: refuse,
           replyRun: refuse,

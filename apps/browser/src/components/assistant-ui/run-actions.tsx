@@ -70,6 +70,14 @@ const VIEWS: Record<ActionToolName, ActionView> = {
     doneTitle: "Plan approved",
     verb: "approve the plan",
   },
+  decline_run: {
+    title: "Decline the approval request",
+    icon: Ban,
+    effect: () => <>Sends the run back to the Stage that asked, with your note, and counts toward that Stage&apos;s Rework limit.</>,
+    text: { arg: "note", label: "Note", description: () => "Why the request is declined and what the Worker should change.", required: true },
+    doneTitle: "Approval request declined",
+    verb: "decline the approval request",
+  },
   request_changes_run: {
     title: "Request changes to the plan",
     icon: ClipboardPen,
@@ -192,10 +200,7 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
   // The model's word is not the thread's scope: a call for another run is neither loaded nor offered.
   const foreign = runThread !== null && !!runId && runId !== runThread.runId;
   const { data: run, isLoading, error: runError } = useQuery({ queryKey: ["run", runId], queryFn: () => api.run(runId!), enabled: !!runId && !streaming && !foreign });
-  // A plan is decided at the gate the card first showed: a newer plan is never approved on this card's say-so.
-  const decidesPlan = action === "approve" || action === "request-changes";
-  // An answer, too, names the questions the card first showed: a run that moved since refuses it (409).
-  const pinsSeq = decidesPlan || action === "answer";
+  const pinsSeq = ACTION_TOOLS[tool].pinsStateSeq;
   const [seenSeq, setSeenSeq] = useState<number | null>(() => keptCards.get(toolCallId)?.stateSeq ?? null);
   useEffect(() => {
     if (!pinsSeq || seenSeq !== null || !run) return;
@@ -217,7 +222,7 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
   const wrongState = run && !accepts.includes(run.state);
   const atGate = runThread?.gated === true;
   const blocked = streaming || !runId || foreign || (view.text?.required && !text.trim()) || (pinsSeq && seenSeq === null);
-  const moved = decidesPlan && run !== undefined && seenSeq !== null && run.stateSeq !== seenSeq;
+  const moved = pinsSeq && run !== undefined && seenSeq !== null && run.stateSeq !== seenSeq;
   const hasEdit = !!view.text && edited !== null && edited !== (args[view.text.arg] ?? "");
 
   // An edit lives only in this card: the conversation does not load again under it.
@@ -414,6 +419,7 @@ function actionTool(name: ActionToolName) {
 export const runActions = defineToolkit({
   answer_run: actionTool("answer_run"),
   approve_run: actionTool("approve_run"),
+  decline_run: actionTool("decline_run"),
   request_changes_run: actionTool("request_changes_run"),
   retry_run: actionTool("retry_run"),
 });

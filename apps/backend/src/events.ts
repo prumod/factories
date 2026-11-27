@@ -99,7 +99,7 @@ export interface EffectRow {
  * the live writers use: a push's sha, a Revert's `revert:<token>`, a PR's number, a notification's `<event>:<key>`.
  */
 export function effectAsEvent(effect: Pick<EffectRow, "key" | "run_id" | "kind" | "value">): (NewEvent & { id: string }) | null {
-  const value = effect.value !== null && typeof effect.value === "object" ? (effect.value as Record<string, unknown>) : null;
+  const value = effect.value !== null && typeof effect.value === "object" && !Array.isArray(effect.value) ? (effect.value as Record<string, unknown>) : null;
   if (!value) return null;
   const built = ((): NewEvent | null => {
     if (effect.kind === "push") {

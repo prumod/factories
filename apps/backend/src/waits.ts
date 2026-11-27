@@ -8,12 +8,27 @@
  * reads them. The engine makes the moves (engine.ts enterWait, resumeWait) and the step handlers resume the sandbox
  * (steps.ts sandboxEntry, firstPrompt).
  */
-import type { Step } from "./db.js";
+import { isTerminalState } from "@factory/api/chat";
+
+import type { Run, RunFields, Step } from "./db.js";
 
 type Dict = Record<string, any>;
 
+/**
+ * The wait snapshot a move spends, or null when it spends none. A move spends the run's snapshot when it ends the run, or when it
+ * clears `wait_snapshot_id` (a Rewind or Rerun past the wait): nothing resumes from the snapshot any more. A Stop or a Continue
+ * keeps it, so the caller deletes the snapshot the returned id names, once, after the move commits.
+ */
+export function spentSnapshot(run: Pick<Run, "wait_snapshot_id">, state: string, fields: RunFields): string | null {
+  if (!run.wait_snapshot_id) return null;
+  return isTerminalState(state) || fields.wait_snapshot_id === null ? run.wait_snapshot_id : null;
+}
+
 /** The wait state each kind of Worker request puts a run in, by the request's `skill`. */
-export const WAIT_REQUEST_STATES: Readonly<Record<string, string>> = { question: "AWAIT_ANSWER" };
+export const WAIT_REQUEST_STATES: Readonly<Record<string, string>> = {
+  question: "AWAIT_ANSWER",
+  approval: "AWAIT_APPROVAL",
+};
 
 /** The wait state a step's outcome asks for, or null when the outcome is a Stage result. */
 export function waitStateOf(outcome: unknown): string | null {
@@ -34,8 +49,17 @@ export function questionOf(outcome: Dict | null | undefined): { prompt: string; 
   return { prompt: typeof outcome?.prompt === "string" ? outcome.prompt : "", choices: strings(outcome?.choices) };
 }
 
+/** A Worker's Approval request, as its step's outcome holds it. */
+export function approvalOf(outcome: Dict | null | undefined): { kind: string; text: string } {
+  return { kind: typeof outcome?.kind === "string" ? outcome.kind : "", text: typeof outcome?.text === "string" ? outcome.text : "" };
+}
+
 /** What the Worker asked for, in words: the text the resumed Worker is reminded of with the reply. */
 export function requestText(outcome: Dict | null | undefined): string {
+  if (outcome?.skill === "approval") {
+    const { kind, text } = approvalOf(outcome);
+    return kind ? `[${kind}] ${text}` : text;
+  }
   const { prompt, choices } = questionOf(outcome);
   return choices.length > 0 ? `${prompt}\n\nChoices: ${choices.join("; ")}` : prompt;
 }
@@ -43,13 +67,13 @@ export function requestText(outcome: Dict | null | undefined): string {
 /** A person's reply to a wait, kept as the resumed Stage's `runs.feedback` until that Stage's step ends. */
 export interface WaitReply {
   source: "wait";
-  /** The wait the reply ends (AWAIT_ANSWER). */
+  /** The wait the reply ends (AWAIT_ANSWER or AWAIT_APPROVAL). */
   wait: string;
-  /** The asking Stage: the one that resumes from the wait's snapshot. */
+  /** The resumed Stage: the one that resumes from the wait's snapshot. */
   stage: string;
   /** What the Worker asked for (requestText), redacted. */
   request: string;
-  /** The person's reply (a chosen option or free text), redacted. */
+  /** The person's reply (a chosen option, free text, or approval), redacted. */
   reply: string;
 }
 

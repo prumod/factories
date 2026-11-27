@@ -814,6 +814,15 @@ async function endStep(ctx: StepCtx, stepId: string, end: StepEnd): Promise<bool
   return false;
 }
 
+/** Delete a snapshot nothing resumes from. A failure is logged: a leaked snapshot costs disk, not the step. */
+async function discardSnapshot(ctx: StepCtx, snapshot: string): Promise<void> {
+  try {
+    await ctx.sandboxes.deleteSnapshot(snapshot);
+  } catch (error) {
+    log.warning(`could not delete snapshot ${snapshot}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 /** Run one claimed step to completion and record its outcome. Never throws. */
 export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
   const step = (await ctx.db.getStep(stepId))!;
@@ -826,6 +835,8 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
     let outcome = await handler(ctx, run, step, sandboxEntry(run, step));
     outcome = redactJson(outcome, (text) => ctx.redactor.text(text)) as Dict; // agent text is stored redacted
     if (await endStep(ctx, stepId, { status: "succeeded", outcome, finished_at: now() })) log.info(`step ${stepId} succeeded`);
+    // A wait's snapshot is held by the outcome only: when the step's ending is not recorded, no run will resume from it.
+    else if (typeof outcome.snapshot_id === "string") await discardSnapshot(ctx, outcome.snapshot_id);
   } catch (error) {
     try {
       if (error instanceof Superseded) {

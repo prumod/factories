@@ -165,6 +165,7 @@ async function startDashboard({
   const actions: RunActions = {
     answerRun: (id, answer, stateSeq) => reply("answer", id, answer, stateSeq),
     approveRun: (id, stateSeq) => reply("approve", id, stateSeq),
+    declineRun: (id, stateSeq, note) => reply("decline", id, stateSeq, note),
     requestChangesRun: (id, stateSeq, feedback) => reply("request-changes", id, stateSeq, feedback),
     routeRun: (id, stateSeq, route) => reply("route", id, stateSeq, route),
     replyRun: (id, stateSeq, text) => reply("reply", id, stateSeq, text),

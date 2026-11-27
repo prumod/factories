@@ -14,7 +14,7 @@ import type { ErrorObject, ValidateFunction } from "ajv/dist/2020.js";
 import addFormatsModule from "ajv-formats";
 import { YAMLParseError } from "yaml";
 
-import { isTerminalOutcome, reworkLimitProblem, stageNodes } from "./blueprint.js";
+import { approvalRouteProblems, isTerminalOutcome, reworkLimitProblem, stageNodes } from "./blueprint.js";
 import { FRONT_MATTER, loadYaml } from "./config.js";
 import type { Dict } from "./config.js";
 import { cronProblems, timezoneProblem } from "./cron.js";
@@ -417,6 +417,10 @@ export class Checker {
           }
         }
       }
+    }
+
+    for (const problem of approvalRouteProblems(leafIds, factory.blueprint.approvals)) {
+      this.err(factoryPath, problem);
     }
 
     return leafIds;

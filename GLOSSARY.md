@@ -9,8 +9,11 @@ The workflow of a factory, in `factory.yaml`: an `entry` Stage and the Stages th
 _Avoid_: Pipeline, state machine, workflow (alone)
 
 **Stage**:
-One node of the blueprint, with an ID (a dot path when nested, such as `work.verify`). A Stage names a Worker, a Runner, Skills and the Routes that leave it. A run is in one Stage at a time; a Rewind or Rerun targets a Stage the run has reached. A Stage of `kind: gate` is a Gate.
-_Avoid_: Step (for the node; a step is one run of a Stage), phase (for the node), state
+One node of the blueprint, with an ID (a dot path when nested, such as `work.verify`). A Stage names a Worker, a Runner, Skills and the Routes that leave it. A run is in one Stage at a time; a Rewind or Rerun targets a Stage the run has reached. A Stage of `kind: gate` is a Gate._Avoid_: Step (for the node; a step is one run of a Stage), phase (for the node), state
+
+**Step**:
+One run of a Stage, or of the core's own grading or pull-request phase. A Stage the run reaches again, by a rework, a Rewind or a Rerun, runs a new step. The Runner's sandbox, the Agent provider's session and the Transcript all belong to one step.
+_Avoid_: Stage (for one run of it)
 
 **Route**:
 An edge from a Stage to another Stage or to an end (`done`, `escalated`, `rejected`), with a plain-language `when` condition. The Stage's Worker picks the Route when the Stage has more than one.

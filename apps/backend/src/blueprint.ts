@@ -66,8 +66,55 @@ export function reworkLimitOf(id: string, raw: RawStage): number | null {
 /** The approval request kinds a stage may make (GLOSSARY.md, Approval request). */
 export const APPROVAL_KINDS: ReadonlyArray<string> = ["content", "tool use", "stage move"];
 
-/** Where an approved request of each kind leads: the blueprint's `approvals` map. A kind it does not name leads nowhere. */
-export type ApprovalRoutes = Partial<Record<string, { approve?: string }>>;
+/** Where an approved or declined request of each kind leads: the blueprint's `approvals` map. */
+export type ApprovalRoutes = Partial<Record<string, { approve?: string; decline?: string }>>;
+
+const APPROVAL_OUTCOMES = ["approve", "decline"] as const;
+
+/** Validation problems on `blueprint.approvals`, checked against the blueprint's declared leaf stages and terminal outcomes. */
+export function approvalRouteProblems(leafIds: ReadonlySet<string>, raw: unknown): Array<string> {
+  if (raw === undefined) return [];
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return ["blueprint.approvals must be an object keyed by approval kind"];
+  }
+  const problems: Array<string> = [];
+  for (const [kind, entry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!APPROVAL_KINDS.includes(kind)) {
+      problems.push(`blueprint.approvals: unknown approval kind '${kind}' (expected one of: ${APPROVAL_KINDS.join(", ")})`);
+      continue;
+    }
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      problems.push(`blueprint.approvals['${kind}'] must be an object with approve/decline targets`);
+      continue;
+    }
+    for (const [key, value] of Object.entries(entry as Record<string, unknown>)) {
+      if (!APPROVAL_OUTCOMES.includes(key as (typeof APPROVAL_OUTCOMES)[number])) {
+        problems.push(`blueprint.approvals['${kind}']: unknown key '${key}' (expected approve or decline)`);
+        continue;
+      }
+      if (typeof value !== "string" || (!leafIds.has(value) && !isTerminalOutcome(value))) {
+        problems.push(`blueprint.approvals['${kind}'].${key} target '${String(value)}' does not match any declared stage or terminal outcome`);
+      }
+    }
+  }
+  return problems;
+}
+
+/** Parse and validate `blueprint.approvals` on definition load; throws on unknown kinds or undeclared targets. */
+export function approvalRoutesOf(stages: ReadonlyMap<string, FlatStage>, raw: unknown): ApprovalRoutes {
+  const leafIds = new Set(stages.keys());
+  const problems = approvalRouteProblems(leafIds, raw);
+  if (problems.length > 0) throw new Error(problems[0]);
+  if (raw === undefined) return {};
+  const out: ApprovalRoutes = {};
+  for (const [kind, entry] of Object.entries(raw as Record<string, Record<string, string>>)) {
+    out[kind] = {
+      ...(entry.approve !== undefined ? { approve: entry.approve } : {}),
+      ...(entry.decline !== undefined ? { decline: entry.decline } : {}),
+    };
+  }
+  return out;
+}
 
 /**
  * Where an approved request of `kind` leads, or null when the map names no route for that kind. A kind the blueprint does not
@@ -78,6 +125,17 @@ export function approvedRoute(bp: Blueprint, approvals: ApprovalRoutes, kind: st
   const target = approvals[kind]?.approve;
   if (target === undefined) return null;
   return nextOf(bp, { to: target, when: `an approved ${kind} request` });
+}
+
+/**
+ * Where a declined request of `kind` leads, or null when the map names no route for that kind (default: the asking Stage).
+ * A kind the blueprint does not know, or a target that is no declared stage or terminal outcome, throws.
+ */
+export function declinedRoute(bp: Blueprint, approvals: ApprovalRoutes, kind: string): Next | null {
+  if (!APPROVAL_KINDS.includes(kind)) throw new Error(`approval kind ${kind} is not one of ${APPROVAL_KINDS.join(", ")}`);
+  const target = approvals[kind]?.decline;
+  if (target === undefined) return null;
+  return nextOf(bp, { to: target, when: `a declined ${kind} request` });
 }
 
 /** The wait a run is in while it waits at the gate Stage `id` for a person's route choice or reply. */
