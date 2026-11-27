@@ -173,7 +173,7 @@ export async function startWaits(db: PgDb, stage: string): Promise<Waits> {
   const run = await db.createRun("run-1", FACTORY, makeTicket(), "v", "issue-assigned");
   if (!run) throw new Error("the run was not created");
   await db.transition(run.id, stage, "entered for the test");
-  return new Waits(cfg, db, sb, engine, routeRunActions([engine]) as unknown as WaitActions, run.id);
+  return new Waits(cfg, db, sb, engine, routeRunActions([engine]), run.id);
 }
 
 /**

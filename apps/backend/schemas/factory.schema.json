@@ -110,6 +110,22 @@
           "items": {
             "$ref": "#/$defs/stage"
           }
+        },
+        "approvals": {
+          "description": "Where approved or declined mid-Stage Approval requests lead, by kind.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "$ref": "#/$defs/approvalRoute"
+            },
+            "tool use": {
+              "$ref": "#/$defs/approvalRoute"
+            },
+            "stage move": {
+              "$ref": "#/$defs/approvalRoute"
+            }
+          }
         }
       }
     },
@@ -399,6 +415,20 @@
     "runnerName": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "approvalRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "approve": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$"
+        },
+        "decline": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$"
+        }
+      }
     },
     "route": {
       "type": "object",

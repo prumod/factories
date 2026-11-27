@@ -37,7 +37,7 @@ export interface GateTarget {
   prompt: GatePrompt;
 }
 
-type Action = "answer" | "approve" | "request-changes" | "route" | "reply";
+type Action = "answer" | "approve" | "decline" | "request-changes" | "route" | "reply";
 
 /** Explicit submission lifecycle of one gate instance (remounted per `stateSeq`). */
 export type SubmitState =
@@ -57,6 +57,8 @@ function actionBody(action: Action, stateSeq: number, text: string, option?: str
       return { stateSeq, answer: option ?? text };
     case "approve":
       return { stateSeq };
+    case "decline":
+      return { stateSeq, note: text };
     case "request-changes":
       return { stateSeq, feedback: text };
     case "route":
@@ -113,6 +115,30 @@ function renderGateView(
             <Button data-variant="solid" disabled={busy || empty} onClick={() => onSubmit("answer")} className="h-8 px-3.5">
               {submittingAction === "answer" && <LoaderCircle aria-hidden className="size-3.5 animate-spin" />}
               Send answer
+            </Button>
+          </div>
+        ),
+      };
+    case "approval_request":
+      return {
+        region: "Review the approval request",
+        placeholder: "Write a note to decline, or leave blank to approve",
+        actions: (
+          <div className="flex items-center justify-end gap-2">
+            <Button data-variant="ghost" disabled={busy || empty} onClick={() => onSubmit("decline")} className="h-8">
+              {submittingAction === "decline" && <LoaderCircle aria-hidden className="size-3.5 animate-spin" />}
+              Decline
+            </Button>
+            {/* Approve sends no text: a note left in the box would be lost, so it is sent with Decline or cleared first. */}
+            <Button
+              data-variant="solid"
+              disabled={busy || !empty}
+              title={empty ? undefined : "Clear the note to approve, or send it with Decline"}
+              onClick={() => onSubmit("approve")}
+              className="h-8 px-3.5"
+            >
+              {submittingAction === "approve" && <LoaderCircle aria-hidden className="size-3.5 animate-spin" />}
+              Approve
             </Button>
           </div>
         ),
