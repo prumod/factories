@@ -204,6 +204,29 @@ describe("an action call's stored result (a card decides once)", () => {
     for (const { message } of messages) expect((message.content as Array<Record<string, unknown>>)[0]!.result).toEqual(DONE);
   });
 
+  dbTest("a refused save still stores the done it brings for another call", async () => {
+    const { connect } = await freshDatabase();
+    const store = chatHistory(connect(), redactor);
+    const twoCalls = (id: string, first: unknown, second: unknown): ChatHistoryItem => ({
+      parentId: "u1",
+      message: {
+        id,
+        role: "assistant",
+        createdAt: "2026-11-20T10:00:00.000Z",
+        status: { type: "complete", reason: "unknown" },
+        content: ["t1", "t2"].map((toolCallId, i) => ({ type: "tool-call", toolCallId, toolName: "approve_run", args: {}, result: [first, second][i] })),
+      },
+    });
+    await store.append("thread-1", twoCalls("m1", DECLINED, DONE));
+
+    // The save carries the factory's done for t1 and a stale Reject for t2, which is refused: the message is not stored.
+    expect(await store.append("thread-1", twoCalls("m2", DONE, DECLINED))).toBe(false);
+
+    const { messages } = await store.load("thread-1");
+    expect(messages.map((m) => m.message.id)).toEqual(["m1"]);
+    expect((messages[0]!.message.content as Array<Record<string, unknown>>).map((c) => c.result)).toEqual([DONE, DONE]);
+  });
+
   dbTest("two saves at once cannot both win: the done stays", async () => {
     const { connect } = await freshDatabase();
     const store = chatHistory(connect(), redactor);

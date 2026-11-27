@@ -78,14 +78,14 @@ export interface Connector {
    * already has on GitHub (for accounts where the App is already installed).
    */
   startSync(ownerLogin: string): Promise<string>;
-  /** Whether `id` names a draft that has not expired. The draft stays: only `draft` takes it. */
+  /** Whether `id` names a draft that has not expired. The draft stays: only `takeDraft` takes it. */
   isOpen(id: string): Promise<boolean>;
   /**
    * Takes the draft: single-use, so of concurrent callers with the same `id` one gets it. Null when
    * `id` is unknown, expired or already taken. A caller that got the draft and stores nothing has
    * discarded it.
    */
-  draft(id: string): Promise<ConnectionDraft | null>;
+  takeDraft(id: string): Promise<ConnectionDraft | null>;
   /** Stores the connection to `installationId`; an installation already stored keeps its row. */
   complete(installationId: number): Promise<CodeHostConnection>;
   /** Stores a connection for each installation; existing rows are kept. */
@@ -113,7 +113,7 @@ export function createConnector({ db, app, webUrl, now = () => new Date() }: { d
       return `/auth/github-app/sync?state=${encodeURIComponent(id)}`;
     },
     isOpen: (id) => db.hasConnectionDraft(id, now()),
-    draft: (id) => db.consumeConnectionDraft(id, now()),
+    takeDraft: (id) => db.consumeConnectionDraft(id, now()),
     complete: storeConnection,
     async completeAll(installationIds) {
       const connections: Array<CodeHostConnection> = [];

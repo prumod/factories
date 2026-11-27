@@ -416,7 +416,7 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     const state = c.req.query("state") ?? "";
     if (!(await connector.isOpen(state))) return c.redirect(connectResult("expired"), 302);
     if (!Number.isSafeInteger(installation) || installation <= 0) {
-      await connector.draft(state);
+      await connector.takeDraft(state);
       return c.redirect(connectResult("refused"), 302);
     }
     return beginSignIn(c, connectResult("done"), { kind: "install", draft: state, installation });
@@ -497,7 +497,7 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
 
   /** Store the connection(s) that GitHub lists for the signed-in owner who started the draft; the draft is single-use. */
   async function finishConnect(connector: Connector, connect: PendingConnect, login: string, userToken: string): Promise<ConnectResult> {
-    const draft = await connector.draft(connect.draft);
+    const draft = await connector.takeDraft(connect.draft);
     if (!draft) return "expired";
     if (!sameLogin(draft.owner_login, login)) return "refused";
     let accessible: Array<number>;

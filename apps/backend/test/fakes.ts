@@ -470,11 +470,12 @@ export class MemDb implements Partial<Db> {
     return structuredClone(registration);
   }
   async addConnectionDraft(draft: ConnectionDraft): Promise<void> {
+    for (const [key, held] of this.drafts) if (held.expires_at <= new Date()) this.drafts.delete(key);
     if (this.drafts.has(draft.id)) throw new Error(`draft ${draft.id} exists`);
     this.drafts.set(draft.id, structuredClone(draft));
   }
   async consumeConnectionDraft(id: string, at: Date): Promise<ConnectionDraft | null> {
-    for (const [key, d] of this.drafts) if (d.expires_at <= at) this.drafts.delete(key);
+    for (const [key, draft] of this.drafts) if (draft.expires_at <= at) this.drafts.delete(key);
     const draft = this.drafts.get(id);
     this.drafts.delete(id);
     return draft ? structuredClone(draft) : null;

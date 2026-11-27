@@ -1290,11 +1290,13 @@ export class PgDb implements Db {
   }
 
   async addConnectionDraft({ id, owner_login, expires_at }: ConnectionDraft): Promise<void> {
+    // Abandoned flows are never consumed: every start removes the drafts that have expired.
+    await this.q("DELETE FROM connection_drafts WHERE expires_at <= $1", new Date());
     await this.q("INSERT INTO connection_drafts (id, owner_login, expires_at) VALUES ($1, $2, $3)", id, owner_login, expires_at);
   }
 
   async consumeConnectionDraft(id: string, at: Date): Promise<ConnectionDraft | null> {
-    // Abandoned flows leave drafts behind: every consume removes the ones that have expired.
+    // Every consume removes the drafts that have expired too.
     await this.q("DELETE FROM connection_drafts WHERE expires_at <= $1", at);
     // One statement: of concurrent callbacks with the same id, only one gets the row.
     return this.one<ConnectionDraft>("DELETE FROM connection_drafts WHERE id = $1 AND expires_at > $2 RETURNING id, owner_login, expires_at", id, at);
