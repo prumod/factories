@@ -1,4 +1,4 @@
-/** Postgres persistence: runs, state transitions, steps and idempotent effects (orchestrator/db.py). */
+/** Postgres persistence: runs, state transitions, steps and the events outbox (orchestrator/db.py). */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import pg from "pg";
@@ -7,6 +7,9 @@ import type { ChatHistoryItem } from "@factory/api";
 
 import type { AgentProvider, SchedulerSettings } from "./config.js";
 import { isScheduleRef } from "./adapters/schedule.js";
+import { eventId } from "./event-id.js";
+import { effectAsEvent, EVENT_KINDS } from "./events.js";
+import type { EffectRow, EventKind, EventRow, NewEvent } from "./events.js";
 import { codepointCompare } from "./paths.js";
 import { attachmentKind } from "./schedule.js";
 import type { AttachmentKind, Grade, Phase, Schedule } from "./schedule.js";
@@ -78,6 +81,19 @@ CREATE TABLE IF NOT EXISTS effects (
   value JSONB,
   at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- The outbox of engine-recorded facts. The effects table above is no longer written; migrate() copies its rows here.
+CREATE TABLE IF NOT EXISTS events (
+  id UUID PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  kind TEXT NOT NULL CHECK (kind IN (${EVENT_KINDS.map((kind) => `'${kind}'`).join(", ")})),
+  payload JSONB NOT NULL DEFAULT '{}',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  delivered_at TIMESTAMPTZ,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT
+);
+CREATE INDEX IF NOT EXISTS events_pending ON events (created_at) WHERE delivered_at IS NULL;
+CREATE INDEX IF NOT EXISTS events_run ON events (run_id, created_at);
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS automation TEXT;
 -- The Agent provider that wrote a step's transcript: it picks how the transcript is read.
 ALTER TABLE steps ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'claude';
@@ -245,7 +261,7 @@ export interface Run {
 
 /** The Revert claim: which sha the branch will be reset to, and the move that completes it. */
 export interface RevertPending {
-  /** Unique per claim. Names the effect that records the push. */
+  /** Unique per claim. Names the event that records the push. */
   token: string;
   sha: string;
   /** The run's head_sha when the claim was taken: the push goes through only while the remote branch is still here. */
@@ -290,14 +306,6 @@ export interface RunState {
   reason: string | null;
   attempt: number | null;
   baseline_sha?: string | null;
-}
-
-export interface Effect {
-  key: string;
-  run_id: string;
-  kind: string;
-  value: unknown;
-  at: Date;
 }
 
 /** One stake ready to attach: `rule` and `check` are already redacted for storage; `content_hash` is from the raw file. */
@@ -472,22 +480,24 @@ export interface Db {
   openRuns(factory: string): Promise<Array<Run>>;
   /** Every run of every factory, newest first (the dashboard's Runs list). */
   listRuns(): Promise<Array<Run>>;
-  updateRun(runId: string, fields: RunFields): Promise<void>;
+  /** Update the run's fields and record `events` for them, in one transaction: both land or neither does. */
+  updateRun(runId: string, fields: RunFields, events?: Array<NewEvent>): Promise<void>;
   /**
    * Move a run to a new state. With `fromSeq` the move applies only if the run is still at that
-   * state_seq (no other move came first); false when it is not, with nothing changed.
+   * state_seq (no other move came first); false when it is not, with nothing changed. `events` are recorded in the
+   * move's transaction, only when the move applies.
    */
-  transition(runId: string, state: string, reason?: string | null, attempt?: number | null, fields?: RunFields, fromSeq?: number): Promise<boolean>;
+  transition(runId: string, state: string, reason?: string | null, attempt?: number | null, fields?: RunFields, fromSeq?: number, events?: Array<NewEvent>): Promise<boolean>;
   /**
    * Claim a Revert: pin `pending` on the run when it is still at `fromSeq` and no claim is pending. The run's state
    * does not move. False, with nothing written, when either check fails. While a claim is pending, transition() refuses.
    */
   claimRevert(runId: string, fromSeq: number, pending: RevertPending): Promise<boolean>;
   /**
-   * Finish the claim `token`: clear it, make its move with `head_sha` set to the claimed sha, and record `effect`, all in
+   * Finish the claim `token`: clear it, make its move with `head_sha` set to the claimed sha, and record `event`, all in
    * one transaction. False, with nothing written, when `token` is not the pending claim.
    */
-  finishRevert(runId: string, token: string, effect: { key: string; kind: string; value: unknown }): Promise<boolean>;
+  finishRevert(runId: string, token: string, event: NewEvent): Promise<boolean>;
   /** Drop the claim `token` after its push was refused. The run's state and head do not change. */
   releaseRevert(runId: string, token: string): Promise<void>;
   /** The factory's runs with a Revert claim pending, oldest first. */
@@ -512,9 +522,14 @@ export interface Db {
   runningSteps(factory: string): Promise<Array<Step>>;
   /** The factory's latest steps whose role is one of `roles` and whose state is one of `states`, newest first, with their run's issue. */
   recentSteps(factory: string, roles: Array<string>, states: Array<string>, limit: number): Promise<Array<StepOfRun>>;
-  effect(key: string): Promise<Effect | null>;
-  recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void>;
-  effectsForRun(runId: string, kind?: string | null): Promise<Array<Effect>>;
+  /** The run's events, oldest first. */
+  eventsForRun(runId: string, kind?: EventKind | null): Promise<Array<EventRow>>;
+  /** The factory's events not yet delivered, oldest first. */
+  pendingEvents(factory: string, limit: number): Promise<Array<EventRow>>;
+  /** Set delivered_at on a pending event. */
+  markEventDelivered(id: string, at: Date): Promise<void>;
+  /** Count a failed delivery of a pending event and keep its error. */
+  markEventFailed(id: string, error: string): Promise<void>;
   /**
    * The first call for a run starts a schedule for each new stake, restarts any stuck stake whose rule or check
    * changed at learning, skips stakes that are stuck, and attaches every remaining stake that is due at `at`:
@@ -664,12 +679,36 @@ export class PgDb implements Db {
       await c.query(`SELECT pg_advisory_lock(${MIGRATE_LOCK})`);
       try {
         await c.query(SCHEMA);
+        await this.copyEffectsToEvents(c);
       } finally {
         await c.query(`SELECT pg_advisory_unlock(${MIGRATE_LOCK})`);
       }
     } finally {
       c.release();
     }
+  }
+
+  /**
+   * Copy the push, pull_request and notification rows of the effects table into events, as delivered (nothing is sent
+   * again). One INSERT ... SELECT with the deterministic id, so a repeated migrate adds nothing. The ids are computed
+   * here: Postgres has no UUID v5 without an extension. The effects rows stay. A row of a run that no longer exists
+   * has no event: events.run_id is a foreign key.
+   */
+  private async copyEffectsToEvents(c: Queryable): Promise<void> {
+    const effects = await this.exec<EffectRow>(c, "SELECT key, run_id, kind, value, at FROM effects WHERE kind IN ('push', 'pull_request', 'notification')", []);
+    const copies = effects.flatMap((effect) => {
+      const event = effectAsEvent(effect);
+      return event ? [{ id: event.id, run_id: effect.run_id, kind: event.kind, payload: event.payload, at: effect.at.toISOString() }] : [];
+    });
+    if (copies.length === 0) return;
+    await c.query(
+      `INSERT INTO events (id, run_id, kind, payload, created_at, delivered_at)
+       SELECT m.id, m.run_id, m.kind, m.payload, m.at, m.at
+       FROM jsonb_to_recordset($1::jsonb) AS m(id uuid, run_id text, kind text, payload jsonb, at timestamptz)
+       WHERE EXISTS (SELECT 1 FROM runs WHERE runs.id = m.run_id)
+       ON CONFLICT (id) DO NOTHING`,
+      [JSON.stringify(copies)],
+    );
   }
 
   // ---- runs ----
@@ -770,8 +809,20 @@ export class PgDb implements Db {
     await this.exec(c, `UPDATE runs SET ${cols.join(", ")}, updated_at = now() WHERE id = $${vals.length}`, vals);
   }
 
-  updateRun(runId: string, fields: RunFields): Promise<void> {
-    return this.updateRunOn(this.pool, runId, fields);
+  async updateRun(runId: string, fields: RunFields, events: Array<NewEvent> = []): Promise<void> {
+    if (events.length === 0) return this.updateRunOn(this.pool, runId, fields);
+    await this.inTx(async (c) => {
+      await this.updateRunOn(c, runId, fields);
+      await this.insertEventsOn(c, runId, events);
+    });
+  }
+
+  /** Record events on the caller's transaction. One that exists (same run, kind and subject) is left as it is. */
+  private async insertEventsOn(c: Queryable, runId: string, events: Array<NewEvent>): Promise<void> {
+    for (const event of events) {
+      // clock_timestamp(), not now(): the events of one transaction keep their order.
+      await c.query("INSERT INTO events (id, run_id, kind, payload, created_at) VALUES ($1, $2, $3, $4, clock_timestamp()) ON CONFLICT (id) DO NOTHING", [eventId(runId, event.kind, event.subject), runId, event.kind, j(event.payload)]);
+    }
   }
 
   /** Move a run to a new state. Every transition bumps state_seq; steps belong to one seq. */
@@ -782,8 +833,13 @@ export class PgDb implements Db {
     attempt: number | null = null,
     fields: RunFields = {},
     fromSeq?: number,
+    events: Array<NewEvent> = [],
   ): Promise<boolean> {
-    return this.inTx((c) => this.transitionOn(c, runId, state, reason, attempt, fields, fromSeq));
+    return this.inTx(async (c) => {
+      const moved = await this.transitionOn(c, runId, state, reason, attempt, fields, fromSeq);
+      if (moved) await this.insertEventsOn(c, runId, events);
+      return moved;
+    });
   }
 
   /**
@@ -838,7 +894,7 @@ export class PgDb implements Db {
       .then((r) => r.rowCount === 1);
   }
 
-  finishRevert(runId: string, token: string, effect: { key: string; kind: string; value: unknown }): Promise<boolean> {
+  finishRevert(runId: string, token: string, event: NewEvent): Promise<boolean> {
     return this.inTx(async (c) => {
       const rows = await this.exec<{ head_sha: string | null; revert_pending: RevertPending | null }>(
         c,
@@ -850,7 +906,7 @@ export class PgDb implements Db {
       // SQL NULL, not the JSON value null: claimRevert tests for SQL NULL.
       await c.query("UPDATE runs SET revert_pending = NULL WHERE id = $1", [runId]);
       await this.moveOn(c, runId, pending.move.state, pending.move.reason, pending.move.attempt, { ...(pending.move.fields as RunFields), head_sha: pending.sha }, rows[0]?.head_sha ?? null);
-      await c.query("INSERT INTO effects (key, run_id, kind, value) VALUES ($1, $2, $3, $4) ON CONFLICT (key) DO NOTHING", [effect.key, runId, effect.kind, j(effect.value)]);
+      await this.insertEventsOn(c, runId, [event]);
       return true;
     });
   }
@@ -952,19 +1008,27 @@ export class PgDb implements Db {
     );
   }
 
-  // ---- effects (idempotency) ----
+  // ---- events (the outbox) ----
 
-  effect(key: string): Promise<Effect | null> {
-    return this.one<Effect>("SELECT * FROM effects WHERE key = $1", key);
+  eventsForRun(runId: string, kind: EventKind | null = null): Promise<Array<EventRow>> {
+    if (kind) return this.q<EventRow>("SELECT * FROM events WHERE run_id = $1 AND kind = $2 ORDER BY created_at, id", runId, kind);
+    return this.q<EventRow>("SELECT * FROM events WHERE run_id = $1 ORDER BY created_at, id", runId);
   }
 
-  async recordEffect(key: string, runId: string, kind: string, value: unknown): Promise<void> {
-    await this.q("INSERT INTO effects (key, run_id, kind, value) VALUES ($1, $2, $3, $4) ON CONFLICT (key) DO NOTHING", key, runId, kind, j(value));
+  pendingEvents(factory: string, limit: number): Promise<Array<EventRow>> {
+    return this.q<EventRow>(
+      "SELECT e.* FROM events e JOIN runs r ON r.id = e.run_id WHERE e.delivered_at IS NULL AND r.factory = $1 ORDER BY e.created_at, e.id LIMIT $2",
+      factory,
+      limit,
+    );
   }
 
-  effectsForRun(runId: string, kind: string | null = null): Promise<Array<Effect>> {
-    if (kind) return this.q<Effect>("SELECT * FROM effects WHERE run_id = $1 AND kind = $2 ORDER BY at", runId, kind);
-    return this.q<Effect>("SELECT * FROM effects WHERE run_id = $1 ORDER BY at", runId);
+  async markEventDelivered(id: string, at: Date): Promise<void> {
+    await this.q("UPDATE events SET delivered_at = $2 WHERE id = $1 AND delivered_at IS NULL", id, at);
+  }
+
+  async markEventFailed(id: string, error: string): Promise<void> {
+    await this.q("UPDATE events SET attempts = attempts + 1, last_error = $2 WHERE id = $1 AND delivered_at IS NULL", id, error);
   }
 
   // ---- stakes ----

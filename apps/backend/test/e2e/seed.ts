@@ -12,7 +12,9 @@ import { j, PgDb } from "../../src/db.js";
 import type { AccessRequestRow, CitedLine, CodeHostConnection, ConnectionDraft, Registration } from "../../src/db.js";
 import type { AttachmentKind, Grade, Phase } from "../../src/schedule.js";
 import type { StakeCheck } from "../../src/stakes.js";
-import { recordPullRequest, recordPush } from "../../src/push-broker.js";
+import { eventId } from "../../src/event-id.js";
+import type { NewEvent } from "../../src/events.js";
+import { pullRequestOpenedEvent, pushedEvent } from "../../src/push-broker.js";
 
 /**
  * The stage whose step puts a run into each core wait, and the route that step chose. The engine resumes a waiting run
@@ -176,7 +178,7 @@ export class Seed {
   async reset(): Promise<void> {
     await this.db.migrate();
     // One statement: the server's engine opens threads for runs that need a person, and a thread opened between two deletes would still reference its run.
-    await this.db.q("TRUNCATE run_threads, stake_attachments, stake_schedules, effects, steps, run_states, runs");
+    await this.db.q("TRUNCATE run_threads, stake_attachments, stake_schedules, effects, events, steps, run_states, runs");
   }
 
   /** Insert a run that went through `run.history` (or straight to `run.state`); returns its id. */
@@ -226,11 +228,11 @@ export class Seed {
     const enteredAt = history.at(-1)!.state === "RECEIVED" ? run.startedAt : history.at(-1)!.at;
     for (const push of run.pushes ?? []) {
       if (!run.branch) throw new Error("seed: a push needs the run's branch");
-      await this.stampEffect(await recordPush(this.db, id, run.branch, push.sha), push.at);
+      await this.recordEvent(id, pushedEvent(run.branch, push.sha), push.at);
     }
     if (run.prOpenedAt) {
       if (!run.prUrl) throw new Error("seed: an opened PR needs its prUrl");
-      await this.stampEffect(await recordPullRequest(this.db, id, pr.number!, run.prUrl), run.prOpenedAt);
+      await this.recordEvent(id, pullRequestOpenedEvent(pr.number!, run.prUrl), run.prOpenedAt);
     }
     await this.db.q("UPDATE runs SET created_at = $2, arrival_at = $2, state_entered_at = $3, updated_at = $3 WHERE id = $1", id, run.startedAt, enteredAt);
     for (const a of run.attachments ?? []) {
@@ -382,9 +384,10 @@ export class Seed {
     await this.db.updateStep(step.id, { transcripts: paths });
   }
 
-  /** Date a recorded effect (by its key). */
-  private async stampEffect(key: string, at: Date): Promise<void> {
-    await this.db.q("UPDATE effects SET at = $2 WHERE key = $1", key, at);
+  /** Record an event for the run, dated `at`. */
+  private async recordEvent(runId: string, event: NewEvent, at: Date): Promise<void> {
+    await this.db.updateRun(runId, {}, [event]);
+    await this.db.q("UPDATE events SET created_at = $2 WHERE id = $1", eventId(runId, event.kind, event.subject), at);
   }
 
   /** Date the run's latest run_states row. */

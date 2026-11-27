@@ -38,7 +38,7 @@ import {
 import { redactStakeCheck, stakeContentHash } from "./stakes.js";
 import * as tamper from "./tamper.js";
 import type { EnforcedRule, Lapse, StageContext, Verification } from "./templates.js";
-import { recordPullRequest, recordPush } from "./push-broker.js";
+import { pullRequestOpenedEvent, pushedEvent } from "./push-broker.js";
 
 export { AgentSandbox, buildTar, StepFailure, Superseded } from "./sandbox-runner.js";
 
@@ -211,13 +211,12 @@ export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<D
   if (!bundle || bundle.length === 0) throw new StepFailure("bundle missing after commit");
   let head: string;
   try {
-    // The apply, the push, its record and the run's head update happen under the push lock, fenced to this step.
+    // The apply, the push, and the run's head update with its pushed event happen under the push lock, fenced to this step.
     head = await ctx.pushBroker.fenced(run.id, fenceOf(step), async () => {
       const sha = await ws.applyBundle(bundle, start);
       const baseSha = run.base_sha ?? (run.branch ? await ws.mergeBase(sha) : start);
       await ws.push(sha);
-      await recordPush(ctx.db, run.id, ws.branch, sha);
-      await ctx.db.updateRun(run.id, { head_sha: sha, branch: ws.branch, ...(run.base_sha ? {} : { base_sha: baseSha }) });
+      await ctx.db.updateRun(run.id, { head_sha: sha, branch: ws.branch, ...(run.base_sha ? {} : { base_sha: baseSha }) }, [pushedEvent(ws.branch, sha)]);
       return sha;
     });
   } catch (error) {
@@ -475,7 +474,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   const repo = ctx.cfg.targetRepo;
   const owner = repo.split("/")[0]!;
   const title = ctx.redactor.text(`${run.ticket.title} (factory #${run.ticket.number})`);
-  // The evidence push, the PR write and its record happen under the push lock, fenced to this step.
+  // The evidence push and the PR write happen under the push lock, fenced to this step.
   const { pr, existing } = await ctx.pushBroker.fenced(run.id, fenceOf(step), async () => {
     const evidenceBranch = await ws.pushEvidence(evidence);
     const body = prBody(ctx, run, evidenceBranch, [...evidence.keys()].sort(codepointCompare), lapses);
@@ -486,7 +485,6 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     } else {
       pr = await ctx.gh.json("POST", `/repos/${repo}/pulls`, { json: { title, head: ws.branch, base: ctx.cfg.baseBranch, body } });
     }
-    await recordPullRequest(ctx.db, run.id, pr.number, pr.html_url);
     return { pr, existing };
   });
   // The PR carries the routing label(s) that started the run: the issue's labels that are in
@@ -508,7 +506,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     ci: "pending",
     done: false,
   };
-  await ctx.db.updateRun(run.id, { pr: info });
+  await ctx.db.updateRun(run.id, { pr: info }, [pullRequestOpenedEvent(pr.number, pr.html_url)]);
   await ctx.intake.comment(run.issue_ref, `${run.id}:pr`, ctx.redactor.text(ctx.cfg.emit("pr-opened", { ...run, pr: info }, {})));
   const [ci, detail] = ctx.cfg.waitForChecks ? await waitForChecks(ctx, run.head_sha!) : (["none", []] as [string, Array<Dict>]);
   if (ci !== "failure") await scheduleStakes(ctx, run, step);
