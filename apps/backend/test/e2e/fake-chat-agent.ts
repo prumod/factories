@@ -36,6 +36,7 @@ import type { RunViews } from "../../src/run-views.js";
 const DONE: Record<ActionToolName, (issue: number) => string> = {
   answer_run: (n) => `Answered the questions of #${n}.`,
   approve_run: (n) => `Approved the plan of #${n}.`,
+  decline_run: (n) => `Declined the approval request of #${n}.`,
   request_changes_run: (n) => `Asked for changes to the plan of #${n}.`,
   retry_run: (n) => `Retried #${n}.`,
 };

@@ -10,6 +10,134 @@ import type { AgentProvider, Blueprint, BlueprintRoute, Config, FlatStage, Stage
 /** The outcomes a route may end a run with, besides a stage (validated on load: validate.ts). */
 export const TERMINAL_OUTCOMES: ReadonlyArray<string> = ["done", "escalated", "rejected"];
 
+export function isTerminalOutcome(id: string): boolean {
+  return TERMINAL_OUTCOMES.includes(id);
+}
+
+/** A stage as the definition declares it, before it is flattened. */
+export type RawStage = Record<string, any>;
+
+/**
+ * One stage of a blueprint: a group (it holds child stages) or a leaf (a stage a run can be in). A leaf's `id` is its dot path,
+ * so it is the one the routes name.
+ */
+export interface StageNode {
+  id: string;
+  /** The stage's own ID, as the definition writes it. */
+  leafId: string;
+  /** The parent group's ID; null at the top level. */
+  parent: string | null;
+  group: boolean;
+  /** The declaration this node came from, unchanged. */
+  raw: RawStage;
+}
+
+/**
+ * Every stage of a blueprint in declaration order, each group before its children (depth first). A repeated ID is listed each
+ * time it is declared, so the validator can report it.
+ */
+export function stageNodes(rawStages: ReadonlyArray<RawStage>, parent: string | null = null): Array<StageNode> {
+  return rawStages.flatMap((raw) => {
+    const id = parent === null ? String(raw.id) : `${parent}.${raw.id}`;
+    const group = Array.isArray(raw.stages) && raw.stages.length > 0;
+    const node: StageNode = { id, leafId: String(raw.id), parent, group, raw };
+    return group ? [node, ...stageNodes(raw.stages, id)] : [node];
+  });
+}
+
+/** The bounds of a Stage's `rework_limit`; factory.schema.json (stage) holds the same values. */
+const REWORK_LIMIT_MIN = 1;
+const REWORK_LIMIT_MAX = 10;
+
+/** The error for a Stage whose `rework_limit` is not a whole number in its bounds; null when it sets none or a valid one. */
+export function reworkLimitProblem(id: string, raw: RawStage): string | null {
+  const value = raw.rework_limit;
+  if (value === undefined || (Number.isInteger(value) && value >= REWORK_LIMIT_MIN && value <= REWORK_LIMIT_MAX)) return null;
+  return `blueprint stage '${id}': rework_limit must be an integer from ${REWORK_LIMIT_MIN} to ${REWORK_LIMIT_MAX}, got ${JSON.stringify(value)}`;
+}
+
+/** The Stage's rework limit, or null when it sets none. A value the schema refuses throws, so a bad limit never loads as none. */
+export function reworkLimitOf(id: string, raw: RawStage): number | null {
+  const problem = reworkLimitProblem(id, raw);
+  if (problem !== null) throw new Error(problem);
+  return raw.rework_limit ?? null;
+}
+
+/** The approval request kinds a stage may make (GLOSSARY.md, Approval request). */
+export const APPROVAL_KINDS: ReadonlyArray<string> = ["content", "tool use", "stage move"];
+
+/** Where an approved or declined request of each kind leads: the blueprint's `approvals` map. */
+export type ApprovalRoutes = Partial<Record<string, { approve?: string; decline?: string }>>;
+
+const APPROVAL_OUTCOMES = ["approve", "decline"] as const;
+
+/** Validation problems on `blueprint.approvals`, checked against the blueprint's declared leaf stages and terminal outcomes. */
+export function approvalRouteProblems(leafIds: ReadonlySet<string>, raw: unknown): Array<string> {
+  if (raw === undefined) return [];
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return ["blueprint.approvals must be an object keyed by approval kind"];
+  }
+  const problems: Array<string> = [];
+  for (const [kind, entry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!APPROVAL_KINDS.includes(kind)) {
+      problems.push(`blueprint.approvals: unknown approval kind '${kind}' (expected one of: ${APPROVAL_KINDS.join(", ")})`);
+      continue;
+    }
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      problems.push(`blueprint.approvals['${kind}'] must be an object with approve/decline targets`);
+      continue;
+    }
+    for (const [key, value] of Object.entries(entry as Record<string, unknown>)) {
+      if (!APPROVAL_OUTCOMES.includes(key as (typeof APPROVAL_OUTCOMES)[number])) {
+        problems.push(`blueprint.approvals['${kind}']: unknown key '${key}' (expected approve or decline)`);
+        continue;
+      }
+      if (typeof value !== "string" || (!leafIds.has(value) && !isTerminalOutcome(value))) {
+        problems.push(`blueprint.approvals['${kind}'].${key} target '${String(value)}' does not match any declared stage or terminal outcome`);
+      }
+    }
+  }
+  return problems;
+}
+
+/** Parse and validate `blueprint.approvals` on definition load; throws on unknown kinds or undeclared targets. */
+export function approvalRoutesOf(stages: ReadonlyMap<string, FlatStage>, raw: unknown): ApprovalRoutes {
+  const leafIds = new Set(stages.keys());
+  const problems = approvalRouteProblems(leafIds, raw);
+  if (problems.length > 0) throw new Error(problems[0]);
+  if (raw === undefined) return {};
+  const out: ApprovalRoutes = {};
+  for (const [kind, entry] of Object.entries(raw as Record<string, Record<string, string>>)) {
+    out[kind] = {
+      ...(entry.approve !== undefined ? { approve: entry.approve } : {}),
+      ...(entry.decline !== undefined ? { decline: entry.decline } : {}),
+    };
+  }
+  return out;
+}
+
+/**
+ * Where an approved request of `kind` leads, or null when the map names no route for that kind. A kind the blueprint does not
+ * know, or a target that is no declared stage or terminal outcome, throws.
+ */
+export function approvedRoute(bp: Blueprint, approvals: ApprovalRoutes, kind: string): Next | null {
+  if (!APPROVAL_KINDS.includes(kind)) throw new Error(`approval kind ${kind} is not one of ${APPROVAL_KINDS.join(", ")}`);
+  const target = approvals[kind]?.approve;
+  if (target === undefined) return null;
+  return nextOf(bp, { to: target, when: `an approved ${kind} request` });
+}
+
+/**
+ * Where a declined request of `kind` leads, or null when the map names no route for that kind (default: the asking Stage).
+ * A kind the blueprint does not know, or a target that is no declared stage or terminal outcome, throws.
+ */
+export function declinedRoute(bp: Blueprint, approvals: ApprovalRoutes, kind: string): Next | null {
+  if (!APPROVAL_KINDS.includes(kind)) throw new Error(`approval kind ${kind} is not one of ${APPROVAL_KINDS.join(", ")}`);
+  const target = approvals[kind]?.decline;
+  if (target === undefined) return null;
+  return nextOf(bp, { to: target, when: `a declined ${kind} request` });
+}
+
 /** The wait a run is in while it waits at the gate Stage `id` for a person's route choice or reply. */
 export function gateWaitOf(id: string): string {
   return `${GATE_WAIT_PREFIX}${id}`;
@@ -82,7 +210,7 @@ export function selectRoute(stage: FlatStage, chosen: unknown): BlueprintRoute {
 
 /** Where a declared route leads. A target that is neither a leaf stage nor a terminal outcome throws. */
 export function nextOf(bp: Blueprint, route: BlueprintRoute): Next {
-  if (TERMINAL_OUTCOMES.includes(route.to)) return { kind: "terminal", outcome: route.to };
+  if (isTerminalOutcome(route.to)) return { kind: "terminal", outcome: route.to };
   if (bp.stages.has(route.to)) return { kind: "stage", id: route.to };
   throw new Error(`route to ${route.to} leads to no leaf stage or terminal outcome`);
 }

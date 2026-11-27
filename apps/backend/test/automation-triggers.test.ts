@@ -396,12 +396,12 @@ async function cycle(eng: Engine<StepCtx>, times = 1): Promise<void> {
   }
 }
 
-const ENDED = new Set(["ESCALATED", "REJECTED", "CANCELLED"]);
+const ENDED = new Set(["DONE", "ESCALATED", "REJECTED", "CANCELLED"]);
 
 async function toEnd(eng: Engine<StepCtx>, db: PgDb, ref: string): Promise<Run> {
   for (let i = 0; i < 40; i++) {
     const run = await db.runForIssue(ref);
-    if (run && (ENDED.has(run.state) || (run.state === "OPEN_PR" && run.pr?.done))) return run;
+    if (run && ENDED.has(run.state)) return run;
     await cycle(eng);
   }
   throw new Error(`run for ${ref} did not end`);
@@ -515,7 +515,7 @@ describe("a GitHub automation starts a run at its entry Stage with its instructi
     w.gh.issue(8, { title: "Add subtraction", labels: ["route:labeled"], events: [labeled("route:labeled", person("maintainer"), "2026-11-25T09:00:00Z")] });
     const { db } = await freshDb();
     const run = await toEnd(engine(db, w), db, `${REPO_OF(w)}#8`);
-    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", "OPEN_PR"]);
+    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", "OPEN_PR", "DONE"]);
     expect(w.gh.pulls).toHaveLength(1);
     expect(w.gh.pulls[0]!.labels).toEqual(["route:labeled"]);
     expect(remoteSha(w.remote, `refs/heads/${issueBranch(8, "Add subtraction")}`)).toBe(run.head_sha);
@@ -609,7 +609,7 @@ describe("a schedule automation", () => {
     const { db } = await freshDb();
     const eng = engine(db, w);
     const run = await toEnd(eng, db, ref("20261125T0900Z"));
-    expect(await history(db, run)).toEqual(["RECEIVED", "plan", "implement", "verify", "OPEN_PR"]);
+    expect(await history(db, run)).toEqual(["RECEIVED", "plan", "implement", "verify", "OPEN_PR", "DONE"]);
     expect(w.gh.pulls).toHaveLength(1);
     expect(w.gh.pulls[0]!.labels).toEqual([]);
     expect(w.gh.comments).toEqual([]);

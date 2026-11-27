@@ -10,6 +10,9 @@ import { load } from "../src/config.js";
 import type { EngineCtx } from "../src/ctx.js";
 import type { Db, Run, StakeAttachment, Step } from "../src/db.js";
 import { Engine } from "../src/engine.js";
+import { eventId } from "../src/event-id.js";
+import { createEngineBus } from "../src/event-subscribers.js";
+import type { EventRow } from "../src/events.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
 type Dict = Record<string, any>;
@@ -43,7 +46,8 @@ function makeEngine(over: Partial<Db> = {}) {
   const writes: Array<Write> = [];
   const started: Array<string> = [];
   const execute = async (_ctx: unknown, stepId: string) => void started.push(stepId);
-  const ctx = { cfg: load(ENGINE_DEF), db: fakeDb(writes, over), execute } as unknown as EngineCtx;
+  // Identity redactor: the engine redacts every reason it stores; a test that needs real redaction sets its own.
+  const ctx = { cfg: load(ENGINE_DEF), db: fakeDb(writes, over), execute, redactor: { text: (s: string) => s } } as unknown as EngineCtx;
   return { eng: new Engine(ctx), started, writes, ctx };
 }
 
@@ -99,7 +103,7 @@ describe("starting steps", () => {
   });
 
   test("comments and notices are redacted", async () => {
-    const { eng } = makeEngine({ effect: async () => null, recordEffect: async () => undefined });
+    const { eng } = makeEngine();
     const posted: Array<string> = [];
     const sent: Array<string> = [];
     eng.ctx.redactor = { text: (s) => s.replaceAll("tok-secret", "[REDACTED]") };
@@ -107,7 +111,8 @@ describe("starting steps", () => {
     eng.ctx.notifier = { notify: async (...a: Array<string>) => void sent.push(a.at(-1)!) };
     const run = { id: "r1", issue_ref: "acme/api#1", ticket: { url: "u" } } as unknown as Run;
     await eng.comment(run, "k", "question: tok-secret?");
-    await eng.notify(run, eng.ctx.cfg.notifyEvents[0]!, "found tok-secret");
+    const [notice] = eng.notice(run, eng.ctx.cfg.notifyEvents[0]!, "found tok-secret");
+    await createEngineBus(eng.ctx).deliver({ id: eventId(run.id, notice!.kind, notice!.subject), run_id: run.id, ...notice!, created_at: new Date(), delivered_at: null, attempts: 0, last_error: null });
     expect(posted).toEqual(["question: [REDACTED]?"]);
     expect(sent).toEqual(["found [REDACTED]"]);
   });
@@ -135,7 +140,10 @@ function spyEngine(over: Partial<Db> = {}, cfgRaw: Dict = {}) {
   eng.escalate = async (_run, reason) => void calls.escalations.push(reason);
   eng.finish = async (_run, state, reason, explain) => void calls.finishes.push([state, reason, explain]);
   eng.comment = async (_run, key, body) => void calls.comments.push([key, body]);
-  eng.notify = async (_run, event, message, key = "") => void calls.notices.push([event, message, key]);
+  eng.notice = (_run, event, message, key = "") => {
+    calls.notices.push([event, message, key]);
+    return [];
+  };
   return { ...made, calls };
 }
 
@@ -234,7 +242,7 @@ describe("on_success", () => {
     ]);
   });
 
-  test("OPEN_PR invalidated re-verifies; CI failure goes to the fix loop; CI success marks the PR done", async () => {
+  test("OPEN_PR invalidated re-verifies; CI failure goes to the fix loop; CI success moves the run to DONE", async () => {
     const { eng, calls, writes } = spyEngine();
     await eng.onSuccess(run("OPEN_PR"), stepRow({ invalidated: true, remote_sha: "n", reason: "moved" }));
     expect(calls.moves).toEqual([["verify", "verdict invalidated: moved", null, { head_sha: "n", fix_attempts: 1 }]]);
@@ -245,8 +253,8 @@ describe("on_success", () => {
     ]);
     calls.moves.length = 0;
     await eng.onSuccess(run("OPEN_PR", { pr: { url: "u", number: 4 } }), stepRow({ ci: "success" }));
-    expect(writes).toContainEqual(["run", "r1", { pr: { url: "u", number: 4, ci: "success", done: true } }]);
-    expect(calls.moves).toEqual([]);
+    expect(calls.moves).toEqual([["DONE", "PR ready (CI success)", null, { pr: { url: "u", number: 4, ci: "success", done: true } }]]);
+    expect(writes).toEqual([]);
   });
 });
 
@@ -361,7 +369,10 @@ describe("drive_step", () => {
       currentStep: async () => ({ id: "s1", try: 1, role: "triage", model: "m", state_seq: 2, ...step }) as Step,
       createStep: async (_r, role, model, tryNo, provider) => ({ id: `s${tryNo}`, try: tryNo, role, model, provider, status: "pending" }) as Step,
       stepsForRun: async () => steps as Array<Step>,
-      updateStep: async (id, f) => void updates.push([id, f]),
+      updateStep: async (id, f) => {
+        updates.push([id, f]);
+        return true;
+      },
     };
     return { db, updates };
   }
@@ -403,7 +414,7 @@ describe("drive_step", () => {
 
 describe("waiting", () => {
   const ticket = (comments: Array<Partial<Ticket["comments"][number]>>): Ticket =>
-    ({ ref: "acme/api#1", state: "open", comments: comments.map((c, i) => ({ id: i, author: "a", body: "", from_factory: false, author_association: "OWNER", ...c })) }) as Ticket;
+    ({ ref: "acme/api#1", state: "open", labels: [] as Array<string>, comments: comments.map((c, i) => ({ id: i, author: "a", body: "", from_factory: false, author_association: "OWNER", ...c })) }) as Ticket;
 
   /** The step that put the run in its wait: a succeeded step of the stage that asked, or that wrote the plan and chose its route. */
   const asked = { state: "triage", status: "succeeded", outcome: { decision: "needs_info" } } as unknown as Step;
@@ -473,36 +484,35 @@ describe("waiting", () => {
 });
 
 describe("side channels", () => {
-  test("a notice is sent once per key and only for configured events", async () => {
-    const effects = new Map<string, unknown>();
-    const { eng } = makeEngine({
-      effect: async (k) => (effects.has(k) ? ({ key: k } as any) : null),
-      recordEffect: async (k, _r, _kind, v) => void effects.set(k, v),
-    });
-    const sent: Array<string> = [];
+  test("a notice is one event per key, and only for configured events", () => {
+    const { eng } = makeEngine();
     eng.ctx.redactor = { text: (s) => s };
-    eng.ctx.notifier = { notify: async (event) => void sent.push(event) };
     const run = { id: "r1", issue_ref: "acme/api#1", ticket: { url: "u" } } as unknown as Run;
-    await eng.notify(run, "ESCALATED", "a");
-    await eng.notify(run, "ESCALATED", "b");
-    await eng.notify(run, "NEEDS_INFO", "q", "3");
-    await eng.notify(run, "NEEDS_INFO", "q", "5");
-    await eng.notify(run, "NOT_CONFIGURED", "x");
-    expect(sent).toEqual(["ESCALATED", "NEEDS_INFO", "NEEDS_INFO"]);
-    expect([...effects.keys()]).toEqual(["r1:notify:ESCALATED:", "r1:notify:NEEDS_INFO:3", "r1:notify:NEEDS_INFO:5"]);
+    const events = [eng.notice(run, "ESCALATED", "a"), eng.notice(run, "ESCALATED", "b"), eng.notice(run, "NEEDS_INFO", "q", "3"), eng.notice(run, "NEEDS_INFO", "q", "5"), eng.notice(run, "NOT_CONFIGURED", "x")].flat();
+    expect(events.map((e) => e.subject)).toEqual(["ESCALATED:", "ESCALATED:", "NEEDS_INFO:3", "NEEDS_INFO:5"]);
+    // The id comes from (run, kind, subject), so the two ESCALATED notices are one row.
+    expect(new Set(events.map((e) => eventId(run.id, e.kind, e.subject))).size).toBe(3);
+    expect(events[0]!.payload).toMatchObject({ event: "ESCALATED", message: "a", issue_ref: "acme/api#1", ticket_url: "u" });
   });
 
-  test("a failed notice is not recorded and does not throw", async () => {
-    const effects: Array<string> = [];
-    const { eng } = makeEngine({ effect: async () => null, recordEffect: async (k) => void effects.push(k) });
+  test("a failed notice stays pending with its error and does not throw", async () => {
+    const failures: Array<[string, string]> = [];
+    const row: EventRow = { id: "e1", run_id: "r1", kind: "notification", payload: { event: "ESCALATED", message: "m", issue_ref: "x#1", ticket_url: "u" }, created_at: new Date(), delivered_at: null, attempts: 0, last_error: null };
+    const { eng } = makeEngine({
+      pendingEvents: async () => [row],
+      markEventDelivered: async () => {
+        throw new Error("a failed notice is not delivered");
+      },
+      markEventFailed: async (id, error) => void failures.push([id, error]),
+    });
     eng.ctx.redactor = { text: (s) => s };
     eng.ctx.notifier = {
       notify: async () => {
         throw new Error("slack down");
       },
     };
-    await eng.notify({ id: "r1", issue_ref: "x#1", ticket: { url: "u" } } as unknown as Run, "ESCALATED", "m");
-    expect(effects).toEqual([]);
+    await eng.dispatchEvents();
+    expect(failures).toEqual([["e1", "slack down"]]);
   });
 });
 

@@ -146,7 +146,9 @@ export async function inPostgres(files: Record<string, string>, scheduler?: Dict
 /** Run one IMPLEMENT step of the run; returns the prompt its agent received. */
 export async function implement(s: Staked, id: string, tryNo = 1): Promise<string> {
   const before = s.w.agentCalls.length;
-  await doImplement(s.w.ctx, (await s.w.ctx.db.getRun(id))!, await s.step(id, tryNo));
+  const step = await s.step(id, tryNo);
+  await s.w.ctx.db.claimStep(step.id);
+  await doImplement(s.w.ctx, (await s.w.ctx.db.getRun(id))!, step);
   return s.w.agentCalls[before]!.command;
 }
 
@@ -193,7 +195,9 @@ export async function implemented(s: Staked, id: string): Promise<string> {
 /** Move the run to GRADE and run one GRADE step. */
 export async function grade(s: Staked, id: string): Promise<Dict> {
   await s.w.ctx.db.transition(id, "GRADE", "verifier passed");
-  return doGrade(s.w.ctx, (await s.w.ctx.db.getRun(id))!, await s.step(id));
+  const step = await s.step(id);
+  await s.w.ctx.db.claimStep(step.id);
+  return doGrade(s.w.ctx, (await s.w.ctx.db.getRun(id))!, step);
 }
 
 export const good = (stake: string, over: Dict = {}): Dict => ({ stake, grade: "good", violation_count: 0, cited_lines: [], reason: "The change follows the rule.", ...over });
@@ -342,7 +346,7 @@ export async function stakesApi(s: Staked): Promise<StakeList> {
       notifierConfigured: false,
       dataDir: s.w.ctx.dataDir!,
     },
-    { db: s.w.ctx.db, actions: { answerRun: refuse, approveRun: refuse, requestChangesRun: refuse, routeRun: refuse, replyRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: refuse, rewindRun: refuse, rerunRun: refuse } },
+    { db: s.w.ctx.db, actions: { answerRun: refuse, approveRun: refuse, declineRun: refuse, requestChangesRun: refuse, routeRun: refuse, replyRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: refuse, rewindRun: refuse, rerunRun: refuse } },
   );
   const res = await app.request(`/api/dashboard/factories/${s.w.run.factory}/stakes`, { headers: { Cookie: cookie } });
   expect(res.status).toBe(200);

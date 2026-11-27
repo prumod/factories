@@ -162,7 +162,7 @@ async function cycle(eng: Engine<StepCtx>): Promise<void> {
 async function runUntilDone(eng: Engine<StepCtx>, db: PgDb, ref: string, max = 30): Promise<Run> {
   for (let i = 0; i < max; i++) {
     const run = await db.runForIssue(ref);
-    if (run?.state === "OPEN_PR" && run.pr?.done) return run;
+    if (run?.state === "DONE") return run;
     await cycle(eng);
   }
   const run = await db.runForIssue(ref);
@@ -211,7 +211,7 @@ describe("the whole run", () => {
 
         // ---- the run: the state history and the step rows ----
         expect(run.id).toBe(died.id);
-        expect((await db.states(run.id)).map((s) => s.state)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", "OPEN_PR"]);
+        expect((await db.states(run.id)).map((s) => s.state)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", "OPEN_PR", "DONE"]);
         const steps = await db.stepsForRun(run.id);
         expect(steps.map((s) => `${s.state}:${s.status}`)).toEqual([
           "triage:succeeded",

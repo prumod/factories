@@ -20,7 +20,7 @@ import { runOcrReview } from "./ocr-review.js";
 import type { ShadowReviewResult } from "./ocr-review.js";
 import { SandboxError } from "./opensandbox.js";
 import { codepointCompare, isFile } from "./paths.js";
-import { redactJson } from "./redact.js";
+import { redactJson, redactTicket } from "./redact.js";
 import * as schedule from "./schedule.js";
 import {
   AgentSandbox,
@@ -35,12 +35,15 @@ import {
   Superseded,
   tail,
 } from "./sandbox-runner.js";
+import type { SandboxEntryOptions, StepAgentOutcome, WaitRequest } from "./sandbox-runner.js";
 import { redactStakeCheck, stakeContentHash } from "./stakes.js";
 import * as tamper from "./tamper.js";
 import type { EnforcedRule, Lapse, StageContext, Verification } from "./templates.js";
-import { recordPullRequest, recordPush } from "./push-broker.js";
+import { pullRequestOpenedEvent, pushedEvent } from "./push-broker.js";
+import { waitReplyOf } from "./waits.js";
 
-export { AgentSandbox, buildTar, StepFailure, Superseded } from "./sandbox-runner.js";
+export { AgentSandbox, buildTar, LiveSandbox, StepFailure, Superseded } from "./sandbox-runner.js";
+export type { AgentTurnOptions, SandboxEntryOptions, StepAgentOutcome, WaitRequest } from "./sandbox-runner.js";
 
 const log = getLogger("factory.steps");
 
@@ -76,9 +79,12 @@ export function doneCheckCommand(d: Dict): string | null {
   return v !== null && typeof v === "object" && typeof v.run === "string" ? v.run : null;
 }
 
-/** The ticket the agents read: the source's current ticket, with the operator's comments the run holds. */
+/**
+ * The ticket the agents read: the source's current ticket, with the operator's comments the run holds, redacted. The run
+ * stores this same value. The raw source ticket is not returned: no step reads it except to store it redacted.
+ */
 export async function ticket(ctx: StepCtx, run: Run): Promise<Dict> {
-  const t = withOperatorComments(await ctx.intake.get(run.issue_ref), run.ticket);
+  const t = redactTicket(withOperatorComments(await ctx.intake.get(run.issue_ref), run.ticket), (text) => ctx.redactor.text(text));
   await ctx.db.updateRun(run.id, { ticket: t });
   return t;
 }
@@ -108,25 +114,72 @@ export function stageContext(ctx: StepCtx, a: StageAssignment, over: { verificat
 }
 
 /**
+ * The prompt of a step's first turn: in a sandbox restored from a wait, the person's reply to what its Worker asked (the
+ * Worker continues its session); otherwise the stage's own prompt.
+ */
+function firstPrompt(ctx: StepCtx, run: Run, sb: AgentSandbox, stage: StageContext): string {
+  const reply = sb.restored ? waitReplyOf(run.feedback) : null;
+  if (reply === null) return ctx.cfg.emit("stage-prompt", run, { stage });
+  return ctx.cfg.emit("wait-reply-prompt", run, { stage, request: reply.request, reply: reply.reply });
+}
+
+/**
+ * Where a step's sandbox comes from: the one the engine restored for it when the person replied (engine.ts resumeWait);
+ * else, for a step of the Stage a wait's reply resumes, the wait's snapshot (a retry, or a restore the engine could not
+ * make); else a fresh sandbox.
+ */
+export function sandboxEntry(run: Run, step: Step): SandboxEntryOptions {
+  if (step.sandbox_id) return { adopt: step.sandbox_id };
+  if (run.wait_snapshot_id && waitReplyOf(run.feedback)?.stage === step.state) return { restoreFrom: run.wait_snapshot_id };
+  return {};
+}
+
+/** Serialize a Worker wait request with its snapshot reference for the step outcome record. */
+export function waitStepOutcome(wait: WaitRequest, snapshotId: string): WaitRequest & { snapshot_id: string } {
+  return { ...wait, snapshot_id: snapshotId };
+}
+
+/**
  * A stage that only reads: triage, plan and a plain stage. Its sandbox holds the ticket and the repository (the run's head
  * when it has one, else the base branch) and the Worker writes its result from them.
  */
-async function doRead(ctx: StepCtx, run: Run, step: Step, extra: (run: Run) => Promise<Dict>): Promise<Dict> {
+async function doRead(
+  ctx: StepCtx,
+  run: Run,
+  step: Step,
+  extra: (run: Run) => Promise<Dict>,
+  entry?: SandboxEntryOptions,
+): Promise<Dict> {
   const ws = ctx.pushBroker.workspace(run);
   await ws.checkout(run.head_sha ?? (await freshBase(ws)));
-  return AgentSandbox.use(ctx, run, step, async (sb) => {
-    await sb.loadInputs(ws, { "ticket.json": await ticket(ctx, run), ...(await extra(run)) });
-    return sb.claude(ctx.cfg.emit("stage-prompt", run, { stage: stageContext(ctx, sb.assignment) }));
-  });
+  return AgentSandbox.use(
+    ctx,
+    run,
+    step,
+    async (sb) => {
+      if (!sb.restored) await sb.loadInputs(ws, { "ticket.json": await ticket(ctx, run), ...(await extra(run)) });
+      const turn = await sb.claude(firstPrompt(ctx, run, sb, stageContext(ctx, sb.assignment)));
+      return turn.kind === "wait" ? waitStepOutcome(turn.wait, turn.snapshotId) : turn.result;
+    },
+    entry,
+  );
 }
 
-export const doTriage = (ctx: StepCtx, run: Run, step: Step): Promise<Dict> => doRead(ctx, run, step, async () => ({}));
+export const doTriage = (ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntryOptions): Promise<Dict> =>
+  doRead(ctx, run, step, async () => ({}), entry);
 
-export const doPlan = (ctx: StepCtx, run: Run, step: Step): Promise<Dict> => doRead(ctx, run, step, async (r) => ({ "deliverable.json": await deliverable(ctx, r) }));
+export const doPlan = (ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntryOptions): Promise<Dict> =>
+  doRead(ctx, run, step, async (r) => ({ "deliverable.json": await deliverable(ctx, r) }), entry);
 
 /** A plain stage reads the run's feedback too: a gate's Worker gets the person's reply there (engine.ts resumeGate). */
-export const doStage = (ctx: StepCtx, run: Run, step: Step): Promise<Dict> =>
-  doRead(ctx, run, step, async (r) => ({ "deliverable.json": await deliverable(ctx, r), "plan.json": r.plan || {}, ...(r.feedback ? { "feedback.json": r.feedback } : {}) }));
+export const doStage = (ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntryOptions): Promise<Dict> =>
+  doRead(
+    ctx,
+    run,
+    step,
+    async (r) => ({ "deliverable.json": await deliverable(ctx, r), "plan.json": r.plan || {}, ...(r.feedback ? { "feedback.json": r.feedback } : {}) }),
+    entry,
+  );
 
 async function freshBase(ws: Workspace): Promise<string> {
   await ws.sync();
@@ -161,7 +214,79 @@ async function runAttachments(ctx: StepCtx, run: Run, step: Step): Promise<Array
   return ctx.db.attachStakes(run, stakes, ctx.cfg.scheduler, new Date(clock(ctx).now()));
 }
 
-export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
+export interface DoneCheckRound {
+  round: number;
+  exit_code: number;
+}
+
+export interface DoneCheckFailure {
+  exitCode: number;
+  output: string;
+}
+
+export interface DoneCheckSummary {
+  command: string;
+  rounds: Array<DoneCheckRound>;
+  failing: DoneCheckFailure | null;
+}
+
+/** Explicit outcome of an implement Stage step. */
+export type ImplementOutcome =
+  | { kind: "wait"; wait: WaitRequest; snapshotId: string }
+  | { kind: "no_changes"; implement: Dict; doneCheck: DoneCheckSummary | null }
+  | { kind: "policy_rejected"; reason: string; implement: Dict; doneCheck: DoneCheckSummary | null }
+  | { kind: "check_failed"; headSha: string; branch: string; reason: string; implement: Dict; doneCheck: DoneCheckSummary }
+  | { kind: "blocked"; headSha: string; branch: string; reason: string; implement: Dict; doneCheck: DoneCheckSummary | null }
+  | { kind: "bundled"; headSha: string; branch: string; reason: string; implement: Dict; doneCheck: DoneCheckSummary | null };
+
+type SandboxImplementResult =
+  | { kind: "wait"; wait: WaitRequest; snapshotId: string }
+  | { kind: "no_changes"; implement: Dict; doneCheck: DoneCheckSummary | null }
+  | { kind: "bundled"; implement: Dict; bundle: Buffer; doneCheck: DoneCheckSummary | null };
+
+function doneCheckField(doneCheck: DoneCheckSummary | null): Dict {
+  if (doneCheck === null) return {};
+  return {
+    done_check: {
+      command: doneCheck.command,
+      rounds: doneCheck.rounds,
+      ...(doneCheck.failing !== null ? { output: tail(doneCheck.failing.output.trim(), 300) } : {}),
+    },
+  };
+}
+
+/** Serialize an ImplementOutcome into the step outcome JSON stored in Postgres and consumed by Engine.onImplement. */
+export function serializeImplementOutcome(outcome: ImplementOutcome): Dict {
+  switch (outcome.kind) {
+    case "wait":
+      return waitStepOutcome(outcome.wait, outcome.snapshotId);
+    case "no_changes":
+      return { ok: false, reason: "the coder made no changes", implement: outcome.implement, ...doneCheckField(outcome.doneCheck) };
+    case "policy_rejected":
+      return { ok: false, reason: outcome.reason, implement: outcome.implement, ...doneCheckField(outcome.doneCheck) };
+    case "check_failed":
+    case "blocked":
+      return {
+        ok: false,
+        head_sha: outcome.headSha,
+        branch: outcome.branch,
+        reason: outcome.reason,
+        implement: outcome.implement,
+        ...doneCheckField(outcome.doneCheck),
+      };
+    case "bundled":
+      return {
+        ok: true,
+        head_sha: outcome.headSha,
+        branch: outcome.branch,
+        reason: outcome.reason,
+        implement: outcome.implement,
+        ...doneCheckField(outcome.doneCheck),
+      };
+  }
+}
+
+export async function runImplement(ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntryOptions): Promise<ImplementOutcome> {
   const attachments = await runAttachments(ctx, run, step);
   const enforced = attachments.filter((a) => a.kind === "enforced").map((a) => ({ stake: a.stake, rule: a.rule }));
   const ws = ctx.pushBroker.workspace(run);
@@ -175,66 +300,119 @@ export async function doImplement(ctx: StepCtx, run: Run, step: Step): Promise<D
     "plan.json": run.plan || {},
   };
   if (run.feedback) inputs["feedback.json"] = run.feedback;
-  let result: Dict = {};
-  const rounds: Array<Dict> = [];
-  let failing: { exitCode: number; output: string } | null = null;
-  const bundle = await AgentSandbox.use(ctx, run, step, async (sb): Promise<Buffer | null | "NO_CHANGES"> => {
-    await sb.loadInputs(ws, inputs);
-    const stage = stageContext(ctx, sb.assignment, { verification: d.verification ?? null, enforced });
-    result = await sb.claude(ctx.cfg.emit("stage-prompt", run, { stage }));
-    if (check !== null) {
-      // The goal loop: continue the session while the verification command fails, up to max_goal_rounds sessions.
-      const of = ctx.cfg.limit("max_goal_rounds");
-      for (let round = 1; ; round++) {
-        const c = await sb.doneCheck(check);
-        rounds.push({ round, exit_code: c.exitCode });
-        failing = c.exitCode === 0 ? null : c;
-        if (failing === null || result.status === "blocked" || round >= of || sb.remainingS() < ROUND_MIN_S) break;
-        const prompt = ctx.cfg.emit("goal-round-prompt", run, {
-          stage,
-          check: { command: check, exitCode: c.exitCode, output: c.output, round: round + 1, of },
-        });
-        result = await sb.claude(prompt, round + 1);
+
+  const sandboxResult = await AgentSandbox.use(
+    ctx,
+    run,
+    step,
+    async (sb): Promise<SandboxImplementResult> => {
+      if (!sb.restored) await sb.loadInputs(ws, inputs);
+      const stage = stageContext(ctx, sb.assignment, { verification: d.verification ?? null, enforced });
+      let turn = await sb.claude(firstPrompt(ctx, run, sb, stage));
+      if (turn.kind === "wait") return turn;
+
+      let implement = turn.result;
+      let doneCheck: DoneCheckSummary | null = null;
+      if (check !== null) {
+        // The goal loop: continue the session while the verification command fails, up to max_goal_rounds sessions.
+        const of = ctx.cfg.limit("max_goal_rounds");
+        const rounds: Array<DoneCheckRound> = [];
+        let failing: DoneCheckFailure | null = null;
+        for (let round = 1; ; round++) {
+          const checkResult = await sb.doneCheck(check);
+          rounds.push({ round, exit_code: checkResult.exitCode });
+          failing = checkResult.exitCode === 0 ? null : checkResult;
+          if (failing === null || implement.status === "blocked" || round >= of || sb.remainingS() < ROUND_MIN_S) break;
+          const prompt = ctx.cfg.emit("goal-round-prompt", run, {
+            stage,
+            check: { command: check, exitCode: checkResult.exitCode, output: checkResult.output, round: round + 1, of },
+          });
+          turn = await sb.claude(prompt, { round: round + 1 });
+          if (turn.kind === "wait") return turn;
+          implement = turn.result;
+        }
+        doneCheck = { command: check, rounds, failing };
       }
-    }
-    const r = await sb.sh(COMMIT_AND_BUNDLE, {
-      STEP_COMMIT_MESSAGE: cut(result.commit_message, 500),
-      STEP_START_SHA: start,
-      ...ctx.cfg.gitAuthorEnv,
-    });
-    if (r.exitCode !== 0) throw new StepFailure(`could not commit the agent's changes: ${tail(r.stderr, 400)}`);
-    if (r.stdout.includes("NO_CHANGES")) return "NO_CHANGES";
-    return sb.fetch("/workspace/.factory/out.bundle");
-  });
-  const goal: Dict = check === null ? {} : { done_check: { command: check, rounds } };
-  if (bundle === "NO_CHANGES") return { ok: false, reason: "the coder made no changes", implement: result, ...goal };
-  if (!bundle || bundle.length === 0) throw new StepFailure("bundle missing after commit");
+
+      const commitResult = await sb.sh(COMMIT_AND_BUNDLE, {
+        STEP_COMMIT_MESSAGE: cut(implement.commit_message, 500),
+        STEP_START_SHA: start,
+        ...ctx.cfg.gitAuthorEnv,
+      });
+      if (commitResult.exitCode !== 0) {
+        throw new StepFailure(`could not commit the agent's changes: ${tail(commitResult.stderr, 400)}`);
+      }
+      if (commitResult.stdout.includes("NO_CHANGES")) {
+        return { kind: "no_changes", implement, doneCheck };
+      }
+      const bundle = await sb.fetch("/workspace/.factory/out.bundle");
+      if (!bundle || bundle.length === 0) throw new StepFailure("bundle missing after commit");
+      return { kind: "bundled", implement, bundle, doneCheck };
+    },
+    entry,
+  );
+
+  if (sandboxResult.kind === "wait" || sandboxResult.kind === "no_changes") {
+    return sandboxResult;
+  }
+
+  const { implement, bundle, doneCheck } = sandboxResult;
   let head: string;
   try {
-    // The apply, the push, its record and the run's head update happen under the push lock, fenced to this step.
+    // The apply, the push, and the run's head update with its pushed event happen under the push lock, fenced to this step.
     head = await ctx.pushBroker.fenced(run.id, fenceOf(step), async () => {
       const sha = await ws.applyBundle(bundle, start);
       const baseSha = run.base_sha ?? (run.branch ? await ws.mergeBase(sha) : start);
       await ws.push(sha);
-      await recordPush(ctx.db, run.id, ws.branch, sha);
-      await ctx.db.updateRun(run.id, { head_sha: sha, branch: ws.branch, ...(run.base_sha ? {} : { base_sha: baseSha }) });
+      await ctx.db.updateRun(run.id, { head_sha: sha, branch: ws.branch, ...(run.base_sha ? {} : { base_sha: baseSha }) }, [pushedEvent(ws.branch, sha)]);
       return sha;
     });
   } catch (error) {
-    if (error instanceof PolicyError) return { ok: false, reason: `policy: ${error.message}`, implement: result, ...goal };
+    if (error instanceof PolicyError) {
+      return { kind: "policy_rejected", reason: `policy: ${error.message}`, implement, doneCheck };
+    }
     throw error;
   }
-  if (failing !== null && result.status === "done") {
-    const f: { exitCode: number; output: string } = failing;
-    const reason = `done check \`${check}\` still exits ${f.exitCode} after ${rounds.length} round(s): ${tail(f.output.trim(), 300)}`;
-    return { ok: false, head_sha: head, branch: ws.branch, reason, implement: result, ...goal };
+
+  if (implement.status === "blocked") {
+    return {
+      kind: "blocked",
+      headSha: head,
+      branch: ws.branch,
+      reason: implement.notes || implement.summary,
+      implement,
+      doneCheck,
+    };
   }
-  return { ok: result.status === "done", head_sha: head, branch: ws.branch, reason: result.notes || result.summary, implement: result, ...goal };
+  if (doneCheck !== null && doneCheck.failing !== null) {
+    const failing = doneCheck.failing;
+    const reason = `done check \`${doneCheck.command}\` still exits ${failing.exitCode} after ${doneCheck.rounds.length} round(s): ${tail(failing.output.trim(), 300)}`;
+    return {
+      kind: "check_failed",
+      headSha: head,
+      branch: ws.branch,
+      reason,
+      implement,
+      doneCheck,
+    };
+  }
+  return {
+    kind: "bundled",
+    headSha: head,
+    branch: ws.branch,
+    reason: implement.notes || implement.summary,
+    implement,
+    doneCheck,
+  };
+}
+
+export async function doImplement(ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntryOptions): Promise<Dict> {
+  return serializeImplementOutcome(await runImplement(ctx, run, step, entry));
 }
 
 const MEDIA = [".png", ".jpg", ".jpeg", ".webm", ".mp4"];
 
-export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
+export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntryOptions): Promise<Dict> {
   const ws = ctx.pushBroker.workspace(run);
   const head = run.head_sha!;
   await ws.checkout(head);
@@ -258,65 +436,77 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   let checkExit = null as number | null;
   let shadowReview: ShadowReviewResult | null = null;
   const stored: Array<string> = [];
-  const verdict = await AgentSandbox.use(ctx, run, step, async (sb) => {
-    await sb.loadInputs(ws, {
-      "ticket.json": await ticket(ctx, run),
-      "deliverable.json": d,
-      "plan.json": run.plan || {},
-      "verify-context.json": context,
-    });
-    if (ctx.cfg.testCommand) {
-      const t = await sb.sh(
-        `cd /workspace/repo && (${ctx.cfg.testCommand}) > /workspace/.factory/evidence/test-command-output.txt 2>&1`,
-        null,
-        900,
-      );
-      testExit = t.exitCode;
-    }
-    if (check !== null) checkExit = (await sb.doneCheck(check)).exitCode;
-    const verdict = await sb.claude(ctx.cfg.emit("stage-prompt", run, { stage: stageContext(ctx, sb.assignment) }));
-    const files = new Map<string, string>([
-      ["test-command-output.txt", "/workspace/.factory/evidence/test-command-output.txt"],
-      ["done-check-output.txt", DONE_CHECK_OUTPUT],
-    ]);
-    for (const ev of get(verdict, "evidence", []) as Array<Dict>) files.set(basename(ev.path), "/workspace/" + ev.path);
-    for (const [name, path] of files) {
-      let data: Buffer | null = await sb.fetch(path);
-      if (data === null) continue;
-      if (!MEDIA.some((ext) => name.toLowerCase().endsWith(ext))) data = ctx.redactor.bytes(data);
-      const local = join(evidenceDir, name);
-      writeFileSync(local, data);
-      stored.push(local);
-    }
-    const reviewCfg = ctx.cfg.codeReview;
-    if (reviewCfg?.enabled) {
-      try {
-        shadowReview = await runOcrReview(sb, {
-          cfg: reviewCfg,
-          baseSha: base,
-          headSha: head,
-          changedFiles: nameStatus.map(([, p]) => p),
+  const outcome = await AgentSandbox.use(
+    ctx,
+    run,
+    step,
+    async (sb): Promise<StepAgentOutcome> => {
+      if (!sb.restored) {
+        await sb.loadInputs(ws, {
+          "ticket.json": await ticket(ctx, run),
+          "deliverable.json": d,
+          "plan.json": run.plan || {},
+          "verify-context.json": context,
         });
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        log.warning(`step ${step.id}: shadow code review failed: ${cut(ctx.redactor.text(msg), 300)}`);
-        shadowReview = {
-          mode: reviewCfg.mode,
-          provider: reviewCfg.provider,
-          model: reviewCfg.model,
-          status: "error",
-          verdict: "error",
-          summary: `shadow review crashed: ${cut(msg, 200)}`,
-          checks: [],
-          batches: [],
-          duration_s: 0,
-          total_tokens: 0,
-          error: cut(msg, 500),
-        };
       }
-    }
-    return verdict;
-  });
+      if (ctx.cfg.testCommand) {
+        const t = await sb.sh(
+          `cd /workspace/repo && (${ctx.cfg.testCommand}) > /workspace/.factory/evidence/test-command-output.txt 2>&1`,
+          null,
+          900,
+        );
+        testExit = t.exitCode;
+      }
+      if (check !== null) checkExit = (await sb.doneCheck(check)).exitCode;
+      const turn = await sb.claude(firstPrompt(ctx, run, sb, stageContext(ctx, sb.assignment)));
+      if (turn.kind === "wait") return turn;
+      const verdict = turn.result;
+      const files = new Map<string, string>([
+        ["test-command-output.txt", "/workspace/.factory/evidence/test-command-output.txt"],
+        ["done-check-output.txt", DONE_CHECK_OUTPUT],
+      ]);
+      for (const ev of get(verdict, "evidence", []) as Array<Dict>) files.set(basename(ev.path), "/workspace/" + ev.path);
+      for (const [name, path] of files) {
+        let data: Buffer | null = await sb.fetch(path);
+        if (data === null) continue;
+        if (!MEDIA.some((ext) => name.toLowerCase().endsWith(ext))) data = ctx.redactor.bytes(data);
+        const local = join(evidenceDir, name);
+        writeFileSync(local, data);
+        stored.push(local);
+      }
+      const reviewCfg = ctx.cfg.codeReview;
+      if (reviewCfg?.enabled) {
+        try {
+          shadowReview = await runOcrReview(sb, {
+            cfg: reviewCfg,
+            baseSha: base,
+            headSha: head,
+            changedFiles: nameStatus.map(([, p]) => p),
+          });
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          log.warning(`step ${step.id}: shadow code review failed: ${cut(ctx.redactor.text(msg), 300)}`);
+          shadowReview = {
+            mode: reviewCfg.mode,
+            provider: reviewCfg.provider,
+            model: reviewCfg.model,
+            status: "error",
+            verdict: "error",
+            summary: `shadow review crashed: ${cut(msg, 200)}`,
+            checks: [],
+            batches: [],
+            duration_s: 0,
+            total_tokens: 0,
+            error: cut(msg, 500),
+          };
+        }
+      }
+      return { kind: "result", result: verdict };
+    },
+    entry,
+  );
+  if (outcome.kind === "wait") return waitStepOutcome(outcome.wait, outcome.snapshotId);
+  const verdict = outcome.result;
   await ctx.db.updateStep(step.id, { evidence: stored });
   // The factory's facts override the agent where they disagree.
   let reasons: Array<string> = [...(verdict.tamper_reasons || [])];
@@ -439,7 +629,9 @@ export async function doGrade(ctx: StepCtx, run: Run, step: Step): Promise<Dict>
       "change.diff": diff,
       "implement-transcript.jsonl": transcript,
     });
-    return sb.claude(ctx.cfg.emit("grading-prompt", run, { worker: sb.worker! }));
+    const turn = await sb.claude(ctx.cfg.emit("grading-prompt", run, { worker: sb.worker! }));
+    if (turn.kind === "wait") throw new StepFailure("grade: wait requests are not allowed in GRADE");
+    return turn.result;
   });
   const grades = redactJson(gradesFor(result, unaided, commands), (text) => ctx.redactor.text(text)) as Array<StakeGrade>;
   if (!(await ctx.db.recordGrades(run, grades))) throw new Superseded(`run ${run.id} left GRADE`);
@@ -475,7 +667,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   const repo = ctx.cfg.targetRepo;
   const owner = repo.split("/")[0]!;
   const title = ctx.redactor.text(`${run.ticket.title} (factory #${run.ticket.number})`);
-  // The evidence push, the PR write and its record happen under the push lock, fenced to this step.
+  // The evidence push and the PR write happen under the push lock, fenced to this step.
   const { pr, existing } = await ctx.pushBroker.fenced(run.id, fenceOf(step), async () => {
     const evidenceBranch = await ws.pushEvidence(evidence);
     const body = prBody(ctx, run, evidenceBranch, [...evidence.keys()].sort(codepointCompare), lapses);
@@ -486,7 +678,6 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     } else {
       pr = await ctx.gh.json("POST", `/repos/${repo}/pulls`, { json: { title, head: ws.branch, base: ctx.cfg.baseBranch, body } });
     }
-    await recordPullRequest(ctx.db, run.id, pr.number, pr.html_url);
     return { pr, existing };
   });
   // The PR carries the routing label(s) that started the run: the issue's labels that are in
@@ -508,7 +699,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     ci: "pending",
     done: false,
   };
-  await ctx.db.updateRun(run.id, { pr: info });
+  await ctx.db.updateRun(run.id, { pr: info }, [pullRequestOpenedEvent(pr.number, pr.html_url)]);
   await ctx.intake.comment(run.issue_ref, `${run.id}:pr`, ctx.redactor.text(ctx.cfg.emit("pr-opened", { ...run, pr: info }, {})));
   const [ci, detail] = ctx.cfg.waitForChecks ? await waitForChecks(ctx, run.head_sha!) : (["none", []] as [string, Array<Dict>]);
   if (ci !== "failure") await scheduleStakes(ctx, run, step);
@@ -589,7 +780,7 @@ export async function waitForChecks(ctx: StepCtx, sha: string): Promise<[string,
   return ["timeout", []];
 }
 
-export type Handler = (ctx: StepCtx, run: Run, step: Step) => Promise<Dict>;
+export type Handler = (ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntryOptions) => Promise<Dict>;
 
 /** The handler of each kind of result a stage writes. */
 export const STAGE_HANDLERS: Readonly<Record<string, Handler>> = {
@@ -623,6 +814,15 @@ async function endStep(ctx: StepCtx, stepId: string, end: StepEnd): Promise<bool
   return false;
 }
 
+/** Delete a snapshot nothing resumes from. A failure is logged: a leaked snapshot costs disk, not the step. */
+async function discardSnapshot(ctx: StepCtx, snapshot: string): Promise<void> {
+  try {
+    await ctx.sandboxes.deleteSnapshot(snapshot);
+  } catch (error) {
+    log.warning(`could not delete snapshot ${snapshot}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 /** Run one claimed step to completion and record its outcome. Never throws. */
 export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
   const step = (await ctx.db.getStep(stepId))!;
@@ -632,9 +832,11 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
     const handler = handlerOf(ctx, step.state);
     // The run may have moved on since the step was claimed: a step that no longer counts does no work.
     await ensureCurrent(ctx, step);
-    let outcome = await handler(ctx, run, step);
+    let outcome = await handler(ctx, run, step, sandboxEntry(run, step));
     outcome = redactJson(outcome, (text) => ctx.redactor.text(text)) as Dict; // agent text is stored redacted
     if (await endStep(ctx, stepId, { status: "succeeded", outcome, finished_at: now() })) log.info(`step ${stepId} succeeded`);
+    // A wait's snapshot is held by the outcome only: when the step's ending is not recorded, no run will resume from it.
+    else if (typeof outcome.snapshot_id === "string") await discardSnapshot(ctx, outcome.snapshot_id);
   } catch (error) {
     try {
       if (error instanceof Superseded) {

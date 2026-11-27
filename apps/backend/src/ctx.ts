@@ -17,10 +17,15 @@ export interface SandboxInfo {
   metadata?: Record<string, string> | null;
 }
 
-/** The OpenSandbox client, as the engine uses it (opensandbox.OpenSandbox list and delete). */
+/** The OpenSandbox client, as the engine uses it (opensandbox.OpenSandbox list and delete, and the snapshots of mid-Stage waits). */
 export interface Sandboxes {
   list(): Promise<Array<SandboxInfo>>;
   delete(id: string): Promise<void>;
+  /** Snapshots a running sandbox; resolves with the snapshot id once it is Ready. */
+  snapshot(sid: string): Promise<string>;
+  /** Creates a sandbox from a snapshot, with no image; resolves with the new sandbox id once it runs. */
+  restore(snapshotId: string, opts: RestoreSandbox): Promise<string>;
+  deleteSnapshot(snapshotId: string): Promise<void>;
 }
 
 /** Text redaction (redact.Redactor). */
@@ -62,6 +67,8 @@ export type EngineCtx<C extends Ctx = Ctx> = C & { execute: StepExecutor<C> };
 /** opensandbox.OpenSandbox.create keyword arguments. */
 export interface CreateSandbox {
   image: string;
+  /** Snapshot id to restore from instead of starting fresh from `image`. */
+  restoreFrom?: string;
   env: Record<string, string>;
   metadata: Record<string, string>;
   egressAllow: Array<string>;
@@ -72,6 +79,9 @@ export interface CreateSandbox {
   gid: number;
   home: string;
 }
+
+/** opensandbox.OpenSandbox.restore keyword arguments: the create arguments without the image, which the snapshot holds. */
+export type RestoreSandbox = Omit<CreateSandbox, "image">;
 
 export interface RunOptions {
   uid: number;

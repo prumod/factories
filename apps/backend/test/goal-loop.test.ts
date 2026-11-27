@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
-import { doImplement, doVerify } from "../src/steps.js";
+import { doImplement, doVerify, runImplement, serializeImplementOutcome } from "../src/steps.js";
 import { remoteSha, sh } from "./fakes.js";
 import { CFG, implementResult, moveRun, PLAN_OK, stepFor, world } from "./step-harness.js";
 import type { World } from "./step-harness.js";
@@ -54,6 +54,45 @@ describe("IMPLEMENT: the goal loop on a verification command", () => {
     const out = await doImplement(w.ctx, w.run, stepFor(w));
     expect(w.agentCalls).toHaveLength(1);
     expect(out).toMatchObject({ ok: false, reason: "needs a decision", done_check: { rounds: [{ round: 1, exit_code: 1 }] } });
+  });
+
+  test("a blocked agent with a failing done check preserves the failing check output", async () => {
+    // result verification
+    const w = await world("implement", { plan: PLAN_OK });
+    withCheck(w, "test -f done.txt || { echo 'missing done.txt fixture' >&2; exit 2; }");
+    w.results.implement = (c) => ({ ...implementResult(c), status: "blocked", notes: "needs a decision" });
+    const typed = await runImplement(w.ctx, w.run, stepFor(w));
+    expect(w.agentCalls).toHaveLength(1);
+    expect(typed.kind).toBe("blocked");
+    if (typed.kind === "blocked") {
+      expect(typed.doneCheck?.failing).toMatchObject({ exitCode: 2 });
+      expect(typed.doneCheck?.failing?.output).toContain("missing done.txt fixture");
+    }
+    expect(serializeImplementOutcome(typed)).toMatchObject({
+      ok: false,
+      reason: "needs a decision",
+      done_check: { rounds: [{ round: 1, exit_code: 2 }], output: "missing done.txt fixture" },
+    });
+  });
+
+  test("a Worker wait request on goal-loop round 2 short-circuits before commit and snapshots once", async () => {
+    // state verification
+    const w = await world("implement", { plan: PLAN_OK });
+    withCheck(w, "test -f done.txt");
+    let calls = 0;
+    w.results.implement = (c) =>
+      ++calls === 1
+        ? implementResult(c)
+        : { skill: "question", prompt: "Should done.txt be created?" };
+    const out = await doImplement(w.ctx, w.run, stepFor(w));
+    expect(out).toEqual({
+      skill: "question",
+      prompt: "Should done.txt be created?",
+      snapshot_id: "snap-sb-1-1",
+    });
+    expect(remoteSha(w.remote, `refs/heads/${w.branch}`)).toBeNull();
+    expect(w.sb.snapshots).toEqual([{ sandbox: "sb-1", snapshot: "snap-sb-1-1" }]);
+    expect(w.sb.deleted).toEqual(["sb-1"]);
   });
 
   test("no round starts when too little of the state's timeout is left", async () => {

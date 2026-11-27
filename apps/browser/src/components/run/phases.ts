@@ -16,6 +16,8 @@ const LOOKS: Record<string, { label: string; bar: string }> = {
   RECEIVED: { label: "Queued", bar: "bg-zinc-400/10 border-zinc-400/60 text-zinc-300" },
   NEEDS_INFO: { label: "Needs info", bar: "bg-amber-400/15 border-amber-400/60 text-amber-200" },
   AWAIT_PLAN_APPROVAL: { label: "Plan approval", bar: "bg-amber-400/15 border-amber-400/60 text-amber-200" },
+  AWAIT_ANSWER: { label: "Awaiting answer", bar: "bg-amber-400/15 border-amber-400/60 text-amber-200" },
+  AWAIT_APPROVAL: { label: "Awaiting approval", bar: "bg-amber-400/15 border-amber-400/60 text-amber-200" },
   GRADE: { label: "Grade", bar: "bg-fuchsia-400/15 border-fuchsia-400/60 text-fuchsia-200" },
   OPEN_PR: { label: "Open PR", bar: "bg-emerald-400/15 border-emerald-400/60 text-emerald-200" },
   STOPPED: { label: "Stopped", bar: "bg-orange-400/15 border-orange-400/60 text-orange-200" },

@@ -93,7 +93,7 @@ beforeEach(async () => {
     getRun: async (id) => runs.find((r) => r.id === id) ?? null,
     states: async (id) => states.get(id) ?? [],
     stepsForRun: async (id) => steps.filter((s) => s.run_id === id),
-    effectsForRun: async () => [],
+    eventsForRun: async () => [],
     recentSteps: async () => [],
     attachmentsForRun: async () => [],
     stakeSchedules: async () => [],
@@ -179,6 +179,22 @@ describe("list_runs", () => {
       ["r-question", ["answer"]],
     ]);
     expect(listed.every((r: any) => r.page === `/runs/${r.id}`)).toBe(true);
+  });
+
+  test("what needs me includes runs waiting at a blueprint gate (gate:*) unless replaced by a newer run", async () => {
+    // result verification
+    runs.push(
+      run("r-gate-old", 10, "gate:approve-plan", 7),
+      run("r-gate-replaced", 10, "implement", 8),
+      run("r-gate", 11, "gate:approve-plan", 9),
+    );
+    const { runs: listed } = await call("list_runs", { needs_me: true });
+    expect(listed.map((r: any) => [r.id, r.needs])).toEqual([
+      ["r-gate", ["route", "reply"]],
+      ["r-stuck", ["retry"]],
+      ["r-plan", ["approve", "request-changes"]],
+      ["r-question", ["answer"]],
+    ]);
   });
 });
 

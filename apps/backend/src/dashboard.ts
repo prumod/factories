@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { AccessRequest, AccessRequestList, WorkerDetail, WorkerList, WorkerRecentTry, WorkerSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DeletedStakeHistory, FactoryList, RegisterRepositoryRequest, RepositoryList, ReplyRunRequest, RequestChangesRunRequest, RerunRunRequest, RestartRunRequest, RetryRunRequest, RewindRunRequest, RouteRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, StopRunRequest, TryTranscript } from "@factory/api";
+import type { AccessRequest, AccessRequestList, WorkerDetail, WorkerList, WorkerRecentTry, WorkerSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DeclineRunRequest, DeletedStakeHistory, FactoryList, RegisterRepositoryRequest, RepositoryList, ReplyRunRequest, RequestChangesRunRequest, RerunRunRequest, RestartRunRequest, RetryRunRequest, RewindRunRequest, RouteRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, StopRunRequest, TryTranscript } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -245,14 +245,15 @@ export function serveDashboard(settings: DashboardSettings, services: DashboardS
 }
 
 /** What the dashboard reads from the database. */
-export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun" | "recentSteps" | "attachmentsForRun" | "stakeSchedules" | "stakeGradeHistory" | "runThreads" | "runThread" | "runThreadById" | "runThreadOfRun" | "getOrCreateRunThread">;
+export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "eventsForRun" | "recentSteps" | "attachmentsForRun" | "stakeSchedules" | "stakeGradeHistory" | "runThreads" | "runThread" | "runThreadById" | "runThreadOfRun" | "getOrCreateRunThread">;
 
 /** What approving or requesting changes names: the gate (`stateSeq` of the run) whose plan the operator saw. */
 const gateSchema = z.number().int().min(0);
 const GATE_BODY = 'it must carry "stateSeq", the run\'s stateSeq when the operator saw the plan';
 
 const approveBodySchema = z.object({ stateSeq: gateSchema }) satisfies z.ZodType<ApproveRunRequest>;
-const answerBodySchema = z.object({ answer: z.string() }) satisfies z.ZodType<AnswerRunRequest>;
+const declineBodySchema = z.object({ stateSeq: gateSchema, note: z.string() }) satisfies z.ZodType<DeclineRunRequest>;
+const answerBodySchema = z.object({ answer: z.string(), stateSeq: gateSchema }) satisfies z.ZodType<AnswerRunRequest>;
 const requestChangesBodySchema = z.object({ stateSeq: gateSchema, feedback: z.string() }) satisfies z.ZodType<RequestChangesRunRequest>;
 const routeBodySchema = z.object({ stateSeq: gateSchema, route: z.string() }) satisfies z.ZodType<RouteRunRequest>;
 const replyBodySchema = z.object({ stateSeq: gateSchema, reply: z.string() }) satisfies z.ZodType<ReplyRunRequest>;
@@ -683,10 +684,15 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       if (!parsed.success) return badRequest(c, GATE_BODY);
       return act(c, () => actions.approveRun(id, parsed.data.stateSeq));
     },
+    decline: async (c, id) => {
+      const parsed = declineBodySchema.safeParse(await jsonBody(c));
+      if (!parsed.success) return badRequest(c, `the body must be {"stateSeq": number, "note": string}: ${GATE_BODY}`);
+      return act(c, () => actions.declineRun(id, parsed.data.stateSeq, parsed.data.note));
+    },
     answer: async (c, id) => {
       const parsed = answerBodySchema.safeParse(await jsonBody(c));
-      if (!parsed.success) return badRequest(c, 'the body must be {"answer": string}');
-      return act(c, () => actions.answerRun(id, parsed.data.answer));
+      if (!parsed.success) return badRequest(c, `the body must be {"answer": string, "stateSeq": number}: it must carry "stateSeq", the run's stateSeq when the operator saw its questions`);
+      return act(c, () => actions.answerRun(id, parsed.data.answer, parsed.data.stateSeq));
     },
     "request-changes": async (c, id) => {
       const parsed = requestChangesBodySchema.safeParse(await jsonBody(c));

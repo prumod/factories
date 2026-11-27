@@ -50,8 +50,8 @@ describe("OPEN_PR", () => {
       done: false,
     });
     expect([...w.gh.markers(7)]).toEqual([["run-1:pr", 1]]);
-    const opened = () => [...w.mem.effects.values()].filter((e) => e.kind === "pull_request");
-    expect(opened().map((e) => e.value)).toEqual([{ number: pr.number, url: pr.html_url }]);
+    const opened = () => w.mem.outbox.filter((e) => e.kind === "pr_opened");
+    expect(opened().map((e) => e.payload)).toEqual([{ number: pr.number, url: pr.html_url }]);
     expect(w.gh.comments[0]!.body).toContain(CFG.emit("pr-opened", { ...run, pr: { url: pr.html_url } }, {}));
     expect(w.clock.slept).toEqual([1500]); // the link comment lands a second after the PR
 
