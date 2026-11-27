@@ -18,6 +18,7 @@ import { isStepState, looksLikeStepState, runPhase } from "./engine.js";
 import type { RunPhase } from "./engine.js";
 import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
+import { askingStep, questionOf } from "./waits.js";
 import { redactStakeCheck } from "./stakes.js";
 import { readTranscript, toolCalls as transcriptToolCalls, transcriptEnd } from "./transcript.js";
 import type { EventRow } from "./events.js";
@@ -216,7 +217,7 @@ const strings = (value: unknown): Array<string> => (Array.isArray(value) ? value
 
 /**
  * What the run needs from a person in its current state, from what the engine stored when it entered
- * it: TRIAGE's questions (the latest TRIAGE step's result, else the NEEDS_INFO move's reason), the plan, or the escalation's reason (the
+ * it: TRIAGE's questions (the latest TRIAGE step's result, else the NEEDS_INFO move's reason), the plan, a Worker's Question (its step's result), or the escalation's reason (the
  * ESCALATED move's). Null in any other state. Not stored with the thread: read again each time.
  */
 export function runPrompt(
@@ -250,6 +251,12 @@ export function runPrompt(
       // No recorded question: the reason the run entered NEEDS_INFO still says what it waits for.
       const reason = states.findLast((s) => s.state === "NEEDS_INFO")?.reason;
       return { kind: "needs_info", questions: [reason ? redact(reason) : "The run is waiting for more information."] };
+    }
+    case "AWAIT_ANSWER": {
+      // The Worker's Question is its step's result: what it asks, and the options it offers.
+      const asked = askingStep(steps, run.state);
+      const { prompt, choices } = questionOf(asked?.outcome);
+      return { kind: "question", stage: asked?.state ?? "", prompt: redact(prompt), choices: choices.map(redact) };
     }
     case "AWAIT_PLAN_APPROVAL": {
       const plan = (run.plan ?? {}) as Record<string, unknown>;

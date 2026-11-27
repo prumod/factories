@@ -4,7 +4,8 @@
  * A run starts in RECEIVED, moves to its entry stage and from there along the routes its Workers choose, each stage a
  * state named by its dot-path ID (`implement`, `work.verify`). A route to `done` ends the blueprint; the core then runs
  * its own phases, GRADE (when the run holds unaided Stake attachments) and OPEN_PR, which no route can skip. A run can
- * also wait (NEEDS_INFO, AWAIT_PLAN_APPROVAL), stop (STOPPED) or end (REJECTED, ESCALATED, CANCELLED). Hard guardrails
+ * also wait (NEEDS_INFO, AWAIT_PLAN_APPROVAL, and a Worker's Question in AWAIT_ANSWER, whose sandbox is snapshotted and
+ * released until the answer: waits.ts), stop (STOPPED) or end (REJECTED, ESCALATED, CANCELLED). Hard guardrails
  * hold whatever route a Worker chooses: the fix loop is capped at max_fix_attempts, a PR opens only for a change whose
  * verdict names its head commit, and the factory never merges. One scheduler loop owns every transition; step
  * executions only write their own step row. All state is in Postgres, so a restarted orchestrator resumes each run
@@ -49,6 +50,9 @@ import type { RunActionOutcome, RunActions } from "./engine-actions.js";
 import { fixAttemptsRemain, headBindingViolations, reworkRemains } from "./guardrails.js";
 import { getLogger } from "./log.js";
 import { runPrompt } from "./run-views.js";
+import { sandboxStart } from "./sandbox-runner.js";
+import { askingStep, requestText, waitStateOf } from "./waits.js";
+import type { WaitReply } from "./waits.js";
 import type { EventData, RunEvent } from "./templates.js";
 
 export { routeRunActions, RunActionError, type RunActionOutcome, type RunActions };
@@ -161,6 +165,7 @@ export class RunChangedError extends Error {
 function formatThreadPrompt(prompt: RunThreadPrompt | null): string | null {
   if (!prompt) return null;
   if (prompt.kind === "needs_info") return prompt.questions.map((q) => `- ${q}`).join("\n");
+  if (prompt.kind === "question") return [prompt.prompt, ...prompt.choices.map((c) => `- ${c}`)].join("\n\n");
   if (prompt.kind === "gate") return [prompt.text, ...prompt.routes.map((r) => `- ${r.label ?? r.to}: ${r.when}`)].join("\n\n");
   if (prompt.kind === "plan_approval") {
     return `${prompt.plan.summary}\n\nRisk: ${prompt.plan.risk}${prompt.plan.riskReason ? ` (${prompt.plan.riskReason})` : ""}`;
@@ -203,6 +208,7 @@ export class Engine<C extends Ctx = Ctx> {
       revisionStage: (run) => this.revisionStage(run),
       takeRoute: (run, route) => this.takeRoute(run, route),
       postGateOfWait: (run, state, reason) => this.postGateOfWait(run, state, reason),
+      resumeWait: (run, reply, reason) => this.resumeWait(run, reply, reason),
     });
   }
 
@@ -586,7 +592,11 @@ export class Engine<C extends Ctx = Ctx> {
   async move(run: Run, state: string, reason: string, attempt: number | null = null, fields: RunFields = {}, events: Array<NewEvent> = [], rework: string | null = null): Promise<void> {
     // The one write to run_states: its reason is redacted here, whatever text the caller built it from.
     const stored = this.ctx.redactor.text(reason);
-    if (!(await this.db.transition(run.id, state, stored, attempt, fields, run.state_seq, events, rework))) throw new RunChangedError(run);
+    // A run that ends spends its wait's snapshot: nothing resumes from it any more.
+    const spent = isTerminalState(state) && run.wait_snapshot_id ? run.wait_snapshot_id : null;
+    const applied: RunFields = spent ? { wait_snapshot_id: null, ...fields } : fields;
+    if (!(await this.db.transition(run.id, state, stored, attempt, applied, run.state_seq, events, rework))) throw new RunChangedError(run);
+    if (spent) await this.discardSnapshot(spent);
     await this.announce(run, state, stored);
   }
 
@@ -756,6 +766,11 @@ export class Engine<C extends Ctx = Ctx> {
    */
   async onSuccess(run: Run, step: Step): Promise<void> {
     const out = step.outcome as Dict;
+    // The step resumed from a wait has ended: the snapshot it resumed from is spent, whatever the step chose next.
+    if (run.wait_snapshot_id) run = await this.spendWaitSnapshot(run);
+    // A Worker's request in any Stage: the run waits for a person.
+    const wait = waitStateOf(out);
+    if (wait !== null) return this.enterWait(run, step, wait);
     const s = run.state;
     if (s === GRADE_STATE) {
       await this.move(run, "OPEN_PR", `graded ${out.grades.length} unaided attachment(s)`);
@@ -1060,6 +1075,78 @@ export class Engine<C extends Ctx = Ctx> {
     if (rework !== null && !(await this.takeSendBackOrEscalate(run, rework, reason))) return;
     const n = run.fix_attempts + 1;
     await this.move(run, target, cut(this.ctx.redactor.text(`fix attempt ${n}: ${reason}`), 500), n + 1, { fix_attempts: n, feedback }, [], rework);
+  }
+
+  // ---- mid-Stage waits (ADR 0002; waits.ts) ----
+
+  /**
+   * A Worker's request moves the run into its wait with no sandbox running: the sandbox's snapshot is the run's wait record
+   * (wait_snapshot_id), written in the move. The step's handler snapshots and releases its sandbox (sandbox-runner.ts claude)
+   * and names the snapshot in its outcome; a step that names none still holds its sandbox, so it is snapshotted and deleted
+   * here. A run that moved meanwhile keeps no snapshot.
+   */
+  private async enterWait(run: Run, step: Step, state: string): Promise<void> {
+    const out = step.outcome as Dict;
+    let snapshot: string | null = typeof out.snapshot_id === "string" ? out.snapshot_id : null;
+    if (snapshot === null && step.sandbox_id) {
+      snapshot = await this.ctx.sandboxes.snapshot(step.sandbox_id);
+      await this.ctx.sandboxes.delete(step.sandbox_id);
+    }
+    try {
+      await this.move(run, state, `${step.state} asked: ${requestText(out)}`, null, { waiting_since: now(), wait_snapshot_id: snapshot });
+    } catch (error) {
+      if (snapshot !== null && error instanceof RunChangedError) await this.discardSnapshot(snapshot);
+      throw error;
+    }
+  }
+
+  /**
+   * A person's reply ends the run's wait: the asking Stage runs again, with the reply as its feedback (waits.ts WaitReply).
+   * With a snapshot, its step starts here in a sandbox restored from it, so the Worker continues its session
+   * (`claude --continue`) with the reply; the snapshot is spent once that Stage's step ends (onSuccess). A restore that
+   * fails is logged: the step restores from the snapshot itself (steps.ts sandboxEntry). The run keeps the request and the
+   * reply redacted.
+   */
+  async resumeWait(run: Run, reply: string, reason: string): Promise<void> {
+    const asking = askingStep(await this.db.stepsForRun(run.id), run.state);
+    if (!asking) throw new Error(`run ${run.id} waits in ${run.state} with no step that asked`);
+    const request = this.ctx.redactor.text(requestText(asking.outcome));
+    const feedback: WaitReply = { source: "wait", wait: run.state, stage: asking.state, request, reply: this.ctx.redactor.text(reply) };
+    await this.move(run, asking.state, reason, null, { feedback: feedback as unknown as Dict });
+    const resumed = await this.db.getRun(run.id);
+    if (resumed && run.wait_snapshot_id) await this.startRestored(resumed, run.wait_snapshot_id);
+  }
+
+  /** Start the run's step in a sandbox restored from `snapshot`. A run that moved meanwhile gets no step: the next tick decides. */
+  private async startRestored(run: Run, snapshot: string): Promise<void> {
+    const record = this.stepRecord(run.state);
+    const step = await this.db.createStep(run, record.role, record.model, 1, record.provider);
+    if (!step || !(await this.db.claimStep(step.id))) return;
+    try {
+      const sid = await this.ctx.sandboxes.restore(snapshot, sandboxStart(this.ctx.cfg, run, step));
+      // A step that Stop or Cancel interrupted meanwhile keeps no sandbox.
+      if (!(await this.db.updateStep(step.id, { sandbox_id: sid }))) await this.ctx.sandboxes.delete(sid);
+    } catch (error) {
+      log.warning(`run ${run.id}: could not restore snapshot ${snapshot}; the step restores it itself: ${errText(error)}`);
+    }
+    this.startStep(step.id);
+  }
+
+  /** The step resumed from the run's wait has ended: its snapshot goes, and so does the reply it carried as feedback. */
+  private async spendWaitSnapshot(run: Run): Promise<Run> {
+    const fields: RunFields = { wait_snapshot_id: null, ...(run.feedback?.source === "wait" ? { feedback: null } : {}) };
+    await this.db.updateRun(run.id, fields);
+    await this.discardSnapshot(run.wait_snapshot_id!);
+    return { ...run, ...fields };
+  }
+
+  /** Delete a snapshot nothing resumes from. A failure is logged: a leaked snapshot costs disk, not the run. */
+  private async discardSnapshot(snapshot: string): Promise<void> {
+    try {
+      await this.ctx.sandboxes.deleteSnapshot(snapshot);
+    } catch (error) {
+      log.warning(`could not delete snapshot ${snapshot}: ${errText(error)}`);
+    }
   }
 
   async escalate(run: Run, reason: string): Promise<void> {

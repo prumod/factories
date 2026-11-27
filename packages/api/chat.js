@@ -20,7 +20,7 @@ export const READ_TOOL_PREFIX = `mcp__${READ_TOOL_SERVER}__`;
  * the action in any other state; the dashboard's card warns before the operator approves it there.
  */
 export const ACTION_STATES = {
-  answer: ["NEEDS_INFO"],
+  answer: ["NEEDS_INFO", "AWAIT_ANSWER"],
   approve: ["AWAIT_PLAN_APPROVAL"],
   "request-changes": ["AWAIT_PLAN_APPROVAL"],
   retry: ["ESCALATED", "REJECTED"],
@@ -35,8 +35,11 @@ export const QUEUED_STATE = "RECEIVED";
 /** The core's active phases after the blueprint: a step each, and none of them a stage a route can name. */
 export const CORE_PHASES = ["GRADE", "OPEN_PR"];
 
-/** The fixed states in which a run waits on a person: a Run Thread's messages do not go to the Foreman there. */
-export const FIXED_WAIT_STATES = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"];
+/**
+ * The fixed states in which a run waits on a person: a Run Thread's messages do not go to the Foreman there. AWAIT_ANSWER is
+ * a mid-Stage wait: a Worker's Question, with the sandbox snapshotted and released until the answer (ADR 0002).
+ */
+export const FIXED_WAIT_STATES = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL", "AWAIT_ANSWER"];
 
 /** Alias for FIXED_WAIT_STATES: fixed wait states that lock Run Thread chat. */
 export const RUN_THREAD_GATES = FIXED_WAIT_STATES;

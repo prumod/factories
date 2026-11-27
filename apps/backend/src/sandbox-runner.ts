@@ -147,9 +147,39 @@ export type StepAgentOutcome =
   | { kind: "result"; result: Dict }
   | { kind: "wait"; wait: WaitRequest; snapshotId: string };
 
-/** Options for entering a step's sandbox: fresh from the runner image, or restored from a wait snapshot. */
+/**
+ * Options for entering a step's sandbox: fresh from the runner image, restored from a wait snapshot (`restoreFrom`), or
+ * the sandbox the engine already restored for the step (`adopt`, engine.ts resumeWait). Restored and adopted sandboxes
+ * continue the Worker's session.
+ */
 export interface SandboxEntryOptions {
   restoreFrom?: string;
+  adopt?: string;
+}
+
+/**
+ * Everything a step's sandbox starts with but the image: a fresh create adds the runner's image, a restore takes the
+ * snapshot's. The create-time env is empty, so the agent's token travels only on the command and no snapshot holds it.
+ */
+export function sandboxStart(cfg: StepCtx["cfg"], run: Pick<Run, "id">, step: Pick<Step, "id" | "state">): RestoreSandbox {
+  const spec = cfg.runner(assignmentFor(cfg, step.state).runner);
+  const [uid, gid] = cfg.sandboxUser;
+  return {
+    env: {},
+    uid,
+    gid,
+    home: SANDBOX_HOME,
+    metadata: {
+      factory: cfg.name,
+      ...(cfg.environment ? { "factory-env": cfg.environment } : {}),
+      "factory-run": run.id,
+      "factory-step": step.id,
+    },
+    egressAllow: spec.egress,
+    cpu: spec.cpu,
+    memory: spec.memory,
+    timeoutS: cfg.timeoutS(step.state) + 600,
+  };
 }
 
 /** Options for one agent turn inside an AgentSandbox. */
@@ -271,7 +301,7 @@ export class AgentSandbox {
   }
 
   /**
-   * Create (or restore from snapshot) a sandbox and record its id on the step, fenced. A run that moved on
+   * Create (or restore from snapshot, or adopt the one the engine restored) a sandbox and record its id on the step, fenced. A run that moved on
    * before creation gets no sandbox; one that moved on or whose step left `running` during creation loses the
    * sandbox at once. Either way this throws Superseded.
    */
@@ -283,28 +313,11 @@ export class AgentSandbox {
     const [uid, gid] = ctx.cfg.sandboxUser;
 
     await ensureCurrent(ctx, step);
-    // Everything but the start: the create-time env is empty, so the agent's token travels only on the command.
-    const start: RestoreSandbox = {
-      env: {},
-      uid,
-      gid,
-      home: SANDBOX_HOME,
-      metadata: {
-        factory: ctx.cfg.name,
-        ...(ctx.cfg.environment ? { "factory-env": ctx.cfg.environment } : {}),
-        "factory-run": run.id,
-        "factory-step": step.id,
-      },
-      egressAllow: spec.egress,
-      cpu: spec.cpu,
-      memory: spec.memory,
-      timeoutS: ctx.cfg.timeoutS(step.state) + 600,
-    };
+    const start = sandboxStart(ctx.cfg, run, step);
     const sid =
-      opts.restoreFrom !== undefined
-        ? await ctx.sandboxes.restore(opts.restoreFrom, start)
-        : await ctx.sandboxes.create({ ...start, image: spec.image });
-    const live = new LiveSandbox(sid, ctx.sandboxes, opts.restoreFrom !== undefined);
+      opts.adopt ??
+      (opts.restoreFrom !== undefined ? await ctx.sandboxes.restore(opts.restoreFrom, start) : await ctx.sandboxes.create({ ...start, image: spec.image }));
+    const live = new LiveSandbox(sid, ctx.sandboxes, opts.adopt !== undefined || opts.restoreFrom !== undefined);
     try {
       const updated = await ctx.db.updateStep(step.id, { sandbox_id: live.sid });
       await ensureCurrent(ctx, step);

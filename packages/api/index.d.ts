@@ -188,10 +188,17 @@ export type RunMilestone =
 
 /**
  * What a run needs from a person right now, derived from its records whenever its thread is read:
- * the questions the triage Stage asked, the plan waiting for approval, or why the run escalated. All text is redacted.
+ * the questions the triage Stage asked, the plan waiting for approval, a Worker's Question, or why the run escalated. All text is redacted.
  */
 export type RunThreadPrompt =
   | { kind: "needs_info"; questions: Array<string> }
+  | {
+      /** A Worker's Question (AWAIT_ANSWER): `stage` asked it; the answer is one of `choices` (none: free text only) or free text. */
+      kind: "question";
+      stage: string;
+      prompt: string;
+      choices: Array<string>;
+    }
   | {
       kind: "plan_approval";
       plan: { summary: string; steps: Array<string>; files: Array<string>; tests: Array<string>; risk: string; riskReason: string | null };
@@ -223,7 +230,7 @@ export interface RunThreadList {
 /** GET /api/dashboard/factories/:factory/threads/:threadId: a thread with its run's milestones. 404 when the factory has no such thread. */
 export interface RunThreadDetail extends RunThreadSummary {
   milestones: Array<RunMilestone>;
-  /** The gate the run waits at (NEEDS_INFO, AWAIT_PLAN_APPROVAL, or a blueprint gate) or its escalation; null in any other state. */
+  /** The gate the run waits at (NEEDS_INFO, AWAIT_PLAN_APPROVAL, AWAIT_ANSWER, or a blueprint gate) or its escalation; null in any other state. */
   prompt: RunThreadPrompt | null;
 }
 
@@ -549,8 +556,9 @@ export interface ReplyRunRequest {
 }
 
 /**
- * The body of POST /api/dashboard/runs/:id/answer: the answer to the run's NEEDS_INFO questions, and
- * the run's `stateSeq` when the operator saw them; a run that has moved since refuses with 409.
+ * The body of POST /api/dashboard/runs/:id/answer: the answer to the run's NEEDS_INFO questions or to its Worker's
+ * Question (AWAIT_ANSWER: one of its choices, or free text), and the run's `stateSeq` when the operator saw them; a run
+ * that has moved since refuses with 409.
  */
 export interface AnswerRunRequest {
   answer: string;

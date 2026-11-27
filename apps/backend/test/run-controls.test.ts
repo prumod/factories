@@ -96,6 +96,14 @@ class World {
         delete: async (id: string) => {
           this.deletedSandboxes.push(id);
         },
+        // No run of this world waits on a Worker's request: none takes or restores a snapshot.
+        snapshot: async (id: string) => {
+          throw new Error(`unexpected snapshot of ${id}`);
+        },
+        restore: async (id: string) => {
+          throw new Error(`unexpected restore of ${id}`);
+        },
+        deleteSnapshot: async () => undefined,
       },
       gitRemote,
       dataDir,

@@ -1,6 +1,7 @@
 /**
  * The controls that resolve a Run Thread's gate in place of the Foreman's composer: a reply to a
- * NEEDS_INFO run's questions, Approve or Request changes on an AWAIT_PLAN_APPROVAL run's plan, and at a
+ * NEEDS_INFO run's questions, one button per choice and a free-text answer to a Worker's Question
+ * (AWAIT_ANSWER), Approve or Request changes on an AWAIT_PLAN_APPROVAL run's plan, and at a
  * blueprint gate, one button per route it declares and a reply. Each sends one action through the
  * thread's own route (the backend acts only on the thread's run), carrying the run's stateSeq as the
  * page showed it. The thread's milestones then show the resolution, derived from the run's records.
@@ -49,16 +50,17 @@ function assertNever(value: never): never {
   throw new Error(`Unhandled gate prompt: ${JSON.stringify(value)}`);
 }
 
-function actionBody(action: Action, stateSeq: number, text: string, route?: string) {
+/** The request body of `action`. `option` is the route a route button names, or the choice an answer button names (instead of the typed text). */
+function actionBody(action: Action, stateSeq: number, text: string, option?: string) {
   switch (action) {
     case "answer":
-      return { stateSeq, answer: text };
+      return { stateSeq, answer: option ?? text };
     case "approve":
       return { stateSeq };
     case "request-changes":
       return { stateSeq, feedback: text };
     case "route":
-      return { stateSeq, route };
+      return { stateSeq, route: option };
     case "reply":
       return { stateSeq, reply: text };
     default:
@@ -78,7 +80,7 @@ function renderGateView(
     busy: boolean;
     empty: boolean;
     submittingAction: Action | null;
-    onSubmit: (action: Action, route?: string) => void;
+    onSubmit: (action: Action, option?: string) => void;
   },
 ): GateView {
   const { busy, empty, submittingAction, onSubmit } = opts;
@@ -89,6 +91,25 @@ function renderGateView(
         placeholder: "Answer the questions above",
         actions: (
           <div className="flex items-center justify-end gap-2">
+            <Button data-variant="solid" disabled={busy || empty} onClick={() => onSubmit("answer")} className="h-8 px-3.5">
+              {submittingAction === "answer" && <LoaderCircle aria-hidden className="size-3.5 animate-spin" />}
+              Send answer
+            </Button>
+          </div>
+        ),
+      };
+    case "question":
+      return {
+        region: "Answer the question",
+        placeholder: prompt.choices.length > 0 ? "Choose an answer below, or write your own" : "Write your answer",
+        actions: (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {/* A choice is the answer as the Worker wrote it: one click sends it, whatever the box holds. */}
+            {prompt.choices.map((choice, i) => (
+              <Button key={`${i}:${choice}`} data-variant="ghost" disabled={busy} onClick={() => onSubmit("answer", choice)} className="h-8">
+                {choice}
+              </Button>
+            ))}
             <Button data-variant="solid" disabled={busy || empty} onClick={() => onSubmit("answer")} className="h-8 px-3.5">
               {submittingAction === "answer" && <LoaderCircle aria-hidden className="size-3.5 animate-spin" />}
               Send answer
@@ -161,12 +182,12 @@ export function RunThreadGate({ target }: { target: GateTarget }) {
     setSubmitState(next);
   }
 
-  async function submit(action: Action, route?: string) {
+  async function submit(action: Action, option?: string) {
     const current = submitStateRef.current.kind;
     if (current === "submitting" || current === "submitted") return;
     setSubmit({ kind: "submitting", action });
     try {
-      const response = await runAction(runId, action, actionBody(action, stateSeq, text, route), { factory, threadId });
+      const response = await runAction(runId, action, actionBody(action, stateSeq, text, option), { factory, threadId });
       if (!response.ok) {
         // The run is not at this gate any more (or the request was refused): show why, and read the run again.
         setSubmit({ kind: "error", message: response.error });
@@ -184,7 +205,7 @@ export function RunThreadGate({ target }: { target: GateTarget }) {
   const busy = submitState.kind === "submitting" || submitState.kind === "submitted";
   const submittingAction = submitState.kind === "submitting" ? submitState.action : null;
   const empty = text.trim() === "";
-  const view = renderGateView(prompt, { busy, empty, submittingAction, onSubmit: (action, route) => void submit(action, route) });
+  const view = renderGateView(prompt, { busy, empty, submittingAction, onSubmit: (action, option) => void submit(action, option) });
 
   return (
     <section aria-label={view.region} className="space-y-3 rounded-lg border bg-card px-4 py-3 text-sm">
