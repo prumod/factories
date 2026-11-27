@@ -65,23 +65,34 @@ export interface ChatMerge {
   refused: boolean;
 }
 
-/** How far a call got: no result yet, a result that says nothing happened (Reject, cancel), or the factory's `done`. */
-const ActionOutcome = { Pending: 0, NonDone: 1, Done: 2 } as const;
-type ActionOutcome = (typeof ActionOutcome)[keyof typeof ActionOutcome];
+/**
+ * How far a call got: no result yet, a result that says nothing happened (Reject, cancel), or the factory's `done`.
+ * Only `isDone` decides the rank: any status other than "done" is NonDone, whatever it says.
+ */
+const ActionProgress = { Pending: 0, NonDone: 1, Done: 2 } as const;
+type ActionProgress = (typeof ActionProgress)[keyof typeof ActionProgress];
 
-const outcomeOf = (call: ToolCall): ActionOutcome => (call.result === undefined ? ActionOutcome.Pending : isDone(call.result) ? ActionOutcome.Done : ActionOutcome.NonDone);
+const progressOf = (call: ToolCall): ActionProgress => (call.result === undefined ? ActionProgress.Pending : isDone(call.result) ? ActionProgress.Done : ActionProgress.NonDone);
 
 /** The call that got further; the first one when both got as far (their results may still differ). Monotonic: a call never goes back. */
-const further = (a: ToolCall, b: ToolCall): ToolCall => (outcomeOf(b) > outcomeOf(a) ? b : a);
+const further = (first: ToolCall, second: ToolCall): ToolCall => (progressOf(second) > progressOf(first) ? second : first);
 
 /** What `incoming` becomes against `held`, the furthest stored copy of the same call. */
-type CallMerge = { call: ToolCall; filled: boolean; refused: boolean; outranks: boolean };
+type CallMerge = {
+  call: ToolCall;
+  /** The call took the held copy's result, so the stored message needs the `decided` and `paused` update. */
+  filled: boolean;
+  /** The incoming call's different result lost to the held one and was dropped. */
+  refused: boolean;
+  /** The incoming call's result went further than the held one (the factory's `done` over a Reject or cancel): the stored copies get it. */
+  outranks: boolean;
+};
 
 function mergeCall(held: ToolCall, incoming: ToolCall): CallMerge {
   const kept = { call: incoming, filled: false, refused: false, outranks: false };
   if (incoming.result !== undefined) {
     if (outcome(incoming.result) === outcome(held.result)) return kept;
-    if (outcomeOf(incoming) > outcomeOf(held)) return { ...kept, outranks: true };
+    if (progressOf(incoming) > progressOf(held)) return { ...kept, outranks: true };
   }
   return { call: withResult(incoming, held), filled: true, refused: incoming.result !== undefined, outranks: false };
 }

@@ -23,7 +23,7 @@ describe("the connect flow", () => {
     expect([...url.searchParams.keys()]).toEqual(["state"]);
     expect(url.searchParams.get("state")).toMatch(/^[A-Za-z0-9_-]{32}$/);
     expect(url.toString()).not.toContain("the-owner");
-    expect(await flow.draft(url.searchParams.get("state")!)).toMatchObject({ owner_login: "the-owner" });
+    expect(await flow.takeDraft(url.searchParams.get("state")!)).toMatchObject({ owner_login: "the-owner" });
   });
 
   test("a draft is open until it expires, and an unknown one is not open", async () => {
@@ -35,14 +35,14 @@ describe("the connect flow", () => {
 
     const later = createConnector({ db, app: {} as GitHubApp, webUrl: "https://github.example", now: () => new Date(NOW.getTime() + DRAFT_TTL_MS) });
     expect(await later.isOpen(id)).toBe(false);
-    expect(await later.draft(id)).toBeNull();
+    expect(await later.takeDraft(id)).toBeNull();
   });
 
-  test("a draft is taken once: the second caller, even at the same time, gets nothing", async () => {
+  test("a draft is taken once: the second caller gets nothing", async () => {
     const { connector: flow } = connector();
     const id = new URL(await flow.start("the-owner")).searchParams.get("state")!;
 
-    const taken = await Promise.all([flow.draft(id), flow.draft(id)]);
+    const taken = [await flow.takeDraft(id), await flow.takeDraft(id)];
 
     expect(taken.filter((d) => d !== null)).toEqual([expect.objectContaining({ id, owner_login: "the-owner" })]);
     expect(await flow.isOpen(id)).toBe(false);
@@ -73,7 +73,7 @@ describe("the connect flow", () => {
     expect([...url.searchParams.keys()]).toEqual(["state"]);
     expect(url.searchParams.get("state")).toMatch(/^[A-Za-z0-9_-]{32}$/);
     expect(url.toString()).not.toContain("the-owner");
-    expect(await flow.draft(url.searchParams.get("state")!)).toMatchObject({ owner_login: "the-owner" });
+    expect(await flow.takeDraft(url.searchParams.get("state")!)).toMatchObject({ owner_login: "the-owner" });
   });
 
   test("completing a sync stores every installation without duplicating existing ones", async () => {

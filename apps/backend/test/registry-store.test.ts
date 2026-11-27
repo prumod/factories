@@ -104,13 +104,29 @@ describe.each(STORES)("the registry (%s)", (_store, storeTest, open) => {
 
   storeTest("a consume prunes the drafts that have expired", async () => {
     const db = await open();
-    const at = new Date("2026-11-23T12:00:00.000Z");
-    await db.addConnectionDraft({ id: "stale", owner_login: "owner", expires_at: new Date(at.getTime() - 1) });
-    await db.addConnectionDraft({ id: "live", owner_login: "owner", expires_at: new Date(at.getTime() + 1) });
+    const hour = 3_600_000;
+    const at = new Date();
+    // The stale draft is added last: an add prunes the drafts that expired before it, not the one it stores.
+    await db.addConnectionDraft({ id: "live", owner_login: "owner", expires_at: new Date(at.getTime() + hour) });
+    await db.addConnectionDraft({ id: "stale", owner_login: "owner", expires_at: new Date(at.getTime() - hour) });
+    expect(await db.hasConnectionDraft("stale", new Date(at.getTime() - 2 * hour))).toBe(true);
 
     await db.consumeConnectionDraft("unknown", at);
 
-    expect(await db.hasConnectionDraft("stale", new Date(at.getTime() - 2))).toBe(false);
+    expect(await db.hasConnectionDraft("stale", new Date(at.getTime() - 2 * hour))).toBe(false);
     expect(await db.consumeConnectionDraft("live", at)).not.toBeNull();
+  });
+
+  storeTest("adding a draft prunes the drafts that have expired, so abandoned flows do not pile up", async () => {
+    const db = await open();
+    const hour = 3_600_000;
+    const stale = new Date(Date.now() - hour);
+    const live = new Date(Date.now() + hour);
+    await db.addConnectionDraft({ id: "stale", owner_login: "owner", expires_at: stale });
+
+    await db.addConnectionDraft({ id: "live", owner_login: "owner", expires_at: live });
+
+    expect(await db.hasConnectionDraft("stale", new Date(stale.getTime() - 1))).toBe(false);
+    expect(await db.hasConnectionDraft("live", new Date())).toBe(true);
   });
 });
