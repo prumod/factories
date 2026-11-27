@@ -4,6 +4,7 @@ import type { RunThreadPrompt } from "@factory/api";
 const TITLES: Record<RunThreadPrompt["kind"], string> = {
   needs_info: "Questions for you",
   question: "A question for you",
+  approval_request: "Approval requested",
   plan_approval: "Plan awaiting approval",
   gate: "Waiting at a gate",
   escalation: "Why the run escalated",
@@ -32,6 +33,12 @@ export function RunThreadPromptCard({ prompt }: { prompt: RunThreadPrompt }) {
         <>
           <p className="mt-2 whitespace-pre-wrap">{prompt.prompt}</p>
           <List label="Choices" items={prompt.choices} />
+        </>
+      )}
+      {prompt.kind === "approval_request" && (
+        <>
+          {prompt.approvalKind && <p className="mt-1 text-xs text-muted-foreground">Kind: {prompt.approvalKind}</p>}
+          <p className="mt-2 whitespace-pre-wrap">{prompt.text}</p>
         </>
       )}
       {prompt.kind === "plan_approval" && (

@@ -18,7 +18,7 @@ import { isStepState, looksLikeStepState, runPhase } from "./engine.js";
 import type { RunPhase } from "./engine.js";
 import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
-import { askingStep, questionOf } from "./waits.js";
+import { approvalOf, askingStep, questionOf } from "./waits.js";
 import { redactStakeCheck } from "./stakes.js";
 import { readTranscript, toolCalls as transcriptToolCalls, transcriptEnd } from "./transcript.js";
 import type { EventRow } from "./events.js";
@@ -257,6 +257,12 @@ export function runPrompt(
       const asked = askingStep(steps, run.state);
       const { prompt, choices } = questionOf(asked?.outcome);
       return { kind: "question", stage: asked?.state ?? "", prompt: redact(prompt), choices: choices.map(redact) };
+    }
+    case "AWAIT_APPROVAL": {
+      // The Worker's Approval request is its step's result: its kind and the text to review.
+      const asked = askingStep(steps, run.state);
+      const { kind, text } = approvalOf(asked?.outcome);
+      return { kind: "approval_request", stage: asked?.state ?? "", approvalKind: kind, text: redact(text) };
     }
     case "AWAIT_PLAN_APPROVAL": {
       const plan = (run.plan ?? {}) as Record<string, unknown>;

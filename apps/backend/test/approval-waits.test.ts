@@ -1,0 +1,187 @@
+/**
+ * Approval requests (AWAIT_APPROVAL, spec #178 ticket #187) beyond the feature's scenarios (approval-requests.test.ts):
+ * blueprint `approvals` schema and definition validation, redaction of approval request text and decline notes,
+ * restored sandbox `claude --continue` without token in create-time env, per-kind routing, empty note refusal,
+ * stale stateSeq on decline, and snapshot deletion on cancel.
+ */
+import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+
+import { load } from "../src/config.js";
+import { RunActionError } from "../src/engine-actions.js";
+import { runPrompt } from "../src/run-views.js";
+import { sandboxStart } from "../src/sandbox-runner.js";
+import { doImplement, sandboxEntry } from "../src/steps.js";
+import { variant } from "./engine-definition.js";
+import { validate } from "./helpers.js";
+import { moveRun, OAUTH, stepFor, usePostgres, world } from "./step-harness.js";
+import { atStateSeq, enterWait, startWaits } from "./waits-harness.js";
+
+const { dbTest, freshDb } = usePostgres("approval-waits.test.ts");
+
+const SECRET = "sk-ant-abcdefghijklmnop";
+const APPROVAL_CONTENT = { skill: "approval", kind: "content", text: "Review this text" };
+const IMPLEMENT_DONE = { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "" };
+
+describe("blueprint.approvals schema and definition validation", () => {
+  test("accepts content, tool use, and stage move with declared stage and terminal targets", () => {
+    const dir = variant((factory) => {
+      factory.blueprint.approvals = {
+        content: { approve: "implement", decline: "plan" },
+        "tool use": { approve: "verify" },
+        "stage move": { approve: "implement", decline: "escalated" },
+      };
+    });
+    const res = validate(dir);
+    expect(res.returncode, res.stderr).toBe(0);
+    const cfg = load(dir);
+    expect(cfg.blueprint?.approvals).toEqual({
+      content: { approve: "implement", decline: "plan" },
+      "tool use": { approve: "verify" },
+      "stage move": { approve: "implement", decline: "escalated" },
+    });
+  });
+
+  test("rejects unknown approval kinds in both validate and definition load", () => {
+    const dir = variant((factory) => {
+      factory.blueprint.approvals = { deploy: { approve: "implement" } };
+    });
+    const res = validate(dir);
+    expect(res.returncode).toBe(1);
+    expect(res.stderr).toContain("deploy");
+    expect(() => load(dir)).toThrow(/unknown approval kind 'deploy'/);
+  });
+
+  test("rejects undeclared approve and decline route targets in both validate and definition load", () => {
+    const badApprove = variant((factory) => {
+      factory.blueprint.approvals = { content: { approve: "nonexistent-stage" } };
+    });
+    const resApprove = validate(badApprove);
+    expect(resApprove.returncode).toBe(1);
+    expect(resApprove.stderr).toContain("nonexistent-stage");
+    expect(() => load(badApprove)).toThrow(/nonexistent-stage/);
+
+    const badDecline = variant((factory) => {
+      factory.blueprint.approvals = { "tool use": { decline: "ghost-stage" } };
+    });
+    const resDecline = validate(badDecline);
+    expect(resDecline.returncode).toBe(1);
+    expect(resDecline.stderr).toContain("ghost-stage");
+    expect(() => load(badDecline)).toThrow(/ghost-stage/);
+  });
+
+  test("factory.yaml with approvals fails schema check on unknown outcome key", () => {
+    const dir = variant((factory) => {
+      factory.blueprint.approvals = { content: { reject: "implement" } };
+    });
+    const res = validate(dir);
+    expect(res.returncode).toBe(1);
+    expect(res.stderr).toContain(join("factory.yaml"));
+    expect(() => load(dir)).toThrow(/unknown key 'reject'/);
+  });
+});
+
+describe("Approval requests (AWAIT_APPROVAL)", () => {
+  dbTest("the approval request text and the decline note are redacted wherever stored or shown", async () => {
+    const { db } = await freshDb();
+    const w = await startWaits(db, "spec");
+    await enterWait(w, "AWAIT_APPROVAL", { skill: "approval", kind: "content", text: `Publish key ${SECRET}?` });
+
+    const redactor = w.engine.ctx.redactor;
+    const prompt = runPrompt(await w.run(), await db.states(w.runId), await db.stepsForRun(w.runId), (text) => redactor.text(text));
+    expect(prompt).toEqual({ kind: "approval_request", stage: "spec", approvalKind: "content", text: "Publish key [REDACTED]?" });
+    expect((await w.lastTransition()).reason).not.toContain(SECRET);
+
+    await w.actions.declineRun(w.runId, (await w.run()).state_seq, `Remove ${SECRET} first`);
+
+    const run = await w.run();
+    expect(run.state).toBe("spec");
+    expect((await w.lastTransition()).reason).toBe("the operator declined: Remove [REDACTED] first");
+    expect(JSON.stringify(run.feedback)).not.toContain(SECRET);
+    expect(run.feedback).toMatchObject({ source: "decline", stage: "spec", note: "Remove [REDACTED] first" });
+  });
+
+  dbTest("approving restores the sandbox with empty create-time env and keeps snapshot until resumed step ends", async () => {
+    const { db } = await freshDb();
+    const w = await startWaits(db, "implement");
+    await enterWait(w, "AWAIT_APPROVAL", APPROVAL_CONTENT);
+    const snapshot = w.sb.snapshots[0]!.snapshot;
+    expect((await w.run()).wait_snapshot_id).toBe(snapshot);
+
+    await w.actions.approveRun(w.runId, (await w.run()).state_seq);
+
+    const run = await w.run();
+    const step = await db.currentStep(run);
+    const restored = w.sb.restores[0]!.sandbox;
+    expect(step).toMatchObject({ state: "implement", status: "running", sandbox_id: restored });
+    expect(w.sb.restoreOpts[0]).toMatchObject({ env: {}, metadata: { "factory-run": w.runId, "factory-step": step!.id } });
+    expect(run.wait_snapshot_id).toBe(snapshot);
+    expect(w.sb.snapshotsDeleted).toEqual([]);
+
+    await w.engine.tick();
+    await w.submit(IMPLEMENT_DONE);
+    expect((await w.run()).wait_snapshot_id).toBeNull();
+    expect(w.sb.snapshotsDeleted).toEqual([snapshot]);
+  });
+
+  dbTest("approving a kind with no blueprint route resumes the asking Stage", async () => {
+    const { db } = await freshDb();
+    const w = await startWaits(db, "spec");
+    await enterWait(w, "AWAIT_APPROVAL", { skill: "approval", kind: "tool use", text: "Run database migration?" });
+    const snapshot = w.sb.snapshots[0]!.snapshot;
+
+    await w.actions.approveRun(w.runId, (await w.run()).state_seq);
+
+    expect((await w.run()).state).toBe("spec");
+    expect(w.sb.restores).toEqual([{ snapshot, sandbox: expect.any(String) }]);
+  });
+
+  dbTest("declining with empty note or stale stateSeq is refused without moving the run", async () => {
+    const { db } = await freshDb();
+    const w = await startWaits(db, "spec");
+    await enterWait(w, "AWAIT_APPROVAL", { skill: "approval", kind: "stage move", text: "Move to implement?" });
+    await atStateSeq(w, "AWAIT_APPROVAL", 5);
+
+    await expect(w.actions.declineRun(w.runId, 5, "   ")).rejects.toMatchObject({ kind: "invalid" });
+    await expect(w.actions.declineRun(w.runId, 4, "stale note")).rejects.toBeInstanceOf(RunActionError);
+    expect((await w.run()).state).toBe("AWAIT_APPROVAL");
+  });
+
+  dbTest("cancelling a run in AWAIT_APPROVAL deletes its snapshot", async () => {
+    const { db } = await freshDb();
+    const w = await startWaits(db, "implement");
+    await enterWait(w, "AWAIT_APPROVAL", APPROVAL_CONTENT);
+    const snapshot = w.sb.snapshots[0]!.snapshot;
+
+    await w.actions.cancelRun(w.runId, (await w.run()).state_seq);
+
+    expect(await w.run()).toMatchObject({ state: "CANCELLED", wait_snapshot_id: null });
+    expect(w.sb.snapshotsDeleted).toEqual([snapshot]);
+  });
+});
+
+describe("the step an approved request resumes", () => {
+  test("adopts the restored sandbox and continues with claude --continue and token only on command", async () => {
+    const w = await world("implement");
+    w.results.implement = () => APPROVAL_CONTENT;
+    const asked = await doImplement(w.ctx, w.run, stepFor(w));
+    expect(asked).toEqual({ ...APPROVAL_CONTENT, snapshot_id: "snap-sb-1-1" });
+
+    w.results.implement = () => IMPLEMENT_DONE;
+    const feedback = { source: "wait", wait: "AWAIT_APPROVAL", stage: "implement", request: "[content] Review this text", reply: "Approved" };
+    const run = moveRun(w, "implement", { wait_snapshot_id: asked.snapshot_id, feedback });
+    const pending = stepFor(w, { id: "run-1-s2-t1" });
+    const sid = await w.sb.restore(asked.snapshot_id as string, sandboxStart(w.ctx.cfg, run, pending));
+    const step = stepFor(w, { id: "run-1-s2-t1", sandbox_id: sid });
+
+    await doImplement(w.ctx, run, step, sandboxEntry(run, step));
+
+    const call = w.agentCalls.at(-1)!;
+    expect(call.sandbox).toBe(sid);
+    expect(call.command).toContain("claude -p --continue ");
+    expect(call.command).toContain("Approved");
+    expect(call.envs.CLAUDE_CODE_OAUTH_TOKEN).toBe(OAUTH);
+    expect(JSON.stringify(w.sb.restoreOpts)).not.toContain(OAUTH);
+    expect(w.sb.deleted).toContain(sid);
+  });
+});

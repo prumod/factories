@@ -81,6 +81,7 @@ timeouts_minutes:
   OPEN_PR: 30
   NEEDS_INFO: 10080
   AWAIT_ANSWER: 10080
+  AWAIT_APPROVAL: 10080
 
 plan_approval:
   # A plan whose risk is in this list waits in AWAIT_PLAN_APPROVAL for a

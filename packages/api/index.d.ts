@@ -200,6 +200,13 @@ export type RunThreadPrompt =
       choices: Array<string>;
     }
   | {
+      /** A Worker's Approval request (AWAIT_APPROVAL): `stage` asked for approval of `approvalKind` with `text`. */
+      kind: "approval_request";
+      stage: string;
+      approvalKind: string;
+      text: string;
+    }
+  | {
       kind: "plan_approval";
       plan: { summary: string; steps: Array<string>; files: Array<string>; tests: Array<string>; risk: string; riskReason: string | null };
     }
@@ -230,7 +237,7 @@ export interface RunThreadList {
 /** GET /api/dashboard/factories/:factory/threads/:threadId: a thread with its run's milestones. 404 when the factory has no such thread. */
 export interface RunThreadDetail extends RunThreadSummary {
   milestones: Array<RunMilestone>;
-  /** The gate the run waits at (NEEDS_INFO, AWAIT_PLAN_APPROVAL, AWAIT_ANSWER, or a blueprint gate) or its escalation; null in any other state. */
+  /** The gate the run waits at (NEEDS_INFO, AWAIT_PLAN_APPROVAL, AWAIT_ANSWER, AWAIT_APPROVAL, or a blueprint gate) or its escalation; null in any other state. */
   prompt: RunThreadPrompt | null;
 }
 
@@ -566,12 +573,20 @@ export interface AnswerRunRequest {
 }
 
 /**
- * The body of POST /api/dashboard/runs/:id/approve: the gate whose plan the operator saw. `stateSeq` is
- * the run's `stateSeq` as the page showed it; a run that has moved since (a newer plan at the gate)
- * refuses with 409, and nothing changes.
+ * The body of POST /api/dashboard/runs/:id/approve: the gate whose plan or approval request the operator saw. `stateSeq` is
+ * the run's `stateSeq` as the page showed it; a run that has moved since refuses with 409, and nothing changes.
  */
 export interface ApproveRunRequest {
   stateSeq: number;
+}
+
+/**
+ * The body of POST /api/dashboard/runs/:id/decline: the note explaining why an AWAIT_APPROVAL request was declined,
+ * and the run's `stateSeq` when the operator saw it; a run that has moved since refuses with 409.
+ */
+export interface DeclineRunRequest {
+  stateSeq: number;
+  note: string;
 }
 
 /**

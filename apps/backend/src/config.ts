@@ -12,7 +12,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 
-import { reworkLimitOf, stageNodes } from "./blueprint.js";
+import { approvalRoutesOf, reworkLimitOf, stageNodes } from "./blueprint.js";
+import type { ApprovalRoutes } from "./blueprint.js";
 import type { Run } from "./db.js";
 import { codepointCompare, defaultDefinitionsDir, findCoreDir, globStar, isDir, isFile, repoRoot } from "./paths.js";
 import { render } from "./template.js";
@@ -165,6 +166,7 @@ export interface Blueprint {
   entry: string;
   stages: Map<string, FlatStage>;
   order: Array<string>;
+  approvals: ApprovalRoutes;
 }
 
 export interface StagePrompt {
@@ -693,7 +695,8 @@ function flattenBlueprint(rawBlueprint: Dict | undefined): Blueprint | null {
   }
 
   const entry = rawBlueprint.entry ? String(rawBlueprint.entry) : (order[0] ?? "");
-  return { entry, stages, order };
+  const approvals = approvalRoutesOf(stages, rawBlueprint.approvals);
+  return { entry, stages, order, approvals };
 }
 
 /** Load the definition in root. `githubFolder` is the GitHub folder it was fetched from: the version carries its commit. */

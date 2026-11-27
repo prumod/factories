@@ -47,6 +47,7 @@ export class RunActionError extends Error {
 export interface RunActions {
   answerRun(runId: string, answer: string, stateSeq: number): Promise<RunActionOutcome>;
   approveRun(runId: string, stateSeq: number): Promise<RunActionOutcome>;
+  declineRun(runId: string, stateSeq: number, note: string): Promise<RunActionOutcome>;
   requestChangesRun(runId: string, stateSeq: number, feedback: string): Promise<RunActionOutcome>;
   /** A route button at a gate: the run takes that route (its target Stage, another gate, or a terminal outcome). */
   routeRun(runId: string, stateSeq: number, route: string): Promise<RunActionOutcome>;
@@ -86,6 +87,10 @@ export interface EngineActionHost<C extends Ctx = Ctx> {
   postGateOfWait(run: Run, state: string, reason: string): Promise<void>;
   /** End a mid-Stage wait with the person's redacted reply: the asking Stage resumes from the wait's snapshot (engine.ts resumeWait). */
   resumeWait(run: Run, reply: string, reason: string): Promise<void>;
+  /** Approve a mid-Stage Approval request (AWAIT_APPROVAL): route per kind and resume from snapshot (engine.ts approveApproval). */
+  approveApproval(run: Run, reason: string): Promise<void>;
+  /** Decline a mid-Stage Approval request (AWAIT_APPROVAL) with a redacted note, counting toward Rework limit (engine.ts declineApproval). */
+  declineApproval(run: Run, note: string, reason: string): Promise<void>;
 }
 
 function errText(e: unknown): string {
@@ -132,6 +137,7 @@ export function routeRunActions<C extends Ctx>(engines: ReadonlyArray<Engine<C>>
   return {
     answerRun: async (runId, answer, stateSeq) => (await engineOf(runId)).answerRun(runId, answer, stateSeq),
     approveRun: async (runId, stateSeq) => (await engineOf(runId)).approveRun(runId, stateSeq),
+    declineRun: async (runId, stateSeq, note) => (await engineOf(runId)).declineRun(runId, stateSeq, note),
     requestChangesRun: async (runId, stateSeq, feedback) => (await engineOf(runId)).requestChangesRun(runId, stateSeq, feedback),
     routeRun: async (runId, stateSeq, route) => (await engineOf(runId)).routeRun(runId, stateSeq, route),
     replyRun: async (runId, stateSeq, reply) => (await engineOf(runId)).replyRun(runId, stateSeq, reply),
@@ -323,7 +329,20 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     },
 
     async approveRun(runId, stateSeq) {
-      const run = await loadGate(runId, "approve", stateSeq);
+      const run = await loadRunInState(runId, "approve");
+      if (run.state === "AWAIT_APPROVAL") {
+        assertStateSeq(run, "approve", stateSeq);
+        try {
+          await host.approveApproval(run, "approval request approved by the operator");
+        } catch (error) {
+          if (error instanceof RunChangedError) throw changedWhileActing("approve", run);
+          throw error;
+        }
+        const approved = await loadRun(run.id);
+        await host.syncOperatorAction(approved, "approve");
+        return { run: approved };
+      }
+      assertStateSeq(run, "approve", stateSeq, "its plan changed since you saw it (a new plan is waiting); read it again");
       try {
         await host.approvePlan(run, "plan approved by the operator");
       } catch (error) {
@@ -333,6 +352,22 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       const approved = await loadRun(run.id);
       await host.syncOperatorAction(approved, "approve");
       return { run: approved };
+    },
+
+    async declineRun(runId, stateSeq, note) {
+      const run = await loadRunInState(runId, "decline");
+      assertStateSeq(run, "decline", stateSeq);
+      if (note.trim() === "") throw new RunActionError("invalid", "the decline note is empty");
+      const text = ctx.redactor.text(note);
+      try {
+        await host.declineApproval(run, text, `the operator declined: ${text}`);
+      } catch (error) {
+        if (error instanceof RunChangedError) throw changedWhileActing("decline", run);
+        throw error;
+      }
+      const declined = await loadRun(run.id);
+      await host.syncOperatorAction(declined, "decline", text);
+      return { run: declined };
     },
 
     async requestChangesRun(runId, stateSeq, feedback) {
