@@ -23,6 +23,9 @@ path = "/var/lib/opensandbox/opensandbox.db"
 
 [docker]
 network_mode = "bridge"
+# A wait snapshots its sandbox (docker commit) and a repository checkout with dependencies is gigabytes, so the
+# default 180 s limit on a Docker API call is too short under load (run c45ea9: snapshot_runtime_timeout).
+api_timeout = 600
 host_ip = "host.docker.internal"
 # Publish sandbox ports only on the Docker host gateway: OpenSandbox's default 0.0.0.0 would expose
 # each sandbox's command API (no auth in direct ingress mode) to every network the host is on.
