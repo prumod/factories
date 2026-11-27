@@ -183,6 +183,17 @@ describe("Approval requests (AWAIT_APPROVAL)", () => {
     expect(prompt).not.toContain("Your approval request was declined");
     expect(prompt).not.toContain("Use subtract, not minus");
   });
+
+  dbTest("a decline note still holds after the re-run Stage asks a wait, since that Stage has not succeeded", async () => {
+    const { db } = await freshDb();
+    const w = await startWaits(db, "implement");
+    await enterWait(w, "AWAIT_APPROVAL", APPROVAL_CONTENT);
+    await w.actions.declineRun(w.runId, (await w.run()).state_seq, "Use subtract, not minus");
+
+    // The re-run Stage's step submits a wait request before it succeeds: the note stays the run's feedback.
+    await enterWait(w, "AWAIT_APPROVAL", APPROVAL_CONTENT);
+    expect(await w.run()).toMatchObject({ state: "AWAIT_APPROVAL", feedback: { source: "decline", stage: "implement" } });
+  });
 });
 
 describe("the timeout of a wait with no entry in timeouts_minutes", () => {
