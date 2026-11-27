@@ -18,7 +18,8 @@ import { PgDb, SCHEMA } from "../src/db.js";
 import type { RevertPending, Run, Step } from "../src/db.js";
 import { Engine, RunActionError, routeRunActions, TERMINAL } from "../src/engine.js";
 import { issueBranch } from "../src/gitops.js";
-import { createPushBroker, revertKey } from "../src/push-broker.js";
+import { eventId } from "../src/event-id.js";
+import { createPushBroker } from "../src/push-broker.js";
 import { execute, StepFailure, STAGE_HANDLERS, ticket as ticketForAgent } from "../src/steps.js";
 import { AUTHOR, makeRemote, remoteSha, sh, tmp } from "./fakes.js";
 import { ENGINE_DEF } from "./engine-definition.js";
@@ -201,6 +202,14 @@ class DbTestWorld {
           w.deletedSandboxes.push(id);
           w.sandboxes = w.sandboxes.filter((s) => s.id !== id);
         },
+        // No run of this world waits on a Worker's request: none takes or restores a snapshot.
+        snapshot: async (id) => {
+          throw new Error(`unexpected snapshot of ${id}`);
+        },
+        restore: async (id) => {
+          throw new Error(`unexpected restore of ${id}`);
+        },
+        deleteSnapshot: async () => undefined,
       },
       ...(extra.gitRemote ? { gitRemote: extra.gitRemote } : {}),
       ...(extra.dataDir ? { dataDir: extra.dataDir } : {}),
@@ -229,7 +238,7 @@ async function cycle(eng: Engine, w: DbTestWorld): Promise<void> {
 async function runUntil(eng: Engine, w: DbTestWorld, db: PgDb, ref: string, state: string, max = 30): Promise<Run> {
   for (let i = 0; i < max; i++) {
     const run = await db.runForIssue(ref);
-    if (run?.state === state && !(state === "OPEN_PR" && !run.pr?.done)) return run;
+    if (run?.state === state) return run;
     await cycle(eng, w);
   }
   const run = await db.runForIssue(ref);
@@ -257,13 +266,13 @@ describe("the GRADE step", () => {
     return t;
   }
 
-  dbTest("a run with an unaided attachment goes through GRADE to OPEN_PR", async () => {
+  dbTest("a run with an unaided attachment goes through GRADE to OPEN_PR and DONE", async () => {
     const { db } = await freshDb();
     const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const t = await unaidedRun(db, w, { commit_sha: "1111", grades: [] });
-    const run = await runUntil(eng, w, db, t.ref, "OPEN_PR");
-    expect((await stateNames(db, run.id)).slice(-3)).toEqual(["verify", "GRADE", "OPEN_PR"]);
+    const run = await runUntil(eng, w, db, t.ref, "DONE");
+    expect((await stateNames(db, run.id)).slice(-4)).toEqual(["verify", "GRADE", "OPEN_PR", "DONE"]);
   });
 
   dbTest("a failed GRADE step retries only GRADE", async () => {
@@ -274,7 +283,7 @@ describe("the GRADE step", () => {
       throw new Error("no result file");
     };
     const t = await unaidedRun(db, w, fail, { commit_sha: "1111", grades: [] });
-    const run = await runUntil(eng, w, db, t.ref, "OPEN_PR");
+    const run = await runUntil(eng, w, db, t.ref, "DONE");
     expect(w.executed).toEqual(["triage#1", "plan#1", "implement#1", "verify#1", "GRADE#1", "GRADE#2", "OPEN_PR#1"]);
     expect((await stateNames(db, run.id)).filter((s) => s === "GRADE")).toHaveLength(1);
   });
@@ -304,7 +313,7 @@ describe("store", () => {
     );
     const byTable: Record<string, Array<string>> = {};
     for (const c of cols) (byTable[c.table_name] ??= []).push(c.column_name);
-    expect(Object.keys(byTable).sort()).toEqual(["access_requests", "chat_messages", "chat_session_bindings", "code_host_connections", "connection_drafts", "downtime", "effects", "heartbeat", "registrations", "run_states", "run_threads", "runs", "stake_attachments", "stake_schedules", "steps"]);
+    expect(Object.keys(byTable).sort()).toEqual(["access_requests", "chat_messages", "chat_session_bindings", "code_host_connections", "connection_drafts", "downtime", "effects", "events", "heartbeat", "registrations", "run_states", "run_threads", "runs", "stake_attachments", "stake_schedules", "steps"]);
     expect(byTable.runs).toContain("automation");
     // Every column of SCHEMA's CREATE TABLE statements exists.
     for (const [, table, body] of SCHEMA.matchAll(/CREATE TABLE IF NOT EXISTS (\w+) \(([\s\S]*?)\n\);/g)) {
@@ -384,18 +393,36 @@ describe("store", () => {
     expect(await db.states("run-a")).toHaveLength(2);
   });
 
-  dbTest("open_runs leaves out terminal runs and finished PRs, oldest arrival first", async () => {
+  dbTest("open_runs leaves out terminal runs including DONE, oldest arrival first", async () => {
     const { db } = await freshDb();
     const t1 = makeTicket({ created_at: "2026-01-02T00:00:00Z" });
     const t2 = makeTicket({ created_at: "2026-01-01T00:00:00Z" });
     const t3 = makeTicket();
     const t4 = makeTicket();
-    for (const [id, t] of [["a", t1], ["b", t2], ["c", t3], ["d", t4]] as const) await db.createRun(id, F, t, "v", "x");
+    const t5 = makeTicket();
+    for (const [id, t] of [["a", t1], ["b", t2], ["c", t3], ["d", t4], ["e", t5]] as const) await db.createRun(id, F, t, "v", "x");
     await db.transition("c", "ESCALATED", "x");
-    await db.transition("d", "OPEN_PR", "x", null, { pr: { done: true } });
-    expect((await db.openRuns(F)).map((r) => r.id)).toEqual(["b", "a"]);
-    await db.updateRun("d", { pr: { done: false } });
-    expect((await db.openRuns(F)).map((r) => r.id)).toEqual(["b", "a", "d"]);
+    await db.transition("d", "DONE", "PR ready");
+    await db.transition("e", "OPEN_PR", "x");
+    expect((await db.openRuns(F)).map((r) => r.id)).toEqual(["b", "a", "e"]);
+  });
+
+  dbTest("migrate idempotently converts legacy OPEN_PR runs with pr.done = true to DONE", async () => {
+    // state verification
+    const { db } = await freshDb();
+    const legacy = (await db.createRun("legacy-done", F, makeTicket(), "v", "x"))!;
+    const active = (await db.createRun("active-pr", F, makeTicket(), "v", "x"))!;
+    await db.transition(legacy.id, "OPEN_PR", "opened", null, { pr: { url: "https://example.test/pull/1", number: 1, done: true } });
+    await db.transition(active.id, "OPEN_PR", "opened", null, { pr: { url: "https://example.test/pull/2", number: 2, done: false } });
+
+    await db.migrate();
+    expect((await db.getRun(legacy.id))!.state).toBe("DONE");
+    expect((await db.getRun(active.id))!.state).toBe("OPEN_PR");
+    expect((await db.openRuns(F)).map((r) => r.id)).toEqual([active.id]);
+
+    // Running migrate a second time is a no-op.
+    await db.migrate();
+    expect((await db.getRun(legacy.id))!.state).toBe("DONE");
   });
 
   dbTest("a step records its Agent provider; a row from before the column reads as Claude", async () => {
@@ -423,20 +450,46 @@ describe("store", () => {
     expect(await db.claimStep("r-s1-t2")).toBe(true);
     expect(await db.claimStep("r-s1-t2")).toBe(false);
     expect((await db.runningSteps(F)).map((x) => x.id)).toEqual(["r-s1-t2"]);
-    await db.updateStep("r-s1-t1", { models_used: ["a", "b"], transcripts: ["t"], outcome: { k: [1] }, error: "e" });
-    expect(await db.getStep("r-s1-t1")).toMatchObject({ models_used: ["a", "b"], transcripts: ["t"], outcome: { k: [1] }, error: "e" });
+    // updateStep only updates running steps: pending r-s1-t1 is left untouched, running r-s1-t2 takes the JSONB fields.
+    expect(await db.updateStep("r-s1-t1", { models_used: ["a"], error: "e" })).toBe(false);
+    expect(await db.getStep("r-s1-t1")).toMatchObject({ models_used: [], error: null });
+    expect(await db.updateStep("r-s1-t2", { models_used: ["a", "b"], transcripts: ["t"], outcome: { k: [1] }, error: "e" })).toBe(true);
+    expect(await db.getStep("r-s1-t2")).toMatchObject({ models_used: ["a", "b"], transcripts: ["t"], outcome: { k: [1] }, error: "e" });
     expect((await db.stepsForRun("r")).map((x) => x.try)).toEqual([1, 2]);
   });
 
-  dbTest("effects are recorded once per key", async () => {
+  dbTest("steps.status enforces the allowed StepStatus values via CHECK constraint and additive migration", async () => {
+    // state verification
+    const { db, url } = await freshDb();
+    const run = (await db.createRun("r-status", F, makeTicket(), "v", "x"))!;
+    const client = new pg.Client({ connectionString: url });
+    await client.connect();
+    try {
+      await expect(
+        client.query("INSERT INTO steps (id, run_id, state, state_seq, try, status) VALUES ('bad', $1, 'triage', 1, 1, 'bogus')", [run.id]),
+      ).rejects.toThrow(/steps_status_check/);
+      // Drop the constraint to simulate a pre-migration database, then re-run migrate() to verify the additive migration restores it idempotently.
+      await client.query("ALTER TABLE steps DROP CONSTRAINT steps_status_check");
+      await db.migrate();
+      await db.migrate();
+      await expect(
+        client.query("INSERT INTO steps (id, run_id, state, state_seq, try, status) VALUES ('bad2', $1, 'triage', 1, 2, 'bogus')", [run.id]),
+      ).rejects.toThrow(/steps_status_check/);
+    } finally {
+      await client.end();
+    }
+  });
+
+  dbTest("events are recorded once per business key", async () => {
     const { db } = await freshDb();
-    await db.recordEffect("k1", "r", "notification", { n: 1 });
-    await db.recordEffect("k1", "r", "notification", { n: 2 });
-    await db.recordEffect("k2", "r", "push", ["x"]);
-    expect((await db.effect("k1"))!.value).toEqual({ n: 1 });
-    expect(await db.effect("nope")).toBeNull();
-    expect((await db.effectsForRun("r")).map((e) => e.key)).toEqual(["k1", "k2"]);
-    expect((await db.effectsForRun("r", "push")).map((e) => e.value)).toEqual([["x"]]);
+    const run = (await db.createRun("r", F, makeTicket(), "v", "x"))!;
+    await db.updateRun(run.id, {}, [{ kind: "notification", subject: "k1", payload: { n: 1 } }]);
+    await db.updateRun(run.id, {}, [{ kind: "notification", subject: "k1", payload: { n: 2 } }]);
+    await db.updateRun(run.id, {}, [{ kind: "pushed", subject: "k2", payload: { n: 3 } }]);
+    expect((await db.eventsForRun(run.id)).map((e) => e.id)).toEqual([eventId(run.id, "notification", "k1"), eventId(run.id, "pushed", "k2")]);
+    expect((await db.eventsForRun(run.id, "notification")).map((e) => e.payload)).toEqual([{ n: 1 }]);
+    expect((await db.eventsForRun(run.id, "pushed")).map((e) => e.payload)).toEqual([{ n: 3 }]);
+    expect(await db.eventsForRun("nope")).toEqual([]);
   });
 });
 
@@ -460,6 +513,7 @@ describe("engine on Postgres", () => {
     let run = await runUntil(eng, w, db, t.ref, "NEEDS_INFO");
     expect(run.waiting_since).toBeInstanceOf(Date);
     expect(w.comments.get(`${run.id}:needs_info:2`)!.body).toContain("[REDACTED]");
+    await eng.dispatchEvents(); // the notice is an event: the tick delivers it
     expect(w.notices).toEqual([["NEEDS_INFO", run.id, "needs information: Which endpoint? [REDACTED]"]]);
     await cycle(eng, w);
     expect((await db.getRun(run.id))!.state).toBe("NEEDS_INFO"); // nobody answered yet
@@ -474,15 +528,15 @@ describe("engine on Postgres", () => {
     expect((await db.getRun(run.id))!.state).toBe("AWAIT_PLAN_APPROVAL");
 
     w.say(t.ref, "/factory approve");
-    run = await runUntil(eng, w, db, t.ref, "OPEN_PR");
+    run = await runUntil(eng, w, db, t.ref, "DONE");
     expect(run.pr).toEqual({ ci: "success", done: true });
     expect(run.fix_attempts).toBe(1);
     expect(run.feedback).toMatchObject({ source: "verifier" });
     expect((run.verdict_history ?? []).map((v) => v.verdict)).toEqual(["fail", "pass"]);
     expect(await stateNames(db, run.id)).toEqual([
-      "RECEIVED", "triage", "NEEDS_INFO", "triage", "plan", "AWAIT_PLAN_APPROVAL", "implement", "verify", "implement", "verify", "OPEN_PR",
+      "RECEIVED", "triage", "NEEDS_INFO", "triage", "plan", "AWAIT_PLAN_APPROVAL", "implement", "verify", "implement", "verify", "OPEN_PR", "DONE",
     ]);
-    expect((await db.states(run.id)).map((s) => s.attempt)).toEqual([null, null, null, null, null, null, 1, null, 2, null, null]);
+    expect((await db.states(run.id)).map((s) => s.attempt)).toEqual([null, null, null, null, null, null, 1, null, 2, null, null, null]);
     expect(w.executed).toEqual(["triage#1", "triage#1", "plan#1", "implement#1", "verify#1", "implement#1", "verify#1", "OPEN_PR#1"]);
     expect(run.factory).toBe(F);
     // A finished run leaves the scheduler.
@@ -550,6 +604,7 @@ describe("engine on Postgres", () => {
     const names = await stateNames(db, run.id);
     expect(names.filter((s) => s === "implement")).toHaveLength(limit + 1);
     expect((await db.states(run.id)).at(-1)!.reason).toBe(`implement: broken ${limit} (after ${limit} fix attempts)`);
+    await eng.dispatchEvents();
     expect(w.notices.map((n) => n[0])).toEqual(["ESCALATED"]);
     expect(w.comments.get(`${run.id}:escalated`)!.body).toContain("after 2 fix attempts");
   });
@@ -665,8 +720,9 @@ describe("engine on Postgres", () => {
     expect((await db.getRun(run.id))!.state).toBe("NEEDS_INFO");
     expect(w.commentCalls).toEqual([`${run.id}:needs_info:2`, `${run.id}:needs_info:2`]);
     expect(w.comments.size).toBe(1);
+    await eng.dispatchEvents();
     expect(w.notices).toHaveLength(1);
-    expect((await db.effectsForRun(run.id, "notification")).map((e) => e.key)).toEqual([`${run.id}:notify:NEEDS_INFO:2`]);
+    expect((await db.eventsForRun(run.id, "notification")).map((e) => e.id)).toEqual([eventId(run.id, "notification", "NEEDS_INFO:2")]);
   });
 
   dbTest("each engine sees only its own factory's runs and running steps", async () => {
@@ -742,7 +798,7 @@ describe("Run Threads for runs that need a person", () => {
     w.plan("implement", { ok: true, head_sha: "1".repeat(40) });
     w.plan("verify", { verdict: "pass", commit_sha: "1".repeat(40), tamper_check: "pass", summary: "ok", checks: [] });
     w.plan("OPEN_PR", { ci: "success" });
-    await runUntil(eng, w, db, t.ref, "OPEN_PR");
+    await runUntil(eng, w, db, t.ref, "DONE");
     expect(await db.runThreads(F)).toEqual([]);
   });
 
@@ -901,7 +957,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     w.plan("triage", { decision: "accept", summary: "clear now", deliverable: "D", verification: "V" });
     const waiting = await runUntil(eng, w, db, t.ref, "NEEDS_INFO");
 
-    const { run: resumed } = await eng.answerRun(waiting.id, "the /users one");
+    const { run: resumed } = await eng.answerRun(waiting.id, "the /users one", waiting.state_seq);
 
     expect(resumed).toMatchObject({ id: waiting.id, state: "triage" });
     const posted = [...w.comments.entries()].filter(([k]) => k.startsWith(`${waiting.id}:answer`));
@@ -921,8 +977,8 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const run = await seed(db, w, "NEEDS_INFO");
-    await eng.answerRun(run.id, "yes");
-    await expect(eng.answerRun(run.id, "yes")).rejects.toBeInstanceOf(RunActionError);
+    await eng.answerRun(run.id, "yes", run.state_seq);
+    await expect(eng.answerRun(run.id, "yes", run.state_seq)).rejects.toBeInstanceOf(RunActionError);
     expect([...w.comments.keys()].filter((k) => k.startsWith(`${run.id}:answer`))).toHaveLength(1);
   });
 
@@ -1059,7 +1115,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     const actions = routeRunActions([ours, theirs]);
     expect((await actions.approveRun(created.id, (await db.getRun(created.id))!.state_seq)).run).toMatchObject({ id: created.id, factory: "other-factory", state: "implement" });
     await expect(routeRunActions([ours]).approveRun(created.id, 2)).rejects.toMatchObject({ kind: "not_found" });
-    await expect(actions.answerRun("no-such-run", "yes")).rejects.toMatchObject({ kind: "not_found" });
+    await expect(actions.answerRun("no-such-run", "yes", 0)).rejects.toMatchObject({ kind: "not_found" });
   });
 
   dbTest("the operator's answer and note are redacted before the run stores them, as before they are posted", async () => {
@@ -1069,7 +1125,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     const waiting = await seed(db, w, "NEEDS_INFO");
     const escalated = await seed(db, w, "ESCALATED", { number: 8 });
 
-    await eng.answerRun(waiting.id, "use tok-secret for the API");
+    await eng.answerRun(waiting.id, "use tok-secret for the API", waiting.state_seq);
     const { run: fresh } = await eng.retryRun(escalated.id, "retry with tok-secret");
 
     const stored = JSON.stringify([(await db.getRun(waiting.id))!.ticket, fresh.ticket, (await db.runForIssue(escalated.issue_ref))!.ticket]);
@@ -1092,11 +1148,11 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     const plain = await seed(db, w, "ESCALATED", { number: 10 });
     const post = ctx.intake.comment;
 
-    expect(await eng.answerRun(first.id, "yes")).toMatchObject({ run: { state: "triage" }, recorded: true });
+    expect(await eng.answerRun(first.id, "yes", first.state_seq)).toMatchObject({ run: { state: "triage" }, recorded: true });
     ctx.intake.comment = async () => {
       throw new Error("GitHub is down");
     };
-    expect(await eng.answerRun(second.id, "yes")).toMatchObject({ run: { state: "triage" }, recorded: false });
+    expect(await eng.answerRun(second.id, "yes", second.state_seq)).toMatchObject({ run: { state: "triage" }, recorded: false });
     expect(await eng.retryRun(escalated.id, "a note")).toMatchObject({ run: { state: "RECEIVED" }, recorded: false });
     // Nothing to record: no note.
     expect((await eng.retryRun(plain.id)).recorded).toBeUndefined();
@@ -1113,7 +1169,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
         const run = await seed(db, w, "NEEDS_INFO");
         interleaveAfterRead(db, (id) => db.transition(id, tick, "the tick"));
 
-        await expect(eng.answerRun(run.id, "an answer")).rejects.toMatchObject({ name: "RunActionError", kind: "wrong_state" });
+        await expect(eng.answerRun(run.id, "an answer", run.state_seq)).rejects.toMatchObject({ name: "RunActionError", kind: "wrong_state" });
 
         expect(await stateNamesOf(db, run.id)).toEqual(["RECEIVED", "NEEDS_INFO", tick]);
         expect(w.comments.size).toBe(0);
@@ -1198,7 +1254,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
         const run = await seed(db, w, "NEEDS_INFO");
         w.say(run.issue_ref, "Which endpoint?", true);
 
-        const { run: resumed } = await eng.answerRun(run.id, "the /users one");
+        const { run: resumed } = await eng.answerRun(run.id, "the /users one", run.state_seq);
 
         const comments = (await ticketForAgent(w.ctx(db) as unknown as StepCtx, resumed)).comments as Array<TicketComment>;
         expect(comments.filter((c) => c.body.includes("the /users one"))).toEqual([expect.objectContaining({ from_factory: false, body: "the /users one" })]);
@@ -1231,7 +1287,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
       w.plan("triage", { decision: "needs_info", summary: "unclear", questions: ["Which endpoint?"] });
       w.plan("triage", { decision: "needs_info", summary: "still unclear", questions: ["Which version?"] });
       const first = await runUntil(eng, w, db, t.ref, "NEEDS_INFO");
-      await eng.answerRun(first.id, "the /users one");
+      await eng.answerRun(first.id, "the /users one", first.state_seq);
       await runUntil(eng, w, db, t.ref, "triage");
       for (let i = 0; i < 4; i++) await cycle(eng, w);
 
@@ -1252,8 +1308,8 @@ describe("operator actions: answer, approve, request changes, retry", () => {
       return transition(...args);
     };
 
-    await expect(eng.answerRun(run.id, "first answer")).rejects.toThrow("database blip");
-    await eng.answerRun(run.id, "second answer");
+    await expect(eng.answerRun(run.id, "first answer", run.state_seq)).rejects.toThrow("database blip");
+    await eng.answerRun(run.id, "second answer", run.state_seq);
 
     const bodies = [...w.comments.values()].map((c) => c.body);
     expect(bodies.some((b) => b.includes("second answer"))).toBe(true);
@@ -1287,8 +1343,8 @@ describe("operator actions: answer, approve, request changes, retry", () => {
   });
 
   describe("each action is refused when the run is in the wrong state", () => {
-    const actions: Array<[string, ReadonlyArray<string>, (eng: Engine, id: string) => Promise<unknown>]> = [
-      ["answer", ACTION_STATES.answer, (eng, id) => eng.answerRun(id, "an answer")],
+    const actions: Array<[string, ReadonlyArray<string>, (eng: Engine, id: string, stateSeq: number) => Promise<unknown>]> = [
+      ["answer", ACTION_STATES.answer, (eng, id, stateSeq) => eng.answerRun(id, "an answer", stateSeq)],
       ["approve", ACTION_STATES.approve, (eng, id) => eng.approveRun(id, 1)],
       ["retry", ACTION_STATES.retry, (eng, id) => eng.retryRun(id, "a note")],
     ];
@@ -1300,7 +1356,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
           const w = new DbTestWorld();
           const eng = new Engine(w.ctx(db));
           const run = await seed(db, w, state);
-          await expect(call(eng, run.id)).rejects.toMatchObject({
+          await expect(call(eng, run.id, run.state_seq)).rejects.toMatchObject({
             name: "RunActionError",
             kind: "wrong_state",
             message: `cannot ${action} run ${run.id}: it is in ${state}, not ${allowed.join(" or ")}`,
@@ -1315,7 +1371,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     dbTest("an unknown run", async () => {
       const { db } = await freshDb();
       const eng = new Engine(new DbTestWorld().ctx(db));
-      for (const [, , call] of actions) await expect(call(eng, "run-nope")).rejects.toMatchObject({ kind: "not_found", message: "no run run-nope" });
+      for (const [, , call] of actions) await expect(call(eng, "run-nope", 0)).rejects.toMatchObject({ kind: "not_found", message: "no run run-nope" });
     });
 
     dbTest("a blank answer", async () => {
@@ -1323,8 +1379,22 @@ describe("operator actions: answer, approve, request changes, retry", () => {
       const w = new DbTestWorld();
       const eng = new Engine(w.ctx(db));
       const run = await seed(db, w, "NEEDS_INFO");
-      await expect(eng.answerRun(run.id, "  \n")).rejects.toMatchObject({ kind: "invalid" });
+      await expect(eng.answerRun(run.id, "  \n", run.state_seq)).rejects.toMatchObject({ kind: "invalid" });
       expect((await db.getRun(run.id))!.state).toBe("NEEDS_INFO");
+    });
+
+    dbTest("an answer with a stale stateSeq is refused and changes nothing", async () => {
+      const { db } = await freshDb();
+      const w = new DbTestWorld();
+      const eng = new Engine(w.ctx(db));
+      const run = await seed(db, w, "NEEDS_INFO");
+      await expect(eng.answerRun(run.id, "the /users one", run.state_seq - 1)).rejects.toMatchObject({
+        name: "RunActionError",
+        kind: "wrong_state",
+        message: expect.stringContaining("changed state since you saw it"),
+      });
+      expect((await db.getRun(run.id))!.state).toBe("NEEDS_INFO");
+      expect(w.comments.size).toBe(0);
     });
 
     dbTest("a retry of a run that a newer run replaced, and of a run whose issue is closed", async () => {
@@ -1370,6 +1440,7 @@ async function runInImplement(db: PgDb, name: string): Promise<{ run: Run; plan:
   await db.transition(created.id, "triage", "triage accepted");
   await db.transition(created.id, "plan", "triage accepted");
   const plan = (await db.createStep((await db.getRun(created.id))!, "planner", "m", 1, "claude"))!;
+  await db.claimStep(plan.id);
   await db.updateStep(plan.id, { status: "succeeded", transcripts: ["plan-transcript"] });
   await db.transition(created.id, "implement", "plan approved");
   const run = (await db.getRun(created.id))!;
@@ -1501,7 +1572,7 @@ describe("a gate decision names the plan it decides", () => {
     };
     const tick = eng.checkWaiting(waiting);
     await entered;
-    await eng.answerRun(run.id, "the operator's answer");
+    await eng.answerRun(run.id, "the operator's answer", waiting.state_seq);
     release();
     await tick.catch(() => undefined);
 
@@ -1627,6 +1698,126 @@ describe("Stop and Continue lifecycle controls", () => {
     expect(w.commentCalls.length).toBe(commentsBefore);
   });
 
+  dbTest.each(["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"] as const)(
+    "escalating from fixed wait %s sets resume_state to null and continueRun refuses it",
+    async (waitState) => {
+      // state verification
+      const { db } = await freshDb();
+      const w = new DbTestWorld();
+      const eng = new Engine(w.ctx(db));
+      const t = w.open(makeTicket());
+      const created = (await db.createRun(`run-esc-${waitState}`, F, t, "v", "issue-assigned"))!;
+      await db.transition(created.id, waitState, "waiting", null, { waiting_since: new Date() });
+      const waiting = (await db.getRun(created.id))!;
+
+      await eng.escalate(waiting, `${waitState} timed out`);
+
+      const escalated = (await db.getRun(created.id))!;
+      expect(escalated.state).toBe("ESCALATED");
+      expect(escalated.resume_state).toBeNull();
+      await expect(eng.continueRun(escalated.id, escalated.state_seq)).rejects.toMatchObject({
+        kind: "wrong_state",
+        message: expect.stringContaining("no resume state"),
+      });
+    },
+  );
+
+  dbTest("escalating from a blueprint gate keeps resume_state so continueRun returns to the gate with waiting_since set", async () => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const created = (await db.createRun("run-esc-gate", F, t, "v", "issue-assigned"))!;
+    await db.transition(created.id, "gate:approve-plan", "waiting at gate", null, { waiting_since: new Date(Date.now() - 60_000) });
+    const atGate = (await db.getRun(created.id))!;
+
+    await eng.escalate(atGate, "gate approve-plan timed out");
+
+    const escalated = (await db.getRun(created.id))!;
+    expect(escalated.state).toBe("ESCALATED");
+    expect(escalated.resume_state).toBe("gate:approve-plan");
+
+    const before = Date.now();
+    const { run: resumed } = await eng.continueRun(escalated.id, escalated.state_seq);
+    expect(resumed.state).toBe("gate:approve-plan");
+    expect(resumed.resume_state).toBeNull();
+    expect(resumed.waiting_since).not.toBeNull();
+    expect(resumed.waiting_since!.getTime()).toBeGreaterThanOrEqual(before);
+  });
+
+  dbTest("continueRun refuses STOPPED when resume_state is null", async () => {
+    // result verification
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const created = (await db.createRun("run-stop-null-resume", F, t, "v", "issue-assigned"))!;
+    await db.transition(created.id, "STOPPED", "seeded without target", null, { resume_state: null });
+    const stopped = (await db.getRun(created.id))!;
+
+    await expect(eng.continueRun(stopped.id, stopped.state_seq)).rejects.toMatchObject({
+      kind: "wrong_state",
+      message: expect.stringContaining("no resume state"),
+    });
+  });
+
+  dbTest.each(["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"] as const)(
+    "continueRun into fixed wait %s refreshes waiting_since",
+    async (waitState) => {
+      // state verification
+      const { db } = await freshDb();
+      const w = new DbTestWorld();
+      const eng = new Engine(w.ctx(db));
+      const t = w.open(makeTicket());
+      const created = (await db.createRun(`run-wait-start-${waitState}`, F, t, "v", "issue-assigned"))!;
+      const earlier = new Date(Date.now() - 60_000);
+      await db.transition(created.id, waitState, "waiting", null, { waiting_since: earlier });
+      const { run: stopped } = await eng.stopRun(created.id);
+      const before = Date.now();
+      const { run: resumed } = await eng.continueRun(stopped.id, stopped.state_seq);
+      expect(resumed.state).toBe(waitState);
+      expect(resumed.waiting_since).not.toBeNull();
+      expect(resumed.waiting_since!.getTime()).toBeGreaterThanOrEqual(before);
+    },
+  );
+
+  dbTest("finishing OPEN_PR enters DONE via transition, preserves stake grades, and allows reassignment to start a new run", async () => {
+    // state verification
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const created = (await db.createRun("run-done-reassign", F, t, "v", "issue-assigned"))!;
+    await db.transition(created.id, "GRADE", "verified");
+    await db.q("INSERT INTO stake_attachments (run_id, stake, kind, rule, stake_check, grade, violation_count, reason, attached_at) VALUES ($1, 'no-any', 'unaided', 'R', '\"C\"', 'good', 0, 'clean', now())", created.id);
+    await db.transition(created.id, "OPEN_PR", "graded");
+    const atPr = (await db.getRun(created.id))!;
+    const step = (await db.createStep(atPr, null, null, 1, "claude"))!;
+    await db.claimStep(step.id);
+    await db.completeStep(step.id, { status: "succeeded", outcome: { ci: "success" }, finished_at: new Date() });
+
+    await eng.advance(atPr);
+
+    const finished = (await db.getRun(created.id))!;
+    expect(finished.state).toBe("DONE");
+    expect(finished.state_seq).toBe(atPr.state_seq + 1);
+    expect((await stateNames(db, created.id)).at(-1)).toBe("DONE");
+    expect(await db.openRuns(F)).toEqual([]);
+    expect((await db.attachmentsForRun(created.id))[0]!.grade).toBe("good");
+
+    // Without reassignment after DONE, intake starts no new run.
+    await eng.intake();
+    expect((await db.listRuns()).filter((r) => r.issue_ref === t.ref)).toHaveLength(1);
+
+    // Reassignment after DONE starts a new run for the same issue.
+    w.tickets.set(t.ref, { ...t, assigned_at: new Date(finished.state_entered_at.getTime() + 1000).toISOString() });
+    await eng.intake();
+    const runs = (await db.listRuns()).filter((r) => r.issue_ref === t.ref);
+    expect(runs).toHaveLength(2);
+    expect((await db.runForIssue(t.ref))!.state).toBe("RECEIVED");
+  });
+
   dbTest("stopRun and continueRun reject disallowed states, missing runs, and stale or concurrent state_seq conflicts", async () => {
     const { db } = await freshDb();
     const w = new DbTestWorld();
@@ -1636,12 +1827,12 @@ describe("Stop and Continue lifecycle controls", () => {
     await expect(eng.stopRun("no-such-run")).rejects.toMatchObject({ kind: "not_found" });
     await expect(eng.continueRun("no-such-run")).rejects.toMatchObject({ kind: "not_found" });
 
-    // Disallowed states for stopRun: STOPPED, ESCALATED, REJECTED, DONE (OPEN_PR with pr.done = true)
+    // Disallowed states for stopRun: STOPPED, ESCALATED, REJECTED, DONE
     for (const [label, state, pr] of [
       ["STOPPED", "STOPPED", {}],
       ["ESCALATED", "ESCALATED", {}],
       ["REJECTED", "REJECTED", {}],
-      ["DONE", "OPEN_PR", { done: true, url: "https://example.test/pull/1", number: 1 }],
+      ["DONE", "DONE", { url: "https://example.test/pull/1", number: 1 }],
     ] as const) {
       const t = w.open(makeTicket());
       const r = (await db.createRun(`run-disallow-stop-${label}`, F, t, "v", "issue-assigned"))!;
@@ -1744,7 +1935,7 @@ describe("Cancel and Restart lifecycle controls", () => {
     for (const [label, state, pr] of [
       ["CANCELLED", "CANCELLED", {}],
       ["REJECTED", "REJECTED", {}],
-      ["DONE", "OPEN_PR", { done: true, url: "https://example.test/pull/1", number: 1 }],
+      ["DONE", "DONE", { url: "https://example.test/pull/1", number: 1 }],
     ] as const) {
       const t = w.open(makeTicket());
       const r = (await db.createRun(`run-disallow-cancel-${label}`, F, t, "v", "issue-assigned"))!;
@@ -1797,7 +1988,7 @@ describe("Cancel and Restart lifecycle controls", () => {
   dbTest.each([
     ["CANCELLED", "CANCELLED", {}],
     ["REJECTED", "REJECTED", {}],
-    ["DONE", "OPEN_PR", { done: true, url: "https://example.test/pull/99", number: 99 }],
+    ["DONE", "DONE", { url: "https://example.test/pull/99", number: 99 }],
   ] as const)("restartRun on a terminal %s run leaves it unchanged and creates a new triage run from stored ticket with zero Code host mutations", async (label, state, pr) => {
     // state verification
     const { db } = await freshDb();
@@ -1865,7 +2056,7 @@ describe("Cancel and Restart lifecycle controls", () => {
 
   dbTest.each([
     ["CANCELLED", "CANCELLED", {}],
-    ["DONE", "OPEN_PR", { done: true, url: "https://example.test/pull/7", number: 7 }],
+    ["DONE", "DONE", { url: "https://example.test/pull/7", number: 7 }],
   ] as const)("restartRun on a terminal %s run, twice from the same state_seq: the second is refused and inserts no run", async (label, state, pr) => {
     // result verification
     const { db } = await freshDb();
@@ -2099,11 +2290,12 @@ describe("Rewind and Rerun step controls", () => {
     await db.transition(done.id, "triage", "triage accepted");
     await db.transition(done.id, "plan", "triage accepted");
     await db.transition(done.id, "implement", "plan approved");
-    await db.transition(done.id, "OPEN_PR", "pull request opened", null, { pr: { done: true, url: "https://example.test/pull/8", number: 8 } });
+    await db.transition(done.id, "OPEN_PR", "pull request opened", null, { pr: { url: "https://example.test/pull/8", number: 8 } });
+    await db.transition(done.id, "DONE", "PR ready");
     await expect(eng[action](done.id, "implement")).rejects.toMatchObject({ kind: "wrong_state" });
 
     expect((await db.getRun(rejected.id))!.state).toBe("REJECTED");
-    expect((await db.getRun(done.id))!.state).toBe("OPEN_PR");
+    expect((await db.getRun(done.id))!.state).toBe("DONE");
     expect(w.deletedSandboxes).toEqual([]);
   });
 
@@ -2152,9 +2344,9 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
     return sh(seed, "git rev-parse HEAD");
   }
 
-  /** The Revert pushes a run recorded. Their keys carry each claim's token. */
+  /** The Revert pushes a run recorded. A step's push is named by its sha, a Revert's by its claim's token. */
   async function revertEffects(db: PgDb, runId: string) {
-    return (await db.effectsForRun(runId, "push")).filter((e) => e.key.startsWith(`${runId}:revert:`));
+    return (await db.eventsForRun(runId, "pushed")).filter((e) => e.id !== eventId(runId, "pushed", String(e.payload.sha)));
   }
 
   /**
@@ -2336,8 +2528,8 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
 
     const { run: atImpl } = await eng.rewindRun(run.id, "implement", firstSeq, true);
     expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(commit1);
-    expect(await revertEffects(db, run.id)).toEqual([expect.objectContaining({ kind: "push", value: { branch, sha: commit1 } })]);
-    expect(await db.effect(`${run.id}:push:${commit1}`)).toBeNull();
+    expect(await revertEffects(db, run.id)).toEqual([expect.objectContaining({ kind: "pushed", payload: { branch, sha: commit1 } })]);
+    expect((await db.eventsForRun(run.id, "pushed")).map((e) => e.id)).not.toContain(eventId(run.id, "pushed", commit1));
 
     // The rewind moved state_seq, so this rerun is a new action: it pushes the verify baseline (commit2) again.
     const { run: atVerify } = await eng.rerunRun(atImpl.id, "verify", atImpl.state_seq, true);
@@ -2345,7 +2537,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
     expect(atVerify.head_sha).toBe(commit2);
     const reverts = await revertEffects(db, run.id);
     expect(reverts).toHaveLength(2);
-    expect(reverts.map((e) => e.value)).toEqual(expect.arrayContaining([{ branch, sha: commit1 }, { branch, sha: commit2 }]));
+    expect(reverts.map((e) => e.payload)).toEqual(expect.arrayContaining([{ branch, sha: commit1 }, { branch, sha: commit2 }]));
   });
 
   dbTest.each(["rewindRun", "rerunRun"] as const)("%s with revert: true answers revert_failed when the remote refuses the push, and the run and its effects stay unchanged", async (action) => {
@@ -2397,7 +2589,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
     expect(after.state).toBe(move.state);
     expect(after.head_sha).toBe(commit1);
     expect(after.revert_pending).toBeNull();
-    expect(await db.effect(revertKey(run.id, "earlier-token"))).toMatchObject({ kind: "push", value: { branch, sha: commit1 } });
+    expect(await db.eventsForRun(run.id, "pushed")).toMatchObject([{ id: eventId(run.id, "pushed", "revert:earlier-token"), payload: { branch, sha: commit1 } }]);
     expect(w.commentCalls).toEqual([]);
   });
 
@@ -2448,7 +2640,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
     const after = (await db.getRun(run.id))!;
     expect(after.state_seq).toBe(run.state_seq + 1);
     expect(after.revert_pending).toBeNull();
-    expect((await revertEffects(db, run.id)).map((e) => e.value)).toEqual([{ branch, sha: expected }]);
+    expect((await revertEffects(db, run.id)).map((e) => e.payload)).toEqual([{ branch, sha: expected }]);
     expect(w.commentCalls).toEqual([]);
   });
 
@@ -2483,7 +2675,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
     expect(after.resume_state).toBe("plan");
     expect(after.head_sha).toBe(base);
     expect(after.state_seq).toBe(run.state_seq + 1);
-    expect(await db.effect(revertKey(run.id, pending.token))).toMatchObject({ kind: "push", value: { branch, sha: base } });
+    expect(await db.eventsForRun(run.id, "pushed")).toMatchObject([{ id: eventId(run.id, "pushed", `revert:${pending.token}`), payload: { branch, sha: base } }]);
     expect(w.commentCalls).toEqual([]);
   });
 
@@ -2730,14 +2922,21 @@ describe("the sandbox sweep and the guarded step writes", () => {
     expect(await db.stepsForRun(run.id)).toEqual([]);
   });
 
-  dbTest("interruptStep and completeStep never overwrite a step that already ended", async () => {
+  dbTest("interruptStep, completeStep, and updateStep never overwrite a step that already ended", async () => {
+    // state verification
     const { db } = await freshDb();
     const { step } = await runningStep(db, "run-ended", "sb-ended");
     await db.updateStep(step.id, { status: "succeeded", outcome: { ok: true }, finished_at: new Date() });
 
     expect(await db.interruptStep(step.id, "late stop")).toBe(false);
     expect(await db.completeStep(step.id, { status: "failed", error: "late failure", finished_at: new Date() })).toBe(false);
-    expect(await db.getStep(step.id)).toMatchObject({ status: "succeeded", outcome: { ok: true }, error: null });
+    expect(await db.updateStep(step.id, { sandbox_id: "sb-late", transcripts: ["late.jsonl"] })).toBe(false);
+    expect(await db.getStep(step.id)).toMatchObject({ status: "succeeded", outcome: { ok: true }, error: null, sandbox_id: "sb-ended", transcripts: [] });
+
+    const { step: interrupted } = await runningStep(db, "run-interrupted-guard", "sb-int");
+    expect(await db.interruptStep(interrupted.id, "stopped")).toBe(true);
+    expect(await db.updateStep(interrupted.id, { sandbox_id: "sb-late", evidence: ["late.txt"] })).toBe(false);
+    expect(await db.getStep(interrupted.id)).toMatchObject({ status: "interrupted", sandbox_id: "sb-int", evidence: [] });
   });
 
   dbTest("killCurrentSandbox does not overwrite a step that succeeded after it was read as running", async () => {

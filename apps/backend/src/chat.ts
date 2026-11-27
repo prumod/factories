@@ -24,8 +24,8 @@ import { join } from "node:path";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import type { McpSdkServerConfigWithInstance, Query } from "@anthropic-ai/claude-agent-sdk";
 import type { WorkerTry, RunDetail, RunSummary } from "@factory/api";
-import { ACTION_STATES, CHAT_AGENT, READ_TOOL_NAMES, READ_TOOL_PREFIX, READ_TOOL_SERVER } from "@factory/api/chat";
-import type { ReadToolName, RunAction } from "@factory/api/chat";
+import { ACTION_STATES, CHAT_AGENT, describeRunState, isGateWait, READ_TOOL_NAMES, READ_TOOL_PREFIX, READ_TOOL_SERVER } from "@factory/api/chat";
+import type { ReadToolName, RunAction, RunNeedAction } from "@factory/api/chat";
 import { concatMap, from, switchMap } from "rxjs";
 import type { Observable } from "rxjs";
 import { z } from "zod";
@@ -53,23 +53,33 @@ const runPageUrl = (id: string) => `/runs/${id}`;
 
 /**
  * What the operator does for a run that waits on them: the states each action accepts (@factory/api/chat
- * ACTION_STATES), except REJECTED. The engine accepts a retry there (the operator may overrule a
- * triage rejection), but a REJECTED run waits for nobody: it is a decision, not a stop.
+ * ACTION_STATES), except REJECTED, plus blueprint gates (`gate:*`, which accept route or reply).
  */
-const NEEDS: Record<string, Array<RunAction>> = {};
+const NEEDS: Record<string, Array<RunNeedAction>> = {};
 for (const action of Object.keys(ACTION_STATES) as Array<RunAction>) {
   for (const state of ACTION_STATES[action].filter((s) => s !== "REJECTED")) (NEEDS[state] ??= []).push(action);
+}
+
+const GATE_NEEDS: Array<RunNeedAction> = ["route", "reply"];
+
+function needsForState(state: string): Array<RunNeedAction> | undefined {
+  if (isGateWait(state)) return GATE_NEEDS;
+  return NEEDS[state];
 }
 
 /**
  * What list_runs answers: every run, newest first, or with `needsMe` only the latest run of each
  * issue that waits for the operator. `needs` lists what the operator could do, on the latest runs.
  */
-export function listRuns(runs: Array<RunSummary>, needsMe: boolean): Array<RunSummary & { page: string; needs?: Array<RunAction> }> {
+export function listRuns(runs: Array<RunSummary>, needsMe: boolean): Array<RunSummary & { page: string; needs?: Array<RunNeedAction> }> {
   const seen = new Set<string>();
   const latest = runs.filter((r) => !seen.has(r.issue.ref) && seen.add(r.issue.ref));
-  const listed = needsMe ? latest.filter((r) => NEEDS[r.state]) : runs;
-  return listed.map((r) => ({ ...r, page: runPageUrl(r.id), ...(NEEDS[r.state] && latest.includes(r) ? { needs: NEEDS[r.state] } : {}) }));
+  const latestSet = new Set(latest);
+  const listed = needsMe ? latest.filter((r) => describeRunState(r.state).needsOperator) : runs;
+  return listed.map((r) => {
+    const needs = latestSet.has(r) ? needsForState(r.state) : undefined;
+    return { ...r, page: runPageUrl(r.id), ...(needs ? { needs } : {}) };
+  });
 }
 
 /** Tries that did not succeed: what an explanation of a run's end is built from. */
@@ -164,8 +174,8 @@ export function readTools(views: RunViews): McpSdkServerConfigWithInstance {
         "list_runs" satisfies ReadToolName,
         "List the runs of every factory (each names its `factory`), newest first, each with its dashboard page. With factory, only that factory's runs. " +
           "With needs_me, only the runs that wait for the operator: " +
-          "NEEDS_INFO (questions to answer), AWAIT_PLAN_APPROVAL (a plan to approve) and ESCALATED (to retry; only when no newer run of the issue replaced it). " +
-          "`needs` lists what the operator could do: for a plan, approve or request-changes.",
+          "NEEDS_INFO (questions to answer), AWAIT_ANSWER (a Worker's Question to answer: a choice or free text), AWAIT_APPROVAL (a Worker's Approval request to approve or decline), AWAIT_PLAN_APPROVAL (a plan to approve), blueprint gates (gate:<stage>, to route or reply) and ESCALATED (to retry; only when no newer run of the issue replaced it). " +
+          "`needs` lists what the operator could do: for a plan, approve or request-changes; for a gate, route or reply.",
         { needs_me: z.boolean().optional().describe("Only the runs that wait for the operator."), factory: FACTORY },
         async ({ needs_me, factory }) => json({ runs: listRuns((await views.runs()).filter((r) => factory === undefined || r.factory === factory), needs_me === true) }),
         readOnly,

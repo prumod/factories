@@ -112,7 +112,7 @@ beforeEach(async () => {
     getRun: async (id: string) => (stored.run?.id === id ? stored.run : null),
     states: async () => stored.states,
     stepsForRun: async (id: string) => stored.steps.filter((s) => s.run_id === id),
-    effectsForRun: async () => [],
+    eventsForRun: async () => [],
     recentSteps: async () => [],
     attachmentsForRun: async (id: string) => stored.attachments.filter((a) => a.run_id === id),
     stakeSchedules: async (factory: string) => stored.schedules.filter((s) => s.factory === factory),
@@ -137,7 +137,7 @@ beforeEach(async () => {
     if (stepRefusal) throw stepRefusal;
     return { run: stored.run! };
   };
-  server = await serveDashboard(settings, { db, actions: { answerRun: refuse, approveRun: async () => ({ run: stored.run! }), requestChangesRun: refuse, routeRun: refuse, replyRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: refuse, rewindRun: stepAction("rewind"), rerunRun: stepAction("rerun") } }, port, "127.0.0.1");
+  server = await serveDashboard(settings, { db, actions: { answerRun: refuse, approveRun: async () => ({ run: stored.run! }), declineRun: refuse, requestChangesRun: refuse, routeRun: refuse, replyRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: refuse, rewindRun: stepAction("rewind"), rerunRun: stepAction("rerun") } }, port, "127.0.0.1");
   stderr = [];
   const write = process.stderr.write.bind(process.stderr);
   vi.spyOn(process.stderr, "write").mockImplementation((chunk: any, ...rest: Array<any>) => {

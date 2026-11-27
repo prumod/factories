@@ -7,7 +7,7 @@ import type { AbstractAgent } from "@ag-ui/client";
 import { CopilotRuntime } from "@copilotkit/runtime/v2";
 import { createCopilotHonoHandler } from "@copilotkit/runtime/v2/hono";
 import type { ChatHistory, ChatHistoryItem, CurrentUser } from "@factory/api";
-import { CHAT_AGENT, RUN_THREAD_FACTORY_HEADER, RUN_THREAD_GATES } from "@factory/api/chat";
+import { CHAT_AGENT, isWaitState, RUN_THREAD_FACTORY_HEADER } from "@factory/api/chat";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -74,7 +74,7 @@ export function chatRoutes(base: string, chat: ChatServices, access: ChatAccess)
     const scope = c.req.header(RUN_THREAD_FACTORY_HEADER) ?? null;
     const bound = id === null ? null : await access.runThread(id);
     if (bound ? bound.factory !== scope : scope !== null) return c.json({ error: "no such thread" }, 404);
-    if (asking && bound && RUN_THREAD_GATES.includes(bound.state)) return c.json({ error: "this run is waiting at a gate" }, 423);
+    if (asking && bound && isWaitState(bound.state)) return c.json({ error: "this run is waiting at a gate" }, 423);
     return null;
   };
 

@@ -104,6 +104,11 @@ export interface EventData {
   "stage-prompt": { stage: StageContext };
   /** The prompt of a `claude -p --continue` round of a stage with goal-rounds: the verification command still fails. */
   "goal-round-prompt": { stage: StageContext; check: DoneCheck };
+  /**
+   * The prompt of a `claude -p --continue` turn that resumes a Stage after a wait (ADR 0002): what the Worker asked for
+   * (`request`) and the person's reply (`reply`), both redacted.
+   */
+  "wait-reply-prompt": { stage: StageContext; request: string; reply: string };
   /** The prompt of the core's Grading phase for its GRADER Worker. The rules it grades are in its input files, not here. */
   "grading-prompt": { worker: Worker };
   /**
@@ -142,6 +147,7 @@ export const EVENTS: ReadonlyArray<EventName> = [
   "pr-body",
   "stage-prompt",
   "goal-round-prompt",
+  "wait-reply-prompt",
   "grading-prompt",
   "chat-prompt",
   "run-thread-prompt",

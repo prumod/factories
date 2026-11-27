@@ -70,7 +70,10 @@
                   "OPEN_PR",
                   "AWAIT_PLAN_APPROVAL",
                   "NEEDS_INFO",
+                  "AWAIT_ANSWER",
+                  "AWAIT_APPROVAL",
                   "STOPPED",
+                  "DONE",
                   "REJECTED",
                   "ESCALATED",
                   "CANCELLED"

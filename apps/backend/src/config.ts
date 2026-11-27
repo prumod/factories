@@ -12,6 +12,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 
+import { approvalRoutesOf, reworkLimitOf, stageNodes } from "./blueprint.js";
+import type { ApprovalRoutes } from "./blueprint.js";
 import type { Run } from "./db.js";
 import { codepointCompare, defaultDefinitionsDir, findCoreDir, globStar, isDir, isFile, repoRoot } from "./paths.js";
 import { render } from "./template.js";
@@ -50,6 +52,9 @@ export const TRIGGER = ["github", "issue_assigned"] as const;
 
 export const FRONT_MATTER = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
 const HTML_COMMENT = /<!--[\s\S]*?-->\n?/g;
+
+/** Minutes a fixed wait for a person may last when timeouts_minutes does not list its state (spec #178: 7 days). */
+const WAIT_DEFAULT_MINUTES: Readonly<Record<string, number>> = { AWAIT_APPROVAL: 7 * 24 * 60, AWAIT_ANSWER: 7 * 24 * 60 };
 
 /** yaml.safe_load: duplicate keys are allowed (the last wins), as in PyYAML. */
 export function loadYaml(text: string): unknown {
@@ -155,6 +160,8 @@ export interface FlatStage {
   prompt?: string;
   skills: Array<string>;
   goalRounds: boolean;
+  /** The Stage's own rework limit (factory.schema.json, stage); null when it sets none. */
+  reworkLimit: number | null;
   routes: Array<BlueprintRoute>;
 }
 
@@ -162,6 +169,7 @@ export interface Blueprint {
   entry: string;
   stages: Map<string, FlatStage>;
   order: Array<string>;
+  approvals: ApprovalRoutes;
 }
 
 export interface StagePrompt {
@@ -481,9 +489,14 @@ export class Config {
     return toInt(req(this.raw, name));
   }
 
+  /**
+   * Seconds a step or a fixed wait may stay in `state`, from timeouts_minutes. A state not listed gets 60 minutes, except the
+   * waits for a person (AWAIT_APPROVAL, AWAIT_ANSWER), which get 7 days (spec #178).
+   */
   timeoutS(state: string): number {
     const t = req(this.raw, "timeouts_minutes");
-    return toInt(Object.hasOwn(t, state) ? t[state] : 60) * 60;
+    const unlisted = Object.hasOwn(WAIT_DEFAULT_MINUTES, state) ? WAIT_DEFAULT_MINUTES[state]! : 60;
+    return toInt(Object.hasOwn(t, state) ? t[state] : unlisted) * 60;
   }
 
   /**
@@ -518,7 +531,7 @@ export class Config {
     return { name: String(a.name), email: String(a.email) };
   }
 
-  /** Minutes a step may stay in a state, by state; a state not listed gets 60 (timeoutS). */
+  /** Minutes a step may stay in a state, by state; a state not listed gets its default (timeoutS). */
   get timeoutsMinutes(): Record<string, number> {
     return Object.fromEntries(Object.entries(req(this.raw, "timeouts_minutes") as Dict).map(([state, minutes]) => [state, toInt(minutes)]));
   }
@@ -663,40 +676,35 @@ function flattenBlueprint(rawBlueprint: Dict | undefined): Blueprint | null {
   const stages = new Map<string, FlatStage>();
   const order: Array<string> = [];
 
-  function walkStages(list: Array<Dict>, parentId: string | null): void {
-    for (const s of list) {
-      const id = parentId ? `${parentId}.${s.id}` : String(s.id);
-      if (Array.isArray(s.stages) && s.stages.length > 0) {
-        walkStages(s.stages, id);
-      } else {
-        const flat: FlatStage = {
-          id,
-          leafId: String(s.id),
-          label: String(s.label ?? s.id),
-          parent: parentId,
-          kind: s.kind === "gate" ? "gate" : "work",
-          worker: s.worker,
-          runner: s.runner,
-          prompt: s.prompt,
-          skills: Array.isArray(s.skills) ? s.skills.map(String) : [],
-          goalRounds: s.goal_rounds === true,
-          routes: Array.isArray(s.routes)
-            ? s.routes.map((r: Dict) => ({
-                to: String(r.to),
-                when: String(r.when),
-                ...(r.label ? { label: String(r.label) } : {}),
-              }))
-            : [],
-        };
-        stages.set(id, flat);
-        order.push(id);
-      }
-    }
+  for (const { id, leafId, parent, group, raw: s } of stageNodes(rawBlueprint.stages)) {
+    if (group) continue;
+    const flat: FlatStage = {
+      id,
+      leafId,
+      label: String(s.label ?? s.id),
+      parent,
+      kind: s.kind === "gate" ? "gate" : "work",
+      worker: s.worker,
+      runner: s.runner,
+      prompt: s.prompt,
+      skills: Array.isArray(s.skills) ? s.skills.map(String) : [],
+      goalRounds: s.goal_rounds === true,
+      reworkLimit: reworkLimitOf(id, s),
+      routes: Array.isArray(s.routes)
+        ? s.routes.map((r: Dict) => ({
+            to: String(r.to),
+            when: String(r.when),
+            ...(r.label ? { label: String(r.label) } : {}),
+          }))
+        : [],
+    };
+    stages.set(id, flat);
+    order.push(id);
   }
 
-  walkStages(rawBlueprint.stages, null);
   const entry = rawBlueprint.entry ? String(rawBlueprint.entry) : (order[0] ?? "");
-  return { entry, stages, order };
+  const approvals = approvalRoutesOf(stages, rawBlueprint.approvals);
+  return { entry, stages, order, approvals };
 }
 
 /** Load the definition in root. `githubFolder` is the GitHub folder it was fetched from: the version carries its commit. */

@@ -173,8 +173,9 @@ test("a stale action is refused and changes nothing; a thread acts only on its o
   const askingThread = await openThread(page, asking);
 
   // The run already moved on: neither the answer nor Request changes applies to it any more.
+  const seen = await seqOf(page, asking);
   await seed.move(asking, "triage", "answered elsewhere");
-  const stale = await page.request.post(actionUrl(askingThread, asking, "answer"), { data: { answer: "late" } });
+  const stale = await page.request.post(actionUrl(askingThread, asking, "answer"), { data: { answer: "late", stateSeq: seen } });
   expect(stale.status()).toBe(409);
   expect((await page.request.post(actionUrl(askingThread, asking, "request-changes"), { data: { stateSeq: 1, feedback: "late" } })).status()).toBe(409);
   expect(await stateOf(page, asking)).toBe("triage");

@@ -154,7 +154,7 @@ export interface RunDetail extends RunSummary {
     name: string;
     url: string;
   } | null;
-  /** The REJECTED or ESCALATED state the run ended in; null for any other state. */
+  /** The terminal state (DONE, REJECTED, ESCALATED, or CANCELLED) the run ended in; null for any other state. */
   end: RunEnd | null;
   /** The state Continue will resume this run into (set when STOPPED or ESCALATED); null otherwise. */
   resumeState: string | null;
@@ -188,10 +188,24 @@ export type RunMilestone =
 
 /**
  * What a run needs from a person right now, derived from its records whenever its thread is read:
- * the questions the triage Stage asked, the plan waiting for approval, or why the run escalated. All text is redacted.
+ * the questions the triage Stage asked, the plan waiting for approval, a Worker's Question, or why the run escalated. All text is redacted.
  */
 export type RunThreadPrompt =
   | { kind: "needs_info"; questions: Array<string> }
+  | {
+      /** A Worker's Question (AWAIT_ANSWER): `stage` asked it; the answer is one of `choices` (none: free text only) or free text. */
+      kind: "question";
+      stage: string;
+      prompt: string;
+      choices: Array<string>;
+    }
+  | {
+      /** A Worker's Approval request (AWAIT_APPROVAL): `stage` asked for approval of `approvalKind` with `text`. */
+      kind: "approval_request";
+      stage: string;
+      approvalKind: string;
+      text: string;
+    }
   | {
       kind: "plan_approval";
       plan: { summary: string; steps: Array<string>; files: Array<string>; tests: Array<string>; risk: string; riskReason: string | null };
@@ -223,7 +237,7 @@ export interface RunThreadList {
 /** GET /api/dashboard/factories/:factory/threads/:threadId: a thread with its run's milestones. 404 when the factory has no such thread. */
 export interface RunThreadDetail extends RunThreadSummary {
   milestones: Array<RunMilestone>;
-  /** The gate the run waits at (NEEDS_INFO, AWAIT_PLAN_APPROVAL, or a blueprint gate) or its escalation; null in any other state. */
+  /** The gate the run waits at (NEEDS_INFO, AWAIT_PLAN_APPROVAL, AWAIT_ANSWER, AWAIT_APPROVAL, or a blueprint gate) or its escalation; null in any other state. */
   prompt: RunThreadPrompt | null;
 }
 
@@ -506,7 +520,7 @@ export interface TryTranscript {
 
 /** The terminal move that ended a run. */
 export interface RunEnd {
-  /** REJECTED, ESCALATED, or CANCELLED. */
+  /** DONE, REJECTED, ESCALATED, or CANCELLED. */
   state: string;
   /** ISO 8601. */
   at: string;
@@ -548,18 +562,31 @@ export interface ReplyRunRequest {
   reply: string;
 }
 
-/** The body of POST /api/dashboard/runs/:id/answer: the answer to the run's NEEDS_INFO questions. */
+/**
+ * The body of POST /api/dashboard/runs/:id/answer: the answer to the run's NEEDS_INFO questions or to its Worker's
+ * Question (AWAIT_ANSWER: one of its choices, or free text), and the run's `stateSeq` when the operator saw them; a run
+ * that has moved since refuses with 409.
+ */
 export interface AnswerRunRequest {
   answer: string;
+  stateSeq: number;
 }
 
 /**
- * The body of POST /api/dashboard/runs/:id/approve: the gate whose plan the operator saw. `stateSeq` is
- * the run's `stateSeq` as the page showed it; a run that has moved since (a newer plan at the gate)
- * refuses with 409, and nothing changes.
+ * The body of POST /api/dashboard/runs/:id/approve: the gate whose plan or approval request the operator saw. `stateSeq` is
+ * the run's `stateSeq` as the page showed it; a run that has moved since refuses with 409, and nothing changes.
  */
 export interface ApproveRunRequest {
   stateSeq: number;
+}
+
+/**
+ * The body of POST /api/dashboard/runs/:id/decline: the note explaining why an AWAIT_APPROVAL request was declined,
+ * and the run's `stateSeq` when the operator saw it; a run that has moved since refuses with 409.
+ */
+export interface DeclineRunRequest {
+  stateSeq: number;
+  note: string;
 }
 
 /**

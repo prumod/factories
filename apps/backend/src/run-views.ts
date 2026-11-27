@@ -8,17 +8,20 @@ import { open, readFile, realpath, stat } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 
 import type { WorkerLane, WorkerTry, PhaseKind, RunDetail, RunMilestone, RunStakeAttachment, RunStateClass, RunSummary, RunThreadPrompt, TimelinePhase, TryResult, TryToolCalls, WorkspaceEvent } from "@factory/api";
+import { isTerminalState } from "@factory/api/chat";
 
 import { gateOfWait } from "./blueprint.js";
 import type { GateView } from "./blueprint.js";
 import type { AgentProvider, Config } from "./config.js";
-import type { Db, Effect, Run, RunState, StakeAttachment, Step } from "./db.js";
-import { isStepState, looksLikeStepState, runPhase, TERMINAL } from "./engine.js";
+import type { Db, Run, RunState, StakeAttachment, Step } from "./db.js";
+import { isStepState, looksLikeStepState, runPhase } from "./engine.js";
 import type { RunPhase } from "./engine.js";
 import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
+import { approvalOf, askingStep, questionOf } from "./waits.js";
 import { redactStakeCheck } from "./stakes.js";
 import { readTranscript, toolCalls as transcriptToolCalls, transcriptEnd } from "./transcript.js";
+import type { EventRow } from "./events.js";
 import { pullRequestOf, pushOf } from "./push-broker.js";
 
 const log = getLogger("factory.dashboard");
@@ -31,13 +34,14 @@ const log = getLogger("factory.dashboard");
 export const TRANSCRIPT_LIMIT_BYTES = 16 * 1024 * 1024;
 
 /** The group of states a run's state belongs to, in the words the Runs list shows. */
-export function stateClass(run: Pick<Run, "state" | "pr">): RunStateClass {
+export function stateClass(run: Pick<Run, "state">): RunStateClass {
   if (run.state === "STOPPED") return "stopped";
   if (run.state === "CANCELLED") return "cancelled";
+  if (run.state === "REJECTED") return "rejected";
+  if (run.state === "ESCALATED") return "escalated";
+  if (run.state === "DONE") return "succeeded";
   const phase = runPhase(run);
-  if (phase === "waiting") return "waiting";
-  if (phase !== "done") return "running";
-  return run.state === "REJECTED" ? "rejected" : run.state === "ESCALATED" ? "escalated" : "succeeded";
+  return phase === "waiting" ? "waiting" : "running";
 }
 
 /** The ticket fields the dashboard shows (intake.ts Ticket, stored as JSON on the run). */
@@ -47,8 +51,7 @@ export const ticketOf = (run: Pick<Run, "ticket">) => run.ticket as { repo: stri
 export function summary(run: Run, redact: (text: string) => string): RunSummary {
   const ticket = ticketOf(run);
   const klass = stateClass(run);
-  // A rejected or escalated run ended when it entered that state; a succeeded one when its PR was last updated.
-  const endedAt = TERMINAL.includes(run.state) ? run.state_entered_at : klass === "succeeded" ? run.updated_at : null;
+  const endedAt = isTerminalState(run.state) ? run.state_entered_at : null;
   const pr = run.pr && typeof run.pr.url === "string" && typeof run.pr.number === "number" ? { url: redact(run.pr.url), number: run.pr.number } : null;
   return {
     id: run.id,
@@ -89,7 +92,7 @@ export function tryResult(step: Step): TryResult {
       return "failed";
     case "interrupted":
       return "interrupted";
-    default:
+    case "succeeded":
       // A verifier's verdict that did not pass rejects the candidate.
       return step.role === "verifier" && typeof step.outcome?.verdict === "string" && step.outcome.verdict !== "pass" ? "rejected" : "succeeded";
   }
@@ -138,7 +141,7 @@ function timelinePhases(states: Array<RunState>, steps: Array<Step>, endedAt: st
   const workers = workerLanes(steps, disclosure);
   const phases = new Map<string, TimelinePhase>();
   states.forEach((move, i) => {
-    const phase = runPhase({ state: move.state, pr: null });
+    const phase = runPhase({ state: move.state });
     if (phase === "done") return;
     const next = states[i + 1];
     const stay = { startedAt: move.at.toISOString(), endedAt: next ? next.at.toISOString() : endedAt, reason: move.reason && redact(move.reason), attempt: move.attempt };
@@ -164,25 +167,25 @@ function timelinePhases(states: Array<RunState>, steps: Array<Step>, endedAt: st
 }
 
 /**
- * The workspace lane's markers: the run branch's pushes, and the PR's opening, from the effects the
+ * The workspace lane's markers: the run branch's pushes, and the PR's opening, from the events the
  * step handlers record (push-broker.ts). The PR marker links the run's PR. A run from before
- * those effects were recorded has none for its PR: its marker stands where the run first entered OPEN_PR.
+ * those events were recorded has none for its PR: its marker stands where the run first entered OPEN_PR.
  */
-function workspaceEvents(effects: Array<Effect>, states: Array<RunState>, repoUrl: string, pr: RunSummary["pr"], redact: (text: string) => string): Array<WorkspaceEvent> {
-  const events: Array<WorkspaceEvent> = [];
-  for (const e of effects) {
+function workspaceEvents(events: Array<EventRow>, states: Array<RunState>, repoUrl: string, pr: RunSummary["pr"], redact: (text: string) => string): Array<WorkspaceEvent> {
+  const markers: Array<WorkspaceEvent> = [];
+  for (const e of events) {
     const push = pushOf(e);
-    if (push) events.push({ kind: "push", at: e.at.toISOString(), branch: redact(push.branch), sha: push.sha, url: `${repoUrl}/commit/${push.sha}` });
+    if (push) markers.push({ kind: "push", at: e.created_at.toISOString(), branch: redact(push.branch), sha: push.sha, url: `${repoUrl}/commit/${push.sha}` });
   }
-  const prOpened = pullRequestOpenedAt(effects, states, pr);
-  if (pr && prOpened) events.push({ kind: "pull_request", at: prOpened.toISOString(), number: pr.number, url: pr.url });
-  return events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const prOpened = pullRequestOpenedAt(events, states, pr);
+  if (pr && prOpened) markers.push({ kind: "pull_request", at: prOpened.toISOString(), number: pr.number, url: pr.url });
+  return markers.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
-/** When the run's PR opened: its recorded effect, or where a run from before those effects first entered OPEN_PR. */
-function pullRequestOpenedAt(effects: Array<Effect>, states: Array<RunState>, pr: RunSummary["pr"]): Date | null {
+/** When the run's PR opened: its recorded event, or where a run from before those events first entered OPEN_PR. */
+function pullRequestOpenedAt(events: Array<EventRow>, states: Array<RunState>, pr: RunSummary["pr"]): Date | null {
   if (!pr) return null;
-  return effects.find((e) => pullRequestOf(e)?.number === pr.number)?.at ?? states.find((s) => s.state === "OPEN_PR")?.at ?? null;
+  return events.find((e) => pullRequestOf(e)?.number === pr.number)?.created_at ?? states.find((s) => s.state === "OPEN_PR")?.at ?? null;
 }
 
 /**
@@ -190,7 +193,7 @@ function pullRequestOpenedAt(effects: Array<Effect>, states: Array<RunState>, pr
  * record: every recorded move, including a fix attempt that re-enters IMPLEMENT with its failure
  * reason, and the PR's opening. Nothing here is stored with the thread.
  */
-export function runMilestones(run: Run, states: Array<RunState>, effects: Array<Effect>, redact: (text: string) => string): Array<RunMilestone> {
+export function runMilestones(run: Run, states: Array<RunState>, events: Array<EventRow>, redact: (text: string) => string): Array<RunMilestone> {
   const milestones: Array<RunMilestone> = [];
   let from: string | null = null;
   for (const move of states) {
@@ -198,7 +201,7 @@ export function runMilestones(run: Run, states: Array<RunState>, effects: Array<
     from = move.state;
   }
   const { pr } = summary(run, redact);
-  const opened = pullRequestOpenedAt(effects, states, pr);
+  const opened = pullRequestOpenedAt(events, states, pr);
   if (pr && opened) {
     const milestone: RunMilestone = { kind: "pull_request", at: opened.toISOString(), number: pr.number, url: pr.url };
     // State moves keep their recorded order: a clock that stepped back must not reorder them. The PR
@@ -214,7 +217,7 @@ const strings = (value: unknown): Array<string> => (Array.isArray(value) ? value
 
 /**
  * What the run needs from a person in its current state, from what the engine stored when it entered
- * it: TRIAGE's questions (the latest TRIAGE step's result, else the NEEDS_INFO move's reason), the plan, or the escalation's reason (the
+ * it: TRIAGE's questions (the latest TRIAGE step's result, else the NEEDS_INFO move's reason), the plan, a Worker's Question (its step's result), or the escalation's reason (the
  * ESCALATED move's). Null in any other state. Not stored with the thread: read again each time.
  */
 export function runPrompt(
@@ -248,6 +251,18 @@ export function runPrompt(
       // No recorded question: the reason the run entered NEEDS_INFO still says what it waits for.
       const reason = states.findLast((s) => s.state === "NEEDS_INFO")?.reason;
       return { kind: "needs_info", questions: [reason ? redact(reason) : "The run is waiting for more information."] };
+    }
+    case "AWAIT_ANSWER": {
+      // The Worker's Question is its step's result: what it asks, and the options it offers.
+      const asked = askingStep(steps, run.state);
+      const { prompt, choices } = questionOf(asked?.outcome);
+      return { kind: "question", stage: asked?.state ?? "", prompt: redact(prompt), choices: choices.map(redact) };
+    }
+    case "AWAIT_APPROVAL": {
+      // The Worker's Approval request is its step's result: its kind and the text to review.
+      const asked = askingStep(steps, run.state);
+      const { kind, text } = approvalOf(asked?.outcome);
+      return { kind: "approval_request", stage: asked?.state ?? "", approvalKind: kind, text: redact(text) };
     }
     case "AWAIT_PLAN_APPROVAL": {
       const plan = (run.plan ?? {}) as Record<string, unknown>;
@@ -339,7 +354,7 @@ function runAttachment(a: StakeAttachment, redact: (text: string) => string): Ru
 }
 
 /** Recorded reasons, outcomes and errors can hold agent text: they are redacted like everything else the factory shows. */
-function detail(run: Run, states: Array<RunState>, steps: Array<Step>, effects: Array<Effect>, attachments: Array<StakeAttachment>, disclosure: Disclosure): RunDetail {
+function detail(run: Run, states: Array<RunState>, steps: Array<Step>, events: Array<EventRow>, attachments: Array<StakeAttachment>, disclosure: Disclosure): RunDetail {
   const { redact } = disclosure;
   const ticket = ticketOf(run);
   // On the GitHub the issue lives on.
@@ -350,11 +365,11 @@ function detail(run: Run, states: Array<RunState>, steps: Array<Step>, effects: 
     ...base,
     repo: ticket.repo,
     branch: run.branch ? { name: redact(run.branch), url: `${repoUrl}/tree/${redact(run.branch)}` } : null,
-    end: TERMINAL.includes(run.state) && last?.state === run.state ? { state: last.state, at: last.at.toISOString(), reason: last.reason && redact(last.reason) } : null,
+    end: isTerminalState(run.state) && last?.state === run.state ? { state: last.state, at: last.at.toISOString(), reason: last.reason && redact(last.reason) } : null,
     resumeState: run.resume_state ?? null,
     stop: run.state === "STOPPED" && last?.state === "STOPPED" ?{ at: last.at.toISOString(), reason: last.reason && redact(last.reason) } : null,
     phases: timelinePhases(states, steps, base.endedAt, disclosure),
-    workspace: workspaceEvents(effects, states, repoUrl, base.pr, redact),
+    workspace: workspaceEvents(events, states, repoUrl, base.pr, redact),
     attachments: attachments.map((a) => runAttachment(a, redact)),
   };
 }
@@ -452,7 +467,7 @@ export function disclosureOf(settings: Pick<RunViewSettings, "factories">): (fac
 }
 
 /** The runs of every factory, each shown as its own factory's definition says. */
-export function runViews(settings: RunViewSettings, db: Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun" | "attachmentsForRun">): RunViews {
+export function runViews(settings: RunViewSettings, db: Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "eventsForRun" | "attachmentsForRun">): RunViews {
   const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
   const disclosure = disclosureOf(settings);
   return {
@@ -463,7 +478,7 @@ export function runViews(settings: RunViewSettings, db: Pick<Db, "listRuns" | "g
       const steps = await db.stepsForRun(run.id);
       const calls = new Map(await Promise.all(steps.map(async (step) => [step.id, await storedToolCalls((await recordedFiles(settings.dataDir, run.id, step)).transcript, step.provider, limit)] as const)));
       const toolCalls = (stepId: string) => calls.get(stepId) ?? null;
-      return detail(run, await db.states(run.id), steps, await db.effectsForRun(run.id), await db.attachmentsForRun(run.id), { ...disclosure(run.factory), toolCalls });
+      return detail(run, await db.states(run.id), steps, await db.eventsForRun(run.id), await db.attachmentsForRun(run.id), { ...disclosure(run.factory), toolCalls });
     },
     async transcriptEnd(runId, tryId) {
       const run = await db.getRun(runId);
