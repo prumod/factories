@@ -7,11 +7,13 @@
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
+import { assignmentFor } from "../src/blueprint.js";
 import { load } from "../src/config.js";
+import type { StepCtx } from "../src/ctx.js";
 import { RunActionError } from "../src/engine-actions.js";
 import { runPrompt } from "../src/run-views.js";
 import { sandboxStart } from "../src/sandbox-runner.js";
-import { doImplement, sandboxEntry } from "../src/steps.js";
+import { doImplement, sandboxEntry, stageContext } from "../src/steps.js";
 import { variant } from "./engine-definition.js";
 import { validate } from "./helpers.js";
 import { moveRun, OAUTH, stepFor, usePostgres, world } from "./step-harness.js";
@@ -22,6 +24,7 @@ const { dbTest, freshDb } = usePostgres("approval-waits.test.ts");
 const SECRET = "sk-ant-abcdefghijklmnop";
 const APPROVAL_CONTENT = { skill: "approval", kind: "content", text: "Review this text" };
 const IMPLEMENT_DONE = { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "" };
+const IMPLEMENT_OK = { ok: true, head_sha: "0123456789abcdef0123456789abcdef01234567", implement: {} };
 
 describe("blueprint.approvals schema and definition validation", () => {
   test("accepts content, tool use, and stage move with declared stage and terminal targets", () => {
@@ -157,6 +160,27 @@ describe("Approval requests (AWAIT_APPROVAL)", () => {
 
     expect(await w.run()).toMatchObject({ state: "CANCELLED", wait_snapshot_id: null });
     expect(w.sb.snapshotsDeleted).toEqual([snapshot]);
+  });
+
+  dbTest("a decline note is spent when its Stage succeeds, so a later entry into that Stage does not repeat it", async () => {
+    const { db } = await freshDb();
+    const w = await startWaits(db, "implement");
+    await enterWait(w, "AWAIT_APPROVAL", APPROVAL_CONTENT);
+    await w.actions.declineRun(w.runId, (await w.run()).state_seq, "Use subtract, not minus");
+    expect(await w.run()).toMatchObject({ state: "implement", feedback: { source: "decline", stage: "implement" } });
+
+    await w.startWorker();
+    await w.submit(IMPLEMENT_OK);
+    expect((await w.run()).state).toBe("verify");
+
+    // A route back that is not a fix attempt is a plain move: it does not replace the run's feedback.
+    await w.engine.move(await w.run(), "implement", "sent back to implement", null);
+    const back = await w.run();
+    expect(back.state).toBe("implement");
+    const stage = stageContext({ cfg: w.cfg } as unknown as StepCtx, assignmentFor(w.cfg, "implement"));
+    const prompt = w.cfg.emit("stage-prompt", back, { stage });
+    expect(prompt).not.toContain("Your approval request was declined");
+    expect(prompt).not.toContain("Use subtract, not minus");
   });
 });
 
