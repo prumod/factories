@@ -1,6 +1,8 @@
 import cloudflare from '@cloudflare/oxlint-config';
 import { defineConfig } from 'oxlint';
 
+import { legacyFiles } from './oxlint.legacy.ts';
+
 export default defineConfig({
   extends: [cloudflare],
   env: cloudflare.env,
@@ -16,6 +18,7 @@ export default defineConfig({
     'apps/browser/src/routeTree.gen.ts',
   ],
   overrides: [
+    ...Object.entries(legacyFiles).map(([rule, files]) => ({ files, rules: { [rule]: 'off' as const } })),
     {
       files: ['apps/backend/test/**'],
       rules: {
@@ -34,15 +37,23 @@ export default defineConfig({
     // Active custom guardrails (zero existing violations on main)
     'factory/no-disabled-type-assertion-rules': 'error',
 
+    // Ratcheted: each rule below is on for every file except those listed for it in oxlint.legacy.ts, which break it today.
+    // A new file is never listed, so it must pass. Fix a listed file, then delete its entry; do not add one.
+    'factory/mysterious-name': 'error',
+    'factory/require-safety-comment-for-type-assertion': 'error',
+    'typescript/no-unsafe-type-assertion': 'error',
+    'id-length': ['error', { min: 2, properties: 'never', exceptions: ['i', 'j', 'k', 'e', '_', '$'] }],
+    'id-denylist': ['error', 'res', 'cfg'],
+    // Warns (does not fail): a statement between two `expect` statements of one block.
+    'factory/no-statements-between-expects': 'warn',
+
     // TODO(oxlint-migration): enable cherry-picked anti-slop / code-smell rules one by one
     'max-depth': 'off', // 7 existing hits
     'factory/max-ternary-depth': 'off', // 5 existing hits
     'factory/no-module-mocking': 'off', // 1 existing hit
-    'factory/mysterious-name': 'off', // 2 existing hits
     'factory/long-function': 'off', // 22 existing hits
     'factory/long-parameter-list': 'off', // 23 existing hits
     'factory/no-private-fields': 'off', // 118 existing hits
-    'factory/require-safety-comment-for-type-assertion': 'off', // 457 existing hits
 
     // Kept off: the autofix wraps single-line ifs as `{stmt;}` on one line, and the codebase uses bare single-line ifs.
     curly: 'off',
@@ -64,8 +75,6 @@ export default defineConfig({
     'typescript/no-unsafe-member-access': 'off',
     // Kept off: 97 returns of any-typed values in 42 files, mostly from untyped API and parsed-config helpers; each needs a declared return type or parser, a design change across the callers.
     'typescript/no-unsafe-return': 'off',
-    // Kept off: 331 type assertions in 80 files; each needs a type guard or parser at the boundary, a large change across the codebase, not a small edit.
-    'typescript/no-unsafe-type-assertion': 'off',
     // Kept off: 129 helpers in 43 files would move out of their test or handler scope; a large refactor, not a small edit.
     'unicorn/consistent-function-scoping': 'off',
     // Kept off: the two JSON.parse(JSON.stringify()) sites in records and stakes tests check the JSON form itself; structuredClone would change what they assert.

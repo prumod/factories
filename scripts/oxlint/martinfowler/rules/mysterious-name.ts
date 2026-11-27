@@ -11,6 +11,7 @@ import {
 
 const defaultVerbs = [
 	"apply",
+	"check",
 	"do",
 	"doWork",
 	"ensure",
@@ -18,7 +19,9 @@ const defaultVerbs = [
 	"handle",
 	"init",
 	"initialize",
+	"load",
 	"manage",
+	"parse",
 	"perform",
 	"prepare",
 	"process",
@@ -26,6 +29,8 @@ const defaultVerbs = [
 	"run",
 	"sync",
 	"update",
+	"validate",
+	"wait",
 ];
 
 const defaultVagueNouns = [
