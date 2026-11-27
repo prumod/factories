@@ -3,6 +3,10 @@ on:
   pull_request:
   push:
     branches: [main]
+# A newer push to a pull request supersedes its queued or running run. A push to main is never cancelled.
+concurrency:
+  group: validate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   typescript:
     runs-on: [self-hosted, Linux, X64, factory-host]
