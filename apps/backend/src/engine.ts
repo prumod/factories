@@ -780,9 +780,10 @@ export class Engine<C extends Ctx = Ctx> {
     const out = step.outcome as Dict;
     // The step resumed from a wait has ended: the snapshot it resumed from is spent, whatever the step chose next.
     if (run.wait_snapshot_id) run = await this.spendWaitSnapshot(run);
-    // A Worker's request in any Stage: the run waits for a person.
+    // A Worker's request in any Stage: the run waits for a person. The decline note stays until the Stage succeeds.
     const wait = waitStateOf(out);
     if (wait !== null) return this.enterWait(run, step, wait);
+    if (run.feedback?.source === "decline" && run.feedback.stage === run.state) run = await this.spendDeclineNote(run);
     const s = run.state;
     if (s === GRADE_STATE) {
       await this.move(run, "OPEN_PR", `graded ${out.grades.length} unaided attachment(s)`);
@@ -1229,6 +1230,12 @@ export class Engine<C extends Ctx = Ctx> {
     await this.db.updateRun(run.id, fields);
     await this.discardSnapshot(run.wait_snapshot_id!);
     return { ...run, ...fields };
+  }
+
+  /** The Stage a declined approval request returned to has succeeded: its note is spent, so a later entry does not repeat it. */
+  private async spendDeclineNote(run: Run): Promise<Run> {
+    await this.db.updateRun(run.id, { feedback: null });
+    return { ...run, feedback: null };
   }
 
   /** Delete a snapshot nothing resumes from. A failure is logged: a leaked snapshot costs disk, not the run. */
