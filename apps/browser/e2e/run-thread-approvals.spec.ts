@@ -92,6 +92,28 @@ test("an Approval request shows its redacted text and kind; Approve resumes the 
   await expect(page.locator("body")).not.toContainText(LEAKED_TOKEN);
 });
 
+test("a long Approval request scrolls inside its card and leaves Approve and Decline on screen", async ({ page }) => {
+  const longText = Array.from({ length: 200 }, (_, i) => `Scenario ${i}: the reviewer reads this line before deciding.`).join("\n");
+  const id = await seed.add({
+    ...approvalRun(705, "Approve a long feature file"),
+    history: [
+      {
+        state: "implement",
+        at: after(1 * MIN),
+        reason: "entered stage",
+        tries: [{ status: "succeeded" as const, startedAt: after(1 * MIN), finishedAt: after(2 * MIN), outcome: { skill: "approval", kind: "content", text: longText } }],
+      },
+      { state: "AWAIT_APPROVAL", at: after(3 * MIN), reason: "implement asked: [content] Scenario 0" },
+    ],
+  });
+  await openThread(page, id);
+
+  await expect(prompt(page)).toContainText("Scenario 199");
+  const box = reviewBox(page);
+  await expect(box.getByRole("button", { name: "Approve" })).toBeInViewport();
+  await expect(box.getByRole("button", { name: "Decline" })).toBeInViewport();
+});
+
 test("declining with a note redacts the note and returns the run to the asking Stage", async ({ page }) => {
   const id = await seed.add(approvalRun(702, "Decline stage move", "plan", "stage move"));
   await openThread(page, id);

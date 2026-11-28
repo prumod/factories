@@ -24,9 +24,13 @@ function List({ label, items }: { label: string; items: Array<string> }) {
   );
 }
 
+/**
+ * The card scrolls inside a fixed share of the viewport: a long request (a whole .feature file) would otherwise fill the
+ * page and push the Approve and Decline controls below the fold. `tabIndex` lets the keyboard scroll it.
+ */
 export function RunThreadPromptCard({ prompt }: { prompt: RunThreadPrompt }) {
   return (
-    <section aria-label="Prompt" className="mt-6 rounded-md border px-4 py-3 text-sm">
+    <section aria-label="Prompt" tabIndex={0} className="mt-6 max-h-[40vh] overflow-y-auto rounded-md border px-4 py-3 text-sm">
       <h2 className="font-medium">{TITLES[prompt.kind]}</h2>
       {prompt.kind === "needs_info" && <List label="Questions" items={prompt.questions} />}
       {prompt.kind === "question" && (
