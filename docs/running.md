@@ -546,11 +546,15 @@ CI (`validate`) and the deploys run on self-hosted GitHub Actions runners on the
 | `dell-precision-5810-factory` | `factory-host` | `actions-runner` | `TMPDIR=/mnt/nvme/ci-tmp` | enabled |
 | `dell-precision-5810-factory-2` | `factory-host` | `actions-runner-2` | `TMPDIR=/mnt/nvme/ci-tmp-2`, `E2E_PORT=4273` | enabled |
 | `dell-precision-5810-factory-3` | `factory-deploy` | `actions-runner-3` | `TMPDIR=/mnt/nvme/ci-tmp-3` | enabled |
+| `dell-precision-5810-factory-4` | `factory-host` | `actions-runner-4` | `TMPDIR=/mnt/nvme/ci-tmp-4`, `E2E_PORT=4373` | enabled |
+| `dell-precision-5810-factory-5` | `factory-host` | `actions-runner-5` | `TMPDIR=/mnt/nvme/ci-tmp-5`, `E2E_PORT=4473` | enabled |
 
 - A runner's `.env` reaches the job processes (the Worker), not the Listener. Restart the service after you edit it.
 - `TMPDIR` points at the NVMe disk. `/tmp` is a 16 GB tmpfs, and test runs filled it (`ENOSPC`).
-- The runners share the host's CPUs with each other and with the factory, so a test can run 10 times slower than alone. Under `CI`, vitest gives each test 30 s, not 5 s (`apps/backend/vitest.config.ts`).
-- Runner 2's `E2E_PORT` keeps its e2e servers off runner 1's ports (`apps/browser/e2e/world.ts`). A test server that needs its URL before it listens binds port 0 first (`listenFirst` in `apps/backend/test/helpers.ts`), or retries on a new port when it loses one (`apps/browser/e2e/deployment.ts`); see #238.
+- The runners share the host's CPUs with each other and with the factory, so a test can run 10 times slower than alone. Under `CI`, vitest gives each test 30 s, not 5 s (`apps/backend/vitest.config.ts`), and Playwright gives each `expect` 15 s, not 5 s (`apps/browser/playwright.config.ts`).
+- The host has Chromium's system libraries installed once (`sudo bunx --cwd apps/browser playwright install-deps chromium`). The `e2e` job installs only the browser: two jobs installing the libraries at once collide on the apt lock.
+- One push to a pull request runs two `factory-host` jobs at once (`typescript` and `e2e`), so four `factory-host` runners let two pushes start without waiting. Each job is capped to about a quarter of the host (`VITEST_MAX_WORKERS`, `E2E_WORKERS` in `.github/workflows/validate.yml`); uncapped, four jobs at once timed tests out.
+- Each `factory-host` runner after the first has its own `E2E_PORT`, 100 above the last, so its e2e servers stay off the other runners' ports (`apps/browser/e2e/world.ts`). A test server that needs its URL before it listens binds port 0 first (`listenFirst` in `apps/backend/test/helpers.ts`), or retries on a new port when it loses one (`apps/browser/e2e/deployment.ts`); see #238.
 - Every runner also has the labels `self-hosted, Linux, X64`. Give a runner only one of `factory-host` and `factory-deploy`: a runner with both lets tests hold up a deploy.
 - To stop a runner: `sudo systemctl disable --now` with the name of its `actions.runner.*` service. With the deploy runner stopped, deploys wait in the queue until it is back.
 - `validate` cancels the older run of the same pull request when you push again. A pull request that is a draft does not build a staging image.

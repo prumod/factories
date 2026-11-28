@@ -273,7 +273,7 @@ export class FakeGitHub implements GitHubApi {
       return this.pulls.filter((x) => x.head === branch);
     }
     if (rest === "/pulls" && method === "POST") {
-      const pr = { number: this.nextId++, ...opts.json, labels: [], merged_at: null, html_url: "" };
+      const pr = { number: this.nextId++, ...opts.json, state: "open", labels: [], merged_at: null, html_url: "" };
       pr.html_url = `https://github.example.test/${this.repo}/pull/${pr.number}`;
       this.pulls.push(pr);
       return pr;

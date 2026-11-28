@@ -7,9 +7,13 @@ on:
 concurrency:
   group: validate-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# Four factory-host runners share one 36-thread host with the factory (docs/running.md, "CI runner host"). Each
+# job takes about a quarter of it; by default vitest and Playwright would each size themselves to the whole host.
 jobs:
   typescript:
     runs-on: [self-hosted, Linux, X64, factory-host]
+    env:
+      VITEST_MAX_WORKERS: 8
     steps:
       - uses: actions/checkout@v4
       # Node runs the core, tsc and vitest; bun installs the workspaces' dependencies and runs the scripts
@@ -26,6 +30,8 @@ jobs:
       - run: bun run check
   e2e:
     runs-on: [self-hosted, Linux, X64, factory-host]
+    env:
+      E2E_WORKERS: 4
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -35,6 +41,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bunx --cwd apps/browser playwright install --with-deps --only-shell chromium
+      # The browser only: the host already has its system libraries, and two jobs installing them at once
+      # collide on the apt lock (docs/running.md, "CI runner host").
+      - run: bunx --cwd apps/browser playwright install --only-shell chromium
       # builds both apps and runs the Playwright suite against a throwaway Postgres.
       - run: bun run e2e
