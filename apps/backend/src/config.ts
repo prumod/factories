@@ -12,6 +12,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 
+import type { RunWorkspace } from "@factory/api";
+
 import { approvalRoutesOf, reworkLimitOf, stageNodes } from "./blueprint.js";
 import type { ApprovalRoutes } from "./blueprint.js";
 import type { Run } from "./db.js";
@@ -449,6 +451,11 @@ export class Config {
 
   get baseBranch(): string {
     return req(this.raw, "base_branch");
+  }
+
+  /** Where a new run starts when the person starting it does not say: runs.new.workspace, `new-worktree` when unset. */
+  get newRunWorkspace(): RunWorkspace {
+    return this.raw.runs?.new?.workspace ?? "new-worktree";
   }
 
   get protectedPaths(): Array<string> {

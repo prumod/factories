@@ -8,12 +8,13 @@ concurrency:
   group: validate-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # Four factory-host runners share one 36-thread host with the factory (docs/running.md, "CI runner host"). Each
-# job takes about a quarter of it; by default vitest and Playwright would each size themselves to the whole host.
+# job is capped (VITEST_MAX_WORKERS, E2E_WORKERS: docs/running.md); by default vitest and Playwright would each size
+# themselves to the whole host.
 jobs:
   typescript:
     runs-on: [self-hosted, Linux, X64, factory-host]
     env:
-      VITEST_MAX_WORKERS: 8
+      VITEST_MAX_WORKERS: 12
     steps:
       - uses: actions/checkout@v4
       # Node runs the core, tsc and vitest; bun installs the workspaces' dependencies and runs the scripts
@@ -31,7 +32,7 @@ jobs:
   e2e:
     runs-on: [self-hosted, Linux, X64, factory-host]
     env:
-      E2E_WORKERS: 4
+      E2E_WORKERS: 6
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

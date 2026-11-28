@@ -618,9 +618,16 @@ export interface CancelRunRequest {
   stateSeq?: number;
 }
 
-/** The optional body of POST /api/dashboard/runs/:id/restart: optimistic concurrency guard on stateSeq. */
+/**
+ * Where a new run starts: `new-worktree` on a new branch of its own from the base branch, `current-checkout` on the branch
+ * of the run it follows. Set for a factory by `runs.new.workspace` in factory.yaml.
+ */
+export type RunWorkspace = "new-worktree" | "current-checkout";
+
+/** The optional body of POST /api/dashboard/runs/:id/restart: optimistic concurrency guard on stateSeq, and the new run's Workspace (default: the factory's `runs.new.workspace`). */
 export interface RestartRunRequest {
   stateSeq?: number;
+  workspace?: RunWorkspace;
 }
 
 /** Rewind: the run goes to STOPPED and resumes at `step`, a state the run reached. */

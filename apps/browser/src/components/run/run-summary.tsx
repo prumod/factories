@@ -47,6 +47,7 @@ export function RunSummary({ run, action }: { run: RunDetail; action?: ReactNode
             canContinue={controls.canContinue}
             canCancel={controls.canCancel}
             canRestart={controls.canRestart}
+            canRestartOnBranch={controls.canRestartOnBranch}
             isPending={controls.isPending}
             pendingAction={controls.pendingAction}
             onTrigger={controls.trigger}

@@ -28,8 +28,11 @@ export const BRANCH_PREFIX = "factory/";
 const GIT_TIMEOUT_MS = 600_000;
 const MAX_OUTPUT = 512 * 1024 * 1024;
 
-/** factory/issue-<n>-<slug>: the only branches the push broker writes (plus their -evidence twins). */
-export function issueBranch(number: number, title: string): string {
+/**
+ * factory/issue-<n>-<slug>-<run id without its `run-` prefix>: a run's own Workspace, and the only branches the push
+ * broker writes (plus their -evidence twins). The run id keeps two runs for one issue off each other's branch.
+ */
+export function runBranch(number: number, title: string, runId: string): string {
   const slug =
     title
       .toLowerCase()
@@ -37,7 +40,7 @@ export function issueBranch(number: number, title: string): string {
       .replaceAll(/^-+|-+$/g, "")
       .slice(0, 40)
       .replace(/-+$/, "") || "change";
-  return `${BRANCH_PREFIX}issue-${Math.trunc(number)}-${slug}`;
+  return `${BRANCH_PREFIX}issue-${Math.trunc(number)}-${slug}-${runId.replace(/^run-/, "")}`;
 }
 
 /**

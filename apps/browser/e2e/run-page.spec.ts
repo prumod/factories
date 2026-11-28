@@ -65,6 +65,8 @@ test("opening a run from the Runs list shows its header with state, timing and l
   await expect(header.getByRole("link", { name: "Issue #101" })).toHaveAttribute("href", issueUrl(101));
   await expect(header.getByRole("link", { name: "Branch factory/101-health-check" })).toHaveAttribute("href", `https://github.com/${REPO}/tree/factory/101-health-check`);
   await expect(header.getByRole("link", { name: "PR #140" })).toHaveAttribute("href", prUrl(140));
+  // A run with a branch can be followed by a new run in that branch.
+  await expect(header.getByRole("button", { name: "New run on this branch" })).toBeEnabled();
 });
 
 test("a run still going has a growing duration, no reason and no PR link yet", async ({ page }) => {
@@ -81,6 +83,7 @@ test("a run still going has a growing duration, no reason and no PR link yet", a
   await expect(header.getByRole("link", { name: "Issue #102" })).toBeVisible();
   await expect(header.getByRole("link", { name: /^PR/ })).toHaveCount(0);
   await expect(header.getByRole("link", { name: /^Branch/ })).toHaveCount(0);
+  await expect(header.getByRole("button", { name: "New run on this branch" })).toHaveCount(0);
   const before = await header.getByLabel("Total duration").textContent();
   await expect(header.getByLabel("Total duration")).not.toHaveText(before!, { timeout: 5000 });
 });

@@ -17,7 +17,7 @@ import type { EngineCtx } from "../src/ctx.js";
 import type { PgDb, RevertPending, Run } from "../src/db.js";
 import { Engine } from "../src/engine.js";
 import { fnmatch } from "../src/guardrails.js";
-import { issueBranch, Workspace } from "../src/gitops.js";
+import { runBranch, Workspace } from "../src/gitops.js";
 import { eventId } from "../src/event-id.js";
 import { createPushBroker } from "../src/push-broker.js";
 import { AUTHOR, makeRemote, remoteSha, sh, tmp } from "./fakes.js";
@@ -138,7 +138,7 @@ async function seedRun(db: PgDb, id: string, opts: { bad?: boolean; final?: stri
   const { remote, seed, base } = makeRemote();
   assertLocalRemote(remote);
   const ticket = makeTicket();
-  const branch = issueBranch(ticket.number, ticket.title);
+  const branch = runBranch(ticket.number, ticket.title, id);
   const created = (await db.createRun(id, FACTORY, ticket, "v", "issue-assigned"))!;
   await db.transition(created.id, "triage", "picked");
   await db.transition(created.id, "plan", "triage accepted");

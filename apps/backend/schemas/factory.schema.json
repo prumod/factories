@@ -154,6 +154,23 @@
       "type": "string",
       "minLength": 1
     },
+    "runs": {
+      "description": "How runs start.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "new": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "workspace": {
+              "description": "Where a new run for an issue that already had a run starts: `new-worktree` (default) on a new branch of its own from the base branch; `current-checkout` on the branch of the run it follows.",
+              "enum": ["new-worktree", "current-checkout"]
+            }
+          }
+        }
+      }
+    },
     "protected_paths": {
       "type": "array",
       "items": {

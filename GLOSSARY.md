@@ -117,9 +117,17 @@ _Avoid_: Resume, unpause, retry (for resuming a stopped or escalated run)
 An Owner or Member action on any non-terminal run (including `STOPPED` and `ESCALATED`) that stops any active sandbox, marks running or pending steps as interrupted, and moves the run into the permanent terminal `CANCELLED` state. A cancelled run is excluded from open runs and cannot be resumed with Continue. It makes no Code host issue or pull request mutations.
 _Avoid_: Abort, terminate, kill
 
+**Workspace**:
+The branch of the target repository that a run's Workers change, with the checkout of it. A run starts in a Workspace of its own: a new `factory/` branch, named for the issue and the run, that begins at the base branch. A new run starts in an earlier run's Workspace only when a person chooses it (New run on this branch) or the factory's `runs.new.workspace` is `current-checkout`. State made by one run (commits, pull requests) then reaches the next; otherwise it does not.
+_Avoid_: Worktree (a Git term; a Workspace is not a Git worktree), run branch, checkout (alone)
+
 **Restart**:
-An Owner or Member action on any run (regardless of state, Code host triggers, or open pull requests) that cancels the current run if it is non-terminal and creates a new run for the same issue from the blueprint's entry Stage using the stored ticket snapshot. It makes no Code host issue or pull request mutations. Restart retires the old Retry concept.
+An Owner or Member action on any run (regardless of state, Code host triggers, or open pull requests) that cancels the current run if it is non-terminal and creates a new run for the same issue from the blueprint's entry Stage using the stored ticket snapshot. The new run's Workspace is set by the factory's `runs.new.workspace`: a Workspace of its own (`new-worktree`, the default) or the restarted run's (`current-checkout`). It makes no Code host issue or pull request mutations. Restart retires the old Retry concept.
 _Avoid_: Retry (retired in favor of Restart), rerun (for starting a new run from scratch)
+
+**New run on this branch**:
+A Restart that always starts the new run in the restarted run's Workspace, whatever `runs.new.workspace` says. It is available on a run that has a branch.
+_Avoid_: Continue (that resumes the same run), restart on branch
 
 **Rewind**:
 An Owner or Member action on a run that has reached a Stage (its history keeps that Stage) that stops any active sandbox, marks running or pending steps as interrupted, records that Stage as the resume target, and pauses the run in `STOPPED`. Run history and Transcripts are kept. It makes no Code host issue or pull request mutations.

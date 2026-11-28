@@ -24,7 +24,7 @@ import type { Clock, EngineCtx, StepCtx } from "../src/ctx.js";
 import type { PgDb} from "../src/db.js";
 import type { Run } from "../src/db.js";
 import { Engine } from "../src/engine.js";
-import { issueBranch } from "../src/gitops.js";
+import { runBranch } from "../src/gitops.js";
 import { createPushBroker } from "../src/push-broker.js";
 import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
@@ -518,7 +518,7 @@ describe("a GitHub automation starts a run at its entry Stage with its instructi
     expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", "OPEN_PR", "DONE"]);
     expect(w.gh.pulls).toHaveLength(1);
     expect(w.gh.pulls[0]!.labels).toEqual(["route:labeled"]);
-    expect(remoteSha(w.remote, `refs/heads/${issueBranch(8, "Add subtraction")}`)).toBe(run.head_sha);
+    expect(remoteSha(w.remote, `refs/heads/${runBranch(8, "Add subtraction", run.id)}`)).toBe(run.head_sha);
   });
 });
 
