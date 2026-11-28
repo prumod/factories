@@ -13,7 +13,7 @@ jobs:
   typescript:
     runs-on: [self-hosted, Linux, X64, factory-host]
     env:
-      VITEST_MAX_WORKERS: 4
+      VITEST_MAX_WORKERS: 8
     steps:
       - uses: actions/checkout@v4
       # Node runs the core, tsc and vitest; bun installs the workspaces' dependencies and runs the scripts
@@ -31,7 +31,7 @@ jobs:
   e2e:
     runs-on: [self-hosted, Linux, X64, factory-host]
     env:
-      E2E_WORKERS: 2
+      E2E_WORKERS: 4
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
