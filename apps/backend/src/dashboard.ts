@@ -258,7 +258,8 @@ const requestChangesBodySchema = z.object({ stateSeq: gateSchema, feedback: z.st
 const routeBodySchema = z.object({ stateSeq: gateSchema, route: z.string() }) satisfies z.ZodType<RouteRunRequest>;
 const replyBodySchema = z.object({ stateSeq: gateSchema, reply: z.string() }) satisfies z.ZodType<ReplyRunRequest>;
 const retryBodySchema = z.object({ note: z.string().optional() }) satisfies z.ZodType<RetryRunRequest>;
-const lifecycleBodySchema = z.object({ stateSeq: gateSchema.optional() }) satisfies z.ZodType<StopRunRequest & ContinueRunRequest & CancelRunRequest & RestartRunRequest>;
+const lifecycleBodySchema = z.object({ stateSeq: gateSchema.optional() }) satisfies z.ZodType<StopRunRequest & ContinueRunRequest & CancelRunRequest>;
+const restartBodySchema = z.object({ stateSeq: gateSchema.optional(), workspace: z.enum(["new-worktree", "current-checkout"]).optional() }) satisfies z.ZodType<RestartRunRequest>;
 const stepActionBodySchema = z.object({ step: z.string(), stateSeq: gateSchema.optional(), revert: z.boolean().optional() }) satisfies z.ZodType<RewindRunRequest & RerunRunRequest>;
 
 /**
@@ -736,7 +737,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     ["stop", (id: string, stateSeq?: number) => actions.stopRun(id, stateSeq)],
     ["continue", (id: string, stateSeq?: number) => actions.continueRun(id, stateSeq)],
     ["cancel", (id: string, stateSeq?: number) => actions.cancelRun(id, stateSeq)],
-    ["restart", (id: string, stateSeq?: number) => actions.restartRun(id, stateSeq)],
   ] as const) {
     app.post(`${DASHBOARD_API}/runs/:id/${action}`, async (c) => {
       if (!(await session(c))) return unauthorized(c);
@@ -745,6 +745,14 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       return act(c, () => invoke(c.req.param("id"), parsed.data.stateSeq));
     });
   }
+
+  // Restart also says where the new run starts.
+  app.post(`${DASHBOARD_API}/runs/:id/restart`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const parsed = restartBodySchema.safeParse(await jsonBody(c, {}));
+    if (!parsed.success) return badRequest(c, 'the body must be {"stateSeq"?: number, "workspace"?: "new-worktree" | "current-checkout"}');
+    return act(c, () => actions.restartRun(c.req.param("id"), parsed.data.stateSeq, parsed.data.workspace));
+  });
 
   // Rewind and Rerun: each names the reached step to go back to. The engine refuses an unreached step (invalid).
   for (const [action, invoke] of [

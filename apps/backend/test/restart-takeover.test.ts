@@ -20,7 +20,7 @@ import { createPushBroker } from "../src/push-broker.js";
 import { PgDb } from "../src/db.js";
 import type { Run } from "../src/db.js";
 import { Engine } from "../src/engine.js";
-import { issueBranch } from "../src/gitops.js";
+import { runBranch } from "../src/gitops.js";
 import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
 import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, remoteSha, sh, tmp, walkFiles, writeIn } from "./fakes.js";
@@ -176,7 +176,6 @@ describe("the whole run", () => {
       const o = outside();
       try {
         const ref = `${o.gh.repo}#${ISSUE}`;
-        const branch = issueBranch(ISSUE, TITLE);
         const first = await freshDb();
         const db1 = first.db;
 
@@ -208,6 +207,7 @@ describe("the whole run", () => {
         expect((await db.stepsForRun(died.id)).filter((s) => s.state === "OPEN_PR").map((s) => s.status)).toEqual(["interrupted"]);
 
         const run = await runUntilDone(eng2, db, ref);
+        const branch = runBranch(ISSUE, TITLE, run.id);
 
         // ---- the run: the state history and the step rows ----
         expect(run.id).toBe(died.id);
