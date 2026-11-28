@@ -13,7 +13,7 @@ concurrency:
 jobs:
   build-image:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
-    runs-on: [self-hosted, Linux, X64, factory-host]
+    runs-on: [self-hosted, Linux, X64, factory-deploy]
     permissions:
       contents: read
       packages: write
@@ -45,7 +45,7 @@ jobs:
   deploy:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     needs: [build-image]
-    runs-on: [self-hosted, Linux, X64, factory-host]
+    runs-on: [self-hosted, Linux, X64, factory-deploy]
     timeout-minutes: 20
     steps:
       - name: Deploy factory stack

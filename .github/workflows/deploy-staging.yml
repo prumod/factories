@@ -17,7 +17,7 @@ jobs:
     concurrency:
       group: build-staging-image-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true
-    runs-on: [self-hosted, Linux, X64, factory-host]
+    runs-on: [self-hosted, Linux, X64, factory-deploy]
     permissions:
       contents: read
       packages: write
@@ -54,7 +54,7 @@ jobs:
     concurrency:
       group: deploy-factory-staging
       cancel-in-progress: true
-    runs-on: [self-hosted, Linux, X64, factory-host]
+    runs-on: [self-hosted, Linux, X64, factory-deploy]
     timeout-minutes: 20
     steps:
       - name: Deploy factory staging stack
