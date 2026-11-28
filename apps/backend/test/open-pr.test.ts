@@ -76,6 +76,34 @@ describe("OPEN_PR", () => {
     expectNoGitHubToken(w);
   });
 
+  test("a PR on the branch that was closed without merging is left alone: the run opens a new PR and records that one", async () => {
+    const w = await verified();
+    const run = structuredClone(w.mem.runs.get("run-1")!);
+    w.gh.pulls.push({ number: 90, head: w.branch, base: CFG.baseBranch, title: "old", body: "old", state: "closed", labels: [], merged_at: null, html_url: "https://github.example.test/pull/90" });
+    const out = await doOpenPr(w.ctx, run, stepFor(w));
+    expect(out.pr_number).not.toBe(90);
+    expect(w.gh.pulls).toHaveLength(2);
+    expect(w.gh.pulls[0]).toMatchObject({ number: 90, state: "closed", title: "old", body: "old" });
+    expect(w.gh.pulls[1]).toMatchObject({ number: out.pr_number, state: "open", head: w.branch });
+    expect(w.mem.runs.get("run-1")!.pr).toMatchObject({ number: out.pr_number, url: w.gh.pulls[1]!.html_url });
+    expect(w.clock.slept).toEqual([1500]); // a new PR's link comment waits a second, as for any first opening
+
+    // A retry reuses the new PR: the closed one is never patched.
+    const again = await doOpenPr(w.ctx, run, stepFor(w, { id: "run-1-s4-t2", try: 2 }));
+    expect(again.pr_number).toBe(out.pr_number);
+    expect(w.gh.pulls).toHaveLength(2);
+    expect(w.gh.calls).not.toContain(`PATCH /repos/${CFG.targetRepo}/pulls/90`);
+  });
+
+  test("a merged PR on the branch is reused, not replaced", async () => {
+    const w = await verified();
+    const run = structuredClone(w.mem.runs.get("run-1")!);
+    w.gh.pulls.push({ number: 91, head: w.branch, base: CFG.baseBranch, title: "old", body: "old", state: "closed", labels: [], merged_at: "2026-11-26T00:00:00Z", html_url: "https://github.example.test/pull/91" });
+    const out = await doOpenPr(w.ctx, run, stepFor(w));
+    expect(out.pr_number).toBe(91);
+    expect(w.gh.pulls).toHaveLength(1);
+  });
+
   test("a verdict that no longer matches the branch head is invalidated: no PR", async () => {
     const w = await verified();
     const run = structuredClone(w.mem.runs.get("run-1")!);
