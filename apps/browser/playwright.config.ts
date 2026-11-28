@@ -37,6 +37,9 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   reporter: "list",
+  // CI runs on runners that share one host with each other and with the factory (docs/running.md, "CI runner
+  // host"); two e2e jobs at once have taken a page past the default 5 s. As in apps/backend/vitest.config.ts.
+  ...(process.env.CI && { expect: { timeout: 15_000 } }),
   use: { baseURL: BASE_URL, trace: "retain-on-failure" },
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: SEEDING },
