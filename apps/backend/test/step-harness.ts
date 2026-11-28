@@ -19,7 +19,7 @@ import type { Clock, StepCtx } from "../src/ctx.js";
 import { createPushBroker } from "../src/push-broker.js";
 import { PgDb } from "../src/db.js";
 import type { Run, Step } from "../src/db.js";
-import { issueBranch } from "../src/gitops.js";
+import { runBranch } from "../src/gitops.js";
 import { Redactor } from "../src/redact.js";
 import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, MemDb, tmp, walkFiles, writeIn } from "./fakes.js";
 import type { AgentCall } from "./fakes.js";
@@ -147,7 +147,7 @@ export async function world(state = "triage", runOver: Partial<Run> = {}): Promi
     gitRemote,
     clock,
   };
-  return { ctx, mem, gh, sb, clock, remote, base, run, branch: issueBranch(7, "Add subtraction"), agentCalls, results };
+  return { ctx, mem, gh, sb, clock, remote, base, run, branch: runBranch(7, "Add subtraction", "run-1"), agentCalls, results };
 }
 
 /** The role the engine records for a step in `state` (OPEN_PR and states with no stage run no agent). */

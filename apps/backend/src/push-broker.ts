@@ -14,7 +14,7 @@ import type { Config } from "./config.js";
 import type { Db, RevertPending, Run, RunFields, RunState } from "./db.js";
 import type { EventRow, NewEvent } from "./events.js";
 import type { TokenSource } from "./github-app.js";
-import { GitError, issueBranch, PolicyError, Workspace } from "./gitops.js";
+import { GitError, PolicyError, runBranch, Workspace } from "./gitops.js";
 
 export interface PushValue {
   branch: string;
@@ -139,8 +139,9 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
 
   return {
     workspace(run) {
+      // A run that continues an earlier run's Workspace has its branch from the start; any other run's is named for it.
       const t = run.ticket;
-      return workspaceOn(run, issueBranch(t.number, t.title));
+      return workspaceOn(run, run.branch ?? runBranch(t.number, t.title, run.id));
     },
 
     fenced(runId, fence, work) {

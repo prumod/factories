@@ -16,7 +16,7 @@ substitute self-review for independent review.
 
 ## Output
 - A pull request against the repository's default branch from a branch named
-  `factory/issue-<number>-<short-slug>`, containing the change, tests for the
+  `factory/issue-<number>-<short-slug>-<run id>`, containing the change, tests for the
   changed behavior, and a description of what changed and how it was
   verified. The description links the issue with `Closes #<number>`.
 - A completion report to the foreman with the pull request reference and the

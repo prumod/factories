@@ -17,7 +17,7 @@ import type { EngineCtx, SandboxInfo, StepCtx, StepExecutor } from "../src/ctx.j
 import { PgDb, SCHEMA } from "../src/db.js";
 import type { RevertPending, Run, Step } from "../src/db.js";
 import { Engine, RunActionError, routeRunActions, TERMINAL } from "../src/engine.js";
-import { issueBranch } from "../src/gitops.js";
+import { runBranch } from "../src/gitops.js";
 import { eventId } from "../src/event-id.js";
 import { createPushBroker } from "../src/push-broker.js";
 import { execute, StepFailure, STAGE_HANDLERS, ticket as ticketForAgent } from "../src/steps.js";
@@ -2009,6 +2009,51 @@ describe("Cancel and Restart lifecycle controls", () => {
     expect(w.commentCalls).toEqual([]);
   });
 
+  // A new run starts in a Workspace of its own unless the person (`workspace`) or the factory (runs.new.workspace) says to
+  // continue the restarted run's branch.
+  dbTest.each([
+    ["new-worktree", { configured: undefined, asked: undefined, continues: false }],
+    ["current-checkout asked for this restart", { configured: undefined, asked: "current-checkout", continues: true }],
+    ["current-checkout configured", { configured: "current-checkout", asked: undefined, continues: true }],
+    ["current-checkout configured, new-worktree asked for this restart", { configured: "current-checkout", asked: "new-worktree", continues: false }],
+  ] as const)("restartRun on a run with a branch: %s", async (_label, { configured, asked, continues }) => {
+    for (const terminal of [true, false]) {
+      const { db } = await freshDb();
+      const w = new DbTestWorld();
+      const ctx = w.ctx(db);
+      if (configured) ctx.cfg.raw.runs = { new: { workspace: configured } };
+      const eng = new Engine(ctx);
+      const t = w.open(makeTicket());
+      const created = (await db.createRun("run-with-branch", F, t, "v", "issue-assigned"))!;
+      await db.transition(created.id, terminal ? "CANCELLED" : "implement", "seeded");
+      await db.updateRun(created.id, { branch: "factory/issue-1-old-20261127-aaaaaa" });
+      const old = (await db.getRun(created.id))!;
+
+      const { run: fresh } = await eng.restartRun(old.id, old.state_seq, asked);
+
+      expect(fresh.id).not.toBe(old.id);
+      expect(fresh.branch, terminal ? "terminal run" : "active run").toBe(continues ? "factory/issue-1-old-20261127-aaaaaa" : null);
+    }
+  });
+
+  dbTest("a retry after an earlier run continues that run's branch only when runs.new.workspace is current-checkout", async () => {
+    for (const configured of ["current-checkout", undefined] as const) {
+      const { db } = await freshDb();
+      const w = new DbTestWorld();
+      const ctx = w.ctx(db);
+      if (configured) ctx.cfg.raw.runs = { new: { workspace: configured } };
+      const eng = new Engine(ctx);
+      const t = w.open(makeTicket());
+      const first = (await db.createRun("run-first", F, t, "v", "issue-assigned"))!;
+      await db.transition(first.id, "ESCALATED", "seeded");
+      await db.updateRun(first.id, { branch: "factory/issue-1-first-20261127-aaaaaa" });
+
+      const retried = await eng.retryRun(first.id);
+
+      expect(retried.run.branch, `configured ${configured}`).toBe(configured ? "factory/issue-1-first-20261127-aaaaaa" : null);
+    }
+  });
+
   dbTest("restartRun rejects missing runs and stale state_seq conflicts", async () => {
     // result verification
     const { db } = await freshDb();
@@ -2356,7 +2401,7 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
   async function runWithTwoCommits(db: PgDb, id: string, opts: { branch?: string; pr?: Dict } = {}) {
     const { remote, seed, base } = makeRemote();
     const ticket = makeTicket();
-    const branch = opts.branch ?? issueBranch(ticket.number, ticket.title);
+    const branch = opts.branch ?? runBranch(ticket.number, ticket.title, id);
     const created = (await db.createRun(id, F, ticket, "v", "issue-assigned"))!;
     await db.transition(created.id, "triage", "picked");
     await db.transition(created.id, "plan", "triage accepted");
