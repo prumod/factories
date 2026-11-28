@@ -5,7 +5,6 @@
  * model runs.
  */
 import type { Server } from "node:http";
-import { createServer } from "node:net";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -19,7 +18,7 @@ import { Observable } from "rxjs";
 import { load } from "../src/config.js";
 import { snapshotDefinition } from "../src/dashboard-definition.js";
 import type { ChatHistoryStore } from "../src/chat-store.js";
-import { serveDashboard } from "../src/dashboard.js";
+import { createDashboardApp } from "../src/dashboard.js";
 import type { DashboardSettings } from "../src/dashboard.js";
 import type { Run } from "../src/db.js";
 import { RunActionError } from "../src/engine.js";
@@ -27,7 +26,7 @@ import type { RunActions } from "../src/engine.js";
 import { Redactor } from "../src/redact.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
 import { MemDb } from "./fakes.js";
-import { REDACTION, tmpPath } from "./helpers.js";
+import { listenFirst, REDACTION, tmpPath } from "./helpers.js";
 import type { HttpFake } from "./httpfake.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
@@ -70,14 +69,6 @@ function run(fields: Partial<Run> = {}): Run {
     updated_at: at,
     ...fields,
   };
-}
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((r) => { probe.listen(0, "127.0.0.1", r); });
-  const port = (probe.address() as { port: number }).port;
-  await new Promise((r) => { probe.close(r); });
-  return port;
 }
 
 /**
@@ -132,8 +123,8 @@ async function startDashboard({
   history = memoryHistory(),
   threadsById = new Map<string, Run>(),
 }: { allowedLogin?: string; history?: ChatHistoryStore; threadsById?: Map<string, Run> } = {}): Promise<Dashboard> {
-  const port = await freePort();
-  const base = `http://127.0.0.1:${port}`;
+  // The public URL must be known before the app is built: listen first, then build it.
+  const { server, base, handle } = await listenFirst();
   const staticDir = tmpPath();
   writeFileSync(join(staticDir, "_shell.html"), "<!doctype html><title>shell</title>");
   const settings: DashboardSettings = {
@@ -201,7 +192,7 @@ async function startDashboard({
     recordAccessRequest: (user: { login: string; name: string; avatar_url: string }) => access.recordAccessRequest(user),
     decideAccessRequest: (login: string, decision: "approved" | "denied") => access.decideAccessRequest(login, decision),
   };
-  const server = await serveDashboard(settings, { db, actions, chat: { history, agent: new EchoAgent() } }, port, "127.0.0.1");
+  handle(createDashboardApp(settings, { db, actions, chat: { history, agent: new EchoAgent() } }));
   const dashboard = { base, server };
   started.push(dashboard);
   return dashboard;

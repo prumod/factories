@@ -28,6 +28,15 @@ function freePort(): Promise<number> {
   });
 }
 
+/** How many ports `Deployment.start` tries before it gives up. */
+const PORT_ATTEMPTS = 5;
+
+interface StartOptions {
+  installationFile?: boolean;
+  accountLookup?: "ok" | "fail";
+  factories?: boolean;
+}
+
 /** One deployment across restarts: its own database and data directory. */
 export class Deployment {
   readonly dataDir = mkdtempSync(join(tmpdir(), "factory-e2e-deployment-"));
@@ -41,9 +50,20 @@ export class Deployment {
     this.seed = new Seed({ databaseUrl: this.databaseUrl, factory: FACTORY_NAME });
   }
 
-  /** Start the factory's real `serve` command; resolves when the dashboard answers. */
-  async start({ installationFile = true, accountLookup = "ok", factories = true }: { installationFile?: boolean; accountLookup?: "ok" | "fail"; factories?: boolean } = {}): Promise<void> {
-    const port = await freePort();
+  /**
+   * Start the factory's real `serve` command; resolves when the dashboard answers. The server must know its
+   * public URL before it listens, so it gets a port probed free, and another process can take that port before
+   * the server binds it (#238). That server exits on EADDRINUSE; a new port is tried then.
+   */
+  async start(options: StartOptions = {}): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+      const started = await this.startOnce(await freePort(), options);
+      if (started === "ready") return;
+      if (attempt === PORT_ATTEMPTS) throw new Error(`the factory lost its port to another process ${PORT_ATTEMPTS} times`);
+    }
+  }
+
+  private async startOnce(port: number, { installationFile = true, accountLookup = "ok", factories = true }: StartOptions): Promise<"ready" | "port taken"> {
     this.url = `http://127.0.0.1:${port}`;
     const { E2E_INSTALLATION_ID: _file, ...env } = SERVER_ENV;
     let output = "";
@@ -64,15 +84,25 @@ export class Deployment {
     this.server = server;
     server.stdout.on("data", (chunk) => (output += chunk));
     server.stderr.on("data", (chunk) => (output += chunk));
+    let portTaken = false;
     await expect
       .poll(
         async () => {
-          if (server.exitCode !== null) throw new Error(`the factory exited with ${server.exitCode}:\n${output}`);
+          if (server.exitCode !== null) {
+            if (output.includes("EADDRINUSE")) {
+              portTaken = true;
+              return 200;
+            }
+            throw new Error(`the factory exited with ${server.exitCode}:\n${output}`);
+          }
           return fetch(`${this.url}/signed-out`).then((r) => r.status, () => 0);
         },
         { timeout: 30_000 },
       )
       .toBe(200);
+    if (!portTaken) return "ready";
+    this.server = null;
+    return "port taken";
   }
 
   /** Whether the factory's process is still the one that started: a restart would have ended it. */

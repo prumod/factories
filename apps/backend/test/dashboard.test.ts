@@ -5,14 +5,13 @@
  */
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
-import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { load, SCHEDULER_DEFAULTS } from "../src/config.js";
 import type { SchedulerSettings } from "../src/config.js";
 import { snapshotDefinition } from "../src/dashboard-definition.js";
-import { dashboardFromDeployment, safeNext, serveDashboard, SESSION_TTL_S } from "../src/dashboard.js";
+import { createDashboardApp, dashboardFromDeployment, safeNext, SESSION_TTL_S } from "../src/dashboard.js";
 import type { DashboardSettings } from "../src/dashboard.js";
 import type { Run, RunState, StakeAttachment, StakeGradeEntry, StakeScheduleRow, Step } from "../src/db.js";
 import { RunActionError } from "../src/engine.js";
@@ -21,7 +20,7 @@ import { stakeContentHash } from "../src/stakes.js";
 import type { Stake } from "../src/stakes.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
 import { MemDb } from "./fakes.js";
-import { tmpPath, REDACTION } from "./helpers.js";
+import { listenFirst, tmpPath, REDACTION } from "./helpers.js";
 import type { HttpFake } from "./httpfake.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
@@ -56,12 +55,9 @@ beforeEach(async () => {
     { login: "bob", name: "Bob" },
     { login: "mallory", name: "Mallory" },
   ]);
-  // The public URL must be known before the port is: listen once to learn a free port, then serve on it.
-  const probe = createServer();
-  await new Promise<void>((r) => { probe.listen(0, "127.0.0.1", r); });
-  const port = (probe.address() as { port: number }).port;
-  await new Promise((r) => { probe.close(r); });
-  base = `http://127.0.0.1:${port}`;
+  // The public URL must be known before the app is built: listen first, then build it.
+  const listening = await listenFirst();
+  ({ server, base } = listening);
   const staticDir = tmpPath();
   writeFileSync(join(staticDir, "_shell.html"), "<!doctype html><title>shell</title>");
   stored = {
@@ -137,7 +133,7 @@ beforeEach(async () => {
     if (stepRefusal) throw stepRefusal;
     return { run: stored.run! };
   };
-  server = await serveDashboard(settings, { db, actions: { answerRun: refuse, approveRun: async () => ({ run: stored.run! }), declineRun: refuse, requestChangesRun: refuse, routeRun: refuse, replyRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: refuse, rewindRun: stepAction("rewind"), rerunRun: stepAction("rerun") } }, port, "127.0.0.1");
+  listening.handle(createDashboardApp(settings, { db, actions: { answerRun: refuse, approveRun: async () => ({ run: stored.run! }), declineRun: refuse, requestChangesRun: refuse, routeRun: refuse, replyRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: refuse, rewindRun: stepAction("rewind"), rerunRun: stepAction("rerun") } }));
   stderr = [];
   const write = process.stderr.write.bind(process.stderr);
   vi.spyOn(process.stderr, "write").mockImplementation((chunk: any, ...rest: Array<any>) => {

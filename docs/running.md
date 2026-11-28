@@ -544,11 +544,13 @@ CI (`validate`) and the deploys run on self-hosted GitHub Actions runners on the
 | Runner | Directory | `.env` | State |
 | --- | --- | --- | --- |
 | `dell-precision-5810-factory` | `actions-runner` | `TMPDIR=/mnt/nvme/ci-tmp` | enabled |
-| `dell-precision-5810-factory-2` | `actions-runner-2` | `TMPDIR=/mnt/nvme/ci-tmp-2`, `E2E_PORT=4273` | registered, stopped and disabled |
+| `dell-precision-5810-factory-2` | `actions-runner-2` | `TMPDIR=/mnt/nvme/ci-tmp-2`, `E2E_PORT=4273` | enabled |
 
 - A runner's `.env` reaches the job processes (the Worker), not the Listener. Restart the service after you edit it.
 - `TMPDIR` points at the NVMe disk. `/tmp` is a 16 GB tmpfs, and test runs filled it (`ENOSPC`).
-- Two runners at once overload the shared host: tests hit their 5 s timeouts and ports collide (`EADDRINUSE`; see #238). Runner 2 is off until that is fixed. Its `E2E_PORT` keeps its e2e servers off runner 1's ports (`apps/browser/e2e/world.ts`). To turn it on, run `sudo systemctl enable --now` with the name of its `actions.runner.*` service.
+- The runners share the host's CPUs with each other and with the factory, so a test can run 10 times slower than alone. Under `CI`, vitest gives each test 30 s, not 5 s (`apps/backend/vitest.config.ts`).
+- Runner 2's `E2E_PORT` keeps its e2e servers off runner 1's ports (`apps/browser/e2e/world.ts`). A test server that needs its URL before it listens binds port 0 first (`listenFirst` in `apps/backend/test/helpers.ts`), or retries on a new port when it loses one (`apps/browser/e2e/deployment.ts`); see #238.
+- To stop a runner: `sudo systemctl disable --now` with the name of its `actions.runner.*` service.
 - `validate` cancels the older run of the same pull request when you push again. A pull request that is a draft does not build a staging image.
 
 ## Security

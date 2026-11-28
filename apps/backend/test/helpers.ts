@@ -1,8 +1,12 @@
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect } from "vitest";
 
+import type { Hono } from "hono";
+
+import { listen } from "../src/api.js";
 import { main } from "../src/validate.js";
 import { DEF } from "./definition-paths.js";
 import { trackTmpDir } from "./tmp-dirs.js";
@@ -21,6 +25,29 @@ export const SHIPPED_DEF = join(DEFINITIONS, "factory-test");
 export const REDACTION = join(DEF, "policies", "redaction.yaml");
 export const DEFINITION = ["factory.yaml", "workers", "stages", "automations", "runners", "skills", "policies"];
 export const AUTOMATION = "automations/issue-assigned/automation.md";
+
+/**
+ * A server already listening on a free port of 127.0.0.1, which answers through the app `handle` sets.
+ * The dashboard must know its public URL before it is built, so the port is bound first and the app comes
+ * after. Probing a free port, closing it and binding it later lets another process take it in between (#238).
+ */
+export async function listenFirst(): Promise<{ server: Server; base: string; handle(app: Pick<Hono, "fetch">): void }> {
+  let app: Pick<Hono, "fetch"> | null = null;
+  const server = await listen(
+    {
+      fetch: (request, env, ctx) => {
+        if (!app) throw new Error("listenFirst: no app yet");
+        return app.fetch(request, env, ctx);
+      },
+    },
+    0,
+    "127.0.0.1",
+  );
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("listenFirst: the server has no TCP address");
+  const base = `http://127.0.0.1:${address.port}`;
+  return { server, base, handle: (next) => { app = next; } };
+}
 
 /** A fresh empty directory (the equivalent of pytest's tmp_path). */
 export function tmpPath(): string {

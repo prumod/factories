@@ -67,8 +67,8 @@ export function serve(db: Pick<Db, "one">, ready: Ready, port = 8080, host = "0.
   return listen(createApp(db, ready), port, host);
 }
 
-/** Serve a Hono app on host:port; resolves once it listens. */
-export function listen<E extends Env>(app: Hono<E>, port: number, host: string): Promise<Server> {
+/** Serve a Hono app (or anything with its `fetch`) on host:port; resolves once it listens. */
+export function listen<E extends Env>(app: Pick<Hono<E>, "fetch">, port: number, host: string): Promise<Server> {
   return new Promise((resolve, reject) => {
     const server = honoServe({ fetch: app.fetch, port, hostname: host }, () => {
       server.off("error", reject);
