@@ -671,10 +671,13 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   const { pr, existing } = await ctx.pushBroker.fenced(run.id, fenceOf(step), async () => {
     const evidenceBranch = await ws.pushEvidence(evidence);
     const body = prBody(ctx, run, evidenceBranch, [...evidence.keys()].sort(codepointCompare), lapses);
-    const existing: Array<Dict> = await ctx.gh.json("GET", `/repos/${repo}/pulls`, { params: { head: `${owner}:${ws.branch}`, state: "all" } });
+    const onBranch: Array<Dict> = await ctx.gh.json("GET", `/repos/${repo}/pulls`, { params: { head: `${owner}:${ws.branch}`, state: "all" } });
+    // A PR closed without merging is over: its head may have been force-pushed, which GitHub will not reopen, so the
+    // change gets a new PR. An open PR (a retry or a restart) or a merged one (the change already landed) is reused.
+    const existing = onBranch.find((p) => p.state === "open") ?? onBranch.find((p) => p.merged_at);
     let pr: Dict;
-    if (existing && existing.length > 0) {
-      pr = await ctx.gh.json("PATCH", `/repos/${repo}/pulls/${existing[0]!.number}`, { json: { body, title } });
+    if (existing) {
+      pr = await ctx.gh.json("PATCH", `/repos/${repo}/pulls/${existing.number}`, { json: { body, title } });
     } else {
       pr = await ctx.gh.json("POST", `/repos/${repo}/pulls`, { json: { title, head: ws.branch, base: ctx.cfg.baseBranch, body } });
     }
@@ -685,7 +688,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   const filterLabels = ctx.cfg.routingLabels(run.automation!);
   const routing = ((run.ticket.labels ?? []) as Array<string>).filter((x) => filterLabels.includes(x));
   if (routing.length > 0) await ctx.gh.json("POST", `/repos/${repo}/issues/${pr.number}/labels`, { json: { labels: routing } });
-  if (!(existing && existing.length > 0)) {
+  if (!existing) {
     // GitHub timestamps have one-second resolution; post the link comment in a later second
     // than the PR so the issue's history orders them correctly.
     await clock(ctx).sleep(1500);
