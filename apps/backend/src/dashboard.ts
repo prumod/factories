@@ -414,21 +414,21 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   app.get("/auth/github-app/setup", async (c) => {
     if (!connector) return c.text("not found", 404);
     const installation = Number(c.req.query("installation_id"));
-    const draft = await connector.draft(c.req.query("state") ?? "");
-    if (!draft) return c.redirect(connectResult("expired"), 302);
+    const state = c.req.query("state") ?? "";
+    if (!(await connector.isOpen(state))) return c.redirect(connectResult("expired"), 302);
     if (!Number.isSafeInteger(installation) || installation <= 0) {
-      await connector.discard(draft);
+      await connector.takeDraft(state);
       return c.redirect(connectResult("refused"), 302);
     }
-    return beginSignIn(c, connectResult("done"), { kind: "install", draft: draft.id, installation });
+    return beginSignIn(c, connectResult("done"), { kind: "install", draft: state, installation });
   });
 
   // Sync accounts where the App is already installed on GitHub (when GitHub's install page redirects to existing settings).
   app.get("/auth/github-app/sync", async (c) => {
     if (!connector) return c.text("not found", 404);
-    const draft = await connector.draft(c.req.query("state") ?? "");
-    if (!draft) return c.redirect(connectResult("expired"), 302);
-    return beginSignIn(c, connectResult("done"), { kind: "sync", draft: draft.id });
+    const state = c.req.query("state") ?? "";
+    if (!(await connector.isOpen(state))) return c.redirect(connectResult("expired"), 302);
+    return beginSignIn(c, connectResult("done"), { kind: "sync", draft: state });
   });
 
   app.get("/auth/callback", async (c) => {
@@ -498,39 +498,32 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
 
   /** Store the connection(s) that GitHub lists for the signed-in owner who started the draft; the draft is single-use. */
   async function finishConnect(connector: Connector, connect: PendingConnect, login: string, userToken: string): Promise<ConnectResult> {
-    const draft = await connector.draft(connect.draft);
+    const draft = await connector.takeDraft(connect.draft);
     if (!draft) return "expired";
-    if (!sameLogin(draft.owner_login, login)) {
-      await connector.discard(draft);
-      return "refused";
-    }
+    if (!sameLogin(draft.owner_login, login)) return "refused";
     let accessible: Array<number>;
     try {
       accessible = await userInstallations(settings, userToken);
     } catch (error) {
       log.warning(`connect: GitHub could not list ${login}'s installations: ${error instanceof Error ? error.message : "error"}`);
-      await connector.discard(draft);
       return "error";
     }
     if (connect.kind === "install") {
       if (!accessible.includes(connect.installation)) {
         log.warning(`connect refused: ${login} cannot access installation ${connect.installation}`);
-        await connector.discard(draft);
         return "refused";
       }
-      await connector.complete(draft, connect.installation);
+      await connector.complete(connect.installation);
       log.info(`connect: ${login} connected installation ${connect.installation}`);
       return "done";
     }
     if (accessible.length === 0) {
-      await connector.discard(draft);
       return "none";
     }
     try {
-      await connector.completeAll(draft, accessible);
+      await connector.completeAll(accessible);
     } catch (error) {
       log.warning(`connect: could not store ${login}'s installations: ${error instanceof Error ? error.message : "error"}`);
-      await connector.discard(draft);
       return "error";
     }
     log.info(`connect: ${login} synced installations [${accessible.join(", ")}]`);
