@@ -4,6 +4,7 @@
  * the owning Engine, and tears down any active sandbox or posts an idempotent record when required.
  */
 import { createHash } from "node:crypto";
+import type { RunWorkspace } from "@factory/api";
 import { ACTION_STATES, isPermanentTerminalState, isResumableState, isWaitState, RESUMABLE_STATES } from "@factory/api/chat";
 import type { RunAction } from "@factory/api/chat";
 
@@ -58,7 +59,8 @@ export interface RunActions {
   stopRun(runId: string, stateSeq?: number): Promise<RunActionOutcome>;
   continueRun(runId: string, stateSeq?: number): Promise<RunActionOutcome>;
   cancelRun(runId: string, stateSeq?: number): Promise<RunActionOutcome>;
-  restartRun(runId: string, stateSeq?: number): Promise<RunActionOutcome>;
+  /** `workspace` says where the new run starts; without it the factory's `runs.new.workspace` does. */
+  restartRun(runId: string, stateSeq?: number, workspace?: RunWorkspace): Promise<RunActionOutcome>;
   rewindRun(runId: string, step: string, stateSeq?: number, revert?: boolean): Promise<RunActionOutcome>;
   rerunRun(runId: string, step: string, stateSeq?: number, revert?: boolean): Promise<RunActionOutcome>;
 }
@@ -68,7 +70,7 @@ export interface EngineActionHost<C extends Ctx = Ctx> {
   readonly ctx: EngineCtx<C>;
   move(run: Run, state: string, reason: string, attempt?: number | null, fields?: RunFields): Promise<void>;
   announce(run: Run, state: string, reason: string | null): Promise<void>;
-  startRun(t: Ticket, automation: string, afterRunId?: string): Promise<Run | null>;
+  startRun(t: Ticket, automation: string, afterRunId?: string, workspace?: RunWorkspace): Promise<Run | null>;
   assertTicket(t: Ticket): void;
   newRunId(): string;
   killCurrentSandbox(run: Run): Promise<void>;
@@ -148,7 +150,7 @@ export function routeRunActions<C extends Ctx>(engines: ReadonlyArray<Engine<C>>
     stopRun: async (runId, stateSeq) => (await engineOf(runId)).stopRun(runId, stateSeq),
     continueRun: async (runId, stateSeq) => (await engineOf(runId)).continueRun(runId, stateSeq),
     cancelRun: async (runId, stateSeq) => (await engineOf(runId)).cancelRun(runId, stateSeq),
-    restartRun: async (runId, stateSeq) => (await engineOf(runId)).restartRun(runId, stateSeq),
+    restartRun: async (runId, stateSeq, workspace) => (await engineOf(runId)).restartRun(runId, stateSeq, workspace),
     rewindRun: async (runId, step, stateSeq, revert) => (await engineOf(runId)).rewindRun(runId, step, stateSeq, revert),
     rerunRun: async (runId, step, stateSeq, revert) => (await engineOf(runId)).rerunRun(runId, step, stateSeq, revert),
   };
@@ -457,7 +459,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       return { run: cancelled };
     },
 
-    async restartRun(runId, stateSeq) {
+    async restartRun(runId, stateSeq, workspace) {
       const run = await loadRun(runId);
       assertStateSeq(run, "restart", stateSeq);
       const ticket = run.ticket as Ticket;
@@ -465,7 +467,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       host.assertTicket(ticket);
       let fresh: Run | null;
       if (isPermanentTerminalState(run.state)) {
-        fresh = await host.startRun(ticket, automation, run.id);
+        fresh = await host.startRun(ticket, automation, run.id, workspace);
         if (!fresh) throw new RunActionError("wrong_state", `cannot restart run ${runId}: a newer run for ${ticket.ref} exists`);
       } else {
         const replaceFields = { resume_state: null, wait_snapshot_id: null };
@@ -475,6 +477,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
           ticket,
           version: ctx.cfg.version,
           automation,
+          branch: (workspace ?? ctx.cfg.newRunWorkspace) === "current-checkout" ? run.branch : null,
         });
         if (!fresh) throw new RunActionError("wrong_state", `cannot restart run ${runId}: it changed state while the action ran`);
         // The old run is CANCELLED and its wait snapshot went with it: the snapshot is deleted once, after the commit.

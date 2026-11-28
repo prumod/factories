@@ -20,7 +20,7 @@ import type { Clock, EngineCtx, StepCtx } from "../src/ctx.js";
 import type { PgDb} from "../src/db.js";
 import type { Run } from "../src/db.js";
 import { Engine, RunActionError } from "../src/engine.js";
-import { issueBranch } from "../src/gitops.js";
+import { runBranch } from "../src/gitops.js";
 import { createPushBroker } from "../src/push-broker.js";
 import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
@@ -247,7 +247,7 @@ describe("a run walks the blueprint", () => {
     // The factory opens the PR and leaves the merge to a person.
     expect(o.gh.calls.filter((c) => /merge/.test(c))).toEqual([]);
     expect(o.gh.pulls[0]!.merged_at).toBeNull();
-    expect(remoteSha(o.remote, `refs/heads/${issueBranch(ISSUE, TITLE)}`)).toBe(run.head_sha);
+    expect(remoteSha(o.remote, `refs/heads/${runBranch(ISSUE, TITLE, run.id)}`)).toBe(run.head_sha);
   });
 
   dbTest("a secret in the intake ticket is stored redacted: its title, body and comments keep their text, with the secret replaced", async () => {
@@ -951,7 +951,7 @@ describe("no route a Worker chooses gets past the hard guardrails", () => {
     expect(run.state).toBe("verify");
     // An external commit lands on the run branch after the push: only verification can still catch it.
     const clone = tmp("factory-external-");
-    sh(clone, `git clone --quiet ${o.remote} work && cd work && git checkout --quiet ${run.head_sha} && printf 'on: [push, pull_request]\\n' > .github/workflows/ci.yml && git add -A && git commit --quiet -m external && git push --quiet origin HEAD:refs/heads/${issueBranch(ISSUE, TITLE)}`, AUTHOR);
+    sh(clone, `git clone --quiet ${o.remote} work && cd work && git checkout --quiet ${run.head_sha} && printf 'on: [push, pull_request]\\n' > .github/workflows/ci.yml && git add -A && git commit --quiet -m external && git push --quiet origin HEAD:refs/heads/${runBranch(ISSUE, TITLE, run.id)}`, AUTHOR);
     const external = sh(join(clone, "work"), "git rev-parse HEAD");
     await db.updateRun(run.id, { head_sha: external });
     const end = await runToEnd(eng, db, o);

@@ -14,7 +14,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { RunThreadPrompt } from "@factory/api";
+import type { RunThreadPrompt, RunWorkspace } from "@factory/api";
 import {
   ATTENTION_STATES,
   CORE_PHASES,
@@ -197,7 +197,7 @@ export class Engine<C extends Ctx = Ctx> {
       ctx,
       move: (run, state, reason, attempt, fields) => this.move(run, state, reason, attempt, fields),
       announce: (run, state, reason) => this.announce(run, state, reason),
-      startRun: (t, automation, afterRunId) => this.startRun(t, automation, afterRunId),
+      startRun: (t, automation, afterRunId, workspace) => this.startRun(t, automation, afterRunId, workspace),
       assertTicket: (t) => this.assertTicket(t),
       newRunId: () => this.newRunId(),
       killCurrentSandbox: (run) => this.killCurrentSandbox(run),
@@ -405,11 +405,14 @@ export class Engine<C extends Ctx = Ctx> {
   /**
    * A RECEIVED run of this factory for the ticket. `after` is the issue's latest run as the caller
    * saw it (or undefined to insert unconditionally); null when another run for the issue came first.
+   * `workspace` (default: the factory's `runs.new.workspace`) says where the run starts: on a branch of its own, or, with
+   * `current-checkout`, on the branch of the run `after` when that run has one.
    */
-  private async startRun(t: Ticket, automation: string, after?: string | null): Promise<Run | null> {
+  private async startRun(t: Ticket, automation: string, after?: string | null, workspace: RunWorkspace = this.ctx.cfg.newRunWorkspace): Promise<Run | null> {
     this.assertTicket(t);
     const runId = this.newRunId();
-    const run = await this.db.createRun(runId, this.ctx.cfg.name, this.storedTicket(t), this.ctx.cfg.version, automation, after);
+    const branch = workspace === "current-checkout" && after ? ((await this.db.getRun(after))?.branch ?? null) : null;
+    const run = await this.db.createRun(runId, this.ctx.cfg.name, this.storedTicket(t), this.ctx.cfg.version, automation, after, branch);
     if (run) log.info(`new run ${runId} for ${t.ref}`);
     return run;
   }
@@ -575,8 +578,8 @@ export class Engine<C extends Ctx = Ctx> {
     return this.actions.cancelRun(runId, stateSeq);
   }
 
-  restartRun(runId: string, stateSeq?: number): Promise<RunActionOutcome> {
-    return this.actions.restartRun(runId, stateSeq);
+  restartRun(runId: string, stateSeq?: number, workspace?: RunWorkspace): Promise<RunActionOutcome> {
+    return this.actions.restartRun(runId, stateSeq, workspace);
   }
 
   rewindRun(runId: string, step: string, stateSeq?: number, revert = false): Promise<RunActionOutcome> {

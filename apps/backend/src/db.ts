@@ -400,6 +400,8 @@ export interface NewRun {
   ticket: Dict;
   version: string;
   automation: string;
+  /** The branch of an earlier run that this run continues (its Workspace); absent or null: the run names a branch of its own when it first pushes. */
+  branch?: string | null;
 }
 export type StepFields = Partial<Omit<Step, "id" | "run_id">>;
 
@@ -487,7 +489,7 @@ export interface Db {
    * Insert a RECEIVED run of `factory` for a ticket. With `after` (the id of the issue's latest run, or null for
    * none) the run is created only if that is still the issue's latest run; null when another run came first.
    */
-  createRun(runId: string, factory: string, ticket: Dict, version: string, automation: string, after?: string | null): Promise<Run | null>;
+  createRun(runId: string, factory: string, ticket: Dict, version: string, automation: string, after?: string | null, branch?: string | null): Promise<Run | null>;
   /**
    * Cancel a run and insert its replacement in one transaction, so the run is never cancelled without it. With
    * `fromSeq` the cancel applies only if the run is still at that state_seq; null, with nothing written, when it is not.
@@ -754,8 +756,8 @@ export class PgDb implements Db {
 
   // ---- runs ----
 
-  async createRun(runId: string, factory: string, ticket: Dict, version: string, automation: string, after?: string | null): Promise<Run | null> {
-    const created = await this.inTx((c) => this.insertRunOn(c, { runId, factory, ticket, version, automation }, after));
+  async createRun(runId: string, factory: string, ticket: Dict, version: string, automation: string, after?: string | null, branch?: string | null): Promise<Run | null> {
+    const created = await this.inTx((c) => this.insertRunOn(c, { runId, factory, ticket, version, automation, branch }, after));
     return created ? this.getRun(runId) : null;
   }
 
@@ -786,9 +788,9 @@ export class PgDb implements Db {
       if ((latest[0]?.id ?? null) !== after) return false;
     }
     await c.query(
-      `INSERT INTO runs (id, factory, issue_ref, ticket, state, state_seq, state_entered_at, arrival_at, factory_version, automation)
-       VALUES ($1, $2, $3, $4, 'RECEIVED', 1, $5, $6, $7, $8)`,
-      [run.runId, run.factory, run.ticket.ref, j(run.ticket), t, run.ticket.created_at, run.version, run.automation],
+      `INSERT INTO runs (id, factory, issue_ref, ticket, state, state_seq, state_entered_at, arrival_at, factory_version, automation, branch)
+       VALUES ($1, $2, $3, $4, 'RECEIVED', 1, $5, $6, $7, $8, $9)`,
+      [run.runId, run.factory, run.ticket.ref, j(run.ticket), t, run.ticket.created_at, run.version, run.automation, run.branch ?? null],
     );
     await c.query("INSERT INTO run_states (run_id, state, at, reason) VALUES ($1, 'RECEIVED', $2, 'labelled issue')", [run.runId, t]);
     return true;

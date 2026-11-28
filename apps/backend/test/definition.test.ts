@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { assignmentFor } from "../src/blueprint.js";
 import * as config from "../src/config.js";
-import { issueBranch } from "../src/gitops.js";
+import { runBranch } from "../src/gitops.js";
 import { registerCoreTemplates } from "../src/core-templates.js";
 import { EVENTS } from "../src/templates.js";
 import { runWith } from "./fixtures.js";
@@ -110,10 +110,12 @@ describe("definition", () => {
     expect(staging).toEqual({ ...prod, labels: prod.labels.map((l: string) => `${l}@staging`) });
   });
 
-  test("test_issue_branch_name", () => {
-    expect(issueBranch(12, "Add a palindrome helper!")).toBe("factory/issue-12-add-a-palindrome-helper");
-    expect(issueBranch(3, "???")).toBe("factory/issue-3-change");
-    expect(issueBranch(4, "x".repeat(200)).length).toBeLessThanOrEqual("factory/issue-4-".length + 40);
+  test("test_run_branch_name", () => {
+    expect(runBranch(12, "Add a palindrome helper!", "run-20261128-abc123")).toBe("factory/issue-12-add-a-palindrome-helper-20261128-abc123");
+    expect(runBranch(3, "???", "run-20261128-abc123")).toBe("factory/issue-3-change-20261128-abc123");
+    expect(runBranch(4, "x".repeat(200), "run-20261128-abc123").length).toBeLessThanOrEqual("factory/issue-4-".length + 40 + "-20261128-abc123".length);
+    // Two runs for one issue never share a branch.
+    expect(runBranch(5, "Same", "run-20261128-aaaaaa")).not.toBe(runBranch(5, "Same", "run-20261128-bbbbbb"));
   });
 
   test("test_each_automation_with_an_issue_trigger_is_its_own_route", () => {

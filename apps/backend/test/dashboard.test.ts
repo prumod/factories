@@ -36,6 +36,8 @@ let dataDir: string;
 /** Calls the rewind and rerun stubs received, and the refusal they throw (null: they succeed). */
 let stepCalls: Array<Array<unknown>> = [];
 let stepRefusal: RunActionError | null = null;
+/** Calls the restart stub received: run id, state_seq gate, Workspace. */
+let restartCalls: Array<Array<unknown>> = [];
 /** What the dashboard's database holds: one run, its steps/attachments, and stake schedules/history. */
 let stored: {
   run: Run | null;
@@ -128,12 +130,16 @@ beforeEach(async () => {
   };
   stepCalls = [];
   stepRefusal = null;
+  restartCalls = [];
   const stepAction = (kind: "rewind" | "rerun") => async (id: string, step: string, stateSeq?: number, revert?: boolean) => {
     stepCalls.push([kind, id, step, stateSeq, revert]);
     if (stepRefusal) throw stepRefusal;
     return { run: stored.run! };
   };
-  listening.handle(createDashboardApp(settings, { db, actions: { answerRun: refuse, approveRun: async () => ({ run: stored.run! }), declineRun: refuse, requestChangesRun: refuse, routeRun: refuse, replyRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: refuse, rewindRun: stepAction("rewind"), rerunRun: stepAction("rerun") } }));
+  listening.handle(createDashboardApp(settings, { db, actions: { answerRun: refuse, approveRun: async () => ({ run: stored.run! }), declineRun: refuse, requestChangesRun: refuse, routeRun: refuse, replyRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: async (id: string, stateSeq?: number, workspace?: string) => {
+      restartCalls.push([id, stateSeq, workspace]);
+      return { run: stored.run! };
+    }, rewindRun: stepAction("rewind"), rerunRun: stepAction("rerun") } }));
   stderr = [];
   const write = process.stderr.write.bind(process.stderr);
   vi.spyOn(process.stderr, "write").mockImplementation((chunk: any, ...rest: Array<any>) => {
@@ -1050,6 +1056,25 @@ describe("the rewind and rerun routes", () => {
       headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) },
       body: typeof body === "string" ? body : JSON.stringify(body),
     });
+
+  test("restart hands the state_seq gate and the Workspace to the engine, and refuses a Workspace it does not know with 400", async () => {
+    // communication verification: the Workspace reaches the engine intact, or as absent.
+    stored.run = implementRun();
+    const session = await ownerCookie();
+    const restart = (body: unknown) =>
+      fetch(`${base}/api/dashboard/runs/run-1/restart`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: session }, body: JSON.stringify(body) });
+    expect((await restart({ stateSeq: 3, workspace: "current-checkout" })).status).toBe(200);
+    expect((await restart({ workspace: "new-worktree" })).status).toBe(200);
+    expect((await restart({})).status).toBe(200);
+    expect(restartCalls).toEqual([
+      ["run-1", 3, "current-checkout"],
+      ["run-1", undefined, "new-worktree"],
+      ["run-1", undefined, undefined],
+    ]);
+    restartCalls = [];
+    for (const body of [{ workspace: "elsewhere" }, { workspace: 1 }]) expect((await restart(body)).status, JSON.stringify(body)).toBe(400);
+    expect(restartCalls).toEqual([]);
+  });
 
   test.each(["rewind", "rerun"] as const)("%s needs a signed-in owner or member: no session and a pending user both get 401", async (action) => {
     // result verification: the route refuses before the engine is called.

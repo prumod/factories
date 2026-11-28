@@ -29,7 +29,7 @@ content in the result file instead. Nobody answers questions during the step.
 - Do not change files under `.github/workflows/`. The factory refuses to push such changes.
 - Run the repository's test command before you finish and record the outcome honestly.
 - When `deliverable.json` has a `verification` command, the factory runs it after you finish. While it fails, the factory continues your session with its output; make it pass by doing the deliverable, never by changing the command or the tests it runs.
-- Do not run `git commit`, `git push` or any GitHub command. Leave your changes in the working tree; the factory commits them, pushes them to `factory/issue-<n>-<slug>` and, after an independent review, opens the pull request with `Closes #<n>`. Put the commands you ran and their results in `summary` and `tests_run`.
+- Do not run `git commit`, `git push` or any GitHub command. Leave your changes in the working tree; the factory commits them, pushes them to the run's own branch (`factory/issue-<n>-<slug>-<run id>`) and, after an independent review, opens the pull request with `Closes #<n>`. Put the commands you ran and their results in `summary` and `tests_run`.
 - Network access is limited to package registries, GitHub and the model endpoint.
 
 ## Output

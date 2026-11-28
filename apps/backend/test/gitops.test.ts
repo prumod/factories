@@ -6,14 +6,14 @@ import { describe, expect, test, vi } from "vitest";
 import { load } from "../src/config.js";
 import type { RunState } from "../src/db.js";
 import { fnmatch } from "../src/guardrails.js";
-import { gitEnv, GitError, issueBranch, PolicyError, Workspace } from "../src/gitops.js";
+import { gitEnv, GitError, runBranch, PolicyError, Workspace } from "../src/gitops.js";
 import { createPushBroker } from "../src/push-broker.js";
 import type { RevertRequest } from "../src/push-broker.js";
 import * as tamper from "../src/tamper.js";
 import { AUTHOR, makeRemote, MemDb, remoteSha, sh, tmp } from "./fakes.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
-const BRANCH = issueBranch(3, "Fix it");
+const BRANCH = runBranch(3, "Fix it", "run-x");
 const TOKENS = async () => "tok-123";
 
 function ws(remote: string, opts: { protected?: Array<string>; author?: Record<string, string> } = {}): Workspace {
@@ -65,6 +65,21 @@ function revertTo(baseline: string | null): RevertRequest {
   const states: Array<RunState> = baseline === null ? [] : [{ state: "IMPLEMENT", at: new Date(), reason: null, attempt: 1, baseline_sha: baseline }];
   return { step: "IMPLEMENT", states, move: { state: "OPEN_PR", reason: "reverted", fields: {} }, beforePush: async () => {} };
 }
+
+describe("a run's Workspace", () => {
+  test("is a branch named for the issue and the run, so two runs for one issue never share one", () => {
+    const { broker, mem } = brokerRun(tmp("factory-remote-"));
+    const other = mem.addRun({ id: "run-y", ticket: { number: 3, title: "Fix it", ref: "acme/app#3" }, branch: null, state: "triage" });
+    expect(broker.workspace(other).branch).toBe(runBranch(3, "Fix it", "run-y"));
+    expect(broker.workspace(other).branch).not.toBe(BRANCH);
+  });
+
+  test("is the branch the run continues, when the run starts on an earlier run's branch", () => {
+    const { broker, mem } = brokerRun(tmp("factory-remote-"));
+    const continuing = mem.addRun({ id: "run-z", ticket: { number: 3, title: "Fix it", ref: "acme/app#3" }, branch: BRANCH, state: "triage" });
+    expect(broker.workspace(continuing).branch).toBe(BRANCH);
+  });
+});
 
 describe("branches", () => {
   test("only factory/ branches other than the base", () => {

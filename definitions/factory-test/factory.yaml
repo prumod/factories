@@ -59,6 +59,11 @@ max_concurrent_runs: 1
 max_step_retries: 1
 
 base_branch: main
+# Where a new run for an issue that already had a run starts: `new-worktree` (default), a new branch
+# of its own from base_branch; `current-checkout`, the branch of the run it follows.
+# runs:
+#   new:
+#     workspace: new-worktree
 # The factory refuses to push a change that touches these paths.
 protected_paths:
   - ".github/workflows/**"
