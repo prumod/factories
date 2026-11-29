@@ -12,7 +12,8 @@ concurrency:
 
 jobs:
   build-image:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # The validated run must come from this repository, not from a fork branch that happens to be named main.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: [self-hosted, Linux, X64, factory-deploy]
     permissions:
       contents: read
@@ -43,7 +44,7 @@ jobs:
           cache-to: type=gha,mode=max
 
   deploy:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
     needs: [build-image]
     runs-on: [self-hosted, Linux, X64, factory-deploy]
     timeout-minutes: 20

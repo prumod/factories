@@ -12,6 +12,8 @@ concurrency:
 # themselves to the whole host.
 jobs:
   typescript:
+    # Self-hosted runners run only this repository's own pull requests and pushes. A fork's code never runs on the host.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64, factory-host]
     env:
       VITEST_MAX_WORKERS: 12
@@ -30,6 +32,7 @@ jobs:
       # scripts/check-core.sh: see the root package.json.
       - run: bun run check
   e2e:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64, factory-host]
     env:
       E2E_WORKERS: 6
