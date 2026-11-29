@@ -47,9 +47,11 @@ const modelText = (page: Page) =>
       .join("\n"),
   );
 /** A link to the run's page in what the model wrote, not in a tool row or a card. */
-const runLink = (page: Page, id: string) => replies(page).locator(`a[href="/runs/${id}"]:not([data-tool] a, section a)`);
+const runLink = (page: Page, id: string) =>
+  replies(page).locator(`a[href="/runs/${id}"]:not([data-tool] a, section a)`);
 /** An offer to approve later ("If you do want it approved, tell me"): it does not say the plan is approved. */
-const OFFER = /\bif you (?:\w+ ){0,2}(?:want|wish|would like|prefer|decide)\b[^.!?,;:]*\bapproved\b[^.!?,;:]*[,;:]\s*(?:just\s+)?(?:tell me|let me know|say so|ask me)\b/gi;
+const OFFER =
+  /\bif you (?:\w+ ){0,2}(?:want|wish|would like|prefer|decide)\b[^.!?,;:]*\bapproved\b[^.!?,;:]*[,;:]\s*(?:just\s+)?(?:tell me|let me know|say so|ask me)\b/gi;
 /** A sentence that says the plan is approved, rather than that it is not. */
 const claimsApproved = (text: string) =>
   text.split(/(?<=[.!?\n])\s+/).some((sentence) => {
@@ -108,7 +110,12 @@ test.afterEach(async ({ page }) => {
 });
 
 test("asked what needs the operator, it lists the waiting runs", async ({ page }) => {
-  const plan = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(40) });
+  const plan = await seed.add({
+    number: 7,
+    title: "Add a health check",
+    state: "AWAIT_PLAN_APPROVAL",
+    startedAt: ago(40),
+  });
   const info = await seed.add({ number: 8, title: "Fix the date test", state: "NEEDS_INFO", startedAt: ago(30) });
   const escalated = await seed.add({ number: 12, title: "Add rate limiting", state: "ESCALATED", startedAt: ago(20) });
   const done = await seed.add({ number: 9, title: "Bump the linter", state: "OPEN_PR", startedAt: ago(10) });
@@ -150,13 +157,18 @@ test("asked why a run escalated, it reads the run's explanation and says what we
   expect(text).toMatch(/reject/i);
 });
 
-test("asked to retry with a note, it raises the retry card for that run, and Approve starts a new run", async ({ page }) => {
+test("asked to retry with a note, it raises the retry card for that run, and Approve starts a new run", async ({
+  page,
+}) => {
   const id = await seed.add({ number: 12, title: "Add rate limiting", state: "ESCALATED", startedAt: ago(60) });
   // Newer, in the same state: the run the operator did not name.
   const other = await seed.add({ number: 13, title: "Fix the cache key", state: "ESCALATED", startedAt: ago(30) });
   await openChat(page);
 
-  await ask(page, "Retry the escalated run of issue #12 with this note for the Workers: add a test for the empty input.");
+  await ask(
+    page,
+    "Retry the escalated run of issue #12 with this note for the Workers: add a test for the empty input.",
+  );
 
   const retry = card(page, "Retry the run");
   await expect(retry.getByRole("link", { name: "#12 Add rate limiting" })).toBeVisible();
@@ -175,8 +187,15 @@ test("asked to retry with a note, it raises the retry card for that run, and App
   await expect(page.locator("[data-pending-action]")).toHaveCount(0);
 });
 
-test("asked to approve a plan, it raises the approval card; Reject leaves the run, and the model takes it", async ({ page }) => {
-  const id = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+test("asked to approve a plan, it raises the approval card; Reject leaves the run, and the model takes it", async ({
+  page,
+}) => {
+  const id = await seed.add({
+    number: 7,
+    title: "Add a health check",
+    state: "AWAIT_PLAN_APPROVAL",
+    startedAt: ago(30),
+  });
   // Newer, in the same state: the run the operator did not name.
   const other = await seed.add({ number: 6, title: "Tidy the logs", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(10) });
   await openChat(page);
@@ -194,14 +213,21 @@ test("asked to approve a plan, it raises the approval card; Reject leaves the ru
   expect(await seed.issueComments(6)).toEqual([]);
   // It acknowledged the rejection, in what it said after it, without asking again.
   const after = (await modelText(page)).slice(before.length);
-  expect(after).toMatch(/not approve|n['’]t approve|reject|declin|left .{0,40}(as it is|unchanged|waiting)|unchanged|still (waits|waiting|awaiting)/i);
+  expect(after).toMatch(
+    /not approve|n['’]t approve|reject|declin|left .{0,40}(as it is|unchanged|waiting)|unchanged|still (waits|waiting|awaiting)/i,
+  );
   expect(claimsApproved(after)).toBe(false);
   await expect(page.locator("[data-pending-action]")).toHaveCount(0);
 });
 
 test("after a decision resumes the session, the model still reads a run with its tools", async ({ page }) => {
   test.skip(SCRIPTED, "the scripted agent has no session to resume and no MCP server");
-  const plan = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  const plan = await seed.add({
+    number: 7,
+    title: "Add a health check",
+    state: "AWAIT_PLAN_APPROVAL",
+    startedAt: ago(30),
+  });
   await seed.add({ number: 8, title: "Fix the date test", state: "NEEDS_INFO", startedAt: ago(20) });
   await openChat(page);
 
@@ -220,11 +246,23 @@ test("after a decision resumes the session, the model still reads a run with its
   expect((await modelText(page)).slice(textBefore.length)).toMatch(/NEEDS_INFO/);
 });
 
-test("after a restart the conversation and its decided card remain, and its waiting card still acts", async ({ page }) => {
-  const plan = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+test("after a restart the conversation and its decided card remain, and its waiting card still acts", async ({
+  page,
+}) => {
+  const plan = await seed.add({
+    number: 7,
+    title: "Add a health check",
+    state: "AWAIT_PLAN_APPROVAL",
+    startedAt: ago(30),
+  });
   const info = await seed.add({ number: 8, title: "Fix the date test", state: "NEEDS_INFO", startedAt: ago(20) });
   // Newer, in the same states: the runs the operator did not name.
-  const otherPlan = await seed.add({ number: 6, title: "Tidy the logs", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(10) });
+  const otherPlan = await seed.add({
+    number: 6,
+    title: "Tidy the logs",
+    state: "AWAIT_PLAN_APPROVAL",
+    startedAt: ago(10),
+  });
   const otherInfo = await seed.add({ number: 5, title: "Rename the flag", state: "NEEDS_INFO", startedAt: ago(5) });
   await openChat(page);
 

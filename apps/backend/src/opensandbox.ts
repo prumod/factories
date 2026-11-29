@@ -39,7 +39,11 @@ export function sandboxSpec(opts: CreateSandbox, toolsVolume: string | null = nu
  * and the image it was taken from. The other fields are the create spec's, so a restored sandbox has the same volume,
  * egress allowlist and create-time environment.
  */
-export function restoreSpec(opts: RestoreSandbox, toolsVolume: string | null, snapshotId: string): Record<string, unknown> {
+export function restoreSpec(
+  opts: RestoreSandbox,
+  toolsVolume: string | null,
+  snapshotId: string,
+): Record<string, unknown> {
   return { snapshotId, ...startSpec(opts, toolsVolume) };
 }
 
@@ -63,7 +67,12 @@ function startSpec(opts: RestoreSandbox, toolsVolume: string | null): Record<str
   };
   if (toolsVolume) {
     body.volumes = [
-      { name: "factory-tools", mountPath: TOOLS_DIR, readOnly: true, pvc: { claimName: toolsVolume, createIfNotExists: false } },
+      {
+        name: "factory-tools",
+        mountPath: TOOLS_DIR,
+        readOnly: true,
+        pvc: { claimName: toolsVolume, createIfNotExists: false },
+      },
     ];
   }
   return body;
@@ -111,7 +120,12 @@ export class OpenSandbox implements SandboxClient {
     this.#apiKey = apiKey;
     this.toolsVolume = opts.toolsVolume ?? null;
     this.#fetch = opts.fetch ?? fetch;
-    this.#sleep = opts.sleep ?? ((ms) => new Promise((r) => { setTimeout(r, ms); }));
+    this.#sleep =
+      opts.sleep ??
+      ((ms) =>
+        new Promise((r) => {
+          setTimeout(r, ms);
+        }));
     this.#readyTimeoutS = opts.readyTimeoutS ?? 300;
     this.#requestTimeoutMs = (opts.requestTimeoutS ?? 60) * 1000;
   }
@@ -129,7 +143,12 @@ export class OpenSandbox implements SandboxClient {
       headers["Content-Type"] = "application/json";
       body = JSON.stringify(opts.json);
     }
-    return this.#fetch(url, { method, headers, body, signal: AbortSignal.timeout(opts.timeoutMs ?? this.#requestTimeoutMs) });
+    return this.#fetch(url, {
+      method,
+      headers,
+      body,
+      signal: AbortSignal.timeout(opts.timeoutMs ?? this.#requestTimeoutMs),
+    });
   }
 
   // ---- lifecycle ----
@@ -179,7 +198,10 @@ export class OpenSandbox implements SandboxClient {
     while (Date.now() < deadline) {
       try {
         const ex = await this.#execd(sid);
-        const p = await this.#fetch(ex.base + "/ping", { headers: ex.headers, signal: AbortSignal.timeout(this.#requestTimeoutMs) });
+        const p = await this.#fetch(ex.base + "/ping", {
+          headers: ex.headers,
+          signal: AbortSignal.timeout(this.#requestTimeoutMs),
+        });
         await p.body?.cancel();
         if (p.status === 200) return;
       } catch (error) {
@@ -204,7 +226,10 @@ export class OpenSandbox implements SandboxClient {
   // ---- snapshots: a wait releases its sandbox and restores it later (docs/adr/0002-waits-snapshot-the-sandbox.md) ----
 
   async snapshot(sid: string): Promise<string> {
-    const r = await this.#api("POST", `/sandboxes/${sid}/snapshots`, { json: {}, timeoutMs: this.#readyTimeoutS * 1000 });
+    const r = await this.#api("POST", `/sandboxes/${sid}/snapshots`, {
+      json: {},
+      timeoutMs: this.#readyTimeoutS * 1000,
+    });
     if (![200, 201, 202].includes(r.status)) {
       throw new SandboxError(`snapshot sandbox ${sid}: HTTP ${r.status}: ${head(await r.text(), 500)}`);
     }
@@ -262,8 +287,11 @@ export class OpenSandbox implements SandboxClient {
   // ---- execd ----
 
   async #execd(sid: string): Promise<Execd> {
-    const r = await this.#api("GET", `/sandboxes/${sid}/endpoints/${EXECD_PORT}`, { params: { use_server_proxy: "true" } });
-    if (r.status !== 200) throw new SandboxError(`execd endpoint for ${sid}: HTTP ${r.status}: ${head(await r.text(), 300)}`);
+    const r = await this.#api("GET", `/sandboxes/${sid}/endpoints/${EXECD_PORT}`, {
+      params: { use_server_proxy: "true" },
+    });
+    if (r.status !== 200)
+      throw new SandboxError(`execd endpoint for ${sid}: HTTP ${r.status}: ${head(await r.text(), 300)}`);
     const ep = await r.json();
     // The proxy URL names the server by the host it saw; keep our own base URL
     // and take only the path, so this works from any container on the network.

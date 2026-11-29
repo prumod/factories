@@ -13,7 +13,11 @@ import { REPO, tmpPath } from "./helpers.js";
 const TREE = ["apps", "packages", "scripts", "docker", "deploy", "Dockerfile", "definitions"];
 
 function run(cwd: string): SpawnSyncReturns<string> {
-  return spawnSync(join(cwd, "scripts", "check-core.sh"), [], { cwd, encoding: "utf8", env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` } });
+  return spawnSync(join(cwd, "scripts", "check-core.sh"), [], {
+    cwd,
+    encoding: "utf8",
+    env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
+  });
 }
 
 function gitAddAll(cwd: string): void {
@@ -50,11 +54,11 @@ const VIOLATIONS: Record<string, string> = {
   login: 'export const ASSIGNEE = "TiagoJacinto";\n',
   "model id": 'export const MODEL = "claude-sonnet-5-5";\n',
   "runner image": 'export const IMAGE = "node:22-bookworm-slim";\n',
-  "env target repo": 'export const REPO = process.env.FACTORY_TARGET_REPO;\n',
+  "env target repo": "export const REPO = process.env.FACTORY_TARGET_REPO;\n",
   "env trigger label": 'export const LABEL = process.env["FACTORY_TRIGGER_LABEL"];\n',
   "env other FACTORY_*": 'import { env } from "./config.js";\nexport const X = env("FACTORY_ASSIGNEES");\n',
-  "env FACTORY_LOG_LEVEL": 'export const X = process.env.FACTORY_LOG_LEVEL;\n',
-  "env from an env object": 'export const X = (env: NodeJS.ProcessEnv) => env.FACTORY_ASSIGNEES;\n',
+  "env FACTORY_LOG_LEVEL": "export const X = process.env.FACTORY_LOG_LEVEL;\n",
+  "env from an env object": "export const X = (env: NodeJS.ProcessEnv) => env.FACTORY_ASSIGNEES;\n",
 };
 
 describe("violation in code fails then passes when removed", () => {

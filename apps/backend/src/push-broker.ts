@@ -110,7 +110,9 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
   async function locked<T>(runId: string, work: () => Promise<T>): Promise<T> {
     const previous = locks.get(runId) ?? Promise.resolve();
     let release!: () => void;
-    const held = new Promise<void>((resolve) => { release = resolve; });
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const tail = previous.then(() => held);
     locks.set(runId, tail);
     await previous;
@@ -204,7 +206,9 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
         if (remote !== pending.sha && remote !== pending.expected_head) {
           // Someone else moved the branch: do not rewrite it. Release the claim before the sandbox stops; the run stays where it was.
           await db.releaseRevert(run.id, pending.token);
-          throw new GitError(`${pending.branch} is at ${remote ?? "nothing"} on the remote, not at ${pending.expected_head}: the revert is dropped`);
+          throw new GitError(
+            `${pending.branch} is at ${remote ?? "nothing"} on the remote, not at ${pending.expected_head}: the revert is dropped`,
+          );
         }
         await beforePush();
         if (remote !== pending.sha) await workspace.pushRevert(pending.sha, pending.expected_head);

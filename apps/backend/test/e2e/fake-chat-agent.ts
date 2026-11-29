@@ -86,7 +86,12 @@ export async function withRetry<T>(fn: () => Promise<T>, tries = 3): Promise<T> 
 /** The error a resume fails with ("resume fails"): what the real adapter reports when Claude Code cannot resume the session. */
 export const RESUME_FAILS = "Claude Code process exited with code 1: the stored session could not be resumed";
 
-const text = (m: Message | undefined) => (typeof m?.content === "string" ? m.content : Array.isArray(m?.content) ? m.content.map((c) => ("text" in c ? c.text : "")).join("") : "");
+const text = (m: Message | undefined) =>
+  typeof m?.content === "string"
+    ? m.content
+    : Array.isArray(m?.content)
+      ? m.content.map((c) => ("text" in c ? c.text : "")).join("")
+      : "";
 
 /** Text in chunks of a few words, as a model streams it. */
 const chunks = (s: string) => s.match(/\S+\s*|\s+/g) ?? [];
@@ -109,7 +114,10 @@ export function fakeChatAgent(allViews: RunViews, agentId: string, scopes: RunTh
         const emit = (event: Record<string, unknown>) => {
           if (!stop.signal.aborted) out.next(event as unknown as BaseEvent);
         };
-        const sleep = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
+        const sleep = (ms: number) =>
+          new Promise((r) => {
+            setTimeout(r, ms);
+          });
         // As the real adapter: each model turn is its own message, and a read tool's result ends the turn.
         const turnId = () => `msg_${randomUUID().replaceAll("-", "").slice(0, 24)}`;
         let messageId = turnId();
@@ -143,25 +151,36 @@ export function fakeChatAgent(allViews: RunViews, agentId: string, scopes: RunTh
         };
         const call = async (name: string, args: Record<string, unknown>, result?: unknown) => {
           // An action tool runs in the browser: the browser must have offered it, as the real agent needs it.
-          if (result === undefined && !input.tools.some((t) => t.name === name)) throw new Error(`the browser did not offer the tool ${name}`);
+          if (result === undefined && !input.tools.some((t) => t.name === name))
+            throw new Error(`the browser did not offer the tool ${name}`);
           endText();
           const toolCallId = `toolu_${randomUUID().replaceAll("-", "").slice(0, 20)}`;
           emit({ type: EventType.TOOL_CALL_START, toolCallId, toolCallName: name, parentMessageId: messageId });
           emit({ type: EventType.TOOL_CALL_ARGS, toolCallId, delta: JSON.stringify(args) });
           emit({ type: EventType.TOOL_CALL_END, toolCallId });
           const current = turn();
-          current.toolCalls = [...(current.toolCalls ?? []), { id: toolCallId, type: "function", function: { name, arguments: JSON.stringify(args) } }];
+          current.toolCalls = [
+            ...(current.toolCalls ?? []),
+            { id: toolCallId, type: "function", function: { name, arguments: JSON.stringify(args) } },
+          ];
           if (result === undefined) {
             pending.push(toolCallId);
             return;
           }
           await sleep(400);
           const content = typeof result === "string" ? result : JSON.stringify(result);
-          emit({ type: EventType.TOOL_CALL_RESULT, messageId: `${toolCallId}-result`, toolCallId, content, role: "tool" });
+          emit({
+            type: EventType.TOOL_CALL_RESULT,
+            messageId: `${toolCallId}-result`,
+            toolCallId,
+            content,
+            role: "tool",
+          });
           runMessages.push({ id: `${toolCallId}-result`, role: "tool", toolCallId, content });
           messageId = turnId();
         };
-        const read = (tool: ReadToolName, args: Record<string, unknown>, result: unknown) => call(`${READ_TOOL_PREFIX}${tool}`, args, result);
+        const read = (tool: ReadToolName, args: Record<string, unknown>, result: unknown) =>
+          call(`${READ_TOOL_PREFIX}${tool}`, args, result);
         const act = (tool: ActionToolName, args: ActionToolArgs) => call(tool, { ...args });
         /** The run in `states` the operator named ("#12"), else the newest one. */
         const newest = async (states: Array<string>) => {
@@ -183,14 +202,23 @@ export function fakeChatAgent(allViews: RunViews, agentId: string, scopes: RunTh
           // A run that resumes ends on a tool result. The reply's turns may alternate calls and results
           // (the browser sends a joined reply back turn by turn): report every action call's since the operator's message.
           const lastAsked = input.messages.findLastIndex((m) => m.role === "user");
-          const results = input.messages.at(-1)?.role === "tool" ? input.messages.slice(lastAsked + 1).filter((m) => m.role === "tool") : [];
+          const results =
+            input.messages.at(-1)?.role === "tool"
+              ? input.messages.slice(lastAsked + 1).filter((m) => m.role === "tool")
+              : [];
           if (results.length > 0) {
-            if (text([...input.messages].reverse().find((m) => m.role === "user")).toLowerCase().includes("resume fails")) throw new Error(RESUME_FAILS);
+            if (
+              text([...input.messages].reverse().find((m) => m.role === "user"))
+                .toLowerCase()
+                .includes("resume fails")
+            )
+              throw new Error(RESUME_FAILS);
             const calls = input.messages.flatMap((m) => (m.role === "assistant" ? (m.toolCalls ?? []) : []));
             for (const r of results) {
               const tool = calls.find((c) => c.id === r.toolCallId)?.function.name;
               // The read tools' results came with the reply; only the action calls' are new.
-              if (tool && Object.hasOwn(ACTION_TOOLS, tool)) await say(`${report(tool as ActionToolName, text(r))}\n\n`);
+              if (tool && Object.hasOwn(ACTION_TOOLS, tool))
+                await say(`${report(tool as ActionToolName, text(r))}\n\n`);
             }
             return;
           }
@@ -198,7 +226,8 @@ export function fakeChatAgent(allViews: RunViews, agentId: string, scopes: RunTh
           const ask = asked.toLowerCase();
           if (ask.includes("markdown")) return say(MARKDOWN, 15);
           if (ask.includes("long") || ask.includes("stop")) {
-            for (let i = 1; i <= 200 && !stop.signal.aborted; i++) await say(`Line ${i} of a long answer about the factory's runs, streamed slowly.\n\n`, 40);
+            for (let i = 1; i <= 200 && !stop.signal.aborted; i++)
+              await say(`Line ${i} of a long answer about the factory's runs, streamed slowly.\n\n`, 40);
             return;
           }
           if (ask.includes("needs me")) {
@@ -206,14 +235,26 @@ export function fakeChatAgent(allViews: RunViews, agentId: string, scopes: RunTh
             await read("list_runs", { needs_me: true }, { runs });
             if (runs.length === 0) return say("Nothing waits for you right now.");
             await say(`${runs.length === 1 ? "One run needs" : `${runs.length} runs need`} you:\n\n`);
-            for (const r of runs) await say(`- [#${r.issue.number} ${r.issue.title}](${r.page}) waits in ${r.state}: ${(r.needs ?? []).join(" or ")} it.\n`);
+            for (const r of runs)
+              await say(
+                `- [#${r.issue.number} ${r.issue.title}](${r.page}) waits in ${r.state}: ${(r.needs ?? []).join(" or ")} it.\n`,
+              );
             return;
           }
           if (ask.includes("why")) {
             const run = await newest(["ESCALATED"]);
             if (!run) return say("No run is escalated.");
             const detail = await views.run(run.id);
-            await read("why_escalated", { issue: run.issue.number }, { run: { ...run, page: page(run.id) }, end: detail?.end ?? null, history: [], problems: [{ state: "VERIFY", result: "rejected" }] });
+            await read(
+              "why_escalated",
+              { issue: run.issue.number },
+              {
+                run: { ...run, page: page(run.id) },
+                end: detail?.end ?? null,
+                history: [],
+                problems: [{ state: "VERIFY", result: "rejected" }],
+              },
+            );
             return say(
               `[#${run.issue.number} ${run.issue.title}](${page(run.id)}) escalated in **VERIFY**: the reviewer rejected the change twice.\n\n` +
                 `- ${detail?.end?.reason ?? "The fix attempts ran out."}\n- The last verdict said the new test does not cover the empty input.\n\nRetry it with a note for the agents if the fix is clear.`,
@@ -222,7 +263,12 @@ export function fakeChatAgent(allViews: RunViews, agentId: string, scopes: RunTh
           const note = "The reviewer wants a test for the empty input.";
           const wanted: Array<[ActionToolName, Array<string>, Omit<ActionToolArgs, "run_id">]> = [];
           if (ask.includes("approve")) wanted.push(["approve_run", ["AWAIT_PLAN_APPROVAL"], {}]);
-          if (ask.includes("answer")) wanted.push(["answer_run", ["NEEDS_INFO"], { answer: asked.split(/answer:/i)[1]?.trim() || "Use the v2 endpoint; the v1 one is deprecated." }]);
+          if (ask.includes("answer"))
+            wanted.push([
+              "answer_run",
+              ["NEEDS_INFO"],
+              { answer: asked.split(/answer:/i)[1]?.trim() || "Use the v2 endpoint; the v1 one is deprecated." },
+            ]);
           if (ask.includes("retry")) wanted.push(["retry_run", ["ESCALATED", "REJECTED"], { note }]);
           if (wanted.length > 0) {
             await say(`I'll ask you first.`);
@@ -233,7 +279,9 @@ export function fakeChatAgent(allViews: RunViews, agentId: string, scopes: RunTh
             }
             return;
           }
-          return say("I am the E2E suite's stand-in for the chat model. Ask me what needs you, or to approve, answer or retry a run.");
+          return say(
+            "I am the E2E suite's stand-in for the chat model. Ask me what needs you, or to approve, answer or retry a run.",
+          );
         };
 
         emit({ type: EventType.RUN_STARTED, threadId: input.threadId, runId: input.runId });
@@ -241,9 +289,15 @@ export function fakeChatAgent(allViews: RunViews, agentId: string, scopes: RunTh
           .then(() => {
             endText();
             // As the real adapter ends a run: a snapshot of the thread, under each turn's own message id.
-            if (runMessages.length > 0) emit({ type: EventType.MESSAGES_SNAPSHOT, messages: [...input.messages, ...runMessages] });
+            if (runMessages.length > 0)
+              emit({ type: EventType.MESSAGES_SNAPSHOT, messages: [...input.messages, ...runMessages] });
             // As the real adapter ends a run paused on a frontend tool: a success that names the calls it waits on.
-            emit({ type: EventType.RUN_FINISHED, threadId: input.threadId, runId: input.runId, ...(pending.length ? { outcome: { type: "success", pendingToolCallIds: pending } } : {}) });
+            emit({
+              type: EventType.RUN_FINISHED,
+              threadId: input.threadId,
+              runId: input.runId,
+              ...(pending.length ? { outcome: { type: "success", pendingToolCallIds: pending } } : {}),
+            });
             out.complete();
           })
           .catch((error: unknown) => {

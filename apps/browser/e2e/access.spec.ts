@@ -35,7 +35,9 @@ test.describe("dashboard access approval", () => {
     return page;
   }
 
-  test("a new login becomes a pending request, sees awaiting approval and no data, and signing in again creates no second request", async ({ browser }) => {
+  test("a new login becomes a pending request, sees awaiting approval and no data, and signing in again creates no second request", async ({
+    browser,
+  }) => {
     const bob = await signInFresh(browser, BOB);
     await expect(bob).toHaveURL(/\/awaiting-approval$/);
     await expect(bob.getByRole("heading", { name: "Awaiting approval" })).toBeVisible();
@@ -49,11 +51,15 @@ test.describe("dashboard access approval", () => {
     await bob.goto(`${deployment.url}/runs`);
     await signInOnGitHub(bob, BOB);
     await expect(bob).toHaveURL(/\/awaiting-approval$/);
-    expect(await deployment.seed.accessRequests()).toEqual([expect.objectContaining({ login: BOB, status: "pending" })]);
+    expect(await deployment.seed.accessRequests()).toEqual([
+      expect.objectContaining({ login: BOB, status: "pending" }),
+    ]);
     await bob.context().close();
   });
 
-  test("the owner sees pending, approved and denied people, approves one and denies another, and can still sign in afterwards", async ({ browser }) => {
+  test("the owner sees pending, approved and denied people, approves one and denies another, and can still sign in afterwards", async ({
+    browser,
+  }) => {
     // Two pending requests sign in.
     const bob = await signInFresh(browser, BOB);
     await expect(bob).toHaveURL(/\/awaiting-approval$/);
@@ -99,7 +105,12 @@ test.describe("dashboard access approval", () => {
     await carol.context().close();
 
     // Bob (approved member) signs in: sees the sidebar, factories and runs.
-    await deployment.seed.add({ number: 101, title: "Member visible run", state: "implement", startedAt: new Date("2026-11-23T10:00:00Z") });
+    await deployment.seed.add({
+      number: 101,
+      title: "Member visible run",
+      state: "implement",
+      startedAt: new Date("2026-11-23T10:00:00Z"),
+    });
     await bob.goto(`${deployment.url}/runs`);
     await signInOnGitHub(bob, BOB);
     await expect(bob).toHaveURL(/\/runs$/);
@@ -116,7 +127,9 @@ test.describe("dashboard access approval", () => {
     await owner.context().close();
     const ownerAgain = await signInFresh(browser, ALLOWED.login);
     await expect(ownerAgain).toHaveURL(/\/runs$/);
-    await expect(ownerAgain.getByRole("complementary").getByRole("link", { name: "Access", exact: true })).toBeVisible();
+    await expect(
+      ownerAgain.getByRole("complementary").getByRole("link", { name: "Access", exact: true }),
+    ).toBeVisible();
     await ownerAgain.context().close();
   });
 
@@ -138,7 +151,14 @@ test.describe("dashboard access approval", () => {
       title: "Member approves plan",
       state: "AWAIT_PLAN_APPROVAL",
       startedAt: new Date("2026-11-23T10:00:00Z"),
-      plan: { summary: "Plan", steps: ["step 1"], files: ["a.ts"], tests: ["a.test.ts"], risk: "high", risk_reason: "auth" },
+      plan: {
+        summary: "Plan",
+        steps: ["step 1"],
+        files: ["a.ts"],
+        tests: ["a.test.ts"],
+        risk: "high",
+        risk_reason: "auth",
+      },
     });
 
     // Sign in as the approved member on /chat.
@@ -174,11 +194,28 @@ test.describe("dashboard access approval", () => {
     // Member gets 403 on registering a repository, connecting GitHub, and listing/approving/denying access requests.
     const origin = { Origin: deployment.url };
     expect((await pendingPage.request.get(`${deployment.url}${API}/repositories`)).status()).toBe(403);
-    expect((await pendingPage.request.post(`${deployment.url}${API}/repositories`, { data: { repo: "acme/api" }, headers: origin })).status()).toBe(403);
-    expect((await pendingPage.request.post(`${deployment.url}${API}/connections`, { headers: origin })).status()).toBe(403);
+    expect(
+      (
+        await pendingPage.request.post(`${deployment.url}${API}/repositories`, {
+          data: { repo: "acme/api" },
+          headers: origin,
+        })
+      ).status(),
+    ).toBe(403);
+    expect((await pendingPage.request.post(`${deployment.url}${API}/connections`, { headers: origin })).status()).toBe(
+      403,
+    );
     expect((await pendingPage.request.get(`${deployment.url}${API}/access-requests`)).status()).toBe(403);
-    expect((await pendingPage.request.post(`${deployment.url}${API}/access-requests/${CAROL}/approve`, { headers: origin })).status()).toBe(403);
-    expect((await pendingPage.request.post(`${deployment.url}${API}/access-requests/${CAROL}/deny`, { headers: origin })).status()).toBe(403);
+    expect(
+      (
+        await pendingPage.request.post(`${deployment.url}${API}/access-requests/${CAROL}/approve`, { headers: origin })
+      ).status(),
+    ).toBe(403);
+    expect(
+      (
+        await pendingPage.request.post(`${deployment.url}${API}/access-requests/${CAROL}/deny`, { headers: origin })
+      ).status(),
+    ).toBe(403);
     await pendingPage.context().close();
   });
 });

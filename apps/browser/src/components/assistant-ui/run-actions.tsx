@@ -18,7 +18,17 @@ import { Link } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";
 import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
 import { Textarea } from "@ui-sdk/react/textarea";
-import { Ban, CircleCheck, ClipboardCheck, ClipboardPen, LoaderCircle, MessageSquareReply, OctagonX, RotateCcw, TriangleAlert } from "lucide-react";
+import {
+  Ban,
+  CircleCheck,
+  ClipboardCheck,
+  ClipboardPen,
+  LoaderCircle,
+  MessageSquareReply,
+  OctagonX,
+  RotateCcw,
+  TriangleAlert,
+} from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
@@ -43,7 +53,12 @@ interface ActionView {
    * The operator's words the action carries, which they may edit before approving: the action's
    * body field of the same name. An optional one is sent only when it is not blank.
    */
-  text?: { arg: "answer" | "feedback" | "note"; label: string; description: (issue: string) => string; required: boolean };
+  text?: {
+    arg: "answer" | "feedback" | "note";
+    label: string;
+    description: (issue: string) => string;
+    required: boolean;
+  };
   /** The card's line once done. */
   doneTitle: string;
   /** The action in a phrase: "approve the plan". */
@@ -54,7 +69,12 @@ const VIEWS: Record<ActionToolName, ActionView> = {
   answer_run: {
     title: "Answer the run's questions",
     icon: MessageSquareReply,
-    effect: (issue) => <>The run resumes: it goes back to the Stage that asked, with your answer, which is also posted on {issue} as a comment.</>,
+    effect: (issue) => (
+      <>
+        The run resumes: it goes back to the Stage that asked, with your answer, which is also posted on {issue} as a
+        comment.
+      </>
+    ),
     text: { arg: "answer", label: "Answer", description: (issue) => `Posted on ${issue} as written.`, required: true },
     doneTitle: "Answer sent",
     verb: "answer the run's questions",
@@ -64,7 +84,8 @@ const VIEWS: Record<ActionToolName, ActionView> = {
     icon: ClipboardCheck,
     effect: () => (
       <>
-        Approves the plan, as a <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">/factory approve</code> comment does. The run moves on to the Stage its plan routed to.
+        Approves the plan, as a <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">/factory approve</code>{" "}
+        comment does. The run moves on to the Stage its plan routed to.
       </>
     ),
     doneTitle: "Plan approved",
@@ -73,15 +94,28 @@ const VIEWS: Record<ActionToolName, ActionView> = {
   decline_run: {
     title: "Decline the approval request",
     icon: Ban,
-    effect: () => <>Sends the run back to the Stage that asked, with your note, and counts toward that Stage&apos;s Rework limit.</>,
-    text: { arg: "note", label: "Note", description: () => "Why the request is declined and what the Worker should change.", required: true },
+    effect: () => (
+      <>Sends the run back to the Stage that asked, with your note, and counts toward that Stage&apos;s Rework limit.</>
+    ),
+    text: {
+      arg: "note",
+      label: "Note",
+      description: () => "Why the request is declined and what the Worker should change.",
+      required: true,
+    },
     doneTitle: "Approval request declined",
     verb: "decline the approval request",
   },
   request_changes_run: {
     title: "Request changes to the plan",
     icon: ClipboardPen,
-    effect: (issue) => <>Sends the plan back to the Stage that wrote it, with your feedback, which that Stage&apos;s Worker reads. A revised plan that still needs approval returns to this gate. The feedback is kept on the run, not posted on {issue}.</>,
+    effect: (issue) => (
+      <>
+        Sends the plan back to the Stage that wrote it, with your feedback, which that Stage&apos;s Worker reads. A
+        revised plan that still needs approval returns to this gate. The feedback is kept on the run, not posted on{" "}
+        {issue}.
+      </>
+    ),
     text: { arg: "feedback", label: "Feedback", description: () => "What the new plan should change.", required: true },
     doneTitle: "Changes requested",
     verb: "request changes to the plan",
@@ -89,8 +123,15 @@ const VIEWS: Record<ActionToolName, ActionView> = {
   retry_run: {
     title: "Retry the run",
     icon: RotateCcw,
-    effect: (issue) => <>Starts a new run of {issue}, as unassigning and reassigning the factory does. This run stays as it ended.</>,
-    text: { arg: "note", label: "Note for the Workers", description: (issue) => `Optional. The new run's Workers read it, and it is posted on ${issue}.`, required: false },
+    effect: (issue) => (
+      <>Starts a new run of {issue}, as unassigning and reassigning the factory does. This run stays as it ended.</>
+    ),
+    text: {
+      arg: "note",
+      label: "Note for the Workers",
+      description: (issue) => `Optional. The new run's Workers read it, and it is posted on ${issue}.`,
+      required: false,
+    },
     doneTitle: "Retry started",
     verb: "retry the run",
   },
@@ -107,7 +148,17 @@ function readResult(result: unknown): ReadResult {
   return { status: "other", text: typeof v === "string" ? v : JSON.stringify(v) };
 }
 
-function RunHeader({ runId, run, loading, missing }: { runId: string | undefined; run: RunDetail | undefined; loading: boolean; missing: boolean }) {
+function RunHeader({
+  runId,
+  run,
+  loading,
+  missing,
+}: {
+  runId: string | undefined;
+  run: RunDetail | undefined;
+  loading: boolean;
+  missing: boolean;
+}) {
   if (run) {
     return (
       <div className="flex min-w-0 items-center gap-2.5">
@@ -132,7 +183,11 @@ function OutcomeCard({ view, outcome }: { view: ActionView; outcome: ReadResult 
   }[outcome.status];
   const Icon = look.icon;
   return (
-    <section aria-label={look.title} data-outcome={outcome.status} className="my-3 flex items-start gap-3 rounded-lg border bg-card/50 px-4 py-3 text-sm">
+    <section
+      aria-label={look.title}
+      data-outcome={outcome.status}
+      className="my-3 flex items-start gap-3 rounded-lg border bg-card/50 px-4 py-3 text-sm"
+    >
       <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", look.tone)} />
       <div className="min-w-0 flex-1 space-y-1">
         <p className="font-medium">{look.title}</p>
@@ -163,7 +218,14 @@ const STOPPED: ReadResult = { status: "other", text: "Stopped before you decided
 const noSubscribe = () => () => undefined;
 
 /** An action call: its outcome once it has one, else the card that waits for the operator. */
-function ActionCall({ tool, toolCallId, args, status, result, addResult }: ToolCallMessagePartProps<ActionToolArgs, ActionToolResult> & { tool: ActionToolName }) {
+function ActionCall({
+  tool,
+  toolCallId,
+  args,
+  status,
+  result,
+  addResult,
+}: ToolCallMessagePartProps<ActionToolArgs, ActionToolResult> & { tool: ActionToolName }) {
   // Decided, here or in another tab: what the card kept for its decision is over, once its request
   // ended. What the factory did outranks an outcome that says it did nothing.
   useEffect(() => {
@@ -178,7 +240,8 @@ function ActionCall({ tool, toolCallId, args, status, result, addResult }: ToolC
     void ended.then((end) => {
       if (!current) return;
       keptCards.delete(toolCallId);
-      if ("result" in end && end.result.status === "done" && readResult(result).status !== "done") addResult(end.result);
+      if ("result" in end && end.result.status === "done" && readResult(result).status !== "done")
+        addResult(end.result);
     });
     return () => {
       current = false;
@@ -186,10 +249,30 @@ function ActionCall({ tool, toolCallId, args, status, result, addResult }: ToolC
   }, [result, toolCallId, addResult]);
   if (result !== undefined) return <OutcomeCard view={VIEWS[tool]} outcome={readResult(result)} />;
   if (status.type === "incomplete") return <OutcomeCard view={VIEWS[tool]} outcome={STOPPED} />;
-  return <PendingCard tool={tool} toolCallId={toolCallId} args={args} streaming={status.type === "running"} addResult={addResult} />;
+  return (
+    <PendingCard
+      tool={tool}
+      toolCallId={toolCallId}
+      args={args}
+      streaming={status.type === "running"}
+      addResult={addResult}
+    />
+  );
 }
 
-function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: ActionToolName; toolCallId: string; args: Partial<ActionToolArgs>; streaming: boolean; addResult: (result: ActionToolResult) => void }) {
+function PendingCard({
+  tool,
+  toolCallId,
+  args,
+  streaming,
+  addResult,
+}: {
+  tool: ActionToolName;
+  toolCallId: string;
+  args: Partial<ActionToolArgs>;
+  streaming: boolean;
+  addResult: (result: ActionToolResult) => void;
+}) {
   const view = VIEWS[tool];
   const { action } = ACTION_TOOLS[tool];
   const accepts = ACTION_STATES[action];
@@ -199,7 +282,15 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
   const queryClient = useQueryClient();
   // The model's word is not the thread's scope: a call for another run is neither loaded nor offered.
   const foreign = runThread !== null && !!runId && runId !== runThread.runId;
-  const { data: run, isLoading, error: runError } = useQuery({ queryKey: ["run", runId], queryFn: () => api.run(runId!), enabled: !!runId && !streaming && !foreign });
+  const {
+    data: run,
+    isLoading,
+    error: runError,
+  } = useQuery({
+    queryKey: ["run", runId],
+    queryFn: () => api.run(runId!),
+    enabled: !!runId && !streaming && !foreign,
+  });
   const pinsSeq = ACTION_TOOLS[tool].pinsStateSeq;
   const [seenSeq, setSeenSeq] = useState<number | null>(() => keptCards.get(toolCallId)?.stateSeq ?? null);
   useEffect(() => {
@@ -212,7 +303,10 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
   const [error, setError] = useState<string | null>(null);
   // Approve's request is on its way, from this card or the one it replaced: neither button may decide again.
   const [deciding, setDeciding] = useState(() => keptCards.get(toolCallId)?.flight !== undefined);
-  const elsewhere = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, () => tabs?.decidingElsewhere(toolCallId) ?? false);
+  const elsewhere = useSyncExternalStore(
+    tabs?.subscribe ?? noSubscribe,
+    () => tabs?.decidingElsewhere(toolCallId) ?? false,
+  );
   const decided = useRef(false);
   const mounted = useRef(false);
   const following = useRef(false);
@@ -221,7 +315,8 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
   const text = view.text ? (edited ?? args[view.text.arg] ?? "") : "";
   const wrongState = run && !accepts.includes(run.state);
   const atGate = runThread?.gated === true;
-  const blocked = streaming || !runId || foreign || (view.text?.required && !text.trim()) || (pinsSeq && seenSeq === null);
+  const blocked =
+    streaming || !runId || foreign || (view.text?.required && !text.trim()) || (pinsSeq && seenSeq === null);
   const moved = pinsSeq && run !== undefined && seenSeq !== null && run.stateSeq !== seenSeq;
   const hasEdit = !!view.text && edited !== null && edited !== (args[view.text.arg] ?? "");
 
@@ -302,14 +397,22 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
   function approve() {
     if (decided.current || catchUpFirst() || !tabs) return;
     setError(null);
-    const body = { ...(pinsSeq ? { stateSeq: seenSeq! } : {}), ...(view.text && (view.text.required || text.trim()) ? { [view.text.arg]: text } : {}) };
+    const body = {
+      ...(pinsSeq ? { stateSeq: seenSeq! } : {}),
+      ...(view.text && (view.text.required || text.trim()) ? { [view.text.arg]: text } : {}),
+    };
     void follow(
       startDecision(toolCallId, tabs, async () => {
         let response: RunActionResponse;
         try {
           response = await runAction(runId!, action, body, runThread ?? undefined);
         } catch (error_) {
-          return { failed: error_ instanceof SignedOut ? "Your session ended. Reload the page to sign in again." : `The request failed: ${error_ instanceof Error ? error_.message : String(error_)}` };
+          return {
+            failed:
+              error_ instanceof SignedOut
+                ? "Your session ended. Reload the page to sign in again."
+                : `The request failed: ${error_ instanceof Error ? error_.message : String(error_)}`,
+          };
         } finally {
           // Done or refused, the factory has the action's outcome: the copies of the run are read again.
           void invalidateAfterRunAction(queryClient, runId!, runThread ?? undefined);
@@ -335,7 +438,11 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
 
   const Icon = view.icon;
   return (
-    <section aria-label={view.title} data-pending-action={tool} className="my-3 overflow-hidden rounded-lg border bg-card shadow-[0_1px_0_0_rgb(255_255_255/0.03)_inset]">
+    <section
+      aria-label={view.title}
+      data-pending-action={tool}
+      className="my-3 overflow-hidden rounded-lg border bg-card shadow-[0_1px_0_0_rgb(255_255_255/0.03)_inset]"
+    >
       <header className="flex items-center gap-2.5 border-b px-4 py-2.5">
         <span aria-hidden className="flex size-6 items-center justify-center rounded-md bg-amber-400/10 text-amber-400">
           <Icon className="size-3.5" />
@@ -347,12 +454,22 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
         </span>
       </header>
       <div className="space-y-3 px-4 py-3.5 text-sm">
-        {foreign ? <p className="text-red-400">This thread can act only on its own run, not on run {runId}.</p> : <RunHeader runId={runId} run={run} loading={streaming || isLoading} missing={runError instanceof NotFound} />}
+        {foreign ? (
+          <p className="text-red-400">This thread can act only on its own run, not on run {runId}.</p>
+        ) : (
+          <RunHeader runId={runId} run={run} loading={streaming || isLoading} missing={runError instanceof NotFound} />
+        )}
         <p className="leading-relaxed text-muted-foreground">{view.effect(issue)}</p>
         {view.text && (
           <Field name={view.text.arg}>
             <FieldLabel>{view.text.label}</FieldLabel>
-            <Textarea autoResize value={text} onValueChange={edit} disabled={streaming || deciding || elsewhere} className="max-h-64 min-h-16 bg-background/60 text-sm leading-relaxed" />
+            <Textarea
+              autoResize
+              value={text}
+              onValueChange={edit}
+              disabled={streaming || deciding || elsewhere}
+              className="max-h-64 min-h-16 bg-background/60 text-sm leading-relaxed"
+            />
             <FieldDescription>{view.text.description(issue)}</FieldDescription>
           </Field>
         )}
@@ -371,7 +488,8 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
         {moved && (
           <p className="flex items-start gap-1.5 text-amber-400">
             <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-            The run has moved on since this card showed its plan (now in {run.state}); the factory will refuse this, so reject it and ask again.
+            The run has moved on since this card showed its plan (now in {run.state}); the factory will refuse this, so
+            reject it and ask again.
           </p>
         )}
         {elsewhere && (
@@ -392,10 +510,21 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
       </div>
       <footer className="flex items-center gap-2 border-t bg-background/40 px-4 py-2.5">
         <p className="mr-auto text-xs text-muted-foreground">Nothing changes until you approve.</p>
-        <Button data-variant="ghost" disabled={streaming || deciding || elsewhere || atGate} onClick={reject} className="h-8 text-muted-foreground hover:text-foreground">
+        <Button
+          data-variant="ghost"
+          disabled={streaming || deciding || elsewhere || atGate}
+          onClick={reject}
+          className="h-8 text-muted-foreground hover:text-foreground"
+        >
           Reject
         </Button>
-        <Button data-variant="solid" disabled={blocked || deciding || elsewhere || atGate} aria-busy={deciding} onClick={approve} className="h-8 px-3.5">
+        <Button
+          data-variant="solid"
+          disabled={blocked || deciding || elsewhere || atGate}
+          aria-busy={deciding}
+          onClick={approve}
+          className="h-8 px-3.5"
+        >
           {deciding && <LoaderCircle aria-hidden className="size-3.5 animate-spin" />}
           {deciding && (
             <span role="status" className="sr-only">
@@ -411,7 +540,9 @@ function PendingCard({ tool, toolCallId, args, streaming, addResult }: { tool: A
 
 /** One action tool as the model is offered it: the contract's parameters, and its calls rendered as cards. */
 function actionTool(name: ActionToolName) {
-  const render: ToolCallMessagePartComponent<ActionToolArgs, ActionToolResult> = (props) => <ActionCall {...props} tool={name} />;
+  const render: ToolCallMessagePartComponent<ActionToolArgs, ActionToolResult> = (props) => (
+    <ActionCall {...props} tool={name} />
+  );
   // No description: the chat prompt says what the tool does.
   return { description: "", parameters: ACTION_TOOLS[name].parameters, render };
 }

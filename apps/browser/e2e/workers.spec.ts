@@ -21,7 +21,9 @@ async function open(page: Page, path: string, heading: string) {
   await expect(page.getByRole("heading", { name: heading, exact: true, level: 1 })).toBeVisible();
 }
 
-test("the Workers list shows the foreman first, then the Stage Workers, each with its description, role and Stage", async ({ page }) => {
+test("the Workers list shows the foreman first, then the Stage Workers, each with its description, role and Stage", async ({
+  page,
+}) => {
   await open(page, "/factories/e2e-factory/workers", "Workers");
 
   const items = page.getByRole("list", { name: "Workers" }).getByRole("listitem");
@@ -46,10 +48,17 @@ test("the Workers list shows the foreman first, then the Stage Workers, each wit
 
   const link = page.getByRole("link", { name: /implementer/ });
   await expect(link).not.toHaveAttribute("aria-disabled");
-  await expect(page.getByRole("navigation").getByRole("list", { name: FACTORY_NAME }).getByRole("link", { name: "Workers", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(
+    page
+      .getByRole("navigation")
+      .getByRole("list", { name: FACTORY_NAME })
+      .getByRole("link", { name: "Workers", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
 });
 
-test("a Worker opens from the list with the keyboard and its page has Settings, Prompt and Tries tabs", async ({ page }) => {
+test("a Worker opens from the list with the keyboard and its page has Settings, Prompt and Tries tabs", async ({
+  page,
+}) => {
   await open(page, "/factories/e2e-factory/workers", "Workers");
 
   await page.getByRole("link", { name: /implementer/ }).focus();
@@ -75,7 +84,9 @@ test("a Worker opens from the list with the keyboard and its page has Settings, 
   await expect(page.getByRole("tabpanel")).toContainText("No tries yet");
 });
 
-test("a Worker page shows model, effort, runner, skills, MCP servers and secret names, never a secret value", async ({ page }) => {
+test("a Worker page shows model, effort, runner, skills, MCP servers and secret names, never a secret value", async ({
+  page,
+}) => {
   const bodies: Array<string> = [];
   page.on("response", async (r) => {
     if (r.url().includes("/api/dashboard/factories/e2e-factory/workers")) bodies.push(await r.text());
@@ -83,7 +94,11 @@ test("a Worker page shows model, effort, runner, skills, MCP servers and secret 
   await open(page, "/factories/e2e-factory/workers/implementer", "implementer");
 
   const settings = page.getByRole("tabpanel");
-  const field = (name: string) => settings.getByRole("listitem").filter({ has: page.getByRole("term").filter({ hasText: new RegExp(`^${name}$`) }) }).getByRole("definition");
+  const field = (name: string) =>
+    settings
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("term").filter({ hasText: new RegExp(`^${name}$`) }) })
+      .getByRole("definition");
   await expect(field("Worker role")).toHaveText("IMPLEMENT");
   await expect(field("Model")).toContainText("claude-e2e-default");
   await expect(field("Runner")).toContainText("linux-small");
@@ -99,10 +114,13 @@ test("a Worker page shows model, effort, runner, skills, MCP servers and secret 
   await expect(skills).toHaveCount(6);
   await expect(skills.filter({ hasText: "local-check" })).toContainText("Only the implementer has this skill.");
   await expect(skills.filter({ has: page.getByText("plan", { exact: true }) })).toHaveCount(1);
-  await expect(skills.filter({ has: page.getByText("plan", { exact: true }) })).toContainText("The implementer's own plan skill.");
+  await expect(skills.filter({ has: page.getByText("plan", { exact: true }) })).toContainText(
+    "The implementer's own plan skill.",
+  );
   await expect(skills.filter({ has: page.getByText("plan", { exact: true }) })).toContainText("this Worker only");
   await expect(field("Skills")).not.toContainText("How to run the plan stage.");
-  for (const skill of ["triage", "implement", "verify", "grade"]) await expect(skills.filter({ has: page.getByText(skill, { exact: true }) })).toHaveCount(1);
+  for (const skill of ["triage", "implement", "verify", "grade"])
+    await expect(skills.filter({ has: page.getByText(skill, { exact: true }) })).toHaveCount(1);
 
   // The reviewer sets its own model, and uses the repo-wide plan skill.
   await page.goto("/factories/e2e-factory/workers/reviewer");
@@ -136,11 +154,29 @@ test("a Worker page lists its recent tries across runs with their outcome, newes
     title: "Older run",
     startedAt: a,
     history: [
-      { state: "triage", at: new Date(a.getTime() + MIN), tries: [{ status: "succeeded", startedAt: new Date(a.getTime() + MIN), finishedAt: new Date(a.getTime() + 2 * MIN), outcome: {} }] },
+      {
+        state: "triage",
+        at: new Date(a.getTime() + MIN),
+        tries: [
+          {
+            status: "succeeded",
+            startedAt: new Date(a.getTime() + MIN),
+            finishedAt: new Date(a.getTime() + 2 * MIN),
+            outcome: {},
+          },
+        ],
+      },
       {
         state: "implement",
         at: new Date(a.getTime() + 3 * MIN),
-        tries: [{ status: "failed", startedAt: new Date(a.getTime() + 3 * MIN), finishedAt: new Date(a.getTime() + 9 * MIN), error: `push refused for ${token}` }],
+        tries: [
+          {
+            status: "failed",
+            startedAt: new Date(a.getTime() + 3 * MIN),
+            finishedAt: new Date(a.getTime() + 9 * MIN),
+            error: `push refused for ${token}`,
+          },
+        ],
       },
     ],
   });
@@ -152,12 +188,26 @@ test("a Worker page lists its recent tries across runs with their outcome, newes
       {
         state: "implement",
         at: new Date(b.getTime() + MIN),
-        tries: [{ status: "succeeded", startedAt: new Date(b.getTime() + MIN), finishedAt: new Date(b.getTime() + 5 * MIN), outcome: { summary: "done" } }],
+        tries: [
+          {
+            status: "succeeded",
+            startedAt: new Date(b.getTime() + MIN),
+            finishedAt: new Date(b.getTime() + 5 * MIN),
+            outcome: { summary: "done" },
+          },
+        ],
       },
       {
         state: "verify",
         at: new Date(b.getTime() + 6 * MIN),
-        tries: [{ status: "succeeded", startedAt: new Date(b.getTime() + 6 * MIN), finishedAt: new Date(b.getTime() + 8 * MIN), outcome: { verdict: "fail" } }],
+        tries: [
+          {
+            status: "succeeded",
+            startedAt: new Date(b.getTime() + 6 * MIN),
+            finishedAt: new Date(b.getTime() + 8 * MIN),
+            outcome: { verdict: "fail" },
+          },
+        ],
       },
     ],
   });
@@ -169,7 +219,10 @@ test("a Worker page lists its recent tries across runs with their outcome, newes
   await open(page, "/factories/e2e-factory/workers/implementer", "implementer");
   await page.getByRole("tab", { name: "Tries" }).click();
 
-  const rows = page.getByRole("tabpanel").getByRole("row").filter({ has: page.getByRole("cell") });
+  const rows = page
+    .getByRole("tabpanel")
+    .getByRole("row")
+    .filter({ has: page.getByRole("cell") });
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toContainText("Newer run");
   await expect(rows.nth(0)).toContainText("Succeeded");
@@ -182,7 +235,12 @@ test("a Worker page lists its recent tries across runs with their outcome, newes
   // The reviewer's rejected try is on the reviewer's page only.
   await page.goto("/factories/e2e-factory/workers/reviewer");
   await page.getByRole("tab", { name: "Tries" }).click();
-  await expect(page.getByRole("tabpanel").getByRole("row").filter({ has: page.getByRole("cell") })).toHaveCount(1);
+  await expect(
+    page
+      .getByRole("tabpanel")
+      .getByRole("row")
+      .filter({ has: page.getByRole("cell") }),
+  ).toHaveCount(1);
   await expect(page.getByRole("tabpanel")).toContainText("Rejected");
 
   // A row opens its try on the run page.
@@ -202,13 +260,38 @@ test("the foreman's tries are its triage Stage; the planner's are its plan Stage
     title: "Triage me",
     startedAt: start,
     history: [
-      { state: "triage", at: new Date(start.getTime() + MIN), tries: [{ status: "succeeded", startedAt: new Date(start.getTime() + MIN), finishedAt: new Date(start.getTime() + 2 * MIN), outcome: {} }] },
-      { state: "plan", at: new Date(start.getTime() + 3 * MIN), tries: [{ status: "succeeded", startedAt: new Date(start.getTime() + 3 * MIN), finishedAt: new Date(start.getTime() + 5 * MIN), outcome: {} }] },
+      {
+        state: "triage",
+        at: new Date(start.getTime() + MIN),
+        tries: [
+          {
+            status: "succeeded",
+            startedAt: new Date(start.getTime() + MIN),
+            finishedAt: new Date(start.getTime() + 2 * MIN),
+            outcome: {},
+          },
+        ],
+      },
+      {
+        state: "plan",
+        at: new Date(start.getTime() + 3 * MIN),
+        tries: [
+          {
+            status: "succeeded",
+            startedAt: new Date(start.getTime() + 3 * MIN),
+            finishedAt: new Date(start.getTime() + 5 * MIN),
+            outcome: {},
+          },
+        ],
+      },
     ],
   });
   await open(page, "/factories/e2e-factory/workers/foreman", "foreman");
   await page.getByRole("tab", { name: "Tries" }).click();
-  const rows = page.getByRole("tabpanel").getByRole("row").filter({ has: page.getByRole("cell") });
+  const rows = page
+    .getByRole("tabpanel")
+    .getByRole("row")
+    .filter({ has: page.getByRole("cell") });
   await expect(rows).toHaveCount(1);
   await expect(rows.nth(0)).toContainText("triage");
   await page.goto("/factories/e2e-factory/workers/planner");

@@ -49,7 +49,9 @@ describe("a paused step's sandbox (ADR 0002)", () => {
     expect(resumedCall.sandbox).toBe(out.sandbox);
     expect(resumedCall.command).toContain("claude -p --continue ");
     expect(resumedCall.envs.CLAUDE_CODE_OAUTH_TOKEN).toBe(OAUTH);
-    expect(sessionIdOf(w.mem.steps.get(resumed.id)!.transcripts![0]!)).toBe(sessionIdOf(w.mem.steps.get(paused.id)!.transcripts![0]!));
+    expect(sessionIdOf(w.mem.steps.get(resumed.id)!.transcripts![0]!)).toBe(
+      sessionIdOf(w.mem.steps.get(paused.id)!.transcripts![0]!),
+    );
     expect(w.sb.snapshotsDeleted).toEqual([snapshot]);
     expect(w.sb.deleted).toContain(out.sandbox);
     expect(w.mem.runs.get(w.run.id)!.wait_snapshot_id).toBeNull();

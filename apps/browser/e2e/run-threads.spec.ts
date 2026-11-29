@@ -50,7 +50,14 @@ test("Create Thread opens the run's new thread in its factory's chat with the mi
 
   await expect(page).toHaveURL(new RegExp(`/factories/${FACTORY_NAME}/chat/[A-Za-z0-9_-]+$`));
   await expect(page.getByRole("heading", { name: "Add a health check #201" })).toBeVisible();
-  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/, /^triage → plan/, /^plan → implement/, /^implement → OPEN_PR/, /^PR #140 opened/]);
+  await expect(milestones(page)).toHaveText([
+    /^RECEIVED/,
+    /^RECEIVED → triage/,
+    /^triage → plan/,
+    /^plan → implement/,
+    /^implement → OPEN_PR/,
+    /^PR #140 opened/,
+  ]);
 });
 
 test("a run that has a thread offers Open Thread, which opens that same thread", async ({ page }) => {
@@ -77,7 +84,12 @@ test("the get-or-create endpoint answers every call, even simultaneous ones, wit
 
   const ids = await page.evaluate(
     async ({ factory, runId }) => {
-      const call = async () => ((await (await fetch(`/api/dashboard/factories/${factory}/runs/${runId}/thread`, { method: "POST" })).json()) as { id: string }).id;
+      const call = async () =>
+        (
+          (await (
+            await fetch(`/api/dashboard/factories/${factory}/runs/${runId}/thread`, { method: "POST" })
+          ).json()) as { id: string }
+        ).id;
       const together = await Promise.all(Array.from({ length: 8 }, call));
       return [...together, await call()];
     },
@@ -90,7 +102,15 @@ test("the get-or-create endpoint answers every call, even simultaneous ones, wit
 
 /** The run's thread id, through the endpoint the run page calls. */
 const createThread = (page: Page, factory: string, runId: string) =>
-  page.evaluate(async ({ factory, runId }) => ((await (await fetch(`/api/dashboard/factories/${factory}/runs/${runId}/thread`, { method: "POST" })).json()) as { id: string }).id, { factory, runId });
+  page.evaluate(
+    async ({ factory, runId }) =>
+      (
+        (await (
+          await fetch(`/api/dashboard/factories/${factory}/runs/${runId}/thread`, { method: "POST" })
+        ).json()) as { id: string }
+      ).id,
+    { factory, runId },
+  );
 
 test("a factory's chat lists only that factory's Run Threads and opens any of them", async ({ page }) => {
   const mine = await seed.add(shippedRun(204, "Thread in this factory"));
@@ -100,7 +120,11 @@ test("a factory's chat lists only that factory's Run Threads and opens any of th
   const threadId = await createThread(page, FACTORY_NAME, mine);
   await createThread(page, SECOND_FACTORY_NAME, theirs);
 
-  await page.getByRole("navigation", { name: "Dashboard" }).getByRole("list", { name: FACTORY_NAME }).getByRole("link", { name: "Chat", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Dashboard" })
+    .getByRole("list", { name: FACTORY_NAME })
+    .getByRole("link", { name: "Chat", exact: true })
+    .click();
 
   await expect(page).toHaveURL(`/factories/${FACTORY_NAME}/chat`);
   const threads = page.getByRole("list", { name: "Run Threads" }).getByRole("listitem");
@@ -111,7 +135,9 @@ test("a factory's chat lists only that factory's Run Threads and opens any of th
   await expect(milestones(page).first()).toContainText("RECEIVED");
 
   await page.goto(`/factories/${SECOND_FACTORY_NAME}/chat`);
-  await expect(page.getByRole("list", { name: "Run Threads" }).getByRole("listitem")).toHaveText([/Thread in the other factory/]);
+  await expect(page.getByRole("list", { name: "Run Threads" }).getByRole("listitem")).toHaveText([
+    /Thread in the other factory/,
+  ]);
 });
 
 test("a factory's chat without threads says so", async ({ page }) => {
@@ -144,14 +170,21 @@ test("a thread or run of another factory is not reachable through this factory",
 });
 
 test("a thread's responses redact secrets in the issue title and PR URL", async ({ page }) => {
-  const id = await seed.add({ ...shippedRun(213, `Rotate ${LEAKED_TOKEN}`), prUrl: `https://github.com/acme/${LEAKED_TOKEN}/pull/140` });
+  const id = await seed.add({
+    ...shippedRun(213, `Rotate ${LEAKED_TOKEN}`),
+    prUrl: `https://github.com/acme/${LEAKED_TOKEN}/pull/140`,
+  });
   await openRun(page, id);
   const threadId = await createThread(page, FACTORY_NAME, id);
 
   const bodies = await page.evaluate(
     async ({ factory, runId, threadId }) => {
       const base = `/api/dashboard/factories/${factory}`;
-      return Promise.all([`${base}/threads`, `${base}/threads/${threadId}`, `${base}/runs/${runId}/thread`].map(async (url) => (await fetch(url)).text()));
+      return Promise.all(
+        [`${base}/threads`, `${base}/threads/${threadId}`, `${base}/runs/${runId}/thread`].map(async (url) =>
+          (await fetch(url)).text(),
+        ),
+      );
     },
     { factory: FACTORY_NAME, runId: id, threadId },
   );
@@ -201,7 +234,9 @@ test("a thread created after the factory's chat was opened is in its list right 
   await expect(page.getByRole("list", { name: "Run Threads" }).getByRole("listitem")).toHaveText([/Fresh thread/]);
 });
 
-test("milestones are derived on each read: new moves appear, secrets are redacted, nothing is stored in the chat", async ({ page }) => {
+test("milestones are derived on each read: new moves appear, secrets are redacted, nothing is stored in the chat", async ({
+  page,
+}) => {
   const id = await seed.add({
     number: 209,
     title: "Derived milestones",
@@ -220,7 +255,12 @@ test("milestones are derived on each read: new moves appear, secrets are redacte
   await seed.move(id, "verify", "candidate ready");
   await page.reload();
 
-  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/, /^triage → implement/, /^implement → verify/]);
+  await expect(milestones(page)).toHaveText([
+    /^RECEIVED/,
+    /^RECEIVED → triage/,
+    /^triage → implement/,
+    /^implement → verify/,
+  ]);
   expect(await seed.chatMessageCount(threadId)).toBe(0);
 });
 
@@ -234,7 +274,9 @@ test("the database refuses a second thread for a run, and a thread under another
   await expect(seed.bindThread("wrong-factory", SECOND_FACTORY_NAME, other)).rejects.toThrow(/foreign key/i);
 });
 
-test("Conversation View draws each milestone as a divider; Events-only swaps them for a plain text log", async ({ page }) => {
+test("Conversation View draws each milestone as a divider; Events-only swaps them for a plain text log", async ({
+  page,
+}) => {
   const id = await seed.add(shippedRun(220, "Toggle the view"));
   await openRun(page, id);
   await page.getByRole("button", { name: "Create Thread" }).click();
@@ -262,7 +304,12 @@ test("Conversation View draws each milestone as a divider; Events-only swaps the
 });
 
 test("an open thread shows a new move without a reload", async ({ page }) => {
-  const id = await seed.add({ number: 221, title: "Live moves", startedAt: START, history: [{ state: "triage", at: after(1 * MIN), reason: "labelled issue" }] });
+  const id = await seed.add({
+    number: 221,
+    title: "Live moves",
+    startedAt: START,
+    history: [{ state: "triage", at: after(1 * MIN), reason: "labelled issue" }],
+  });
   await openRun(page, id);
   await page.getByRole("button", { name: "Create Thread" }).click();
   await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/]);

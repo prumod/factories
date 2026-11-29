@@ -5,7 +5,16 @@
  * a composer docked at the bottom. The viewport follows the stream and stays put once the reader
  * scrolls up.
  */
-import { ActionBarPrimitive, AuiIf, ComposerPrimitive, ErrorPrimitive, MessagePrimitive, ThreadPrimitive, useAui, useAuiState } from "@assistant-ui/react";
+import {
+  ActionBarPrimitive,
+  AuiIf,
+  ComposerPrimitive,
+  ErrorPrimitive,
+  MessagePrimitive,
+  ThreadPrimitive,
+  useAui,
+  useAuiState,
+} from "@assistant-ui/react";
 import type { AssistantState } from "@assistant-ui/react";
 import { Button } from "@ui-sdk/react/button";
 import { ArrowDown, ArrowUp, Check, Copy, Factory, Inbox, OctagonAlert, Square, Zap } from "lucide-react";
@@ -41,13 +50,18 @@ export function Thread({ factories, runThread }: { factories: ReadonlyArray<stri
   const messageTimes = useRef(new Map<string, Date>());
   return (
     <ThreadPrimitive.Root className="flex h-full min-h-0 flex-col">
-      <ThreadPrimitive.Viewport turnAnchor="top" className="relative flex min-h-0 flex-1 flex-col overflow-y-auto scroll-smooth [scrollbar-gutter:stable_both-edges]">
+      <ThreadPrimitive.Viewport
+        turnAnchor="top"
+        className="relative flex min-h-0 flex-1 flex-col overflow-y-auto scroll-smooth [scrollbar-gutter:stable_both-edges]"
+      >
         <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-6 pt-8">
           <div className="mb-10 flex flex-col gap-7 empty:hidden">
             <ThreadPrimitive.Messages>
               {({ message }) => (
                 <>
-                  {runThread && <MilestonesBefore messageId={message.id} view={runThread} times={messageTimes.current} />}
+                  {runThread && (
+                    <MilestonesBefore messageId={message.id} view={runThread} times={messageTimes.current} />
+                  )}
                   {message.role === "user" ? <UserMessage /> : <AssistantMessage />}
                 </>
               )}
@@ -61,7 +75,9 @@ export function Thread({ factories, runThread }: { factories: ReadonlyArray<stri
             <ScrollToBottom />
             {runThread?.closed ? (
               <>
-                <p role="status" className="rounded-lg border bg-card px-3.5 py-3 text-sm text-muted-foreground">{runThread.closed}</p>
+                <p role="status" className="rounded-lg border bg-card px-3.5 py-3 text-sm text-muted-foreground">
+                  {runThread.closed}
+                </p>
                 {runThread.gate}
               </>
             ) : (
@@ -77,7 +93,13 @@ export function Thread({ factories, runThread }: { factories: ReadonlyArray<stri
 /** The assistant's badge: one chat serves every factory, so it has no factory's initial. */
 function AssistantBadge({ className }: { className?: string }) {
   return (
-    <span aria-hidden className={cn("flex shrink-0 items-center justify-center rounded-md bg-primary/25 text-primary-text [&_svg]:size-[60%]", className)}>
+    <span
+      aria-hidden
+      className={cn(
+        "flex shrink-0 items-center justify-center rounded-md bg-primary/25 text-primary-text [&_svg]:size-[60%]",
+        className,
+      )}
+    >
       <Factory />
     </span>
   );
@@ -94,9 +116,12 @@ function Welcome({ factories }: { factories: ReadonlyArray<string> }) {
   return (
     <div className="my-auto flex flex-col items-center pb-10 text-center">
       <AssistantBadge className="size-10" />
-      <h2 className="mt-5 text-xl font-semibold tracking-tight">{factories.length === 1 ? `Ask ${factories[0]}` : "Ask your factories"}</h2>
+      <h2 className="mt-5 text-xl font-semibold tracking-tight">
+        {factories.length === 1 ? `Ask ${factories[0]}` : "Ask your factories"}
+      </h2>
       <p className="mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">
-        Ask about the runs of {factories.join(", ")}, find out why one escalated, or answer, approve and retry runs. Anything that changes a run waits for your approval.
+        Ask about the runs of {factories.join(", ")}, find out why one escalated, or answer, approve and retry runs.
+        Anything that changes a run waits for your approval.
       </p>
       <ul className="mt-8 grid w-full max-w-xl gap-2 sm:grid-cols-3">
         {STARTERS.map(({ icon: Icon, title, prompt }) => (
@@ -120,7 +145,15 @@ function Welcome({ factories }: { factories: ReadonlyArray<string> }) {
  * keeps each message's first createdAt: the runtime can stamp a live message anew when it converts it,
  * which would pull later milestones above it.
  */
-function MilestonesBefore({ messageId, view, times }: { messageId: string | null; view: RunThreadView; times: Map<string, Date> }) {
+function MilestonesBefore({
+  messageId,
+  view,
+  times,
+}: {
+  messageId: string | null;
+  view: RunThreadView;
+  times: Map<string, Date>;
+}) {
   const messages = useAuiState((s) => s.thread.messages);
   const { milestones, renderMilestones } = view;
   const between = useMemo(
@@ -144,7 +177,10 @@ function RunThreadWelcome({ issue }: { issue: number }) {
     <div className="my-auto flex flex-col items-center pb-10 text-center">
       <AssistantBadge className="size-10" />
       <h2 className="mt-5 text-xl font-semibold tracking-tight">Ask about #{issue}</h2>
-      <p className="mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">The Foreman answers about this run and can offer actions on it. Anything that changes the run waits for your approval.</p>
+      <p className="mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">
+        The Foreman answers about this run and can offer actions on it. Anything that changes the run waits for your
+        approval.
+      </p>
     </div>
   );
 }
@@ -166,7 +202,11 @@ function Working() {
   return (
     <span role="status" aria-label="Working on a reply" className="flex h-6 items-center gap-1">
       {[0, 150, 300].map((delay) => (
-        <span key={delay} className="size-1.5 animate-pulse rounded-full bg-muted-foreground/70" style={{ animationDelay: `${delay}ms` }} />
+        <span
+          key={delay}
+          className="size-1.5 animate-pulse rounded-full bg-muted-foreground/70"
+          style={{ animationDelay: `${delay}ms` }}
+        />
       ))}
     </span>
   );
@@ -180,7 +220,10 @@ const AssistantMessage: FC = () => {
         <MessagePrimitive.Parts components={{ Text: MarkdownText, Empty: Working, tools: { Fallback: ToolCallRow } }} />
         <KeptReply />
         <MessagePrimitive.Error>
-          <ErrorPrimitive.Root role="alert" className="mt-3 flex items-start gap-2 rounded-md border border-red-400/30 bg-red-400/5 px-3 py-2.5 text-sm text-red-300">
+          <ErrorPrimitive.Root
+            role="alert"
+            className="mt-3 flex items-start gap-2 rounded-md border border-red-400/30 bg-red-400/5 px-3 py-2.5 text-sm text-red-300"
+          >
             <OctagonAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
             <ErrorPrimitive.Message className="min-w-0 break-words" />
           </ErrorPrimitive.Root>
@@ -191,9 +234,18 @@ const AssistantMessage: FC = () => {
         {/* Only under text, at a fixed height: the bar comes and goes with the pointer, the messages below stay put. */}
         <AuiIf condition={(s) => s.message.parts.some((p) => p.type === "text")}>
           <div className="mt-1.5 -ml-1.5 h-7">
-            <ActionBarPrimitive.Root hideWhenRunning autohide="not-last" className="flex items-center text-muted-foreground">
+            <ActionBarPrimitive.Root
+              hideWhenRunning
+              autohide="not-last"
+              className="flex items-center text-muted-foreground"
+            >
               <ActionBarPrimitive.Copy asChild>
-                <Button data-variant="ghost" aria-label="Copy" title="Copy" className="size-7 text-muted-foreground hover:text-foreground [&_svg]:size-3.5">
+                <Button
+                  data-variant="ghost"
+                  aria-label="Copy"
+                  title="Copy"
+                  className="size-7 text-muted-foreground hover:text-foreground [&_svg]:size-3.5"
+                >
                   <AuiIf condition={(s) => s.message.isCopied}>
                     <Check aria-hidden />
                   </AuiIf>
@@ -213,7 +265,10 @@ const AssistantMessage: FC = () => {
 function ScrollToBottom() {
   return (
     <ThreadPrimitive.ScrollToBottom asChild>
-      <Button aria-label="Scroll to the latest message" className="absolute -top-11 left-1/2 size-8 -translate-x-1/2 rounded-full bg-card shadow-md disabled:invisible [&_svg]:size-4">
+      <Button
+        aria-label="Scroll to the latest message"
+        className="absolute -top-11 left-1/2 size-8 -translate-x-1/2 rounded-full bg-card shadow-md disabled:invisible [&_svg]:size-4"
+      >
         <ArrowDown aria-hidden />
       </Button>
     </ThreadPrimitive.ScrollToBottom>
@@ -246,7 +301,11 @@ function Composer() {
         />
         <div className="flex items-center gap-2 px-2.5 pb-2.5">
           <p role={locked && !running ? "status" : undefined} className="mr-auto pl-1 text-xs text-muted-foreground/80">
-            {running ? "The factory is answering…" : state !== "open" ? COMPOSER_HINT[state] : "Enter to send, Shift+Enter for a new line"}
+            {running
+              ? "The factory is answering…"
+              : state !== "open"
+                ? COMPOSER_HINT[state]
+                : "Enter to send, Shift+Enter for a new line"}
           </p>
           {state === "behind" && !running && (
             <Button data-variant="ghost" onClick={() => tabs?.catchUp()} className="h-8 px-2.5 text-xs">
@@ -255,7 +314,13 @@ function Composer() {
           )}
           <AuiIf condition={(s) => !s.thread.isRunning}>
             <ComposerPrimitive.Send asChild>
-              <Button data-variant="solid" aria-label="Send" title="Send" disabled={locked} className="size-8 [&_svg]:size-4">
+              <Button
+                data-variant="solid"
+                aria-label="Send"
+                title="Send"
+                disabled={locked}
+                className="size-8 [&_svg]:size-4"
+              >
                 <ArrowUp aria-hidden />
               </Button>
             </ComposerPrimitive.Send>

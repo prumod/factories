@@ -14,12 +14,28 @@ describe("IMPLEMENT and the push broker", () => {
     const out = await doImplement(w.ctx, w.run, step);
     const head = remoteSha(w.remote, `refs/heads/${w.branch}`);
     expect(head).toMatch(/^[0-9a-f]{40}$/);
-    expect(out).toEqual({ ok: true, head_sha: head, branch: w.branch, reason: "added subtract", implement: { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "" } });
+    expect(out).toEqual({
+      ok: true,
+      head_sha: head,
+      branch: w.branch,
+      reason: "added subtract",
+      implement: {
+        skill: "implement",
+        status: "done",
+        summary: "added subtract",
+        commit_message: "Add subtract",
+        notes: "",
+      },
+    });
     expect(w.mem.runs.get("run-1")).toMatchObject({ head_sha: head, branch: w.branch, base_sha: w.base });
     // The push is recorded for the dashboard's workspace lane.
-    expect(w.mem.outbox.flatMap((e) => (e.kind === "pushed" ? [e.payload] : []))).toEqual([{ branch: w.branch, sha: head }]);
+    expect(w.mem.outbox.flatMap((e) => (e.kind === "pushed" ? [e.payload] : []))).toEqual([
+      { branch: w.branch, sha: head },
+    ]);
     const a = CFG.raw.git_author;
-    expect(sh(w.remote, `git log -1 --format='%an <%ae>|%cn <%ce>|%s|%P' ${head}`)).toBe(`${a.name} <${a.email}>|${a.name} <${a.email}>|Add subtract|${w.base}`);
+    expect(sh(w.remote, `git log -1 --format='%an <%ae>|%cn <%ce>|%s|%P' ${head}`)).toBe(
+      `${a.name} <${a.email}>|${a.name} <${a.email}>|Add subtract|${w.base}`,
+    );
     expect(remoteSha(w.remote, "refs/heads/main")).toBe(w.base); // never the base branch
     const files = w.sb.extracted[0]!;
     expect(files).toContain("workspace/.factory/plan.json");
@@ -31,8 +47,12 @@ describe("IMPLEMENT and the push broker", () => {
     const w = await world("implement", { plan: PLAN_OK });
     await doImplement(w.ctx, w.run, stepFor(w));
     const first = remoteSha(w.remote, `refs/heads/${w.branch}`)!;
-    const run = moveRun(w, "implement", { fix_attempts: 1, feedback: { source: "verifier", verdict: { summary: "missing test" } } });
-    w.results.implement = (c) => implementResult(c, (repo) => writeFileSync(join(repo, "test/sub.test.js"), "test('sub', () => {});\n"));
+    const run = moveRun(w, "implement", {
+      fix_attempts: 1,
+      feedback: { source: "verifier", verdict: { summary: "missing test" } },
+    });
+    w.results.implement = (c) =>
+      implementResult(c, (repo) => writeFileSync(join(repo, "test/sub.test.js"), "test('sub', () => {});\n"));
     const out = await doImplement(w.ctx, run, stepFor(w));
     const head = remoteSha(w.remote, `refs/heads/${w.branch}`)!;
     expect(out.head_sha).toBe(head);
@@ -62,17 +82,25 @@ describe("IMPLEMENT and the push broker", () => {
 
   test("the push broker refuses a change to a protected path; the remote is untouched", async () => {
     const w = await world("implement");
-    w.results.implement = (c) => implementResult(c, (repo) => writeFileSync(join(repo, ".github/workflows/ci.yml"), "on: pull_request\n"));
+    w.results.implement = (c) =>
+      implementResult(c, (repo) => writeFileSync(join(repo, ".github/workflows/ci.yml"), "on: pull_request\n"));
     const out = await doImplement(w.ctx, w.run, stepFor(w));
-    expect(out).toMatchObject({ ok: false, reason: "policy: change touches protected paths: .github/workflows/ci.yml" });
+    expect(out).toMatchObject({
+      ok: false,
+      reason: "policy: change touches protected paths: .github/workflows/ci.yml",
+    });
     expect(remoteSha(w.remote, `refs/heads/${w.branch}`)).toBeNull();
     expect(w.mem.runs.get("run-1")!.head_sha).toBeNull();
   });
 
   test("a commit that fails in the sandbox fails the step", async () => {
     const w = await world("implement");
-    w.sb.before.push((_id, cmd) => (cmd.startsWith("cd /workspace/repo && git add -A") ? { exitCode: 1, stdout: "", stderr: "fatal: no" } : undefined));
-    await expect(doImplement(w.ctx, w.run, stepFor(w))).rejects.toThrow("could not commit the agent's changes: fatal: no");
+    w.sb.before.push((_id, cmd) =>
+      cmd.startsWith("cd /workspace/repo && git add -A") ? { exitCode: 1, stdout: "", stderr: "fatal: no" } : undefined,
+    );
+    await expect(doImplement(w.ctx, w.run, stepFor(w))).rejects.toThrow(
+      "could not commit the agent's changes: fatal: no",
+    );
   });
 
   test("repo pre-commit hooks installed in the sandbox do not block committing the agent's changes", async () => {
@@ -109,7 +137,11 @@ describe("IMPLEMENT and the push broker", () => {
       return implementResult(c);
     };
     await execute(w2.ctx, s2.id);
-    expect(w2.mem.steps.get(s2.id)).toMatchObject({ status: "interrupted", error: "run run-1 moved to implement", outcome: null });
+    expect(w2.mem.steps.get(s2.id)).toMatchObject({
+      status: "interrupted",
+      error: "run run-1 moved to implement",
+      outcome: null,
+    });
     expect(remoteSha(w2.remote, `refs/heads/${w2.branch}`)).toBeNull();
   });
 
@@ -117,12 +149,19 @@ describe("IMPLEMENT and the push broker", () => {
     const w = await world("implement", { plan: PLAN_OK });
     await doImplement(w.ctx, w.run, stepFor(w));
     const agentHead = remoteSha(w.remote, `refs/heads/${w.branch}`)!;
-    moveRun(w, "implement", { fix_attempts: 1, feedback: { source: "verifier", verdict: { summary: "missing test" } } });
+    moveRun(w, "implement", {
+      fix_attempts: 1,
+      feedback: { source: "verifier", verdict: { summary: "missing test" } },
+    });
     let personHead = "";
     w.results.implement = (c) => {
       // While the sandbox runs, a person commits on top of the agent's branch and pushes it to the remote.
       const clone = tmp("factory-person-");
-      sh(clone, `git clone --quiet ${w.remote} repo && cd repo && git checkout --quiet -B ${w.branch} origin/${w.branch} && echo person > person.txt && git add -A && git commit --quiet -m "person fix" && git push --quiet origin HEAD:refs/heads/${w.branch}`, AUTHOR);
+      sh(
+        clone,
+        `git clone --quiet ${w.remote} repo && cd repo && git checkout --quiet -B ${w.branch} origin/${w.branch} && echo person > person.txt && git add -A && git commit --quiet -m "person fix" && git push --quiet origin HEAD:refs/heads/${w.branch}`,
+        AUTHOR,
+      );
       personHead = remoteSha(w.remote, `refs/heads/${w.branch}`)!;
       return implementResult(c, (repo) => writeFileSync(join(repo, "test/sub.test.js"), "test('sub', () => {});\n"));
     };
@@ -140,8 +179,19 @@ describe("IMPLEMENT and the push broker", () => {
   test.each([
     ["bundled", (c: Parameters<typeof implementResult>[0]) => implementResult(c)],
     ["no_changes", (c: Parameters<typeof implementResult>[0]) => implementResult(c, () => undefined)],
-    ["policy_rejected", (c: Parameters<typeof implementResult>[0]) => implementResult(c, (repo) => writeFileSync(join(repo, ".github/workflows/ci.yml"), "on: pull_request\n"))],
-    ["blocked", (c: Parameters<typeof implementResult>[0]) => ({ ...implementResult(c), status: "blocked", notes: "needs decision" })],
+    [
+      "policy_rejected",
+      (c: Parameters<typeof implementResult>[0]) =>
+        implementResult(c, (repo) => writeFileSync(join(repo, ".github/workflows/ci.yml"), "on: pull_request\n")),
+    ],
+    [
+      "blocked",
+      (c: Parameters<typeof implementResult>[0]) => ({
+        ...implementResult(c),
+        status: "blocked",
+        notes: "needs decision",
+      }),
+    ],
   ] as const)("runImplement returns explicit ImplementOutcome kind %s", async (expectedKind, makeResult) => {
     // result verification
     const w = await world("implement", { plan: PLAN_OK });
@@ -175,7 +225,9 @@ describe("IMPLEMENT and the push broker", () => {
       expect(c.command).toContain("claude -p --continue ");
       return { skill: "implement", status: "done", summary: "committed draft", commit_message: "Add draft", notes: "" };
     };
-    const resumedOut = await doImplement(w.ctx, w.run, stepFor(w, { id: "run-1-s2-t2", try: 2 }), { restoreFrom: "snap-sb-1-1" });
+    const resumedOut = await doImplement(w.ctx, w.run, stepFor(w, { id: "run-1-s2-t2", try: 2 }), {
+      restoreFrom: "snap-sb-1-1",
+    });
     expect(resumedOut.ok).toBe(true);
     expect(sh(w.remote, `git show ${resumedOut.head_sha}:src/draft.js`)).toBe("module.exports = 'wip';");
     expect(w.sb.restores).toEqual([{ snapshot: "snap-sb-1-1", sandbox: "sb-2" }]);

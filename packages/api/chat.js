@@ -179,7 +179,8 @@ export function describeRunState(state) {
 export const canStopRunState = (state) => describeRunState(state).stoppable;
 
 /** Whether Continue is allowed: only in Resumable states (STOPPED, ESCALATED) with a non-null resume target. */
-export const canContinueRun = (state, resumeState) => isResumableState(state) && typeof resumeState === "string" && resumeState.length > 0;
+export const canContinueRun = (state, resumeState) =>
+  isResumableState(state) && typeof resumeState === "string" && resumeState.length > 0;
 
 /** Whether Cancel is allowed in this run state: any state that is not permanently terminal. */
 export const canCancelRunState = (state) => !isPermanentTerminalState(state);
@@ -192,7 +193,11 @@ export const ACTION_TOOLS = {
   answer_run: {
     action: "answer",
     pinsStateSeq: true,
-    parameters: { type: "object", properties: { run_id: { type: "string" }, answer: { type: "string" } }, required: ["run_id", "answer"] },
+    parameters: {
+      type: "object",
+      properties: { run_id: { type: "string" }, answer: { type: "string" } },
+      required: ["run_id", "answer"],
+    },
   },
   approve_run: {
     action: "approve",
@@ -202,16 +207,28 @@ export const ACTION_TOOLS = {
   decline_run: {
     action: "decline",
     pinsStateSeq: true,
-    parameters: { type: "object", properties: { run_id: { type: "string" }, note: { type: "string" } }, required: ["run_id", "note"] },
+    parameters: {
+      type: "object",
+      properties: { run_id: { type: "string" }, note: { type: "string" } },
+      required: ["run_id", "note"],
+    },
   },
   request_changes_run: {
     action: "request-changes",
     pinsStateSeq: true,
-    parameters: { type: "object", properties: { run_id: { type: "string" }, feedback: { type: "string" } }, required: ["run_id", "feedback"] },
+    parameters: {
+      type: "object",
+      properties: { run_id: { type: "string" }, feedback: { type: "string" } },
+      required: ["run_id", "feedback"],
+    },
   },
   retry_run: {
     action: "retry",
     pinsStateSeq: false,
-    parameters: { type: "object", properties: { run_id: { type: "string" }, note: { type: "string" } }, required: ["run_id"] },
+    parameters: {
+      type: "object",
+      properties: { run_id: { type: "string" }, note: { type: "string" } },
+      required: ["run_id"],
+    },
   },
 };

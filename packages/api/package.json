@@ -1,8 +1,8 @@
 {
   "name": "@factory/api",
   "private": true,
-  "type": "module",
   "description": "Shared by apps/backend and apps/browser: the TypeScript types of the dashboard API's responses (index.d.ts, types only) and the chat's tool contract (chat.js, plain JavaScript with its types in chat.d.ts).",
+  "type": "module",
   "types": "./index.d.ts",
   "exports": {
     ".": {

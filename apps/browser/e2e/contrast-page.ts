@@ -61,9 +61,13 @@ export function measureStatic(mode = "rest"): Array<Finding> {
     return chain;
   };
   const roots: Array<Document | ShadowRoot> = [document];
-  for (let i = 0; i < roots.length; i++) for (const el of roots[i]!.querySelectorAll("*")) if (el.shadowRoot) roots.push(el.shadowRoot);
+  for (let i = 0; i < roots.length; i++)
+    for (const el of roots[i]!.querySelectorAll("*")) if (el.shadowRoot) roots.push(el.shadowRoot);
   const all = (selector: string) => roots.flatMap((r) => [...r.querySelectorAll(selector)]);
-  const closest = (el: Element, selector: string) => chainOf(el).reverse().find((e) => e.matches(selector)) ?? null;
+  const closest = (el: Element, selector: string) =>
+    chainOf(el)
+      .reverse()
+      .find((e) => e.matches(selector)) ?? null;
   const opacityAt = (chain: Array<Element>) => {
     const out: Array<number> = [];
     let cum = 1;
@@ -122,7 +126,14 @@ export function measureStatic(mode = "rest"): Array<Finding> {
   });
   for (const n of texts) {
     const el = n.parentElement;
-    if (!el || !(n.textContent ?? "").trim() || ["SCRIPT", "STYLE", "OPTION"].includes(el.tagName) || !visible(el) || inactive(el)) continue;
+    if (
+      !el ||
+      !(n.textContent ?? "").trim() ||
+      ["SCRIPT", "STYLE", "OPTION"].includes(el.tagName) ||
+      !visible(el) ||
+      inactive(el)
+    )
+      continue;
     const cs = getComputedStyle(el);
     const cum = opacityAt(chainOf(el)).at(-1)!;
     const size = Number.parseFloat(cs.fontSize);
@@ -131,7 +142,8 @@ export function measureStatic(mode = "rest"): Array<Finding> {
     const color = parse(cs.color);
     const bgs = backdrop(el, true);
     const bad = bgs.map((bg) => ({ r: ratio(mix(bg, color, cum), bg), bg })).sort((a, b) => a.r - b.r)[0]!;
-    if (bad.r < need) push({ kind: "text", need, ratio: bad.r, what: describe(el), fg: hex(mix(bad.bg, color, cum)), bg: hex(bad.bg) });
+    if (bad.r < need)
+      push({ kind: "text", need, ratio: bad.r, what: describe(el), fg: hex(mix(bad.bg, color, cum)), bg: hex(bad.bg) });
   }
 
   for (const svg of all("svg")) {
@@ -141,18 +153,31 @@ export function measureStatic(mode = "rest"): Array<Finding> {
     const color = parse(cs.color);
     const bgs = backdrop(svg, false);
     const r = bgs.map((bg) => ({ r: ratio(mix(bg, color, cum), bg), bg })).sort((a, b) => a.r - b.r)[0]!;
-    if (r.r < NON_TEXT) push({ kind: "icon", need: NON_TEXT, ratio: r.r, what: describe(parentOf(svg)!), fg: hex(mix(r.bg, color, cum)), bg: hex(r.bg) });
+    if (r.r < NON_TEXT)
+      push({
+        kind: "icon",
+        need: NON_TEXT,
+        ratio: r.r,
+        what: describe(parentOf(svg)!),
+        fg: hex(mix(r.bg, color, cum)),
+        bg: hex(r.bg),
+      });
   }
 
   // A control's edge or fill must stand out from what surrounds it; one that has neither is known by its label.
-  for (const el of all('button, select, input, textarea, [role="tab"], [data-slot="button"], [data-slot="tree-label"], a[aria-current]')) {
+  for (const el of all(
+    'button, select, input, textarea, [role="tab"], [data-slot="button"], [data-slot="tree-label"], a[aria-current]',
+  )) {
     if (!visible(el) || inactive(el) || closest(el, "[aria-hidden=true]")) continue;
     const cs = getComputedStyle(el);
     const surround = backdrop(el, false);
     const cum = opacityAt(chainOf(el)).at(-1)!;
     const edges: Array<{ c: { rgb: Rgb; a: number }; kind: string }> = [];
     for (const side of ["Top", "Right", "Bottom", "Left"] as const) {
-      if (Number.parseFloat(cs.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 && cs.getPropertyValue(`border-${side.toLowerCase()}-style`) !== "none") {
+      if (
+        Number.parseFloat(cs.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 &&
+        cs.getPropertyValue(`border-${side.toLowerCase()}-style`) !== "none"
+      ) {
         edges.push({ c: parse(cs.getPropertyValue(`border-${side.toLowerCase()}-color`)), kind: "border" });
       }
     }
@@ -163,7 +188,14 @@ export function measureStatic(mode = "rest"): Array<Finding> {
     const best = Math.max(...drawn.map((e) => worst(mix(surround[0]!, e.c, cum), surround).r));
     if (best < NON_TEXT) {
       const e = drawn[0]!;
-      push({ kind: "edge", need: NON_TEXT, ratio: best, what: describe(el), fg: hex(mix(surround[0]!, e.c, cum)), bg: hex(surround[0]!) });
+      push({
+        kind: "edge",
+        need: NON_TEXT,
+        ratio: best,
+        what: describe(el),
+        fg: hex(mix(surround[0]!, e.c, cum)),
+        bg: hex(surround[0]!),
+      });
     }
   }
   return findings;
@@ -218,7 +250,8 @@ export function measureFocus(): Finding | null {
   const outline = cs.outlineStyle !== "none" && Number.parseFloat(cs.outlineWidth) > 0 ? parse(cs.outlineColor) : null;
   const shadow = /^(rgba?\([^)]*\)|color\([^)]*\)|oklab\([^)]*\)|oklch\([^)]*\))\s/.exec(cs.boxShadow);
   const ring = outline ?? (shadow ? parse(shadow[1]!) : null);
-  if (!ring || ring.a === 0) return { kind: "focus", need: 3, ratio: 1, what: `${what} (no focus indicator)`, fg: "none", bg: hex(surround) };
+  if (!ring || ring.a === 0)
+    return { kind: "focus", need: 3, ratio: 1, what: `${what} (no focus indicator)`, fg: "none", bg: hex(surround) };
   const shown = surround.map((v, i) => v * (1 - ring.a) + ring.rgb[i]! * ring.a);
   const r = ratio(shown, surround);
   return r < 3 ? { kind: "focus", need: 3, ratio: r, what, fg: hex(shown), bg: hex(surround) } : null;

@@ -90,15 +90,32 @@ const WEEKDAYS: Readonly<Record<string, number>> = { Sun: 0, Mon: 1, Tue: 2, Wed
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 /** The wall-clock minute, hour, day of month, month and day of week of an instant in `timezone`. */
-function wallClock(instant: Date, timezone: string): [minute: number, hour: number, dayOfMonth: number, month: number, dayOfWeek: number] {
+function wallClock(
+  instant: Date,
+  timezone: string,
+): [minute: number, hour: number, dayOfMonth: number, month: number, dayOfWeek: number] {
   let format = formatters.get(timezone);
   if (!format) {
-    format = new Intl.DateTimeFormat("en-US", { timeZone: timezone, hourCycle: "h23", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", weekday: "short" });
+    format = new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      hourCycle: "h23",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      weekday: "short",
+    });
     formatters.set(timezone, format);
   }
   const parts = format.formatToParts(instant);
   const part = (type: string) => parts.find((p) => p.type === type)!.value;
-  return [Number(part("minute")), Number(part("hour")), Number(part("day")), Number(part("month")), WEEKDAYS[part("weekday")]!];
+  return [
+    Number(part("minute")),
+    Number(part("hour")),
+    Number(part("day")),
+    Number(part("month")),
+    WEEKDAYS[part("weekday")]!,
+  ];
 }
 
 const HALF_HOUR_MS = 30 * MINUTE_MS;
@@ -124,13 +141,22 @@ function repeatsEarlier(t: number, timezone: string): boolean {
 export function firingsInGrace(expr: string, timezone: string, now: Date, graceS: number): Array<Date> {
   const parsed = parse(expr);
   if ("problems" in parsed) throw new Error(`invalid cron '${expr}': ${parsed.problems.join("; ")}`);
-  const [minute, hour, dayOfMonth, month, dayOfWeek] = parsed.fields as [ParsedField, ParsedField, ParsedField, ParsedField, ParsedField];
+  const [minute, hour, dayOfMonth, month, dayOfWeek] = parsed.fields as [
+    ParsedField,
+    ParsedField,
+    ParsedField,
+    ParsedField,
+    ParsedField,
+  ];
   const fixedHour = expr.trim().split(/\s+/)[1] !== "*";
   const newest = Math.floor(now.getTime() / MINUTE_MS) * MINUTE_MS;
   const due: Array<Date> = [];
   for (let t = newest; t > now.getTime() - graceS * 1000; t -= MINUTE_MS) {
     const [mi, h, d, mo, w] = wallClock(new Date(t), timezone);
-    const days = dayOfMonth.star || dayOfWeek.star ? dayOfMonth.values.has(d) && dayOfWeek.values.has(w) : dayOfMonth.values.has(d) || dayOfWeek.values.has(w);
+    const days =
+      dayOfMonth.star || dayOfWeek.star
+        ? dayOfMonth.values.has(d) && dayOfWeek.values.has(w)
+        : dayOfMonth.values.has(d) || dayOfWeek.values.has(w);
     if (!(minute.values.has(mi) && hour.values.has(h) && month.values.has(mo) && days)) continue;
     if (fixedHour && repeatsEarlier(t, timezone)) continue;
     due.push(new Date(t));

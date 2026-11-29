@@ -36,7 +36,10 @@ test("each automation shows its trigger, its filters and the instruction the for
   await expect(main).toContainText("GitHub");
   await expect(main).toContainText("Issue assigned");
   const filter = (region: ReturnType<typeof automation>, term: string) =>
-    region.getByRole("listitem").filter({ has: page.getByRole("term").filter({ hasText: new RegExp(`^${term}$`) }) }).getByRole("definition");
+    region
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("term").filter({ hasText: new RegExp(`^${term}$`) }) })
+      .getByRole("definition");
   await expect(filter(main, "Repositories")).toHaveText("example-org/example-repo");
   await expect(filter(main, "Assignees")).toHaveText("e2e-assignee");
   await expect(filter(main, "Labels")).toHaveText("e2e-label");
@@ -58,10 +61,34 @@ test("each automation shows its trigger, its filters and the instruction the for
 });
 
 test("each automation lists the runs it started, as recorded on the run", async ({ page }) => {
-  await seed.add({ number: 71, title: "Assigned first", state: "implement", startedAt: ago(3 * HOUR), automation: "issue-assigned" });
-  await seed.add({ number: 72, title: "Assigned second", state: "REJECTED", startedAt: ago(2 * HOUR), automation: "issue-assigned" });
-  await seed.add({ number: 73, title: "A bug", state: "NEEDS_INFO", startedAt: ago(1 * HOUR), automation: "label-bug" });
-  await seed.add({ number: 74, title: "Started by nobody listed", state: "implement", startedAt: ago(HOUR / 2), automation: "removed-automation" });
+  await seed.add({
+    number: 71,
+    title: "Assigned first",
+    state: "implement",
+    startedAt: ago(3 * HOUR),
+    automation: "issue-assigned",
+  });
+  await seed.add({
+    number: 72,
+    title: "Assigned second",
+    state: "REJECTED",
+    startedAt: ago(2 * HOUR),
+    automation: "issue-assigned",
+  });
+  await seed.add({
+    number: 73,
+    title: "A bug",
+    state: "NEEDS_INFO",
+    startedAt: ago(1 * HOUR),
+    automation: "label-bug",
+  });
+  await seed.add({
+    number: 74,
+    title: "Started by nobody listed",
+    state: "implement",
+    startedAt: ago(HOUR / 2),
+    automation: "removed-automation",
+  });
 
   await open(page);
 
@@ -90,10 +117,22 @@ test("an automation that started no run says so", async ({ page }) => {
   await expect(automation(page, "label-bug").getByRole("table")).toHaveCount(0);
 });
 
-test("the Automations item in the sidebar is the current page and every route needs a session", async ({ page, request }) => {
+test("the Automations item in the sidebar is the current page and every route needs a session", async ({
+  page,
+  request,
+}) => {
   await open(page);
-  await expect(page.getByRole("navigation").getByRole("list", { name: FACTORY_NAME }).getByRole("link", { name: "Automations", exact: true })).toHaveAttribute("aria-current", "page");
-  for (const path of ["/api/dashboard/factories/e2e-factory/workers", "/api/dashboard/factories/e2e-factory/workers/implementer", "/api/dashboard/factories/e2e-factory/automations"]) {
+  await expect(
+    page
+      .getByRole("navigation")
+      .getByRole("list", { name: FACTORY_NAME })
+      .getByRole("link", { name: "Automations", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  for (const path of [
+    "/api/dashboard/factories/e2e-factory/workers",
+    "/api/dashboard/factories/e2e-factory/workers/implementer",
+    "/api/dashboard/factories/e2e-factory/automations",
+  ]) {
     expect((await request.get(path)).status()).toBe(401);
   }
 });

@@ -47,7 +47,12 @@ function makeEngine(over: Partial<Db> = {}) {
   const started: Array<string> = [];
   const execute = async (_ctx: unknown, stepId: string) => void started.push(stepId);
   // Identity redactor: the engine redacts every reason it stores; a test that needs real redaction sets its own.
-  const ctx = { cfg: load(ENGINE_DEF), db: fakeDb(writes, over), execute, redactor: { text: (s: string) => s } } as unknown as EngineCtx;
+  const ctx = {
+    cfg: load(ENGINE_DEF),
+    db: fakeDb(writes, over),
+    execute,
+    redactor: { text: (s: string) => s },
+  } as unknown as EngineCtx;
   return { eng: new Engine(ctx), started, writes, ctx };
 }
 
@@ -112,7 +117,15 @@ describe("starting steps", () => {
     const run = { id: "r1", issue_ref: "acme/api#1", ticket: { url: "u" } } as unknown as Run;
     await eng.comment(run, "k", "question: tok-secret?");
     const [notice] = eng.notice(run, eng.ctx.cfg.notifyEvents[0]!, "found tok-secret");
-    await createEngineBus(eng.ctx).deliver({ id: eventId(run.id, notice!.kind, notice!.subject), run_id: run.id, ...notice!, created_at: new Date(), delivered_at: null, attempts: 0, last_error: null });
+    await createEngineBus(eng.ctx).deliver({
+      id: eventId(run.id, notice!.kind, notice!.subject),
+      run_id: run.id,
+      ...notice!,
+      created_at: new Date(),
+      delivered_at: null,
+      attempts: 0,
+      last_error: null,
+    });
     expect(posted).toEqual(["question: [REDACTED]?"]);
     expect(sent).toEqual(["found [REDACTED]"]);
   });
@@ -135,8 +148,17 @@ function spyEngine(over: Partial<Db> = {}, cfgRaw: Dict = {}) {
   const made = makeEngine(over);
   const { eng } = made;
   Object.assign(eng.ctx.cfg.raw, cfgRaw);
-  const calls: Calls = { moves: [], escalations: [], finishes: [], fixes: [], comments: [], notices: [], reverifies: [] };
-  eng.move = async (_run, state, reason, attempt = null, fields = {}) => void calls.moves.push([state, reason, attempt, fields]);
+  const calls: Calls = {
+    moves: [],
+    escalations: [],
+    finishes: [],
+    fixes: [],
+    comments: [],
+    notices: [],
+    reverifies: [],
+  };
+  eng.move = async (_run, state, reason, attempt = null, fields = {}) =>
+    void calls.moves.push([state, reason, attempt, fields]);
   eng.escalate = async (_run, reason) => void calls.escalations.push(reason);
   eng.finish = async (_run, state, reason, explain) => void calls.finishes.push([state, reason, explain]);
   eng.comment = async (_run, key, body) => void calls.comments.push([key, body]);
@@ -152,11 +174,15 @@ function stepRow(outcome: Dict, over: Partial<Step> = {}): Step {
 }
 
 describe("on_success", () => {
-  const run = (state: string, over: Dict = {}) => runRow({ state, state_seq: 3, fix_attempts: 0, issue_ref: "acme/api#1", ...over });
+  const run = (state: string, over: Dict = {}) =>
+    runRow({ state, state_seq: 3, fix_attempts: 0, issue_ref: "acme/api#1", ...over });
 
   test("TRIAGE accept posts the deliverable once per state_seq, then moves to PLAN", async () => {
     const { eng, calls } = spyEngine();
-    await eng.onSuccess(run("triage"), stepRow({ decision: "accept", summary: "ok", deliverable: "D", verification: "V", route: "plan" }));
+    await eng.onSuccess(
+      run("triage"),
+      stepRow({ decision: "accept", summary: "ok", deliverable: "D", verification: "V", route: "plan" }),
+    );
     expect(calls.comments.map((c) => c[0])).toEqual(["r1:deliverable:3"]);
     expect(calls.comments[0]![1]).toContain("**Deliverable:** D");
     expect(calls.moves).toEqual([["plan", "ok", null, {}]]);
@@ -164,7 +190,10 @@ describe("on_success", () => {
 
   test("TRIAGE needs_info asks, notifies with the state_seq key and waits", async () => {
     const { eng, calls } = spyEngine();
-    await eng.onSuccess(run("triage"), stepRow({ decision: "needs_info", summary: "unclear", questions: ["Which API?", "Why?"] }));
+    await eng.onSuccess(
+      run("triage"),
+      stepRow({ decision: "needs_info", summary: "unclear", questions: ["Which API?", "Why?"] }),
+    );
     expect(calls.comments.map((c) => c[0])).toEqual(["r1:needs_info:3"]);
     expect(calls.comments[0]![1]).toContain("- Which API?\n- Why?");
     expect(calls.notices).toEqual([["NEEDS_INFO", "needs information: Which API?", "3"]]);
@@ -192,7 +221,10 @@ describe("on_success", () => {
 
   test("PLAN with a risk that needs approval asks for it and waits in AWAIT_PLAN_APPROVAL", async () => {
     const { eng, calls } = spyEngine({}, { plan_approval: { required_for_risk: ["high"] } });
-    await eng.onSuccess(run("plan"), stepRow({ summary: "s", steps: [], files: [], risk: "high", risk_reason: "touches auth", route: "implement" }));
+    await eng.onSuccess(
+      run("plan"),
+      stepRow({ summary: "s", steps: [], files: [], risk: "high", risk_reason: "touches auth", route: "implement" }),
+    );
     expect(calls.comments.map((c) => c[0])).toEqual(["r1:approval:3"]);
     expect(calls.comments[0]![1]).toContain("touches auth");
     expect(calls.moves.map((m) => [m[0], m[1]])).toEqual([["AWAIT_PLAN_APPROVAL", "high risk plan"]]);
@@ -209,26 +241,51 @@ describe("on_success", () => {
     const { eng, calls } = spyEngine();
     await eng.onSuccess(run("implement"), stepRow({ ok: false, reason: "tests fail", implement: { x: 1 } }));
     expect(calls.moves).toEqual([
-      ["implement", "fix attempt 1: implement: tests fail", 2, { fix_attempts: 1, feedback: { source: "implement", reason: "tests fail", implement: { x: 1 } } }],
+      [
+        "implement",
+        "fix attempt 1: implement: tests fail",
+        2,
+        { fix_attempts: 1, feedback: { source: "implement", reason: "tests fail", implement: { x: 1 } } },
+      ],
     ]);
   });
 
   test("VERIFY pass with an unaided attachment goes to GRADE", async () => {
-    const { eng, calls } = spyEngine({ attachmentsForRun: async () => [{ kind: "enforced" }, { kind: "unaided" }] as Array<StakeAttachment> });
-    await eng.onSuccess(run("verify", { head_sha: "abcdef0123456789abcdef0123456789abcdef01" }), stepRow({ verdict: "pass", commit_sha: "abcdef0123456789abcdef0123456789abcdef01", route: "done" }));
+    const { eng, calls } = spyEngine({
+      attachmentsForRun: async () => [{ kind: "enforced" }, { kind: "unaided" }] as Array<StakeAttachment>,
+    });
+    await eng.onSuccess(
+      run("verify", { head_sha: "abcdef0123456789abcdef0123456789abcdef01" }),
+      stepRow({ verdict: "pass", commit_sha: "abcdef0123456789abcdef0123456789abcdef01", route: "done" }),
+    );
     expect(calls.moves).toEqual([["GRADE", "verifier passed abcdef012345", null, {}]]);
   });
 
   test("VERIFY pass with only enforced attachments skips GRADE", async () => {
-    const { eng, calls } = spyEngine({ attachmentsForRun: async () => [{ kind: "enforced" }] as Array<StakeAttachment> });
-    await eng.onSuccess(run("verify", { head_sha: "abcdef0123456789abcdef0123456789abcdef01" }), stepRow({ verdict: "pass", commit_sha: "abcdef0123456789abcdef0123456789abcdef01", route: "done" }));
+    const { eng, calls } = spyEngine({
+      attachmentsForRun: async () => [{ kind: "enforced" }] as Array<StakeAttachment>,
+    });
+    await eng.onSuccess(
+      run("verify", { head_sha: "abcdef0123456789abcdef0123456789abcdef01" }),
+      stepRow({ verdict: "pass", commit_sha: "abcdef0123456789abcdef0123456789abcdef01", route: "done" }),
+    );
     expect(calls.moves).toEqual([["OPEN_PR", "verifier passed abcdef012345", null, {}]]);
   });
 
   test("VERIFY appends the verdict to the history and passes to OPEN_PR", async () => {
     const { eng, calls, writes } = spyEngine({ attachmentsForRun: async () => [] });
-    const v = { verdict: "pass", commit_sha: "abcdef0123456789abcdef0123456789abcdef01", tamper_check: "pass", summary: "good", checks: [], route: "done" };
-    await eng.onSuccess(run("verify", { head_sha: "abcdef0123456789abcdef0123456789abcdef01", verdict_history: [{ verdict: "fail" }] }), stepRow(v));
+    const v = {
+      verdict: "pass",
+      commit_sha: "abcdef0123456789abcdef0123456789abcdef01",
+      tamper_check: "pass",
+      summary: "good",
+      checks: [],
+      route: "done",
+    };
+    await eng.onSuccess(
+      run("verify", { head_sha: "abcdef0123456789abcdef0123456789abcdef01", verdict_history: [{ verdict: "fail" }] }),
+      stepRow(v),
+    );
     expect(writes).toContainEqual(["run", "r1", { verdict: v, verdict_history: [{ verdict: "fail" }, v] }]);
     expect(calls.moves).toEqual([["OPEN_PR", "verifier passed abcdef012345", null, {}]]);
   });
@@ -238,7 +295,12 @@ describe("on_success", () => {
     const v = { verdict: "fail", commit_sha: "abc", tamper_check: "fail", summary: "edited tests", checks: [] };
     await eng.onSuccess(run("verify", { verdict_history: null }), stepRow(v));
     expect(calls.moves).toEqual([
-      ["implement", "fix attempt 1: verifier failed (tamper_check fail): edited tests", 2, { fix_attempts: 1, feedback: { source: "verifier", verdict: v } }],
+      [
+        "implement",
+        "fix attempt 1: verifier failed (tamper_check fail): edited tests",
+        2,
+        { fix_attempts: 1, feedback: { source: "verifier", verdict: v } },
+      ],
     ]);
   });
 
@@ -249,11 +311,18 @@ describe("on_success", () => {
     calls.moves.length = 0;
     await eng.onSuccess(run("OPEN_PR"), stepRow({ ci: "failure", ci_detail: [{ name: "t" }] }));
     expect(calls.moves).toEqual([
-      ["implement", "fix attempt 1: CI failed on the PR", 2, { fix_attempts: 1, feedback: { source: "ci", checks: [{ name: "t" }] } }],
+      [
+        "implement",
+        "fix attempt 1: CI failed on the PR",
+        2,
+        { fix_attempts: 1, feedback: { source: "ci", checks: [{ name: "t" }] } },
+      ],
     ]);
     calls.moves.length = 0;
     await eng.onSuccess(run("OPEN_PR", { pr: { url: "u", number: 4 } }), stepRow({ ci: "success" }));
-    expect(calls.moves).toEqual([["DONE", "PR ready (CI success)", null, { pr: { url: "u", number: 4, ci: "success", done: true } }]]);
+    expect(calls.moves).toEqual([
+      ["DONE", "PR ready (CI success)", null, { pr: { url: "u", number: 4, ci: "success", done: true } }],
+    ]);
     expect(writes).toEqual([]);
   });
 });
@@ -263,7 +332,9 @@ describe("fix budget", () => {
     const { eng, calls } = spyEngine();
     const limit = eng.ctx.cfg.limit("max_fix_attempts");
     for (let n = 0; n < limit; n++) await eng.fixOrEscalate(runRow({ fix_attempts: n }), { source: "x" }, "why");
-    expect(calls.moves.map((m) => [m[2], m[3].fix_attempts])).toEqual(Array.from({ length: limit }, (_, n) => [n + 2, n + 1]));
+    expect(calls.moves.map((m) => [m[2], m[3].fix_attempts])).toEqual(
+      Array.from({ length: limit }, (_, n) => [n + 2, n + 1]),
+    );
     await eng.fixOrEscalate(runRow({ fix_attempts: limit }), { source: "x" }, "why");
     expect(calls.escalations).toEqual([`why (after ${limit} fix attempts)`]);
     expect(calls.moves).toHaveLength(limit);
@@ -299,9 +370,13 @@ describe("advance", () => {
     const limit = eng.ctx.cfg.timeoutS("triage");
     await eng.advance(runRow({ state: "triage", state_entered_at: ago(limit * 1000 + 1000) }));
     expect(calls.escalations).toEqual([`triage timed out after ${limit / 60} minutes`]);
-    await eng.advance(runRow({ state: "NEEDS_INFO", state_entered_at: ago(eng.ctx.cfg.timeoutS("NEEDS_INFO") * 1000 + 1000) }));
+    await eng.advance(
+      runRow({ state: "NEEDS_INFO", state_entered_at: ago(eng.ctx.cfg.timeoutS("NEEDS_INFO") * 1000 + 1000) }),
+    );
     expect(calls.escalations).toHaveLength(2);
-    await eng.advance(runRow({ state: "RECEIVED", state_entered_at: ago(eng.ctx.cfg.timeoutS("RECEIVED") * 1000 + 1000) }));
+    await eng.advance(
+      runRow({ state: "RECEIVED", state_entered_at: ago(eng.ctx.cfg.timeoutS("RECEIVED") * 1000 + 1000) }),
+    );
     expect(calls.escalations).toHaveLength(2);
     expect(calls.moves.map((m) => m[0])).toEqual(["triage"]);
   });
@@ -367,7 +442,8 @@ describe("drive_step", () => {
     const updates: Array<[string, Dict]> = [];
     const db: Partial<Db> = {
       currentStep: async () => ({ id: "s1", try: 1, role: "triage", model: "m", state_seq: 2, ...step }) as Step,
-      createStep: async (_r, role, model, tryNo, provider) => ({ id: `s${tryNo}`, try: tryNo, role, model, provider, status: "pending" }) as Step,
+      createStep: async (_r, role, model, tryNo, provider) =>
+        ({ id: `s${tryNo}`, try: tryNo, role, model, provider, status: "pending" }) as Step,
       stepsForRun: async () => steps as Array<Step>,
       updateStep: async (id, f) => {
         updates.push([id, f]);
@@ -398,13 +474,19 @@ describe("drive_step", () => {
   test("a failed step is retried max_step_retries times, then escalates", async () => {
     const failed = { status: "failed", state_seq: 2, error: "boom" } as const;
     const retries = makeEngine().eng.ctx.cfg.limit("max_step_retries");
-    const within = stepDb(failed, Array.from({ length: retries }, () => failed));
+    const within = stepDb(
+      failed,
+      Array.from({ length: retries }, () => failed),
+    );
     const a = spyEngine(within.db);
     await a.eng.driveStep(run());
     expect(a.writes.filter((w) => w[0] === "claim")).toHaveLength(1);
     expect(a.calls.escalations).toEqual([]);
 
-    const over = stepDb(failed, [...Array.from({ length: retries + 1 }, () => failed), { status: "failed", state_seq: 1 }]);
+    const over = stepDb(failed, [
+      ...Array.from({ length: retries + 1 }, () => failed),
+      { status: "failed", state_seq: 1 },
+    ]);
     const b = spyEngine(over.db);
     await b.eng.driveStep(run());
     expect(b.writes.filter((w) => w[0] === "claim")).toEqual([]);
@@ -414,7 +496,19 @@ describe("drive_step", () => {
 
 describe("waiting", () => {
   const ticket = (comments: Array<Partial<Ticket["comments"][number]>>): Ticket =>
-    ({ ref: "acme/api#1", state: "open", labels: [] as Array<string>, comments: comments.map((c, i) => ({ id: i, author: "a", body: "", from_factory: false, author_association: "OWNER", ...c })) }) as Ticket;
+    ({
+      ref: "acme/api#1",
+      state: "open",
+      labels: [] as Array<string>,
+      comments: comments.map((c, i) => ({
+        id: i,
+        author: "a",
+        body: "",
+        from_factory: false,
+        author_association: "OWNER",
+        ...c,
+      })),
+    }) as Ticket;
 
   /** The step that put the run in its wait: a succeeded step of the stage that asked, or that wrote the plan and chose its route. */
   const asked = { state: "triage", status: "succeeded", outcome: { decision: "needs_info" } } as unknown as Step;
@@ -450,7 +544,9 @@ describe("waiting", () => {
     const asks = waitingEngine(ticket([{ created_at: "2026-03-04T05:06:07Z", body: "here" }]));
     await asks.eng.checkWaiting(runRow({ state: "NEEDS_INFO", waiting_since: since }));
     expect(asks.calls.moves).toEqual([]);
-    const gate = waitingEngine(ticket([{ created_at: "2026-03-04T05:06:07Z", body: "approved", author_association: "OWNER" }]));
+    const gate = waitingEngine(
+      ticket([{ created_at: "2026-03-04T05:06:07Z", body: "approved", author_association: "OWNER" }]),
+    );
     await gate.eng.checkWaiting(runRow({ state: "gate:approve-plan", waiting_since: since }));
     expect(gate.calls.moves).toEqual([]);
   });
@@ -468,16 +564,23 @@ describe("waiting", () => {
     const plain = waitingEngine(ticket([{ created_at: "2026-03-04T05:07:00Z", body: "looks good" }]), [planned]);
     await plain.eng.checkWaiting(runRow({ state: "AWAIT_PLAN_APPROVAL", waiting_since: since }));
     expect(plain.calls.moves).toEqual([]);
-    const ok = waitingEngine(ticket([{ created_at: "2026-03-04T05:07:00Z", body: "yes\n/factory approve" }]), [planned]);
+    const ok = waitingEngine(ticket([{ created_at: "2026-03-04T05:07:00Z", body: "yes\n/factory approve" }]), [
+      planned,
+    ]);
     await ok.eng.checkWaiting(runRow({ state: "AWAIT_PLAN_APPROVAL", waiting_since: since }));
     expect(ok.calls.moves).toEqual([["implement", "plan approved", 1, {}]]);
   });
 
   test("NEEDS_INFO and AWAIT_PLAN_APPROVAL ignore comments from non-Owner and non-Member authors", async () => {
-    const outsiderInfo = waitingEngine(ticket([{ created_at: "2026-03-04T05:07:00Z", body: "here", author_association: "NONE" }]));
+    const outsiderInfo = waitingEngine(
+      ticket([{ created_at: "2026-03-04T05:07:00Z", body: "here", author_association: "NONE" }]),
+    );
     await outsiderInfo.eng.checkWaiting(runRow({ state: "NEEDS_INFO", waiting_since: since }));
     expect(outsiderInfo.calls.moves).toEqual([]);
-    const outsiderApprove = waitingEngine(ticket([{ created_at: "2026-03-04T05:07:00Z", body: "/factory approve", author_association: "CONTRIBUTOR" }]), [planned]);
+    const outsiderApprove = waitingEngine(
+      ticket([{ created_at: "2026-03-04T05:07:00Z", body: "/factory approve", author_association: "CONTRIBUTOR" }]),
+      [planned],
+    );
     await outsiderApprove.eng.checkWaiting(runRow({ state: "AWAIT_PLAN_APPROVAL", waiting_since: since }));
     expect(outsiderApprove.calls.moves).toEqual([]);
   });
@@ -488,16 +591,36 @@ describe("side channels", () => {
     const { eng } = makeEngine();
     eng.ctx.redactor = { text: (s) => s };
     const run = { id: "r1", issue_ref: "acme/api#1", ticket: { url: "u" } } as unknown as Run;
-    const events = [eng.notice(run, "ESCALATED", "a"), eng.notice(run, "ESCALATED", "b"), eng.notice(run, "NEEDS_INFO", "q", "3"), eng.notice(run, "NEEDS_INFO", "q", "5"), eng.notice(run, "NOT_CONFIGURED", "x")].flat();
+    const events = [
+      eng.notice(run, "ESCALATED", "a"),
+      eng.notice(run, "ESCALATED", "b"),
+      eng.notice(run, "NEEDS_INFO", "q", "3"),
+      eng.notice(run, "NEEDS_INFO", "q", "5"),
+      eng.notice(run, "NOT_CONFIGURED", "x"),
+    ].flat();
     expect(events.map((e) => e.subject)).toEqual(["ESCALATED:", "ESCALATED:", "NEEDS_INFO:3", "NEEDS_INFO:5"]);
     // The id comes from (run, kind, subject), so the two ESCALATED notices are one row.
     expect(new Set(events.map((e) => eventId(run.id, e.kind, e.subject))).size).toBe(3);
-    expect(events[0]!.payload).toMatchObject({ event: "ESCALATED", message: "a", issue_ref: "acme/api#1", ticket_url: "u" });
+    expect(events[0]!.payload).toMatchObject({
+      event: "ESCALATED",
+      message: "a",
+      issue_ref: "acme/api#1",
+      ticket_url: "u",
+    });
   });
 
   test("a failed notice stays pending with its error and does not throw", async () => {
     const failures: Array<[string, string]> = [];
-    const row: EventRow = { id: "e1", run_id: "r1", kind: "notification", payload: { event: "ESCALATED", message: "m", issue_ref: "x#1", ticket_url: "u" }, created_at: new Date(), delivered_at: null, attempts: 0, last_error: null };
+    const row: EventRow = {
+      id: "e1",
+      run_id: "r1",
+      kind: "notification",
+      payload: { event: "ESCALATED", message: "m", issue_ref: "x#1", ticket_url: "u" },
+      created_at: new Date(),
+      delivered_at: null,
+      attempts: 0,
+      last_error: null,
+    };
     const { eng } = makeEngine({
       pendingEvents: async () => [row],
       markEventDelivered: async () => {
@@ -521,8 +644,17 @@ describe("the plan text the engine posts", () => {
 
   test("the plan-approval comment carries the numbered plan", async () => {
     const { eng, calls } = spyEngine({}, { plan_approval: { required_for_risk: ["high"] } });
-    const plan = { summary: "Add CSV export.", steps: ["Add toCsv", "Add the button"], files: ["src/csv.ts"], risk: "high", risk_reason: "touches auth", route: "implement" };
+    const plan = {
+      summary: "Add CSV export.",
+      steps: ["Add toCsv", "Add the button"],
+      files: ["src/csv.ts"],
+      risk: "high",
+      risk_reason: "touches auth",
+      route: "implement",
+    };
     await eng.onSuccess(run("plan"), stepRow(plan));
-    expect(calls.comments[0]![1]).toContain("Add CSV export.\n\n1. Add toCsv\n2. Add the button\n\nFiles: src/csv.ts\n\nRisk: high");
+    expect(calls.comments[0]![1]).toContain(
+      "Add CSV export.\n\n1. Add toCsv\n2. Add the button\n\nFiles: src/csv.ts\n\nRisk: high",
+    );
   });
 });

@@ -18,7 +18,13 @@ async function answered() {
   const asked = await doTriage(w.ctx, w.run, stepFor(w));
   expect(asked).toEqual({ ...QUESTION, snapshot_id: "snap-sb-1-1" });
   w.results.triage = () => TRIAGE_OK;
-  const feedback = { source: "wait", wait: "AWAIT_ANSWER", stage: "triage", request: "Which API version should the change target?\n\nChoices: v1; v2", reply: "v2" };
+  const feedback = {
+    source: "wait",
+    wait: "AWAIT_ANSWER",
+    stage: "triage",
+    request: "Which API version should the change target?\n\nChoices: v1; v2",
+    reply: "v2",
+  };
   const run = moveRun(w, "triage", { wait_snapshot_id: asked.snapshot_id, feedback });
   return { w, run, snapshot: asked.snapshot_id as string };
 }

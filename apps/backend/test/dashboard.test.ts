@@ -122,8 +122,10 @@ beforeEach(async () => {
     getOrCreateRunThread: async () => null,
     accessRequests: () => stored.access.accessRequests(),
     accessRequest: (login: string) => stored.access.accessRequest(login),
-    recordAccessRequest: (user: { login: string; name: string; avatar_url: string }) => stored.access.recordAccessRequest(user),
-    decideAccessRequest: (login: string, decision: "approved" | "denied") => stored.access.decideAccessRequest(login, decision),
+    recordAccessRequest: (user: { login: string; name: string; avatar_url: string }) =>
+      stored.access.recordAccessRequest(user),
+    decideAccessRequest: (login: string, decision: "approved" | "denied") =>
+      stored.access.decideAccessRequest(login, decision),
   };
   const refuse = async (): Promise<never> => {
     throw new Error("no operator actions in these tests");
@@ -131,15 +133,35 @@ beforeEach(async () => {
   stepCalls = [];
   stepRefusal = null;
   restartCalls = [];
-  const stepAction = (kind: "rewind" | "rerun") => async (id: string, step: string, stateSeq?: number, revert?: boolean) => {
-    stepCalls.push([kind, id, step, stateSeq, revert]);
-    if (stepRefusal) throw stepRefusal;
-    return { run: stored.run! };
-  };
-  listening.handle(createDashboardApp(settings, { db, actions: { answerRun: refuse, approveRun: async () => ({ run: stored.run! }), declineRun: refuse, requestChangesRun: refuse, routeRun: refuse, replyRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: async (id: string, stateSeq?: number, workspace?: string) => {
-      restartCalls.push([id, stateSeq, workspace]);
+  const stepAction =
+    (kind: "rewind" | "rerun") => async (id: string, step: string, stateSeq?: number, revert?: boolean) => {
+      stepCalls.push([kind, id, step, stateSeq, revert]);
+      if (stepRefusal) throw stepRefusal;
       return { run: stored.run! };
-    }, rewindRun: stepAction("rewind"), rerunRun: stepAction("rerun") } }));
+    };
+  listening.handle(
+    createDashboardApp(settings, {
+      db,
+      actions: {
+        answerRun: refuse,
+        approveRun: async () => ({ run: stored.run! }),
+        declineRun: refuse,
+        requestChangesRun: refuse,
+        routeRun: refuse,
+        replyRun: refuse,
+        retryRun: refuse,
+        stopRun: refuse,
+        continueRun: refuse,
+        cancelRun: refuse,
+        restartRun: async (id: string, stateSeq?: number, workspace?: string) => {
+          restartCalls.push([id, stateSeq, workspace]);
+          return { run: stored.run! };
+        },
+        rewindRun: stepAction("rewind"),
+        rerunRun: stepAction("rerun"),
+      },
+    }),
+  );
   stderr = [];
   const write = process.stderr.write.bind(process.stderr);
   vi.spyOn(process.stderr, "write").mockImplementation((chunk: any, ...rest: Array<any>) => {
@@ -151,16 +173,22 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   server.closeAllConnections();
-  await new Promise((r) => { server.close(r); });
+  await new Promise((r) => {
+    server.close(r);
+  });
   await github.stop();
 });
 
-const get = (path: string, cookie = "") => fetch(base + path, { redirect: "manual", headers: cookie ? { Cookie: cookie } : {} });
+const get = (path: string, cookie = "") =>
+  fetch(base + path, { redirect: "manual", headers: cookie ? { Cookie: cookie } : {} });
 /** name=value of each Set-Cookie header. */
 const cookies = (r: Response) => r.headers.getSetCookie().map((c) => c.split(";")[0]!);
 
 /** Start sign-in, pass GitHub's page as `login`, and return the callback's response and the sign-in cookie. */
-async function signIn(login: string, next = "/runs"): Promise<{ callback: Response; signinCookie: string; callbackUrl: URL }> {
+async function signIn(
+  login: string,
+  next = "/runs",
+): Promise<{ callback: Response; signinCookie: string; callbackUrl: URL }> {
   const start = await get(`/auth/signin?next=${encodeURIComponent(next)}`);
   expect(start.status).toBe(302);
   const signinCookie = cookies(start)[0]!;
@@ -202,16 +230,26 @@ describe("sign-in", () => {
     expect(session).toMatch(new RegExp(`Max-Age=${SESSION_TTL_S}`));
     const me = await get("/api/dashboard/me", session.split(";")[0]);
     expect(me.status).toBe(200);
-    expect(await me.json()).toEqual({ login: "ada", name: "Ada", avatarUrl: `${github.url}/avatars/ada.png`, role: "owner" });
+    expect(await me.json()).toEqual({
+      login: "ada",
+      name: "Ada",
+      avatarUrl: `${github.url}/avatars/ada.png`,
+      role: "owner",
+    });
   });
 
   test("lists the factories; a factory's screens answer under its name, and 404 for a factory it does not run", async () => {
     const { callback } = await signIn("ada");
     const session = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
-    expect(await (await get("/api/dashboard/factories", session)).json()).toEqual({ factories: [{ name: "f" }], registrations: [] });
+    expect(await (await get("/api/dashboard/factories", session)).json()).toEqual({
+      factories: [{ name: "f" }],
+      registrations: [],
+    });
     for (const screen of ["workers", "automations", "stakes", "settings", "definition"]) {
       expect((await get(`/api/dashboard/factories/f/${screen}`, session)).status, screen).toBe(200);
-      expect(await (await get(`/api/dashboard/factories/nope/${screen}`, session)).json()).toEqual({ error: "no such factory" });
+      expect(await (await get(`/api/dashboard/factories/nope/${screen}`, session)).json()).toEqual({
+        error: "no such factory",
+      });
     }
     expect((await get("/api/dashboard/factories")).status).toBe(401);
   });
@@ -223,7 +261,9 @@ describe("sign-in", () => {
 
     const second = await signIn("mallory");
     expect(second.callback.headers.get("location")).toBe("/awaiting-approval");
-    expect(await stored.access.accessRequests()).toEqual([expect.objectContaining({ login: "mallory", status: "pending" })]);
+    expect(await stored.access.accessRequests()).toEqual([
+      expect.objectContaining({ login: "mallory", status: "pending" }),
+    ]);
   });
 
   test("a denied user goes to not-allowed and gets no session", async () => {
@@ -246,7 +286,12 @@ describe("sign-in", () => {
     expect(bob.callback.status).toBe(302);
     expect(bob.callback.headers.get("location")).toBe("/runs");
     const bobSession = cookies(bob.callback).find((c) => c.startsWith("__Host-factory_session="))!;
-    expect(await (await get("/api/dashboard/me", bobSession)).json()).toEqual({ login: "bob", name: "Bob", avatarUrl: `${github.url}/avatars/bob.png`, role: "member" });
+    expect(await (await get("/api/dashboard/me", bobSession)).json()).toEqual({
+      login: "bob",
+      name: "Bob",
+      avatarUrl: `${github.url}/avatars/bob.png`,
+      role: "member",
+    });
 
     const ada = await signIn("ada", "/runs");
     const adaSession = cookies(ada.callback).find((c) => c.startsWith("__Host-factory_session="))!;
@@ -302,10 +347,17 @@ describe("sign-in", () => {
   test("a tampered or expired session is no session", async () => {
     const { callback } = await signIn("ada");
     const session = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
-    const [name, value] = [session.slice(0, session.indexOf("=")), decodeURIComponent(session.slice(session.indexOf("=") + 1))];
+    const [name, value] = [
+      session.slice(0, session.indexOf("=")),
+      decodeURIComponent(session.slice(session.indexOf("=") + 1)),
+    ];
     const [payload, signature] = [value.slice(0, value.lastIndexOf(".")), value.slice(value.lastIndexOf(".") + 1)];
-    const forged = Buffer.from(Buffer.from(payload, "base64url").toString().replace('"ada"', '"Ada"')).toString("base64url");
-    expect((await get("/api/dashboard/me", `${name}=${encodeURIComponent(`${forged}.${signature}`)}`)).status).toBe(401);
+    const forged = Buffer.from(Buffer.from(payload, "base64url").toString().replace('"ada"', '"Ada"')).toString(
+      "base64url",
+    );
+    expect((await get("/api/dashboard/me", `${name}=${encodeURIComponent(`${forged}.${signature}`)}`)).status).toBe(
+      401,
+    );
 
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + (SESSION_TTL_S + 1) * 1000);
     expect((await get("/api/dashboard/me", session)).status).toBe(401);
@@ -324,7 +376,11 @@ describe("sign-in", () => {
 
 describe("sign-out", () => {
   const post = (origin: string, cookie: string) =>
-    fetch(`${base}/auth/signout`, { method: "POST", redirect: "manual", headers: { Origin: origin, Cookie: cookie, "Content-Type": "application/x-www-form-urlencoded" } });
+    fetch(`${base}/auth/signout`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { Origin: origin, Cookie: cookie, "Content-Type": "application/x-www-form-urlencoded" },
+    });
 
   test("clears the session cookie and shows the signed-out page", async () => {
     const { callback } = await signIn("ada");
@@ -359,10 +415,14 @@ describe("a try's transcript", () => {
 
   test("returns the recorded transcript and stderr byte for byte, and 404 for a try the run does not have", async () => {
     mkdirSync(dir(), { recursive: true });
-    const lines = '{"type":"assistant","message":{"content":[{"type":"text","text":"tok [REDACTED]  é\\t"}]}}\nnot json\n';
+    const lines =
+      '{"type":"assistant","message":{"content":[{"type":"text","text":"tok [REDACTED]  é\\t"}]}}\nnot json\n';
     writeFileSync(join(dir(), "step-1-implementer.jsonl"), lines);
     writeFileSync(join(dir(), "step-1-implementer.stderr.txt"), "boom\n");
-    const session = await runWithStep([join(dir(), "step-1-implementer.jsonl"), join(dir(), "step-1-implementer.stderr.txt")]);
+    const session = await runWithStep([
+      join(dir(), "step-1-implementer.jsonl"),
+      join(dir(), "step-1-implementer.stderr.txt"),
+    ]);
     const r = await get("/api/dashboard/runs/run-1/tries/step-1/transcript", session);
     expect(r.status).toBe(200);
     expect(await r.json()).toMatchObject({ transcript: lines, stderr: "boom\n", lineCount: 2 });
@@ -383,7 +443,11 @@ describe("a try's transcript", () => {
     mkdirSync(dir(), { recursive: true });
     writeFileSync(join(dir(), "step-1-implementer.jsonl"), "{}\n");
     const session = await runWithStep([join(dir(), "step-1-implementer.jsonl")]);
-    stored.steps.push({ id: "step-9", run_id: "run-2", transcripts: [join(dir(), "step-1-implementer.jsonl")] } as Step);
+    stored.steps.push({
+      id: "step-9",
+      run_id: "run-2",
+      transcripts: [join(dir(), "step-1-implementer.jsonl")],
+    } as Step);
     expect((await get("/api/dashboard/runs/run-1/tries/step-9/transcript", session)).status).toBe(404);
   });
 
@@ -411,7 +475,8 @@ describe("a try's transcript", () => {
 
 describe("the run detail", () => {
   const at = (minute: number) => new Date(Date.UTC(2026, 10, 19, 10, minute));
-  const jsonl = (lines: Array<unknown>) => lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n") + "\n";
+  const jsonl = (lines: Array<unknown>) =>
+    lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n") + "\n";
 
   /** A run with one IMPLEMENT try that stored `transcript`; returns the signed-in session cookie. */
   async function seedTry(transcript: string, provider?: Step["provider"]): Promise<string> {
@@ -434,7 +499,24 @@ describe("the run detail", () => {
     } as unknown as Run;
     stored.states = [{ state: "implement", at: at(0), reason: "plan ready", attempt: 1 }];
     // A step from before the provider column has none.
-    stored.steps = [{ id: "step-1", run_id: "run-1", state: "implement", try: 1, role: "implementer", model: "m", ...(provider ? { provider } : {}), status: "succeeded", created_at: at(0), started_at: at(0), finished_at: at(1), outcome: null, error: null, transcripts: [path] } as Step];
+    stored.steps = [
+      {
+        id: "step-1",
+        run_id: "run-1",
+        state: "implement",
+        try: 1,
+        role: "implementer",
+        model: "m",
+        ...(provider ? { provider } : {}),
+        status: "succeeded",
+        created_at: at(0),
+        started_at: at(0),
+        finished_at: at(1),
+        outcome: null,
+        error: null,
+        transcripts: [path],
+      } as Step,
+    ];
     const { callback } = await signIn("ada");
     return cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
   }
@@ -442,7 +524,7 @@ describe("the run detail", () => {
   /** The tool calls the try's run detail reports. */
   async function toolCallsOf(transcript: string, provider?: Step["provider"]) {
     const session = await seedTry(transcript, provider);
-    const detail = (await (await get("/api/dashboard/runs/run-1", session)).json());
+    const detail = await (await get("/api/dashboard/runs/run-1", session)).json();
     return detail.phases[0].workers[0].tries[0].toolCalls;
   }
 
@@ -451,11 +533,19 @@ describe("the run detail", () => {
     const session = await seedTry(transcript, provider);
     const r = await get("/api/dashboard/runs/run-1/tries/step-1/transcript", session);
     expect(r.status).toBe(200);
-    return (await r.json());
+    return await r.json();
   }
 
-  const claudeCall = (id: string, name: string, input: unknown, parent?: string) => ({ type: "assistant", parent_tool_use_id: parent ?? null, message: { content: [{ type: "tool_use", id, name, input }] } });
-  const claudeResult = (id: string, fields: Record<string, unknown> = {}, output?: unknown) => ({ type: "user", ...(output ? { tool_use_result: output } : {}), message: { content: [{ type: "tool_result", tool_use_id: id, content: "out", ...fields }] } });
+  const claudeCall = (id: string, name: string, input: unknown, parent?: string) => ({
+    type: "assistant",
+    parent_tool_use_id: parent ?? null,
+    message: { content: [{ type: "tool_use", id, name, input }] },
+  });
+  const claudeResult = (id: string, fields: Record<string, unknown> = {}, output?: unknown) => ({
+    type: "user",
+    ...(output ? { tool_use_result: output } : {}),
+    message: { content: [{ type: "tool_result", tool_use_id: id, content: "out", ...fields }] },
+  });
   const CLAUDE = [
     { type: "system", subtype: "init", model: "claude-opus-5-5" },
     claudeCall("t1", "Edit", { file_path: "/workspace/repo/src/export.ts" }),
@@ -472,18 +562,52 @@ describe("the run detail", () => {
       { label: "Edit: src/export.ts", line: 1, failed: false },
       { label: "Task: Find the exporter", line: 3, failed: false },
     ],
-    subagents: [{ id: "t2", type: "Explore", description: "Find the exporter", line: 3, endLine: 6, durationMs: 4000, failed: false, calls: [{ label: "Bash: npm test", line: 4, failed: true }] }],
+    subagents: [
+      {
+        id: "t2",
+        type: "Explore",
+        description: "Find the exporter",
+        line: 3,
+        endLine: 6,
+        durationMs: 4000,
+        failed: false,
+        calls: [{ label: "Bash: npm test", line: 4, failed: true }],
+      },
+    ],
   };
 
-  const update = (step_index: number, state: string, step_type: string, fields: Record<string, unknown> = {}, conversation_id = "main") => ({ event: "step_update", conversation_id, step_update: { conversation_id, step_index, state, step_type, ...fields } });
+  const update = (
+    step_index: number,
+    state: string,
+    step_type: string,
+    fields: Record<string, unknown> = {},
+    conversation_id = "main",
+  ) => ({
+    event: "step_update",
+    conversation_id,
+    step_update: { conversation_id, step_index, state, step_type, ...fields },
+  });
   const bash = { name: "run_command", parameters: { command: "npm test" } };
   const grep = { name: "grep_search", parameters: { pattern: "export" } };
-  const worker = { subagents: [{ type_name: "researcher", role: "research", initial_prompt: "Find the exporter\nand report back", conversation_id: "child" }] };
+  const worker = {
+    subagents: [
+      {
+        type_name: "researcher",
+        role: "research",
+        initial_prompt: "Find the exporter\nand report back",
+        conversation_id: "child",
+      },
+    ],
+  };
   const AGY = jsonl([
     { event: "init", conversation_id: "main", init: { model: "gemini-4-neon-medium" } },
     update(0, "ACTIVE", "agent_response", { text_delta: "Running the tests." }),
     update(1, "ACTIVE", "tool", { tool_name: "run_command", tool_info: bash }),
-    update(1, "ERROR", "tool", { tool_name: "run_command", duration_seconds: 1.5, tool_info: { ...bash, output: "1 failing", error: { type: "exit", message: "exit 1" } } }),
+    update(1, "ERROR", "tool", {
+      tool_name: "run_command",
+      duration_seconds: 1.5,
+      tool_info: { ...bash, output: "1 failing", error: { type: "exit", message: "exit 1" } },
+    }),
     update(2, "ACTIVE", "subagent", { subagent_info: worker }),
     update(0, "DONE", "tool", { tool_name: "grep_search", tool_info: { ...grep, output: "src/export.ts" } }, "child"),
     update(2, "DONE", "subagent", { duration_seconds: 4, subagent_info: worker }),
@@ -501,7 +625,7 @@ describe("the run detail", () => {
       { state: "AWAIT_PLAN_APPROVAL", at: at(1), reason: "plan ready", attempt: 1 },
       { state: "implement", at: at(2), reason: "plan approved", attempt: 1 },
     ] as typeof stored.states;
-    const detail = (await (await get("/api/dashboard/runs/run-1", session)).json());
+    const detail = await (await get("/api/dashboard/runs/run-1", session)).json();
     // result verification: the run detail's phases carry the step flag for each state.
     expect(detail.phases.map((p: any) => [p.state, p.step])).toEqual([
       ["triage", true],
@@ -528,7 +652,18 @@ describe("the run detail", () => {
         { label: "run_command: npm test", line: 2, failed: true },
         { label: "subagent: Find the exporter", line: 4, failed: false },
       ],
-      subagents: [{ id: expect.any(String), type: "researcher", description: "Find the exporter", line: 4, endLine: 6, durationMs: 4000, failed: false, calls: [{ label: "grep_search: export", line: 5, failed: false }] }],
+      subagents: [
+        {
+          id: expect.any(String),
+          type: "researcher",
+          description: "Find the exporter",
+          line: 4,
+          endLine: 6,
+          durationMs: 4000,
+          failed: false,
+          calls: [{ label: "grep_search: export", line: 5, failed: false }],
+        },
+      ],
     });
   });
 
@@ -545,24 +680,48 @@ describe("the run detail", () => {
     expect(await toolCallsOf(transcript, "agy")).toEqual({
       lines: 7,
       calls: [{ label: "subagent: Find the exporter", line: 1, failed: false }],
-      subagents: [{ id: expect.any(String), type: "researcher", description: "Find the exporter", line: 1, endLine: 5, durationMs: 4000, failed: false, calls: [{ label: "grep_search: export", line: 3, failed: false }] }],
+      subagents: [
+        {
+          id: expect.any(String),
+          type: "researcher",
+          description: "Find the exporter",
+          line: 1,
+          endLine: 5,
+          durationMs: 4000,
+          failed: false,
+          calls: [{ label: "grep_search: export", line: 3, failed: false }],
+        },
+      ],
     });
     const { events } = await responseOf(transcript, "agy");
     expect(events).toMatchObject([
-      { kind: "tool", name: "subagent", activity: [{ kind: "tool", name: "grep_search" }, { kind: "finish", text: "found it", line: 4 }] },
+      {
+        kind: "tool",
+        name: "subagent",
+        activity: [
+          { kind: "tool", name: "grep_search" },
+          { kind: "finish", text: "found it", line: 4 },
+        ],
+      },
       { kind: "finish", text: "done", line: 6 },
     ]);
   });
 
-  test.each(["codex", "constructor"])("a step with the unknown stored provider %s still reads as Claude", async (provider) => {
-    expect(await toolCallsOf(jsonl(CLAUDE), provider as Step["provider"])).toEqual(CLAUDE_TICKS);
-  });
+  test.each(["codex", "constructor"])(
+    "a step with the unknown stored provider %s still reads as Claude",
+    async (provider) => {
+      expect(await toolCallsOf(jsonl(CLAUDE), provider as Step["provider"])).toEqual(CLAUDE_TICKS);
+    },
+  );
 
   const CLAUDE_EVENTS = jsonl([
     { type: "system", subtype: "init", model: "m" },
     { type: "assistant", message: { id: "turn-1", content: [{ type: "text", text: "First." }] } },
     { type: "assistant", message: { id: "turn-1", content: [{ type: "text", text: "Second." }] } },
-    { ...claudeCall("t1", "Edit", { file_path: "/workspace/repo/src/export.ts" }), timestamp: "2026-11-19T10:00:00.000Z" },
+    {
+      ...claudeCall("t1", "Edit", { file_path: "/workspace/repo/src/export.ts" }),
+      timestamp: "2026-11-19T10:00:00.000Z",
+    },
     { ...claudeResult("t1"), timestamp: "2026-11-19T10:00:12.000Z" },
     claudeCall("t2", "Task", { subagent_type: "Explore", description: "Find the exporter" }),
     claudeCall("t3", "Bash", { command: "npm test" }, "t2"),
@@ -575,7 +734,17 @@ describe("the run detail", () => {
     lineCount: 10,
     events: [
       { kind: "message", text: "First.\n\nSecond.", line: 1 },
-      { kind: "tool", id: "t1", name: "Edit", summary: "src/export.ts", path: "src/export.ts", durationMs: 12_000, line: 3, subagent: null, result: { isError: false, line: 4 } },
+      {
+        kind: "tool",
+        id: "t1",
+        name: "Edit",
+        summary: "src/export.ts",
+        path: "src/export.ts",
+        durationMs: 12_000,
+        line: 3,
+        subagent: null,
+        result: { isError: false, line: 4 },
+      },
       {
         kind: "tool",
         id: "t2",
@@ -603,8 +772,21 @@ describe("the run detail", () => {
       lineCount: 8,
       events: [
         { kind: "message", text: "Running the tests.", line: 1 },
-        { kind: "tool", name: "run_command", summary: "npm test", durationMs: 1500, line: 2, result: { isError: true, line: 3 } },
-        { kind: "tool", name: "subagent", subagent: { type: "researcher", description: "Find the exporter" }, durationMs: 4000, activity: [{ kind: "tool", name: "grep_search", summary: "export", line: 5 }] },
+        {
+          kind: "tool",
+          name: "run_command",
+          summary: "npm test",
+          durationMs: 1500,
+          line: 2,
+          result: { isError: true, line: 3 },
+        },
+        {
+          kind: "tool",
+          name: "subagent",
+          subagent: { type: "researcher", description: "Find the exporter" },
+          durationMs: 4000,
+          activity: [{ kind: "tool", name: "grep_search", summary: "export", line: 5 }],
+        },
         { kind: "finish", subtype: "SUCCESS", isError: false, line: 7 },
       ],
     });
@@ -621,15 +803,35 @@ describe("the run detail", () => {
   });
 
   test.each([
-    ["claude", (text: string) => [{ type: "assistant", message: { content: [{ type: "text", text }] } }, { type: "result", subtype: "success", result: text }]],
-    ["agy", (text: string) => [{ event: "init", init: { model: "m" } }, { event: "result", result: { status: "SUCCESS", response: text } }]],
-  ] as const)("a %s transcript of several sessions has a finish event for every result line", async (provider, session) => {
-    const response = await responseOf(jsonl([...session("one"), ...session("two"), ...session("three")]), provider);
-    expect(response.events.filter((e: { kind: string }) => e.kind === "finish").map((e: { line: number }) => e.line)).toEqual([1, 3, 5]);
-  });
+    [
+      "claude",
+      (text: string) => [
+        { type: "assistant", message: { content: [{ type: "text", text }] } },
+        { type: "result", subtype: "success", result: text },
+      ],
+    ],
+    [
+      "agy",
+      (text: string) => [
+        { event: "init", init: { model: "m" } },
+        { event: "result", result: { status: "SUCCESS", response: text } },
+      ],
+    ],
+  ] as const)(
+    "a %s transcript of several sessions has a finish event for every result line",
+    async (provider, session) => {
+      const response = await responseOf(jsonl([...session("one"), ...session("two"), ...session("three")]), provider);
+      expect(
+        response.events.filter((e: { kind: string }) => e.kind === "finish").map((e: { line: number }) => e.line),
+      ).toEqual([1, 3, 5]);
+    },
+  );
 
   test("the size limit applies to the stored file, not to the response with its events", async () => {
-    const transcript = jsonl([claudeCall("t1", "Bash", { command: "x".repeat(TRANSCRIPT_LIMIT - 400) }), claudeResult("t1")]);
+    const transcript = jsonl([
+      claudeCall("t1", "Bash", { command: "x".repeat(TRANSCRIPT_LIMIT - 400) }),
+      claudeResult("t1"),
+    ]);
     expect(Buffer.byteLength(transcript)).toBeLessThanOrEqual(TRANSCRIPT_LIMIT);
     const response = await responseOf(transcript, "claude");
     expect(JSON.stringify(response).length).toBeGreaterThan(TRANSCRIPT_LIMIT);
@@ -684,7 +886,14 @@ describe("settings from the deployment", () => {
     writeFileSync(join(appDir, "client-id"), "Iv23x\n");
     writeFileSync(join(appDir, "client-secret"), "s3cret\n");
     writeFileSync(join(secrets, "dashboard-session-secret"), `${"k".repeat(48)}\n`);
-    return { env: { FACTORY_SECRETS_DIR: secrets, FACTORY_PUBLIC_URL: "https://factory.example.test/", FACTORY_DASHBOARD_LOGIN: "ada" }, appDir };
+    return {
+      env: {
+        FACTORY_SECRETS_DIR: secrets,
+        FACTORY_PUBLIC_URL: "https://factory.example.test/",
+        FACTORY_DASHBOARD_LOGIN: "ada",
+      },
+      appDir,
+    };
   }
 
   test("reads the App's OAuth client next to its other settings, and defaults GitHub's URLs", () => {
@@ -720,7 +929,12 @@ describe("stakes and run attachments", () => {
 
   test("GET /api/dashboard/factories/:factory/stakes derives all 6 states, redacts text, and includes deleted stakes with grades", async () => {
     const due = (iso: string) => new Date(iso);
-    const stuckStake: Stake = { name: "e-stuck", check: { run: `lint --token ${SECRET}` }, suspended: false, rule: `Never leak ${SECRET}.` };
+    const stuckStake: Stake = {
+      name: "e-stuck",
+      check: { run: `lint --token ${SECRET}` },
+      suspended: false,
+      rule: `Never leak ${SECRET}.`,
+    };
     const active: Array<Stake> = [
       { name: "a-learning", check: `Check without ${SECRET}`, suspended: false, rule: `Rule with ${SECRET}` },
       { name: "b-review", check: "No raw SQL", suspended: false, rule: "Use query builders." },
@@ -731,20 +945,91 @@ describe("stakes and run attachments", () => {
     ];
     stored.stakes = new Map(active.map((s) => [s.name, s]));
     stored.schedules = [
-      { factory: "f", stake: "b-review", phase: "review", step_index: 0, gap_days: 12, ease_percent: 250, lapses: 0, due_at: due("2026-04-10T10:00:00Z"), reviewed_at: due("2026-03-29T10:00:00Z"), content_hash: null },
-      { factory: "f", stake: "c-relearning", phase: "relearning", step_index: 0, gap_days: 2, ease_percent: 230, lapses: 1, due_at: due("2026-04-01T10:10:00Z"), reviewed_at: due("2026-04-01T10:00:00Z"), content_hash: null },
-      { factory: "f", stake: "d-suspended", phase: "review", step_index: 0, gap_days: 7, ease_percent: 250, lapses: 0, due_at: due("2026-04-08T10:00:00Z"), reviewed_at: due("2026-04-01T10:00:00Z"), content_hash: null },
-      { factory: "f", stake: "e-stuck", phase: "relearning", step_index: 0, gap_days: 1, ease_percent: 130, lapses: 8, due_at: due("2026-04-01T10:10:00Z"), reviewed_at: due("2026-04-01T10:00:00Z"), content_hash: stakeContentHash(stuckStake) },
-      { factory: "f", stake: "f-ready", phase: "review", step_index: 0, gap_days: 60, ease_percent: 265, lapses: 0, due_at: due("2026-06-01T10:00:00Z"), reviewed_at: due("2026-04-02T10:00:00Z"), content_hash: null },
+      {
+        factory: "f",
+        stake: "b-review",
+        phase: "review",
+        step_index: 0,
+        gap_days: 12,
+        ease_percent: 250,
+        lapses: 0,
+        due_at: due("2026-04-10T10:00:00Z"),
+        reviewed_at: due("2026-03-29T10:00:00Z"),
+        content_hash: null,
+      },
+      {
+        factory: "f",
+        stake: "c-relearning",
+        phase: "relearning",
+        step_index: 0,
+        gap_days: 2,
+        ease_percent: 230,
+        lapses: 1,
+        due_at: due("2026-04-01T10:10:00Z"),
+        reviewed_at: due("2026-04-01T10:00:00Z"),
+        content_hash: null,
+      },
+      {
+        factory: "f",
+        stake: "d-suspended",
+        phase: "review",
+        step_index: 0,
+        gap_days: 7,
+        ease_percent: 250,
+        lapses: 0,
+        due_at: due("2026-04-08T10:00:00Z"),
+        reviewed_at: due("2026-04-01T10:00:00Z"),
+        content_hash: null,
+      },
+      {
+        factory: "f",
+        stake: "e-stuck",
+        phase: "relearning",
+        step_index: 0,
+        gap_days: 1,
+        ease_percent: 130,
+        lapses: 8,
+        due_at: due("2026-04-01T10:10:00Z"),
+        reviewed_at: due("2026-04-01T10:00:00Z"),
+        content_hash: stakeContentHash(stuckStake),
+      },
+      {
+        factory: "f",
+        stake: "f-ready",
+        phase: "review",
+        step_index: 0,
+        gap_days: 60,
+        ease_percent: 265,
+        lapses: 0,
+        due_at: due("2026-06-01T10:00:00Z"),
+        reviewed_at: due("2026-04-02T10:00:00Z"),
+        content_hash: null,
+      },
       // Deleted stake without grades: must not appear in stakes or deletedStakes.
-      { factory: "f", stake: "z-deleted-no-grades", phase: "learning", step_index: 0, gap_days: 0, ease_percent: 250, lapses: 0, due_at: due("2026-04-01T10:00:00Z"), reviewed_at: null, content_hash: null },
+      {
+        factory: "f",
+        stake: "z-deleted-no-grades",
+        phase: "learning",
+        step_index: 0,
+        gap_days: 0,
+        ease_percent: 250,
+        lapses: 0,
+        due_at: due("2026-04-01T10:00:00Z"),
+        reviewed_at: null,
+        content_hash: null,
+      },
     ];
     stored.grades = [
       {
         run_id: "run-2",
         stake: "b-review",
         issue_ref: "example-org/example-repo#22",
-        ticket: { repo: "example-org/example-repo", number: 22, title: `Add ${SECRET} search`, url: "https://github.com/example-org/example-repo/issues/22" },
+        ticket: {
+          repo: "example-org/example-repo",
+          number: 22,
+          title: `Add ${SECRET} search`,
+          url: "https://github.com/example-org/example-repo/issues/22",
+        },
         grade: "good",
         violation_count: 0,
         cited_lines: [],
@@ -755,7 +1040,12 @@ describe("stakes and run attachments", () => {
         run_id: "run-1",
         stake: "old-removed",
         issue_ref: "example-org/example-repo#11",
-        ticket: { repo: "example-org/example-repo", number: 11, title: "Old change", url: "https://github.com/example-org/example-repo/issues/11" },
+        ticket: {
+          repo: "example-org/example-repo",
+          number: 11,
+          title: "Old change",
+          url: "https://github.com/example-org/example-repo/issues/11",
+        },
         grade: "again",
         violation_count: 2,
         cited_lines: [{ path: `src/${SECRET}.ts`, line: 14 }],
@@ -813,15 +1103,32 @@ describe("stakes and run attachments", () => {
 
   test("GET /api/dashboard/factories/:factory/stakes keeps a seeded stuck row with null content_hash as stuck with null dueAt", async () => {
     const due = new Date("2026-04-01T10:10:00Z");
-    stored.stakes = new Map([["legacy-stuck", { name: "legacy-stuck", check: "No any.", suspended: false, rule: "Avoid any." }]]);
+    stored.stakes = new Map([
+      ["legacy-stuck", { name: "legacy-stuck", check: "No any.", suspended: false, rule: "Avoid any." }],
+    ]);
     stored.schedules = [
-      { factory: "f", stake: "legacy-stuck", phase: "relearning", step_index: 0, gap_days: 60, ease_percent: 210, lapses: 8, due_at: due, reviewed_at: due, content_hash: null },
+      {
+        factory: "f",
+        stake: "legacy-stuck",
+        phase: "relearning",
+        step_index: 0,
+        gap_days: 60,
+        ease_percent: 210,
+        lapses: 8,
+        due_at: due,
+        reviewed_at: due,
+        content_hash: null,
+      },
     ];
     const session = await sessionCookie();
     const r = await get("/api/dashboard/factories/f/stakes", session);
     expect(r.status).toBe(200);
-    const body = (await r.json()) as { stakes: Array<{ name: string; state: string; lapses: number; dueAt: string | null }> };
-    expect(body.stakes).toEqual([expect.objectContaining({ name: "legacy-stuck", state: "stuck", lapses: 8, dueAt: null })]);
+    const body = (await r.json()) as {
+      stakes: Array<{ name: string; state: string; lapses: number; dueAt: string | null }>;
+    };
+    expect(body.stakes).toEqual([
+      expect.objectContaining({ name: "legacy-stuck", state: "stuck", lapses: 8, dueAt: null }),
+    ]);
   });
 
   test("a secret in a run's issue title or PR link never leaves through the runs list, the run page or an action's response", async () => {
@@ -830,7 +1137,12 @@ describe("stakes and run attachments", () => {
       id: "run-leak",
       factory: "f",
       issue_ref: "example-org/example-repo#56",
-      ticket: { repo: "example-org/example-repo", number: 56, title: `Fix ${SECRET} leak`, url: `https://github.com/example-org/example-repo/issues/56?t=${SECRET}` },
+      ticket: {
+        repo: "example-org/example-repo",
+        number: 56,
+        title: `Fix ${SECRET} leak`,
+        url: `https://github.com/example-org/example-repo/issues/56?t=${SECRET}`,
+      },
       state: "AWAIT_PLAN_APPROVAL",
       state_seq: 2,
       state_entered_at: at,
@@ -853,10 +1165,19 @@ describe("stakes and run attachments", () => {
     const session = await sessionCookie();
     const list = await (await get("/api/dashboard/runs", session)).text();
     const detail = await (await get("/api/dashboard/runs/run-leak", session)).text();
-    const action = await fetch(`${base}/api/dashboard/runs/run-leak/approve`, { method: "POST", headers: { Cookie: session, "Content-Type": "application/json" }, body: JSON.stringify({ stateSeq: 1 }) });
+    const action = await fetch(`${base}/api/dashboard/runs/run-leak/approve`, {
+      method: "POST",
+      headers: { Cookie: session, "Content-Type": "application/json" },
+      body: JSON.stringify({ stateSeq: 1 }),
+    });
     expect(action.status).toBe(200);
     const acted = await action.text();
-    for (const [name, raw] of [["runs list", list], ["run page", detail], ["action response", acted]]) expect(raw, name).not.toContain(SECRET);
+    for (const [name, raw] of [
+      ["runs list", list],
+      ["run page", detail],
+      ["action response", acted],
+    ])
+      expect(raw, name).not.toContain(SECRET);
     expect(JSON.parse(list).runs[0].issue.title).toBe("Fix [REDACTED] leak");
     expect(JSON.parse(detail).issue.title).toBe("Fix [REDACTED] leak");
     expect(JSON.parse(acted).run.issue.title).toBe("Fix [REDACTED] leak");
@@ -868,7 +1189,12 @@ describe("stakes and run attachments", () => {
       id: "run-attach",
       factory: "f",
       issue_ref: "example-org/example-repo#55",
-      ticket: { repo: "example-org/example-repo", number: 55, title: "Refactor client", url: "https://github.com/example-org/example-repo/issues/55" },
+      ticket: {
+        repo: "example-org/example-repo",
+        number: 55,
+        title: "Refactor client",
+        url: "https://github.com/example-org/example-repo/issues/55",
+      },
       state: "OPEN_PR",
       state_seq: 5,
       state_entered_at: at,
@@ -965,7 +1291,11 @@ describe("access requests and owner-only administration", () => {
 
   test("the owner sees pending, approved and denied requests and can approve or deny a pending one", async () => {
     await stored.access.recordAccessRequest({ login: "bob", name: "Bob", avatar_url: `${github.url}/avatars/bob.png` });
-    await stored.access.recordAccessRequest({ login: "mallory", name: "Mallory", avatar_url: `${github.url}/avatars/mallory.png` });
+    await stored.access.recordAccessRequest({
+      login: "mallory",
+      name: "Mallory",
+      avatar_url: `${github.url}/avatars/mallory.png`,
+    });
     const { callback } = await signIn("ada");
     const owner = cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
 
@@ -1025,31 +1355,35 @@ describe("the rewind and rerun routes", () => {
     const { callback } = await signIn("ada");
     return cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
   };
-  const implementRun = (): Run =>
-    ({
-      id: "run-1",
-      factory: "f",
-      issue_ref: "example-org/example-repo#1",
-      ticket: { repo: "example-org/example-repo", number: 1, title: "Fix the leak", url: "https://github.com/example-org/example-repo/issues/1" },
-      state: "implement",
-      state_seq: 3,
-      state_entered_at: at,
-      arrival_at: at,
-      factory_version: "v1",
-      fix_attempts: 0,
-      plan: null,
-      verdict: null,
-      verdict_history: [],
-      feedback: null,
-      branch: null,
-      head_sha: null,
-      pr: null,
-      automation: "issue-assigned",
-      waiting_since: null,
-      resume_state: null,
-      created_at: at,
-      updated_at: at,
-    });
+  const implementRun = (): Run => ({
+    id: "run-1",
+    factory: "f",
+    issue_ref: "example-org/example-repo#1",
+    ticket: {
+      repo: "example-org/example-repo",
+      number: 1,
+      title: "Fix the leak",
+      url: "https://github.com/example-org/example-repo/issues/1",
+    },
+    state: "implement",
+    state_seq: 3,
+    state_entered_at: at,
+    arrival_at: at,
+    factory_version: "v1",
+    fix_attempts: 0,
+    plan: null,
+    verdict: null,
+    verdict_history: [],
+    feedback: null,
+    branch: null,
+    head_sha: null,
+    pr: null,
+    automation: "issue-assigned",
+    waiting_since: null,
+    resume_state: null,
+    created_at: at,
+    updated_at: at,
+  });
   const postStep = (action: "rewind" | "rerun", runId: string, body: unknown, cookie = "") =>
     fetch(`${base}/api/dashboard/runs/${runId}/${action}`, {
       method: "POST",
@@ -1062,7 +1396,11 @@ describe("the rewind and rerun routes", () => {
     stored.run = implementRun();
     const session = await ownerCookie();
     const restart = (body: unknown) =>
-      fetch(`${base}/api/dashboard/runs/run-1/restart`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: session }, body: JSON.stringify(body) });
+      fetch(`${base}/api/dashboard/runs/run-1/restart`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: session },
+        body: JSON.stringify(body),
+      });
     expect((await restart({ stateSeq: 3, workspace: "current-checkout" })).status).toBe(200);
     expect((await restart({ workspace: "new-worktree" })).status).toBe(200);
     expect((await restart({})).status).toBe(200);
@@ -1072,30 +1410,37 @@ describe("the rewind and rerun routes", () => {
       ["run-1", undefined, undefined],
     ]);
     restartCalls = [];
-    for (const body of [{ workspace: "elsewhere" }, { workspace: 1 }]) expect((await restart(body)).status, JSON.stringify(body)).toBe(400);
+    for (const body of [{ workspace: "elsewhere" }, { workspace: 1 }])
+      expect((await restart(body)).status, JSON.stringify(body)).toBe(400);
     expect(restartCalls).toEqual([]);
   });
 
-  test.each(["rewind", "rerun"] as const)("%s needs a signed-in owner or member: no session and a pending user both get 401", async (action) => {
-    // result verification: the route refuses before the engine is called.
-    stored.run = implementRun();
-    expect((await postStep(action, "run-1", { step: "PLAN", stateSeq: 3 })).status).toBe(401);
-    // A pending user's sign-in issues no session cookie, so the request has no session to act with.
-    const { callback } = await signIn("mallory");
-    expect(cookies(callback).find((c) => c.startsWith("__Host-factory_session="))).toBeUndefined();
-    expect((await postStep(action, "run-1", { step: "PLAN", stateSeq: 3 })).status).toBe(401);
-    expect(stepCalls).toEqual([]);
-  });
+  test.each(["rewind", "rerun"] as const)(
+    "%s needs a signed-in owner or member: no session and a pending user both get 401",
+    async (action) => {
+      // result verification: the route refuses before the engine is called.
+      stored.run = implementRun();
+      expect((await postStep(action, "run-1", { step: "PLAN", stateSeq: 3 })).status).toBe(401);
+      // A pending user's sign-in issues no session cookie, so the request has no session to act with.
+      const { callback } = await signIn("mallory");
+      expect(cookies(callback).find((c) => c.startsWith("__Host-factory_session="))).toBeUndefined();
+      expect((await postStep(action, "run-1", { step: "PLAN", stateSeq: 3 })).status).toBe(401);
+      expect(stepCalls).toEqual([]);
+    },
+  );
 
-  test.each(["rewind", "rerun"] as const)("%s hands the step and the state_seq gate to the engine and answers 200 with the run", async (action) => {
-    // result verification: the response carries the run as it is now.
-    stored.run = implementRun();
-    const session = await ownerCookie();
-    const r = await postStep(action, "run-1", { step: "PLAN", stateSeq: 3 }, session);
-    expect(r.status).toBe(200);
-    expect(await r.json()).toMatchObject({ run: { id: "run-1", state: "implement" } });
-    expect(stepCalls).toEqual([[action, "run-1", "PLAN", 3, undefined]]);
-  });
+  test.each(["rewind", "rerun"] as const)(
+    "%s hands the step and the state_seq gate to the engine and answers 200 with the run",
+    async (action) => {
+      // result verification: the response carries the run as it is now.
+      stored.run = implementRun();
+      const session = await ownerCookie();
+      const r = await postStep(action, "run-1", { step: "PLAN", stateSeq: 3 }, session);
+      expect(r.status).toBe(200);
+      expect(await r.json()).toMatchObject({ run: { id: "run-1", state: "implement" } });
+      expect(stepCalls).toEqual([[action, "run-1", "PLAN", 3, undefined]]);
+    },
+  );
 
   test.each(["rewind", "rerun"] as const)("%s forwards optional revert boolean to the engine", async (action) => {
     // communication verification: revert true and false reach the engine intact.
@@ -1117,15 +1462,26 @@ describe("the rewind and rerun routes", () => {
     expect(stepCalls).toEqual([[action, "run-1", "PLAN", undefined, undefined]]);
   });
 
-  test.each(["rewind", "rerun"] as const)("%s answers 400 for a body without a string step or with a bad state_seq or revert, and never reaches the engine", async (action) => {
-    // result verification: each malformed body is refused before the engine is called.
-    stored.run = implementRun();
-    const session = await ownerCookie();
-    for (const body of [{}, { step: 5 }, { step: "PLAN", stateSeq: -1 }, { step: "PLAN", stateSeq: "3" }, { step: "PLAN", revert: "yes" }, { step: "PLAN", revert: 1 }, "not json"]) {
-      expect((await postStep(action, "run-1", body, session)).status, JSON.stringify(body)).toBe(400);
-    }
-    expect(stepCalls).toEqual([]);
-  });
+  test.each(["rewind", "rerun"] as const)(
+    "%s answers 400 for a body without a string step or with a bad state_seq or revert, and never reaches the engine",
+    async (action) => {
+      // result verification: each malformed body is refused before the engine is called.
+      stored.run = implementRun();
+      const session = await ownerCookie();
+      for (const body of [
+        {},
+        { step: 5 },
+        { step: "PLAN", stateSeq: -1 },
+        { step: "PLAN", stateSeq: "3" },
+        { step: "PLAN", revert: "yes" },
+        { step: "PLAN", revert: 1 },
+        "not json",
+      ]) {
+        expect((await postStep(action, "run-1", body, session)).status, JSON.stringify(body)).toBe(400);
+      }
+      expect(stepCalls).toEqual([]);
+    },
+  );
 
   test.each([
     ["not_found", 404],

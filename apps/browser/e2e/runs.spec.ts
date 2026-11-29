@@ -27,8 +27,22 @@ const row = (page: Page, title: string) => page.getByRole("row").filter({ hasTex
 
 test("runs appear newest first with issue, state, start time and duration", async ({ page }) => {
   const started = ago(3 * HOUR);
-  await seed.add({ number: 11, title: "Oldest run", state: "OPEN_PR", done: true, prUrl: prUrl(21), startedAt: started, enteredAt: new Date(started.getTime() + 12 * MIN + 5000) });
-  await seed.add({ number: 12, title: "Middle run", state: "REJECTED", startedAt: ago(2 * HOUR), enteredAt: ago(2 * HOUR - 90_000) });
+  await seed.add({
+    number: 11,
+    title: "Oldest run",
+    state: "OPEN_PR",
+    done: true,
+    prUrl: prUrl(21),
+    startedAt: started,
+    enteredAt: new Date(started.getTime() + 12 * MIN + 5000),
+  });
+  await seed.add({
+    number: 12,
+    title: "Middle run",
+    state: "REJECTED",
+    startedAt: ago(2 * HOUR),
+    enteredAt: ago(2 * HOUR - 90_000),
+  });
   await seed.add({ number: 13, title: "Newest run", state: "implement", startedAt: ago(10 * MIN) });
 
   await openRuns(page);
@@ -59,7 +73,15 @@ test("each state class is visually distinct and labelled", async ({ page }) => {
     { title: "A rejected run", state: "REJECTED", label: "Rejected" },
     { title: "An escalated run", state: "ESCALATED", label: "Escalated" },
   ];
-  for (const [i, expected] of expectations.entries()) await seed.add({ number: 30 + i, title: expected.title, state: expected.state, done: expected.done, prUrl: expected.done ? prUrl(40) : undefined, startedAt: ago((i + 1) * HOUR) });
+  for (const [i, expected] of expectations.entries())
+    await seed.add({
+      number: 30 + i,
+      title: expected.title,
+      state: expected.state,
+      done: expected.done,
+      prUrl: expected.done ? prUrl(40) : undefined,
+      startedAt: ago((i + 1) * HOUR),
+    });
 
   await openRuns(page);
 
@@ -68,7 +90,15 @@ test("each state class is visually distinct and labelled", async ({ page }) => {
   for (const expected of expectations) {
     const badge = row(page, expected.title).getByText(expected.label, { exact: true });
     await expect(badge).toBeVisible();
-    const look = await badge.evaluate((el) => `${el.querySelector("svg")!.getAttribute("class")!.match(/lucide-[a-z0-9-]+/)![0]} ${getComputedStyle(el).color}`);
+    const look = await badge.evaluate(
+      (el) =>
+        `${
+          el
+            .querySelector("svg")!
+            .getAttribute("class")!
+            .match(/lucide-[a-z0-9-]+/)![0]
+        } ${getComputedStyle(el).color}`,
+    );
     if (looks.has(expected.label)) expect(look, expected.title).toBe(looks.get(expected.label));
     looks.set(expected.label, look);
   }
@@ -85,7 +115,15 @@ test("filtering by each state class shows only matching runs, and the filter is 
     { title: "Turned-down run", state: "REJECTED", filter: "rejected", label: "Rejected" },
     { title: "Failed run", state: "ESCALATED", filter: "escalated", label: "Escalated" },
   ];
-  for (const [i, r] of runs.entries()) await seed.add({ number: 51 + i, title: r.title, state: r.state, done: r.done, prUrl: r.done ? prUrl(99) : undefined, startedAt: ago((i + 1) * HOUR) });
+  for (const [i, r] of runs.entries())
+    await seed.add({
+      number: 51 + i,
+      title: r.title,
+      state: r.state,
+      done: r.done,
+      prUrl: r.done ? prUrl(99) : undefined,
+      startedAt: ago((i + 1) * HOUR),
+    });
   await openRuns(page);
   const rows = page.getByRole("row").filter({ has: page.getByRole("cell") });
   await expect(rows).toHaveCount(runs.length);
@@ -108,9 +146,17 @@ test("filtering by each state class shows only matching runs, and the filter is 
   await expect(rows).toHaveCount(runs.length);
 });
 
-test("runs of every factory share the list; each row names its factory, and the factory filter is in the URL", async ({ page }) => {
+test("runs of every factory share the list; each row names its factory, and the factory filter is in the URL", async ({
+  page,
+}) => {
   await seed.add({ number: 31, title: "First factory run", state: "implement", startedAt: ago(20 * MIN) });
-  await seed.add({ number: 32, title: "Second factory run", factory: SECOND_FACTORY_NAME, state: "triage", startedAt: ago(10 * MIN) });
+  await seed.add({
+    number: 32,
+    title: "Second factory run",
+    factory: SECOND_FACTORY_NAME,
+    state: "triage",
+    startedAt: ago(10 * MIN),
+  });
 
   await openRuns(page);
   const rows = page.getByRole("row").filter({ has: page.getByRole("cell") });
@@ -160,8 +206,24 @@ test("a run that changes state in the database updates on screen without a reloa
 
 test("fix attempts show on runs that looped between IMPLEMENT and VERIFY, finished or not", async ({ page }) => {
   await seed.add({ number: 81, title: "Struggling run", state: "implement", fixAttempts: 2, startedAt: ago(1 * HOUR) });
-  await seed.add({ number: 83, title: "Struggled run", state: "ESCALATED", fixAttempts: 3, startedAt: ago(3 * HOUR), enteredAt: ago(2 * HOUR) });
-  await seed.add({ number: 84, title: "Struggled once run", state: "OPEN_PR", done: true, prUrl: prUrl(85), fixAttempts: 1, startedAt: ago(5 * HOUR), enteredAt: ago(4 * HOUR) });
+  await seed.add({
+    number: 83,
+    title: "Struggled run",
+    state: "ESCALATED",
+    fixAttempts: 3,
+    startedAt: ago(3 * HOUR),
+    enteredAt: ago(2 * HOUR),
+  });
+  await seed.add({
+    number: 84,
+    title: "Struggled once run",
+    state: "OPEN_PR",
+    done: true,
+    prUrl: prUrl(85),
+    fixAttempts: 1,
+    startedAt: ago(5 * HOUR),
+    enteredAt: ago(4 * HOUR),
+  });
   await seed.add({ number: 82, title: "Smooth run", state: "implement", startedAt: ago(6 * HOUR) });
   await openRuns(page);
   await expect(row(page, "Struggling run")).toContainText("2 fix attempts");

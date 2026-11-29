@@ -23,7 +23,8 @@ export function pythonRegex(pattern: string, extraFlags = ""): RegExp {
   let src = pattern;
   if (m) {
     for (const f of m[1]!) {
-      if (f !== "i" && f !== "s") throw new Error(`unsupported inline regex flag (?${f}) in pattern ${JSON.stringify(pattern)}`);
+      if (f !== "i" && f !== "s")
+        throw new Error(`unsupported inline regex flag (?${f}) in pattern ${JSON.stringify(pattern)}`);
       flags.add(f);
     }
     src = pattern.slice(m[0].length);
@@ -81,7 +82,10 @@ export class Redactor {
 
   /** `extra`: secret values that are not in the environment, like files the deployment mounts. */
   /** `policyPath`: the definition's policies/redaction.yaml. */
-  constructor(path: string, private readonly extra: Array<string> = []) {
+  constructor(
+    path: string,
+    private readonly extra: Array<string> = [],
+  ) {
     const policy = parseYaml(readFileSync(path, "utf8")) as { env_values?: Array<string>; patterns?: Array<string> };
     if (!Array.isArray(policy?.env_values) || !Array.isArray(policy?.patterns)) {
       throw new Error(`${path}: redaction policy needs env_values and patterns`);
@@ -124,7 +128,8 @@ export class Redactor {
 export function redactJson(value: unknown, redact: (text: string) => string): unknown {
   if (typeof value === "string") return redact(value);
   if (Array.isArray(value)) return value.map((v) => redactJson(v, redact));
-  if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [redact(k), redactJson(v, redact)]));
+  if (value !== null && typeof value === "object")
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [redact(k), redactJson(v, redact)]));
   return value;
 }
 
@@ -134,7 +139,13 @@ export function redactJson(value: unknown, redact: (text: string) => string): un
  * values, so the ticket keeps its shape and its lookups.
  */
 export function redactTicket<
-  T extends { title: string; body: string; author: string; labels: ReadonlyArray<string>; comments: ReadonlyArray<{ body: string; author: string }> },
+  T extends {
+    title: string;
+    body: string;
+    author: string;
+    labels: ReadonlyArray<string>;
+    comments: ReadonlyArray<{ body: string; author: string }>;
+  },
 >(t: T, redact: (text: string) => string): T {
   return {
     ...t,

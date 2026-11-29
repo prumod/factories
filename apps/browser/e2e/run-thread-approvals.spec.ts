@@ -38,9 +38,20 @@ const approvalRun = (number: number, title: string, stage = "implement", kind = 
       state: stage,
       at: after(1 * MIN),
       reason: "entered stage",
-      tries: [{ status: "succeeded" as const, startedAt: after(1 * MIN), finishedAt: after(2 * MIN), outcome: approvalRequest(kind) }],
+      tries: [
+        {
+          status: "succeeded" as const,
+          startedAt: after(1 * MIN),
+          finishedAt: after(2 * MIN),
+          outcome: approvalRequest(kind),
+        },
+      ],
     },
-    { state: "AWAIT_APPROVAL", at: after(3 * MIN), reason: `${stage} asked: [${kind}] Review the release notes before publishing.` },
+    {
+      state: "AWAIT_APPROVAL",
+      at: after(3 * MIN),
+      reason: `${stage} asked: [${kind}] Review the release notes before publishing.`,
+    },
   ],
 });
 
@@ -52,7 +63,12 @@ async function openThread(page: Page, runId: string): Promise<string> {
     .poll(
       async () => {
         id = await page.evaluate(
-          async ({ factory, runId }) => ((await (await fetch(`/api/dashboard/factories/${factory}/runs/${runId}/thread`)).json()) as { thread: { id: string } | null }).thread?.id ?? "",
+          async ({ factory, runId }) =>
+            (
+              (await (await fetch(`/api/dashboard/factories/${factory}/runs/${runId}/thread`)).json()) as {
+                thread: { id: string } | null;
+              }
+            ).thread?.id ?? "",
           { factory: FACTORY_NAME, runId },
         );
         return id;
@@ -67,8 +83,10 @@ async function openThread(page: Page, runId: string): Promise<string> {
 const milestones = (page: Page) => page.getByRole("list", { name: "Run milestones" }).getByRole("listitem");
 const prompt = (page: Page) => page.getByRole("region", { name: "Prompt" });
 const reviewBox = (page: Page) => page.getByRole("region", { name: "Review the approval request" });
-const stateOf = async (page: Page, id: string) => ((await (await page.request.get(`/api/dashboard/runs/${id}`)).json()) as { state: string }).state;
-const seqOf = async (page: Page, id: string) => ((await (await page.request.get(`/api/dashboard/runs/${id}`)).json()) as { stateSeq: number }).stateSeq;
+const stateOf = async (page: Page, id: string) =>
+  ((await (await page.request.get(`/api/dashboard/runs/${id}`)).json()) as { state: string }).state;
+const seqOf = async (page: Page, id: string) =>
+  ((await (await page.request.get(`/api/dashboard/runs/${id}`)).json()) as { stateSeq: number }).stateSeq;
 const actionUrl = (threadId: string, runId: string, action: "approve" | "decline") =>
   `/api/dashboard/factories/${FACTORY_NAME}/threads/${threadId}/runs/${runId}/${action}`;
 
@@ -78,7 +96,9 @@ test("an Approval request shows its redacted text and kind; Approve resumes the 
 
   await expect(prompt(page)).toContainText("Approval requested");
   await expect(prompt(page)).toContainText("Kind: content");
-  await expect(prompt(page)).toContainText("Review the release notes before publishing. Token [REDACTED] must not appear.");
+  await expect(prompt(page)).toContainText(
+    "Review the release notes before publishing. Token [REDACTED] must not appear.",
+  );
 
   const box = reviewBox(page);
   await expect(box.getByRole("button", { name: "Approve" })).toBeEnabled();
@@ -86,14 +106,20 @@ test("an Approval request shows its redacted text and kind; Approve resumes the 
 
   await box.getByRole("button", { name: "Approve" }).click();
 
-  await expect(milestones(page).last()).toHaveText(/AWAIT_APPROVAL → implement.*approval request approved by the operator/, { timeout: 15_000 });
+  await expect(milestones(page).last()).toHaveText(
+    /AWAIT_APPROVAL → implement.*approval request approved by the operator/,
+    { timeout: 15_000 },
+  );
   await expect(reviewBox(page)).toHaveCount(0);
   expect(await stateOf(page, id)).toBe("implement");
   await expect(page.locator("body")).not.toContainText(LEAKED_TOKEN);
 });
 
 test("a long Approval request scrolls inside its card and leaves Approve and Decline on screen", async ({ page }) => {
-  const longText = Array.from({ length: 200 }, (_, i) => `Scenario ${i}: the reviewer reads this line before deciding.`).join("\n");
+  const longText = Array.from(
+    { length: 200 },
+    (_, i) => `Scenario ${i}: the reviewer reads this line before deciding.`,
+  ).join("\n");
   const id = await seed.add({
     ...approvalRun(705, "Approve a long feature file"),
     history: [
@@ -101,7 +127,14 @@ test("a long Approval request scrolls inside its card and leaves Approve and Dec
         state: "implement",
         at: after(1 * MIN),
         reason: "entered stage",
-        tries: [{ status: "succeeded" as const, startedAt: after(1 * MIN), finishedAt: after(2 * MIN), outcome: { skill: "approval", kind: "content", text: longText } }],
+        tries: [
+          {
+            status: "succeeded" as const,
+            startedAt: after(1 * MIN),
+            finishedAt: after(2 * MIN),
+            outcome: { skill: "approval", kind: "content", text: longText },
+          },
+        ],
       },
       { state: "AWAIT_APPROVAL", at: after(3 * MIN), reason: "implement asked: [content] Scenario 0" },
     ],
@@ -128,7 +161,10 @@ test("declining with a note redacts the note and returns the run to the asking S
 
   await box.getByRole("button", { name: "Decline" }).click();
 
-  await expect(milestones(page).last()).toHaveText(/AWAIT_APPROVAL → plan.*the operator declined: Narrow the scope and drop \[REDACTED\]/, { timeout: 15_000 });
+  await expect(milestones(page).last()).toHaveText(
+    /AWAIT_APPROVAL → plan.*the operator declined: Narrow the scope and drop \[REDACTED\]/,
+    { timeout: 15_000 },
+  );
   expect(await stateOf(page, id)).toBe("plan");
   await page.reload();
   await expect(milestones(page).last()).toHaveText(/AWAIT_APPROVAL → plan/);
@@ -154,17 +190,23 @@ test("stale stateSeq on Approve or Decline is refused (409) without moving the r
 
   const staleApprove = await page.request.post(actionUrl(threadId, id, "approve"), { data: { stateSeq: seen } });
   expect(staleApprove.status()).toBe(409);
-  const staleDecline = await page.request.post(actionUrl(threadId, id, "decline"), { data: { stateSeq: seen, note: "too late" } });
+  const staleDecline = await page.request.post(actionUrl(threadId, id, "decline"), {
+    data: { stateSeq: seen, note: "too late" },
+  });
   expect(staleDecline.status()).toBe(409);
   expect(await stateOf(page, id)).toBe("AWAIT_APPROVAL");
 
   // Missing stateSeq is rejected as 400.
   expect((await page.request.post(actionUrl(threadId, id, "approve"), { data: {} })).status()).toBe(400);
-  expect((await page.request.post(actionUrl(threadId, id, "decline"), { data: { note: "no seq" } })).status()).toBe(400);
+  expect((await page.request.post(actionUrl(threadId, id, "decline"), { data: { note: "no seq" } })).status()).toBe(
+    400,
+  );
   expect(await stateOf(page, id)).toBe("AWAIT_APPROVAL");
 });
 
-test("a run that escalated at a Stage's Rework limit after declining shows why and offers no approval controls", async ({ page }) => {
+test("a run that escalated at a Stage's Rework limit after declining shows why and offers no approval controls", async ({
+  page,
+}) => {
   const id = await seed.add({
     number: 704,
     title: "Decline rework limit",
@@ -174,12 +216,23 @@ test("a run that escalated at a Stage's Rework limit after declining shows why a
         state: "plan",
         at: after(1 * MIN),
         reason: "triage accepted",
-        tries: [{ status: "succeeded" as const, startedAt: after(1 * MIN), finishedAt: after(2 * MIN), outcome: approvalRequest("stage move") }],
+        tries: [
+          {
+            status: "succeeded" as const,
+            startedAt: after(1 * MIN),
+            finishedAt: after(2 * MIN),
+            outcome: approvalRequest("stage move"),
+          },
+        ],
       },
       { state: "AWAIT_APPROVAL", at: after(3 * MIN), reason: "plan asked: [stage move] Review" },
       { state: "plan", at: after(4 * MIN), reason: "the operator declined: first note" },
       { state: "AWAIT_APPROVAL", at: after(5 * MIN), reason: "plan asked: [content] Review again" },
-      { state: "ESCALATED", at: after(6 * MIN), reason: "the operator declined: second note (plan reached its rework limit of 1)" },
+      {
+        state: "ESCALATED",
+        at: after(6 * MIN),
+        reason: "the operator declined: second note (plan reached its rework limit of 1)",
+      },
     ],
   });
   await openThread(page, id);

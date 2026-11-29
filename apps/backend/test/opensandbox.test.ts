@@ -38,7 +38,9 @@ beforeEach(async () => {
   slept.length = 0;
   fake = await new HttpFake().start();
   // The endpoint names a host only the server knows; the client must keep its own base URL.
-  fake.on("GET", /^\/v1\/sandboxes\/sb-1\/endpoints\/44772$/, (_r, res) => json(res, 200, { endpoint: `opensandbox-internal:8090${PROXY}`, headers: { "X-Execd": "e" } }));
+  fake.on("GET", /^\/v1\/sandboxes\/sb-1\/endpoints\/44772$/, (_r, res) =>
+    json(res, 200, { endpoint: `opensandbox-internal:8090${PROXY}`, headers: { "X-Execd": "e" } }),
+  );
   client = new OpenSandbox(fake.url + "/", KEY, { sleep: async (ms) => void slept.push(ms), readyTimeoutS: 5 });
 });
 
@@ -51,11 +53,18 @@ describe("the sandbox spec", () => {
     const cfg = load(ENGINE_DEF);
     const spec = cfg.runner(cfg.defaultRunner);
     const body = sandboxSpec(opts({ egressAllow: spec.egress, image: spec.image, cpu: spec.cpu, memory: spec.memory }));
-    expect(body.networkPolicy).toEqual({ defaultAction: "deny", egress: spec.egress.map((h) => ({ action: "allow", target: h })) });
+    expect(body.networkPolicy).toEqual({
+      defaultAction: "deny",
+      egress: spec.egress.map((h) => ({ action: "allow", target: h })),
+    });
     for (const h of cfg.egressAllow) expect(spec.egress).toContain(h);
     for (const h of cfg.runners.get(cfg.defaultRunner)!.egress ?? []) expect(spec.egress).toContain(h);
     expect(new Set(spec.egress).size).toBe(spec.egress.length);
-    expect(body.entrypoint).toEqual(["sh", "-c", `mkdir -p /workspace ${SANDBOX_HOME} && chown 1000:1001 /workspace ${SANDBOX_HOME} || true; exec tail -f /dev/null`]);
+    expect(body.entrypoint).toEqual([
+      "sh",
+      "-c",
+      `mkdir -p /workspace ${SANDBOX_HOME} && chown 1000:1001 /workspace ${SANDBOX_HOME} || true; exec tail -f /dev/null`,
+    ]);
     expect(body.timeout).toBe(60); // at least a minute
     expect(body.env).toEqual({ PATH: SANDBOX_PATH, HOME: SANDBOX_HOME, A: "1" });
     expect(body).not.toHaveProperty("volumes");
@@ -65,7 +74,14 @@ describe("the sandbox spec", () => {
   test("the tools volume is mounted read-only", () => {
     expect(sandboxSpec(opts({ timeoutS: 900 }), "tools-pvc")).toMatchObject({
       timeout: 900,
-      volumes: [{ name: "factory-tools", mountPath: TOOLS_DIR, readOnly: true, pvc: { claimName: "tools-pvc", createIfNotExists: false } }],
+      volumes: [
+        {
+          name: "factory-tools",
+          mountPath: TOOLS_DIR,
+          readOnly: true,
+          pvc: { claimName: "tools-pvc", createIfNotExists: false },
+        },
+      ],
     });
   });
 
@@ -82,7 +98,14 @@ describe("the sandbox spec", () => {
         { action: "allow", target: "registry.example" },
       ],
     });
-    expect(body.volumes).toEqual([{ name: "factory-tools", mountPath: TOOLS_DIR, readOnly: true, pvc: { claimName: "tools-pvc", createIfNotExists: false } }]);
+    expect(body.volumes).toEqual([
+      {
+        name: "factory-tools",
+        mountPath: TOOLS_DIR,
+        readOnly: true,
+        pvc: { claimName: "tools-pvc", createIfNotExists: false },
+      },
+    ]);
     expect(JSON.stringify(body)).not.toMatch(/CLAUDE_CODE_OAUTH_TOKEN|GITHUB|ANTHROPIC/);
   });
 });
@@ -92,7 +115,9 @@ describe("lifecycle", () => {
     let polls = 0;
     let pings = 0;
     fake.on("POST", /^\/v1\/sandboxes$/, (_r, res) => json(res, 202, { id: "sb-1" }));
-    fake.on("GET", /^\/v1\/sandboxes\/sb-1$/, (_r, res) => json(res, 200, { status: { state: ++polls < 3 ? "Pending" : "Running" } }));
+    fake.on("GET", /^\/v1\/sandboxes\/sb-1$/, (_r, res) =>
+      json(res, 200, { status: { state: ++polls < 3 ? "Pending" : "Running" } }),
+    );
     fake.on("GET", new RegExp(`^${PROXY}/ping$`), (_r, res) => void res.writeHead(++pings < 2 ? 503 : 200).end());
     expect(await client.create(opts())).toBe("sb-1");
     const post = fake.seen.find((s) => s.method === "POST")!;
@@ -110,12 +135,17 @@ describe("lifecycle", () => {
     fake.on("POST", /^\/v1\/sandboxes$/, (_r, res) => void res.writeHead(500).end("x".repeat(600)));
     await expect(client.create(opts())).rejects.toThrow(`create sandbox: HTTP 500: ${"x".repeat(500)}`);
     fake.on("POST", /^\/v1\/sandboxes$/, (_r, res) => json(res, 201, { id: "sb-1" }));
-    fake.on("GET", /^\/v1\/sandboxes\/sb-1$/, (_r, res) => json(res, 200, { status: { state: "Failed", reason: "ImagePull", message: "no such image" } }));
+    fake.on("GET", /^\/v1\/sandboxes\/sb-1$/, (_r, res) =>
+      json(res, 200, { status: { state: "Failed", reason: "ImagePull", message: "no such image" } }),
+    );
     await expect(client.create(opts())).rejects.toThrow("sandbox sb-1 Failed: ImagePull no such image");
   });
 
   test("create waits past the request timeout while the server pulls the image; other requests do not", async () => {
-    const slow = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
+    const slow = (ms: number) =>
+      new Promise((r) => {
+        setTimeout(r, ms);
+      });
     fake.on("POST", /^\/v1\/sandboxes$/, async (_r, res) => (await slow(300), json(res, 202, { id: "sb-1" })));
     fake.on("GET", /^\/v1\/sandboxes\/sb-1$/, (_r, res) => json(res, 200, { status: { state: "Running" } }));
     fake.on("GET", new RegExp(`^${PROXY}/ping$`), (_r, res) => void res.writeHead(200).end());
@@ -127,17 +157,33 @@ describe("lifecycle", () => {
 
   test("a sandbox that never runs times out", async () => {
     fake.on("GET", /^\/v1\/sandboxes\/sb-1$/, (_r, res) => json(res, 200, { status: { state: "Pending" } }));
-    const quick = new OpenSandbox(fake.url, KEY, { sleep: () => new Promise((r) => { setTimeout(r, 5); }), readyTimeoutS: 0.05 });
+    const quick = new OpenSandbox(fake.url, KEY, {
+      sleep: () =>
+        new Promise((r) => {
+          setTimeout(r, 5);
+        }),
+      readyTimeoutS: 0.05,
+    });
     await expect(quick.waitRunning("sb-1")).rejects.toThrow(/^sandbox sb-1 not running after 0.05s \(state Pending\)$/);
   });
 
   test("list follows pagination; delete tolerates 404 and errors", async () => {
     fake.on("GET", /^\/v1\/sandboxes$/, (r, res) =>
-      json(res, 200, r.query.get("page") === "1" ? { items: [{ id: "a" }], pagination: { hasNextPage: true } } : { items: [{ id: "b", metadata: { factory: "1" } }] }),
+      json(
+        res,
+        200,
+        r.query.get("page") === "1"
+          ? { items: [{ id: "a" }], pagination: { hasNextPage: true } }
+          : { items: [{ id: "b", metadata: { factory: "1" } }] },
+      ),
     );
     expect(await client.list()).toEqual([{ id: "a" }, { id: "b", metadata: { factory: "1" } }]);
     expect(fake.seen.map((s) => s.query.get("pageSize"))).toEqual(["100", "100"]);
-    fake.on("DELETE", /^\/v1\/sandboxes\/.+$/, (r, res) => void res.writeHead(r.path.endsWith("gone") ? 404 : 500).end());
+    fake.on(
+      "DELETE",
+      /^\/v1\/sandboxes\/.+$/,
+      (r, res) => void res.writeHead(r.path.endsWith("gone") ? 404 : 500).end(),
+    );
     await client.delete("gone");
     await client.delete("boom"); // logged, not thrown
     await new OpenSandbox("http://127.0.0.1:1", KEY).delete("x"); // connection refused: logged, not thrown
@@ -149,7 +195,9 @@ describe("lifecycle", () => {
     // communication verification
     let polls = 0;
     fake.on("POST", /^\/v1\/sandboxes\/sb-1\/snapshots$/, (_r, res) => json(res, 202, { id: "snap-1" }));
-    fake.on("GET", /^\/v1\/snapshots\/snap-1$/, (_r, res) => json(res, 200, { status: { state: ++polls < 2 ? "Creating" : "Ready" } }));
+    fake.on("GET", /^\/v1\/snapshots\/snap-1$/, (_r, res) =>
+      json(res, 200, { status: { state: ++polls < 2 ? "Creating" : "Ready" } }),
+    );
     expect(await client.snapshot("sb-1")).toBe("snap-1");
     expect(polls).toBe(2);
     expect(slept).toEqual([2000]);
@@ -158,10 +206,16 @@ describe("lifecycle", () => {
     await expect(client.snapshot("sb-bad")).rejects.toThrow("snapshot sandbox sb-bad: HTTP 500: disk full");
 
     fake.on("POST", /^\/v1\/sandboxes\/sb-fail\/snapshots$/, (_r, res) => json(res, 202, { id: "snap-fail" }));
-    fake.on("GET", /^\/v1\/snapshots\/snap-fail$/, (_r, res) => json(res, 200, { status: { state: "Failed", reason: "CommitError", message: "out of space" } }));
+    fake.on("GET", /^\/v1\/snapshots\/snap-fail$/, (_r, res) =>
+      json(res, 200, { status: { state: "Failed", reason: "CommitError", message: "out of space" } }),
+    );
     await expect(client.snapshot("sb-fail")).rejects.toThrow("snapshot snap-fail Failed: CommitError out of space");
 
-    fake.on("DELETE", /^\/v1\/snapshots\/.+$/, (r, res) => void res.writeHead(r.path.endsWith("gone") ? 404 : 500).end());
+    fake.on(
+      "DELETE",
+      /^\/v1\/snapshots\/.+$/,
+      (r, res) => void res.writeHead(r.path.endsWith("gone") ? 404 : 500).end(),
+    );
     await client.deleteSnapshot("gone");
     await client.deleteSnapshot("boom");
     await new OpenSandbox("http://127.0.0.1:1", KEY).deleteSnapshot("x");
@@ -174,8 +228,12 @@ describe("snapshots", () => {
   test("snapshot posts to the sandbox and returns the id once the snapshot is Ready", async () => {
     // result verification
     let polls = 0;
-    fake.on("POST", /^\/v1\/sandboxes\/sb-1\/snapshots$/, (_r, res) => json(res, 202, { id: SNAP, sandboxId: "sb-1", status: { state: "Creating" } }));
-    fake.on("GET", /^\/v1\/snapshots\/snap-1$/, (_r, res) => json(res, 200, { id: SNAP, status: { state: ++polls < 3 ? "Creating" : "Ready" } }));
+    fake.on("POST", /^\/v1\/sandboxes\/sb-1\/snapshots$/, (_r, res) =>
+      json(res, 202, { id: SNAP, sandboxId: "sb-1", status: { state: "Creating" } }),
+    );
+    fake.on("GET", /^\/v1\/snapshots\/snap-1$/, (_r, res) =>
+      json(res, 200, { id: SNAP, status: { state: ++polls < 3 ? "Creating" : "Ready" } }),
+    );
     expect(await client.snapshot("sb-1")).toBe(SNAP);
     const post = fake.seen.find((s) => s.method === "POST")!;
     expect(post.headers["open-sandbox-api-key"]).toBe(KEY);
@@ -186,8 +244,15 @@ describe("snapshots", () => {
 
   test("snapshot fails with the reason and message when the snapshot ends Failed", async () => {
     // result verification
-    fake.on("POST", /^\/v1\/sandboxes\/sb-1\/snapshots$/, (_r, res) => json(res, 202, { id: SNAP, sandboxId: "sb-1", status: { state: "Creating" } }));
-    fake.on("GET", /^\/v1\/snapshots\/snap-1$/, (_r, res) => json(res, 200, { id: SNAP, status: { state: "Failed", reason: "snapshot_capture_failed", message: "disk full" } }));
+    fake.on("POST", /^\/v1\/sandboxes\/sb-1\/snapshots$/, (_r, res) =>
+      json(res, 202, { id: SNAP, sandboxId: "sb-1", status: { state: "Creating" } }),
+    );
+    fake.on("GET", /^\/v1\/snapshots\/snap-1$/, (_r, res) =>
+      json(res, 200, {
+        id: SNAP,
+        status: { state: "Failed", reason: "snapshot_capture_failed", message: "disk full" },
+      }),
+    );
     await expect(client.snapshot("sb-1")).rejects.toThrow("snapshot snap-1 Failed: snapshot_capture_failed disk full");
   });
 
@@ -199,10 +264,16 @@ describe("snapshots", () => {
 
   test("restore creates a sandbox from snapshotId with no image, keeping the volume, egress and create-time env", async () => {
     // result verification
-    const restoring = new OpenSandbox(fake.url, KEY, { toolsVolume: "tools-pvc", sleep: async () => {}, readyTimeoutS: 5 });
+    const restoring = new OpenSandbox(fake.url, KEY, {
+      toolsVolume: "tools-pvc",
+      sleep: async () => {},
+      readyTimeoutS: 5,
+    });
     fake.on("POST", /^\/v1\/sandboxes$/, (_r, res) => json(res, 202, { id: "sb-2" }));
     fake.on("GET", /^\/v1\/sandboxes\/sb-2$/, (_r, res) => json(res, 200, { status: { state: "Running" } }));
-    fake.on("GET", /^\/v1\/sandboxes\/sb-2\/endpoints\/44772$/, (_r, res) => json(res, 200, { endpoint: `opensandbox-internal:8090${PROXY}`, headers: {} }));
+    fake.on("GET", /^\/v1\/sandboxes\/sb-2\/endpoints\/44772$/, (_r, res) =>
+      json(res, 200, { endpoint: `opensandbox-internal:8090${PROXY}`, headers: {} }),
+    );
     fake.on("GET", new RegExp(`^${PROXY}/ping$`), (_r, res) => void res.writeHead(200).end());
     expect(await restoring.restore(SNAP, opts())).toBe("sb-2");
     const post = fake.seen.find((s) => s.method === "POST" && s.path === "/v1/sandboxes")!;
@@ -218,7 +289,14 @@ describe("snapshots", () => {
         { action: "allow", target: "registry.example" },
       ],
     });
-    expect(body.volumes).toEqual([{ name: "factory-tools", mountPath: TOOLS_DIR, readOnly: true, pvc: { claimName: "tools-pvc", createIfNotExists: false } }]);
+    expect(body.volumes).toEqual([
+      {
+        name: "factory-tools",
+        mountPath: TOOLS_DIR,
+        readOnly: true,
+        pvc: { claimName: "tools-pvc", createIfNotExists: false },
+      },
+    ]);
   });
 
   test("restore fails with the HTTP status when the snapshot is gone", async () => {
@@ -229,7 +307,11 @@ describe("snapshots", () => {
 
   test("deleteSnapshot sends DELETE for the snapshot; 404 is fine and other failures are logged, not thrown", async () => {
     // communication verification
-    fake.on("DELETE", /^\/v1\/snapshots\/.+$/, (r, res) => void res.writeHead(r.path.endsWith("gone") ? 404 : r.path.endsWith("boom") ? 500 : 204).end());
+    fake.on(
+      "DELETE",
+      /^\/v1\/snapshots\/.+$/,
+      (r, res) => void res.writeHead(r.path.endsWith("gone") ? 404 : r.path.endsWith("boom") ? 500 : 204).end(),
+    );
     await client.deleteSnapshot(SNAP);
     const del = fake.seen.find((s) => s.method === "DELETE")!;
     expect(del.path).toBe("/v1/snapshots/snap-1");
@@ -245,7 +327,16 @@ describe("execd", () => {
     const bodies: Array<any> = [];
     let n = 0;
     const streams = [
-      sse([{ type: "init" }, { type: "stdout", text: "hel" }, { type: "stdout", text: "lo\n" }, "data: ping", "", { type: "stderr", text: "warn\n" }, { type: "error", error: { ename: "CommandExecError", evalue: "3" } }, { type: "execution_complete", exit_code: 0 }]),
+      sse([
+        { type: "init" },
+        { type: "stdout", text: "hel" },
+        { type: "stdout", text: "lo\n" },
+        "data: ping",
+        "",
+        { type: "stderr", text: "warn\n" },
+        { type: "error", error: { ename: "CommandExecError", evalue: "3" } },
+        { type: "execution_complete", exit_code: 0 },
+      ]),
       sse([{ type: "stdout", text: "ok" }, { type: "execution_complete" }]),
       sse([{ type: "error", error: { exit_code: 7 } }]),
       sse([{ type: "error", error: { ename: "Timeout", evalue: "took too long" } }]),
@@ -259,20 +350,41 @@ describe("execd", () => {
       res.write(s.slice(0, 7));
       setTimeout(() => res.end(s.slice(7)), 5);
     });
-    expect(await client.run("sb-1", "echo hi", { uid: 1000, gid: 1000, envs: { K: "v" }, timeoutS: 9 })).toEqual({ exitCode: 3, stdout: "hello\n", stderr: "warn\n" });
-    expect(bodies[0]).toEqual({ command: "echo hi", cwd: "/workspace", background: false, timeout: 9000, uid: 1000, gid: 1000, envs: { K: "v" }, execd: "e" });
+    expect(await client.run("sb-1", "echo hi", { uid: 1000, gid: 1000, envs: { K: "v" }, timeoutS: 9 })).toEqual({
+      exitCode: 3,
+      stdout: "hello\n",
+      stderr: "warn\n",
+    });
+    expect(bodies[0]).toEqual({
+      command: "echo hi",
+      cwd: "/workspace",
+      background: false,
+      timeout: 9000,
+      uid: 1000,
+      gid: 1000,
+      envs: { K: "v" },
+      execd: "e",
+    });
     expect(await client.run("sb-1", "x", { uid: 1, gid: 1 })).toEqual({ exitCode: 0, stdout: "ok", stderr: "" });
     expect(bodies[1]).toMatchObject({ timeout: 600_000, envs: {} });
     expect((await client.run("sb-1", "x", { uid: 1, gid: 1 })).exitCode).toBe(7);
-    expect(await client.run("sb-1", "x", { uid: 1, gid: 1 })).toEqual({ exitCode: 127, stdout: "", stderr: "Timeout: took too long\n" });
-    await expect(client.run("sb-1", "x", { uid: 1, gid: 1 })).rejects.toThrow("command stream ended without completion event");
+    expect(await client.run("sb-1", "x", { uid: 1, gid: 1 })).toEqual({
+      exitCode: 127,
+      stdout: "",
+      stderr: "Timeout: took too long\n",
+    });
+    await expect(client.run("sb-1", "x", { uid: 1, gid: 1 })).rejects.toThrow(
+      "command stream ended without completion event",
+    );
   });
 
   test("run and the execd endpoint report HTTP errors", async () => {
     fake.on("POST", new RegExp(`^${PROXY}/command$`), (_r, res) => void res.writeHead(400).end("bad"));
     await expect(client.run("sb-1", "x", { uid: 1, gid: 1 })).rejects.toThrow("run command: HTTP 400: bad");
     fake.on("GET", /^\/v1\/sandboxes\/sb-1\/endpoints\/44772$/, (_r, res) => void res.writeHead(404).end("no sandbox"));
-    await expect(client.run("sb-1", "x", { uid: 1, gid: 1 })).rejects.toThrow("execd endpoint for sb-1: HTTP 404: no sandbox");
+    await expect(client.run("sb-1", "x", { uid: 1, gid: 1 })).rejects.toThrow(
+      "execd endpoint for sb-1: HTTP 404: no sandbox",
+    );
   });
 
   test("upload sends metadata and file as multipart; download returns bytes or null", async () => {

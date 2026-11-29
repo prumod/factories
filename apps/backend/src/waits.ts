@@ -39,10 +39,13 @@ export function waitStateOf(outcome: unknown): string | null {
 
 /** The step whose request a run waiting in `state` waits on: the latest succeeded step whose outcome asks for that wait. */
 export function askingStep(steps: ReadonlyArray<Step>, state: string): Step | undefined {
-  return steps.filter((s) => s.status === "succeeded" && waitStateOf(s.outcome) === state).sort((a, b) => b.state_seq - a.state_seq)[0];
+  return steps
+    .filter((s) => s.status === "succeeded" && waitStateOf(s.outcome) === state)
+    .sort((a, b) => b.state_seq - a.state_seq)[0];
 }
 
-const strings = (value: unknown): Array<string> => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
+const strings = (value: unknown): Array<string> =>
+  Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
 
 /** A Worker's Question, as its step's outcome holds it. */
 export function questionOf(outcome: Dict | null | undefined): { prompt: string; choices: Array<string> } {
@@ -51,7 +54,10 @@ export function questionOf(outcome: Dict | null | undefined): { prompt: string; 
 
 /** A Worker's Approval request, as its step's outcome holds it. */
 export function approvalOf(outcome: Dict | null | undefined): { kind: string; text: string } {
-  return { kind: typeof outcome?.kind === "string" ? outcome.kind : "", text: typeof outcome?.text === "string" ? outcome.text : "" };
+  return {
+    kind: typeof outcome?.kind === "string" ? outcome.kind : "",
+    text: typeof outcome?.text === "string" ? outcome.text : "",
+  };
 }
 
 /** What the Worker asked for, in words: the text the resumed Worker is reminded of with the reply. */
@@ -79,6 +85,12 @@ export interface WaitReply {
 
 /** The run's feedback when it is a reply to a wait, else null. */
 export function waitReplyOf(feedback: Dict | null | undefined): WaitReply | null {
-  if (!feedback || feedback.source !== "wait" || typeof feedback.stage !== "string" || typeof feedback.reply !== "string") return null;
+  if (
+    !feedback ||
+    feedback.source !== "wait" ||
+    typeof feedback.stage !== "string" ||
+    typeof feedback.reply !== "string"
+  )
+    return null;
   return feedback as WaitReply;
 }

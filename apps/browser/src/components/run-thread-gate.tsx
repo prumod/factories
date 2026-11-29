@@ -93,7 +93,12 @@ function renderGateView(
         placeholder: "Answer the questions above",
         actions: (
           <div className="flex items-center justify-end gap-2">
-            <Button data-variant="solid" disabled={busy || empty} onClick={() => onSubmit("answer")} className="h-8 px-3.5">
+            <Button
+              data-variant="solid"
+              disabled={busy || empty}
+              onClick={() => onSubmit("answer")}
+              className="h-8 px-3.5"
+            >
               {submittingAction === "answer" && <LoaderCircle aria-hidden className="size-3.5 animate-spin" />}
               Send answer
             </Button>
@@ -108,11 +113,22 @@ function renderGateView(
           <div className="flex flex-wrap items-center justify-end gap-2">
             {/* A choice is the answer as the Worker wrote it: one click sends it, whatever the box holds. */}
             {prompt.choices.map((choice, i) => (
-              <Button key={`${i}:${choice}`} data-variant="ghost" disabled={busy} onClick={() => onSubmit("answer", choice)} className="h-8">
+              <Button
+                key={`${i}:${choice}`}
+                data-variant="ghost"
+                disabled={busy}
+                onClick={() => onSubmit("answer", choice)}
+                className="h-8"
+              >
                 {choice}
               </Button>
             ))}
-            <Button data-variant="solid" disabled={busy || empty} onClick={() => onSubmit("answer")} className="h-8 px-3.5">
+            <Button
+              data-variant="solid"
+              disabled={busy || empty}
+              onClick={() => onSubmit("answer")}
+              className="h-8 px-3.5"
+            >
               {submittingAction === "answer" && <LoaderCircle aria-hidden className="size-3.5 animate-spin" />}
               Send answer
             </Button>
@@ -149,7 +165,12 @@ function renderGateView(
         placeholder: "Say what the plan should change, then send it back",
         actions: (
           <div className="flex items-center justify-end gap-2">
-            <Button data-variant="ghost" disabled={busy || empty} onClick={() => onSubmit("request-changes")} className="h-8">
+            <Button
+              data-variant="ghost"
+              disabled={busy || empty}
+              onClick={() => onSubmit("request-changes")}
+              className="h-8"
+            >
               {submittingAction === "request-changes" && <LoaderCircle aria-hidden className="size-3.5 animate-spin" />}
               Request changes
             </Button>
@@ -174,12 +195,24 @@ function renderGateView(
         actions: (
           <div className="flex flex-wrap items-center justify-end gap-2">
             {prompt.routes.map((r) => (
-              <Button key={r.to} data-variant="ghost" disabled={busy} title={r.when} onClick={() => onSubmit("route", r.to)} className="h-8">
+              <Button
+                key={r.to}
+                data-variant="ghost"
+                disabled={busy}
+                title={r.when}
+                onClick={() => onSubmit("route", r.to)}
+                className="h-8"
+              >
                 {submittingAction === "route" && <LoaderCircle aria-hidden className="size-3.5 animate-spin" />}
                 {r.label ?? r.to}
               </Button>
             ))}
-            <Button data-variant="solid" disabled={busy || empty} onClick={() => onSubmit("reply")} className="h-8 px-3.5">
+            <Button
+              data-variant="solid"
+              disabled={busy || empty}
+              onClick={() => onSubmit("reply")}
+              className="h-8 px-3.5"
+            >
               {submittingAction === "reply" && <LoaderCircle aria-hidden className="size-3.5 animate-spin" />}
               Send reply
             </Button>
@@ -213,7 +246,10 @@ export function RunThreadGate({ target }: { target: GateTarget }) {
     if (current === "submitting" || current === "submitted") return;
     setSubmit({ kind: "submitting", action });
     try {
-      const response = await runAction(runId, action, actionBody(action, stateSeq, text, option), { factory, threadId });
+      const response = await runAction(runId, action, actionBody(action, stateSeq, text, option), {
+        factory,
+        threadId,
+      });
       if (!response.ok) {
         // The run is not at this gate any more (or the request was refused): show why, and read the run again.
         setSubmit({ kind: "error", message: response.error });
@@ -221,7 +257,10 @@ export function RunThreadGate({ target }: { target: GateTarget }) {
       }
       setSubmit({ kind: "submitted" });
     } catch (error_) {
-      const message = error_ instanceof SignedOut ? "Your session ended. Reload the page to sign in again." : `The request failed: ${error_ instanceof Error ? error_.message : String(error_)}`;
+      const message =
+        error_ instanceof SignedOut
+          ? "Your session ended. Reload the page to sign in again."
+          : `The request failed: ${error_ instanceof Error ? error_.message : String(error_)}`;
       setSubmit({ kind: "error", message });
     } finally {
       await invalidateAfterRunAction(queryClient, runId, { factory, threadId });
@@ -231,7 +270,12 @@ export function RunThreadGate({ target }: { target: GateTarget }) {
   const busy = submitState.kind === "submitting" || submitState.kind === "submitted";
   const submittingAction = submitState.kind === "submitting" ? submitState.action : null;
   const empty = text.trim() === "";
-  const view = renderGateView(prompt, { busy, empty, submittingAction, onSubmit: (action, option) => void submit(action, option) });
+  const view = renderGateView(prompt, {
+    busy,
+    empty,
+    submittingAction,
+    onSubmit: (action, option) => void submit(action, option),
+  });
 
   return (
     <section aria-label={view.region} className="space-y-3 rounded-lg border bg-card px-4 py-3 text-sm">

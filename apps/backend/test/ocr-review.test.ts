@@ -3,7 +3,13 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
-import { buildBatches, mergeBatchResults, parseAgyOutput, parseNumstat, parseOcrRuleGroups } from "../src/ocr-review.js";
+import {
+  buildBatches,
+  mergeBatchResults,
+  parseAgyOutput,
+  parseNumstat,
+  parseOcrRuleGroups,
+} from "../src/ocr-review.js";
 import type { BatchRunResult } from "../src/ocr-review.js";
 import type { CodeReviewConfig } from "../src/config.js";
 import { doImplement, doVerify } from "../src/steps.js";
@@ -63,7 +69,7 @@ describe("ocr-review pure helpers", () => {
       ["b.ts", 200], // 250 + 200 > 400 -> starts new batch
       ["c.ts", 100], // 200 + 100 <= 400 -> same batch
       ["d.ts", 500], // > 400 -> alone in its own batch
-      ["e.ts", 20],  // starts new batch
+      ["e.ts", 20], // starts new batch
       ["README.md", 10],
     ]);
     const batches = buildBatches(groups, lines, 4, 400);
@@ -240,7 +246,9 @@ describe("VERIFY code_review integration", () => {
       expect(existsSync(join(sbRoot, "home/agent/.gemini/antigravity-cli/antigravity-oauth-token"))).toBe(false);
       expect(existsSync(join(sbRoot, "workspace/.factory/.agy-oauth-stage"))).toBe(false);
       // Local shadow-review artifact records both primary and shadow verdicts.
-      const saved = JSON.parse(readFileSync(join(w.ctx.dataDir!, "runs", "run-1", "shadow-review", `${step.id}.json`), "utf8"));
+      const saved = JSON.parse(
+        readFileSync(join(w.ctx.dataDir!, "runs", "run-1", "shadow-review", `${step.id}.json`), "utf8"),
+      );
       expect(saved.primary_verdict).toBe("pass");
       expect(saved.shadow_review.verdict).toBe("fail");
     } finally {

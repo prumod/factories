@@ -43,11 +43,21 @@ const historyKey = (login: string, threadId: string) => `${login.toLowerCase()}:
 
 /** What assistant-ui appends: a message with an id, its parent's id, and optionally its run config. */
 function isHistoryItem(v: unknown): v is ChatHistoryItem {
-  return isObject(v) && isObject(v.message) && typeof v.message.id === "string" && (v.parentId === null || typeof v.parentId === "string") && (v.runConfig === undefined || isObject(v.runConfig));
+  return (
+    isObject(v) &&
+    isObject(v.message) &&
+    typeof v.message.id === "string" &&
+    (v.parentId === null || typeof v.parentId === "string") &&
+    (v.runConfig === undefined || isObject(v.runConfig))
+  );
 }
 
 /** The chat's routes under `base`, every one behind sign-in. */
-export function chatRoutes(base: string, chat: ChatServices, access: ChatAccess): Hono<{ Variables: { user: CurrentUser } }> {
+export function chatRoutes(
+  base: string,
+  chat: ChatServices,
+  access: ChatAccess,
+): Hono<{ Variables: { user: CurrentUser } }> {
   const app = new Hono<{ Variables: { user: CurrentUser } }>({ strict: true });
   /** The signed-in user of each request the runtime handles: it hands identifyUser the request itself. */
   const users = new WeakMap<Request, CurrentUser>();
@@ -89,10 +99,17 @@ export function chatRoutes(base: string, chat: ChatServices, access: ChatAccess)
         return badRequest(c, "malformed thread id");
       }
     } else if (c.req.method === "POST") {
-      const body: unknown = await c.req.raw.clone().json().catch(() => null);
+      const body: unknown = await c.req.raw
+        .clone()
+        .json()
+        .catch(() => null);
       if (isObject(body) && typeof body.threadId === "string") id = body.threadId;
     }
-    const refused = await refusal(c, id, stopped === undefined && c.req.method === "POST" && !/\/connect\/?$/.test(c.req.path));
+    const refused = await refusal(
+      c,
+      id,
+      stopped === undefined && c.req.method === "POST" && !/\/connect\/?$/.test(c.req.path),
+    );
     if (refused) return refused;
     await next();
   });
@@ -108,7 +125,8 @@ export function chatRoutes(base: string, chat: ChatServices, access: ChatAccess)
     const id = thread(c);
     if (!id) return badRequest(c, "malformed thread id");
     const item = await jsonBody(c);
-    if (!isHistoryItem(item)) return badRequest(c, "the body must be {message: {id: string, ...}, parentId: string | null}");
+    if (!isHistoryItem(item))
+      return badRequest(c, "the body must be {message: {id: string, ...}, parentId: string | null}");
     const refused = await refusal(c, id, item.message.role === "user");
     if (refused) return refused;
     const { message, parentId, runConfig } = item;
@@ -116,10 +134,16 @@ export function chatRoutes(base: string, chat: ChatServices, access: ChatAccess)
     // leave a message whose parent does not exist: the history would not load as a conversation.
     if (parentId !== null) {
       const { messages } = await chat.history.load(historyKey(c.var.user.login, id));
-      if (!messages.some((m) => m.message.id === message.id || m.message.id === parentId)) return c.json({ error: "its parent message is not stored; load the conversation again" }, 409);
+      if (!messages.some((m) => m.message.id === message.id || m.message.id === parentId))
+        return c.json({ error: "its parent message is not stored; load the conversation again" }, 409);
     }
-    const kept = await chat.history.append(historyKey(c.var.user.login, id), { message, parentId, ...(runConfig ? { runConfig } : {}) });
-    if (!kept) return c.json({ error: "this message already has a different action result; load the conversation again" }, 409);
+    const kept = await chat.history.append(historyKey(c.var.user.login, id), {
+      message,
+      parentId,
+      ...(runConfig ? { runConfig } : {}),
+    });
+    if (!kept)
+      return c.json({ error: "this message already has a different action result; load the conversation again" }, 409);
     return c.body(null, 204);
   });
 
@@ -133,6 +157,9 @@ export function chatRoutes(base: string, chat: ChatServices, access: ChatAccess)
       return { id: user.login.toLowerCase(), name: user.name };
     },
   });
-  app.route("/", createCopilotHonoHandler({ runtime, basePath: base, cors: { origin: access.origin, credentials: true } }));
+  app.route(
+    "/",
+    createCopilotHonoHandler({ runtime, basePath: base, cors: { origin: access.origin, credentials: true } }),
+  );
   return app;
 }

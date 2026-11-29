@@ -21,7 +21,7 @@ import { NullNotifier } from "../src/adapters/notify.js";
 import { load } from "../src/config.js";
 import type { Config } from "../src/config.js";
 import type { Clock, EngineCtx, StepCtx } from "../src/ctx.js";
-import type { PgDb} from "../src/db.js";
+import type { PgDb } from "../src/db.js";
 import type { Run } from "../src/db.js";
 import { Engine } from "../src/engine.js";
 import { runBranch } from "../src/gitops.js";
@@ -47,7 +47,12 @@ const minutesAgo = (n: number) => new Date(NOW.getTime() - n * 60_000);
 
 const person = (login: string) => ({ type: "User", login });
 const bot = { type: "Bot", login: "some-app[bot]" };
-const labeled = (name: string, actor: Dict, at: string) => ({ event: "labeled", label: { name }, actor, created_at: at });
+const labeled = (name: string, actor: Dict, at: string) => ({
+  event: "labeled",
+  label: { name },
+  actor,
+  created_at: at,
+});
 
 function event(over: Partial<EventTrigger> & Pick<EventTrigger, "event">): EventTrigger {
   return { name: "auto", assignees: [], labels: [], authors: [], ...over };
@@ -76,7 +81,11 @@ describe("issue_labeled", () => {
     const gh = new FakeGitHub(REPO);
     gh.issue(1, {
       labels: ["go"],
-      events: [labeled("go", person("alice"), "2026-11-24T00:00:00Z"), { event: "unlabeled", label: { name: "go" }, created_at: "2026-11-24T01:00:00Z" }, labeled("go", person("alice"), "2026-11-25T11:30:00Z")],
+      events: [
+        labeled("go", person("alice"), "2026-11-24T00:00:00Z"),
+        { event: "unlabeled", label: { name: "go" }, created_at: "2026-11-24T01:00:00Z" },
+        labeled("go", person("alice"), "2026-11-25T11:30:00Z"),
+      ],
     });
     expect((await intake(gh, trigger).poll())[0]![1].assigned_at).toBe("2026-11-25T11:30:00Z");
   });
@@ -86,15 +95,31 @@ describe("issue_labeled", () => {
     gh.issue(1, { labels: ["other"], events: [labeled("other", person("alice"), "2026-11-25T11:00:00Z")] });
     gh.issue(2, { labels: ["go"], events: [labeled("go", bot, "2026-11-25T11:00:00Z")] });
     gh.issue(3, { labels: ["go"], state: "closed", events: [labeled("go", person("alice"), "2026-11-25T11:00:00Z")] });
-    gh.issue(4, { labels: ["go"], pull_request: true, events: [labeled("go", person("alice"), "2026-11-25T11:00:00Z")] });
+    gh.issue(4, {
+      labels: ["go"],
+      pull_request: true,
+      events: [labeled("go", person("alice"), "2026-11-25T11:00:00Z")],
+    });
     expect(await found(intake(gh, trigger))).toEqual([]);
   });
 
   test("the assignees and authors filters narrow it: a current assignee in the list, a labeler in the list", async () => {
     const gh = new FakeGitHub(REPO);
-    gh.issue(1, { labels: ["go"], assignees: ["dev"], events: [labeled("go", person("alice"), "2026-11-25T11:00:00Z")] });
-    gh.issue(2, { labels: ["go"], assignees: ["someone-else"], events: [labeled("go", person("alice"), "2026-11-25T11:00:00Z")] });
-    gh.issue(3, { labels: ["go"], assignees: ["dev"], events: [labeled("go", person("mallory"), "2026-11-25T11:00:00Z")] });
+    gh.issue(1, {
+      labels: ["go"],
+      assignees: ["dev"],
+      events: [labeled("go", person("alice"), "2026-11-25T11:00:00Z")],
+    });
+    gh.issue(2, {
+      labels: ["go"],
+      assignees: ["someone-else"],
+      events: [labeled("go", person("alice"), "2026-11-25T11:00:00Z")],
+    });
+    gh.issue(3, {
+      labels: ["go"],
+      assignees: ["dev"],
+      events: [labeled("go", person("mallory"), "2026-11-25T11:00:00Z")],
+    });
     gh.issue(4, { labels: ["go"], events: [labeled("go", person("alice"), "2026-11-25T11:00:00Z")] });
     expect(await found(intake(gh, { ...trigger, assignees: ["dev"], authors: ["alice"] }))).toEqual([["auto", 1]]);
   });
@@ -152,7 +177,9 @@ describe("issue_comment and pr_comment", () => {
     gh.comment(2, "wrong author", { login: "stranger", at: minutesAgo(5) });
     gh.comment(3, "wrong label", { login: "maintainer", at: minutesAgo(5) });
     gh.comment(4, "wrong assignee", { login: "maintainer", at: minutesAgo(5) });
-    expect(await found(intake(gh, { ...onIssue, authors: ["maintainer"], labels: ["go"], assignees: ["dev"] }))).toEqual([["auto", 1]]);
+    expect(
+      await found(intake(gh, { ...onIssue, authors: ["maintainer"], labels: ["go"], assignees: ["dev"] })),
+    ).toEqual([["auto", 1]]);
   });
 
   test("without an authors filter, only Owner or Member comments start a run", async () => {
@@ -186,10 +213,15 @@ describe("issue_assigned", () => {
     gh.issue(7, {
       labels: ["route:assigned"],
       assignees: ["dev"],
-      events: [labeled("route:assigned", person("alice"), "2026-11-25T09:00:00Z"), { event: "assigned", assignee: { login: "dev" }, actor: person("alice"), created_at: "2026-11-25T09:01:00Z" }],
+      events: [
+        labeled("route:assigned", person("alice"), "2026-11-25T09:00:00Z"),
+        { event: "assigned", assignee: { login: "dev" }, actor: person("alice"), created_at: "2026-11-25T09:01:00Z" },
+      ],
     });
     const polled = await automationIntake(cfg, gh, { now: () => NOW }).poll();
-    expect(polled.map(([name, t]) => [name, t.number, t.assigned_at])).toEqual([["assigned", 7, "2026-11-25T09:01:00Z"]]);
+    expect(polled.map(([name, t]) => [name, t.number, t.assigned_at])).toEqual([
+      ["assigned", 7, "2026-11-25T09:01:00Z"],
+    ]);
   });
 });
 
@@ -198,7 +230,15 @@ describe("automations that match one issue", () => {
     const gh = new FakeGitHub(REPO);
     gh.issue(1, { labels: ["go"], events: [labeled("go", person("alice"), "2026-11-25T11:00:00Z")] });
     gh.comment(1, "hello", { at: minutesAgo(5) });
-    const i = new GitHubIntake(gh, REPO, [event({ name: "a-label", event: "issue_labeled", labels: ["go"] }), event({ name: "b-comment", event: "issue_comment" })], { now: () => NOW });
+    const i = new GitHubIntake(
+      gh,
+      REPO,
+      [
+        event({ name: "a-label", event: "issue_labeled", labels: ["go"] }),
+        event({ name: "b-comment", event: "issue_comment" }),
+      ],
+      { now: () => NOW },
+    );
     expect(await found(i)).toEqual([["a-label", 1]]);
   });
 });
@@ -237,12 +277,34 @@ describe("the triggers of a definition", () => {
 
 // ---- the engine, with automations loaded from a definition ----
 
-const TRIAGE = { skill: "triage", decision: "accept", summary: "clear", route: "plan", deliverable: "A subtract function", verification: "unit test" };
-const PLAN = { skill: "plan", summary: "Add subtract", steps: ["write it"], files: ["src/sub.js"], tests: ["test/index.test.js"], risk: "low", route: "implement" };
+const TRIAGE = {
+  skill: "triage",
+  decision: "accept",
+  summary: "clear",
+  route: "plan",
+  deliverable: "A subtract function",
+  verification: "unit test",
+};
+const PLAN = {
+  skill: "plan",
+  summary: "Add subtract",
+  steps: ["write it"],
+  files: ["src/sub.js"],
+  tests: ["test/index.test.js"],
+  risk: "low",
+  route: "implement",
+};
 
 function implementOk(call: AgentCall): Dict {
   writeFileSync(join(call.root, "workspace/repo/src/sub.js"), "module.exports = (a, b) => a - b;\n");
-  return { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "", route: "verify" };
+  return {
+    skill: "implement",
+    status: "done",
+    summary: "added subtract",
+    commit_message: "Add subtract",
+    notes: "",
+    route: "verify",
+  };
 }
 
 function verdict(call: AgentCall): Dict {
@@ -352,13 +414,29 @@ function world(automations: Record<string, string> = AUTOMATIONS, name?: string)
   const { remote } = makeRemote();
   const gh = new FakeGitHub(cfg.targetRepo);
   const agentCalls: Array<AgentCall> = [];
-  const results: World["results"] = { triage: () => TRIAGE, plan: () => PLAN, implement: implementOk, verify: (call) => verdict(call) };
+  const results: World["results"] = {
+    triage: () => TRIAGE,
+    plan: () => PLAN,
+    implement: implementOk,
+    verify: (call) => verdict(call),
+  };
   const agent = cannedAgent(results, `token ${GH_TOKEN}`);
   const sb = new LocalSandboxes((call) => {
     agentCalls.push(call);
     return agent(call);
   });
-  const w: World = { cfg, gh, sb, remote, dataDir: tmp("factory-data-"), agentCalls, results, clock: new FakeClock(), time: NOW, intake: undefined as unknown as IntakeAdapter };
+  const w: World = {
+    cfg,
+    gh,
+    sb,
+    remote,
+    dataDir: tmp("factory-data-"),
+    agentCalls,
+    results,
+    clock: new FakeClock(),
+    time: NOW,
+    intake: undefined as unknown as IntakeAdapter,
+  };
   // The intake the factory serves with: the automations of the definition, read through the same wiring as `serve`.
   w.intake = compose(w);
   return w;
@@ -414,7 +492,14 @@ const allRuns = async (db: PgDb): Promise<Array<Run>> => (await db.listRuns()).r
 describe("a GitHub automation starts a run at its entry Stage with its instruction", () => {
   dbTest("issue_assigned: at the automation's entryStage, with the assigned automation's instruction", async () => {
     const w = world();
-    w.gh.issue(7, { labels: ["route:assigned"], assignees: ["dev"], events: [labeled("route:assigned", person("alice"), "2026-11-25T09:00:00Z"), { event: "assigned", assignee: { login: "dev" }, actor: person("alice"), created_at: "2026-11-25T09:01:00Z" }] });
+    w.gh.issue(7, {
+      labels: ["route:assigned"],
+      assignees: ["dev"],
+      events: [
+        labeled("route:assigned", person("alice"), "2026-11-25T09:00:00Z"),
+        { event: "assigned", assignee: { login: "dev" }, actor: person("alice"), created_at: "2026-11-25T09:01:00Z" },
+      ],
+    });
     const { db } = await freshDb();
     const eng = engine(db, w);
     await cycle(eng, 2);
@@ -426,7 +511,10 @@ describe("a GitHub automation starts a run at its entry Stage with its instructi
 
   dbTest("issue_labeled: at the blueprint's entry Stage when the automation names none", async () => {
     const w = world();
-    w.gh.issue(8, { labels: ["route:labeled"], events: [labeled("route:labeled", person("maintainer"), "2026-11-25T09:00:00Z")] });
+    w.gh.issue(8, {
+      labels: ["route:labeled"],
+      events: [labeled("route:labeled", person("maintainer"), "2026-11-25T09:00:00Z")],
+    });
     const { db } = await freshDb();
     const eng = engine(db, w);
     await cycle(eng, 2);
@@ -449,35 +537,51 @@ describe("a GitHub automation starts a run at its entry Stage with its instructi
     expect(promptOf(w.agentCalls[0]!)).toContain("COMMENT-INSTRUCTION");
   });
 
-  dbTest("pr_comment: a comment on a pull request starts a run, and the same comment on an issue does not", async () => {
-    const w = world();
-    w.gh.issue(10, { pull_request: true });
-    w.gh.issue(11);
-    w.gh.comment(10, "please handle this", { login: "maintainer", at: minutesAgo(5) });
-    const { db } = await freshDb();
-    const eng = engine(db, w);
-    await cycle(eng, 2);
-    const repo = REPO_OF(w);
-    const pr = (await db.runForIssue(`${repo}#10`))!;
-    expect(pr.automation).toBe("on-pr-comment");
-    expect((await history(db, pr)).slice(0, 2)).toEqual(["RECEIVED", "plan"]);
-    expect(promptOf(w.agentCalls[0]!)).toContain("PR-COMMENT-INSTRUCTION");
-    w.gh.comment(11, "same words on an issue", { login: "maintainer", at: minutesAgo(5) });
-    await cycle(eng);
-    expect((await db.runForIssue(`${repo}#11`))?.automation).toBe("on-comment");
-  });
+  dbTest(
+    "pr_comment: a comment on a pull request starts a run, and the same comment on an issue does not",
+    async () => {
+      const w = world();
+      w.gh.issue(10, { pull_request: true });
+      w.gh.issue(11);
+      w.gh.comment(10, "please handle this", { login: "maintainer", at: minutesAgo(5) });
+      const { db } = await freshDb();
+      const eng = engine(db, w);
+      await cycle(eng, 2);
+      const repo = REPO_OF(w);
+      const pr = (await db.runForIssue(`${repo}#10`))!;
+      expect(pr.automation).toBe("on-pr-comment");
+      expect((await history(db, pr)).slice(0, 2)).toEqual(["RECEIVED", "plan"]);
+      expect(promptOf(w.agentCalls[0]!)).toContain("PR-COMMENT-INSTRUCTION");
+      w.gh.comment(11, "same words on an issue", { login: "maintainer", at: minutesAgo(5) });
+      await cycle(eng);
+      expect((await db.runForIssue(`${repo}#11`))?.automation).toBe("on-comment");
+    },
+  );
 
   dbTest("events that miss every filter start nothing", async () => {
     const w = world();
     // Right label, wrong labeler; right label on a pull request; a comment by a stranger; the factory's own comment.
-    w.gh.issue(20, { labels: ["route:labeled"], events: [labeled("route:labeled", person("stranger"), "2026-11-25T09:00:00Z")] });
-    w.gh.issue(21, { labels: ["route:labeled"], pull_request: true, events: [labeled("route:labeled", person("maintainer"), "2026-11-25T09:00:00Z")] });
+    w.gh.issue(20, {
+      labels: ["route:labeled"],
+      events: [labeled("route:labeled", person("stranger"), "2026-11-25T09:00:00Z")],
+    });
+    w.gh.issue(21, {
+      labels: ["route:labeled"],
+      pull_request: true,
+      events: [labeled("route:labeled", person("maintainer"), "2026-11-25T09:00:00Z")],
+    });
     w.gh.issue(22);
     w.gh.comment(22, "not a maintainer", { login: "stranger", at: minutesAgo(5) });
     w.gh.issue(23);
     w.gh.comment(23, "from us <!-- factory:run-1:pr -->", { login: "maintainer", at: minutesAgo(5) });
     // Assigned to the right login but without the routing label.
-    w.gh.issue(24, { labels: ["other"], assignees: ["dev"], events: [{ event: "assigned", assignee: { login: "dev" }, actor: person("alice"), created_at: "2026-11-25T09:01:00Z" }] });
+    w.gh.issue(24, {
+      labels: ["other"],
+      assignees: ["dev"],
+      events: [
+        { event: "assigned", assignee: { login: "dev" }, actor: person("alice"), created_at: "2026-11-25T09:01:00Z" },
+      ],
+    });
     const { db } = await freshDb();
     const eng = engine(db, w);
     await cycle(eng, 3);
@@ -485,34 +589,41 @@ describe("a GitHub automation starts a run at its entry Stage with its instructi
     expect(w.agentCalls).toEqual([]);
   });
 
-  dbTest("a comment starts no second run while the first is open, and a later comment starts one after it ended", async () => {
-    const w = world();
-    const t0 = new Date();
-    w.time = t0;
-    w.gh.issue(9);
-    w.gh.comment(9, "first", { login: "maintainer", at: new Date(t0.getTime() - 5 * 60_000) });
-    const { db } = await freshDb();
-    const eng = engine(db, w);
-    await cycle(eng);
-    const first = (await db.runForIssue(`${REPO_OF(w)}#9`))!;
-    w.gh.comment(9, "while it runs", { login: "maintainer", at: new Date(t0.getTime() - 60_000) });
-    await cycle(eng);
-    expect((await allRuns(db)).map((r) => r.id)).toEqual([first.id]);
+  dbTest(
+    "a comment starts no second run while the first is open, and a later comment starts one after it ended",
+    async () => {
+      const w = world();
+      const t0 = new Date();
+      w.time = t0;
+      w.gh.issue(9);
+      w.gh.comment(9, "first", { login: "maintainer", at: new Date(t0.getTime() - 5 * 60_000) });
+      const { db } = await freshDb();
+      const eng = engine(db, w);
+      await cycle(eng);
+      const first = (await db.runForIssue(`${REPO_OF(w)}#9`))!;
+      w.gh.comment(9, "while it runs", { login: "maintainer", at: new Date(t0.getTime() - 60_000) });
+      await cycle(eng);
+      expect((await allRuns(db)).map((r) => r.id)).toEqual([first.id]);
 
-    await db.transition(first.id, "REJECTED", "ended for the test");
-    await cycle(eng);
-    expect((await allRuns(db)).map((r) => r.id)).toEqual([first.id]); // both comments are older than the end of the run
-    w.time = new Date(t0.getTime() + 3_600_000);
-    w.gh.comment(9, "after it ended", { login: "maintainer", at: new Date(t0.getTime() + 10 * 60_000) });
-    await cycle(eng);
-    const runs = await allRuns(db);
-    expect(runs).toHaveLength(2);
-    expect(runs[1]!.automation).toBe("on-comment");
-  });
+      await db.transition(first.id, "REJECTED", "ended for the test");
+      await cycle(eng);
+      expect((await allRuns(db)).map((r) => r.id)).toEqual([first.id]); // both comments are older than the end of the run
+      w.time = new Date(t0.getTime() + 3_600_000);
+      w.gh.comment(9, "after it ended", { login: "maintainer", at: new Date(t0.getTime() + 10 * 60_000) });
+      await cycle(eng);
+      const runs = await allRuns(db);
+      expect(runs).toHaveLength(2);
+      expect(runs[1]!.automation).toBe("on-comment");
+    },
+  );
 
   dbTest("a run an issue_labeled automation started goes to the end and its PR carries the routing label", async () => {
     const w = world();
-    w.gh.issue(8, { title: "Add subtraction", labels: ["route:labeled"], events: [labeled("route:labeled", person("maintainer"), "2026-11-25T09:00:00Z")] });
+    w.gh.issue(8, {
+      title: "Add subtraction",
+      labels: ["route:labeled"],
+      events: [labeled("route:labeled", person("maintainer"), "2026-11-25T09:00:00Z")],
+    });
     const { db } = await freshDb();
     const run = await toEnd(engine(db, w), db, `${REPO_OF(w)}#8`);
     expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", "OPEN_PR", "DONE"]);
@@ -526,17 +637,20 @@ describe("a schedule automation", () => {
   const ref = (stamp: string) => `schedule:nightly:${stamp}`;
   const scheduleRuns = async (db: PgDb) => (await allRuns(db)).filter((r) => r.automation === "nightly");
 
-  dbTest("fires once for its window however often the engine ticks, and starts at its entryStage with its instruction", async () => {
-    const w = world();
-    w.time = new Date("2026-11-25T09:00:20Z");
-    const { db } = await freshDb();
-    const eng = engine(db, w);
-    await cycle(eng, 3);
-    const runs = await scheduleRuns(db);
-    expect(runs.map((r) => r.issue_ref)).toEqual([ref("20261125T0900Z")]);
-    expect((await history(db, runs[0]!)).slice(0, 2)).toEqual(["RECEIVED", "plan"]);
-    expect(promptOf(w.agentCalls[0]!)).toContain("NIGHTLY-INSTRUCTION");
-  });
+  dbTest(
+    "fires once for its window however often the engine ticks, and starts at its entryStage with its instruction",
+    async () => {
+      const w = world();
+      w.time = new Date("2026-11-25T09:00:20Z");
+      const { db } = await freshDb();
+      const eng = engine(db, w);
+      await cycle(eng, 3);
+      const runs = await scheduleRuns(db);
+      expect(runs.map((r) => r.issue_ref)).toEqual([ref("20261125T0900Z")]);
+      expect((await history(db, runs[0]!)).slice(0, 2)).toEqual(["RECEIVED", "plan"]);
+      expect(promptOf(w.agentCalls[0]!)).toContain("NIGHTLY-INSTRUCTION");
+    },
+  );
 
   dbTest("a restart inside the window does not start the run again, and the next day's window does", async () => {
     const w = world();
@@ -552,24 +666,31 @@ describe("a schedule automation", () => {
     expect((await scheduleRuns(db)).map((r) => r.issue_ref)).toEqual([ref("20261125T0900Z"), ref("20261126T0900Z")]);
   });
 
-  dbTest("two factories that share an automation name each start a run for the same firing, and a repeated poll starts no second one", async () => {
-    const { db } = await freshDb();
-    const first = world();
-    const second = world(AUTOMATIONS, "second");
-    for (const w of [first, second]) w.time = new Date("2026-11-25T09:00:20Z");
-    const [a, b] = [engine(db, first), engine(db, second)];
+  dbTest(
+    "two factories that share an automation name each start a run for the same firing, and a repeated poll starts no second one",
+    async () => {
+      const { db } = await freshDb();
+      const first = world();
+      const second = world(AUTOMATIONS, "second");
+      for (const w of [first, second]) w.time = new Date("2026-11-25T09:00:20Z");
+      const [a, b] = [engine(db, first), engine(db, second)];
 
-    await cycle(a, 2);
-    await cycle(b, 2);
-    expect((await scheduleRuns(db)).map((r) => [r.factory, r.issue_ref]).sort((a, b) => (a.join() < b.join() ? -1 : a.join() > b.join() ? 1 : 0))).toEqual([
-      ["factory-test", ref("20261125T0900Z")],
-      ["second", ref("20261125T0900Z")],
-    ]);
+      await cycle(a, 2);
+      await cycle(b, 2);
+      expect(
+        (await scheduleRuns(db))
+          .map((r) => [r.factory, r.issue_ref])
+          .sort((a, b) => (a.join() < b.join() ? -1 : a.join() > b.join() ? 1 : 0)),
+      ).toEqual([
+        ["factory-test", ref("20261125T0900Z")],
+        ["second", ref("20261125T0900Z")],
+      ]);
 
-    await cycle(a, 3);
-    await cycle(b, 3);
-    expect(await scheduleRuns(db)).toHaveLength(2);
-  });
+      await cycle(a, 3);
+      await cycle(b, 3);
+      expect(await scheduleRuns(db)).toHaveLength(2);
+    },
+  );
 
   dbTest("two engines polling at the same moment start one run between them", async () => {
     const w = world();
@@ -603,18 +724,21 @@ describe("a schedule automation", () => {
     expect(await scheduleRuns(db)).toEqual([]);
   });
 
-  dbTest("a scheduled run goes to the end without a GitHub issue: its PR is opened and nothing is commented on any issue", async () => {
-    const w = world();
-    w.time = new Date("2026-11-25T09:00:20Z");
-    const { db } = await freshDb();
-    const eng = engine(db, w);
-    const run = await toEnd(eng, db, ref("20261125T0900Z"));
-    expect(await history(db, run)).toEqual(["RECEIVED", "plan", "implement", "verify", "OPEN_PR", "DONE"]);
-    expect(w.gh.pulls).toHaveLength(1);
-    expect(w.gh.pulls[0]!.labels).toEqual([]);
-    expect(w.gh.comments).toEqual([]);
-    expect(w.gh.pulls[0]!.merged_at).toBeNull();
-  });
+  dbTest(
+    "a scheduled run goes to the end without a GitHub issue: its PR is opened and nothing is commented on any issue",
+    async () => {
+      const w = world();
+      w.time = new Date("2026-11-25T09:00:20Z");
+      const { db } = await freshDb();
+      const eng = engine(db, w);
+      const run = await toEnd(eng, db, ref("20261125T0900Z"));
+      expect(await history(db, run)).toEqual(["RECEIVED", "plan", "implement", "verify", "OPEN_PR", "DONE"]);
+      expect(w.gh.pulls).toHaveLength(1);
+      expect(w.gh.pulls[0]!.labels).toEqual([]);
+      expect(w.gh.comments).toEqual([]);
+      expect(w.gh.pulls[0]!.merged_at).toBeNull();
+    },
+  );
 });
 
 describe("a schedule that fires more often than the engine polls", () => {
@@ -635,23 +759,26 @@ FREQUENT-INSTRUCTION: check the repository.
       .map((r) => r.issue_ref)
       .sort();
 
-  dbTest("every firing inside the grace window starts its own run: a poll at 09:14 after the polls at 09:05 and 09:10 were missed starts both", async () => {
-    const w = world(FREQUENT);
-    const { db } = await freshDb();
-    const eng = engine(db, w);
-    w.time = new Date("2026-11-25T09:00:20Z");
-    await cycle(eng); // 08:50, 08:55 and 09:00 are all inside this poll's window (15 minutes): each starts its run
-    expect(await frequentRefs(db)).toEqual([ref("20261125T0850Z"), ref("20261125T0855Z"), ref("20261125T0900Z")]);
-    w.time = new Date("2026-11-25T09:14:10Z"); // the polls at 09:05 and 09:10 did not happen; 08:50 and 08:55 are now too old
-    await cycle(eng);
-    expect(await frequentRefs(db)).toEqual([
-      ref("20261125T0850Z"),
-      ref("20261125T0855Z"),
-      ref("20261125T0900Z"),
-      ref("20261125T0905Z"),
-      ref("20261125T0910Z"),
-    ]);
-  });
+  dbTest(
+    "every firing inside the grace window starts its own run: a poll at 09:14 after the polls at 09:05 and 09:10 were missed starts both",
+    async () => {
+      const w = world(FREQUENT);
+      const { db } = await freshDb();
+      const eng = engine(db, w);
+      w.time = new Date("2026-11-25T09:00:20Z");
+      await cycle(eng); // 08:50, 08:55 and 09:00 are all inside this poll's window (15 minutes): each starts its run
+      expect(await frequentRefs(db)).toEqual([ref("20261125T0850Z"), ref("20261125T0855Z"), ref("20261125T0900Z")]);
+      w.time = new Date("2026-11-25T09:14:10Z"); // the polls at 09:05 and 09:10 did not happen; 08:50 and 08:55 are now too old
+      await cycle(eng);
+      expect(await frequentRefs(db)).toEqual([
+        ref("20261125T0850Z"),
+        ref("20261125T0855Z"),
+        ref("20261125T0900Z"),
+        ref("20261125T0905Z"),
+        ref("20261125T0910Z"),
+      ]);
+    },
+  );
 
   dbTest("a firing older than the grace window is not started, even on the first poll", async () => {
     const w = world(FREQUENT);

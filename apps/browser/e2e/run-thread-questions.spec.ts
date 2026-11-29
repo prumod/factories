@@ -25,7 +25,11 @@ const MIN = 60_000;
 const START = new Date("2026-03-04T09:00:00Z");
 const after = (ms: number) => new Date(START.getTime() + ms);
 
-const question = (choices?: Array<string>) => ({ skill: "question", prompt: `Which API version should the change target? The old key was ${LEAKED_TOKEN}.`, ...(choices ? { choices } : {}) });
+const question = (choices?: Array<string>) => ({
+  skill: "question",
+  prompt: `Which API version should the change target? The old key was ${LEAKED_TOKEN}.`,
+  ...(choices ? { choices } : {}),
+});
 
 /** A run whose triage Worker asked a Question and waits in AWAIT_ANSWER. */
 const questionRun = (number: number, title: string, choices?: Array<string>) => ({
@@ -33,7 +37,19 @@ const questionRun = (number: number, title: string, choices?: Array<string>) => 
   title,
   startedAt: START,
   history: [
-    { state: "triage", at: after(1 * MIN), reason: "picked from the queue", tries: [{ status: "succeeded" as const, startedAt: after(1 * MIN), finishedAt: after(2 * MIN), outcome: question(choices) }] },
+    {
+      state: "triage",
+      at: after(1 * MIN),
+      reason: "picked from the queue",
+      tries: [
+        {
+          status: "succeeded" as const,
+          startedAt: after(1 * MIN),
+          finishedAt: after(2 * MIN),
+          outcome: question(choices),
+        },
+      ],
+    },
     { state: "AWAIT_ANSWER", at: after(3 * MIN), reason: "triage asked: Which API version should the change target?" },
   ],
 });
@@ -47,7 +63,12 @@ async function openThread(page: Page, runId: string): Promise<string> {
     .poll(
       async () => {
         id = await page.evaluate(
-          async ({ factory, runId }) => ((await (await fetch(`/api/dashboard/factories/${factory}/runs/${runId}/thread`)).json()) as { thread: { id: string } | null }).thread?.id ?? "",
+          async ({ factory, runId }) =>
+            (
+              (await (await fetch(`/api/dashboard/factories/${factory}/runs/${runId}/thread`)).json()) as {
+                thread: { id: string } | null;
+              }
+            ).thread?.id ?? "",
           { factory: FACTORY_NAME, runId },
         );
         return id;
@@ -62,11 +83,16 @@ async function openThread(page: Page, runId: string): Promise<string> {
 const milestones = (page: Page) => page.getByRole("list", { name: "Run milestones" }).getByRole("listitem");
 const prompt = (page: Page) => page.getByRole("region", { name: "Prompt" });
 const answerBox = (page: Page) => page.getByRole("region", { name: "Answer the question" });
-const stateOf = async (page: Page, id: string) => ((await (await page.request.get(`/api/dashboard/runs/${id}`)).json()) as { state: string }).state;
-const seqOf = async (page: Page, id: string) => ((await (await page.request.get(`/api/dashboard/runs/${id}`)).json()) as { stateSeq: number }).stateSeq;
-const actionUrl = (threadId: string, runId: string) => `/api/dashboard/factories/${FACTORY_NAME}/threads/${threadId}/runs/${runId}/answer`;
+const stateOf = async (page: Page, id: string) =>
+  ((await (await page.request.get(`/api/dashboard/runs/${id}`)).json()) as { state: string }).state;
+const seqOf = async (page: Page, id: string) =>
+  ((await (await page.request.get(`/api/dashboard/runs/${id}`)).json()) as { stateSeq: number }).stateSeq;
+const actionUrl = (threadId: string, runId: string) =>
+  `/api/dashboard/factories/${FACTORY_NAME}/threads/${threadId}/runs/${runId}/answer`;
 
-test("a Question with choices shows its redacted prompt and a button per choice; choosing one answers it and the run returns to the asking Stage", async ({ page }) => {
+test("a Question with choices shows its redacted prompt and a button per choice; choosing one answers it and the run returns to the asking Stage", async ({
+  page,
+}) => {
   const id = await seed.add(questionRun(601, "Pick a version", ["v1", "v2"]));
   await openThread(page, id);
   await expect(prompt(page)).toContainText("A question for you");
@@ -77,7 +103,9 @@ test("a Question with choices shows its redacted prompt and a button per choice;
 
   await box.getByRole("button", { name: "v2" }).click();
 
-  await expect(milestones(page).last()).toHaveText(/AWAIT_ANSWER → triage.*the operator answered: v2/, { timeout: 15_000 });
+  await expect(milestones(page).last()).toHaveText(/AWAIT_ANSWER → triage.*the operator answered: v2/, {
+    timeout: 15_000,
+  });
   await expect(answerBox(page)).toHaveCount(0);
   expect(await stateOf(page, id)).toBe("triage");
   await expect(page.locator("body")).not.toContainText(LEAKED_TOKEN);
@@ -92,7 +120,10 @@ test("a free-text answer is sent redacted, and the run returns to the asking Sta
   await box.getByRole("textbox", { name: "Reply" }).fill(`Use v2, and keep the v1 route working with ${LEAKED_TOKEN}`);
   await box.getByRole("button", { name: "Send answer" }).click();
 
-  await expect(milestones(page).last()).toHaveText(/AWAIT_ANSWER → triage.*the operator answered: Use v2, and keep the v1 route working with \[REDACTED\]/, { timeout: 15_000 });
+  await expect(milestones(page).last()).toHaveText(
+    /AWAIT_ANSWER → triage.*the operator answered: Use v2, and keep the v1 route working with \[REDACTED\]/,
+    { timeout: 15_000 },
+  );
   expect(await stateOf(page, id)).toBe("triage");
   await page.reload();
   await expect(milestones(page).last()).toHaveText(/AWAIT_ANSWER → triage/);
@@ -122,22 +153,46 @@ test("an answer from a tab that saw an older stateSeq is refused and the run kee
   expect(await stateOf(page, id)).toBe("AWAIT_ANSWER");
 });
 
-test("a run that escalated at a Stage's Rework limit after an answer shows why, and offers no answer controls", async ({ page }) => {
+test("a run that escalated at a Stage's Rework limit after an answer shows why, and offers no answer controls", async ({
+  page,
+}) => {
   const id = await seed.add({
     number: 604,
     title: "Rework limit",
     startedAt: START,
     history: [
-      { state: "plan", at: after(1 * MIN), reason: "triage accepted", tries: [{ status: "succeeded" as const, startedAt: after(1 * MIN), finishedAt: after(2 * MIN), outcome: question(["v1", "v2"]) }] },
+      {
+        state: "plan",
+        at: after(1 * MIN),
+        reason: "triage accepted",
+        tries: [
+          {
+            status: "succeeded" as const,
+            startedAt: after(1 * MIN),
+            finishedAt: after(2 * MIN),
+            outcome: question(["v1", "v2"]),
+          },
+        ],
+      },
       { state: "AWAIT_ANSWER", at: after(3 * MIN), reason: "plan asked: Which API version should the change target?" },
       { state: "plan", at: after(4 * MIN), reason: "the operator answered: v1" },
-      { state: "ESCALATED", at: after(6 * MIN), reason: "plan sent the work back to plan: Rework (plan reached its rework limit of 1)" },
+      {
+        state: "ESCALATED",
+        at: after(6 * MIN),
+        reason: "plan sent the work back to plan: Rework (plan reached its rework limit of 1)",
+      },
     ],
   });
   await openThread(page, id);
 
   await expect(prompt(page)).toContainText("Why the run escalated");
   await expect(prompt(page)).toContainText("plan reached its rework limit of 1");
-  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → plan/, /^plan → AWAIT_ANSWER/, /^AWAIT_ANSWER → plan.*the operator answered: v1/, /^plan → ESCALATED/]);
+  await expect(milestones(page)).toHaveText([
+    /^RECEIVED/,
+    /^RECEIVED → plan/,
+    /^plan → AWAIT_ANSWER/,
+    /^AWAIT_ANSWER → plan.*the operator answered: v1/,
+    /^plan → ESCALATED/,
+  ]);
   await expect(answerBox(page)).toHaveCount(0);
 });

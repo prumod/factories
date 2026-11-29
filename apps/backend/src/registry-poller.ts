@@ -16,7 +16,16 @@ import type { GitHubApi } from "./adapters/github.js";
 import type { Config } from "./config.js";
 import { connectionTokens } from "./connections.js";
 import type { CodeHostConnection, RegistryStore } from "./db.js";
-import { branchCommit, currentFetched, errorMessage, fetchDefinitions, NoFilesError, recordCurrent, validationProblems, withScratchCommit } from "./definition-source.js";
+import {
+  branchCommit,
+  currentFetched,
+  errorMessage,
+  fetchDefinitions,
+  NoFilesError,
+  recordCurrent,
+  validationProblems,
+  withScratchCommit,
+} from "./definition-source.js";
 import type { DefinitionSource, FetchedDefinitions } from "./definition-source.js";
 import type { GitHubApp, TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
@@ -80,7 +89,15 @@ const RUNNING: RegistrationState = { status: "running", reason: null };
 const NO_CONFIGURATION: RegistrationState = { status: "no_configuration", reason: null };
 const invalid = (reason: string): RegistrationState => ({ status: "invalid_configuration", reason });
 
-export function createRegistryPoller({ db, app, github, folder, pollSeconds, dataDir, host }: RegistryPollerDeps): RegistryPoller {
+export function createRegistryPoller({
+  db,
+  app,
+  github,
+  folder,
+  pollSeconds,
+  dataDir,
+  host,
+}: RegistryPollerDeps): RegistryPoller {
   const states = new Map<string, RegistrationState>();
   /** The repositories whose factory runs, and the commit each runs. */
   const running = new Map<string, string>();
@@ -102,7 +119,11 @@ export function createRegistryPoller({ db, app, github, folder, pollSeconds, dat
     if (currentFetched(source)?.sha !== from.sha) rmSync(from.dir, { recursive: true, force: true });
   };
 
-  async function check(repo: string, key: string, client: { gh: GitHubApi; tokens: TokenSource }): Promise<RegistrationState> {
+  async function check(
+    repo: string,
+    key: string,
+    client: { gh: GitHubApi; tokens: TokenSource },
+  ): Promise<RegistrationState> {
     const { gh, tokens } = client;
     const { default_branch } = await gh.json("GET", `/repos/${repo}`);
     const source: DefinitionSource = { repo, branch: default_branch, path: folder, pollSeconds, dataDir };
@@ -134,7 +155,9 @@ export function createRegistryPoller({ db, app, github, folder, pollSeconds, dat
       // A factory that ran before keeps running on its last good configuration, and the head shows the reason.
       const lastGood = currentFetched(source);
       if (lastGood === null) return turnDown(fetched, invalid(reason));
-      log.warning(`${repo}: commit ${fetched.sha} of its factory folder is invalid (${reason}); starting its last good commit ${lastGood.sha}`);
+      log.warning(
+        `${repo}: commit ${fetched.sha} of its factory folder is invalid (${reason}); starting its last good commit ${lastGood.sha}`,
+      );
       discard(source, fetched);
       candidate = lastGood;
       broken = invalid(reason);
@@ -169,7 +192,12 @@ export function createRegistryPoller({ db, app, github, folder, pollSeconds, dat
    * A running factory keeps running on its commit. When the branch has moved, the new head is checked in a
    * scratch folder and its verdict is reported; the watch restarts the factory on a valid head, not this poll.
    */
-  async function checkRunning(gh: GitHubApi, source: DefinitionSource, key: string, runningSha: string): Promise<RegistrationState> {
+  async function checkRunning(
+    gh: GitHubApi,
+    source: DefinitionSource,
+    key: string,
+    runningSha: string,
+  ): Promise<RegistrationState> {
     const head = await branchCommit(gh, source);
     if (head === runningSha) return RUNNING;
     const earlier = turnedDown.get(key);

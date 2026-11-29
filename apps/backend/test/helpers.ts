@@ -46,7 +46,13 @@ export async function listenFirst(): Promise<{ server: Server; base: string; han
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error("listenFirst: the server has no TCP address");
   const base = `http://127.0.0.1:${address.port}`;
-  return { server, base, handle: (next) => { app = next; } };
+  return {
+    server,
+    base,
+    handle: (next) => {
+      app = next;
+    },
+  };
 }
 
 /** A fresh empty directory (the equivalent of pytest's tmp_path). */
@@ -71,7 +77,10 @@ export function write(path: string, text: string): void {
 export function edit(path: string, old: string, replacement: string): void {
   const text = read(path);
   expect(text).toContain(old);
-  write(path, text.replace(old, () => replacement));
+  write(
+    path,
+    text.replace(old, () => replacement),
+  );
 }
 
 export interface Result {

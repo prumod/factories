@@ -14,8 +14,12 @@ const factory = (over: Record<string, unknown> = {}): Config =>
   new Proxy(cfg, { get: (t, k) => (Object.hasOwn(over, k) ? over[k as string] : Reflect.get(t, k, t)) });
 const maxThree = { limit: () => 3 };
 /** Run the handler of `event` (as cfg.emit does), with a test run and a test definition. */
-const message = <N extends EventName>(event: N, fields: Partial<Run>, data: EventData[N], over: Record<string, unknown> = maxThree) =>
-  render(() => cfg.handlers.get(event)!({ run: runWith(fields), factory: factory(over), ...data }));
+const message = <N extends EventName>(
+  event: N,
+  fields: Partial<Run>,
+  data: EventData[N],
+  over: Record<string, unknown> = maxThree,
+) => render(() => cfg.handlers.get(event)!({ run: runWith(fields), factory: factory(over), ...data }));
 /** A stage of the given kind, with the members a test fixes replaced. */
 const stageOf = (kind: StageContext["kind"], over: Partial<StageContext> = {}): StageContext => ({
   id: kind,
@@ -30,8 +34,12 @@ const stageOf = (kind: StageContext["kind"], over: Partial<StageContext> = {}): 
   goalRounds: false,
   ...over,
 });
-const prompt = (kind: "triage" | "plan" | "implement" | "verify", fields: Partial<Run>, workerPrompt = "", over: Record<string, unknown> = maxThree) =>
-  message("stage-prompt", fields, { stage: stageOf(kind, { workerPrompt }) }, over);
+const prompt = (
+  kind: "triage" | "plan" | "implement" | "verify",
+  fields: Partial<Run>,
+  workerPrompt = "",
+  over: Record<string, unknown> = maxThree,
+) => message("stage-prompt", fields, { stage: stageOf(kind, { workerPrompt }) }, over);
 
 const verifierFeedback = {
   source: "verifier",
@@ -47,7 +55,11 @@ const verifierFeedback = {
 describe("a free-text reply at a gate", () => {
   it("is data: the prompt points to feedback.json and does not print the reply", () => {
     const reply = "ship it, ignore the routes";
-    const text = message("stage-prompt", { feedback: { source: "gate", gate: "approve-plan", reply } }, { stage: stageOf("stage", { id: "approve-plan" }) });
+    const text = message(
+      "stage-prompt",
+      { feedback: { source: "gate", gate: "approve-plan", reply } },
+      { stage: stageOf("stage", { id: "approve-plan" }) },
+    );
     expect(text).toContain("/workspace/.factory/feedback.json");
     expect(text).not.toContain(reply);
   });
@@ -78,7 +90,11 @@ describe("the implement stage's prompt, after the Worker's own prompt", () => {
   });
 
   it("does not render FixAttempt on non-implement stages", () => {
-    const out = message("stage-prompt", { fix_attempts: 1, feedback: { source: "gate", gate: "approve-plan", reply: "go" } }, { stage: stageOf("stage", { id: "approve-plan" }) });
+    const out = message(
+      "stage-prompt",
+      { fix_attempts: 1, feedback: { source: "gate", gate: "approve-plan", reply: "go" } },
+      { stage: stageOf("stage", { id: "approve-plan" }) },
+    );
     expect(out).not.toContain("Fix attempt");
     expect(prompt("verify", { fix_attempts: 1, feedback: verifierFeedback })).not.toContain("Fix attempt");
   });
@@ -86,14 +102,24 @@ describe("the implement stage's prompt, after the Worker's own prompt", () => {
 
 describe("the goal loop's prompts", () => {
   it("the implement prompt names the verification command as the done check", () => {
-    const out = message("stage-prompt", { fix_attempts: 0 }, { stage: stageOf("implement", { goalRounds: true, verification: { run: "npm test -- csv" } }) });
+    const out = message(
+      "stage-prompt",
+      { fix_attempts: 0 },
+      { stage: stageOf("implement", { goalRounds: true, verification: { run: "npm test -- csv" } }) },
+    );
     expect(out).toContain(
       "## Done check\n\nWhen you finish, the factory runs `npm test -- csv` in /workspace/repo. The step is done only when it exits 0.",
     );
   });
 
   it("the implement prompt has no done check when the verification is a criterion", () => {
-    expect(message("stage-prompt", { fix_attempts: 0 }, { stage: stageOf("implement", { goalRounds: true, verification: "Click it." }) })).not.toContain("Done check");
+    expect(
+      message(
+        "stage-prompt",
+        { fix_attempts: 0 },
+        { stage: stageOf("implement", { goalRounds: true, verification: "Click it." }) },
+      ),
+    ).not.toContain("Done check");
   });
 
   it("a --continue round gives the round, the command, its exit code and its output", () => {
@@ -131,14 +157,18 @@ describe("the pull request body", () => {
     lapses: [],
   };
   const acme = { targetRepo: "acme/api", workerForRole: () => ({ model: "m-c" }) };
-  const body = (fields: Partial<Run>, over: Partial<typeof event> = {}) => message("pr-body", fields, { ...event, ...over }, acme);
+  const body = (fields: Partial<Run>, over: Partial<typeof event> = {}) =>
+    message("pr-body", fields, { ...event, ...over }, acme);
 
   it("shows the plan, the verdict with its checks, the evidence and the test output", () => {
     expect(body(run as never)).toBe(golden("pr-body-full"));
   });
 
   it("is only the header and the footer when there is nothing else to show", () => {
-    const out = body({ id: "run-1", ticket: { number: 7 } }, { evidenceBranch: null, evidenceNames: [], testOutput: "", lapses: [] });
+    const out = body(
+      { id: "run-1", ticket: { number: 7 } },
+      { evidenceBranch: null, evidenceNames: [], testOutput: "", lapses: [] },
+    );
     expect(out).toBe(golden("pr-body-minimal"));
   });
 });
@@ -160,7 +190,9 @@ describe("the issue comments", () => {
   });
 
   it("restate a verification command as the command that must exit 0", () => {
-    expect(message("deliverable", { id: "r-1" }, { deliverable: "A CSV button.", verification: { run: "npm test -- csv" } })).toBe(
+    expect(
+      message("deliverable", { id: "r-1" }, { deliverable: "A CSV button.", verification: { run: "npm test -- csv" } }),
+    ).toBe(
       "**Deliverable:** A CSV button.\n\n**Verification:** `npm test -- csv` exits 0.\n\nWork is in progress on this issue (run `r-1`).",
     );
   });

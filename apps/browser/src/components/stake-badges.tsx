@@ -16,7 +16,10 @@ export const STAKE_STATES: Record<StakeState, { label: string; icon: LucideIcon;
 export function StakeStateBadge({ state }: { state: StakeState }) {
   const { label, icon: Icon, tone } = STAKE_STATES[state];
   return (
-    <span data-stake-state={state} className={cn("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium", tone)}>
+    <span
+      data-stake-state={state}
+      className={cn("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium", tone)}
+    >
       <Icon aria-hidden className="size-3.5" />
       {label}
     </span>
@@ -33,7 +36,10 @@ export const STAKE_GRADES: Record<StakeGrade, { label: string; tone: string }> =
 export function StakeGradeBadge({ grade }: { grade: StakeGrade }) {
   const { label, tone } = STAKE_GRADES[grade];
   return (
-    <span data-stake-grade={grade} className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium", tone)}>
+    <span
+      data-stake-grade={grade}
+      className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium", tone)}
+    >
       {label}
     </span>
   );
@@ -47,7 +53,10 @@ export const STAKE_KINDS: Record<StakeAttachmentKind, { label: string; tone: str
 export function StakeKindBadge({ kind }: { kind: StakeAttachmentKind }) {
   const { label, tone } = STAKE_KINDS[kind];
   return (
-    <span data-attachment-kind={kind} className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium", tone)}>
+    <span
+      data-attachment-kind={kind}
+      className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium", tone)}
+    >
       {label}
     </span>
   );

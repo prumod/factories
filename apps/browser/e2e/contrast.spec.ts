@@ -27,7 +27,8 @@ const KEEP_POINTER = new Set(["run-tooltip"]);
 
 const FOCUSABLE = 'a[href], button, select, input, textarea, [role="tab"], [data-slot="tree-label"]';
 
-const report = (findings: Array<Finding>) => findings.map((f) => `${f.kind} ${f.ratio.toFixed(2)}:1 (needs ${f.need}) ${f.what} ${f.fg} on ${f.bg}`).join("\n");
+const report = (findings: Array<Finding>) =>
+  findings.map((f) => `${f.kind} ${f.ratio.toFixed(2)}:1 (needs ${f.need}) ${f.what} ${f.fg} on ${f.bg}`).join("\n");
 
 async function measure(page: Page, keepPointer = false): Promise<Array<Finding>> {
   if (!keepPointer) await page.mouse.move(0, 0);
@@ -38,7 +39,8 @@ async function measure(page: Page, keepPointer = false): Promise<Array<Finding>>
     const row = page.locator(selector).first();
     if (!(await row.isVisible())) continue;
     await row.hover();
-    for (const f of await page.evaluate(measureStatic, "hover")) if (!known.has(`${f.kind} ${f.what}`)) findings.push({ ...f, what: `${f.what} (hovered)` });
+    for (const f of await page.evaluate(measureStatic, "hover"))
+      if (!known.has(`${f.kind} ${f.what}`)) findings.push({ ...f, what: `${f.what} (hovered)` });
   }
   await page.mouse.move(0, 0);
   await page.keyboard.press("Tab");
@@ -74,9 +76,28 @@ test.describe("signed in", () => {
   });
   test.afterAll(() => page.context().close());
 
-  for (const name of ["runs", "run", "run-try-summary", "run-try-transcript", "run-try-raw", "run-tooltip", "workers", "worker-settings", "worker-prompt", "worker-tries", "automations", "stakes", "definition", "definition-file", "settings", "access"]) {
+  for (const name of [
+    "runs",
+    "run",
+    "run-try-summary",
+    "run-try-transcript",
+    "run-try-raw",
+    "run-tooltip",
+    "workers",
+    "worker-settings",
+    "worker-prompt",
+    "worker-tries",
+    "automations",
+    "stakes",
+    "definition",
+    "definition-file",
+    "settings",
+    "access",
+  ]) {
     test(`${name}: text, edges and focus rings have enough contrast`, async () => {
-      await signedInScreens(fixture).find((s) => s.name === name)!.open(page);
+      await signedInScreens(fixture)
+        .find((s) => s.name === name)!
+        .open(page);
       expect(report(await measure(page, KEEP_POINTER.has(name)))).toBe("");
     });
   }

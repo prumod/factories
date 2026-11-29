@@ -23,13 +23,20 @@ export function shellQuote(s: string): string {
 /** Shell command that runs Claude Code headless in /workspace/repo; `resume` continues the sandbox's last session. */
 export function command(prompt: string, model: string, maxTurns = 80, effort?: string, resume = false): string {
   const args = [
-    "claude", "-p", ...(resume ? ["--continue"] : []), prompt,
-    "--model", model,
+    "claude",
+    "-p",
+    ...(resume ? ["--continue"] : []),
+    prompt,
+    "--model",
+    model,
     ...(effort ? ["--effort", effort] : []),
-    "--output-format", "stream-json",
+    "--output-format",
+    "stream-json",
     "--verbose",
-    "--permission-mode", "bypassPermissions",
-    "--max-turns", String(maxTurns),
+    "--permission-mode",
+    "bypassPermissions",
+    "--max-turns",
+    String(maxTurns),
   ];
   return `unset ANTHROPIC_API_KEY; cd /workspace/repo && ${args.map(shellQuote).join(" ")} > ${TRANSCRIPT_FILE} 2> ${STDERR_FILE}`;
 }

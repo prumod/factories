@@ -1,0 +1,24 @@
+# Lints the workflow files with actionlint and zizmor (scripts/lint-workflows.sh). GitHub-hosted, so it is safe for
+# fork pull requests.
+name: workflow-lint
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # zizmor's online audits read the GitHub API with this token.
+      - run: scripts/lint-workflows.sh
+        env:
+          GH_TOKEN: ${{ github.token }}

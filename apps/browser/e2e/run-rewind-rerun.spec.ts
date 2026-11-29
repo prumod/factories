@@ -43,9 +43,12 @@ async function openFromRunsList(page: Page, title: string, id: string) {
 
 const summary = (page: Page) => page.getByRole("region", { name: "Run summary" });
 /** The timeline row of one phase, by its label (the list item is named by its phase). */
-const phaseRow = (page: Page, label: string) => page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: label, exact: true });
+const phaseRow = (page: Page, label: string) =>
+  page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: label, exact: true });
 
-test("Rewind and Rerun appear only on reached step rows, not on the queue or the plan-approval wait", async ({ page }) => {
+test("Rewind and Rerun appear only on reached step rows, not on the queue or the plan-approval wait", async ({
+  page,
+}) => {
   const id = await seed.add(implementingRun(301, "Step controls run"));
 
   await openFromRunsList(page, "Step controls run", id);
@@ -96,7 +99,9 @@ test("Rerun from a reached step starts the run again at that step", async ({ pag
   expect(await seed.issueComments(303)).toEqual([]);
 });
 
-test("a Rewind sent after a concurrent state move shows inline conflict feedback and refreshes the summary", async ({ page }) => {
+test("a Rewind sent after a concurrent state move shows inline conflict feedback and refreshes the summary", async ({
+  page,
+}) => {
   const id = await seed.add(implementingRun(304, "Conflict on rewind"));
 
   await openFromRunsList(page, "Conflict on rewind", id);
@@ -147,7 +152,12 @@ test.describe("step controls for a member", () => {
     const owner = await signInFresh(browser, ALLOWED.login);
     await owner.getByRole("complementary").getByRole("link", { name: "Access", exact: true }).click();
     await expect(owner).toHaveURL(/\/access$/);
-    await owner.getByRole("region", { name: "Pending" }).getByRole("listitem").filter({ hasText: OTHER.login }).getByRole("button", { name: "Approve" }).click();
+    await owner
+      .getByRole("region", { name: "Pending" })
+      .getByRole("listitem")
+      .filter({ hasText: OTHER.login })
+      .getByRole("button", { name: "Approve" })
+      .click();
     await expect(owner.getByRole("region", { name: "Approved" })).toContainText(OTHER.login);
     await owner.context().close();
 

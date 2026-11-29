@@ -10,8 +10,22 @@ import { atStateSeq, DAY_MS, enterWait, startWaits, tickedHourly } from "./waits
 
 const { dbTest, freshDb } = usePostgres("questions.test.ts");
 
-const TRIAGE_ACCEPT = { skill: "triage", decision: "accept", summary: "clear", deliverable: "A subtract function", verification: "unit test" };
-const PLAN_BACK_TO_SPEC = { skill: "plan", summary: "Rework", steps: ["write it"], files: ["src/index.js"], tests: ["test/index.test.js"], risk: "low", route: "spec" };
+const TRIAGE_ACCEPT = {
+  skill: "triage",
+  decision: "accept",
+  summary: "clear",
+  deliverable: "A subtract function",
+  verification: "unit test",
+};
+const PLAN_BACK_TO_SPEC = {
+  skill: "plan",
+  summary: "Rework",
+  steps: ["write it"],
+  files: ["src/index.js"],
+  tests: ["test/index.test.js"],
+  risk: "low",
+  route: "spec",
+};
 const QUESTION = { skill: "question", prompt: "Which API version should the change target?", choices: ["v1", "v2"] };
 
 describe("Questions (features/waits/questions.feature)", () => {

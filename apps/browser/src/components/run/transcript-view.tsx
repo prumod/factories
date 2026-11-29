@@ -1,4 +1,9 @@
-import type { TranscriptEvent, TranscriptFinish, TranscriptMessage, TranscriptToolCall as ToolCall } from "@factory/api";
+import type {
+  TranscriptEvent,
+  TranscriptFinish,
+  TranscriptMessage,
+  TranscriptToolCall as ToolCall,
+} from "@factory/api";
 import { parseDiffFromFile } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
@@ -17,7 +22,9 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 // Streamdown draws bold as a styled span; screen readers should hear it as strong text.
 
-const MARKDOWN_COMPONENTS: Components = { strong: ({ children }) => <strong className="font-semibold">{children}</strong> };
+const MARKDOWN_COMPONENTS: Components = {
+  strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
+};
 
 interface MdNode {
   type: string;
@@ -39,19 +46,32 @@ const REMARK_PLUGINS = [...Object.values(defaultRemarkPlugins), htmlAsText];
 
 function Markdown({ text }: { text: string }) {
   return (
-    <Streamdown mode="static" parseIncompleteMarkdown={false} components={MARKDOWN_COMPONENTS} remarkPlugins={REMARK_PLUGINS} className="space-y-3 text-sm leading-relaxed [&_[data-streamdown=link]]:text-primary-text">
+    <Streamdown
+      mode="static"
+      parseIncompleteMarkdown={false}
+      components={MARKDOWN_COMPONENTS}
+      remarkPlugins={REMARK_PLUGINS}
+      className="space-y-3 text-sm leading-relaxed [&_[data-streamdown=link]]:text-primary-text"
+    >
       {text}
     </Streamdown>
   );
 }
 
 function Pre({ children }: { children: string }) {
-  return <pre className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap">{children}</pre>;
+  return (
+    <pre className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap">
+      {children}
+    </pre>
+  );
 }
 
 function BashOutput({ call }: { call: ToolCall }) {
   const out = call.result?.output;
-  const text = out && (typeof out.stdout === "string" || typeof out.stderr === "string") ? [str(out.stdout), str(out.stderr)].filter(Boolean).join("\n") : (call.result?.text ?? "");
+  const text =
+    out && (typeof out.stdout === "string" || typeof out.stderr === "string")
+      ? [str(out.stdout), str(out.stderr)].filter(Boolean).join("\n")
+      : (call.result?.text ?? "");
   return (
     <section aria-label={`Output of ${firstLine(str(call.input.command))}`}>
       <Pre>{text || "(no output)"}</Pre>
@@ -66,7 +86,11 @@ interface Replacement {
 }
 
 function replacements(call: ToolCall): Array<Replacement> {
-  const one = (r: Record<string, unknown>): Replacement => ({ old_string: str(r.old_string), new_string: str(r.new_string), replace_all: r.replace_all === true });
+  const one = (r: Record<string, unknown>): Replacement => ({
+    old_string: str(r.old_string),
+    new_string: str(r.new_string),
+    replace_all: r.replace_all === true,
+  });
   return Array.isArray(call.input.edits) ? call.input.edits.filter(isObject).map(one) : [one(call.input)];
 }
 
@@ -76,9 +100,12 @@ function editedFile(call: ToolCall): { before: string; after: string } {
   if (typeof original === "string") {
     let after = original;
     for (const e of edits) {
-      if (!after.includes(e.old_string)) return { before: edits.map((x) => x.old_string).join("\n"), after: edits.map((x) => x.new_string).join("\n") };
+      if (!after.includes(e.old_string))
+        return { before: edits.map((x) => x.old_string).join("\n"), after: edits.map((x) => x.new_string).join("\n") };
       // A function keeps `$$`, `$&` and the like in the new text literal; a string would read them as patterns.
-      after = e.replace_all ? after.replaceAll(e.old_string, () => e.new_string) : after.replace(e.old_string, () => e.new_string);
+      after = e.replace_all
+        ? after.replaceAll(e.old_string, () => e.new_string)
+        : after.replace(e.old_string, () => e.new_string);
     }
     return { before: original, after };
   }
@@ -90,7 +117,10 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 function EditDiff({ call }: { call: ToolCall }) {
   const path = call.path ?? "";
   const { before, after } = editedFile(call);
-  const diff = useMemo(() => parseDiffFromFile({ name: path, contents: before }, { name: path, contents: after }), [path, before, after]);
+  const diff = useMemo(
+    () => parseDiffFromFile({ name: path, contents: before }, { name: path, contents: after }),
+    [path, before, after],
+  );
   const added = diff.hunks.reduce((n, h) => n + h.additionLines, 0);
   const removed = diff.hunks.reduce((n, h) => n + h.deletionLines, 0);
   return (
@@ -100,7 +130,11 @@ function EditDiff({ call }: { call: ToolCall }) {
         <span className="text-emerald-300">{plural(added, "addition")}</span>
         <span className="text-red-300">{plural(removed, "deletion")}</span>
       </header>
-      <FileDiff fileDiff={diff} disableWorkerPool options={{ theme: "github-dark-default", themeType: "dark", diffStyle: "unified", disableFileHeader: true }} />
+      <FileDiff
+        fileDiff={diff}
+        disableWorkerPool
+        options={{ theme: "github-dark-default", themeType: "dark", diffStyle: "unified", disableFileHeader: true }}
+      />
     </section>
   );
 }
@@ -109,7 +143,11 @@ function SubagentActivity({ call, subagent }: { call: ToolCall; subagent: NonNul
   return (
     <div className="space-y-3">
       <div role="group" aria-label={subagentName(subagent)} className="border-l-2 border-violet-400/40 pl-3">
-        {call.activity.length > 0 ? <TranscriptEvents events={call.activity} /> : <p className="text-xs text-muted-foreground">The transcript records nothing the subagent did.</p>}
+        {call.activity.length > 0 ? (
+          <TranscriptEvents events={call.activity} />
+        ) : (
+          <p className="text-xs text-muted-foreground">The transcript records nothing the subagent did.</p>
+        )}
       </div>
       {call.result && (
         <section aria-label="Report" className="rounded-md border bg-muted/40 p-3">
@@ -134,7 +172,11 @@ function FileView({ call }: { call: ToolCall }) {
   const path = call.path ?? "";
   return (
     <section aria-label={`Contents of ${path}`}>
-      {call.result?.isError ? <Pre>{call.result.text}</Pre> : <Code path={path} code={fileContents(call)} className="max-h-96" />}
+      {call.result?.isError ? (
+        <Pre>{call.result.text}</Pre>
+      ) : (
+        <Code path={path} code={fileContents(call)} className="max-h-96" />
+      )}
     </section>
   );
 }
@@ -161,8 +203,12 @@ function ToolRow({ call }: { call: ToolCall }) {
         {failed && <CircleX aria-hidden className="size-4 shrink-0 text-red-300" />}
         <span className="shrink-0 font-medium">{call.name}</span>
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{call.summary}</span>
-        {failed && <span className="shrink-0 rounded bg-red-500/20 px-1.5 py-0.5 text-xs font-medium text-red-200">failed</span>}
-        {call.durationMs !== null && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{duration(call.durationMs)}</span>}
+        {failed && (
+          <span className="shrink-0 rounded bg-red-500/20 px-1.5 py-0.5 text-xs font-medium text-red-200">failed</span>
+        )}
+        {call.durationMs !== null && (
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{duration(call.durationMs)}</span>
+        )}
       </CollapsibleTrigger>
       <CollapsiblePanel className="border-t px-3 py-3">
         <ToolBody call={call} />
@@ -187,7 +233,10 @@ function FinishItem({ finish }: { finish: TranscriptFinish }) {
     finish.costUsd !== null && `$${finish.costUsd.toFixed(2)}`,
   ].filter(Boolean);
   return (
-    <section aria-label="Result" className={cn("border-t pt-3 text-xs", finish.isError ? "text-red-300" : "text-muted-foreground")}>
+    <section
+      aria-label="Result"
+      className={cn("border-t pt-3 text-xs", finish.isError ? "text-red-300" : "text-muted-foreground")}
+    >
       {parts.join(" · ")}
     </section>
   );
@@ -198,7 +247,13 @@ export function TranscriptEvents({ events }: { events: Array<TranscriptEvent> })
     <ol className="space-y-3">
       {events.map((e) => (
         <li key={e.kind === "finish" ? `finish ${e.line}` : `${e.kind} ${e.id}`}>
-          {e.kind === "finish" ? <FinishItem finish={e} /> : e.kind === "message" ? <MessageItem message={e} /> : <ToolRow call={e} />}
+          {e.kind === "finish" ? (
+            <FinishItem finish={e} />
+          ) : e.kind === "message" ? (
+            <MessageItem message={e} />
+          ) : (
+            <ToolRow call={e} />
+          )}
         </li>
       ))}
     </ol>

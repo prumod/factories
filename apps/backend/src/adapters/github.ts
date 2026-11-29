@@ -9,7 +9,10 @@ const API = "https://api.github.com";
 export class GitHubError extends Error {
   override name = "GitHubError";
   /** The HTTP status, when the error is an unexpected response. */
-  constructor(message: string, readonly status?: number) {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
     super(message);
   }
 }
@@ -66,7 +69,12 @@ export class GitHub implements GitHubApi {
     this.#apiUrl = opts.apiUrl ?? API;
     this.#timeoutMs = (opts.timeout ?? 30) * 1000;
     this.#fetch = opts.fetch ?? fetch;
-    this.#sleep = opts.sleep ?? ((ms) => new Promise((r) => { setTimeout(r, ms); }));
+    this.#sleep =
+      opts.sleep ??
+      ((ms) =>
+        new Promise((r) => {
+          setTimeout(r, ms);
+        }));
   }
 
   async #once(method: string, path: string, opts: RequestOptions): Promise<GitHubResponse> {
@@ -92,7 +100,12 @@ export class GitHub implements GitHubApi {
         await this.#sleep(2 ** attempt * 1000);
         continue;
       }
-      if (r.status === 502 || r.status === 503 || r.status === 504 || (r.status === 403 && r.text.toLowerCase().includes("rate limit"))) {
+      if (
+        r.status === 502 ||
+        r.status === 503 ||
+        r.status === 504 ||
+        (r.status === 403 && r.text.toLowerCase().includes("rate limit"))
+      ) {
         await this.#sleep(2 ** attempt * 5 * 1000);
         continue;
       }
@@ -151,7 +164,11 @@ export interface TimelineEvent {
  *
  * events: the issue's timeline from GET /repos/{repo}/issues/{n}/events, oldest first.
  */
-export function assignedWithLabel(events: ReadonlyArray<TimelineEvent>, assignees: ReadonlySet<string>, labels: ReadonlySet<string>): boolean {
+export function assignedWithLabel(
+  events: ReadonlyArray<TimelineEvent>,
+  assignees: ReadonlySet<string>,
+  labels: ReadonlySet<string>,
+): boolean {
   return lastAssignment(events, assignees, labels) !== null;
 }
 
@@ -179,7 +196,13 @@ export function lastAssignment(
       // performed the assignment, and the issue already carried a trigger label at that moment.
       const assigneeLogin = ev.assignee?.login;
       const hasTriggerLabel = [...present].some((label) => labels.has(label));
-      if (assigneeLogin !== null && assigneeLogin !== undefined && assignees.has(assigneeLogin) && byPerson(ev, authors) && hasTriggerLabel) {
+      if (
+        assigneeLogin !== null &&
+        assigneeLogin !== undefined &&
+        assignees.has(assigneeLogin) &&
+        byPerson(ev, authors) &&
+        hasTriggerLabel
+      ) {
         last = ev.created_at ?? "";
       }
     }
@@ -196,7 +219,11 @@ function byPerson(ev: TimelineEvent, authors: ReadonlySet<string>): boolean {
  * When the latest labeling that meets the issue_labeled trigger happened (its event's created_at), or null: a label in
  * `labels` that a person (one of `authors`, when not empty) added and that the issue still carries.
  */
-export function lastLabeling(events: ReadonlyArray<TimelineEvent>, labels: ReadonlySet<string>, authors: ReadonlySet<string> = new Set()): string | null {
+export function lastLabeling(
+  events: ReadonlyArray<TimelineEvent>,
+  labels: ReadonlySet<string>,
+  authors: ReadonlySet<string> = new Set(),
+): string | null {
   const at = new Map<string, string>();
   for (const ev of events) {
     const name = ev.label?.name;
@@ -208,7 +235,12 @@ export function lastLabeling(events: ReadonlyArray<TimelineEvent>, labels: Reado
 }
 
 /** An issue_assigned trigger: automation name, assignees, labels and (optionally) the people who may assign. */
-export type Trigger = readonly [name: string, assignees: ReadonlyArray<string>, labels: ReadonlyArray<string>, authors?: ReadonlyArray<string>];
+export type Trigger = readonly [
+  name: string,
+  assignees: ReadonlyArray<string>,
+  labels: ReadonlyArray<string>,
+  authors?: ReadonlyArray<string>,
+];
 
 /** An automation's issue_labeled, issue_comment or pr_comment trigger. Empty labels/assignees restrict nothing; empty authors on comment triggers defaults to OWNER or MEMBER. */
 export interface EventTrigger {
@@ -267,11 +299,28 @@ export class GitHubIntake implements IntakeAdapter {
   private readonly triggers: Array<Filters>;
   private readonly now: () => Date;
 
-  constructor(readonly gh: GitHubApi, readonly repo: string, triggers: ReadonlyArray<Trigger | EventTrigger>, options: GitHubIntakeOptions = {}) {
+  constructor(
+    readonly gh: GitHubApi,
+    readonly repo: string,
+    triggers: ReadonlyArray<Trigger | EventTrigger>,
+    options: GitHubIntakeOptions = {},
+  ) {
     this.triggers = triggers.map((t) =>
       isEventTrigger(t)
-        ? { name: t.name, event: t.event, assignees: new Set(t.assignees), labels: new Set(t.labels), authors: new Set(t.authors) }
-        : { name: t[0], event: "issue_assigned", assignees: new Set(t[1]), labels: new Set(t[2]), authors: new Set(t[3] ?? []) },
+        ? {
+            name: t.name,
+            event: t.event,
+            assignees: new Set(t.assignees),
+            labels: new Set(t.labels),
+            authors: new Set(t.authors),
+          }
+        : {
+            name: t[0],
+            event: "issue_assigned",
+            assignees: new Set(t[1]),
+            labels: new Set(t[2]),
+            authors: new Set(t[3] ?? []),
+          },
     );
     this.now = options.now ?? (() => new Date());
   }
@@ -346,7 +395,12 @@ export class GitHubIntake implements IntakeAdapter {
   private async labeled(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
     const found = new Map<number, any>();
     for (const label of [...t.labels].sort()) {
-      const issues = await this.gh.paged(`/repos/${this.repo}/issues`, { state: "open", labels: label, sort: "created", direction: "asc" });
+      const issues = await this.gh.paged(`/repos/${this.repo}/issues`, {
+        state: "open",
+        labels: label,
+        sort: "created",
+        direction: "asc",
+      });
       for (const issue of issues) {
         if ("pull_request" in issue || !assignedTo(issue, t.assignees)) continue;
         found.set(issue.number, issue);
@@ -365,7 +419,11 @@ export class GitHubIntake implements IntakeAdapter {
   private async commented(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
     const since = new Date(this.now().getTime() - COMMENT_LOOKBACK_MS).toISOString();
     const newest = new Map<number, string>();
-    for (const c of await this.gh.paged(`/repos/${this.repo}/issues/comments`, { sort: "created", direction: "asc", since })) {
+    for (const c of await this.gh.paged(`/repos/${this.repo}/issues/comments`, {
+      sort: "created",
+      direction: "asc",
+      since,
+    })) {
       if (markerKey(c.body || "") !== null || c.created_at < since || c.user?.type === "Bot") continue;
       if (t.authors.size > 0) {
         if (!t.authors.has(c.user?.login ?? "")) continue;
@@ -373,7 +431,8 @@ export class GitHubIntake implements IntakeAdapter {
         continue;
       }
       const number = Number(/\/issues\/(\d+)$/.exec(c.issue_url ?? "")?.[1]);
-      if (Number.isInteger(number) && number > 0 && c.created_at > (newest.get(number) ?? "")) newest.set(number, c.created_at);
+      if (Number.isInteger(number) && number > 0 && c.created_at > (newest.get(number) ?? ""))
+        newest.set(number, c.created_at);
     }
     for (const number of [...newest.keys()].sort((a, b) => a - b)) {
       if (matched.has(number)) continue;
@@ -395,7 +454,9 @@ export class GitHubIntake implements IntakeAdapter {
     for (const c of await this.comments(number)) {
       if (markerKey(c.body || "") === key) return c.html_url;
     }
-    const c = await this.gh.json("POST", `/repos/${repo}/issues/${number}/comments`, { json: { body: `${body}\n\n${marker(key)}` } });
+    const c = await this.gh.json("POST", `/repos/${repo}/issues/${number}/comments`, {
+      json: { body: `${body}\n\n${marker(key)}` },
+    });
     return c.html_url;
   }
 }

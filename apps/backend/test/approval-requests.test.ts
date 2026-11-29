@@ -11,7 +11,13 @@ import { atStateSeq, DAY_MS, enterWait, startWaits, tickedHourly } from "./waits
 
 const { dbTest, freshDb } = usePostgres("approval-requests.test.ts");
 
-const IMPLEMENT_DONE = { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "" };
+const IMPLEMENT_DONE = {
+  skill: "implement",
+  status: "done",
+  summary: "added subtract",
+  commit_message: "Add subtract",
+  notes: "",
+};
 
 describe("Approval requests (features/waits/approval-requests.feature)", () => {
   afterEach(() => {

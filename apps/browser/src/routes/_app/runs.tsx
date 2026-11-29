@@ -46,12 +46,24 @@ const columns = [
           {r.issue.title}
         </Link>
         <div className="flex gap-3 text-xs text-muted-foreground">
-          <a href={r.issue.url} target="_blank" rel="noreferrer" aria-label={`Issue #${r.issue.number}`} className="hover:text-foreground hover:underline">
+          <a
+            href={r.issue.url}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`Issue #${r.issue.number}`}
+            className="hover:text-foreground hover:underline"
+          >
             #{r.issue.number}
           </a>
           {r.fixAttempts > 0 && <span>{r.fixAttempts === 1 ? "1 fix attempt" : `${r.fixAttempts} fix attempts`}</span>}
           {r.pr && (
-            <a href={r.pr.url} target="_blank" rel="noreferrer" aria-label={`PR #${r.pr.number}`} className="hover:text-foreground hover:underline">
+            <a
+              href={r.pr.url}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`PR #${r.pr.number}`}
+              className="hover:text-foreground hover:underline"
+            >
               PR #{r.pr.number}
             </a>
           )}
@@ -59,8 +71,14 @@ const columns = [
       </div>
     ),
   }),
-  column.accessor("factory", { header: "Factory", cell: (cell) => <span className="truncate text-muted-foreground">{cell.getValue()}</span> }),
-  column.accessor("state", { header: "State", cell: ({ row: { original: r } }) => <RunStateBadge stateClass={r.stateClass} state={r.state} /> }),
+  column.accessor("factory", {
+    header: "Factory",
+    cell: (cell) => <span className="truncate text-muted-foreground">{cell.getValue()}</span>,
+  }),
+  column.accessor("state", {
+    header: "State",
+    cell: ({ row: { original: r } }) => <RunStateBadge stateClass={r.stateClass} state={r.state} />,
+  }),
   column.accessor("startedAt", {
     header: "Started",
     cell: (cell) => (
@@ -78,7 +96,11 @@ const columns = [
 
 function Duration({ run }: { run: RunSummary }) {
   const now = useNow();
-  return <span className="tabular-nums text-muted-foreground">{duration((run.endedAt ? Date.parse(run.endedAt) : now) - Date.parse(run.startedAt))}</span>;
+  return (
+    <span className="tabular-nums text-muted-foreground">
+      {duration((run.endedAt ? Date.parse(run.endedAt) : now) - Date.parse(run.startedAt))}
+    </span>
+  );
 }
 
 function Runs() {
@@ -87,7 +109,10 @@ function Runs() {
   const { factories } = useFactoryList();
   const navigate = useNavigate({ from: Route.fullPath });
   // useReactTable needs `data` to keep its identity between renders.
-  const runs = useMemo(() => (data?.runs ?? []).filter((r) => (!filter || r.stateClass === filter) && (!factory || r.factory === factory)), [data, filter, factory]);
+  const runs = useMemo(
+    () => (data?.runs ?? []).filter((r) => (!filter || r.stateClass === filter) && (!factory || r.factory === factory)),
+    [data, filter, factory],
+  );
   const table = useReactTable({ data: runs, columns, getCoreRowModel: getCoreRowModel() });
 
   return (
@@ -110,7 +135,9 @@ function Runs() {
         <select
           aria-label="Filter by state"
           value={filter ?? ""}
-          onChange={(e) => void navigate({ search: { state: isClass(e.target.value) ? e.target.value : undefined, factory } })}
+          onChange={(e) =>
+            void navigate({ search: { state: isClass(e.target.value) ? e.target.value : undefined, factory } })
+          }
           className="mb-3 h-8 rounded-md border border-input bg-card px-2 text-sm"
         >
           <option value="">All states</option>
@@ -125,7 +152,9 @@ function Runs() {
             <Zap aria-hidden className="size-6 text-muted-foreground" />
             <p className="text-sm font-medium">{data.runs.length === 0 ? "No runs yet" : "No runs match"}</p>
             <p className="text-sm text-muted-foreground">
-              {data.runs.length === 0 ? "A run starts when a labelled issue is assigned to the factory." : "Pick another factory or state to see more runs."}
+              {data.runs.length === 0
+                ? "A run starts when a labelled issue is assigned to the factory."
+                : "Pick another factory or state to see more runs."}
             </p>
           </div>
         )}

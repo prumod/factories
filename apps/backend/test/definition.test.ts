@@ -40,8 +40,15 @@ describe("definition", () => {
   test("test_states_map_to_workers_by_worker_role", () => {
     const cfg = config.load(ENGINE_DEF);
     const byState: Record<string, string> = {};
-    for (const s of [...cfg.blueprint!.order.filter((id) => id !== "approve-plan"), "GRADE"]) byState[s] = workerRole(cfg, s);
-    expect(byState).toEqual({ triage: "FOREMAN", plan: "SPEC", implement: "IMPLEMENT", verify: "REVIEW", GRADE: "GRADER" });
+    for (const s of [...cfg.blueprint!.order.filter((id) => id !== "approve-plan"), "GRADE"])
+      byState[s] = workerRole(cfg, s);
+    expect(byState).toEqual({
+      triage: "FOREMAN",
+      plan: "SPEC",
+      implement: "IMPLEMENT",
+      verify: "REVIEW",
+      GRADE: "GRADER",
+    });
     expect(assignmentFor(cfg, "verify").model).not.toBe(assignmentFor(cfg, "implement").model);
     expect(cfg.workerForRole("coder")!.workerRole).toBe("IMPLEMENT");
     expect(cfg.workerForRole("verifier")!.workerRole).toBe("REVIEW");
@@ -89,7 +96,11 @@ describe("definition", () => {
     const tmp = tmpPath();
     const cfg = config.load(otherOrg(tmp));
     expect(cfg.targetRepo).toBe("acme/api");
-    expect(cfg.issueTriggers()[0]!.filter).toEqual({ repos: ["acme/api"], assignees: ["acme-bot"], labels: ["factory:Acme"] });
+    expect(cfg.issueTriggers()[0]!.filter).toEqual({
+      repos: ["acme/api"],
+      assignees: ["acme-bot"],
+      labels: ["factory:Acme"],
+    });
     expect(cfg.runner(cfg.defaultRunner).image).toBe("acme/agent:1");
     expect(cfg.definitionDir).toBe(tmp);
     expect(cfg.version).not.toBe(config.load(DEF).version);
@@ -111,9 +122,13 @@ describe("definition", () => {
   });
 
   test("test_run_branch_name", () => {
-    expect(runBranch(12, "Add a palindrome helper!", "run-20261128-abc123")).toBe("factory/issue-12-add-a-palindrome-helper-20261128-abc123");
+    expect(runBranch(12, "Add a palindrome helper!", "run-20261128-abc123")).toBe(
+      "factory/issue-12-add-a-palindrome-helper-20261128-abc123",
+    );
     expect(runBranch(3, "???", "run-20261128-abc123")).toBe("factory/issue-3-change-20261128-abc123");
-    expect(runBranch(4, "x".repeat(200), "run-20261128-abc123").length).toBeLessThanOrEqual("factory/issue-4-".length + 40 + "-20261128-abc123".length);
+    expect(runBranch(4, "x".repeat(200), "run-20261128-abc123").length).toBeLessThanOrEqual(
+      "factory/issue-4-".length + 40 + "-20261128-abc123".length,
+    );
     // Two runs for one issue never share a branch.
     expect(runBranch(5, "Same", "run-20261128-aaaaaa")).not.toBe(runBranch(5, "Same", "run-20261128-bbbbbb"));
   });
@@ -148,13 +163,17 @@ describe("definition", () => {
     const r = validate(d);
     expect(r.returncode).toBe(1);
     expect(r.stderr).toMatch(/INVALID stages\/triage\.md: front matter is not valid YAML/);
-    expect(r.stderr).toContain("INVALID factory.yaml: blueprint stage 'verify' has no inline prompt and no stages/verify.md");
+    expect(r.stderr).toContain(
+      "INVALID factory.yaml: blueprint stage 'verify' has no inline prompt and no stages/verify.md",
+    );
   });
 
   test("an event with no handler cannot be emitted", () => {
     const cfg = config.load(copyEngineDefinition());
     cfg.handlers.delete("pr-opened");
-    expect(() => cfg.emit("pr-opened", runWith({}), { url: "u", number: 1 } as never)).toThrow(/no handler for event "pr-opened"/);
+    expect(() => cfg.emit("pr-opened", runWith({}), { url: "u", number: 1 } as never)).toThrow(
+      /no handler for event "pr-opened"/,
+    );
     cfg.handlers.delete("stage-prompt");
     expect(() => cfg.emit("stage-prompt", runWith({}), {} as never)).toThrow(/no handler for event "stage-prompt"/);
   });
@@ -203,7 +222,12 @@ describe("definition: gaps the Python tests do not cover", () => {
     expect(Number.isInteger(cfg.pollIntervalS)).toBe(true);
     expect(cfg.timeoutS("NO_SUCH_STATE")).toBe(3600);
     expect(cfg.sandboxUser).toHaveLength(2);
-    expect(Object.keys(cfg.gitAuthorEnv).sort()).toEqual(["GIT_AUTHOR_EMAIL", "GIT_AUTHOR_NAME", "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_NAME"]);
+    expect(Object.keys(cfg.gitAuthorEnv).sort()).toEqual([
+      "GIT_AUTHOR_EMAIL",
+      "GIT_AUTHOR_NAME",
+      "GIT_COMMITTER_EMAIL",
+      "GIT_COMMITTER_NAME",
+    ]);
     expect(Array.isArray(cfg.notifyEvents)).toBe(true);
     expect(Array.isArray(cfg.planApprovalRisks)).toBe(true);
     expect(typeof cfg.waitForChecks).toBe("boolean");
@@ -240,7 +264,9 @@ describe("definition: gaps the Python tests do not cover", () => {
     const d = copyEngineDefinition();
     rmSync(join(d, "workers/reviewer"), { recursive: true });
     const cfg = config.load(d);
-    expect(() => assignmentFor(cfg, "verify")).toThrow(/stage verify names worker reviewer, which the definition does not have/);
+    expect(() => assignmentFor(cfg, "verify")).toThrow(
+      /stage verify names worker reviewer, which the definition does not have/,
+    );
     expect(cfg.workerForRole("nobody")).toBeNull();
   });
 
@@ -264,7 +290,10 @@ describe("definition: gaps the Python tests do not cover", () => {
     const d = copyEngineDefinition();
     mkdirSync(join(d, "messages"));
     mkdirSync(join(d, "prompts"));
-    write(join(d, "messages", "escalated.tsx"), 'import { readFileSync } from "node:fs";\nexport default () => String(readFileSync);\n');
+    write(
+      join(d, "messages", "escalated.tsx"),
+      'import { readFileSync } from "node:fs";\nexport default () => String(readFileSync);\n',
+    );
     write(join(d, "prompts", "plan.tsx"), "export const Plan = () => <p>x</p>;\n");
     const cfg = config.load(d);
     expect(cfg.emit("escalated", runWith({ id: "run-1" }), { reason: "timed out" })).toContain("timed out");
@@ -317,8 +346,22 @@ describe("templates", () => {
   test("the event table lists every text the factory needs: its comments, the PR body, the stage, goal-round, wait-reply and grading prompts and the chat prompt", () => {
     expect([...EVENTS].sort()).toEqual(
       [
-        "deliverable", "escalated", "gate", "needs-info", "operator-answer", "operator-retry", "plan-approval", "pr-body", "pr-opened", "rejected",
-        "stage-prompt", "goal-round-prompt", "wait-reply-prompt", "grading-prompt", "chat-prompt", "run-thread-prompt",
+        "deliverable",
+        "escalated",
+        "gate",
+        "needs-info",
+        "operator-answer",
+        "operator-retry",
+        "plan-approval",
+        "pr-body",
+        "pr-opened",
+        "rejected",
+        "stage-prompt",
+        "goal-round-prompt",
+        "wait-reply-prompt",
+        "grading-prompt",
+        "chat-prompt",
+        "run-thread-prompt",
       ].sort(),
     );
   });
@@ -355,7 +398,11 @@ describe("stake scheduler settings", () => {
     expect(config.load(d).scheduler).toEqual({ ...ANKI, easy_interval_days: 7, learning_steps_minutes: [2, 20, 200] });
   });
 
-  const FULL_BLOCK = "scheduler:\n" + Object.entries(ANKI).map(([k, v]) => `  ${k}: ${JSON.stringify(v)}`).join("\n");
+  const FULL_BLOCK =
+    "scheduler:\n" +
+    Object.entries(ANKI)
+      .map(([k, v]) => `  ${k}: ${JSON.stringify(v)}`)
+      .join("\n");
 
   test("test_the_shipped_definitions_validate_with_a_full_scheduler_block", () => {
     expect(validate(withScheduler(FULL_BLOCK, SHIPPED_DEF)).returncode).toBe(0);

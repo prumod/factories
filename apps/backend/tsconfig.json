@@ -12,21 +12,12 @@
     "outDir": "dist",
     "declaration": true,
     "rootDir": ".",
-    "types": [
-      "node"
-    ],
+    "types": ["node"],
     "jsx": "react-jsx",
     "jsxImportSource": "#jsx",
     "paths": {
-      "#jsx/*": [
-        "./src/*"
-      ]
+      "#jsx/*": ["./src/*"]
     }
   },
-  "include": [
-    "src/**/*.ts",
-    "src/**/*.tsx",
-    "test/**/*.ts",
-    "test/**/*.tsx"
-  ]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts", "test/**/*.tsx"]
 }

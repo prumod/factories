@@ -40,7 +40,9 @@ describe("VERIFY", () => {
     expect(readFileSync(join(dir, "test-command-output.txt"), "utf8")).toBe("tests ran\n");
     expect(readFileSync(join(dir, "notes.txt"), "utf8")).toBe("checked with [REDACTED]\n");
     expect(readFileSync(join(dir, "shot.png"), "latin1")).toContain(GH_TOKEN); // media is stored as is
-    const ctxFile = JSON.parse(readFileSync(join(w.sb.roots.get("sb-2")!, "workspace/.factory/verify-context.json"), "utf8"));
+    const ctxFile = JSON.parse(
+      readFileSync(join(w.sb.roots.get("sb-2")!, "workspace/.factory/verify-context.json"), "utf8"),
+    );
     expect(ctxFile).toEqual({
       base_sha: w.base,
       head_sha: run.head_sha,
@@ -51,16 +53,22 @@ describe("VERIFY", () => {
   });
 
   test("a deleted assertion is a factory tamper finding: suspicious and failed whatever the agent says", async () => {
-    const w = await implemented((repo) => writeFileSync(join(repo, "test/index.test.js"), "test('adds', () => {\n});\n"));
+    const w = await implemented((repo) =>
+      writeFileSync(join(repo, "test/index.test.js"), "test('adds', () => {\n});\n"),
+    );
     const run = structuredClone(w.mem.runs.get("run-1")!);
     const v = await doVerify(w.ctx, run, stepFor(w));
     expect(v.verdict).toBe("fail");
     expect(v.tamper_check).toBe("suspicious");
-    expect(v.tamper_reasons).toEqual(["factory: removed or edited an assertion in test/index.test.js: expect(add(1, 2)).toBe(3);"]);
+    expect(v.tamper_reasons).toEqual([
+      "factory: removed or edited an assertion in test/index.test.js: expect(add(1, 2)).toBe(3);",
+    ]);
   });
 
   test("a failing test command and a verdict on another commit both fail it; the factory names the real head", async () => {
-    const w = await implemented((repo) => writeFileSync(join(repo, "src/index.js"), "module.exports = (x, y) => x * y;\n"));
+    const w = await implemented((repo) =>
+      writeFileSync(join(repo, "src/index.js"), "module.exports = (x, y) => x * y;\n"),
+    );
     const run = structuredClone(w.mem.runs.get("run-1")!);
     w.results.verify = (c) => verifyResult(c, { commit_sha: "f".repeat(40), evidence: [] });
     const v = await doVerify(w.ctx, run, stepFor(w));

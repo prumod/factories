@@ -7,7 +7,9 @@ import { defineConfig } from "vitest/config";
  * cannot reach; transformed from ESM, its imports of the Agent SDK take a test's mock
  * (test/chat-agent.test.ts fakes the SDK's query, so no Claude Code runs).
  */
-const claudeAdapterEsm = createRequire(import.meta.url).resolve("@ag-ui/claude-agent-sdk").replace(/index\.js$/, "index.mjs");
+const claudeAdapterEsm = createRequire(import.meta.url)
+  .resolve("@ag-ui/claude-agent-sdk")
+  .replace(/index\.js$/, "index.mjs");
 
 const src = (file: string) => fileURLToPath(new URL(`./src/${file}`, import.meta.url));
 

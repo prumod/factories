@@ -18,9 +18,25 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function ExternalLink({ href, label, icon: Icon, children }: { href: string; label: string; icon: typeof GitBranch; children: ReactNode }) {
+function ExternalLink({
+  href,
+  label,
+  icon: Icon,
+  children,
+}: {
+  href: string;
+  label: string;
+  icon: typeof GitBranch;
+  children: ReactNode;
+}) {
   return (
-    <a href={href} target="_blank" rel="noreferrer" aria-label={label} className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground hover:text-foreground hover:underline">
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      aria-label={label}
+      className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground hover:text-foreground hover:underline"
+    >
       <Icon aria-hidden className="size-3.5 shrink-0" />
       <span className="truncate">{children}</span>
     </a>
@@ -56,7 +72,10 @@ export function RunSummary({ run, action }: { run: RunDetail; action?: ReactNode
         </div>
       </div>
       {controls.feedback && (
-        <p role="alert" className="mt-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+        <p
+          role="alert"
+          className="mt-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+        >
           {controls.feedback}
         </p>
       )}

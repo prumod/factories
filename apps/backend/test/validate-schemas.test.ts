@@ -20,7 +20,11 @@ vi.mock("ajv/dist/2020.js", async (importOriginal) => {
 
 describe("checking the core schemas", () => {
   test("builds one Ajv for all of them, so a definition check stays cheap on a busy host", () => {
-    const checker = new Checker(DEF, () => undefined, () => undefined);
+    const checker = new Checker(
+      DEF,
+      () => undefined,
+      () => undefined,
+    );
 
     checker.schemas();
 

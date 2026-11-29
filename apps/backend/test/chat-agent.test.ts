@@ -62,7 +62,9 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => {
     ...real,
     query: ({ options }: { options: Options }) => {
       let stop!: () => void;
-      const whenInterrupted = new Promise<void>((resolve) => { stop = resolve; });
+      const whenInterrupted = new Promise<void>((resolve) => {
+        stop = resolve;
+      });
       const call: QueryCall = { options, interrupted: false, whenInterrupted };
       sdk.calls.push(call);
       const script = sdk.scripts.shift();
@@ -77,18 +79,31 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => {
         close: () => undefined,
       });
     },
-    getSessionInfo: async (id: string) => (sdk.transcripts.has(id) ? { sessionId: id, summary: "", lastModified: Date.now() } : undefined),
+    getSessionInfo: async (id: string) =>
+      sdk.transcripts.has(id) ? { sessionId: id, summary: "", lastModified: Date.now() } : undefined,
     getSessionMessages: async (id: string) => sdk.transcripts.get(id) ?? [],
   };
 });
 
 /** Run the adapter's PreToolUse hooks for a tool call, as the CLI does before it runs the tool; the decision. */
-async function preToolUse(call: QueryCall, sessionId: string, toolUse: { id: string; name: string; input: Record<string, unknown> }): Promise<string | undefined> {
+async function preToolUse(
+  call: QueryCall,
+  sessionId: string,
+  toolUse: { id: string; name: string; input: Record<string, unknown> },
+): Promise<string | undefined> {
   let decision: string | undefined;
   for (const matcher of call.options.hooks?.PreToolUse ?? []) {
     for (const hook of matcher.hooks) {
       const out = await hook(
-        { hook_event_name: "PreToolUse", session_id: sessionId, transcript_path: "", cwd: call.options.cwd, tool_name: toolUse.name, tool_input: toolUse.input, tool_use_id: toolUse.id },
+        {
+          hook_event_name: "PreToolUse",
+          session_id: sessionId,
+          transcript_path: "",
+          cwd: call.options.cwd,
+          tool_name: toolUse.name,
+          tool_input: toolUse.input,
+          tool_use_id: toolUse.id,
+        },
         toolUse.id,
         { signal: new AbortController().signal },
       );
@@ -102,7 +117,9 @@ async function preToolUse(call: QueryCall, sessionId: string, toolUse: { id: str
 async function callFrontendTool(call: QueryCall, name: string, args: Record<string, unknown>): Promise<string> {
   const server = call.options.mcpServers.ag_ui as { type: string; url: string; headers: Record<string, string> };
   const client = new Client({ name: "fake-claude-code", version: "1" });
-  await client.connect(new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: server.headers } }));
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: server.headers } }),
+  );
   try {
     const r = (await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }> };
     return r.content.map((c) => c.text).join("");
@@ -126,16 +143,35 @@ const TOOL_USE = { id: "toolu_approve_1", name: "mcp__ag_ui__approve_run", input
 const RESULT = "Approved: run-7 is in IMPLEMENT.";
 
 /** The fake model's first turn: it asks to approve run-7's plan (`toolUse`); the adapter defers the call to the operator. */
-function asksToApprove(seen: { sessionId?: string; decision?: string }, toolUse: { id: string; name: string; input: Record<string, unknown> } = TOOL_USE) {
+function asksToApprove(
+  seen: { sessionId?: string; decision?: string },
+  toolUse: { id: string; name: string; input: Record<string, unknown> } = TOOL_USE,
+) {
   return async function* (call: QueryCall): AsyncGenerator<Message> {
     const sessionId = randomUUID();
     seen.sessionId = sessionId;
     yield { type: "system", subtype: "init", session_id: sessionId };
-    const assistant = { type: "assistant", session_id: sessionId, parent_tool_use_id: null, message: { id: "msg_1", role: "assistant", content: [{ type: "tool_use", ...toolUse }] } };
+    const assistant = {
+      type: "assistant",
+      session_id: sessionId,
+      parent_tool_use_id: null,
+      message: { id: "msg_1", role: "assistant", content: [{ type: "tool_use", ...toolUse }] },
+    };
     yield assistant;
     seen.decision = await preToolUse(call, sessionId, toolUse);
-    sdk.transcripts.set(sessionId, [{ type: "user", message: { role: "user", content: [{ type: "text", text: "Approve run-7's plan" }] } }, assistant]);
-    yield { type: "result", subtype: "success", is_error: false, result: "", session_id: sessionId, stop_reason: "tool_deferred", deferred_tool_use: toolUse };
+    sdk.transcripts.set(sessionId, [
+      { type: "user", message: { role: "user", content: [{ type: "text", text: "Approve run-7's plan" }] } },
+      assistant,
+    ]);
+    yield {
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      result: "",
+      session_id: sessionId,
+      stop_reason: "tool_deferred",
+      deferred_tool_use: toolUse,
+    };
   };
 }
 
@@ -147,9 +183,26 @@ function resumesApproval(seen: { resumed?: string; decision?: string; toolResult
     yield { type: "system", subtype: "init", session_id: sessionId };
     seen.decision = await preToolUse(call, sessionId, TOOL_USE);
     seen.toolResult = await callFrontendTool(call, "approve_run", TOOL_USE.input);
-    yield { type: "user", session_id: sessionId, parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: TOOL_USE.id, content: [{ type: "text", text: seen.toolResult }] }] } };
+    yield {
+      type: "user",
+      session_id: sessionId,
+      parent_tool_use_id: null,
+      message: {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: TOOL_USE.id, content: [{ type: "text", text: seen.toolResult }] },
+        ],
+      },
+    };
     yield* textMessage("Done: run-7 is implementing.");
-    yield { type: "result", subtype: "success", is_error: false, result: "Done", session_id: sessionId, stop_reason: "end_turn" };
+    yield {
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      result: "Done",
+      session_id: sessionId,
+      stop_reason: "end_turn",
+    };
   };
 }
 
@@ -186,12 +239,23 @@ const input = (threadId: string, runId: string, messages: RunAgentInput["message
 const ask = { id: "u1", role: "user" as const, content: "Approve run-7's plan" };
 const approved: RunAgentInput["messages"] = [
   ask,
-  { id: "msg_1", role: "assistant", toolCalls: [{ id: TOOL_USE.id, type: "function", function: { name: "approve_run", arguments: JSON.stringify(TOOL_USE.input) } }] },
+  {
+    id: "msg_1",
+    role: "assistant",
+    toolCalls: [
+      {
+        id: TOOL_USE.id,
+        type: "function",
+        function: { name: "approve_run", arguments: JSON.stringify(TOOL_USE.input) },
+      },
+    ],
+  },
   { id: "tool-1", role: "tool", toolCallId: TOOL_USE.id, content: RESULT },
 ];
 
 /** Every event of one run, as the runtime would stream them. */
-const runToEnd = (agent: ReturnType<typeof chatAgent>, i: RunAgentInput) => lastValueFrom<Array<BaseEvent & Record<string, any>>>(agent.run(i).pipe(toArray()));
+const runToEnd = (agent: ReturnType<typeof chatAgent>, i: RunAgentInput) =>
+  lastValueFrom<Array<BaseEvent & Record<string, any>>>(agent.run(i).pipe(toArray()));
 const ofType = (events: Array<BaseEvent & Record<string, any>>, type: string) => events.filter((e) => e.type === type);
 
 beforeEach(() => {
@@ -213,7 +277,14 @@ describe("what the agent runs Claude Code with", () => {
     try {
       sdk.scripts.push(async function* () {
         yield* textMessage("Nothing needs you.");
-        yield { type: "result", subtype: "success", is_error: false, result: "", session_id: randomUUID(), stop_reason: "end_turn" };
+        yield {
+          type: "result",
+          subtype: "success",
+          is_error: false,
+          result: "",
+          session_id: randomUUID(),
+          stop_reason: "end_turn",
+        };
       });
       await runToEnd(chatAgent(settings, views, memoryStore(), redactor), input("t-config", "r1", [ask]));
       const { options } = sdk.calls[0]!;
@@ -224,7 +295,10 @@ describe("what the agent runs Claude Code with", () => {
       // The adapter appends its own note on the AG-UI state and context.
       expect(options.systemPrompt).toMatch(/^You are the factory's assistant\./);
       expect(options.settingSources).toEqual([]);
-      expect(options.env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-test-token", CLAUDE_CONFIG_DIR: "/var/lib/factory/chat/claude" });
+      expect(options.env).toMatchObject({
+        CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-test-token",
+        CLAUDE_CONFIG_DIR: "/var/lib/factory/chat/claude",
+      });
       expect(options.env).not.toHaveProperty("ANTHROPIC_API_KEY");
     } finally {
       vi.unstubAllEnvs();
@@ -238,8 +312,19 @@ describe("what the operator's decision carries to the model", () => {
     sdk.scripts.push(asksToApprove(seen), resumesApproval(seen));
     const agent = chatAgent(settings, views, memoryStore(), redactor);
     await runToEnd(agent.clone(), input("t-note", "r1", [ask]));
-    const noted = JSON.stringify({ status: "done", run: { id: "run-7", state: "IMPLEMENT" }, text: `use ${settings.oauthToken} for the retry` });
-    await runToEnd(agent.clone(), input("t-note", "r2", [ask, approved[1]!, { id: "tool-1", role: "tool", toolCallId: TOOL_USE.id, content: noted }]));
+    const noted = JSON.stringify({
+      status: "done",
+      run: { id: "run-7", state: "IMPLEMENT" },
+      text: `use ${settings.oauthToken} for the retry`,
+    });
+    await runToEnd(
+      agent.clone(),
+      input("t-note", "r2", [
+        ask,
+        approved[1]!,
+        { id: "tool-1", role: "tool", toolCallId: TOOL_USE.id, content: noted },
+      ]),
+    );
 
     expect(seen.toolResult).toContain("use [REDACTED] for the retry");
     expect(seen.toolResult).not.toContain(settings.oauthToken);
@@ -247,24 +332,53 @@ describe("what the operator's decision carries to the model", () => {
 });
 
 describe("in a Run Thread", () => {
-  const summary = (id: string, number: number) => ({ id, factory: "f", issue: { ref: `acme/app#${number}`, number, title: id, url: "" }, state: "ESCALATED", stateClass: "escalated", startedAt: "2026-11-19T10:00:00Z", endedAt: null, fixAttempts: 0, pr: null });
-  const twoRuns = { ...views, runs: async () => [summary("other", 2), summary("mine", 1)], run: async (id: string) => ({ ...summary(id, 1), phases: [], end: null }) } as unknown as RunViews;
+  const summary = (id: string, number: number) => ({
+    id,
+    factory: "f",
+    issue: { ref: `acme/app#${number}`, number, title: id, url: "" },
+    state: "ESCALATED",
+    stateClass: "escalated",
+    startedAt: "2026-11-19T10:00:00Z",
+    endedAt: null,
+    fixAttempts: 0,
+    pr: null,
+  });
+  const twoRuns = {
+    ...views,
+    runs: async () => [summary("other", 2), summary("mine", 1)],
+    run: async (id: string) => ({ ...summary(id, 1), phases: [], end: null }),
+  } as unknown as RunViews;
 
-  async function callTool(server: { instance: { connect(t: unknown): Promise<void> } }, name: string, args: Record<string, unknown>) {
+  async function callTool(
+    server: { instance: { connect(t: unknown): Promise<void> } },
+    name: string,
+    args: Record<string, unknown>,
+  ) {
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     await server.instance.connect(serverSide);
     const client = new Client({ name: "test", version: "1" });
     await client.connect(clientSide);
-    const r = (await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }>; isError?: boolean };
+    const r = (await client.callTool({ name, arguments: args })) as {
+      content: Array<{ text: string }>;
+      isError?: boolean;
+    };
     await client.close();
     return { text: r.content.map((c) => c.text).join(""), isError: r.isError === true };
   }
 
   test("Claude Code gets read tools that see only the thread's run, and the thread's prompt", async () => {
     sdk.scripts.push(async function* () {
-      yield { type: "result", subtype: "success", is_error: false, result: "", session_id: randomUUID(), stop_reason: "end_turn" };
+      yield {
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "",
+        session_id: randomUUID(),
+        stop_reason: "end_turn",
+      };
     });
-    const scopes = async (id: string) => (id === "t-run" ? { views: viewsOfRun(twoRuns, "mine"), prompt: "Only run mine." } : null);
+    const scopes = async (id: string) =>
+      id === "t-run" ? { views: viewsOfRun(twoRuns, "mine"), prompt: "Only run mine." } : null;
     await runToEnd(chatAgent(settings, twoRuns, memoryStore(), redactor, scopes), input("t-run", "r1", [ask]));
 
     const { options } = sdk.calls[0]!;
@@ -275,9 +389,22 @@ describe("in a Run Thread", () => {
 
   test("a read tool refuses another run by id", async () => {
     sdk.scripts.push(async function* () {
-      yield { type: "result", subtype: "success", is_error: false, result: "", session_id: randomUUID(), stop_reason: "end_turn" };
+      yield {
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "",
+        session_id: randomUUID(),
+        stop_reason: "end_turn",
+      };
     });
-    await runToEnd(chatAgent(settings, twoRuns, memoryStore(), redactor, async () => ({ views: viewsOfRun(twoRuns, "mine"), prompt: "p" })), input("t-run", "r1", [ask]));
+    await runToEnd(
+      chatAgent(settings, twoRuns, memoryStore(), redactor, async () => ({
+        views: viewsOfRun(twoRuns, "mine"),
+        prompt: "p",
+      })),
+      input("t-run", "r1", [ask]),
+    );
 
     const read = await callTool(sdk.calls[0]!.options.mcpServers.factory, "get_run", { run_id: "other" });
     expect(read.isError).toBe(true);
@@ -288,7 +415,9 @@ describe("in a Run Thread", () => {
     const scopes = async () => {
       throw new Error("the database is down");
     };
-    await expect(runToEnd(chatAgent(settings, twoRuns, memoryStore(), redactor, scopes), input("t-run", "r1", [ask]))).rejects.toThrow("the database is down");
+    await expect(
+      runToEnd(chatAgent(settings, twoRuns, memoryStore(), redactor, scopes), input("t-run", "r1", [ask])),
+    ).rejects.toThrow("the database is down");
     expect(sdk.calls).toHaveLength(0);
   });
 });
@@ -309,7 +438,14 @@ describe("stop", () => {
         const sessionId = call.options.resume as string;
         yield { type: "system", subtype: "init", session_id: sessionId };
         yield* textMessage("Here is the short answer.");
-        yield { type: "result", subtype: "success", is_error: false, result: "", session_id: sessionId, stop_reason: "end_turn" };
+        yield {
+          type: "result",
+          subtype: "success",
+          is_error: false,
+          result: "",
+          session_id: sessionId,
+          stop_reason: "end_turn",
+        };
       },
     );
     const agent = chatAgent(settings, views, memoryStore(), redactor);
@@ -324,7 +460,11 @@ describe("stop", () => {
 
     const next = await runToEnd(agent.clone(), input("t-stop", "r2", [ask]));
     expect(ofType(next, "RUN_ERROR")).toEqual([]);
-    expect(ofType(next, "TEXT_MESSAGE_CONTENT").map((e) => e.delta).join("")).toBe("Here is the short answer.");
+    expect(
+      ofType(next, "TEXT_MESSAGE_CONTENT")
+        .map((e) => e.delta)
+        .join(""),
+    ).toBe("Here is the short answer.");
     expect(sdk.calls[1]!.options.resume).toBeTruthy();
   });
 
@@ -360,23 +500,34 @@ describe("stop", () => {
       // A long answer: it goes on until Claude Code is interrupted.
       await call.whenInterrupted;
     });
-    const access: ChatAccess = { user: async () => ({ login: "ada", name: "Ada" }) as CurrentUser, runThread: async () => null, origin: "http://localhost" };
+    const access: ChatAccess = {
+      user: async () => ({ login: "ada", name: "Ada" }) as CurrentUser,
+      runThread: async () => null,
+      origin: "http://localhost",
+    };
     const history = { load: async () => ({ messages: [] }), append: async () => true } as unknown as ChatHistoryStore;
-    const routesFor = (agent: ReturnType<typeof chatAgent>) => chatRoutes("/api/dashboard/chat", { history, agent: agent as unknown as ChatServices["agent"] }, access);
+    const routesFor = (agent: ReturnType<typeof chatAgent>) =>
+      chatRoutes("/api/dashboard/chat", { history, agent: agent as unknown as ChatServices["agent"] }, access);
     const headers = { "Content-Type": "application/json", Accept: "text/event-stream" };
-    const started = routesFor(chatAgent(settings, views, memoryStore(), redactor)).request("/api/dashboard/chat/agent/factory/run", {
-      method: "POST",
-      headers,
-      body: JSON.stringify(input("t-rebuilt", "r1", [ask])),
-    });
+    const started = routesFor(chatAgent(settings, views, memoryStore(), redactor)).request(
+      "/api/dashboard/chat/agent/factory/run",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(input("t-rebuilt", "r1", [ask])),
+      },
+    );
     await vi.waitFor(() => expect(sdk.calls).toHaveLength(1));
 
     // The dashboard builds a new chat each time a factory starts (cli.ts refreshDashboard).
-    const stopped = await routesFor(chatAgent(settings, views, memoryStore(), redactor)).request("/api/dashboard/chat/agent/factory/stop/t-rebuilt", {
-      method: "POST",
-      headers,
-      body: "{}",
-    });
+    const stopped = await routesFor(chatAgent(settings, views, memoryStore(), redactor)).request(
+      "/api/dashboard/chat/agent/factory/stop/t-rebuilt",
+      {
+        method: "POST",
+        headers,
+        body: "{}",
+      },
+    );
     expect(stopped.status).toBe(200);
     expect(sdk.calls[0]!.interrupted).toBe(true);
     await (await started).text();
@@ -392,8 +543,12 @@ describe("a pending approval", () => {
 
     const paused = await runToEnd(agent.clone(), input("t-mem", "r1", [ask]));
     expect(first.decision).toBe("defer");
-    expect(ofType(paused, "TOOL_CALL_START")).toEqual([expect.objectContaining({ toolCallId: TOOL_USE.id, toolCallName: "approve_run" })]);
-    expect(ofType(paused, "RUN_FINISHED")).toEqual([expect.objectContaining({ outcome: { type: "success", pendingToolCallIds: [TOOL_USE.id] } })]);
+    expect(ofType(paused, "TOOL_CALL_START")).toEqual([
+      expect.objectContaining({ toolCallId: TOOL_USE.id, toolCallName: "approve_run" }),
+    ]);
+    expect(ofType(paused, "RUN_FINISHED")).toEqual([
+      expect.objectContaining({ outcome: { type: "success", pendingToolCallIds: [TOOL_USE.id] } }),
+    ]);
 
     const resumed = await runToEnd(agent.clone(), input("t-mem", "r2", approved));
     expect(ofType(resumed, "RUN_ERROR")).toEqual([]);
@@ -413,19 +568,35 @@ describe("a pending approval", () => {
         const sessionId = randomUUID();
         yield { type: "system", subtype: "init", session_id: sessionId };
         yield* textMessage("Shall I approve run-7's plan again?");
-        yield { type: "result", subtype: "success", is_error: false, result: "", session_id: sessionId, stop_reason: "end_turn" };
+        yield {
+          type: "result",
+          subtype: "success",
+          is_error: false,
+          result: "",
+          session_id: sessionId,
+          stop_reason: "end_turn",
+        };
       },
     );
     const agent = chatAgent(settings, views, memoryStore(), redactor);
 
     await runToEnd(agent.clone(), input("t-failed", "r1", [ask]));
     const failed = await runToEnd(agent.clone(), input("t-failed", "r2", approved));
-    expect(ofType(failed, "RUN_ERROR")).toEqual([expect.objectContaining({ message: expect.stringContaining("exited with code 1") })]);
+    expect(ofType(failed, "RUN_ERROR")).toEqual([
+      expect.objectContaining({ message: expect.stringContaining("exited with code 1") }),
+    ]);
 
     // The client sends its whole thread again, now with the operator's next message.
-    const next = await runToEnd(agent.clone(), input("t-failed", "r3", [...approved, { id: "u2", role: "user", content: "Did it work?" }]));
+    const next = await runToEnd(
+      agent.clone(),
+      input("t-failed", "r3", [...approved, { id: "u2", role: "user", content: "Did it work?" }]),
+    );
     expect(ofType(next, "RUN_ERROR")).toEqual([]);
-    expect(ofType(next, "TEXT_MESSAGE_CONTENT").map((e) => e.delta).join("")).toBe("Shall I approve run-7's plan again?");
+    expect(
+      ofType(next, "TEXT_MESSAGE_CONTENT")
+        .map((e) => e.delta)
+        .join(""),
+    ).toBe("Shall I approve run-7's plan again?");
     // A new Claude session: the failed one is not resumed again.
     expect(sdk.calls[2]!.options.resume).toBeUndefined();
   });
@@ -434,8 +605,16 @@ describe("a pending approval", () => {
 describe("the chat's own text, which belongs to no one factory", () => {
   /** Two factories, each with its own redaction policy, and each policy redacts only its own secret. */
   const factories = [
-    { name: "alpha", redactor: { text: (s: string) => s.replaceAll("alpha-secret-1", "[ALPHA]") }, definition: { workerForRole: () => null } },
-    { name: "beta", redactor: { text: (s: string) => s.replaceAll("beta-secret-2", "[BETA]") }, definition: { workerForRole: () => null } },
+    {
+      name: "alpha",
+      redactor: { text: (s: string) => s.replaceAll("alpha-secret-1", "[ALPHA]") },
+      definition: { workerForRole: () => null },
+    },
+    {
+      name: "beta",
+      redactor: { text: (s: string) => s.replaceAll("beta-secret-2", "[BETA]") },
+      definition: { workerForRole: () => null },
+    },
   ];
   const BOTH = "alpha-secret-1 and beta-secret-2";
 
@@ -444,10 +623,12 @@ describe("the chat's own text, which belongs to no one factory", () => {
     const messages = new Map<string, Array<ChatHistoryItem>>();
     const bindings = new Map<string, Record<string, unknown>>();
     const db = {
-      appendChatMessage: async (id: string, item: ChatHistoryItem) => void messages.set(id, [...(messages.get(id) ?? []), structuredClone(item)]),
+      appendChatMessage: async (id: string, item: ChatHistoryItem) =>
+        void messages.set(id, [...(messages.get(id) ?? []), structuredClone(item)]),
       chatMessages: async (id: string) => structuredClone(messages.get(id) ?? []),
       loadChatSessionBinding: async (id: string) => structuredClone(bindings.get(id) ?? null),
-      saveChatSessionBinding: async (id: string, b: Record<string, unknown>) => void bindings.set(id, structuredClone(b)),
+      saveChatSessionBinding: async (id: string, b: Record<string, unknown>) =>
+        void bindings.set(id, structuredClone(b)),
       deleteChatSessionBinding: async (id: string) => void bindings.delete(id),
       runThreadById: async () => null,
     };
@@ -462,7 +643,14 @@ describe("the chat's own text, which belongs to no one factory", () => {
 
     await chat.history.append("t-both", {
       parentId: null,
-      message: { id: "m1", role: "user", createdAt: "2026-11-20T10:00:00.000Z", content: [{ type: "text", text: BOTH }], attachments: [], metadata: { custom: {} } },
+      message: {
+        id: "m1",
+        role: "user",
+        createdAt: "2026-11-20T10:00:00.000Z",
+        content: [{ type: "text", text: BOTH }],
+        attachments: [],
+        metadata: { custom: {} },
+      },
     });
     const history = JSON.stringify(await chat.history.load("t-both"));
     expect(history).toContain("[ALPHA] and [BETA]");
@@ -470,8 +658,13 @@ describe("the chat's own text, which belongs to no one factory", () => {
 
     const toolUse = { ...TOOL_USE, input: { run_id: "run-7", note: BOTH } };
     sdk.scripts.push(asksToApprove({}, toolUse));
-    const paused = await runToEnd((chat.agent as unknown as ReturnType<typeof chatAgent>).clone(), input("t-both", "r1", [ask]));
-    expect(ofType(paused, "RUN_FINISHED")).toEqual([expect.objectContaining({ outcome: { type: "success", pendingToolCallIds: [TOOL_USE.id] } })]);
+    const paused = await runToEnd(
+      (chat.agent as unknown as ReturnType<typeof chatAgent>).clone(),
+      input("t-both", "r1", [ask]),
+    );
+    expect(ofType(paused, "RUN_FINISHED")).toEqual([
+      expect.objectContaining({ outcome: { type: "success", pendingToolCallIds: [TOOL_USE.id] } }),
+    ]);
     const stored = JSON.stringify(bindings.get("t-both"));
     expect(stored).toContain("[ALPHA] and [BETA]");
     expect(stored).not.toMatch(/alpha-secret-1|beta-secret-2/);
@@ -489,7 +682,11 @@ describe("the chat's own text, which belongs to no one factory", () => {
     const beta = load(second);
     expect(chatDefinition([alpha])).toBe(alpha);
     expect(chatDefinition([alpha, beta])).toBe(beta);
-    const settings = chatFromDeployment([alpha, beta], { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-test-token" }, tmpPath());
+    const settings = chatFromDeployment(
+      [alpha, beta],
+      { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-test-token" },
+      tmpPath(),
+    );
     if ("missing" in settings) throw new Error("unexpected missing");
     expect(settings.model).toBe("claude-opus-5-5");
   });
@@ -550,17 +747,29 @@ describe("a pending approval across a backend restart", () => {
     sdk.scripts.push(asksToApprove(first), resumesApproval(second));
 
     const before = connect();
-    const paused = await runToEnd(chatAgent(settings, views, sessionBindings(before, redactor), redactor).clone(), input("t-restart", "r1", [ask]));
-    expect(ofType(paused, "RUN_FINISHED")).toEqual([expect.objectContaining({ outcome: { type: "success", pendingToolCallIds: [TOOL_USE.id] } })]);
+    const paused = await runToEnd(
+      chatAgent(settings, views, sessionBindings(before, redactor), redactor).clone(),
+      input("t-restart", "r1", [ask]),
+    );
+    expect(ofType(paused, "RUN_FINISHED")).toEqual([
+      expect.objectContaining({ outcome: { type: "success", pendingToolCallIds: [TOOL_USE.id] } }),
+    ]);
     // The backend stops: its adapter, its in-memory bindings and its connection are gone.
     opened.splice(opened.indexOf(before), 1);
     await before.close();
 
     const after = connect();
-    const resumed = await runToEnd(chatAgent(settings, views, sessionBindings(after, redactor), redactor).clone(), input("t-restart", "r2", approved));
+    const resumed = await runToEnd(
+      chatAgent(settings, views, sessionBindings(after, redactor), redactor).clone(),
+      input("t-restart", "r2", approved),
+    );
     expect(ofType(resumed, "RUN_ERROR")).toEqual([]);
     expect(second).toEqual({ resumed: first.sessionId, decision: "allow", toolResult: RESULT });
-    expect(ofType(resumed, "TEXT_MESSAGE_CONTENT").map((e) => e.delta).join("")).toBe("Done: run-7 is implementing.");
+    expect(
+      ofType(resumed, "TEXT_MESSAGE_CONTENT")
+        .map((e) => e.delta)
+        .join(""),
+    ).toBe("Done: run-7 is implementing.");
     // The approval is used up: the stored binding no longer holds it.
     expect(await sessionBindings(connect(), redactor).load("t-restart")).toMatchObject({ sessionId: first.sessionId });
     expect((await sessionBindings(connect(), redactor).load("t-restart"))?.pending).toBeUndefined();
@@ -570,7 +779,10 @@ describe("a pending approval across a backend restart", () => {
     const first: { sessionId?: string } = {};
     sdk.scripts.push(asksToApprove(first));
     await runToEnd(chatAgent(settings, views, memoryStore(), redactor).clone(), input("t-lost", "r1", [ask]));
-    const resumed = await runToEnd(chatAgent(settings, views, memoryStore(), redactor).clone(), input("t-lost", "r2", approved));
+    const resumed = await runToEnd(
+      chatAgent(settings, views, memoryStore(), redactor).clone(),
+      input("t-lost", "r2", approved),
+    );
     expect(ofType(resumed, "RUN_ERROR")).toHaveLength(1);
     expect(sdk.calls).toHaveLength(1);
   });

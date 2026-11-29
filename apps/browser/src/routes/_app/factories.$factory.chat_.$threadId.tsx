@@ -17,7 +17,11 @@ import { runPage } from "@/lib/paths";
 export const Route = createFileRoute("/_app/factories/$factory/chat_/$threadId")({ component: RunThreadPage });
 
 function milestoneText(milestone: RunMilestone) {
-  return milestone.kind === "state" ? (milestone.from ? `${milestone.from} → ${milestone.to}` : milestone.to) : `PR #${milestone.number} opened`;
+  return milestone.kind === "state"
+    ? milestone.from
+      ? `${milestone.from} → ${milestone.to}`
+      : milestone.to
+    : `PR #${milestone.number} opened`;
 }
 
 /** Conversation View: a horizontal divider between the thread's messages. */
@@ -70,29 +74,54 @@ function Dividers({ milestones }: { milestones: ReadonlyArray<RunMilestone> }) {
 
 function RunThreadPage() {
   const { factory, threadId } = Route.useParams();
-  const { data: thread, error } = useQuery({ queryKey: ["thread", factory, threadId], queryFn: () => api.thread(factory, threadId), refetchInterval: 5000 });
+  const { data: thread, error } = useQuery({
+    queryKey: ["thread", factory, threadId],
+    queryFn: () => api.thread(factory, threadId),
+    refetchInterval: 5000,
+  });
   const [eventsOnly, setEventsOnly] = useState(false);
   const { factories } = useFactoryList();
-  const renderMilestones = useCallback((milestones: ReadonlyArray<RunMilestone>) => <Dividers milestones={milestones} />, []);
+  const renderMilestones = useCallback(
+    (milestones: ReadonlyArray<RunMilestone>) => <Dividers milestones={milestones} />,
+    [],
+  );
   return (
     <div className="flex h-full flex-col">
-      <PageHeader factory={factory} parent={{ label: "Chat", to: "/factories/$factory/chat", params: { factory } }} title={thread ? `#${thread.run.issue.number}` : "Thread"} heading={false} />
-      {error && <div className="px-6 py-10 text-sm text-muted-foreground">{error instanceof NotFound ? "This factory has no such thread." : "The thread could not be loaded."}</div>}
+      <PageHeader
+        factory={factory}
+        parent={{ label: "Chat", to: "/factories/$factory/chat", params: { factory } }}
+        title={thread ? `#${thread.run.issue.number}` : "Thread"}
+        heading={false}
+      />
+      {error && (
+        <div className="px-6 py-10 text-sm text-muted-foreground">
+          {error instanceof NotFound ? "This factory has no such thread." : "The thread could not be loaded."}
+        </div>
+      )}
       {thread && (
         <div className="shrink-0 border-b px-6 py-4">
           <div className="flex items-start justify-between gap-4">
             <h1 className="text-lg font-semibold">
-              {thread.run.issue.title} <span className="font-normal text-muted-foreground">#{thread.run.issue.number}</span>
+              {thread.run.issue.title}{" "}
+              <span className="font-normal text-muted-foreground">#{thread.run.issue.number}</span>
             </h1>
             <RunStateBadge stateClass={thread.run.stateClass} state={thread.run.state} />
           </div>
-          <Link {...runPage(thread.runId)} className="mt-1 inline-block text-sm text-muted-foreground hover:text-foreground hover:underline">
+          <Link
+            {...runPage(thread.runId)}
+            className="mt-1 inline-block text-sm text-muted-foreground hover:text-foreground hover:underline"
+          >
             View run
           </Link>
           {thread.prompt && <RunThreadPromptCard prompt={thread.prompt} />}
           <div className="mt-6 mb-1 flex items-center justify-between">
             <h2 className="text-sm font-medium">Milestones</h2>
-            <button type="button" aria-pressed={eventsOnly} onClick={() => setEventsOnly(!eventsOnly)} className="rounded-md border px-2 py-1 text-xs aria-pressed:bg-accent">
+            <button
+              type="button"
+              aria-pressed={eventsOnly}
+              onClick={() => setEventsOnly(!eventsOnly)}
+              className="rounded-md border px-2 py-1 text-xs aria-pressed:bg-accent"
+            >
               Events only
             </button>
           </div>

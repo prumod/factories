@@ -8,7 +8,16 @@ import { expect, test } from "vitest";
 
 import { canCancelRunState, canContinueRun, canStopRunState, describeRunState } from "@factory/api/chat";
 import { load } from "../src/config.js";
-import { CORE_PHASES, isAgentState, isStepState, isStoppable, runPhase, stateTimeoutS, TERMINAL, WAIT_STATES } from "../src/engine.js";
+import {
+  CORE_PHASES,
+  isAgentState,
+  isStepState,
+  isStoppable,
+  runPhase,
+  stateTimeoutS,
+  TERMINAL,
+  WAIT_STATES,
+} from "../src/engine.js";
 import { repoRoot } from "../src/paths.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
@@ -46,7 +55,8 @@ test("a step state is a leaf stage of the blueprint or a core phase; an agent st
   }
   for (const phase of CORE_PHASES) expect(isStepState(cfg, phase), phase).toBe(true);
   expect(CORE_PHASES.filter((s) => isAgentState(cfg, s))).toEqual(["GRADE"]);
-  for (const state of ["RECEIVED", "STOPPED", ...WAIT_STATES, ...TERMINAL]) expect(isStepState(cfg, state), state).toBe(false);
+  for (const state of ["RECEIVED", "STOPPED", ...WAIT_STATES, ...TERMINAL])
+    expect(isStepState(cfg, state), state).toBe(false);
 });
 
 test("the waits are part of the fixed states", () => {
@@ -65,18 +75,65 @@ test("a run waiting at a gate is a wait: not a step, not an agent state, and it 
 
 test("shared run-state descriptor classifies all five lifecycle classes and control guards", () => {
   // result verification
-  expect(describeRunState("RECEIVED")).toMatchObject({ lifecycle: "Queued", stoppable: true, resumable: false, terminal: false, permanentTerminal: false });
+  expect(describeRunState("RECEIVED")).toMatchObject({
+    lifecycle: "Queued",
+    stoppable: true,
+    resumable: false,
+    terminal: false,
+    permanentTerminal: false,
+  });
   for (const state of ["triage", "work.verify", "GRADE", "OPEN_PR"]) {
-    expect(describeRunState(state), state).toMatchObject({ lifecycle: "Active", stoppable: true, resumable: false, terminal: false, permanentTerminal: false });
+    expect(describeRunState(state), state).toMatchObject({
+      lifecycle: "Active",
+      stoppable: true,
+      resumable: false,
+      terminal: false,
+      permanentTerminal: false,
+    });
   }
   for (const state of ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL"]) {
-    expect(describeRunState(state), state).toMatchObject({ lifecycle: "Wait", stoppable: true, wait: true, fixedWait: true, gateWait: false, needsOperator: true });
+    expect(describeRunState(state), state).toMatchObject({
+      lifecycle: "Wait",
+      stoppable: true,
+      wait: true,
+      fixedWait: true,
+      gateWait: false,
+      needsOperator: true,
+    });
   }
-  expect(describeRunState("gate:approve-plan")).toMatchObject({ lifecycle: "Wait", stoppable: true, wait: true, fixedWait: false, gateWait: true, needsOperator: true });
-  expect(describeRunState("STOPPED")).toMatchObject({ lifecycle: "Resumable", stoppable: false, resumable: true, terminal: false, permanentTerminal: false, needsOperator: false });
-  expect(describeRunState("ESCALATED")).toMatchObject({ lifecycle: "Resumable", stoppable: false, resumable: true, terminal: true, permanentTerminal: false, needsOperator: true });
+  expect(describeRunState("gate:approve-plan")).toMatchObject({
+    lifecycle: "Wait",
+    stoppable: true,
+    wait: true,
+    fixedWait: false,
+    gateWait: true,
+    needsOperator: true,
+  });
+  expect(describeRunState("STOPPED")).toMatchObject({
+    lifecycle: "Resumable",
+    stoppable: false,
+    resumable: true,
+    terminal: false,
+    permanentTerminal: false,
+    needsOperator: false,
+  });
+  expect(describeRunState("ESCALATED")).toMatchObject({
+    lifecycle: "Resumable",
+    stoppable: false,
+    resumable: true,
+    terminal: true,
+    permanentTerminal: false,
+    needsOperator: true,
+  });
   for (const state of ["DONE", "REJECTED", "CANCELLED"]) {
-    expect(describeRunState(state), state).toMatchObject({ lifecycle: "PermanentTerminal", stoppable: false, resumable: false, terminal: true, permanentTerminal: true, needsOperator: false });
+    expect(describeRunState(state), state).toMatchObject({
+      lifecycle: "PermanentTerminal",
+      stoppable: false,
+      resumable: false,
+      terminal: true,
+      permanentTerminal: true,
+      needsOperator: false,
+    });
   }
 
   // Control guards

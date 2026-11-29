@@ -8,7 +8,19 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { parse, stringify } from "yaml";
 
-import { assignGrader, assignStage, chosenRoute, gateOfWait, gateView, gateWaitOf, gateWaitStates, nextOf, selectRoute, stageOf, stateOfTarget } from "../src/blueprint.js";
+import {
+  assignGrader,
+  assignStage,
+  chosenRoute,
+  gateOfWait,
+  gateView,
+  gateWaitOf,
+  gateWaitStates,
+  nextOf,
+  selectRoute,
+  stageOf,
+  stateOfTarget,
+} from "../src/blueprint.js";
 import { load } from "../src/config.js";
 import type { Config } from "../src/config.js";
 import { copyDefinition } from "./helpers.js";
@@ -121,7 +133,10 @@ describe("what a stage runs with", () => {
   test("the stage's Worker, runner and skills come from the blueprint and the Worker's own folder", () => {
     const cfg = nestedConfig((dir) => {
       mkdirSync(join(dir, "workers", "implementer", "skills", "style"), { recursive: true });
-      writeFileSync(join(dir, "workers", "implementer", "skills", "style", "SKILL.md"), "---\ndescription: house style\n---\n");
+      writeFileSync(
+        join(dir, "workers", "implementer", "skills", "style", "SKILL.md"),
+        "---\ndescription: house style\n---\n",
+      );
     });
     const a = assignStage(cfg, stageOf(cfg.blueprint!, "work.implement"));
     expect(a.worker).toBe("implementer");
@@ -172,10 +187,16 @@ describe("stage setting precedence: blueprint entry > stage Markdown front matte
   function layered(edit: (raw: Record<string, any>, dir: string) => void = () => {}): Config {
     return definitionWith((raw, dir) => {
       for (const name of ["entry-runner", "file-runner", "worker-runner"]) {
-        writeFileSync(join(dir, "runners", `${name}.yaml`), readFileSync(join(dir, "runners", "linux-small.yaml"), "utf8"));
+        writeFileSync(
+          join(dir, "runners", `${name}.yaml`),
+          readFileSync(join(dir, "runners", "linux-small.yaml"), "utf8"),
+        );
       }
       mkdirSync(join(dir, "workers", "other"), { recursive: true });
-      writeFileSync(join(dir, "workers", "other", "worker.md"), "---\ndescription: Another worker.\nworkerRole: IMPLEMENT\nrunner: worker-runner\nmodel: worker-model\nprovider: agy\neffort: high\n---\n# Other\n");
+      writeFileSync(
+        join(dir, "workers", "other", "worker.md"),
+        "---\ndescription: Another worker.\nworkerRole: IMPLEMENT\nrunner: worker-runner\nmodel: worker-model\nprovider: agy\neffort: high\n---\n# Other\n",
+      );
       edit(raw, dir);
     });
   }
@@ -196,7 +217,8 @@ describe("stage setting precedence: blueprint entry > stage Markdown front matte
   });
 
   test("the runner comes from the blueprint entry, else the front matter, else the Worker, else workerDefaults", () => {
-    const front = (dir: string) => writeFileSync(join(dir, "stages", "implement.md"), "---\nrunner: file-runner\n---\n# Implement\n");
+    const front = (dir: string) =>
+      writeFileSync(join(dir, "stages", "implement.md"), "---\nrunner: file-runner\n---\n# Implement\n");
     const entry = layered((raw, dir) => {
       front(dir);
       raw.blueprint.stages[2].runner = "entry-runner";
@@ -221,9 +243,21 @@ describe("stage setting precedence: blueprint entry > stage Markdown front matte
       raw.blueprint.stages[2].worker = "other";
       raw.workerDefaults.effort = "low";
     });
-    expect(assignStage(cfg, stage(cfg, "implement"))).toMatchObject({ model: "worker-model", provider: "agy", effort: "high" });
-    expect(assignStage(cfg, stage(cfg, "verify"))).toMatchObject({ model: "claude-opus-5-5", provider: "claude", effort: "low" });
-    expect(assignStage(cfg, stage(cfg, "triage"))).toMatchObject({ model: "claude-sonnet-5-5", provider: "claude", effort: "low" });
+    expect(assignStage(cfg, stage(cfg, "implement"))).toMatchObject({
+      model: "worker-model",
+      provider: "agy",
+      effort: "high",
+    });
+    expect(assignStage(cfg, stage(cfg, "verify"))).toMatchObject({
+      model: "claude-opus-5-5",
+      provider: "claude",
+      effort: "low",
+    });
+    expect(assignStage(cfg, stage(cfg, "triage"))).toMatchObject({
+      model: "claude-sonnet-5-5",
+      provider: "claude",
+      effort: "low",
+    });
   });
 });
 
@@ -242,7 +276,10 @@ describe("what a stage's Worker does for the core", () => {
     const roles = ["IMPLEMENT", "SPEC", "TRIAGE", "CUSTOM", "REVIEW", "FOREMAN"];
     const kinds = roles.map((role) => {
       const cfg = definitionWith((raw, dir) => {
-        writeFileSync(join(dir, "workers", "implementer", "worker.md"), `---\ndescription: x\nworkerRole: ${role}\n---\n# x\n`);
+        writeFileSync(
+          join(dir, "workers", "implementer", "worker.md"),
+          `---\ndescription: x\nworkerRole: ${role}\n---\n# x\n`,
+        );
         raw.blueprint.stages[2].worker = "implementer";
       });
       return assignStage(cfg, stageOf(cfg.blueprint!, "implement")).kind;
@@ -253,9 +290,18 @@ describe("what a stage's Worker does for the core", () => {
   test("the core's grader is the definition's GRADER Worker, with the repo-wide skills", () => {
     const cfg = definitionWith((_raw, dir) => {
       mkdirSync(join(dir, "workers", "grader"), { recursive: true });
-      writeFileSync(join(dir, "workers", "grader", "worker.md"), "---\ndescription: Grades.\nworkerRole: GRADER\nmodel: grader-model\n---\n# Grader\n");
+      writeFileSync(
+        join(dir, "workers", "grader", "worker.md"),
+        "---\ndescription: Grades.\nworkerRole: GRADER\nmodel: grader-model\n---\n# Grader\n",
+      );
     });
-    expect(assignGrader(cfg)).toMatchObject({ worker: "grader", kind: "grade", model: "grader-model", runner: "linux-small", skills: ["implement", "triage", "verify"] });
+    expect(assignGrader(cfg)).toMatchObject({
+      worker: "grader",
+      kind: "grade",
+      model: "grader-model",
+      runner: "linux-small",
+      skills: ["implement", "triage", "verify"],
+    });
   });
 
   test("a definition with no GRADER Worker, or with two, cannot grade: it fails closed", () => {
@@ -263,7 +309,10 @@ describe("what a stage's Worker does for the core", () => {
     const two = definitionWith((_raw, dir) => {
       for (const name of ["g1", "g2"]) {
         mkdirSync(join(dir, "workers", name), { recursive: true });
-        writeFileSync(join(dir, "workers", name, "worker.md"), "---\ndescription: Grades.\nworkerRole: GRADER\n---\n# Grader\n");
+        writeFileSync(
+          join(dir, "workers", name, "worker.md"),
+          "---\ndescription: Grades.\nworkerRole: GRADER\n---\n# Grader\n",
+        );
       }
     });
     expect(() => assignGrader(two)).toThrow(/GRADER/);
@@ -324,7 +373,10 @@ describe("a gate Stage", () => {
   test("gateView gives the gate's label, its instructions and its routes; a Stage that is no gate has none", () => {
     const cfg = definitionWith(() => undefined);
     const view = gateView(cfg, "approve-plan");
-    expect(view).toMatchObject({ label: "Plan approval", routes: [{ to: "implement", label: "Approve" }, { to: "triage" }] });
+    expect(view).toMatchObject({
+      label: "Plan approval",
+      routes: [{ to: "implement", label: "Approve" }, { to: "triage" }],
+    });
     expect(gateView(cfg, "implement")).toBeNull();
     expect(gateView(cfg, "nowhere")).toBeNull();
   });

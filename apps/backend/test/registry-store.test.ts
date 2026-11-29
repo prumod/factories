@@ -29,7 +29,11 @@ describe.each(STORES)("the registry (%s)", (_store, storeTest, open) => {
 
   storeTest("lists connections oldest first and keeps an unset account name unset", async () => {
     const db = await open();
-    const first = await db.addCodeHostConnection({ kind: "github", installation_id: 3_000_000_000, account_name: null });
+    const first = await db.addCodeHostConnection({
+      kind: "github",
+      installation_id: 3_000_000_000,
+      account_name: null,
+    });
     const second = await db.addCodeHostConnection({ kind: "github", installation_id: 5, account_name: "second" });
 
     expect(first.installation_id).toBe(3_000_000_000);
@@ -59,14 +63,22 @@ describe.each(STORES)("the registry (%s)", (_store, storeTest, open) => {
     const expires_at = new Date("2026-11-23T12:00:00.000Z");
     await db.addConnectionDraft({ id: "draft-1", owner_login: "owner", expires_at });
 
-    expect(await db.connectionDraft("draft-1", new Date(expires_at.getTime() - 1))).toEqual({ id: "draft-1", owner_login: "owner", expires_at });
+    expect(await db.connectionDraft("draft-1", new Date(expires_at.getTime() - 1))).toEqual({
+      id: "draft-1",
+      owner_login: "owner",
+      expires_at,
+    });
     expect(await db.connectionDraft("draft-1", expires_at)).toBeNull();
   });
 
   storeTest("finds no draft that is unknown or deleted", async () => {
     const db = await open();
     const at = new Date("2026-11-23T11:00:00.000Z");
-    await db.addConnectionDraft({ id: "draft-1", owner_login: "owner", expires_at: new Date("2026-11-23T12:00:00.000Z") });
+    await db.addConnectionDraft({
+      id: "draft-1",
+      owner_login: "owner",
+      expires_at: new Date("2026-11-23T12:00:00.000Z"),
+    });
 
     await db.deleteConnectionDraft("draft-1");
 

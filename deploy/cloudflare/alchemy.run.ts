@@ -76,8 +76,7 @@ export default Alchemy.Stack(
     // The zone is the hostname's parent domain (factory.example.com -> example.com); CLOUDFLARE_ZONE
     // overrides it for a hostname under a multi-label suffix such as example.co.uk.
     const hostname0 = yield* Config.String("FACTORY_HOSTNAME");
-    const zoneName =
-      (yield* optional("CLOUDFLARE_ZONE")) ?? hostname0.split(".").slice(-2).join(".");
+    const zoneName = (yield* optional("CLOUDFLARE_ZONE")) ?? hostname0.split(".").slice(-2).join(".");
     const operator = yield* Config.String("FACTORY_OPERATOR_EMAIL");
     const zone = Cloudflare.Zone.Zone.lookup({ name: zoneName });
 
@@ -139,8 +138,7 @@ export default Alchemy.Stack(
     // Routing labels: production's, and staging's ("<label>@staging") when staging is declared.
     const staging = dashboards.some((d) => d.id === "Staging");
     const definitions =
-      process.env.FACTORY_DEFINITIONS_DIR ??
-      resolve(dirname(fileURLToPath(import.meta.url)), "../../definitions");
+      process.env.FACTORY_DEFINITIONS_DIR ?? resolve(dirname(fileURLToPath(import.meta.url)), "../../definitions");
     for (const label of routingLabels(definitions)) {
       yield* GitHub.Label(`${label.repository}-${label.name}`, {
         ...label,

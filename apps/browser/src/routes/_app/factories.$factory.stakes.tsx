@@ -16,7 +16,8 @@ interface StakesSearch {
 }
 
 export const Route = createFileRoute("/_app/factories/$factory/stakes")({
-  validateSearch: (search: Record<string, unknown>): StakesSearch => (isStakeState(search.state) ? { state: search.state } : {}),
+  validateSearch: (search: Record<string, unknown>): StakesSearch =>
+    isStakeState(search.state) ? { state: search.state } : {},
   component: Stakes,
 });
 
@@ -125,7 +126,9 @@ function DeletedStakeCard({ stake }: { stake: DeletedStakeHistory }) {
         <h3 id={heading} className="font-mono text-base font-semibold">
           {stake.name}
         </h3>
-        <span className="inline-flex items-center rounded-full bg-zinc-400/15 px-2 py-0.5 text-xs font-medium text-zinc-300">Deleted</span>
+        <span className="inline-flex items-center rounded-full bg-zinc-400/15 px-2 py-0.5 text-xs font-medium text-zinc-300">
+          Deleted
+        </span>
       </div>
       <div className="mt-4">
         <GradeHistory grades={stake.grades} />
@@ -138,7 +141,11 @@ function Stakes() {
   const { factory } = Route.useParams();
   const { state: filter } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
-  const { data } = useQuery({ queryKey: ["stakes", factory], queryFn: () => api.stakes(factory), refetchInterval: POLL_MS });
+  const { data } = useQuery({
+    queryKey: ["stakes", factory],
+    queryFn: () => api.stakes(factory),
+    refetchInterval: POLL_MS,
+  });
   const active = (data?.stakes ?? []).filter((s) => !filter || s.state === filter);
   const deleted = filter ? [] : (data?.deletedStakes ?? []);
 
@@ -150,7 +157,9 @@ function Stakes() {
           <select
             aria-label="Filter by state"
             value={filter ?? ""}
-            onChange={(e) => void navigate({ search: { state: isStakeState(e.target.value) ? e.target.value : undefined } })}
+            onChange={(e) =>
+              void navigate({ search: { state: isStakeState(e.target.value) ? e.target.value : undefined } })
+            }
             className="h-8 rounded-md border border-input bg-card px-2 text-sm"
           >
             <option value="">All states</option>
@@ -163,7 +172,9 @@ function Stakes() {
         )}
         {data && active.length === 0 && deleted.length === 0 && (
           <p className="py-12 text-center text-sm text-muted-foreground">
-            {data.stakes.length === 0 ? "No stakes yet: add a Markdown file under stakes/ in this factory's definition." : "No stakes match this state."}
+            {data.stakes.length === 0
+              ? "No stakes yet: add a Markdown file under stakes/ in this factory's definition."
+              : "No stakes match this state."}
           </p>
         )}
         {active.map((stake) => (

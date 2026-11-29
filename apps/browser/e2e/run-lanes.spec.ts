@@ -26,13 +26,16 @@ async function openRun(page: Page, id: string) {
   await expect(page.getByRole("region", { name: "Timeline" })).toBeVisible();
 }
 
-const phase = (page: Page, label: string) => page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: label, exact: true });
+const phase = (page: Page, label: string) =>
+  page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: label, exact: true });
 const expand = (page: Page, label: string) => phase(page, label).getByRole("button", { name: `${label} workers` });
-const workerLane = (page: Page, label: string, agent: string) => phase(page, label).getByRole("group", { name: new RegExp(`^${agent}\\b`) });
+const workerLane = (page: Page, label: string, agent: string) =>
+  phase(page, label).getByRole("group", { name: new RegExp(`^${agent}\\b`) });
 const tries = (lane: Locator, agent: string) => lane.getByRole("button", { name: new RegExp(`^${agent} try \\d`) });
 const tooltip = (page: Page) => page.getByRole("tooltip");
 /** The bar of a phase's own stay, by its accessible name ("Verify, 10m 0s"). */
-const stayBars = (page: Page, label: string) => phase(page, label).getByRole("button", { name: new RegExp(`^${label}, `) });
+const stayBars = (page: Page, label: string) =>
+  phase(page, label).getByRole("button", { name: new RegExp(`^${label}, `) });
 
 /** A run where VERIFY rejected IMPLEMENT's first candidate, IMPLEMENT fixed it and VERIFY passed it. */
 function fixLoopRun(start: Date) {
@@ -47,26 +50,56 @@ function fixLoopRun(start: Date) {
         at: after(start, 1 * MIN),
         tries: [
           // The first try crashed: a failed try.
-          { status: "failed", startedAt: after(start, 1 * MIN), finishedAt: after(start, 2 * MIN), error: "sandbox did not start" },
-          { status: "succeeded", startedAt: after(start, 2 * MIN), finishedAt: after(start, 3 * MIN), outcome: { decision: "accept", summary: "clear ask" } },
+          {
+            status: "failed",
+            startedAt: after(start, 1 * MIN),
+            finishedAt: after(start, 2 * MIN),
+            error: "sandbox did not start",
+          },
+          {
+            status: "succeeded",
+            startedAt: after(start, 2 * MIN),
+            finishedAt: after(start, 3 * MIN),
+            outcome: { decision: "accept", summary: "clear ask" },
+          },
         ],
       },
       {
         state: "plan",
         at: after(start, 3 * MIN),
-        tries: [{ status: "succeeded", startedAt: after(start, 3 * MIN), finishedAt: after(start, 9 * MIN), outcome: { summary: "guard the upload handler", risk: "low" } }],
+        tries: [
+          {
+            status: "succeeded",
+            startedAt: after(start, 3 * MIN),
+            finishedAt: after(start, 9 * MIN),
+            outcome: { summary: "guard the upload handler", risk: "low" },
+          },
+        ],
       },
       {
         state: "implement",
         at: after(start, 10 * MIN),
         attempt: 1,
-        tries: [{ status: "succeeded", startedAt: after(start, 10 * MIN), finishedAt: after(start, 28 * MIN), outcome: { ok: true, head_sha: "0123456789abcdef", reason: "guarded" } }],
+        tries: [
+          {
+            status: "succeeded",
+            startedAt: after(start, 10 * MIN),
+            finishedAt: after(start, 28 * MIN),
+            outcome: { ok: true, head_sha: "0123456789abcdef", reason: "guarded" },
+          },
+        ],
       },
       {
         state: "verify",
         at: after(start, 30 * MIN),
         tries: [
-          { status: "succeeded", startedAt: after(start, 30 * MIN), finishedAt: after(start, 38 * MIN), model: "e2e-model-large", outcome: { verdict: "fail", summary: "the upload test fails" } },
+          {
+            status: "succeeded",
+            startedAt: after(start, 30 * MIN),
+            finishedAt: after(start, 38 * MIN),
+            model: "e2e-model-large",
+            outcome: { verdict: "fail", summary: "the upload test fails" },
+          },
         ],
       },
       {
@@ -74,19 +107,36 @@ function fixLoopRun(start: Date) {
         at: after(start, 40 * MIN),
         reason: "fix attempt 1: the upload test fails",
         attempt: 2,
-        tries: [{ status: "succeeded", startedAt: after(start, 40 * MIN), finishedAt: after(start, 50 * MIN), outcome: { ok: true, head_sha: "fedcba9876543210", reason: "fixed the test" } }],
+        tries: [
+          {
+            status: "succeeded",
+            startedAt: after(start, 40 * MIN),
+            finishedAt: after(start, 50 * MIN),
+            outcome: { ok: true, head_sha: "fedcba9876543210", reason: "fixed the test" },
+          },
+        ],
       },
       {
         state: "verify",
         at: after(start, 52 * MIN),
-        tries: [{ status: "succeeded", startedAt: after(start, 52 * MIN), finishedAt: after(start, 58 * MIN), model: "e2e-model-large", outcome: { verdict: "pass", summary: "all checks pass" } }],
+        tries: [
+          {
+            status: "succeeded",
+            startedAt: after(start, 52 * MIN),
+            finishedAt: after(start, 58 * MIN),
+            model: "e2e-model-large",
+            outcome: { verdict: "pass", summary: "all checks pass" },
+          },
+        ],
       },
       { state: "OPEN_PR", at: after(start, 60 * MIN) },
     ],
   };
 }
 
-test("a run where VERIFY rejected IMPLEMENT once shows both tries of each, in order, the rejection coloured as a failure", async ({ page }) => {
+test("a run where VERIFY rejected IMPLEMENT once shows both tries of each, in order, the rejection coloured as a failure", async ({
+  page,
+}) => {
   const id = await seed.add(fixLoopRun(ago(2 * HOUR)));
   await openRun(page, id);
 
@@ -103,9 +153,17 @@ test("a run where VERIFY rejected IMPLEMENT once shows both tries of each, in or
   await expect(tries(reviewer, "reviewer")).toHaveCount(2);
 
   // IMPLEMENT, VERIFY (rejected), IMPLEMENT, VERIFY: each try ends before the next one starts.
-  const order = [tries(implementer, "implementer").nth(0), tries(reviewer, "reviewer").nth(0), tries(implementer, "implementer").nth(1), tries(reviewer, "reviewer").nth(1)];
+  const order = [
+    tries(implementer, "implementer").nth(0),
+    tries(reviewer, "reviewer").nth(0),
+    tries(implementer, "implementer").nth(1),
+    tries(reviewer, "reviewer").nth(1),
+  ];
   const boxes = await Promise.all(order.map(async (b) => (await b.boundingBox())!));
-  for (let i = 1; i < boxes.length; i++) expect(boxes[i]!.x, `try ${i} starts after try ${i - 1} ends`).toBeGreaterThanOrEqual(boxes[i - 1]!.x + boxes[i - 1]!.width - 1);
+  for (let i = 1; i < boxes.length; i++)
+    expect(boxes[i]!.x, `try ${i} starts after try ${i - 1} ends`).toBeGreaterThanOrEqual(
+      boxes[i - 1]!.x + boxes[i - 1]!.width - 1,
+    );
 
   const rejected = tries(reviewer, "reviewer").nth(0);
   await expect(rejected).toHaveAccessibleName(/rejected/);
@@ -204,7 +262,10 @@ test("branch pushes and the PR opening are markers on the workspace lane, at the
   const first = workspace.getByRole("link", { name: "Push 0123456789ab to factory/201-empty-uploads" });
   const second = workspace.getByRole("link", { name: "Push fedcba987654 to factory/201-empty-uploads" });
   const pr = workspace.getByRole("link", { name: "PR #250 opened" });
-  await expect(first).toHaveAttribute("href", `https://github.com/${REPO}/commit/0123456789abcdef0123456789abcdef01234567`);
+  await expect(first).toHaveAttribute(
+    "href",
+    `https://github.com/${REPO}/commit/0123456789abcdef0123456789abcdef01234567`,
+  );
   await expect(pr).toHaveAttribute("href", prUrl(250));
   // Each marker tells its time.
   for (const [marker, time] of [
@@ -258,7 +319,11 @@ test("a secret in a pushed branch's name never reaches the browser", async ({ pa
     if (r.url().includes(`/api/dashboard/runs/${id}`)) bodies.push(await r.text());
   });
   await openRun(page, id);
-  await expect(page.getByRole("group", { name: "Workspace" }).getByRole("link", { name: "Push abcdefabcdef to factory/204-[REDACTED]" })).toBeVisible();
+  await expect(
+    page
+      .getByRole("group", { name: "Workspace" })
+      .getByRole("link", { name: "Push abcdefabcdef to factory/204-[REDACTED]" }),
+  ).toBeVisible();
   expect(bodies.length).toBeGreaterThan(0);
   for (const body of bodies) expect(body).not.toContain(token);
   expect(await page.content()).not.toContain(token);
@@ -266,7 +331,12 @@ test("a secret in a pushed branch's name never reaches the browser", async ({ pa
 
 test("a run with no push and no PR has an empty workspace lane", async ({ page }) => {
   const start = ago(1 * HOUR);
-  const id = await seed.add({ number: 202, title: "Explain the cache", startedAt: start, history: [{ state: "triage", at: after(start, 1 * MIN) }] });
+  const id = await seed.add({
+    number: 202,
+    title: "Explain the cache",
+    startedAt: start,
+    history: [{ state: "triage", at: after(start, 1 * MIN) }],
+  });
   await openRun(page, id);
   const workspace = page.getByRole("group", { name: "Workspace" });
   await expect(workspace).toContainText("No pushes yet");
@@ -312,7 +382,10 @@ test("clicking a try shows its Summary, and reloading the URL keeps the same try
   await expect(page).toHaveURL(url);
   await expect(panel(page)).toContainText("reviewer try 1");
   await expect(panel(page)).toContainText("the upload test fails");
-  await expect(tries(workerLane(page, "Verify", "reviewer"), "reviewer").nth(0)).toHaveAttribute("aria-current", "true");
+  await expect(tries(workerLane(page, "Verify", "reviewer"), "reviewer").nth(0)).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
 
   // Another try replaces it.
   await tries(workerLane(page, "Verify", "reviewer"), "reviewer")
@@ -351,8 +424,18 @@ test("a secret in a try's outcome or error never reaches the browser", async ({ 
         state: "plan",
         at: after(start, 1 * MIN),
         tries: [
-          { status: "failed", startedAt: after(start, 1 * MIN), finishedAt: after(start, 2 * MIN), error: `push refused for ${token}` },
-          { status: "succeeded", startedAt: after(start, 2 * MIN), finishedAt: after(start, 4 * MIN), outcome: { summary: `rotate ${token} first`, risk: "low" } },
+          {
+            status: "failed",
+            startedAt: after(start, 1 * MIN),
+            finishedAt: after(start, 2 * MIN),
+            error: `push refused for ${token}`,
+          },
+          {
+            status: "succeeded",
+            startedAt: after(start, 2 * MIN),
+            finishedAt: after(start, 4 * MIN),
+            outcome: { summary: `rotate ${token} first`, risk: "low" },
+          },
         ],
       },
     ],
@@ -385,7 +468,9 @@ async function tabTo(page: Page, target: Locator) {
   throw new Error("Tab never reached the target");
 }
 
-test("each try is reachable by keyboard and opens its Summary; focus stays on the try, and closing returns it there", async ({ page }) => {
+test("each try is reachable by keyboard and opens its Summary; focus stays on the try, and closing returns it there", async ({
+  page,
+}) => {
   const id = await seed.add(fixLoopRun(ago(2 * HOUR)));
   await openRun(page, id);
   const lanes: Array<[string, string, number]> = [
@@ -423,7 +508,9 @@ test("each try is reachable by keyboard and opens its Summary; focus stays on th
   await expect(last).toBeFocused();
 });
 
-test("a try the engine stopped and a try not started yet say so on the timeline and in their Summary", async ({ page }) => {
+test("a try the engine stopped and a try not started yet say so on the timeline and in their Summary", async ({
+  page,
+}) => {
   const start = ago(1 * HOUR);
   const id = await seed.add({
     number: 205,
@@ -435,7 +522,12 @@ test("a try the engine stopped and a try not started yet say so on the timeline 
         at: after(start, 5 * MIN),
         attempt: 1,
         tries: [
-          { status: "interrupted", startedAt: after(start, 5 * MIN), finishedAt: after(start, 9 * MIN), error: "orchestrator restarted" },
+          {
+            status: "interrupted",
+            startedAt: after(start, 5 * MIN),
+            finishedAt: after(start, 9 * MIN),
+            error: "orchestrator restarted",
+          },
           { status: "pending", startedAt: after(start, 10 * MIN) },
         ],
       },
@@ -463,7 +555,13 @@ test("a verifier try that succeeded without a stored verdict is not a rejection"
     number: 206,
     title: "Verdict lost",
     startedAt: start,
-    history: [{ state: "verify", at: after(start, 5 * MIN), tries: [{ status: "succeeded", startedAt: after(start, 5 * MIN), finishedAt: after(start, 8 * MIN) }] }],
+    history: [
+      {
+        state: "verify",
+        at: after(start, 5 * MIN),
+        tries: [{ status: "succeeded", startedAt: after(start, 5 * MIN), finishedAt: after(start, 8 * MIN) }],
+      },
+    ],
   });
   await openRun(page, id);
   await expand(page, "Verify").click();
@@ -473,7 +571,9 @@ test("a verifier try that succeeded without a stored verdict is not a rejection"
   await expect(panel(page)).toContainText("Succeeded");
 });
 
-test("an agent that ran on two models keeps one sub-lane that names both, and each try's Summary its own", async ({ page }) => {
+test("an agent that ran on two models keeps one sub-lane that names both, and each try's Summary its own", async ({
+  page,
+}) => {
   const start = ago(2 * HOUR);
   const id = await seed.add({
     number: 207,
@@ -484,18 +584,41 @@ test("an agent that ran on two models keeps one sub-lane that names both, and ea
         state: "implement",
         at: after(start, 5 * MIN),
         attempt: 1,
-        tries: [{ status: "succeeded", startedAt: after(start, 5 * MIN), finishedAt: after(start, 15 * MIN), model: "e2e-model-small", outcome: { ok: true, reason: "first" } }],
+        tries: [
+          {
+            status: "succeeded",
+            startedAt: after(start, 5 * MIN),
+            finishedAt: after(start, 15 * MIN),
+            model: "e2e-model-small",
+            outcome: { ok: true, reason: "first" },
+          },
+        ],
       },
       {
         state: "verify",
         at: after(start, 16 * MIN),
-        tries: [{ status: "succeeded", startedAt: after(start, 16 * MIN), finishedAt: after(start, 20 * MIN), outcome: { verdict: "fail", summary: "no" } }],
+        tries: [
+          {
+            status: "succeeded",
+            startedAt: after(start, 16 * MIN),
+            finishedAt: after(start, 20 * MIN),
+            outcome: { verdict: "fail", summary: "no" },
+          },
+        ],
       },
       {
         state: "implement",
         at: after(start, 21 * MIN),
         attempt: 2,
-        tries: [{ status: "succeeded", startedAt: after(start, 21 * MIN), finishedAt: after(start, 30 * MIN), model: "e2e-model-large", outcome: { ok: true, reason: "second" } }],
+        tries: [
+          {
+            status: "succeeded",
+            startedAt: after(start, 21 * MIN),
+            finishedAt: after(start, 30 * MIN),
+            model: "e2e-model-large",
+            outcome: { ok: true, reason: "second" },
+          },
+        ],
       },
     ],
   });

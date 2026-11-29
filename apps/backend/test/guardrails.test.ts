@@ -4,7 +4,14 @@
  */
 import { describe, expect, test } from "vitest";
 
-import { fixAttemptsRemain, fnmatch, headBindingViolations, protectedPathViolations, reworkRemains, tamperViolations } from "../src/guardrails.js";
+import {
+  fixAttemptsRemain,
+  fnmatch,
+  headBindingViolations,
+  protectedPathViolations,
+  reworkRemains,
+  tamperViolations,
+} from "../src/guardrails.js";
 
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
 const OTHER = "fedcba9876543210fedcba9876543210fedcba98";
@@ -98,7 +105,9 @@ describe("tamper checks", () => {
   });
 
   test("a factory finding is a violation even when the verifier said clean", () => {
-    expect(tamperViolations(["test file deleted: test/a.test.ts"], "clean")).toEqual(["factory: test file deleted: test/a.test.ts"]);
+    expect(tamperViolations(["test file deleted: test/a.test.ts"], "clean")).toEqual([
+      "factory: test file deleted: test/a.test.ts",
+    ]);
   });
 
   test("a suspicious verifier verdict is a violation", () => {
@@ -136,10 +145,12 @@ describe("protected paths", () => {
   });
 
   test("reports each violating file once, in code point order", () => {
-    expect(protectedPathViolations([".github/workflows/b.yml", ".github/workflows/a.yml", ".github/workflows/a.yml"], PATTERNS)).toEqual([
-      ".github/workflows/a.yml",
-      ".github/workflows/b.yml",
-    ]);
+    expect(
+      protectedPathViolations(
+        [".github/workflows/b.yml", ".github/workflows/a.yml", ".github/workflows/a.yml"],
+        PATTERNS,
+      ),
+    ).toEqual([".github/workflows/a.yml", ".github/workflows/b.yml"]);
   });
 
   test("no configured protected path protects nothing", () => {

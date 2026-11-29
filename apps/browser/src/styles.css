@@ -159,7 +159,9 @@
     color: var(--popover-foreground);
     font-size: 0.75rem;
     line-height: calc(1 / 0.75);
-    box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+    box-shadow:
+      0 4px 6px -1px rgb(0 0 0 / 0.1),
+      0 2px 4px -2px rgb(0 0 0 / 0.1);
   }
 }
 
@@ -176,7 +178,11 @@
 
 /* A wait on a human in the run timeline: hatched, so it reads apart from agent work at a glance. */
 @utility bg-wait {
-  background-image: repeating-linear-gradient(135deg, color-mix(in oklab, currentColor 18%, transparent) 0 4px, transparent 4px 9px);
+  background-image: repeating-linear-gradient(
+    135deg,
+    color-mix(in oklab, currentColor 18%, transparent) 0 4px,
+    transparent 4px 9px
+  );
 }
 
 /*

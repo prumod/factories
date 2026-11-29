@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { Callout, ChecksTable, Evidence, FixAttempt, Frontmatter, IssueRef, Plan, ProtectedPaths, Questions, RunRef, StepProtocol, TestCommand, TestOutput, Verdict } from "../src/components.js";
+import {
+  Callout,
+  ChecksTable,
+  Evidence,
+  FixAttempt,
+  Frontmatter,
+  IssueRef,
+  Plan,
+  ProtectedPaths,
+  Questions,
+  RunRef,
+  StepProtocol,
+  TestCommand,
+  TestOutput,
+  Verdict,
+} from "../src/components.js";
 import { render } from "../src/template.js";
 
 describe("Callout", () => {
@@ -94,7 +109,10 @@ describe("FixAttempt", () => {
   });
 
   it("prints a failed check without a detail as its name alone", () => {
-    const feedback = { source: "verifier", verdict: { commit_sha: "abc", checks: [{ name: "lint", result: "fail", detail: null }] } };
+    const feedback = {
+      source: "verifier",
+      verdict: { commit_sha: "abc", checks: [{ name: "lint", result: "fail", detail: null }] },
+    };
     const out = render(() => <FixAttempt attempt={1} of={2} feedback={feedback} />);
     expect(out).toContain("\n\n- lint\n\n");
   });
@@ -108,7 +126,12 @@ describe("FixAttempt", () => {
   });
 
   it("states the reason a route sent the change back, from the field the engine writes", () => {
-    const feedback = { source: "route", from: "approve-plan", route: "implement", reason: "the operator approves the plan" };
+    const feedback = {
+      source: "route",
+      from: "approve-plan",
+      route: "implement",
+      reason: "the operator approves the plan",
+    };
     const out = render(() => <FixAttempt attempt={1} of={2} feedback={feedback} />);
     expect(out).toBe(
       "## Fix attempt 1 of 2\n\nThe previous attempt failed: the operator approves the plan\n\nFull feedback: /workspace/.factory/feedback.json",
@@ -118,12 +141,19 @@ describe("FixAttempt", () => {
   it("says CI failed when the pull request's CI failed", () => {
     const feedback = { source: "ci", checks: [{ name: "build", conclusion: "failure" }] };
     const out = render(() => <FixAttempt attempt={1} of={2} feedback={feedback} />);
-    expect(out).toBe("## Fix attempt 1 of 2\n\nCI failed on the pull request.\n\nFull feedback: /workspace/.factory/feedback.json");
+    expect(out).toBe(
+      "## Fix attempt 1 of 2\n\nCI failed on the pull request.\n\nFull feedback: /workspace/.factory/feedback.json",
+    );
   });
 });
 
 describe("Plan", () => {
-  const plan = { summary: "Add CSV export.", steps: ["Add toCsv", "Add the button"], files: ["src/csv.ts", "src/Page.tsx"], risk: "low" };
+  const plan = {
+    summary: "Add CSV export.",
+    steps: ["Add toCsv", "Add the button"],
+    files: ["src/csv.ts", "src/Page.tsx"],
+    risk: "low",
+  };
 
   it("prints the summary, numbered steps, files and risk", () => {
     expect(render(() => <Plan plan={plan} />)).toBe(
@@ -132,7 +162,9 @@ describe("Plan", () => {
   });
 
   it("leaves out the files line when no file is named", () => {
-    expect(render(() => <Plan plan={{ ...plan, files: [] }} />)).toBe("Add CSV export.\n\n1. Add toCsv\n2. Add the button\n\nRisk: low");
+    expect(render(() => <Plan plan={{ ...plan, files: [] }} />)).toBe(
+      "Add CSV export.\n\n1. Add toCsv\n2. Add the button\n\nRisk: low",
+    );
   });
 
   it("renders nothing before there is a plan", () => {
@@ -202,8 +234,12 @@ describe("Evidence", () => {
   const base = "https://github.com/acme/api/blob/factory/issue-7-evidence";
 
   it("lists files as links and shows images inline", () => {
-    const out = render(() => <Evidence repo="acme/api" branch="factory/issue-7-evidence" names={["log.txt", "s.PNG", "b.jpg"]} />);
-    expect(out).toBe(`- [log.txt](${base}/log.txt)\n\n![s.PNG](${base}/s.PNG?raw=true)\n\n![b.jpg](${base}/b.jpg?raw=true)`);
+    const out = render(() => (
+      <Evidence repo="acme/api" branch="factory/issue-7-evidence" names={["log.txt", "s.PNG", "b.jpg"]} />
+    ));
+    expect(out).toBe(
+      `- [log.txt](${base}/log.txt)\n\n![s.PNG](${base}/s.PNG?raw=true)\n\n![b.jpg](${base}/b.jpg?raw=true)`,
+    );
   });
 
   it("renders nothing without files or without a branch", () => {

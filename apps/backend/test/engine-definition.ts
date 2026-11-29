@@ -91,18 +91,43 @@ export function engineDefinition(): string {
     AWAIT_PLAN_APPROVAL: 10_080,
   };
   factory.gate_timeouts_minutes = { "approve-plan": 10_080 };
-  factory.code_review = { enabled: true, mode: "shadow", provider: "agy-ocr", model: "gemini-4-neon-medium", max_files_per_batch: 4, max_lines_per_batch: 400, batch_concurrency: 3, batch_timeout_seconds: 180 };
+  factory.code_review = {
+    enabled: true,
+    mode: "shadow",
+    provider: "agy-ocr",
+    model: "gemini-4-neon-medium",
+    max_files_per_batch: 4,
+    max_lines_per_batch: 400,
+    batch_concurrency: 3,
+    batch_timeout_seconds: 180,
+  };
   writeFileSync(join(dir, "factory.yaml"), stringify(factory));
   write(dir, "stages/plan.md", "# Plan\nPlan the change before it is written.\n");
-  write(dir, "skills/plan/SKILL.md", "---\nname: plan\ndescription: How to run the plan stage.\n---\n# plan\nFollow the stage instructions.\n\n## Inputs\n\n- `/workspace/.factory/ticket.json`: the ticket. A comment with `from_factory` false and `author` `operator` is the operator's: when you already wrote a plan for this run, it is their feedback on that plan, and your new plan must address it. Say in `summary` what you changed because of it.\n");
-  write(dir, "skills/grade/SKILL.md", "---\nname: grade\ndescription: Grade each unaided stake attachment of a run.\n---\n# grade\nGrade each unaided attachment Again, Hard, Good or Easy from the change.\n");
-  write(dir, "workers/planner/worker.md", "---\ndescription: Plans the scoped change before it is implemented.\nworkerRole: SPEC\n---\n# Planner\nWrite the plan: steps, files, tests and risk.\n");
+  write(
+    dir,
+    "skills/plan/SKILL.md",
+    "---\nname: plan\ndescription: How to run the plan stage.\n---\n# plan\nFollow the stage instructions.\n\n## Inputs\n\n- `/workspace/.factory/ticket.json`: the ticket. A comment with `from_factory` false and `author` `operator` is the operator's: when you already wrote a plan for this run, it is their feedback on that plan, and your new plan must address it. Say in `summary` what you changed because of it.\n",
+  );
+  write(
+    dir,
+    "skills/grade/SKILL.md",
+    "---\nname: grade\ndescription: Grade each unaided stake attachment of a run.\n---\n# grade\nGrade each unaided attachment Again, Hard, Good or Easy from the change.\n",
+  );
+  write(
+    dir,
+    "workers/planner/worker.md",
+    "---\ndescription: Plans the scoped change before it is implemented.\nworkerRole: SPEC\n---\n# Planner\nWrite the plan: steps, files, tests and risk.\n",
+  );
   write(
     dir,
     "workers/grader/worker.md",
     "---\ndescription: Grades a run's unaided stake attachments against the change.\nworkerRole: GRADER\nmodel: claude-opus-5-5\n---\n# Grader\nJudge, rule by rule, whether the change kept each rule and how much effort that took.\n",
   );
-  write(dir, "workers/implementer/skills/local-check/SKILL.md", "---\nname: local-check\ndescription: A skill only the implementer carries.\n---\n# local-check\nRun the repository's own checks before you finish.\n");
+  write(
+    dir,
+    "workers/implementer/skills/local-check/SKILL.md",
+    "---\nname: local-check\ndescription: A skill only the implementer carries.\n---\n# local-check\nRun the repository's own checks before you finish.\n",
+  );
   return dir;
 }
 

@@ -36,7 +36,9 @@ const historySaves = (r: Request) => r.method() === "POST" && r.url().includes("
 test("while Approve's request runs, Reject cannot be pressed, and the call gets one result", async ({ page }) => {
   await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
   let release!: () => void;
-  const held = new Promise<void>((r) => { release = r; });
+  const held = new Promise<void>((r) => {
+    release = r;
+  });
   await page.route("**/api/dashboard/runs/*/approve", async (route) => {
     await held;
     await route.continue();
@@ -85,7 +87,9 @@ test("opening the chat again saves nothing: a reply is saved only when its state
   await ask(page, "Approve the plan");
   // The approval's reply is saved once it is written: wait for that save before reloading, so the
   // check below counts only saves that a reload causes.
-  const approvedReplySaved = page.waitForResponse((r) => historySaves(r.request()) && (r.request().postData() ?? "").includes("Approved the plan of #7."));
+  const approvedReplySaved = page.waitForResponse(
+    (r) => historySaves(r.request()) && (r.request().postData() ?? "").includes("Approved the plan of #7."),
+  );
   await card(page, "Approve the plan").getByRole("button", { name: "Approve" }).click();
   await expect(page.getByText("Approved the plan of #7.")).toBeVisible();
   await approvedReplySaved;
@@ -102,14 +106,18 @@ test("opening the chat again saves nothing: a reply is saved only when its state
 test("a reply the chat could not save says so under it", async ({ page }) => {
   await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
   await openChat(page);
-  await page.route("**/api/dashboard/chat/history/*", (route) => (route.request().method() === "POST" ? route.fulfill({ status: 500, body: "{}" }) : route.continue()));
+  await page.route("**/api/dashboard/chat/history/*", (route) =>
+    route.request().method() === "POST" ? route.fulfill({ status: 500, body: "{}" }) : route.continue(),
+  );
 
   await ask(page, "Approve the plan");
   await expect(card(page, "Approve the plan")).toBeVisible();
   await expect(page.getByRole("alert").filter({ hasText: "could not save this reply" })).toBeVisible();
 });
 
-test("a card opened for one plan cannot approve a newer plan of the run: the factory refuses, and the run still waits", async ({ page }) => {
+test("a card opened for one plan cannot approve a newer plan of the run: the factory refuses, and the run still waits", async ({
+  page,
+}) => {
   const id = await seed.add({ number: 9, title: "Add a retry", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
   await openChat(page);
   await ask(page, "Approve the plan");
@@ -121,20 +129,30 @@ test("a card opened for one plan cannot approve a newer plan of the run: the fac
   await seed.move(id, "AWAIT_PLAN_APPROVAL", "high risk plan");
   await approval.getByRole("button", { name: "Approve" }).click();
 
-  await expect(page.getByRole("region", { name: "The factory refused to approve the plan" })).toContainText("plan changed");
+  await expect(page.getByRole("region", { name: "The factory refused to approve the plan" })).toContainText(
+    "plan changed",
+  );
   const run = (await (await page.request.get(`/api/dashboard/runs/${id}`)).json()) as { state: string };
   expect(run.state).toBe("AWAIT_PLAN_APPROVAL");
 });
 
 test("after a chat card's action, the card's run is fetched again", async ({ page }) => {
-  const id = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  const id = await seed.add({
+    number: 7,
+    title: "Add a health check",
+    state: "AWAIT_PLAN_APPROVAL",
+    startedAt: ago(30),
+  });
   await openChat(page);
   await ask(page, "Approve the plan");
   const approval = card(page, "Approve the plan");
   await expect(approval.getByRole("button", { name: "Approve" })).toBeEnabled();
 
   const runReads: Array<string> = [];
-  page.on("request", (r) => r.method() === "GET" && r.url().endsWith(`/api/dashboard/runs/${id}`) && runReads.push(r.url()));
+  page.on(
+    "request",
+    (r) => r.method() === "GET" && r.url().endsWith(`/api/dashboard/runs/${id}`) && runReads.push(r.url()),
+  );
   await approval.getByRole("button", { name: "Approve" }).click();
   await expect(page.getByRole("region", { name: "Plan approved" })).toBeVisible();
 

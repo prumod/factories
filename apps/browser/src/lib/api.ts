@@ -1,5 +1,42 @@
 /** The dashboard API client. Every call sends the session cookie; a 401 means "no session". */
-import type { AccessRequest, AccessRequestList, WorkerDetail, WorkerList, AnswerRunRequest, ApiError, ApproveRunRequest, AutomationList, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DeclineRunRequest, DefinitionFileContent, DefinitionList, FactoryList, FactorySettings, RegisterRepositoryRequest, RepositoryList, ReplyRunRequest, RequestChangesRunRequest, RerunRunRequest, RestartRunRequest, RetryRunRequest, RewindRunRequest, RouteRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeList, StopRunRequest, TryTranscript } from "@factory/api";
+import type {
+  AccessRequest,
+  AccessRequestList,
+  WorkerDetail,
+  WorkerList,
+  AnswerRunRequest,
+  ApiError,
+  ApproveRunRequest,
+  AutomationList,
+  CancelRunRequest,
+  ConnectStarted,
+  ContinueRunRequest,
+  CurrentUser,
+  DeclineRunRequest,
+  DefinitionFileContent,
+  DefinitionList,
+  FactoryList,
+  FactorySettings,
+  RegisterRepositoryRequest,
+  RepositoryList,
+  ReplyRunRequest,
+  RequestChangesRunRequest,
+  RerunRunRequest,
+  RestartRunRequest,
+  RetryRunRequest,
+  RewindRunRequest,
+  RouteRunRequest,
+  RunActionResult,
+  RunDetail,
+  RunList,
+  RunThreadDetail,
+  RunThreadList,
+  RunThreadLookup,
+  RunThreadSummary,
+  StakeList,
+  StopRunRequest,
+  TryTranscript,
+} from "@factory/api";
 import type { RunAction } from "@factory/api/chat";
 
 export const DASHBOARD_API = "/api/dashboard";
@@ -20,7 +57,10 @@ export class TooLarge extends Error {
 }
 
 async function get<T>(path: string): Promise<T> {
-  const r = await fetch(`${DASHBOARD_API}${path}`, { credentials: "same-origin", headers: { Accept: "application/json" } });
+  const r = await fetch(`${DASHBOARD_API}${path}`, {
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  });
   if (r.status === 401) throw new SignedOut();
   if (r.status === 404) throw new NotFound(path);
   if (r.status === 413) throw new TooLarge(((await r.json()) as ApiError).error);
@@ -34,14 +74,20 @@ async function get<T>(path: string): Promise<T> {
 /** The factory refused a request: `message` is its own words, fit to show the owner. */
 export class Refused extends Error {
   override name = "Refused";
-  constructor(readonly status: number, message: string) {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
     super(message);
   }
 }
 
 /** Like `get`, but any other refusal throws `Refused` with the factory's message. */
 async function getOrRefuse<T>(path: string): Promise<T> {
-  const r = await fetch(`${DASHBOARD_API}${path}`, { credentials: "same-origin", headers: { Accept: "application/json" } });
+  const r = await fetch(`${DASHBOARD_API}${path}`, {
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  });
   if (r.status === 401) throw new SignedOut();
   if (!r.ok) throw new Refused(r.status, ((await r.json().catch(() => ({ error: r.statusText }))) as ApiError).error);
   return (await r.json()) as T;
@@ -61,7 +107,11 @@ export async function registerRepository(repo: string): Promise<void> {
 
 /** Start connecting a GitHub account: the URL of the App's install page on GitHub. Throws `Refused` with the factory's reason or `SignedOut`. */
 export async function startConnect(): Promise<string> {
-  const r = await fetch(`${DASHBOARD_API}/connections`, { method: "POST", credentials: "same-origin", headers: { Accept: "application/json" } });
+  const r = await fetch(`${DASHBOARD_API}/connections`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  });
   if (r.status === 401) throw new SignedOut();
   if (!r.ok) throw new Refused(r.status, ((await r.json().catch(() => ({ error: r.statusText }))) as ApiError).error);
   return ((await r.json()) as ConnectStarted).url;
@@ -69,7 +119,11 @@ export async function startConnect(): Promise<string> {
 
 /** Sync GitHub accounts where the App is already installed: the local URL that starts the GitHub check. Throws `Refused` or `SignedOut`. */
 export async function syncConnections(): Promise<string> {
-  const r = await fetch(`${DASHBOARD_API}/connections/sync`, { method: "POST", credentials: "same-origin", headers: { Accept: "application/json" } });
+  const r = await fetch(`${DASHBOARD_API}/connections/sync`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  });
   if (r.status === 401) throw new SignedOut();
   if (!r.ok) throw new Refused(r.status, ((await r.json().catch(() => ({ error: r.statusText }))) as ApiError).error);
   return ((await r.json()) as ConnectStarted).url;
@@ -102,16 +156,21 @@ export const api = {
   automations: (factory: string) => get<AutomationList>(`${of(factory)}/automations`),
   stakes: (factory: string) => get<StakeList>(`${of(factory)}/stakes`),
   definition: (factory: string) => get<DefinitionList>(`${of(factory)}/definition`),
-  definitionFile: (factory: string, path: string) => get<DefinitionFileContent>(`${of(factory)}/definition/file?path=${encodeURIComponent(path)}`),
+  definitionFile: (factory: string, path: string) =>
+    get<DefinitionFileContent>(`${of(factory)}/definition/file?path=${encodeURIComponent(path)}`),
   settings: (factory: string) => get<FactorySettings>(`${of(factory)}/settings`),
   threads: (factory: string) => get<RunThreadList>(`${of(factory)}/threads`),
   thread: (factory: string, id: string) => get<RunThreadDetail>(`${of(factory)}/threads/${encodeURIComponent(id)}`),
-  runThread: (factory: string, runId: string) => get<RunThreadLookup>(`${of(factory)}/runs/${encodeURIComponent(runId)}/thread`),
-  transcript: (runId: string, tryId: string) => get<TryTranscript>(`/runs/${encodeURIComponent(runId)}/tries/${encodeURIComponent(tryId)}/transcript`),
+  runThread: (factory: string, runId: string) =>
+    get<RunThreadLookup>(`${of(factory)}/runs/${encodeURIComponent(runId)}/thread`),
+  transcript: (runId: string, tryId: string) =>
+    get<TryTranscript>(`/runs/${encodeURIComponent(runId)}/tries/${encodeURIComponent(tryId)}/transcript`),
 };
 
 /** The action's outcome, or the factory's refusal: 404 no such run, 409 wrong state, 400 a body it cannot take. */
-export type RunActionResponse = { ok: true; result: RunActionResult } | { ok: false; status: 400 | 404 | 409; error: string };
+export type RunActionResponse =
+  | { ok: true; result: RunActionResult }
+  | { ok: false; status: 400 | 404 | 409; error: string };
 
 /** The actions a Run Thread's controls send: the chat's approval set, and a blueprint gate's route button and reply. */
 export type RunThreadAction = RunAction | "route" | "reply";
@@ -125,7 +184,15 @@ export type RunThreadAction = RunAction | "route" | "reply";
 export async function runAction(
   id: string,
   action: RunThreadAction,
-  body: Partial<AnswerRunRequest & ApproveRunRequest & DeclineRunRequest & RequestChangesRunRequest & RetryRunRequest & RouteRunRequest & ReplyRunRequest> = {},
+  body: Partial<
+    AnswerRunRequest &
+      ApproveRunRequest &
+      DeclineRunRequest &
+      RequestChangesRunRequest &
+      RetryRunRequest &
+      RouteRunRequest &
+      ReplyRunRequest
+  > = {},
   thread?: { factory: string; threadId: string },
 ): Promise<RunActionResponse> {
   const scope = thread ? `${of(thread.factory)}/threads/${encodeURIComponent(thread.threadId)}` : "";
@@ -136,7 +203,8 @@ export async function runAction(
     body: JSON.stringify(body),
   });
   if (r.status === 401) throw new SignedOut();
-  if (r.status === 400 || r.status === 404 || r.status === 409) return { ok: false, status: r.status, error: ((await r.json()) as ApiError).error };
+  if (r.status === 400 || r.status === 404 || r.status === 409)
+    return { ok: false, status: r.status, error: ((await r.json()) as ApiError).error };
   if (!r.ok) throw new Error(`the factory answered ${r.status}`);
   return { ok: true, result: (await r.json()) as RunActionResult };
 }
@@ -153,7 +221,8 @@ async function runLifecycleAction(
     body: JSON.stringify(body),
   });
   if (r.status === 401) throw new SignedOut();
-  if (r.status === 400 || r.status === 404 || r.status === 409) return { ok: false, status: r.status, error: ((await r.json()) as ApiError).error };
+  if (r.status === 400 || r.status === 404 || r.status === 409)
+    return { ok: false, status: r.status, error: ((await r.json()) as ApiError).error };
   if (!r.ok) throw new Error(`the factory answered ${r.status}`);
   return { ok: true, result: (await r.json()) as RunActionResult };
 }
@@ -164,7 +233,11 @@ export const cancelRun = (id: string, body: CancelRunRequest = {}) => runLifecyc
 export const restartRun = (id: string, body: RestartRunRequest = {}) => runLifecycleAction(id, "restart", body);
 
 /** Rewind or Rerun the run to `step`, a step state the run reached. */
-async function runStepAction(id: string, action: "rewind" | "rerun", body: RewindRunRequest | RerunRunRequest): Promise<RunActionResponse> {
+async function runStepAction(
+  id: string,
+  action: "rewind" | "rerun",
+  body: RewindRunRequest | RerunRunRequest,
+): Promise<RunActionResponse> {
   const r = await fetch(`${DASHBOARD_API}/runs/${encodeURIComponent(id)}/${action}`, {
     method: "POST",
     credentials: "same-origin",
@@ -172,7 +245,8 @@ async function runStepAction(id: string, action: "rewind" | "rerun", body: Rewin
     body: JSON.stringify(body),
   });
   if (r.status === 401) throw new SignedOut();
-  if (r.status === 400 || r.status === 404 || r.status === 409) return { ok: false, status: r.status, error: ((await r.json()) as ApiError).error };
+  if (r.status === 400 || r.status === 404 || r.status === 409)
+    return { ok: false, status: r.status, error: ((await r.json()) as ApiError).error };
   if (!r.ok) throw new Error(`the factory answered ${r.status}`);
   return { ok: true, result: (await r.json()) as RunActionResult };
 }
@@ -182,7 +256,11 @@ export const rerunRun = (id: string, body: RerunRunRequest) => runStepAction(id,
 
 /** The run's thread, created when it has none. Calling it again answers with the same thread. */
 export async function getOrCreateRunThread(factory: string, runId: string): Promise<RunThreadSummary> {
-  const r = await fetch(`${DASHBOARD_API}${of(factory)}/runs/${encodeURIComponent(runId)}/thread`, { method: "POST", credentials: "same-origin", headers: { Accept: "application/json" } });
+  const r = await fetch(`${DASHBOARD_API}${of(factory)}/runs/${encodeURIComponent(runId)}/thread`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  });
   if (r.status === 401) throw new SignedOut();
   if (!r.ok) throw new Error(`the factory answered ${r.status}`);
   return (await r.json()) as RunThreadSummary;

@@ -66,7 +66,12 @@ function errorText(error: unknown): string {
  * its error kept (redacted); the event stays pending and the next call tries it again. One failing event does not
  * hold back the others. Returns how many events were delivered. A store failure throws.
  */
-export async function dispatchPending(store: EventStore, bus: EventBus, factory: string, redact: (text: string) => string): Promise<number> {
+export async function dispatchPending(
+  store: EventStore,
+  bus: EventBus,
+  factory: string,
+  redact: (text: string) => string,
+): Promise<number> {
   let delivered = 0;
   for (const event of await store.pendingEvents(factory, BATCH)) {
     try {
@@ -81,7 +86,11 @@ export async function dispatchPending(store: EventStore, bus: EventBus, factory:
   return delivered;
 }
 
-export function notificationEvent(event: string, key: string, payload: { message: string; issue_ref: string; ticket_url: string; at: string }): NewEvent {
+export function notificationEvent(
+  event: string,
+  key: string,
+  payload: { message: string; issue_ref: string; ticket_url: string; at: string },
+): NewEvent {
   return { kind: "notification", subject: `${event}:${key}`, payload: { event, ...payload } };
 }
 
@@ -98,18 +107,28 @@ export interface EffectRow {
  * The event an old `effects` row becomes, or null for a row of another kind or a malformed one. The subject is the one
  * the live writers use: a push's sha, a Revert's `revert:<token>`, a PR's number, a notification's `<event>:<key>`.
  */
-export function effectAsEvent(effect: Pick<EffectRow, "key" | "run_id" | "kind" | "value">): (NewEvent & { id: string }) | null {
-  const value = effect.value !== null && typeof effect.value === "object" && !Array.isArray(effect.value) ? (effect.value as Record<string, unknown>) : null;
+export function effectAsEvent(
+  effect: Pick<EffectRow, "key" | "run_id" | "kind" | "value">,
+): (NewEvent & { id: string }) | null {
+  const value =
+    effect.value !== null && typeof effect.value === "object" && !Array.isArray(effect.value)
+      ? (effect.value as Record<string, unknown>)
+      : null;
   if (!value) return null;
   const built = ((): NewEvent | null => {
     if (effect.kind === "push") {
       const revert = `${effect.run_id}:revert:`;
-      if (effect.key.startsWith(revert)) return { kind: "pushed", subject: `revert:${effect.key.slice(revert.length)}`, payload: value };
+      if (effect.key.startsWith(revert))
+        return { kind: "pushed", subject: `revert:${effect.key.slice(revert.length)}`, payload: value };
       return typeof value.sha === "string" ? { kind: "pushed", subject: value.sha, payload: value } : null;
     }
-    if (effect.kind === "pull_request") return typeof value.number === "number" ? { kind: "pr_opened", subject: String(value.number), payload: value } : null;
+    if (effect.kind === "pull_request")
+      return typeof value.number === "number"
+        ? { kind: "pr_opened", subject: String(value.number), payload: value }
+        : null;
     const notify = `${effect.run_id}:notify:`;
-    if (effect.kind === "notification" && effect.key.startsWith(notify)) return { kind: "notification", subject: effect.key.slice(notify.length), payload: value };
+    if (effect.kind === "notification" && effect.key.startsWith(notify))
+      return { kind: "notification", subject: effect.key.slice(notify.length), payload: value };
     return null;
   })();
   return built && { ...built, id: eventId(effect.run_id, built.kind, built.subject) };

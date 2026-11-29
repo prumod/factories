@@ -5,7 +5,10 @@ import type { LucideIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
-export const RUN_STATE_CLASSES: Record<RunStateClass, { label: string; icon: LucideIcon; tone: string; spin?: boolean }> = {
+export const RUN_STATE_CLASSES: Record<
+  RunStateClass,
+  { label: string; icon: LucideIcon; tone: string; spin?: boolean }
+> = {
   running: { label: "Running", icon: LoaderCircle, tone: "text-sky-400 bg-sky-400/10", spin: true },
   waiting: { label: "Waiting on a human", icon: Hourglass, tone: "text-amber-400 bg-amber-400/10" },
   stopped: { label: "Stopped", icon: PauseCircle, tone: "text-orange-300 bg-orange-400/15" },
@@ -18,7 +21,11 @@ export const RUN_STATE_CLASSES: Record<RunStateClass, { label: string; icon: Luc
 export function RunStateBadge({ stateClass, state }: { stateClass: RunStateClass; state: string }) {
   const { label, icon: Icon, tone, spin } = RUN_STATE_CLASSES[stateClass];
   return (
-    <span data-state-class={stateClass} title={state} className={cn("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium", tone)}>
+    <span
+      data-state-class={stateClass}
+      title={state}
+      className={cn("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium", tone)}
+    >
       <Icon aria-hidden className={cn("size-3.5", spin && "animate-spin")} />
       {label}
     </span>

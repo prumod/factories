@@ -1,12 +1,25 @@
 # Git hooks. `bun install` installs them (the root prepare script runs `lefthook install`).
-# Skip once with `LEFTHOOK=0 git push`.
-# The hook stays near 30 seconds: the unit, database and E2E tests (about 9 minutes) run in CI.
-# Output: the summary, and the output of a failing command. A passing command prints nothing, so a push stays short.
+# Skip once with `LEFTHOOK=0 git commit` or `LEFTHOOK=0 git push`.
+# The hooks stay near 30 seconds: the unit, database and E2E tests (about 9 minutes) run in CI.
+# Output: the summary, and the output of a failing command. A passing command prints nothing, so a commit or push stays short.
+# The secret scan runs before each commit and each push, so a secret is caught before it reaches a remote.
 output:
   - summary
   - failure
+pre-commit:
+  parallel: true
+  commands:
+    secrets:
+      run: scripts/secret-scan.sh staged
+    format:
+      run: bun run format:check
+    workflows:
+      glob: ".github/workflows/*.{yml,yaml}"
+      run: scripts/lint-workflows.sh
 pre-push:
   commands:
+    secrets:
+      run: scripts/secret-scan.sh unpushed
     lint:
       run: bun run lint
     typecheck:

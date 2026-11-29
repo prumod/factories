@@ -85,7 +85,8 @@ export function headBindingViolations(verdictSha: unknown, headSha: string): Arr
  */
 export function tamperViolations(factoryFindings: ReadonlyArray<string>, tamperCheck: unknown): Array<string> {
   const out = factoryFindings.map((f) => `factory: ${f}`);
-  if (tamperCheck !== "clean") out.push(`verifier tamper check is ${JSON.stringify(tamperCheck) ?? "missing"}, not clean`);
+  if (tamperCheck !== "clean")
+    out.push(`verifier tamper check is ${JSON.stringify(tamperCheck) ?? "missing"}, not clean`);
   return out;
 }
 

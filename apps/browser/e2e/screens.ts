@@ -21,14 +21,36 @@ const UPLOAD_OLD = "export function upload(file: File) {\n  return store.put(fil
 /** An implementer that runs the tests (they fail), edits a file, hands a search to a subagent and reports. */
 function transcript() {
   return new Transcript()
-    .say("## Approach\n\nI will **guard** the upload handler against empty files, see [the plan](https://example.com/plan) and `store.put`.")
+    .say(
+      "## Approach\n\nI will **guard** the upload handler against empty files, see [the plan](https://example.com/plan) and `store.put`.",
+    )
     .call("toolu_bash_1", "Bash", { command: "npm test -- upload", description: "Run the upload tests" })
-    .result("toolu_bash_1", "FAIL test/upload.test.ts\n  1 failing: rejects an empty upload", { isError: true, output: { stdout: "FAIL test/upload.test.ts\n  1 failing: rejects an empty upload", stderr: "", interrupted: false } })
-    .call("toolu_edit_1", "Edit", { file_path: "/workspace/repo/src/upload.ts", old_string: "  return store.put(file);", new_string: "  if (file.size === 0) throw new EmptyUpload();\n  return store.put(file);" })
-    .result("toolu_edit_1", "The file /workspace/repo/src/upload.ts has been updated.", {
-      output: { filePath: "/workspace/repo/src/upload.ts", oldString: "  return store.put(file);", newString: "  if (file.size === 0) throw new EmptyUpload();\n  return store.put(file);", originalFile: UPLOAD_OLD },
+    .result("toolu_bash_1", "FAIL test/upload.test.ts\n  1 failing: rejects an empty upload", {
+      isError: true,
+      output: {
+        stdout: "FAIL test/upload.test.ts\n  1 failing: rejects an empty upload",
+        stderr: "",
+        interrupted: false,
+      },
     })
-    .call("toolu_task_1", "Task", { description: "Find upload callers", subagent_type: "Explore", prompt: "List every caller of upload()." })
+    .call("toolu_edit_1", "Edit", {
+      file_path: "/workspace/repo/src/upload.ts",
+      old_string: "  return store.put(file);",
+      new_string: "  if (file.size === 0) throw new EmptyUpload();\n  return store.put(file);",
+    })
+    .result("toolu_edit_1", "The file /workspace/repo/src/upload.ts has been updated.", {
+      output: {
+        filePath: "/workspace/repo/src/upload.ts",
+        oldString: "  return store.put(file);",
+        newString: "  if (file.size === 0) throw new EmptyUpload();\n  return store.put(file);",
+        originalFile: UPLOAD_OLD,
+      },
+    })
+    .call("toolu_task_1", "Task", {
+      description: "Find upload callers",
+      subagent_type: "Explore",
+      prompt: "List every caller of upload().",
+    })
     .call("toolu_sub_1", "Grep", { pattern: String.raw`upload\(` }, "toolu_task_1")
     .result("toolu_sub_1", "src/routes.ts:12: upload(file)", { parent: "toolu_task_1" })
     .result("toolu_task_1", "One caller: src/routes.ts.")
@@ -64,23 +86,111 @@ export async function seedFixture(seed: Seed): Promise<Fixture> {
         at: after(10 * MIN),
         reason: "plan approved",
         attempt: 1,
-        tries: [{ status: "failed", startedAt: after(10 * MIN), finishedAt: after(13 * MIN), error: "tests still fail", transcript: transcript().toString(), stderr: "warning: npm WARN config global" }],
+        tries: [
+          {
+            status: "failed",
+            startedAt: after(10 * MIN),
+            finishedAt: after(13 * MIN),
+            error: "tests still fail",
+            transcript: transcript().toString(),
+            stderr: "warning: npm WARN config global",
+          },
+        ],
       },
-      { state: "verify", at: after(15 * MIN), reason: "candidate commit 0123456789ab", tries: [{ status: "succeeded", startedAt: after(15 * MIN), finishedAt: after(18 * MIN), outcome: { verdict: "pass" } }] },
+      {
+        state: "verify",
+        at: after(15 * MIN),
+        reason: "candidate commit 0123456789ab",
+        tries: [
+          {
+            status: "succeeded",
+            startedAt: after(15 * MIN),
+            finishedAt: after(18 * MIN),
+            outcome: { verdict: "pass" },
+          },
+        ],
+      },
       { state: "OPEN_PR", at: after(20 * MIN), reason: "verified" },
     ],
     attachments: [
-      { stake: "learning-rule", kind: "enforced", rule: "Validate request inputs at the handler boundary.", check: "Every exported handler validates its input.", attachedAt: after(10 * MIN) },
-      { stake: "review-rule", kind: "unaided", rule: "Use parameterized queries for every database call.", check: { run: "npm run check:queries" }, attachedAt: after(10 * MIN), grade: "good", violationCount: 0, citedLines: [], reason: "All queries used placeholders." },
-      { stake: "relearning-rule", kind: "unaided", rule: "Log or rethrow errors in every async catch block.", check: "Avoid silent catch blocks in async handlers.", attachedAt: after(10 * MIN), grade: "again", violationCount: 1, citedLines: [{ path: "src/upload.ts", line: 18 }], reason: "Empty catch block swallowed error." },
+      {
+        stake: "learning-rule",
+        kind: "enforced",
+        rule: "Validate request inputs at the handler boundary.",
+        check: "Every exported handler validates its input.",
+        attachedAt: after(10 * MIN),
+      },
+      {
+        stake: "review-rule",
+        kind: "unaided",
+        rule: "Use parameterized queries for every database call.",
+        check: { run: "npm run check:queries" },
+        attachedAt: after(10 * MIN),
+        grade: "good",
+        violationCount: 0,
+        citedLines: [],
+        reason: "All queries used placeholders.",
+      },
+      {
+        stake: "relearning-rule",
+        kind: "unaided",
+        rule: "Log or rethrow errors in every async catch block.",
+        check: "Avoid silent catch blocks in async handlers.",
+        attachedAt: after(10 * MIN),
+        grade: "again",
+        violationCount: 1,
+        citedLines: [{ path: "src/upload.ts", line: 18 }],
+        reason: "Empty catch block swallowed error.",
+      },
     ],
   });
-  await seed.stakeSchedule({ stake: "review-rule", phase: "review", gapDays: 14, easePercent: 250, lapses: 0, dueAt: new Date("2026-03-18T09:00:00Z") });
-  await seed.stakeSchedule({ stake: "relearning-rule", phase: "relearning", gapDays: 2, easePercent: 230, lapses: 1, dueAt: new Date("2026-03-04T09:20:00Z") });
-  await seed.stakeSchedule({ stake: "suspended-rule", phase: "review", gapDays: 7, easePercent: 250, lapses: 0, dueAt: new Date("2026-03-11T09:00:00Z") });
-  await seed.stakeSchedule({ stake: "stuck-rule", phase: "relearning", gapDays: 1, easePercent: 130, lapses: 8, dueAt: new Date("2026-03-04T09:20:00Z") });
-  await seed.stakeSchedule({ stake: "throwout-rule", phase: "review", gapDays: 60, easePercent: 265, lapses: 0, dueAt: new Date("2026-05-03T09:00:00Z") });
-  await seed.add({ number: 302, title: "Retry flaky uploads", startedAt: after(1 * MIN), state: "implement", enteredAt: after(2 * MIN) });
+  await seed.stakeSchedule({
+    stake: "review-rule",
+    phase: "review",
+    gapDays: 14,
+    easePercent: 250,
+    lapses: 0,
+    dueAt: new Date("2026-03-18T09:00:00Z"),
+  });
+  await seed.stakeSchedule({
+    stake: "relearning-rule",
+    phase: "relearning",
+    gapDays: 2,
+    easePercent: 230,
+    lapses: 1,
+    dueAt: new Date("2026-03-04T09:20:00Z"),
+  });
+  await seed.stakeSchedule({
+    stake: "suspended-rule",
+    phase: "review",
+    gapDays: 7,
+    easePercent: 250,
+    lapses: 0,
+    dueAt: new Date("2026-03-11T09:00:00Z"),
+  });
+  await seed.stakeSchedule({
+    stake: "stuck-rule",
+    phase: "relearning",
+    gapDays: 1,
+    easePercent: 130,
+    lapses: 8,
+    dueAt: new Date("2026-03-04T09:20:00Z"),
+  });
+  await seed.stakeSchedule({
+    stake: "throwout-rule",
+    phase: "review",
+    gapDays: 60,
+    easePercent: 265,
+    lapses: 0,
+    dueAt: new Date("2026-05-03T09:00:00Z"),
+  });
+  await seed.add({
+    number: 302,
+    title: "Retry flaky uploads",
+    startedAt: after(1 * MIN),
+    state: "implement",
+    enteredAt: after(2 * MIN),
+  });
   await seed.add({
     number: 303,
     title: "Drop the legacy exporter",
@@ -116,7 +226,8 @@ export interface Screen {
   open: (page: Page) => Promise<void>;
 }
 
-const heading = (page: Page, name: string, level = 1) => expect(page.getByRole("heading", { name, exact: true, level })).toBeVisible();
+const heading = (page: Page, name: string, level = 1) =>
+  expect(page.getByRole("heading", { name, exact: true, level })).toBeVisible();
 
 const tab = (page: Page, name: string) => page.getByRole("tab", { name }).click();
 
@@ -174,7 +285,11 @@ export function signedInScreens({ runId }: Fixture): Array<Screen> {
       name: "run-tooltip",
       open: async (page) => {
         await page.goto(`/runs/${runId}`);
-        await page.getByRole("list", { name: "Phases" }).getByRole("button", { name: /^Implement, / }).first().hover();
+        await page
+          .getByRole("list", { name: "Phases" })
+          .getByRole("button", { name: /^Implement, / })
+          .first()
+          .hover();
         await expect(page.getByRole("tooltip")).toBeVisible();
       },
     },

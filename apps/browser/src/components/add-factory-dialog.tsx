@@ -3,7 +3,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@ui-sdk/react/dialog";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+} from "@ui-sdk/react/dialog";
 import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
 
 import { api, registerRepository, SignedOut, startConnect, syncConnections } from "@/lib/api";
@@ -14,9 +22,18 @@ const message = (e: unknown) => (e instanceof Error ? e.message : "something wen
 /** What the dashboard says about the connect flow that just returned (`?connect=` in its URL). */
 const CONNECT_NOTICE: Record<string, { ok: boolean; text: string }> = {
   done: { ok: true, text: "GitHub is connected." },
-  none: { ok: false, text: "GitHub lists no installation of the App for your account yet. Use the Connect button below to install it." },
-  expired: { ok: false, text: "That connect link expired or is unknown, so nothing was connected. Choose Connect GitHub to start again." },
-  refused: { ok: false, text: "The GitHub account that signed in cannot connect this factory, so nothing was connected." },
+  none: {
+    ok: false,
+    text: "GitHub lists no installation of the App for your account yet. Use the Connect button below to install it.",
+  },
+  expired: {
+    ok: false,
+    text: "That connect link expired or is unknown, so nothing was connected. Choose Connect GitHub to start again.",
+  },
+  refused: {
+    ok: false,
+    text: "The GitHub account that signed in cannot connect this factory, so nothing was connected.",
+  },
   error: { ok: false, text: "GitHub could not confirm the installation, so nothing was connected. Try again." },
 };
 
@@ -74,12 +91,26 @@ function RepositoryPicker({ onRegistered }: { onRegistered: () => void }) {
         </p>
       )}
       {list.isPending && <p className="text-sm text-muted-foreground">Reading the repositories from GitHub…</p>}
-      {list.data && list.data.connections === 0 && <p className="text-sm text-muted-foreground">No GitHub account is connected yet.</p>}
-      {list.data && list.data.connections > 0 && list.data.repositories.length === 0 && <p className="text-sm text-muted-foreground">GitHub lets the factory see no repository yet.</p>}
+      {list.data && list.data.connections === 0 && (
+        <p className="text-sm text-muted-foreground">No GitHub account is connected yet.</p>
+      )}
+      {list.data && list.data.connections > 0 && list.data.repositories.length === 0 && (
+        <p className="text-sm text-muted-foreground">GitHub lets the factory see no repository yet.</p>
+      )}
       {list.data && list.data.repositories.length > 0 && (
-        <Listbox aria-label="Repositories" value={null} onValueChange={(repo) => repo && register.mutate(repo)} disabled={register.isPending}>
+        <Listbox
+          aria-label="Repositories"
+          value={null}
+          onValueChange={(repo) => repo && register.mutate(repo)}
+          disabled={register.isPending}
+        >
           {list.data.repositories.map(({ repo, registered }) => (
-            <ListboxItem key={repo} value={repo} disabled={registered} className={cn("justify-between", registered && "text-muted-foreground")}>
+            <ListboxItem
+              key={repo}
+              value={repo}
+              disabled={registered}
+              className={cn("justify-between", registered && "text-muted-foreground")}
+            >
               {repo}
               {registered && <span className="text-xs">registered</span>}
             </ListboxItem>
@@ -88,8 +119,17 @@ function RepositoryPicker({ onRegistered }: { onRegistered: () => void }) {
       )}
       {list.data && (
         <div className="flex flex-wrap items-center gap-2">
-          <RedirectButton label={list.data.connections > 0 ? "Connect another GitHub account" : "Connect GitHub"} start={startConnect} onError={setConnectFailure} />
-          <RedirectButton label="Sync from GitHub" start={syncConnections} variant="ghost" onError={setConnectFailure} />
+          <RedirectButton
+            label={list.data.connections > 0 ? "Connect another GitHub account" : "Connect GitHub"}
+            start={startConnect}
+            onError={setConnectFailure}
+          />
+          <RedirectButton
+            label="Sync from GitHub"
+            start={syncConnections}
+            variant="ghost"
+            onError={setConnectFailure}
+          />
         </div>
       )}
     </div>
@@ -130,7 +170,10 @@ export function AddFactoryDialog() {
           <DialogDescription>Choose a repository to register. Nothing is written to it.</DialogDescription>
         </div>
         {open && notice && (
-          <p role={notice.ok ? "status" : "alert"} className={cn("text-sm", notice.ok ? "text-muted-foreground" : "text-destructive")}>
+          <p
+            role={notice.ok ? "status" : "alert"}
+            className={cn("text-sm", notice.ok ? "text-muted-foreground" : "text-destructive")}
+          >
             {notice.text}
           </p>
         )}

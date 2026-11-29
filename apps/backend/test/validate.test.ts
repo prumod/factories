@@ -74,7 +74,11 @@ const INVALID: Array<Case> = [
   {
     name: "automation filter lacks the target repository",
     mutate: (d) => {
-      edit(join(d, "factory.yaml"), "repositories:\n  - owner: prumod\n    name: factory-test\n", "repositories:\n  - owner: prumod\n    name: factory-test\n  - owner: other\n    name: repo\n");
+      edit(
+        join(d, "factory.yaml"),
+        "repositories:\n  - owner: prumod\n    name: factory-test\n",
+        "repositories:\n  - owner: prumod\n    name: factory-test\n  - owner: other\n    name: repo\n",
+      );
       edit(join(d, AUTOMATION), "repos: [prumod/factory-test]", "repos: [other/repo]");
     },
     stderr: "filter repos must include the target",
@@ -87,7 +91,13 @@ const INVALID: Array<Case> = [
     name: "test_automation_without_repos_fails",
     mutate: (d) => {
       const f = join(d, AUTOMATION);
-      write(f, read(f).split(/(?<=\n)/).filter((l) => !l.includes("repos:")).join(""));
+      write(
+        f,
+        read(f)
+          .split(/(?<=\n)/)
+          .filter((l) => !l.includes("repos:"))
+          .join(""),
+      );
     },
     stderr: "repos",
   },
@@ -103,9 +113,21 @@ const EXTRA_INVALID: Array<Case> = [
   { name: "empty factory.yaml", mutate: (d) => write(join(d, "factory.yaml"), ""), stderr: "empty document" },
   { name: "missing factory.yaml", mutate: (d) => rmSync(join(d, "factory.yaml")), stderr: "factory.yaml: missing" },
   { name: "factory.yaml is a list", mutate: (d) => write(join(d, "factory.yaml"), "- a\n- b\n") },
-  { name: "no runners", mutate: (d) => rmSync(join(d, "runners"), { recursive: true }), stderr: "no runners/<name>.yaml found" },
-  { name: "no workers", mutate: (d) => rmSync(join(d, "workers"), { recursive: true }), stderr: "no workers/<name>/worker.md found" },
-  { name: "no foreman", mutate: (d) => rmSync(join(d, "workers/foreman"), { recursive: true }), stderr: "unknown worker 'foreman'" },
+  {
+    name: "no runners",
+    mutate: (d) => rmSync(join(d, "runners"), { recursive: true }),
+    stderr: "no runners/<name>.yaml found",
+  },
+  {
+    name: "no workers",
+    mutate: (d) => rmSync(join(d, "workers"), { recursive: true }),
+    stderr: "no workers/<name>/worker.md found",
+  },
+  {
+    name: "no foreman",
+    mutate: (d) => rmSync(join(d, "workers/foreman"), { recursive: true }),
+    stderr: "unknown worker 'foreman'",
+  },
   {
     name: "a stage file names an unknown worker",
     mutate: (d) => write(join(d, "stages/triage.md"), "---\nworker: ghost\n---\n# Triage\nScope the issue.\n"),
@@ -113,7 +135,8 @@ const EXTRA_INVALID: Array<Case> = [
   },
   {
     name: "worker runner has no runner file",
-    mutate: (d) => edit(join(d, "workers/foreman/worker.md"), "workerRole: FOREMAN", "workerRole: FOREMAN\nrunner: nowhere"),
+    mutate: (d) =>
+      edit(join(d, "workers/foreman/worker.md"), "workerRole: FOREMAN", "workerRole: FOREMAN\nrunner: nowhere"),
     stderr: "runner 'nowhere' has no runners/nowhere.yaml",
   },
   {
@@ -123,7 +146,11 @@ const EXTRA_INVALID: Array<Case> = [
   },
   {
     name: "worker body is empty after front matter",
-    mutate: (d) => write(join(d, "workers/foreman/worker.md"), "---\nworkerRole: FOREMAN\ndescription: A foreman that triages every incoming issue.\n---\n   \n"),
+    mutate: (d) =>
+      write(
+        join(d, "workers/foreman/worker.md"),
+        "---\nworkerRole: FOREMAN\ndescription: A foreman that triages every incoming issue.\n---\n   \n",
+      ),
     stderr: "body is empty",
   },
   {
@@ -136,7 +163,11 @@ const EXTRA_INVALID: Array<Case> = [
     mutate: (d) => edit(join(d, AUTOMATION), "triggers:", "entryStage: nowhere\ntriggers:"),
     stderr: "entryStage 'nowhere' does not match any declared blueprint stage",
   },
-  { name: "no skills", mutate: (d) => rmSync(join(d, "skills"), { recursive: true }), stderr: "references unknown skill" },
+  {
+    name: "no skills",
+    mutate: (d) => rmSync(join(d, "skills"), { recursive: true }),
+    stderr: "references unknown skill",
+  },
   {
     name: "skill directory without SKILL.md",
     mutate: (d) => mkdirSync(join(d, "skills/extra")),
@@ -146,13 +177,28 @@ const EXTRA_INVALID: Array<Case> = [
     name: "worker-local skill with the wrong name",
     mutate: (d) => {
       mkdirSync(join(d, "workers/foreman/skills/local"), { recursive: true });
-      write(join(d, "workers/foreman/skills/local/SKILL.md"), "---\nname: other\ndescription: A local skill.\n---\nbody\n");
+      write(
+        join(d, "workers/foreman/skills/local/SKILL.md"),
+        "---\nname: other\ndescription: A local skill.\n---\nbody\n",
+      );
     },
     stderr: "does not match directory 'local'",
   },
-  { name: "missing egress policy", mutate: (d) => rmSync(join(d, "policies/egress.yaml")), stderr: "missing (the egress policy)" },
-  { name: "missing redaction policy", mutate: (d) => rmSync(join(d, "policies/redaction.yaml")), stderr: "missing (the redaction policy)" },
-  { name: "policy is not YAML", mutate: (d) => write(join(d, "policies/egress.yaml"), "allow: [unclosed\n"), stderr: "not valid YAML" },
+  {
+    name: "missing egress policy",
+    mutate: (d) => rmSync(join(d, "policies/egress.yaml")),
+    stderr: "missing (the egress policy)",
+  },
+  {
+    name: "missing redaction policy",
+    mutate: (d) => rmSync(join(d, "policies/redaction.yaml")),
+    stderr: "missing (the redaction policy)",
+  },
+  {
+    name: "policy is not YAML",
+    mutate: (d) => write(join(d, "policies/egress.yaml"), "allow: [unclosed\n"),
+    stderr: "not valid YAML",
+  },
   {
     name: "a legacy messages/ directory with a template that registers an unknown event",
     mutate: (d) => {
@@ -280,9 +326,10 @@ describe("validate: further invalid and edge cases", () => {
     rmSync(join(d, "stages/verify.md"));
     const bad = validate(d);
     expect(bad.stdout).toMatch(/\n30 files checked, 1 problems\n$/);
-    expect(bad.stderr).toContain("INVALID factory.yaml: blueprint stage 'verify' has no inline prompt and no stages/verify.md");
+    expect(bad.stderr).toContain(
+      "INVALID factory.yaml: blueprint stage 'verify' has no inline prompt and no stages/verify.md",
+    );
   });
-
 });
 
 describe("validate: empty front matter and duplicate keys", () => {
@@ -303,7 +350,8 @@ describe("validate: empty front matter and duplicate keys", () => {
 
 describe("stakes: validation", () => {
   const RUN_STAKE = "---\ncheck:\n  run: ./scripts/no-any.sh\nsuspended: false\n---\nNever use `any`.\n";
-  const CRITERION_STAKE = "---\ncheck: Every new function has a doc comment.\nsuspended: true\n---\nDocument every new function.\n";
+  const CRITERION_STAKE =
+    "---\ncheck: Every new function has a doc comment.\nsuspended: true\n---\nDocument every new function.\n";
 
   function withStakes(files: Record<string, string>): string {
     const d = copyDefinition();
