@@ -12,6 +12,7 @@
     "build": "bun run --cwd apps/backend build && bun run --cwd apps/browser build",
     "lint": "oxlint . && scripts/check-no-js-sources.sh",
     "lint:boundaries": "depcruise packages",
+    "lint:workflows": "scripts/lint-workflows.sh",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "typecheck": "bun run --cwd apps/backend build && bun run typecheck:built",
