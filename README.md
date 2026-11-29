@@ -105,8 +105,10 @@ The git hooks scan for secrets before each commit and push, check formatting bef
 | [Coding standards](CODING_STANDARDS.md) | Write code for this repository |
 | [Glossary](GLOSSARY.md) | Check a domain term |
 | [Packages](packages/README.md) | Add or import a shared package |
+| [Contributing](CONTRIBUTING.md) | Propose a change |
+| [Security policy](SECURITY.md) | Report a vulnerability |
 | [Agent guidance](AGENTS.md) | Work on this repository as a coding agent |
-| [Issues](https://github.com/prumod/factory/issues) | Find or file work |
+| [Issues](https://github.com/prumod/factories/issues) | Find or file work |
 
 ## License
 
