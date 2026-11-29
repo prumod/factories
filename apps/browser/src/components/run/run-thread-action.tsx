@@ -24,15 +24,29 @@ export function RunThreadAction({ run }: { run: RunDetail }) {
   if (!data) return null;
   if (data.thread) {
     return (
-      <Button data-variant="solid" render={<Link {...threadPage(run.factory, data.thread.id)} />} className="h-8 shrink-0 px-3.5">
+      <Button
+        data-variant="solid"
+        render={<Link {...threadPage(run.factory, data.thread.id)} />}
+        className="h-8 shrink-0 px-3.5"
+      >
         Open Thread
       </Button>
     );
   }
   return (
     <div className="flex shrink-0 items-center gap-3">
-      {create.isError && <span role="alert" className="text-sm text-destructive">The thread could not be created.</span>}
-      <Button data-variant="solid" disabled={create.isPending} aria-busy={create.isPending} onClick={() => create.mutate()} className="h-8 px-3.5">
+      {create.isError && (
+        <span role="alert" className="text-sm text-destructive">
+          The thread could not be created.
+        </span>
+      )}
+      <Button
+        data-variant="solid"
+        disabled={create.isPending}
+        aria-busy={create.isPending}
+        onClick={() => create.mutate()}
+        className="h-8 px-3.5"
+      >
         Create Thread
       </Button>
     </div>

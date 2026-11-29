@@ -42,12 +42,17 @@ export function viewsOfRun(views: RunViews, runId: string): RunViews {
 }
 
 /** Reads a thread's scope from the database on each turn: the client's word is not part of it. */
-export function runThreadScopes(cfgs: ReadonlyArray<Config>, views: RunViews, db: Pick<Db, "runThreadById">): RunThreadScopes {
+export function runThreadScopes(
+  cfgs: ReadonlyArray<Config>,
+  views: RunViews,
+  db: Pick<Db, "runThreadById">,
+): RunThreadScopes {
   return async (threadId) => {
     const thread = await db.runThreadById(threadId);
     if (!thread) return null;
     const cfg = cfgs.find((c) => c.name === thread.run.factory);
-    if (!cfg) throw new Error(`run thread ${threadId} belongs to the factory ${thread.run.factory}, which is not loaded`);
+    if (!cfg)
+      throw new Error(`run thread ${threadId} belongs to the factory ${thread.run.factory}, which is not loaded`);
     return { views: viewsOfRun(views, thread.run.id), prompt: cfg.emit("run-thread-prompt", thread.run, {}) };
   };
 }
@@ -62,7 +67,20 @@ function threadSummary(thread: RunThread, redact: (text: string) => string): Run
   };
 }
 
-export function runThreads(settings: Pick<RunViewSettings, "factories">, db: Pick<Db, "getRun" | "runThreads" | "runThread" | "runThreadOfRun" | "getOrCreateRunThread" | "states" | "stepsForRun" | "eventsForRun">): RunThreads {
+export function runThreads(
+  settings: Pick<RunViewSettings, "factories">,
+  db: Pick<
+    Db,
+    | "getRun"
+    | "runThreads"
+    | "runThread"
+    | "runThreadOfRun"
+    | "getOrCreateRunThread"
+    | "states"
+    | "stepsForRun"
+    | "eventsForRun"
+  >,
+): RunThreads {
   const disclosure = disclosureOf(settings);
   const view = (thread: RunThread) => threadSummary(thread, disclosure(thread.run.factory).redact);
   return {
@@ -70,11 +88,19 @@ export function runThreads(settings: Pick<RunViewSettings, "factories">, db: Pic
     async read(factory, threadId) {
       const thread = await db.runThread(factory, threadId);
       if (!thread) return null;
-      const [states, steps, events] = await Promise.all([db.states(thread.run.id), db.stepsForRun(thread.run.id), db.eventsForRun(thread.run.id)]);
+      const [states, steps, events] = await Promise.all([
+        db.states(thread.run.id),
+        db.stepsForRun(thread.run.id),
+        db.eventsForRun(thread.run.id),
+      ]);
       const { redact } = disclosure(factory);
       const definition = settings.factories.find((f) => f.name === factory)?.definition;
       const gateOf = (stage: string) => (definition ? gateView(definition, stage) : null);
-      return { ...view(thread), milestones: runMilestones(thread.run, states, events, redact), prompt: runPrompt(thread.run, states, steps, redact, gateOf) };
+      return {
+        ...view(thread),
+        milestones: runMilestones(thread.run, states, events, redact),
+        prompt: runPrompt(thread.run, states, steps, redact, gateOf),
+      };
     },
     async ofRun(factory, runId) {
       const run = await db.getRun(runId);

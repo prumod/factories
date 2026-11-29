@@ -7,7 +7,12 @@ function rootOfCallChain(expression: ESTree.Expression): ESTree.Expression {
   let current = expression;
   for (;;) {
     if (current.type === "AwaitExpression") current = current.argument;
-    else if (current.type === "CallExpression" && current.callee.type !== "Super" && current.callee.type !== "V8IntrinsicExpression") current = current.callee;
+    else if (
+      current.type === "CallExpression" &&
+      current.callee.type !== "Super" &&
+      current.callee.type !== "V8IntrinsicExpression"
+    )
+      current = current.callee;
     else if (current.type === "MemberExpression") current = current.object;
     else return current;
   }
@@ -24,7 +29,8 @@ export const noStatementsBetweenExpectsRule = defineRule({
   meta: {
     type: "suggestion",
     docs: {
-      description: "Disallow a statement between two `expect` statements of the same block; move it before the first assertion.",
+      description:
+        "Disallow a statement between two `expect` statements of the same block; move it before the first assertion.",
     },
     messages: {
       betweenExpects:

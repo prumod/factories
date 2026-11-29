@@ -39,7 +39,9 @@ describe("TRIAGE", () => {
       },
     ]);
     // The egress allowlist is the core policy plus the runner's own hosts, nothing else.
-    expect(spec.egress).toEqual([...new Set([...CFG.egressAllow, ...(CFG.runners.get(assignment.runner)!.egress ?? [])])]);
+    expect(spec.egress).toEqual([
+      ...new Set([...CFG.egressAllow, ...(CFG.runners.get(assignment.runner)!.egress ?? [])]),
+    ]);
     expect(w.sb.deleted).toEqual(["sb-1"]);
     expect(w.mem.steps.get(step.id)!.sandbox_id).toBe("sb-1");
 

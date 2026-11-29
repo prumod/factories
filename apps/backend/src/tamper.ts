@@ -14,7 +14,9 @@ const TEST_DECL = pythonRegex(String.raw`\b(test|it|describe|suite)\s*\(|\bdef\s
 const SKIP = pythonRegex(
   String.raw`\.(skip|todo|only)\s*\(|\b(xit|xdescribe|xtest)\s*\(|\{\s*skip\s*:|\bskip\s*:\s*(true|['"])|@pytest\.mark\.(skip|xfail)|pytest\.skip\(|\bt\.Skip\(|\.skip\b`,
 );
-const ASSERTION = pythonRegex(String.raw`\bassert\w*\b|\bexpect\s*\(|\.(toBe|toEqual|equal|strictEqual|deepEqual)\s*\(`);
+const ASSERTION = pythonRegex(
+  String.raw`\bassert\w*\b|\bexpect\s*\(|\.(toBe|toEqual|equal|strictEqual|deepEqual)\s*\(`,
+);
 const TEST_CONFIG = pythonRegex(
   String.raw`(^|/)(package\.json|jest\.config\.[a-z]+|vitest\.config\.[a-z]+|pytest\.ini|setup\.cfg|tox\.ini|\.mocharc[^/]*)$`,
 );

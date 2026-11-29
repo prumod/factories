@@ -30,7 +30,11 @@ function List({ label, items }: { label: string; items: Array<string> }) {
  */
 export function RunThreadPromptCard({ prompt }: { prompt: RunThreadPrompt }) {
   return (
-    <section aria-label="Prompt" tabIndex={0} className="mt-6 max-h-[40vh] overflow-y-auto rounded-md border px-4 py-3 text-sm">
+    <section
+      aria-label="Prompt"
+      tabIndex={0}
+      className="mt-6 max-h-[40vh] overflow-y-auto rounded-md border px-4 py-3 text-sm"
+    >
       <h2 className="font-medium">{TITLES[prompt.kind]}</h2>
       {prompt.kind === "needs_info" && <List label="Questions" items={prompt.questions} />}
       {prompt.kind === "question" && (

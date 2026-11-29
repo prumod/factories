@@ -4,9 +4,25 @@
  * Every row is a Lane (label column + time lane) and every stay a Bar, so later lanes (Workers, the
  * workspace) can sit under a phase's group row with the same frame and bars.
  */
-import type { WorkerLane, WorkerTry, RunDetail, RunEnd, RunStateClass, SubagentRun, TimelinePhase, ToolTick, WorkspaceEvent } from "@factory/api";
+import type {
+  WorkerLane,
+  WorkerTry,
+  RunDetail,
+  RunEnd,
+  RunStateClass,
+  SubagentRun,
+  TimelinePhase,
+  ToolTick,
+  WorkspaceEvent,
+} from "@factory/api";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
-import { ScrollArea, ScrollAreaContent, ScrollAreaScrollbar, ScrollAreaThumb, ScrollAreaViewport } from "@ui-sdk/react/scroll-area";
+import {
+  ScrollArea,
+  ScrollAreaContent,
+  ScrollAreaScrollbar,
+  ScrollAreaThumb,
+  ScrollAreaViewport,
+} from "@ui-sdk/react/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { scaleUtc } from "d3-scale";
 import { Button } from "@ui-sdk/react/button";
@@ -74,7 +90,14 @@ function useTimeline() {
 
 function GridLines() {
   const { axis } = useTimeline();
-  return axis.ticks.map((t) => <div key={t} aria-hidden className="absolute inset-y-0 border-l border-dashed border-border/60" style={{ left: `${axis.x(axis.start + t)}%` }} />);
+  return axis.ticks.map((t) => (
+    <div
+      key={t}
+      aria-hidden
+      className="absolute inset-y-0 border-l border-dashed border-border/60"
+      style={{ left: `${axis.x(axis.start + t)}%` }}
+    />
+  ));
 }
 
 /** One row of the timeline: its label on the left, its time lane (with the axis's grid) on the right. */
@@ -90,17 +113,35 @@ function Lane({ label, children }: { label: ReactNode; children: ReactNode }) {
   );
 }
 
-function LaneLabel({ title, code, group, gate, className }: { title: string; code: string; group?: string | null; gate?: boolean; className?: string }) {
+function LaneLabel({
+  title,
+  code,
+  group,
+  gate,
+  className,
+}: {
+  title: string;
+  code: string;
+  group?: string | null;
+  gate?: boolean;
+  className?: string;
+}) {
   return (
     <span className="block min-w-0">
       <span className={cn("flex items-center gap-1.5 text-sm font-medium", className)}>
         {group && (
-          <span data-slot="stage-group" className="shrink-0 rounded border border-border px-1 font-mono text-[10px] font-normal leading-4 text-muted-foreground">
+          <span
+            data-slot="stage-group"
+            className="shrink-0 rounded border border-border px-1 font-mono text-[10px] font-normal leading-4 text-muted-foreground"
+          >
             {group}
           </span>
         )}
         {gate && (
-          <span data-slot="stage-gate" className="shrink-0 rounded border border-amber-400/60 px-1 font-mono text-[10px] font-normal leading-4 text-amber-200">
+          <span
+            data-slot="stage-gate"
+            className="shrink-0 rounded border border-amber-400/60 px-1 font-mono text-[10px] font-normal leading-4 text-amber-200"
+          >
             gate
           </span>
         )}
@@ -120,12 +161,30 @@ function useSpan(from: string, to: string | null) {
 }
 
 // The calls of one bar as ticks, each where its line stands between the bar's first line and its last.
-function Ticks({ name, from, to, calls, first, last }: { name: string; from: string; to: string | null; calls: Array<ToolTick>; first: number; last: number }) {
+function Ticks({
+  name,
+  from,
+  to,
+  calls,
+  first,
+  last,
+}: {
+  name: string;
+  from: string;
+  to: string | null;
+  calls: Array<ToolTick>;
+  first: number;
+  last: number;
+}) {
   const { left, width } = useSpan(from, to);
   if (calls.length === 0) return null;
   const at = (line: number) => (line - first) / Math.max(last - first, 1);
   return (
-    <ol aria-label={`${name} tool calls`} className="pointer-events-none absolute inset-y-1" style={{ left: `${left}%`, width: `${width}%` }}>
+    <ol
+      aria-label={`${name} tool calls`}
+      className="pointer-events-none absolute inset-y-1"
+      style={{ left: `${left}%`, width: `${width}%` }}
+    >
       {calls.map((call) => (
         <li
           key={call.line}
@@ -171,7 +230,10 @@ function Bar({
   const content = useRef<HTMLSpanElement>(null);
   const [inside, setInside] = useState(true);
   useLayoutEffect(() => {
-    const fit = () => bar.current && content.current && setInside(content.current.offsetWidth + LABEL_ROOM_PX <= bar.current.offsetWidth);
+    const fit = () =>
+      bar.current &&
+      content.current &&
+      setInside(content.current.offsetWidth + LABEL_ROOM_PX <= bar.current.offsetWidth);
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(bar.current!);
@@ -197,7 +259,12 @@ function Bar({
         )}
         style={{ left: `${left}%`, width: `${width}%` }}
       >
-        <span className={cn("absolute inset-y-0 flex items-center whitespace-nowrap", inside ? "left-0 px-1" : "left-full pl-1.5 text-muted-foreground")}>
+        <span
+          className={cn(
+            "absolute inset-y-0 flex items-center whitespace-nowrap",
+            inside ? "left-0 px-1" : "left-full pl-1.5 text-muted-foreground",
+          )}
+        >
           <span ref={content} className="flex items-center gap-1">
             {wait && <Hourglass aria-hidden className="size-3 shrink-0" />}
             {failed && <CircleX aria-hidden className="size-3 shrink-0" />}
@@ -235,8 +302,15 @@ function subagentSpans(t: WorkerTry, now: number): Array<SubagentSpan> {
   const time = (line: number) => start + ((end - start) * line) / Math.max(calls.lines - 1, 1);
   return calls.subagents.map((run) => {
     const from = time(run.line);
-    const to = run.durationMs !== null ? Math.min(from + run.durationMs, end) : run.endLine !== null ? time(run.endLine) : end;
-    return { run, tryId: t.id, from: new Date(from).toISOString(), to: new Date(to).toISOString(), lastLine: run.endLine ?? calls.lines - 1 };
+    const to =
+      run.durationMs !== null ? Math.min(from + run.durationMs, end) : run.endLine !== null ? time(run.endLine) : end;
+    return {
+      run,
+      tryId: t.id,
+      from: new Date(from).toISOString(),
+      to: new Date(to).toISOString(),
+      lastLine: run.endLine ?? calls.lines - 1,
+    };
   });
 }
 
@@ -248,12 +322,24 @@ function SubagentLanes({ lane, onSelect }: { lane: WorkerLane; onSelect: (id: st
       const name = subagentName(run);
       return (
         <div key={run.id} role="group" aria-label={`${name}, subagent of ${lane.worker}`}>
-          <Lane label={<LaneLabel title={run.type} code={run.description || `subagent of ${lane.worker}`} className="pl-4 font-normal text-violet-200" />}>
+          <Lane
+            label={
+              <LaneLabel
+                title={run.type}
+                code={run.description || `subagent of ${lane.worker}`}
+                className="pl-4 font-normal text-violet-200"
+              />
+            }
+          >
             <Bar
               name={name}
               from={from}
               to={to}
-              look={{ bar: run.failed ? (TRY_RESULTS.failed.bar ?? "") : "border-violet-400/70 bg-violet-500/25 text-violet-100" }}
+              look={{
+                bar: run.failed
+                  ? (TRY_RESULTS.failed.bar ?? "")
+                  : "border-violet-400/70 bg-violet-500/25 text-violet-100",
+              }}
               failed={run.failed}
               wait={false}
               onClick={() => onSelect(tryId)}
@@ -270,36 +356,45 @@ function WorkerLaneRow({ lane, look, selected, onSelect }: { lane: WorkerLane; l
   const models = lane.models.length > 0 ? lane.models.join(", ") : "model unknown";
   return (
     <>
-    <div role="group" aria-label={`${lane.worker}, ${models}`}>
-      <Lane label={<LaneLabel title={lane.worker} code={models} className="font-normal" />}>
-        {lane.tries.map((t) => {
-          const result = TRY_RESULTS[t.result];
-          return (
-            <Fragment key={t.id}>
-            <Bar
-              name={`${lane.worker} try ${t.position}${result.word ? `, ${result.word}` : ""}`}
-              from={t.startedAt}
-              to={t.endedAt}
-              look={result.bar ? { bar: result.bar } : look}
-              failed={result.failed}
-              wait={false}
-              id={tryBarId(t.id)}
-              current={t.id === selected}
-              onClick={() => onSelect(t.id)}
-              tooltip={
-                <>
-                  <div className="mt-1 text-muted-foreground">{t.model ?? "model unknown"}</div>
-                  <div className={cn("mt-1", result.tone)}>{result.label}</div>
-                </>
-              }
-            />
-            {t.toolCalls && <Ticks name={`${lane.worker} try ${t.position}`} from={t.startedAt} to={t.endedAt} calls={t.toolCalls.calls} first={0} last={t.toolCalls.lines - 1} />}
-            </Fragment>
-          );
-        })}
-      </Lane>
-    </div>
-    <SubagentLanes lane={lane} onSelect={onSelect} />
+      <div role="group" aria-label={`${lane.worker}, ${models}`}>
+        <Lane label={<LaneLabel title={lane.worker} code={models} className="font-normal" />}>
+          {lane.tries.map((t) => {
+            const result = TRY_RESULTS[t.result];
+            return (
+              <Fragment key={t.id}>
+                <Bar
+                  name={`${lane.worker} try ${t.position}${result.word ? `, ${result.word}` : ""}`}
+                  from={t.startedAt}
+                  to={t.endedAt}
+                  look={result.bar ? { bar: result.bar } : look}
+                  failed={result.failed}
+                  wait={false}
+                  id={tryBarId(t.id)}
+                  current={t.id === selected}
+                  onClick={() => onSelect(t.id)}
+                  tooltip={
+                    <>
+                      <div className="mt-1 text-muted-foreground">{t.model ?? "model unknown"}</div>
+                      <div className={cn("mt-1", result.tone)}>{result.label}</div>
+                    </>
+                  }
+                />
+                {t.toolCalls && (
+                  <Ticks
+                    name={`${lane.worker} try ${t.position}`}
+                    from={t.startedAt}
+                    to={t.endedAt}
+                    calls={t.toolCalls.calls}
+                    first={0}
+                    last={t.toolCalls.lines - 1}
+                  />
+                )}
+              </Fragment>
+            );
+          })}
+        </Lane>
+      </div>
+      <SubagentLanes lane={lane} onSelect={onSelect} />
     </>
   );
 }
@@ -360,21 +455,28 @@ function StepButtons({ phase, step, hasBranch }: { phase: TimelinePhase; step: S
   );
 }
 
-function PhaseGroup({ phase, selected, onSelect, step, hasBranch }: { phase: TimelinePhase; step: StepControls; hasBranch: boolean } & TrySelection) {
+function PhaseGroup({
+  phase,
+  selected,
+  onSelect,
+  step,
+  hasBranch,
+}: { phase: TimelinePhase; step: StepControls; hasBranch: boolean } & TrySelection) {
   const look = phaseLook(phase);
   const [open, setOpen] = useState(() => phase.workers.some((lane) => lane.tries.some((t) => t.id === selected)));
   const title = <LaneLabel title={look.title} code={phase.state} group={look.group} gate={phase.gate} />;
-  const label = phase.workers.length > 0 ? (
-    <CollapsibleTrigger aria-label={`${look.label} workers`} className="-ml-1 flex items-start gap-1 rounded">
-      <Chevron className="mt-0.5 text-muted-foreground" />
-      {title}
-    </CollapsibleTrigger>
-  ) : (
-    <span className="flex gap-1">
-      <span aria-hidden className="size-4 shrink-0" />
-      {title}
-    </span>
-  );
+  const label =
+    phase.workers.length > 0 ? (
+      <CollapsibleTrigger aria-label={`${look.label} workers`} className="-ml-1 flex items-start gap-1 rounded">
+        <Chevron className="mt-0.5 text-muted-foreground" />
+        {title}
+      </CollapsibleTrigger>
+    ) : (
+      <span className="flex gap-1">
+        <span aria-hidden className="size-4 shrink-0" />
+        {title}
+      </span>
+    );
   return (
     <li aria-label={look.label}>
       <Collapsible open={open} onOpenChange={setOpen}>
@@ -413,14 +515,30 @@ function PhaseGroup({ phase, selected, onSelect, step, hasBranch }: { phase: Tim
   );
 }
 
-function Marker({ at, label, href, className, children, ...trigger }: { at: string; label: string; href?: string; className?: string; children: ReactNode } & HTMLAttributes<HTMLElement>) {
+function Marker({
+  at,
+  label,
+  href,
+  className,
+  children,
+  ...trigger
+}: {
+  at: string;
+  label: string;
+  href?: string;
+  className?: string;
+  children: ReactNode;
+} & HTMLAttributes<HTMLElement>) {
   const { axis } = useTimeline();
   // A tooltip trigger rendering a Marker hands its handlers and ref down through `trigger`.
   const props = {
     ...trigger,
     "aria-label": label,
     "data-at": at,
-    className: cn("absolute top-1/2 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-current/40 bg-card", className),
+    className: cn(
+      "absolute top-1/2 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-current/40 bg-card",
+      className,
+    ),
     style: { left: `${axis.x(Date.parse(at))}%` },
   };
   return href ? (
@@ -443,7 +561,10 @@ function EndRow({ end, stateClass }: { end: RunEnd; stateClass: RunStateClass })
     <div role="group" aria-label="End">
       <Lane label={<LaneLabel title={label} code={end.state} className={cn("w-fit rounded px-1", tone)} />}>
         {end.reason && (
-          <p className="absolute inset-y-0 flex max-w-[70%] items-center justify-end pr-4 text-right text-xs text-muted-foreground" style={{ right: `${100 - x}%` }}>
+          <p
+            className="absolute inset-y-0 flex max-w-[70%] items-center justify-end pr-4 text-right text-xs text-muted-foreground"
+            style={{ right: `${100 - x}%` }}
+          >
             <span className="line-clamp-2">{end.reason}</span>
           </p>
         )}
@@ -463,7 +584,13 @@ function WorkspaceMarker({ event }: { event: WorkspaceEvent }) {
     <Tooltip>
       <TooltipTrigger
         render={(props) => (
-          <Marker {...props} at={event.at} label={label} href={event.url} className={push ? "text-sky-300" : "text-emerald-300"}>
+          <Marker
+            {...props}
+            at={event.at}
+            label={label}
+            href={event.url}
+            className={push ? "text-sky-300" : "text-emerald-300"}
+          >
             <Icon aria-hidden className="size-3.5" />
           </Marker>
         )}
@@ -480,7 +607,9 @@ function WorkspaceRow({ events }: { events: Array<WorkspaceEvent> }) {
   return (
     <div role="group" aria-label="Workspace">
       <Lane label={<LaneLabel title="Workspace" code="pushes, PR" />}>
-        {events.length === 0 && <p className="absolute inset-y-0 flex items-center text-xs text-muted-foreground">No pushes yet</p>}
+        {events.length === 0 && (
+          <p className="absolute inset-y-0 flex items-center text-xs text-muted-foreground">No pushes yet</p>
+        )}
         {events.map((e) => (
           <WorkspaceMarker key={e.kind === "push" ? e.sha : `pr ${e.number}`} event={e} />
         ))}
@@ -497,7 +626,11 @@ function AxisRow() {
       <div className={LABEL_COLUMN} />
       <ol className="relative mr-24 h-full flex-1">
         {axis.ticks.map((t) => (
-          <li key={t} className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 font-mono text-[11px] text-muted-foreground" style={{ left: `${axis.x(axis.start + t)}%` }}>
+          <li
+            key={t}
+            className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 font-mono text-[11px] text-muted-foreground"
+            style={{ left: `${axis.x(axis.start + t)}%` }}
+          >
             {tickLabel(t)}
           </li>
         ))}
@@ -520,7 +653,10 @@ export function Timeline({ run, now, selected, onSelect }: { run: RunDetail; now
     <section aria-label="Timeline" className="px-6 py-5">
       <h2 className="mb-3 text-sm font-semibold">Timeline</h2>
       {step.feedback && (
-        <p role="alert" className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+        <p
+          role="alert"
+          className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+        >
           {step.feedback}
         </p>
       )}
@@ -531,7 +667,14 @@ export function Timeline({ run, now, selected, onSelect }: { run: RunDetail; now
               <AxisRow />
               <ol aria-label="Phases">
                 {run.phases.map((phase) => (
-                  <PhaseGroup key={phase.state} phase={phase} selected={selected} onSelect={onSelect} step={step} hasBranch={run.branch !== null} />
+                  <PhaseGroup
+                    key={phase.state}
+                    phase={phase}
+                    selected={selected}
+                    onSelect={onSelect}
+                    step={step}
+                    hasBranch={run.branch !== null}
+                  />
                 ))}
               </ol>
               <WorkspaceRow events={run.workspace} />

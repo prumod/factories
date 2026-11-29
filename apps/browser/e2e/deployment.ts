@@ -59,11 +59,15 @@ export class Deployment {
     for (let attempt = 1; ; attempt++) {
       const started = await this.startOnce(await freePort(), options);
       if (started === "ready") return;
-      if (attempt === PORT_ATTEMPTS) throw new Error(`the factory lost its port to another process ${PORT_ATTEMPTS} times`);
+      if (attempt === PORT_ATTEMPTS)
+        throw new Error(`the factory lost its port to another process ${PORT_ATTEMPTS} times`);
     }
   }
 
-  private async startOnce(port: number, { installationFile = true, accountLookup = "ok", factories = true }: StartOptions): Promise<"ready" | "port taken"> {
+  private async startOnce(
+    port: number,
+    { installationFile = true, accountLookup = "ok", factories = true }: StartOptions,
+  ): Promise<"ready" | "port taken"> {
     this.url = `http://127.0.0.1:${port}`;
     const { E2E_INSTALLATION_ID: _file, ...env } = SERVER_ENV;
     let output = "";
@@ -95,7 +99,10 @@ export class Deployment {
             }
             throw new Error(`the factory exited with ${server.exitCode}:\n${output}`);
           }
-          return fetch(`${this.url}/signed-out`).then((r) => r.status, () => 0);
+          return fetch(`${this.url}/signed-out`).then(
+            (r) => r.status,
+            () => 0,
+          );
         },
         { timeout: 30_000 },
       )
@@ -119,7 +126,9 @@ export class Deployment {
     const server = this.server;
     this.server = null;
     if (!server || server.exitCode !== null) return;
-    const exited = new Promise((resolve) => { server.once("exit", resolve); });
+    const exited = new Promise((resolve) => {
+      server.once("exit", resolve);
+    });
     server.kill("SIGTERM");
     const forced = setTimeout(() => server.kill("SIGKILL"), 3000);
     await exited;
@@ -149,4 +158,3 @@ export class Deployment {
     rmSync(this.dataDir, { recursive: true, force: true });
   }
 }
-

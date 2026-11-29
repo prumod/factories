@@ -17,12 +17,24 @@ import type { ChatHistoryAdapter, ChatTabs } from "@/lib/chat";
 type RunThreadProps = RunThreadView & { factory: string; runId: string };
 
 /** `runThread`: this conversation is the Run Thread of run `runId` of `factory`; without it, the global chat. */
-export function ChatConversation(props: { threadId: string; factories: ReadonlyArray<string>; runThread?: RunThreadProps }) {
+export function ChatConversation(props: {
+  threadId: string;
+  factories: ReadonlyArray<string>;
+  runThread?: RunThreadProps;
+}) {
   // One conversation per thread: moving to another thread (a link inside a reply) starts a new one, with no messages, draft or load count of the last.
   return <ThreadConversation key={props.threadId} {...props} />;
 }
 
-function ThreadConversation({ threadId, factories, runThread }: { threadId: string; factories: ReadonlyArray<string>; runThread?: RunThreadProps }) {
+function ThreadConversation({
+  threadId,
+  factories,
+  runThread,
+}: {
+  threadId: string;
+  factories: ReadonlyArray<string>;
+  runThread?: RunThreadProps;
+}) {
   const factory = runThread?.factory;
   const history = useMemo(() => chatHistory(threadId, factory), [threadId, factory]);
   useEffect(() => () => history.close(), [history]);
@@ -36,22 +48,58 @@ function ThreadConversation({ threadId, factories, runThread }: { threadId: stri
   }, []);
   const runId = runThread?.runId;
   const gated = runThread?.closed !== undefined;
-  const scope = useMemo(() => (factory && runId ? { factory, threadId, runId, gated } : null), [factory, threadId, runId, gated]);
+  const scope = useMemo(
+    () => (factory && runId ? { factory, threadId, runId, gated } : null),
+    [factory, threadId, runId, gated],
+  );
   return (
     <RunThreadContext.Provider value={scope}>
-      <Conversation key={loads} threadId={threadId} factory={factory} history={history} factories={factories} runThread={runThread} onSavedElsewhere={reload} draft={draft} onDraft={keepDraft} />
+      <Conversation
+        key={loads}
+        threadId={threadId}
+        factory={factory}
+        history={history}
+        factories={factories}
+        runThread={runThread}
+        onSavedElsewhere={reload}
+        draft={draft}
+        onDraft={keepDraft}
+      />
     </RunThreadContext.Provider>
   );
 }
 
 /** The conversation as loaded once from the backend, with the model's runtime. */
-function Conversation({ threadId, factory, history, factories, runThread, onSavedElsewhere, draft, onDraft }: { threadId: string; factory: string | undefined; history: ChatHistoryAdapter; factories: ReadonlyArray<string>; runThread: RunThreadView | undefined; onSavedElsewhere: () => void; draft: RefObject<string>; onDraft: (text: string) => void }) {
+function Conversation({
+  threadId,
+  factory,
+  history,
+  factories,
+  runThread,
+  onSavedElsewhere,
+  draft,
+  onDraft,
+}: {
+  threadId: string;
+  factory: string | undefined;
+  history: ChatHistoryAdapter;
+  factories: ReadonlyArray<string>;
+  runThread: RunThreadView | undefined;
+  onSavedElsewhere: () => void;
+  draft: RefObject<string>;
+  onDraft: (text: string) => void;
+}) {
   const agent = useMemo(() => chatAgent(threadId, factory), [threadId, factory]);
   const tabs = useMemo(() => chatTabs(history, agent, onSavedElsewhere), [history, agent, onSavedElsewhere]);
   useEffect(() => tabs.start(), [tabs]);
   // The agent streams each model turn as its own message and ends the run with a snapshot of them:
   // joined into one reply, a tool call shows once (not once streamed and once from the snapshot).
-  const runtime = useAgUiRuntime({ agent, joinStrategy: "concat-content", joinAdjacentAssistantMessages: true, adapters: { history } });
+  const runtime = useAgUiRuntime({
+    agent,
+    joinStrategy: "concat-content",
+    joinAdjacentAssistantMessages: true,
+    adapters: { history },
+  });
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <ChatHistoryContext.Provider value={history}>
@@ -91,7 +139,13 @@ function KeepDraft({ draft, onDraft }: { draft: RefObject<string>; onDraft: (tex
 }
 
 /** The thread, with the action tools offered to the model and their calls rendered as approval cards. */
-function ChatThread({ factories, runThread }: { factories: ReadonlyArray<string>; runThread: RunThreadView | undefined }) {
+function ChatThread({
+  factories,
+  runThread,
+}: {
+  factories: ReadonlyArray<string>;
+  runThread: RunThreadView | undefined;
+}) {
   const aui = useAui();
   return (
     <AuiProvider extends={aui} config={AuiConfig({ tools: Tools({ toolkit: runActions }) })}>

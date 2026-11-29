@@ -24,7 +24,12 @@ export declare const PERMANENT_TERMINAL_STATES: ReadonlyArray<string>;
 export declare const TERMINAL_STATES: ReadonlyArray<string>;
 export declare const ATTENTION_STATES: ReadonlyArray<string>;
 /** The states in which a run waits at a gate: the fixed waits, and a blueprint gate's `gate:<stage>` wait. */
-export type RunThreadGateState = "NEEDS_INFO" | "AWAIT_PLAN_APPROVAL" | "AWAIT_ANSWER" | "AWAIT_APPROVAL" | `gate:${string}`;
+export type RunThreadGateState =
+  | "NEEDS_INFO"
+  | "AWAIT_PLAN_APPROVAL"
+  | "AWAIT_ANSWER"
+  | "AWAIT_APPROVAL"
+  | `gate:${string}`;
 export declare const RUN_THREAD_GATES: ReadonlyArray<string>;
 export type RunLifecycleClass = "Queued" | "Active" | "Wait" | "Resumable" | "PermanentTerminal";
 export interface RunStateDescriptor {
@@ -61,11 +66,31 @@ export interface ActionToolParameters {
 }
 
 export declare const ACTION_TOOLS: {
-  readonly answer_run: { readonly action: "answer"; readonly pinsStateSeq: true; readonly parameters: ActionToolParameters };
-  readonly approve_run: { readonly action: "approve"; readonly pinsStateSeq: true; readonly parameters: ActionToolParameters };
-  readonly decline_run: { readonly action: "decline"; readonly pinsStateSeq: true; readonly parameters: ActionToolParameters };
-  readonly request_changes_run: { readonly action: "request-changes"; readonly pinsStateSeq: true; readonly parameters: ActionToolParameters };
-  readonly retry_run: { readonly action: "retry"; readonly pinsStateSeq: false; readonly parameters: ActionToolParameters };
+  readonly answer_run: {
+    readonly action: "answer";
+    readonly pinsStateSeq: true;
+    readonly parameters: ActionToolParameters;
+  };
+  readonly approve_run: {
+    readonly action: "approve";
+    readonly pinsStateSeq: true;
+    readonly parameters: ActionToolParameters;
+  };
+  readonly decline_run: {
+    readonly action: "decline";
+    readonly pinsStateSeq: true;
+    readonly parameters: ActionToolParameters;
+  };
+  readonly request_changes_run: {
+    readonly action: "request-changes";
+    readonly pinsStateSeq: true;
+    readonly parameters: ActionToolParameters;
+  };
+  readonly retry_run: {
+    readonly action: "retry";
+    readonly pinsStateSeq: false;
+    readonly parameters: ActionToolParameters;
+  };
 };
 
 /** What the model passes to an action tool. */
@@ -86,6 +111,11 @@ export interface ActionToolArgs {
  * `recorded: false` says posting it on the issue failed.
  */
 export type ActionToolResult =
-  | { status: "done"; run: { id: string; state: string; issue: number; page: string }; text?: string; recorded?: boolean }
+  | {
+      status: "done";
+      run: { id: string; state: string; issue: number; page: string };
+      text?: string;
+      recorded?: boolean;
+    }
   | { status: "refused"; error: string }
   | { status: "declined" };

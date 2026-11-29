@@ -17,7 +17,15 @@ import { assignmentFor, RECORD_ROLE } from "./blueprint.js";
 import type { StageAssignment } from "./blueprint.js";
 import { DATA_DIR } from "./config.js";
 import type { SandboxSpec, Worker } from "./config.js";
-import type { Clock, CommandResult, ProviderCredentials, RestoreSandbox, RunOptions, SandboxClient, StepCtx } from "./ctx.js";
+import type {
+  Clock,
+  CommandResult,
+  ProviderCredentials,
+  RestoreSandbox,
+  RunOptions,
+  SandboxClient,
+  StepCtx,
+} from "./ctx.js";
 import type { Run, Step } from "./db.js";
 import type { Workspace } from "./gitops.js";
 import { SANDBOX_HOME } from "./opensandbox.js";
@@ -48,7 +56,13 @@ export const HOST_CREDENTIALS: ProviderCredentials = {
   agyAuthFile: () => agy.resolveAuthFile(),
 };
 
-const REAL_CLOCK: Clock = { now: () => Date.now(), sleep: (ms) => new Promise((r) => { setTimeout(r, ms); }) };
+const REAL_CLOCK: Clock = {
+  now: () => Date.now(),
+  sleep: (ms) =>
+    new Promise((r) => {
+      setTimeout(r, ms);
+    }),
+};
 
 /** The step's clock: the context's, or real time. */
 export function clock(ctx: StepCtx): Clock {
@@ -105,7 +119,10 @@ export function buildTar(entries: Map<string, Uint8Array>, dirs: Map<string, str
 
 /** Python's json.dumps(v, indent=2): non-ASCII escaped as \uXXXX. */
 export function jsonIndent(v: unknown): string {
-  return JSON.stringify(v, null, 2).replaceAll(/[\u007f-￿]/g, (c) => String.raw`\u` + c.charCodeAt(0).toString(16).padStart(4, "0"));
+  return JSON.stringify(v, null, 2).replaceAll(
+    /[\u007f-￿]/g,
+    (c) => String.raw`\u` + c.charCodeAt(0).toString(16).padStart(4, "0"),
+  );
 }
 
 const ajv = new Ajv2020({ strict: false, validateFormats: false, allErrors: true });
@@ -121,7 +138,11 @@ function validator(path: string): ValidateFunction {
 }
 
 function errorPath(e: ErrorObject): string {
-  return e.instancePath.split("/").slice(1).map((p) => p.replaceAll("~1", "/").replaceAll("~0", "~")).join("/");
+  return e.instancePath
+    .split("/")
+    .slice(1)
+    .map((p) => p.replaceAll("~1", "/").replaceAll("~0", "~"))
+    .join("/");
 }
 
 export const APPROVAL_KINDS = ["content", "tool use", "stage move"] as const;
@@ -166,7 +187,11 @@ export interface SandboxEntryOptions {
  * Everything a step's sandbox starts with but the image: a fresh create adds the runner's image, a restore takes the
  * snapshot's. The create-time env is empty, so the agent's token travels only on the command and no snapshot holds it.
  */
-export function sandboxStart(cfg: StepCtx["cfg"], run: Pick<Run, "id">, step: Pick<Step, "id" | "state">): RestoreSandbox {
+export function sandboxStart(
+  cfg: StepCtx["cfg"],
+  run: Pick<Run, "id">,
+  step: Pick<Step, "id" | "state">,
+): RestoreSandbox {
   const spec = cfg.runner(assignmentFor(cfg, step.state).runner);
   const [uid, gid] = cfg.sandboxUser;
   return {
@@ -321,7 +346,9 @@ export class AgentSandbox {
     const start = sandboxStart(ctx.cfg, run, step);
     const sid =
       opts.adopt ??
-      (opts.restoreFrom !== undefined ? await ctx.sandboxes.restore(opts.restoreFrom, start) : await ctx.sandboxes.create({ ...start, image: spec.image }));
+      (opts.restoreFrom !== undefined
+        ? await ctx.sandboxes.restore(opts.restoreFrom, start)
+        : await ctx.sandboxes.create({ ...start, image: spec.image }));
     const live = new LiveSandbox(sid, ctx.sandboxes, opts.adopt !== undefined || opts.restoreFrom !== undefined);
     try {
       const updated = await ctx.db.updateStep(step.id, { sandbox_id: live.sid });
@@ -363,7 +390,13 @@ export class AgentSandbox {
    * step has finished, so the snapshot goes too and the run's wait record clears. A step that throws keeps the snapshot:
    * a retry restores from it.
    */
-  static async resume<T>(ctx: StepCtx, run: Run, step: Step, snapshotId: string, fn: (sb: AgentSandbox) => Promise<T>): Promise<T> {
+  static async resume<T>(
+    ctx: StepCtx,
+    run: Run,
+    step: Step,
+    snapshotId: string,
+    fn: (sb: AgentSandbox) => Promise<T>,
+  ): Promise<T> {
     const out = await AgentSandbox.use(ctx, run, step, fn, { restoreFrom: snapshotId });
     await ctx.sandboxes.deleteSnapshot(snapshotId);
     await ctx.db.updateRun(run.id, { wait_snapshot_id: null });
@@ -418,7 +451,9 @@ export class AgentSandbox {
       // runners/<name>.yaml setupCommands
       r = await this.sh(`cd /workspace/repo 2>/dev/null || cd /workspace; ${cmd}`, null, 900);
       if (r.exitCode !== 0) {
-        throw new StepFailure(`runner ${this.assignment.runner} setup command failed (${r.exitCode}): ${tail(r.stderr, 400)}`);
+        throw new StepFailure(
+          `runner ${this.assignment.runner} setup command failed (${r.exitCode}): ${tail(r.stderr, 400)}`,
+        );
       }
     }
   }
@@ -431,7 +466,8 @@ export class AgentSandbox {
     const paths = Object.keys(files).map((name) => `/workspace/.factory/${name}`);
     const r = await this.sh(`rm -rf ${[...paths, claude.RESULT_FILE].join(" ")}`);
     if (r.exitCode !== 0) throw new StepFailure(`could not clear the sandbox inputs: ${tail(r.stderr, 400)}`);
-    for (const [name, text] of Object.entries(files)) await this.upload(`/workspace/.factory/${name}`, Buffer.from(text));
+    for (const [name, text] of Object.entries(files))
+      await this.upload(`/workspace/.factory/${name}`, Buffer.from(text));
   }
 
   /** Put /workspace/repo back at `sha`, without what a command changed or added (ignored files such as dependencies stay). */
@@ -499,13 +535,21 @@ export class AgentSandbox {
         60,
       );
       if (staged.exitCode !== 0) {
-        await this.sh(`rm -f ${claude.shellQuote(agy.SANDBOX_AUTH_STAGE)} "$HOME/${agy.SANDBOX_AUTH_REL}"`, null, 30).catch(() => undefined);
+        await this.sh(
+          `rm -f ${claude.shellQuote(agy.SANDBOX_AUTH_STAGE)} "$HOME/${agy.SANDBOX_AUTH_REL}"`,
+          null,
+          30,
+        ).catch(() => undefined);
         throw new StepFailure(`${kind}: failed to stage agy auth: ${tail(staged.stderr, 300)}`);
       }
       try {
         r = await this.sh(agy.command(fullPrompt, model, this.assignment.effort, resume), agy.env(), timeout);
       } finally {
-        await this.sh(`rm -f ${claude.shellQuote(agy.SANDBOX_AUTH_STAGE)} "$HOME/${agy.SANDBOX_AUTH_REL}"`, null, 30).catch(() => undefined);
+        await this.sh(
+          `rm -f ${claude.shellQuote(agy.SANDBOX_AUTH_STAGE)} "$HOME/${agy.SANDBOX_AUTH_REL}"`,
+          null,
+          30,
+        ).catch(() => undefined);
       }
       transcriptFile = agy.TRANSCRIPT_FILE;
       stderrFile = agy.STDERR_FILE;
@@ -513,7 +557,11 @@ export class AgentSandbox {
       const gateway = this.credentials.claudeGateway?.();
       const token = this.credentials.claudeOauthToken() ?? "";
       if (!gateway && !token) throw new StepFailure("CLAUDE_CODE_OAUTH_TOKEN is not set");
-      r = await this.sh(claude.command(fullPrompt, model, undefined, this.assignment.effort, resume), claude.env(token, gateway), timeout);
+      r = await this.sh(
+        claude.command(fullPrompt, model, undefined, this.assignment.effort, resume),
+        claude.env(token, gateway),
+        timeout,
+      );
       transcriptFile = claude.TRANSCRIPT_FILE;
       stderrFile = claude.STDERR_FILE;
     }
@@ -526,12 +574,17 @@ export class AgentSandbox {
     const spath = runDir(this.ctx, this.run.id, "transcripts", `${this.step.id}-${role}.stderr.txt`);
     const appendTranscript = round > 1 || (resume && existsSync(tpath));
     (appendTranscript ? appendFileSync : writeFileSync)(tpath, transcript);
-    if (stderr.toString("latin1").trim()) (appendTranscript && existsSync(spath) ? appendFileSync : writeFileSync)(spath, stderr);
+    if (stderr.toString("latin1").trim())
+      (appendTranscript && existsSync(spath) ? appendFileSync : writeFileSync)(spath, stderr);
     const paths = existsSync(spath) ? [tpath, spath] : [tpath];
     const text = transcript.toString("utf8");
     const read = readTranscript(provider, text);
     for (const m of read.models) this.models.add(m);
-    await this.ctx.db.updateStep(this.step.id, { provider, transcripts: paths, models_used: [...this.models].sort(codepointCompare) });
+    await this.ctx.db.updateStep(this.step.id, {
+      provider,
+      transcripts: paths,
+      models_used: [...this.models].sort(codepointCompare),
+    });
     const raw = await this.fetch(claude.RESULT_FILE);
     if (raw === null) {
       const fr = finalResult(read);
@@ -556,7 +609,11 @@ export class AgentSandbox {
     if (!validate(result)) {
       const errors = [...(validate.errors ?? [])].sort((a, b) => codepointCompare(a.instancePath, b.instancePath));
       throw new StepFailure(
-        `${kind}: result does not match its schema: ` + errors.slice(0, 5).map((e) => `${errorPath(e) || "(root)"}: ${e.message}`).join("; "),
+        `${kind}: result does not match its schema: ` +
+          errors
+            .slice(0, 5)
+            .map((e) => `${errorPath(e) || "(root)"}: ${e.message}`)
+            .join("; "),
       );
     }
     return { kind: "result", result: result as Dict };

@@ -127,7 +127,8 @@ export type RunlessEvent = "chat-prompt";
 /** Events about one run: Config.emit renders them. */
 export type RunEvent = Exclude<EventName, RunlessEvent>;
 /** What a handler of event N receives. */
-export type EventPayload<N extends EventName> = (N extends RunlessEvent ? Omit<EventBase, "run"> : EventBase) & EventData[N];
+export type EventPayload<N extends EventName> = (N extends RunlessEvent ? Omit<EventBase, "run"> : EventBase) &
+  EventData[N];
 /** A handler returns the event's text as Markdown (JSX). */
 export type Handler<N extends EventName> = (payload: EventPayload<N>) => string;
 /** Registers the handler of one event; a definition file's default export receives it. */

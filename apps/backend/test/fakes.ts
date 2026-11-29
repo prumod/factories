@@ -4,7 +4,17 @@
  * callback that writes the result file), and a git remote on disk.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -13,8 +23,34 @@ import { GitHubError } from "../src/adapters/github.js";
 import type { GitHubApi, Params } from "../src/adapters/github.js";
 import { markerKey } from "../src/adapters/intake.js";
 import type { AgentProvider, SchedulerSettings } from "../src/config.js";
-import type { CommandResult, CreateSandbox, RestoreSandbox, RunOptions, SandboxClient, SandboxInfo } from "../src/ctx.js";
-import type { AccessRequestRow, AttachableStake, CodeHostConnection, ConnectionDraft, Db, DecideAccessOutcome, Registration, RevertPending, Run, RunFields, RunState, StakeAttachment, StakeGrade, StakeGradeEntry, StakeScheduleRow, Step, StepEnd, StepFields } from "../src/db.js";
+import type {
+  CommandResult,
+  CreateSandbox,
+  RestoreSandbox,
+  RunOptions,
+  SandboxClient,
+  SandboxInfo,
+} from "../src/ctx.js";
+import type {
+  AccessRequestRow,
+  AttachableStake,
+  CodeHostConnection,
+  ConnectionDraft,
+  Db,
+  DecideAccessOutcome,
+  Registration,
+  RevertPending,
+  Run,
+  RunFields,
+  RunState,
+  StakeAttachment,
+  StakeGrade,
+  StakeGradeEntry,
+  StakeScheduleRow,
+  Step,
+  StepEnd,
+  StepFields,
+} from "../src/db.js";
 import { eventId } from "../src/event-id.js";
 import type { EventKind, EventRow, NewEvent } from "../src/events.js";
 import { codepointCompare } from "../src/paths.js";
@@ -33,7 +69,12 @@ export function sh(cwd: string, cmd: string, env: NodeJS.ProcessEnv = {}): strin
   return execFileSync("sh", ["-c", cmd], { cwd, env: { ...process.env, ...env }, encoding: "utf8" }).trim();
 }
 
-export const AUTHOR = { GIT_AUTHOR_NAME: "seed", GIT_AUTHOR_EMAIL: "seed@example.test", GIT_COMMITTER_NAME: "seed", GIT_COMMITTER_EMAIL: "seed@example.test" };
+export const AUTHOR = {
+  GIT_AUTHOR_NAME: "seed",
+  GIT_AUTHOR_EMAIL: "seed@example.test",
+  GIT_COMMITTER_NAME: "seed",
+  GIT_COMMITTER_EMAIL: "seed@example.test",
+};
 
 /** A bare git remote with a main branch: a tiny Node project, a test, a CI workflow and a test script. */
 export function makeRemote(): { remote: string; seed: string; base: string } {
@@ -52,7 +93,11 @@ export function makeRemote(): { remote: string; seed: string; base: string } {
     mkdirSync(dirname(join(seed, p)), { recursive: true });
     writeFileSync(join(seed, p), text);
   }
-  sh(seed, `git add -A && git commit --quiet -m seed && git remote add origin ${remote} && git push --quiet origin main`, AUTHOR);
+  sh(
+    seed,
+    `git add -A && git commit --quiet -m seed && git remote add origin ${remote} && git push --quiet origin main`,
+    AUTHOR,
+  );
   return { remote, seed, base: sh(seed, "git rev-parse HEAD") };
 }
 
@@ -91,13 +136,23 @@ function sha1(text: string): string {
 /** GitHub REST on one repository, in memory. Answers only the routes the factory calls. */
 export class FakeGitHub implements GitHubApi {
   issues = new Map<number, FakeIssue>();
-  comments: Array<{ id: number; issue: number; body: string; created_at: string; html_url: string; user: { login: string; type?: string }; author_association?: string }> = [];
+  comments: Array<{
+    id: number;
+    issue: number;
+    body: string;
+    created_at: string;
+    html_url: string;
+    user: { login: string; type?: string };
+    author_association?: string;
+  }> = [];
   /** The time of the next comment `comment()` leaves: tests move it to place a comment before or after a run. */
   commentClock = new Date();
   pulls: Array<Dict> = [];
   calls: Array<string> = [];
   /** Actions workflow runs per head sha; a function may hang (a process that dies mid-wait). */
-  workflowRuns: (sha: string) => Promise<Array<Dict>> = async () => [{ name: "ci", status: "completed", conclusion: "success", html_url: "https://ci.example.test/1" }];
+  workflowRuns: (sha: string) => Promise<Array<Dict>> = async () => [
+    { name: "ci", status: "completed", conclusion: "success", html_url: "https://ci.example.test/1" },
+  ];
   /** The jobs of one workflow run, by run id. */
   workflowJobs: (runId: number) => Promise<Array<Dict>> = async () => [];
   /** The plain-text log of one job, by job id. */
@@ -145,7 +200,13 @@ export class FakeGitHub implements GitHubApi {
         sha: g[1],
         truncated: false,
         tree: [
-          ...tree.map((f) => ({ path: f.path, mode: "100644", type: "blob", sha: f.sha, size: r.blobs.get(f.sha)!.length })),
+          ...tree.map((f) => ({
+            path: f.path,
+            mode: "100644",
+            type: "blob",
+            sha: f.sha,
+            size: r.blobs.get(f.sha)!.length,
+          })),
           { path: "ignored-submodule", mode: "160000", type: "commit", sha: "0".repeat(40) },
         ],
       };
@@ -153,7 +214,14 @@ export class FakeGitHub implements GitHubApi {
     if ((g = /^blobs\/([0-9a-f]{40})$/.exec(m[2]!))) {
       const text = r.blobs.get(g[1]!);
       if (text === undefined) throw missing();
-      return { sha: g[1], size: text.length, encoding: "base64", content: Buffer.from(text).toString("base64").replaceAll(/(.{60})/g, "$1\n") };
+      return {
+        sha: g[1],
+        size: text.length,
+        encoding: "base64",
+        content: Buffer.from(text)
+          .toString("base64")
+          .replaceAll(/(.{60})/g, "$1\n"),
+      };
     }
     return undefined;
   }
@@ -190,7 +258,11 @@ export class FakeGitHub implements GitHubApi {
   }
 
   /** A comment a person (or, with `type: "Bot"`, a bot account) left on an issue or pull request. */
-  comment(issue: number, body: string, over: { login?: string; type?: "User" | "Bot"; at?: Date; author_association?: string } = {}): void {
+  comment(
+    issue: number,
+    body: string,
+    over: { login?: string; type?: "User" | "Bot"; at?: Date; author_association?: string } = {},
+  ): void {
     const id = this.nextId++;
     this.comments.push({
       id,
@@ -236,7 +308,14 @@ export class FakeGitHub implements GitHubApi {
     if (method === "GET" && rest === "/issues") {
       return [...this.issues.values()]
         .filter((i) => i.state === p.state && (p.assignee === undefined || i.assignees.includes(String(p.assignee))))
-        .flatMap((i) => (p.labels === undefined || String(p.labels).split(",").every((l) => i.labels.includes(l)) ? [this.issueJson(i)] : []));
+        .flatMap((i) =>
+          p.labels === undefined ||
+          String(p.labels)
+            .split(",")
+            .every((l) => i.labels.includes(l))
+            ? [this.issueJson(i)]
+            : [],
+        );
     }
     if (method === "GET" && rest === "/issues/comments") {
       return this.comments
@@ -283,7 +362,8 @@ export class FakeGitHub implements GitHubApi {
       Object.assign(pr, opts.json);
       return pr;
     }
-    if (rest === "/actions/runs" && method === "GET") return { workflow_runs: await this.workflowRuns(String(p.head_sha)) };
+    if (rest === "/actions/runs" && method === "GET")
+      return { workflow_runs: await this.workflowRuns(String(p.head_sha)) };
     if ((m = /^\/actions\/runs\/(\d+)\/jobs$/.exec(rest)) && method === "GET") {
       const page = Number(p.page ?? 1);
       const perPage = Number(p.per_page ?? 30);
@@ -442,10 +522,17 @@ export class LocalSandboxes implements SandboxClient {
       // The real command also sets git's safe.directory globally: not on this host.
       const r = spawnSync(
         "sh",
-        ["-c", `tar -xzf workspace/.factory-input.tgz -C . --no-same-owner && rm -f workspace/.factory-input.tgz && mkdir -p workspace/.factory/evidence`],
+        [
+          "-c",
+          `tar -xzf workspace/.factory-input.tgz -C . --no-same-owner && rm -f workspace/.factory-input.tgz && mkdir -p workspace/.factory/evidence`,
+        ],
         { cwd: root, encoding: "utf8" },
       );
-      this.extracted.push(walkFiles(root).map((f) => f.slice(root.length + 1)).sort());
+      this.extracted.push(
+        walkFiles(root)
+          .map((f) => f.slice(root.length + 1))
+          .sort(),
+      );
       return { exitCode: r.status ?? 1, stdout: r.stdout, stderr: r.stderr };
     }
     if (command.startsWith("unset ANTHROPIC_API_KEY;") || command.startsWith("cd /workspace/repo && agy -p ")) {
@@ -501,7 +588,10 @@ export function cannedAgent(results: Record<string, (call: AgentCall) => Dict>, 
       "workspace/.factory/transcript.jsonl",
       [
         JSON.stringify({ type: "system", subtype: "init", model: "model-a", session_id: session }),
-        JSON.stringify({ type: "assistant", message: { model: "model-a", content: [{ type: "text", text: `working ${transcriptExtra}` }] } }),
+        JSON.stringify({
+          type: "assistant",
+          message: { model: "model-a", content: [{ type: "text", text: `working ${transcriptExtra}` }] },
+        }),
         JSON.stringify({ type: "result", is_error: false, modelUsage: { "model-a": {}, "model-b": {} } }),
       ].join("\n") + "\n",
     );
@@ -526,7 +616,11 @@ export class MemDb implements Partial<Db> {
   async codeHostConnections(): Promise<Array<CodeHostConnection>> {
     return structuredClone(this.connections);
   }
-  async addCodeHostConnection({ kind, installation_id, account_name }: Pick<CodeHostConnection, "kind" | "installation_id" | "account_name">): Promise<CodeHostConnection> {
+  async addCodeHostConnection({
+    kind,
+    installation_id,
+    account_name,
+  }: Pick<CodeHostConnection, "kind" | "installation_id" | "account_name">): Promise<CodeHostConnection> {
     let stored = this.connections.find((c) => c.kind === kind && c.installation_id === installation_id);
     if (!stored) {
       stored = { id: this.connections.length + 1, kind, installation_id, account_name, created_at: new Date() };
@@ -540,7 +634,12 @@ export class MemDb implements Partial<Db> {
   async addRegistration(repo: string, connectionId: number): Promise<Registration | null> {
     if (!this.connections.some((c) => c.id === connectionId)) throw new Error(`no connection ${connectionId}`);
     if (this.registered.some((r) => r.repo.toLowerCase() === repo.toLowerCase())) return null;
-    const registration: Registration = { id: this.registered.length + 1, repo, connection_id: connectionId, created_at: new Date() };
+    const registration: Registration = {
+      id: this.registered.length + 1,
+      repo,
+      connection_id: connectionId,
+      created_at: new Date(),
+    };
     this.registered.push(registration);
     return structuredClone(registration);
   }
@@ -563,7 +662,10 @@ export class MemDb implements Partial<Db> {
     const row = this.access.get(login.toLowerCase());
     return row ? structuredClone(row) : null;
   }
-  async recordAccessRequest(user: Pick<AccessRequestRow, "login" | "name" | "avatar_url">, at: Date = new Date()): Promise<AccessRequestRow> {
+  async recordAccessRequest(
+    user: Pick<AccessRequestRow, "login" | "name" | "avatar_url">,
+    at: Date = new Date(),
+  ): Promise<AccessRequestRow> {
     const key = user.login.toLowerCase();
     let row = this.access.get(key);
     if (!row) {
@@ -572,7 +674,11 @@ export class MemDb implements Partial<Db> {
     }
     return structuredClone(row);
   }
-  async decideAccessRequest(login: string, decision: "approved" | "denied", at: Date = new Date()): Promise<DecideAccessOutcome> {
+  async decideAccessRequest(
+    login: string,
+    decision: "approved" | "denied",
+    at: Date = new Date(),
+  ): Promise<DecideAccessOutcome> {
     const key = login.toLowerCase();
     const row = this.access.get(key);
     if (!row) return { kind: "not_found" };
@@ -659,7 +765,13 @@ export class MemDb implements Partial<Db> {
     return true;
   }
   /** As PgDb.createStep: a pending step of the run's state and seq, unless the run moved on or a Revert is pending. */
-  async createStep(run: Pick<Run, "id" | "state" | "state_seq">, role: string | null, model: string | null, tryNo: number, provider: AgentProvider): Promise<Step | null> {
+  async createStep(
+    run: Pick<Run, "id" | "state" | "state_seq">,
+    role: string | null,
+    model: string | null,
+    tryNo: number,
+    provider: AgentProvider,
+  ): Promise<Step | null> {
     const r = this.runs.get(run.id);
     if (!r || r.state !== run.state || r.state_seq !== run.state_seq || r.revert_pending) return null;
     const id = `${run.id}-s${run.state_seq}-t${tryNo}`;
@@ -716,7 +828,17 @@ export class MemDb implements Partial<Db> {
   private recordEvents(runId: string, events: Array<NewEvent>): void {
     for (const e of events) {
       const id = eventId(runId, e.kind, e.subject);
-      if (!this.outbox.some((x) => x.id === id)) this.outbox.push({ id, run_id: runId, kind: e.kind, payload: structuredClone(e.payload), created_at: new Date(), delivered_at: null, attempts: 0, last_error: null });
+      if (!this.outbox.some((x) => x.id === id))
+        this.outbox.push({
+          id,
+          run_id: runId,
+          kind: e.kind,
+          payload: structuredClone(e.payload),
+          created_at: new Date(),
+          delivered_at: null,
+          attempts: 0,
+          last_error: null,
+        });
     }
   }
 
@@ -728,7 +850,11 @@ export class MemDb implements Partial<Db> {
     return structuredClone(this.outbox.filter((e) => e.run_id === runId && (kind === null || e.kind === kind)));
   }
   async pendingEvents(factory: string, limit: number): Promise<Array<EventRow>> {
-    return structuredClone(this.outbox.filter((e) => e.delivered_at === null && this.runs.get(e.run_id)?.factory === factory).slice(0, limit));
+    return structuredClone(
+      this.outbox
+        .filter((e) => e.delivered_at === null && this.runs.get(e.run_id)?.factory === factory)
+        .slice(0, limit),
+    );
   }
   async markEventDelivered(id: string, at: Date): Promise<void> {
     const e = this.outbox.find((x) => x.id === id);
@@ -786,11 +912,26 @@ export class MemDb implements Partial<Db> {
         }
       }
       if (schedule.lapses >= scheduler.stuck_threshold_lapses || schedule.due_at > at) continue;
-      this.attachments.push({ run_id: run.id, stake: s.name, kind: attachmentKind(schedule.phase), rule: s.rule, stake_check: s.check, grade: null, violation_count: null, cited_lines: null, reason: null, attached_at: at });
+      this.attachments.push({
+        run_id: run.id,
+        stake: s.name,
+        kind: attachmentKind(schedule.phase),
+        rule: s.rule,
+        stake_check: s.check,
+        grade: null,
+        violation_count: null,
+        cited_lines: null,
+        reason: null,
+        attached_at: at,
+      });
     }
     return this.attachmentsForRun(run.id);
   }
-  async scheduleStakes(run: Pick<Run, "id" | "state_seq">, at: Date, next: (schedule: Schedule, attachment: StakeAttachment) => Schedule): Promise<boolean> {
+  async scheduleStakes(
+    run: Pick<Run, "id" | "state_seq">,
+    at: Date,
+    next: (schedule: Schedule, attachment: StakeAttachment) => Schedule,
+  ): Promise<boolean> {
     const r = this.runs.get(run.id)!;
     if (r.state !== "OPEN_PR" || r.state_seq !== run.state_seq) return false;
     if (this.stakesScheduled.has(run.id)) return true;
@@ -807,7 +948,10 @@ export class MemDb implements Partial<Db> {
     return true;
   }
   async attachmentsForRun(runId: string): Promise<Array<StakeAttachment>> {
-    return this.attachments.filter((a) => a.run_id === runId).sort((a, b) => (a.stake < b.stake ? -1 : 1)).map((a) => structuredClone(a));
+    return this.attachments
+      .filter((a) => a.run_id === runId)
+      .sort((a, b) => (a.stake < b.stake ? -1 : 1))
+      .map((a) => structuredClone(a));
   }
 
   async stakeSchedules(factory: string): Promise<Array<StakeScheduleRow>> {
@@ -853,7 +997,16 @@ export class MemDb implements Partial<Db> {
     if (r.state !== "GRADE" || r.state_seq !== run.state_seq) return false;
     for (const g of grades) {
       const a = this.attachments.find((x) => x.run_id === run.id && x.stake === g.stake && x.kind === "unaided");
-      if (a) Object.assign(a, structuredClone({ grade: g.grade, violation_count: g.violation_count, cited_lines: g.cited_lines, reason: g.reason }));
+      if (a)
+        Object.assign(
+          a,
+          structuredClone({
+            grade: g.grade,
+            violation_count: g.violation_count,
+            cited_lines: g.cited_lines,
+            reason: g.reason,
+          }),
+        );
     }
     return true;
   }
@@ -870,7 +1023,10 @@ export class MemDb implements Partial<Db> {
     const p = r?.revert_pending;
     if (!r || !p || p.token !== token) return false;
     r.revert_pending = null;
-    await this.transition(id, p.move.state, p.move.reason, p.move.attempt, { ...(structuredClone(p.move.fields) as RunFields), head_sha: p.sha });
+    await this.transition(id, p.move.state, p.move.reason, p.move.attempt, {
+      ...(structuredClone(p.move.fields) as RunFields),
+      head_sha: p.sha,
+    });
     this.recordEvents(id, [event]);
     return true;
   }
@@ -879,7 +1035,9 @@ export class MemDb implements Partial<Db> {
     if (r?.revert_pending?.token === token) r.revert_pending = null;
   }
   async pendingReverts(factory: string): Promise<Array<Run>> {
-    return [...this.runs.values()].flatMap((r) => (r.factory === factory && r.revert_pending ? [structuredClone(r)] : []));
+    return [...this.runs.values()].flatMap((r) =>
+      r.factory === factory && r.revert_pending ? [structuredClone(r)] : [],
+    );
   }
   /** As PgDb.transition: every move bumps state_seq, and any move but OPEN_PR or DONE drops the run's grades. A pending Revert refuses every move. */
   async transition(
@@ -902,9 +1060,11 @@ export class MemDb implements Partial<Db> {
     list.push({ state, at, reason, attempt, baseline_sha });
     this.runStates.set(id, list);
     if (state !== "OPEN_PR" && state !== "DONE") {
-      for (const a of this.attachments.filter((x) => x.run_id === id)) Object.assign(a, { grade: null, violation_count: null, cited_lines: null, reason: null });
+      for (const a of this.attachments.filter((x) => x.run_id === id))
+        Object.assign(a, { grade: null, violation_count: null, cited_lines: null, reason: null });
     }
-    if (rework !== null) this.reworkCounts.set(`${id}\u0000${rework}`, (this.reworkCounts.get(`${id}\u0000${rework}`) ?? 0) + 1);
+    if (rework !== null)
+      this.reworkCounts.set(`${id}\u0000${rework}`, (this.reworkCounts.get(`${id}\u0000${rework}`) ?? 0) + 1);
     this.recordEvents(id, events);
     return true;
   }
@@ -924,7 +1084,8 @@ export class MemDb implements Partial<Db> {
   }
   async downtimeS(from: Date, to: Date): Promise<number> {
     let ms = 0;
-    for (const [s, e] of this.downtime) ms += Math.max(0, Math.min(e.getTime(), to.getTime()) - Math.max(s.getTime(), from.getTime()));
+    for (const [s, e] of this.downtime)
+      ms += Math.max(0, Math.min(e.getTime(), to.getTime()) - Math.max(s.getTime(), from.getTime()));
     return ms / 1000;
   }
 

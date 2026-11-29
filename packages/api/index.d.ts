@@ -208,7 +208,14 @@ export type RunThreadPrompt =
     }
   | {
       kind: "plan_approval";
-      plan: { summary: string; steps: Array<string>; files: Array<string>; tests: Array<string>; risk: string; riskReason: string | null };
+      plan: {
+        summary: string;
+        steps: Array<string>;
+        files: Array<string>;
+        tests: Array<string>;
+        risk: string;
+        riskReason: string | null;
+      };
     }
   | {
       /** A blueprint gate: `text` is what the gate asks (its instructions, or the reason the run entered it), `routes` are its buttons. */
@@ -761,7 +768,15 @@ export interface AutomationList {
 }
 
 /** The kinds the Definition screen groups files by, in display order: the top of each file's path. */
-export type DefinitionKind = "factory" | "workers" | "stages" | "automations" | "runners" | "skills" | "policies" | "stakes";
+export type DefinitionKind =
+  | "factory"
+  | "workers"
+  | "stages"
+  | "automations"
+  | "runners"
+  | "skills"
+  | "policies"
+  | "stakes";
 
 export interface DefinitionFile {
   /** Relative to the definition directory, with `/`. Also the file's id. */

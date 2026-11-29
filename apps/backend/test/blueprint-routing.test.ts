@@ -61,11 +61,17 @@ describe("per-kind approval routing", () => {
   const bp = load(copyDefinition()).blueprint!;
 
   test("an approved request of a kind leads where the blueprint's approvals map says", () => {
-    expect(approvedRoute(bp, { content: { approve: "implement" } }, "content")).toEqual({ kind: "stage", id: "implement" });
+    expect(approvedRoute(bp, { content: { approve: "implement" } }, "content")).toEqual({
+      kind: "stage",
+      id: "implement",
+    });
   });
 
   test("an approved request may end the run at a terminal outcome", () => {
-    expect(approvedRoute(bp, { "stage move": { approve: "done" } }, "stage move")).toEqual({ kind: "terminal", outcome: "done" });
+    expect(approvedRoute(bp, { "stage move": { approve: "done" } }, "stage move")).toEqual({
+      kind: "terminal",
+      outcome: "done",
+    });
   });
 
   test("a kind the approvals map names no route for leads nowhere", () => {
@@ -124,6 +130,8 @@ describe("rework limit", () => {
   });
 
   test("load refuses a rework_limit that validation refuses, so a bad value never loads as no limit", () => {
-    expect(() => load(definitionWithReworkLimit(0))).toThrow(/blueprint stage 'implement': rework_limit must be an integer from 1 to 10/);
+    expect(() => load(definitionWithReworkLimit(0))).toThrow(
+      /blueprint stage 'implement': rework_limit must be an integer from 1 to 10/,
+    );
   });
 });

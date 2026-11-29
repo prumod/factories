@@ -25,7 +25,9 @@ const rows = [];
 for (const runId of readdirSync(runsDir).sort()) {
   const srDir = join(runsDir, runId, "shadow-review");
   if (!existsSync(srDir)) continue;
-  for (const file of readdirSync(srDir).filter((f) => f.endsWith(".json")).sort()) {
+  for (const file of readdirSync(srDir)
+    .filter((f) => f.endsWith(".json"))
+    .sort()) {
     try {
       const data = JSON.parse(readFileSync(join(srDir, file), "utf8"));
       rows.push(data);

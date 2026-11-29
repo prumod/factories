@@ -24,7 +24,11 @@ export function RunAttachments({ factory, attachments }: { factory: string; atta
           {attachments.map((attachment) => (
             <tr key={attachment.stake} className="border-t align-top">
               <td className="px-3 py-3">
-                <Link to="/factories/$factory/stakes" params={{ factory }} className="font-mono font-medium hover:underline">
+                <Link
+                  to="/factories/$factory/stakes"
+                  params={{ factory }}
+                  className="font-mono font-medium hover:underline"
+                >
                   {attachment.stake}
                 </Link>
                 <p className="mt-1 text-xs text-muted-foreground">{attachment.rule}</p>
@@ -42,7 +46,11 @@ export function RunAttachments({ factory, attachments }: { factory: string; atta
                 )}
               </td>
               <td className="px-3 py-3 tabular-nums">
-                {attachment.violationCount !== null ? attachment.violationCount : <span className="text-muted-foreground">—</span>}
+                {attachment.violationCount !== null ? (
+                  attachment.violationCount
+                ) : (
+                  <span className="text-muted-foreground">—</span>
+                )}
               </td>
               <td className="px-3 py-3">
                 {attachment.reason ? (

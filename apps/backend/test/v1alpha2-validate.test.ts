@@ -330,7 +330,11 @@ describe("v1alpha2 definition loader and strict validator", () => {
   test("rejects a gate's timeout under timeouts_minutes and a step's timeout under gate_timeouts_minutes, and names the key to use", () => {
     // A gate's limit under timeouts_minutes is never read: the gate would wait without a limit.
     const gateUnderSteps = makeValidV1Alpha2();
-    edit(join(gateUnderSteps, "factory.yaml"), "timeouts_minutes:\n  triage: 15\n", "timeouts_minutes:\n  triage: 15\n  approve-plan: 30\n");
+    edit(
+      join(gateUnderSteps, "factory.yaml"),
+      "timeouts_minutes:\n  triage: 15\n",
+      "timeouts_minutes:\n  triage: 15\n  approve-plan: 30\n",
+    );
     const r1 = validate(gateUnderSteps);
     expect(r1.returncode).toBe(1);
     expect(r1.stderr).toContain("blueprint stage 'approve-plan' is a gate");
@@ -338,7 +342,11 @@ describe("v1alpha2 definition loader and strict validator", () => {
 
     // A step's limit under gate_timeouts_minutes is never read: the step would get the 60-minute default.
     const stepUnderGates = makeValidV1Alpha2();
-    edit(join(stepUnderGates, "factory.yaml"), "gate_timeouts_minutes:\n  approve-plan: 10080\n", "gate_timeouts_minutes:\n  approve-plan: 10080\n  work.implement: 40\n");
+    edit(
+      join(stepUnderGates, "factory.yaml"),
+      "gate_timeouts_minutes:\n  approve-plan: 10080\n",
+      "gate_timeouts_minutes:\n  approve-plan: 10080\n  work.implement: 40\n",
+    );
     const r2 = validate(stepUnderGates);
     expect(r2.returncode).toBe(1);
     expect(r2.stderr).toContain("blueprint stage 'work.implement' is a step");
@@ -373,30 +381,36 @@ describe("v1alpha2 definition loader and strict validator", () => {
     expect(validate(dir).returncode).toBe(0);
   });
 
-  test.each(["scorers", "benchmarks", "hooks", "mcp"])("rejects unsupported out-of-scope key '%s' in factory.yaml", (key) => {
-    const dir = makeValidV1Alpha2();
-    edit(join(dir, "factory.yaml"), "base_branch: main", `base_branch: main\n${key}: []`);
-    const r = validate(dir);
-    expect(r.returncode).toBe(1);
-    expect(r.stderr).toContain(key);
-  });
+  test.each(["scorers", "benchmarks", "hooks", "mcp"])(
+    "rejects unsupported out-of-scope key '%s' in factory.yaml",
+    (key) => {
+      const dir = makeValidV1Alpha2();
+      edit(join(dir, "factory.yaml"), "base_branch: main", `base_branch: main\n${key}: []`);
+      const r = validate(dir);
+      expect(r.returncode).toBe(1);
+      expect(r.stderr).toContain(key);
+    },
+  );
 
-  test.each(["webhook", "slack", "linear", "jira", "gitlab"])("rejects unimplemented trigger provider '%s'", (provider) => {
-    const dir = makeValidV1Alpha2();
-    write(
-      join(dir, "automations/nightly/automation.md"),
-      `---
+  test.each(["webhook", "slack", "linear", "jira", "gitlab"])(
+    "rejects unimplemented trigger provider '%s'",
+    (provider) => {
+      const dir = makeValidV1Alpha2();
+      write(
+        join(dir, "automations/nightly/automation.md"),
+        `---
 triggers:
   - provider: ${provider}
     event: something
 ---
 # Unsupported
 `,
-    );
-    const r = validate(dir);
-    expect(r.returncode).toBe(1);
-    expect(r.stderr).toContain(provider);
-  });
+      );
+      const r = validate(dir);
+      expect(r.returncode).toBe(1);
+      expect(r.stderr).toContain(provider);
+    },
+  );
 
   test("rejects a factory.yaml without a blueprint", () => {
     const dir = makeValidV1Alpha2();
@@ -435,7 +449,9 @@ triggers:
     edit(join(dir, "factory.yaml"), "base_branch: main", "base_branch: main\nagents: []");
     const r = validate(dir);
     expect(r.returncode).toBe(1);
-    expect(r.stderr).toContain("INVALID factory.yaml: legacy key 'agents' is not supported in v1alpha2; use 'workers/<name>/worker.md'");
+    expect(r.stderr).toContain(
+      "INVALID factory.yaml: legacy key 'agents' is not supported in v1alpha2; use 'workers/<name>/worker.md'",
+    );
   });
 
   describe("unsupported keys outside factory.yaml", () => {
@@ -444,7 +460,9 @@ triggers:
       edit(join(dir, "workers/foreman/worker.md"), "workerRole: FOREMAN", "workerRole: FOREMAN\nhooks: []");
       const r = validate(dir);
       expect(r.returncode).toBe(1);
-      expect(r.stderr).toContain("INVALID workers/foreman/worker.md: unsupported key 'hooks' is out of scope for v1alpha2");
+      expect(r.stderr).toContain(
+        "INVALID workers/foreman/worker.md: unsupported key 'hooks' is out of scope for v1alpha2",
+      );
     });
 
     test("in a stage Markdown file's front matter", () => {
@@ -457,7 +475,11 @@ triggers:
 
     test("on a blueprint stage", () => {
       const dir = makeValidV1Alpha2();
-      edit(join(dir, "factory.yaml"), "    - id: triage\n      worker: foreman\n", "    - id: triage\n      scorers: []\n      worker: foreman\n");
+      edit(
+        join(dir, "factory.yaml"),
+        "    - id: triage\n      worker: foreman\n",
+        "    - id: triage\n      scorers: []\n      worker: foreman\n",
+      );
       const r = validate(dir);
       expect(r.returncode).toBe(1);
       expect(r.stderr).toContain("INVALID factory.yaml: unsupported key 'scorers' is out of scope for v1alpha2");
@@ -465,10 +487,16 @@ triggers:
 
     test("in an automation's front matter", () => {
       const dir = makeValidV1Alpha2();
-      edit(join(dir, "automations/nightly/automation.md"), "entryStage: work.verify", "entryStage: work.verify\nbenchmarks: []");
+      edit(
+        join(dir, "automations/nightly/automation.md"),
+        "entryStage: work.verify",
+        "entryStage: work.verify\nbenchmarks: []",
+      );
       const r = validate(dir);
       expect(r.returncode).toBe(1);
-      expect(r.stderr).toContain("INVALID automations/nightly/automation.md: unsupported key 'benchmarks' is out of scope for v1alpha2");
+      expect(r.stderr).toContain(
+        "INVALID automations/nightly/automation.md: unsupported key 'benchmarks' is out of scope for v1alpha2",
+      );
     });
   });
 
@@ -477,13 +505,17 @@ triggers:
     edit(join(entry, "factory.yaml"), "entry: triage", "entry: nowhere");
     const r1 = validate(entry);
     expect(r1.returncode).toBe(1);
-    expect(r1.stderr).toContain("INVALID factory.yaml: blueprint.entry 'nowhere' does not match any declared leaf stage");
+    expect(r1.stderr).toContain(
+      "INVALID factory.yaml: blueprint.entry 'nowhere' does not match any declared leaf stage",
+    );
 
     const entryStage = makeValidV1Alpha2();
     edit(join(entryStage, "automations/nightly/automation.md"), "entryStage: work.verify", "entryStage: work.nowhere");
     const r2 = validate(entryStage);
     expect(r2.returncode).toBe(1);
-    expect(r2.stderr).toContain("INVALID automations/nightly/automation.md: entryStage 'work.nowhere' does not match any declared blueprint stage");
+    expect(r2.stderr).toContain(
+      "INVALID automations/nightly/automation.md: entryStage 'work.nowhere' does not match any declared blueprint stage",
+    );
   });
 
   test("rejects duplicate stage ids, top-level and nested", () => {
@@ -512,36 +544,56 @@ triggers:
     ["worker", "      worker: foreman\n"],
     ["skills", "      skills: [triage]\n"],
     ["routes", "      routes:\n        - to: done\n          when: nothing to do\n"],
-  ])("rejects a group Stage that sets '%s': its child Stages hold the settings, so the key would be silently dropped", (key, text) => {
-    const dir = makeValidV1Alpha2();
-    edit(join(dir, "factory.yaml"), "      label: Build and verify\n", `      label: Build and verify\n${text}`);
-    const r = validate(dir);
-    expect(r.returncode).toBe(1);
-    expect(r.stderr).toContain(`INVALID factory.yaml: blueprint stage 'work' holds child stages, so it cannot set '${key}'`);
-  });
+  ])(
+    "rejects a group Stage that sets '%s': its child Stages hold the settings, so the key would be silently dropped",
+    (key, text) => {
+      const dir = makeValidV1Alpha2();
+      edit(join(dir, "factory.yaml"), "      label: Build and verify\n", `      label: Build and verify\n${text}`);
+      const r = validate(dir);
+      expect(r.returncode).toBe(1);
+      expect(r.stderr).toContain(
+        `INVALID factory.yaml: blueprint stage 'work' holds child stages, so it cannot set '${key}'`,
+      );
+    },
+  );
 
   test("rejects a work stage with no outgoing route, since the run would have no next Stage", () => {
     const dir = makeValidV1Alpha2();
-    edit(join(dir, "factory.yaml"), "    - id: approve-plan\n", "    - id: review-notes\n      worker: foreman\n      prompt: Summarize the open questions.\n    - id: approve-plan\n");
+    edit(
+      join(dir, "factory.yaml"),
+      "    - id: approve-plan\n",
+      "    - id: review-notes\n      worker: foreman\n      prompt: Summarize the open questions.\n    - id: approve-plan\n",
+    );
     const r = validate(dir);
     expect(r.returncode).toBe(1);
-    expect(r.stderr).toContain("INVALID factory.yaml: blueprint stage 'review-notes' (work) must declare at least one outgoing route");
+    expect(r.stderr).toContain(
+      "INVALID factory.yaml: blueprint stage 'review-notes' (work) must declare at least one outgoing route",
+    );
   });
 
-  test.each(["done", "escalated", "rejected"])("rejects a stage whose ID is the terminal outcome '%s': a route to that name always ends the run", (name) => {
-    const dir = makeValidV1Alpha2();
-    edit(join(dir, "factory.yaml"), "    - id: approve-plan\n", `    - id: ${name}\n      worker: foreman\n      routes:\n        - to: rejected\n          when: nothing to do\n    - id: approve-plan\n`);
-    const r = validate(dir);
-    expect(r.returncode).toBe(1);
-    expect(r.stderr).toContain(`blueprint: stage id '${name}' is reserved for a terminal outcome`);
-  });
+  test.each(["done", "escalated", "rejected"])(
+    "rejects a stage whose ID is the terminal outcome '%s': a route to that name always ends the run",
+    (name) => {
+      const dir = makeValidV1Alpha2();
+      edit(
+        join(dir, "factory.yaml"),
+        "    - id: approve-plan\n",
+        `    - id: ${name}\n      worker: foreman\n      routes:\n        - to: rejected\n          when: nothing to do\n    - id: approve-plan\n`,
+      );
+      const r = validate(dir);
+      expect(r.returncode).toBe(1);
+      expect(r.stderr).toContain(`blueprint: stage id '${name}' is reserved for a terminal outcome`);
+    },
+  );
 
   test("rejects a worker-local skill reference that names no skill", () => {
     const dir = makeValidV1Alpha2();
     edit(join(dir, "workers/foreman/worker.md"), "workerRole: FOREMAN", "workerRole: FOREMAN\nskills: [ghost-skill]");
     const r = validate(dir);
     expect(r.returncode).toBe(1);
-    expect(r.stderr).toContain("INVALID workers/foreman/worker.md: skill 'ghost-skill' not found in skills/ or workers/foreman/skills/");
+    expect(r.stderr).toContain(
+      "INVALID workers/foreman/worker.md: skill 'ghost-skill' not found in skills/ or workers/foreman/skills/",
+    );
   });
 
   test("accepts a worker-local skill reference that names a worker-local skill", () => {
@@ -556,7 +608,9 @@ triggers:
     write(join(worker, "stages/triage.md"), "---\nworker: ghost-worker\n---\n# Triage\nScope the issue.\n");
     const r1 = validate(worker);
     expect(r1.returncode).toBe(1);
-    expect(r1.stderr).toContain("INVALID stages/triage.md: worker 'ghost-worker' has no workers/ghost-worker/worker.md");
+    expect(r1.stderr).toContain(
+      "INVALID stages/triage.md: worker 'ghost-worker' has no workers/ghost-worker/worker.md",
+    );
 
     const runner = makeValidV1Alpha2();
     write(join(runner, "stages/triage.md"), "---\nrunner: ghost-runner\n---\n# Triage\nScope the issue.\n");
@@ -616,28 +670,45 @@ triggers:
   describe("schedule timezones and issue_labeled filters", () => {
     test("accepts an IANA timezone and rejects an unknown one", () => {
       const good = makeValidV1Alpha2();
-      edit(join(good, "automations/nightly/automation.md"), 'cron: "0 2 * * *"', 'cron: "0 2 * * *"\n    timezone: Europe/Lisbon');
+      edit(
+        join(good, "automations/nightly/automation.md"),
+        'cron: "0 2 * * *"',
+        'cron: "0 2 * * *"\n    timezone: Europe/Lisbon',
+      );
       const ok = validate(good);
       expect(ok.returncode, ok.stderr).toBe(0);
 
       const bad = makeValidV1Alpha2();
-      edit(join(bad, "automations/nightly/automation.md"), 'cron: "0 2 * * *"', 'cron: "0 2 * * *"\n    timezone: Mars/Olympus');
+      edit(
+        join(bad, "automations/nightly/automation.md"),
+        'cron: "0 2 * * *"',
+        'cron: "0 2 * * *"\n    timezone: Mars/Olympus',
+      );
       const r = validate(bad);
       expect(r.returncode).toBe(1);
-      expect(r.stderr).toContain("INVALID automations/nightly/automation.md: schedule timezone 'Mars/Olympus' is not an IANA timezone name");
+      expect(r.stderr).toContain(
+        "INVALID automations/nightly/automation.md: schedule timezone 'Mars/Olympus' is not an IANA timezone name",
+      );
     });
 
     test("an issue_labeled trigger must name the labels whose addition starts a run", () => {
       const dir = makeValidV1Alpha2();
-      edit(join(dir, "automations/issue-assigned/automation.md"), "      labels: [urgent]\n", "      assignees: [acme-bot]\n");
+      edit(
+        join(dir, "automations/issue-assigned/automation.md"),
+        "      labels: [urgent]\n",
+        "      assignees: [acme-bot]\n",
+      );
       const r = validate(dir);
       expect(r.returncode).toBe(1);
-      expect(r.stderr).toContain("INVALID automations/issue-assigned/automation.md: an issue_labeled trigger needs filter.labels");
+      expect(r.stderr).toContain(
+        "INVALID automations/issue-assigned/automation.md: an issue_labeled trigger needs filter.labels",
+      );
     });
   });
 
   describe("issue_assigned filters", () => {
-    const REJECTED = "INVALID automations/issue-assigned/automation.md: an issue_assigned trigger needs filter.assignees and filter.labels";
+    const REJECTED =
+      "INVALID automations/issue-assigned/automation.md: an issue_assigned trigger needs filter.assignees and filter.labels";
 
     test("an issue_assigned trigger must name its assignees and its labels", () => {
       const noAssignees = makeValidV1Alpha2();
@@ -658,7 +729,9 @@ triggers:
     const schemasDir = join(ROOT, "schemas");
     for (const file of readdirSync(schemasDir).filter((f) => f.endsWith(".json"))) {
       const content = readFileSync(join(schemasDir, file), "utf8");
-      expect(content.toLowerCase(), `schemas/${file} should not mention third-party factory products`).not.toContain("warp");
+      expect(content.toLowerCase(), `schemas/${file} should not mention third-party factory products`).not.toContain(
+        "warp",
+      );
     }
     for (const doc of ["docs/layout.md", "docs/running.md"]) {
       const text = readFileSync(join(REPO, doc), "utf8");

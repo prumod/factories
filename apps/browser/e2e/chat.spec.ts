@@ -50,7 +50,12 @@ async function runsOf(page: Page): Promise<Array<ListedRun>> {
 const stateOf = async (page: Page, id: string) => (await runsOf(page)).find((r) => r.id === id)?.state;
 
 test("asking what needs me lists the waiting runs, with a link to each run's page", async ({ page }) => {
-  const plan = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  const plan = await seed.add({
+    number: 7,
+    title: "Add a health check",
+    state: "AWAIT_PLAN_APPROVAL",
+    startedAt: ago(30),
+  });
   const info = await seed.add({ number: 8, title: "Fix the date test", state: "NEEDS_INFO", startedAt: ago(20) });
   await seed.add({ number: 9, title: "Bump the linter", state: "OPEN_PR", startedAt: ago(10) });
   await openChat(page);
@@ -61,8 +66,14 @@ test("asking what needs me lists the waiting runs, with a link to each run's pag
   const reply = page.locator('[data-role="assistant"]');
   // The read tool's row says what the model looked up.
   await expect(reply.getByRole("button", { name: /runs/i }).first()).toBeVisible();
-  await expect(reply.getByRole("link", { name: "#7 Add a health check" }).first()).toHaveAttribute("href", `/runs/${plan}`);
-  await expect(reply.getByRole("link", { name: "#8 Fix the date test" }).first()).toHaveAttribute("href", `/runs/${info}`);
+  await expect(reply.getByRole("link", { name: "#7 Add a health check" }).first()).toHaveAttribute(
+    "href",
+    `/runs/${plan}`,
+  );
+  await expect(reply.getByRole("link", { name: "#8 Fix the date test" }).first()).toHaveAttribute(
+    "href",
+    `/runs/${info}`,
+  );
   await expect(reply.getByRole("link", { name: /Bump the linter/ })).toHaveCount(0);
   await expect(reply.getByText("waits in AWAIT_PLAN_APPROVAL: approve or request-changes it.")).toBeVisible();
 
@@ -79,7 +90,13 @@ test("asking what needs me lists the waiting runs, with a link to each run's pag
 
 test("the runs a read tool found name their factory, for every factory's runs", async ({ page }) => {
   await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
-  await seed.add({ number: 8, title: "Rename the CLI flag", factory: SECOND_FACTORY_NAME, state: "NEEDS_INFO", startedAt: ago(20) });
+  await seed.add({
+    number: 8,
+    title: "Rename the CLI flag",
+    factory: SECOND_FACTORY_NAME,
+    state: "NEEDS_INFO",
+    startedAt: ago(20),
+  });
   await openChat(page);
 
   await ask(page, "What needs me?");
@@ -88,7 +105,9 @@ test("the runs a read tool found name their factory, for every factory's runs", 
   const found = page.locator('[data-role="assistant"] [data-tool="list_runs"]');
   await found.getByRole("button").click();
   await expect(found.getByRole("listitem").filter({ hasText: "Add a health check" })).toContainText(FACTORY_NAME);
-  await expect(found.getByRole("listitem").filter({ hasText: "Rename the CLI flag" })).toContainText(SECOND_FACTORY_NAME);
+  await expect(found.getByRole("listitem").filter({ hasText: "Rename the CLI flag" })).toContainText(
+    SECOND_FACTORY_NAME,
+  );
 });
 
 test("asking why a run escalated explains it from the run's history", async ({ page }) => {
@@ -109,10 +128,15 @@ test("asking why a run escalated explains it from the run's history", async ({ p
   const reply = page.locator('[data-role="assistant"]');
   await expect(reply.getByText("escalated in verify")).toBeVisible();
   await expect(reply.getByText("the reviewer rejected the change 2 times").first()).toBeVisible();
-  await expect(reply.getByRole("link", { name: "#12 Add rate limiting" }).first()).toHaveAttribute("href", `/runs/${id}`);
+  await expect(reply.getByRole("link", { name: "#12 Add rate limiting" }).first()).toHaveAttribute(
+    "href",
+    `/runs/${id}`,
+  );
 });
 
-test("answering: the card shows the effect, Approve resumes the run, records the answer and the reply follows", async ({ page }) => {
+test("answering: the card shows the effect, Approve resumes the run, records the answer and the reply follows", async ({
+  page,
+}) => {
   const id = await seed.add({ number: 8, title: "Fix the date test", state: "NEEDS_INFO", startedAt: ago(20) });
   await openChat(page);
 
@@ -137,7 +161,12 @@ test("answering: the card shows the effect, Approve resumes the run, records the
 });
 
 test("approving: Approve moves the plan's run to IMPLEMENT and the reply follows", async ({ page }) => {
-  const id = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  const id = await seed.add({
+    number: 7,
+    title: "Add a health check",
+    state: "AWAIT_PLAN_APPROVAL",
+    startedAt: ago(30),
+  });
   await openChat(page);
 
   await ask(page, "Approve the plan");
@@ -162,7 +191,9 @@ test("retrying with a note starts a new run of the issue and keeps the old one a
 
   const retry = card(page, "Retry the run");
   await expect(retry.getByText(/Starts a new run of issue #12/)).toBeVisible();
-  await expect(retry.getByRole("textbox", { name: "Note for the Workers" })).toHaveValue("The reviewer wants a test for the empty input.");
+  await expect(retry.getByRole("textbox", { name: "Note for the Workers" })).toHaveValue(
+    "The reviewer wants a test for the empty input.",
+  );
   expect(await runsOf(page)).toHaveLength(1);
 
   await retry.getByRole("button", { name: "Approve" }).click();
@@ -175,13 +206,23 @@ test("retrying with a note starts a new run of the issue and keeps the old one a
   const fresh = runs.find((r) => r.id !== id)!;
   expect(fresh.issue.number).toBe(12);
   // The note is on the issue too.
-  expect(await seed.issueComments(12)).toEqual([expect.stringContaining("The reviewer wants a test for the empty input.")]);
+  expect(await seed.issueComments(12)).toEqual([
+    expect.stringContaining("The reviewer wants a test for the empty input."),
+  ]);
   // The card links to the new run.
-  await expect(card(page, "Retry started").getByRole("link", { name: "Open the run" })).toHaveAttribute("href", `/runs/${fresh.id}`);
+  await expect(card(page, "Retry started").getByRole("link", { name: "Open the run" })).toHaveAttribute(
+    "href",
+    `/runs/${fresh.id}`,
+  );
 });
 
 test("rejecting leaves the run as it is, and the reply acknowledges it", async ({ page }) => {
-  const id = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  const id = await seed.add({
+    number: 7,
+    title: "Add a health check",
+    state: "AWAIT_PLAN_APPROVAL",
+    startedAt: ago(30),
+  });
   await openChat(page);
   await ask(page, "Approve the plan");
 
@@ -194,7 +235,12 @@ test("rejecting leaves the run as it is, and the reply acknowledges it", async (
 });
 
 test("a refusal is shown in the card and the run is unchanged", async ({ page }) => {
-  const id = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  const id = await seed.add({
+    number: 7,
+    title: "Add a health check",
+    state: "AWAIT_PLAN_APPROVAL",
+    startedAt: ago(30),
+  });
   await openChat(page);
   await ask(page, "Approve the plan");
   const approval = card(page, "Approve the plan");
@@ -217,7 +263,10 @@ test("Stop ends a streaming reply, and the next message works", async ({ page })
   await ask(page, "A long answer, please");
   await expect(page.getByText("Line 2 of a long answer")).toBeVisible();
   // The browser tells the server to stop: the fake agent also stops when the stream closes, so only the request shows it.
-  const stop = page.waitForRequest((r) => r.method() === "POST" && /\/api\/dashboard\/chat\/agent\/[^/]+\/stop\/[^/]+$/.test(new URL(r.url()).pathname));
+  const stop = page.waitForRequest(
+    (r) =>
+      r.method() === "POST" && /\/api\/dashboard\/chat\/agent\/[^/]+\/stop\/[^/]+$/.test(new URL(r.url()).pathname),
+  );
   await page.getByRole("button", { name: "Stop" }).click();
   await stop;
 
@@ -233,7 +282,12 @@ test("Stop ends a streaming reply, and the next message works", async ({ page })
 });
 
 test("a reply that cannot resume after an approval shows the error, and the next message works", async ({ page }) => {
-  const id = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  const id = await seed.add({
+    number: 7,
+    title: "Add a health check",
+    state: "AWAIT_PLAN_APPROVAL",
+    startedAt: ago(30),
+  });
   await openChat(page);
   await ask(page, "Approve the plan (resume fails)");
 
@@ -259,7 +313,12 @@ test("a reply that cannot resume after an approval shows the error, and the next
 });
 
 test("after a reload the conversation is still there, with the decided approval card", async ({ page }) => {
-  const id = await seed.add({ number: 7, title: "Add a health check", state: "AWAIT_PLAN_APPROVAL", startedAt: ago(30) });
+  const id = await seed.add({
+    number: 7,
+    title: "Add a health check",
+    state: "AWAIT_PLAN_APPROVAL",
+    startedAt: ago(30),
+  });
   await openChat(page);
   await ask(page, "Approve the plan");
   await card(page, "Approve the plan").getByRole("button", { name: "Approve" }).click();

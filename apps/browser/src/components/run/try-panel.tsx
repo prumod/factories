@@ -29,7 +29,8 @@ export function findTry(run: RunDetail, id: string | undefined): SelectedTry | n
 }
 
 /** What a try's stored result is, by its content: a verdict, a plan, or any other result. */
-const outcomeKind = (outcome: Record<string, unknown>) => ("verdict" in outcome ? "Verdict" : "steps" in outcome || "risk" in outcome ? "Plan" : "Result");
+const outcomeKind = (outcome: Record<string, unknown>) =>
+  "verdict" in outcome ? "Verdict" : "steps" in outcome || "risk" in outcome ? "Plan" : "Result";
 
 const text = (v: unknown) => (typeof v === "string" && v.trim() !== "" ? v : null);
 
@@ -40,11 +41,14 @@ function Outcome({ outcome }: { outcome: Record<string, unknown> }) {
     <div className="space-y-2">
       {verdict && (
         <p className={cn("text-sm font-medium", verdict === "pass" ? "text-emerald-300" : "text-red-300")}>
-          {verdict === "pass" ? "Passed" : "Did not pass"} <span className="font-mono text-xs text-muted-foreground">verdict: {verdict}</span>
+          {verdict === "pass" ? "Passed" : "Did not pass"}{" "}
+          <span className="font-mono text-xs text-muted-foreground">verdict: {verdict}</span>
         </p>
       )}
       {headline && <p className="text-sm">{headline}</p>}
-      <pre className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap">{JSON.stringify(outcome, null, 2)}</pre>
+      <pre className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap">
+        {JSON.stringify(outcome, null, 2)}
+      </pre>
     </div>
   );
 }
@@ -65,7 +69,8 @@ function Summary({ selected, now }: { selected: SelectedTry; now: number }) {
   return (
     <dl className="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-4">
       <Field term="Status">
-        <span className={result.tone}>{result.label}</span> <span className="font-mono text-xs text-muted-foreground">{t.status}</span>
+        <span className={result.tone}>{result.label}</span>{" "}
+        <span className="font-mono text-xs text-muted-foreground">{t.status}</span>
       </Field>
       <Field term="Duration">
         <span className="tabular-nums">{duration(ms)}</span>
@@ -81,7 +86,9 @@ function Summary({ selected, now }: { selected: SelectedTry; now: number }) {
       )}
       {t.error && (
         <Field term="Error" wide>
-          <pre className="max-h-96 overflow-auto rounded-md border border-red-400/30 bg-red-500/10 p-3 font-mono text-xs whitespace-pre-wrap text-red-200">{t.error}</pre>
+          <pre className="max-h-96 overflow-auto rounded-md border border-red-400/30 bg-red-500/10 p-3 font-mono text-xs whitespace-pre-wrap text-red-200">
+            {t.error}
+          </pre>
         </Field>
       )}
     </dl>
@@ -89,14 +96,20 @@ function Summary({ selected, now }: { selected: SelectedTry; now: number }) {
 }
 
 // Markdown, diffs and highlighting load with the Transcript tab, not with the run page.
-const TranscriptEvents = lazy(() => import("@/components/run/transcript-view").then((m) => ({ default: m.TranscriptEvents })));
+const TranscriptEvents = lazy(() =>
+  import("@/components/run/transcript-view").then((m) => ({ default: m.TranscriptEvents })),
+);
 
 function TranscriptState({ query, ended }: { query: ReturnType<typeof useTranscript>; ended: boolean }) {
   const say = (text: string) => <p className="py-6 text-center text-sm text-muted-foreground">{text}</p>;
   if (query.error instanceof TooLarge) return say(query.error.message);
   if (query.error && !query.data) return say("The transcript could not be loaded. Retrying…");
   if (!query.data) return say("Loading the transcript…");
-  return say(ended ? "No transcript: this try stored none, so it stopped before Claude Code ran." : "No transcript yet: a try's transcript is stored when the try ends.");
+  return say(
+    ended
+      ? "No transcript: this try stored none, so it stopped before Claude Code ran."
+      : "No transcript yet: a try's transcript is stored when the try ends.",
+  );
 }
 
 function TranscriptTab({ runId, selected }: { runId: string; selected: SelectedTry }) {
@@ -114,7 +127,9 @@ function TranscriptTab({ runId, selected }: { runId: string; selected: SelectedT
       {stderr && (
         <section aria-label="stderr">
           <h3 className="mb-2 text-xs font-medium text-muted-foreground">stderr</h3>
-          <pre className="max-h-96 overflow-auto rounded-md border border-amber-400/30 bg-amber-500/10 p-3 font-mono text-xs whitespace-pre-wrap text-amber-100">{stderr}</pre>
+          <pre className="max-h-96 overflow-auto rounded-md border border-amber-400/30 bg-amber-500/10 p-3 font-mono text-xs whitespace-pre-wrap text-amber-100">
+            {stderr}
+          </pre>
         </section>
       )}
     </div>
@@ -123,17 +138,37 @@ function TranscriptTab({ runId, selected }: { runId: string; selected: SelectedT
 
 function RawTab({ runId, selected }: { runId: string; selected: SelectedTry }) {
   const query = useTranscript(runId, selected.try);
-  return query.data?.transcript && query.data.lineCount > 0 ? <RawLines text={query.data.transcript} /> : <TranscriptState query={query} ended={selected.try.endedAt !== null} />;
+  return query.data?.transcript && query.data.lineCount > 0 ? (
+    <RawLines text={query.data.transcript} />
+  ) : (
+    <TranscriptState query={query} ended={selected.try.endedAt !== null} />
+  );
 }
 
-export function TryPanel({ runId, selected, now, onClose }: { runId: string; selected: SelectedTry; now: number; onClose: () => void }) {
+export function TryPanel({
+  runId,
+  selected,
+  now,
+  onClose,
+}: {
+  runId: string;
+  selected: SelectedTry;
+  now: number;
+  onClose: () => void;
+}) {
   return (
     <section aria-label="Try" className="px-6 pb-8">
       <div className="mb-3 flex items-center justify-between gap-4">
         <h2 className="text-sm font-semibold">
-          {selected.lane.worker} try {selected.try.position} <span className="font-normal text-muted-foreground">· {selected.phase.label}</span>
+          {selected.lane.worker} try {selected.try.position}{" "}
+          <span className="font-normal text-muted-foreground">· {selected.phase.label}</span>
         </h2>
-        <Button data-variant="ghost" aria-label="Close try" onClick={onClose} className="text-muted-foreground hover:text-accent-foreground">
+        <Button
+          data-variant="ghost"
+          aria-label="Close try"
+          onClick={onClose}
+          className="text-muted-foreground hover:text-accent-foreground"
+        >
           <X aria-hidden />
         </Button>
       </div>

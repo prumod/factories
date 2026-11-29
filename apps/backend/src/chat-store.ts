@@ -27,7 +27,8 @@ export interface ChatHistoryStore {
 type Message = ChatHistoryItem["message"];
 type ToolCall = { type: "tool-call"; toolCallId: string; toolName: string; result?: unknown; isError?: boolean };
 
-const isActionCall = (p: unknown): p is ToolCall => isObject(p) && p.type === "tool-call" && typeof p.toolName === "string" && Object.hasOwn(ACTION_TOOLS, p.toolName);
+const isActionCall = (p: unknown): p is ToolCall =>
+  isObject(p) && p.type === "tool-call" && typeof p.toolName === "string" && Object.hasOwn(ACTION_TOOLS, p.toolName);
 
 /** A result as text once it went through the agent, or as the object the browser made: the same value either way. */
 function parsed(result: unknown): unknown {
@@ -109,7 +110,11 @@ export function keepActionResults(stored: ReadonlyArray<Message>, incoming: Mess
       ? [
           {
             ...m,
-            content: (m.content as Array<unknown>).map((p) => (isActionCall(p) && p.result !== undefined && outranked.has(p.toolCallId) ? withResult(p, outranked.get(p.toolCallId)!) : p)),
+            content: (m.content as Array<unknown>).map((p) =>
+              isActionCall(p) && p.result !== undefined && outranked.has(p.toolCallId)
+                ? withResult(p, outranked.get(p.toolCallId)!)
+                : p,
+            ),
           },
         ]
       : [],
@@ -118,7 +123,15 @@ export function keepActionResults(stored: ReadonlyArray<Message>, incoming: Mess
   // Its last call got its result back: as stored, the reply no longer waits for a decision.
   const decided = content.filter(isActionCall).every((p) => p.result !== undefined);
   const paused = isObject(incoming.status) && incoming.status.type === "requires-action";
-  return { message: { ...incoming, content, ...(decided && paused ? { status: { type: "complete", reason: "unknown" } } : {}) }, rewrite, refused };
+  return {
+    message: {
+      ...incoming,
+      content,
+      ...(decided && paused ? { status: { type: "complete", reason: "unknown" } } : {}),
+    },
+    rewrite,
+    refused,
+  };
 }
 
 /** `value` with every string in it redacted. */

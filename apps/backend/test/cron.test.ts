@@ -39,13 +39,17 @@ describe("a fall-back repeats a local time: a fixed hour fires once, at its firs
   });
 
   test("the repeated 01:30 is not due, and the first 01:30 is", () => {
-    expect(latestFiring("30 1 * * *", "America/New_York", at("2026-11-01T05:35:00Z"), GRACE)).toEqual(at("2026-11-01T05:30:00Z"));
+    expect(latestFiring("30 1 * * *", "America/New_York", at("2026-11-01T05:35:00Z"), GRACE)).toEqual(
+      at("2026-11-01T05:30:00Z"),
+    );
     expect(latestFiring("30 1 * * *", "America/New_York", at("2026-11-01T06:35:00Z"), GRACE)).toBeNull();
   });
 
   // Lord Howe's clocks go back by 30 minutes at 02:00 LDT on 2026-04-05 (14:00Z): 01:30 happens at 14:30Z and again at 15:00Z.
   test("a fall-back that repeats the time by 30 minutes fires once, at its first occurrence", () => {
-    expect(firingsInGrace("30 1 * * *", "Australia/Lord_Howe", at("2026-04-04T15:10:00Z"), 3600)).toEqual([at("2026-04-04T14:30:00Z")]);
+    expect(firingsInGrace("30 1 * * *", "Australia/Lord_Howe", at("2026-04-04T15:10:00Z"), 3600)).toEqual([
+      at("2026-04-04T14:30:00Z"),
+    ]);
     expect(latestFiring("30 1 * * *", "Australia/Lord_Howe", at("2026-04-04T15:00:00Z"), GRACE)).toBeNull();
   });
 
@@ -84,9 +88,13 @@ describe("latestFiring: the newest firing inside the grace window", () => {
   });
 
   test("lists, ranges and steps", () => {
-    expect(latestFiring("0,30 8-10 * * *", "UTC", at("2026-11-25T10:31:00Z"), GRACE)).toEqual(at("2026-11-25T10:30:00Z"));
+    expect(latestFiring("0,30 8-10 * * *", "UTC", at("2026-11-25T10:31:00Z"), GRACE)).toEqual(
+      at("2026-11-25T10:30:00Z"),
+    );
     expect(latestFiring("0,30 8-10 * * *", "UTC", at("2026-11-25T11:00:00Z"), GRACE)).toBeNull();
-    expect(latestFiring("10-50/20 * * * *", "UTC", at("2026-11-25T09:31:00Z"), GRACE)).toEqual(at("2026-11-25T09:30:00Z"));
+    expect(latestFiring("10-50/20 * * * *", "UTC", at("2026-11-25T09:31:00Z"), GRACE)).toEqual(
+      at("2026-11-25T09:30:00Z"),
+    );
     expect(latestFiring("10-50/20 * * * *", "UTC", at("2026-11-25T09:26:00Z"), GRACE)).toBeNull();
   });
 
@@ -107,9 +115,13 @@ describe("latestFiring: the newest firing inside the grace window", () => {
   });
 
   test("a timezone moves the firing: 09:00 in New York is 14:00 UTC in winter and 13:00 UTC in summer", () => {
-    expect(latestFiring("0 9 * * *", "America/New_York", at("2026-11-25T14:01:00Z"), GRACE)).toEqual(at("2026-11-25T14:00:00Z"));
+    expect(latestFiring("0 9 * * *", "America/New_York", at("2026-11-25T14:01:00Z"), GRACE)).toEqual(
+      at("2026-11-25T14:00:00Z"),
+    );
     expect(latestFiring("0 9 * * *", "America/New_York", at("2026-11-25T13:01:00Z"), GRACE)).toBeNull();
-    expect(latestFiring("0 9 * * *", "America/New_York", at("2026-07-15T13:01:00Z"), GRACE)).toEqual(at("2026-07-15T13:00:00Z"));
+    expect(latestFiring("0 9 * * *", "America/New_York", at("2026-07-15T13:01:00Z"), GRACE)).toEqual(
+      at("2026-07-15T13:00:00Z"),
+    );
   });
 });
 

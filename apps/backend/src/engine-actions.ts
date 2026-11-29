@@ -5,7 +5,13 @@
  */
 import { createHash } from "node:crypto";
 import type { RunWorkspace } from "@factory/api";
-import { ACTION_STATES, isPermanentTerminalState, isResumableState, isWaitState, RESUMABLE_STATES } from "@factory/api/chat";
+import {
+  ACTION_STATES,
+  isPermanentTerminalState,
+  isResumableState,
+  isWaitState,
+  RESUMABLE_STATES,
+} from "@factory/api/chat";
 import type { RunAction } from "@factory/api/chat";
 
 import { operatorComment } from "./adapters/intake.js";
@@ -121,7 +127,12 @@ function changedWhileActing(action: string, run: Pick<Run, "id">): RunActionErro
 }
 
 /** Refuses the action (409) when the caller names a `stateSeq` the run has already moved past. */
-function assertStateSeq(run: Pick<Run, "id" | "state_seq">, action: string, stateSeq: number | undefined, detail = "it changed state since you saw it; refresh and try again"): void {
+function assertStateSeq(
+  run: Pick<Run, "id" | "state_seq">,
+  action: string,
+  stateSeq: number | undefined,
+  detail = "it changed state since you saw it; refresh and try again",
+): void {
   if (stateSeq !== undefined && run.state_seq !== stateSeq) {
     throw new RunActionError("wrong_state", `cannot ${action} run ${run.id}: ${detail}`);
   }
@@ -143,7 +154,8 @@ export function routeRunActions<C extends Ctx>(engines: ReadonlyArray<Engine<C>>
     answerRun: async (runId, answer, stateSeq) => (await engineOf(runId)).answerRun(runId, answer, stateSeq),
     approveRun: async (runId, stateSeq) => (await engineOf(runId)).approveRun(runId, stateSeq),
     declineRun: async (runId, stateSeq, note) => (await engineOf(runId)).declineRun(runId, stateSeq, note),
-    requestChangesRun: async (runId, stateSeq, feedback) => (await engineOf(runId)).requestChangesRun(runId, stateSeq, feedback),
+    requestChangesRun: async (runId, stateSeq, feedback) =>
+      (await engineOf(runId)).requestChangesRun(runId, stateSeq, feedback),
     routeRun: async (runId, stateSeq, route) => (await engineOf(runId)).routeRun(runId, stateSeq, route),
     replyRun: async (runId, stateSeq, reply) => (await engineOf(runId)).replyRun(runId, stateSeq, reply),
     retryRun: async (runId, note) => (await engineOf(runId)).retryRun(runId, note),
@@ -151,7 +163,8 @@ export function routeRunActions<C extends Ctx>(engines: ReadonlyArray<Engine<C>>
     continueRun: async (runId, stateSeq) => (await engineOf(runId)).continueRun(runId, stateSeq),
     cancelRun: async (runId, stateSeq) => (await engineOf(runId)).cancelRun(runId, stateSeq),
     restartRun: async (runId, stateSeq, workspace) => (await engineOf(runId)).restartRun(runId, stateSeq, workspace),
-    rewindRun: async (runId, step, stateSeq, revert) => (await engineOf(runId)).rewindRun(runId, step, stateSeq, revert),
+    rewindRun: async (runId, step, stateSeq, revert) =>
+      (await engineOf(runId)).rewindRun(runId, step, stateSeq, revert),
     rerunRun: async (runId, step, stateSeq, revert) => (await engineOf(runId)).rerunRun(runId, step, stateSeq, revert),
   };
 }
@@ -173,7 +186,10 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     const states = ACTION_STATES[action];
     const run = await loadRun(runId);
     if (!states.includes(run.state)) {
-      throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it is in ${run.state}, not ${states.join(" or ")}`);
+      throw new RunActionError(
+        "wrong_state",
+        `cannot ${action} run ${runId}: it is in ${run.state}, not ${states.join(" or ")}`,
+      );
     }
     return run;
   }
@@ -196,7 +212,14 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
   }
 
   /** `move` for an operator action: a run that another move changed first refuses the action. */
-  async function moveForOperator(run: Run, action: string, state: string, reason: string, attempt: number | null, fields: RunFields = {}): Promise<Run> {
+  async function moveForOperator(
+    run: Run,
+    action: string,
+    state: string,
+    reason: string,
+    attempt: number | null,
+    fields: RunFields = {},
+  ): Promise<Run> {
     try {
       await host.move(run, state, reason, attempt, fields);
     } catch (error) {
@@ -211,7 +234,12 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
    * The run has already taken the text (in its ticket) and moved on, so a failed post is logged, not
    * raised: it is reported to the caller (false), who tells the operator.
    */
-  async function postRecord<N extends "operator-answer" | "operator-retry">(run: Run, key: string, event: N, data: EventData[N]): Promise<boolean> {
+  async function postRecord<N extends "operator-answer" | "operator-retry">(
+    run: Run,
+    key: string,
+    event: N,
+    data: EventData[N],
+  ): Promise<boolean> {
     try {
       await host.comment(run, key, ctx.cfg.emit(event, run, data));
       return true;
@@ -258,7 +286,14 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
    * there is nothing to reset: the sandbox stops, then the move is made. A refused target or push is reported
    * and the run does not move.
    */
-  async function operatorMove(run: Run, states: Array<RunState>, action: string, step: string, revert: boolean, move: { state: string; reason: string; fields: RunFields }): Promise<Run> {
+  async function operatorMove(
+    run: Run,
+    states: Array<RunState>,
+    action: string,
+    step: string,
+    revert: boolean,
+    move: { state: string; reason: string; fields: RunFields },
+  ): Promise<Run> {
     if (revert && run.branch) {
       let moved: boolean;
       try {
@@ -273,7 +308,8 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
         });
       } catch (error) {
         if (error instanceof PolicyError) throw new RunActionError("invalid", error.message);
-        if (error instanceof GitError) throw new RunActionError("revert_failed", `could not reset the branch on GitHub: ${error.message}`);
+        if (error instanceof GitError)
+          throw new RunActionError("revert_failed", `could not reset the branch on GitHub: ${error.message}`);
         throw error;
       }
       if (!moved) throw changedWhileActing(action, run);
@@ -312,7 +348,9 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       }
       const key = `${run.id}:answer:${run.state_seq}:${digest(text)}`;
       const comments = [...(run.ticket.comments ?? []), operatorComment(key, text, now())];
-      const resumed = await moveForOperator(run, "answer", await host.askingStage(run), "the operator answered", null, { ticket: { ...run.ticket, comments } });
+      const resumed = await moveForOperator(run, "answer", await host.askingStage(run), "the operator answered", null, {
+        ticket: { ...run.ticket, comments },
+      });
       await host.syncOperatorAction(resumed, "answer", text);
       return { run: resumed, recorded: await postRecord(run, key, "operator-answer", { answer: text }) };
     },
@@ -331,9 +369,13 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       const key = `${run.id}:retry:${digest(text ?? "")}`;
       const ticket = text ? { ...polled, comments: [...polled.comments, operatorComment(key, text, now())] } : polled;
       const fresh = await host.startRun(ticket, automation, run.id);
-      if (!fresh) throw new RunActionError("wrong_state", `cannot retry run ${runId}: a newer run exists for ${run.issue_ref}`);
+      if (!fresh)
+        throw new RunActionError("wrong_state", `cannot retry run ${runId}: a newer run exists for ${run.issue_ref}`);
       await host.syncOperatorAction(run, "retry", text ?? undefined);
-      return { run: fresh, ...(text ? { recorded: await postRecord(run, key, "operator-retry", { note: text }) } : {}) };
+      return {
+        run: fresh,
+        ...(text ? { recorded: await postRecord(run, key, "operator-retry", { note: text }) } : {}),
+      };
     },
 
     async approveRun(runId, stateSeq) {
@@ -350,7 +392,12 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
         await host.syncOperatorAction(approved, "approve");
         return { run: approved };
       }
-      assertStateSeq(run, "approve", stateSeq, "its plan changed since you saw it (a new plan is waiting); read it again");
+      assertStateSeq(
+        run,
+        "approve",
+        stateSeq,
+        "its plan changed since you saw it (a new plan is waiting); read it again",
+      );
       try {
         await host.approvePlan(run, "plan approved by the operator");
       } catch (error) {
@@ -384,7 +431,14 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       const text = ctx.redactor.text(feedback);
       const key = `${run.id}:request-changes:${run.state_seq}:${digest(text)}`;
       const comments = [...(run.ticket.comments ?? []), operatorComment(key, text, now())];
-      const updated = await moveForOperator(run, "request-changes", await host.revisionStage(run), "the operator asked for changes to the plan", null, { ticket: { ...run.ticket, comments } });
+      const updated = await moveForOperator(
+        run,
+        "request-changes",
+        await host.revisionStage(run),
+        "the operator asked for changes to the plan",
+        null,
+        { ticket: { ...run.ticket, comments } },
+      );
       await host.syncOperatorAction(updated, "request-changes", text);
       return { run: updated };
     },
@@ -393,9 +447,11 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       const run = await loadGateWait(runId, "route", stateSeq);
       const gate = gateOfWait(run.state)!;
       const stage = ctx.cfg.blueprint!.stages.get(gate);
-      if (stage === undefined) throw new RunActionError("invalid", `cannot route run ${runId}: gate ${gate} is no longer in the blueprint`);
+      if (stage === undefined)
+        throw new RunActionError("invalid", `cannot route run ${runId}: gate ${gate} is no longer in the blueprint`);
       const route = chosenRoute(stage, to);
-      if (route === null) throw new RunActionError("invalid", `cannot route run ${runId}: ${to} is not a route of gate ${gate}`);
+      if (route === null)
+        throw new RunActionError("invalid", `cannot route run ${runId}: ${to} is not a route of gate ${gate}`);
       try {
         await host.takeRoute(run, route);
       } catch (error) {
@@ -429,7 +485,9 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
         throw new RunActionError("wrong_state", `cannot stop run ${runId}: it is in ${run.state}`);
       }
       assertStateSeq(run, "stop", stateSeq);
-      const stopped = await moveForOperator(run, "stop", "STOPPED", "stopped by operator", null, { resume_state: run.state });
+      const stopped = await moveForOperator(run, "stop", "STOPPED", "stopped by operator", null, {
+        resume_state: run.state,
+      });
       await host.killCurrentSandbox(run);
       return { run: stopped };
     },
@@ -437,14 +495,20 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     async continueRun(runId, stateSeq) {
       const run = await loadRun(runId);
       if (!isResumableState(run.state)) {
-        throw new RunActionError("wrong_state", `cannot continue run ${runId}: it is in ${run.state}, not ${RESUMABLE_STATES.join(" or ")}`);
+        throw new RunActionError(
+          "wrong_state",
+          `cannot continue run ${runId}: it is in ${run.state}, not ${RESUMABLE_STATES.join(" or ")}`,
+        );
       }
       assertStateSeq(run, "continue", stateSeq);
       if (!run.resume_state) {
         throw new RunActionError("wrong_state", `cannot continue run ${runId}: no resume state recorded`);
       }
       await host.postGateOfWait(run, run.resume_state, "resumed by operator");
-      const resumed = await moveForOperator(run, "continue", run.resume_state, "resumed by operator", null, { resume_state: null, ...waitStart(run.resume_state) });
+      const resumed = await moveForOperator(run, "continue", run.resume_state, "resumed by operator", null, {
+        resume_state: null,
+        ...waitStart(run.resume_state),
+      });
       return { run: resumed };
     },
 
@@ -454,7 +518,9 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
         throw new RunActionError("wrong_state", `cannot cancel run ${runId}: it is already ${run.state}`);
       }
       assertStateSeq(run, "cancel", stateSeq);
-      const cancelled = await moveForOperator(run, "cancel", "CANCELLED", "cancelled by operator", null, { resume_state: null });
+      const cancelled = await moveForOperator(run, "cancel", "CANCELLED", "cancelled by operator", null, {
+        resume_state: null,
+      });
       await host.killCurrentSandbox(run);
       return { run: cancelled };
     },
@@ -468,7 +534,8 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       let fresh: Run | null;
       if (isPermanentTerminalState(run.state)) {
         fresh = await host.startRun(ticket, automation, run.id, workspace);
-        if (!fresh) throw new RunActionError("wrong_state", `cannot restart run ${runId}: a newer run for ${ticket.ref} exists`);
+        if (!fresh)
+          throw new RunActionError("wrong_state", `cannot restart run ${runId}: a newer run for ${ticket.ref} exists`);
       } else {
         const replaceFields = { resume_state: null, wait_snapshot_id: null };
         fresh = await db.replaceRun(run.id, run.state_seq, "cancelled by operator (restarted)", replaceFields, {
@@ -479,7 +546,8 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
           automation,
           branch: (workspace ?? ctx.cfg.newRunWorkspace) === "current-checkout" ? run.branch : null,
         });
-        if (!fresh) throw new RunActionError("wrong_state", `cannot restart run ${runId}: it changed state while the action ran`);
+        if (!fresh)
+          throw new RunActionError("wrong_state", `cannot restart run ${runId}: it changed state while the action ran`);
         // The old run is CANCELLED and its wait snapshot went with it: the snapshot is deleted once, after the commit.
         const spent = spentSnapshot(run, "CANCELLED", replaceFields);
         if (spent) await host.discardSnapshot(spent);

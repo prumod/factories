@@ -36,7 +36,10 @@ describe("AgentSandbox's creation fences", () => {
 describe("AgentSandbox's provider credentials", () => {
   test("the agent receives the subscription token the context names, not the one in the environment", async () => {
     const w = await world();
-    w.ctx.credentials = { claudeOauthToken: () => "sk-ant-oat01-injected", agyAuthFile: () => "/nonexistent/agy-token" };
+    w.ctx.credentials = {
+      claudeOauthToken: () => "sk-ant-oat01-injected",
+      agyAuthFile: () => "/nonexistent/agy-token",
+    };
     let receivedEnv: Record<string, string> | null = null;
     w.sb.agent = (call) => {
       receivedEnv = call.envs;
@@ -65,7 +68,10 @@ describe("AgentSandbox's provider credentials", () => {
 
     await doTriage(w.ctx, w.run, stepFor(w));
 
-    expect(receivedEnv).toMatchObject({ ANTHROPIC_BASE_URL: "http://gateway.test:8317", ANTHROPIC_AUTH_TOKEN: "gateway-key" });
+    expect(receivedEnv).toMatchObject({
+      ANTHROPIC_BASE_URL: "http://gateway.test:8317",
+      ANTHROPIC_AUTH_TOKEN: "gateway-key",
+    });
     expect(receivedEnv).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
   });
 
@@ -105,7 +111,9 @@ describe("LocalSandboxes filesystem-copy snapshots", () => {
     expect(restoredId).not.toBe(originalId);
     expect(w.sb.restores).toEqual([{ snapshot: snapshotId, sandbox: restoredId }]);
     expect((await w.sb.download(restoredId, "/workspace/repo/wip.txt"))?.toString("utf8")).toBe("in progress");
-    expect((await w.sb.download(restoredId, "/home/agent/.claude/session.json"))?.toString("utf8")).toBe('{"id":"sess-1"}');
+    expect((await w.sb.download(restoredId, "/home/agent/.claude/session.json"))?.toString("utf8")).toBe(
+      '{"id":"sess-1"}',
+    );
 
     // Mutating the restored sandbox does not mutate the stored snapshot.
     await w.sb.upload(restoredId, "/workspace/repo/wip.txt", Buffer.from("mutated"));
@@ -170,7 +178,11 @@ describe("LiveSandbox handle and AgentSandbox lifecycle", () => {
     const step1 = stepFor(w);
     w.sb.agent = (call) => {
       writeIn(call.root, "workspace/repo/wip-notes.txt", "turn 1 work");
-      writeIn(call.root, "workspace/.factory/result.json", JSON.stringify({ skill: "question", prompt: "Which API version?", choices: ["v1", "v2"] }));
+      writeIn(
+        call.root,
+        "workspace/.factory/result.json",
+        JSON.stringify({ skill: "question", prompt: "Which API version?", choices: ["v1", "v2"] }),
+      );
       return 0;
     };
 
@@ -228,18 +240,26 @@ describe("LiveSandbox handle and AgentSandbox lifecycle", () => {
     // result verification
     const w = await world("triage");
     w.sb.agent = (call) => {
-      writeIn(call.root, "workspace/.factory/result.json", JSON.stringify({ skill: "approval", kind: "invalid-kind", text: "nope" }));
+      writeIn(
+        call.root,
+        "workspace/.factory/result.json",
+        JSON.stringify({ skill: "approval", kind: "invalid-kind", text: "nope" }),
+      );
       return 0;
     };
-    await expect(
-      AgentSandbox.use(w.ctx, w.run, stepFor(w), (sb) => sb.claude("prompt")),
-    ).rejects.toThrow(/invalid approval wait request/);
+    await expect(AgentSandbox.use(w.ctx, w.run, stepFor(w), (sb) => sb.claude("prompt"))).rejects.toThrow(
+      /invalid approval wait request/,
+    );
     expect(w.sb.snapshots).toEqual([]);
     expect(w.sb.deleted).toEqual(["sb-1"]);
 
     const wGrade = await world("GRADE");
     wGrade.sb.agent = (call) => {
-      writeIn(call.root, "workspace/.factory/result.json", JSON.stringify({ skill: "question", prompt: "Can I wait in GRADE?" }));
+      writeIn(
+        call.root,
+        "workspace/.factory/result.json",
+        JSON.stringify({ skill: "question", prompt: "Can I wait in GRADE?" }),
+      );
       return 0;
     };
     await expect(

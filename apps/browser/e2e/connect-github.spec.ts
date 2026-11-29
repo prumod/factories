@@ -46,8 +46,13 @@ test.describe("connecting a GitHub account from the dashboard", () => {
     await signInOnGitHub(page, ALLOWED.login);
   };
 
-  test("with no connection, Connect GitHub leads to GitHub's install page, and returning reopens the dialog with the repositories the owner allowed", async ({ page }) => {
-    deployment.setGitHub({ installations: { [ACME]: ["acme/api", "acme/web"] }, accounts: { [ACME]: { name: "acme" } } });
+  test("with no connection, Connect GitHub leads to GitHub's install page, and returning reopens the dialog with the repositories the owner allowed", async ({
+    page,
+  }) => {
+    deployment.setGitHub({
+      installations: { [ACME]: ["acme/api", "acme/web"] },
+      accounts: { [ACME]: { name: "acme" } },
+    });
     await signIn(page);
     const dialog = await openDialog(page);
     await expect(dialog.getByRole("option")).toHaveCount(0);
@@ -57,10 +62,14 @@ test.describe("connecting a GitHub account from the dashboard", () => {
     const reopened = page.getByRole("dialog", { name: "Add a factory" });
     await expect(reopened).toBeVisible();
     await expect(reopened.getByRole("option")).toHaveText(["acme/api", "acme/web"]);
-    expect(await deployment.seed.connections()).toEqual([expect.objectContaining({ kind: "github", installation_id: ACME, account_name: "acme" })]);
+    expect(await deployment.seed.connections()).toEqual([
+      expect.objectContaining({ kind: "github", installation_id: ACME, account_name: "acme" }),
+    ]);
   });
 
-  test("the install URL carries only the draft's opaque id as state: no login, name or other value", async ({ page }) => {
+  test("the install URL carries only the draft's opaque id as state: no login, name or other value", async ({
+    page,
+  }) => {
     deployment.setGitHub({ installations: { [ACME]: ["acme/api"] }, accounts: { [ACME]: { name: "acme" } } });
     const installPages: Array<string> = [];
     page.on("request", (request) => {
@@ -74,7 +83,8 @@ test.describe("connecting a GitHub account from the dashboard", () => {
     expect([...url.searchParams.keys()]).toEqual(["state"]);
     const state = url.searchParams.get("state")!;
     expect(state).toMatch(/^[A-Za-z0-9_-]{32}$/);
-    for (const secret of [ALLOWED.login, ALLOWED.name, "acme"]) expect(installPages[0]).not.toContain(encodeURIComponent(secret));
+    for (const secret of [ALLOWED.login, ALLOWED.name, "acme"])
+      expect(installPages[0]).not.toContain(encodeURIComponent(secret));
     // The factory keeps the draft only until the owner returns.
     expect(await deployment.seed.drafts()).toEqual([]);
   });
@@ -88,10 +98,16 @@ test.describe("connecting a GitHub account from the dashboard", () => {
   });
 
   test("allowing two repositories lists only those two", async ({ page }) => {
-    deployment.setGitHub({ installations: { [ACME]: ["acme/api", "acme/web"] }, accounts: { [ACME]: { name: "acme" } } });
+    deployment.setGitHub({
+      installations: { [ACME]: ["acme/api", "acme/web"] },
+      accounts: { [ACME]: { name: "acme" } },
+    });
     await signIn(page);
     await connect(page, await openDialog(page), "acme");
-    await expect(page.getByRole("dialog", { name: "Add a factory" }).getByRole("option")).toHaveText(["acme/api", "acme/web"]);
+    await expect(page.getByRole("dialog", { name: "Add a factory" }).getByRole("option")).toHaveText([
+      "acme/api",
+      "acme/web",
+    ]);
   });
 
   test("two connected accounts list the repositories of both", async ({ page }) => {
@@ -112,18 +128,24 @@ test.describe("connecting a GitHub account from the dashboard", () => {
     ]);
   });
 
-  test("a forged installation_id for an installation the signed-in owner does not own is refused, and nothing is stored", async ({ page }) => {
+  test("a forged installation_id for an installation the signed-in owner does not own is refused, and nothing is stored", async ({
+    page,
+  }) => {
     deployment.setGitHub({
       installations: { [ACME]: ["acme/api"], [GLOBEX]: ["globex/secret"] },
       accounts: { [ACME]: { name: "acme" }, [GLOBEX]: { name: "globex", owners: ["mallory"] } },
     });
     await signIn(page);
     // A real draft of the owner's, but the return names someone else's installation.
-    const started = await page.request.post(`${deployment.url}/api/dashboard/connections`, { headers: { Origin: deployment.url } });
+    const started = await page.request.post(`${deployment.url}/api/dashboard/connections`, {
+      headers: { Origin: deployment.url },
+    });
     expect(started.status()).toBe(201);
     const state = new URL((await started.json()).url).searchParams.get("state")!;
 
-    await page.goto(`${deployment.url}/auth/github-app/setup?installation_id=${GLOBEX}&setup_action=install&state=${state}`);
+    await page.goto(
+      `${deployment.url}/auth/github-app/setup?installation_id=${GLOBEX}&setup_action=install&state=${state}`,
+    );
     await signInOnGitHub(page, ALLOWED.login);
 
     const dialog = page.getByRole("dialog", { name: "Add a factory" });
@@ -141,7 +163,9 @@ test.describe("connecting a GitHub account from the dashboard", () => {
     const dialog = page.getByRole("dialog", { name: "Add a factory" });
 
     for (const state of ["unknown-draft", "expired-draft"]) {
-      await page.goto(`${deployment.url}/auth/github-app/setup?installation_id=${ACME}&setup_action=install&state=${state}`);
+      await page.goto(
+        `${deployment.url}/auth/github-app/setup?installation_id=${ACME}&setup_action=install&state=${state}`,
+      );
       await expect(dialog.getByRole("alert")).toContainText("expired or is unknown");
       await expect(dialog.getByRole("alert")).toContainText("Connect GitHub to start again");
       await dialog.getByRole("button", { name: "Close" }).click();
@@ -149,8 +173,14 @@ test.describe("connecting a GitHub account from the dashboard", () => {
     expect(await deployment.seed.connections()).toEqual([]);
   });
 
-  test("a GitHub outage while checking the return shows an error in the dialog, stores nothing and leaves the sidebar working", async ({ page }) => {
-    deployment.setGitHub({ installations: { [ACME]: ["acme/api"] }, accounts: { [ACME]: { name: "acme" } }, userInstallationsFail: true });
+  test("a GitHub outage while checking the return shows an error in the dialog, stores nothing and leaves the sidebar working", async ({
+    page,
+  }) => {
+    deployment.setGitHub({
+      installations: { [ACME]: ["acme/api"] },
+      accounts: { [ACME]: { name: "acme" } },
+      userInstallationsFail: true,
+    });
     await signIn(page);
     await connect(page, await openDialog(page), "acme");
 
@@ -167,12 +197,25 @@ test.describe("connecting a GitHub account from the dashboard", () => {
     await expect(page.getByRole("dialog", { name: "Add a factory" }).getByRole("option")).toHaveText(["acme/api"]);
   });
 
-  test("an unapproved login gets 401 and a signed-in member gets 403 when starting a connect, and no draft is kept", async ({ browser, page }) => {
+  test("an unapproved login gets 401 and a signed-in member gets 403 when starting a connect, and no draft is kept", async ({
+    browser,
+    page,
+  }) => {
     await page.goto(`${deployment.url}/runs`);
     await signInOnGitHub(page, OTHER.login);
     await expect(page).toHaveURL(/\/awaiting-approval$/);
-    expect((await page.request.post(`${deployment.url}/api/dashboard/connections`, { headers: { Origin: deployment.url } })).status()).toBe(401);
-    expect((await page.request.post(`${deployment.url}/api/dashboard/connections/sync`, { headers: { Origin: deployment.url } })).status()).toBe(401);
+    expect(
+      (
+        await page.request.post(`${deployment.url}/api/dashboard/connections`, { headers: { Origin: deployment.url } })
+      ).status(),
+    ).toBe(401);
+    expect(
+      (
+        await page.request.post(`${deployment.url}/api/dashboard/connections/sync`, {
+          headers: { Origin: deployment.url },
+        })
+      ).status(),
+    ).toBe(401);
 
     const owner = await (await browser.newContext()).newPage();
     await owner.goto(`${deployment.url}/access`);
@@ -184,12 +227,24 @@ test.describe("connecting a GitHub account from the dashboard", () => {
     await page.goto(`${deployment.url}/runs`);
     await signInOnGitHub(page, OTHER.login);
     await expect(page).toHaveURL(/\/runs$/);
-    expect((await page.request.post(`${deployment.url}/api/dashboard/connections`, { headers: { Origin: deployment.url } })).status()).toBe(403);
-    expect((await page.request.post(`${deployment.url}/api/dashboard/connections/sync`, { headers: { Origin: deployment.url } })).status()).toBe(403);
+    expect(
+      (
+        await page.request.post(`${deployment.url}/api/dashboard/connections`, { headers: { Origin: deployment.url } })
+      ).status(),
+    ).toBe(403);
+    expect(
+      (
+        await page.request.post(`${deployment.url}/api/dashboard/connections/sync`, {
+          headers: { Origin: deployment.url },
+        })
+      ).status(),
+    ).toBe(403);
     expect(await deployment.seed.drafts()).toEqual([]);
   });
 
-  test("Sync from GitHub connects accounts where the App is already installed without visiting the install page", async ({ page }) => {
+  test("Sync from GitHub connects accounts where the App is already installed without visiting the install page", async ({
+    page,
+  }) => {
     deployment.setGitHub({
       installations: { [ACME]: ["acme/api", "acme/web"], [GLOBEX]: ["globex/secret"] },
       accounts: { [ACME]: { name: "acme" }, [GLOBEX]: { name: "globex", owners: ["mallory"] } },
@@ -210,11 +265,15 @@ test.describe("connecting a GitHub account from the dashboard", () => {
     await expect(reopened.getByRole("status")).toContainText("GitHub is connected.");
     await expect(reopened.getByRole("option")).toHaveText(["acme/api", "acme/web"]);
     expect(installPages).toEqual([]);
-    expect(await deployment.seed.connections()).toEqual([expect.objectContaining({ kind: "github", installation_id: ACME, account_name: "acme" })]);
+    expect(await deployment.seed.connections()).toEqual([
+      expect.objectContaining({ kind: "github", installation_id: ACME, account_name: "acme" }),
+    ]);
     expect(await deployment.seed.drafts()).toEqual([]);
   });
 
-  test("Sync from GitHub when the owner has no installation shows a clear message and stores nothing", async ({ page }) => {
+  test("Sync from GitHub when the owner has no installation shows a clear message and stores nothing", async ({
+    page,
+  }) => {
     deployment.setGitHub({
       installations: { [GLOBEX]: ["globex/secret"] },
       accounts: { [GLOBEX]: { name: "globex", owners: ["mallory"] } },

@@ -137,8 +137,14 @@ export class BoardIntake implements IntakeAdapter {
     for (const summary of sorted) {
       const root = summary.message;
       if (root.deleted || root.labels["status"] === "closed" || root.labels["closed"] === "true") continue;
-      const rootLabels = new Set([...formatLabels(root.labels), ...Object.keys(root.labels), ...Object.values(root.labels)]);
-      const matched = this.#triggers.find(([, wanted]) => wanted.size === 0 || [...wanted].some((w) => rootLabels.has(w)));
+      const rootLabels = new Set([
+        ...formatLabels(root.labels),
+        ...Object.keys(root.labels),
+        ...Object.values(root.labels),
+      ]);
+      const matched = this.#triggers.find(
+        ([, wanted]) => wanted.size === 0 || [...wanted].some((w) => rootLabels.has(w)),
+      );
       if (!matched) continue;
       out.push([matched[0], this.#toTicket(root, [])]);
     }

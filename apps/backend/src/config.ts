@@ -41,7 +41,16 @@ export const HOME: string = process.env.FACTORY_HOME ?? findCoreDir();
 export const DEFINITIONS_DIR: string = defaultDefinitionsDir();
 export const DATA_DIR: string = process.env.FACTORY_DATA_DIR ?? "/var/lib/factory";
 
-export const DEFINITION_FILES = ["factory.yaml", "workers", "stages", "automations", "runners", "skills", "policies", "stakes"];
+export const DEFINITION_FILES = [
+  "factory.yaml",
+  "workers",
+  "stages",
+  "automations",
+  "runners",
+  "skills",
+  "policies",
+  "stakes",
+];
 // The TypeScript core (dist/ is built from src/) and what it runs on: the schemas and the dependencies,
 // locked in the repo root's bun.lock (LOCK_FILE).
 export const CORE_FILES = ["src", "schemas", "package.json"];
@@ -56,7 +65,10 @@ export const FRONT_MATTER = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
 const HTML_COMMENT = /<!--[\s\S]*?-->\n?/g;
 
 /** Minutes a fixed wait for a person may last when timeouts_minutes does not list its state (spec #178: 7 days). */
-const WAIT_DEFAULT_MINUTES: Readonly<Record<string, number>> = { AWAIT_APPROVAL: 7 * 24 * 60, AWAIT_ANSWER: 7 * 24 * 60 };
+const WAIT_DEFAULT_MINUTES: Readonly<Record<string, number>> = {
+  AWAIT_APPROVAL: 7 * 24 * 60,
+  AWAIT_ANSWER: 7 * 24 * 60,
+};
 
 /** yaml.safe_load: duplicate keys are allowed (the last wins), as in PyYAML. */
 export function loadYaml(text: string): unknown {
@@ -97,7 +109,11 @@ export function definitionFiles(definitionDir: string): Array<string> {
 /** Content hash of the definition and the core code: the factory_version of a run. */
 function computeVersion(definitionDir: string, coreDir: string): string {
   const h = createHash("sha256");
-  const parts: Array<[string, string]> = [...DEFINITION_FILES.map((t): [string, string] => [definitionDir, t]), ...CORE_FILES.map((t): [string, string] => [coreDir, t]), [repoRoot(coreDir), LOCK_FILE]];
+  const parts: Array<[string, string]> = [
+    ...DEFINITION_FILES.map((t): [string, string] => [definitionDir, t]),
+    ...CORE_FILES.map((t): [string, string] => [coreDir, t]),
+    [repoRoot(coreDir), LOCK_FILE],
+  ];
   for (const [root, top] of parts) {
     const path = join(root, top);
     if (!existsSync(path)) continue;
@@ -356,7 +372,10 @@ export class Config {
       for (const t of a.triggers) {
         if (t.provider === TRIGGER[0] && t.event === TRIGGER[1]) {
           const env = this.environment;
-          const filter = env === null ? t.filter : { ...t.filter, labels: (t.filter.labels ?? []).map((l: string) => `${l}@${env}`) };
+          const filter =
+            env === null
+              ? t.filter
+              : { ...t.filter, labels: (t.filter.labels ?? []).map((l: string) => `${l}@${env}`) };
           out.push({ name, filter, instruction: a.instruction });
           break;
         }
@@ -402,7 +421,13 @@ export class Config {
 
   /** The labels the automation's github triggers route by: a PR it opens carries those the ticket has. Empty for a schedule. */
   routingLabels(automation: string): Array<string> {
-    return [...new Set(this.githubTriggers().filter((t) => t.name === automation).flatMap((t) => t.labels))];
+    return [
+      ...new Set(
+        this.githubTriggers()
+          .filter((t) => t.name === automation)
+          .flatMap((t) => t.labels),
+      ),
+    ];
   }
 
   /** Emit `event` for `run` with its data; returns the text its handler renders. */
@@ -540,12 +565,16 @@ export class Config {
 
   /** Minutes a step may stay in a state, by state; a state not listed gets its default (timeoutS). */
   get timeoutsMinutes(): Record<string, number> {
-    return Object.fromEntries(Object.entries(req(this.raw, "timeouts_minutes") as Dict).map(([state, minutes]) => [state, toInt(minutes)]));
+    return Object.fromEntries(
+      Object.entries(req(this.raw, "timeouts_minutes") as Dict).map(([state, minutes]) => [state, toInt(minutes)]),
+    );
   }
 
   /** Minutes a gate may wait for a person, by gate Stage ID; a gate not listed has no limit (gateTimeoutS). */
   get gateTimeoutsMinutes(): Record<string, number> {
-    return Object.fromEntries(Object.entries((this.raw.gate_timeouts_minutes ?? {}) as Dict).map(([gate, minutes]) => [gate, toInt(minutes)]));
+    return Object.fromEntries(
+      Object.entries((this.raw.gate_timeouts_minutes ?? {}) as Dict).map(([gate, minutes]) => [gate, toInt(minutes)]),
+    );
   }
 
   get waitForChecks(): boolean {
@@ -663,10 +692,14 @@ function factoryFolder(dir: string, d: string, githubFolder: GitHubFolder | null
 }
 
 /** Load every definition under each folder, each folder fetched from its `githubFolder` (null: not fetched). Factory names must be unique across all of them. */
-export function loadFolders(folders: ReadonlyArray<{ dir: string; githubFolder: GitHubFolder | null }>, coreDir: string = HOME): Array<Config> {
+export function loadFolders(
+  folders: ReadonlyArray<{ dir: string; githubFolder: GitHubFolder | null }>,
+  coreDir: string = HOME,
+): Array<Config> {
   const cfgs = folders.flatMap(({ dir, githubFolder }) => {
     const dirs = definitionDirs(dir);
-    if (dirs.length === 0) throw new NoDefinitionsError(`no factory definition (factory.yaml in it, or in a subdirectory) in ${dir}`);
+    if (dirs.length === 0)
+      throw new NoDefinitionsError(`no factory definition (factory.yaml in it, or in a subdirectory) in ${dir}`);
     return dirs.map((d) => load(d, coreDir, factoryFolder(dir, d, githubFolder)));
   });
   const seen = new Map<string, string>();
@@ -718,7 +751,13 @@ function flattenBlueprint(rawBlueprint: Dict | undefined): Blueprint | null {
 export function load(root: string, coreDir: string = HOME, githubFolder: GitHubFolder | null = null): Config {
   const raw = loadYaml(read(join(root, "factory.yaml"))) as Dict;
   const version = computeVersion(root, coreDir);
-  const cfg = new Config(raw, root, coreDir, githubFolder === null ? version : `${version}@${githubFolder.sha.slice(0, 12)}`, githubFolder);
+  const cfg = new Config(
+    raw,
+    root,
+    coreDir,
+    githubFolder === null ? version : `${version}@${githubFolder.sha.slice(0, 12)}`,
+    githubFolder,
+  );
   cfg.environment = process.env.FACTORY_ENVIRONMENT || null;
   const defaults = raw.workerDefaults ?? {};
 
@@ -761,7 +800,12 @@ export function load(root: string, coreDir: string = HOME, githubFolder: GitHubF
   cfg.blueprint = flattenBlueprint(raw.blueprint);
 
   const automationsDir = join(root, "automations");
-  for (const path of globStar(automationsDir, dirNames(automationsDir), (n) => isDir(join(automationsDir, n)), "automation.md")) {
+  for (const path of globStar(
+    automationsDir,
+    dirNames(automationsDir),
+    (n) => isDir(join(automationsDir, n)),
+    "automation.md",
+  )) {
     if (!existsSync(path)) continue;
     const [front, body] = splitFrontMatter(read(path));
     if (front === null) throw new Error(`${path}: no front matter`);
@@ -781,7 +825,9 @@ export function load(root: string, coreDir: string = HOME, githubFolder: GitHubF
     cfg.runners.set(basename(path).slice(0, -".yaml".length), loadYaml(read(path)) as Dict);
   }
   cfg.skills = loadSkills(join(root, "skills"));
-  const permissions = existsSync(join(root, PERMISSIONS_POLICY)) ? (loadYaml(read(join(root, PERMISSIONS_POLICY))) as Dict | null) : null;
+  const permissions = existsSync(join(root, PERMISSIONS_POLICY))
+    ? (loadYaml(read(join(root, PERMISSIONS_POLICY))) as Dict | null)
+    : null;
   cfg.sandboxSecrets = [...(permissions?.secrets?.allowed_in_sandbox ?? [])];
   cfg.egressAllow = (loadYaml(read(join(root, EGRESS_POLICY))) as Dict).allow;
   return cfg;

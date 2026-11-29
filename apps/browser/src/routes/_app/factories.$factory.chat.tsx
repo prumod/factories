@@ -18,13 +18,19 @@ function FactoryChat() {
       <PageHeader factory={factory} title="Chat" />
       <div className="px-6 py-5">
         {error && <p className="text-sm text-muted-foreground">The threads could not be loaded.</p>}
-        {data?.threads.length === 0 && <p className="text-sm text-muted-foreground">No Run Threads yet. Create one from a run&apos;s page.</p>}
+        {data?.threads.length === 0 && (
+          <p className="text-sm text-muted-foreground">No Run Threads yet. Create one from a run&apos;s page.</p>
+        )}
         {data && data.threads.length > 0 && (
           <ul aria-label="Run Threads" className="divide-y rounded-md border">
             {data.threads.map((thread) => (
               <li key={thread.id} className="flex items-center gap-4 px-4 py-3 text-sm">
-                <Link {...threadPage(factory, thread.id)} className="min-w-0 flex-1 truncate font-medium hover:underline">
-                  {thread.run.issue.title} <span className="font-normal text-muted-foreground">#{thread.run.issue.number}</span>
+                <Link
+                  {...threadPage(factory, thread.id)}
+                  className="min-w-0 flex-1 truncate font-medium hover:underline"
+                >
+                  {thread.run.issue.title}{" "}
+                  <span className="font-normal text-muted-foreground">#{thread.run.issue.number}</span>
                 </Link>
                 <RunStateBadge stateClass={thread.run.stateClass} state={thread.run.state} />
                 <time dateTime={thread.createdAt} className="shrink-0 text-xs text-muted-foreground">

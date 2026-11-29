@@ -17,7 +17,11 @@ const THEME = "github-dark-default";
 let highlighter: Promise<HighlighterCore> | null = null;
 
 async function highlight(code: string, lang: BundledLanguage): Promise<string> {
-  highlighter ??= createHighlighterCore({ themes: [import("shiki/themes/github-dark-default.mjs")], langs: [], engine: createJavaScriptRegexEngine() });
+  highlighter ??= createHighlighterCore({
+    themes: [import("shiki/themes/github-dark-default.mjs")],
+    langs: [],
+    engine: createJavaScriptRegexEngine(),
+  });
   const h = await highlighter;
   if (!h.getLoadedLanguages().includes(lang)) await h.loadLanguage(bundledLanguages[lang]);
   return h.codeToHtml(code, { lang, theme: THEME });
@@ -39,5 +43,9 @@ export function Code({ path, code, className }: { path: string; code: string; cl
     };
   }, [path, code]);
   const box = cn("overflow-auto rounded-md border p-3 font-mono text-xs [&_pre]:bg-transparent!", className);
-  return html ? <div className={box} dangerouslySetInnerHTML={{ __html: html }} /> : <pre className={cn(box, "bg-muted/40 whitespace-pre-wrap")}>{code}</pre>;
+  return html ? (
+    <div className={box} dangerouslySetInnerHTML={{ __html: html }} />
+  ) : (
+    <pre className={cn(box, "bg-muted/40 whitespace-pre-wrap")}>{code}</pre>
+  );
 }

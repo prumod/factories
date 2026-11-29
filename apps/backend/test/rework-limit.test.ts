@@ -44,7 +44,9 @@ describe("rework counts per Stage", () => {
     expect(await db.transition(run.id, "verify", "checked", null, {}, undefined, [], "implement")).toBe(true);
     expect(await db.reworkCount(run.id, "implement")).toBe(1);
     expect(await db.reworkCount(run.id, "verify")).toBe(0);
-    expect(await db.transition(run.id, "implement", "sent back again", null, {}, undefined, [], "implement")).toBe(true);
+    expect(await db.transition(run.id, "implement", "sent back again", null, {}, undefined, [], "implement")).toBe(
+      true,
+    );
     expect(await db.reworkCount(run.id, "implement")).toBe(2);
   });
 

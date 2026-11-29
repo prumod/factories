@@ -23,7 +23,17 @@ import { Engine } from "../src/engine.js";
 import { runBranch } from "../src/gitops.js";
 import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
-import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, remoteSha, sh, tmp, walkFiles, writeIn } from "./fakes.js";
+import {
+  cannedAgent,
+  FakeGitHub,
+  LocalSandboxes,
+  makeRemote,
+  remoteSha,
+  sh,
+  tmp,
+  walkFiles,
+  writeIn,
+} from "./fakes.js";
 import type { AgentCall } from "./fakes.js";
 import { REDACTION } from "./helpers.js";
 import { GH_TOKEN, OAUTH, usePostgres } from "./step-harness.js";
@@ -46,11 +56,26 @@ const TRIAGE = {
   verification: "unit test",
   route: "plan",
 };
-const PLAN = { skill: "plan", summary: "Add subtract", steps: ["write it", "test it"], files: ["src/sub.js"], tests: ["test/index.test.js"], risk: "low", route: "implement" };
+const PLAN = {
+  skill: "plan",
+  summary: "Add subtract",
+  steps: ["write it", "test it"],
+  files: ["src/sub.js"],
+  tests: ["test/index.test.js"],
+  risk: "low",
+  route: "implement",
+};
 
 function implementOk(call: AgentCall): Dict {
   writeFileSync(join(call.root, "workspace/repo/src/sub.js"), "module.exports = (a, b) => a - b;\n");
-  return { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "", route: "verify" };
+  return {
+    skill: "implement",
+    status: "done",
+    summary: "added subtract",
+    commit_message: "Add subtract",
+    notes: "",
+    route: "verify",
+  };
 }
 
 function verifyOk(call: AgentCall): Dict {
@@ -114,7 +139,10 @@ function outside(): Outside {
     ],
   });
   const agentCalls: Array<AgentCall> = [];
-  const agent = cannedAgent({ triage: () => TRIAGE, plan: () => PLAN, implement: implementOk, verify: verifyOk }, `token ${GH_TOKEN}`);
+  const agent = cannedAgent(
+    { triage: () => TRIAGE, plan: () => PLAN, implement: implementOk, verify: verifyOk },
+    `token ${GH_TOKEN}`,
+  );
   const sb = new LocalSandboxes((call) => {
     agentCalls.push(call);
     return agent(call);
@@ -204,14 +232,24 @@ describe("the whole run", () => {
         expect(o.gh.pulls).toHaveLength(1);
         const eng2 = factory(db, o);
         await eng2.recover();
-        expect((await db.stepsForRun(died.id)).filter((s) => s.state === "OPEN_PR").map((s) => s.status)).toEqual(["interrupted"]);
+        expect((await db.stepsForRun(died.id)).filter((s) => s.state === "OPEN_PR").map((s) => s.status)).toEqual([
+          "interrupted",
+        ]);
 
         const run = await runUntilDone(eng2, db, ref);
         const branch = runBranch(ISSUE, TITLE, run.id);
 
         // ---- the run: the state history and the step rows ----
         expect(run.id).toBe(died.id);
-        expect((await db.states(run.id)).map((s) => s.state)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", "OPEN_PR", "DONE"]);
+        expect((await db.states(run.id)).map((s) => s.state)).toEqual([
+          "RECEIVED",
+          "triage",
+          "plan",
+          "implement",
+          "verify",
+          "OPEN_PR",
+          "DONE",
+        ]);
         const steps = await db.stepsForRun(run.id);
         expect(steps.map((s) => `${s.state}:${s.status}`)).toEqual([
           "triage:succeeded",
@@ -227,7 +265,12 @@ describe("the whole run", () => {
         // ---- the PR: created once, updated on the retry, and labelled ----
         expect(o.gh.pulls).toHaveLength(1);
         const pr = o.gh.pulls[0]!;
-        expect(pr).toMatchObject({ head: branch, base: o.cfg.baseBranch, title: `${TITLE} (factory #${ISSUE})`, labels: [o.cfg.issueTriggers()[0]!.filter.labels[0]] });
+        expect(pr).toMatchObject({
+          head: branch,
+          base: o.cfg.baseBranch,
+          title: `${TITLE} (factory #${ISSUE})`,
+          labels: [o.cfg.issueTriggers()[0]!.filter.labels[0]],
+        });
         expect(pr.body).toContain(`Closes #${ISSUE}.`);
         expect(pr.body).toContain("A human reviews and merges this PR.");
         expect(run.pr).toMatchObject({ number: pr.number, url: pr.html_url, branch, ci: "success", done: true });
@@ -287,7 +330,9 @@ describe("the whole run", () => {
         await cycle(eng2);
         expect(o.gh.pulls).toHaveLength(1);
         expect(o.gh.comments).toHaveLength(2);
-        expect((await db.stepsForRun(run.id)).map((s) => `${s.state}:${s.status}`)).toEqual(steps.map((s) => `${s.state}:${s.status}`));
+        expect((await db.stepsForRun(run.id)).map((s) => `${s.state}:${s.status}`)).toEqual(
+          steps.map((s) => `${s.state}:${s.status}`),
+        );
       } finally {
         o.sb.cleanup();
       }

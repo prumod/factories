@@ -92,9 +92,7 @@ export interface IntakeAdapter {
  * different intake sources (e.g. GitHub Issues and Vercel Board) can run side by side.
  */
 export class CompositeIntake implements IntakeAdapter {
-  constructor(
-    readonly sources: ReadonlyArray<{ matches: (ref: string) => boolean; adapter: IntakeAdapter }>,
-  ) {}
+  constructor(readonly sources: ReadonlyArray<{ matches: (ref: string) => boolean; adapter: IntakeAdapter }>) {}
 
   async poll(): Promise<Array<[automation: string, ticket: Ticket]>> {
     const out: Array<[string, Ticket]> = [];

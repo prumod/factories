@@ -13,7 +13,10 @@ function WorkerCard({ factory, worker, foreman }: { factory: string; worker: Wor
   return (
     <li className={cn("relative rounded-lg border bg-card p-4 hover:bg-accent/40", !foreman && "ml-8")}>
       <div className="min-w-0 flex-1">
-        <Link {...workerPage(factory, worker.name)} className="font-medium after:absolute after:inset-0 after:content-['']">
+        <Link
+          {...workerPage(factory, worker.name)}
+          className="font-medium after:absolute after:inset-0 after:content-['']"
+        >
           {worker.name}
         </Link>
         <p className="text-sm text-muted-foreground">{worker.description}</p>
@@ -34,7 +37,11 @@ function WorkerCard({ factory, worker, foreman }: { factory: string; worker: Wor
 
 function Workers() {
   const { factory } = Route.useParams();
-  const { data } = useQuery({ queryKey: ["workers", factory], queryFn: () => api.workers(factory), refetchInterval: 3000 });
+  const { data } = useQuery({
+    queryKey: ["workers", factory],
+    queryFn: () => api.workers(factory),
+    refetchInterval: 3000,
+  });
   return (
     <>
       <PageHeader factory={factory} title="Workers" />

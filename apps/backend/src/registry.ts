@@ -14,7 +14,10 @@ export class ListingError extends Error {
   override name = "ListingError";
 }
 
-export type RegisterOutcome = { kind: "registered"; repo: string } | { kind: "already_registered" } | { kind: "not_visible" };
+export type RegisterOutcome =
+  | { kind: "registered"; repo: string }
+  | { kind: "already_registered" }
+  | { kind: "not_visible" };
 
 export interface Registry {
   /** Every repository the stored connections can see, read from GitHub now, each flagged when registered, and how many connections there are. Throws ListingError when GitHub cannot list one. */
@@ -44,7 +47,9 @@ export function createRegistry({ db, app, states, afterRegister }: RegistryDeps)
         try {
           return { connection, repos: await app.installationRepositories(connection.installation_id) };
         } catch (error) {
-          throw new ListingError(`GitHub could not list the repositories of ${connection.account_name ?? `installation ${connection.installation_id}`}: ${errorMessage(error)}`);
+          throw new ListingError(
+            `GitHub could not list the repositories of ${connection.account_name ?? `installation ${connection.installation_id}`}: ${errorMessage(error)}`,
+          );
         }
       }),
     );
@@ -57,7 +62,9 @@ export function createRegistry({ db, app, states, afterRegister }: RegistryDeps)
       const choices = seen.flatMap(({ repos }) => repos);
       return {
         connections: seen.length,
-        repositories: [...new Set(choices)].sort((a, b) => a.localeCompare(b)).map((repo) => ({ repo, registered: registered.some((r) => sameRepo(r, repo)) })),
+        repositories: [...new Set(choices)]
+          .sort((a, b) => a.localeCompare(b))
+          .map((repo) => ({ repo, registered: registered.some((r) => sameRepo(r, repo)) })),
       };
     },
 
@@ -72,7 +79,10 @@ export function createRegistry({ db, app, states, afterRegister }: RegistryDeps)
 
     async registered() {
       const known = states();
-      return (await db.registrations()).map(({ repo }): RegisteredRepository => ({ repo, ...(known.get(repo.toLowerCase()) ?? { status: "pending", reason: null }) }));
+      return (await db.registrations()).map(({ repo }): RegisteredRepository => ({
+        repo,
+        ...(known.get(repo.toLowerCase()) ?? { status: "pending", reason: null }),
+      }));
     },
   };
 }

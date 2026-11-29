@@ -8,7 +8,10 @@ import { MemDb } from "./fakes.js";
 
 const NOW = new Date("2026-11-23T12:00:00.000Z");
 
-function connector({ accountName = async () => "example-org", now = NOW }: { accountName?: GitHubApp["accountName"]; now?: Date } = {}) {
+function connector({
+  accountName = async () => "example-org",
+  now = NOW,
+}: { accountName?: GitHubApp["accountName"]; now?: Date } = {}) {
   const db = new MemDb() as unknown as RegistryStore;
   const app = { slug: async () => "example-app", accountName } as unknown as GitHubApp;
   return { db, connector: createConnector({ db, app, webUrl: "https://github.example", now: () => now }) };
@@ -31,7 +34,12 @@ describe("the connect flow", () => {
     const id = new URL(await flow.start("the-owner")).searchParams.get("state")!;
     expect(await flow.draft("unknown")).toBeNull();
 
-    const later = createConnector({ db, app: {} as GitHubApp, webUrl: "https://github.example", now: () => new Date(NOW.getTime() + DRAFT_TTL_MS) });
+    const later = createConnector({
+      db,
+      app: {} as GitHubApp,
+      webUrl: "https://github.example",
+      now: () => new Date(NOW.getTime() + DRAFT_TTL_MS),
+    });
     expect(await later.draft(id)).toBeNull();
   });
 
@@ -47,12 +55,18 @@ describe("the connect flow", () => {
   });
 
   test("a failed account-name lookup still stores the connection, with no name", async () => {
-    const { db, connector: flow } = connector({ accountName: async () => { throw new Error("GitHub is down"); } });
+    const { db, connector: flow } = connector({
+      accountName: async () => {
+        throw new Error("GitHub is down");
+      },
+    });
     const draft = (await flow.draft(new URL(await flow.start("the-owner")).searchParams.get("state")!))!;
 
     await flow.complete(draft, 4242);
 
-    expect(await db.codeHostConnections()).toEqual([expect.objectContaining({ installation_id: 4242, account_name: null })]);
+    expect(await db.codeHostConnections()).toEqual([
+      expect.objectContaining({ installation_id: 4242, account_name: null }),
+    ]);
   });
 
   test("discarding deletes the draft and stores nothing", async () => {
@@ -80,7 +94,9 @@ describe("the connect flow", () => {
     const names: Record<number, string> = { 4242: "example-org", 4243: "other-org" };
     const { db, connector: flow } = connector({ accountName: async (id) => names[id]! });
     await db.addCodeHostConnection({ kind: "github", installation_id: 4242, account_name: "stale-name" });
-    const draft = (await flow.draft(new URL(await flow.startSync("the-owner"), "https://factory.example").searchParams.get("state")!))!;
+    const draft = (await flow.draft(
+      new URL(await flow.startSync("the-owner"), "https://factory.example").searchParams.get("state")!,
+    ))!;
 
     const connections = await flow.completeAll(draft, [4242, 4243]);
 

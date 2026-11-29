@@ -24,7 +24,8 @@ async function openRun(page: Page, id: string) {
 }
 
 const summary = (page: Page) => page.getByRole("region", { name: "Run summary" });
-const phaseRow = (page: Page, label: string) => page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: label, exact: true });
+const phaseRow = (page: Page, label: string) =>
+  page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: label, exact: true });
 
 test("Revert branch toggle is disabled and unchecked on a run with no branch yet", async ({ page }) => {
   // state verification: without a branch, every reached step row disables the Revert branch checkbox.
@@ -49,7 +50,9 @@ test("Revert branch toggle is disabled and unchecked on a run with no branch yet
   }
 });
 
-test("Revert branch toggle defaults to off on a run with a branch, and Rewind with it off leaves the remote branch untouched", async ({ page }) => {
+test("Revert branch toggle defaults to off on a run with a branch, and Rewind with it off leaves the remote branch untouched", async ({
+  page,
+}) => {
   // state verification: leaving Revert off preserves the remote factory/ ref.
   const { remote, seedRepo, base } = workerGit();
   const branch = "factory/issue-502-keep-branch";
@@ -84,7 +87,9 @@ test("Revert branch toggle defaults to off on a run with a branch, and Rewind wi
   expect(await seed.issueComments(502)).toEqual([]);
 });
 
-test("Rewind with Revert branch toggled on resets and force-pushes the factory/ branch to the baseline commit even with an open PR", async ({ page }) => {
+test("Rewind with Revert branch toggled on resets and force-pushes the factory/ branch to the baseline commit even with an open PR", async ({
+  page,
+}) => {
   // result verification: toggling Revert on resets the remote factory/ branch to base and keeps the PR/issue untouched.
   const { remote, seedRepo, base } = workerGit();
   const branch = "factory/issue-503-rewind-revert";
@@ -114,7 +119,10 @@ test("Rewind with Revert branch toggled on resets and force-pushes the factory/ 
   await openRun(page, id);
   expect(remoteSha(remote, `refs/heads/${branch}`)).toBe(commit2);
 
-  const toggle = phaseRow(page, "Implement").getByRole("checkbox", { name: "Revert branch for Implement", exact: true });
+  const toggle = phaseRow(page, "Implement").getByRole("checkbox", {
+    name: "Revert branch for Implement",
+    exact: true,
+  });
   await expect(toggle).not.toBeChecked();
   await toggle.click();
   await expect(toggle).toBeChecked();
@@ -127,7 +135,9 @@ test("Rewind with Revert branch toggled on resets and force-pushes the factory/ 
   expect(await seed.issueComments(503)).toEqual([]);
 });
 
-test("Rerun with Revert branch toggled on resets the factory/ branch to the base SHA for an early step and transitions immediately", async ({ page }) => {
+test("Rerun with Revert branch toggled on resets the factory/ branch to the base SHA for an early step and transitions immediately", async ({
+  page,
+}) => {
   // result verification: Rerun with Revert on moves straight to PLAN and resets the branch to base.
   const { remote, seedRepo, base } = workerGit();
   const branch = "factory/issue-504-rerun-revert";

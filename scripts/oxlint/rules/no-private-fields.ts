@@ -8,8 +8,7 @@ export const noPrivateFieldsRule = defineRule({
       description: "Disallow ES #private fields and methods; use TypeScript private modifiers instead.",
     },
     messages: {
-      disallowed:
-        "Avoid ES `#{{name}}` private syntax; use TypeScript's `private` modifier instead.",
+      disallowed: "Avoid ES `#{{name}}` private syntax; use TypeScript's `private` modifier instead.",
     },
     schema: [],
   },

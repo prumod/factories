@@ -13,7 +13,12 @@ import type { Config } from "../src/config.js";
 import { createRegistryPoller } from "../src/registry-poller.js";
 import type { RegistryHost, StartingFactory } from "../src/registry-poller.js";
 import { FakeGitHub, MemDb, tmp } from "./fakes.js";
-import { FACTORY_FOLDER, INVALID_FIRST_REASON, invalidFactoryFolder, validFactoryFolder } from "./e2e/factory-folder.js";
+import {
+  FACTORY_FOLDER,
+  INVALID_FIRST_REASON,
+  invalidFactoryFolder,
+  validFactoryFolder,
+} from "./e2e/factory-folder.js";
 
 const ACME_API = "acme/api";
 const ACME_TWIN = "acme/twin";
@@ -23,7 +28,8 @@ async function setup(repos: ReadonlyArray<string> = [ACME_API]) {
   const gh = new FakeGitHub("acme/factory");
   const serve = gh.json.bind(gh);
   // GitHub answers GET /repos/{owner}/{name} with the default branch; the fake serves the git data.
-  gh.json = async (method: string, path: string, opts?: any) => (/^\/repos\/[^/]+\/[^/]+$/.test(path) ? { default_branch: "main" } : serve(method, path, opts));
+  gh.json = async (method: string, path: string, opts?: any) =>
+    /^\/repos\/[^/]+\/[^/]+$/.test(path) ? { default_branch: "main" } : serve(method, path, opts);
 
   const db = new MemDb();
   const connection = await db.addCodeHostConnection({ kind: "github", installation_id: 1, account_name: "acme" });
@@ -43,8 +49,21 @@ async function setup(repos: ReadonlyArray<string> = [ACME_API]) {
     },
   };
   const dataDir = tmp("registry-poller-");
-  const poller = createRegistryPoller({ db, app: { tokens: () => async () => "ghs_test" } as unknown as GitHubApp, github: () => gh, folder: FACTORY_FOLDER, pollSeconds: 60, dataDir, host });
-  return { gh, poller, starts, push: (repo: string, files: Record<string, string>) => gh.pushDefinitions(repo, "main", files) };
+  const poller = createRegistryPoller({
+    db,
+    app: { tokens: () => async () => "ghs_test" } as unknown as GitHubApp,
+    github: () => gh,
+    folder: FACTORY_FOLDER,
+    pollSeconds: 60,
+    dataDir,
+    host,
+  });
+  return {
+    gh,
+    poller,
+    starts,
+    push: (repo: string, files: Record<string, string>) => gh.pushDefinitions(repo, "main", files),
+  };
 }
 
 describe("a running factory", () => {
@@ -69,7 +88,10 @@ describe("a newly valid factory", () => {
     push(ACME_TWIN, validFactoryFolder({ name: "acme-api" }));
     await poller.sync();
 
-    expect(poller.states.get(ACME_TWIN)).toEqual({ status: "invalid_configuration", reason: "the factory name acme-api is already used by a running factory" });
+    expect(poller.states.get(ACME_TWIN)).toEqual({
+      status: "invalid_configuration",
+      reason: "the factory name acme-api is already used by a running factory",
+    });
     expect(starts.map((s) => s.cfg.name)).toEqual(["acme-api"]);
   });
 
@@ -79,7 +101,10 @@ describe("a newly valid factory", () => {
     push(ACME_TWIN, validFactoryFolder({ name: "acme-chatty", chat: true }));
     await poller.sync();
 
-    expect(poller.states.get(ACME_TWIN)).toEqual({ status: "invalid_configuration", reason: "chat: true is already set by the running factory acme-api" });
+    expect(poller.states.get(ACME_TWIN)).toEqual({
+      status: "invalid_configuration",
+      reason: "chat: true is already set by the running factory acme-api",
+    });
     expect(starts.map((s) => s.cfg.name)).toEqual(["acme-api"]);
   });
 });

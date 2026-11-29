@@ -84,7 +84,9 @@ export function doneCheckCommand(d: Dict): string | null {
  * stores this same value. The raw source ticket is not returned: no step reads it except to store it redacted.
  */
 export async function ticket(ctx: StepCtx, run: Run): Promise<Dict> {
-  const t = redactTicket(withOperatorComments(await ctx.intake.get(run.issue_ref), run.ticket), (text) => ctx.redactor.text(text));
+  const t = redactTicket(withOperatorComments(await ctx.intake.get(run.issue_ref), run.ticket), (text) =>
+    ctx.redactor.text(text),
+  );
   await ctx.db.updateRun(run.id, { ticket: t });
   return t;
 }
@@ -95,7 +97,11 @@ export async function ticket(ctx: StepCtx, run: Run): Promise<Dict> {
  * What a stage's prompt is built from: its Worker's prompt, its instructions (the blueprint entry's inline `prompt`, else
  * stages/<id>.md), its outgoing routes and Skills, and the run's context.
  */
-export function stageContext(ctx: StepCtx, a: StageAssignment, over: { verification?: Verification | null; enforced?: Array<EnforcedRule> } = {}): StageContext {
+export function stageContext(
+  ctx: StepCtx,
+  a: StageAssignment,
+  over: { verification?: Verification | null; enforced?: Array<EnforcedRule> } = {},
+): StageContext {
   const stage = stageOf(ctx.cfg.blueprint!, a.stage);
   const file = ctx.cfg.stages.get(stage.id) ?? ctx.cfg.stages.get(stage.leafId);
   const worker = a.worker === null ? undefined : ctx.cfg.workers.get(a.worker);
@@ -130,7 +136,8 @@ function firstPrompt(ctx: StepCtx, run: Run, sb: AgentSandbox, stage: StageConte
  */
 export function sandboxEntry(run: Run, step: Step): SandboxEntryOptions {
   if (step.sandbox_id) return { adopt: step.sandbox_id };
-  if (run.wait_snapshot_id && waitReplyOf(run.feedback)?.stage === step.state) return { restoreFrom: run.wait_snapshot_id };
+  if (run.wait_snapshot_id && waitReplyOf(run.feedback)?.stage === step.state)
+    return { restoreFrom: run.wait_snapshot_id };
   return {};
 }
 
@@ -177,7 +184,11 @@ export const doStage = (ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntry
     ctx,
     run,
     step,
-    async (r) => ({ "deliverable.json": await deliverable(ctx, r), "plan.json": r.plan || {}, ...(r.feedback ? { "feedback.json": r.feedback } : {}) }),
+    async (r) => ({
+      "deliverable.json": await deliverable(ctx, r),
+      "plan.json": r.plan || {},
+      ...(r.feedback ? { "feedback.json": r.feedback } : {}),
+    }),
     entry,
   );
 
@@ -235,9 +246,30 @@ export type ImplementOutcome =
   | { kind: "wait"; wait: WaitRequest; snapshotId: string }
   | { kind: "no_changes"; implement: Dict; doneCheck: DoneCheckSummary | null }
   | { kind: "policy_rejected"; reason: string; implement: Dict; doneCheck: DoneCheckSummary | null }
-  | { kind: "check_failed"; headSha: string; branch: string; reason: string; implement: Dict; doneCheck: DoneCheckSummary }
-  | { kind: "blocked"; headSha: string; branch: string; reason: string; implement: Dict; doneCheck: DoneCheckSummary | null }
-  | { kind: "bundled"; headSha: string; branch: string; reason: string; implement: Dict; doneCheck: DoneCheckSummary | null };
+  | {
+      kind: "check_failed";
+      headSha: string;
+      branch: string;
+      reason: string;
+      implement: Dict;
+      doneCheck: DoneCheckSummary;
+    }
+  | {
+      kind: "blocked";
+      headSha: string;
+      branch: string;
+      reason: string;
+      implement: Dict;
+      doneCheck: DoneCheckSummary | null;
+    }
+  | {
+      kind: "bundled";
+      headSha: string;
+      branch: string;
+      reason: string;
+      implement: Dict;
+      doneCheck: DoneCheckSummary | null;
+    };
 
 type SandboxImplementResult =
   | { kind: "wait"; wait: WaitRequest; snapshotId: string }
@@ -261,7 +293,12 @@ export function serializeImplementOutcome(outcome: ImplementOutcome): Dict {
     case "wait":
       return waitStepOutcome(outcome.wait, outcome.snapshotId);
     case "no_changes":
-      return { ok: false, reason: "the coder made no changes", implement: outcome.implement, ...doneCheckField(outcome.doneCheck) };
+      return {
+        ok: false,
+        reason: "the coder made no changes",
+        implement: outcome.implement,
+        ...doneCheckField(outcome.doneCheck),
+      };
     case "policy_rejected":
       return { ok: false, reason: outcome.reason, implement: outcome.implement, ...doneCheckField(outcome.doneCheck) };
     case "check_failed":
@@ -286,7 +323,12 @@ export function serializeImplementOutcome(outcome: ImplementOutcome): Dict {
   }
 }
 
-export async function runImplement(ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntryOptions): Promise<ImplementOutcome> {
+export async function runImplement(
+  ctx: StepCtx,
+  run: Run,
+  step: Step,
+  entry?: SandboxEntryOptions,
+): Promise<ImplementOutcome> {
   const attachments = await runAttachments(ctx, run, step);
   const enforced = attachments.filter((a) => a.kind === "enforced").map((a) => ({ stake: a.stake, rule: a.rule }));
   const ws = ctx.pushBroker.workspace(run);
@@ -364,7 +406,11 @@ export async function runImplement(ctx: StepCtx, run: Run, step: Step, entry?: S
       const sha = await ws.applyBundle(bundle, start);
       const baseSha = run.base_sha ?? (run.branch ? await ws.mergeBase(sha) : start);
       await ws.push(sha);
-      await ctx.db.updateRun(run.id, { head_sha: sha, branch: ws.branch, ...(run.base_sha ? {} : { base_sha: baseSha }) }, [pushedEvent(ws.branch, sha)]);
+      await ctx.db.updateRun(
+        run.id,
+        { head_sha: sha, branch: ws.branch, ...(run.base_sha ? {} : { base_sha: baseSha }) },
+        [pushedEvent(ws.branch, sha)],
+      );
       return sha;
     });
   } catch (error) {
@@ -465,7 +511,8 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
         ["test-command-output.txt", "/workspace/.factory/evidence/test-command-output.txt"],
         ["done-check-output.txt", DONE_CHECK_OUTPUT],
       ]);
-      for (const ev of get(verdict, "evidence", []) as Array<Dict>) files.set(basename(ev.path), "/workspace/" + ev.path);
+      for (const ev of get(verdict, "evidence", []) as Array<Dict>)
+        files.set(basename(ev.path), "/workspace/" + ev.path);
       for (const [name, path] of files) {
         let data: Buffer | null = await sb.fetch(path);
         if (data === null) continue;
@@ -525,7 +572,11 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
     if (testExit !== 0) verdict.verdict = "fail";
   }
   if (checkExit !== null) {
-    checks.push({ name: "factory done check", result: checkExit === 0 ? "pass" : "fail", detail: `\`${check}\` exited ${checkExit}` });
+    checks.push({
+      name: "factory done check",
+      result: checkExit === 0 ? "pass" : "fail",
+      detail: `\`${check}\` exited ${checkExit}`,
+    });
     if (checkExit !== 0) verdict.verdict = "fail";
   }
   for (const violation of headBindingViolations(verdict.commit_sha, head)) {
@@ -533,7 +584,11 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
     verdict.verdict = "fail";
   }
   if (protectedHits.length > 0) {
-    checks.push({ name: "protected paths", result: "fail", detail: `change touches protected paths: ${protectedHits.join(", ")}` });
+    checks.push({
+      name: "protected paths",
+      result: "fail",
+      detail: `change touches protected paths: ${protectedHits.join(", ")}`,
+    });
     verdict.summary = `${verdict.summary ? `${verdict.summary} ` : ""}[protected paths: ${protectedHits.join(", ")}]`;
     verdict.verdict = "fail";
   }
@@ -545,7 +600,20 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
   if (shadowReview !== null) {
     const redactedShadow = redactJson(shadowReview, (text) => ctx.redactor.text(text)) as ShadowReviewResult;
     const shadowPath = runDir(ctx, run.id, "shadow-review", `${step.id}.json`);
-    writeFileSync(shadowPath, JSON.stringify({ run_id: run.id, step_id: step.id, head_sha: head, primary_verdict: verdict.verdict, shadow_review: redactedShadow }, null, 2));
+    writeFileSync(
+      shadowPath,
+      JSON.stringify(
+        {
+          run_id: run.id,
+          step_id: step.id,
+          head_sha: head,
+          primary_verdict: verdict.verdict,
+          shadow_review: redactedShadow,
+        },
+        null,
+        2,
+      ),
+    );
     verdict.shadow_review = redactedShadow;
     if (redactedShadow.mode === "enforce" && redactedShadow.verdict === "fail") {
       for (const c of redactedShadow.checks) {
@@ -572,7 +640,11 @@ interface StakeCommand {
 }
 
 /** Check the grader's result against the run's unaided attachments: exactly one result each. */
-function gradesFor(result: Dict, unaided: Array<StakeAttachment>, commands: Map<string, StakeCommand>): Array<StakeGrade> {
+function gradesFor(
+  result: Dict,
+  unaided: Array<StakeAttachment>,
+  commands: Map<string, StakeCommand>,
+): Array<StakeGrade> {
   const grades = result.grades as Array<StakeGrade>;
   const names = unaided.map((a) => a.stake).sort(codepointCompare);
   const given = grades.map((g) => g.stake).sort(codepointCompare);
@@ -582,16 +654,24 @@ function gradesFor(result: Dict, unaided: Array<StakeAttachment>, commands: Map<
   return grades.map((g) => {
     const command = commands.get(g.stake);
     if (command === undefined) {
-      if (g.grade === "again" && g.cited_lines.length === 0) throw new StepFailure(`grade: ${g.stake}: a criterion violation needs cited lines`);
+      if (g.grade === "again" && g.cited_lines.length === 0)
+        throw new StepFailure(`grade: ${g.stake}: a criterion violation needs cited lines`);
       return g;
     }
     // The factory's exit code decides a command check, in both directions.
     if (command.exit_code === 0) {
-      if (g.grade === "again") throw new StepFailure(`grade: ${g.stake}: the command check passed, so its grade cannot be again`);
+      if (g.grade === "again")
+        throw new StepFailure(`grade: ${g.stake}: the command check passed, so its grade cannot be again`);
       return g;
     }
     if (g.grade === "again") return g;
-    return { ...g, grade: "again", violation_count: 1, cited_lines: [], reason: `The command check exited ${command.exit_code}.` };
+    return {
+      ...g,
+      grade: "again",
+      violation_count: 1,
+      cited_lines: [],
+      reason: `The command check exited ${command.exit_code}.`,
+    };
   });
 }
 
@@ -624,7 +704,12 @@ export async function doGrade(ctx: StepCtx, run: Run, step: Step): Promise<Dict>
       "grade-context.json": jsonIndent({
         base_sha: base,
         head_sha: head,
-        attachments: unaided.map((a) => ({ stake: a.stake, rule: a.rule, check: a.stake_check, command: commands.get(a.stake) ?? null })),
+        attachments: unaided.map((a) => ({
+          stake: a.stake,
+          rule: a.rule,
+          check: a.stake_check,
+          command: commands.get(a.stake) ?? null,
+        })),
       }),
       "change.diff": diff,
       "implement-transcript.jsonl": transcript,
@@ -633,14 +718,24 @@ export async function doGrade(ctx: StepCtx, run: Run, step: Step): Promise<Dict>
     if (turn.kind === "wait") throw new StepFailure("grade: wait requests are not allowed in GRADE");
     return turn.result;
   });
-  const grades = redactJson(gradesFor(result, unaided, commands), (text) => ctx.redactor.text(text)) as Array<StakeGrade>;
+  const grades = redactJson(gradesFor(result, unaided, commands), (text) =>
+    ctx.redactor.text(text),
+  ) as Array<StakeGrade>;
   if (!(await ctx.db.recordGrades(run, grades))) throw new Superseded(`run ${run.id} left GRADE`);
   return { commit_sha: head, grades };
 }
 
 /** The PR description: plan, verdict, checks, evidence links and the test output tail; redacted. */
-export function prBody(ctx: StepCtx, run: Run, evidenceBranch: string | null, evidenceNames: Array<string>, lapses: Array<Lapse>): string {
-  const testOut = ((run.verdict?.evidence_files ?? []) as Array<string>).find((p) => p.endsWith("test-command-output.txt"));
+export function prBody(
+  ctx: StepCtx,
+  run: Run,
+  evidenceBranch: string | null,
+  evidenceNames: Array<string>,
+  lapses: Array<Lapse>,
+): string {
+  const testOut = ((run.verdict?.evidence_files ?? []) as Array<string>).find((p) =>
+    p.endsWith("test-command-output.txt"),
+  );
   const body = ctx.cfg.emit("pr-body", run, {
     evidenceBranch,
     evidenceNames,
@@ -656,11 +751,16 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   const remote = await ws.remoteBranchSha();
   const v: Dict = run.verdict || {};
   if (v.verdict !== "pass" || v.commit_sha !== run.head_sha || remote !== run.head_sha) {
-    return { invalidated: true, remote_sha: remote, reason: `verdict is for ${py(v.commit_sha)}, branch head is ${py(remote)}` };
+    return {
+      invalidated: true,
+      remote_sha: remote,
+      reason: `verdict is for ${py(v.commit_sha)}, branch head is ${py(remote)}`,
+    };
   }
   await ensureCurrent(ctx, step);
   const evidence = new Map<string, Buffer>();
-  for (const p of (get(v, "evidence_files", []) as Array<string>)) if (isFile(p)) evidence.set(basename(p), readFileSync(p));
+  for (const p of get(v, "evidence_files", []) as Array<string>)
+    if (isFile(p)) evidence.set(basename(p), readFileSync(p));
   const lapses = (await ctx.db.attachmentsForRun(run.id))
     .filter((a) => a.grade === "again")
     .map((a) => ({ stake: a.stake, violation_count: a.violation_count!, reason: a.reason! }));
@@ -671,7 +771,9 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   const { pr, existing } = await ctx.pushBroker.fenced(run.id, fenceOf(step), async () => {
     const evidenceBranch = await ws.pushEvidence(evidence);
     const body = prBody(ctx, run, evidenceBranch, [...evidence.keys()].sort(codepointCompare), lapses);
-    const onBranch: Array<Dict> = await ctx.gh.json("GET", `/repos/${repo}/pulls`, { params: { head: `${owner}:${ws.branch}`, state: "all" } });
+    const onBranch: Array<Dict> = await ctx.gh.json("GET", `/repos/${repo}/pulls`, {
+      params: { head: `${owner}:${ws.branch}`, state: "all" },
+    });
     // A PR closed without merging is over: its head may have been force-pushed, which GitHub will not reopen, so the
     // change gets a new PR. An open PR (a retry or a restart) or a merged one (the change already landed) is reused.
     const existing = onBranch.find((p) => p.state === "open") ?? onBranch.find((p) => p.merged_at);
@@ -679,7 +781,9 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     if (existing) {
       pr = await ctx.gh.json("PATCH", `/repos/${repo}/pulls/${existing.number}`, { json: { body, title } });
     } else {
-      pr = await ctx.gh.json("POST", `/repos/${repo}/pulls`, { json: { title, head: ws.branch, base: ctx.cfg.baseBranch, body } });
+      pr = await ctx.gh.json("POST", `/repos/${repo}/pulls`, {
+        json: { title, head: ws.branch, base: ctx.cfg.baseBranch, body },
+      });
     }
     return { pr, existing };
   });
@@ -687,7 +791,8 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   // the automation's `labels` filter (adding a label the PR already has is a no-op).
   const filterLabels = ctx.cfg.routingLabels(run.automation!);
   const routing = ((run.ticket.labels ?? []) as Array<string>).filter((x) => filterLabels.includes(x));
-  if (routing.length > 0) await ctx.gh.json("POST", `/repos/${repo}/issues/${pr.number}/labels`, { json: { labels: routing } });
+  if (routing.length > 0)
+    await ctx.gh.json("POST", `/repos/${repo}/issues/${pr.number}/labels`, { json: { labels: routing } });
   if (!existing) {
     // GitHub timestamps have one-second resolution; post the link comment in a later second
     // than the PR so the issue's history orders them correctly.
@@ -703,8 +808,14 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     done: false,
   };
   await ctx.db.updateRun(run.id, { pr: info }, [pullRequestOpenedEvent(pr.number, pr.html_url)]);
-  await ctx.intake.comment(run.issue_ref, `${run.id}:pr`, ctx.redactor.text(ctx.cfg.emit("pr-opened", { ...run, pr: info }, {})));
-  const [ci, detail] = ctx.cfg.waitForChecks ? await waitForChecks(ctx, run.head_sha!) : (["none", []] as [string, Array<Dict>]);
+  await ctx.intake.comment(
+    run.issue_ref,
+    `${run.id}:pr`,
+    ctx.redactor.text(ctx.cfg.emit("pr-opened", { ...run, pr: info }, {})),
+  );
+  const [ci, detail] = ctx.cfg.waitForChecks
+    ? await waitForChecks(ctx, run.head_sha!)
+    : (["none", []] as [string, Array<Dict>]);
   if (ci !== "failure") await scheduleStakes(ctx, run, step);
   return { pr_url: pr.html_url, pr_number: pr.number, ci, ci_detail: detail };
 }
@@ -735,7 +846,11 @@ async function failedRunDetail(ctx: StepCtx, repo: string, run: Dict): Promise<D
   const jobs: Array<Dict> = [];
   try {
     for (let page = 1; ; page++) {
-      const batch: Array<Dict> = (await ctx.gh.json("GET", `/repos/${repo}/actions/runs/${run.id}/jobs`, { params: { filter: "latest", per_page: 100, page } })).jobs;
+      const batch: Array<Dict> = (
+        await ctx.gh.json("GET", `/repos/${repo}/actions/runs/${run.id}/jobs`, {
+          params: { filter: "latest", per_page: 100, page },
+        })
+      ).jobs;
       jobs.push(...batch);
       if (batch.length < 100) break;
     }
@@ -748,7 +863,12 @@ async function failedRunDetail(ctx: StepCtx, repo: string, run: Dict): Promise<D
   const logs = await Promise.all(
     failed.map(async (j) => {
       try {
-        return ctx.redactor.text((await ctx.gh.text(`/repos/${repo}/actions/jobs/${j.id}/logs`)).split("\n").slice(-CI_LOG_TAIL_LINES).join("\n"));
+        return ctx.redactor.text(
+          (await ctx.gh.text(`/repos/${repo}/actions/jobs/${j.id}/logs`))
+            .split("\n")
+            .slice(-CI_LOG_TAIL_LINES)
+            .join("\n"),
+        );
       } catch (error) {
         return logUnavailable(ctx, `the log of ${j.name}`, error);
       }
@@ -770,8 +890,9 @@ export async function waitForChecks(ctx: StepCtx, sha: string): Promise<[string,
   const firstSeen = c.now() + 180_000;
   while (c.now() < deadline) {
     // GitHub Actions workflow runs, not check runs: fine-grained tokens can read them (Actions: Read).
-    const runs: Array<Dict> = (await ctx.gh.json("GET", `/repos/${repo}/actions/runs`, { params: { head_sha: sha, per_page: 100 } }))
-      .workflow_runs;
+    const runs: Array<Dict> = (
+      await ctx.gh.json("GET", `/repos/${repo}/actions/runs`, { params: { head_sha: sha, per_page: 100 } })
+    ).workflow_runs;
     if (runs.length === 0 && c.now() > firstSeen) return ["none", []];
     if (runs.length > 0 && runs.every((r) => r.status === "completed")) {
       const bad = runs.filter((r) => !["success", "neutral", "skipped"].includes(r.conclusion));
@@ -802,7 +923,9 @@ export const PHASE_HANDLERS: Readonly<Record<string, Handler>> = {
 
 /** The handler of the step's state: a core phase's own, else the one for the kind of its stage. */
 function handlerOf(ctx: StepCtx, state: string): Handler {
-  const handler = Object.hasOwn(PHASE_HANDLERS, state) ? PHASE_HANDLERS[state]! : STAGE_HANDLERS[assignmentFor(ctx.cfg, state).kind];
+  const handler = Object.hasOwn(PHASE_HANDLERS, state)
+    ? PHASE_HANDLERS[state]!
+    : STAGE_HANDLERS[assignmentFor(ctx.cfg, state).kind];
   if (!handler) throw new Error(`no handler for state ${state}`);
   return handler;
 }
@@ -837,7 +960,8 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
     await ensureCurrent(ctx, step);
     let outcome = await handler(ctx, run, step, sandboxEntry(run, step));
     outcome = redactJson(outcome, (text) => ctx.redactor.text(text)) as Dict; // agent text is stored redacted
-    if (await endStep(ctx, stepId, { status: "succeeded", outcome, finished_at: now() })) log.info(`step ${stepId} succeeded`);
+    if (await endStep(ctx, stepId, { status: "succeeded", outcome, finished_at: now() }))
+      log.info(`step ${stepId} succeeded`);
     // A wait's snapshot is held by the outcome only: when the step's ending is not recorded, no run will resume from it.
     else if (typeof outcome.snapshot_id === "string") await discardSnapshot(ctx, outcome.snapshot_id);
   } catch (error) {
@@ -845,17 +969,24 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
       if (error instanceof Superseded) {
         await endStep(ctx, stepId, { status: "interrupted", error: error.message, finished_at: now() });
       } else if (error instanceof StepFailure || error instanceof SandboxError || error instanceof GitError) {
-        await endStep(ctx, stepId, { status: "failed", error: cut(ctx.redactor.text(error.message), 2000), finished_at: now() });
+        await endStep(ctx, stepId, {
+          status: "failed",
+          error: cut(ctx.redactor.text(error.message), 2000),
+          finished_at: now(),
+        });
         log.warning(`step ${stepId} failed: ${cut(ctx.redactor.text(error.message), 500)}`);
       } else {
         const name = error instanceof Error ? error.name : "Error";
         const msg = error instanceof Error ? error.message : String(error);
         log.warning(`step ${stepId} crashed: ${cut(ctx.redactor.text(`${name}: ${msg}`), 500)}`);
-        await endStep(ctx, stepId, { status: "failed", error: cut(ctx.redactor.text(`${name}: ${msg}`), 2000), finished_at: now() });
+        await endStep(ctx, stepId, {
+          status: "failed",
+          error: cut(ctx.redactor.text(`${name}: ${msg}`), 2000),
+          finished_at: now(),
+        });
       }
     } catch (error) {
       log.exception(`step ${stepId}: could not record its failure`, error);
     }
   }
 }
-

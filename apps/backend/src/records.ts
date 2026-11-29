@@ -18,7 +18,15 @@ export interface RunRow {
   verdict: unknown;
   verdict_history: Array<unknown> | null;
   fix_attempts: number;
-  pr: { url?: string | null; number?: number | null; branch?: string | null; head_sha?: string | null; merged_at?: string | null; ci?: unknown; done?: boolean } | null;
+  pr: {
+    url?: string | null;
+    number?: number | null;
+    branch?: string | null;
+    head_sha?: string | null;
+    merged_at?: string | null;
+    ci?: unknown;
+    done?: boolean;
+  } | null;
   created_at: Instant;
   updated_at: Instant;
 }
@@ -77,7 +85,11 @@ function iso(v: Instant): string | null {
   return v instanceof Date ? v.toISOString() : v;
 }
 
-export async function build(run: RunRow, store: RecordStore, cfg?: AgentLookup | null): Promise<Record<string, unknown>> {
+export async function build(
+  run: RunRow,
+  store: RecordStore,
+  cfg?: AgentLookup | null,
+): Promise<Record<string, unknown>> {
   const steps = await store.stepsForRun(run.id);
   const agents: Array<Record<string, unknown>> = [];
   const transcripts: Array<string> = [];
@@ -120,7 +132,9 @@ export async function build(run: RunRow, store: RecordStore, cfg?: AgentLookup |
       run_id: a.run_id,
       stake: a.stake,
       kind: a.kind,
-      ...(a.grade === null ? {} : { grade: a.grade, violation_count: a.violation_count, cited_lines: a.cited_lines ?? [], reason: a.reason }),
+      ...(a.grade === null
+        ? {}
+        : { grade: a.grade, violation_count: a.violation_count, cited_lines: a.cited_lines ?? [], reason: a.reason }),
     })),
     pr: {
       url: pr.url ?? null,

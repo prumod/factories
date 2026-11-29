@@ -36,11 +36,16 @@ class StoppableAgent extends HttpAgent {
 }
 
 /** The request header of a Run Thread's factory; none for the global chat. */
-const scopeHeaders = (factory?: string): Record<string, string> => (factory ? { [RUN_THREAD_FACTORY_HEADER]: factory } : {});
+const scopeHeaders = (factory?: string): Record<string, string> =>
+  factory ? { [RUN_THREAD_FACTORY_HEADER]: factory } : {};
 
 /** `factory`: the factory that holds this Run Thread; none for the global chat. */
 export function chatAgent(threadId: string, factory?: string): HttpAgent {
-  const agent = new StoppableAgent({ url: `${CHAT_API}/agent/${CHAT_AGENT}/run`, threadId, headers: { Accept: "text/event-stream", ...scopeHeaders(factory) } });
+  const agent = new StoppableAgent({
+    url: `${CHAT_API}/agent/${CHAT_AGENT}/run`,
+    threadId,
+    headers: { Accept: "text/event-stream", ...scopeHeaders(factory) },
+  });
   agent.scopeHeaders = scopeHeaders(factory);
   return agent;
 }
@@ -77,14 +82,19 @@ const resultStatus = (result: unknown) => {
 /** Where a reply stands on its action calls; null for a message without action calls. */
 export function actionCallsState(message: Pick<ThreadMessage, "role" | "content">): ActionCallsState | null {
   if (message.role !== "assistant") return null;
-  const calls = message.content.filter((p): p is ToolCallMessagePart => p.type === "tool-call" && Object.hasOwn(ACTION_TOOLS, p.toolName));
+  const calls = message.content.filter(
+    (p): p is ToolCallMessagePart => p.type === "tool-call" && Object.hasOwn(ACTION_TOOLS, p.toolName),
+  );
   if (calls.length === 0) return null;
   const answered = calls.filter((c) => c.result !== undefined).map((c) => `${c.toolCallId}:${resultStatus(c.result)}`);
   return { decided: answered.length === calls.length, answered };
 }
 
 const sameState = (a: ActionCallsState | undefined, b: ActionCallsState) =>
-  a !== undefined && a.decided === b.decided && a.answered.length === b.answered.length && a.answered.every((id, i) => id === b.answered[i]);
+  a !== undefined &&
+  a.decided === b.decided &&
+  a.answered.length === b.answered.length &&
+  a.answered.every((id, i) => id === b.answered[i]);
 
 /** The conversation's history, with what the action cards need to keep their reply in it. */
 export interface ChatHistoryAdapter extends ThreadHistoryAdapter {
@@ -122,7 +132,8 @@ export interface ChatHistoryAdapter extends ThreadHistoryAdapter {
 }
 
 /** A reply whose run failed before it said anything. */
-const isEmptyFailure = (m: Pick<ThreadMessage, "role" | "content" | "status">) => m.role === "assistant" && m.status?.type === "incomplete" && m.status.reason === "error" && m.content.length === 0;
+const isEmptyFailure = (m: Pick<ThreadMessage, "role" | "content" | "status">) =>
+  m.role === "assistant" && m.status?.type === "incomplete" && m.status.reason === "error" && m.content.length === 0;
 
 /**
  * The conversation as the backend stores it. `update` is `append` again: the backend replaces a
@@ -222,12 +233,18 @@ export function chatHistory(threadId: string, factory?: string): ChatHistoryAdap
   return {
     async load() {
       behind = false;
-      const r = await fetch(`${CHAT_API}/history/${encodeURIComponent(threadId)}`, { credentials: "same-origin", headers: { Accept: "application/json", ...scopeHeaders(factory) } });
+      const r = await fetch(`${CHAT_API}/history/${encodeURIComponent(threadId)}`, {
+        credentials: "same-origin",
+        headers: { Accept: "application/json", ...scopeHeaders(factory) },
+      });
       if (r.status === 401) throw new SignedOut();
       if (!r.ok) throw new Error(`loading the chat failed: ${r.status}`);
       const history = (await r.json()) as ChatHistory;
       // JSON has no dates: assistant-ui needs createdAt as one.
-      const messages = history.messages.map(({ parentId, message }) => ({ parentId, message: { ...message, createdAt: new Date(message.createdAt as string) } as unknown as ThreadMessage }));
+      const messages = history.messages.map(({ parentId, message }) => ({
+        parentId,
+        message: { ...message, createdAt: new Date(message.createdAt as string) } as unknown as ThreadMessage,
+      }));
       for (const { message } of messages) {
         hold(message);
         firstCreatedAt.set(message.id, message.createdAt);
@@ -300,7 +317,11 @@ const flightChanged = () => {
  * Sends a card's decision under its lock (claimDecision). What it ends with stays in keptCards, so
  * it outlives the card that pressed the button: the card that comes back reads it.
  */
-export function startDecision(toolCallId: string, tabs: Pick<ChatTabs, "claimDecision">, run: () => Promise<DecisionEnd>): Promise<DecisionEnd> {
+export function startDecision(
+  toolCallId: string,
+  tabs: Pick<ChatTabs, "claimDecision">,
+  run: () => Promise<DecisionEnd>,
+): Promise<DecisionEnd> {
   // A second press while the first is on its way is the same decision: a second flight would end first and strip the one the card follows.
   const sent = keptCards.get(toolCallId)?.flight;
   if (sent) return sent;
@@ -309,7 +330,9 @@ export function startDecision(toolCallId: string, tabs: Pick<ChatTabs, "claimDec
     // Always ends: Send stays off until it does.
     .then(
       (end): DecisionEnd => end ?? { taken: true },
-      (error: unknown): DecisionEnd => ({ failed: `The request failed: ${error instanceof Error ? error.message : String(error)}` }),
+      (error: unknown): DecisionEnd => ({
+        failed: `The request failed: ${error instanceof Error ? error.message : String(error)}`,
+      }),
     )
     .then((ended) => {
       const { flight: _done, ...kept } = keptCards.get(toolCallId) ?? {};
@@ -365,7 +388,11 @@ const DECISION_SETTLE_MS = 1000;
  * on a card (catchUp). It waits for the agent's stream to close and for this tab's saves, because the
  * runtime stores the reply after it reports the run finished: a load before that would miss the reply.
  */
-export function chatTabs(history: ChatHistoryAdapter, agent: Pick<HttpAgent, "isRunning">, reload: () => void): ChatTabs {
+export function chatTabs(
+  history: ChatHistoryAdapter,
+  agent: Pick<HttpAgent, "isRunning">,
+  reload: () => void,
+): ChatTabs {
   let missed = false;
   let forced = false;
   let running = false;
@@ -376,13 +403,17 @@ export function chatTabs(history: ChatHistoryAdapter, agent: Pick<HttpAgent, "is
   let loadStarted = false;
   /** The conversation loaded: a kept result whose card did not come back has no card to wait for. */
   let loaded = false;
-  const undelivered = () => [...keptCards.values()].some((k) => k.flight !== undefined || (k.result !== undefined && !loaded));
+  const undelivered = () =>
+    [...keptCards.values()].some((k) => k.flight !== undefined || (k.result !== undefined && !loaded));
   const due = () => missed && !running && decisions === 0 && (edits === 0 || forced);
   const listeners = new Set<() => void>();
   const changed = () => {
     for (const listener of listeners) listener();
   };
-  const pause = () => new Promise((r) => { setTimeout(r, SETTLE_MS); });
+  const pause = () =>
+    new Promise((r) => {
+      setTimeout(r, SETTLE_MS);
+    });
   /** `idle`: nothing of this tab just ended, so a save it is about to start cannot be missed. */
   const check = async (idle = false) => {
     if (waiting || stopped || !due()) return;
@@ -462,7 +493,10 @@ export function chatTabs(history: ChatHistoryAdapter, agent: Pick<HttpAgent, "is
  * and the last entry those after every message. Milestones keep the API's order, which is final: one
  * stamped later than a message holds back every milestone behind it, even after a clock stepped back.
  */
-export function milestonesBetween(milestones: ReadonlyArray<RunMilestone>, messageTimes: ReadonlyArray<Date>): Array<Array<RunMilestone>> {
+export function milestonesBetween(
+  milestones: ReadonlyArray<RunMilestone>,
+  messageTimes: ReadonlyArray<Date>,
+): Array<Array<RunMilestone>> {
   let next = 0;
   const groups = messageTimes.map((time) => {
     const from = next;
@@ -477,7 +511,12 @@ export function milestonesBetween(milestones: ReadonlyArray<RunMilestone>, messa
  * only on `runId`, and none is decided while the run waits at a gate (`gated`): the Foreman does not
  * take the decision there.
  */
-export const RunThreadContext = createContext<{ factory: string; threadId: string; runId: string; gated: boolean } | null>(null);
+export const RunThreadContext = createContext<{
+  factory: string;
+  threadId: string;
+  runId: string;
+  gated: boolean;
+} | null>(null);
 
 /** The conversation's link to the other tabs, for the action cards (run-actions.tsx). */
 export const ChatTabsContext = createContext<ChatTabs | null>(null);

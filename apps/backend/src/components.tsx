@@ -11,7 +11,11 @@ const flat = (children: Node): string =>
     .flatMap((c) => (c === null || c === undefined || typeof c === "boolean" || c === "" ? [] : [String(c)]))
     .join("");
 
-export function Callout(props: { type: "note" | "tip" | "important" | "warning" | "caution"; title?: string; children?: Node }): string {
+export function Callout(props: {
+  type: "note" | "tip" | "important" | "warning" | "caution";
+  title?: string;
+  children?: Node;
+}): string {
   const body = flat(props.children);
   if (body === "") return "";
   const lines = [`[!${props.type.toUpperCase()}]`, ...(props.title ? [`**${props.title}**`] : []), ...body.split("\n")];
@@ -106,7 +110,9 @@ const last = (text: string, n: number): string => Array.from(text).slice(-n).joi
 export function ChecksTable(props: { checks: Array<Check> | null | undefined }): string {
   const checks = props.checks ?? [];
   if (checks.length === 0) return "";
-  const rows = checks.map((c) => `| ${c.name} | ${c.result} | ${head(String(c.detail ?? "").replaceAll("|", "/"), 200)} |`);
+  const rows = checks.map(
+    (c) => `| ${c.name} | ${c.result} | ${head(String(c.detail ?? "").replaceAll("|", "/"), 200)} |`,
+  );
   return ["| Check | Result | Detail |", "|---|---|---|", ...rows].join("\n");
 }
 
@@ -152,9 +158,10 @@ export function StepProtocol(props: { kind: string }) {
     <>
       ---
       <p>
-        This is the factory&apos;s <code>{kind}</code> step. Follow the stage instructions above; the skills you may use are in {SANDBOX_HOME}/.claude/skills/.
-        Your inputs are in /workspace/.factory/. Write one JSON object that matches /workspace/schemas/{kind}.result.schema.json to the
-        file named by the FACTORY_RESULT_FILE environment variable.
+        This is the factory&apos;s <code>{kind}</code> step. Follow the stage instructions above; the skills you may use
+        are in {SANDBOX_HOME}/.claude/skills/. Your inputs are in /workspace/.factory/. Write one JSON object that
+        matches /workspace/schemas/{kind}.result.schema.json to the file named by the FACTORY_RESULT_FILE environment
+        variable.
       </p>
     </>
   );
@@ -189,14 +196,26 @@ export function StageSkills(props: { skills: Array<string> }) {
   return (
     <>
       <h2>Skills for this stage</h2>
-      <ul>{props.skills.map((s) => <li><code>{s}</code></li>)}</ul>
+      <ul>
+        {props.skills.map((s) => (
+          <li>
+            <code>{s}</code>
+          </li>
+        ))}
+      </ul>
     </>
   );
 }
 
 /** The questions the factory asks the issue author, one bullet each. */
 export function Questions(props: { items: Array<string> }) {
-  return <ul>{props.items.map((q) => <li>{q}</li>)}</ul>;
+  return (
+    <ul>
+      {props.items.map((q) => (
+        <li>{q}</li>
+      ))}
+    </ul>
+  );
 }
 
 /** The paths the factory refuses to push a change to, so the agent does not edit them. */
@@ -205,7 +224,11 @@ export function ProtectedPaths(props: { paths: Array<string> }) {
   return (
     <>
       <h2>Do not edit</h2>
-      <ul>{props.paths.map((p) => <li>{p}</li>)}</ul>
+      <ul>
+        {props.paths.map((p) => (
+          <li>{p}</li>
+        ))}
+      </ul>
     </>
   );
 }
@@ -219,7 +242,10 @@ export function EnforcedRules(props: { rules: Array<{ stake: string; rule: strin
 /** The run's lapses: each stake whose unaided attachment was graded Again, with the grader's reason. */
 export function Lapses(props: { lapses: Array<{ stake: string; violation_count: number; reason: string }> }): string {
   if (props.lapses.length === 0) return "";
-  const lines = props.lapses.map((l) => `- \`${l.stake}\` (${l.violation_count} ${l.violation_count === 1 ? "violation" : "violations"}): ${l.reason}`);
+  const lines = props.lapses.map(
+    (l) =>
+      `- \`${l.stake}\` (${l.violation_count} ${l.violation_count === 1 ? "violation" : "violations"}): ${l.reason}`,
+  );
   return ["## Stake lapses", lines.join("\n")].join("\n\n");
 }
 

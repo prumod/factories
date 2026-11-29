@@ -14,7 +14,6 @@ import { getLogger } from "./log.js";
 
 const log = getLogger("factory.api");
 
-
 /** threading.Event: set once recovery has finished. */
 export class Ready {
   #set = false;

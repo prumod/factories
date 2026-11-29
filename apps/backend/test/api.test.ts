@@ -25,7 +25,9 @@ beforeEach(async () => {
 
 afterEach(async () => {
   server.closeAllConnections();
-  await new Promise((r) => { server.close(r); });
+  await new Promise((r) => {
+    server.close(r);
+  });
 });
 
 async function call(method: string, path: string): Promise<[number, any]> {
@@ -48,7 +50,14 @@ test("health checks the database", async () => {
 
 test("the health listener serves nothing else: no step API and no dashboard route", async () => {
   ready.set();
-  for (const path of ["/api/steps/start", "/api/steps/status", "/auth/signin", "/api/dashboard/me", "/runs", "/healthz/"]) {
+  for (const path of [
+    "/api/steps/start",
+    "/api/steps/status",
+    "/auth/signin",
+    "/api/dashboard/me",
+    "/runs",
+    "/healthz/",
+  ]) {
     expect((await call("GET", path))[0], path).toBe(404);
   }
   expect((await call("POST", "/api/steps/start"))[0]).toBe(404);

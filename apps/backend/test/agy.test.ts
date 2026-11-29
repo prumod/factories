@@ -111,10 +111,17 @@ describe("agy runner", () => {
       foreman.provider = "agy";
       try {
         w.sb.agent = (call) => {
-          writeIn(call.root, "workspace/.factory/transcript.jsonl", JSON.stringify({ event: "result", result: { status: "ERROR", response: "", error: "quota exceeded" } }) + "\n");
+          writeIn(
+            call.root,
+            "workspace/.factory/transcript.jsonl",
+            JSON.stringify({ event: "result", result: { status: "ERROR", response: "", error: "quota exceeded" } }) +
+              "\n",
+          );
           return 3;
         };
-        await expect(doTriage(w.ctx, w.run, stepFor(w))).rejects.toThrow("no result file (agy exit 3; ERROR quota exceeded;");
+        await expect(doTriage(w.ctx, w.run, stepFor(w))).rejects.toThrow(
+          "no result file (agy exit 3; ERROR quota exceeded;",
+        );
       } finally {
         foreman.provider = prevProvider;
       }

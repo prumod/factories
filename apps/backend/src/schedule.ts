@@ -64,7 +64,8 @@ function review(s: Schedule, grade: "hard" | "good" | "easy", settings: Schedule
   const daysLate = Math.max(0, Math.floor((at.getTime() - s.due_at.getTime()) / DAY_MS));
   const ease = s.ease_percent / 100;
   const hardFactor = settings.hard_interval_percent / 100;
-  const constrain = (days: number, minimum: number) => Math.max(Math.round(days * (settings.interval_modifier_percent / 100)), minimum, 1);
+  const constrain = (days: number, minimum: number) =>
+    Math.max(Math.round(days * (settings.interval_modifier_percent / 100)), minimum, 1);
   const hard = constrain(current * hardFactor, hardFactor <= 1 ? 0 : current + 1);
   const good = constrain((current + daysLate / 2) * ease, hardFactor <= 1 ? current + 1 : hard + 1);
   const easy = constrain((current + daysLate) * ease * (settings.easy_bonus_percent / 100), good + 1);
@@ -79,14 +80,34 @@ function review(s: Schedule, grade: "hard" | "good" | "easy", settings: Schedule
 
 /** A stake in review lapsed (graded Again): drop ease, compute the post-relearning gap, and enter relearning. */
 function lapse(s: Schedule, settings: SchedulerSettings, at: Date): Schedule {
-  const gap_days = Math.max(Math.round(s.gap_days * (settings.new_interval_percent / 100)), settings.minimum_interval_days, 1);
+  const gap_days = Math.max(
+    Math.round(s.gap_days * (settings.new_interval_percent / 100)),
+    settings.minimum_interval_days,
+    1,
+  );
   const ease_percent = Math.max(MINIMUM_EASE_PERCENT, s.ease_percent + EASE_DELTA.again);
   const lapses = s.lapses + 1;
   const steps = settings.relearning_steps_minutes;
   if (steps.length === 0) {
-    return { ...s, phase: "review", step_index: 0, gap_days, ease_percent, lapses, due_at: new Date(at.getTime() + gap_days * DAY_MS) };
+    return {
+      ...s,
+      phase: "review",
+      step_index: 0,
+      gap_days,
+      ease_percent,
+      lapses,
+      due_at: new Date(at.getTime() + gap_days * DAY_MS),
+    };
   }
-  return { ...s, phase: "relearning", step_index: 0, gap_days, ease_percent, lapses, due_at: new Date(at.getTime() + steps[0]! * MINUTE_MS) };
+  return {
+    ...s,
+    phase: "relearning",
+    step_index: 0,
+    gap_days,
+    ease_percent,
+    lapses,
+    due_at: new Date(at.getTime() + steps[0]! * MINUTE_MS),
+  };
 }
 
 /** A stake on its relearning steps: advance to the next step, or return to review with the lapsed gap. */

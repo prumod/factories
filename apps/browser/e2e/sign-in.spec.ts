@@ -3,7 +3,9 @@ import { expect, test } from "@playwright/test";
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, FACTORY_NAME, OTHER } from "./world";
 
-test("visiting a page signed out leads to GitHub sign-in, and signing in as the allowed login returns to it", async ({ page }) => {
+test("visiting a page signed out leads to GitHub sign-in, and signing in as the allowed login returns to it", async ({
+  page,
+}) => {
   await page.goto("/runs?state=open");
 
   await signInOnGitHub(page, ALLOWED.login);

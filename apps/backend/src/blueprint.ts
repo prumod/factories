@@ -52,7 +52,8 @@ const REWORK_LIMIT_MAX = 10;
 /** The error for a Stage whose `rework_limit` is not a whole number in its bounds; null when it sets none or a valid one. */
 export function reworkLimitProblem(id: string, raw: RawStage): string | null {
   const value = raw.rework_limit;
-  if (value === undefined || (Number.isInteger(value) && value >= REWORK_LIMIT_MIN && value <= REWORK_LIMIT_MAX)) return null;
+  if (value === undefined || (Number.isInteger(value) && value >= REWORK_LIMIT_MIN && value <= REWORK_LIMIT_MAX))
+    return null;
   return `blueprint stage '${id}': rework_limit must be an integer from ${REWORK_LIMIT_MIN} to ${REWORK_LIMIT_MAX}, got ${JSON.stringify(value)}`;
 }
 
@@ -80,7 +81,9 @@ export function approvalRouteProblems(leafIds: ReadonlySet<string>, raw: unknown
   const problems: Array<string> = [];
   for (const [kind, entry] of Object.entries(raw as Record<string, unknown>)) {
     if (!APPROVAL_KINDS.includes(kind)) {
-      problems.push(`blueprint.approvals: unknown approval kind '${kind}' (expected one of: ${APPROVAL_KINDS.join(", ")})`);
+      problems.push(
+        `blueprint.approvals: unknown approval kind '${kind}' (expected one of: ${APPROVAL_KINDS.join(", ")})`,
+      );
       continue;
     }
     if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
@@ -93,7 +96,9 @@ export function approvalRouteProblems(leafIds: ReadonlySet<string>, raw: unknown
         continue;
       }
       if (typeof value !== "string" || (!leafIds.has(value) && !isTerminalOutcome(value))) {
-        problems.push(`blueprint.approvals['${kind}'].${key} target '${String(value)}' does not match any declared stage or terminal outcome`);
+        problems.push(
+          `blueprint.approvals['${kind}'].${key} target '${String(value)}' does not match any declared stage or terminal outcome`,
+        );
       }
     }
   }
@@ -121,7 +126,8 @@ export function approvalRoutesOf(stages: ReadonlyMap<string, FlatStage>, raw: un
  * know, or a target that is no declared stage or terminal outcome, throws.
  */
 export function approvedRoute(bp: Blueprint, approvals: ApprovalRoutes, kind: string): Next | null {
-  if (!APPROVAL_KINDS.includes(kind)) throw new Error(`approval kind ${kind} is not one of ${APPROVAL_KINDS.join(", ")}`);
+  if (!APPROVAL_KINDS.includes(kind))
+    throw new Error(`approval kind ${kind} is not one of ${APPROVAL_KINDS.join(", ")}`);
   const target = approvals[kind]?.approve;
   if (target === undefined) return null;
   return nextOf(bp, { to: target, when: `an approved ${kind} request` });
@@ -132,7 +138,8 @@ export function approvedRoute(bp: Blueprint, approvals: ApprovalRoutes, kind: st
  * A kind the blueprint does not know, or a target that is no declared stage or terminal outcome, throws.
  */
 export function declinedRoute(bp: Blueprint, approvals: ApprovalRoutes, kind: string): Next | null {
-  if (!APPROVAL_KINDS.includes(kind)) throw new Error(`approval kind ${kind} is not one of ${APPROVAL_KINDS.join(", ")}`);
+  if (!APPROVAL_KINDS.includes(kind))
+    throw new Error(`approval kind ${kind} is not one of ${APPROVAL_KINDS.join(", ")}`);
   const target = approvals[kind]?.decline;
   if (target === undefined) return null;
   return nextOf(bp, { to: target, when: `a declined ${kind} request` });
@@ -168,7 +175,10 @@ export interface GateView {
   routes: Array<BlueprintRoute>;
 }
 
-export function gateView(cfg: { blueprint?: Blueprint | null; stages?: ReadonlyMap<string, StagePrompt> }, id: string): GateView | null {
+export function gateView(
+  cfg: { blueprint?: Blueprint | null; stages?: ReadonlyMap<string, StagePrompt> },
+  id: string,
+): GateView | null {
   const stage = cfg.blueprint?.stages.get(id);
   if (!stage || stage.kind !== "gate") return null;
   const file: StagePrompt | undefined = cfg.stages?.get(id);
@@ -204,7 +214,10 @@ export function selectRoute(stage: FlatStage, chosen: unknown): BlueprintRoute {
     throw new Error(`stage ${stage.id} declares several routes (${declared}) and its Worker chose none`);
   }
   const route = chosenRoute(stage, chosen);
-  if (route === null) throw new Error(`route ${typeof chosen === "string" ? chosen : JSON.stringify(chosen)} is not a route of stage ${stage.id} (${declared})`);
+  if (route === null)
+    throw new Error(
+      `route ${typeof chosen === "string" ? chosen : JSON.stringify(chosen)} is not a route of stage ${stage.id} (${declared})`,
+    );
   return route;
 }
 
@@ -273,8 +286,12 @@ export function assignStage(cfg: Assignable, stage: FlatStage): StageAssignment 
   const file = cfg.stages.get(stage.id) ?? cfg.stages.get(stage.leafId);
   const workerName = stage.worker ?? file?.worker ?? null;
   const worker = workerName === null ? undefined : cfg.workers.get(workerName);
-  if (workerName !== null && worker === undefined) throw new Error(`stage ${stage.id} names worker ${workerName}, which the definition does not have`);
-  if (worker?.workerRole === "GRADER") throw new Error(`stage ${stage.id} names worker ${workerName}, a GRADER: Grading is a core phase after verification, not a stage`);
+  if (workerName !== null && worker === undefined)
+    throw new Error(`stage ${stage.id} names worker ${workerName}, which the definition does not have`);
+  if (worker?.workerRole === "GRADER")
+    throw new Error(
+      `stage ${stage.id} names worker ${workerName}, a GRADER: Grading is a core phase after verification, not a stage`,
+    );
   const a = assignment(cfg, stage.id, worker, {
     runner: stage.runner ?? file?.runner,
     referenced: [...stage.skills, ...(file?.skills ?? [])],
@@ -296,18 +313,25 @@ export function assignmentFor(cfg: Assignable & Pick<Config, "blueprint">, state
 /** The Worker the core grades with: the definition's one GRADER Worker. More or fewer than one fails closed. */
 export function assignGrader(cfg: Assignable): StageAssignment {
   const graders = [...cfg.workers.values()].filter((w) => w.workerRole === "GRADER");
-  if (graders.length !== 1) throw new Error(`Grading needs exactly one GRADER Worker; the definition has ${graders.length}`);
+  if (graders.length !== 1)
+    throw new Error(`Grading needs exactly one GRADER Worker; the definition has ${graders.length}`);
   return assignment(cfg, GRADE_STATE, graders[0], {});
 }
 
-function assignment(cfg: Assignable, stage: string, worker: Worker | undefined, own: { runner?: string | undefined; referenced?: Array<string> }): StageAssignment {
+function assignment(
+  cfg: Assignable,
+  stage: string,
+  worker: Worker | undefined,
+  own: { runner?: string | undefined; referenced?: Array<string> },
+): StageAssignment {
   const defaults = cfg.workerDefaults;
   const repo = cfg.skills.map((s) => s.name);
   const local = worker?.skills.map((s) => s.name) ?? [];
   const referenced = [...new Set([...(own.referenced ?? []), ...(worker?.referencedSkills ?? [])])];
   const known = new Set([...repo, ...local]);
   for (const name of referenced) {
-    if (!known.has(name)) throw new Error(`stage ${stage} references skill ${name}, which no skills/ or worker folder holds`);
+    if (!known.has(name))
+      throw new Error(`stage ${stage} references skill ${name}, which no skills/ or worker folder holds`);
   }
   const workerRole = worker?.workerRole ?? "CUSTOM";
   const effort = worker?.effort ?? defaults.effort;

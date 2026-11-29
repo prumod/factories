@@ -16,7 +16,13 @@ import { Chevron } from "@/components/chevron";
 import { useFactoryList } from "@/lib/factories";
 import { cn } from "@/lib/utils";
 
-type FactoryScreen = "/factories/$factory/chat" | "/factories/$factory/workers" | "/factories/$factory/automations" | "/factories/$factory/stakes" | "/factories/$factory/definition" | "/factories/$factory/settings";
+type FactoryScreen =
+  | "/factories/$factory/chat"
+  | "/factories/$factory/workers"
+  | "/factories/$factory/automations"
+  | "/factories/$factory/stakes"
+  | "/factories/$factory/definition"
+  | "/factories/$factory/settings";
 
 interface Item {
   label: string;
@@ -58,7 +64,16 @@ function NavItem({ item, factory }: { item: Item; factory?: string }) {
   if (!item.to) {
     return (
       <li>
-        <span aria-disabled="true" title="Not built yet" className={cn(row, "px-2", nested && "pl-9", "cursor-not-allowed text-sidebar-muted-foreground/50 select-none")}>
+        <span
+          aria-disabled="true"
+          title="Not built yet"
+          className={cn(
+            row,
+            "px-2",
+            nested && "pl-9",
+            "cursor-not-allowed text-sidebar-muted-foreground/50 select-none",
+          )}
+        >
           {Icon && <Icon />}
           {item.label}
         </span>
@@ -70,8 +85,16 @@ function NavItem({ item, factory }: { item: Item; factory?: string }) {
       <Link
         to={item.to}
         params={factory === undefined ? {} : { factory }}
-        className={cn(row, "border border-transparent px-[7px]", nested && "pl-[35px]", "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[status=active]:border-ring")}
-        activeProps={{ className: "bg-sidebar-accent font-medium text-sidebar-accent-foreground", "aria-current": "page" }}
+        className={cn(
+          row,
+          "border border-transparent px-[7px]",
+          nested && "pl-[35px]",
+          "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[status=active]:border-ring",
+        )}
+        activeProps={{
+          className: "bg-sidebar-accent font-medium text-sidebar-accent-foreground",
+          "aria-current": "page",
+        }}
       >
         {Icon && <Icon />}
         {item.label}
@@ -97,7 +120,6 @@ const STATUS_LABEL: Record<RegisteredRepository["status"], string> = {
   unreachable: "unreachable",
 };
 
-
 /** A registered repository with the state of its factory folder. */
 function Registration({ repo, status, reason }: RegisteredRepository) {
   return (
@@ -119,13 +141,18 @@ export function Sidebar({ user }: { user: CurrentUser }) {
           {WORKSPACE.flatMap((i) => (!i.ownerOnly || owner ? [<NavItem key={i.label} item={i} />] : []))}
         </ul>
         <div className="group/heading mt-6 mb-1 flex items-center px-2">
-          <p className="text-xs font-medium text-sidebar-muted-foreground">{factories.length === 1 ? "Factory" : "Factories"}</p>
+          <p className="text-xs font-medium text-sidebar-muted-foreground">
+            {factories.length === 1 ? "Factory" : "Factories"}
+          </p>
           {owner && <AddFactoryDialog />}
         </div>
         {factories.map((factory) => (
           <Collapsible key={factory} defaultOpen>
             <CollapsibleTrigger className={cn(row, "px-2 font-medium text-sidebar-foreground hover:bg-sidebar-accent")}>
-              <span aria-hidden className="flex size-5 items-center justify-center rounded bg-primary/25 text-[11px] font-semibold text-primary-text">
+              <span
+                aria-hidden
+                className="flex size-5 items-center justify-center rounded bg-primary/25 text-[11px] font-semibold text-primary-text"
+              >
                 {factory.slice(0, 1).toUpperCase()}
               </span>
               <span className="truncate">{factory}</span>
@@ -155,7 +182,13 @@ export function Sidebar({ user }: { user: CurrentUser }) {
         </Avatar>
         <span className="min-w-0 flex-1 truncate text-sm">{user.name}</span>
         <form method="post" action="/auth/signout">
-          <Button type="submit" data-variant="ghost" aria-label="Sign out" title="Sign out" className="text-sidebar-foreground hover:text-accent-foreground">
+          <Button
+            type="submit"
+            data-variant="ghost"
+            aria-label="Sign out"
+            title="Sign out"
+            className="text-sidebar-foreground hover:text-accent-foreground"
+          >
             <LogOut />
           </Button>
         </form>

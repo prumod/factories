@@ -22,11 +22,27 @@ const ENTERED = Date.parse("2026-11-01T09:00:00Z");
 
 const QUESTION = { skill: "question", prompt: "Which API version should the change target?", choices: ["v1", "v2"] };
 const APPROVAL = { skill: "approval", kind: "content", text: "Review this text" };
-const TRIAGE_ACCEPT = { skill: "triage", decision: "accept", summary: "clear", deliverable: "A subtract function", verification: "unit test" };
-const IMPLEMENT_DONE = { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "" };
+const TRIAGE_ACCEPT = {
+  skill: "triage",
+  decision: "accept",
+  summary: "clear",
+  deliverable: "A subtract function",
+  verification: "unit test",
+};
+const IMPLEMENT_DONE = {
+  skill: "implement",
+  status: "done",
+  summary: "added subtract",
+  commit_message: "Add subtract",
+  notes: "",
+};
 
 /** A run waiting in `state` at `stage`, with the one snapshot its wait holds. */
-async function waitingAt(db: PgDb, stage: string, state: "AWAIT_ANSWER" | "AWAIT_APPROVAL"): Promise<{ w: Waits; snapshot: string }> {
+async function waitingAt(
+  db: PgDb,
+  stage: string,
+  state: "AWAIT_ANSWER" | "AWAIT_APPROVAL",
+): Promise<{ w: Waits; snapshot: string }> {
   const w = await startWaits(db, stage);
   await enterWait(w, state, state === "AWAIT_ANSWER" ? QUESTION : APPROVAL);
   const held = w.sb.snapshots;
@@ -106,18 +122,21 @@ describe("Run controls on a waiting run delete its snapshot once", () => {
     expect(w.sb.snapshotsDeleted).toEqual([snapshot]);
   });
 
-  dbTest("Restart on AWAIT_APPROVAL cancels the old run, deletes its snapshot once, and starts a fresh run with none", async () => {
-    // state verification
-    const { db } = await freshDb();
-    const { w, snapshot } = await waitingAt(db, "implement", "AWAIT_APPROVAL");
+  dbTest(
+    "Restart on AWAIT_APPROVAL cancels the old run, deletes its snapshot once, and starts a fresh run with none",
+    async () => {
+      // state verification
+      const { db } = await freshDb();
+      const { w, snapshot } = await waitingAt(db, "implement", "AWAIT_APPROVAL");
 
-    const { run: fresh } = await w.actions.restartRun(w.runId);
+      const { run: fresh } = await w.actions.restartRun(w.runId);
 
-    expect(await w.run()).toMatchObject({ state: "CANCELLED", wait_snapshot_id: null });
-    expect(w.sb.snapshotsDeleted).toEqual([snapshot]);
-    expect(fresh.id).not.toBe(w.runId);
-    expect(fresh).toMatchObject({ state: w.cfg.entryStage("issue-assigned"), wait_snapshot_id: null });
-  });
+      expect(await w.run()).toMatchObject({ state: "CANCELLED", wait_snapshot_id: null });
+      expect(w.sb.snapshotsDeleted).toEqual([snapshot]);
+      expect(fresh.id).not.toBe(w.runId);
+      expect(fresh).toMatchObject({ state: w.cfg.entryStage("issue-assigned"), wait_snapshot_id: null });
+    },
+  );
 
   dbTest("Rewind on AWAIT_ANSWER stops the run at the Stage it names and deletes the snapshot once", async () => {
     // state verification
@@ -145,17 +164,20 @@ describe("Run controls on a waiting run delete its snapshot once", () => {
     expect(w.sb.snapshotsDeleted).toEqual([snapshot]);
   });
 
-  dbTest.each([false, true])("Rerun on AWAIT_APPROVAL (Revert %s; the run has no branch) runs the Stage again and deletes the snapshot once", async (revert) => {
-    // state verification
-    const { db } = await freshDb();
-    const { w, snapshot } = await waitingAt(db, "implement", "AWAIT_APPROVAL");
+  dbTest.each([false, true])(
+    "Rerun on AWAIT_APPROVAL (Revert %s; the run has no branch) runs the Stage again and deletes the snapshot once",
+    async (revert) => {
+      // state verification
+      const { db } = await freshDb();
+      const { w, snapshot } = await waitingAt(db, "implement", "AWAIT_APPROVAL");
 
-    const { run: rerun } = await w.actions.rerunRun(w.runId, "implement", (await w.run()).state_seq, revert);
+      const { run: rerun } = await w.actions.rerunRun(w.runId, "implement", (await w.run()).state_seq, revert);
 
-    expect(rerun).toMatchObject({ state: "implement", resume_state: null, wait_snapshot_id: null });
-    expect(w.sb.snapshotsDeleted).toEqual([snapshot]);
-    expect(w.sb.restores).toEqual([]);
-  });
+      expect(rerun).toMatchObject({ state: "implement", resume_state: null, wait_snapshot_id: null });
+      expect(w.sb.snapshotsDeleted).toEqual([snapshot]);
+      expect(w.sb.restores).toEqual([]);
+    },
+  );
 
   dbTest("Rewind with Revert on AWAIT_ANSWER (no branch) deletes the snapshot once", async () => {
     // state verification
@@ -189,20 +211,23 @@ describe("A run that ends while waiting deletes its snapshot", () => {
     expect(w.sb.snapshotsDeleted).toEqual([snapshot]);
   });
 
-  dbTest("the 7-day timeout escalates an approval request the factory ticked through, and deletes its snapshot", async () => {
-    // state verification
-    const { db } = await freshDb();
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(ENTERED);
-    const { w, snapshot } = await waitingAt(db, "implement", "AWAIT_APPROVAL");
-    await tickedHourly(db, ENTERED, ENTERED + 7 * DAY_MS);
+  dbTest(
+    "the 7-day timeout escalates an approval request the factory ticked through, and deletes its snapshot",
+    async () => {
+      // state verification
+      const { db } = await freshDb();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(ENTERED);
+      const { w, snapshot } = await waitingAt(db, "implement", "AWAIT_APPROVAL");
+      await tickedHourly(db, ENTERED, ENTERED + 7 * DAY_MS);
 
-    vi.setSystemTime(ENTERED + 7 * DAY_MS + 60_000);
-    await w.engine.tick();
+      vi.setSystemTime(ENTERED + 7 * DAY_MS + 60_000);
+      await w.engine.tick();
 
-    expect(await w.run()).toMatchObject({ state: "ESCALATED", wait_snapshot_id: null });
-    expect(w.sb.snapshotsDeleted).toEqual([snapshot]);
-  });
+      expect(await w.run()).toMatchObject({ state: "ESCALATED", wait_snapshot_id: null });
+      expect(w.sb.snapshotsDeleted).toEqual([snapshot]);
+    },
+  );
 
   dbTest("a closed issue ends a waiting run as REJECTED and deletes its snapshot", async () => {
     // state verification
@@ -223,28 +248,31 @@ describe("Downtime during a wait (engine.ts runningAgeS)", () => {
     vi.useRealTimers();
   });
 
-  dbTest("a 3-day outage during a question does not count toward its 7 days, and the wait escalates after 7 days of running time", async () => {
-    // state verification
-    const { db } = await freshDb();
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(ENTERED);
-    const { w, snapshot } = await waitingAt(db, "triage", "AWAIT_ANSWER");
-    await tickedHourly(db, ENTERED, ENTERED + 1 * DAY_MS);
-    // The factory is off for 3 days; its next heartbeat stores the gap as downtime.
-    await db.heartbeat(new Date(ENTERED + 4 * DAY_MS), DOWNTIME_GAP_S);
-    await tickedHourly(db, ENTERED + 4 * DAY_MS, ENTERED + 7 * DAY_MS);
+  dbTest(
+    "a 3-day outage during a question does not count toward its 7 days, and the wait escalates after 7 days of running time",
+    async () => {
+      // state verification
+      const { db } = await freshDb();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(ENTERED);
+      const { w, snapshot } = await waitingAt(db, "triage", "AWAIT_ANSWER");
+      await tickedHourly(db, ENTERED, ENTERED + 1 * DAY_MS);
+      // The factory is off for 3 days; its next heartbeat stores the gap as downtime.
+      await db.heartbeat(new Date(ENTERED + 4 * DAY_MS), DOWNTIME_GAP_S);
+      await tickedHourly(db, ENTERED + 4 * DAY_MS, ENTERED + 7 * DAY_MS);
 
-    // 7 days and a minute after entry, 3 of them down: 4 days of running time, so the wait holds.
-    vi.setSystemTime(ENTERED + 7 * DAY_MS + 60_000);
-    await w.engine.tick();
-    expect(await w.run()).toMatchObject({ state: "AWAIT_ANSWER", wait_snapshot_id: snapshot });
-    expect(w.sb.snapshotsDeleted).toEqual([]);
+      // 7 days and a minute after entry, 3 of them down: 4 days of running time, so the wait holds.
+      vi.setSystemTime(ENTERED + 7 * DAY_MS + 60_000);
+      await w.engine.tick();
+      expect(await w.run()).toMatchObject({ state: "AWAIT_ANSWER", wait_snapshot_id: snapshot });
+      expect(w.sb.snapshotsDeleted).toEqual([]);
 
-    // 10 days and a minute after entry: 7 days and a minute of running time, so it escalates.
-    await tickedHourly(db, ENTERED + 7 * DAY_MS, ENTERED + 10 * DAY_MS);
-    vi.setSystemTime(ENTERED + 10 * DAY_MS + 60_000);
-    await w.engine.tick();
-    expect(await w.run()).toMatchObject({ state: "ESCALATED", wait_snapshot_id: null });
-    expect(w.sb.snapshotsDeleted).toEqual([snapshot]);
-  });
+      // 10 days and a minute after entry: 7 days and a minute of running time, so it escalates.
+      await tickedHourly(db, ENTERED + 7 * DAY_MS, ENTERED + 10 * DAY_MS);
+      vi.setSystemTime(ENTERED + 10 * DAY_MS + 60_000);
+      await w.engine.tick();
+      expect(await w.run()).toMatchObject({ state: "ESCALATED", wait_snapshot_id: null });
+      expect(w.sb.snapshotsDeleted).toEqual([snapshot]);
+    },
+  );
 });

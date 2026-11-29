@@ -31,7 +31,12 @@ const BY_KIND: Record<PhaseKind, string> = {
 };
 
 /** A blueprint Stage reads as its label and, when nested, its parent's ID; a core state as its fixed name; any other state as itself. */
-export function phaseLook({ state, kind, label, group }: Pick<TimelinePhase, "state" | "kind" | "label" | "group">): PhaseLook {
+export function phaseLook({
+  state,
+  kind,
+  label,
+  group,
+}: Pick<TimelinePhase, "state" | "kind" | "label" | "group">): PhaseLook {
   const known = LOOKS[state];
   const title = known?.label ?? label ?? state;
   return { title, group, label: group ? `${group} / ${title}` : title, bar: known?.bar ?? BY_KIND[kind] };
@@ -48,10 +53,22 @@ export interface TryResultLook {
 }
 
 export const TRY_RESULTS: Record<TryResult, TryResultLook> = {
-  queued: { label: "Not started", word: "not started", tone: "text-muted-foreground", bar: "bg-zinc-400/5 border-zinc-400/60 border-dotted text-zinc-400", failed: false },
+  queued: {
+    label: "Not started",
+    word: "not started",
+    tone: "text-muted-foreground",
+    bar: "bg-zinc-400/5 border-zinc-400/60 border-dotted text-zinc-400",
+    failed: false,
+  },
   running: { label: "Running", word: null, tone: "text-sky-300", bar: null, failed: false },
   succeeded: { label: "Succeeded", word: null, tone: "text-emerald-300", bar: null, failed: false },
   rejected: { label: "Rejected", word: "rejected", tone: "text-red-300", bar: FAILURE, failed: true },
   failed: { label: "Failed", word: "failed", tone: "text-red-300", bar: FAILURE, failed: true },
-  interrupted: { label: "Interrupted", word: "interrupted", tone: "text-zinc-400", bar: "bg-zinc-400/10 border-zinc-400/60 border-dashed text-zinc-400", failed: false },
+  interrupted: {
+    label: "Interrupted",
+    word: "interrupted",
+    tone: "text-zinc-400",
+    bar: "bg-zinc-400/10 border-zinc-400/60 border-dashed text-zinc-400",
+    failed: false,
+  },
 };

@@ -154,14 +154,19 @@ export interface Services {
 }
 
 export const realServices: Services = {
-  configs: (from) => (from ? config.loadFolders(from.map(({ dir, ...githubFolder }) => ({ dir, githubFolder }))) : config.loadAll()),
+  configs: (from) =>
+    from ? config.loadFolders(from.map(({ dir, ...githubFolder }) => ({ dir, githubFolder }))) : config.loadAll(),
   db: () => new PgDb(),
   githubApp: () => gitHubAppFromDir(),
   github: (tokens) => new GitHub(tokens),
   sandboxes: () =>
-    new OpenSandbox(config.env("OPENSANDBOX_URL", "http://opensandbox:8090"), readSecret(secretFile("opensandbox-api-key")), {
-      toolsVolume: process.env.FACTORY_TOOLS_VOLUME || null,
-    }),
+    new OpenSandbox(
+      config.env("OPENSANDBOX_URL", "http://opensandbox:8090"),
+      readSecret(secretFile("opensandbox-api-key")),
+      {
+        toolsVolume: process.env.FACTORY_TOOLS_VOLUME || null,
+      },
+    ),
   notifier: (url) => new SlackNotifier(url),
   board: () => createBoardClient(),
   dashboard: (cfgs) => dashboardFromDeployment(cfgs, { env: process.env }),
@@ -204,7 +209,8 @@ function loadOne(svc: Services, from: FetchedDefinitions): Config {
 
 /** Why `cfg` cannot join the factories that `running` holds by name or by chat role: a newcomer never takes either from a running factory. Null when it can. */
 export function clash(running: ReadonlyArray<Config>, cfg: Config): string | null {
-  if (running.some((c) => c.name === cfg.name)) return `the factory name ${cfg.name} is already used by a running factory`;
+  if (running.some((c) => c.name === cfg.name))
+    return `the factory name ${cfg.name} is already used by a running factory`;
   const chatting = running.find((c) => c.chat);
   if (cfg.chat && chatting) return `chat: true is already set by the running factory ${chatting.name}`;
   return null;
@@ -215,7 +221,10 @@ export function clash(running: ReadonlyArray<Config>, cfg: Config): string | nul
  * included. With the registry on (`noneIsFine`) the folder may hold no factory: the registered
  * repositories bring them. The dashboard's settings are derived here, so a start that cannot build them throws.
  */
-function startingConfigs(svc: Services, noneIsFine: boolean): { cfgs: Array<Config>; dashboard: DashboardSettings | { missing: Array<string> } } {
+function startingConfigs(
+  svc: Services,
+  noneIsFine: boolean,
+): { cfgs: Array<Config>; dashboard: DashboardSettings | { missing: Array<string> } } {
   let cfgs: Array<Config>;
   try {
     cfgs = svc.configs();
@@ -261,7 +270,11 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     const boardEscalationChannel = process.env.BOARD_ESCALATION_CHANNEL ?? "";
     const boardThreadsChannel = process.env.BOARD_THREADS_CHANNEL ?? "";
     const boardEnabled = Boolean(
-      process.env.BOARD_URL || boardIntakeChannel || boardNotifyChannel || boardEscalationChannel || boardThreadsChannel,
+      process.env.BOARD_URL ||
+      boardIntakeChannel ||
+      boardNotifyChannel ||
+      boardEscalationChannel ||
+      boardThreadsChannel,
     );
     const boardHandle = boardEnabled ? (svc.board ? svc.board() : createBoardClient()) : null;
 
@@ -276,8 +289,16 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         }),
       );
     }
-    const notifier: Notifier = notifiers.length === 0 ? new NullNotifier() : notifiers.length === 1 ? notifiers[0]! : new CompositeNotifier(notifiers);
-    const threadSync = boardHandle && boardThreadsChannel ? new BoardThreadSync({ board: boardHandle, channel: boardThreadsChannel }) : new NullThreadSync();
+    const notifier: Notifier =
+      notifiers.length === 0
+        ? new NullNotifier()
+        : notifiers.length === 1
+          ? notifiers[0]!
+          : new CompositeNotifier(notifiers);
+    const threadSync =
+      boardHandle && boardThreadsChannel
+        ? new BoardThreadSync({ board: boardHandle, channel: boardThreadsChannel })
+        : new NullThreadSync();
 
     // One engine per factory: each polls its own repo and drives its own runs; they share the
     // database, GitHub App, sandboxes and notifier. A registered repository's engine reads GitHub with
@@ -286,7 +307,17 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       const boardTriggers = cfg.githubTriggers().filter((t) => t.event === "issue_assigned");
       const extra: Array<IntakeSource> =
         boardHandle && boardIntakeChannel
-          ? [{ matches: isBoardRef, adapter: new BoardIntake({ board: boardHandle, repo: cfg.targetRepo, channel: boardIntakeChannel, triggers: boardTriggers.map((t) => [t.name, t.labels]) }) }]
+          ? [
+              {
+                matches: isBoardRef,
+                adapter: new BoardIntake({
+                  board: boardHandle,
+                  repo: cfg.targetRepo,
+                  channel: boardIntakeChannel,
+                  triggers: boardTriggers.map((t) => [t.name, t.labels]),
+                }),
+              },
+            ]
           : [];
       const intake = automationIntake(cfg, github, { extra });
       const ctx: EngineCtx<StepCtx> = {
@@ -296,7 +327,12 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         githubToken: tokens,
         intake,
         sandboxes,
-        pushBroker: createPushBroker({ db, cfg, githubToken: tokens, ...(svc.gitRemote ? { gitRemote: svc.gitRemote } : {}) }),
+        pushBroker: createPushBroker({
+          db,
+          cfg,
+          githubToken: tokens,
+          ...(svc.gitRemote ? { gitRemote: svc.gitRemote } : {}),
+        }),
         redactor: new Redactor(cfg.definitionPath(config.REDACTION_POLICY)),
         notifier,
         threadSync,
@@ -330,11 +366,19 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     const loops = new Set<Promise<unknown>>();
     const track = (p: Promise<unknown>) => {
       loops.add(p);
-      p.then(() => loops.delete(p), () => loops.delete(p));
+      p.then(
+        () => loops.delete(p),
+        () => loops.delete(p),
+      );
     };
     /** One watch per registered repository; a new commit of any of them restarts the factory. */
     const watches: Array<Promise<boolean>> = [];
-    const watch = (source: DefinitionSource, sha: string, github: GitHubApi, build: (from: FetchedDefinitions) => void) =>
+    const watch = (
+      source: DefinitionSource,
+      sha: string,
+      github: GitHubApi,
+      build: (from: FetchedDefinitions) => void,
+    ) =>
       watches.push(
         watchDefinitions(github, source, sha, build, running).then((ready) => {
           if (ready) stop.abort();
@@ -342,7 +386,11 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         }),
       );
     try {
-      const services: DashboardServices = { db, actions: routeRunActions(engines), ...("missing" in dashboard ? {} : { connector: createConnector({ db, app, webUrl: dashboard.githubWebUrl }) }) };
+      const services: DashboardServices = {
+        db,
+        actions: routeRunActions(engines),
+        ...("missing" in dashboard ? {} : { connector: createConnector({ db, app, webUrl: dashboard.githubWebUrl }) }),
+      };
       let poller: RegistryPoller | null = null;
       if (registryOn) {
         poller = createRegistryPoller({
@@ -456,7 +504,12 @@ export async function cmdRunRecord(svc: Services, issue: string, io: Io = proces
 }
 
 /** Run CMD in a fresh sandbox with the factory's agent image, user and egress policy (default: the first factory). */
-export async function cmdSandboxExec(svc: Services, factory: string | null, command: ReadonlyArray<string>, io: Io = processIo): Promise<number> {
+export async function cmdSandboxExec(
+  svc: Services,
+  factory: string | null,
+  command: ReadonlyArray<string>,
+  io: Io = processIo,
+): Promise<number> {
   const cfg = pick(svc.configs(), factory);
   const spec = cfg.runner(cfg.defaultRunner); // the same sandbox spec agent steps get
   const [uid, gid] = cfg.sandboxUser;
@@ -488,7 +541,11 @@ export async function cmdSandboxExec(svc: Services, factory: string | null, comm
   return r.exitCode;
 }
 
-export async function main(argv: ReadonlyArray<string>, svc: Services = realServices, io: Io = processIo): Promise<number> {
+export async function main(
+  argv: ReadonlyArray<string>,
+  svc: Services = realServices,
+  io: Io = processIo,
+): Promise<number> {
   let parsed: Command;
   try {
     parsed = parseArgs(argv);

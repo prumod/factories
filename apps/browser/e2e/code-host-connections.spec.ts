@@ -9,7 +9,8 @@ async function expectBothFactories(page: Page, url: string): Promise<void> {
   await page.goto(`${url}/runs`);
   await signInOnGitHub(page, ALLOWED.login);
   const nav = page.getByRole("complementary").getByRole("navigation");
-  for (const factory of [FACTORY_NAME, SECOND_FACTORY_NAME]) await expect(nav.getByRole("button", { name: factory })).toBeVisible();
+  for (const factory of [FACTORY_NAME, SECOND_FACTORY_NAME])
+    await expect(nav.getByRole("button", { name: factory })).toBeVisible();
 }
 
 test.describe("the installation-id file", () => {
@@ -23,11 +24,15 @@ test.describe("the installation-id file", () => {
     await deployment.close();
   });
 
-  test("a first start imports it as one connection, and a restart adds none and keeps the same installation's token", async ({ page }) => {
+  test("a first start imports it as one connection, and a restart adds none and keeps the same installation's token", async ({
+    page,
+  }) => {
     await deployment.start();
     await expectBothFactories(page, deployment.url);
     const connections = await deployment.seed.connections();
-    expect(connections).toEqual([expect.objectContaining({ kind: "github", installation_id: INSTALLATION_ID, account_name: "e2e-account" })]);
+    expect(connections).toEqual([
+      expect.objectContaining({ kind: "github", installation_id: INSTALLATION_ID, account_name: "e2e-account" }),
+    ]);
     await expect.poll(() => deployment.tokenInstallations()).toEqual([INSTALLATION_ID]);
 
     await deployment.stop();
@@ -47,7 +52,9 @@ test.describe("the installation-id file", () => {
   test("a failed account-name lookup does not stop the start and leaves the name unset", async ({ page }) => {
     await deployment.start({ accountLookup: "fail" });
     await expectBothFactories(page, deployment.url);
-    expect(await deployment.seed.connections()).toEqual([expect.objectContaining({ installation_id: INSTALLATION_ID, account_name: null })]);
+    expect(await deployment.seed.connections()).toEqual([
+      expect.objectContaining({ installation_id: INSTALLATION_ID, account_name: null }),
+    ]);
     await expect.poll(() => deployment.tokenInstallations()).toEqual([INSTALLATION_ID]);
   });
 });

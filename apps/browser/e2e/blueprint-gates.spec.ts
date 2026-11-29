@@ -49,7 +49,12 @@ async function openThread(page: Page, runId: string): Promise<string> {
     .poll(
       async () => {
         id = await page.evaluate(
-          async ({ factory, runId }) => ((await (await fetch(`/api/dashboard/factories/${factory}/runs/${runId}/thread`)).json()) as { thread: { id: string } | null }).thread?.id ?? "",
+          async ({ factory, runId }) =>
+            (
+              (await (await fetch(`/api/dashboard/factories/${factory}/runs/${runId}/thread`)).json()) as {
+                thread: { id: string } | null;
+              }
+            ).thread?.id ?? "",
           { factory: FACTORY_NAME, runId },
         );
         return id;
@@ -63,14 +68,17 @@ async function openThread(page: Page, runId: string): Promise<string> {
 
 const milestones = (page: Page) => page.getByRole("list", { name: "Run milestones" }).getByRole("listitem");
 const gate = (page: Page, name: string) => page.getByRole("region", { name });
-const stateOf = async (page: Page, id: string) => ((await (await page.request.get(`/api/dashboard/runs/${id}`)).json()) as { state: string }).state;
+const stateOf = async (page: Page, id: string) =>
+  ((await (await page.request.get(`/api/dashboard/runs/${id}`)).json()) as { state: string }).state;
 
 /** Keeps the page showing the thread it already has: a tab that has not read the run's newer state yet. */
 async function freezeThread(page: Page, threadId: string) {
   await page.route(`**/api/dashboard/factories/${FACTORY_NAME}/threads/${threadId}`, (route) => route.abort());
 }
 
-test("a run at a blueprint gate pauses: its thread shows the gate's reason, one button per route, and a reply box", async ({ page }) => {
+test("a run at a blueprint gate pauses: its thread shows the gate's reason, one button per route, and a reply box", async ({
+  page,
+}) => {
   const id = await seed.add(atGate(601, "Gate pauses"));
   await openThread(page, id);
   const decide = gate(page, "Decide at Plan approval");
@@ -92,7 +100,10 @@ test("a route button sends the run straight to the route's target", async ({ pag
 
   await decide.getByRole("button", { name: "Approve" }).click();
 
-  await expect(milestones(page).last()).toHaveText(/gate:approve-plan → implement.*the operator chose implement at the gate/, { timeout: 15_000 });
+  await expect(milestones(page).last()).toHaveText(
+    /gate:approve-plan → implement.*the operator chose implement at the gate/,
+    { timeout: 15_000 },
+  );
   await expect(decide).toHaveCount(0);
   expect(await stateOf(page, id)).toBe("implement");
   expect(await seed.ticketComments(id)).toEqual([]);
@@ -105,12 +116,16 @@ test("Request changes routes the run back to the plan stage", async ({ page }) =
 
   await decide.getByRole("button", { name: "Request changes" }).click();
 
-  await expect(milestones(page).last()).toHaveText(/gate:approve-plan → plan.*the operator chose plan at the gate/, { timeout: 15_000 });
+  await expect(milestones(page).last()).toHaveText(/gate:approve-plan → plan.*the operator chose plan at the gate/, {
+    timeout: 15_000,
+  });
   await expect(decide).toHaveCount(0);
   expect(await stateOf(page, id)).toBe("plan");
 });
 
-test("a free-text reply resumes the gate's stage with the redacted reply, and the ticket keeps the redacted comment", async ({ page }) => {
+test("a free-text reply resumes the gate's stage with the redacted reply, and the ticket keeps the redacted comment", async ({
+  page,
+}) => {
   const id = await seed.add(atGate(604, "Reply at the gate"));
   await openThread(page, id);
   const decide = gate(page, "Decide at Plan approval");
@@ -118,19 +133,28 @@ test("a free-text reply resumes the gate's stage with the redacted reply, and th
   await decide.getByRole("textbox", { name: "Reply" }).fill(`use the /users path, key ${LEAKED_TOKEN}`);
   await decide.getByRole("button", { name: "Send reply" }).click();
 
-  await expect(milestones(page).last()).toHaveText(/gate:approve-plan → approve-plan.*the operator replied at the gate/, { timeout: 15_000 });
+  await expect(milestones(page).last()).toHaveText(
+    /gate:approve-plan → approve-plan.*the operator replied at the gate/,
+    { timeout: 15_000 },
+  );
   await expect(decide).toHaveCount(0);
   expect(await stateOf(page, id)).toBe("approve-plan");
   const comments = await seed.ticketComments(id);
-  expect(comments).toEqual([expect.objectContaining({ author: "operator", from_factory: false, body: "use the /users path, key [REDACTED]" })]);
+  expect(comments).toEqual([
+    expect.objectContaining({ author: "operator", from_factory: false, body: "use the /users path, key [REDACTED]" }),
+  ]);
   expect(JSON.stringify(comments)).not.toContain(LEAKED_TOKEN);
   // The resolution is the run's own: it holds across a reload, and the secret never reaches the page.
   await page.reload();
-  await expect(milestones(page).last()).toHaveText(/gate:approve-plan → approve-plan.*the operator replied at the gate/);
+  await expect(milestones(page).last()).toHaveText(
+    /gate:approve-plan → approve-plan.*the operator replied at the gate/,
+  );
   await expect(page.locator("body")).not.toContainText(LEAKED_TOKEN);
 });
 
-test("a tab that still shows an earlier wait cannot route or reply into a later one: both are refused and the run is untouched", async ({ page }) => {
+test("a tab that still shows an earlier wait cannot route or reply into a later one: both are refused and the run is untouched", async ({
+  page,
+}) => {
   const id = await seed.add(atGate(605, "Stale gate"));
   const threadId = await openThread(page, id);
   const decide = gate(page, "Decide at Plan approval");

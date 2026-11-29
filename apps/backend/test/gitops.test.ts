@@ -17,12 +17,19 @@ const BRANCH = runBranch(3, "Fix it", "run-x");
 const TOKENS = async () => "tok-123";
 
 function ws(remote: string, opts: { protected?: Array<string>; author?: Record<string, string> } = {}): Workspace {
-  return new Workspace("run-x", "acme/app", "main", BRANCH, opts.protected ?? [".github/workflows/**", ".github/CODEOWNERS"], {
-    tokens: TOKENS,
-    dataDir: tmp("factory-data-"),
-    remote,
-    authorEnv: opts.author ?? AUTHOR,
-  });
+  return new Workspace(
+    "run-x",
+    "acme/app",
+    "main",
+    BRANCH,
+    opts.protected ?? [".github/workflows/**", ".github/CODEOWNERS"],
+    {
+      tokens: TOKENS,
+      dataDir: tmp("factory-data-"),
+      remote,
+      authorEnv: opts.author ?? AUTHOR,
+    },
+  );
 }
 
 /** Commit files on top of `start` in a scratch clone and return a bundle of start..HEAD. */
@@ -55,28 +62,54 @@ const BROKER_CFG = {
  */
 function brokerRun(remote: string) {
   const mem = new MemDb();
-  const broker = createPushBroker({ db: mem.asDb(), cfg: BROKER_CFG, dataDir: tmp("factory-data-"), gitRemote: () => remote });
-  const run = mem.addRun({ id: "run-x", ticket: { number: 3, title: "Fix it", ref: "acme/app#3" }, branch: BRANCH, state: "OPEN_PR" });
+  const broker = createPushBroker({
+    db: mem.asDb(),
+    cfg: BROKER_CFG,
+    dataDir: tmp("factory-data-"),
+    gitRemote: () => remote,
+  });
+  const run = mem.addRun({
+    id: "run-x",
+    ticket: { number: 3, title: "Fix it", ref: "acme/app#3" },
+    branch: BRANCH,
+    state: "OPEN_PR",
+  });
   return { mem, broker, run, workspace: broker.workspace(run) };
 }
 
 /** A Revert to `baseline`, named by the step IMPLEMENT. With no baseline the run's base sha is the target. */
 function revertTo(baseline: string | null): RevertRequest {
-  const states: Array<RunState> = baseline === null ? [] : [{ state: "IMPLEMENT", at: new Date(), reason: null, attempt: 1, baseline_sha: baseline }];
-  return { step: "IMPLEMENT", states, move: { state: "OPEN_PR", reason: "reverted", fields: {} }, beforePush: async () => {} };
+  const states: Array<RunState> =
+    baseline === null ? [] : [{ state: "IMPLEMENT", at: new Date(), reason: null, attempt: 1, baseline_sha: baseline }];
+  return {
+    step: "IMPLEMENT",
+    states,
+    move: { state: "OPEN_PR", reason: "reverted", fields: {} },
+    beforePush: async () => {},
+  };
 }
 
 describe("a run's Workspace", () => {
   test("is a branch named for the issue and the run, so two runs for one issue never share one", () => {
     const { broker, mem } = brokerRun(tmp("factory-remote-"));
-    const other = mem.addRun({ id: "run-y", ticket: { number: 3, title: "Fix it", ref: "acme/app#3" }, branch: null, state: "triage" });
+    const other = mem.addRun({
+      id: "run-y",
+      ticket: { number: 3, title: "Fix it", ref: "acme/app#3" },
+      branch: null,
+      state: "triage",
+    });
     expect(broker.workspace(other).branch).toBe(runBranch(3, "Fix it", "run-y"));
     expect(broker.workspace(other).branch).not.toBe(BRANCH);
   });
 
   test("is the branch the run continues, when the run starts on an earlier run's branch", () => {
     const { broker, mem } = brokerRun(tmp("factory-remote-"));
-    const continuing = mem.addRun({ id: "run-z", ticket: { number: 3, title: "Fix it", ref: "acme/app#3" }, branch: BRANCH, state: "triage" });
+    const continuing = mem.addRun({
+      id: "run-z",
+      ticket: { number: 3, title: "Fix it", ref: "acme/app#3" },
+      branch: BRANCH,
+      state: "triage",
+    });
     expect(broker.workspace(continuing).branch).toBe(BRANCH);
   });
 });
@@ -87,7 +120,9 @@ describe("branches", () => {
     expect(() => new Workspace("r", "a/b", "main", "main", [], opts)).toThrow(PolicyError);
     expect(() => new Workspace("r", "a/b", "main", "feature/x", [], opts)).toThrow("refusing branch feature/x");
     expect(() => new Workspace("r", "a/b", "factory/x", "factory/x", [], opts)).toThrow(PolicyError);
-    expect(new Workspace("r", "a/b", "main", "factory/x", [], { tokens: TOKENS, dataDir: "/d" }).path).toBe("/d/runs/r/repo");
+    expect(new Workspace("r", "a/b", "main", "factory/x", [], { tokens: TOKENS, dataDir: "/d" }).path).toBe(
+      "/d/runs/r/repo",
+    );
     expect(new Workspace("r", "a/b", "main", "factory/x", [], opts).remote).toBe("https://github.com/a/b.git");
   });
 });
@@ -117,7 +152,9 @@ describe("the git environment", () => {
     const e = gitEnv("tok-123", { GIT_AUTHOR_NAME: "n" });
     expect(e.GIT_TERMINAL_PROMPT).toBe("0");
     expect(e.GIT_CONFIG_KEY_0).toBe("http.https://github.com/.extraheader");
-    expect(e.GIT_CONFIG_VALUE_0).toBe(`AUTHORIZATION: basic ${Buffer.from("x-access-token:tok-123").toString("base64")}`);
+    expect(e.GIT_CONFIG_VALUE_0).toBe(
+      `AUTHORIZATION: basic ${Buffer.from("x-access-token:tok-123").toString("base64")}`,
+    );
     expect(e.GIT_AUTHOR_NAME).toBe("n");
   });
 });
@@ -180,7 +217,11 @@ describe("Workspace", () => {
 
   test("a bundle that does not build on the run branch is refused", async () => {
     const { remote, base, seed } = makeRemote();
-    sh(seed, "git checkout -q --orphan other && git rm -rqf . && echo x > x && git add x && git commit -qm other && git push -q origin other", AUTHOR);
+    sh(
+      seed,
+      "git checkout -q --orphan other && git rm -rqf . && echo x > x && git add x && git commit -qm other && git push -q origin other",
+      AUTHOR,
+    );
     const otherSha = sh(seed, "git rev-parse HEAD");
     const w = ws(remote);
     await w.checkoutWorkBranch();
@@ -215,7 +256,11 @@ describe("Workspace", () => {
     const { remote, base } = makeRemote();
     const w = ws(remote);
     await w.checkoutWorkBranch();
-    sh(w.path, "git mv test/index.test.js test/renamed.test.js && echo 'module.exports = 1;' > src/index.js && git commit -qam change", AUTHOR);
+    sh(
+      w.path,
+      "git mv test/index.test.js test/renamed.test.js && echo 'module.exports = 1;' > src/index.js && git commit -qam change",
+      AUTHOR,
+    );
     const head = sh(w.path, "git rev-parse HEAD");
     const ns = await w.nameStatus(await w.mergeBase(head), head);
     expect(ns).toEqual([
@@ -235,7 +280,12 @@ describe("Workspace", () => {
     const author = load(ENGINE_DEF).gitAuthorEnv;
     const w = ws(remote, { author });
     expect(await w.pushEvidence(new Map())).toBeNull();
-    const b = await w.pushEvidence(new Map([["a.txt", Buffer.from("A")], ["shot.png", Buffer.from([0x89, 0x50])]]));
+    const b = await w.pushEvidence(
+      new Map([
+        ["a.txt", Buffer.from("A")],
+        ["shot.png", Buffer.from([0x89, 0x50])],
+      ]),
+    );
     expect(b).toBe(`${BRANCH}-evidence`);
     expect(sh(remote, `git log --format='%an <%ae> %cn <%ce>|%P|%s' refs/heads/${b}`)).toBe(
       `${author.GIT_AUTHOR_NAME} <${author.GIT_AUTHOR_EMAIL}> ${author.GIT_COMMITTER_NAME} <${author.GIT_COMMITTER_EMAIL}>||Evidence for factory run run-x`,
@@ -256,7 +306,11 @@ describe("Workspace", () => {
     const stale = vi.spyOn(Workspace.prototype, "remoteEvidenceSha").mockResolvedValueOnce(readBeforePerson);
     try {
       const person = tmp("factory-person-");
-      sh(person, `git clone --quiet ${remote} repo && cd repo && git checkout --quiet -B ${evidence} origin/${evidence} && echo p > p.txt && git add -A && git commit --quiet -m person && git push --quiet origin HEAD:refs/heads/${evidence}`, AUTHOR);
+      sh(
+        person,
+        `git clone --quiet ${remote} repo && cd repo && git checkout --quiet -B ${evidence} origin/${evidence} && echo p > p.txt && git add -A && git commit --quiet -m person && git push --quiet origin HEAD:refs/heads/${evidence}`,
+        AUTHOR,
+      );
       const personHead = remoteSha(remote, `refs/heads/${evidence}`);
       expect(personHead).not.toBe(readBeforePerson);
 
@@ -301,7 +355,9 @@ describe("Workspace", () => {
     const bad = await w.applyBundle(agentBundle(remote, clean, { ".github/workflows/ci.yml": "changed\n" }), clean);
     await mem.updateRun(run.id, { head_sha: clean });
 
-    await expect(broker.revert((await mem.getRun(run.id))!, revertTo(bad))).rejects.toThrow(/^change touches protected paths: /);
+    await expect(broker.revert((await mem.getRun(run.id))!, revertTo(bad))).rejects.toThrow(
+      /^change touches protected paths: /,
+    );
     expect(remoteSha(remote, `refs/heads/${BRANCH}`)).toBe(clean);
   });
 
@@ -318,7 +374,9 @@ describe("Workspace", () => {
     sh(w.path, `git checkout --quiet --force -B ${BRANCH} ${clean}`);
     expect(sh(w.path, `git rev-parse refs/heads/${BRANCH}`)).toBe(clean);
 
-    await expect(broker.revert((await mem.getRun(run.id))!, revertTo(bad))).rejects.toThrow(/^change touches protected paths: /);
+    await expect(broker.revert((await mem.getRun(run.id))!, revertTo(bad))).rejects.toThrow(
+      /^change touches protected paths: /,
+    );
     expect(sh(w.path, `git rev-parse refs/heads/${BRANCH}`)).toBe(clean);
     expect(remoteSha(remote, `refs/heads/${BRANCH}`)).toBe(clean);
   });
@@ -338,7 +396,11 @@ describe("Workspace", () => {
     await w.checkoutWorkBranch();
     const head = await w.applyBundle(agentBundle(remote, base, { "src/a.js": "1\n" }), base);
     const person = tmp("factory-person-");
-    sh(person, `git clone --quiet ${remote} repo && cd repo && git checkout --quiet -b ${BRANCH} && echo p > p.txt && git add -A && git commit --quiet -m person && git push --quiet origin HEAD:refs/heads/${BRANCH}`, AUTHOR);
+    sh(
+      person,
+      `git clone --quiet ${remote} repo && cd repo && git checkout --quiet -b ${BRANCH} && echo p > p.txt && git add -A && git commit --quiet -m person && git push --quiet origin HEAD:refs/heads/${BRANCH}`,
+      AUTHOR,
+    );
     const personHead = remoteSha(remote, `refs/heads/${BRANCH}`);
     expect(personHead).toMatch(/^[0-9a-f]{40}$/);
 

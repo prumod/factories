@@ -29,22 +29,33 @@ test("the definition's text is redacted in every endpoint", async ({ page }) => 
   for (const name of WORKERS) {
     const worker = await body(page, `/api/dashboard/factories/e2e-factory/workers/${name}`);
     expect(worker, name).not.toContain(LEAKED_TOKEN);
-    const parsed = JSON.parse(worker) as { description: string; prompt: string; skills: Array<{ name: string; description: string }> };
+    const parsed = JSON.parse(worker) as {
+      description: string;
+      prompt: string;
+      skills: Array<{ name: string; description: string }>;
+    };
     expect(parsed.description, name).toContain("See [REDACTED]");
     expect(parsed.prompt, name).toContain("The deploy key is [REDACTED].");
     expect(parsed.skills.find((s) => s.name === "plan")!.description, name).toContain("See [REDACTED]");
-    if (name === "implementer") expect(parsed.skills.find((s) => s.name === "local-check")!.description).toContain("See [REDACTED]");
+    if (name === "implementer")
+      expect(parsed.skills.find((s) => s.name === "local-check")!.description).toContain("See [REDACTED]");
   }
 
   const automations = await body(page, "/api/dashboard/factories/e2e-factory/automations");
   expect(automations).not.toContain(LEAKED_TOKEN);
-  for (const a of (JSON.parse(automations) as { automations: Array<{ name: string; instruction: string }> }).automations) expect(a.instruction, a.name).toContain("The deploy key is [REDACTED].");
+  for (const a of (JSON.parse(automations) as { automations: Array<{ name: string; instruction: string }> })
+    .automations)
+    expect(a.instruction, a.name).toContain("The deploy key is [REDACTED].");
 
   const stakes = await body(page, "/api/dashboard/factories/e2e-factory/stakes");
   expect(stakes).not.toContain(LEAKED_TOKEN);
-  const parsedStakes = (JSON.parse(stakes) as { stakes: Array<{ name: string; rule: string; check: string | { run: string } }> }).stakes;
+  const parsedStakes = (
+    JSON.parse(stakes) as { stakes: Array<{ name: string; rule: string; check: string | { run: string } }> }
+  ).stakes;
   expect(parsedStakes.find((s) => s.name === "learning-rule")!.rule).toContain("See [REDACTED].");
-  expect(parsedStakes.find((s) => s.name === "review-rule")!.check).toEqual({ run: "npm run check:queries --token [REDACTED]" });
+  expect(parsedStakes.find((s) => s.name === "review-rule")!.check).toEqual({
+    run: "npm run check:queries --token [REDACTED]",
+  });
 });
 
 test("the definition's text is redacted on every screen and tab", async ({ page }) => {
@@ -59,9 +70,18 @@ test("the definition's text is redacted on every screen and tab", async ({ page 
     await page.goto(`/factories/e2e-factory/workers/${name}`);
     await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
     await expect(page.getByText("See [REDACTED]").first()).toBeVisible();
-    const skills = page.getByRole("tabpanel").getByRole("listitem").filter({ has: page.getByRole("term").filter({ hasText: /^Skills$/ }) }).getByRole("definition");
-    await expect(skills).toContainText(name === "implementer" ? "The implementer's own plan skill. See [REDACTED]" : "How to run the plan stage. See [REDACTED]");
-    if (name === "implementer") await expect(skills).toContainText("Only the implementer has this skill. See [REDACTED]");
+    const skills = page
+      .getByRole("tabpanel")
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("term").filter({ hasText: /^Skills$/ }) })
+      .getByRole("definition");
+    await expect(skills).toContainText(
+      name === "implementer"
+        ? "The implementer's own plan skill. See [REDACTED]"
+        : "How to run the plan stage. See [REDACTED]",
+    );
+    if (name === "implementer")
+      await expect(skills).toContainText("Only the implementer has this skill. See [REDACTED]");
     expect(await page.content(), `${name} settings`).not.toContain(LEAKED_TOKEN);
 
     await page.getByRole("tab", { name: "Prompt" }).click();
@@ -74,18 +94,28 @@ test("the definition's text is redacted on every screen and tab", async ({ page 
 
   await page.goto("/factories/e2e-factory/automations");
   await expect(page.getByRole("heading", { name: "Automations", level: 1 })).toBeVisible();
-  for (const name of ["issue-assigned", "label-bug"]) await expect(page.getByRole("region", { name })).toContainText("The deploy key is [REDACTED].");
+  for (const name of ["issue-assigned", "label-bug"])
+    await expect(page.getByRole("region", { name })).toContainText("The deploy key is [REDACTED].");
   expect(await page.content()).not.toContain(LEAKED_TOKEN);
 
   await page.goto("/factories/e2e-factory/stakes");
   await expect(page.getByRole("heading", { name: "Stakes", level: 1 })).toBeVisible();
   await expect(page.getByRole("region", { name: "learning-rule", exact: true })).toContainText("See [REDACTED].");
-  await expect(page.getByRole("region", { name: "review-rule", exact: true })).toContainText("npm run check:queries --token [REDACTED]");
+  await expect(page.getByRole("region", { name: "review-rule", exact: true })).toContainText(
+    "npm run check:queries --token [REDACTED]",
+  );
   expect(await page.content()).not.toContain(LEAKED_TOKEN);
 });
 
 // Nothing the dashboard sends may hold these: the token planted in the definition, and the deployment's secrets.
-const SECRETS = { "the planted token": LEAKED_TOKEN, "the GitHub App's private key": GITHUB_APP.privateKey, "the client secret": CLIENT_SECRET, "the session secret": SESSION_SECRET, "the Slack webhook": SLACK_WEBHOOK, "the Claude token": SECRET_VALUE };
+const SECRETS = {
+  "the planted token": LEAKED_TOKEN,
+  "the GitHub App's private key": GITHUB_APP.privateKey,
+  "the client secret": CLIENT_SECRET,
+  "the session secret": SESSION_SECRET,
+  "the Slack webhook": SLACK_WEBHOOK,
+  "the Claude token": SECRET_VALUE,
+};
 
 function expectNoSecrets(text: string, where: string) {
   for (const [name, value] of Object.entries(SECRETS)) expect(text, `${where} shows ${name}`).not.toContain(value);
@@ -100,7 +130,8 @@ async function signInOn(page: Page, path: string, heading: string) {
 // The fixture's symlink out of the definition and its file over the size limit: the dashboard shows neither.
 const REFUSED = new Set(["policies/stray-link.yaml", "policies/large-notes.txt"]);
 
-const fileUrl = (path: string) => `/api/dashboard/factories/e2e-factory/definition/file?path=${encodeURIComponent(path)}`;
+const fileUrl = (path: string) =>
+  `/api/dashboard/factories/e2e-factory/definition/file?path=${encodeURIComponent(path)}`;
 
 test("the Definition endpoints serve every listed file redacted and no secret", async ({ page }) => {
   await signInOn(page, "/factories/e2e-factory/definition", "Definition");
@@ -125,7 +156,9 @@ test("the Definition endpoints serve every listed file redacted and no secret", 
   expect(policy.content).toContain("env_values:");
 });
 
-test("the Definition file endpoint serves only files the definition lists, and nothing that links out of it", async ({ page }) => {
+test("the Definition file endpoint serves only files the definition lists, and nothing that links out of it", async ({
+  page,
+}) => {
   await signInOn(page, "/factories/e2e-factory/definition", "Definition");
 
   const refused = [
@@ -150,20 +183,29 @@ test("the Definition screen shows every file redacted and no secret", async ({ p
   test.setTimeout(120_000);
   await signInOn(page, "/factories/e2e-factory/definition", "Definition");
 
-  const files = (JSON.parse(await body(page, "/api/dashboard/factories/e2e-factory/definition")) as { files: Array<{ path: string }> }).files.map((f) => f.path);
+  const files = (
+    JSON.parse(await body(page, "/api/dashboard/factories/e2e-factory/definition")) as {
+      files: Array<{ path: string }>;
+    }
+  ).files.map((f) => f.path);
   for (const path of files) {
     await page.goto(`/factories/e2e-factory/definition?file=${encodeURIComponent(path)}`);
-    if (path === "policies/stray-link.yaml") await expect(page.getByText("There is no such file in the definition.")).toBeVisible();
+    if (path === "policies/stray-link.yaml")
+      await expect(page.getByText("There is no such file in the definition.")).toBeVisible();
     else if (path === "policies/large-notes.txt") await expect(page.getByText(/too large to show here/)).toBeVisible();
     else await expect(page.getByRole("region", { name: `Contents of ${path}` })).toBeVisible();
     expectNoSecrets(await page.content(), `the screen of ${path}`);
   }
 
   await page.goto("/factories/e2e-factory/definition?file=factory.yaml");
-  await expect(page.getByRole("region", { name: "Contents of factory.yaml" })).toContainText("npm test --token [REDACTED]");
+  await expect(page.getByRole("region", { name: "Contents of factory.yaml" })).toContainText(
+    "npm test --token [REDACTED]",
+  );
 });
 
-test("Settings shows the planted setting redacted and no secret, on the screen and in the endpoint", async ({ page }) => {
+test("Settings shows the planted setting redacted and no secret, on the screen and in the endpoint", async ({
+  page,
+}) => {
   const bodies: Array<string> = [];
   page.on("response", async (r) => {
     if (r.url().includes("/api/dashboard/factories/e2e-factory/settings")) bodies.push(await r.text());
@@ -176,13 +218,18 @@ test("Settings shows the planted setting redacted and no secret, on the screen a
   expectNoSecrets(await page.content(), "the Settings screen");
   const settings = await body(page, "/api/dashboard/factories/e2e-factory/settings");
   expectNoSecrets(settings, "the settings endpoint");
-  expect(JSON.parse(settings).notifications).toEqual({ adapter: "slack", events: ["ESCALATED", "NEEDS_INFO"], configured: true });
+  expect(JSON.parse(settings).notifications).toEqual({
+    adapter: "slack",
+    events: ["ESCALATED", "NEEDS_INFO"],
+    configured: true,
+  });
 });
 
 test("the dashboard's own secrets planted in a definition text are redacted", async ({ page }) => {
   await signInOn(page, "/factories/e2e-factory/definition?file=skills%2Fimplement%2FSKILL.md", "Definition");
   const file = page.getByRole("region", { name: "Contents of skills/implement/SKILL.md" });
-  for (const line of ["session: [REDACTED]", "client: [REDACTED]", "hook: [REDACTED]"]) await expect(file).toContainText(line);
+  for (const line of ["session: [REDACTED]", "client: [REDACTED]", "hook: [REDACTED]"])
+    await expect(file).toContainText(line);
   await expect(file).toContainText("key:");
   await expect(file).not.toContainText("PRIVATE KEY");
   expectNoSecrets(await page.content(), "the screen");

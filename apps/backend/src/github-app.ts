@@ -50,7 +50,12 @@ export function appCredentialsFromDir(dir: string = GITHUB_APP_DIR): AppCredenti
 export function appTokens(c: AppCredentials, request?: Parameters<typeof createAppAuth>[0]["request"]): TokenSource {
   // Omit `request` when absent: createAppAuth merges its options over its default client, so an
   // explicit `request: undefined` would replace the default with nothing.
-  const auth = createAppAuth({ appId: c.appId, privateKey: c.privateKey, installationId: c.installationId, ...(request && { request }) });
+  const auth = createAppAuth({
+    appId: c.appId,
+    privateKey: c.privateKey,
+    installationId: c.installationId,
+    ...(request && { request }),
+  });
   return async () => (await auth({ type: "installation" })).token;
 }
 
@@ -74,7 +79,11 @@ const LISTING_PAGE_SIZE = 100;
 const ACCOUNT_LOOKUP_TIMEOUT_MS = 10_000;
 
 /** The App from its settings directory. `request` replaces the HTTP client in tests. */
-export function gitHubAppFromDir(dir: string = GITHUB_APP_DIR, request: typeof defaultRequest = defaultRequest, lookupTimeoutMs = ACCOUNT_LOOKUP_TIMEOUT_MS): GitHubApp {
+export function gitHubAppFromDir(
+  dir: string = GITHUB_APP_DIR,
+  request: typeof defaultRequest = defaultRequest,
+  lookupTimeoutMs = ACCOUNT_LOOKUP_TIMEOUT_MS,
+): GitHubApp {
   const identity = appIdentityFromDir(dir);
   const tokens = (installationId: number) => appTokens({ ...identity, installationId }, request);
   return {
@@ -96,7 +105,10 @@ export function gitHubAppFromDir(dir: string = GITHUB_APP_DIR, request: typeof d
     },
     slug: async () => {
       const { token } = await createAppAuth({ ...identity, request })({ type: "app" });
-      const { data } = await request("GET /app", { headers: { authorization: `bearer ${token}` }, request: { signal: AbortSignal.timeout(lookupTimeoutMs) } });
+      const { data } = await request("GET /app", {
+        headers: { authorization: `bearer ${token}` },
+        request: { signal: AbortSignal.timeout(lookupTimeoutMs) },
+      });
       if (!data?.slug) throw new Error("GitHub names no slug for the App");
       return data.slug;
     },

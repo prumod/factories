@@ -15,7 +15,14 @@ export class Transcript {
   private time: string | null = null;
 
   constructor(model = "e2e-model-small") {
-    this.lines.push({ type: "system", subtype: "init", cwd: "/workspace/repo", session_id: SESSION, model, tools: ["Bash", "Edit", "Read", "Write", "Task"] });
+    this.lines.push({
+      type: "system",
+      subtype: "init",
+      cwd: "/workspace/repo",
+      session_id: SESSION,
+      model,
+      tools: ["Bash", "Edit", "Read", "Write", "Task"],
+    });
   }
 
   /**
@@ -42,7 +49,15 @@ export class Transcript {
       this.lines.push({
         type: "assistant",
         ...stamp,
-        message: { id, type: "message", role: "assistant", model: "e2e-model-small", content: [block], stop_reason: null, usage: { input_tokens: 10, output_tokens: 5 } },
+        message: {
+          id,
+          type: "message",
+          role: "assistant",
+          model: "e2e-model-small",
+          content: [block],
+          stop_reason: null,
+          usage: { input_tokens: 10, output_tokens: 5 },
+        },
         parent_tool_use_id: parent,
         session_id: SESSION,
         uuid: `uuid-${this.lines.length}`,
@@ -60,7 +75,11 @@ export class Transcript {
   }
 
   /** The result of call `id`: its text for the model, and Claude Code's structured output. */
-  result(id: string, content: string, { isError = false, parent = null, output }: { isError?: boolean; parent?: string | null; output?: unknown } = {}): this {
+  result(
+    id: string,
+    content: string,
+    { isError = false, parent = null, output }: { isError?: boolean; parent?: string | null; output?: unknown } = {},
+  ): this {
     this.lines.push({
       type: "user",
       ...this.stamp(),
@@ -74,7 +93,16 @@ export class Transcript {
   }
 
   done(result: string, numTurns = this.turn): this {
-    this.lines.push({ type: "result", subtype: "success", is_error: false, duration_ms: 95_000, num_turns: numTurns, result, total_cost_usd: 0.12, session_id: SESSION });
+    this.lines.push({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      duration_ms: 95_000,
+      num_turns: numTurns,
+      result,
+      total_cost_usd: 0.12,
+      session_id: SESSION,
+    });
     return this;
   }
 
