@@ -88,10 +88,12 @@ See [Running the factory](docs/running.md) for manual setup, the dashboard, stag
 ## Development
 
 ```sh
-bun install    # Install dependencies and the pre-push hook
-bun run check  # Build, typecheck, test, and validate definitions and the core
+bun install    # Install dependencies and the git hooks
+bun run check  # Build, typecheck, lint, check formatting, test, and validate definitions and the core
 bun run ci     # Run check and the dashboard E2E tests, as CI does
 ```
+
+The git hooks scan for secrets before each commit and push, check formatting before each commit, and lint the workflow files when they change. The secret scan and the workflow lint use pinned tools (gitleaks, actionlint and zizmor). On Linux x86_64 the scripts download them on first use. On other platforms, install the versions that `scripts/secret-scan.sh` and `scripts/lint-workflows.sh` pin and put them on `PATH`.
 
 ## Documentation
 

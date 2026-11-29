@@ -13,7 +13,7 @@
 
 ## Commands
 
-- Before a push or a claim that a change works: `bun run check`. `bun run ci` adds dashboard E2E; CI runs `check` and `e2e` as two parallel jobs. `bun install` installs the lefthook pre-push hook (`lefthook.yml`): typecheck, definitions validation and `scripts/check-core.sh`, about 30 seconds. It does not run the tests; skip it once with `LEFTHOOK=0 git push`.
+- Before a push or a claim that a change works: `bun run check`. `bun run ci` adds dashboard E2E; CI runs `check` and `e2e` as two parallel jobs. `bun install` installs the lefthook hooks (`lefthook.yml`). Before a commit: the secret scan, the format check, and the workflow lint when a workflow file changes. Before a push: the secret scan of unpushed commits, lint, typecheck and definitions validation, about 30 seconds. The hooks do not run the tests; skip them once with `LEFTHOOK=0 git commit` or `LEFTHOOK=0 git push`.
 - `bun run test` starts a throwaway Postgres. Without a database: `bun run --cwd apps/backend test`. Test paths are relative to `apps/backend`.
 - One E2E file without rebuilding: `apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e e2e/shell.spec.ts`. First time on a machine: `bunx --cwd apps/browser playwright install --only-shell chromium`.
 - `scripts/validate.sh [DIR]` validates definitions; it uses `apps/backend/dist/` and rebuilds it when missing or stale.
