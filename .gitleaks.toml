@@ -1,0 +1,6 @@
+# Secret scanning for CI (.github/workflows/secret-scan.yml) and local runs.
+# Extends gitleaks' default rules. This file is public: add only patterns that reveal nothing sensitive.
+title = "factory"
+
+[extend]
+useDefault = true
