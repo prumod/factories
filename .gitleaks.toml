@@ -4,3 +4,10 @@ title = "factory"
 
 [extend]
 useDefault = true
+
+# Fake credential values that feed the redaction unit tests (apps/backend/test/redact.test.ts). They are test inputs,
+# not live credentials. The entry names one file and one rule, so every other finding is still reported.
+[[allowlists]]
+description = "redact.test.ts: fake credential values for the redaction tests"
+paths = ['''apps/backend/test/redact\.test\.ts$''']
+targetRules = ["generic-api-key"]
