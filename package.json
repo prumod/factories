@@ -1,6 +1,7 @@
 {
   "name": "factory",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "The factory: bun workspaces. apps/ holds the deployable apps (apps/backend: the generic core; apps/browser: the dashboard); packages/ holds code more than one app uses (packages/api: the dashboard API's types).",
   "packageManager": "bun@1.4.4",

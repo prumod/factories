@@ -108,4 +108,4 @@ bun run ci     # Run check and the dashboard E2E tests, as CI does
 
 ## License
 
-This is a private repository and no project license has been granted. Third-party notices are in [`LICENSES/`](LICENSES/).
+This project is licensed under the [Apache License 2.0](LICENSE). Third-party notices are in [`LICENSES/`](LICENSES/).
