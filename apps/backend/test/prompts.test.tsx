@@ -156,7 +156,7 @@ describe("the pull request body", () => {
     testOutput: "1 failed",
     lapses: [],
   };
-  const acme = { targetRepo: "acme/api", workerForRole: () => ({ model: "m-c" }) };
+  const acme = { currentTargetRepo: "acme/api", workerForRole: () => ({ model: "m-c" }) };
   const body = (fields: Partial<Run>, over: Partial<typeof event> = {}) =>
     message("pr-body", fields, { ...event, ...over }, acme);
 

@@ -7,6 +7,7 @@ import type { ChatHistoryItem } from "@factory/api";
 import { TERMINAL_STATES } from "@factory/api/chat";
 
 import type { AgentProvider, SchedulerSettings } from "./config.js";
+import type { RepositoryIdentity } from "./adapters/intake.js";
 import { isScheduleRef } from "./adapters/schedule.js";
 import { eventId } from "./event-id.js";
 import { effectAsEvent, EVENT_KINDS } from "./events.js";
@@ -206,14 +207,25 @@ CREATE TABLE IF NOT EXISTS code_host_connections (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (kind, installation_id)
 );
+-- The repository a factory's definition named, by GitHub's id: a name can later belong to another repository.
+CREATE TABLE IF NOT EXISTS factory_targets (
+  factory TEXT NOT NULL,
+  repo TEXT NOT NULL,
+  repo_id BIGINT NOT NULL,
+  PRIMARY KEY (factory, repo)
+);
 CREATE TABLE IF NOT EXISTS registrations (
   id SERIAL PRIMARY KEY,
   repo TEXT NOT NULL,
   connection_id INTEGER NOT NULL REFERENCES code_host_connections (id),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  repo_id BIGINT
 );
 -- GitHub repository names ignore letter case.
 CREATE UNIQUE INDEX IF NOT EXISTS registrations_repo ON registrations (lower(repo));
+-- GitHub keeps a repository's id when it renames the repository; the registry poller fills it in for older rows.
+ALTER TABLE registrations ADD COLUMN IF NOT EXISTS repo_id BIGINT;
+CREATE UNIQUE INDEX IF NOT EXISTS registrations_repo_id ON registrations (repo_id);
 CREATE TABLE IF NOT EXISTS connection_drafts (
   id TEXT PRIMARY KEY,
   owner_login TEXT NOT NULL,
@@ -247,6 +259,8 @@ const MIGRATE_LOCK = 4242;
 const log = getLogger("factory.db");
 /** installation_id is a BIGINT, which the driver would return as text. */
 const CONNECTION_COLUMNS = "id, kind, installation_id::float8 AS installation_id, account_name, created_at";
+/** repo_id is a BIGINT too. */
+const REGISTRATION_COLUMNS = "id, repo, repo_id::float8 AS repo_id, connection_id, created_at";
 
 type Dict = Record<string, any>;
 
@@ -434,10 +448,15 @@ export interface CodeHostConnection {
   created_at: Date;
 }
 
+export type { RepositoryIdentity };
+
 /** A repository the owner registered, on the connection that holds it. */
 export interface Registration {
   id: number;
+  /** The repository's name when last seen. A rename changes it; `repo_id` does not. */
   repo: string;
+  /** GitHub's id of the repository; null for a registration older than the id, until the registry poller fills it in. */
+  repo_id: number | null;
   connection_id: number;
   created_at: Date;
 }
@@ -636,10 +655,25 @@ export interface Db {
   addCodeHostConnection(
     connection: Pick<CodeHostConnection, "kind" | "installation_id" | "account_name">,
   ): Promise<CodeHostConnection>;
+  /**
+   * The id GitHub gave the repository that the name `repo` in the factory's definition meant when the factory
+   * first read it, or null before then. The name can later belong to another repository; the id cannot.
+   */
+  targetRepoId(factory: string, repo: string): Promise<number | null>;
+  /** Remember that `repo`, in the definition of `factory`, is the repository with id `repoId`. Keeps an earlier answer. */
+  pinTargetRepo(factory: string, repo: string, repoId: number): Promise<void>;
+  /** The repository names that the refs of GitHub runs without a repository id begin with. */
+  unclaimedRepoNames(): Promise<Array<string>>;
+  /** Record that the GitHub runs without a repository id whose ref names `name` belong to repository `repoId`. */
+  claimRuns(name: string, repoId: number): Promise<void>;
+  /** Bring the runs that carry the id of `repo` up to its current name, in `issue_ref` and in the ticket. */
+  followRepoRename(repo: RepositoryIdentity): Promise<void>;
   /** Every registration, oldest first. */
   registrations(): Promise<Array<Registration>>;
-  /** Register `repo` on a stored connection; null when the repository is already registered, in any letter case. */
-  addRegistration(repo: string, connectionId: number): Promise<Registration | null>;
+  /** Register `repo` on a stored connection; null when the repository is already registered, under any name or letter case. */
+  addRegistration(repo: RepositoryIdentity, connectionId: number): Promise<Registration | null>;
+  /** Record the name and id GitHub gives registration `id` now. */
+  updateRegistration(id: number, repo: RepositoryIdentity): Promise<void>;
   addConnectionDraft(draft: ConnectionDraft): Promise<void>;
   /** The draft, unless it is unknown or has expired at `at`. */
   connectionDraft(id: string, at: Date): Promise<ConnectionDraft | null>;
@@ -667,6 +701,7 @@ export type RegistryStore = Pick<
   | "addCodeHostConnection"
   | "registrations"
   | "addRegistration"
+  | "updateRegistration"
   | "addConnectionDraft"
   | "connectionDraft"
   | "deleteConnectionDraft"
@@ -1592,16 +1627,67 @@ export class PgDb implements Db {
     ))!;
   }
 
-  registrations(): Promise<Array<Registration>> {
-    return this.q<Registration>("SELECT id, repo, connection_id, created_at FROM registrations ORDER BY id");
+  async targetRepoId(factory: string, repo: string): Promise<number | null> {
+    const row = await this.one<{ repo_id: number }>(
+      "SELECT repo_id::float8 AS repo_id FROM factory_targets WHERE factory = $1 AND lower(repo) = lower($2)",
+      factory,
+      repo,
+    );
+    return row?.repo_id ?? null;
   }
 
-  addRegistration(repo: string, connectionId: number): Promise<Registration | null> {
-    return this.one<Registration>(
-      "INSERT INTO registrations (repo, connection_id) VALUES ($1, $2) ON CONFLICT (lower(repo)) DO NOTHING RETURNING id, repo, connection_id, created_at",
+  async pinTargetRepo(factory: string, repo: string, repoId: number): Promise<void> {
+    await this.q(
+      "INSERT INTO factory_targets (factory, repo, repo_id) VALUES ($1, lower($2), $3) ON CONFLICT DO NOTHING",
+      factory,
       repo,
+      repoId,
+    );
+  }
+
+  async unclaimedRepoNames(): Promise<Array<string>> {
+    const rows = await this.q<{ name: string }>(
+      `SELECT DISTINCT left(issue_ref, position('#' in issue_ref) - 1) AS name FROM runs
+       WHERE NOT ticket ? 'repo_id' AND ticket->>'source' = 'github' AND position('#' in issue_ref) > 0`,
+    );
+    return rows.map((r) => r.name);
+  }
+
+  async claimRuns(name: string, repoId: number): Promise<void> {
+    await this.q(
+      `UPDATE runs SET ticket = ticket || jsonb_build_object('repo_id', $2::bigint)
+       WHERE NOT ticket ? 'repo_id' AND ticket->>'source' = 'github' AND position('#' in issue_ref) > 0
+         AND lower(left(issue_ref, position('#' in issue_ref) - 1)) = lower($1::text)`,
+      name,
+      repoId,
+    );
+  }
+
+  async followRepoRename(repo: RepositoryIdentity): Promise<void> {
+    await this.q(
+      `UPDATE runs SET issue_ref = $2::text || '#' || (ticket->>'number'),
+                       ticket = ticket || jsonb_build_object('repo', $2::text, 'ref', $2::text || '#' || (ticket->>'number'))
+       WHERE ticket->>'repo_id' = $1::text AND issue_ref <> $2::text || '#' || (ticket->>'number')`,
+      String(repo.id),
+      repo.name,
+    );
+  }
+
+  registrations(): Promise<Array<Registration>> {
+    return this.q<Registration>(`SELECT ${REGISTRATION_COLUMNS} FROM registrations ORDER BY id`);
+  }
+
+  addRegistration(repo: RepositoryIdentity, connectionId: number): Promise<Registration | null> {
+    return this.one<Registration>(
+      `INSERT INTO registrations (repo, repo_id, connection_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING ${REGISTRATION_COLUMNS}`,
+      repo.name,
+      repo.id,
       connectionId,
     );
+  }
+
+  async updateRegistration(id: number, repo: RepositoryIdentity): Promise<void> {
+    await this.q("UPDATE registrations SET repo = $2, repo_id = $3 WHERE id = $1", id, repo.name, repo.id);
   }
 
   async addConnectionDraft({ id, owner_login, expires_at }: ConnectionDraft): Promise<void> {

@@ -387,9 +387,10 @@ NIGHTLY-INSTRUCTION: check the repository.
 };
 
 /** A definition whose only automations are `automations` (AUTOMATIONS by default), named `name` when given. */
-function definitionDir(automations: Record<string, string> = AUTOMATIONS, name?: string): string {
+function definitionDir(automations: Record<string, string> = AUTOMATIONS, name?: string, repoName?: string): string {
   return variant((factory, dir) => {
     if (name !== undefined) factory.name = name;
+    if (repoName !== undefined) factory.repositories[0].name = repoName;
     rmSync(join(dir, "automations"), { recursive: true, force: true });
     const repo = `${factory.repositories[0].owner}/${factory.repositories[0].name}`;
     for (const [name, text] of Object.entries(automations)) {
@@ -425,8 +426,8 @@ interface World {
   intake: IntakeAdapter;
 }
 
-function world(automations: Record<string, string> = AUTOMATIONS, name?: string): World {
-  const cfg = load(definitionDir(automations, name));
+function world(automations: Record<string, string> = AUTOMATIONS, name?: string, repoName?: string): World {
+  const cfg = load(definitionDir(automations, name, repoName));
   cfg.raw.test_command = "sh run-tests.sh";
   const { remote } = makeRemote();
   const gh = new FakeGitHub(cfg.targetRepo);
@@ -647,6 +648,138 @@ describe("a GitHub automation starts a run at its entry Stage with its instructi
     expect(w.gh.pulls).toHaveLength(1);
     expect(w.gh.pulls[0]!.labels).toEqual(["route:labeled"]);
     expect(remoteSha(w.remote, `refs/heads/${runBranch(8, "Add subtraction", run.id)}`)).toBe(run.head_sha);
+  });
+});
+
+describe("a target repository that GitHub renamed", () => {
+  dbTest("an issue that has a run starts no second one once factory.yaml names the repository's new name", async () => {
+    const before = world();
+    before.gh.issue(7, {
+      labels: ["route:assigned"],
+      assignees: ["dev"],
+      events: [
+        labeled("route:assigned", person("alice"), "2026-11-25T09:00:00Z"),
+        { event: "assigned", assignee: { login: "dev" }, actor: person("alice"), created_at: "2026-11-25T09:01:00Z" },
+      ],
+    });
+    const { db } = await freshDb();
+    await cycle(engine(db, before), 2);
+    const first = await allRuns(db);
+
+    // The owner edits factory.yaml and the automations to the new name; the issues, and their runs, are the same.
+    const after = world(AUTOMATIONS, undefined, "api-renamed");
+    before.gh.rename(after.cfg.targetRepo);
+    after.gh = before.gh;
+    after.intake = compose(after);
+    await cycle(engine(db, after), 3);
+
+    expect(first).toHaveLength(1);
+    expect((await allRuns(db)).map((run) => run.id)).toEqual(first.map((run) => run.id));
+  });
+
+  dbTest("a new repository that takes the old name is never read, while factory.yaml still names it", async () => {
+    const w = world();
+    const issue = {
+      labels: ["route:assigned"],
+      assignees: ["dev"],
+      events: [
+        labeled("route:assigned", person("alice"), "2026-11-25T09:00:00Z"),
+        { event: "assigned", assignee: { login: "dev" }, actor: person("alice"), created_at: "2026-11-25T09:01:00Z" },
+      ],
+    };
+    w.gh.issue(7, issue);
+    const { db } = await freshDb();
+    await cycle(engine(db, w), 2);
+    const first = await allRuns(db);
+
+    // The repository is renamed, then another one takes its old name and has an issue that matches the trigger.
+    w.gh.rename("prumod/api-renamed");
+    const squatter = w.gh.takeFormerName();
+    squatter.issue(7, { state: "closed" }); // not the issue of the run, though it has the same number
+    squatter.issue(8, issue);
+    // factory.yaml still names the old repository, and the process restarts: a new engine over the same database.
+    await cycle(engine(db, w), 3);
+
+    const runs = await allRuns(db);
+    expect(first).toHaveLength(1);
+    expect(runs.map((run) => run.issue_ref)).not.toContain(`${squatter.repo}#8`);
+    expect(runs.map((run) => run.state)).not.toContain("REJECTED");
+    expect(squatter.calls).toEqual([]);
+  });
+
+  for (const updated of [false, true]) {
+    dbTest(
+      `a run stored before ticket ids existed starts no second one after a rename (factory.yaml ${updated ? "has the new name" : "still has the old name"})`,
+      async () => {
+        const before = world();
+        before.gh.issue(7, {
+          labels: ["route:assigned"],
+          assignees: ["dev"],
+          events: [
+            labeled("route:assigned", person("alice"), "2026-11-25T09:00:00Z"),
+            {
+              event: "assigned",
+              assignee: { login: "dev" },
+              actor: person("alice"),
+              created_at: "2026-11-25T09:01:00Z",
+            },
+          ],
+        });
+        const { db } = await freshDb();
+        await cycle(engine(db, before), 2);
+        const first = await allRuns(db);
+        // The data of an older deployment: no ticket id on the run, nothing recorded of the target.
+        await db.pool.query("UPDATE runs SET ticket = ticket - 'repo_id'");
+        await db.pool.query("DELETE FROM factory_targets");
+
+        before.gh.rename("prumod/api-renamed");
+        let after = before;
+        if (updated) {
+          after = world(AUTOMATIONS, undefined, "api-renamed");
+          after.gh = before.gh;
+          after.intake = compose(after);
+        }
+        await cycle(engine(db, after), 3);
+
+        expect(first).toHaveLength(1);
+        expect((await allRuns(db)).map((run) => run.id)).toEqual(first.map((run) => run.id));
+      },
+    );
+  }
+
+  dbTest("steps never use the old name before the target has been found by its id in this process", async () => {
+    const w = world();
+    w.gh.issue(7, {
+      labels: ["route:assigned"],
+      assignees: ["dev"],
+      events: [
+        labeled("route:assigned", person("alice"), "2026-11-25T09:00:00Z"),
+        { event: "assigned", assignee: { login: "dev" }, actor: person("alice"), created_at: "2026-11-25T09:01:00Z" },
+      ],
+    });
+    const { db } = await freshDb();
+    await cycle(engine(db, w), 1); // the run exists and its first step has not started
+
+    w.gh.rename("prumod/api-renamed");
+    const squatter = w.gh.takeFormerName();
+    squatter.issue(7, { state: "closed" });
+    // The process restarts, and GitHub cannot answer the lookup by id once.
+    const lookup = w.gh.json.bind(w.gh);
+    let down = true;
+    w.gh.json = async (method, path, opts) => {
+      if (down && path.startsWith("/repositories/")) throw new Error("GitHub is unavailable");
+      return lookup(method, path, opts);
+    };
+    const restarted = engine(db, w);
+    await expect(restarted.tick()).rejects.toThrow("GitHub is unavailable");
+    await restarted.tick(); // the poll interval has not passed: this tick advances runs
+    await Promise.all(restarted.inflight);
+    expect(squatter.calls).toEqual([]);
+
+    down = false;
+    await cycle(restarted, 2);
+    expect((await allRuns(db)).map((run) => run.state)).not.toContain("REJECTED");
+    expect(squatter.calls).toEqual([]);
   });
 });
 

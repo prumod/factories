@@ -173,7 +173,7 @@ export function registerCoreTemplates(on: On): void {
         )}
         <Lapses lapses={lapses} />
         {hasEvidence && <h2>Evidence</h2>}
-        <Evidence repo={factory.targetRepo} branch={evidenceBranch} names={evidenceNames} />
+        <Evidence repo={factory.currentTargetRepo} branch={evidenceBranch} names={evidenceNames} />
         <TestOutput text={testOutput} />
         <p>A human reviews and merges this PR. The factory never merges.</p>
       </>

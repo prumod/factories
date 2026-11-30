@@ -39,6 +39,7 @@ import type {
   Db,
   DecideAccessOutcome,
   Registration,
+  RepositoryIdentity,
   RevertPending,
   Run,
   RunFields,
@@ -163,7 +164,36 @@ export class FakeGitHub implements GitHubApi {
   /** When set, every definitions-repo call fails with it (an outage, a rate limit). */
   definitionsError: GitHubError | null = null;
 
-  constructor(readonly repo: string) {}
+  /** The repository's name now: `rename` changes it, as a rename on GitHub does. */
+  repo: string;
+
+  constructor(repo: string) {
+    this.repo = repo;
+  }
+
+  /** The names the repository had: GitHub redirects each of them to it until another repository takes the name. */
+  private formerNames: Array<string> = [];
+
+  /** GitHub's id of the repository: a rename keeps it. */
+  id = 1;
+
+  /** A repository that took a name this one had; it answers for that name. */
+  private squatter: FakeGitHub | null = null;
+
+  /** GitHub renames the repository: its issues stay, its API answers under the new name, and the old name redirects. */
+  rename(to: string): void {
+    this.formerNames.push(this.repo);
+    this.repo = to;
+  }
+
+  /** Another repository takes the name this one had before its last rename. The old name stops redirecting and answers for the new repository. */
+  takeFormerName(): FakeGitHub {
+    const name = this.formerNames.pop();
+    if (name === undefined) throw new Error("FakeGitHub: the repository was never renamed");
+    this.squatter = new FakeGitHub(name);
+    this.squatter.id = this.id + 1;
+    return this.squatter;
+  }
 
   /** Commit `files` (path -> text) to `branch` of a definitions repo the App is installed on; returns the commit SHA. */
   pushDefinitions(repo: string, branch: string, files: Record<string, string>): string {
@@ -300,7 +330,14 @@ export class FakeGitHub implements GitHubApi {
     this.calls.push(`${method} ${path}`);
     const defs = this.definitionsRoute(method, path, opts.params ?? {});
     if (defs !== undefined) return defs;
+    if (this.squatter && (path === `/repos/${this.squatter.repo}` || path.startsWith(`/repos/${this.squatter.repo}/`)))
+      return this.squatter.json(method, path, opts);
+    if (method === "GET" && path === `/repositories/${this.id}`) return { id: this.id, full_name: this.repo };
+    const known = [this.repo, ...this.formerNames].find((name) => path === `/repos/${name}`);
+    if (method === "GET" && known !== undefined) return { id: this.id, full_name: this.repo };
     const base = `/repos/${this.repo}`;
+    const former = this.formerNames.find((name) => path.startsWith(`/repos/${name}/`));
+    if (former !== undefined) path = base + path.slice(`/repos/${former}`.length);
     if (!path.startsWith(base)) throw new Error(`unexpected repo in ${path}`);
     const rest = path.slice(base.length);
     const p = opts.params ?? {};
@@ -628,20 +665,67 @@ export class MemDb implements Partial<Db> {
     }
     return structuredClone(stored);
   }
+  private targets = new Map<string, number>();
+  async targetRepoId(factory: string, repo: string): Promise<number | null> {
+    return this.targets.get(`${factory} ${repo.toLowerCase()}`) ?? null;
+  }
+  async pinTargetRepo(factory: string, repo: string, repoId: number): Promise<void> {
+    const key = `${factory} ${repo.toLowerCase()}`;
+    if (!this.targets.has(key)) this.targets.set(key, repoId);
+  }
+  private githubRuns() {
+    return [...this.runs.values()].filter((run) => (run.ticket as { source?: string }).source === "github");
+  }
+  async unclaimedRepoNames(): Promise<Array<string>> {
+    return [
+      ...new Set(
+        this.githubRuns()
+          .filter((run) => (run.ticket as { repo_id?: number }).repo_id === undefined)
+          .map((run) => run.issue_ref.slice(0, run.issue_ref.indexOf("#"))),
+      ),
+    ];
+  }
+  async claimRuns(name: string, repoId: number): Promise<void> {
+    for (const run of this.githubRuns()) {
+      const ticket = run.ticket as { repo_id?: number };
+      if (ticket.repo_id === undefined && run.issue_ref.toLowerCase().startsWith(`${name.toLowerCase()}#`))
+        ticket.repo_id = repoId;
+    }
+  }
+  async followRepoRename(repo: RepositoryIdentity): Promise<void> {
+    for (const run of this.githubRuns()) {
+      const ticket = run.ticket as { repo?: string; ref?: string; number?: number; repo_id?: number };
+      if (ticket.repo_id !== repo.id) continue;
+      run.issue_ref = `${repo.name}#${ticket.number}`;
+      ticket.repo = repo.name;
+      ticket.ref = run.issue_ref;
+    }
+  }
+  /** The registrations as an older deployment stored them: without the repository's id. */
+  forgetRepoIds(): void {
+    for (const r of this.registered) r.repo_id = null;
+  }
   async registrations(): Promise<Array<Registration>> {
     return structuredClone(this.registered);
   }
-  async addRegistration(repo: string, connectionId: number): Promise<Registration | null> {
+  async addRegistration(repo: RepositoryIdentity, connectionId: number): Promise<Registration | null> {
     if (!this.connections.some((c) => c.id === connectionId)) throw new Error(`no connection ${connectionId}`);
-    if (this.registered.some((r) => r.repo.toLowerCase() === repo.toLowerCase())) return null;
+    if (this.registered.some((r) => r.repo_id === repo.id || r.repo.toLowerCase() === repo.name.toLowerCase()))
+      return null;
     const registration: Registration = {
       id: this.registered.length + 1,
-      repo,
+      repo: repo.name,
+      repo_id: repo.id,
       connection_id: connectionId,
       created_at: new Date(),
     };
     this.registered.push(registration);
     return structuredClone(registration);
+  }
+  async updateRegistration(id: number, repo: RepositoryIdentity): Promise<void> {
+    const registration = this.registered.find((r) => r.id === id)!;
+    registration.repo = repo.name;
+    registration.repo_id = repo.id;
   }
   async addConnectionDraft(draft: ConnectionDraft): Promise<void> {
     if (this.drafts.has(draft.id)) throw new Error(`draft ${draft.id} exists`);

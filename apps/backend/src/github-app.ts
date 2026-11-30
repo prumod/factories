@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { createAppAuth } from "@octokit/auth-app";
 import { request as defaultRequest } from "@octokit/request";
 
+import type { RepositoryIdentity } from "./db.js";
+
 /** Returns a token that is valid now. Every GitHub request and every git push asks for one. */
 export type TokenSource = () => Promise<string>;
 
@@ -68,8 +70,8 @@ export interface GitHubApp {
   accountName(installationId: number): Promise<string>;
   /** The App's slug, the name in the URL of its install page. Rejects when GitHub cannot tell it. */
   slug(): Promise<string>;
-  /** The repositories (`owner/name`) the installation can see, as GitHub lists them now. Rejects when GitHub cannot list them. */
-  installationRepositories(installationId: number): Promise<Array<string>>;
+  /** The repositories (id and `owner/name`) the installation can see, as GitHub lists them now. Rejects when GitHub cannot list them. */
+  installationRepositories(installationId: number): Promise<Array<RepositoryIdentity>>;
 }
 
 /** GitHub's largest page. */
@@ -91,7 +93,7 @@ export function gitHubAppFromDir(
     tokens,
     installationRepositories: async (installationId) => {
       const token = await tokens(installationId)();
-      const names: Array<string> = [];
+      const names: Array<RepositoryIdentity> = [];
       for (let page = 1; ; page++) {
         const { data } = await request("GET /installation/repositories", {
           per_page: LISTING_PAGE_SIZE,
@@ -99,7 +101,7 @@ export function gitHubAppFromDir(
           headers: { authorization: `bearer ${token}` },
           request: { signal: AbortSignal.timeout(lookupTimeoutMs) },
         });
-        names.push(...data.repositories.map((repository) => repository.full_name));
+        names.push(...data.repositories.map(({ id, full_name }) => ({ id: Number(id), name: full_name })));
         if (data.repositories.length < LISTING_PAGE_SIZE) return names;
       }
     },

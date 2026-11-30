@@ -50,7 +50,7 @@ function agentBundle(remote: string, start: string, files: Record<string, string
 
 /** The config the push broker reads: the target repo, its protected paths and the commit author. */
 const BROKER_CFG = {
-  targetRepo: "acme/app",
+  currentTargetRepo: "acme/app",
   baseBranch: "main",
   protectedPaths: [".github/workflows/**", ".github/CODEOWNERS"],
   gitAuthorEnv: AUTHOR,

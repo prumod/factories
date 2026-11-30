@@ -370,6 +370,8 @@ export class Engine<C extends Ctx = Ctx> {
     } finally {
       await this.repairThreads(); // logs its own failure: a failed intake must not leave runs without a thread
     }
+    // No step reads or pushes under a name that may now belong to another repository.
+    if (this.ctx.intake.repository && !this.targetFollowed) return;
     // A Revert a crash left pending finishes first: its branch push is the one the run's state waits on.
     for (const run of await this.db.pendingReverts(this.ctx.cfg.name)) {
       const pending = run.revert_pending;
@@ -410,6 +412,7 @@ export class Engine<C extends Ctx = Ctx> {
   // ---- intake ----
 
   async intake(): Promise<void> {
+    await this.followTarget();
     const matches = await this.ctx.intake.poll();
     const openRefs = new Set(matches.map(([, t]) => t.ref));
     for (const [automation, t] of matches) {
@@ -433,6 +436,60 @@ export class Engine<C extends Ctx = Ctx> {
         log.info(error.message); // an operator action moved the run meanwhile; the next tick reads it again
       }
     }
+  }
+
+  /** Whether this process has found the target repository by its id yet: until then the name in factory.yaml may be another repository's. */
+  private targetFollowed = false;
+
+  /** The repository names whose runs GitHub has already been asked about in this process. */
+  private claimedNames = new Set<string>();
+
+  /**
+   * Runs stored before tickets carried a repository id know their repository only by the name in their ref. Ask GitHub
+   * what repository each such name is (a renamed repository answers to its old name until another takes it) and record
+   * its id on those runs, so the rename that follows brings them up to the new name.
+   */
+  private async claimLegacyRuns(): Promise<void> {
+    for (const name of await this.db.unclaimedRepoNames()) {
+      const key = name.toLowerCase();
+      if (this.claimedNames.has(key)) continue;
+      this.claimedNames.add(key);
+      try {
+        const found = await this.ctx.intake.identify?.(name);
+        if (found) await this.db.claimRuns(name, found.id);
+      } catch (error) {
+        this.claimedNames.delete(key); // the next tick asks again
+        log.warning(`could not ask GitHub which repository ${name} is: ${errText(error)}`);
+      }
+    }
+  }
+
+  /** The target repository's name as GitHub gave it last tick, to log a change once. */
+  private targetName: string | null = null;
+
+  /**
+   * Find the target repository by the id it had when this factory first read it, not by the name in factory.yaml:
+   * GitHub may have renamed it, and another repository may have taken the old name. The intake, the clone and the
+   * push use its current name from here on, and the runs it started are brought up to that name, so an issue that
+   * has a run is never started twice.
+   */
+  private async followTarget(): Promise<void> {
+    const { cfg, intake } = this.ctx;
+    if (!intake.repository) return;
+    const named = cfg.targetRepo;
+    const pinned = await this.db.targetRepoId(cfg.name, named);
+    const repo = await intake.repository(pinned);
+    this.targetFollowed = true;
+    if (!repo) return;
+    if (pinned === null) await this.db.pinTargetRepo(cfg.name, named, repo.id);
+    cfg.setCurrentTargetRepo(repo.name);
+    await this.claimLegacyRuns();
+    await this.db.followRepoRename(repo);
+    if (this.targetName !== repo.name && repo.name.toLowerCase() !== named.toLowerCase())
+      log.warning(
+        `${named} in factory.yaml is now ${repo.name} on GitHub; the factory works on ${repo.name}. Update factory.yaml and its automations to the new name`,
+      );
+    this.targetName = repo.name;
   }
 
   /**
