@@ -280,6 +280,13 @@ secrets volume and restart: `init` makes a new one.
 The session cookie is `Secure`, so browsers send it only over HTTPS (or to `localhost`). Put the dashboard
 behind HTTPS (the Cloudflare Tunnel below) and use that address as `FACTORY_PUBLIC_URL`.
 
+A script reads the dashboard API with a GitHub user token instead of the cookie. Send `Authorization: Bearer <token>`
+(for example `gh auth token`) on a `GET`. The factory asks GitHub whose token it is and applies the same rule as
+sign-in: the allowed login, or a member the owner approved, gets 200; anyone else gets 401. The token is not stored.
+A token authorizes only `GET`: every operator action still needs the browser session.
+Example, the labels that trigger a factory (`automations[].filter.labels`):
+`curl -H "Authorization: Bearer $(gh auth token)" $FACTORY_PUBLIC_URL/api/dashboard/factories/<name>/automations`.
+
 The dashboard's chat (`/api/dashboard/chat`, issue #48) runs Claude in the `factory` service through the
 Claude Agent SDK. One chat serves every factory: it runs on `CLAUDE_CODE_OAUTH_TOKEN` and the
 `workerDefaults.model` of the definition that sets `chat: true` in `factory.yaml` (or the only

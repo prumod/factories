@@ -374,6 +374,63 @@ describe("sign-in", () => {
   });
 });
 
+/** A GitHub user token, as a script gets one (`gh auth token`): the fake's OAuth flow mints it. */
+async function githubToken(login: string): Promise<string> {
+  const grant = new URL(`${github.url}/login/oauth/authorize/grant`);
+  grant.searchParams.set("redirect_uri", `${base}/auth/callback`);
+  grant.searchParams.set("login", login);
+  const code = new URL((await fetch(grant, { redirect: "manual" })).headers.get("location")!).searchParams.get("code")!;
+  const r = await fetch(`${github.url}/login/oauth/access_token`, {
+    method: "POST",
+    body: JSON.stringify({
+      client_id: APP.clientId,
+      client_secret: APP.clientSecret,
+      code,
+      redirect_uri: `${base}/auth/callback`,
+    }),
+  });
+  return ((await r.json()) as { access_token: string }).access_token;
+}
+const bearer = (path: string, token: string, init: RequestInit = {}) =>
+  fetch(base + path, {
+    redirect: "manual",
+    ...init,
+    headers: { ...(init.headers as Record<string, string>), Authorization: `Bearer ${token}` },
+  });
+
+describe("a GitHub token as the credential of a script", () => {
+  test("the owner's token reads a factory's automations, with the labels that trigger it", async () => {
+    const r = await bearer("/api/dashboard/factories/f/automations", await githubToken("ada"));
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ automations: [] });
+  });
+
+  test("an approved member's token reads, and says who it is", async () => {
+    await stored.access.recordAccessRequest({ login: "bob", name: "Bob", avatar_url: "" });
+    await stored.access.decideAccessRequest("bob", "approved");
+    const r = await bearer("/api/dashboard/me", await githubToken("bob"));
+    expect(await r.json()).toMatchObject({ login: "bob", role: "member" });
+  });
+
+  test("the token of a user nobody approved, a denied user, and a token GitHub does not know get 401", async () => {
+    await stored.access.recordAccessRequest({ login: "bob", name: "Bob", avatar_url: "" });
+    await stored.access.decideAccessRequest("bob", "denied");
+    for (const token of [await githubToken("mallory"), await githubToken("bob"), "gho_unknown"]) {
+      expect((await bearer("/api/dashboard/factories", token)).status).toBe(401);
+    }
+    expect((await get("/api/dashboard/factories")).status).toBe(401);
+  });
+
+  test("a token does not authorize a change: an operator action with the owner's token gets 401", async () => {
+    const r = await bearer("/api/dashboard/runs/any/restart", await githubToken("ada"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    expect(r.status).toBe(401);
+  });
+});
+
 describe("sign-out", () => {
   const post = (origin: string, cookie: string) =>
     fetch(`${base}/auth/signout`, {
