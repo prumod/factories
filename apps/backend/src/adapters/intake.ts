@@ -99,6 +99,8 @@ export interface IntakeAdapter {
    * wanted, whatever name another repository has taken since. Null when the source is not a repository.
    */
   repository?(pinned: number | null): Promise<RepositoryIdentity | null>;
+  /** The repository GitHub says `name` is, or null when it says none (the name is unknown, or the App cannot see it). */
+  identify?(name: string): Promise<RepositoryIdentity | null>;
 }
 
 /**
@@ -126,6 +128,14 @@ export class CompositeIntake implements IntakeAdapter {
   async repository(pinned: number | null): Promise<RepositoryIdentity | null> {
     for (const { adapter } of this.sources) {
       const found = await adapter.repository?.(pinned);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  async identify(name: string): Promise<RepositoryIdentity | null> {
+    for (const { adapter } of this.sources) {
+      const found = await adapter.identify?.(name);
       if (found) return found;
     }
     return null;

@@ -338,6 +338,17 @@ export class GitHubIntake implements IntakeAdapter {
     return { id: this.repoId, name: this.repo };
   }
 
+  /** The repository GitHub says `name` is now: a renamed repository answers to its old name until another takes it. */
+  async identify(name: string): Promise<RepositoryIdentity | null> {
+    try {
+      const found = await this.gh.json("GET", `/repos/${name}`);
+      return { id: Number(found.id), name: String(found.full_name) };
+    } catch (error) {
+      if (error instanceof GitHubError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
   private ticket(issue: any, comments: Array<any>): Ticket {
     return {
       source: "github",

@@ -662,10 +662,11 @@ export interface Db {
   targetRepoId(factory: string, repo: string): Promise<number | null>;
   /** Remember that `repo`, in the definition of `factory`, is the repository with id `repoId`. Keeps an earlier answer. */
   pinTargetRepo(factory: string, repo: string, repoId: number): Promise<void>;
-  /**
-   * Bring the runs of one repository up to its current name: runs that carry its id, and older runs whose
-   * ref names it, get its current name in `issue_ref` and in the ticket.
-   */
+  /** The repository names that the refs of GitHub runs without a repository id begin with. */
+  unclaimedRepoNames(): Promise<Array<string>>;
+  /** Record that the GitHub runs without a repository id whose ref names `name` belong to repository `repoId`. */
+  claimRuns(name: string, repoId: number): Promise<void>;
+  /** Bring the runs that carry the id of `repo` up to its current name, in `issue_ref` and in the ticket. */
   followRepoRename(repo: RepositoryIdentity): Promise<void>;
   /** Every registration, oldest first. */
   registrations(): Promise<Array<Registration>>;
@@ -1644,15 +1645,25 @@ export class PgDb implements Db {
     );
   }
 
-  async followRepoRename(repo: RepositoryIdentity): Promise<void> {
-    // A run made before ticket ids existed names its repository only in its ref: it belongs to the repository that has that name now.
-    await this.q(
-      `UPDATE runs SET ticket = ticket || jsonb_build_object('repo_id', $1::bigint)
-       WHERE NOT ticket ? 'repo_id' AND ticket ? 'number'
-         AND lower(left(issue_ref, length($2::text) + 1)) = lower($2::text) || '#'`,
-      repo.id,
-      repo.name,
+  async unclaimedRepoNames(): Promise<Array<string>> {
+    const rows = await this.q<{ name: string }>(
+      `SELECT DISTINCT left(issue_ref, position('#' in issue_ref) - 1) AS name FROM runs
+       WHERE NOT ticket ? 'repo_id' AND ticket->>'source' = 'github' AND position('#' in issue_ref) > 0`,
     );
+    return rows.map((r) => r.name);
+  }
+
+  async claimRuns(name: string, repoId: number): Promise<void> {
+    await this.q(
+      `UPDATE runs SET ticket = ticket || jsonb_build_object('repo_id', $2::bigint)
+       WHERE NOT ticket ? 'repo_id' AND ticket->>'source' = 'github' AND position('#' in issue_ref) > 0
+         AND lower(left(issue_ref, position('#' in issue_ref) - 1)) = lower($1::text)`,
+      name,
+      repoId,
+    );
+  }
+
+  async followRepoRename(repo: RepositoryIdentity): Promise<void> {
     await this.q(
       `UPDATE runs SET issue_ref = $2::text || '#' || (ticket->>'number'),
                        ticket = ticket || jsonb_build_object('repo', $2::text, 'ref', $2::text || '#' || (ticket->>'number'))
