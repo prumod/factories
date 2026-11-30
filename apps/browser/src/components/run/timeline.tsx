@@ -410,6 +410,7 @@ function StepButtons({ phase, step, hasBranch }: { phase: TimelinePhase; step: S
       <div className="flex gap-1.5">
         <Tooltip>
           <TooltipTrigger
+            onClick={() => step.trigger("rewind", phase.state, effectiveRevert)}
             render={(props) => (
               <Button
                 {...props}
@@ -417,7 +418,6 @@ function StepButtons({ phase, step, hasBranch }: { phase: TimelinePhase; step: S
                 disabled={step.pending !== null}
                 aria-busy={busy("rewind")}
                 aria-label={`Rewind to ${look.label}`}
-                onClick={() => step.trigger("rewind", phase.state, effectiveRevert)}
                 className="h-7 px-2 text-xs"
               >
                 <Rewind aria-hidden className="size-3" />
@@ -430,6 +430,7 @@ function StepButtons({ phase, step, hasBranch }: { phase: TimelinePhase; step: S
         </Tooltip>
         <Tooltip>
           <TooltipTrigger
+            onClick={() => step.trigger("rerun", phase.state, effectiveRevert)}
             render={(props) => (
               <Button
                 {...props}
@@ -437,7 +438,6 @@ function StepButtons({ phase, step, hasBranch }: { phase: TimelinePhase; step: S
                 disabled={step.pending !== null}
                 aria-busy={busy("rerun")}
                 aria-label={`Rerun from ${look.label}`}
-                onClick={() => step.trigger("rerun", phase.state, effectiveRevert)}
                 className="h-7 px-2 text-xs"
               >
                 <RotateCcw aria-hidden className="size-3" />

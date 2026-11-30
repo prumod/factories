@@ -88,6 +88,9 @@ test("Rewind and Rerun show only their icon, keep their names, and show a toolti
   await expect(tooltipText("Rewind")).toHaveText("Rewind");
   await rerun.hover();
   await expect(tooltipText("Rerun")).toHaveText("Rerun");
+  // Move the pointer off the controls, so the focus checks below cannot pass on the hover tooltip.
+  await page.mouse.move(0, 0);
+  await expect(tooltipText("Rerun")).toHaveCount(0);
   await rewind.focus();
   await page.keyboard.press("Tab");
   await expect(rerun).toBeFocused();
@@ -95,6 +98,36 @@ test("Rewind and Rerun show only their icon, keep their names, and show a toolti
   await page.keyboard.press("Shift+Tab");
   await expect(rewind).toBeFocused();
   await expect(tooltipText("Rewind")).toHaveText("Rewind");
+});
+
+test("pressing Rewind closes its tooltip while the pointer still rests on the button", async ({ page }) => {
+  const id = await seed.add(implementingRun(306, "Rewind tooltip run"));
+
+  await openFromRunsList(page, "Rewind tooltip run", id);
+  const rewind = phaseRow(page, "Plan").getByRole("button", { name: "Rewind to Plan", exact: true });
+
+  await rewind.hover();
+  await expect(page.getByRole("tooltip").filter({ hasText: "Rewind" })).toHaveText("Rewind");
+  await rewind.click();
+
+  // result verification: the press runs the rewind, and the open tooltip closes with the pointer still on the button.
+  await expect(summary(page)).toContainText("Stopped");
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+});
+
+test("pressing Rerun closes its tooltip while the pointer still rests on the button", async ({ page }) => {
+  const id = await seed.add(implementingRun(307, "Rerun tooltip run"));
+
+  await openFromRunsList(page, "Rerun tooltip run", id);
+  const rerun = phaseRow(page, "Plan").getByRole("button", { name: "Rerun from Plan", exact: true });
+
+  await rerun.hover();
+  await expect(page.getByRole("tooltip").filter({ hasText: "Rerun" })).toHaveText("Rerun");
+  await rerun.click();
+
+  // result verification: the press runs the rerun, and the open tooltip closes with the pointer still on the button.
+  await expect(summary(page)).toContainText("Running");
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
 });
 
 test("Rewind to a reached step stops the run there, keeps its history and opens no issue comment", async ({ page }) => {
