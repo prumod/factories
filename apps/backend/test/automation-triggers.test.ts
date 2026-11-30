@@ -676,6 +676,36 @@ describe("a target repository that GitHub renamed", () => {
     expect(first).toHaveLength(1);
     expect((await allRuns(db)).map((run) => run.id)).toEqual(first.map((run) => run.id));
   });
+
+  dbTest("a new repository that takes the old name is never read, while factory.yaml still names it", async () => {
+    const w = world();
+    const issue = {
+      labels: ["route:assigned"],
+      assignees: ["dev"],
+      events: [
+        labeled("route:assigned", person("alice"), "2026-11-25T09:00:00Z"),
+        { event: "assigned", assignee: { login: "dev" }, actor: person("alice"), created_at: "2026-11-25T09:01:00Z" },
+      ],
+    };
+    w.gh.issue(7, issue);
+    const { db } = await freshDb();
+    await cycle(engine(db, w), 2);
+    const first = await allRuns(db);
+
+    // The repository is renamed, then another one takes its old name and has an issue that matches the trigger.
+    w.gh.rename("prumod/api-renamed");
+    const squatter = w.gh.takeFormerName();
+    squatter.issue(7, { state: "closed" }); // not the issue of the run, though it has the same number
+    squatter.issue(8, issue);
+    // factory.yaml still names the old repository, and the process restarts: a new engine over the same database.
+    await cycle(engine(db, w), 3);
+
+    const runs = await allRuns(db);
+    expect(first).toHaveLength(1);
+    expect(runs.map((run) => run.issue_ref)).not.toContain(`${squatter.repo}#8`);
+    expect(runs.map((run) => run.state)).not.toContain("REJECTED");
+    expect(squatter.calls).toEqual([]);
+  });
 });
 
 describe("a schedule automation", () => {

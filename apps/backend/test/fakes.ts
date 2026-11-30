@@ -174,10 +174,25 @@ export class FakeGitHub implements GitHubApi {
   /** The names the repository had: GitHub redirects each of them to it until another repository takes the name. */
   private formerNames: Array<string> = [];
 
+  /** GitHub's id of the repository: a rename keeps it. */
+  id = 1;
+
+  /** A repository that took a name this one had; it answers for that name. */
+  private squatter: FakeGitHub | null = null;
+
   /** GitHub renames the repository: its issues stay, its API answers under the new name, and the old name redirects. */
   rename(to: string): void {
     this.formerNames.push(this.repo);
     this.repo = to;
+  }
+
+  /** Another repository takes the name this one had before its last rename. The old name stops redirecting and answers for the new repository. */
+  takeFormerName(): FakeGitHub {
+    const name = this.formerNames.pop();
+    if (name === undefined) throw new Error("FakeGitHub: the repository was never renamed");
+    this.squatter = new FakeGitHub(name);
+    this.squatter.id = this.id + 1;
+    return this.squatter;
   }
 
   /** Commit `files` (path -> text) to `branch` of a definitions repo the App is installed on; returns the commit SHA. */
@@ -315,6 +330,11 @@ export class FakeGitHub implements GitHubApi {
     this.calls.push(`${method} ${path}`);
     const defs = this.definitionsRoute(method, path, opts.params ?? {});
     if (defs !== undefined) return defs;
+    if (this.squatter && (path === `/repos/${this.squatter.repo}` || path.startsWith(`/repos/${this.squatter.repo}/`)))
+      return this.squatter.json(method, path, opts);
+    if (method === "GET" && path === `/repositories/${this.id}`) return { id: this.id, full_name: this.repo };
+    const known = [this.repo, ...this.formerNames].find((name) => path === `/repos/${name}`);
+    if (method === "GET" && known !== undefined) return { id: this.id, full_name: this.repo };
     const base = `/repos/${this.repo}`;
     const former = this.formerNames.find((name) => path.startsWith(`/repos/${name}/`));
     if (former !== undefined) path = base + path.slice(`/repos/${former}`.length);
