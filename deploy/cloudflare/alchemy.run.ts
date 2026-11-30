@@ -140,18 +140,20 @@ export default Alchemy.Stack(
     const definitions =
       process.env.FACTORY_DEFINITIONS_DIR ?? resolve(dirname(fileURLToPath(import.meta.url)), "../../definitions");
     for (const label of routingLabels(definitions)) {
+      // Retained: the next change stops declaring the labels (#261), and a label Alchemy deletes is
+      // gone from every issue that carries it. `retain` keeps the label on GitHub when Alchemy forgets it.
       yield* GitHub.Label(`${label.repository}-${label.name}`, {
         ...label,
         color: "0e8a16",
         description: "Factory picks this up (managed by Alchemy)",
-      });
+      }).pipe(Alchemy.RemovalPolicy.retain());
       if (staging) {
         yield* GitHub.Label(`${label.repository}-${label.name}@staging`, {
           ...label,
           name: `${label.name}@staging`,
           color: "fbca04",
           description: "Staging factory picks this up (managed by Alchemy)",
-        });
+        }).pipe(Alchemy.RemovalPolicy.retain());
       }
     }
 
