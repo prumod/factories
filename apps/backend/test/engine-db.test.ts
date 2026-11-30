@@ -363,6 +363,7 @@ describe("store", () => {
       "downtime",
       "effects",
       "events",
+      "factory_targets",
       "heartbeat",
       "registrations",
       "run_states",
