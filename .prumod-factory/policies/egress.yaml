@@ -13,3 +13,5 @@ allow:
   - api.anthropic.com
   - daily-cloudcode-pa.googleapis.com
   - oauth2.googleapis.com
+  # Claude gateway (FACTORY_CLAUDE_GATEWAY_URL on the host): a sandbox sends its Claude requests here.
+  - 172.17.0.1
