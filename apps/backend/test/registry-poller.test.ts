@@ -10,6 +10,7 @@ import { describe, expect, test } from "vitest";
 import { clash } from "../src/cli.js";
 import type { GitHubApp } from "../src/github-app.js";
 import type { Config } from "../src/config.js";
+import { watchDefinitions } from "../src/definition-source.js";
 import { createRegistryPoller } from "../src/registry-poller.js";
 import type { RegistryHost, StartingFactory } from "../src/registry-poller.js";
 import { FakeGitHub, MemDb, tmp } from "./fakes.js";
@@ -151,9 +152,25 @@ describe("a registered repository that GitHub renamed", () => {
     expect(starts.map(({ source }) => source.repo)).toEqual(["acme/api-v2"]);
   });
 
+  test("the watch of its running factory sees a commit pushed under the new name", async () => {
+    const { gh, poller, starts, push, rename } = await setup();
+    push(ACME_API, validFactoryFolder({ name: "acme-api" }));
+    await poller.sync();
+    const { source, sha } = starts[0]!;
+
+    rename(1, "acme/api-v2");
+    await poller.sync();
+    push("acme/api-v2", validFactoryFolder({ name: "acme-api" }));
+    source.pollSeconds = 0.01;
+
+    const ready = await watchDefinitions(gh, source, sha, () => {}, AbortSignal.timeout(3000));
+
+    expect(ready).toBe(true);
+  });
+
   test("a registration from before repository ids gets its id from the first pass", async () => {
     const { db, poller, push } = await setup();
-    (db as any).registered[0].repo_id = null;
+    db.forgetRepoIds();
     push(ACME_API, validFactoryFolder({ name: "acme-api" }));
 
     await poller.sync();

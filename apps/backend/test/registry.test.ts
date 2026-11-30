@@ -58,4 +58,15 @@ describe("a registered repository that GitHub renamed", () => {
       { repo: "prumod/factory", registered: false },
     ]);
   });
+
+  test("a registration that has no repository id yet blocks a new one, so the renamed repository is not registered twice", async () => {
+    const visible = { current: [{ id: REPO_ID, name: "prumod/factories" }] };
+    const { db, connection, registry } = await setup(visible);
+    // Registered before ids were stored, under the name the repository had then.
+    await db.addRegistration({ id: 1, name: "prumod/factory" }, connection.id);
+    db.forgetRepoIds();
+
+    expect(await registry.register("prumod/factories")).toEqual({ kind: "ids_pending" });
+    expect(await db.registrations()).toHaveLength(1);
+  });
 });

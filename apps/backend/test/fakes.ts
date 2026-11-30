@@ -701,6 +701,10 @@ export class MemDb implements Partial<Db> {
       ticket.ref = run.issue_ref;
     }
   }
+  /** The registrations as an older deployment stored them: without the repository's id. */
+  forgetRepoIds(): void {
+    for (const r of this.registered) r.repo_id = null;
+  }
   async registrations(): Promise<Array<Registration>> {
     return structuredClone(this.registered);
   }

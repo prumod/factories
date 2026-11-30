@@ -760,6 +760,11 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       if (outcome.kind === "not_visible")
         return c.json({ error: `no connected GitHub account lets the factory see ${repo}` }, 404);
       if (outcome.kind === "already_registered") return c.json({ error: `${repo} is already registered` }, 409);
+      if (outcome.kind === "ids_pending")
+        return c.json(
+          { error: "the factory is still reading its registered repositories; try again in a minute" },
+          409,
+        );
       return c.json({ repo: outcome.repo }, 201);
     } catch (error) {
       if (error instanceof ListingError) return c.json({ error: error.message }, 502);

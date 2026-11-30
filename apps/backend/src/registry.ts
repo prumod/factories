@@ -17,6 +17,8 @@ export class ListingError extends Error {
 export type RegisterOutcome =
   | { kind: "registered"; repo: string }
   | { kind: "already_registered" }
+  /** A registration from before repository ids still has none: the poller fills it in, and until then the new one could be the same repository under its new name. */
+  | { kind: "ids_pending" }
   | { kind: "not_visible" };
 
 export interface Registry {
@@ -70,6 +72,7 @@ export function createRegistry({ db, app, states, afterRegister }: RegistryDeps)
     },
 
     async register(repo) {
+      if ((await db.registrations()).some((r) => r.repo_id === null)) return { kind: "ids_pending" };
       const holder = (await visible()).find(({ repos }) => repos.some((r) => sameRepo(r.name, repo)));
       if (!holder) return { kind: "not_visible" };
       const found = holder.repos.find((r) => sameRepo(r.name, repo))!;
