@@ -11,7 +11,8 @@ repositories:
   - owner: prumod
     name: factory
 workerDefaults:
-  model: claude-sonnet-5-5
+  model: claude-haiku-5-5
+  effort: xhigh
   runner: linux-small
 
 blueprint:
