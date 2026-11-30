@@ -24,15 +24,15 @@ Triage restates the deliverable on the issue, or asks a question when the issue 
 
 ## Core and definitions
 
-The core in `apps/backend` is generic and holds nothing specific to one organization. Each directory in `definitions/` configures one factory: its target repository, blueprint (Stages), Workers, automations, Runners, skills and policies.
+The core in `apps/backend` is generic and holds nothing specific to one organization. Each factory's definition lives in its target repository, in a `.prumod-factory/` folder: its blueprint (Stages), Workers, automations, Runners, skills and policies. The factory loads a definition when the owner registers its repository on the dashboard.
 
-| Definition | Target repository | Routing label |
-|---|---|---|
-| `definitions/factory-test/` | prumod/factory-test | `factory:Prumod` |
+| Repository | Routing label |
+|---|---|
+| prumod/factory (this repo's [`.prumod-factory/`](.prumod-factory/)) | `factory:Factory` |
+| prumod/factory-test | `factory:Prumod` |
+| prumod/cairn | `factory:Cairn` |
 
-The prumod/cairn factory (`factory:Cairn`) comes from prumod/cairn's `.prumod-factory/` folder, not from this repo.
-
-To add a factory, add a definition directory and rebuild. Do not change the core.
+To add a factory, add a `.prumod-factory/` folder to its repository and register the repository. Do not change the core.
 
 ## Quick start
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fail when code holds data that belongs to one organization or person, or reads it
-# from the environment. The definitions (definitions/<name>/: factory.yaml, workers/, stages/, automations/,
+# from the environment. The definitions (.prumod-factory/: factory.yaml, workers/, stages/, automations/,
 # runners/, skills/, policies/, stakes/) are the only place for such data; deployment
 # secrets are the only other input.
 # Code: apps/ (apps/backend: the TypeScript core and its schemas; apps/browser), packages/ (code
@@ -23,7 +23,7 @@ static='The factory (is working|needs more|stopped|will not|opened)|prumod|facto
 #    repositories (owner, name, owner/name), alias, routing labels, assignees,
 #    agent models and runner images.
 # (Needs Node >= 22 and `bun install`: it reads the definition with the same YAML parser as the core.)
-literals="$(node - "${FACTORY_DEFINITIONS_DIR:-$root/definitions}" <<'JS'
+literals="$(node - "${FACTORY_DEFINITIONS_DIR:-$root/.prumod-factory}" <<'JS'
 const fs = require("node:fs");
 const path = require("node:path");
 const yaml = require("yaml");
@@ -42,10 +42,13 @@ const files = (d, sub, name) => {
     .map((e) => (name ? path.join(dir, e.name, name) : path.join(dir, e.name)))
     .filter((p) => fs.existsSync(p));
 };
-const defs = fs.readdirSync(root, { withFileTypes: true })
-  .filter((e) => e.isDirectory() && !e.name.startsWith("."))
-  .map((e) => path.join(root, e.name))
-  .filter((d) => fs.existsSync(path.join(d, "factory.yaml")));
+// ROOT is one definition when it holds factory.yaml, else a folder of them.
+const defs = fs.existsSync(path.join(root, "factory.yaml"))
+  ? [root]
+  : fs.readdirSync(root, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && !e.name.startsWith("."))
+      .map((e) => path.join(root, e.name))
+      .filter((d) => fs.existsSync(path.join(d, "factory.yaml")));
 for (const d of defs) {
   const f = load(path.join(d, "factory.yaml"));
   vals.add(f.name);
@@ -63,7 +66,9 @@ for (const d of defs) {
     vals.add((((load(p) || {}).platform || {}).linux || {}).dockerImage);
   }
 }
-console.log([...vals].filter((v) => typeof v === "string" && v.length >= 3).sort().join("\n"));
+// This repo's own factory is named after the core ("factory", alias "Factory"): the core's own word, not organization data.
+const own = (v) => v.toLowerCase() === "factory";
+console.log([...vals].filter((v) => typeof v === "string" && v.length >= 3 && !own(v)).sort().join("\n"));
 JS
 )"
 

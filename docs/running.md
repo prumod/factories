@@ -2,7 +2,7 @@
 
 The factory turns a GitHub issue on a target repo into a verified pull request. A run starts when an
 issue that carries the routing label is assigned to a login in the automation's `assignees`.
-It runs on one host under Docker Compose. One deployment runs every factory under `definitions/`.
+It runs on one host under Docker Compose. One deployment runs the factory of every registered repository.
 
 ## Core and definitions
 
@@ -13,24 +13,23 @@ layout: `factory.yaml` (with its `blueprint`), `workers/`, `stages/`, `automatio
 The definitions are the only input that names an organization, repo, person, model or runner image;
 `scripts/check-core.sh` fails CI if the core does. Secrets come from `deploy/.env`.
 
-Each subdirectory of `definitions/` that holds a `factory.yaml` is one factory. This repo holds one:
+Each factory's definition is the `.prumod-factory/` folder on its target repository's default branch. It runs once the owner registers the repository (see "Registering a repository"). The image holds no definition.
 
-| Definition | Target repo | Routing label |
-|---|---|---|
-| `definitions/factory-test/` | prumod/factory-test | `factory:Prumod` |
-
-The prumod/cairn factory is not in this repo. Its definition is the `.prumod-factory/` folder on prumod/cairn's default branch, which runs once the owner registers prumod/cairn (see "Registering a repository").
+| Repository | Routing label |
+|---|---|
+| prumod/factory (this repo's `.prumod-factory/`) | `factory:Factory` |
+| prumod/factory-test | `factory:Prumod` |
+| prumod/cairn | `factory:Cairn` |
 
 The `factory` process runs one engine per definition. Each engine polls its own repo and drives its own
 runs; the engines share the database, the GitHub App, OpenSandbox, the Slack webhook and the dashboard.
 Every run records the `name` of its factory (`factory.yaml`), so each definition needs a unique `name`,
 and the App's installation must include every target repo.
 
-To add a factory, add a definition directory under `definitions/` and rebuild. Do not change the core.
-`FACTORY_DEFINITIONS_DIR` names another directory of definitions (absolute path, in `deploy/.env`).
+To add a factory, add a `.prumod-factory/` folder to its repository and register the repository. Do not change the core.
 
-- `docker compose ... up --build` copies the definitions into the image (`/app/definitions`), so a definition change needs a rebuild.
-- `scripts/validate.sh` checks every definition under `definitions/` by default, or the directory you pass it.
+- A definition change needs no rebuild: the registry poller picks up each push to the default branch.
+- `scripts/validate.sh DIR` checks the definition in `DIR`, for example `scripts/validate.sh .prumod-factory`.
 
 ## What runs
 
@@ -38,7 +37,7 @@ To add a factory, add a definition directory under `definitions/` and rebuild. D
 |---|---|
 | `init` | One-shot. Generates internal secrets (database password, sandbox API key, dashboard session secret) into the `secrets` volume. Runs before every start; existing secrets are kept. |
 | `postgres` | Database `factory` (runs, states, steps, effects). |
-| `opensandbox` | OpenSandbox server. Starts one fresh sandbox per step from the image of the Stage's Runner (`definitions/<name>/runners/*.yaml`: `dockerImage`, the target repo's toolchain), as `sandbox_user` (uid 1000), with deny-by-default egress: the core hosts in the definition's `policies/egress.yaml` plus the runner's `egress` list, enforced by name and by IP (`deploy/opensandbox.toml`: `mode = "dns+nft"`). The factory mounts its agent tools read-only at `/opt/factory-tools` (see below). |
+| `opensandbox` | OpenSandbox server. Starts one fresh sandbox per step from the image of the Stage's Runner (`.prumod-factory/runners/*.yaml`: `dockerImage`, the target repo's toolchain), as `sandbox_user` (uid 1000), with deny-by-default egress: the core hosts in the definition's `policies/egress.yaml` plus the runner's `egress` list, enforced by name and by IP (`deploy/opensandbox.toml`: `mode = "dns+nft"`). The factory mounts its agent tools read-only at `/opt/factory-tools` (see below). |
 | `factory` | The orchestrator: one engine per definition polls issues, interprets the blueprint, starts each step, runs Claude Code in sandboxes, pushes branches, opens the PR, writes run records. It also serves the dashboard. |
 
 ## Flow
@@ -78,7 +77,7 @@ Prerequisites: Docker Engine with Compose 2.17 or later, `gh`, `jq`, Node 22 or 
 1. Create the GitHub App: `scripts/setup.sh github-app create --public-url https://<dashboard hostname>` (see "Create the GitHub App from the setup page" below). Or create it by hand (next section) and generate its private key on the App's settings page (Private keys).
 2. Install the App on the target repo only, then `scripts/setup.sh github-app --key deploy/github-app/private-key.pem` (after `github-app create`) or `scripts/setup.sh github-app --key ~/Downloads/<key>.pem --move` (an App made by hand). It finds the App and installation from the key, writes `deploy/github-app/`, sets `FACTORY_GITHUB_APP_DIR` and checks that the App can mint a token, reaches the target repo and has every permission it needs. Finding the installation lists the organization's installations with `gh`, so it needs an organization owner; otherwise pass `--app-id N --installation-id N` (the installation ID ends the URL `.../settings/installations/<id>`).
 3. `claude setup-token`, then `scripts/setup.sh env` (it asks for the token without echoing it; or `--claude-token-file PATH`) writes `deploy/.env`.
-4. `scripts/setup.sh prepare` creates the routing labels and pulls the container images.
+4. `scripts/setup.sh prepare` pulls the container images. With `FACTORY_DEFINITIONS_DIR` set to a checkout of a factory folder, for example `FACTORY_DEFINITIONS_DIR=$PWD/.prumod-factory scripts/setup.sh prepare`, it also creates that factory's routing labels.
 5. `scripts/setup.sh doctor`, then start the stack (step 3 of the manual path below).
 
 The manual path follows.
@@ -149,14 +148,15 @@ The factory takes its GitHub token from a stored Code host connection ([ADR 0001
    ```
 
    Optional: `FACTORY_CLAUDE_GATEWAY_URL` and `FACTORY_CLAUDE_GATEWAY_TOKEN` (the base URL and the key of an Anthropic-compatible proxy such as CLIProxyAPI). When both are set, Claude Code in an agent sandbox sends its requests to that URL with that key, and the sandbox gets no `CLAUDE_CODE_OAUTH_TOKEN`; with only one set, the subscription token is used. The URL must be reachable from a sandbox, and its host must be in the definition's `policies/egress.yaml`. The dashboard chat still runs on `CLAUDE_CODE_OAUTH_TOKEN`. Add `FACTORY_CLAUDE_GATEWAY_TOKEN` to the definition's `policies/redaction.yaml` `env_values`.
-   Optional: `FACTORY_DEFINITIONS_DIR` (absolute path of a directory of factory definitions; default the repo's `definitions/`),
-   `FACTORY_DATA_DIR` (host directory for run data, default `deploy/data`),
+   Optional: `FACTORY_DATA_DIR` (host directory for run data, default `deploy/data`),
    `FACTORY_SUBNET` (compose network, default `10.213.47.0/24`; change it if it overlaps a network on the host).
    The target repos, routing labels and assignees come only from the definitions, never from the environment.
 
 2. Create each factory's routing label on its target repo once:
+   `gh label create factory:Factory -R prumod/factory --description "Factory picks this up"`,
    `gh label create factory:Prumod -R prumod/factory-test --description "Factory picks this up"` and
    `gh label create factory:Cairn -R prumod/cairn --description "Factory picks this up"`.
+   A new factory needs its label created the same way: Alchemy no longer manages labels.
 
 3. Start everything and wait until all services are healthy:
 
@@ -349,9 +349,8 @@ its `chat session init` lines name each session's tools and MCP server status. T
 **Declarative alternative (Alchemy v2).** `deploy/cloudflare/alchemy.run.ts` manages, for production
 (`127.0.0.1:8780`) and, if set, staging (`127.0.0.1:8782`): one tunnel of its own (`factory-dashboard`, remotely
 managed ingress), the proxied DNS records, the `factory operator` Access policy, one Access application that
-covers every dashboard hostname, and the routing labels on the target repos (read from each automation's
-trigger `filter` in `definitions/`, so a new factory needs no change; the `gh label create` commands in "Setup"
-and "Staging" are then not needed). It replaces steps 2 to 6 below. Its state lives in a Cloudflare Worker
+covers every dashboard hostname. It does not manage the routing labels: create them as in "Setup" and "Staging".
+It replaces steps 2 to 6 below. Its state lives in a Cloudflare Worker
 (`factory-state`, Alchemy's `Cloudflare.state()`); all of it fits the Cloudflare free plan.
 
 Sign in once with all OAuth scopes (the default scopes cannot manage tunnels, Access or DNS). In a terminal
@@ -362,7 +361,7 @@ bunx alchemy profile edit --reconfigure Cloudflare`, choose **All Scopes**, appr
 cd deploy/cloudflare
 export FACTORY_OPERATOR_EMAIL=you@example.com FACTORY_HOSTNAME=factory.example.com \
   FACTORY_STAGING_HOSTNAME=factory-staging.example.com  # staging optional; the zone is example.com
-export GITHUB_TOKEN="$(gh auth token)"      # `repo` scope: for the labels
+export GITHUB_TOKEN="$(gh auth token)"      # `repo` scope: until the retained labels leave the state (#263)
 bunx alchemy plan   --stage prod --adopt    # review
 bunx alchemy deploy --stage prod --adopt    # --adopt takes over an existing policy, Access app or DNS record
 ```
@@ -372,7 +371,7 @@ moves traffic, and a record the stack stops declaring is deleted, so the stack a
 hostname's record. To migrate hostnames that are on another tunnel, hold their records back with
 `FACTORY_DNS_HOLD`, then release one id at a time after the new tunnel's connector runs:
 
-1. Deploy with `FACTORY_DNS_HOLD=Prod,Staging` (creates the tunnel, adopts Access, creates the labels).
+1. Deploy with `FACTORY_DNS_HOLD=Prod,Staging` (creates the tunnel, adopts Access).
 2. Run the connector as a second service next to any existing one: put the tunnel's token (Cloudflare dashboard →
    Zero Trust → Networks → Connectors, or `GET /accounts/<id>/cfd_tunnel/<id>/token`) in `/etc/cloudflared/factory-token`
    (mode 0600), and run `cloudflared --no-autoupdate tunnel run --token-file /etc/cloudflared/factory-token` as a
@@ -494,11 +493,11 @@ never reachable without it.
 
 ## Deploying the v1alpha2 cutover (paired `prumod/cairn` change)
 
-The core accepts only `schemaVersion: v1alpha2` definitions. A v1alpha1 definition fails validation and its factory does not start. `definitions/factory-test` and this repo's `.prumod-factory/` are already migrated. The `prumod/cairn` definition is not migrated by this change: make the paired change there first, then deploy the core.
+The core accepts only `schemaVersion: v1alpha2` definitions. A v1alpha1 definition fails validation and its factory does not start. prumod/factory-test's and this repo's `.prumod-factory/` are already migrated. The `prumod/cairn` definition is not migrated by this change: make the paired change there first, then deploy the core.
 
 Do this in `prumod/cairn`'s `.prumod-factory/`, in one pull request:
 
-1. In `factory.yaml`, set `schemaVersion: v1alpha2`. Rename `agentDefaults` to `workerDefaults` (same keys: `model`, `runner`, optional `provider` and `effort`). Add a `blueprint` with an `entry` stage ID and `stages`. Copy the four stages of `definitions/factory-test/factory.yaml` (`triage`, `plan`, `implement`, `verify`) as the starting point; each stage names a `worker`, its `skills` and its `routes`. The `plan` stage names `worker: planner`, and a v1alpha1 definition has no planner worker: copy `definitions/factory-test/workers/planner/worker.md` to `workers/planner/worker.md` in cairn's `.prumod-factory/`. A worker's name is its folder name: the copied file must sit in a folder named `planner`, because the `plan` stage's `worker: planner` looks it up by that name, and a stage that names a worker the definition does not have fails validation. In `timeouts_minutes`, rename the keys `TRIAGE`, `PLAN`, `IMPLEMENT` and `VERIFY` to the lowercase stage IDs `triage`, `plan`, `implement` and `verify`, and leave the other keys as they are: the core looks up each stage's limit by its lowercase ID, and an uppercase key is ignored, so the stage gets the 60-minute default. If cairn defines any `gate` stages, put their wait timeouts under `gate_timeouts_minutes` (keyed by gate stage ID), not under `timeouts_minutes` (validation rejects gate IDs under `timeouts_minutes` and step IDs under `gate_timeouts_minutes`). Any other key is rejected: remove `scorers`, `benchmarks`, `hooks`, `mcp`.
+1. In `factory.yaml`, set `schemaVersion: v1alpha2`. Rename `agentDefaults` to `workerDefaults` (same keys: `model`, `runner`, optional `provider` and `effort`). Add a `blueprint` with an `entry` stage ID and `stages`. Copy the four stages of this repo's `.prumod-factory/factory.yaml` (`triage`, `plan`, `implement`, `verify`) as the starting point; each stage names a `worker`, its `skills` and its `routes`. The `plan` stage names `worker: planner`, and a v1alpha1 definition has no planner worker: copy this repo's `.prumod-factory/workers/planner/worker.md` to `workers/planner/worker.md` in cairn's `.prumod-factory/`. A worker's name is its folder name: the copied file must sit in a folder named `planner`, because the `plan` stage's `worker: planner` looks it up by that name, and a stage that names a worker the definition does not have fails validation. In `timeouts_minutes`, rename the keys `TRIAGE`, `PLAN`, `IMPLEMENT` and `VERIFY` to the lowercase stage IDs `triage`, `plan`, `implement` and `verify`, and leave the other keys as they are: the core looks up each stage's limit by its lowercase ID, and an uppercase key is ignored, so the stage gets the 60-minute default. If cairn defines any `gate` stages, put their wait timeouts under `gate_timeouts_minutes` (keyed by gate stage ID), not under `timeouts_minutes` (validation rejects gate IDs under `timeouts_minutes` and step IDs under `gate_timeouts_minutes`). Any other key is rejected: remove `scorers`, `benchmarks`, `hooks`, `mcp`.
 2. Rename each `agents/<name>/agent.md` to `workers/<name>/worker.md`. Replace `agentType` with `workerRole` (`FOREMAN`, `TRIAGE`, `SPEC`, `IMPLEMENT`, `REVIEW`, `GRADER` or `CUSTOM`). The tree under each agent directory (for example `skills/`) moves with it.
 3. Move each step's instructions that were in `prompts/*.tsx` to `stages/<stage id>.md`, as Markdown. Keep the instructions only; the core now adds the Worker prompt, the run context and the routes.
 4. Delete `messages/` and `prompts/`. Validation rejects both: the core owns those templates (`apps/backend/src/core-templates.tsx`). Text the old templates carried that cairn still needs goes into a stage's instructions or a Worker's prompt.
@@ -511,14 +510,16 @@ Runs in flight: their stored states (`TRIAGE`, `PLAN`, `IMPLEMENT`, `VERIFY`) ar
 
 ## Staging
 
-Staging is a second factory on the same host, with production's secrets and definitions but its own
+Staging is a second factory on the same host, with production's secrets but its own
 containers (`factory-staging`), image (`factory:staging`), network, ports (dashboard `127.0.0.1:8782`), data
 (`deploy/data-staging/`) and agent tools volume. [`deploy/staging.env`](../deploy/staging.env) sets them.
+Its database is its own, so it runs only the repositories registered on the staging dashboard, from their default branches.
 Both factories watch the same target repos; staging takes only issues whose label ends in `@staging`
 (`FACTORY_ENVIRONMENT=staging` turns each automation label `L` into `L@staging`), so it never picks up
 production's issues and production never picks up its issues.
 
 1. Once, create the staging labels:
+   `gh label create 'factory:Factory@staging' -R prumod/factory --description "Staging factory picks this up"`,
    `gh label create 'factory:Prumod@staging' -R prumod/factory-test --description "Staging factory picks this up"` and
    `gh label create 'factory:Cairn@staging' -R prumod/cairn --description "Staging factory picks this up"`.
 2. Deploy a branch: check it out, then, from the repo root,

@@ -62,11 +62,8 @@ RUN --mount=type=tmpfs,target=/tmp \
     bun run build && rm -rf apps/browser/src apps/browser/dist/server
 COPY apps/backend/schemas /app/apps/backend/schemas
 COPY deploy/init.sh /app/deploy/init.sh
-# The factory definitions, one per subdirectory, from the build context named "definitions"
-# (deploy/docker-compose.yml: FACTORY_DEFINITIONS_DIR, default the repo's definitions/).
-# The process runs one engine per definition.
-COPY --from=definitions . /app/definitions
-ENV FACTORY_DEFINITIONS_DIR=/app/definitions
+# The image holds no factory definition: each registered repository's factory folder
+# (FACTORY_DEFINITIONS_PATH) brings one (docs/running.md "Registering a repository"). The process runs one engine per factory.
 
 USER agent
 ENTRYPOINT ["/usr/bin/tini", "--"]

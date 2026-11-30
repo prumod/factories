@@ -913,7 +913,16 @@ function run(cmd: string, args: ReadonlyArray<string>): Promise<ExecResult> {
 
 export const realHost = (): Host => ({
   root: repoRoot(),
-  cfgs: () => config.loadAll(),
+  // The definitions in FACTORY_DEFINITIONS_DIR, when it names one: the image holds none, and without one
+  // `prepare` and `doctor` skip the routing labels.
+  cfgs: () => {
+    try {
+      return config.loadAll();
+    } catch (error) {
+      if (error instanceof config.NoDefinitionsError) return [];
+      throw error;
+    }
+  },
   exec: run,
   fetch: globalThis.fetch,
   out: (t) => void process.stdout.write(t),

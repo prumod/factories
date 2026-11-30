@@ -10,7 +10,7 @@ import type { ResultKind } from "./blueprint.js";
 import type { Config, Worker } from "./config.js";
 import type { Run } from "./db.js";
 
-/** What every event carries: the run and the whole loaded definition (definitions/<name>/). An event of no run (RunlessEvent) carries only the definition. */
+/** What every event carries: the run and the whole loaded definition (one factory folder). An event of no run (RunlessEvent) carries only the definition. */
 export interface EventBase {
   run: Run;
   /** factory.yaml settings (e.g. `protectedPaths`, `testCommand`, `targetRepo`, `limit("max_fix_attempts")`, `raw`), workers and automations. */

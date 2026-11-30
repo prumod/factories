@@ -41,7 +41,6 @@ jobs:
         with:
           context: .
           file: Dockerfile
-          build-contexts: definitions=./definitions
           push: true
           tags: |
             ghcr.io/${{ github.repository }}:sha-${{ github.event.workflow_run.head_sha || github.sha }}
