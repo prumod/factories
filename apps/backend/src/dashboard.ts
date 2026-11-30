@@ -484,17 +484,38 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     maxAge,
   });
 
-  /** The signed-in user (owner or approved member), or null. */
+  /** The owner, an approved member, or null. */
+  async function roleOf(login: string): Promise<Session["role"] | null> {
+    if (sameLogin(login, settings.allowedLogin)) return "owner";
+    return (await db.accessRequest(login))?.status === "approved" ? "member" : null;
+  }
+
+  /**
+   * The signed-in user (owner or approved member), or null. A script has no browser: a GET that carries no session
+   * cookie may send a GitHub user token (`Authorization: Bearer`, such as `gh auth token`). GitHub says whose it is,
+   * and the same owner or approved-member rule applies. A token never authorizes a change.
+   */
   async function session(c: Context): Promise<Session | null> {
     const raw = await getSignedCookie(c, settings.sessionSecret, SESSION, HOST_PREFIX.prefix);
-    if (!raw) return null;
+    if (!raw) return tokenSession(c);
     const s = decode<Session>(raw);
     // Both cookies share the secret: a sign-in cookie's value moved into the session cookie has no login.
     if (!s || typeof s.login !== "string" || typeof s.exp !== "number" || s.exp <= nowS()) return null;
-    if (sameLogin(s.login, settings.allowedLogin)) return { ...s, role: "owner" };
-    const req = await db.accessRequest(s.login);
-    if (req?.status !== "approved") return null;
-    return { ...s, role: "member" };
+    const role = await roleOf(s.login);
+    return role ? { ...s, role } : null;
+  }
+
+  async function tokenSession(c: Context): Promise<Session | null> {
+    if (c.req.method !== "GET") return null;
+    const token = /^Bearer (\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
+    if (!token) return null;
+    try {
+      const user = await githubUser(settings, token);
+      const role = await roleOf(user.login);
+      return role ? { ...user, role, exp: nowS() } : null;
+    } catch {
+      return null;
+    }
   }
 
   const unauthorized = (c: Context) => c.json({ error: "sign in required" }, 401);
