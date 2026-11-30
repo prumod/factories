@@ -5,7 +5,7 @@
 - Open or find an [issue](https://github.com/prumod/factories/issues) first, so the change is agreed before you build it.
 - Read [Coding standards](CODING_STANDARDS.md), the [Glossary](GLOSSARY.md) and the [Layout](docs/layout.md).
 - `apps/backend` is a generic core: it must hold nothing specific to one organization. Organization values go in
-  `definitions/<name>/`.
+  a definition: a repository's `.prumod-factory/` folder.
 
 ## Set up and check
 

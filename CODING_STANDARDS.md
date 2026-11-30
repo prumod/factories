@@ -1,6 +1,6 @@
 # Coding standards
 
-These rules apply to the factory's own code (`apps/`, `packages/`, `scripts/`) and its definitions (`definitions/<name>/`).
+These rules apply to the factory's own code (`apps/`, `packages/`, `scripts/`) and its own definition (`.prumod-factory/`).
 The target repo's agents follow that repo's own AGENTS.md and standards.
 
 - TypeScript (strict) on Node 22, Node's standard library first — except for cron, timezone, and DST math, which should use a maintained library rather than hand-rolled calendar math. New dependencies go in the `package.json` of the workspace that uses them (e.g. `apps/backend/package.json`) with an exact version.
@@ -11,8 +11,8 @@ The target repo's agents follow that repo's own AGENTS.md and standards.
 - Define errors out of existence: make the unusual case a normal result (deleting an unknown key returns), and throw only for an error no caller can handle.
 - Prefer `Disposable` (`using`) for a resource scoped to one block, such as the sandbox of one step. Release a resource that a database row refers to, such as a wait's snapshot, in the same fenced move that drops the row's reference, after the move commits.
 - `packages/` holds only code that more than one app uses; code one app uses stays in that app.
-- Configuration lives in a definition (`definitions/<name>/`), never in code. Text the factory posts or sends to an agent is a core template in `apps/backend/src/core-templates.tsx`; a definition cannot supply its own `messages/` or `prompts/` directory, which validation rejects. Code reads the definition through `apps/backend/src/config.ts`.
-- Every definition file (everything under `definitions/`) and every schema under `apps/backend/schemas/` must pass `scripts/validate.sh`. Core code (`apps/`, `packages/`, `scripts/`, `docker/`, `deploy/`) holds no organization-specific value and must pass `scripts/check-core.sh`. Add or change a schema together with the file it checks.
+- Configuration lives in a definition (a repository's `.prumod-factory/`), never in code. Text the factory posts or sends to an agent is a core template in `apps/backend/src/core-templates.tsx`; a definition cannot supply its own `messages/` or `prompts/` directory, which validation rejects. Code reads the definition through `apps/backend/src/config.ts`.
+- Every definition file (everything under `.prumod-factory/`) and every schema under `apps/backend/schemas/` must pass `scripts/validate.sh`. Core code (`apps/`, `packages/`, `scripts/`, `docker/`, `deploy/`) holds no organization-specific value and must pass `scripts/check-core.sh`. Add or change a schema together with the file it checks.
 - Secrets:
   - Never log, print, store or post a token. Pass stored text through `apps/backend/src/redact.ts` first.
   - The GitHub token stays in the `factory` service. Sandboxes never receive it.

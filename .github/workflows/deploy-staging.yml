@@ -50,7 +50,6 @@ jobs:
         with:
           context: .
           file: Dockerfile
-          build-contexts: definitions=./definitions
           push: true
           tags: ghcr.io/${{ github.repository }}:staging-${{ steps.meta.outputs.sha }}
           cache-from: type=gha

@@ -2,7 +2,7 @@
 
 The factory turns a GitHub issue on a target repo into a verified pull request. A run starts when an
 issue that carries the routing label is assigned to a login in the automation's `assignees`.
-It runs on one host under Docker Compose. One deployment runs every factory under `definitions/`.
+It runs on one host under Docker Compose. One deployment runs the factory of every registered repository.
 
 ## Core and definitions
 
@@ -13,24 +13,23 @@ layout: `factory.yaml` (with its `blueprint`), `workers/`, `stages/`, `automatio
 The definitions are the only input that names an organization, repo, person, model or runner image;
 `scripts/check-core.sh` fails CI if the core does. Secrets come from `deploy/.env`.
 
-Each subdirectory of `definitions/` that holds a `factory.yaml` is one factory. This repo holds one:
+Each factory's definition is the `.prumod-factory/` folder on its target repository's default branch. It runs once the owner registers the repository (see "Registering a repository"). The image holds no definition.
 
-| Definition | Target repo | Routing label |
-|---|---|---|
-| `definitions/factory-test/` | prumod/factory-test | `factory:Prumod` |
-
-The prumod/cairn factory is not in this repo. Its definition is the `.prumod-factory/` folder on prumod/cairn's default branch, which runs once the owner registers prumod/cairn (see "Registering a repository").
+| Repository | Routing label |
+|---|---|
+| prumod/factory (this repo's `.prumod-factory/`) | `factory:Factory` |
+| prumod/factory-test | `factory:Prumod` |
+| prumod/cairn | `factory:Cairn` |
 
 The `factory` process runs one engine per definition. Each engine polls its own repo and drives its own
 runs; the engines share the database, the GitHub App, OpenSandbox, the Slack webhook and the dashboard.
 Every run records the `name` of its factory (`factory.yaml`), so each definition needs a unique `name`,
 and the App's installation must include every target repo.
 
-To add a factory, add a definition directory under `definitions/` and rebuild. Do not change the core.
-`FACTORY_DEFINITIONS_DIR` names another directory of definitions (absolute path, in `deploy/.env`).
+To add a factory, add a `.prumod-factory/` folder to its repository and register the repository. Do not change the core.
 
-- `docker compose ... up --build` copies the definitions into the image (`/app/definitions`), so a definition change needs a rebuild.
-- `scripts/validate.sh` checks every definition under `definitions/` by default, or the directory you pass it.
+- A definition change needs no rebuild: the registry poller picks up each push to the default branch.
+- `scripts/validate.sh DIR` checks the definition in `DIR`, for example `scripts/validate.sh .prumod-factory`.
 
 ## What runs
 
@@ -38,7 +37,7 @@ To add a factory, add a definition directory under `definitions/` and rebuild. D
 |---|---|
 | `init` | One-shot. Generates internal secrets (database password, sandbox API key, dashboard session secret) into the `secrets` volume. Runs before every start; existing secrets are kept. |
 | `postgres` | Database `factory` (runs, states, steps, effects). |
-| `opensandbox` | OpenSandbox server. Starts one fresh sandbox per step from the image of the Stage's Runner (`definitions/<name>/runners/*.yaml`: `dockerImage`, the target repo's toolchain), as `sandbox_user` (uid 1000), with deny-by-default egress: the core hosts in the definition's `policies/egress.yaml` plus the runner's `egress` list, enforced by name and by IP (`deploy/opensandbox.toml`: `mode = "dns+nft"`). The factory mounts its agent tools read-only at `/opt/factory-tools` (see below). |
+| `opensandbox` | OpenSandbox server. Starts one fresh sandbox per step from the image of the Stage's Runner (`.prumod-factory/runners/*.yaml`: `dockerImage`, the target repo's toolchain), as `sandbox_user` (uid 1000), with deny-by-default egress: the core hosts in the definition's `policies/egress.yaml` plus the runner's `egress` list, enforced by name and by IP (`deploy/opensandbox.toml`: `mode = "dns+nft"`). The factory mounts its agent tools read-only at `/opt/factory-tools` (see below). |
 | `factory` | The orchestrator: one engine per definition polls issues, interprets the blueprint, starts each step, runs Claude Code in sandboxes, pushes branches, opens the PR, writes run records. It also serves the dashboard. |
 
 ## Flow
@@ -149,8 +148,7 @@ The factory takes its GitHub token from a stored Code host connection ([ADR 0001
    ```
 
    Optional: `FACTORY_CLAUDE_GATEWAY_URL` and `FACTORY_CLAUDE_GATEWAY_TOKEN` (the base URL and the key of an Anthropic-compatible proxy such as CLIProxyAPI). When both are set, Claude Code in an agent sandbox sends its requests to that URL with that key, and the sandbox gets no `CLAUDE_CODE_OAUTH_TOKEN`; with only one set, the subscription token is used. The URL must be reachable from a sandbox, and its host must be in the definition's `policies/egress.yaml`. The dashboard chat still runs on `CLAUDE_CODE_OAUTH_TOKEN`. Add `FACTORY_CLAUDE_GATEWAY_TOKEN` to the definition's `policies/redaction.yaml` `env_values`.
-   Optional: `FACTORY_DEFINITIONS_DIR` (absolute path of a directory of factory definitions; default the repo's `definitions/`),
-   `FACTORY_DATA_DIR` (host directory for run data, default `deploy/data`),
+   Optional: `FACTORY_DATA_DIR` (host directory for run data, default `deploy/data`),
    `FACTORY_SUBNET` (compose network, default `10.213.47.0/24`; change it if it overlaps a network on the host).
    The target repos, routing labels and assignees come only from the definitions, never from the environment.
 
@@ -494,11 +492,11 @@ never reachable without it.
 
 ## Deploying the v1alpha2 cutover (paired `prumod/cairn` change)
 
-The core accepts only `schemaVersion: v1alpha2` definitions. A v1alpha1 definition fails validation and its factory does not start. `definitions/factory-test` and this repo's `.prumod-factory/` are already migrated. The `prumod/cairn` definition is not migrated by this change: make the paired change there first, then deploy the core.
+The core accepts only `schemaVersion: v1alpha2` definitions. A v1alpha1 definition fails validation and its factory does not start. prumod/factory-test's and this repo's `.prumod-factory/` are already migrated. The `prumod/cairn` definition is not migrated by this change: make the paired change there first, then deploy the core.
 
 Do this in `prumod/cairn`'s `.prumod-factory/`, in one pull request:
 
-1. In `factory.yaml`, set `schemaVersion: v1alpha2`. Rename `agentDefaults` to `workerDefaults` (same keys: `model`, `runner`, optional `provider` and `effort`). Add a `blueprint` with an `entry` stage ID and `stages`. Copy the four stages of `definitions/factory-test/factory.yaml` (`triage`, `plan`, `implement`, `verify`) as the starting point; each stage names a `worker`, its `skills` and its `routes`. The `plan` stage names `worker: planner`, and a v1alpha1 definition has no planner worker: copy `definitions/factory-test/workers/planner/worker.md` to `workers/planner/worker.md` in cairn's `.prumod-factory/`. A worker's name is its folder name: the copied file must sit in a folder named `planner`, because the `plan` stage's `worker: planner` looks it up by that name, and a stage that names a worker the definition does not have fails validation. In `timeouts_minutes`, rename the keys `TRIAGE`, `PLAN`, `IMPLEMENT` and `VERIFY` to the lowercase stage IDs `triage`, `plan`, `implement` and `verify`, and leave the other keys as they are: the core looks up each stage's limit by its lowercase ID, and an uppercase key is ignored, so the stage gets the 60-minute default. If cairn defines any `gate` stages, put their wait timeouts under `gate_timeouts_minutes` (keyed by gate stage ID), not under `timeouts_minutes` (validation rejects gate IDs under `timeouts_minutes` and step IDs under `gate_timeouts_minutes`). Any other key is rejected: remove `scorers`, `benchmarks`, `hooks`, `mcp`.
+1. In `factory.yaml`, set `schemaVersion: v1alpha2`. Rename `agentDefaults` to `workerDefaults` (same keys: `model`, `runner`, optional `provider` and `effort`). Add a `blueprint` with an `entry` stage ID and `stages`. Copy the four stages of this repo's `.prumod-factory/factory.yaml` (`triage`, `plan`, `implement`, `verify`) as the starting point; each stage names a `worker`, its `skills` and its `routes`. The `plan` stage names `worker: planner`, and a v1alpha1 definition has no planner worker: copy this repo's `.prumod-factory/workers/planner/worker.md` to `workers/planner/worker.md` in cairn's `.prumod-factory/`. A worker's name is its folder name: the copied file must sit in a folder named `planner`, because the `plan` stage's `worker: planner` looks it up by that name, and a stage that names a worker the definition does not have fails validation. In `timeouts_minutes`, rename the keys `TRIAGE`, `PLAN`, `IMPLEMENT` and `VERIFY` to the lowercase stage IDs `triage`, `plan`, `implement` and `verify`, and leave the other keys as they are: the core looks up each stage's limit by its lowercase ID, and an uppercase key is ignored, so the stage gets the 60-minute default. If cairn defines any `gate` stages, put their wait timeouts under `gate_timeouts_minutes` (keyed by gate stage ID), not under `timeouts_minutes` (validation rejects gate IDs under `timeouts_minutes` and step IDs under `gate_timeouts_minutes`). Any other key is rejected: remove `scorers`, `benchmarks`, `hooks`, `mcp`.
 2. Rename each `agents/<name>/agent.md` to `workers/<name>/worker.md`. Replace `agentType` with `workerRole` (`FOREMAN`, `TRIAGE`, `SPEC`, `IMPLEMENT`, `REVIEW`, `GRADER` or `CUSTOM`). The tree under each agent directory (for example `skills/`) moves with it.
 3. Move each step's instructions that were in `prompts/*.tsx` to `stages/<stage id>.md`, as Markdown. Keep the instructions only; the core now adds the Worker prompt, the run context and the routes.
 4. Delete `messages/` and `prompts/`. Validation rejects both: the core owns those templates (`apps/backend/src/core-templates.tsx`). Text the old templates carried that cairn still needs goes into a stage's instructions or a Worker's prompt.
@@ -511,9 +509,10 @@ Runs in flight: their stored states (`TRIAGE`, `PLAN`, `IMPLEMENT`, `VERIFY`) ar
 
 ## Staging
 
-Staging is a second factory on the same host, with production's secrets and definitions but its own
+Staging is a second factory on the same host, with production's secrets but its own
 containers (`factory-staging`), image (`factory:staging`), network, ports (dashboard `127.0.0.1:8782`), data
 (`deploy/data-staging/`) and agent tools volume. [`deploy/staging.env`](../deploy/staging.env) sets them.
+Its database is its own, so it runs only the repositories registered on the staging dashboard, from their default branches.
 Both factories watch the same target repos; staging takes only issues whose label ends in `@staging`
 (`FACTORY_ENVIRONMENT=staging` turns each automation label `L` into `L@staging`), so it never picks up
 production's issues and production never picks up its issues.
