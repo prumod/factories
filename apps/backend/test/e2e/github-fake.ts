@@ -61,12 +61,22 @@ export interface FakeWorld {
   listingFails?: boolean;
   /** The user's installation list, which the return from the install page is checked against, answers 500. */
   userInstallationsFail?: boolean;
+  /** GitHub's id of each repository, by `owner/name`: a rename keeps the id, so two names can share one. A repository without an entry gets an id from its name. */
+  ids?: Record<string, number>;
   /** The files of a repository's default branch, by repository. */
   repos?: Record<string, { defaultBranch?: string; files: Record<string, string> }>;
 }
 
 /** Where the fake appends one line per request that would change a repository (any method but GET). */
 export const WRITES_FILE = "github-writes";
+
+/** An id for a repository the world gives none: the same name always gets the same one. */
+const idFromName = (name: string) => {
+  const lower = name.toLowerCase();
+  let hash = 7;
+  for (let i = 0; i < lower.length; i++) hash = (hash * 31 + lower.charCodeAt(i)) % 1_000_000_007;
+  return hash;
+};
 
 const sha1 = (text: string) => createHash("sha1").update(text).digest("hex");
 
@@ -84,6 +94,7 @@ export async function startGitHubFake(
   const installationOf = new Map<string, number>();
   const world = (): FakeWorld =>
     state && existsSync(state.worldFile) ? (JSON.parse(readFileSync(state.worldFile, "utf8")) as FakeWorld) : {};
+  const idOf = (name: string) => world().ids?.[name] ?? idFromName(name);
   const known = (login: string): FakeUser => users.find((u) => u.login === login) ?? { login, name: null };
 
   fake.on("GET", /^\/login\/oauth\/authorize$/, (req, res) => {
@@ -233,6 +244,7 @@ export async function startGitHubFake(
     json(res, 200, {
       total_count: all.length,
       repositories: all.slice((page - 1) * perPage, page * perPage).map((full_name) => ({
+        id: idOf(full_name),
         full_name,
         name: full_name.split("/")[1],
         owner: { login: full_name.split("/")[0] },
@@ -258,7 +270,17 @@ export async function startGitHubFake(
 
   fake.on("GET", /^\/repos\/[^/]+\/[^/]+$/, (req, res) => {
     const repo = repository(req, res);
-    if (repo) json(res, 200, { full_name: repo.full, default_branch: repo.defaultBranch });
+    if (repo) json(res, 200, { id: idOf(repo.full), full_name: repo.full, default_branch: repo.defaultBranch });
+  });
+
+  // A repository by id, as GitHub answers it under whatever name the repository has now.
+  fake.on("GET", /^\/repositories\/\d+$/, (req, res) => {
+    const installation = asInstallation(req, res);
+    if (!installation) return;
+    const id = Number(req.path.split("/")[2]);
+    const full = installation.visible.find((name) => idOf(name) === id);
+    if (full === undefined) return json(res, 404, { message: "Not Found" });
+    json(res, 200, { id, full_name: full, default_branch: world().repos?.[full]?.defaultBranch ?? "main" });
   });
 
   fake.on("GET", /^\/repos\/[^/]+\/[^/]+\/git\/ref\/heads\/.+$/, (req, res) => {

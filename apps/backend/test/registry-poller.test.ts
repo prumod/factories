@@ -27,13 +27,24 @@ const ACME_TWIN = "acme/twin";
 async function setup(repos: ReadonlyArray<string> = [ACME_API]) {
   const gh = new FakeGitHub("acme/factory");
   const serve = gh.json.bind(gh);
-  // GitHub answers GET /repos/{owner}/{name} with the default branch; the fake serves the git data.
-  gh.json = async (method: string, path: string, opts?: any) =>
-    /^\/repos\/[^/]+\/[^/]+$/.test(path) ? { default_branch: "main" } : serve(method, path, opts);
+  // A repository's id stays when it is renamed: `names` is what GitHub calls each id now.
+  const names = new Map(repos.map((repo, i) => [i + 1, repo]));
+  const named = (id: number) => ({ id, full_name: names.get(id)!, default_branch: "main" });
+  // GitHub answers GET /repos/{owner}/{name} and GET /repositories/{id} with the repository; the fake serves the git data.
+  gh.json = async (method: string, path: string, opts?: any) => {
+    const byId = /^\/repositories\/(\d+)$/.exec(path);
+    if (byId) return named(Number(byId[1]));
+    if (/^\/repos\/[^/]+\/[^/]+$/.test(path)) {
+      const id = [...names].find(([, name]) => name.toLowerCase() === path.slice(7).toLowerCase())?.[0];
+      if (id === undefined) throw new Error(`GitHub: ${path} not found`);
+      return named(id);
+    }
+    return serve(method, path, opts);
+  };
 
   const db = new MemDb();
   const connection = await db.addCodeHostConnection({ kind: "github", installation_id: 1, account_name: "acme" });
-  for (const repo of repos) await db.addRegistration(repo, connection.id);
+  for (const [id, name] of names) await db.addRegistration({ id, name }, connection.id);
 
   const running: Array<Config> = [];
   const starts: Array<StartingFactory> = [];
@@ -60,6 +71,8 @@ async function setup(repos: ReadonlyArray<string> = [ACME_API]) {
   });
   return {
     gh,
+    db,
+    rename: (id: number, name: string) => names.set(id, name),
     poller,
     starts,
     push: (repo: string, files: Record<string, string>) => gh.pushDefinitions(repo, "main", files),
@@ -106,5 +119,45 @@ describe("a newly valid factory", () => {
       reason: "chat: true is already set by the running factory acme-api",
     });
     expect(starts.map((s) => s.cfg.name)).toEqual(["acme-api"]);
+  });
+});
+
+describe("a registered repository that GitHub renamed", () => {
+  test("keeps its factory running under the new name: one registration, no second start, no old name", async () => {
+    const { db, poller, starts, push, rename } = await setup();
+    push(ACME_API, validFactoryFolder({ name: "acme-api" }));
+    await poller.sync();
+
+    rename(1, "acme/api-v2");
+    push("acme/api-v2", validFactoryFolder({ name: "acme-api" }));
+    await poller.sync();
+
+    expect(poller.states.get("acme/api-v2")).toEqual({ status: "running", reason: null });
+    expect(poller.states.has(ACME_API)).toBe(false);
+    expect(starts.map((s) => s.cfg.name)).toEqual(["acme-api"]);
+    expect((await db.registrations()).map(({ repo, repo_id }) => [repo, repo_id])).toEqual([["acme/api-v2", 1]]);
+  });
+
+  test("the watch of its running factory reads the repository under its new name", async () => {
+    const { poller, starts, push, rename } = await setup();
+    push(ACME_API, validFactoryFolder({ name: "acme-api" }));
+    await poller.sync();
+
+    rename(1, "acme/api-v2");
+    push("acme/api-v2", validFactoryFolder({ name: "acme-api" }));
+    await poller.sync();
+
+    // The process hands this source to the watch of the running factory, which reads it on every poll.
+    expect(starts.map(({ source }) => source.repo)).toEqual(["acme/api-v2"]);
+  });
+
+  test("a registration from before repository ids gets its id from the first pass", async () => {
+    const { db, poller, push } = await setup();
+    (db as any).registered[0].repo_id = null;
+    push(ACME_API, validFactoryFolder({ name: "acme-api" }));
+
+    await poller.sync();
+
+    expect((await db.registrations()).map(({ repo, repo_id }) => [repo, repo_id])).toEqual([[ACME_API, 1]]);
   });
 });

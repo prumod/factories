@@ -210,10 +210,14 @@ CREATE TABLE IF NOT EXISTS registrations (
   id SERIAL PRIMARY KEY,
   repo TEXT NOT NULL,
   connection_id INTEGER NOT NULL REFERENCES code_host_connections (id),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  repo_id BIGINT
 );
 -- GitHub repository names ignore letter case.
 CREATE UNIQUE INDEX IF NOT EXISTS registrations_repo ON registrations (lower(repo));
+-- GitHub keeps a repository's id when it renames the repository; the registry poller fills it in for older rows.
+ALTER TABLE registrations ADD COLUMN IF NOT EXISTS repo_id BIGINT;
+CREATE UNIQUE INDEX IF NOT EXISTS registrations_repo_id ON registrations (repo_id);
 CREATE TABLE IF NOT EXISTS connection_drafts (
   id TEXT PRIMARY KEY,
   owner_login TEXT NOT NULL,
@@ -247,6 +251,8 @@ const MIGRATE_LOCK = 4242;
 const log = getLogger("factory.db");
 /** installation_id is a BIGINT, which the driver would return as text. */
 const CONNECTION_COLUMNS = "id, kind, installation_id::float8 AS installation_id, account_name, created_at";
+/** repo_id is a BIGINT too. */
+const REGISTRATION_COLUMNS = "id, repo, repo_id::float8 AS repo_id, connection_id, created_at";
 
 type Dict = Record<string, any>;
 
@@ -434,10 +440,19 @@ export interface CodeHostConnection {
   created_at: Date;
 }
 
+/** A repository as GitHub names it now: its id stays the same when the repository is renamed. */
+export interface RepositoryIdentity {
+  id: number;
+  name: string;
+}
+
 /** A repository the owner registered, on the connection that holds it. */
 export interface Registration {
   id: number;
+  /** The repository's name when last seen. A rename changes it; `repo_id` does not. */
   repo: string;
+  /** GitHub's id of the repository; null for a registration older than the id, until the registry poller fills it in. */
+  repo_id: number | null;
   connection_id: number;
   created_at: Date;
 }
@@ -638,8 +653,10 @@ export interface Db {
   ): Promise<CodeHostConnection>;
   /** Every registration, oldest first. */
   registrations(): Promise<Array<Registration>>;
-  /** Register `repo` on a stored connection; null when the repository is already registered, in any letter case. */
-  addRegistration(repo: string, connectionId: number): Promise<Registration | null>;
+  /** Register `repo` on a stored connection; null when the repository is already registered, under any name or letter case. */
+  addRegistration(repo: RepositoryIdentity, connectionId: number): Promise<Registration | null>;
+  /** Record the name and id GitHub gives registration `id` now. */
+  updateRegistration(id: number, repo: RepositoryIdentity): Promise<void>;
   addConnectionDraft(draft: ConnectionDraft): Promise<void>;
   /** The draft, unless it is unknown or has expired at `at`. */
   connectionDraft(id: string, at: Date): Promise<ConnectionDraft | null>;
@@ -667,6 +684,7 @@ export type RegistryStore = Pick<
   | "addCodeHostConnection"
   | "registrations"
   | "addRegistration"
+  | "updateRegistration"
   | "addConnectionDraft"
   | "connectionDraft"
   | "deleteConnectionDraft"
@@ -1593,15 +1611,20 @@ export class PgDb implements Db {
   }
 
   registrations(): Promise<Array<Registration>> {
-    return this.q<Registration>("SELECT id, repo, connection_id, created_at FROM registrations ORDER BY id");
+    return this.q<Registration>(`SELECT ${REGISTRATION_COLUMNS} FROM registrations ORDER BY id`);
   }
 
-  addRegistration(repo: string, connectionId: number): Promise<Registration | null> {
+  addRegistration(repo: RepositoryIdentity, connectionId: number): Promise<Registration | null> {
     return this.one<Registration>(
-      "INSERT INTO registrations (repo, connection_id) VALUES ($1, $2) ON CONFLICT (lower(repo)) DO NOTHING RETURNING id, repo, connection_id, created_at",
-      repo,
+      `INSERT INTO registrations (repo, repo_id, connection_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING ${REGISTRATION_COLUMNS}`,
+      repo.name,
+      repo.id,
       connectionId,
     );
+  }
+
+  async updateRegistration(id: number, repo: RepositoryIdentity): Promise<void> {
+    await this.q("UPDATE registrations SET repo = $2, repo_id = $3 WHERE id = $1", id, repo.name, repo.id);
   }
 
   async addConnectionDraft({ id, owner_login, expires_at }: ConnectionDraft): Promise<void> {

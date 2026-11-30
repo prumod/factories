@@ -39,6 +39,7 @@ import type {
   Db,
   DecideAccessOutcome,
   Registration,
+  RepositoryIdentity,
   RevertPending,
   Run,
   RunFields,
@@ -163,7 +164,21 @@ export class FakeGitHub implements GitHubApi {
   /** When set, every definitions-repo call fails with it (an outage, a rate limit). */
   definitionsError: GitHubError | null = null;
 
-  constructor(readonly repo: string) {}
+  /** The repository's name now: `rename` changes it, as a rename on GitHub does. */
+  repo: string;
+
+  constructor(repo: string) {
+    this.repo = repo;
+  }
+
+  /** The names the repository had: GitHub redirects each of them to it until another repository takes the name. */
+  private formerNames: Array<string> = [];
+
+  /** GitHub renames the repository: its issues stay, its API answers under the new name, and the old name redirects. */
+  rename(to: string): void {
+    this.formerNames.push(this.repo);
+    this.repo = to;
+  }
 
   /** Commit `files` (path -> text) to `branch` of a definitions repo the App is installed on; returns the commit SHA. */
   pushDefinitions(repo: string, branch: string, files: Record<string, string>): string {
@@ -301,6 +316,8 @@ export class FakeGitHub implements GitHubApi {
     const defs = this.definitionsRoute(method, path, opts.params ?? {});
     if (defs !== undefined) return defs;
     const base = `/repos/${this.repo}`;
+    const former = this.formerNames.find((name) => path.startsWith(`/repos/${name}/`));
+    if (former !== undefined) path = base + path.slice(`/repos/${former}`.length);
     if (!path.startsWith(base)) throw new Error(`unexpected repo in ${path}`);
     const rest = path.slice(base.length);
     const p = opts.params ?? {};
@@ -631,17 +648,24 @@ export class MemDb implements Partial<Db> {
   async registrations(): Promise<Array<Registration>> {
     return structuredClone(this.registered);
   }
-  async addRegistration(repo: string, connectionId: number): Promise<Registration | null> {
+  async addRegistration(repo: RepositoryIdentity, connectionId: number): Promise<Registration | null> {
     if (!this.connections.some((c) => c.id === connectionId)) throw new Error(`no connection ${connectionId}`);
-    if (this.registered.some((r) => r.repo.toLowerCase() === repo.toLowerCase())) return null;
+    if (this.registered.some((r) => r.repo_id === repo.id || r.repo.toLowerCase() === repo.name.toLowerCase()))
+      return null;
     const registration: Registration = {
       id: this.registered.length + 1,
-      repo,
+      repo: repo.name,
+      repo_id: repo.id,
       connection_id: connectionId,
       created_at: new Date(),
     };
     this.registered.push(registration);
     return structuredClone(registration);
+  }
+  async updateRegistration(id: number, repo: RepositoryIdentity): Promise<void> {
+    const registration = this.registered.find((r) => r.id === id)!;
+    registration.repo = repo.name;
+    registration.repo_id = repo.id;
   }
   async addConnectionDraft(draft: ConnectionDraft): Promise<void> {
     if (this.drafts.has(draft.id)) throw new Error(`draft ${draft.id} exists`);

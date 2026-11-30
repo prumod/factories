@@ -121,11 +121,11 @@ export function createRegistryPoller({
 
   async function check(
     repo: string,
+    default_branch: string,
     key: string,
     client: { gh: GitHubApi; tokens: TokenSource },
   ): Promise<RegistrationState> {
     const { gh, tokens } = client;
-    const { default_branch } = await gh.json("GET", `/repos/${repo}`);
     const source: DefinitionSource = { repo, branch: default_branch, path: folder, pollSeconds, dataDir };
     const runningSha = running.get(key);
     if (runningSha !== undefined) return checkRunning(gh, source, key, runningSha);
@@ -219,18 +219,25 @@ export function createRegistryPoller({
 
   async function pass(): Promise<void> {
     const connections = new Map((await db.codeHostConnections()).map((c) => [c.id, c]));
-    for (const { repo, connection_id } of await db.registrations()) {
-      const key = repo.toLowerCase();
+    for (const { id, repo, repo_id, connection_id } of await db.registrations()) {
       const connection = connections.get(connection_id);
       if (!connection) {
-        states.set(key, { status: "unreachable", reason: "its GitHub connection is gone" });
+        states.set(repo.toLowerCase(), { status: "unreachable", reason: "its GitHub connection is gone" });
         continue;
       }
       try {
-        states.set(key, await check(repo, key, clientOf(connection)));
+        const client = clientOf(connection);
+        // Ask by id: a renamed repository keeps it. A registration older than the id is asked by name once, and gets its id.
+        const now = await client.gh.json("GET", repo_id === null ? `/repos/${repo}` : `/repositories/${repo_id}`);
+        if (now.full_name !== repo || now.id !== repo_id) {
+          if (now.full_name !== repo) log.info(`${repo} is now ${now.full_name}; the registration follows it`);
+          await db.updateRegistration(id, { id: now.id, name: now.full_name });
+          states.delete(repo.toLowerCase());
+        }
+        states.set(now.full_name.toLowerCase(), await check(now.full_name, now.default_branch, String(id), client));
       } catch (error) {
         // One repository GitHub cannot be asked about does not stop the others.
-        states.set(key, { status: "unreachable", reason: errorMessage(error) });
+        states.set(repo.toLowerCase(), { status: "unreachable", reason: errorMessage(error) });
       }
     }
   }

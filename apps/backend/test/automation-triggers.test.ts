@@ -387,9 +387,10 @@ NIGHTLY-INSTRUCTION: check the repository.
 };
 
 /** A definition whose only automations are `automations` (AUTOMATIONS by default), named `name` when given. */
-function definitionDir(automations: Record<string, string> = AUTOMATIONS, name?: string): string {
+function definitionDir(automations: Record<string, string> = AUTOMATIONS, name?: string, repoName?: string): string {
   return variant((factory, dir) => {
     if (name !== undefined) factory.name = name;
+    if (repoName !== undefined) factory.repositories[0].name = repoName;
     rmSync(join(dir, "automations"), { recursive: true, force: true });
     const repo = `${factory.repositories[0].owner}/${factory.repositories[0].name}`;
     for (const [name, text] of Object.entries(automations)) {
@@ -425,8 +426,8 @@ interface World {
   intake: IntakeAdapter;
 }
 
-function world(automations: Record<string, string> = AUTOMATIONS, name?: string): World {
-  const cfg = load(definitionDir(automations, name));
+function world(automations: Record<string, string> = AUTOMATIONS, name?: string, repoName?: string): World {
+  const cfg = load(definitionDir(automations, name, repoName));
   cfg.raw.test_command = "sh run-tests.sh";
   const { remote } = makeRemote();
   const gh = new FakeGitHub(cfg.targetRepo);
@@ -647,6 +648,33 @@ describe("a GitHub automation starts a run at its entry Stage with its instructi
     expect(w.gh.pulls).toHaveLength(1);
     expect(w.gh.pulls[0]!.labels).toEqual(["route:labeled"]);
     expect(remoteSha(w.remote, `refs/heads/${runBranch(8, "Add subtraction", run.id)}`)).toBe(run.head_sha);
+  });
+});
+
+describe("a target repository that GitHub renamed", () => {
+  dbTest("an issue that has a run starts no second one once factory.yaml names the repository's new name", async () => {
+    const before = world();
+    before.gh.issue(7, {
+      labels: ["route:assigned"],
+      assignees: ["dev"],
+      events: [
+        labeled("route:assigned", person("alice"), "2026-11-25T09:00:00Z"),
+        { event: "assigned", assignee: { login: "dev" }, actor: person("alice"), created_at: "2026-11-25T09:01:00Z" },
+      ],
+    });
+    const { db } = await freshDb();
+    await cycle(engine(db, before), 2);
+    const first = await allRuns(db);
+
+    // The owner edits factory.yaml and the automations to the new name; the issues, and their runs, are the same.
+    const after = world(AUTOMATIONS, undefined, "api-renamed");
+    before.gh.rename(after.cfg.targetRepo);
+    after.gh = before.gh;
+    after.intake = compose(after);
+    await cycle(engine(db, after), 3);
+
+    expect(first).toHaveLength(1);
+    expect((await allRuns(db)).map((run) => run.id)).toEqual(first.map((run) => run.id));
   });
 });
 

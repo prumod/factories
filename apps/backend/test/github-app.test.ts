@@ -213,10 +213,17 @@ describe("gitHubAppFromDir", () => {
         };
       }
       const page = all.slice((params.page - 1) * params.per_page, params.page * params.per_page);
-      return { data: { total_count: all.length, repositories: page.map((full_name) => ({ full_name })) } };
+      return {
+        data: {
+          total_count: all.length,
+          repositories: page.map((name) => ({ id: all.indexOf(name) + 1, full_name: name })),
+        },
+      };
     }) as any;
 
-    expect(await gitHubAppFromDir(appDir(), request).installationRepositories(678)).toEqual(all);
+    expect((await gitHubAppFromDir(appDir(), request).installationRepositories(678)).map((repo) => repo.name)).toEqual(
+      all,
+    );
 
     const listings = calls.filter(([route]) => route === "GET /installation/repositories");
     expect(listings.map(([, params]) => params.page)).toEqual([1, 2, 3]);
