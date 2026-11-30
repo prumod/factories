@@ -410,6 +410,7 @@ export class Engine<C extends Ctx = Ctx> {
   // ---- intake ----
 
   async intake(): Promise<void> {
+    await this.followTarget();
     const matches = await this.ctx.intake.poll();
     const openRefs = new Set(matches.map(([, t]) => t.ref));
     for (const [automation, t] of matches) {
@@ -433,6 +434,32 @@ export class Engine<C extends Ctx = Ctx> {
         log.info(error.message); // an operator action moved the run meanwhile; the next tick reads it again
       }
     }
+  }
+
+  /** The target repository's name as GitHub gave it last tick, to log a change once. */
+  private targetName: string | null = null;
+
+  /**
+   * Find the target repository by the id it had when this factory first read it, not by the name in factory.yaml:
+   * GitHub may have renamed it, and another repository may have taken the old name. The intake, the clone and the
+   * push use its current name from here on, and the runs it started are brought up to that name, so an issue that
+   * has a run is never started twice.
+   */
+  private async followTarget(): Promise<void> {
+    const { cfg, intake } = this.ctx;
+    if (!intake.repository) return;
+    const named = cfg.targetRepo;
+    const pinned = await this.db.targetRepoId(cfg.name, named);
+    const repo = await intake.repository(pinned);
+    if (!repo) return;
+    if (pinned === null) await this.db.pinTargetRepo(cfg.name, named, repo.id);
+    cfg.setCurrentTargetRepo(repo.name);
+    await this.db.followRepoRename(repo);
+    if (this.targetName !== repo.name && repo.name.toLowerCase() !== named.toLowerCase())
+      log.warning(
+        `${named} in factory.yaml is now ${repo.name} on GitHub; the factory works on ${repo.name}. Update factory.yaml and its automations to the new name`,
+      );
+    this.targetName = repo.name;
   }
 
   /**

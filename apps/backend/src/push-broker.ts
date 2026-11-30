@@ -93,7 +93,7 @@ export interface PushBroker {
 
 export interface PushBrokerOptions {
   db: Db;
-  cfg: Pick<Config, "targetRepo" | "baseBranch" | "protectedPaths" | "gitAuthorEnv">;
+  cfg: Pick<Config, "currentTargetRepo" | "baseBranch" | "protectedPaths" | "gitAuthorEnv">;
   /** The GitHub token source for fetch and push. Defaults to an empty token. */
   githubToken?: TokenSource;
   /** Run data root (the clones live under it). Same value as the step ctx's dataDir. */
@@ -131,10 +131,10 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
   }
 
   function workspaceOn(run: Run, branch: string): Workspace {
-    return new Workspace(run.id, cfg.targetRepo, cfg.baseBranch, branch, cfg.protectedPaths, {
+    return new Workspace(run.id, cfg.currentTargetRepo, cfg.baseBranch, branch, cfg.protectedPaths, {
       tokens: opts.githubToken ?? (async () => ""),
       dataDir: opts.dataDir,
-      remote: opts.gitRemote ? opts.gitRemote(cfg.targetRepo) : undefined,
+      remote: opts.gitRemote ? opts.gitRemote(cfg.currentTargetRepo) : undefined,
       authorEnv: cfg.gitAuthorEnv,
     });
   }

@@ -1,6 +1,6 @@
 /** GitHub REST client and the GitHub IntakeAdapter. */
 import { marker, markerKey } from "./intake.js";
-import type { IntakeAdapter, Ticket } from "./intake.js";
+import type { IntakeAdapter, RepositoryIdentity, Ticket } from "./intake.js";
 
 import type { TokenSource } from "../github-app.js";
 
@@ -297,9 +297,13 @@ export class GitHubIntake implements IntakeAdapter {
   private readonly triggers: Array<Filters>;
   private readonly now: () => Date;
 
+  /** The repository's id, once `repository()` has read it. */
+  repoId: number | null = null;
+
   constructor(
     readonly gh: GitHubApi,
-    readonly repo: string,
+    /** The repository's name: the one in the definition until `repository()` reads the one GitHub gives it now. */
+    public repo: string,
     triggers: ReadonlyArray<Trigger | EventTrigger>,
     options: GitHubIntakeOptions = {},
   ) {
@@ -323,11 +327,23 @@ export class GitHubIntake implements IntakeAdapter {
     this.now = options.now ?? (() => new Date());
   }
 
+  /**
+   * The repository as GitHub names it now, read by its id when `pinned` has one (so a repository that took the old
+   * name is not read), else by the name in the definition. Every later call of this intake uses that name.
+   */
+  async repository(pinned: number | null): Promise<RepositoryIdentity> {
+    const found = await this.gh.json("GET", pinned === null ? `/repos/${this.repo}` : `/repositories/${pinned}`);
+    this.repo = String(found.full_name);
+    this.repoId = Number(found.id);
+    return { id: this.repoId, name: this.repo };
+  }
+
   private ticket(issue: any, comments: Array<any>): Ticket {
     return {
       source: "github",
       ref: `${this.repo}#${issue.number}`,
       repo: this.repo,
+      ...(this.repoId === null ? {} : { repo_id: this.repoId }),
       number: issue.number,
       title: issue.title,
       body: issue.body || "",

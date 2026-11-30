@@ -7,6 +7,7 @@ import type { ChatHistoryItem } from "@factory/api";
 import { TERMINAL_STATES } from "@factory/api/chat";
 
 import type { AgentProvider, SchedulerSettings } from "./config.js";
+import type { RepositoryIdentity } from "./adapters/intake.js";
 import { isScheduleRef } from "./adapters/schedule.js";
 import { eventId } from "./event-id.js";
 import { effectAsEvent, EVENT_KINDS } from "./events.js";
@@ -205,6 +206,13 @@ CREATE TABLE IF NOT EXISTS code_host_connections (
   account_name TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (kind, installation_id)
+);
+-- The repository a factory's definition named, by GitHub's id: a name can later belong to another repository.
+CREATE TABLE IF NOT EXISTS factory_targets (
+  factory TEXT NOT NULL,
+  repo TEXT NOT NULL,
+  repo_id BIGINT NOT NULL,
+  PRIMARY KEY (factory, repo)
 );
 CREATE TABLE IF NOT EXISTS registrations (
   id SERIAL PRIMARY KEY,
@@ -440,11 +448,7 @@ export interface CodeHostConnection {
   created_at: Date;
 }
 
-/** A repository as GitHub names it now: its id stays the same when the repository is renamed. */
-export interface RepositoryIdentity {
-  id: number;
-  name: string;
-}
+export type { RepositoryIdentity };
 
 /** A repository the owner registered, on the connection that holds it. */
 export interface Registration {
@@ -651,6 +655,18 @@ export interface Db {
   addCodeHostConnection(
     connection: Pick<CodeHostConnection, "kind" | "installation_id" | "account_name">,
   ): Promise<CodeHostConnection>;
+  /**
+   * The id GitHub gave the repository that the name `repo` in the factory's definition meant when the factory
+   * first read it, or null before then. The name can later belong to another repository; the id cannot.
+   */
+  targetRepoId(factory: string, repo: string): Promise<number | null>;
+  /** Remember that `repo`, in the definition of `factory`, is the repository with id `repoId`. Keeps an earlier answer. */
+  pinTargetRepo(factory: string, repo: string, repoId: number): Promise<void>;
+  /**
+   * Bring the runs of one repository up to its current name: runs that carry its id, and older runs whose
+   * ref names it, get its current name in `issue_ref` and in the ticket.
+   */
+  followRepoRename(repo: RepositoryIdentity): Promise<void>;
   /** Every registration, oldest first. */
   registrations(): Promise<Array<Registration>>;
   /** Register `repo` on a stored connection; null when the repository is already registered, under any name or letter case. */
@@ -1608,6 +1624,42 @@ export class PgDb implements Db {
       kind,
       installation_id,
     ))!;
+  }
+
+  async targetRepoId(factory: string, repo: string): Promise<number | null> {
+    const row = await this.one<{ repo_id: number }>(
+      "SELECT repo_id::float8 AS repo_id FROM factory_targets WHERE factory = $1 AND lower(repo) = lower($2)",
+      factory,
+      repo,
+    );
+    return row?.repo_id ?? null;
+  }
+
+  async pinTargetRepo(factory: string, repo: string, repoId: number): Promise<void> {
+    await this.q(
+      "INSERT INTO factory_targets (factory, repo, repo_id) VALUES ($1, lower($2), $3) ON CONFLICT DO NOTHING",
+      factory,
+      repo,
+      repoId,
+    );
+  }
+
+  async followRepoRename(repo: RepositoryIdentity): Promise<void> {
+    // A run made before ticket ids existed names its repository only in its ref: it belongs to the repository that has that name now.
+    await this.q(
+      `UPDATE runs SET ticket = ticket || jsonb_build_object('repo_id', $1::bigint)
+       WHERE NOT ticket ? 'repo_id' AND ticket ? 'number'
+         AND lower(left(issue_ref, length($2::text) + 1)) = lower($2::text) || '#'`,
+      repo.id,
+      repo.name,
+    );
+    await this.q(
+      `UPDATE runs SET issue_ref = $2::text || '#' || (ticket->>'number'),
+                       ticket = ticket || jsonb_build_object('repo', $2::text, 'ref', $2::text || '#' || (ticket->>'number'))
+       WHERE ticket->>'repo_id' = $1::text AND issue_ref <> $2::text || '#' || (ticket->>'number')`,
+      String(repo.id),
+      repo.name,
+    );
   }
 
   registrations(): Promise<Array<Registration>> {

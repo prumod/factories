@@ -468,10 +468,22 @@ export class Config {
     return t;
   }
 
-  /** The repository the factory works on: the first in factory.yaml repositories. */
+  /** The repository the factory works on, as factory.yaml names it: the first in repositories. */
   get targetRepo(): string {
     const r = req(this.raw, "repositories")[0];
     return `${r.owner}/${r.name}`;
+  }
+
+  /** What GitHub calls the target repository now, set by the engine; null before its first read. */
+  private currentName: string | null = null;
+
+  /** The name to read, clone and push the target repository under: GitHub's current name for it, else `targetRepo`. */
+  get currentTargetRepo(): string {
+    return this.currentName ?? this.targetRepo;
+  }
+
+  setCurrentTargetRepo(name: string): void {
+    this.currentName = name;
   }
 
   get baseBranch(): string {

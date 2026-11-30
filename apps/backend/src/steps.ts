@@ -764,7 +764,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   const lapses = (await ctx.db.attachmentsForRun(run.id))
     .filter((a) => a.grade === "again")
     .map((a) => ({ stake: a.stake, violation_count: a.violation_count!, reason: a.reason! }));
-  const repo = ctx.cfg.targetRepo;
+  const repo = ctx.cfg.currentTargetRepo;
   const owner = repo.split("/")[0]!;
   const title = ctx.redactor.text(`${run.ticket.title} (factory #${run.ticket.number})`);
   // The evidence push and the PR write happen under the push lock, fenced to this step.
@@ -884,7 +884,7 @@ function logUnavailable(ctx: StepCtx, what: string, error: unknown): string {
 }
 
 export async function waitForChecks(ctx: StepCtx, sha: string): Promise<[string, Array<Dict>]> {
-  const repo = ctx.cfg.targetRepo;
+  const repo = ctx.cfg.currentTargetRepo;
   const c = clock(ctx);
   const deadline = c.now() + Math.max(300, ctx.cfg.timeoutS("OPEN_PR") - 300) * 1000;
   const firstSeen = c.now() + 180_000;

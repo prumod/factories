@@ -665,6 +665,26 @@ export class MemDb implements Partial<Db> {
     }
     return structuredClone(stored);
   }
+  private targets = new Map<string, number>();
+  async targetRepoId(factory: string, repo: string): Promise<number | null> {
+    return this.targets.get(`${factory} ${repo.toLowerCase()}`) ?? null;
+  }
+  async pinTargetRepo(factory: string, repo: string, repoId: number): Promise<void> {
+    const key = `${factory} ${repo.toLowerCase()}`;
+    if (!this.targets.has(key)) this.targets.set(key, repoId);
+  }
+  async followRepoRename(repo: RepositoryIdentity): Promise<void> {
+    for (const run of this.runs.values()) {
+      const ticket = run.ticket as { repo?: string; ref?: string; number?: number; repo_id?: number };
+      if (ticket.number === undefined) continue;
+      if (ticket.repo_id === undefined && run.issue_ref.toLowerCase().startsWith(`${repo.name.toLowerCase()}#`))
+        ticket.repo_id = repo.id;
+      if (ticket.repo_id !== repo.id) continue;
+      run.issue_ref = `${repo.name}#${ticket.number}`;
+      ticket.repo = repo.name;
+      ticket.ref = run.issue_ref;
+    }
+  }
   async registrations(): Promise<Array<Registration>> {
     return structuredClone(this.registered);
   }
