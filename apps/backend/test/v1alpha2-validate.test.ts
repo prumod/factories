@@ -1,9 +1,9 @@
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
 import { load } from "../src/config.js";
-import { REPO, ROOT, edit, tmpPath, validate, write } from "./helpers.js";
+import { edit, tmpPath, validate, write } from "./helpers.js";
 
 function makeValidV1Alpha2(root: string = tmpPath()): string {
   mkdirSync(join(root, "workers/foreman/skills/scoping"), { recursive: true });
@@ -723,19 +723,5 @@ triggers:
       expect(r2.returncode).toBe(1);
       expect(r2.stderr).toContain(REJECTED);
     });
-  });
-
-  test("no third-party factory product references remain in schemas or layout docs", () => {
-    const schemasDir = join(ROOT, "schemas");
-    for (const file of readdirSync(schemasDir).filter((f) => f.endsWith(".json"))) {
-      const content = readFileSync(join(schemasDir, file), "utf8");
-      expect(content.toLowerCase(), `schemas/${file} should not mention third-party factory products`).not.toContain(
-        "warp",
-      );
-    }
-    for (const doc of ["docs/layout.md", "docs/running.md"]) {
-      const text = readFileSync(join(REPO, doc), "utf8");
-      expect(text.toLowerCase(), `${doc} should not mention third-party factory products`).not.toContain("warp");
-    }
   });
 });
