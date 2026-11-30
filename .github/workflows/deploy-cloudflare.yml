@@ -1,5 +1,5 @@
 name: deploy-cloudflare
-# The dashboard's Cloudflare edge and the routing labels (deploy/cloudflare/alchemy.run.ts; docs/running.md
+# The dashboard's Cloudflare edge (deploy/cloudflare/alchemy.run.ts; docs/running.md
 # "Expose the dashboard"). Not the factory application: `deploy` and `deploy-staging` do that on the host.
 # Manual on purpose: this changes who can reach the dashboard and which tunnel a hostname uses. Run `plan`
 # first, read it, then `deploy`.
@@ -7,8 +7,8 @@ name: deploy-cloudflare
 # GitHub environment `production` (the only setup):
 #   secrets   CLOUDFLARE_API_TOKEN   token scoped to the account and zone (Cloudflare Tunnel, Access apps and
 #                                    policies, DNS, Workers scripts and Secrets Store: edit)
-#             LABELS_TOKEN           GitHub token with `repo` scope on the target repos (the workflow's own
-#                                    GITHUB_TOKEN cannot touch other repos)
+#             LABELS_TOKEN           GitHub token with `repo` scope on the target repos, until a deploy has
+#                                    dropped the retained routing labels from the stack's state (#263)
 #   variable  FACTORY_OPERATOR_EMAIL the one email Access lets in (kept out of git)
 # The account id and hostnames are not secret and sit in `env` below, as in deploy-staging.yml.
 on:
