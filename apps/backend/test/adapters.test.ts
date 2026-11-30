@@ -78,10 +78,24 @@ test("label then assign triggers", () => {
   ).toBe(true);
 });
 
-test("assign before label does not trigger", () => {
+test("assign before label triggers", () => {
   expect(
     assignedWithLabel(
       [ev("assigned", { assignee: "acme-bot" }), ev("labeled", { label: "factory:Acme" })],
+      ASSIGNEES,
+      LABELS,
+    ),
+  ).toBe(true);
+});
+
+test("a label removed after the assignment does not trigger", () => {
+  expect(
+    assignedWithLabel(
+      [
+        ev("assigned", { assignee: "acme-bot" }),
+        ev("labeled", { label: "factory:Acme" }),
+        ev("unlabeled", { label: "factory:Acme" }),
+      ],
       ASSIGNEES,
       LABELS,
     ),
@@ -178,7 +192,10 @@ test("intake polls only the configured repo and qualifying issues", async () => 
     },
   );
   const tickets = await new GitHubIntake(gh, "acme/api", [["route", ["acme-bot"], ["factory:Acme"]]]).poll();
-  expect(tickets.map(([a, t]) => [a, t.ref])).toEqual([["route", "acme/api#1"]]);
+  expect(tickets.map(([a, t]) => [a, t.ref])).toEqual([
+    ["route", "acme/api#1"],
+    ["route", "acme/api#3"],
+  ]);
   expect(gh.calls.every(([path]) => path.startsWith("/repos/acme/api/"))).toBe(true);
 });
 

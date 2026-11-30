@@ -501,7 +501,7 @@ export class Checker {
       if (trigger.event === "issue_assigned" && (!trigger.filter.assignees || !trigger.filter.labels)) {
         this.err(
           path,
-          "an issue_assigned trigger needs filter.assignees and filter.labels: a run starts only for an issue one of the assignees gets while it carries one of the labels",
+          "an issue_assigned trigger needs filter.assignees and filter.labels: a run starts only for an issue one of the assignees gets and that carries one of the labels, in either order",
         );
       }
       const filterRepos = trigger.filter.repos as Array<string>;
