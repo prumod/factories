@@ -2,7 +2,7 @@
 description: Implements an assigned, in-scope issue and delivers a reviewable pull request.
 workerRole: IMPLEMENT
 ---
-<!-- Copied from warpdotdev/warp-factory-examples, example 12 (MIT License, Copyright (C) 2026 Denver Technologies, Inc.). See LICENSES/warp-factory-examples.txt. -->
+<!-- Copied from an example set (MIT License, Copyright (C) 2026 Denver Technologies, Inc.). See LICENSES/example-set.txt. -->
 # Implementation
 
 Implement and verify the foreman's scoped deliverable, then open a pull

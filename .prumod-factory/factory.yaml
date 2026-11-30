@@ -1,5 +1,5 @@
 # The factory definition (v1alpha2): a blueprint of Stages, run by Workers on Runners.
-# Adapted from an MIT-licensed example (see LICENSES/warp-factory-examples.txt).
+# Adapted from an MIT-licensed example (see LICENSES/example-set.txt).
 # Validated by scripts/validate.sh against apps/backend/schemas/factory.schema.json.
 schemaVersion: v1alpha2
 name: factory

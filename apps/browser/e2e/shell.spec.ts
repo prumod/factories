@@ -75,7 +75,7 @@ test("a factory screen names its factory in the header", async ({ page }) => {
   await expect(header.getByText(SECOND_FACTORY_NAME, { exact: true })).toBeVisible();
 });
 
-test("each factory is a collapsible group of its screens, as in Warp", async ({ page }) => {
+test("each factory is a collapsible group of its screens, as in the reference dashboard", async ({ page }) => {
   await page.goto("/runs");
   await signInOnGitHub(page, ALLOWED.login);
 

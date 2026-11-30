@@ -6,9 +6,9 @@
 @source "../../../node_modules/@streamdown/code/dist/*.js";
 
 /*
- * Dark only. The theme's colours, tuned by eye to Warp Factories' published screens:
+ * Dark only. The theme's colours, tuned by eye to a reference dashboard's published screens:
  * a near-black canvas, a slightly lifted sidebar, hairline borders and one blue accent.
- * No Warp CSS is copied.
+ * No CSS is copied from it.
  */
 :root {
   color-scheme: dark;

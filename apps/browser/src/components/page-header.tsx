@@ -7,7 +7,7 @@ type Parent =
   | { label: string; to: "/runs" }
   | { label: string; to: "/factories/$factory/workers" | "/factories/$factory/chat"; params: { factory: string } };
 
-/** The bar on top of every screen, like Warp's breadcrumb header: the factory a screen belongs to, the parent screen, then this one. */
+/** The bar on top of every screen, like the reference dashboard's breadcrumb header: the factory a screen belongs to, the parent screen, then this one. */
 export function PageHeader({
   title,
   factory,
