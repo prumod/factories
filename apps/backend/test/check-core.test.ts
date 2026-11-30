@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 
 import { REPO, tmpPath } from "./helpers.js";
 
-const COPY = ["definitions", "apps", "packages", "scripts", "docker", "deploy", "Dockerfile"];
+const COPY = [".prumod-factory", "apps", "packages", "scripts", "docker", "deploy", "Dockerfile"];
 // Build output, installed dependencies and run data are not code.
 const SKIP = [
   join(REPO, "deploy", "data"),

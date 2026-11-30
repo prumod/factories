@@ -10,7 +10,6 @@ export default defineConfig({
   ignorePatterns: [
     ...(cloudflare.ignorePatterns ?? []),
     "**/dist/**",
-    "definitions/**",
     "scripts/**",
     "docker/**",
     "deploy/**",

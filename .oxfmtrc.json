@@ -7,7 +7,6 @@
     "**/*.yaml",
     "**/*.toml",
     "apps/browser/src/routeTree.gen.ts",
-    "definitions/**",
     ".prumod-factory/**",
     "apps/backend/test/definition/**",
     "apps/backend/test/golden/**",

@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 
 import { REPO, tmpPath } from "./helpers.js";
 
-const TREE = ["apps", "packages", "scripts", "docker", "deploy", "Dockerfile", "definitions"];
+const TREE = ["apps", "packages", "scripts", "docker", "deploy", "Dockerfile", ".prumod-factory"];
 
 function run(cwd: string): SpawnSyncReturns<string> {
   return spawnSync(join(cwd, "scripts", "check-core.sh"), [], {
@@ -49,8 +49,7 @@ test("repo code is generic", () => {
 const VIOLATIONS: Record<string, string> = {
   "target repo": 'export const REPO = "prumod/factory-test";\n',
   owner: 'export const OWNER = "prumod";\n',
-  alias: 'export const ALIAS = "Prumod";\n',
-  label: 'export const LABEL = "factory:Prumod";\n',
+  label: 'export const LABEL = "factory:Factory";\n',
   login: 'export const ASSIGNEE = "TiagoJacinto";\n',
   "model id": 'export const MODEL = "claude-sonnet-5-5";\n',
   "runner image": 'export const IMAGE = "node:22-bookworm-slim";\n',
@@ -95,7 +94,7 @@ test("literal list follows the definition", () => {
   writeFileSync(join(dir, "apps", "backend", "src", "adapters", "leak.ts"), 'export const ASSIGNEE = "acme-bot";\n');
   gitAddAll(dir);
   expect(run(dir).status).toBe(0);
-  const a = join(dir, "definitions/factory-test/automations/issue-assigned/automation.md");
+  const a = join(dir, ".prumod-factory/automations/issue-assigned/automation.md");
   writeFileSync(a, readFileSync(a, "utf8").replace("assignees: [", "assignees: [acme-bot, "));
   gitAddAll(dir);
   const r = run(dir);

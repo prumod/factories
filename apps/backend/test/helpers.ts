@@ -17,10 +17,8 @@ export { DEF };
 export const ROOT = resolve(import.meta.dirname, "..");
 /** The repo root: the bun workspace root, which holds the definition, scripts/ and deploy/. */
 export const REPO = resolve(ROOT, "..", "..");
-/** This repo's factory definitions, one per subdirectory. */
-export const DEFINITIONS = join(REPO, "definitions");
-/** The definition this repo ships under definitions/factory-test. */
-export const SHIPPED_DEF = join(DEFINITIONS, "factory-test");
+/** The definition this repo ships: its own factory, in .prumod-factory/. */
+export const SHIPPED_DEF = join(REPO, ".prumod-factory");
 /** Its redaction policy (new Redactor(REDACTION)). */
 export const REDACTION = join(DEF, "policies", "redaction.yaml");
 export const DEFINITION = ["factory.yaml", "workers", "stages", "automations", "runners", "skills", "policies"];

@@ -25,4 +25,4 @@ pre-push:
     typecheck:
       run: bun run typecheck
     definitions:
-      run: scripts/validate.sh && scripts/check-core.sh && scripts/check-tests.sh
+      run: scripts/validate.sh .prumod-factory && scripts/check-core.sh && scripts/check-tests.sh

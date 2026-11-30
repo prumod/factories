@@ -8,7 +8,7 @@ import type { Run } from "../src/db.js";
 import { assignmentFor } from "../src/blueprint.js";
 import { doPlan } from "../src/steps.js";
 import type { StageContext } from "../src/templates.js";
-import { DEFINITIONS } from "./helpers.js";
+import { SHIPPED_DEF } from "./helpers.js";
 import { CFG, PLAN_OK, stepFor, world } from "./step-harness.js";
 import type { Dict } from "./step-harness.js";
 
@@ -94,7 +94,7 @@ describe("PLAN after the operator asked for changes", () => {
 });
 
 // Every definition owns its plan prompt and skill: each must tell the planner what the operator's feedback is.
-describe.each(loadAll(DEFINITIONS).map((cfg) => [cfg.name, cfg] as const))(
+describe.each(loadAll(SHIPPED_DEF).map((cfg) => [cfg.name, cfg] as const))(
   "the plan prompt and skill of %s",
   (name, cfg) => {
     const planStage = {
@@ -126,7 +126,7 @@ describe.each(loadAll(DEFINITIONS).map((cfg) => [cfg.name, cfg] as const))(
     });
 
     test("the skill tells the planner to address the operator's feedback", () => {
-      const skill = readFileSync(join(DEFINITIONS, name, "skills/plan/SKILL.md"), "utf8");
+      const skill = readFileSync(join(cfg.definitionDir, "skills/plan/SKILL.md"), "utf8");
       expect(skill).toMatch(
         /operator's: when you already wrote a plan for this run, it is their feedback on that plan, and your new plan must address it/,
       );
