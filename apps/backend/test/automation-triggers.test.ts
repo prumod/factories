@@ -223,6 +223,23 @@ describe("issue_assigned", () => {
       ["assigned", 7, "2026-11-25T09:01:00Z"],
     ]);
   });
+
+  test("a label added after the assignment still starts the run", async () => {
+    const cfg = load(definitionDir());
+    const gh = new FakeGitHub(cfg.targetRepo);
+    gh.issue(8, {
+      labels: ["route:assigned"],
+      assignees: ["dev"],
+      events: [
+        { event: "assigned", assignee: { login: "dev" }, actor: person("alice"), created_at: "2026-11-25T09:01:00Z" },
+        labeled("route:assigned", person("alice"), "2026-11-25T09:02:00Z"),
+      ],
+    });
+    const polled = await automationIntake(cfg, gh, { now: () => NOW }).poll();
+    expect(polled.map(([name, t]) => [name, t.number, t.assigned_at])).toEqual([
+      ["assigned", 8, "2026-11-25T09:01:00Z"],
+    ]);
+  });
 });
 
 describe("automations that match one issue", () => {

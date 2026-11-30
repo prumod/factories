@@ -159,8 +159,8 @@ export interface TimelineEvent {
 }
 
 /**
- * The issue_assigned trigger: was the issue assigned to a login in `assignees` (by a
- * person, not a bot) at a moment when it already carried a label in `labels`?
+ * The issue_assigned trigger: was the issue assigned to a login in `assignees` (by a person, not a bot) and does it
+ * carry a label in `labels`? The order of the assignment and the label does not matter.
  *
  * events: the issue's timeline from GET /repos/{repo}/issues/{n}/events, oldest first.
  */
@@ -174,7 +174,8 @@ export function assignedWithLabel(
 
 /**
  * When the latest assignment that meets the issue_assigned trigger happened (its event's created_at), or null. `authors`
- * (when not empty) are the logins that may have made the assignment.
+ * (when not empty) are the logins that may have made the assignment. The issue must carry a label in `labels` at the end
+ * of the timeline, whichever came first: the assignment or the label.
  */
 export function lastAssignment(
   events: ReadonlyArray<TimelineEvent>,
@@ -192,22 +193,19 @@ export function lastAssignment(
     } else if (kind === "unlabeled" && name) {
       present.delete(name);
     } else if (kind === "assigned") {
-      // Policy: an assignment triggers a run only when the assignee is targeted, a human in `authors`
-      // performed the assignment, and the issue already carried a trigger label at that moment.
+      // An assignment triggers a run only when the assignee is targeted and a human in `authors` performed it.
       const assigneeLogin = ev.assignee?.login;
-      const hasTriggerLabel = [...present].some((label) => labels.has(label));
       if (
         assigneeLogin !== null &&
         assigneeLogin !== undefined &&
         assignees.has(assigneeLogin) &&
-        byPerson(ev, authors) &&
-        hasTriggerLabel
+        byPerson(ev, authors)
       ) {
         last = ev.created_at ?? "";
       }
     }
   }
-  return last;
+  return [...present].some((label) => labels.has(label)) ? last : null;
 }
 
 /** The event was made by a person (not a bot) and, when `authors` is not empty, by one of them. */
@@ -285,8 +283,8 @@ function carries(issue: any, labels: ReadonlySet<string>): boolean {
  * IntakeAdapter for GitHub Issues and pull requests on one repository. Each trigger is an automation's github trigger,
  * and its filters combine with AND:
  *
- * - issue_assigned: an issue assigned to one of `assignees` (by a person, one of `authors` when given) while it carried
- *   a label in `labels`, and still carrying one.
+ * - issue_assigned: an issue assigned to one of `assignees` (by a person, one of `authors` when given) that carries a
+ *   label in `labels`. The assignment and the label may come in either order.
  * - issue_labeled: an open issue that carries a label in `labels`, which a person (one of `authors` when given) added;
  *   it is assigned to one of `assignees` when given.
  * - issue_comment / pr_comment: an open issue / pull request with a comment of the last day from a person other than the
