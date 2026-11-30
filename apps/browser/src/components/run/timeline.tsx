@@ -408,28 +408,46 @@ function StepButtons({ phase, step, hasBranch }: { phase: TimelinePhase; step: S
   return (
     <div className="mt-1.5 flex flex-col gap-1.5 pl-5">
       <div className="flex gap-1.5">
-        <Button
-          data-variant="outline"
-          disabled={step.pending !== null}
-          aria-busy={busy("rewind")}
-          aria-label={`Rewind to ${look.label}`}
-          onClick={() => step.trigger("rewind", phase.state, effectiveRevert)}
-          className="h-7 gap-1 px-2 text-xs"
-        >
-          <Rewind aria-hidden className="size-3" />
-          Rewind
-        </Button>
-        <Button
-          data-variant="outline"
-          disabled={step.pending !== null}
-          aria-busy={busy("rerun")}
-          aria-label={`Rerun from ${look.label}`}
-          onClick={() => step.trigger("rerun", phase.state, effectiveRevert)}
-          className="h-7 gap-1 px-2 text-xs"
-        >
-          <RotateCcw aria-hidden className="size-3" />
-          Rerun
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={(props) => (
+              <Button
+                {...props}
+                data-variant="outline"
+                disabled={step.pending !== null}
+                aria-busy={busy("rewind")}
+                aria-label={`Rewind to ${look.label}`}
+                onClick={() => step.trigger("rewind", phase.state, effectiveRevert)}
+                className="h-7 px-2 text-xs"
+              >
+                <Rewind aria-hidden className="size-3" />
+              </Button>
+            )}
+          />
+          <TooltipContent side="top" sideOffset={6}>
+            Rewind
+          </TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger
+            render={(props) => (
+              <Button
+                {...props}
+                data-variant="outline"
+                disabled={step.pending !== null}
+                aria-busy={busy("rerun")}
+                aria-label={`Rerun from ${look.label}`}
+                onClick={() => step.trigger("rerun", phase.state, effectiveRevert)}
+                className="h-7 px-2 text-xs"
+              >
+                <RotateCcw aria-hidden className="size-3" />
+              </Button>
+            )}
+          />
+          <TooltipContent side="top" sideOffset={6}>
+            Rerun
+          </TooltipContent>
+        </Tooltip>
       </div>
       <label
         data-slot="label"

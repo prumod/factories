@@ -66,6 +66,37 @@ test("Rewind and Rerun appear only on reached step rows, not on the queue or the
   await expect(phaseRow(page, "Verify")).toHaveCount(0);
 });
 
+test("Rewind and Rerun show only their icon, keep their names, and show a tooltip on hover and focus", async ({
+  page,
+}) => {
+  const id = await seed.add(implementingRun(305, "Icon controls run"));
+
+  await openFromRunsList(page, "Icon controls run", id);
+  const rewind = phaseRow(page, "Plan").getByRole("button", { name: "Rewind to Plan", exact: true });
+  const rerun = phaseRow(page, "Plan").getByRole("button", { name: "Rerun from Plan", exact: true });
+  // Filtered by text, so a tooltip still animating out of the other control does not match.
+  const tooltipText = (text: string) => page.getByRole("tooltip").filter({ hasText: text });
+
+  // state verification: each control holds its icon and no text, and its tooltip describes it.
+  await expect(rewind).toBeEmpty();
+  await expect(rerun).toBeEmpty();
+  await expect(rewind).toHaveAccessibleDescription("Rewind");
+  await expect(rerun).toHaveAccessibleDescription("Rerun");
+
+  // communication verification: hovering or keyboard-focusing a control shows its action.
+  await rewind.hover();
+  await expect(tooltipText("Rewind")).toHaveText("Rewind");
+  await rerun.hover();
+  await expect(tooltipText("Rerun")).toHaveText("Rerun");
+  await rewind.focus();
+  await page.keyboard.press("Tab");
+  await expect(rerun).toBeFocused();
+  await expect(tooltipText("Rerun")).toHaveText("Rerun");
+  await page.keyboard.press("Shift+Tab");
+  await expect(rewind).toBeFocused();
+  await expect(tooltipText("Rewind")).toHaveText("Rewind");
+});
+
 test("Rewind to a reached step stops the run there, keeps its history and opens no issue comment", async ({ page }) => {
   const id = await seed.add(implementingRun(302, "Rewind the run"));
 
