@@ -706,6 +706,81 @@ describe("a target repository that GitHub renamed", () => {
     expect(runs.map((run) => run.state)).not.toContain("REJECTED");
     expect(squatter.calls).toEqual([]);
   });
+
+  for (const updated of [false, true]) {
+    dbTest(
+      `a run stored before ticket ids existed starts no second one after a rename (factory.yaml ${updated ? "has the new name" : "still has the old name"})`,
+      async () => {
+        const before = world();
+        before.gh.issue(7, {
+          labels: ["route:assigned"],
+          assignees: ["dev"],
+          events: [
+            labeled("route:assigned", person("alice"), "2026-11-25T09:00:00Z"),
+            {
+              event: "assigned",
+              assignee: { login: "dev" },
+              actor: person("alice"),
+              created_at: "2026-11-25T09:01:00Z",
+            },
+          ],
+        });
+        const { db } = await freshDb();
+        await cycle(engine(db, before), 2);
+        const first = await allRuns(db);
+        // The data of an older deployment: no ticket id on the run, nothing recorded of the target.
+        await db.pool.query("UPDATE runs SET ticket = ticket - 'repo_id'");
+        await db.pool.query("DELETE FROM factory_targets");
+
+        before.gh.rename("prumod/api-renamed");
+        let after = before;
+        if (updated) {
+          after = world(AUTOMATIONS, undefined, "api-renamed");
+          after.gh = before.gh;
+          after.intake = compose(after);
+        }
+        await cycle(engine(db, after), 3);
+
+        expect(first).toHaveLength(1);
+        expect((await allRuns(db)).map((run) => run.id)).toEqual(first.map((run) => run.id));
+      },
+    );
+  }
+
+  dbTest("steps never use the old name before the target has been found by its id in this process", async () => {
+    const w = world();
+    w.gh.issue(7, {
+      labels: ["route:assigned"],
+      assignees: ["dev"],
+      events: [
+        labeled("route:assigned", person("alice"), "2026-11-25T09:00:00Z"),
+        { event: "assigned", assignee: { login: "dev" }, actor: person("alice"), created_at: "2026-11-25T09:01:00Z" },
+      ],
+    });
+    const { db } = await freshDb();
+    await cycle(engine(db, w), 1); // the run exists and its first step has not started
+
+    w.gh.rename("prumod/api-renamed");
+    const squatter = w.gh.takeFormerName();
+    squatter.issue(7, { state: "closed" });
+    // The process restarts, and GitHub cannot answer the lookup by id once.
+    const lookup = w.gh.json.bind(w.gh);
+    let down = true;
+    w.gh.json = async (method, path, opts) => {
+      if (down && path.startsWith("/repositories/")) throw new Error("GitHub is unavailable");
+      return lookup(method, path, opts);
+    };
+    const restarted = engine(db, w);
+    await expect(restarted.tick()).rejects.toThrow("GitHub is unavailable");
+    await restarted.tick(); // the poll interval has not passed: this tick advances runs
+    await Promise.all(restarted.inflight);
+    expect(squatter.calls).toEqual([]);
+
+    down = false;
+    await cycle(restarted, 2);
+    expect((await allRuns(db)).map((run) => run.state)).not.toContain("REJECTED");
+    expect(squatter.calls).toEqual([]);
+  });
 });
 
 describe("a schedule automation", () => {
