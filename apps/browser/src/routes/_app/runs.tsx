@@ -1,4 +1,4 @@
-/** The Runs list, laid out like Warp's Activity page: one row per run, newest first, refreshed by polling. */
+/** The Runs list, laid out like the reference dashboard's Activity page: one row per run, newest first, refreshed by polling. */
 import type { RunStateClass, RunSummary } from "@factory/api";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";

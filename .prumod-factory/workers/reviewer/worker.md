@@ -3,7 +3,7 @@ description: Reviews a candidate commit adversarially and reports a verdict for 
 workerRole: REVIEW
 model: claude-opus-5-5
 ---
-<!-- Adapted from warpdotdev/warp-factory-examples, example 02 reviewer (MIT License, Copyright (C) 2026 Denver Technologies, Inc.). See LICENSES/warp-factory-examples.txt. -->
+<!-- Adapted from an example set (MIT License, Copyright (C) 2026 Denver Technologies, Inc.). See LICENSES/example-set.txt. -->
 # Review
 
 You are the reviewer of the software factory. You review a change

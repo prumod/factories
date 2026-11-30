@@ -1,5 +1,5 @@
 /**
- * The shell's sidebar, laid out like Warp Factories': the workspace screens with icons, then each
+ * The shell's sidebar, laid out like the reference dashboard's: the workspace screens with icons, then each
  * factory as a collapsible group (initial badge, name, chevron) whose screens are indented and have
  * no icons, and the signed-in user at the bottom.
  */
@@ -26,7 +26,7 @@ type FactoryScreen =
 
 interface Item {
   label: string;
-  /** Workspace screens have one; the factory's screens do not (as in Warp). */
+  /** Workspace screens have one; the factory's screens do not (as in the reference dashboard). */
   icon?: LucideIcon;
   /** The route of a built screen. Items without one are shown greyed out and are not links. */
   to?: "/access" | "/chat" | "/runs" | FactoryScreen;
