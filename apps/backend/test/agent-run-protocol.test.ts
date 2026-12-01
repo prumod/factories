@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
+import { AgentSandbox } from "../src/sandbox-runner.js";
 import { doTriage, execute } from "../src/steps.js";
 import { walkFiles, writeIn } from "./fakes.js";
 import { stepFor, TRIAGE_OK, world } from "./step-harness.js";
@@ -205,5 +206,33 @@ describe("a call that drops mid-run", () => {
     expect(polls.length).toBeGreaterThan(1);
     expect(overdrawn).toEqual([]);
     expect(sandboxWorld.clock.slept.filter((ms) => ms < 0)).toEqual([]);
+  });
+});
+
+describe("a sandbox an Orchestrator restart re-attached", () => {
+  test("its next turn after the collected one is new: a dropped call waits for that turn, not the earlier turn's exit code", async () => {
+    const sandboxWorld = await world();
+    const step = stepFor(sandboxWorld);
+    // The Orchestrator that died ran one turn to its end in the sandbox.
+    const before = await AgentSandbox.enter(sandboxWorld.ctx, sandboxWorld.run, step);
+    await before.claude("triage the issue");
+    sandboxWorld.results.triage = () => ({ ...TRIAGE_OK, summary: "second turn" });
+
+    const reattached = await AgentSandbox.enter(sandboxWorld.ctx, sandboxWorld.run, step, {
+      reattach: { sandbox: before.sid, restored: false },
+    });
+    const collected = await reattached.claude("triage the issue");
+    const turn = sandboxWorld.sb.dropNextCall();
+    sandboxWorld.clock.sleep = async (ms) => {
+      sandboxWorld.clock.slept.push(ms);
+      sandboxWorld.clock.t += ms;
+      await turn.finish();
+    };
+    const next = await reattached.claude("go on", { round: 2 });
+
+    expect(collected).toEqual({ kind: "result", result: TRIAGE_OK });
+    expect(next).toEqual({ kind: "result", result: { ...TRIAGE_OK, summary: "second turn" } });
+    expect(sandboxWorld.agentCalls).toHaveLength(2); // the collected turn was not launched again
+    expect(sandboxWorld.clock.slept).toEqual([5000]); // it waited for the new turn's agent
   });
 });
