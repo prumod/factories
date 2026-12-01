@@ -1,0 +1,137 @@
+/**
+ * A run whose agent's call to the sandbox drops mid-run (an OpenSandbox server restart or a network blip), spec #282,
+ * ticket #284. The factory's own parts are real: the engine, the step handlers, Postgres and a git remote on disk.
+ * GitHub, OpenSandbox and Claude Code are fakes; the fake sandbox keeps the agent running after the call drops.
+ * Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
+ */
+import { describe, expect } from "vitest";
+
+import { GitHubIntake } from "../src/adapters/github.js";
+import { NullNotifier } from "../src/adapters/notify.js";
+import { load } from "../src/config.js";
+import type { Clock, EngineCtx, StepCtx } from "../src/ctx.js";
+import { Engine } from "../src/engine.js";
+import { createPushBroker } from "../src/push-broker.js";
+import type { PgDb } from "../src/db.js";
+import { Redactor } from "../src/redact.js";
+import { execute } from "../src/steps.js";
+import { cannedAgent, FakeGitHub, makeRemote, tmp } from "./fakes.js";
+import { LocalSandboxes } from "./fakes/local-sandboxes.js";
+import { ENGINE_DEF } from "./engine-definition.js";
+import { REDACTION } from "./helpers.js";
+import { GH_TOKEN, usePostgres } from "./step-harness.js";
+
+const { dbTest, freshDb } = usePostgres("dropped-call-run.test.ts");
+
+const ISSUE = 7;
+const TRIAGE = {
+  skill: "triage",
+  decision: "accept",
+  summary: "clear",
+  deliverable: "A subtract function",
+  verification: "unit test",
+  route: "plan",
+};
+
+/** A clock whose sleeps only advance time and run `onSleep`: the agent ends while the Orchestrator waits. */
+class WaitingClock implements Clock {
+  t = 1_000_000;
+  slept: Array<number> = [];
+  onSleep: () => Promise<void> = async () => undefined;
+  now(): number {
+    return this.t;
+  }
+  async sleep(ms: number): Promise<void> {
+    this.slept.push(ms);
+    this.t += ms;
+    await this.onSleep();
+  }
+}
+
+/** An engine over a real database whose triage agent exits with `exitCode` after its call dropped. */
+function drivenEngine(
+  db: PgDb,
+  exitCode: number,
+): { eng: Engine<StepCtx>; sb: LocalSandboxes; clock: WaitingClock; ref: string } {
+  const cfg = load(ENGINE_DEF);
+  const { remote } = makeRemote();
+  const trig = cfg.issueTriggers()[0]!;
+  const gh = new FakeGitHub(cfg.targetRepo);
+  const login = trig.filter.assignees[0]!;
+  const label = trig.filter.labels[0]!;
+  gh.issue(ISSUE, {
+    title: "Add subtraction",
+    labels: [label, "other"],
+    assignees: [login],
+    events: [
+      { event: "labeled", label: { name: label } },
+      { event: "assigned", assignee: { login }, actor: { type: "User", login: "alice" } },
+    ],
+  });
+  const canned = cannedAgent({ triage: () => TRIAGE });
+  const sb = new LocalSandboxes((call) => (exitCode === 0 ? canned(call) : exitCode));
+  const clock = new WaitingClock();
+  const dataDir = tmp("factory-data-");
+  const githubToken = async () => GH_TOKEN;
+  const ctx: EngineCtx<StepCtx> = {
+    cfg,
+    db,
+    intake: new GitHubIntake(gh, cfg.targetRepo, [[trig.name, trig.filter.assignees, trig.filter.labels]]),
+    notifier: new NullNotifier(),
+    redactor: new Redactor(REDACTION),
+    sandboxes: sb,
+    pushBroker: createPushBroker({ db, cfg, githubToken, dataDir, gitRemote: () => remote }),
+    gh,
+    githubToken,
+    dataDir,
+    gitRemote: () => remote,
+    clock,
+    execute,
+  };
+  return { eng: new Engine<StepCtx>(ctx), sb, clock, ref: `${gh.repo}#${ISSUE}` };
+}
+
+/** One scheduler tick with intake due, then the steps it started, run to their end. */
+async function cycle(eng: Engine<StepCtx>): Promise<void> {
+  eng.lastIntake = 0;
+  await eng.tick();
+  await Promise.all(eng.inflight);
+}
+
+describe("a call to the sandbox that drops mid-run", () => {
+  dbTest("the step finishes as the same step and try, and the run moves on with no retry", async () => {
+    const { db } = await freshDb();
+    const { eng, sb, clock, ref } = drivenEngine(db, 0);
+    const turn = sb.dropNextCall();
+    clock.onSleep = () => turn.finish();
+
+    for (let tick = 0; tick < 3; tick++) await cycle(eng);
+
+    const run = (await db.runForIssue(ref))!;
+    const triageSteps = (await db.stepsForRun(run.id)).filter((step) => step.state === "triage");
+    const states = (await db.states(run.id)).map((entry) => entry.state);
+    expect(triageSteps.map((step) => `${step.id}:try ${step.try}:${step.status}`)).toEqual([
+      `${run.id}-s2-t1:try 1:succeeded`,
+    ]);
+    expect(states).toContain("plan"); // the run moved on from the step's result
+    expect(sb.created).toHaveLength(1);
+    expect(clock.slept).toEqual([5000]);
+  });
+
+  dbTest("a non-zero agent exit still fails the step, which the run retries as a counted failure", async () => {
+    const { db } = await freshDb();
+    const { eng, sb, clock, ref } = drivenEngine(db, 1);
+    const turn = sb.dropNextCall();
+    clock.onSleep = () => turn.finish();
+
+    for (let tick = 0; tick < 3; tick++) await cycle(eng);
+
+    const run = (await db.runForIssue(ref))!;
+    const steps = (await db.stepsForRun(run.id)).filter((step) => step.state === "triage");
+    expect(steps.map((step) => `${step.state}:try ${step.try}:${step.status}`)).toEqual([
+      "triage:try 1:failed",
+      "triage:try 2:failed",
+    ]);
+    expect(steps[0]!.error).toContain("triage: no result file (claude exit 1;");
+  });
+});
