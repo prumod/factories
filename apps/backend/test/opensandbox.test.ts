@@ -3,7 +3,15 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { load } from "../src/config.js";
 import type { CreateSandbox } from "../src/ctx.js";
-import { OpenSandbox, SANDBOX_HOME, SANDBOX_PATH, sandboxSpec, TOOLS_DIR } from "../src/opensandbox.js";
+import {
+  OpenSandbox,
+  SANDBOX_HOME,
+  SANDBOX_PATH,
+  SandboxError,
+  SandboxTransportError,
+  sandboxSpec,
+  TOOLS_DIR,
+} from "../src/opensandbox.js";
 import { HttpFake, json } from "./httpfake.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
@@ -385,6 +393,49 @@ describe("execd", () => {
     await expect(client.run("sb-1", "x", { uid: 1, gid: 1 })).rejects.toThrow(
       "execd endpoint for sb-1: HTTP 404: no sandbox",
     );
+  });
+
+  test("a call that drops is a transport error: the stream ends without completion, or the connection resets", async () => {
+    const command = new RegExp(`^${PROXY}/command$`);
+    const outcomes: Array<unknown> = [];
+    const call = async (): Promise<void> => {
+      outcomes.push(await client.run("sb-1", "x", { uid: 1, gid: 1 }).catch((error: unknown) => error));
+    };
+    fake.on("POST", command, (_r, res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end(sse([{ type: "stdout", text: "x" }]));
+    });
+    await call();
+    fake.on("POST", command, (_r, res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(sse([{ type: "stdout", text: "x" }]));
+      setTimeout(() => res.destroy(), 5);
+    });
+    await call();
+    fake.on("POST", command, (_r, res) => void res.socket?.destroy());
+    await call();
+
+    expect(outcomes.map((outcome) => outcome instanceof SandboxTransportError)).toEqual([true, true, true]);
+  });
+
+  test("a command that was never sent is not a dropped call: an unreachable server fails the endpoint lookup", async () => {
+    const outcome = await new OpenSandbox("http://127.0.0.1:1", KEY)
+      .run("sb-1", "x", { uid: 1, gid: 1 })
+      .catch((error: unknown) => error);
+    expect(outcome).toBeInstanceOf(Error);
+    expect(outcome).not.toBeInstanceOf(SandboxTransportError);
+  });
+
+  test("an HTTP error or a non-zero exit code is not a transport error", async () => {
+    fake.on("POST", new RegExp(`^${PROXY}/command$`), (_r, res) => void res.writeHead(500).end("boom"));
+    const outcome = await client.run("sb-1", "x", { uid: 1, gid: 1 }).catch((error: unknown) => error);
+    expect(outcome).toBeInstanceOf(SandboxError);
+    expect(outcome).not.toBeInstanceOf(SandboxTransportError);
+    fake.on("POST", new RegExp(`^${PROXY}/command$`), (_r, res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end(sse([{ type: "error", error: { exit_code: 3 } }]));
+    });
+    expect((await client.run("sb-1", "x", { uid: 1, gid: 1 })).exitCode).toBe(3);
   });
 
   test("upload sends metadata and file as multipart; download returns bytes or null", async () => {

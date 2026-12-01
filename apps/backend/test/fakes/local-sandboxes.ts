@@ -5,10 +5,11 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import type { Writable } from "node:stream";
+import { Writable } from "node:stream";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { SandboxTransportError } from "../../src/opensandbox.js";
 import type {
   CommandResult,
   CreateSandbox,
@@ -185,7 +186,7 @@ export class LocalSandboxes implements SandboxClient {
   /**
    * One Claude turn: the command's own shell runs for real (it writes the pid and exit-code files), with the `claude`
    * program replaced by the agent callback. The shell is a process of the sandbox, not of the call: it goes on when the
-   * call is dropped (`dropCalls`) and ends only with the sandbox.
+   * call is dropped (`dropNextCall`) and ends only with the sandbox.
    */
   private runClaudeTurn(
     id: string,
@@ -201,26 +202,19 @@ export class LocalSandboxes implements SandboxClient {
       env: { PATH: process.env.PATH, HOME: join(root, "home/agent"), ...envs },
       stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"],
     });
-    const toAgent = shell.stdio[4] as Writable;
+    const toAgent = shell.stdio[4];
+    if (!(toAgent instanceof Writable)) throw new Error("the fake's agent pipe is not writable");
     toAgent.on("error", () => undefined); // the sandbox was deleted while the agent ran
     const out: Array<Buffer> = [];
     const err: Array<Buffer> = [];
-    shell.stdout!.on("data", (chunk: Buffer) => out.push(chunk));
-    shell.stderr!.on("data", (chunk: Buffer) => err.push(chunk));
-    this.shells.push({ id, shell });
-    return new Promise<CommandResult>((resolve, reject) => {
-      shell.stdio[3]!.once("data", () => {
-        void (async () => {
-          try {
-            const code = this.agent({ skill: skillOf(command), root, command, envs, sandbox: id }) ?? 0;
-            if (shell.exitCode === null && !shell.killed) toAgent.write(`${code}\n`);
-          } catch (error) {
-            shell.kill();
-            reject(error);
-          }
-        })();
-      });
-      shell.on("close", (status) => {
+    shell.stdout!.on("data", (chunk: Buffer) => void out.push(chunk));
+    shell.stderr!.on("data", (chunk: Buffer) => void err.push(chunk));
+    const ended = new Promise<void>((resolve) => {
+      shell.once("close", () => resolve());
+    });
+    this.shells.push({ id, shell, ended });
+    const closed = new Promise<CommandResult>((resolve) => {
+      shell.once("close", (status) => {
         resolve({
           exitCode: status ?? 1,
           stdout: Buffer.concat(out).toString(),
@@ -228,10 +222,56 @@ export class LocalSandboxes implements SandboxClient {
         });
       });
     });
+    let dropCall!: (error: Error) => void;
+    const dropped = new Promise<CommandResult>((_resolve, reject) => {
+      dropCall = reject;
+    });
+    let failCall!: (error: unknown) => void;
+    const crashed = new Promise<CommandResult>((_resolve, reject) => {
+      failCall = reject;
+    });
+    shell.stdio[3]!.once("data", () => {
+      void (async () => {
+        try {
+          const drop = this.drop;
+          this.drop = null;
+          if (drop) {
+            dropCall(new SandboxTransportError("connection reset"));
+            await drop.released;
+          }
+          const code = this.agent({ skill: skillOf(command), root, command, envs, sandbox: id }) ?? 0;
+          if (shell.exitCode === null && !shell.killed) toAgent.write(`${code}\n`);
+        } catch (error) {
+          shell.kill();
+          failCall(error);
+        }
+      })();
+    });
+    return Promise.race([closed, dropped, crashed]);
   }
 
   /** Every Claude turn's shell, running or ended. */
-  private shells: Array<{ id: string; shell: ChildProcess }> = [];
+  private shells: Array<{ id: string; shell: ChildProcess; ended: Promise<void> }> = [];
+  private drop: { released: Promise<void> } | null = null;
+
+  /**
+   * Drop the call of the next Claude turn while its agent is mid-run, as an OpenSandbox server restart or a network blip
+   * does: the call fails with a transport error, and the agent goes on in the sandbox until `finish()`, which waits for it.
+   */
+  dropNextCall(): { finish(): Promise<void> } {
+    let release!: () => void;
+    this.drop = {
+      released: new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    };
+    return {
+      finish: async () => {
+        release();
+        await Promise.all(this.shells.map((entry) => entry.ended));
+      },
+    };
+  }
 
   cleanup(): void {
     for (const entry of this.shells) entry.shell.kill();

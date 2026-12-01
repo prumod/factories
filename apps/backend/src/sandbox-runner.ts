@@ -28,7 +28,7 @@ import type {
 } from "./ctx.js";
 import type { Run, Step } from "./db.js";
 import type { Workspace } from "./gitops.js";
-import { SANDBOX_HOME } from "./opensandbox.js";
+import { SANDBOX_HOME, SandboxTransportError } from "./opensandbox.js";
 import { codepointCompare, isDir } from "./paths.js";
 import { TarWriter } from "./tar.js";
 import { finalResult, readTranscript } from "./transcript.js";
@@ -105,6 +105,10 @@ export function fenceOf(step: Step): (run: Run) => void {
 export async function ensureCurrent(ctx: StepCtx, step: Step): Promise<void> {
   fenceOf(step)((await ctx.db.getRun(step.run_id))!);
 }
+
+/** How often a step whose call dropped looks for its agent's exit-code file, and the longest wait between looks after transport errors. */
+const EXIT_POLL_MS = 5000;
+const EXIT_POLL_MAX_MS = 60_000;
 
 export const DONE_CHECK_OUTPUT = "/workspace/.factory/evidence/done-check-output.txt";
 
@@ -493,6 +497,28 @@ export class AgentSandbox {
     return this.ctx.cfg.timeoutS(this.step.state) - (clock(this.ctx).now() - this.startedMs) / 1000;
   }
 
+  /**
+   * Wait for a turn whose call dropped: read its exit-code file every 5 s (with backoff after a transport error), until it
+   * appears or the step's time is spent. The result is the agent's own exit code.
+   */
+  private async awaitExit(exitFile: string, kind: string): Promise<CommandResult> {
+    let wait = EXIT_POLL_MS;
+    for (;;) {
+      try {
+        const read = await this.sh(`cat ${claude.shellQuote(exitFile)}`, null, 30);
+        const code = /^\d+$/.test(read.stdout.trim()) ? Number(read.stdout) : null;
+        if (read.exitCode === 0 && code !== null) return { exitCode: code, stdout: "", stderr: "" };
+        wait = EXIT_POLL_MS;
+      } catch (error) {
+        if (!(error instanceof SandboxTransportError)) throw error;
+        wait = Math.min(wait * 2, EXIT_POLL_MAX_MS);
+      }
+      if (this.remainingS() <= 0)
+        throw new StepFailure(`${kind}: timed out waiting for the agent after its call dropped`);
+      await clock(this.ctx).sleep(Math.min(wait, this.remainingS() * 1000));
+    }
+  }
+
   /** Run a verification command in /workspace/repo; its combined output goes to DONE_CHECK_OUTPUT. */
   async doneCheck(command: string): Promise<{ exitCode: number; output: string }> {
     const r = await this.sh(`cd /workspace/repo && (${command}) > ${DONE_CHECK_OUTPUT} 2>&1`, null, 900);
@@ -561,11 +587,17 @@ export class AgentSandbox {
       const token = this.credentials.claudeOauthToken() ?? "";
       if (!gateway && !token) throw new StepFailure("CLAUDE_CODE_OAUTH_TOKEN is not set");
       const turn = claude.turnFiles(this.step.id, ++this.turns);
-      r = await this.sh(
-        claude.command(fullPrompt, model, turn, undefined, this.assignment.effort, resume),
-        claude.env(token, gateway),
-        timeout,
-      );
+      try {
+        r = await this.sh(
+          claude.command(fullPrompt, model, turn, undefined, this.assignment.effort, resume),
+          claude.env(token, gateway),
+          timeout,
+        );
+      } catch (error) {
+        // The call dropped, not the agent: it goes on in the sandbox and leaves its exit code in the turn's exit file.
+        if (!(error instanceof SandboxTransportError)) throw error;
+        r = await this.awaitExit(turn.exit, kind);
+      }
       transcriptFile = claude.TRANSCRIPT_FILE;
       stderrFile = claude.STDERR_FILE;
     }

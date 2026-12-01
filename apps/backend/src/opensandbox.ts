@@ -22,6 +22,25 @@ export class SandboxError extends Error {
   override name = "SandboxError";
 }
 
+/**
+ * A command call that dropped, not one that ended: the connection reset, the server was unreachable, or the stream
+ * ended without a completion event. The command may still be running in the sandbox. A non-zero exit code is not one.
+ */
+export class SandboxTransportError extends SandboxError {
+  override name = "SandboxTransportError";
+}
+
+/** A fetch or stream failure of the connection itself (not our own timeout, not an HTTP status): connection reset, server unreachable. */
+function isDroppedCall(error: unknown): boolean {
+  if (error instanceof SandboxError || !(error instanceof Error)) return false;
+  return error.name !== "TimeoutError" && error.name !== "AbortError";
+}
+
+function errorText(error: unknown): string {
+  const cause = error instanceof Error && error.cause instanceof Error ? ` (${error.cause.message})` : "";
+  return (error instanceof Error ? error.message : String(error)) + cause;
+}
+
 /** Python's s[:n] by code points. */
 function head(s: string, n: number): string {
   return Array.from(s).slice(0, n).join("");
@@ -300,7 +319,19 @@ export class OpenSandbox implements SandboxClient {
     return { base: this.baseUrl + path, headers: ep.headers || {} };
   }
 
+  /** Run a command in the sandbox and wait for it. A call that drops (not one that times out) throws a SandboxTransportError. */
   async run(sid: string, command: string, opts: RunOptions): Promise<CommandResult> {
+    // A failed endpoint lookup means the command was never sent: it is not a dropped call.
+    const ex = await this.#execd(sid);
+    try {
+      return await this.#runCommand(ex, command, opts);
+    } catch (error) {
+      if (isDroppedCall(error)) throw new SandboxTransportError(`command call dropped: ${errorText(error)}`);
+      throw error;
+    }
+  }
+
+  async #runCommand(ex: Execd, command: string, opts: RunOptions): Promise<CommandResult> {
     const timeoutS = opts.timeoutS ?? 600;
     const body = {
       command,
@@ -311,7 +342,6 @@ export class OpenSandbox implements SandboxClient {
       gid: opts.gid,
       envs: opts.envs || {},
     };
-    const ex = await this.#execd(sid);
     const r = await this.#fetch(ex.base + "/command", {
       method: "POST",
       headers: { ...ex.headers, "Content-Type": "application/json" },
@@ -359,7 +389,7 @@ export class OpenSandbox implements SandboxClient {
     }
     buf += decoder.decode();
     if (buf) onLine(buf);
-    if (code === null) throw new SandboxError("command stream ended without completion event");
+    if (code === null) throw new SandboxTransportError("command stream ended without completion event");
     return { exitCode: Math.trunc(Number(code)), stdout: out.join(""), stderr: err.join("") };
   }
 
