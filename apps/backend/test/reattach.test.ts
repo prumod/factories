@@ -6,14 +6,13 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect } from "vitest";
+import { describe, expect, vi } from "vitest";
 
 import { GitHubIntake } from "../src/adapters/github.js";
 import { NullNotifier } from "../src/adapters/notify.js";
 import { load } from "../src/config.js";
 import type { Config } from "../src/config.js";
 import type {
-  Clock,
   CommandResult,
   CreateSandbox,
   EngineCtx,
@@ -34,6 +33,7 @@ import { execute } from "../src/steps.js";
 import { cannedAgent, FakeGitHub, makeRemote, tmp } from "./fakes.js";
 import { LocalSandboxes } from "./fakes/local-sandboxes.js";
 import type { AgentCall } from "./fakes/local-sandboxes.js";
+import { WaitingClock } from "./fakes/waiting-clock.js";
 import { ENGINE_DEF, stageOf, variant } from "./engine-definition.js";
 import { REDACTION } from "./helpers.js";
 import { GH_TOKEN, usePostgres } from "./step-harness.js";
@@ -58,21 +58,6 @@ const PLAN = {
   risk: "low",
   route: "implement",
 };
-
-/** A clock whose sleeps only advance time and then run `onSleep`: the agent can end while an Orchestrator waits. */
-class WaitingClock implements Clock {
-  millis = 1_000_000;
-  slept: Array<number> = [];
-  onSleep: () => Promise<void> = async () => undefined;
-  now(): number {
-    return this.millis;
-  }
-  async sleep(ms: number): Promise<void> {
-    this.slept.push(ms);
-    this.millis += ms;
-    await this.onSleep();
-  }
-}
 
 /**
  * One Orchestrator's view of the sandbox server. `die()` is a SIGKILL: from then on none of its calls returns, and the
@@ -494,8 +479,8 @@ describe("an Orchestrator restart while a step's agent works", () => {
    */
   async function aged(db: PgDb, run: Run, ageS: number, downS: number): Promise<void> {
     const at = Date.now();
-    await db.q("UPDATE runs SET state_entered_at = $2 WHERE id = $1", run.id, new Date(at - ageS * 1000));
-    await db.q("UPDATE heartbeat SET at = $1", new Date(at - downS * 1000));
+    await db.q("UPDATE runs SET state_entered_at = $2 WHERE id = $1", run.id, new Date(at - Math.round(ageS * 1000)));
+    await db.q("UPDATE heartbeat SET at = $1", new Date(at - Math.round(downS * 1000)));
   }
 
   dbTest("downtime over 120 s is not step time: the agent may use what is left of the step's timeout", async () => {
@@ -524,6 +509,38 @@ describe("an Orchestrator restart while a step's agent works", () => {
       world.sb.cleanup();
     }
   });
+
+  dbTest(
+    "a time left that floating point cannot hold exactly: the wait for an agent that never ends still stops when it is spent",
+    async () => {
+      // Real time stands still, so the outage leaves the step exactly 599.996 s: 300.0039999999999 s of its 900 s ran.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const world = outside();
+      try {
+        const { url } = await freshDb();
+        const first = orchestrator(url, world);
+        const { run } = await triageRunning(first, world); // the agent never finishes
+        first.sandboxes.die();
+        const limitS = world.config.timeoutS("triage");
+        await aged(first.db, run, limitS + 600.004, 1200);
+
+        const second = orchestrator(url, world);
+        await second.eng.recover();
+        await Promise.all(second.eng.inflight);
+
+        const step = (await second.db.getStep(`${run.id}-s2-t1`))!;
+        const waitedS = world.clock.slept.reduce((sum, ms) => sum + ms, 0) / 1000;
+        expect(step).toMatchObject({
+          status: "failed",
+          error: "triage: timed out waiting for the agent after an Orchestrator restart",
+        });
+        expect(waitedS).toBeCloseTo(599.996, 3); // all of the time left, to the millisecond
+      } finally {
+        vi.useRealTimers();
+        world.sb.cleanup();
+      }
+    },
+  );
 
   dbTest("a short restart counts as step time: a step past its timeout fails as any overlong step does", async () => {
     const world = outside();
