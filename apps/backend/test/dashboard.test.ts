@@ -27,6 +27,8 @@ import { ENGINE_DEF } from "./engine-definition.js";
 const APP = { clientId: "Iv23client", clientSecret: "client-secret-value" };
 const SESSION_SECRET = "session-secret-0123456789abcdef0123456789";
 const TRANSCRIPT_LIMIT = 4096;
+/** A step row that no Orchestrator restart re-attached (the column Postgres fills). */
+const NO_REATTACHES: Array<Date> = [];
 
 let github: HttpFake;
 let server: Server;
@@ -459,7 +461,7 @@ describe("a try's transcript", () => {
   /** A run with one step that recorded `transcripts`; returns the signed-in session cookie. */
   async function runWithStep(transcripts: Array<string>): Promise<string> {
     stored.run = { id: "run-1" } as Run;
-    stored.steps = [{ id: "step-1", run_id: "run-1", transcripts } as Step];
+    stored.steps = [{ id: "step-1", run_id: "run-1", transcripts, reattaches: NO_REATTACHES } as Step];
     const { callback } = await signIn("ada");
     return cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
   }
@@ -572,6 +574,7 @@ describe("the run detail", () => {
         outcome: null,
         error: null,
         transcripts: [path],
+        reattaches: NO_REATTACHES,
       } as Step,
     ];
     const { callback } = await signIn("ada");

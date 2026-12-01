@@ -384,7 +384,9 @@ export class OpenSandbox implements SandboxClient {
       method: "POST",
       headers: { ...ex.headers, "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout((opts.abortS ?? timeoutS + 120) * 1000),
+      // Whole milliseconds: AbortSignal.timeout throws on a fraction, before the request is sent. A bound from the step's
+      // time left (867.959 s) is seldom whole once multiplied in floating point.
+      signal: AbortSignal.timeout(Math.trunc((opts.abortS ?? timeoutS + 120) * 1000)),
     });
     if (r.status !== 200)
       throw new SandboxError(`run command: HTTP ${r.status}: ${head(await r.text().catch(() => ""), 300)}`);

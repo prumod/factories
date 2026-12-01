@@ -35,6 +35,18 @@ _Avoid_: Provider (alone), runner, backend
 The record an Agent provider keeps of one step run, stored as one file of lines. A resumed step appends each session's output to the same file.
 _Avoid_: Log, session file
 
+**Orchestrator**:
+The factory's one backend process, run as the `factory` service. It runs one engine per factory definition, starts each **Step** in its **Runner**'s sandbox, watches the agent there, and serves the dashboard.
+_Avoid_: Foreman (the triage Worker role and the dashboard chat agent), coordinator, engine (one per definition), factory (for the process)
+
+**Orchestrator restart**:
+The **Orchestrator** stopping and starting again while runs are in flight, from a deploy, a crash or a container restart, with no Owner or Member acting on a run.
+_Avoid_: Restart (alone; that is the run action), redeploy, recovery
+
+**Re-attach**:
+The **Orchestrator** taking back a running **Step** whose agent kept working in its sandbox after the Orchestrator lost contact with it, through an **Orchestrator restart** or an OpenSandbox restart. The step continues as the same try.
+_Avoid_: Resume (a step coming back after a wait), continue (the run action), adopt, reconnect
+
 **Rule**:
 A pattern to follow or a constraint to respect in Worker work. A rule says nothing about how long it applies.
 _Avoid_: Imposition, enforcement

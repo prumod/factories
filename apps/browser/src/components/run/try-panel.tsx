@@ -9,7 +9,7 @@ import { phaseLook, TRY_RESULTS } from "@/components/run/phases";
 import { RawLines } from "@/components/run/raw-lines";
 import { useTranscript } from "@/components/run/use-transcript";
 import { TooLarge } from "@/lib/api";
-import { duration } from "@/lib/format";
+import { duration, startTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export interface SelectedTry {
@@ -79,6 +79,17 @@ function Summary({ selected, now }: { selected: SelectedTry; now: number }) {
       <Field term="Model">
         <span className="font-mono text-xs">{t.model ?? "unknown"}</span>
       </Field>
+      {t.reattaches.length > 0 && (
+        <Field term="History" wide>
+          <ul aria-label="History" className="space-y-1">
+            {t.reattaches.map((at, index) => (
+              <li key={`${at}-${index}`}>
+                Orchestrator restart at <time dateTime={at}>{startTime(at)}</time>; re-attached
+              </li>
+            ))}
+          </ul>
+        </Field>
+      )}
       {t.outcome !== null && typeof t.outcome === "object" && (
         <Field term={outcomeKind(t.outcome as Record<string, unknown>)} wide>
           <Outcome outcome={t.outcome as Record<string, unknown>} />

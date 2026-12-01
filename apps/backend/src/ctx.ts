@@ -50,6 +50,10 @@ export interface Ctx {
   dataDir?: string;
   /** The git URL of a repository, OWNER/NAME (default https://github.com/OWNER/NAME.git). */
   gitRemote?: (repo: string) => string;
+  /** Wall clock and sleep: the PR comment ordering, the CI wait, an agent's wait and the startup listing (default: real time). */
+  clock?: Clock;
+  /** Whether an Orchestrator restart re-attaches running steps to their sandboxes (FACTORY_REATTACH; default on). */
+  reattach?: boolean;
 }
 
 /**
@@ -147,8 +151,6 @@ export interface StepCtx extends Ctx {
   dataDir?: string;
   /** The git URL of a repository, OWNER/NAME (default https://github.com/OWNER/NAME.git). */
   gitRemote?: (repo: string) => string;
-  /** Wall clock and sleep, for the PR comment ordering and the CI wait (default: real time). */
-  clock?: Clock;
   /** Provider credentials (default: the host's, sandbox-runner.ts HOST_CREDENTIALS). Tests pass their own. */
   credentials?: ProviderCredentials;
 }
