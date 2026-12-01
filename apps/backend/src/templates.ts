@@ -109,6 +109,11 @@ export interface EventData {
    * (`request`) and the person's reply (`reply`), both redacted.
    */
   "wait-reply-prompt": { stage: StageContext; request: string; reply: string };
+  /**
+   * The prompt of a `claude -p --continue` turn that relaunches an agent that died inside its sandbox while an Orchestrator
+   * restart left it unwatched (ADR 0005): it tells the agent its session was interrupted, to continue and to check its last tool call.
+   */
+  "restart-prompt": { stage: StageContext };
   /** The prompt of the core's Grading phase for its GRADER Worker. The rules it grades are in its input files, not here. */
   "grading-prompt": { worker: Worker };
   /**
@@ -149,6 +154,7 @@ export const EVENTS: ReadonlyArray<EventName> = [
   "stage-prompt",
   "goal-round-prompt",
   "wait-reply-prompt",
+  "restart-prompt",
   "grading-prompt",
   "chat-prompt",
   "run-thread-prompt",

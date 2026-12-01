@@ -133,6 +133,16 @@ describe("the goal loop's prompts", () => {
   });
 });
 
+describe("the restart prompt", () => {
+  it("tells the Worker its session was interrupted, to continue and to verify its last tool call", () => {
+    expect(message("restart-prompt", {}, { stage: stageOf("implement", { goalRounds: true }) })).toBe(
+      "## Your session was interrupted\n\n" +
+        "Your session was interrupted by an Orchestrator restart. Continue the same task where you stopped. " +
+        "Before you go on, verify the effect of your last tool call: it may not have finished. Then write the result file again.",
+    );
+  });
+});
+
 describe("the pull request body", () => {
   const run = {
     id: "run-1",
