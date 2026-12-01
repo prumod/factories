@@ -35,18 +35,55 @@ export function turnFiles(stepId: string, turn: number): TurnFiles {
   return { pid: `${TURNS_DIR}/${stepId}/${turn}.pid`, exit: `${TURNS_DIR}/${stepId}/${turn}.exit` };
 }
 
+/** The file that records the `number`-th relaunch of the step's agent: a relaunch is counted from the files, so any Orchestrator sees it. */
+export function restartFile(stepId: string, number: number): string {
+  return `${TURNS_DIR}/${stepId}/restart-${number}`;
+}
+
 /**
- * A command that prints the number of the step's latest turn in the sandbox (0 when it has none), then, on the next line,
- * that turn's exit code once its exit-code file exists. The number comes from the files, so a turn launched after it
- * never reuses an earlier turn's files.
+ * A command that prints, one `name=value` per line, what the step's turn files say: `turn` (the number of the latest turn,
+ * 0 when there is none; the number comes from the files, so a turn launched after it never reuses an earlier turn's files),
+ * `exit` (that turn's exit code, once its exit-code file exists), `alive` (1 or 0: whether the turn's pid is a live process,
+ * for a turn with a pid file and no exit-code file) and `restarts` (how many times the agent was relaunched).
  */
-export function latestTurnCommand(stepId: string): string {
+export function turnStateCommand(stepId: string): string {
   const dir = shellQuote(`${TURNS_DIR}/${stepId}`);
   return (
     `n=0; for f in ${dir}/*.pid ${dir}/*.exit; do b=\${f##*/}; b=\${b%.*}; ` +
     `case "$b" in ''|*[!0-9]*) continue;; esac; if [ "$b" -gt "$n" ]; then n=$b; fi; done; ` +
-    `echo "$n"; if [ -f ${dir}/"$n".exit ]; then cat ${dir}/"$n".exit; fi`
+    `echo "turn=$n"; ` +
+    `if [ -f ${dir}/"$n".exit ]; then echo "exit=$(cat ${dir}/"$n".exit)"; ` +
+    `elif [ -f ${dir}/"$n".pid ]; then if kill -0 "$(cat ${dir}/"$n".pid)" 2>/dev/null; then echo alive=1; else echo alive=0; fi; fi; ` +
+    `set -- ${dir}/restart-*; if [ -e "$1" ]; then echo "restarts=$#"; else echo restarts=0; fi`
   );
+}
+
+/** What turnStateCommand printed. */
+export interface TurnState {
+  turn: number;
+  /** The turn's exit code, once its exit-code file exists. */
+  exit: number | null;
+  /** Whether the turn's pid is alive; null when the turn has an exit code or no pid file. */
+  alive: boolean | null;
+  restarts: number;
+}
+
+/** Parse the output of turnStateCommand; null when it is not that output. */
+export function parseTurnState(stdout: string): TurnState | null {
+  const values = new Map<string, string>();
+  for (const line of stdout.split("\n")) {
+    const [name, ...rest] = line.trim().split("=");
+    if (name !== undefined && rest.length > 0) values.set(name, rest.join("="));
+  }
+  const whole = (name: string): number | null => {
+    const value = values.get(name)?.trim();
+    return value !== undefined && /^\d+$/.test(value) ? Number(value) : null;
+  };
+  const turn = whole("turn");
+  const restarts = whole("restarts");
+  if (turn === null || restarts === null) return null;
+  const alive = whole("alive");
+  return { turn, exit: whole("exit"), alive: alive === null ? null : alive === 1, restarts };
 }
 
 /** A file that appears whole or not at all: write it under a temporary name, then rename it. */
@@ -57,7 +94,7 @@ function writeWhole(text: string, file: string): string {
 /**
  * Shell command for one agent turn: Claude Code headless in /workspace/repo; `resume` continues the sandbox's last
  * session. One foreground shell writes the pid file, removes the previous result file, runs Claude and writes the exit
- * code last (`turn` names both files).
+ * code last (`turn` names both files). `restart` is the number of this relaunch of a dead agent: the shell records it first.
  */
 export function command(
   prompt: string,
@@ -66,6 +103,7 @@ export function command(
   maxTurns = 80,
   effort?: string,
   resume = false,
+  restart?: { stepId: string; number: number },
 ): string {
   const args = [
     "claude",
@@ -85,6 +123,7 @@ export function command(
   ];
   const prepare = [
     `mkdir -p ${shellQuote(turn.pid.slice(0, turn.pid.lastIndexOf("/")))}`,
+    ...(restart ? [`: > ${shellQuote(restartFile(restart.stepId, restart.number))}`] : []),
     writeWhole("$$", turn.pid),
     `rm -f ${RESULT_FILE}`,
   ];

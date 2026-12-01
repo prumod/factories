@@ -114,7 +114,16 @@ const EXIT_POLL_MAX_MS = 60_000;
 /** The longest a single look may run on the sandbox (also bounded by the step's remaining time). */
 const EXIT_POLL_TIMEOUT_S = 30;
 
+/** The longest the Orchestrator waits between the two reads that find a turn's process dead (a pid that is not alive, and no exit code yet). */
+const DEAD_CONFIRM_MS = 6000;
+/** How many times a dead agent is relaunched before its step fails. */
+const MAX_RELAUNCHES = 2;
+
 export const DONE_CHECK_OUTPUT = "/workspace/.factory/evidence/done-check-output.txt";
+/** A command's exit code is kept next to its output, so a re-attached step does not run it again to learn it. */
+export const DONE_CHECK_EXIT = "/workspace/.factory/evidence/done-check-exit.txt";
+/** Written last by loadInputs: the sandbox holds every input and its runner's setup is done. */
+const INPUTS_DONE = "/workspace/.factory/inputs.done";
 
 /** Build the sandbox input tarball. entries: path -> bytes; dirs: arcname -> local dir. */
 export function buildTar(entries: Map<string, Uint8Array>, dirs: Map<string, string>): Buffer {
@@ -193,11 +202,17 @@ export interface SandboxEntryOptions {
   reattach?: { sandbox: string; restored: boolean };
 }
 
-/** The latest agent turn of the step in its sandbox: none yet, ended with its exit code, or with no exit code yet. */
+/** The latest agent turn of the step in its sandbox, as its files tell it: none yet, ended with its exit code, or with no exit code yet (its process alive or not). */
 type LatestTurn =
   | { kind: "none" }
-  | { kind: "exited"; turn: number; exitCode: number }
-  | { kind: "running"; turn: number };
+  | { kind: "exited"; turn: number; exitCode: number; restarts: number }
+  | { kind: "running"; turn: number; alive: boolean; restarts: number };
+
+/** What a re-attached step finds when its turn is settled: nothing to wait for, an exit code, or an agent that died. */
+type SettledTurn =
+  | { kind: "none" }
+  | { kind: "exited"; turn: number; exitCode: number; restarts: number }
+  | { kind: "dead"; turn: number; restarts: number };
 
 /**
  * Everything a step's sandbox starts with but the image: a fresh create adds the runner's image, a restore takes the
@@ -234,6 +249,8 @@ export interface AgentTurnOptions {
   continueSession?: boolean;
   /** 1-based goal-loop round number. Rounds > 1 imply `continueSession: true` and append to the step's transcript. */
   round?: number;
+  /** The prompt that relaunches the agent if it died inside a re-attached sandbox (the `restart-prompt` event). */
+  restartPrompt?: string;
 }
 
 function waitSkillOf(value: unknown): "approval" | "question" | null {
@@ -324,6 +341,8 @@ export class AgentSandbox {
   private turns = 0;
   /** A re-attached sandbox's first agent turn reads the latest turn's files instead of launching one. */
   private attachPending: boolean;
+  /** What the latest turn's files said when a re-attached step first looked (`agentBegan`); the first agent call starts from it. */
+  private attachRead: LatestTurn | null = null;
 
   private constructor(
     readonly ctx: StepCtx,
@@ -354,9 +373,30 @@ export class AgentSandbox {
     return this.live.restored;
   }
 
-  /** Whether the step loads its inputs into the sandbox: not when a snapshot or an earlier Orchestrator put them there. */
-  get needsInputs(): boolean {
-    return !this.restored && !this.reattached;
+  /**
+   * Whether the step loads its inputs into the sandbox: not when a snapshot put them there, nor when an earlier Orchestrator
+   * finished loading them (their done-marker is in the sandbox). A restart during setup leaves no marker: they load again.
+   */
+  async needsInputs(): Promise<boolean> {
+    if (this.restored) return false;
+    if (!this.reattached) return true;
+    const found = await this.poll(this.assignment.kind, "after an Orchestrator restart", async (remainingS) => ({
+      marked: (await this.sh(`test -f ${INPUTS_DONE}`, null, Math.min(60, remainingS))).exitCode === 0,
+    }));
+    return !found.marked;
+  }
+
+  /**
+   * Whether this re-attached step's agent already began a turn, which may still run: then the step's own commands that
+   * come before the agent (a test command, a done check) are not run again, as they would race the agent and overwrite
+   * its evidence. False for a sandbox no restart re-attached, and for one whose agent has not begun.
+   */
+  async agentBegan(): Promise<boolean> {
+    if (!this.attachPending || this.assignment.provider === "agy") return false;
+    this.attachRead ??= await this.poll(this.assignment.kind, "after an Orchestrator restart", (remainingS) =>
+      this.latestTurn(this.assignment.kind, remainingS),
+    );
+    return this.attachRead.kind !== "none";
   }
 
   /**
@@ -503,6 +543,8 @@ export class AgentSandbox {
         );
       }
     }
+    r = await this.sh(`touch ${INPUTS_DONE}`);
+    if (r.exitCode !== 0) throw new StepFailure(`could not mark the inputs as loaded: ${tail(r.stderr, 400)}`);
   }
 
   /**
@@ -589,25 +631,64 @@ export class AgentSandbox {
   }
 
   /**
-   * The step's latest agent turn, as its files in the sandbox tell it (claude.latestTurnCommand). A pid file with no
-   * exit-code file is a turn still running.
+   * The step's latest agent turn, as its files in the sandbox tell it (claude.turnStateCommand). A pid file with no
+   * exit-code file is a turn still running, if its process is alive.
    */
   private async latestTurn(kind: string, remainingS: number): Promise<LatestTurn> {
-    const read = await this.sh(claude.latestTurnCommand(this.step.id), null, Math.min(60, remainingS));
-    const [number = "", exitCode = ""] = read.stdout.trim().split("\n");
-    if (read.exitCode !== 0 || !/^\d+$/.test(number)) {
+    const read = await this.sh(claude.turnStateCommand(this.step.id), null, Math.min(60, remainingS));
+    const state = read.exitCode === 0 ? claude.parseTurnState(read.stdout) : null;
+    if (state === null) {
       throw new StepFailure(`${kind}: could not read the agent's turn files: ${tail(read.stderr, 300)}`);
     }
-    const turn = Number(number);
-    if (turn === 0) return { kind: "none" };
-    return /^\d+$/.test(exitCode.trim())
-      ? { kind: "exited", turn, exitCode: Number(exitCode.trim()) }
-      : { kind: "running", turn };
+    if (state.turn === 0) return { kind: "none" };
+    if (state.exit !== null) {
+      return { kind: "exited", turn: state.turn, exitCode: state.exit, restarts: state.restarts };
+    }
+    return { kind: "running", turn: state.turn, alive: state.alive ?? false, restarts: state.restarts };
+  }
+
+  /**
+   * Settle the step's latest turn after a re-attach or a relaunch: wait until it has an exit code, which is collected, or
+   * until its process is dead. Dead is a pid that is not alive with no exit code yet, on two reads 6 s apart: an exit
+   * code that appears between them is collected. Reads the server cannot take back off and go on (see `poll`).
+   */
+  private settle(kind: string): Promise<SettledTurn> {
+    const timer = clock(this.ctx);
+    return this.poll(kind, "after an Orchestrator restart", async (remainingS) => {
+      let state = this.attachRead ?? (await this.latestTurn(kind, remainingS));
+      this.attachRead = null;
+      if (state.kind === "running" && !state.alive) {
+        await timer.sleep(Math.max(0, Math.min(DEAD_CONFIRM_MS, remainingS * 1000)));
+        const left = this.remainingS();
+        if (left <= 0) return null;
+        state = await this.latestTurn(kind, left);
+      }
+      if (state.kind === "running")
+        return state.alive ? null : { kind: "dead", turn: state.turn, restarts: state.restarts };
+      return state;
+    });
+  }
+
+  /** Keep the output of a turn that is about to be replaced (a relaunch truncates the sandbox's transcript): the step's one transcript holds every session. */
+  private async keepOutput(): Promise<void> {
+    const { kind } = this.assignment;
+    const role = RECORD_ROLE[kind];
+    const transcript = this.ctx.redactor.bytes((await this.fetch(claude.TRANSCRIPT_FILE)) ?? Buffer.alloc(0));
+    const stderr = this.ctx.redactor.bytes((await this.fetch(claude.STDERR_FILE)) ?? Buffer.alloc(0));
+    const tpath = runDir(this.ctx, this.run.id, "transcripts", `${this.step.id}-${role}.jsonl`);
+    const spath = runDir(this.ctx, this.run.id, "transcripts", `${this.step.id}-${role}.stderr.txt`);
+    const append = existsSync(tpath);
+    (append ? appendFileSync : writeFileSync)(tpath, transcript);
+    if (stderr.toString("latin1").trim()) (append && existsSync(spath) ? appendFileSync : writeFileSync)(spath, stderr);
   }
 
   /** Run a verification command in /workspace/repo; its combined output goes to DONE_CHECK_OUTPUT. */
   async doneCheck(command: string): Promise<{ exitCode: number; output: string }> {
-    const r = await this.sh(`cd /workspace/repo && (${command}) > ${DONE_CHECK_OUTPUT} 2>&1`, null, 900);
+    const r = await this.sh(
+      `cd /workspace/repo && (${command}) > ${DONE_CHECK_OUTPUT} 2>&1; code=$?; echo $code > ${DONE_CHECK_EXIT}; exit $code`,
+      null,
+      900,
+    );
     const out = this.ctx.redactor.text(((await this.fetch(DONE_CHECK_OUTPUT)) ?? Buffer.alloc(0)).toString("utf8"));
     return { exitCode: r.exitCode, output: tail(out, 3000) };
   }
@@ -615,6 +696,12 @@ export class AgentSandbox {
   async fetch(path: string): Promise<Buffer | null> {
     const r = await this.sh(`test -f ${path}`);
     return r.exitCode === 0 ? this.live.download(path) : null;
+  }
+
+  /** The exit code a command left in `path` (null when it left none). */
+  async recordedExit(path: string): Promise<number | null> {
+    const text = ((await this.fetch(path)) ?? Buffer.alloc(0)).toString("utf8").trim();
+    return /^\d+$/.test(text) ? Number(text) : null;
   }
 
   /**
@@ -672,22 +759,45 @@ export class AgentSandbox {
       const gateway = this.credentials.claudeGateway?.();
       const token = this.credentials.claudeOauthToken() ?? "";
       if (!gateway && !token) throw new StepFailure("CLAUDE_CODE_OAUTH_TOKEN is not set");
-      // The first read after a re-attach waits out a server that cannot take it yet, as the exit wait does.
-      const latest = this.attachPending
-        ? await this.poll(kind, "after an Orchestrator restart", (remainingS) => this.latestTurn(kind, remainingS))
-        : ({ kind: "none" } as const);
-      this.attachPending = false;
+      // After a re-attach the first call settles the latest turn instead of launching one, and relaunches an agent that died.
+      let latest: SettledTurn = { kind: "none" };
+      if (this.attachPending) {
+        latest = await this.settle(kind);
+        this.attachPending = false;
+      }
+      while (latest.kind === "dead") {
+        if (latest.restarts >= MAX_RELAUNCHES) {
+          throw new StepFailure(`${kind}: the agent died again after it was relaunched twice`);
+        }
+        if (opts.restartPrompt === undefined) throw new StepFailure(`${kind}: the agent died inside its sandbox`);
+        // The relaunch continues the session of the agent that died, with the restart prompt; its turn truncates the transcript.
+        await this.keepOutput();
+        this.turns = latest.turn;
+        const relaunch = claude.turnFiles(this.step.id, ++this.turns);
+        try {
+          await this.sh(
+            claude.command(
+              claude.prompt(opts.restartPrompt, kind),
+              model,
+              relaunch,
+              undefined,
+              this.assignment.effort,
+              true,
+              { stepId: this.step.id, number: latest.restarts + 1 },
+            ),
+            claude.env(token, gateway),
+            Math.max(300, this.remainingS() - 120),
+          );
+        } catch (error) {
+          // The call dropped, not the agent: settling the turn waits for it.
+          if (!(error instanceof SandboxTransportError)) throw error;
+        }
+        latest = await this.settle(kind);
+      }
       if (latest.kind === "exited") {
         // The agent ended while no Orchestrator watched it: its outcome is collected, and it is not launched again.
         this.turns = latest.turn;
         r = { exitCode: latest.exitCode, stdout: "", stderr: "" };
-      } else if (latest.kind === "running") {
-        this.turns = latest.turn;
-        r = await this.awaitExit(
-          claude.turnFiles(this.step.id, latest.turn).exit,
-          kind,
-          "after an Orchestrator restart",
-        );
       } else {
         const turn = claude.turnFiles(this.step.id, ++this.turns);
         try {

@@ -3,7 +3,7 @@
  * pool of one real Postgres; all use one fake OpenSandbox server, whose agent goes on working when the Orchestrator that
  * called it dies. GitHub and Claude Code are fakes. Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh).
  */
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { test } from "vitest";
 
@@ -27,7 +27,7 @@ import { Engine } from "../src/engine.js";
 import { createPushBroker } from "../src/push-broker.js";
 import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
-import { cannedAgent, FakeGitHub, makeRemote, tmp } from "./fakes.js";
+import { cannedAgent, FakeGitHub, makeRemote, tmp, writeIn } from "./fakes.js";
 import { LocalSandboxes } from "./fakes/local-sandboxes.js";
 import type { AgentCall } from "./fakes/local-sandboxes.js";
 import { WaitingClock } from "./fakes/waiting-clock.js";
@@ -144,6 +144,22 @@ export class Mortal implements SandboxClient {
 }
 
 /** What outlives an Orchestrator: GitHub, the sandbox server, the git remote, the data directory and the clock. */
+/** The verifier's pass on the head it was given. */
+export function verifyOk(call: AgentCall): Record<string, unknown> {
+  const head = JSON.parse(readFileSync(join(call.root, "workspace/.factory/verify-context.json"), "utf8")).head_sha;
+  writeIn(call.root, "workspace/.factory/evidence/notes.txt", "checked\n");
+  return {
+    skill: "verify",
+    verdict: "pass",
+    tamper_check: "clean",
+    commit_sha: head,
+    summary: "looks right",
+    checks: [{ name: "unit tests", result: "pass", detail: "1 passed" }],
+    evidence: [{ kind: "log", path: ".factory/evidence/notes.txt" }],
+    route: "done",
+  };
+}
+
 export interface Outside {
   config: Config;
   gh: FakeGitHub;
@@ -293,6 +309,20 @@ export async function stateRunning(
     await Promise.race([Promise.all(first.eng.inflight), turn.started]);
   }
   return { run: (await first.db.runForIssue(world.ref))!, turn };
+}
+
+/** The first Orchestrator works through the run until it dies (`first.sandboxes.dieBeforeCommand`). */
+export async function untilDies(first: Orchestrator): Promise<void> {
+  let dead = false;
+  void first.sandboxes.died.then(() => {
+    dead = true;
+  });
+  for (let tick = 0; !dead; tick++) {
+    if (tick > 40) throw new Error("the Orchestrator did not reach the command it was to die at");
+    first.eng.lastIntake = 0;
+    await first.eng.tick();
+    await Promise.race([Promise.all(first.eng.inflight), first.sandboxes.died]);
+  }
 }
 
 export async function triageSteps(db: PgDb, run: Run): Promise<Array<Step>> {

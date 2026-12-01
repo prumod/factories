@@ -97,7 +97,13 @@ const stageOf = (kind: StageContext["kind"], over: Partial<StageContext> = {}): 
 });
 
 /** The event data for each message of the core's templates. */
-const PROMPT_EVENTS = ["stage-prompt", "goal-round-prompt", "wait-reply-prompt", "grading-prompt"] as const;
+const PROMPT_EVENTS = [
+  "stage-prompt",
+  "goal-round-prompt",
+  "wait-reply-prompt",
+  "restart-prompt",
+  "grading-prompt",
+] as const;
 type MessageEvent = Exclude<EventName, (typeof PROMPT_EVENTS)[number] | "chat-prompt">;
 const MESSAGE_EVENTS: { [N in MessageEvent]: Array<EventData[N]> } = {
   deliverable: [
@@ -181,6 +187,10 @@ const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: Array<[Config, Event
       },
     ],
     [cfg, { stage: stageOf("implement"), request: "Which API version?", reply: "" }],
+  ],
+  "restart-prompt": [
+    [cfg, { stage: stageOf("triage") }],
+    [cfg, { stage: stageOf("implement", { goalRounds: true }) }],
   ],
   "grading-prompt": [[cfg, { worker: cfg.workers.get("grader")! }]],
 };

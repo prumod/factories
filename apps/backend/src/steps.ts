@@ -26,6 +26,7 @@ import {
   AgentSandbox,
   clock,
   cut,
+  DONE_CHECK_EXIT,
   DONE_CHECK_OUTPUT,
   ensureCurrent,
   fenceOf,
@@ -129,6 +130,11 @@ function firstPrompt(ctx: StepCtx, run: Run, sb: AgentSandbox, stage: StageConte
   return ctx.cfg.emit("wait-reply-prompt", run, { stage, request: reply.request, reply: reply.reply });
 }
 
+/** What a step's agent is told when it died inside a re-attached sandbox and is relaunched with its session continued. */
+function restartPrompt(ctx: StepCtx, run: Run, stage: StageContext): { restartPrompt: string } {
+  return { restartPrompt: ctx.cfg.emit("restart-prompt", run, { stage }) };
+}
+
 /**
  * Where a step's sandbox comes from: the one it had when an Orchestrator restart re-attached it; the one the engine restored for it when the person replied (engine.ts resumeWait);
  * else, for a step of the Stage a wait's reply resumes, the wait's snapshot (a retry, or a restore the engine could not
@@ -167,8 +173,10 @@ async function doRead(
     run,
     step,
     async (sb) => {
-      if (sb.needsInputs) await sb.loadInputs(ws, { "ticket.json": await ticket(ctx, run), ...(await extra(run)) });
-      const turn = await sb.claude(firstPrompt(ctx, run, sb, stageContext(ctx, sb.assignment)));
+      if (await sb.needsInputs())
+        await sb.loadInputs(ws, { "ticket.json": await ticket(ctx, run), ...(await extra(run)) });
+      const stage = stageContext(ctx, sb.assignment);
+      const turn = await sb.claude(firstPrompt(ctx, run, sb, stage), restartPrompt(ctx, run, stage));
       return turn.kind === "wait" ? waitStepOutcome(turn.wait, turn.snapshotId) : turn.result;
     },
     entry,
@@ -277,6 +285,8 @@ export type ImplementOutcome =
 type SandboxImplementResult =
   | { kind: "wait"; wait: WaitRequest; snapshotId: string }
   | { kind: "no_changes"; implement: Dict; doneCheck: DoneCheckSummary | null }
+  /** The Orchestrator that ran the step before a restart already pushed this sandbox's commit as the run's head. */
+  | { kind: "pushed"; implement: Dict; doneCheck: DoneCheckSummary | null; head: string }
   | { kind: "bundled"; implement: Dict; bundle: Buffer; doneCheck: DoneCheckSummary | null };
 
 function doneCheckField(doneCheck: DoneCheckSummary | null): Dict {
@@ -326,6 +336,22 @@ export function serializeImplementOutcome(outcome: ImplementOutcome): Dict {
   }
 }
 
+/**
+ * The head an earlier Orchestrator already pushed for this re-attached step, or null. The step's commit and bundle were made
+ * and the run's recorded head is that commit: the sandbox holds the bundle, a clean tree, and a HEAD equal to a fresh read of
+ * the run's head. Without the bundle, a HEAD that equals the run's head is the head the step started from, and the agent
+ * changed nothing. It is the commit-and-bundle's `start` that the branch has moved past, so only this check tells the two apart.
+ */
+async function alreadyPushed(ctx: StepCtx, run: Run, sb: AgentSandbox): Promise<string | null> {
+  const read = await sb.sh(
+    'cd /workspace/repo && test -f /workspace/.factory/out.bundle && test -z "$(git status --porcelain)" && git rev-parse HEAD',
+  );
+  const head = read.exitCode === 0 ? read.stdout.trim() : "";
+  if (head === "") return null;
+  const recorded = (await ctx.db.getRun(run.id))?.head_sha;
+  return recorded === head ? head : null;
+}
+
 export async function runImplement(
   ctx: StepCtx,
   run: Run,
@@ -351,9 +377,9 @@ export async function runImplement(
     run,
     step,
     async (sb): Promise<SandboxImplementResult> => {
-      if (sb.needsInputs) await sb.loadInputs(ws, inputs);
+      if (await sb.needsInputs()) await sb.loadInputs(ws, inputs);
       const stage = stageContext(ctx, sb.assignment, { verification: d.verification ?? null, enforced });
-      let turn = await sb.claude(firstPrompt(ctx, run, sb, stage));
+      let turn = await sb.claude(firstPrompt(ctx, run, sb, stage), restartPrompt(ctx, run, stage));
       if (turn.kind === "wait") return turn;
 
       let implement = turn.result;
@@ -372,11 +398,19 @@ export async function runImplement(
             stage,
             check: { command: check, exitCode: checkResult.exitCode, output: checkResult.output, round: round + 1, of },
           });
-          turn = await sb.claude(prompt, { round: round + 1 });
+          turn = await sb.claude(prompt, { round: round + 1, ...restartPrompt(ctx, run, stage) });
           if (turn.kind === "wait") return turn;
           implement = turn.result;
         }
         doneCheck = { command: check, rounds, failing };
+      }
+
+      const pushedHead = sb.reattached ? await alreadyPushed(ctx, run, sb) : null;
+      if (pushedHead !== null) {
+        log.info(
+          `step ${step.id}: its commit ${pushedHead} was pushed before the Orchestrator restart; recorded as bundled`,
+        );
+        return { kind: "pushed", implement, doneCheck, head: pushedHead };
       }
 
       const commitResult = await sb.sh(COMMIT_AND_BUNDLE, {
@@ -401,26 +435,30 @@ export async function runImplement(
     return sandboxResult;
   }
 
-  const { implement, bundle, doneCheck } = sandboxResult;
+  const { implement, doneCheck } = sandboxResult;
   let head: string;
-  try {
-    // The apply, the push, and the run's head update with its pushed event happen under the push lock, fenced to this step.
-    head = await ctx.pushBroker.fenced(run.id, fenceOf(step), async () => {
-      const sha = await ws.applyBundle(bundle, start);
-      const baseSha = run.base_sha ?? (run.branch ? await ws.mergeBase(sha) : start);
-      await ws.push(sha);
-      await ctx.db.updateRun(
-        run.id,
-        { head_sha: sha, branch: ws.branch, ...(run.base_sha ? {} : { base_sha: baseSha }) },
-        [pushedEvent(ws.branch, sha)],
-      );
-      return sha;
-    });
-  } catch (error) {
-    if (error instanceof PolicyError) {
-      return { kind: "policy_rejected", reason: `policy: ${error.message}`, implement, doneCheck };
+  if (sandboxResult.kind === "pushed") head = sandboxResult.head;
+  else {
+    const { bundle } = sandboxResult;
+    try {
+      // The apply, the push, and the run's head update with its pushed event happen under the push lock, fenced to this step.
+      head = await ctx.pushBroker.fenced(run.id, fenceOf(step), async () => {
+        const sha = await ws.applyBundle(bundle, start);
+        const baseSha = run.base_sha ?? (run.branch ? await ws.mergeBase(sha) : start);
+        await ws.push(sha);
+        await ctx.db.updateRun(
+          run.id,
+          { head_sha: sha, branch: ws.branch, ...(run.base_sha ? {} : { base_sha: baseSha }) },
+          [pushedEvent(ws.branch, sha)],
+        );
+        return sha;
+      });
+    } catch (error) {
+      if (error instanceof PolicyError) {
+        return { kind: "policy_rejected", reason: `policy: ${error.message}`, implement, doneCheck };
+      }
+      throw error;
     }
-    throw error;
   }
 
   if (implement.status === "blocked") {
@@ -459,6 +497,9 @@ export async function doImplement(ctx: StepCtx, run: Run, step: Step, entry?: Sa
   return serializeImplementOutcome(await runImplement(ctx, run, step, entry));
 }
 
+/** The exit code of the factory test command, kept beside its output (see DONE_CHECK_EXIT). */
+const TEST_COMMAND_EXIT = "/workspace/.factory/evidence/test-command-exit.txt";
+
 const MEDIA = [".png", ".jpg", ".jpeg", ".webm", ".mp4"];
 
 export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntryOptions): Promise<Dict> {
@@ -490,7 +531,7 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
     run,
     step,
     async (sb): Promise<StepAgentOutcome> => {
-      if (sb.needsInputs) {
+      if (await sb.needsInputs()) {
         await sb.loadInputs(ws, {
           "ticket.json": await ticket(ctx, run),
           "deliverable.json": d,
@@ -498,16 +539,30 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
           "verify-context.json": context,
         });
       }
+      // A re-attached step whose agent already began has run these before it: they are not run again beside the agent, which
+      // may still work and read their output, and their evidence is not overwritten. Their exit codes were kept beside it.
+      const began = await sb.agentBegan();
       if (ctx.cfg.testCommand) {
-        const t = await sb.sh(
-          `cd /workspace/repo && (${ctx.cfg.testCommand}) > /workspace/.factory/evidence/test-command-output.txt 2>&1`,
-          null,
-          900,
-        );
-        testExit = t.exitCode;
+        if (began) testExit = await sb.recordedExit(TEST_COMMAND_EXIT);
+        else {
+          const t = await sb.sh(
+            `cd /workspace/repo && (${ctx.cfg.testCommand}) > /workspace/.factory/evidence/test-command-output.txt 2>&1; ` +
+              `code=$?; echo $code > ${TEST_COMMAND_EXIT}; exit $code`,
+            null,
+            900,
+          );
+          testExit = t.exitCode;
+        }
+        if (testExit === null)
+          log.warning(`step ${step.id}: the test command's exit code was not kept; its check is left out`);
       }
-      if (check !== null) checkExit = (await sb.doneCheck(check)).exitCode;
-      const turn = await sb.claude(firstPrompt(ctx, run, sb, stageContext(ctx, sb.assignment)));
+      if (check !== null) {
+        checkExit = began ? await sb.recordedExit(DONE_CHECK_EXIT) : (await sb.doneCheck(check)).exitCode;
+        if (checkExit === null)
+          log.warning(`step ${step.id}: the done check's exit code was not kept; its check is left out`);
+      }
+      const stage = stageContext(ctx, sb.assignment);
+      const turn = await sb.claude(firstPrompt(ctx, run, sb, stage), restartPrompt(ctx, run, stage));
       if (turn.kind === "wait") return turn;
       const verdict = turn.result;
       const files = new Map<string, string>([
