@@ -350,7 +350,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     // One engine per factory: each polls its own repo and drives its own runs; they share the
     // database, GitHub App, sandboxes and notifier. A registered repository's engine reads GitHub with
     // the token of the connection that holds it (`github`, `tokens`).
-    /** The push broker of each started engine: a shutdown waits until none holds a push lock. */
+    /** The push broker of each started engine: a shutdown waits until none holds a push lock or awaits a step's end. */
     const pushBrokers: Array<PushBroker> = [];
     /** The engine of `cfg` and its push broker, not yet started: startEngine starts it, a dry run only builds it. */
     const engineFor = (
@@ -547,7 +547,10 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
   }
 }
 
-/** Wait, for at most SHUTDOWN_PUSH_WAIT_MS in all, until no engine's push broker holds a push lock at the same moment. */
+/**
+ * Wait, for at most SHUTDOWN_PUSH_WAIT_MS in all, until no engine's push broker holds a push lock, or awaits a pushed step's
+ * end, at the same moment.
+ */
 async function pushesFinished(brokers: ReadonlyArray<PushBroker>, log: ReturnType<typeof getLogger>): Promise<void> {
   if (!(await idleTogether(brokers, SHUTDOWN_PUSH_WAIT_MS)))
     log.warning(`a push still held its lock after ${SHUTDOWN_PUSH_WAIT_MS / 1000} s; exiting`);
