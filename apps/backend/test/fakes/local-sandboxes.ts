@@ -51,6 +51,23 @@ export interface AgentTurn {
   started: Promise<void>;
   /** Let the agent do its work and exit; resolves when the turn's shell has ended. */
   finish(): Promise<void>;
+  /**
+   * The turn's process dies inside the sandbox (an OOM kill, an execd restart) with the sandbox alive: no exit-code file,
+   * and the agent never does its work. Resolves when the turn's shell has ended.
+   */
+  die(): Promise<void>;
+}
+
+/** A pause the fake holds for a Claude turn: which turn it takes, and how the test lets the turn go on. */
+interface Pause {
+  /** The skill of the turn it takes; any turn when undefined. */
+  skill: string | undefined;
+  drop: boolean;
+  released: Promise<void>;
+  started: () => void;
+  ended: () => void;
+  /** The turn's shell, set when the turn takes the pause. */
+  shell?: ChildProcess;
 }
 
 /** The skill a step's prompt names. */
@@ -363,9 +380,9 @@ export class LocalSandboxes implements SandboxClient {
     shell.stdio[3]!.once("data", () => {
       void (async () => {
         try {
-          const pause = this.pause;
-          this.pause = null;
+          const pause = this.takePause(skillOf(command));
           if (pause) {
+            pause.shell = shell;
             void ended.then(pause.ended);
             if (pause.drop) dropCall(new SandboxTransportError("connection reset"));
             pause.started();
@@ -385,27 +402,32 @@ export class LocalSandboxes implements SandboxClient {
 
   /** Every Claude turn's shell, running or ended. */
   private shells: Array<{ id: string; shell: ChildProcess; ended: Promise<void> }> = [];
-  /** How the next Claude turn pauses before its agent works: with its call dropped, or with the call still waiting. */
-  private pause: { drop: boolean; released: Promise<void>; started: () => void; ended: () => void } | null = null;
+  /** The pauses waiting for a Claude turn, in order: each is taken by the next turn of its skill. */
+  private pauses: Array<Pause> = [];
+
+  private takePause(skill: string): Pause | undefined {
+    const index = this.pauses.findIndex((pause) => pause.skill === undefined || pause.skill === skill);
+    return index < 0 ? undefined : this.pauses.splice(index, 1)[0];
+  }
 
   /**
    * Drop the call of the next Claude turn while its agent is mid-run, as an OpenSandbox server restart or a network blip
    * does: the call's connection resets, and the agent goes on in the sandbox until `finish()`, which waits for that turn to end.
    */
   dropNextCall(): AgentTurn {
-    return this.pauseNextTurn(true);
+    return this.pauseNextTurn(true, undefined);
   }
 
   /**
-   * Hold the agent of the next Claude turn mid-run, with its call still waiting: `started` resolves once the agent is
-   * running, and the agent works and exits only on `finish()`. The Orchestrator that made the call may die meanwhile;
-   * the agent goes on in the sandbox, as a real one does.
+   * Hold the agent of the next Claude turn (of `skill`, when given) mid-run, with its call still waiting: `started` resolves
+   * once the agent is running, and the agent works and exits only on `finish()`. The Orchestrator that made the call may
+   * die meanwhile; the agent goes on in the sandbox, as a real one does. Several holds wait in order, one per turn.
    */
-  holdNextTurn(): AgentTurn {
-    return this.pauseNextTurn(false);
+  holdNextTurn(skill?: string): AgentTurn {
+    return this.pauseNextTurn(false, skill);
   }
 
-  private pauseNextTurn(drop: boolean): AgentTurn {
+  private pauseNextTurn(drop: boolean, skill: string | undefined): AgentTurn {
     let release!: () => void;
     let started!: () => void;
     let ended!: () => void;
@@ -417,7 +439,8 @@ export class LocalSandboxes implements SandboxClient {
         ended = resolve;
       }),
     };
-    this.pause = {
+    const pause: Pause = {
+      skill,
       drop,
       released: new Promise<void>((resolve) => {
         release = resolve;
@@ -425,9 +448,16 @@ export class LocalSandboxes implements SandboxClient {
       started,
       ended,
     };
+    this.pauses.push(pause);
     return {
       started: turn.started,
       finish: async () => {
+        release();
+        await turn.ended;
+      },
+      die: async () => {
+        await turn.started;
+        pause.shell?.kill("SIGKILL");
         release();
         await turn.ended;
       },

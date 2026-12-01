@@ -1,265 +1,31 @@
 /**
- * An Orchestrator restart while a step's agent works in its sandbox (spec #282, ticket #285). Each Orchestrator is a
- * real engine with the real step handlers, on its own pool of one real Postgres; both use one fake OpenSandbox server,
- * whose agent goes on working when the Orchestrator that called it dies. GitHub and Claude Code are fakes.
- * Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
+ * An Orchestrator restart while a step's agent works in its sandbox (spec #282, ticket #285). The world is
+ * reattach-harness.ts: two engines on one real Postgres, sharing one fake OpenSandbox server whose agent outlives the
+ * Orchestrator that called it. Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, vi } from "vitest";
 
-import { GitHubIntake } from "../src/adapters/github.js";
-import { NullNotifier } from "../src/adapters/notify.js";
 import { load } from "../src/config.js";
-import type { Config } from "../src/config.js";
-import type {
-  CommandResult,
-  CreateSandbox,
-  EngineCtx,
-  RestoreSandbox,
-  RunOptions,
-  SandboxClient,
-  SandboxInfo,
-  StepCtx,
-} from "../src/ctx.js";
-import { PgDb } from "../src/db.js";
-import type { Run, Step } from "../src/db.js";
-import { Engine } from "../src/engine.js";
-import { createPushBroker } from "../src/push-broker.js";
-import { Redactor } from "../src/redact.js";
+import type { PgDb } from "../src/db.js";
+import type { Run } from "../src/db.js";
+import type { Engine } from "../src/engine.js";
+import type { StepCtx } from "../src/ctx.js";
 import { SandboxUnreachableError } from "../src/opensandbox.js";
 import { sandboxStart } from "../src/sandbox-runner.js";
-import { execute } from "../src/steps.js";
-import { cannedAgent, FakeGitHub, makeRemote, tmp } from "./fakes.js";
-import { LocalSandboxes } from "./fakes/local-sandboxes.js";
-import type { AgentCall } from "./fakes/local-sandboxes.js";
-import { WaitingClock } from "./fakes/waiting-clock.js";
-import { ENGINE_DEF, stageOf, variant } from "./engine-definition.js";
-import { REDACTION } from "./helpers.js";
-import { GH_TOKEN, usePostgres } from "./step-harness.js";
-
-const { dbTest, freshDb, opened } = usePostgres("reattach.test.ts");
-
-const ISSUE = 7;
-const TRIAGE = {
-  skill: "triage",
-  decision: "accept",
-  summary: "clear",
-  deliverable: "A subtract function",
-  verification: "unit test",
-  route: "plan",
-};
-const PLAN = {
-  skill: "plan",
-  summary: "Add subtract",
-  steps: ["write it"],
-  files: ["src/sub.js"],
-  tests: ["test/index.test.js"],
-  risk: "low",
-  route: "implement",
-};
-
-/**
- * One Orchestrator's view of the sandbox server. `die()` is a SIGKILL: from then on none of its calls returns, and the
- * agents it started go on in their sandboxes. With `dieOnDelete`, it dies as it is about to delete a sandbox.
- */
-class Mortal implements SandboxClient {
-  private dead = false;
-  private onDeath: () => void = () => undefined;
-  dieOnDelete = false;
-  private refusals: { count: number; error: Error } | null = null;
-  /** Resolves when the Orchestrator has died. */
-  readonly died = new Promise<void>((resolve) => {
-    this.onDeath = resolve;
-  });
-
-  constructor(private readonly server: LocalSandboxes) {}
-
-  die(): void {
-    this.dead = true;
-    this.onDeath();
-  }
-
-  /** A call that never returns once the Orchestrator is dead, as nothing returns to a killed process. */
-  private call<Value>(work: () => Promise<Value>): Promise<Value> {
-    if (this.dead) return new Promise<Value>(() => {});
-    return new Promise<Value>((resolve, reject) => {
-      work().then(
-        (value) => {
-          if (!this.dead) resolve(value);
-        },
-        (error: unknown) => {
-          if (!this.dead) reject(error);
-        },
-      );
-    });
-  }
-
-  create(opts: CreateSandbox): Promise<string> {
-    return this.call(() => this.server.create(opts));
-  }
-  list(): Promise<Array<SandboxInfo>> {
-    return this.call(() => this.server.list());
-  }
-  delete(id: string): Promise<void> {
-    if (this.dieOnDelete) this.die();
-    return this.call(() => this.server.delete(id));
-  }
-  snapshot(id: string): Promise<string> {
-    return this.call(() => this.server.snapshot(id));
-  }
-  restore(snapshot: string, opts: RestoreSandbox): Promise<string> {
-    return this.call(() => this.server.restore(snapshot, opts));
-  }
-  deleteSnapshot(snapshot: string): Promise<void> {
-    return this.call(() => this.server.deleteSnapshot(snapshot));
-  }
-  /** The next `count` command calls fail with `error` at once: the server answered, and the command never ran. */
-  refuseNextRuns(count: number, error: Error): void {
-    this.refusals = { count, error };
-  }
-
-  run(id: string, command: string, opts: RunOptions): Promise<CommandResult> {
-    if (this.refusals !== null && this.refusals.count > 0) {
-      this.refusals.count -= 1;
-      return Promise.reject(this.refusals.error);
-    }
-    return this.call(() => this.server.run(id, command, opts));
-  }
-  upload(id: string, path: string, data: Uint8Array): Promise<void> {
-    return this.call(() => this.server.upload(id, path, data));
-  }
-  download(id: string, path: string): Promise<Buffer | null> {
-    return this.call(() => this.server.download(id, path));
-  }
-}
-
-/** What outlives an Orchestrator: GitHub, the sandbox server, the git remote, the data directory and the clock. */
-interface Outside {
-  config: Config;
-  gh: FakeGitHub;
-  intake: GitHubIntake;
-  sb: LocalSandboxes;
-  clock: WaitingClock;
-  remote: string;
-  dataDir: string;
-  agentCalls: Array<AgentCall>;
-  ref: string;
-}
-
-function outside(): Outside {
-  const config = load(ENGINE_DEF);
-  const { remote } = makeRemote();
-  const trig = config.issueTriggers()[0]!;
-  const gh = new FakeGitHub(config.targetRepo);
-  const login = trig.filter.assignees[0]!;
-  const label = trig.filter.labels[0]!;
-  gh.issue(ISSUE, {
-    title: "Add subtraction",
-    labels: [label, "other"],
-    assignees: [login],
-    events: [
-      { event: "labeled", label: { name: label } },
-      { event: "assigned", assignee: { login }, actor: { type: "User", login: "alice" } },
-    ],
-  });
-  const agentCalls: Array<AgentCall> = [];
-  const agent = cannedAgent({ triage: () => TRIAGE, plan: () => PLAN });
-  const sb = new LocalSandboxes((call) => {
-    agentCalls.push(call);
-    return agent(call);
-  });
-  return {
-    config,
-    gh,
-    intake: new GitHubIntake(gh, config.targetRepo, [[trig.name, trig.filter.assignees, trig.filter.labels]]),
-    sb,
-    clock: new WaitingClock(),
-    remote,
-    dataDir: tmp("factory-data-"),
-    agentCalls,
-    ref: `${gh.repo}#${ISSUE}`,
-  };
-}
-
-interface Orchestrator {
-  eng: Engine<StepCtx>;
-  db: PgDb;
-  sandboxes: Mortal;
-}
-
-/** An Orchestrator process: the real engine and step handlers, its own database pool, and its own view of the sandboxes. */
-function orchestrator(
-  url: string,
-  world: Outside,
-  options: { reattach?: boolean; config?: Config } = {},
-): Orchestrator {
-  const db = new PgDb({ connectionString: url });
-  opened.push(db);
-  const sandboxes = new Mortal(world.sb);
-  const githubToken = async () => GH_TOKEN;
-  const ctx: EngineCtx<StepCtx> = {
-    ["cfg"]: options.config ?? world.config, // the context's field is `cfg`; the lint rule bans the identifier
-    db,
-    intake: world.intake,
-    notifier: new NullNotifier(),
-    redactor: new Redactor(REDACTION),
-    sandboxes,
-    pushBroker: createPushBroker({
-      db,
-      ["cfg"]: world.config,
-      githubToken,
-      dataDir: world.dataDir,
-      gitRemote: () => world.remote,
-    }),
-    gh: world.gh,
-    githubToken,
-    dataDir: world.dataDir,
-    gitRemote: () => world.remote,
-    clock: world.clock,
-    ...(options.reattach === undefined ? {} : { reattach: options.reattach }),
-    execute,
-  };
-  return { eng: new Engine<StepCtx>(ctx), db, sandboxes };
-}
-
-/** One scheduler tick with intake due, then the steps it started, run to their end. */
-async function cycle(eng: Engine<StepCtx>): Promise<void> {
-  eng.lastIntake = 0;
-  await eng.tick();
-  await Promise.all(eng.inflight);
-}
-
-/**
- * The first Orchestrator takes the issue into triage and starts its step, whose agent `o.sb.holdNextTurn()` holds
- * mid-run. Returns the run and the held turn once the agent works.
- */
-async function triageRunning(
-  first: Orchestrator,
-  world: Outside,
-): Promise<{ run: Run; turn: ReturnType<LocalSandboxes["holdNextTurn"]> }> {
-  const turn = world.sb.holdNextTurn();
-  await cycle(first.eng); // RECEIVED -> triage
-  first.eng.lastIntake = 0;
-  await first.eng.tick(); // the triage step starts; its agent is held
-  await turn.started;
-  return { run: (await first.db.runForIssue(world.ref))!, turn };
-}
-
-async function triageSteps(db: PgDb, run: Run): Promise<Array<Step>> {
-  return (await db.stepsForRun(run.id)).filter((step) => step.state === "triage");
-}
-
-const triageAgentCalls = (world: Outside) => world.agentCalls.filter((call) => call.skill === "triage").length;
-
-/** Runs `before` after a decision to re-attach and before its fenced re-attach: what a concurrent change lands in between. */
-function beforeFence(db: PgDb, before: () => Promise<void>): void {
-  const fenced = db.recordReattach.bind(db);
-  db.recordReattach = async (...args: Parameters<PgDb["recordReattach"]>) => {
-    await before();
-    return fenced(...args);
-  };
-}
+import { stageOf, variant } from "./engine-definition.js";
+import {
+  beforeFence,
+  cycle,
+  dbTest,
+  freshDb,
+  orchestrator,
+  outside,
+  triageAgentCalls,
+  triageRunning,
+  triageSteps,
+} from "./reattach-harness.js";
 
 describe("an Orchestrator restart while a step's agent works", () => {
   dbTest(
