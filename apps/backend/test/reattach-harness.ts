@@ -123,11 +123,21 @@ export class Mortal implements SandboxClient {
   refuseNextRuns(count: number, error: Error): void {
     this.refusals = { count, error };
   }
+  /** The next command `match` takes fails with `error` at once, as a call the server never got: the command never runs. */
+  private refusedMatch: { match: (command: string) => boolean; error: Error } | null = null;
+  refuseNextMatching(match: (command: string) => boolean, error: Error): void {
+    this.refusedMatch = { match, error };
+  }
 
   run(id: string, command: string, opts: RunOptions): Promise<CommandResult> {
     if (this.dieBeforeCommand?.(command)) {
       this.dieBeforeCommand = null;
       this.die();
+    }
+    if (this.refusedMatch?.match(command)) {
+      const { error } = this.refusedMatch;
+      this.refusedMatch = null;
+      return Promise.reject(error);
     }
     if (this.refusals !== null && this.refusals.count > 0) {
       this.refusals.count -= 1;

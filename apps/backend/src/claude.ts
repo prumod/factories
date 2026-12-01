@@ -93,8 +93,10 @@ function writeWhole(text: string, file: string): string {
 
 /**
  * Shell command for one agent turn: Claude Code headless in /workspace/repo; `resume` continues the sandbox's last
- * session. One foreground shell writes the pid file, removes the previous result file, runs Claude and writes the exit
- * code last (`turn` names both files). `restart` is the number of this relaunch of a dead agent: the shell records it first.
+ * session. The turn runs in a session of its own (`setsid`), so its wrapper leads a process group that holds the agent
+ * too: a dead wrapper's agent can be stopped by its group (`stopTurnCommand`). The wrapper writes the pid file first,
+ * removes the previous result file, runs Claude and writes the exit code last (`turn` names both files). `restart` is the
+ * number of this relaunch of a dead agent: the command records it before the turn starts.
  */
 export function command(
   prompt: string,
@@ -121,16 +123,30 @@ export function command(
     "--max-turns",
     String(maxTurns),
   ];
+  // The wrapper's own pid is `$$` inside the session's shell: the pid file names the group leader.
+  const wrapper = [writeWhole("$$", turn.pid), `rm -f ${RESULT_FILE}`, `cd /workspace/repo`];
+  const session =
+    `${wrapper.join(" && ")} && ${args.map(shellQuote).join(" ")} > ${TRANSCRIPT_FILE} 2> ${STDERR_FILE}; ` +
+    `code=$?; ${writeWhole("$code", turn.exit)}; exit $code`;
   const prepare = [
     `mkdir -p ${shellQuote(turn.pid.slice(0, turn.pid.lastIndexOf("/")))}`,
     ...(restart ? [`: > ${shellQuote(restartFile(restart.stepId, restart.number))}`] : []),
-    writeWhole("$$", turn.pid),
-    `rm -f ${RESULT_FILE}`,
   ];
+  return `unset ANTHROPIC_API_KEY; ${prepare.join(" && ")} && setsid -w sh -c ${shellQuote(session)}`;
+}
+
+/**
+ * The command that stops a dead turn's processes before its relaunch: SIGKILL to the process group its pid file names (the
+ * wrapper leads it, and the agent it started is in it). It exits 0 once the group is gone, and 1 when processes of it are
+ * still there after a bounded wait. A turn with no pid file has no group, so it exits 0.
+ */
+export function stopTurnCommand(stepId: string, turn: number): string {
+  const pid = shellQuote(turnFiles(stepId, turn).pid);
+  // A negative pid names a group. dash's kill takes it without `--` (with `--` it fails: "Illegal number").
   return (
-    `unset ANTHROPIC_API_KEY; ${prepare.join(" && ")} && cd /workspace/repo && ` +
-    `${args.map(shellQuote).join(" ")} > ${TRANSCRIPT_FILE} 2> ${STDERR_FILE}; ` +
-    `code=$?; ${writeWhole("$code", turn.exit)}; exit $code`
+    `group=$(cat ${pid} 2>/dev/null) || exit 0; ` +
+    `kill -KILL -"$group" 2>/dev/null; ` +
+    `for i in $(seq 50); do kill -0 -"$group" 2>/dev/null || exit 0; sleep 0.1; done; exit 1`
   );
 }
 

@@ -50,16 +50,16 @@ describe("tests/test_claude_runner.py", () => {
 });
 
 describe("command", () => {
-  test("the exact command: one shell that writes the pid file, removes the old result, runs Claude, writes the exit code last", () => {
+  test("the exact command: a session that writes the pid file, removes the old result, runs Claude, writes the exit code last", () => {
     expect(claude.command("hi", "m", TURN, 5)).toBe(
       "unset ANTHROPIC_API_KEY; mkdir -p /workspace/.factory/turns/step-1 && " +
-        "echo $$ > /workspace/.factory/turns/step-1/2.pid.tmp && " +
+        "setsid -w sh -c 'echo $$ > /workspace/.factory/turns/step-1/2.pid.tmp && " +
         "mv /workspace/.factory/turns/step-1/2.pid.tmp /workspace/.factory/turns/step-1/2.pid && " +
         "rm -f /workspace/.factory/result.json && cd /workspace/repo && " +
         "claude -p hi --model m --output-format stream-json --verbose " +
         "--permission-mode bypassPermissions --max-turns 5 > /workspace/.factory/transcript.jsonl 2> /workspace/.factory/claude-stderr.txt; " +
         "code=$?; echo $code > /workspace/.factory/turns/step-1/2.exit.tmp && " +
-        "mv /workspace/.factory/turns/step-1/2.exit.tmp /workspace/.factory/turns/step-1/2.exit; exit $code",
+        "mv /workspace/.factory/turns/step-1/2.exit.tmp /workspace/.factory/turns/step-1/2.exit; exit $code'",
     );
     expect(claude.command("hi", "m", TURN)).toContain("--max-turns 80");
   });
@@ -77,7 +77,7 @@ describe("command", () => {
   test("a relaunch records its number first, before the pid file", () => {
     const cmd = claude.command("hi", "m", TURN, 5, undefined, true, { stepId: "step-1", number: 2 });
     expect(cmd).toContain(
-      "mkdir -p /workspace/.factory/turns/step-1 && : > /workspace/.factory/turns/step-1/restart-2 && echo $$ > ",
+      "mkdir -p /workspace/.factory/turns/step-1 && : > /workspace/.factory/turns/step-1/restart-2 && setsid -w sh -c 'echo $$ > ",
     );
     expect(claude.command("hi", "m", TURN, 5)).not.toContain("restart-");
   });

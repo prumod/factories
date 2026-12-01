@@ -344,7 +344,7 @@ export function serializeImplementOutcome(outcome: ImplementOutcome): Dict {
  */
 async function alreadyPushed(ctx: StepCtx, run: Run, sb: AgentSandbox): Promise<string | null> {
   const read = await sb.sh(
-    'cd /workspace/repo && test -f /workspace/.factory/out.bundle && test -z "$(git status --porcelain)" && git rev-parse HEAD',
+    'cd /workspace/repo && test -f /workspace/.factory/out.bundle && status=$(git status --porcelain) && test -z "$status" && git rev-parse HEAD',
   );
   const head = read.exitCode === 0 ? read.stdout.trim() : "";
   if (head === "") return null;
@@ -383,6 +383,15 @@ export async function runImplement(
       if (turn.kind === "wait") return turn;
 
       let implement = turn.result;
+      // A re-attached step whose push already happened ends here: no goal round runs beside the pushed head.
+      const pushedHead = sb.reattached ? await alreadyPushed(ctx, run, sb) : null;
+      if (pushedHead !== null) {
+        log.info(
+          `step ${step.id}: its commit ${pushedHead} was pushed before the Orchestrator restart; recorded as bundled`,
+        );
+        return { kind: "pushed", implement, doneCheck: null, head: pushedHead };
+      }
+
       let doneCheck: DoneCheckSummary | null = null;
       if (check !== null) {
         // The goal loop: continue the session while the verification command fails, up to max_goal_rounds sessions.
@@ -403,14 +412,6 @@ export async function runImplement(
           implement = turn.result;
         }
         doneCheck = { command: check, rounds, failing };
-      }
-
-      const pushedHead = sb.reattached ? await alreadyPushed(ctx, run, sb) : null;
-      if (pushedHead !== null) {
-        log.info(
-          `step ${step.id}: its commit ${pushedHead} was pushed before the Orchestrator restart; recorded as bundled`,
-        );
-        return { kind: "pushed", implement, doneCheck, head: pushedHead };
       }
 
       const commitResult = await sb.sh(COMMIT_AND_BUNDLE, {
@@ -502,6 +503,24 @@ const TEST_COMMAND_EXIT = "/workspace/.factory/evidence/test-command-exit.txt";
 
 const MEDIA = [".png", ".jpg", ".jpeg", ".webm", ".mp4"];
 
+/**
+ * The exit code of one of a Verify step's own checks. A re-attached step whose agent began takes the code the check left, so
+ * the check does not run again beside the agent. When no code is left (the check was killed, or its file is gone), the check
+ * runs again: the factory's check never drops out of the verdict.
+ */
+async function keptOrRun(
+  sb: AgentSandbox,
+  began: boolean,
+  exitFile: string,
+  run: () => Promise<number>,
+): Promise<number> {
+  if (began) {
+    const kept = await sb.recordedExit(exitFile);
+    if (kept !== null) return kept;
+  }
+  return run();
+}
+
 export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntryOptions): Promise<Dict> {
   const ws = ctx.pushBroker.workspace(run);
   const head = run.head_sha!;
@@ -543,24 +562,23 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
       // may still work and read their output, and their evidence is not overwritten. Their exit codes were kept beside it.
       const began = await sb.agentBegan();
       if (ctx.cfg.testCommand) {
-        if (began) testExit = await sb.recordedExit(TEST_COMMAND_EXIT);
-        else {
-          const t = await sb.sh(
-            `cd /workspace/repo && (${ctx.cfg.testCommand}) > /workspace/.factory/evidence/test-command-output.txt 2>&1; ` +
-              `code=$?; echo $code > ${TEST_COMMAND_EXIT}; exit $code`,
-            null,
-            900,
-          );
-          testExit = t.exitCode;
-        }
-        if (testExit === null)
-          log.warning(`step ${step.id}: the test command's exit code was not kept; its check is left out`);
+        testExit = await keptOrRun(
+          sb,
+          began,
+          TEST_COMMAND_EXIT,
+          async () =>
+            (
+              await sb.sh(
+                `rm -f ${TEST_COMMAND_EXIT}; cd /workspace/repo && (${ctx.cfg.testCommand}) > /workspace/.factory/evidence/test-command-output.txt 2>&1; ` +
+                  `code=$?; echo $code > ${TEST_COMMAND_EXIT}; exit $code`,
+                null,
+                900,
+              )
+            ).exitCode,
+        );
       }
-      if (check !== null) {
-        checkExit = began ? await sb.recordedExit(DONE_CHECK_EXIT) : (await sb.doneCheck(check)).exitCode;
-        if (checkExit === null)
-          log.warning(`step ${step.id}: the done check's exit code was not kept; its check is left out`);
-      }
+      if (check !== null)
+        checkExit = await keptOrRun(sb, began, DONE_CHECK_EXIT, async () => (await sb.doneCheck(check)).exitCode);
       const stage = stageContext(ctx, sb.assignment);
       const turn = await sb.claude(firstPrompt(ctx, run, sb, stage), restartPrompt(ctx, run, stage));
       if (turn.kind === "wait") return turn;
