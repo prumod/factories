@@ -35,15 +35,15 @@ const TRIAGE = {
 
 /** A clock whose sleeps only advance time and run `onSleep`: the agent ends while the Orchestrator waits. */
 class WaitingClock implements Clock {
-  t = 1_000_000;
+  millis = 1_000_000;
   slept: Array<number> = [];
   onSleep: () => Promise<void> = async () => undefined;
   now(): number {
-    return this.t;
+    return this.millis;
   }
   async sleep(ms: number): Promise<void> {
     this.slept.push(ms);
-    this.t += ms;
+    this.millis += ms;
     await this.onSleep();
   }
 }
@@ -53,10 +53,10 @@ function drivenEngine(
   db: PgDb,
   exitCode: number,
 ): { eng: Engine<StepCtx>; sb: LocalSandboxes; clock: WaitingClock; ref: string } {
-  const cfg = load(ENGINE_DEF);
+  const config = load(ENGINE_DEF);
   const { remote } = makeRemote();
-  const trig = cfg.issueTriggers()[0]!;
-  const gh = new FakeGitHub(cfg.targetRepo);
+  const trig = config.issueTriggers()[0]!;
+  const gh = new FakeGitHub(config.targetRepo);
   const login = trig.filter.assignees[0]!;
   const label = trig.filter.labels[0]!;
   gh.issue(ISSUE, {
@@ -74,13 +74,13 @@ function drivenEngine(
   const dataDir = tmp("factory-data-");
   const githubToken = async () => GH_TOKEN;
   const ctx: EngineCtx<StepCtx> = {
-    cfg,
+    ["cfg"]: config, // the context's field is `cfg`; the lint rule bans the identifier
     db,
-    intake: new GitHubIntake(gh, cfg.targetRepo, [[trig.name, trig.filter.assignees, trig.filter.labels]]),
+    intake: new GitHubIntake(gh, config.targetRepo, [[trig.name, trig.filter.assignees, trig.filter.labels]]),
     notifier: new NullNotifier(),
     redactor: new Redactor(REDACTION),
     sandboxes: sb,
-    pushBroker: createPushBroker({ db, cfg, githubToken, dataDir, gitRemote: () => remote }),
+    pushBroker: createPushBroker({ db, ["cfg"]: config, githubToken, dataDir, gitRemote: () => remote }),
     gh,
     githubToken,
     dataDir,

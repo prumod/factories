@@ -195,6 +195,7 @@ export class LocalSandboxes implements SandboxClient {
     envs: Record<string, string>,
   ): Promise<CommandResult> {
     const local = command.replaceAll("/workspace", `${root}/workspace`);
+    mkdirSync(join(root, "workspace/repo"), { recursive: true }); // the turn's shell starts there; a test that loaded no inputs has an empty one
     // fd 3 tells the fake the agent was called; the exit code comes back on fd 4.
     const script = `claude() { echo >&3; read agent_status <&4; return "$agent_status"; }\n${local}`;
     const shell = spawn("sh", ["-c", script], {
