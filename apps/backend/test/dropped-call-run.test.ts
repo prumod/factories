@@ -118,6 +118,54 @@ describe("a call to the sandbox that drops mid-run", () => {
     expect(clock.slept).toEqual([5000]);
   });
 
+  dbTest(
+    "a poll that waits out the step's time fails the step as a counted failure, and the sandbox goes",
+    async () => {
+      const { db } = await freshDb();
+      const { eng, sb, clock, ref } = drivenEngine(db, 0);
+      sb.dropNextCall(); // the agent never finishes
+      const limitS = load(ENGINE_DEF).timeoutS("triage");
+
+      // The first tick moves the run into triage; the second starts its step, which fails when its time is spent.
+      for (let tick = 0; tick < 2; tick++) await cycle(eng);
+
+      const run = (await db.runForIssue(ref))!;
+      const steps = (await db.stepsForRun(run.id)).filter((step) => step.state === "triage");
+      expect(steps.map((step) => `${step.id}:try ${step.try}:${step.status}`)).toEqual([
+        `${run.id}-s2-t1:try 1:failed`,
+      ]);
+      expect(steps[0]!.error).toBe("triage: timed out waiting for the agent after its call dropped");
+      expect(clock.slept.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThanOrEqual(limitS * 1000);
+      expect(sb.deleted).toHaveLength(1);
+    },
+  );
+
+  dbTest("a poll the server cannot take backs off, and the step finishes as the same try", async () => {
+    const { db } = await freshDb();
+    const { eng, sb, clock, ref } = drivenEngine(db, 0);
+    const turn = sb.dropNextCall();
+    let unreachablePolls = 0;
+    sb.faultHooks.push(({ kind, command }) => {
+      if (kind === "endpoint" && command.startsWith("cat ") && ++unreachablePolls <= 3) return { unreachable: true };
+    });
+    clock.onSleep = async () => {
+      if (unreachablePolls >= 3) await turn.finish();
+    };
+
+    for (let tick = 0; tick < 3; tick++) await cycle(eng);
+
+    const run = (await db.runForIssue(ref))!;
+    const triageSteps = (await db.stepsForRun(run.id)).filter((step) => step.state === "triage");
+    expect(triageSteps.map((step) => `${step.id}:try ${step.try}:${step.status}`)).toEqual([
+      `${run.id}-s2-t1:try 1:succeeded`,
+    ]);
+    expect(sb.created).toHaveLength(1);
+    // One wait per unreachable poll, each longer than the one before it.
+    expect(clock.slept).toHaveLength(3);
+    expect(clock.slept[1]!).toBeGreaterThan(clock.slept[0]!);
+    expect(clock.slept[2]!).toBeGreaterThan(clock.slept[1]!);
+  });
+
   dbTest("a non-zero agent exit still fails the step, which the run retries as a counted failure", async () => {
     const { db } = await freshDb();
     const { eng, sb, clock, ref } = drivenEngine(db, 1);

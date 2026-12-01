@@ -28,7 +28,7 @@ import type {
 } from "./ctx.js";
 import type { Run, Step } from "./db.js";
 import type { Workspace } from "./gitops.js";
-import { SANDBOX_HOME, SandboxTransportError } from "./opensandbox.js";
+import { SANDBOX_HOME, SandboxTransportError, SandboxUnreachableError } from "./opensandbox.js";
 import { codepointCompare, isDir } from "./paths.js";
 import { TarWriter } from "./tar.js";
 import { finalResult, readTranscript } from "./transcript.js";
@@ -109,6 +109,8 @@ export async function ensureCurrent(ctx: StepCtx, step: Step): Promise<void> {
 /** How often a step whose call dropped looks for its agent's exit-code file, and the longest wait between looks after transport errors. */
 const EXIT_POLL_MS = 5000;
 const EXIT_POLL_MAX_MS = 60_000;
+/** The longest a single look may run on the sandbox (also bounded by the step's remaining time). */
+const EXIT_POLL_TIMEOUT_S = 30;
 
 export const DONE_CHECK_OUTPUT = "/workspace/.factory/evidence/done-check-output.txt";
 
@@ -498,24 +500,35 @@ export class AgentSandbox {
   }
 
   /**
-   * Wait for a turn whose call dropped: read its exit-code file every 5 s (with backoff after a transport error), until it
-   * appears or the step's time is spent. The result is the agent's own exit code.
+   * Wait for a turn whose call dropped: read its exit-code file every 5 s, until it appears or the step's time is spent.
+   * A poll the server cannot take (a restart, a dropped connection) backs off and polls again. Any other error, such as
+   * HTTP 404 for a sandbox that is gone, ends the wait at once. The result is the agent's own exit code.
    */
   private async awaitExit(exitFile: string, kind: string): Promise<CommandResult> {
+    const timer = clock(this.ctx);
     let wait = EXIT_POLL_MS;
     for (;;) {
+      // One read of the remaining time per poll: its command, its client bound and the sleep after it all use it.
+      const remainingS = this.remainingS();
+      if (remainingS <= 0) throw new StepFailure(`${kind}: timed out waiting for the agent after its call dropped`);
+      const pollStartMs = timer.now();
       try {
-        const read = await this.sh(`cat ${claude.shellQuote(exitFile)}`, null, 30);
+        const read = await this.live.run(`cat ${claude.shellQuote(exitFile)}`, {
+          uid: this.uid,
+          gid: this.gid,
+          envs: null,
+          timeoutS: Math.min(EXIT_POLL_TIMEOUT_S, remainingS),
+          abortS: remainingS,
+        });
         const code = /^\d+$/.test(read.stdout.trim()) ? Number(read.stdout) : null;
         if (read.exitCode === 0 && code !== null) return { exitCode: code, stdout: "", stderr: "" };
         wait = EXIT_POLL_MS;
       } catch (error) {
-        if (!(error instanceof SandboxTransportError)) throw error;
+        if (!(error instanceof SandboxTransportError || error instanceof SandboxUnreachableError)) throw error;
         wait = Math.min(wait * 2, EXIT_POLL_MAX_MS);
       }
-      if (this.remainingS() <= 0)
-        throw new StepFailure(`${kind}: timed out waiting for the agent after its call dropped`);
-      await clock(this.ctx).sleep(Math.min(wait, this.remainingS() * 1000));
+      const leftMs = remainingS * 1000 - (timer.now() - pollStartMs);
+      await timer.sleep(Math.max(0, Math.min(wait, leftMs)));
     }
   }
 
@@ -627,6 +640,13 @@ export class AgentSandbox {
       throw new StepFailure(
         `${kind}: no result file (${provider} exit ${r.exitCode}; ${fr?.subtype ?? ""} ${cut(fr?.result ?? "", 200)}; ` +
           `stderr: ${tail(stderr.toString("utf8"), 300)})`,
+      );
+    }
+    // A Claude turn whose shell exits non-zero may have failed before claude started (its setup), and then the result
+    // file is an earlier turn's: it is not collected. `agy` keeps its own behavior.
+    if (provider !== "agy" && r.exitCode !== 0) {
+      throw new StepFailure(
+        `${kind}: the agent's turn exited ${r.exitCode}; its result file is not used (stderr: ${tail(stderr.toString("utf8"), 300)})`,
       );
     }
     let result: unknown;

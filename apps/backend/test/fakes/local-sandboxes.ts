@@ -2,6 +2,10 @@
  * OpenSandbox as the step tests fake it: each sandbox is a local directory that stands in for its filesystem root.
  * Commands run in `sh` with every /workspace path moved under that directory; the Claude command calls the agent
  * callback instead. Records every create, command and upload.
+ *
+ * Commands reach the fake through the real OpenSandbox client (`src/opensandbox.ts`): the fake answers the HTTP
+ * requests that client makes (the execd endpoint lookup and the command). A fault a hook injects (`faultHooks`) fails
+ * the way a real server's would, and a dropped call is a connection that resets, so the client classifies it itself.
  */
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -9,7 +13,7 @@ import { Writable } from "node:stream";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { SandboxTransportError } from "../../src/opensandbox.js";
+import { OpenSandbox, SandboxTransportError } from "../../src/opensandbox.js";
 import type {
   CommandResult,
   CreateSandbox,
@@ -31,9 +35,60 @@ export interface AgentCall {
 /** What the fake Claude Code does in the sandbox: write files under call.root; returns its exit code. */
 export type Agent = (call: AgentCall) => number | void;
 
+/** An HTTP request the fake server gets. `command` is the command the call is for (an endpoint lookup is for the command it precedes). */
+export interface ServerRequest {
+  kind: "endpoint" | "command";
+  sandbox: string;
+  command: string;
+}
+
+/** How the fake server answers a request instead of serving it: the connection fails, or the server answers an HTTP status. */
+export type ServerFault = { unreachable: true } | { status: number; body?: string };
+
 /** The skill a step's prompt names. */
 function skillOf(command: string): string {
   return /`([a-z]+)` step\. Follow the/.exec(command)?.[1] ?? "?";
+}
+
+const SERVER_URL = "http://sandboxes.test";
+const EXECD_PATH = /^\/execd\/([^/]+)\/command$/;
+const ENDPOINT_PATH = /^\/v1\/sandboxes\/([^/]+)\/endpoints\/\d+$/;
+
+/** The body of a command call: the command and its environment, as OpenSandbox's client sends them. */
+interface CommandBody {
+  command: string;
+  envs?: Record<string, string> | null;
+}
+
+function isCommandBody(value: unknown): value is CommandBody {
+  return typeof value === "object" && value !== null && "command" in value && typeof value.command === "string";
+}
+
+/** The response a fault stands for. An unreachable server fails the request itself, as a refused connection does. */
+function faultResponse(fault: ServerFault): Response {
+  if ("unreachable" in fault) throw new TypeError("fetch failed");
+  return new Response(fault.body ?? "", { status: fault.status });
+}
+
+/** A command's result as the execd event stream: its output, then the completion event with the exit code. */
+function eventStream(result: CommandResult): Response {
+  const events: Array<Record<string, unknown>> = [];
+  if (result.stdout) events.push({ type: "stdout", text: result.stdout });
+  if (result.stderr) events.push({ type: "stderr", text: result.stderr });
+  events.push({ type: "execution_complete", exit_code: result.exitCode });
+  return new Response(events.map((event) => `${JSON.stringify(event)}\n`).join(""), {
+    headers: { "Content-Type": "text/event-stream" },
+  });
+}
+
+/** A command's stream that resets while the command still runs: the body fails before any completion event. */
+function droppedStream(): Response {
+  const body = new ReadableStream<Uint8Array>({
+    pull: (controller) => {
+      controller.error(new TypeError("terminated"));
+    },
+  });
+  return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
 }
 
 /**
@@ -51,9 +106,21 @@ export class LocalSandboxes implements SandboxClient {
   extracted: Array<Array<string>> = [];
   /** Hooks run before a command: return a result to replace it. */
   before: Array<(id: string, command: string) => CommandResult | void> = [];
+  /** Hooks offered every HTTP request the fake server gets: a hook returns a fault to answer that request instead. */
+  faultHooks: Array<(request: ServerRequest) => ServerFault | void> = [];
   private counter = 0;
+  /** The real client that runs commands here: it talks to this fake through `serve`. */
+  private readonly client: OpenSandbox;
+  /** The command the client is about to send: its endpoint lookup comes first, synchronously, so the lookup is for it. */
+  private endpointCommand = "";
+  /** A non-transport error a command raised inside the fake: `run` rethrows it as itself, not as the HTTP error that carried it. */
+  private failures = new Map<string, unknown>();
 
-  constructor(public agent: Agent) {}
+  constructor(public agent: Agent) {
+    this.client = new OpenSandbox(SERVER_URL, "fake-key", {
+      fetch: (input, init) => this.serve(input, init),
+    });
+  }
 
   /** A fresh sandbox, or, when `restoreFrom` names a snapshot, one with a copy of that snapshot's filesystem. */
   async create(opts: CreateSandbox): Promise<string> {
@@ -146,6 +213,60 @@ export class LocalSandboxes implements SandboxClient {
 
   async run(id: string, command: string, opts: RunOptions): Promise<CommandResult> {
     this.commands.push({ id, command, opts });
+    this.endpointCommand = command;
+    try {
+      return await this.client.run(id, command, opts);
+    } catch (error) {
+      const raised = this.failures.get(id);
+      this.failures.delete(id);
+      throw raised ?? error;
+    }
+  }
+
+  /** The HTTP server of the fake: the execd endpoint lookup and the command, as OpenSandbox's execd answers them. */
+  private async serve(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+    const path = new URL(String(input)).pathname;
+    const endpoint = ENDPOINT_PATH.exec(path);
+    if (endpoint) return this.serveEndpoint(endpoint[1]!);
+    const command = EXECD_PATH.exec(path);
+    if (command) {
+      const body: unknown = JSON.parse(String(init?.body));
+      if (!isCommandBody(body)) return new Response("not a command call", { status: 400 });
+      return this.serveCommand(command[1]!, body);
+    }
+    return new Response(`no route for ${path}`, { status: 599 });
+  }
+
+  private serveEndpoint(sandbox: string): Response {
+    const fault = this.fault({ kind: "endpoint", sandbox, command: this.endpointCommand });
+    if (fault) return faultResponse(fault);
+    if (!this.roots.has(sandbox) || this.deleted.includes(sandbox)) return new Response("no sandbox", { status: 404 });
+    return Response.json({ endpoint: `sandboxes.test/execd/${sandbox}`, headers: {} });
+  }
+
+  private async serveCommand(sandbox: string, body: CommandBody): Promise<Response> {
+    const fault = this.fault({ kind: "command", sandbox, command: body.command });
+    if (fault) return faultResponse(fault);
+    try {
+      const result = await this.execute(sandbox, body.command, { uid: 0, gid: 0, envs: body.envs });
+      return eventStream(result);
+    } catch (error) {
+      // The call dropped, not the command: the stream resets while the command goes on (see runClaudeTurn).
+      if (error instanceof SandboxTransportError) return droppedStream();
+      this.failures.set(sandbox, error);
+      return new Response(error instanceof Error ? error.message : String(error), { status: 500 });
+    }
+  }
+
+  private fault(request: ServerRequest): ServerFault | undefined {
+    for (const hook of this.faultHooks) {
+      const fault = hook(request);
+      if (fault) return fault;
+    }
+    return undefined;
+  }
+
+  private async execute(id: string, command: string, opts: RunOptions): Promise<CommandResult> {
     for (const hook of this.before) {
       const replaced = hook(id, command);
       if (replaced) return replaced;
@@ -257,7 +378,7 @@ export class LocalSandboxes implements SandboxClient {
 
   /**
    * Drop the call of the next Claude turn while its agent is mid-run, as an OpenSandbox server restart or a network blip
-   * does: the call fails with a transport error, and the agent goes on in the sandbox until `finish()`, which waits for it.
+   * does: the call's connection resets, and the agent goes on in the sandbox until `finish()`, which waits for it.
    */
   dropNextCall(): { finish(): Promise<void> } {
     let release!: () => void;

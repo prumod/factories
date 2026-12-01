@@ -23,18 +23,32 @@ export class SandboxError extends Error {
 }
 
 /**
- * A command call that dropped, not one that ended: the connection reset, the server was unreachable, or the stream
+ * A command call that dropped after the command was sent: the connection reset, the call timed out, or the stream
  * ended without a completion event. The command may still be running in the sandbox. A non-zero exit code is not one.
  */
 export class SandboxTransportError extends SandboxError {
   override name = "SandboxTransportError";
 }
 
-/** A fetch or stream failure of the connection itself (not our own timeout, not an HTTP status): connection reset, server unreachable. */
-function isDroppedCall(error: unknown): boolean {
-  if (error instanceof SandboxError || !(error instanceof Error)) return false;
-  return error.name !== "TimeoutError" && error.name !== "AbortError";
+/**
+ * A command call the server could not take: its connection failed, its lookup timed out, or it answered 502, 503 or
+ * 504 (restarting, or a proxy that is down). The command was not sent, so it is not running in the sandbox.
+ */
+export class SandboxUnreachableError extends SandboxError {
+  override name = "SandboxUnreachableError";
 }
+
+/** An HTTP error answer of the server, with its status. */
+class SandboxStatusError extends SandboxError {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+const UNREACHABLE_STATUSES = new Set([502, 503, 504]);
 
 function errorText(error: unknown): string {
   const cause = error instanceof Error && error.cause instanceof Error ? ` (${error.cause.message})` : "";
@@ -310,7 +324,10 @@ export class OpenSandbox implements SandboxClient {
       params: { use_server_proxy: "true" },
     });
     if (r.status !== 200)
-      throw new SandboxError(`execd endpoint for ${sid}: HTTP ${r.status}: ${head(await r.text(), 300)}`);
+      throw new SandboxStatusError(
+        `execd endpoint for ${sid}: HTTP ${r.status}: ${head(await r.text().catch(() => ""), 300)}`,
+        r.status,
+      );
     const ep = await r.json();
     // The proxy URL names the server by the host it saw; keep our own base URL
     // and take only the path, so this works from any container on the network.
@@ -319,15 +336,36 @@ export class OpenSandbox implements SandboxClient {
     return { base: this.baseUrl + path, headers: ep.headers || {} };
   }
 
-  /** Run a command in the sandbox and wait for it. A call that drops (not one that times out) throws a SandboxTransportError. */
+  /**
+   * The execd endpoint of a command call. A lookup that fails before the server answers, or that the server answers with
+   * 502, 503 or 504, means the command was not sent: SandboxUnreachableError. Any other answer (404: the sandbox is gone)
+   * stays an error of its own.
+   */
+  private async commandEndpoint(sid: string): Promise<Execd> {
+    try {
+      return await this.#execd(sid);
+    } catch (error) {
+      if (error instanceof SandboxStatusError && !UNREACHABLE_STATUSES.has(error.status)) throw error;
+      const message =
+        error instanceof SandboxStatusError
+          ? error.message
+          : `execd endpoint for ${sid} unreachable: ${errorText(error)}`;
+      throw new SandboxUnreachableError(message);
+    }
+  }
+
+  /**
+   * Run a command in the sandbox and wait for it. A call the server cannot take throws SandboxUnreachableError (the command
+   * was not sent). A call that drops after the command was sent throws SandboxTransportError, including one that times out.
+   */
   async run(sid: string, command: string, opts: RunOptions): Promise<CommandResult> {
-    // A failed endpoint lookup means the command was never sent: it is not a dropped call.
-    const ex = await this.#execd(sid);
+    const ex = await this.commandEndpoint(sid);
     try {
       return await this.#runCommand(ex, command, opts);
     } catch (error) {
-      if (isDroppedCall(error)) throw new SandboxTransportError(`command call dropped: ${errorText(error)}`);
-      throw error;
+      // An HTTP error or a non-zero exit is the server's own answer; anything else is a call that dropped.
+      if (error instanceof SandboxError) throw error;
+      throw new SandboxTransportError(`command call dropped: ${errorText(error)}`);
     }
   }
 
@@ -346,9 +384,10 @@ export class OpenSandbox implements SandboxClient {
       method: "POST",
       headers: { ...ex.headers, "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout((timeoutS + 120) * 1000),
+      signal: AbortSignal.timeout((opts.abortS ?? timeoutS + 120) * 1000),
     });
-    if (r.status !== 200) throw new SandboxError(`run command: HTTP ${r.status}: ${head(await r.text(), 300)}`);
+    if (r.status !== 200)
+      throw new SandboxError(`run command: HTTP ${r.status}: ${head(await r.text().catch(() => ""), 300)}`);
     const out: Array<string> = [];
     const err: Array<string> = [];
     let code: number | null = null;

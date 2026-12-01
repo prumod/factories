@@ -9,6 +9,7 @@ import {
   SANDBOX_PATH,
   SandboxError,
   SandboxTransportError,
+  SandboxUnreachableError,
   sandboxSpec,
   TOOLS_DIR,
 } from "../src/opensandbox.js";
@@ -436,6 +437,73 @@ describe("execd", () => {
       res.end(sse([{ type: "error", error: { exit_code: 3 } }]));
     });
     expect((await client.run("sb-1", "x", { uid: 1, gid: 1 })).exitCode).toBe(3);
+  });
+
+  test("an endpoint lookup the server cannot answer is unreachable: the command was not sent", async () => {
+    const outcomes: Array<unknown> = [];
+    for (const status of [502, 503, 504]) {
+      fake.on("GET", /^\/v1\/sandboxes\/sb-1\/endpoints\/44772$/, (_r, res) => void res.writeHead(status).end("down"));
+      outcomes.push(await client.run("sb-1", "x", { uid: 1, gid: 1 }).catch((error: unknown) => error));
+    }
+    const timedOut = new OpenSandbox(fake.url, KEY, {
+      fetch: async (input, init) => {
+        if (String(input).includes("/endpoints/")) throw new DOMException("the lookup timed out", "TimeoutError");
+        return fetch(input, init);
+      },
+    });
+    const timedOutOutcome = await timedOut.run("sb-1", "x", { uid: 1, gid: 1 }).catch((error: unknown) => error);
+    const refusedOutcome = await new OpenSandbox("http://127.0.0.1:1", KEY)
+      .run("sb-1", "x", { uid: 1, gid: 1 })
+      .catch((error: unknown) => error);
+    outcomes.push(timedOutOutcome, refusedOutcome);
+
+    expect(outcomes.map((outcome) => outcome instanceof SandboxUnreachableError)).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+    ]);
+  });
+
+  test("an endpoint lookup that finds no sandbox is an HTTP error, not unreachable", async () => {
+    fake.on("GET", /^\/v1\/sandboxes\/sb-1\/endpoints\/44772$/, (_r, res) => void res.writeHead(404).end("gone"));
+    const outcome = await client.run("sb-1", "x", { uid: 1, gid: 1 }).catch((error: unknown) => error);
+    expect(outcome).toBeInstanceOf(SandboxError);
+    expect(outcome).not.toBeInstanceOf(SandboxUnreachableError);
+    expect(outcome).not.toBeInstanceOf(SandboxTransportError);
+  });
+
+  test("a command call that times out is a dropped call: the command was sent", async () => {
+    const timedOut = new OpenSandbox(fake.url, KEY, {
+      fetch: async (input, init) => {
+        if (String(input).endsWith("/command")) throw new DOMException("the call timed out", "TimeoutError");
+        return fetch(input, init);
+      },
+    });
+    const outcome = await timedOut.run("sb-1", "x", { uid: 1, gid: 1 }).catch((error: unknown) => error);
+    expect(outcome).toBeInstanceOf(SandboxTransportError);
+  });
+
+  test("a command call that the caller's bound stops is a dropped call, and it stops at that bound", async () => {
+    fake.on("POST", new RegExp(`^${PROXY}/command$`), () => undefined); // the server never answers
+    const startedMs = Date.now();
+    const outcome = await client
+      .run("sb-1", "x", { uid: 1, gid: 1, timeoutS: 600, abortS: 0.2 })
+      .catch((error: unknown) => error);
+    expect(outcome).toBeInstanceOf(SandboxTransportError);
+    expect(Date.now() - startedMs).toBeLessThan(5000);
+  });
+
+  test("an HTTP error whose body is cut off is still an HTTP error, not a dropped call", async () => {
+    fake.on("POST", new RegExp(`^${PROXY}/command$`), (_r, res) => {
+      res.writeHead(500, { "Content-Length": "100" });
+      res.write("boom");
+      setTimeout(() => res.destroy(), 5);
+    });
+    const outcome = await client.run("sb-1", "x", { uid: 1, gid: 1 }).catch((error: unknown) => error);
+    expect(outcome).toBeInstanceOf(SandboxError);
+    expect(outcome).not.toBeInstanceOf(SandboxTransportError);
   });
 
   test("upload sends metadata and file as multipart; download returns bytes or null", async () => {
