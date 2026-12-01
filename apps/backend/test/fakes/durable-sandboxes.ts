@@ -17,6 +17,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -62,16 +63,22 @@ export function releaseAgents(stateDir: string): void {
 export function agentRunning(stateDir: string): boolean {
   if (!existsSync(stateDir)) return false;
   for (const entry of readdirSync(stateDir, { withFileTypes: true })) {
-    const turns = join(stateDir, entry.name, "root", "workspace", ".factory", "turns");
-    if (!entry.isDirectory() || !existsSync(turns)) continue;
+    const sandbox = join(stateDir, entry.name);
+    const turns = join(sandbox, "root", "workspace", ".factory", "turns");
+    // A deleted sandbox's processes were ended by its delete, so a pid file left in it names nothing running.
+    if (!entry.isDirectory() || existsSync(join(sandbox, "deleted")) || !existsSync(turns)) continue;
     for (const step of readdirSync(turns)) {
       for (const file of readdirSync(join(turns, step))) {
         if (!file.endsWith(".pid")) continue;
         try {
-          process.kill(Number(readFileSync(join(turns, step, file), "utf8")), 0);
-          return true;
+          const pid = Number(readFileSync(join(turns, step, file), "utf8"));
+          // kill(0) would signal the caller's own process group: only a positive pid names a process of the sandbox.
+          if (Number.isInteger(pid) && pid > 0) {
+            process.kill(pid, 0);
+            return true;
+          }
         } catch {
-          // not alive
+          // not alive, or its file is gone
         }
       }
     }
@@ -118,8 +125,12 @@ function readMeta(file: string): Meta {
 export class DurableSandboxes implements SandboxClient {
   constructor(private readonly stateDir: string) {
     mkdirSync(join(stateDir, "bin"), { recursive: true });
-    writeFileSync(join(stateDir, "bin", "claude"), FAKE_CLAUDE);
-    chmodSync(join(stateDir, "bin", "claude"), 0o755);
+    // Renamed over the old file: a turn that is starting reads a whole program, never one being rewritten.
+    const claude = join(stateDir, "bin", "claude");
+    const temporary = `${claude}.${process.pid}.tmp`;
+    writeFileSync(temporary, FAKE_CLAUDE);
+    chmodSync(temporary, 0o755);
+    renameSync(temporary, claude);
   }
 
   private dir(id: string): string {
