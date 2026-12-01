@@ -23,7 +23,8 @@ import {
   UsageError,
 } from "../src/cli.js";
 import type { Io, Services } from "../src/cli.js";
-import { FakeGitHub, LocalSandboxes, MemDb, tmp } from "./fakes.js";
+import { FakeGitHub, MemDb, tmp } from "./fakes.js";
+import { LocalSandboxes } from "./fakes/local-sandboxes.js";
 import { ROOT } from "./helpers.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
