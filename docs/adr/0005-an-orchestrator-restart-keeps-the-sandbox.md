@@ -12,6 +12,8 @@ An Orchestrator restart (a deploy, a crash, an OOM kill, the exit after a defini
 
 **Rules.** Whether a step is re-attached is one pure decision (`apps/backend/src/reattach.ts`, after ADR 0003), tested through recovery. First match wins: re-attach off (`FACTORY_REATTACH=0`); the run moved on or a Revert is pending, so Stop, Cancel, Rewind and Rerun win; not a Claude agent, or GRADE or OPEN_PR; its Stage gone from the loaded definition, or now on another provider than Claude; the sandboxes could not be listed; no sandbox, or it is missing; the sandbox is not the step's own; 3 re-attaches already. Otherwise re-attach. Each re-attach is a timestamp in `steps.reattaches`, recorded only while the step runs and holds that sandbox, at the same Stage and `state_seq` with no Revert pending, and with the re-attach count the decision saw. A step whose re-attach is not recorded is not started, and its sandbox is left to the sweep. The re-attached agent's time is the step timeout less wall time since the Stage was entered, less stored downtime.
 
+**Shutdown.** SIGTERM and SIGINT abort the serve loops. The process then waits until no push holds a lock (up to 25 s), closes the database pool and exits; it does not wait for running agents. The definition-change exit takes the same path before it exits with its restart code. The compose service gets a stop grace period of 60 s, so a push in progress can finish; there is no drain step.
+
 ## Considered options
 
 - **Snapshot the sandbox at shutdown and continue the session from it.** Rejected: a snapshot of an implementer sandbox took 92–96 s with the sandbox paused 88–94 s, longer than a deploy should wait, and a crash or SIGKILL takes no snapshot at all.
