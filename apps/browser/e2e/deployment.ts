@@ -45,6 +45,34 @@ interface StartOptions {
   runsDriven?: boolean;
 }
 
+/** How a factory process ended: its exit code, or the signal that ended it. */
+export interface Ended {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+}
+
+/** Whether the process has ended, by an exit or by a signal. An 'exit' event that came before a listener is not seen again. */
+function hasEnded(server: ChildProcess): boolean {
+  return server.exitCode !== null || server.signalCode !== null;
+}
+
+/** How the process ends: at once when it has already ended, else when it does. */
+function endOf(server: ChildProcess): Promise<Ended> {
+  if (hasEnded(server)) return Promise.resolve({ code: server.exitCode, signal: server.signalCode });
+  return new Promise((resolve) => {
+    server.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+}
+
+/** How the process ends, or null when it has not ended within `ms`. The timer is cleared once the process ends first. */
+function endWithin(server: ChildProcess, ms: number): Promise<Ended | null> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(resolve, ms, null);
+  });
+  return Promise.race([endOf(server), timeout]).finally(() => clearTimeout(timer));
+}
+
 /** One deployment across restarts: its own database and data directory. */
 export class Deployment {
   readonly dataDir = mkdtempSync(join(tmpdir(), "factory-e2e-deployment-"));
@@ -157,21 +185,15 @@ export class Deployment {
     return agentRunning(this.sandboxDir);
   }
 
-  /** Send `signal` to the factory's process and resolve with how it ended: its exit code, or the signal that killed it. */
-  async terminate(
-    signal: "SIGTERM" | "SIGKILL",
-    withinMs = 30_000,
-  ): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+  /**
+   * Send `signal` to the factory's process and resolve with how it ended. When it does not end within `withinMs`, it is
+   * killed with SIGKILL and this throws; the process still counts as this deployment's, so close() ends it.
+   */
+  async terminate(signal: "SIGTERM" | "SIGKILL", withinMs = 30_000): Promise<Ended> {
     const server = this.server;
     if (!server) throw new Error("the factory is not running");
-    const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
-      server.once("exit", (code, sig) => resolve({ code, signal: sig }));
-    });
     server.kill(signal);
-    const timeout = new Promise<null>((resolve) => {
-      setTimeout(resolve, withinMs, null);
-    });
-    const ended = await Promise.race([exited, timeout]);
+    const ended = await endWithin(server, withinMs);
     if (ended === null) {
       server.kill("SIGKILL");
       throw new Error(`the factory did not exit within ${withinMs} ms of ${signal}`);
@@ -180,17 +202,18 @@ export class Deployment {
     return ended;
   }
 
+  /** Stop the factory: SIGTERM, then SIGKILL after 3 s. A factory that already ended, by a signal or an exit, needs nothing. */
   async stop(): Promise<void> {
     const server = this.server;
     this.server = null;
-    if (!server || server.exitCode !== null) return;
-    const exited = new Promise((resolve) => {
-      server.once("exit", resolve);
-    });
+    if (!server || hasEnded(server)) return;
     server.kill("SIGTERM");
     const forced = setTimeout(() => server.kill("SIGKILL"), 3000);
-    await exited;
-    clearTimeout(forced);
+    try {
+      await endOf(server);
+    } finally {
+      clearTimeout(forced);
+    }
   }
 
   /** Set what the GitHub fake holds; it reads the file on every request. */
@@ -211,9 +234,12 @@ export class Deployment {
   }
 
   async close(): Promise<void> {
-    await this.stop();
-    killAgents(this.sandboxDir); // a stopped server leaves its agents running
-    await this.seed.close();
-    rmSync(this.dataDir, { recursive: true, force: true });
+    try {
+      await this.stop();
+    } finally {
+      killAgents(this.sandboxDir); // a stopped server leaves its agents running
+      await this.seed.close();
+      rmSync(this.dataDir, { recursive: true, force: true });
+    }
   }
 }
