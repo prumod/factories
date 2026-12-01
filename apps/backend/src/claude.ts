@@ -93,10 +93,11 @@ function writeWhole(text: string, file: string): string {
 
 /**
  * Shell command for one agent turn: Claude Code headless in /workspace/repo; `resume` continues the sandbox's last
- * session. The turn runs in a session of its own (`setsid`), so its wrapper leads a process group that holds the agent
- * too: a dead wrapper's agent can be stopped by its group (`stopTurnCommand`). The wrapper writes the pid file first,
- * removes the previous result file, runs Claude and writes the exit code last (`turn` names both files). `restart` is the
- * number of this relaunch of a dead agent: the command records it before the turn starts.
+ * session. The turn runs in a session of its own (`setsid -w`), so its wrapper leads a process group that holds the agent
+ * too: a dead wrapper's agent can be stopped by its group (`stopTurnCommand`). Where `setsid -w` cannot run (busybox's, or
+ * none), the session runs in a plain shell: the pid file then leads no group, and the stop kills the pid alone. The wrapper
+ * writes the pid file first, removes the previous result file, runs Claude and writes the exit code last (`turn` names both
+ * files). `restart` is the number of this relaunch of a dead agent: the command records it before the turn starts.
  */
 export function command(
   prompt: string,
@@ -132,22 +133,49 @@ export function command(
     `mkdir -p ${shellQuote(turn.pid.slice(0, turn.pid.lastIndexOf("/")))}`,
     ...(restart ? [`: > ${shellQuote(restartFile(restart.stepId, restart.number))}`] : []),
   ];
-  return `unset ANTHROPIC_API_KEY; ${prepare.join(" && ")} && setsid -w sh -c ${shellQuote(session)}`;
+  const quoted = shellQuote(session);
+  return (
+    `unset ANTHROPIC_API_KEY; ${prepare.join(" && ")} && ` +
+    `if setsid -w true 2>/dev/null; then setsid -w sh -c ${quoted}; else sh -c ${quoted}; fi`
+  );
 }
 
 /**
+ * A shell function, `live_in_group`: succeeds while a process that is not a zombie has `group` as its pid or as its process
+ * group. It reads /proc, where a zombie's state is `Z`: `kill -0` would count an unreaped zombie as a live process.
+ */
+const LIVE_IN_GROUP =
+  "live_in_group() { for s in /proc/[0-9]*/stat; do " +
+  'read -r line < "$s" 2>/dev/null || continue; ' +
+  "pid=${line%% *}; rest=${line##*) }; set -- $rest; " +
+  '{ [ "$pid" = "$group" ] || [ "$3" = "$group" ]; } || continue; ' +
+  'case "$1" in Z|X) continue;; esac; return 0; done; return 1; }';
+
+/**
  * The command that stops a dead turn's processes before its relaunch: SIGKILL to the process group its pid file names (the
- * wrapper leads it, and the agent it started is in it). It exits 0 once the group is gone, and 1 when processes of it are
- * still there after a bounded wait. A turn with no pid file has no group, so it exits 0.
+ * wrapper leads it, and the agent it started is in it), or to the pid alone when no group holds it (a session that could not
+ * be started, see `command`). It exits 0 once no live process is left in that group, and 1 when one survives a bounded
+ * wait, or when the pid file holds no process id above 1. A zombie is not live: a sandbox's PID 1 does not reap the orphans
+ * it adopts. A turn with no pid file has no group, so it exits 0.
  */
 export function stopTurnCommand(stepId: string, turn: number): string {
   const pid = shellQuote(turnFiles(stepId, turn).pid);
   // A negative pid names a group. dash's kill takes it without `--` (with `--` it fails: "Illegal number").
   return (
     `group=$(cat ${pid} 2>/dev/null) || exit 0; ` +
-    `kill -KILL -"$group" 2>/dev/null; ` +
-    `for i in $(seq 50); do kill -0 -"$group" 2>/dev/null || exit 0; sleep 0.1; done; exit 1`
+    `case "$group" in ''|*[!0-9]*|0|1) exit 1;; esac; ` +
+    `kill -KILL -"$group" 2>/dev/null || kill -KILL "$group" 2>/dev/null; ` +
+    `${LIVE_IN_GROUP}; for i in $(seq 50); do live_in_group || exit 0; sleep 0.1; done; exit 1`
   );
+}
+
+/**
+ * Whether a call's exit code is the wrapper's own: a shell's exit code, 0 to 126. OpenSandbox reports -1 for a command that
+ * a signal or its timeout killed, and 127 for one whose error is not a number; a signal's shell code is 128 or more. None of
+ * those says how the turn ended, so its files do.
+ */
+export function isWrapperExit(exitCode: number): boolean {
+  return exitCode >= 0 && exitCode <= 126;
 }
 
 /**

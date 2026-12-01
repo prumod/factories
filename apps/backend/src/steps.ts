@@ -300,6 +300,16 @@ function doneCheckField(doneCheck: DoneCheckSummary | null): Dict {
   };
 }
 
+/** The verification command of a goal-rounds step whose push happened before a restart: it runs once, at the pushed head. */
+async function pushedDoneCheck(sb: AgentSandbox, command: string): Promise<DoneCheckSummary> {
+  const checkResult = await sb.doneCheck(command);
+  return {
+    command,
+    rounds: [{ round: 1, exit_code: checkResult.exitCode }],
+    failing: checkResult.exitCode === 0 ? null : checkResult,
+  };
+}
+
 /** Serialize an ImplementOutcome into the step outcome JSON stored in Postgres and consumed by Engine.onImplement. */
 export function serializeImplementOutcome(outcome: ImplementOutcome): Dict {
   switch (outcome.kind) {
@@ -389,7 +399,10 @@ export async function runImplement(
         log.info(
           `step ${step.id}: its commit ${pushedHead} was pushed before the Orchestrator restart; recorded as bundled`,
         );
-        return { kind: "pushed", implement, doneCheck: null, head: pushedHead };
+        // A goal-rounds step's verification command still runs once at the pushed head, with no agent turn: a failing check
+        // fails the step as it does when no restart happened.
+        const pushedCheck = check === null ? null : await pushedDoneCheck(sb, check);
+        return { kind: "pushed", implement, doneCheck: pushedCheck, head: pushedHead };
       }
 
       let doneCheck: DoneCheckSummary | null = null;
@@ -504,21 +517,17 @@ const TEST_COMMAND_EXIT = "/workspace/.factory/evidence/test-command-exit.txt";
 const MEDIA = [".png", ".jpg", ".jpeg", ".webm", ".mp4"];
 
 /**
- * The exit code of one of a Verify step's own checks. A re-attached step whose agent began takes the code the check left, so
- * the check does not run again beside the agent. When no code is left (the check was killed, or its file is gone), the check
- * runs again: the factory's check never drops out of the verdict.
+ * Runs the factory test command in /workspace/repo: its output goes to the evidence folder, its exit code to TEST_COMMAND_EXIT.
+ * The exit-code file is removed first, so a run that never finishes leaves no code behind for a later read to take as its own.
  */
-async function keptOrRun(
-  sb: AgentSandbox,
-  began: boolean,
-  exitFile: string,
-  run: () => Promise<number>,
-): Promise<number> {
-  if (began) {
-    const kept = await sb.recordedExit(exitFile);
-    if (kept !== null) return kept;
-  }
-  return run();
+async function runTestCommand(sb: AgentSandbox, command: string): Promise<number> {
+  const r = await sb.sh(
+    `rm -f ${TEST_COMMAND_EXIT}; cd /workspace/repo && (${command}) > /workspace/.factory/evidence/test-command-output.txt 2>&1; ` +
+      `code=$?; echo $code > ${TEST_COMMAND_EXIT}; exit $code`,
+    null,
+    900,
+  );
+  return r.exitCode;
 }
 
 export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntryOptions): Promise<Dict> {
@@ -558,30 +567,21 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
           "verify-context.json": context,
         });
       }
-      // A re-attached step whose agent already began has run these before it: they are not run again beside the agent, which
-      // may still work and read their output, and their evidence is not overwritten. Their exit codes were kept beside it.
+      // A re-attached step whose agent already began ran these checks before it: their exit codes are read, not run again
+      // beside the agent, which may still work and read their output. A code that is missing is settled after the agent's turn.
       const began = await sb.agentBegan();
       if (ctx.cfg.testCommand) {
-        testExit = await keptOrRun(
-          sb,
-          began,
-          TEST_COMMAND_EXIT,
-          async () =>
-            (
-              await sb.sh(
-                `rm -f ${TEST_COMMAND_EXIT}; cd /workspace/repo && (${ctx.cfg.testCommand}) > /workspace/.factory/evidence/test-command-output.txt 2>&1; ` +
-                  `code=$?; echo $code > ${TEST_COMMAND_EXIT}; exit $code`,
-                null,
-                900,
-              )
-            ).exitCode,
-        );
+        testExit = began ? await sb.recordedExit(TEST_COMMAND_EXIT) : await runTestCommand(sb, ctx.cfg.testCommand);
       }
-      if (check !== null)
-        checkExit = await keptOrRun(sb, began, DONE_CHECK_EXIT, async () => (await sb.doneCheck(check)).exitCode);
+      if (check !== null) {
+        checkExit = began ? await sb.recordedExit(DONE_CHECK_EXIT) : (await sb.doneCheck(check)).exitCode;
+      }
       const stage = stageContext(ctx, sb.assignment);
       const turn = await sb.claude(firstPrompt(ctx, run, sb, stage), restartPrompt(ctx, run, stage));
       if (turn.kind === "wait") return turn;
+      // A check whose code was missing runs now, after the agent's turn has ended: the verdict never drops a check.
+      if (ctx.cfg.testCommand && testExit === null) testExit = await runTestCommand(sb, ctx.cfg.testCommand);
+      if (check !== null && checkExit === null) checkExit = (await sb.doneCheck(check)).exitCode;
       const verdict = turn.result;
       const files = new Map<string, string>([
         ["test-command-output.txt", "/workspace/.factory/evidence/test-command-output.txt"],

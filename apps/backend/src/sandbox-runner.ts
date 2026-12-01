@@ -128,8 +128,11 @@ const EXIT_POLL_TIMEOUT_S = 30;
 const DEAD_CONFIRM_MS = 6000;
 /** How many times a dead agent is relaunched before its step fails. */
 const MAX_RELAUNCHES = 2;
-/** A shell's exit code above this means it was killed by a signal: 128 plus the signal number, as `setsid -w` reports it. */
-const SHELL_SIGNAL_EXIT = 128;
+/**
+ * The shortest time the read that settles a completed relaunch may take, however little of the step's time is left: the turn
+ * is done, and that read says how it ended. It may run this far past the step's time (the old read was cut to 1 s).
+ */
+const POST_RELAUNCH_GRACE_S = 10;
 
 export const DONE_CHECK_OUTPUT = "/workspace/.factory/evidence/done-check-output.txt";
 /** A command's exit code is kept next to its output, so a re-attached step does not run it again to learn it. */
@@ -654,20 +657,28 @@ export class AgentSandbox {
    * Read the sandbox until `read` returns a value (null: not yet), every 5 s, within the step's remaining time. A read the
    * server cannot take (a restart, a dropped connection) backs off and reads again. Any other error, such as HTTP 404 for a
    * sandbox that is gone, ends the wait at once. When the step's time is spent, the wait fails: `after` says how it began.
+   * With a `graceS`, each read asks for at least `graceS` seconds, however little of the step's time is left, and the spent
+   * time still allows one read: a turn that completed is not lost to the clock. Without it, a read never asks for more than
+   * the step has left.
    */
   private async poll<Value>(
     kind: string,
     after: string,
-    read: (remainingS: number) => Promise<Value | null>,
+    read: (budgetS: number) => Promise<Value | null>,
+    graceS = 0,
   ): Promise<Value> {
     const timer = clock(this.ctx);
     let wait = EXIT_POLL_MS;
+    let graced = false;
     for (;;) {
       // The remaining time is read again for each poll: a read that was slow has used some of it.
       const remainingS = this.remainingS();
-      if (remainingS <= 0) throw new StepFailure(`${kind}: timed out waiting for the agent ${after}`);
+      if (remainingS <= 0) {
+        if (graceS === 0 || graced) throw new StepFailure(`${kind}: timed out waiting for the agent ${after}`);
+        graced = true;
+      }
       try {
-        const value = await read(remainingS);
+        const value = await read(Math.max(remainingS, graceS));
         if (value !== null) return value;
         wait = EXIT_POLL_MS;
       } catch (error) {
@@ -708,7 +719,8 @@ export class AgentSandbox {
       let state = this.attachRead ?? (await this.latestTurn(kind, remainingS));
       this.attachRead = null;
       if (state.kind === "running" && !state.alive) {
-        await timer.sleep(Math.max(0, Math.min(DEAD_CONFIRM_MS, this.remainingS() * 1000)));
+        const confirmMs = Math.min(DEAD_CONFIRM_MS, this.remainingS() * 1000);
+        if (confirmMs > 0) await timer.sleep(confirmMs);
         const left = this.remainingS();
         if (left <= 0) return null;
         state = await this.latestTurn(kind, left);
@@ -719,11 +731,23 @@ export class AgentSandbox {
     });
   }
 
+  /**
+   * The outcome of a turn that was launched here when its call reported no wrapper exit code: its files say how it ended.
+   * Only an exited turn is final; a turn whose process died with no exit code fails the step, as nothing else can collect it.
+   */
+  private async settleLaunched(kind: string, turn: number): Promise<CommandResult> {
+    const latest = await this.settle(kind);
+    if (latest.kind !== "exited" || latest.turn !== turn) {
+      throw new StepFailure(`${kind}: the agent's turn ended without an exit code`);
+    }
+    return { exitCode: latest.exitCode, stdout: "", stderr: "" };
+  }
+
   /** Stop the processes of a dead turn: its wrapper is dead, and the agent it started must not run beside a relaunch. */
   private async stopTurn(kind: string, turn: number): Promise<void> {
     const stop = await this.sh(claude.stopTurnCommand(this.step.id, turn), null, 30);
     if (stop.exitCode !== 0) {
-      throw new StepFailure(`${kind}: the dead agent's processes are still running; it is not relaunched`);
+      throw new StepFailure(`${kind}: the dead agent's processes could not be stopped; it is not relaunched`);
     }
   }
 
@@ -769,12 +793,19 @@ export class AgentSandbox {
   }
 
   /**
-   * The exit code a command left in `path` (null when it left none). The read is a poll like the others: a read the server
-   * cannot take backs off and reads again, so a blip does not fail the step.
+   * The exit code a command left in `path` (null when it left none). It is read with `cat` through the sandbox's command path,
+   * bounded by the step's time, so a read the server cannot take backs off and reads again: a blip, or a download that fails,
+   * does not fail the step. A file that is missing reads as no code.
    */
   async recordedExit(path: string): Promise<number | null> {
-    const found = await this.poll(this.assignment.kind, "after an Orchestrator restart", async () => {
-      const text = ((await this.fetch(path)) ?? Buffer.alloc(0)).toString("utf8").trim();
+    const found = await this.poll(this.assignment.kind, "after an Orchestrator restart", async (remainingS) => {
+      const read = await this.sh(
+        `cat ${claude.shellQuote(path)}`,
+        null,
+        Math.min(EXIT_POLL_TIMEOUT_S, remainingS),
+        remainingS,
+      );
+      const text = read.exitCode === 0 ? read.stdout.trim() : "";
       return { exit: /^\d+$/.test(text) ? Number(text) : null };
     });
     return found.exit;
@@ -890,11 +921,16 @@ export class AgentSandbox {
           if (!(error instanceof SandboxTransportError)) throw error;
           completed = null;
         }
-        // A call that returns with a shell's own exit code ended its wrapper normally: that result is the turn's outcome, and
-        // a missing exit-code file is not a reason to relaunch again. A code above 128 is a wrapper killed by a signal: its
-        // turn is settled from its files, as a dropped call's is.
-        if (completed !== null && completed.exitCode <= SHELL_SIGNAL_EXIT) {
-          const started = await this.latestTurn(kind, Math.max(this.remainingS(), 1));
+        // A call that returns a shell's own exit code ended its wrapper normally: that result is the turn's outcome, and a
+        // missing exit-code file is not a reason to relaunch again. Any other code (OpenSandbox's -1 and 127, a signal) or a
+        // dropped call says nothing of the agent: its turn is settled from its files, and only an exited turn is final.
+        if (completed !== null && claude.isWrapperExit(completed.exitCode)) {
+          const started = await this.poll(
+            kind,
+            "after its relaunch",
+            (budgetS) => this.latestTurn(kind, budgetS),
+            POST_RELAUNCH_GRACE_S,
+          );
           if (turnNumber(started) !== this.turns) {
             throw new StepFailure(`${kind}: the agent could not be relaunched: ${tail(completed.stderr, 300)}`);
           }
@@ -911,9 +947,11 @@ export class AgentSandbox {
         this.turns = latest.turn;
         r = { exitCode: latest.exitCode, stdout: "", stderr: "" };
       } else {
-        const turn = claude.turnFiles(this.step.id, ++this.turns);
+        const number = ++this.turns;
+        const turn = claude.turnFiles(this.step.id, number);
+        let launched: CommandResult | null;
         try {
-          r = await this.sh(
+          launched = await this.sh(
             claude.command(fullPrompt, model, turn, undefined, this.assignment.effort, resume),
             claude.env(token, gateway),
             timeout,
@@ -921,8 +959,11 @@ export class AgentSandbox {
         } catch (error) {
           // The call dropped, not the agent: it goes on in the sandbox and leaves its exit code in the turn's exit file.
           if (!(error instanceof SandboxTransportError)) throw error;
-          r = await this.awaitExit(turn.exit, kind, "after its call dropped");
+          launched = null;
         }
+        if (launched === null) r = await this.awaitExit(turn.exit, kind, "after its call dropped");
+        else if (claude.isWrapperExit(launched.exitCode)) r = launched;
+        else r = await this.settleLaunched(kind, number);
       }
       transcriptFile = claude.TRANSCRIPT_FILE;
       stderrFile = claude.STDERR_FILE;

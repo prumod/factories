@@ -3,7 +3,7 @@
  * the rest cover shell quoting and the sandbox environment.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -51,15 +51,17 @@ describe("tests/test_claude_runner.py", () => {
 
 describe("command", () => {
   test("the exact command: a session that writes the pid file, removes the old result, runs Claude, writes the exit code last", () => {
+    const session =
+      "echo $$ > /workspace/.factory/turns/step-1/2.pid.tmp && " +
+      "mv /workspace/.factory/turns/step-1/2.pid.tmp /workspace/.factory/turns/step-1/2.pid && " +
+      "rm -f /workspace/.factory/result.json && cd /workspace/repo && " +
+      "claude -p hi --model m --output-format stream-json --verbose " +
+      "--permission-mode bypassPermissions --max-turns 5 > /workspace/.factory/transcript.jsonl 2> /workspace/.factory/claude-stderr.txt; " +
+      "code=$?; echo $code > /workspace/.factory/turns/step-1/2.exit.tmp && " +
+      "mv /workspace/.factory/turns/step-1/2.exit.tmp /workspace/.factory/turns/step-1/2.exit; exit $code";
     expect(claude.command("hi", "m", TURN, 5)).toBe(
       "unset ANTHROPIC_API_KEY; mkdir -p /workspace/.factory/turns/step-1 && " +
-        "setsid -w sh -c 'echo $$ > /workspace/.factory/turns/step-1/2.pid.tmp && " +
-        "mv /workspace/.factory/turns/step-1/2.pid.tmp /workspace/.factory/turns/step-1/2.pid && " +
-        "rm -f /workspace/.factory/result.json && cd /workspace/repo && " +
-        "claude -p hi --model m --output-format stream-json --verbose " +
-        "--permission-mode bypassPermissions --max-turns 5 > /workspace/.factory/transcript.jsonl 2> /workspace/.factory/claude-stderr.txt; " +
-        "code=$?; echo $code > /workspace/.factory/turns/step-1/2.exit.tmp && " +
-        "mv /workspace/.factory/turns/step-1/2.exit.tmp /workspace/.factory/turns/step-1/2.exit; exit $code'",
+        `if setsid -w true 2>/dev/null; then setsid -w sh -c '${session}'; else sh -c '${session}'; fi`,
     );
     expect(claude.command("hi", "m", TURN)).toContain("--max-turns 80");
   });
@@ -77,7 +79,8 @@ describe("command", () => {
   test("a relaunch records its number first, before the pid file", () => {
     const cmd = claude.command("hi", "m", TURN, 5, undefined, true, { stepId: "step-1", number: 2 });
     expect(cmd).toContain(
-      "mkdir -p /workspace/.factory/turns/step-1 && : > /workspace/.factory/turns/step-1/restart-2 && setsid -w sh -c 'echo $$ > ",
+      "mkdir -p /workspace/.factory/turns/step-1 && : > /workspace/.factory/turns/step-1/restart-2 && " +
+        "if setsid -w true 2>/dev/null; then setsid -w sh -c 'echo $$ > ",
     );
     expect(claude.command("hi", "m", TURN, 5)).not.toContain("restart-");
   });
@@ -99,6 +102,41 @@ describe("command", () => {
     expect(p).toContain("/home/agent/.claude/skills/");
     expect(p).toContain("/workspace/schemas/plan.result.schema.json");
   });
+});
+
+describe("stopTurnCommand", () => {
+  /**
+   * Runs the stop command for turn 2 against a sandbox root whose pid file holds `pidText` (null: no pid file). `kill` is
+   * replaced by a function that records its arguments and signals nothing: `kill` is a shell builtin, so a PATH entry would
+   * not shadow it, and a real `kill -KILL -0` or `-1` would signal this test's own processes.
+   */
+  function runStop(pidText: string | null): { exitCode: number; signals: string } {
+    const root = mkdtempSync(join(tmpdir(), "stop-turn-"));
+    try {
+      const log = join(root, "signals.log");
+      const turns = join(root, ".factory/turns/step-1");
+      mkdirSync(turns, { recursive: true });
+      if (pidText !== null) writeFileSync(join(turns, "2.pid"), pidText);
+      const recorder = `kill() { echo "$@" >> ${claude.shellQuote(log)}; return 1; }`;
+      const command = `${recorder}; ${claude.stopTurnCommand("step-1", 2).replaceAll("/workspace", root)}`;
+      const r = spawnSync("sh", ["-c", command], { encoding: "utf8" });
+      const signals = existsSync(log) ? readFileSync(log, "utf8") : "";
+      return { exitCode: r.status ?? -1, signals };
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  test("a turn with no pid file has no process group: it stops at once, signalling nothing", () => {
+    expect(runStop(null)).toEqual({ exitCode: 0, signals: "" });
+  });
+
+  test.each(["0", "1", "-5", "junk", ""])(
+    "a pid file that holds %j names no process group: the stop is refused and nothing is signalled",
+    (pidText) => {
+      expect(runStop(pidText)).toEqual({ exitCode: 1, signals: "" });
+    },
+  );
 });
 
 describe("env", () => {

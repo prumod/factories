@@ -8,9 +8,9 @@
  * the way a real server's would, and a dropped call is a connection that resets, so the client classifies it itself.
  */
 import { spawn, spawnSync } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
+import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { constants } from "node:os";
-import { Writable } from "node:stream";
+import { Readable, Writable } from "node:stream";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -116,7 +116,7 @@ function turnPidFileOf(command: string, root: string): string | undefined {
  * Claude Code in a fake sandbox: a program of its own, so a turn's shell runs it as a child process. It records its pid,
  * calls the agent through fd 3, and waits for the agent's exit code on fd 4.
  */
-function installClaude(root: string): void {
+function installClaude(root: string, setsid: SetsidFlavor): void {
   const bin = join(root, "bin");
   mkdirSync(bin, { recursive: true });
   const program = [
@@ -127,6 +127,55 @@ function installClaude(root: string): void {
     'exit "$agent_status"',
   ].join("\n");
   writeFileSync(join(bin, "claude"), `${program}\n`, { mode: 0o755 });
+  if (setsid !== "util-linux")
+    writeFileSync(join(bin, "setsid"), `#!/bin/sh\n${SETSID_STANDINS[setsid]}\n`, { mode: 0o755 });
+}
+
+/** The `setsid` a sandbox has: util-linux's (the default), a busybox one that refuses `-w`, or none. */
+export type SetsidFlavor = "util-linux" | "busybox" | "missing";
+
+const SETSID_STANDINS: Record<Exclude<SetsidFlavor, "util-linux">, string> = {
+  busybox: "echo 'setsid: unrecognized option: w' >&2; exit 1",
+  missing: "echo 'setsid: not found' >&2; exit 127",
+};
+
+/**
+ * A stand-in for a sandbox's PID 1 (`tail -f /dev/null` in OpenSandbox), which never reaps: it adopts the orphans its turn
+ * leaves (PR_SET_CHILD_SUBREAPER), runs the turn's shell, reports the shell's exit code on fd 5, then stays alive.
+ */
+const STAND_IN_INIT = [
+  "import ctypes, os, signal, subprocess, sys",
+  "ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0)",
+  'turn = subprocess.Popen(["sh", "-c", sys.argv[1]], pass_fds=(3, 4))',
+  String.raw`os.write(5, b"%d\n" % turn.wait())`,
+  "while True:",
+  "    signal.pause()",
+].join("\n");
+
+/** The exit code of a shell that has ended: a signal death is 128 plus the signal's number, as the shell reports it. */
+function closeOf(shell: ChildProcess): Promise<{ exitCode: number }> {
+  return new Promise((resolve) => {
+    shell.once("close", (status, signal) => {
+      resolve({ exitCode: status ?? (signal ? 128 + (constants.signals[signal] ?? 0) : 1) });
+    });
+  });
+}
+
+/** The exit code a stand-in reports on fd 5 (STAND_IN_INIT): Python reports a signal death as a negative code. */
+function standInEnded(shell: ChildProcess): Promise<{ exitCode: number }> {
+  // SAFETY: runClaudeTurn spawns the stand-in with six stdio entries, so entry 5 is its report pipe; it is then checked for a readable stream below.
+  const report = (shell.stdio as Array<unknown>)[5];
+  if (!(report instanceof Readable)) throw new Error("the stand-in's report pipe is not readable");
+  return new Promise((resolve) => {
+    let text = "";
+    report.on("data", (chunk: Buffer) => {
+      text += chunk.toString("utf8");
+      const end = text.indexOf("\n");
+      if (end < 0) return;
+      const code = Number(text.slice(0, end));
+      resolve({ exitCode: code < 0 ? 128 - code : code });
+    });
+  });
 }
 
 /** The skill a step's prompt names. */
@@ -192,6 +241,17 @@ export class LocalSandboxes implements SandboxClient {
   before: Array<(id: string, command: string) => CommandResult | void> = [];
   /** Hooks offered every HTTP request the fake server gets: a hook returns a fault to answer that request instead. */
   faultHooks: Array<(request: ServerRequest) => ServerFault | void> = [];
+  /** Hooks offered each download: an error a hook returns fails that download, as a dropped connection does. */
+  downloadFaults: Array<(path: string) => Error | undefined> = [];
+  /** Hooks that replace the exit code a Claude turn's call reports, as OpenSandbox reports -1 for a call its timeout killed. */
+  reportedCodes: Array<(command: string) => number | undefined> = [];
+  /** The sandbox's `setsid`: util-linux's (the default), a busybox one that refuses `-w`, or none. */
+  setsid: SetsidFlavor = "util-linux";
+  /**
+   * Each Claude turn runs under a stand-in for the sandbox's PID 1 (STAND_IN_INIT), which adopts the turn's orphans and never
+   * reaps them: an agent killed after its wrapper died stays an unreaped zombie in its process group, as in a real sandbox.
+   */
+  leaveZombies = false;
   private counter = 0;
   /** The real client that runs commands here: it talks to this fake through `serve`. */
   private readonly client: OpenSandbox;
@@ -292,6 +352,10 @@ export class LocalSandboxes implements SandboxClient {
   }
 
   async download(id: string, path: string): Promise<Buffer | null> {
+    for (const hook of this.downloadFaults) {
+      const fault = hook(path);
+      if (fault) throw fault;
+    }
     const file = join(this.root(id), path);
     return existsSync(file) && statSync(file).isFile() ? readFileSync(file) : null;
   }
@@ -341,6 +405,15 @@ export class LocalSandboxes implements SandboxClient {
       this.failures.set(sandbox, error);
       return new Response(error instanceof Error ? error.message : String(error), { status: 500 });
     }
+  }
+
+  /** The exit code a hook makes a Claude turn's call report in place of the turn's own; undefined for the turn's own. */
+  private reportedCode(command: string): number | undefined {
+    for (const hook of this.reportedCodes) {
+      const code = hook(command);
+      if (code !== undefined) return code;
+    }
+    return undefined;
   }
 
   private fault(request: ServerRequest): ServerFault | undefined {
@@ -403,14 +476,19 @@ export class LocalSandboxes implements SandboxClient {
   ): Promise<CommandResult> {
     const local = command.replaceAll("/workspace", `${root}/workspace`);
     mkdirSync(join(root, "workspace/repo"), { recursive: true }); // the turn's shell starts there; a test that loaded no inputs has an empty one
-    installClaude(root);
+    installClaude(root, this.setsid);
     const pidFile = turnPidFileOf(command, root);
-    const shell = spawn("sh", ["-c", local], {
+    const options: SpawnOptions = {
       cwd: join(root, "workspace"),
       env: { PATH: `${join(root, "bin")}:${process.env.PATH}`, HOME: join(root, "home/agent"), ...envs },
-      stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"],
       detached: true,
-    });
+    };
+    const shell = this.leaveZombies
+      ? spawn("python3", ["-c", STAND_IN_INIT, local], {
+          ...options,
+          stdio: ["ignore", "pipe", "pipe", "pipe", "pipe", "pipe"],
+        })
+      : spawn("sh", ["-c", local], { ...options, stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"] });
     const toAgent = shell.stdio[4];
     if (!(toAgent instanceof Writable)) throw new Error("the fake's agent pipe is not writable");
     toAgent.on("error", () => undefined); // the sandbox was deleted while the agent ran
@@ -418,24 +496,21 @@ export class LocalSandboxes implements SandboxClient {
     const err: Array<Buffer> = [];
     shell.stdout!.on("data", (chunk: Buffer) => void out.push(chunk));
     shell.stderr!.on("data", (chunk: Buffer) => void err.push(chunk));
-    const ended = new Promise<void>((resolve) => {
-      shell.once("close", () => resolve());
-    });
+    // A stand-in reports its shell's end itself: the pipes of a shell whose agent outlived it stay open, so `close` never comes.
+    const finished = this.leaveZombies ? standInEnded(shell) : closeOf(shell);
+    const ended = finished.then(() => undefined);
     // `close` waits for the pipes too, which an agent that outlived its shell still holds: the shell's exit is awaited instead.
-    const exited = new Promise<void>((resolve) => {
-      shell.once("exit", () => resolve());
-    });
-    this.shells.push({ id, shell, ended, pidFile });
-    const closed = new Promise<CommandResult>((resolve) => {
-      shell.once("close", (status, signal) => {
-        resolve({
-          // A shell killed by a signal reports 128 plus the signal's number, as the shell and execd do.
-          exitCode: status ?? (signal ? 128 + (constants.signals[signal] ?? 0) : 1),
-          stdout: Buffer.concat(out).toString(),
-          stderr: Buffer.concat(err).toString(),
+    const exited = this.leaveZombies
+      ? ended
+      : new Promise<void>((resolve) => {
+          shell.once("exit", () => resolve());
         });
-      });
-    });
+    this.shells.push({ id, shell, ended, pidFile });
+    const closed = finished.then(({ exitCode }) => ({
+      exitCode: this.reportedCode(command) ?? exitCode,
+      stdout: Buffer.concat(out).toString(),
+      stderr: Buffer.concat(err).toString(),
+    }));
     let dropCall!: (error: Error) => void;
     const dropped = new Promise<CommandResult>((_resolve, reject) => {
       dropCall = reject;
