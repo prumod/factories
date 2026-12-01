@@ -89,6 +89,20 @@ export interface PushBroker {
    * Otherwise throws when a later step fails; the claim stays, and the next call tries again.
    */
   recover(run: Run, beforePush: () => Promise<void>): Promise<boolean>;
+  /**
+   * Shutdown: wait until no push holds a run's lock and no step is awaiting its end, for at most `timeoutMs`. True once
+   * neither is (a push that queues while it waits is waited for too); false when one is still open at the limit.
+   */
+  idle(timeoutMs: number): Promise<boolean>;
+  /** Whether a push holds a run's lock, or a step is awaiting its end, right now. */
+  holds(): boolean;
+  /**
+   * The step has pushed, and shutdown waits for it to record its end until `endRecorded(stepId)`. Call it inside the step's
+   * fenced push, so the lock and this wait overlap: the push's lock is never released with the step's end unaccounted for.
+   */
+  awaitingEnd(stepId: string): void;
+  /** The step's end is recorded or dropped: shutdown stops waiting for it. A step that never awaited its end is a no-op. */
+  endRecorded(stepId: string): void;
 }
 
 export interface PushBrokerOptions {
@@ -102,10 +116,28 @@ export interface PushBrokerOptions {
   gitRemote?: (repo: string) => string;
 }
 
+/**
+ * Shutdown: wait until no broker holds a push lock or awaits a step's end at the same moment, for at most `timeoutMs`. A
+ * broker that was idle when checked can take a lock later, so the check repeats until every broker is idle together. True
+ * once they are; false when one is still held at the limit.
+ */
+export async function idleTogether(brokers: ReadonlyArray<PushBroker>, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const held = brokers.filter((broker) => broker.holds());
+    if (held.length === 0) return true;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return false;
+    await Promise.all(held.map((broker) => broker.idle(remaining)));
+  }
+}
+
 export function createPushBroker(opts: PushBrokerOptions): PushBroker {
   const { db, cfg } = opts;
   // In-process lock per run. One engine serves a factory, so one lock orders every write to a run's clone.
   const locks = new Map<string, Promise<void>>();
+  // Steps past their push whose end is not recorded yet. `recorded` settles at endRecorded.
+  const ends = new Map<string, { recorded: Promise<void>; record: () => void }>();
 
   async function locked<T>(runId: string, work: () => Promise<T>): Promise<T> {
     const previous = locks.get(runId) ?? Promise.resolve();
@@ -140,6 +172,43 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
   }
 
   return {
+    async idle(timeoutMs) {
+      let timer: NodeJS.Timeout | undefined;
+      const expired = new Promise<false>((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+      });
+      const quiet = (async (): Promise<true> => {
+        while (locks.size > 0 || ends.size > 0)
+          await Promise.allSettled([...locks.values(), ...Array.from(ends.values(), (end) => end.recorded)]);
+        return true;
+      })();
+      try {
+        return await Promise.race([quiet, expired]);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+
+    holds() {
+      return locks.size > 0 || ends.size > 0;
+    },
+
+    awaitingEnd(stepId) {
+      if (ends.has(stepId)) return;
+      let record!: () => void;
+      const recorded = new Promise<void>((resolve) => {
+        record = resolve;
+      });
+      ends.set(stepId, { recorded, record });
+    },
+
+    endRecorded(stepId) {
+      const end = ends.get(stepId);
+      if (!end) return;
+      ends.delete(stepId);
+      end.record();
+    },
+
     workspace(run) {
       // A run that continues an earlier run's Workspace has its branch from the start; any other run's is named for it.
       const t = run.ticket;

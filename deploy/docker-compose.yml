@@ -75,6 +75,9 @@ services:
     build: *agent-build
     image: ${FACTORY_IMAGE:-factory:local}
     restart: unless-stopped
+    # A stop (a deploy recreates the service) gets 60 s, then SIGKILL. The Orchestrator needs at most 25 s of it, to let a
+    # push in progress finish; it does not wait for running agents, which the next Orchestrator re-attaches (ADR 0005).
+    stop_grace_period: 60s
     logging: *logging
     depends_on:
       postgres: {condition: service_healthy}
