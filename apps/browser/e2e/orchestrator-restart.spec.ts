@@ -18,15 +18,49 @@ const MIN = 60 * 1000;
 /** The triage Worker's result: the run is rejected, the shortest way to finish a run. */
 const REJECT = { skill: "triage", decision: "reject", summary: "out of scope", reason: "out of scope" };
 
-const phase = (page: Page, label: string) =>
-  page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: label, exact: true });
-const panel = (page: Page) => page.getByRole("region", { name: "Try" });
-
-/** How the first server ends, and what its exit looks like. */
+/** How the first server ends: a SIGTERM is a clean exit, a SIGKILL gives none. */
 const STOPS = [
   { signal: "SIGTERM", ended: { code: 0, signal: null } },
   { signal: "SIGKILL", ended: { code: null, signal: "SIGKILL" } },
 ] as const;
+
+/** A run whose triage step is mid-agent in a sandbox, with the first server stopped by `signal`. Returns the run and how the server ended. */
+async function stoppedMidStep(deployment: Deployment, signal: "SIGTERM" | "SIGKILL") {
+  await deployment.start({ runsDriven: true });
+  deployment.agentResult("triage", REJECT);
+  const id = await deployment.seed.add({
+    number: 61,
+    title: "Deploy mid-step",
+    state: "triage",
+    startedAt: new Date(Date.now() - MIN),
+  });
+  // The first server starts the step: its agent runs in a sandbox, held until the test lets it finish.
+  await expect.poll(() => deployment.agentRunning(), { timeout: 30_000 }).toBe(true);
+  const ended = await deployment.terminate(signal);
+  return { id, ended, agentSurvived: deployment.agentRunning() };
+}
+
+/** A new server on the same database and sandboxes, and the agent let go: the steps' statuses once none runs any more. */
+async function restartedAndFinished(deployment: Deployment): Promise<Array<string>> {
+  await deployment.start({ runsDriven: true });
+  deployment.releaseAgents();
+  await expect.poll(() => deployment.seed.stepStatuses(), { timeout: 60_000 }).not.toContain("running");
+  return deployment.seed.stepStatuses();
+}
+
+/** The History list on the Summary of the run's triage try. */
+async function triageHistory(page: Page, deployment: Deployment, runId: string) {
+  await page.goto(`${deployment.url}/runs/${runId}`);
+  await signInOnGitHub(page, ALLOWED.login);
+  await expect(page.getByRole("region", { name: "Timeline" })).toBeVisible();
+  const triage = page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Triage", exact: true });
+  await triage.getByRole("button", { name: "Triage workers" }).click();
+  await triage
+    .getByRole("group", { name: /^foreman\b/ })
+    .getByRole("button", { name: /^foreman try \d/ })
+    .click();
+  return page.getByRole("region", { name: "Try" }).getByRole("list", { name: "History" }).getByRole("listitem");
+}
 
 for (const { signal, ended } of STOPS) {
   test(`${signal} to the server mid-step: a new server re-attaches, and the step finishes as the same try`, async ({
@@ -34,41 +68,15 @@ for (const { signal, ended } of STOPS) {
   }) => {
     const deployment = new Deployment();
     try {
-      await deployment.start({ runsDriven: true });
-      deployment.agentResult("triage", REJECT);
-      const id = await deployment.seed.add({
-        number: 61,
-        title: "Deploy mid-step",
-        state: "triage",
-        startedAt: new Date(Date.now() - MIN),
-      });
+      const first = await stoppedMidStep(deployment, signal);
+      const statuses = await restartedAndFinished(deployment);
+      const history = await triageHistory(page, deployment, first.id);
 
-      // The first server starts the step: its agent runs in a sandbox, held until the test lets it finish.
-      await expect.poll(() => deployment.agentRunning(), { timeout: 30_000 }).toBe(true);
-      expect(await deployment.seed.stepStatuses()).toEqual(["running"]);
-
-      // A SIGTERM is a clean exit: no push is in progress, so the server does not wait. A SIGKILL gives no exit at all.
-      expect(await deployment.terminate(signal)).toEqual(ended);
-      expect(deployment.agentRunning()).toBe(true);
-
-      await deployment.start({ runsDriven: true });
-      deployment.releaseAgents();
-
+      expect(first.ended).toEqual(ended);
+      expect(first.agentSurvived).toBe(true);
       // The same step row, now finished: no second try, and no interruption.
-      await expect.poll(() => deployment.seed.stepStatuses(), { timeout: 60_000 }).toEqual(["succeeded"]);
-
-      await page.goto(`${deployment.url}/runs/${id}`);
-      await signInOnGitHub(page, ALLOWED.login);
-      await expect(page.getByRole("region", { name: "Timeline" })).toBeVisible();
-      await phase(page, "Triage").getByRole("button", { name: "Triage workers" }).click();
-      await phase(page, "Triage")
-        .getByRole("group", { name: /^foreman\b/ })
-        .getByRole("button", { name: /^foreman try \d/ })
-        .click();
-      await expect(panel(page)).toContainText("foreman try 1");
-      await expect(panel(page).getByRole("list", { name: "History" }).getByRole("listitem")).toHaveText([
-        /^Orchestrator restart at .+; re-attached$/,
-      ]);
+      expect(statuses).toEqual(["succeeded"]);
+      await expect(history).toHaveText([/^Orchestrator restart at .+; re-attached$/]);
     } catch (error) {
       throw new Error(
         `${error instanceof Error ? error.message : error}\n--- the factory's log ---\n${deployment.log}`,

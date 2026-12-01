@@ -8,6 +8,7 @@
  * go. Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
  */
 import { chmodSync, cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 
@@ -18,11 +19,11 @@ import { load } from "../src/config.js";
 import { PgDb } from "../src/db.js";
 import { cannedAgent, FakeGitHub, makeRemote, remoteSha, tmp } from "./fakes.js";
 import { LocalSandboxes } from "./fakes/local-sandboxes.js";
+import type { AgentCall } from "./fakes/local-sandboxes.js";
 import { Seed, REPO } from "./e2e/seed.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 import { GH_TOKEN, usePostgres } from "./step-harness.js";
 import type { Dict } from "./step-harness.js";
-import type { AgentCall } from "./fakes/local-sandboxes.js";
 
 const { dbTest, freshDb } = usePostgres("serve-shutdown.test.ts");
 
@@ -65,24 +66,34 @@ function implementOk(call: AgentCall): Dict {
   };
 }
 
+const pause = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
 /** Poll until `done()`; a test's own bound, not a product timeout. */
-async function until(done: () => boolean | Promise<boolean>, what: string, limitMs = 15_000): Promise<void> {
+async function until(done: () => boolean, what: string, limitMs = 15_000): Promise<void> {
   const end = Date.now() + limitMs;
-  while (!(await done())) {
+  while (!done()) {
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await pause(25);
   }
 }
 
 /** Whether `promise` has settled within `ms`. */
 async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
   const pending = Symbol("pending");
-  const first = await Promise.race([promise, new Promise((resolve) => setTimeout(resolve, ms, pending))]);
+  const first = await Promise.race([
+    promise,
+    new Promise((resolve) => {
+      setTimeout(resolve, ms, pending);
+    }),
+  ]);
   return first !== pending;
 }
 
 /**
- * A factory whose run is in its implement stage with a pending push: the remote's pre-receive hook marks that the push
+ * A factory whose run is in its implement stage (with `withRun`). The remote's pre-receive hook marks that the first push
  * began, then holds it until `release()` writes its go file.
  */
 async function servingAnImplementStep(url: string, withRun = true) {
@@ -96,7 +107,7 @@ async function servingAnImplementStep(url: string, withRun = true) {
       .replace(/^(\s+)- owner: .*$/m, "$1- owner: example-org")
       .replace(/^(\s+)name: factory-test$/m, "$1name: example-repo"),
   );
-  const cfg = load(definition);
+  const factory = load(definition);
   const { remote } = makeRemote();
   const scratch = tmp("factory-serve-");
   const began = join(scratch, "push-began");
@@ -105,13 +116,12 @@ async function servingAnImplementStep(url: string, withRun = true) {
   writeFileSync(hook, `#!/bin/sh\ntouch ${began}\nwhile [ ! -f ${go} ]; do sleep 0.05; done\n`);
   chmodSync(hook, 0o755);
 
-  const gh = new FakeGitHub(REPO);
-  gh.issue(ISSUE, { title: "Add subtraction" });
-  const agent = cannedAgent({ implement: implementOk }, `token ${GH_TOKEN}`);
-  const sandboxes = new LocalSandboxes(agent);
+  const github = new FakeGitHub(REPO);
+  github.issue(ISSUE, { title: "Add subtraction" });
+  const sandboxes = new LocalSandboxes(cannedAgent({ implement: implementOk }, `token ${GH_TOKEN}`));
   const closed: Array<string> = [];
   const svc: Services = {
-    configs: () => [cfg],
+    configs: () => [factory],
     db: () => {
       const db = new PgDb({ connectionString: url });
       const close = db.close.bind(db);
@@ -128,21 +138,20 @@ async function servingAnImplementStep(url: string, withRun = true) {
       slug: async () => "factory-test",
       installationRepositories: async () => [],
     }),
-    github: () => gh,
+    github: () => github,
     sandboxes: () => sandboxes,
     notifier: () => new NullNotifier(),
     dashboard: () => ({ missing: ["FACTORY_PUBLIC_URL"] }),
     chat: () => ({ missing: [] }),
-    api: async () => ({ close: () => undefined }) as never,
-    dashboardServer: async () => ({ close: () => undefined }) as never,
+    api: async () => createServer(),
+    dashboardServer: async () => createServer(),
     gitRemote: () => remote,
   };
 
-  const seed = new Seed({ databaseUrl: url, factory: cfg.name });
+  const seed = new Seed({ databaseUrl: url, factory: factory.name });
   const at = new Date(Date.now() - 60_000);
-  const runId = !withRun
-    ? null
-    : await seed.add({
+  const runId = withRun
+    ? await seed.add({
         number: ISSUE,
         title: "Add subtraction",
         startedAt: at,
@@ -155,7 +164,8 @@ async function servingAnImplementStep(url: string, withRun = true) {
           },
           { state: "implement", at },
         ],
-      });
+      })
+    : null;
   return {
     svc,
     sandboxes,
@@ -166,6 +176,18 @@ async function servingAnImplementStep(url: string, withRun = true) {
     pushBegan: () => existsSync(began),
     release: () => writeFileSync(go, ""),
   };
+}
+
+/** The run and the tries of its implement stage, as the database holds them. */
+async function stored(url: string, runId: string | null) {
+  const reader = new PgDb({ connectionString: url });
+  try {
+    const run = runId === null ? null : await reader.getRun(runId);
+    const steps = runId === null ? [] : await reader.stepsForRun(runId);
+    return { run, tries: steps.filter((step) => step.state === "implement").map((step) => [step.try, step.status]) };
+  } finally {
+    await reader.close();
+  }
 }
 
 describe("serve at shutdown", () => {
@@ -182,16 +204,16 @@ describe("serve at shutdown", () => {
         const stop = new AbortController();
         const served = cmdServe(world.svc, stop.signal);
         await until(world.pushBegan, "the implement step's push to begin");
-
         stop.abort();
-        expect(await settlesWithin(served, 750)).toBe(false);
-
+        const returnedWhileHeld = await settlesWithin(served, 750);
         world.release();
-        expect(await served).toBe(0);
-        const reader = new PgDb({ connectionString: url });
-        const run = (await reader.getRun(world.runId!).finally(() => reader.close()))!;
-        expect(run.head_sha).toMatch(/^[0-9a-f]{40}$/);
-        expect(remoteSha(world.remote, `refs/heads/${run.branch}`)).toBe(run.head_sha);
+        const code = await served;
+        const { run } = await stored(url, world.runId);
+
+        expect(returnedWhileHeld).toBe(false);
+        expect(code).toBe(0);
+        expect(run?.head_sha).toMatch(/^[0-9a-f]{40}$/);
+        expect(remoteSha(world.remote, `refs/heads/${run?.branch}`)).toBe(run?.head_sha);
         expect(world.closed.length).toBeGreaterThan(0);
       } finally {
         world.release();
@@ -211,15 +233,14 @@ describe("serve at shutdown", () => {
         const stop = new AbortController();
         const served = cmdServe(world.svc, stop.signal);
         await agent.started;
-
         stop.abort();
-        expect(await settlesWithin(served, 5000)).toBe(true);
-        expect(await served).toBe(0);
-        const reader = new PgDb({ connectionString: url });
-        const steps = await reader.stepsForRun(world.runId!).finally(() => reader.close());
-        expect(steps.filter((step) => step.state === "implement").map((step) => [step.try, step.status])).toEqual([
-          [1, "running"],
-        ]);
+        const returned = await settlesWithin(served, 5000);
+        const code = await served;
+        const { tries } = await stored(url, world.runId);
+
+        expect(returned).toBe(true);
+        expect(code).toBe(0);
+        expect(tries).toEqual([[1, "running"]]);
       } finally {
         world.sandboxes.cleanup();
         await world.seed.close();
@@ -234,10 +255,13 @@ describe("serve at shutdown", () => {
     try {
       const stop = new AbortController();
       const served = cmdServe(world.svc, stop.signal);
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await pause(300);
       stop.abort();
-      expect(await settlesWithin(served, 5000)).toBe(true);
-      expect(await served).toBe(0);
+      const returned = await settlesWithin(served, 5000);
+      const code = await served;
+
+      expect(returned).toBe(true);
+      expect(code).toBe(0);
     } finally {
       await world.seed.close();
     }

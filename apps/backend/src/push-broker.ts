@@ -151,7 +151,7 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
         timer = setTimeout(() => resolve(false), timeoutMs);
       });
       const quiet = (async (): Promise<true> => {
-        while (locks.size > 0) await Promise.allSettled([...locks.values()]);
+        while (locks.size > 0) await Promise.allSettled(locks.values());
         return true;
       })();
       try {

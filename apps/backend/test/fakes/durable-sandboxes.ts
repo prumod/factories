@@ -105,6 +105,16 @@ interface Meta {
   home: string;
 }
 
+function readMeta(file: string): Meta {
+  const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+  if (typeof parsed !== "object" || parsed === null || !("metadata" in parsed) || !("home" in parsed))
+    throw new Error(`${file} is not a sandbox's metadata`);
+  const { metadata, home } = parsed;
+  if (typeof home !== "string" || typeof metadata !== "object" || metadata === null)
+    throw new Error(`${file} is not a sandbox's metadata`);
+  return { metadata: Object.fromEntries(Object.entries(metadata).map(([key, value]) => [key, String(value)])), home };
+}
+
 export class DurableSandboxes implements SandboxClient {
   constructor(private readonly stateDir: string) {
     mkdirSync(join(stateDir, "bin"), { recursive: true });
@@ -137,7 +147,7 @@ export class DurableSandboxes implements SandboxClient {
       const meta = join(this.stateDir, entry.name, "meta.json");
       if (!entry.isDirectory() || !existsSync(meta) || existsSync(join(this.stateDir, entry.name, "deleted")))
         return [];
-      return [{ id: entry.name, metadata: (JSON.parse(readFileSync(meta, "utf8")) as Meta).metadata }];
+      return [{ id: entry.name, metadata: readMeta(meta).metadata }];
     });
   }
 
@@ -171,7 +181,7 @@ export class DurableSandboxes implements SandboxClient {
 
   async run(id: string, command: string, opts: RunOptions): Promise<CommandResult> {
     const root = this.root(id);
-    const meta = JSON.parse(readFileSync(join(this.dir(id), "meta.json"), "utf8")) as Meta;
+    const meta = readMeta(join(this.dir(id), "meta.json"));
     const env = {
       PATH: `${join(this.stateDir, "bin")}:${process.env.PATH}`,
       HOME: join(root, meta.home),

@@ -416,6 +416,11 @@ describe("Workspace", () => {
 });
 
 describe("the push broker at shutdown", () => {
+  const pause = (ms: number) =>
+    new Promise<void>((resolve) => {
+      setTimeout(resolve, ms);
+    });
+
   /** A push that holds the run's lock until `finish()`: `started` resolves once it holds the lock. */
   function holdPush(broker: ReturnType<typeof brokerRun>["broker"], run: { id: string }) {
     let finish!: () => void;
@@ -449,7 +454,7 @@ describe("the push broker at shutdown", () => {
       settled = true;
       return result;
     });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await pause(20);
     expect(settled).toBe(false);
     push.finish();
     await push.done;
@@ -467,7 +472,7 @@ describe("the push broker at shutdown", () => {
     await second.started;
     let settled = false;
     void idle.then(() => (settled = true));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await pause(20);
     expect(settled).toBe(false);
     second.finish();
     await expect(idle).resolves.toBe(true);

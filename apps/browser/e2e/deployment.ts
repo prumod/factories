@@ -168,7 +168,10 @@ export class Deployment {
       server.once("exit", (code, sig) => resolve({ code, signal: sig }));
     });
     server.kill(signal);
-    const ended = await Promise.race([exited, new Promise<null>((resolve) => setTimeout(resolve, withinMs, null))]);
+    const timeout = new Promise<null>((resolve) => {
+      setTimeout(resolve, withinMs, null);
+    });
+    const ended = await Promise.race([exited, timeout]);
     if (ended === null) {
       server.kill("SIGKILL");
       throw new Error(`the factory did not exit within ${withinMs} ms of ${signal}`);
