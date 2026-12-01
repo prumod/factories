@@ -94,6 +94,8 @@ export interface PushBroker {
    * it waits is waited for too); false when a lock is still held at the limit.
    */
   idle(timeoutMs: number): Promise<boolean>;
+  /** Whether a push holds a run's lock right now. */
+  holds(): boolean;
 }
 
 export interface PushBrokerOptions {
@@ -105,6 +107,22 @@ export interface PushBrokerOptions {
   dataDir?: string;
   /** The git URL of a repo. Same value as the step ctx's gitRemote. */
   gitRemote?: (repo: string) => string;
+}
+
+/**
+ * Shutdown: wait until no broker holds a push lock at the same moment, for at most `timeoutMs`. A broker that was idle when
+ * checked can take a lock later, so the check repeats until every broker is idle together. True once they are; false when
+ * a lock is still held at the limit.
+ */
+export async function idleTogether(brokers: ReadonlyArray<PushBroker>, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const held = brokers.filter((broker) => broker.holds());
+    if (held.length === 0) return true;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return false;
+    await Promise.all(held.map((broker) => broker.idle(remaining)));
+  }
 }
 
 export function createPushBroker(opts: PushBrokerOptions): PushBroker {
@@ -159,6 +177,10 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
       } finally {
         clearTimeout(timer);
       }
+    },
+
+    holds() {
+      return locks.size > 0;
     },
 
     workspace(run) {

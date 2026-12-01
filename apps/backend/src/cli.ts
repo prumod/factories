@@ -12,6 +12,7 @@
  */
 import { readFileSync, realpathSync } from "node:fs";
 import type { Server } from "node:http";
+import { constants as osConstants } from "node:os";
 import { join } from "node:path";
 
 import { BoardIntake, BoardNotifier, BoardThreadSync, createBoardClient, isBoardRef } from "./adapters/board.js";
@@ -42,7 +43,7 @@ import { gitHubAppFromDir } from "./github-app.js";
 import type { GitHubApp, TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
 import { OpenSandbox, SANDBOX_HOME } from "./opensandbox.js";
-import { createPushBroker } from "./push-broker.js";
+import { createPushBroker, idleTogether } from "./push-broker.js";
 import type { PushBroker } from "./push-broker.js";
 import { Redactor } from "./redact.js";
 import * as records from "./records.js";
@@ -257,6 +258,30 @@ export function exitIfStopped(stopped: AbortSignal, code: number): void {
 /** The signals that stop `serve`: a deploy sends SIGTERM, an operator at a terminal SIGINT. */
 export const SHUTDOWN_SIGNALS = ["SIGTERM", "SIGINT"] as const;
 
+/**
+ * Stop `stop` on the first shutdown signal, of either kind. A second one, of either kind, exits the process at once: the first
+ * already asked for a clean stop, and a shutdown that still waits for a push must not hold a second signal up. Returns a
+ * function that removes the listeners.
+ */
+export function stopOnShutdownSignals(
+  stop: AbortController,
+  exit: (code: number) => void = (code) => process.exit(code),
+): () => void {
+  let received = 0;
+  const listeners = SHUTDOWN_SIGNALS.map((signal) => {
+    const listener = () => {
+      received += 1;
+      if (received === 1) stop.abort();
+      else exit(128 + osConstants.signals[signal]);
+    };
+    process.on(signal, listener);
+    return { signal, listener };
+  });
+  return () => {
+    for (const { signal, listener } of listeners) process.off(signal, listener);
+  };
+}
+
 export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<number> {
   const log = getLogger("factory");
   if (process.env.ANTHROPIC_API_KEY) {
@@ -325,9 +350,14 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     // One engine per factory: each polls its own repo and drives its own runs; they share the
     // database, GitHub App, sandboxes and notifier. A registered repository's engine reads GitHub with
     // the token of the connection that holds it (`github`, `tokens`).
-    /** The push broker of each engine: a shutdown waits until none holds a push lock. */
+    /** The push broker of each started engine: a shutdown waits until none holds a push lock. */
     const pushBrokers: Array<PushBroker> = [];
-    const engineFor = (cfg: Config, github: GitHubApi = gh, tokens: TokenSource = githubToken): Engine<StepCtx> => {
+    /** The engine of `cfg` and its push broker, not yet started: startEngine starts it, a dry run only builds it. */
+    const engineFor = (
+      cfg: Config,
+      github: GitHubApi = gh,
+      tokens: TokenSource = githubToken,
+    ): { engine: Engine<StepCtx>; pushBroker: PushBroker } => {
       const boardTriggers = cfg.githubTriggers().filter((t) => t.event === "issue_assigned");
       const extra: Array<IntakeSource> =
         boardHandle && boardIntakeChannel
@@ -350,7 +380,6 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         githubToken: tokens,
         ...(svc.gitRemote ? { gitRemote: svc.gitRemote } : {}),
       });
-      pushBrokers.push(pushBroker);
       const ctx: EngineCtx<StepCtx> = {
         cfg,
         db,
@@ -366,7 +395,13 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         reattach,
         ...(svc.gitRemote ? { gitRemote: svc.gitRemote } : {}),
       };
-      return new Engine<StepCtx>(ctx);
+      return { engine: new Engine<StepCtx>(ctx), pushBroker };
+    };
+    /** Start the engine of `cfg`: its push broker joins the ones a shutdown waits for. */
+    const startEngine = (cfg: Config, github?: GitHubApi, tokens?: TokenSource): Engine<StepCtx> => {
+      const { engine, pushBroker } = engineFor(cfg, github, tokens);
+      pushBrokers.push(pushBroker);
+      return engine;
     };
     const describe = (cfg: Config) => {
       const automations = [
@@ -378,7 +413,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     // The factories that run, which grows when the registry starts one. The dashboard and its operator actions read these live.
     const live: Array<Config> = [...cfgs];
     const engines = cfgs.map((cfg) => {
-      const engine = engineFor(cfg);
+      const engine = startEngine(cfg);
       log.info(describe(cfg));
       return engine;
     });
@@ -441,7 +476,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
             },
             async start({ cfg, source, sha, gh: repoGh, tokens }: StartingFactory) {
               if (running.aborted) return;
-              const engine = engineFor(cfg, repoGh, tokens);
+              const engine = startEngine(cfg, repoGh, tokens);
               await engine.recover();
               live.push(cfg);
               engines.push(engine);
@@ -512,11 +547,9 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
   }
 }
 
-/** Wait, for at most SHUTDOWN_PUSH_WAIT_MS in all, until no engine's push broker holds a push lock. */
+/** Wait, for at most SHUTDOWN_PUSH_WAIT_MS in all, until no engine's push broker holds a push lock at the same moment. */
 async function pushesFinished(brokers: ReadonlyArray<PushBroker>, log: ReturnType<typeof getLogger>): Promise<void> {
-  const deadline = Date.now() + SHUTDOWN_PUSH_WAIT_MS;
-  const results = await Promise.all(brokers.map((broker) => broker.idle(Math.max(0, deadline - Date.now()))));
-  if (results.includes(false))
+  if (!(await idleTogether(brokers, SHUTDOWN_PUSH_WAIT_MS)))
     log.warning(`a push still held its lock after ${SHUTDOWN_PUSH_WAIT_MS / 1000} s; exiting`);
 }
 
@@ -621,16 +654,23 @@ function isMain(): boolean {
   }
 }
 
-if (isMain()) {
+/**
+ * Run the command line. `serve` stops on a shutdown signal (stopOnShutdownSignals): a deploy's SIGTERM or an operator's SIGINT
+ * finishes a push in progress and closes the database. The other commands keep the default Ctrl-C.
+ */
+export async function runCommandLine(argv: ReadonlyArray<string>): Promise<void> {
+  const serving = argv[0] === "serve";
+  const stopped = new AbortController();
+  if (serving) stopOnShutdownSignals(stopped);
   try {
-    // A deploy's SIGTERM or an operator's SIGINT stops `serve`, which finishes a push in progress and closes the database.
-    const stopped = new AbortController();
-    for (const sig of SHUTDOWN_SIGNALS) process.once(sig, () => stopped.abort());
-    const code = await main(process.argv.slice(2), realServices, processIo, stopped.signal);
+    const code = await main(argv, realServices, processIo, serving ? stopped.signal : undefined);
     exitIfStopped(stopped.signal, code);
     process.exitCode = code;
   } catch (error: unknown) {
     getLogger("factory").exception("factory failed", error);
-    process.exitCode = 1;
+    // Exit now: a step still running would keep the process alive until Docker's SIGKILL.
+    process.exit(1);
   }
 }
+
+if (isMain()) await runCommandLine(process.argv.slice(2));

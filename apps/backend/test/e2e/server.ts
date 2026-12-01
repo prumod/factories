@@ -37,7 +37,7 @@ import { GitHub } from "../../src/adapters/github.js";
 import { serve } from "../../src/api.js";
 import { chatServices, FactoryChatAgent } from "../../src/chat.js";
 import { chatHistory } from "../../src/chat-store.js";
-import { cmdServe, exitIfStopped, SHUTDOWN_SIGNALS } from "../../src/cli.js";
+import { cmdServe, exitIfStopped, stopOnShutdownSignals } from "../../src/cli.js";
 import type { Services } from "../../src/cli.js";
 import { load, loadFolders } from "../../src/config.js";
 import type { Config } from "../../src/config.js";
@@ -448,7 +448,7 @@ const svc: Services = {
 };
 
 const stop = new AbortController();
-for (const sig of SHUTDOWN_SIGNALS) process.once(sig, () => stop.abort());
+stopOnShutdownSignals(stop);
 const code = await cmdServe(svc, stop.signal);
 await github.stop();
 // As the real `serve` entry does: a stop does not wait for running steps.
