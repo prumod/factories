@@ -7,7 +7,8 @@ import { DEF } from "../definition-paths.js";
 /** The folder the harness's deployment names in FACTORY_DEFINITIONS_PATH. */
 export const FACTORY_FOLDER = ".prumod-factory";
 
-function filesOf(dir: string, prefix = ""): Record<string, string> {
+/** Every file under `dir`, by its path relative to `dir`. */
+export function filesOf(dir: string, prefix = ""): Record<string, string> {
   return Object.fromEntries(
     readdirSync(dir).flatMap((name) => {
       const path = join(dir, name);
