@@ -43,6 +43,7 @@ import type { GitHubApp, TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
 import { OpenSandbox, SANDBOX_HOME } from "./opensandbox.js";
 import { createPushBroker } from "./push-broker.js";
+import type { PushBroker } from "./push-broker.js";
 import { Redactor } from "./redact.js";
 import * as records from "./records.js";
 import { createRegistry } from "./registry.js";
@@ -238,6 +239,15 @@ function startingConfigs(
 /** `serve`'s exit code when a new config is recorded: Docker restarts the container, which loads it. */
 export const RESTART_EXIT_CODE = 75;
 
+/**
+ * How long a shutdown waits for a push in progress. The Orchestrator's compose service gives it 60 s to stop
+ * (`stop_grace_period`); what is left covers closing the database and Docker's own work.
+ */
+export const SHUTDOWN_PUSH_WAIT_MS = 25_000;
+
+/** The signals that stop `serve`: a deploy sends SIGTERM, an operator at a terminal SIGINT. */
+export const SHUTDOWN_SIGNALS = ["SIGTERM", "SIGINT"] as const;
+
 export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<number> {
   const log = getLogger("factory");
   if (process.env.ANTHROPIC_API_KEY) {
@@ -306,6 +316,8 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     // One engine per factory: each polls its own repo and drives its own runs; they share the
     // database, GitHub App, sandboxes and notifier. A registered repository's engine reads GitHub with
     // the token of the connection that holds it (`github`, `tokens`).
+    /** The push broker of each engine: a shutdown waits until none holds a push lock. */
+    const pushBrokers: Array<PushBroker> = [];
     const engineFor = (cfg: Config, github: GitHubApi = gh, tokens: TokenSource = githubToken): Engine<StepCtx> => {
       const boardTriggers = cfg.githubTriggers().filter((t) => t.event === "issue_assigned");
       const extra: Array<IntakeSource> =
@@ -323,6 +335,13 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
             ]
           : [];
       const intake = automationIntake(cfg, github, { extra });
+      const pushBroker = createPushBroker({
+        db,
+        cfg,
+        githubToken: tokens,
+        ...(svc.gitRemote ? { gitRemote: svc.gitRemote } : {}),
+      });
+      pushBrokers.push(pushBroker);
       const ctx: EngineCtx<StepCtx> = {
         cfg,
         db,
@@ -330,12 +349,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         githubToken: tokens,
         intake,
         sandboxes,
-        pushBroker: createPushBroker({
-          db,
-          cfg,
-          githubToken: tokens,
-          ...(svc.gitRemote ? { gitRemote: svc.gitRemote } : {}),
-        }),
+        pushBroker,
         redactor: new Redactor(cfg.definitionPath(config.REDACTION_POLICY)),
         notifier,
         threadSync,
@@ -474,6 +488,11 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         stop.abort();
       }
       newConfigReady = (await Promise.all(watches)).some(Boolean);
+      // Shut down: no new Owner action reaches the engines, then a push in progress finishes. Running agents are not waited
+      // for; the next Orchestrator re-attaches to them (ADR 0005).
+      dashboardServer?.close();
+      dashboardServer = null;
+      await pushesFinished(pushBrokers, log);
     } finally {
       dashboardServer?.close();
       server.close();
@@ -482,6 +501,14 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
   } finally {
     await connections.close();
   }
+}
+
+/** Wait, for at most SHUTDOWN_PUSH_WAIT_MS in all, until no engine's push broker holds a push lock. */
+async function pushesFinished(brokers: ReadonlyArray<PushBroker>, log: ReturnType<typeof getLogger>): Promise<void> {
+  const deadline = Date.now() + SHUTDOWN_PUSH_WAIT_MS;
+  const results = await Promise.all(brokers.map((broker) => broker.idle(Math.max(0, deadline - Date.now()))));
+  if (results.includes(false))
+    log.warning(`a push still held its lock after ${SHUTDOWN_PUSH_WAIT_MS / 1000} s; exiting`);
 }
 
 /** The factory named `name`; null means the first one. */
@@ -549,6 +576,7 @@ export async function main(
   argv: ReadonlyArray<string>,
   svc: Services = realServices,
   io: Io = processIo,
+  signal?: AbortSignal,
 ): Promise<number> {
   let parsed: Command;
   try {
@@ -560,7 +588,7 @@ export async function main(
   }
   switch (parsed.cmd) {
     case "serve":
-      return cmdServe(svc);
+      return cmdServe(svc, signal);
     case "run-record":
       return cmdRunRecord(svc, parsed.issue, io);
     case "sandbox-exec":
@@ -586,9 +614,13 @@ function isMain(): boolean {
 
 if (isMain()) {
   try {
-    // Steps still running would keep the process alive, so a restart exits now; they run again after it.
-    const code = await main(process.argv.slice(2));
-    if (code === RESTART_EXIT_CODE) process.exit(code);
+    // A deploy's SIGTERM or an operator's SIGINT stops `serve`, which finishes a push in progress and closes the database.
+    const stopped = new AbortController();
+    for (const sig of SHUTDOWN_SIGNALS) process.once(sig, () => stopped.abort());
+    const code = await main(process.argv.slice(2), realServices, processIo, stopped.signal);
+    // Steps still running would keep the process alive. After a stop or a restart they are not waited for: the next
+    // Orchestrator re-attaches to them (ADR 0005). A second signal ends the process at once.
+    if (stopped.signal.aborted || code === RESTART_EXIT_CODE) process.exit(code);
     process.exitCode = code;
   } catch (error: unknown) {
     getLogger("factory").exception("factory failed", error);
