@@ -5,7 +5,7 @@ import * as config from "../src/config.js";
 import { PgDb } from "../src/db.js";
 import { build } from "../src/records.js";
 import { doImplement, doPlan, doTriage, doVerify, execute } from "../src/steps.js";
-import type { AgentCall } from "./fakes.js";
+import type { AgentCall } from "./fakes/local-sandboxes.js";
 import { read, ROOT } from "./helpers.js";
 import { GH_TOKEN, moveRun, stepFor } from "./step-harness.js";
 import type { Dict } from "./step-harness.js";

@@ -23,18 +23,9 @@ import { Engine } from "../src/engine.js";
 import { runBranch } from "../src/gitops.js";
 import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
-import {
-  cannedAgent,
-  FakeGitHub,
-  LocalSandboxes,
-  makeRemote,
-  remoteSha,
-  sh,
-  tmp,
-  walkFiles,
-  writeIn,
-} from "./fakes.js";
-import type { AgentCall } from "./fakes.js";
+import { cannedAgent, FakeGitHub, makeRemote, remoteSha, sh, tmp, walkFiles, writeIn } from "./fakes.js";
+import { LocalSandboxes } from "./fakes/local-sandboxes.js";
+import type { AgentCall } from "./fakes/local-sandboxes.js";
 import { REDACTION } from "./helpers.js";
 import { GH_TOKEN, OAUTH, usePostgres } from "./step-harness.js";
 import type { Dict } from "./step-harness.js";

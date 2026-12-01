@@ -21,8 +21,9 @@ import { PgDb } from "../src/db.js";
 import type { Run, Step } from "../src/db.js";
 import { runBranch } from "../src/gitops.js";
 import { Redactor } from "../src/redact.js";
-import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, MemDb, tmp, walkFiles, writeIn } from "./fakes.js";
-import type { AgentCall } from "./fakes.js";
+import { cannedAgent, FakeGitHub, makeRemote, MemDb, tmp, walkFiles, writeIn } from "./fakes.js";
+import { LocalSandboxes } from "./fakes/local-sandboxes.js";
+import type { AgentCall } from "./fakes/local-sandboxes.js";
 import { REDACTION } from "./helpers.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
