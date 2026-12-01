@@ -245,6 +245,15 @@ export const RESTART_EXIT_CODE = 75;
  */
 export const SHUTDOWN_PUSH_WAIT_MS = 25_000;
 
+/**
+ * After `serve` returns: exit now when it was stopped by a signal or by a new definition (exit code 75). Steps still running
+ * would keep the process alive; they are not waited for, and the next Orchestrator re-attaches to them (ADR 0005). A second
+ * signal ends the process at once, as no handler is left for it.
+ */
+export function exitIfStopped(stopped: AbortSignal, code: number): void {
+  if (stopped.aborted || code === RESTART_EXIT_CODE) process.exit(code);
+}
+
 /** The signals that stop `serve`: a deploy sends SIGTERM, an operator at a terminal SIGINT. */
 export const SHUTDOWN_SIGNALS = ["SIGTERM", "SIGINT"] as const;
 
@@ -618,9 +627,7 @@ if (isMain()) {
     const stopped = new AbortController();
     for (const sig of SHUTDOWN_SIGNALS) process.once(sig, () => stopped.abort());
     const code = await main(process.argv.slice(2), realServices, processIo, stopped.signal);
-    // Steps still running would keep the process alive. After a stop or a restart they are not waited for: the next
-    // Orchestrator re-attaches to them (ADR 0005). A second signal ends the process at once.
-    if (stopped.signal.aborted || code === RESTART_EXIT_CODE) process.exit(code);
+    exitIfStopped(stopped.signal, code);
     process.exitCode = code;
   } catch (error: unknown) {
     getLogger("factory").exception("factory failed", error);
