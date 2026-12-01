@@ -130,14 +130,17 @@ function firstPrompt(ctx: StepCtx, run: Run, sb: AgentSandbox, stage: StageConte
 }
 
 /**
- * Where a step's sandbox comes from: the one the engine restored for it when the person replied (engine.ts resumeWait);
+ * Where a step's sandbox comes from: the one it had when an Orchestrator restart re-attached it; the one the engine restored for it when the person replied (engine.ts resumeWait);
  * else, for a step of the Stage a wait's reply resumes, the wait's snapshot (a retry, or a restore the engine could not
  * make); else a fresh sandbox.
  */
 export function sandboxEntry(run: Run, step: Step): SandboxEntryOptions {
+  const waitReplied = Boolean(run.wait_snapshot_id) && waitReplyOf(run.feedback)?.stage === step.state;
+  // An Orchestrator restart re-attached the step: its sandbox is the one it had, restored only if a wait's reply restored it.
+  if (step.sandbox_id && step.reattaches.length > 0)
+    return { reattach: { sandbox: step.sandbox_id, restored: waitReplied } };
   if (step.sandbox_id) return { adopt: step.sandbox_id };
-  if (run.wait_snapshot_id && waitReplyOf(run.feedback)?.stage === step.state)
-    return { restoreFrom: run.wait_snapshot_id };
+  if (waitReplied && run.wait_snapshot_id) return { restoreFrom: run.wait_snapshot_id };
   return {};
 }
 
@@ -164,7 +167,7 @@ async function doRead(
     run,
     step,
     async (sb) => {
-      if (!sb.restored) await sb.loadInputs(ws, { "ticket.json": await ticket(ctx, run), ...(await extra(run)) });
+      if (sb.needsInputs) await sb.loadInputs(ws, { "ticket.json": await ticket(ctx, run), ...(await extra(run)) });
       const turn = await sb.claude(firstPrompt(ctx, run, sb, stageContext(ctx, sb.assignment)));
       return turn.kind === "wait" ? waitStepOutcome(turn.wait, turn.snapshotId) : turn.result;
     },
@@ -348,7 +351,7 @@ export async function runImplement(
     run,
     step,
     async (sb): Promise<SandboxImplementResult> => {
-      if (!sb.restored) await sb.loadInputs(ws, inputs);
+      if (sb.needsInputs) await sb.loadInputs(ws, inputs);
       const stage = stageContext(ctx, sb.assignment, { verification: d.verification ?? null, enforced });
       let turn = await sb.claude(firstPrompt(ctx, run, sb, stage));
       if (turn.kind === "wait") return turn;
@@ -487,7 +490,7 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
     run,
     step,
     async (sb): Promise<StepAgentOutcome> => {
-      if (!sb.restored) {
+      if (sb.needsInputs) {
         await sb.loadInputs(ws, {
           "ticket.json": await ticket(ctx, run),
           "deliverable.json": d,

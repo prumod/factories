@@ -99,8 +99,10 @@ hits="$( { git grep --untracked -n -I -E "$static" -- "${code[@]}" "${skip[@]}" 
 #   address and a deployment secret, like GITHUB_API_URL and GITHUB_TOKEN;
 #   DEFINITIONS_PATH, the folder in each registered repository that holds its factory (setting it turns
 #   the registry on), and DEFINITIONS_POLL_SECONDS, how often the registry checks them
-#   (apps/backend/src/cli.ts, apps/backend/src/definition-source.ts).
-allowed_env='FACTORY_(DEFINITIONS_PATH|DEFINITIONS_POLL_SECONDS|GITHUB_TOKEN|SLACK_WEBHOOK_URL|HOME|DATA_DIR|DEFINITIONS_DIR|DATABASE_URL|SECRETS_DIR|TOOLS_VOLUME|SUBNET|PUBLIC_URL|DASHBOARD_LOGIN|GITHUB_WEB_URL|GITHUB_API_URL|ENVIRONMENT|AGY_AUTH_FILE|CLAUDE_GATEWAY_URL|CLAUDE_GATEWAY_TOKEN)'
+#   (apps/backend/src/cli.ts, apps/backend/src/definition-source.ts);
+#   REATTACH, the kill switch of re-attach after an Orchestrator restart (0: off), an operator's choice for the
+#   whole deployment, not a factory's (apps/backend/src/cli.ts, docs/adr/0005-an-orchestrator-restart-keeps-the-sandbox.md).
+allowed_env='FACTORY_(DEFINITIONS_PATH|DEFINITIONS_POLL_SECONDS|GITHUB_TOKEN|SLACK_WEBHOOK_URL|HOME|DATA_DIR|DEFINITIONS_DIR|DATABASE_URL|SECRETS_DIR|TOOLS_VOLUME|SUBNET|PUBLIC_URL|DASHBOARD_LOGIN|GITHUB_WEB_URL|GITHUB_API_URL|ENVIRONMENT|AGY_AUTH_FILE|CLAUDE_GATEWAY_URL|CLAUDE_GATEWAY_TOKEN|REATTACH)'
 #   TypeScript (apps/, packages/): process.env.FACTORY_*, process.env["FACTORY_*"], env.FACTORY_* (an env
 #   object passed in) and env("FACTORY_*") (config.env).
 #   Shell (scripts/, docker/, deploy/*.sh, Dockerfile): $FACTORY_* or ${FACTORY_*.

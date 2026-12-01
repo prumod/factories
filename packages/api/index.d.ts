@@ -413,6 +413,8 @@ export interface WorkerTry {
   /** The step's result as stored: the plan, the verdict or the implement result. */
   outcome: unknown;
   error: string | null;
+  /** ISO 8601, oldest first: when each Orchestrator restart re-attached the try to its sandbox. */
+  reattaches: Array<string>;
   /** The tool calls its stored transcript records; null when it stored none (yet), or one too large to read. */
   toolCalls: TryToolCalls | null;
 }
