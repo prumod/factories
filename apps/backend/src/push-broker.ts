@@ -89,6 +89,11 @@ export interface PushBroker {
    * Otherwise throws when a later step fails; the claim stays, and the next call tries again.
    */
   recover(run: Run, beforePush: () => Promise<void>): Promise<boolean>;
+  /**
+   * Shutdown: wait until no push holds a run's lock, for at most `timeoutMs`. True once none does (a push that queues while
+   * it waits is waited for too); false when a lock is still held at the limit.
+   */
+  idle(timeoutMs: number): Promise<boolean>;
 }
 
 export interface PushBrokerOptions {
@@ -140,6 +145,22 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
   }
 
   return {
+    async idle(timeoutMs) {
+      let timer: NodeJS.Timeout | undefined;
+      const expired = new Promise<false>((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+      });
+      const quiet = (async (): Promise<true> => {
+        while (locks.size > 0) await Promise.allSettled([...locks.values()]);
+        return true;
+      })();
+      try {
+        return await Promise.race([quiet, expired]);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+
     workspace(run) {
       // A run that continues an earlier run's Workspace has its branch from the start; any other run's is named for it.
       const t = run.ticket;

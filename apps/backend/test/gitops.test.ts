@@ -414,3 +414,78 @@ describe("Workspace", () => {
     await expect(ws(remote).push(base)).rejects.toThrow("was not checked out");
   });
 });
+
+describe("the push broker at shutdown", () => {
+  /** A push that holds the run's lock until `finish()`: `started` resolves once it holds the lock. */
+  function holdPush(broker: ReturnType<typeof brokerRun>["broker"], run: { id: string }) {
+    let finish!: () => void;
+    let started!: () => void;
+    const startedPromise = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const done = broker.fenced(
+      run.id,
+      () => undefined,
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+          started();
+        }),
+    );
+    return { started: startedPromise, finish: () => finish(), done };
+  }
+
+  test("idle is true at once when no push holds a lock", async () => {
+    const { broker } = brokerRun(makeRemote().remote);
+    await expect(broker.idle(25_000)).resolves.toBe(true);
+  });
+
+  test("idle waits for a push in progress, and is true once it has finished", async () => {
+    const { broker, run } = brokerRun(makeRemote().remote);
+    const push = holdPush(broker, run);
+    await push.started;
+    let settled = false;
+    const idle = broker.idle(25_000).then((result) => {
+      settled = true;
+      return result;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+    push.finish();
+    await push.done;
+    await expect(idle).resolves.toBe(true);
+  });
+
+  test("idle waits for a push that queued behind the one in progress", async () => {
+    const { broker, run } = brokerRun(makeRemote().remote);
+    const first = holdPush(broker, run);
+    await first.started;
+    const second = holdPush(broker, run);
+    const idle = broker.idle(25_000);
+    first.finish();
+    await first.done;
+    await second.started;
+    let settled = false;
+    void idle.then(() => (settled = true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+    second.finish();
+    await expect(idle).resolves.toBe(true);
+  });
+
+  test("idle is false when a push still holds its lock after the time given", async () => {
+    vi.useFakeTimers();
+    try {
+      const { broker, run } = brokerRun(makeRemote().remote);
+      const push = holdPush(broker, run);
+      await push.started;
+      const idle = broker.idle(25_000);
+      await vi.advanceTimersByTimeAsync(25_000);
+      await expect(idle).resolves.toBe(false);
+      push.finish();
+      await push.done;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
