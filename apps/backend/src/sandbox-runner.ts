@@ -28,7 +28,7 @@ import type {
 } from "./ctx.js";
 import type { Run, Step } from "./db.js";
 import type { Workspace } from "./gitops.js";
-import { SANDBOX_HOME } from "./opensandbox.js";
+import { SANDBOX_HOME, SandboxTransportError, SandboxUnreachableError } from "./opensandbox.js";
 import { codepointCompare, isDir } from "./paths.js";
 import { TarWriter } from "./tar.js";
 import { finalResult, readTranscript } from "./transcript.js";
@@ -105,6 +105,12 @@ export function fenceOf(step: Step): (run: Run) => void {
 export async function ensureCurrent(ctx: StepCtx, step: Step): Promise<void> {
   fenceOf(step)((await ctx.db.getRun(step.run_id))!);
 }
+
+/** How often a step whose call dropped looks for its agent's exit-code file, and the longest wait between looks after transport errors. */
+const EXIT_POLL_MS = 5000;
+const EXIT_POLL_MAX_MS = 60_000;
+/** The longest a single look may run on the sandbox (also bounded by the step's remaining time). */
+const EXIT_POLL_TIMEOUT_S = 30;
 
 export const DONE_CHECK_OUTPUT = "/workspace/.factory/evidence/done-check-output.txt";
 
@@ -304,6 +310,8 @@ export class AgentSandbox {
   private readonly credentials: ProviderCredentials;
   /** Models of every agent session in this sandbox. */
   private models = new Set<string>();
+  /** The agent turns started in this sandbox for this step: each one's pid and exit-code files carry its number. */
+  private turns = 0;
 
   private constructor(
     readonly ctx: StepCtx,
@@ -491,6 +499,39 @@ export class AgentSandbox {
     return this.ctx.cfg.timeoutS(this.step.state) - (clock(this.ctx).now() - this.startedMs) / 1000;
   }
 
+  /**
+   * Wait for a turn whose call dropped: read its exit-code file every 5 s, until it appears or the step's time is spent.
+   * A poll the server cannot take (a restart, a dropped connection) backs off and polls again. Any other error, such as
+   * HTTP 404 for a sandbox that is gone, ends the wait at once. The result is the agent's own exit code.
+   */
+  private async awaitExit(exitFile: string, kind: string): Promise<CommandResult> {
+    const timer = clock(this.ctx);
+    let wait = EXIT_POLL_MS;
+    for (;;) {
+      // One read of the remaining time per poll: its command, its client bound and the sleep after it all use it.
+      const remainingS = this.remainingS();
+      if (remainingS <= 0) throw new StepFailure(`${kind}: timed out waiting for the agent after its call dropped`);
+      const pollStartMs = timer.now();
+      try {
+        const read = await this.live.run(`cat ${claude.shellQuote(exitFile)}`, {
+          uid: this.uid,
+          gid: this.gid,
+          envs: null,
+          timeoutS: Math.min(EXIT_POLL_TIMEOUT_S, remainingS),
+          abortS: remainingS,
+        });
+        const code = /^\d+$/.test(read.stdout.trim()) ? Number(read.stdout) : null;
+        if (read.exitCode === 0 && code !== null) return { exitCode: code, stdout: "", stderr: "" };
+        wait = EXIT_POLL_MS;
+      } catch (error) {
+        if (!(error instanceof SandboxTransportError || error instanceof SandboxUnreachableError)) throw error;
+        wait = Math.min(wait * 2, EXIT_POLL_MAX_MS);
+      }
+      const leftMs = remainingS * 1000 - (timer.now() - pollStartMs);
+      await timer.sleep(Math.max(0, Math.min(wait, leftMs)));
+    }
+  }
+
   /** Run a verification command in /workspace/repo; its combined output goes to DONE_CHECK_OUTPUT. */
   async doneCheck(command: string): Promise<{ exitCode: number; output: string }> {
     const r = await this.sh(`cd /workspace/repo && (${command}) > ${DONE_CHECK_OUTPUT} 2>&1`, null, 900);
@@ -514,7 +555,8 @@ export class AgentSandbox {
     const role = RECORD_ROLE[kind];
     const round = opts.round ?? 1;
     const resume = opts.continueSession ?? (this.restored || round > 1);
-    if (resume) await this.sh(`rm -f ${claude.RESULT_FILE}`);
+    // Claude's turn removes the previous result itself, after it writes its pid file; `agy` keeps today's behavior.
+    if (resume && provider === "agy") await this.sh(`rm -f ${claude.RESULT_FILE}`);
     const timeout = Math.max(300, this.remainingS() - 120);
     const fullPrompt = claude.prompt(prompt, kind);
 
@@ -557,11 +599,18 @@ export class AgentSandbox {
       const gateway = this.credentials.claudeGateway?.();
       const token = this.credentials.claudeOauthToken() ?? "";
       if (!gateway && !token) throw new StepFailure("CLAUDE_CODE_OAUTH_TOKEN is not set");
-      r = await this.sh(
-        claude.command(fullPrompt, model, undefined, this.assignment.effort, resume),
-        claude.env(token, gateway),
-        timeout,
-      );
+      const turn = claude.turnFiles(this.step.id, ++this.turns);
+      try {
+        r = await this.sh(
+          claude.command(fullPrompt, model, turn, undefined, this.assignment.effort, resume),
+          claude.env(token, gateway),
+          timeout,
+        );
+      } catch (error) {
+        // The call dropped, not the agent: it goes on in the sandbox and leaves its exit code in the turn's exit file.
+        if (!(error instanceof SandboxTransportError)) throw error;
+        r = await this.awaitExit(turn.exit, kind);
+      }
       transcriptFile = claude.TRANSCRIPT_FILE;
       stderrFile = claude.STDERR_FILE;
     }
@@ -591,6 +640,13 @@ export class AgentSandbox {
       throw new StepFailure(
         `${kind}: no result file (${provider} exit ${r.exitCode}; ${fr?.subtype ?? ""} ${cut(fr?.result ?? "", 200)}; ` +
           `stderr: ${tail(stderr.toString("utf8"), 300)})`,
+      );
+    }
+    // A Claude turn whose shell exits non-zero may have failed before claude started (its setup), and then the result
+    // file is an earlier turn's: it is not collected. `agy` keeps its own behavior.
+    if (provider !== "agy" && r.exitCode !== 0) {
+      throw new StepFailure(
+        `${kind}: the agent's turn exited ${r.exitCode}; its result file is not used (stderr: ${tail(stderr.toString("utf8"), 300)})`,
       );
     }
     let result: unknown;

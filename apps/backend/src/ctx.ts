@@ -88,7 +88,10 @@ export interface RunOptions {
   gid: number;
   envs?: Record<string, string> | null;
   cwd?: string;
+  /** How long the command may run in the sandbox (server side). */
   timeoutS?: number;
+  /** How long the client waits for the call before it gives up (default: timeoutS + 120 s). */
+  abortS?: number;
 }
 
 export interface CommandResult {
