@@ -82,8 +82,8 @@ function Summary({ selected, now }: { selected: SelectedTry; now: number }) {
       {t.reattaches.length > 0 && (
         <Field term="History" wide>
           <ul aria-label="History" className="space-y-1">
-            {t.reattaches.map((at) => (
-              <li key={at}>
+            {t.reattaches.map((at, index) => (
+              <li key={`${at}-${index}`}>
                 Orchestrator restart at <time dateTime={at}>{startTime(at)}</time>; re-attached
               </li>
             ))}

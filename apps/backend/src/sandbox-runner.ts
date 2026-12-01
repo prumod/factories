@@ -544,7 +544,30 @@ export class AgentSandbox {
    * A poll the server cannot take (a restart, a dropped connection) backs off and polls again. Any other error, such as
    * HTTP 404 for a sandbox that is gone, ends the wait at once. The result is the agent's own exit code.
    */
-  private async awaitExit(exitFile: string, kind: string, after: string): Promise<CommandResult> {
+  private awaitExit(exitFile: string, kind: string, after: string): Promise<CommandResult> {
+    return this.poll(kind, after, async (remainingS) => {
+      const read = await this.live.run(`cat ${claude.shellQuote(exitFile)}`, {
+        uid: this.uid,
+        gid: this.gid,
+        envs: null,
+        timeoutS: Math.min(EXIT_POLL_TIMEOUT_S, remainingS),
+        abortS: remainingS,
+      });
+      const code = /^\d+$/.test(read.stdout.trim()) ? Number(read.stdout) : null;
+      return read.exitCode === 0 && code !== null ? { exitCode: code, stdout: "", stderr: "" } : null;
+    });
+  }
+
+  /**
+   * Read the sandbox until `read` returns a value (null: not yet), every 5 s, within the step's remaining time. A read the
+   * server cannot take (a restart, a dropped connection) backs off and reads again. Any other error, such as HTTP 404 for a
+   * sandbox that is gone, ends the wait at once. When the step's time is spent, the wait fails: `after` says how it began.
+   */
+  private async poll<Value>(
+    kind: string,
+    after: string,
+    read: (remainingS: number) => Promise<Value | null>,
+  ): Promise<Value> {
     const timer = clock(this.ctx);
     let wait = EXIT_POLL_MS;
     for (;;) {
@@ -553,15 +576,8 @@ export class AgentSandbox {
       if (remainingS <= 0) throw new StepFailure(`${kind}: timed out waiting for the agent ${after}`);
       const pollStartMs = timer.now();
       try {
-        const read = await this.live.run(`cat ${claude.shellQuote(exitFile)}`, {
-          uid: this.uid,
-          gid: this.gid,
-          envs: null,
-          timeoutS: Math.min(EXIT_POLL_TIMEOUT_S, remainingS),
-          abortS: remainingS,
-        });
-        const code = /^\d+$/.test(read.stdout.trim()) ? Number(read.stdout) : null;
-        if (read.exitCode === 0 && code !== null) return { exitCode: code, stdout: "", stderr: "" };
+        const value = await read(remainingS);
+        if (value !== null) return value;
         wait = EXIT_POLL_MS;
       } catch (error) {
         if (!(error instanceof SandboxTransportError || error instanceof SandboxUnreachableError)) throw error;
@@ -576,8 +592,8 @@ export class AgentSandbox {
    * The step's latest agent turn, as its files in the sandbox tell it (claude.latestTurnCommand). A pid file with no
    * exit-code file is a turn still running.
    */
-  private async latestTurn(kind: string): Promise<LatestTurn> {
-    const read = await this.sh(claude.latestTurnCommand(this.step.id), null, 60);
+  private async latestTurn(kind: string, remainingS: number): Promise<LatestTurn> {
+    const read = await this.sh(claude.latestTurnCommand(this.step.id), null, Math.min(60, remainingS));
     const [number = "", exitCode = ""] = read.stdout.trim().split("\n");
     if (read.exitCode !== 0 || !/^\d+$/.test(number)) {
       throw new StepFailure(`${kind}: could not read the agent's turn files: ${tail(read.stderr, 300)}`);
@@ -656,7 +672,10 @@ export class AgentSandbox {
       const gateway = this.credentials.claudeGateway?.();
       const token = this.credentials.claudeOauthToken() ?? "";
       if (!gateway && !token) throw new StepFailure("CLAUDE_CODE_OAUTH_TOKEN is not set");
-      const latest = this.attachPending ? await this.latestTurn(kind) : ({ kind: "none" } as const);
+      // The first read after a re-attach waits out a server that cannot take it yet, as the exit wait does.
+      const latest = this.attachPending
+        ? await this.poll(kind, "after an Orchestrator restart", (remainingS) => this.latestTurn(kind, remainingS))
+        : ({ kind: "none" } as const);
       this.attachPending = false;
       if (latest.kind === "exited") {
         // The agent ended while no Orchestrator watched it: its outcome is collected, and it is not launched again.

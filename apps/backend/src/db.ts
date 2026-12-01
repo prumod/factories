@@ -14,6 +14,7 @@ import { effectAsEvent, EVENT_KINDS } from "./events.js";
 import type { EffectRow, EventKind, EventRow, NewEvent } from "./events.js";
 import { getLogger } from "./log.js";
 import { codepointCompare } from "./paths.js";
+import { MAX_REATTACHES } from "./reattach.js";
 import { attachmentKind } from "./schedule.js";
 import type { AttachmentKind, Grade, Phase, Schedule } from "./schedule.js";
 import type { StakeCheck } from "./stakes.js";
@@ -593,10 +594,11 @@ export interface Db {
   /** Record how a claimed step ended. Only a `running` step takes it: false, with nothing changed, when the step has already ended. */
   completeStep(stepId: string, end: StepEnd): Promise<boolean>;
   /**
-   * Record that an Orchestrator restart re-attached the step to its sandbox at `at`. Only while the step is `running`
-   * and holds `sandboxId`: false, with nothing changed, otherwise.
+   * Record that an Orchestrator restart re-attached the step at `at`. Fenced on the step as the decision saw it `seen`:
+   * false, with nothing changed, unless the step still runs on its sandbox at the same state, state_seq and re-attach
+   * count, and its run is still at that state and state_seq with no Revert pending.
    */
-  recordReattach(stepId: string, sandboxId: string, at: Date): Promise<boolean>;
+  recordReattach(seen: Step, at: Date): Promise<boolean>;
   claimStep(stepId: string): Promise<boolean>;
   stepsForRun(runId: string): Promise<Array<Step>>;
   /** The factory's steps that are running. */
@@ -1190,15 +1192,25 @@ export class PgDb implements Db {
     return this.setStep(stepId, end, "status = 'running'");
   }
 
-  async recordReattach(stepId: string, sandboxId: string, at: Date): Promise<boolean> {
-    const rows = await this.q(
-      `UPDATE steps SET reattaches = array_append(reattaches, $3::timestamptz)
-         WHERE id = $1 AND status = 'running' AND sandbox_id = $2 RETURNING id`,
-      stepId,
-      sandboxId,
-      at,
-    );
-    return rows.length > 0;
+  recordReattach(seen: Step, at: Date): Promise<boolean> {
+    return this.inTx(async (c) => {
+      // FOR SHARE holds the run's row until this transaction ends, as createStep does: a move (FOR UPDATE) waits for it.
+      const fenced = await this.exec(
+        c,
+        "SELECT 1 FROM runs WHERE id = $1 AND state = $2 AND state_seq = $3 AND revert_pending IS NULL FOR SHARE",
+        [seen.run_id, seen.state, seen.state_seq],
+      );
+      if (fenced.length === 0) return false;
+      const rows = await this.exec(
+        c,
+        `UPDATE steps SET reattaches = array_append(reattaches, $2::timestamptz)
+           WHERE id = $1 AND status = 'running' AND sandbox_id = $3 AND state = $4 AND state_seq = $5
+             AND cardinality(reattaches) = $6 AND cardinality(reattaches) < $7
+         RETURNING id`,
+        [seen.id, at, seen.sandbox_id, seen.state, seen.state_seq, seen.reattaches.length, MAX_REATTACHES],
+      );
+      return rows.length > 0;
+    });
   }
 
   /** Set the fields of a step where `guard` (an SQL condition; "" for none) holds. True when the step was updated. */

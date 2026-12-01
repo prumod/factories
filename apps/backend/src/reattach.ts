@@ -22,6 +22,8 @@ export interface ReattachFacts {
   };
   /** The step's run; null when it no longer exists. */
   run: { state: string; stateSeq: number; revertPending: boolean } | null;
+  /** The provider the loaded definition gives the step's stage now; null when the definition has no stage of that ID. */
+  stageProvider: AgentProvider | null;
   /** The step's sandbox as listed; null when the sandboxes could not be listed. */
   sandbox: SandboxPresence | null;
 }
@@ -48,6 +50,9 @@ export function decideReattach(facts: ReattachFacts): ReattachPlan {
     return interrupt("the run moved on");
   if (step.provider !== "claude") return interrupt(`its agent runs on ${step.provider}`);
   if (Object.hasOwn(NOT_REATTACHED, step.state)) return interrupt(NOT_REATTACHED[step.state]!);
+  // A definition change since the step started can drop its stage or move it to another provider: its agent is then not the stage's.
+  if (facts.stageProvider === null) return interrupt("its stage is no longer in the definition");
+  if (facts.stageProvider !== "claude") return interrupt(`its stage now runs on ${facts.stageProvider}`);
   if (facts.sandbox === null) return interrupt("the sandboxes could not be listed");
   if (step.sandboxId === null || facts.sandbox === "missing") return interrupt("its sandbox was gone");
   if (facts.sandbox === "foreign") return interrupt("its sandbox is not its own");

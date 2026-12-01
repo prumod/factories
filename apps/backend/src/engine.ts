@@ -52,8 +52,9 @@ import {
   stageOf,
   stateOfTarget,
 } from "./blueprint.js";
+import { assignmentFor } from "./blueprint.js";
 import type { Next } from "./blueprint.js";
-import type { BlueprintRoute, Config, FlatStage } from "./config.js";
+import type { AgentProvider, BlueprintRoute, Config, FlatStage } from "./config.js";
 import type { Ctx, EngineCtx, SandboxInfo } from "./ctx.js";
 import { now, runningSinceS } from "./db.js";
 import type { Run, RunFields, Step } from "./db.js";
@@ -252,9 +253,12 @@ export class Engine<C extends Ctx = Ctx> {
   async recover(): Promise<void> {
     // The outage that ends here is stored as downtime before a re-attached step counts its time.
     await this.db.heartbeat(now(), DOWNTIME_GAP_S);
-    const listed = await this.listForRecovery();
+    const running = await this.db.runningSteps(this.ctx.cfg.name);
+    // Only a re-attach waits for OpenSandbox to answer the listing. Otherwise it is listed once, as before re-attach.
+    const reattaching = (this.ctx.reattach ?? true) && running.length > 0;
+    const listed = await this.listForRecovery(reattaching ? RECOVER_LIST_S : 0);
     const held = new Set<string>();
-    for (const step of await this.db.runningSteps(this.ctx.cfg.name)) {
+    for (const step of running) {
       const run = await this.db.getRun(step.run_id);
       const plan = decideReattach({
         enabled: this.ctx.reattach ?? true,
@@ -267,12 +271,13 @@ export class Engine<C extends Ctx = Ctx> {
           reattaches: step.reattaches.length,
         },
         run: run && { state: run.state, stateSeq: run.state_seq, revertPending: Boolean(run.revert_pending) },
+        stageProvider: this.stageProvider(step.state),
         sandbox: listed && this.presenceOf(step, listed),
       });
       if (plan.kind === "reattach") {
-        // Fenced: the step must still be running and hold its sandbox; otherwise it is not started.
-        if (await this.db.recordReattach(step.id, step.sandbox_id!, now())) {
-          held.add(step.sandbox_id!);
+        // Held even when the fence fails: a step that is not started keeps its sandbox for the sweep to judge, not for recovery to delete.
+        held.add(step.sandbox_id!);
+        if (await this.db.recordReattach(step, now())) {
           log.info(`step ${step.id} re-attached to its sandbox ${step.sandbox_id} after an Orchestrator restart`);
           this.startStep(step.id);
         } else log.info(`step ${step.id} changed before it could be re-attached; it is not started`);
@@ -283,23 +288,32 @@ export class Engine<C extends Ctx = Ctx> {
     }
     if (listed === null) return;
     for (const sb of listed.filter((info) => this.isOwn(info) && !held.has(info.id))) {
-      await this.ctx.sandboxes.delete(sb.id);
-      log.info(`deleted leftover sandbox ${sb.id}`);
+      try {
+        await this.ctx.sandboxes.delete(sb.id);
+        log.info(`deleted leftover sandbox ${sb.id}`);
+      } catch (error) {
+        log.warning(`could not delete leftover sandbox ${sb.id}: ${errText(error)}`);
+      }
     }
   }
 
+  /** The provider the loaded definition gives the stage of `state` now; null when the definition has no stage of that ID. */
+  private stageProvider(state: string): AgentProvider | null {
+    return this.ctx.cfg.blueprint?.stages.has(state) ? assignmentFor(this.ctx.cfg, state).provider : null;
+  }
+
   /**
-   * Every sandbox the server lists, for recovery. OpenSandbox may be starting too: the listing is tried again, waiting
-   * longer each time, for up to RECOVER_LIST_S. Null when it never answered; recovery then re-attaches nothing.
+   * Every sandbox the server lists, for recovery. With a budget, OpenSandbox may still be starting: the listing is tried
+   * again, waiting longer each time, until the budget is spent. Null when it never answered; recovery then re-attaches nothing.
    */
-  private async listForRecovery(): Promise<Array<SandboxInfo> | null> {
+  private async listForRecovery(budgetS: number): Promise<Array<SandboxInfo> | null> {
     const timer = clock(this.ctx);
     const startMs = timer.now();
     for (let waitMs = 1000; ; waitMs = Math.min(waitMs * 2, 15_000)) {
       try {
         return await this.ctx.sandboxes.list();
       } catch (error) {
-        const leftMs = RECOVER_LIST_S * 1000 - (timer.now() - startMs);
+        const leftMs = budgetS * 1000 - (timer.now() - startMs);
         if (leftMs <= 0) {
           log.warning(`could not list the sandboxes; no step is re-attached: ${errText(error)}`);
           return null;
