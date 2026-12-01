@@ -3,7 +3,9 @@
  * Commands run in `sh` with every /workspace path moved under that directory; the Claude command calls the agent
  * callback instead. Records every create, command and upload.
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import type { Writable } from "node:stream";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -27,6 +29,11 @@ export interface AgentCall {
 
 /** What the fake Claude Code does in the sandbox: write files under call.root; returns its exit code. */
 export type Agent = (call: AgentCall) => number | void;
+
+/** The skill a step's prompt names. */
+function skillOf(command: string): string {
+  return /`([a-z]+)` step\. Follow the/.exec(command)?.[1] ?? "?";
+}
 
 /**
  * OpenSandbox with each sandbox a local directory that stands in for its filesystem root.
@@ -79,6 +86,7 @@ export class LocalSandboxes implements SandboxClient {
 
   async delete(id: string): Promise<void> {
     this.deleted.push(id);
+    for (const entry of this.shells) if (entry.id === id) entry.shell.kill(); // deleting a sandbox ends its processes
   }
 
   /** Snapshots taken, by sandbox, in order (spec #178). */
@@ -160,9 +168,9 @@ export class LocalSandboxes implements SandboxClient {
       );
       return { exitCode: extract.status ?? 1, stdout: extract.stdout, stderr: extract.stderr };
     }
-    if (command.startsWith("unset ANTHROPIC_API_KEY;") || command.startsWith("cd /workspace/repo && agy -p ")) {
-      const skill = /`([a-z]+)` step\. Follow the/.exec(command)?.[1] ?? "?";
-      const code = this.agent({ skill, root, command, envs, sandbox: id }) ?? 0;
+    if (command.startsWith("unset ANTHROPIC_API_KEY;")) return this.runClaudeTurn(id, command, root, envs);
+    if (command.startsWith("cd /workspace/repo && agy -p ")) {
+      const code = this.agent({ skill: skillOf(command), root, command, envs, sandbox: id }) ?? 0;
       return { exitCode: code, stdout: "", stderr: "" };
     }
     const local = command.replaceAll("/workspace", `${root}/workspace`);
@@ -174,7 +182,59 @@ export class LocalSandboxes implements SandboxClient {
     return { exitCode: ran.status ?? 1, stdout: ran.stdout, stderr: ran.stderr };
   }
 
+  /**
+   * One Claude turn: the command's own shell runs for real (it writes the pid and exit-code files), with the `claude`
+   * program replaced by the agent callback. The shell is a process of the sandbox, not of the call: it goes on when the
+   * call is dropped (`dropCalls`) and ends only with the sandbox.
+   */
+  private runClaudeTurn(
+    id: string,
+    command: string,
+    root: string,
+    envs: Record<string, string>,
+  ): Promise<CommandResult> {
+    const local = command.replaceAll("/workspace", `${root}/workspace`);
+    // fd 3 tells the fake the agent was called; the exit code comes back on fd 4.
+    const script = `claude() { echo >&3; read agent_status <&4; return "$agent_status"; }\n${local}`;
+    const shell = spawn("sh", ["-c", script], {
+      cwd: join(root, "workspace"),
+      env: { PATH: process.env.PATH, HOME: join(root, "home/agent"), ...envs },
+      stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"],
+    });
+    const toAgent = shell.stdio[4] as Writable;
+    toAgent.on("error", () => undefined); // the sandbox was deleted while the agent ran
+    const out: Array<Buffer> = [];
+    const err: Array<Buffer> = [];
+    shell.stdout!.on("data", (chunk: Buffer) => out.push(chunk));
+    shell.stderr!.on("data", (chunk: Buffer) => err.push(chunk));
+    this.shells.push({ id, shell });
+    return new Promise<CommandResult>((resolve, reject) => {
+      shell.stdio[3]!.once("data", () => {
+        void (async () => {
+          try {
+            const code = this.agent({ skill: skillOf(command), root, command, envs, sandbox: id }) ?? 0;
+            if (shell.exitCode === null && !shell.killed) toAgent.write(`${code}\n`);
+          } catch (error) {
+            shell.kill();
+            reject(error);
+          }
+        })();
+      });
+      shell.on("close", (status) => {
+        resolve({
+          exitCode: status ?? 1,
+          stdout: Buffer.concat(out).toString(),
+          stderr: Buffer.concat(err).toString(),
+        });
+      });
+    });
+  }
+
+  /** Every Claude turn's shell, running or ended. */
+  private shells: Array<{ id: string; shell: ChildProcess }> = [];
+
   cleanup(): void {
+    for (const entry of this.shells) entry.shell.kill();
     for (const root of this.roots.values()) rmSync(root, { recursive: true, force: true });
     for (const dir of this.snapshotDirs.values()) rmSync(dir, { recursive: true, force: true });
   }

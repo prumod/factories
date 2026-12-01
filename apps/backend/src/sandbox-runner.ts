@@ -304,6 +304,8 @@ export class AgentSandbox {
   private readonly credentials: ProviderCredentials;
   /** Models of every agent session in this sandbox. */
   private models = new Set<string>();
+  /** The agent turns started in this sandbox for this step: each one's pid and exit-code files carry its number. */
+  private turns = 0;
 
   private constructor(
     readonly ctx: StepCtx,
@@ -514,7 +516,8 @@ export class AgentSandbox {
     const role = RECORD_ROLE[kind];
     const round = opts.round ?? 1;
     const resume = opts.continueSession ?? (this.restored || round > 1);
-    if (resume) await this.sh(`rm -f ${claude.RESULT_FILE}`);
+    // Claude's turn removes the previous result itself, after it writes its pid file; `agy` keeps today's behavior.
+    if (resume && provider === "agy") await this.sh(`rm -f ${claude.RESULT_FILE}`);
     const timeout = Math.max(300, this.remainingS() - 120);
     const fullPrompt = claude.prompt(prompt, kind);
 
@@ -557,8 +560,9 @@ export class AgentSandbox {
       const gateway = this.credentials.claudeGateway?.();
       const token = this.credentials.claudeOauthToken() ?? "";
       if (!gateway && !token) throw new StepFailure("CLAUDE_CODE_OAUTH_TOKEN is not set");
+      const turn = claude.turnFiles(this.step.id, ++this.turns);
       r = await this.sh(
-        claude.command(fullPrompt, model, undefined, this.assignment.effort, resume),
+        claude.command(fullPrompt, model, turn, undefined, this.assignment.effort, resume),
         claude.env(token, gateway),
         timeout,
       );

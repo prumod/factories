@@ -20,8 +20,39 @@ export function shellQuote(s: string): string {
   return "'" + s.replaceAll("'", `'"'"'`) + "'";
 }
 
-/** Shell command that runs Claude Code headless in /workspace/repo; `resume` continues the sandbox's last session. */
-export function command(prompt: string, model: string, maxTurns = 80, effort?: string, resume = false): string {
+const TURNS_DIR = "/workspace/.factory/turns";
+
+/**
+ * The two files one agent turn leaves in the sandbox, so its outcome survives a call that drops: the pid file is written
+ * first, the exit-code file last. Both are named after the step and the turn's number in it.
+ */
+export interface TurnFiles {
+  pid: string;
+  exit: string;
+}
+
+export function turnFiles(stepId: string, turn: number): TurnFiles {
+  return { pid: `${TURNS_DIR}/${stepId}/${turn}.pid`, exit: `${TURNS_DIR}/${stepId}/${turn}.exit` };
+}
+
+/** A file that appears whole or not at all: write it under a temporary name, then rename it. */
+function writeWhole(text: string, file: string): string {
+  return `echo ${text} > ${shellQuote(file)}.tmp && mv ${shellQuote(file)}.tmp ${shellQuote(file)}`;
+}
+
+/**
+ * Shell command for one agent turn: Claude Code headless in /workspace/repo; `resume` continues the sandbox's last
+ * session. One foreground shell writes the pid file, removes the previous result file, runs Claude and writes the exit
+ * code last (`turn` names both files).
+ */
+export function command(
+  prompt: string,
+  model: string,
+  turn: TurnFiles,
+  maxTurns = 80,
+  effort?: string,
+  resume = false,
+): string {
   const args = [
     "claude",
     "-p",
@@ -38,7 +69,16 @@ export function command(prompt: string, model: string, maxTurns = 80, effort?: s
     "--max-turns",
     String(maxTurns),
   ];
-  return `unset ANTHROPIC_API_KEY; cd /workspace/repo && ${args.map(shellQuote).join(" ")} > ${TRANSCRIPT_FILE} 2> ${STDERR_FILE}`;
+  const prepare = [
+    `mkdir -p ${shellQuote(turn.pid.slice(0, turn.pid.lastIndexOf("/")))}`,
+    writeWhole("$$", turn.pid),
+    `rm -f ${RESULT_FILE}`,
+  ];
+  return (
+    `unset ANTHROPIC_API_KEY; ${prepare.join(" && ")} && cd /workspace/repo && ` +
+    `${args.map(shellQuote).join(" ")} > ${TRANSCRIPT_FILE} 2> ${STDERR_FILE}; ` +
+    `code=$?; ${writeWhole("$code", turn.exit)}; exit $code`
+  );
 }
 
 /**
