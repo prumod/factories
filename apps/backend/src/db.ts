@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS steps (
   transcripts JSONB NOT NULL DEFAULT '[]',
   evidence JSONB NOT NULL DEFAULT '[]',
   provider TEXT NOT NULL DEFAULT 'claude',
+  reattaches TIMESTAMPTZ[] NOT NULL DEFAULT '{}',
   UNIQUE (run_id, state_seq, try)
 );
 CREATE TABLE IF NOT EXISTS effects (
@@ -106,6 +107,8 @@ CREATE INDEX IF NOT EXISTS events_run ON events (run_id, created_at);
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS automation TEXT;
 -- The Agent provider that wrote a step's transcript: it picks how the transcript is read.
 ALTER TABLE steps ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'claude';
+-- When each Orchestrator restart re-attached the step to its sandbox, oldest first.
+ALTER TABLE steps ADD COLUMN IF NOT EXISTS reattaches TIMESTAMPTZ[] NOT NULL DEFAULT '{}';
 -- The factory (definition name) a run belongs to: one process runs every definition's engine.
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS factory TEXT;
 CREATE INDEX IF NOT EXISTS runs_factory ON runs (factory, arrival_at);
@@ -330,6 +333,8 @@ export interface Step {
   models_used: Array<string> | null;
   transcripts: Array<string> | null;
   evidence: Array<string> | null;
+  /** When each Orchestrator restart re-attached the step to its sandbox, oldest first. */
+  reattaches: Array<Date>;
 }
 
 /** A step with the run it belongs to: the dashboard's "recent tries" of an agent. */
@@ -417,7 +422,7 @@ export interface NewRun {
   /** The branch of an earlier run that this run continues (its Workspace); absent or null: the run names a branch of its own when it first pushes. */
   branch?: string | null;
 }
-export type StepFields = Partial<Omit<Step, "id" | "run_id">>;
+export type StepFields = Partial<Omit<Step, "id" | "run_id" | "reattaches">>;
 
 /** How a claimed step ended: what it produced, or why it failed or was interrupted, and when. */
 export type StepEnd =
@@ -587,6 +592,11 @@ export interface Db {
   interruptStep(stepId: string, error: string): Promise<boolean>;
   /** Record how a claimed step ended. Only a `running` step takes it: false, with nothing changed, when the step has already ended. */
   completeStep(stepId: string, end: StepEnd): Promise<boolean>;
+  /**
+   * Record that an Orchestrator restart re-attached the step to its sandbox at `at`. Only while the step is `running`
+   * and holds `sandboxId`: false, with nothing changed, otherwise.
+   */
+  recordReattach(stepId: string, sandboxId: string, at: Date): Promise<boolean>;
   claimStep(stepId: string): Promise<boolean>;
   stepsForRun(runId: string): Promise<Array<Step>>;
   /** The factory's steps that are running. */
@@ -718,6 +728,11 @@ export function connectArgs(env: NodeJS.ProcessEnv = process.env): pg.PoolConfig
 
 export function now(): Date {
   return new Date();
+}
+
+/** Seconds the factory was running from `from` to `at`: wall time minus the stored downtime (heartbeat gaps). */
+export async function runningSinceS(db: Pick<Db, "downtimeS">, from: Date, at: Date = now()): Promise<number> {
+  return (at.getTime() - from.getTime()) / 1000 - (await db.downtimeS(from, at));
 }
 
 /** A JSONB parameter (psycopg's Jsonb). Always JSON text, so null is the JSON value null and arrays stay JSON arrays. */
@@ -1173,6 +1188,17 @@ export class PgDb implements Db {
 
   completeStep(stepId: string, end: StepEnd): Promise<boolean> {
     return this.setStep(stepId, end, "status = 'running'");
+  }
+
+  async recordReattach(stepId: string, sandboxId: string, at: Date): Promise<boolean> {
+    const rows = await this.q(
+      `UPDATE steps SET reattaches = array_append(reattaches, $3::timestamptz)
+         WHERE id = $1 AND status = 'running' AND sandbox_id = $2 RETURNING id`,
+      stepId,
+      sandboxId,
+      at,
+    );
+    return rows.length > 0;
   }
 
   /** Set the fields of a step where `guard` (an SQL condition; "" for none) holds. True when the step was updated. */

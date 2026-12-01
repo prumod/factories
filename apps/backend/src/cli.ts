@@ -251,6 +251,9 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
   // The folder of a factory repo that holds its factory: the deployment names it (compose defaults it).
   const registryFolder = process.env.FACTORY_DEFINITIONS_PATH?.trim().replaceAll(/^\/+|\/+$/g, "") ?? "";
   const registryOn = registryFolder !== "";
+  // The kill switch of re-attach: FACTORY_REATTACH=0 makes an Orchestrator restart interrupt every running step, as before.
+  const reattach = process.env.FACTORY_REATTACH?.trim() !== "0";
+  if (!reattach) log.info("re-attach is off (FACTORY_REATTACH=0): an Orchestrator restart interrupts running steps");
   try {
     const { cfgs, dashboard } = startingConfigs(svc, registryOn);
     let pollSeconds = 0;
@@ -337,6 +340,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         notifier,
         threadSync,
         execute,
+        reattach,
         ...(svc.gitRemote ? { gitRemote: svc.gitRemote } : {}),
       };
       return new Engine<StepCtx>(ctx);

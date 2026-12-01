@@ -838,9 +838,10 @@ describe("engine on Postgres", () => {
       w.plan("triage", { decision: "accept", summary: "ok", deliverable: "D", verification: "V" });
       const eng2 = new Engine(w.ctx(db2));
       await eng2.recover();
+      // The scripted step never recorded a sandbox, so there is none to re-attach it to.
       expect(await db2.getStep(`${run.id}-s2-t1`)).toMatchObject({
         status: "interrupted",
-        error: "orchestrator restarted",
+        error: "orchestrator restarted; its sandbox was gone",
       });
       expect(w.deletedSandboxes).toEqual(["sb-old"]);
       await runUntil(eng2, w, db2, t.ref, "plan");
@@ -852,15 +853,42 @@ describe("engine on Postgres", () => {
     },
   );
 
-  dbTest("recover survives a sandbox service that cannot list", async () => {
-    const { db } = await freshDb();
-    const w = new DbTestWorld();
-    const ctx = w.ctx(db);
-    ctx.sandboxes.list = async () => {
-      throw new Error("OpenSandbox down");
-    };
-    await new Engine(ctx).recover();
-  });
+  dbTest(
+    "recover survives a sandbox service that cannot list: it tries for a minute, then interrupts every running step",
+    async () => {
+      const { db } = await freshDb();
+      const w = new DbTestWorld();
+      const eng = new Engine(w.ctx(db));
+      const t = w.open(makeTicket());
+      w.plan("triage", () => new Promise<Dict>(() => {})); // the old process dies mid-step
+      await cycle(eng, w); // RECEIVED -> triage
+      eng.lastIntake = 0;
+      await eng.tick();
+      const run = (await db.runForIssue(t.ref))!;
+
+      const ctx = w.ctx(db);
+      let lists = 0;
+      ctx.sandboxes.list = async () => {
+        lists++;
+        throw new Error("OpenSandbox down");
+      };
+      let nowMs = 0;
+      ctx.clock = {
+        now: () => nowMs,
+        sleep: async (ms) => {
+          nowMs += ms;
+        },
+      };
+      await new Engine(ctx).recover();
+
+      expect(lists).toBeGreaterThan(2);
+      expect(nowMs).toBe(60_000);
+      expect(await db.getStep(`${run.id}-s2-t1`)).toMatchObject({
+        status: "interrupted",
+        error: "orchestrator restarted; the sandboxes could not be listed",
+      });
+    },
+  );
 
   dbTest("comments and notices are idempotent when a transition fails after them", async () => {
     const { db } = await freshDb();

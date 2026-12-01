@@ -45,6 +45,14 @@ export interface ServerRequest {
 /** How the fake server answers a request instead of serving it: the connection fails, or the server answers an HTTP status. */
 export type ServerFault = { unreachable: true } | { status: number; body?: string };
 
+/** A Claude turn the fake pauses mid-run (`dropNextCall`, `holdNextTurn`). */
+export interface AgentTurn {
+  /** Resolves once the agent is running. */
+  started: Promise<void>;
+  /** Let the agent do its work and exit; resolves when the turn's shell has ended. */
+  finish(): Promise<void>;
+}
+
 /** The skill a step's prompt names. */
 function skillOf(command: string): string {
   return /`([a-z]+)` step\. Follow the/.exec(command)?.[1] ?? "?";
@@ -355,12 +363,15 @@ export class LocalSandboxes implements SandboxClient {
     shell.stdio[3]!.once("data", () => {
       void (async () => {
         try {
-          const drop = this.drop;
-          this.drop = null;
-          if (drop) {
-            dropCall(new SandboxTransportError("connection reset"));
-            await drop.released;
+          const pause = this.pause;
+          this.pause = null;
+          if (pause) {
+            void ended.then(pause.ended);
+            if (pause.drop) dropCall(new SandboxTransportError("connection reset"));
+            pause.started();
+            await pause.released;
           }
+          if (shell.exitCode !== null || shell.killed) return; // the sandbox was deleted while the agent waited
           const code = this.agent({ skill: skillOf(command), root, command, envs, sandbox: id }) ?? 0;
           if (shell.exitCode === null && !shell.killed) toAgent.write(`${code}\n`);
         } catch (error) {
@@ -374,23 +385,51 @@ export class LocalSandboxes implements SandboxClient {
 
   /** Every Claude turn's shell, running or ended. */
   private shells: Array<{ id: string; shell: ChildProcess; ended: Promise<void> }> = [];
-  private drop: { released: Promise<void> } | null = null;
+  /** How the next Claude turn pauses before its agent works: with its call dropped, or with the call still waiting. */
+  private pause: { drop: boolean; released: Promise<void>; started: () => void; ended: () => void } | null = null;
 
   /**
    * Drop the call of the next Claude turn while its agent is mid-run, as an OpenSandbox server restart or a network blip
-   * does: the call's connection resets, and the agent goes on in the sandbox until `finish()`, which waits for it.
+   * does: the call's connection resets, and the agent goes on in the sandbox until `finish()`, which waits for that turn to end.
    */
-  dropNextCall(): { finish(): Promise<void> } {
+  dropNextCall(): AgentTurn {
+    return this.pauseNextTurn(true);
+  }
+
+  /**
+   * Hold the agent of the next Claude turn mid-run, with its call still waiting: `started` resolves once the agent is
+   * running, and the agent works and exits only on `finish()`. The Orchestrator that made the call may die meanwhile;
+   * the agent goes on in the sandbox, as a real one does.
+   */
+  holdNextTurn(): AgentTurn {
+    return this.pauseNextTurn(false);
+  }
+
+  private pauseNextTurn(drop: boolean): AgentTurn {
     let release!: () => void;
-    this.drop = {
+    let started!: () => void;
+    let ended!: () => void;
+    const turn = {
+      started: new Promise<void>((resolve) => {
+        started = resolve;
+      }),
+      ended: new Promise<void>((resolve) => {
+        ended = resolve;
+      }),
+    };
+    this.pause = {
+      drop,
       released: new Promise<void>((resolve) => {
         release = resolve;
       }),
+      started,
+      ended,
     };
     return {
+      started: turn.started,
       finish: async () => {
         release();
-        await Promise.all(this.shells.map((entry) => entry.ended));
+        await turn.ended;
       },
     };
   }

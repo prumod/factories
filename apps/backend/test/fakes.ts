@@ -643,6 +643,7 @@ export class MemDb implements Partial<Db> {
       models_used: [],
       transcripts: [],
       evidence: [],
+      reattaches: [],
       ...over,
     };
     this.steps.set(s.id, s);
@@ -700,6 +701,7 @@ export class MemDb implements Partial<Db> {
       models_used: [],
       transcripts: [],
       evidence: [],
+      reattaches: [],
     };
     this.steps.set(id, s);
     return structuredClone(s);
@@ -709,6 +711,13 @@ export class MemDb implements Partial<Db> {
     const s = this.steps.get(id);
     if (!s || (s.status !== "running" && s.status !== "pending")) return false;
     Object.assign(s, { status: "interrupted", error, finished_at: new Date() });
+    return true;
+  }
+  /** As PgDb.recordReattach: only a running step that holds the sandbox. */
+  async recordReattach(id: string, sandboxId: string, at: Date): Promise<boolean> {
+    const s = this.steps.get(id);
+    if (!s || s.status !== "running" || s.sandbox_id !== sandboxId) return false;
+    s.reattaches = [...s.reattaches, at];
     return true;
   }
   /** As PgDb.claimStep: a pending step becomes running, once. */

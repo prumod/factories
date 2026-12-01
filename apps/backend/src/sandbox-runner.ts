@@ -20,12 +20,14 @@ import type { SandboxSpec, Worker } from "./config.js";
 import type {
   Clock,
   CommandResult,
+  Ctx,
   ProviderCredentials,
   RestoreSandbox,
   RunOptions,
   SandboxClient,
   StepCtx,
 } from "./ctx.js";
+import { runningSinceS } from "./db.js";
 import type { Run, Step } from "./db.js";
 import type { Workspace } from "./gitops.js";
 import { SANDBOX_HOME, SandboxTransportError, SandboxUnreachableError } from "./opensandbox.js";
@@ -65,7 +67,7 @@ const REAL_CLOCK: Clock = {
 };
 
 /** The step's clock: the context's, or real time. */
-export function clock(ctx: StepCtx): Clock {
+export function clock(ctx: Pick<Ctx, "clock">): Clock {
   return ctx.clock ?? REAL_CLOCK;
 }
 
@@ -180,14 +182,22 @@ export type StepAgentOutcome =
   | { kind: "wait"; wait: WaitRequest; snapshotId: string };
 
 /**
- * Options for entering a step's sandbox: fresh from the runner image, restored from a wait snapshot (`restoreFrom`), or
- * the sandbox the engine already restored for the step (`adopt`, engine.ts resumeWait). Restored and adopted sandboxes
- * continue the Worker's session.
+ * Options for entering a step's sandbox: fresh from the runner image, restored from a wait snapshot (`restoreFrom`),
+ * the sandbox the engine already restored for the step (`adopt`, engine.ts resumeWait), or the sandbox an Orchestrator
+ * restart re-attached the step to (`reattach`). Restored and adopted sandboxes continue the Worker's session; a
+ * re-attached one does when a wait's reply had restored it (`restored`).
  */
 export interface SandboxEntryOptions {
   restoreFrom?: string;
   adopt?: string;
+  reattach?: { sandbox: string; restored: boolean };
 }
+
+/** The latest agent turn of the step in its sandbox: none yet, ended with its exit code, or with no exit code yet. */
+type LatestTurn =
+  | { kind: "none" }
+  | { kind: "exited"; turn: number; exitCode: number }
+  | { kind: "running"; turn: number };
 
 /**
  * Everything a step's sandbox starts with but the image: a fresh create adds the runner's image, a restore takes the
@@ -309,9 +319,11 @@ export class LiveSandbox {
 export class AgentSandbox {
   private readonly credentials: ProviderCredentials;
   /** Models of every agent session in this sandbox. */
-  private models = new Set<string>();
-  /** The agent turns started in this sandbox for this step: each one's pid and exit-code files carry its number. */
+  private models: Set<string>;
+  /** The number of the step's latest agent turn in this sandbox: each turn's pid and exit-code files carry it. */
   private turns = 0;
+  /** A re-attached sandbox's first agent turn reads the latest turn's files instead of launching one. */
+  private attachPending: boolean;
 
   private constructor(
     readonly ctx: StepCtx,
@@ -324,10 +336,14 @@ export class AgentSandbox {
     readonly uid: number,
     readonly gid: number,
     readonly live: LiveSandbox,
-    /** When the sandbox was entered: the step's sessions share its state's timeout from here. */
+    /** When the step's sessions began to share its state's timeout: the sandbox's entry, or for a re-attach, the state's entry. */
     private readonly startedMs: number,
+    /** An Orchestrator restart re-attached the step to this sandbox, where its agent may still be at work. */
+    readonly reattached: boolean,
   ) {
     this.credentials = ctx.credentials ?? HOST_CREDENTIALS;
+    this.models = new Set(step.models_used ?? []);
+    this.attachPending = reattached;
   }
 
   get sid(): string {
@@ -338,13 +354,19 @@ export class AgentSandbox {
     return this.live.restored;
   }
 
+  /** Whether the step loads its inputs into the sandbox: not when a snapshot or an earlier Orchestrator put them there. */
+  get needsInputs(): boolean {
+    return !this.restored && !this.reattached;
+  }
+
   /**
    * Create (or restore from snapshot, or adopt the one the engine restored) a sandbox and record its id on the step, fenced. A run that moved on
    * before creation gets no sandbox; one that moved on or whose step left `running` during creation loses the
    * sandbox at once. Either way this throws Superseded.
    */
   static async enter(ctx: StepCtx, run: Run, step: Step, opts: SandboxEntryOptions = {}): Promise<AgentSandbox> {
-    const startedMs = clock(ctx).now();
+    const timer = clock(ctx);
+    let startedMs = timer.now();
     const assignment = assignmentFor(ctx.cfg, step.state);
     const worker = assignment.worker === null ? undefined : ctx.cfg.workers.get(assignment.worker);
     const spec = ctx.cfg.runner(assignment.runner);
@@ -352,12 +374,17 @@ export class AgentSandbox {
 
     await ensureCurrent(ctx, step);
     const start = sandboxStart(ctx.cfg, run, step);
+    const { reattach } = opts;
     const sid =
+      reattach?.sandbox ??
       opts.adopt ??
       (opts.restoreFrom !== undefined
         ? await ctx.sandboxes.restore(opts.restoreFrom, start)
         : await ctx.sandboxes.create({ ...start, image: spec.image }));
-    const live = new LiveSandbox(sid, ctx.sandboxes, opts.adopt !== undefined || opts.restoreFrom !== undefined);
+    const restored = reattach ? reattach.restored : opts.adopt !== undefined || opts.restoreFrom !== undefined;
+    const live = new LiveSandbox(sid, ctx.sandboxes, restored);
+    // A re-attached step's time runs from its state's entry, less the downtime, as the engine's step timeout counts it.
+    if (reattach) startedMs = timer.now() - (await runningSinceS(ctx.db, run.state_entered_at)) * 1000;
     try {
       const updated = await ctx.db.updateStep(step.id, { sandbox_id: live.sid });
       await ensureCurrent(ctx, step);
@@ -366,7 +393,19 @@ export class AgentSandbox {
       await live.release();
       throw error;
     }
-    return new AgentSandbox(ctx, run, step, assignment, worker, spec, uid, gid, live, startedMs);
+    return new AgentSandbox(
+      ctx,
+      run,
+      step,
+      assignment,
+      worker,
+      spec,
+      uid,
+      gid,
+      live,
+      startedMs,
+      reattach !== undefined,
+    );
   }
 
   /** Enter the sandbox (fresh or restored), run fn with it, and release it afterwards (idempotently). */
@@ -500,17 +539,18 @@ export class AgentSandbox {
   }
 
   /**
-   * Wait for a turn whose call dropped: read its exit-code file every 5 s, until it appears or the step's time is spent.
+   * Wait for a turn the Orchestrator lost contact with (`after`: how): read its exit-code file every 5 s, until it
+   * appears or the step's time is spent.
    * A poll the server cannot take (a restart, a dropped connection) backs off and polls again. Any other error, such as
    * HTTP 404 for a sandbox that is gone, ends the wait at once. The result is the agent's own exit code.
    */
-  private async awaitExit(exitFile: string, kind: string): Promise<CommandResult> {
+  private async awaitExit(exitFile: string, kind: string, after: string): Promise<CommandResult> {
     const timer = clock(this.ctx);
     let wait = EXIT_POLL_MS;
     for (;;) {
       // One read of the remaining time per poll: its command, its client bound and the sleep after it all use it.
       const remainingS = this.remainingS();
-      if (remainingS <= 0) throw new StepFailure(`${kind}: timed out waiting for the agent after its call dropped`);
+      if (remainingS <= 0) throw new StepFailure(`${kind}: timed out waiting for the agent ${after}`);
       const pollStartMs = timer.now();
       try {
         const read = await this.live.run(`cat ${claude.shellQuote(exitFile)}`, {
@@ -530,6 +570,23 @@ export class AgentSandbox {
       const leftMs = remainingS * 1000 - (timer.now() - pollStartMs);
       await timer.sleep(Math.max(0, Math.min(wait, leftMs)));
     }
+  }
+
+  /**
+   * The step's latest agent turn, as its files in the sandbox tell it (claude.latestTurnCommand). A pid file with no
+   * exit-code file is a turn still running.
+   */
+  private async latestTurn(kind: string): Promise<LatestTurn> {
+    const read = await this.sh(claude.latestTurnCommand(this.step.id), null, 60);
+    const [number = "", exitCode = ""] = read.stdout.trim().split("\n");
+    if (read.exitCode !== 0 || !/^\d+$/.test(number)) {
+      throw new StepFailure(`${kind}: could not read the agent's turn files: ${tail(read.stderr, 300)}`);
+    }
+    const turn = Number(number);
+    if (turn === 0) return { kind: "none" };
+    return /^\d+$/.test(exitCode.trim())
+      ? { kind: "exited", turn, exitCode: Number(exitCode.trim()) }
+      : { kind: "running", turn };
   }
 
   /** Run a verification command in /workspace/repo; its combined output goes to DONE_CHECK_OUTPUT. */
@@ -599,17 +656,32 @@ export class AgentSandbox {
       const gateway = this.credentials.claudeGateway?.();
       const token = this.credentials.claudeOauthToken() ?? "";
       if (!gateway && !token) throw new StepFailure("CLAUDE_CODE_OAUTH_TOKEN is not set");
-      const turn = claude.turnFiles(this.step.id, ++this.turns);
-      try {
-        r = await this.sh(
-          claude.command(fullPrompt, model, turn, undefined, this.assignment.effort, resume),
-          claude.env(token, gateway),
-          timeout,
+      const latest = this.attachPending ? await this.latestTurn(kind) : ({ kind: "none" } as const);
+      this.attachPending = false;
+      if (latest.kind === "exited") {
+        // The agent ended while no Orchestrator watched it: its outcome is collected, and it is not launched again.
+        this.turns = latest.turn;
+        r = { exitCode: latest.exitCode, stdout: "", stderr: "" };
+      } else if (latest.kind === "running") {
+        this.turns = latest.turn;
+        r = await this.awaitExit(
+          claude.turnFiles(this.step.id, latest.turn).exit,
+          kind,
+          "after an Orchestrator restart",
         );
-      } catch (error) {
-        // The call dropped, not the agent: it goes on in the sandbox and leaves its exit code in the turn's exit file.
-        if (!(error instanceof SandboxTransportError)) throw error;
-        r = await this.awaitExit(turn.exit, kind);
+      } else {
+        const turn = claude.turnFiles(this.step.id, ++this.turns);
+        try {
+          r = await this.sh(
+            claude.command(fullPrompt, model, turn, undefined, this.assignment.effort, resume),
+            claude.env(token, gateway),
+            timeout,
+          );
+        } catch (error) {
+          // The call dropped, not the agent: it goes on in the sandbox and leaves its exit code in the turn's exit file.
+          if (!(error instanceof SandboxTransportError)) throw error;
+          r = await this.awaitExit(turn.exit, kind, "after its call dropped");
+        }
       }
       transcriptFile = claude.TRANSCRIPT_FILE;
       stderrFile = claude.STDERR_FILE;
@@ -621,7 +693,7 @@ export class AgentSandbox {
     // single transcript, with a "Finished" line after each session.
     const tpath = runDir(this.ctx, this.run.id, "transcripts", `${this.step.id}-${role}.jsonl`);
     const spath = runDir(this.ctx, this.run.id, "transcripts", `${this.step.id}-${role}.stderr.txt`);
-    const appendTranscript = round > 1 || (resume && existsSync(tpath));
+    const appendTranscript = round > 1 || ((resume || this.turns > 1) && existsSync(tpath));
     (appendTranscript ? appendFileSync : writeFileSync)(tpath, transcript);
     if (stderr.toString("latin1").trim())
       (appendTranscript && existsSync(spath) ? appendFileSync : writeFileSync)(spath, stderr);
