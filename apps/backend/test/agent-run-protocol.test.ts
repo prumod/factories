@@ -209,6 +209,46 @@ describe("a call that drops mid-run", () => {
   });
 });
 
+/**
+ * A call's time bounds come from the step's time left, which is any number of milliseconds: 32.041 s into the step,
+ * 867.959 s are left, and 867.959 * 1000 is not a whole number in floating point.
+ */
+describe("a call made at any millisecond of the step's time", () => {
+  const INTO_STEP_MS = 32_041;
+
+  test("a launch is sent, and its agent runs", async () => {
+    const sandboxWorld = await world();
+    const sb = await AgentSandbox.enter(sandboxWorld.ctx, sandboxWorld.run, stepFor(sandboxWorld));
+    sandboxWorld.clock.t += INTO_STEP_MS;
+
+    const outcome = await sb.claude("triage the issue");
+
+    expect(outcome).toEqual({ kind: "result", result: TRIAGE_OK });
+    expect(sandboxWorld.agentCalls).toHaveLength(1);
+    expect(sandboxWorld.clock.slept).toEqual([]); // nothing waited for an exit file
+  });
+
+  test("a wait after a dropped call reads the agent's exit at its first poll after the agent ends", async () => {
+    const sandboxWorld = await world();
+    const turn = sandboxWorld.sb.dropNextCall();
+    sandboxWorld.sb.before.push((_id, command) => {
+      // The launch is sent with the step's whole time; its polls come 32.041 s into the step.
+      if (command.startsWith("unset ANTHROPIC_API_KEY;")) sandboxWorld.clock.t += INTO_STEP_MS;
+    });
+    sandboxWorld.clock.sleep = async (ms) => {
+      sandboxWorld.clock.slept.push(ms);
+      sandboxWorld.clock.t += ms;
+      await turn.finish();
+    };
+    const step = stepFor(sandboxWorld);
+
+    await execute(sandboxWorld.ctx, step.id);
+
+    expect(sandboxWorld.mem.steps.get(step.id)).toMatchObject({ status: "succeeded", outcome: TRIAGE_OK });
+    expect(sandboxWorld.clock.slept).toEqual([5000]); // one poll before the agent ended, one after
+  });
+});
+
 describe("a sandbox an Orchestrator restart re-attached", () => {
   test("its next turn after the collected one is new: a dropped call waits for that turn, not the earlier turn's exit code", async () => {
     const sandboxWorld = await world();
