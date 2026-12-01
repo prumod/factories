@@ -462,16 +462,14 @@ describe("an Orchestrator restart while a step's agent works", () => {
     },
   );
 
-  /** Put the run's entry into its state `ageS` seconds back, with `downS` seconds of stored downtime since then. */
+  /**
+   * Put the run's entry into its state `ageS` seconds back, and the last heartbeat of the Orchestrator that died `downS`
+   * seconds back: the outage the new Orchestrator finds when it starts.
+   */
   async function aged(db: PgDb, run: Run, ageS: number, downS: number): Promise<void> {
     const at = Date.now();
     await db.q("UPDATE runs SET state_entered_at = $2 WHERE id = $1", run.id, new Date(at - ageS * 1000));
-    if (downS > 0)
-      await db.q(
-        "INSERT INTO downtime (started_at, ended_at) VALUES ($1, $2)",
-        new Date(at - ageS * 1000 + 60_000),
-        new Date(at - ageS * 1000 + 60_000 + downS * 1000),
-      );
+    await db.q("UPDATE heartbeat SET at = $1", new Date(at - downS * 1000));
   }
 
   dbTest("downtime over 120 s is not step time: the agent may use what is left of the step's timeout", async () => {

@@ -250,6 +250,8 @@ export class Engine<C extends Ctx = Ctx> {
    * factory that no re-attached step holds is deleted. Nothing else runs in this process yet.
    */
   async recover(): Promise<void> {
+    // The outage that ends here is stored as downtime before a re-attached step counts its time.
+    await this.db.heartbeat(now(), DOWNTIME_GAP_S);
     const listed = await this.listForRecovery();
     const held = new Set<string>();
     for (const step of await this.db.runningSteps(this.ctx.cfg.name)) {
