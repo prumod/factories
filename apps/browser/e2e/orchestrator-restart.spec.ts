@@ -35,7 +35,7 @@ async function stoppedMidStep(deployment: Deployment, signal: "SIGTERM" | "SIGKI
     startedAt: new Date(Date.now() - MIN),
   });
   // The first server starts the step: its agent runs in a sandbox, held until the test lets it finish.
-  await expect.poll(() => deployment.agentRunning(), { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => deployment.agentWorking(), { timeout: 30_000 }).toBe(true);
   const ended = await deployment.terminate(signal);
   return { id, ended, agentSurvived: deployment.agentRunning() };
 }
