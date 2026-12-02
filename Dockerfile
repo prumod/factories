@@ -59,7 +59,7 @@ COPY apps/browser/src /app/apps/browser/src
 # the browser app's sources and server bundle. Keeping node_modules in the earlier cached layer
 # avoids overlayfs delete+reinstall whiteouts on every source change.
 RUN --mount=type=tmpfs,target=/tmp \
-    bun run build && rm -rf apps/browser/src apps/browser/dist/server
+    bun run build && rm -rf apps/browser/src apps/browser/dist/server node_modules/.cache
 COPY apps/backend/schemas /app/apps/backend/schemas
 COPY deploy/init.sh /app/deploy/init.sh
 # The image holds no factory definition: each registered repository's factory folder
