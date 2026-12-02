@@ -12,7 +12,7 @@ import type { Run, Step } from "../src/db.js";
 import { createPushBroker } from "../src/push-broker.js";
 import { build } from "../src/records.js";
 import { doGrade, doImplement, doOpenPr, execute } from "../src/steps.js";
-import { read, tmpPath, write } from "./helpers.js";
+import { edit, read, tmpPath, write } from "./helpers.js";
 import { GH_TOKEN, implementResult, PLAN_OK, roleFor, usePostgres, world } from "./step-harness.js";
 import type { Dict, World } from "./step-harness.js";
 import { copyEngineDefinition } from "./engine-definition.js";
@@ -20,9 +20,14 @@ import { copyEngineDefinition } from "./engine-definition.js";
 // These tests run several IMPLEMENT steps, each with real git work.
 vi.setConfig({ testTimeout: 30_000 });
 
-/** A definition copy with the given files under stakes/ and optional `scheduler` overrides in factory.yaml. */
+/**
+ * A definition copy with the given files under stakes/ and optional `scheduler` overrides in factory.yaml.
+ * Its test command is `sh run-tests.sh`, as `world()` sets: the copy replaces the world's config, and the definition's
+ * own `npm test` starts a real npm process in the VERIFY step, which takes tens of seconds on a busy host.
+ */
 export function withStakes(files: Record<string, string>, scheduler?: Dict): string {
   const d = copyEngineDefinition();
+  edit(join(d, "factory.yaml"), "test_command: npm test", "test_command: sh run-tests.sh");
   mkdirSync(join(d, "stakes"));
   for (const [name, text] of Object.entries(files)) write(join(d, "stakes", name), text);
   if (scheduler) {
