@@ -1,0 +1,82 @@
+name: deploy-reconcile
+# Safety net for deploy.yml. deploy starts from a workflow_run event; GitHub sent none for one successful validate
+# run on main (b6fecf3, 2026-12-02), so main ran ahead of production until someone dispatched deploy by hand.
+# This workflow looks every 5 minutes. It dispatches deploy only when all hold:
+#   - the tip of main passed validate at least GRACE_SECONDS ago (time for deploy's own trigger to start);
+#   - no deploy run is queued or running;
+#   - no deploy run has finished for that commit since validate passed, whatever its conclusion: a failed deploy is not
+#     retried, and a deployed commit that someone rolled back is not deployed again;
+#   - the running production container is not built from that commit. It says so in its image label
+#     org.opencontainers.image.revision (set by deploy.yml). The git checkout on the host cannot say: a `git pull`
+#     there moved it to main twice without a deploy (b6fecf3 at 17:01Z, 3bfb3b0 at 20:11Z). A container without the
+#     label is treated as not built from the tip.
+# Running twice is safe: deploy shares the `deploy-factory` group and a second run of one commit changes nothing.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+# Reading main needs contents; dispatching deploy needs actions. Nothing else.
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: deploy-reconcile
+  cancel-in-progress: true
+
+jobs:
+  reconcile:
+    runs-on: [self-hosted, Linux, X64, factory-deploy]
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPOSITORY: ${{ github.repository }}
+      PRODUCTION_CONTAINER: factory-factory-1
+      GRACE_SECONDS: 120
+    steps:
+      - name: Dispatch deploy when main is ahead of production
+        run: |
+          set -euo pipefail
+          tip="$(gh api "repos/$REPOSITORY/commits/main" --jq .sha)"
+          # A container that is missing fails the step: do not guess what runs.
+          production="$(docker inspect "$PRODUCTION_CONTAINER" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+          echo "main=$tip production=${production:-unknown (no revision label)}"
+          if [ "$tip" = "$production" ]; then
+            echo "Production runs the tip of main."
+            exit 0
+          fi
+
+          validated_at="$(gh api "repos/$REPOSITORY/actions/workflows/validate.yml/runs?event=push&branch=main&head_sha=$tip&status=success" \
+            --jq '[.workflow_runs[].updated_at] | sort | last // empty')"
+          if [ -z "$validated_at" ]; then
+            echo "validate has not passed for $tip yet. Nothing to deploy."
+            exit 0
+          fi
+          age="$(( $(date +%s) - $(date -d "$validated_at" +%s) ))"
+          if [ "$age" -lt "$GRACE_SECONDS" ]; then
+            echo "validate passed ${age}s ago. Leaving deploy's own trigger time to start."
+            exit 0
+          fi
+
+          # Every deploy run created since validate passed. A workflow_run deploy records the tip of main at trigger
+          # time as its head_sha, not the commit it deploys, so match on the run name, which names the target commit.
+          deploys="$(gh api "repos/$REPOSITORY/actions/workflows/deploy.yml/runs?per_page=100&created=>=$validated_at" --jq '.workflow_runs')"
+          active="$(jq '[.[] | select(.status != "completed")] | length' <<<"$deploys")"
+          if [ "$active" -gt 0 ]; then
+            echo "A deploy is queued or running ($active). Nothing to do."
+            exit 0
+          fi
+          finished="$(jq --arg name "deploy $tip" '[.[] | select(.display_title == $name and .status == "completed" and .conclusion != "skipped")] | length' <<<"$deploys")"
+          if [ "$finished" -gt 0 ]; then
+            echo "::warning::A deploy of $tip already finished and production is on another commit. Not deploying it again by itself; dispatch deploy by hand when that is wanted."
+            exit 0
+          fi
+
+          # deploy builds the tip of main at dispatch time, so dispatch only while main is still the validated commit.
+          if [ "$(gh api "repos/$REPOSITORY/commits/main" --jq .sha)" != "$tip" ]; then
+            echo "main moved while checking. The next run decides."
+            exit 0
+          fi
+          echo "validate passed ${age}s ago, no deploy of it ran, production is behind. Dispatching deploy."
+          gh workflow run deploy.yml --repo "$REPOSITORY" --ref main
