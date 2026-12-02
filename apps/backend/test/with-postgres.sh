@@ -30,11 +30,12 @@ else
     fail "docker is not reachable (\`docker info\` fails: start the daemon, or run outside a sandbox) and no host Postgres server binaries exist in /usr/lib/postgresql"
   fi
   dir=$(mktemp -d "${TMPDIR:-/tmp}/factory-test-pg.XXXXXX")
+  # Set before initdb: a failed start must not leave the directory behind.
+  trap '"$bin/pg_ctl" -D "$dir/data" -m immediate stop >/dev/null 2>&1 || true; rm -rf "$dir"' EXIT
   "$bin/initdb" -D "$dir/data" -U postgres --auth=trust >/dev/null
   # No Unix socket: TCP on 127.0.0.1 only, so the server also runs where sockets in /tmp are not allowed.
   "$bin/pg_ctl" -D "$dir/data" -l "$dir/log" -w \
     -o "-p $port -c listen_addresses=127.0.0.1 -c unix_socket_directories='' ${fast[*]}" start >/dev/null
-  trap '"$bin/pg_ctl" -D "$dir/data" -m immediate stop >/dev/null 2>&1 || true; rm -rf "$dir"' EXIT
   url="postgres://postgres@127.0.0.1:$port/postgres"
 fi
 

@@ -10,7 +10,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "NODE_COMPILE_CACHE=../../node_modules/.cache/node-compile-cache vitest run"
   },
   "dependencies": {
     "@ag-ui/claude-agent-sdk": "0.0.9",

@@ -1,3 +1,4 @@
+import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -18,6 +19,13 @@ export const ALLOWED = { login: "ada-operator", name: "Ada Operator" };
 export const OTHER = { login: "mallory", name: "Mallory Example" };
 /** The main server's run data directory (FACTORY_DATA_DIR). */
 export const DATA_DIR = process.env.E2E_DATA_DIR ?? join(tmpdir(), "factory-e2e-data");
+/**
+ * The TMPDIR of every e2e server (the main one, each worker's, each deployment's). A server makes temp files while its
+ * modules load, so the directory must exist before one starts. It sits inside DATA_DIR and goes with it when the run
+ * ends (global-setup.ts): Playwright kills the servers with SIGKILL, so a server cannot remove its own temp files.
+ */
+export const SERVER_TMP = join(DATA_DIR, "tmp");
+mkdirSync(SERVER_TMP, { recursive: true });
 
 /**
  * Each Playwright worker runs its seeded specs against its own server, database and data directory, so the
@@ -54,6 +62,7 @@ export const SERVER_ENV: Record<string, string> = {
   E2E_ALLOWED: `${ALLOWED.login}:${ALLOWED.name}`,
   E2E_OTHER: `${OTHER.login}:${OTHER.name}`,
   FACTORY_DATA_DIR: DATA_DIR,
+  TMPDIR: SERVER_TMP,
   CLAUDE_CODE_OAUTH_TOKEN: SECRET_VALUE,
   E2E_LEAKED_TOKEN: LEAKED_TOKEN,
   E2E_GITHUB_APP_ID: GITHUB_APP.id,

@@ -14,6 +14,7 @@ import { BASE_URL } from "./e2e/world";
 
 export default defineConfig({
   testDir: "e2e-live",
+  globalSetup: "./e2e/global-setup.ts",
   // One backend, one database: one test at a time.
   fullyParallel: false,
   workers: 1,

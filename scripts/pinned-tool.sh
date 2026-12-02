@@ -23,15 +23,18 @@ pinned_tool() {
   if [[ ! -x "$bin" ]]; then
     local tmp
     tmp="$(mktemp -d)"
-    curl -sSfL -o "$tmp/archive.tar.gz" "$url"
-    if ! echo "$sha256  $tmp/archive.tar.gz" | sha256sum -c --quiet -; then
+    # Every failure below removes $tmp: the caller may run with set -e and exit here.
+    if ! {
+      curl -sSfL -o "$tmp/archive.tar.gz" "$url" &&
+        echo "$sha256  $tmp/archive.tar.gz" | sha256sum -c --quiet - &&
+        mkdir -p "$dir" &&
+        tar -xzf "$tmp/archive.tar.gz" -C "$tmp" "$name" &&
+        mv "$tmp/$name" "$bin"
+    }; then
       rm -rf "$tmp"
-      echo "error: the $name $version download does not match its pinned SHA-256. Not using it." >&2
+      echo "error: the $name $version download failed or does not match its pinned SHA-256. Not using it." >&2
       return 1
     fi
-    mkdir -p "$dir"
-    tar -xzf "$tmp/archive.tar.gz" -C "$tmp" "$name"
-    mv "$tmp/$name" "$bin"
     rm -rf "$tmp"
   fi
   printf '%s\n' "$bin"
