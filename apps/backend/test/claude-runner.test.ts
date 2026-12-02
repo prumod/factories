@@ -7,9 +7,11 @@ import { describe, expect, test } from "vitest";
 
 import * as claude from "../src/claude.js";
 
+const TURN = claude.turnFiles("step-1", 2);
+
 describe("tests/test_claude_runner.py", () => {
   test("command runs headless with model and no api key", () => {
-    const cmd = claude.command("do it", "claude-sonnet-5-5");
+    const cmd = claude.command("do it", "claude-sonnet-5-5", TURN);
     expect(cmd.startsWith("unset ANTHROPIC_API_KEY;")).toBe(true);
     expect(cmd).toContain("--model claude-sonnet-5-5");
     expect(cmd).toContain("--output-format stream-json");
@@ -45,22 +47,28 @@ describe("tests/test_claude_runner.py", () => {
 });
 
 describe("command", () => {
-  test("the exact command: workdir, flags in order, output files", () => {
-    expect(claude.command("hi", "m", 5)).toBe(
-      "unset ANTHROPIC_API_KEY; cd /workspace/repo && claude -p hi --model m --output-format stream-json --verbose " +
-        "--permission-mode bypassPermissions --max-turns 5 > /workspace/.factory/transcript.jsonl 2> /workspace/.factory/claude-stderr.txt",
+  test("the exact command: one shell that writes the pid file, removes the old result, runs Claude, writes the exit code last", () => {
+    expect(claude.command("hi", "m", TURN, 5)).toBe(
+      "unset ANTHROPIC_API_KEY; mkdir -p /workspace/.factory/turns/step-1 && " +
+        "echo $$ > /workspace/.factory/turns/step-1/2.pid.tmp && " +
+        "mv /workspace/.factory/turns/step-1/2.pid.tmp /workspace/.factory/turns/step-1/2.pid && " +
+        "rm -f /workspace/.factory/result.json && cd /workspace/repo && " +
+        "claude -p hi --model m --output-format stream-json --verbose " +
+        "--permission-mode bypassPermissions --max-turns 5 > /workspace/.factory/transcript.jsonl 2> /workspace/.factory/claude-stderr.txt; " +
+        "code=$?; echo $code > /workspace/.factory/turns/step-1/2.exit.tmp && " +
+        "mv /workspace/.factory/turns/step-1/2.exit.tmp /workspace/.factory/turns/step-1/2.exit; exit $code",
     );
-    expect(claude.command("hi", "m")).toContain("--max-turns 80");
+    expect(claude.command("hi", "m", TURN)).toContain("--max-turns 80");
   });
 
   test("an agent's effort is passed as --effort; without one Claude Code uses its default", () => {
-    expect(claude.command("hi", "m", 5, "low")).toContain(" --model m --effort low ");
-    expect(claude.command("hi", "m", 5)).not.toContain("--effort");
+    expect(claude.command("hi", "m", TURN, 5, "low")).toContain(" --model m --effort low ");
+    expect(claude.command("hi", "m", TURN, 5)).not.toContain("--effort");
   });
 
   test("resume continues the sandbox's last session with --continue", () => {
-    expect(claude.command("hi", "m", 5, undefined, true)).toContain(" && claude -p --continue hi --model m ");
-    expect(claude.command("hi", "m", 5)).not.toContain("--continue");
+    expect(claude.command("hi", "m", TURN, 5, undefined, true)).toContain(" && claude -p --continue hi --model m ");
+    expect(claude.command("hi", "m", TURN, 5)).not.toContain("--continue");
   });
 
   test("shell quoting matches shlex.quote and survives the shell", () => {
