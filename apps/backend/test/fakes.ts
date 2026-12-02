@@ -37,6 +37,7 @@ import type {
 import { eventId } from "../src/event-id.js";
 import type { EventKind, EventRow, NewEvent } from "../src/events.js";
 import { codepointCompare } from "../src/paths.js";
+import { MAX_REATTACHES } from "../src/reattach.js";
 import { attachmentKind } from "../src/schedule.js";
 import type { Schedule } from "../src/schedule.js";
 import type { Agent, AgentCall } from "./fakes/local-sandboxes.js";
@@ -643,6 +644,7 @@ export class MemDb implements Partial<Db> {
       models_used: [],
       transcripts: [],
       evidence: [],
+      reattaches: [],
       ...over,
     };
     this.steps.set(s.id, s);
@@ -700,6 +702,7 @@ export class MemDb implements Partial<Db> {
       models_used: [],
       transcripts: [],
       evidence: [],
+      reattaches: [],
     };
     this.steps.set(id, s);
     return structuredClone(s);
@@ -709,6 +712,23 @@ export class MemDb implements Partial<Db> {
     const s = this.steps.get(id);
     if (!s || (s.status !== "running" && s.status !== "pending")) return false;
     Object.assign(s, { status: "interrupted", error, finished_at: new Date() });
+    return true;
+  }
+  /** As PgDb.recordReattach: fenced on the step as seen, and on its run at that state with no Revert pending. */
+  async recordReattach(seen: Step, at: Date): Promise<boolean> {
+    const s = this.steps.get(seen.id);
+    const r = this.runs.get(seen.run_id);
+    if (!s || !r) return false;
+    const stepUnchanged =
+      s.status === "running" &&
+      s.sandbox_id === seen.sandbox_id &&
+      s.state === seen.state &&
+      s.state_seq === seen.state_seq &&
+      s.reattaches.length === seen.reattaches.length &&
+      s.reattaches.length < MAX_REATTACHES;
+    const runAtStep = r.state === seen.state && r.state_seq === seen.state_seq && !r.revert_pending;
+    if (!stepUnchanged || !runAtStep) return false;
+    s.reattaches = [...s.reattaches, at];
     return true;
   }
   /** As PgDb.claimStep: a pending step becomes running, once. */

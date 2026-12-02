@@ -52,10 +52,11 @@ import {
   stageOf,
   stateOfTarget,
 } from "./blueprint.js";
+import { assignmentFor } from "./blueprint.js";
 import type { Next } from "./blueprint.js";
-import type { BlueprintRoute, Config, FlatStage } from "./config.js";
+import type { AgentProvider, BlueprintRoute, Config, FlatStage } from "./config.js";
 import type { Ctx, EngineCtx, SandboxInfo } from "./ctx.js";
-import { now } from "./db.js";
+import { now, runningSinceS } from "./db.js";
 import type { Run, RunFields, Step } from "./db.js";
 import { createEngineBus } from "./event-subscribers.js";
 import { dispatchPending, notificationEvent } from "./events.js";
@@ -65,7 +66,9 @@ import type { RunActionOutcome, RunActions } from "./engine-actions.js";
 import { fixAttemptsRemain, headBindingViolations, reworkRemains } from "./guardrails.js";
 import { getLogger } from "./log.js";
 import { runPrompt } from "./run-views.js";
-import { sandboxStart } from "./sandbox-runner.js";
+import { decideReattach } from "./reattach.js";
+import type { SandboxPresence } from "./reattach.js";
+import { clock, sandboxStart } from "./sandbox-runner.js";
 import { approvalOf, askingStep, requestText, spentSnapshot, waitStateOf } from "./waits.js";
 import type { WaitReply } from "./waits.js";
 import type { EventData, RunEvent } from "./templates.js";
@@ -137,6 +140,8 @@ export const TICK_INTERVAL_MS = 5000;
 export const DOWNTIME_GAP_S = 120;
 /** How often a tick looks for orphaned sandboxes (sweepSandboxes). A sandbox nobody deletes costs money until it times out. */
 export const SANDBOX_SWEEP_INTERVAL_S = 60;
+/** How long recovery tries to list the sandboxes after an Orchestrator restart before it re-attaches nothing. */
+export const RECOVER_LIST_S = 60;
 
 /** Python's s[:n]: the first n code points. */
 /** Was the ticket assigned to the factory again after this run ended? */
@@ -241,30 +246,99 @@ export class Engine<C extends Ctx = Ctx> {
   // ---- lifecycle ----
 
   /**
-   * After a restart: steps that were running died with the old process, and every sandbox this factory left
-   * belongs to a dead step. Nothing is running in this process yet, so all of them go.
+   * After an Orchestrator restart: each step that was running is re-attached to its sandbox, where its agent kept
+   * working, or interrupted with the reason, to run again uncounted (reattach.ts decides). Then every sandbox of this
+   * factory that no re-attached step holds is deleted. Nothing else runs in this process yet.
    */
   async recover(): Promise<void> {
-    for (const s of await this.db.runningSteps(this.ctx.cfg.name)) {
-      if (await this.db.interruptStep(s.id, "orchestrator restarted"))
-        log.info(`step ${s.id} interrupted by restart; it will run again`);
+    // The outage that ends here is stored as downtime before a re-attached step counts its time.
+    await this.db.heartbeat(now(), DOWNTIME_GAP_S);
+    const running = await this.db.runningSteps(this.ctx.cfg.name);
+    // Only a re-attach waits for OpenSandbox to answer the listing. Otherwise it is listed once, as before re-attach.
+    const reattaching = (this.ctx.reattach ?? true) && running.length > 0;
+    const listed = await this.listForRecovery(reattaching ? RECOVER_LIST_S : 0);
+    const held = new Set<string>();
+    for (const step of running) {
+      const run = await this.db.getRun(step.run_id);
+      const plan = decideReattach({
+        enabled: this.ctx.reattach ?? true,
+        step: {
+          status: step.status,
+          provider: step.provider,
+          state: step.state,
+          stateSeq: step.state_seq,
+          sandboxId: step.sandbox_id,
+          reattaches: step.reattaches.length,
+        },
+        run: run && { state: run.state, stateSeq: run.state_seq, revertPending: Boolean(run.revert_pending) },
+        stageProvider: this.stageProvider(step.state),
+        sandbox: listed && this.presenceOf(step, listed),
+      });
+      if (plan.kind === "reattach") {
+        // Held even when the fence fails: a step that is not started keeps its sandbox for the sweep to judge, not for recovery to delete.
+        held.add(step.sandbox_id!);
+        if (await this.db.recordReattach(step, now())) {
+          log.info(`step ${step.id} re-attached to its sandbox ${step.sandbox_id} after an Orchestrator restart`);
+          this.startStep(step.id);
+        } else log.info(`step ${step.id} changed before it could be re-attached; it is not started`);
+        continue;
+      }
+      if (await this.db.interruptStep(step.id, `orchestrator restarted; ${plan.reason}`))
+        log.info(`step ${step.id} interrupted by an Orchestrator restart (${plan.reason}); it will run again`);
     }
-    try {
-      for (const sb of await this.ownSandboxes()) {
+    if (listed === null) return;
+    for (const sb of listed.filter((info) => this.isOwn(info) && !held.has(info.id))) {
+      try {
         await this.ctx.sandboxes.delete(sb.id);
         log.info(`deleted leftover sandbox ${sb.id}`);
+      } catch (error) {
+        log.warning(`could not delete leftover sandbox ${sb.id}: ${errText(error)}`);
       }
-    } catch (error) {
-      log.warning(`could not list leftover sandboxes: ${errText(error)}`);
     }
+  }
+
+  /** The provider the loaded definition gives the stage of `state` now; null when the definition has no stage of that ID. */
+  private stageProvider(state: string): AgentProvider | null {
+    return this.ctx.cfg.blueprint?.stages.has(state) ? assignmentFor(this.ctx.cfg, state).provider : null;
+  }
+
+  /**
+   * Every sandbox the server lists, for recovery. With a budget, OpenSandbox may still be starting: the listing is tried
+   * again, waiting longer each time, until the budget is spent. Null when it never answered; recovery then re-attaches nothing.
+   */
+  private async listForRecovery(budgetS: number): Promise<Array<SandboxInfo> | null> {
+    const timer = clock(this.ctx);
+    const startMs = timer.now();
+    for (let waitMs = 1000; ; waitMs = Math.min(waitMs * 2, 15_000)) {
+      try {
+        return await this.ctx.sandboxes.list();
+      } catch (error) {
+        const leftMs = budgetS * 1000 - (timer.now() - startMs);
+        if (leftMs <= 0) {
+          log.warning(`could not list the sandboxes; no step is re-attached: ${errText(error)}`);
+          return null;
+        }
+        log.warning(`could not list the sandboxes; trying again: ${errText(error)}`);
+        await timer.sleep(Math.min(waitMs, leftMs));
+      }
+    }
+  }
+
+  /** Whether the listing holds the step's sandbox as this factory's own sandbox of that step. */
+  private presenceOf(step: Step, listed: Array<SandboxInfo>): SandboxPresence {
+    const info = listed.find((sb) => sb.id === step.sandbox_id);
+    if (info === undefined) return "missing";
+    return this.isOwn(info) && info.metadata?.["factory-step"] === step.id ? "present" : "foreign";
+  }
+
+  private isOwn(sb: SandboxInfo): boolean {
+    const env = this.ctx.cfg.environment ?? null;
+    return (sb.metadata || {}).factory === this.ctx.cfg.name && ((sb.metadata || {})["factory-env"] || null) === env;
   }
 
   /** The sandboxes this factory created. Another factory on the same Docker host may list the same sandboxes, so only its own. */
   private async ownSandboxes(): Promise<Array<SandboxInfo>> {
-    const env = this.ctx.cfg.environment ?? null;
-    return (await this.ctx.sandboxes.list()).filter(
-      (sb) => (sb.metadata || {}).factory === this.ctx.cfg.name && ((sb.metadata || {})["factory-env"] || null) === env,
-    );
+    return (await this.ctx.sandboxes.list()).filter((sb) => this.isOwn(sb));
   }
 
   /**
@@ -823,7 +897,7 @@ export class Engine<C extends Ctx = Ctx> {
     const at = now();
     const wallS = (at.getTime() - run.state_entered_at.getTime()) / 1000;
     if (wallS <= limitS) return wallS; // within the limit either way: skip the query
-    return wallS - (await this.db.downtimeS(run.state_entered_at, at));
+    return runningSinceS(this.db, run.state_entered_at, at);
   }
 
   async activeRuns(): Promise<number> {

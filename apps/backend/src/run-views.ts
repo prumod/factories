@@ -130,6 +130,7 @@ function workerTry(step: Step, position: number, { redact, toolCalls }: Disclosu
     endedAt: step.finished_at?.toISOString() ?? null,
     outcome: step.outcome === null ? null : redactJson(step.outcome, redact),
     error: step.error && redact(step.error),
+    reattaches: step.reattaches.map((at) => at.toISOString()),
     toolCalls: toolCalls(step.id),
   };
 }

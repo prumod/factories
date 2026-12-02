@@ -35,6 +35,20 @@ export function turnFiles(stepId: string, turn: number): TurnFiles {
   return { pid: `${TURNS_DIR}/${stepId}/${turn}.pid`, exit: `${TURNS_DIR}/${stepId}/${turn}.exit` };
 }
 
+/**
+ * A command that prints the number of the step's latest turn in the sandbox (0 when it has none), then, on the next line,
+ * that turn's exit code once its exit-code file exists. The number comes from the files, so a turn launched after it
+ * never reuses an earlier turn's files.
+ */
+export function latestTurnCommand(stepId: string): string {
+  const dir = shellQuote(`${TURNS_DIR}/${stepId}`);
+  return (
+    `n=0; for f in ${dir}/*.pid ${dir}/*.exit; do b=\${f##*/}; b=\${b%.*}; ` +
+    `case "$b" in ''|*[!0-9]*) continue;; esac; if [ "$b" -gt "$n" ]; then n=$b; fi; done; ` +
+    `echo "$n"; if [ -f ${dir}/"$n".exit ]; then cat ${dir}/"$n".exit; fi`
+  );
+}
+
 /** A file that appears whole or not at all: write it under a temporary name, then rename it. */
 function writeWhole(text: string, file: string): string {
   return `echo ${text} > ${shellQuote(file)}.tmp && mv ${shellQuote(file)}.tmp ${shellQuote(file)}`;

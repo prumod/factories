@@ -9,7 +9,7 @@ import { describe, expect } from "vitest";
 import { GitHubIntake } from "../src/adapters/github.js";
 import { NullNotifier } from "../src/adapters/notify.js";
 import { load } from "../src/config.js";
-import type { Clock, EngineCtx, StepCtx } from "../src/ctx.js";
+import type { EngineCtx, StepCtx } from "../src/ctx.js";
 import { Engine } from "../src/engine.js";
 import { createPushBroker } from "../src/push-broker.js";
 import type { PgDb } from "../src/db.js";
@@ -17,6 +17,7 @@ import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
 import { cannedAgent, FakeGitHub, makeRemote, tmp } from "./fakes.js";
 import { LocalSandboxes } from "./fakes/local-sandboxes.js";
+import { WaitingClock } from "./fakes/waiting-clock.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 import { REDACTION } from "./helpers.js";
 import { GH_TOKEN, usePostgres } from "./step-harness.js";
@@ -32,21 +33,6 @@ const TRIAGE = {
   verification: "unit test",
   route: "plan",
 };
-
-/** A clock whose sleeps only advance time and run `onSleep`: the agent ends while the Orchestrator waits. */
-class WaitingClock implements Clock {
-  millis = 1_000_000;
-  slept: Array<number> = [];
-  onSleep: () => Promise<void> = async () => undefined;
-  now(): number {
-    return this.millis;
-  }
-  async sleep(ms: number): Promise<void> {
-    this.slept.push(ms);
-    this.millis += ms;
-    await this.onSleep();
-  }
-}
 
 /** An engine over a real database whose triage agent exits with `exitCode` after its call dropped. */
 function drivenEngine(

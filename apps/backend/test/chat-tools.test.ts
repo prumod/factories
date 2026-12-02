@@ -77,6 +77,7 @@ function step(fields: Partial<Step> & Pick<Step, "id" | "run_id" | "state">): St
     models_used: null,
     transcripts: null,
     evidence: null,
+    reattaches: [],
     ...fields,
   };
 }

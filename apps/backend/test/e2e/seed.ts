@@ -70,6 +70,8 @@ export interface SeedTry {
   transcript?: string;
   /** Claude Code's stderr, stored next to the transcript when there was any. */
   stderr?: string;
+  /** When Orchestrator restarts re-attached the try to its sandbox. */
+  reattaches?: Array<Date>;
 }
 
 /**
@@ -424,7 +426,8 @@ export class Seed {
     }
     await this.db.q(
       `UPDATE steps
-       SET status = $2, created_at = $3, started_at = $4, finished_at = $5, outcome = $6, error = $7, transcripts = $8
+       SET status = $2, created_at = $3, started_at = $4, finished_at = $5, outcome = $6, error = $7, transcripts = $8,
+           reattaches = $9
        WHERE id = $1`,
       step.id,
       t.status,
@@ -434,6 +437,7 @@ export class Seed {
       JSON.stringify(t.outcome ?? null),
       t.error ?? null,
       JSON.stringify(paths),
+      t.reattaches ?? [],
     );
   }
 

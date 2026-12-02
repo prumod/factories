@@ -90,6 +90,9 @@ services:
       # Unset in production. Elsewhere (e.g. staging), automation labels gain "@<environment>".
       FACTORY_ENVIRONMENT: ${FACTORY_ENVIRONMENT:-}
       FACTORY_SLACK_WEBHOOK_URL: ${FACTORY_SLACK_WEBHOOK_URL:-}
+      # 1 turns re-attach on; unset or 0 (the default) turns it off: an Orchestrator restart then interrupts every running
+      # step and retries it (docs/running.md "Stop, restart, reset"). Staging sets 1 in deploy/staging.env.
+      FACTORY_REATTACH: ${FACTORY_REATTACH:-0}
       FACTORY_SECRETS_DIR: /run/factory-secrets
       FACTORY_DATA_DIR: /var/lib/factory
       # The folder in each registered repository that holds its factory (apps/backend/src/registry-poller.ts;
