@@ -37,7 +37,7 @@ import { GitHub } from "../../src/adapters/github.js";
 import { serve } from "../../src/api.js";
 import { chatServices, FactoryChatAgent } from "../../src/chat.js";
 import { chatHistory } from "../../src/chat-store.js";
-import { cmdServe } from "../../src/cli.js";
+import { cmdServe, exitIfStopped, stopOnShutdownSignals } from "../../src/cli.js";
 import type { Services } from "../../src/cli.js";
 import { load, loadFolders } from "../../src/config.js";
 import type { Config } from "../../src/config.js";
@@ -48,6 +48,7 @@ import type { TokenSource } from "../../src/github-app.js";
 import { runThreadScopes } from "../../src/run-threads.js";
 import { redactAll, runViews } from "../../src/run-views.js";
 import { FakeGitHub, makeRemote } from "../fakes.js";
+import { DurableSandboxes } from "../fakes/durable-sandboxes.js";
 import { LocalSandboxes } from "../fakes/local-sandboxes.js";
 import { FACTORY_FOLDER } from "./factory-folder.js";
 import { fakeChatAgent } from "./fake-chat-agent.js";
@@ -75,6 +76,12 @@ class OneRepoGitHub extends FakeGitHub {
     return path.startsWith(`/repos/${this.repo}/`) ? super.paged(path, params) : [];
   }
 }
+
+/**
+ * With E2E_RUNS_DRIVEN=1 the engine drives the runs the suite seeds, with sandboxes that outlive the process
+ * (fakes/durable-sandboxes.ts): a spec restarts the server on the same database and the same sandboxes (spec #282).
+ */
+const RUNS_DRIVEN = process.env.E2E_RUNS_DRIVEN === "1";
 
 /** The engine sees no open runs: the suite writes runs into the database (seed.ts) and owns their state. */
 class SeededDb extends PgDb {
@@ -352,7 +359,8 @@ class RunsIssues extends OneRepoGitHub {
     path: string,
     opts: { params?: Record<string, unknown>; json?: unknown } = {},
   ): Promise<any> {
-    if (method === "GET" && path === `/repos/${this.repo}/issues`) {
+    // A read of one issue too: a driven run, seeded after the last list, reads its own issue (spec #282).
+    if (method === "GET" && (path === `/repos/${this.repo}/issues` || path.startsWith(`/repos/${this.repo}/issues/`))) {
       // Before every seeded run: an assignment after a finished run would make the intake start a new run of the issue.
       const at = "2020-01-01T00:00:00.000Z";
       const rows = await this.db.q<{ issue_ref: string }>(
@@ -397,7 +405,8 @@ const svc: Services = {
       : process.env.E2E_NO_FACTORIES
         ? []
         : cfgs,
-  db: () => new SeededDb({ connectionString: databaseUrl }),
+  db: () =>
+    RUNS_DRIVEN ? new PgDb({ connectionString: databaseUrl }) : new SeededDb({ connectionString: databaseUrl }),
   githubApp: () => gitHubAppFromDir(signingAppDir, request.defaults({ baseUrl: github.url })),
   // The fixture factory's repository is in memory; any other repository (a registered one) is on the HTTP fake.
   github: (tokens) => {
@@ -406,16 +415,21 @@ const svc: Services = {
       githubApi.tokens = tokens;
       return githubApi;
     };
+    // A driven engine also reads the repository itself, by name and by the id it pinned (Engine.followTarget).
+    const isFixture = (path: string) =>
+      path.startsWith(`/repos/${githubApi.repo}/`) ||
+      (RUNS_DRIVEN && (path === `/repos/${githubApi.repo}` || path === `/repositories/${githubApi.id}`));
     return {
       paged: (path, params) => inMemory().paged(path, params),
       json: (method, path, opts) =>
-        path.startsWith(`/repos/${githubApi.repo}/`)
-          ? inMemory().json(method, path, opts)
-          : remote.json(method, path, opts),
+        isFixture(path) ? inMemory().json(method, path, opts) : remote.json(method, path, opts),
       text: (path) => (path.startsWith(`/repos/${githubApi.repo}/`) ? inMemory().text(path) : remote.text(path)),
     };
   },
-  sandboxes: () => new LocalSandboxes(() => undefined),
+  sandboxes: () =>
+    RUNS_DRIVEN
+      ? new DurableSandboxes(join(need("FACTORY_DATA_DIR"), "sandboxes"))
+      : new LocalSandboxes(() => undefined),
   notifier: () => ({ notify: async () => undefined }),
   dashboard: (c) => dashboardFromDeployment(c, { env: process.env, appDir }),
   // The health check on any free port: the suite reaches only the dashboard, as a browser through a tunnel would.
@@ -434,6 +448,9 @@ const svc: Services = {
 };
 
 const stop = new AbortController();
-for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => stop.abort());
-process.exitCode = await cmdServe(svc, stop.signal);
+stopOnShutdownSignals(stop);
+const code = await cmdServe(svc, stop.signal);
 await github.stop();
+// As the real `serve` entry does: a stop does not wait for running steps.
+exitIfStopped(stop.signal, code);
+process.exitCode = code;

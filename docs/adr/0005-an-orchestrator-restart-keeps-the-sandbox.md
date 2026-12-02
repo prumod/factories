@@ -21,6 +21,8 @@ An Orchestrator restart (a deploy, a crash, an OOM kill, the exit after a defini
 
 **Rules.** Whether a step is re-attached is one pure decision (`apps/backend/src/reattach.ts`, after ADR 0003), tested through recovery. First match wins: re-attach off (`FACTORY_REATTACH=0`); the run moved on or a Revert is pending, so Stop, Cancel, Rewind and Rerun win; not a Claude agent, or GRADE or OPEN_PR; its Stage gone from the loaded definition, or now on another provider than Claude; the sandboxes could not be listed; no sandbox, or it is missing; the sandbox is not the step's own; 3 re-attaches already. Otherwise re-attach. Each re-attach is a timestamp in `steps.reattaches`, recorded only while the step runs and holds that sandbox, at the same Stage and `state_seq` with no Revert pending, and with the re-attach count the decision saw. A step whose re-attach is not recorded is not started, and its sandbox is left to the sweep. The re-attached agent's time is the step timeout less wall time since the Stage was entered, less stored downtime.
 
+**Shutdown.** SIGTERM and SIGINT abort the serve loops. The process then waits, up to 25 s, until no push holds a lock and no step that pushed is still recording its end, closes the database pool and exits; it does not wait for running agents. A step is awaiting its end from its push (inside the push's lock) until its end is recorded, so the wait covers the step's end write too. The definition-change exit takes the same path before it exits with its restart code. The compose service gets a stop grace period of 60 s, so a push in progress can finish; there is no drain step. A second signal, of either kind, exits at once. Its known limits are listed below.
+
 **Rollout.** Re-attach is off by default: the compose file sets `FACTORY_REATTACH` to `0` unless the deployment sets it. Staging turns it on (`deploy/staging.env`). Ticket #283 flips the production default to on after the staging acceptance run passes. The code treats only `0` as off.
 
 ## Considered options
@@ -42,5 +44,8 @@ An Orchestrator restart (a deploy, a crash, an OOM kill, the exit after a defini
 - A zombie wrapper reads as alive: `turnStateCommand` still uses `kill -0`, so the step waits for it until its time runs out. A zombie orphan does not block a relaunch.
 - A pid the system has reused reads as alive. Where no process group holds the pid (a turn without `setsid -w`), the stop kills that pid, which may then be a reused one.
 - A completed relaunch's read may run up to 10 s past the step's time, so the step can end that much late.
+- A step can take a push lock after the shutdown wait ends. That push can be cut short when the process exits.
+- A step that ends without a push can still fail to record its end once the database pool closes first: serve does not wait for it.
+- A SIGTERM during startup recovery is not aborted. Recovery takes up to 60 s per factory, which the 60 s grace period bounds.
 
 Not decided here: periodic checkpoints that would survive a Docker host restart.

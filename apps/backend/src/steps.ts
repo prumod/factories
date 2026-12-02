@@ -457,6 +457,8 @@ export async function runImplement(
     try {
       // The apply, the push, and the run's head update with its pushed event happen under the push lock, fenced to this step.
       head = await ctx.pushBroker.fenced(run.id, fenceOf(step), async () => {
+        // Shutdown waits for this step to record its end after the push (PushBroker.awaitingEnd).
+        ctx.pushBroker.awaitingEnd(step.id);
         const sha = await ws.applyBundle(bundle, start);
         const baseSha = run.base_sha ?? (run.branch ? await ws.mergeBase(sha) : start);
         await ws.push(sha);
@@ -845,6 +847,8 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   const title = ctx.redactor.text(`${run.ticket.title} (factory #${run.ticket.number})`);
   // The evidence push and the PR write happen under the push lock, fenced to this step.
   const { pr, existing } = await ctx.pushBroker.fenced(run.id, fenceOf(step), async () => {
+    // Shutdown waits for this step to record its end after the push (PushBroker.awaitingEnd).
+    ctx.pushBroker.awaitingEnd(step.id);
     const evidenceBranch = await ws.pushEvidence(evidence);
     const body = prBody(ctx, run, evidenceBranch, [...evidence.keys()].sort(codepointCompare), lapses);
     const onBranch: Array<Dict> = await ctx.gh.json("GET", `/repos/${repo}/pulls`, {
@@ -1064,5 +1068,8 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
     } catch (error) {
       log.exception(`step ${stepId}: could not record its failure`, error);
     }
+  } finally {
+    // The end is recorded, or was dropped: shutdown no longer waits for a push's step (PushBroker.awaitingEnd).
+    ctx.pushBroker.endRecorded(stepId);
   }
 }
