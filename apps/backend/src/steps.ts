@@ -571,7 +571,7 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
       }
       // A re-attached step whose agent already began ran these checks before it: their exit codes are read, not run again
       // beside the agent, which may still work and read their output. A code that is missing is settled after the agent's turn.
-      const began = await sb.agentBegan();
+      const began = sb.agentBegan();
       if (ctx.cfg.testCommand) {
         testExit = began ? await sb.recordedExit(TEST_COMMAND_EXIT) : await runTestCommand(sb, ctx.cfg.testCommand);
       }

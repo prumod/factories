@@ -104,10 +104,26 @@ export interface CommandResult {
   stderr: string;
 }
 
+/**
+ * A background command's status as execd keeps it. A command that ended has its exit code; one a signal ended (a kill, an
+ * interrupt, its timeout) has -1 and an `error` such as `signal: killed`.
+ */
+export interface CommandStatus {
+  running: boolean;
+  exitCode: number | null;
+  error?: string;
+}
+
 /** The whole OpenSandbox client (opensandbox.OpenSandbox). */
 export interface SandboxClient extends Sandboxes {
   create(opts: CreateSandbox): Promise<string>;
   run(id: string, command: string, opts: RunOptions): Promise<CommandResult>;
+  /** Start a command in the background; resolves with its id once the server has it. */
+  startCommand(id: string, command: string, opts: RunOptions): Promise<string>;
+  /** A background command's status; null when the server does not know the command. `abortS` bounds the call. */
+  commandStatus(id: string, commandId: string, abortS?: number): Promise<CommandStatus | null>;
+  /** Interrupt a background command and its child processes; a command that already ended is fine. */
+  interruptCommand(id: string, commandId: string): Promise<void>;
   upload(id: string, path: string, data: Uint8Array, mode?: number): Promise<void>;
   /** The file's bytes; null when it does not exist. */
   download(id: string, path: string): Promise<Buffer | null>;

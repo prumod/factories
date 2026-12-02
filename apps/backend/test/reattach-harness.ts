@@ -12,7 +12,9 @@ import { NullNotifier } from "../src/adapters/notify.js";
 import { load } from "../src/config.js";
 import type { Config } from "../src/config.js";
 import type {
+  Clock,
   CommandResult,
+  CommandStatus,
   CreateSandbox,
   EngineCtx,
   RestoreSandbox,
@@ -119,7 +121,7 @@ export class Mortal implements SandboxClient {
   deleteSnapshot(snapshot: string): Promise<void> {
     return this.call(() => this.server.deleteSnapshot(snapshot));
   }
-  /** The next `count` command calls fail with `error` at once: the server answered, and the command never ran. */
+  /** The next `count` command calls (a command, a start or a status read) fail with `error` at once: the server never ran them. */
   refuseNextRuns(count: number, error: Error): void {
     this.refusals = { count, error };
   }
@@ -130,6 +132,24 @@ export class Mortal implements SandboxClient {
   }
 
   run(id: string, command: string, opts: RunOptions): Promise<CommandResult> {
+    return this.send(command, () => this.server.run(id, command, opts));
+  }
+  startCommand(id: string, command: string, opts: RunOptions): Promise<string> {
+    return this.send(command, () => this.server.startCommand(id, command, opts));
+  }
+  commandStatus(id: string, commandId: string, abortS?: number): Promise<CommandStatus | null> {
+    if (this.refusals !== null && this.refusals.count > 0) {
+      this.refusals.count -= 1;
+      return Promise.reject(this.refusals.error);
+    }
+    return this.call(() => this.server.commandStatus(id, commandId, abortS));
+  }
+  interruptCommand(id: string, commandId: string): Promise<void> {
+    return this.call(() => this.server.interruptCommand(id, commandId));
+  }
+
+  /** A command call: the Orchestrator may die before it is sent, or the call may be refused (see the fields above). */
+  private send<Value>(command: string, work: () => Promise<Value>): Promise<Value> {
     if (this.dieBeforeCommand?.(command)) {
       this.dieBeforeCommand = null;
       this.die();
@@ -143,7 +163,7 @@ export class Mortal implements SandboxClient {
       this.refusals.count -= 1;
       return Promise.reject(this.refusals.error);
     }
-    return this.call(() => this.server.run(id, command, opts));
+    return this.call(work);
   }
   upload(id: string, path: string, data: Uint8Array): Promise<void> {
     return this.call(() => this.server.upload(id, path, data));
@@ -220,12 +240,16 @@ export function outside(): Outside {
     agentCalls.push(call);
     return agent(call);
   });
+  // An Orchestrator that waits on a held agent sleeps until that agent ends, as a real one waits in real time: its reads do
+  // not spend the step's time while the test acts. A test that wants its sleeps to do something else replaces `onSleep`.
+  const clock = new WaitingClock();
+  clock.onSleep = () => sb.nextTurnEnd();
   return {
     config,
     gh,
     intake: new GitHubIntake(gh, config.targetRepo, [[trig.name, trig.filter.assignees, trig.filter.labels]]),
     sb,
-    clock: new WaitingClock(),
+    clock,
     remote,
     dataDir: tmp("factory-data-"),
     agentCalls,
@@ -238,6 +262,8 @@ export interface Orchestrator {
   eng: Engine<StepCtx>;
   db: PgDb;
   sandboxes: Mortal;
+  /** Each sleep of this Orchestrator, as asked for; `world.clock.slept` holds every Orchestrator's. */
+  slept: Array<number>;
 }
 
 /** An Orchestrator process: the real engine and step handlers, its own database pool, and its own view of the sandboxes. */
@@ -250,6 +276,14 @@ export function orchestrator(
   opened.push(db);
   const sandboxes = new Mortal(world.sb);
   const githubToken = async () => GH_TOKEN;
+  const slept: Array<number> = [];
+  const clock: Clock = {
+    now: () => world.clock.now(),
+    sleep: (ms) => {
+      slept.push(ms);
+      return world.clock.sleep(ms);
+    },
+  };
   const ctx: EngineCtx<StepCtx> = {
     ["cfg"]: options.config ?? world.config, // the context's field is `cfg`; the lint rule bans the identifier
     db,
@@ -268,11 +302,11 @@ export function orchestrator(
     githubToken,
     dataDir: world.dataDir,
     gitRemote: () => world.remote,
-    clock: world.clock,
+    clock,
     ...(options.reattach === undefined ? {} : { reattach: options.reattach }),
     execute,
   };
-  return { eng: new Engine<StepCtx>(ctx), db, sandboxes };
+  return { eng: new Engine<StepCtx>(ctx), db, sandboxes, slept };
 }
 
 /** One scheduler tick with intake due, then the steps it started, run to their end. */
@@ -295,8 +329,27 @@ export async function triageRunning(
   first.eng.lastIntake = 0;
   await first.eng.tick(); // the triage step starts; its agent is held
   await turn.started;
-  return { run: (await first.db.runForIssue(world.ref))!, turn };
+  const run = (await first.db.runForIssue(world.ref))!;
+  await awaitRecordedAgent(first.db, run);
+  return { run, turn };
 }
+
+/**
+ * Wait until the run's running step has recorded the id of its latest agent command: the Orchestrator then waits on the
+ * agent. A test that kills the Orchestrator before that kills it in the window between the start and the id's record.
+ */
+export async function awaitRecordedAgent(db: PgDb, run: Run): Promise<void> {
+  for (let attempt = 0; attempt < 500; attempt++) {
+    const running = (await db.stepsForRun(run.id)).filter((step) => step.status === "running");
+    if (running.some((step) => (step.agent_commands.at(-1)?.id ?? null) !== null && !hasPendingStart(step))) return;
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10);
+    });
+  }
+  throw new Error(`run ${run.id} recorded no agent command id`);
+}
+
+const hasPendingStart = (step: Step) => step.agent_commands.some((command) => command.id === null);
 
 /**
  * The first Orchestrator takes the issue through the stages before `state`, and starts the step of `state`, whose agent the
@@ -318,7 +371,9 @@ export async function stateRunning(
     await first.eng.tick();
     await Promise.race([Promise.all(first.eng.inflight), turn.started]);
   }
-  return { run: (await first.db.runForIssue(world.ref))!, turn };
+  const run = (await first.db.runForIssue(world.ref))!;
+  await awaitRecordedAgent(first.db, run);
+  return { run, turn };
 }
 
 /** The first Orchestrator works through the run until it dies (`first.sandboxes.dieBeforeCommand`). */

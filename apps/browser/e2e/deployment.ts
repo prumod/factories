@@ -185,6 +185,11 @@ export class Deployment {
     return agentRunning(this.sandboxDir);
   }
 
+  /** Whether an agent runs and its step has recorded its command's id: the server then waits on it, and an Orchestrator restart re-attaches it. */
+  async agentWorking(): Promise<boolean> {
+    return this.agentRunning() && (await this.seed.agentRecorded());
+  }
+
   /**
    * Send `signal` to the factory's process and resolve with how it ended. When it does not end within `withinMs`, it is
    * killed with SIGKILL and this throws; the process still counts as this deployment's, so close() ends it.

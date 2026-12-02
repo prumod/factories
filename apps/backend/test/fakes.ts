@@ -15,6 +15,7 @@ import { markerKey } from "../src/adapters/intake.js";
 import type { AgentProvider, SchedulerSettings } from "../src/config.js";
 import type {
   AccessRequestRow,
+  AgentCommand,
   AttachableStake,
   CodeHostConnection,
   ConnectionDraft,
@@ -645,6 +646,7 @@ export class MemDb implements Partial<Db> {
       transcripts: [],
       evidence: [],
       reattaches: [],
+      agent_commands: [],
       ...over,
     };
     this.steps.set(s.id, s);
@@ -703,6 +705,7 @@ export class MemDb implements Partial<Db> {
       transcripts: [],
       evidence: [],
       reattaches: [],
+      agent_commands: [],
     };
     this.steps.set(id, s);
     return structuredClone(s);
@@ -729,6 +732,15 @@ export class MemDb implements Partial<Db> {
     const runAtStep = r.state === seen.state && r.state_seq === seen.state_seq && !r.revert_pending;
     if (!stepUnchanged || !runAtStep) return false;
     s.reattaches = [...s.reattaches, at];
+    return true;
+  }
+  /** As PgDb.recordAgentCommands: the step still runs at the state it was seen at, and its run is there with no Revert pending. */
+  async recordAgentCommands(seen: Step, commands: Array<AgentCommand>): Promise<boolean> {
+    const s = this.steps.get(seen.id);
+    const r = this.runs.get(seen.run_id);
+    if (!s || !r || s.status !== "running" || s.state !== seen.state || s.state_seq !== seen.state_seq) return false;
+    if (r.state !== seen.state || r.state_seq !== seen.state_seq || r.revert_pending) return false;
+    s.agent_commands = structuredClone(commands);
     return true;
   }
   /** As PgDb.claimStep: a pending step becomes running, once. */

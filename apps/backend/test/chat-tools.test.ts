@@ -78,6 +78,7 @@ function step(fields: Partial<Step> & Pick<Step, "id" | "run_id" | "state">): St
     transcripts: null,
     evidence: null,
     reattaches: [],
+    agent_commands: [],
     ...fields,
   };
 }

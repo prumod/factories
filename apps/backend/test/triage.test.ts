@@ -65,9 +65,7 @@ describe("TRIAGE", () => {
     const instruction = CFG.issueTrigger(w.run.automation!).instruction;
     const prompt = CFG.emit("stage-prompt", w.run, { stage: stageContext(w.ctx, assignmentFor(CFG, "triage")) });
     expect(prompt).toContain(instruction);
-    // The turn's session is quoted as a whole, so the prompt's own quotes are escaped once more inside the command.
-    const quoted = claude.shellQuote(claude.prompt(prompt, "triage")).replaceAll("'", `'"'"'`);
-    expect(call.command).toContain(quoted.slice(0, 200));
+    expect(call.command).toContain(claude.shellQuote(claude.prompt(prompt, "triage")));
     expectNoGitHubToken(w);
   });
 

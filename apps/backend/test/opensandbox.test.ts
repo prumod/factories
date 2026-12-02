@@ -1,4 +1,5 @@
 /** The OpenSandbox client (src/opensandbox.ts) against a local fake of the lifecycle and execd APIs. */
+import type { ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { load } from "../src/config.js";
@@ -544,5 +545,245 @@ describe("execd", () => {
     expect(await client.download("sb-1", "/there")).toEqual(data);
     expect(await client.download("sb-1", "/missing")).toBeNull();
     await expect(client.download("sb-1", "/err")).rejects.toThrow("download /err: HTTP 500: oops");
+  });
+});
+
+describe("background commands", () => {
+  const COMMAND = new RegExp(`^${PROXY}/command$`);
+  const STATUS = new RegExp(`^${PROXY}/command/status/([^/]+)$`);
+
+  /** The status execd keeps for a command id, as the spike against release-1.2.0 saw it. */
+  function serveStatus(byId: Record<string, Record<string, unknown>>): void {
+    fake.on("GET", STATUS, (r, res) => {
+      const id = decodeURIComponent(STATUS.exec(r.path)![1]!);
+      const status = byId[id];
+      if (status) json(res, 200, { id, content: "x", started_at: "t", ...status });
+      else json(res, 404, { code: "INVALID_REQUEST_BODY", message: `command not found: ${id}` });
+    });
+  }
+
+  test("start sends the command in the background and returns its id at once, while the command still runs", async () => {
+    let body: unknown = null;
+    fake.on("POST", COMMAND, (r, res) => {
+      body = { ...JSON.parse(r.body.toString()), execd: r.headers["x-execd"] };
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(
+        sse([
+          { type: "init", text: "cmd-1" },
+          { type: "ping", text: "pong" },
+        ]),
+      ); // the stream stays open
+    });
+
+    const id = await client.startCommand("sb-1", "claude -p hi", {
+      uid: 1000,
+      gid: 1000,
+      envs: { K: "v" },
+      cwd: "/workspace/repo",
+      timeoutS: 867.959,
+    });
+
+    expect(id).toBe("cmd-1");
+    expect(body).toEqual({
+      command: "claude -p hi",
+      cwd: "/workspace/repo",
+      background: true,
+      timeout: 867_959,
+      uid: 1000,
+      gid: 1000,
+      envs: { K: "v" },
+      execd: "e",
+    });
+  });
+
+  test("start finds the id after ping and comment lines, in an event split across chunks, and in a last line with no newline", async () => {
+    const pause = () =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, 30);
+      });
+    const answers = [
+      async (res: ServerResponse) => {
+        res.write(": keep-alive\n\n");
+        res.write(sse([{ type: "ping", text: "pong" }]));
+        res.write(
+          sse([
+            { type: "ping", text: "pong" },
+            { type: "init", text: "cmd-1" },
+          ]),
+        );
+      },
+      async (res: ServerResponse) => {
+        res.write('data: {"type":"in');
+        await pause();
+        res.write('it","text":"cmd-2"}\r');
+        await pause();
+        res.write("\n\n");
+      },
+      async (res: ServerResponse) => {
+        res.end('data: {"type":"init","text":"cmd-3"}');
+      },
+    ];
+    const ids: Array<string> = [];
+    for (const answer of answers) {
+      fake.on("POST", COMMAND, (_r, res) => {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        void answer(res);
+      });
+      ids.push(await client.startCommand("sb-1", "x", { uid: 1, gid: 1 }));
+    }
+
+    expect(ids).toEqual(["cmd-1", "cmd-2", "cmd-3"]);
+  });
+
+  test("start keeps the id it read when the connection resets right after it", async () => {
+    fake.on("POST", COMMAND, (_r, res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(sse([{ type: "init", text: "cmd-1" }]));
+      setTimeout(() => void res.socket?.destroy(), 1);
+    });
+
+    const id = await client.startCommand("sb-1", "x", { uid: 1, gid: 1 });
+
+    expect(id).toBe("cmd-1");
+  });
+
+  test("a start whose stream ends or resets before the id is a dropped call; HTTP errors keep their kind", async () => {
+    const outcomes: Array<unknown> = [];
+    const start = async (): Promise<void> => {
+      outcomes.push(await client.startCommand("sb-1", "x", { uid: 1, gid: 1 }).catch((error: unknown) => error));
+    };
+    fake.on("POST", COMMAND, (_r, res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end(sse([{ type: "ping", text: "pong" }]));
+    });
+    await start();
+    fake.on("POST", COMMAND, (_r, res) => void res.socket?.destroy());
+    await start();
+    fake.on("POST", COMMAND, (_r, res) => void res.writeHead(503).end("down"));
+    await start();
+    fake.on("POST", COMMAND, (_r, res) => void res.writeHead(400).end("working directory does not exist"));
+    await start();
+
+    expect(outcomes.map((outcome) => (outcome as Error).name)).toEqual([
+      "SandboxTransportError",
+      "SandboxTransportError",
+      "SandboxUnreachableError",
+      "SandboxError",
+    ]);
+    expect(String(outcomes[3])).toContain("start command: HTTP 400: working directory does not exist");
+  });
+
+  test("status reads running, an exit code, a signal's death, and null for a command the server does not know", async () => {
+    serveStatus({
+      running: { running: true },
+      ended: { running: false, exit_code: 0, finished_at: "t" },
+      failed: { running: false, exit_code: 3, error: "exit status 3", finished_at: "t" },
+      killed: { running: false, exit_code: -1, error: "signal: killed", finished_at: "t" },
+    });
+
+    const statuses = await Promise.all(
+      ["running", "ended", "failed", "killed", "unknown"].map((id) => client.commandStatus("sb-1", id)),
+    );
+
+    expect(statuses).toEqual([
+      { running: true, exitCode: null },
+      { running: false, exitCode: 0 },
+      { running: false, exitCode: 3, error: "exit status 3" },
+      { running: false, exitCode: -1, error: "signal: killed" },
+      null,
+    ]);
+  });
+
+  test("a status read the server cannot take is unreachable, one that resets is dropped, and a gone sandbox is an error", async () => {
+    const read = () => client.commandStatus("sb-1", "cmd-1").catch((error: unknown) => error);
+    fake.on("GET", STATUS, (_r, res) => void res.writeHead(504).end("down"));
+    const unavailable = await read();
+    fake.on("GET", STATUS, (_r, res) => void res.socket?.destroy());
+    const reset = await read();
+    fake.on("GET", /^\/v1\/sandboxes\/sb-1\/endpoints\/44772$/, (_r, res) => void res.writeHead(404).end("gone"));
+    const gone = await read();
+
+    expect(unavailable).toBeInstanceOf(SandboxUnreachableError);
+    expect(reset).toBeInstanceOf(SandboxTransportError);
+    expect(gone).toBeInstanceOf(SandboxError);
+    expect(gone).not.toBeInstanceOf(SandboxUnreachableError);
+    expect(gone).not.toBeInstanceOf(SandboxTransportError);
+  });
+
+  test("a status answer of an unknown shape is an error at once, not a dropped call that is read again", async () => {
+    fake.on("GET", STATUS, (_r, res) => void json(res, 200, { message: "all is well" }));
+
+    const outcome = await client.commandStatus("sb-1", "cmd-1").catch((error: unknown) => error);
+
+    expect(outcome).toBeInstanceOf(SandboxError);
+    expect(outcome).not.toBeInstanceOf(SandboxTransportError);
+  });
+
+  test("a status read stops at the caller's bound", async () => {
+    fake.on("GET", STATUS, () => undefined); // the server never answers
+    const startedMs = Date.now();
+    const outcome = await client.commandStatus("sb-1", "cmd-1", 0.2).catch((error: unknown) => error);
+    expect(outcome).toBeInstanceOf(SandboxTransportError);
+    expect(Date.now() - startedMs).toBeLessThan(5000);
+  });
+
+  test("interrupt sends DELETE for the id; a command that already ended or is unknown is fine, one still running is not", async () => {
+    const statuses: Record<string, Record<string, unknown>> = {
+      ended: { running: false, exit_code: 0 },
+      stuck: { running: true },
+    };
+    serveStatus(statuses);
+    const interrupted: Array<string | null> = [];
+    fake.on("DELETE", COMMAND, (r, res) => {
+      const id = r.query.get("id");
+      interrupted.push(id);
+      if (id === "running") {
+        statuses.running = { running: false, exit_code: -1, error: "signal: terminated" };
+        res.writeHead(200).end();
+      } else json(res, 500, { code: "RUNTIME_ERROR", message: "error interruptting code context. no such session" });
+    });
+    statuses.running = { running: true };
+
+    await client.interruptCommand("sb-1", "running");
+    await client.interruptCommand("sb-1", "ended");
+    await client.interruptCommand("sb-1", "unknown");
+    const stuck = await client.interruptCommand("sb-1", "stuck").catch((error: unknown) => error);
+
+    expect(interrupted).toEqual(["running", "ended", "unknown", "stuck"]);
+    expect(String(stuck)).toContain("command stuck still runs after its interrupt (HTTP 500:");
+  });
+
+  test("an interrupt the server accepts (HTTP 200) is done, though the process has not yet exited", async () => {
+    let statusReads = 0;
+    fake.on("GET", STATUS, (_r, res) => {
+      statusReads += 1;
+      json(res, 200, { id: "cmd-1", running: true });
+    });
+    fake.on("DELETE", COMMAND, (_r, res) => void res.writeHead(200).end());
+
+    await client.interruptCommand("sb-1", "cmd-1");
+
+    expect(statusReads).toBe(0);
+  });
+
+  test("an interrupt the server cannot take is unreachable (502, 503, 504) or dropped, and is not read as ended", async () => {
+    const outcomes: Array<unknown> = [];
+    const interrupt = async (): Promise<void> => {
+      outcomes.push(await client.interruptCommand("sb-1", "cmd-1").catch((error: unknown) => error));
+    };
+    serveStatus({ "cmd-1": { running: false, exit_code: 0 } });
+    for (const status of [502, 503, 504]) {
+      fake.on("DELETE", COMMAND, (_r, res) => void res.writeHead(status).end("down"));
+      await interrupt();
+    }
+    fake.on("DELETE", COMMAND, (_r, res) => void res.socket?.destroy());
+    await interrupt();
+
+    expect(outcomes.map((outcome) => (outcome as Error).name)).toEqual([
+      "SandboxUnreachableError",
+      "SandboxUnreachableError",
+      "SandboxUnreachableError",
+      "SandboxTransportError",
+    ]);
   });
 });

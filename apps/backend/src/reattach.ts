@@ -19,6 +19,8 @@ export interface ReattachFacts {
     sandboxId: string | null;
     /** How many Orchestrator restarts re-attached the step before. */
     reattaches: number;
+    /** An agent command was recorded as starting, and its id never was: an agent may run that no one can read or stop. */
+    agentCommandUnknown: boolean;
   };
   /** The step's run; null when it no longer exists. */
   run: { state: string; stateSeq: number; revertPending: boolean } | null;
@@ -56,6 +58,7 @@ export function decideReattach(facts: ReattachFacts): ReattachPlan {
   if (facts.sandbox === null) return interrupt("the sandboxes could not be listed");
   if (step.sandboxId === null || facts.sandbox === "missing") return interrupt("its sandbox was gone");
   if (facts.sandbox === "foreign") return interrupt("its sandbox is not its own");
+  if (step.agentCommandUnknown) return interrupt("its agent's command started with no id recorded");
   if (step.reattaches >= MAX_REATTACHES) return interrupt("re-attached too many times");
   return { kind: "reattach" };
 }

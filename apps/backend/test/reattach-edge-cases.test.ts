@@ -4,7 +4,7 @@
  * engines on one real Postgres, sharing one fake OpenSandbox server whose agent outlives the Orchestrator that called it.
  * Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect } from "vitest";
 
@@ -13,6 +13,7 @@ import type { Run, Step } from "../src/db.js";
 import { SandboxTransportError } from "../src/opensandbox.js";
 import { remoteSha, sh, writeIn } from "./fakes.js";
 import {
+  awaitRecordedAgent,
   cycle,
   dbTest,
   freshDb,
@@ -45,22 +46,6 @@ function startSession(world: Outside, sandbox: string): void {
 const relaunchCommands = (world: Outside) =>
   world.sb.commands.filter((call) => call.command.includes(" -p --continue "));
 
-/** A process's state letter from /proc (R, S, Z ...), or null once no process has the pid. */
-function stateOf(pid: number): string | null {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    return stat.charAt(stat.lastIndexOf(")") + 2);
-  } catch {
-    return null;
-  }
-}
-
-/** Whether a process is running: a zombie, or a pid no process has, is not. */
-function isRunning(pid: number): boolean {
-  const state = stateOf(pid);
-  return state !== null && state !== "Z" && state !== "X";
-}
-
 async function sandboxOf(db: PgDb, stepId: string): Promise<string> {
   return (await db.getStep(stepId))!.sandbox_id!;
 }
@@ -76,7 +61,25 @@ async function aged(db: PgDb, run: Run, ageS: number, downS: number): Promise<vo
 }
 
 const summary = (steps: Array<Step>) => steps.map((step) => `${step.try}:${step.status}:${step.error}`);
-const deathsSeen = (world: Outside) => world.clock.slept.filter((ms) => ms === 6000).length;
+
+/** Each status read the server gets, as it is made: the command it reads, and how long the client waits for it. */
+function recordStatusReads(world: Outside): Array<{ command: string; abortS?: number }> {
+  const reads: Array<{ command: string; abortS?: number }> = [];
+  const status = world.sb.commandStatus.bind(world.sb);
+  world.sb.commandStatus = (id, commandId, abortS) => {
+    reads.push({ command: world.sb.commandOf(commandId), abortS });
+    return status(id, commandId, abortS);
+  };
+  return reads;
+}
+
+/** The first Orchestrator dies as it is about to record the step's first agent command: the agent never starts. */
+function dieBeforeTheAgent(first: Orchestrator): void {
+  first.db.recordAgentCommands = async () => {
+    first.sandboxes.die();
+    return new Promise<boolean>(() => {});
+  };
+}
 
 describe("a dead agent", () => {
   dbTest(
@@ -105,7 +108,10 @@ describe("a dead agent", () => {
         expect(relaunch).toContain(" -p --continue ");
         expect(relaunch).toContain("interrupted by an Orchestrator restart");
         expect(relaunch).toContain("last tool call");
-        expect(deathsSeen(world)).toBe(1); // the pid was read dead, then again 6 s later
+        expect(steps[0]!.agent_commands).toEqual([
+          { id: "cmd-1", turn: 1, relaunch: 0 },
+          { id: "cmd-2", turn: 1, relaunch: 1 },
+        ]);
       } finally {
         world.sb.cleanup();
       }
@@ -113,7 +119,7 @@ describe("a dead agent", () => {
   );
 
   dbTest(
-    "is relaunched only after the agent its dead wrapper started is stopped: two agents never run at once",
+    "whose command the sandbox's server no longer knows (an execd restart) is not relaunched: the sandbox goes, and the step is tried again in a clean one",
     async () => {
       const world = outside();
       try {
@@ -123,98 +129,24 @@ describe("a dead agent", () => {
         first.sandboxes.die();
         const sandbox = await sandboxOf(first.db, firstStepOf(run));
         startSession(world, sandbox);
-        await turn.wrapperDies(); // the wrapper's shell is killed; its agent goes on running
-        const [orphan] = readFileSync(join(world.sb.root(sandbox), "home/agent/claude-pids"), "utf8")
-          .trim()
-          .split("\n");
-        let orphanRunning: boolean | null = null;
-        world.results.triage = () => {
-          orphanRunning = isRunning(Number(orphan));
-          return TRIAGE;
-        };
+        await turn.lose(); // its status reads as unknown (HTTP 404), in a sandbox that is still there
 
         const second = orchestrator(url, world);
         await second.eng.recover();
         await Promise.all(second.eng.inflight);
 
-        const steps = await triageSteps(second.db, run);
-        expect(summary(steps)).toEqual(["1:succeeded:null"]);
-        expect(triageAgentCalls(world)).toBe(1); // the relaunch ran the agent
-        expect(orphanRunning).toBe(false);
-      } finally {
-        world.sb.cleanup();
-      }
-    },
-  );
-
-  dbTest(
-    "is relaunched when the agent it stopped is an unreaped zombie: a zombie in the group is not a live process",
-    async () => {
-      const world = outside();
-      world.sb.leaveZombies = true; // the sandbox's PID 1 adopts the orphan and never reaps it
-      try {
-        const { url } = await freshDb();
-        const first = orchestrator(url, world);
-        const { run, turn } = await triageRunning(first, world);
-        first.sandboxes.die();
-        const sandbox = await sandboxOf(first.db, firstStepOf(run));
-        startSession(world, sandbox);
-        await turn.wrapperDies(); // the wrapper is killed; its agent goes on, orphaned
-        const [orphan] = readFileSync(join(world.sb.root(sandbox), "home/agent/claude-pids"), "utf8")
-          .trim()
-          .split("\n")
-          .map(Number);
-        const orphanBefore = stateOf(orphan!); // the orphan survived its wrapper
-        let orphanAtRelaunch: string | null = null;
-        world.sb.before.push((_id, command) => {
-          // The relaunch comes after the stop: the stopped agent is still in its group, as an unreaped zombie.
-          if (command.includes(" -p --continue ")) orphanAtRelaunch = stateOf(orphan!);
+        const [lost] = await triageSteps(second.db, run);
+        expect(lost).toMatchObject({
+          status: "failed",
+          error: expect.stringContaining("does not know the agent's command"),
         });
-
-        const second = orchestrator(url, world);
-        await second.eng.recover();
-        await Promise.all(second.eng.inflight);
-
-        const steps = await triageSteps(second.db, run);
-        expect(orphanBefore).toMatch(/^[RSD]$/);
-        expect(orphanAtRelaunch).toBe("Z");
-        expect(summary(steps)).toEqual(["1:succeeded:null"]);
-        expect(triageAgentCalls(world)).toBe(1); // the relaunch ran the agent
+        expect(relaunchCommands(world)).toHaveLength(0);
+        expect(world.sb.deleted).toContain(sandbox);
       } finally {
         world.sb.cleanup();
       }
     },
   );
-
-  dbTest("a turn that ends between the two reads is collected: the agent is not relaunched", async () => {
-    const world = outside();
-    try {
-      const { url } = await freshDb();
-      const first = orchestrator(url, world);
-      const { run, turn } = await triageRunning(first, world);
-      first.sandboxes.die();
-      startSession(world, await sandboxOf(first.db, firstStepOf(run)));
-      // The agent's wrapper is gone, and its exit code appears while the new Orchestrator waits out the 6 s between its reads.
-      await turn.die();
-      const sandbox = await sandboxOf(first.db, firstStepOf(run));
-      world.clock.onSleep = async () => {
-        world.clock.onSleep = async () => undefined;
-        const root = world.sb.root(sandbox);
-        writeIn(root, "workspace/.factory/result.json", JSON.stringify({ ...TRIAGE, summary: "finished late" }));
-        writeIn(root, `workspace/.factory/turns/${firstStepOf(run)}/1.exit`, "0\n");
-      };
-
-      const second = orchestrator(url, world);
-      await second.eng.recover();
-      for (let tick = 0; tick < 2; tick++) await cycle(second.eng);
-
-      const steps = await triageSteps(second.db, run);
-      expect(summary(steps)).toEqual(["1:succeeded:null"]);
-      expect(triageAgentCalls(world)).toBe(0); // collected, not launched again
-    } finally {
-      world.sb.cleanup();
-    }
-  });
 
   dbTest("that dies again after each relaunch fails the step on its third death", async () => {
     const world = outside();
@@ -240,7 +172,7 @@ describe("a dead agent", () => {
         error: "triage: the agent died again after it was relaunched twice",
       });
       expect(triageAgentCalls(world)).toBe(0);
-      expect(deathsSeen(world)).toBe(3);
+      expect(relaunchCommands(world)).toHaveLength(2);
     } finally {
       world.sb.cleanup();
     }
@@ -260,7 +192,8 @@ describe("a dead agent", () => {
       const second = orchestrator(url, world);
       await second.eng.recover(); // relaunch 1
       await firstRelaunch.started;
-      second.sandboxes.die(); // the second Orchestrator dies, and the relaunched agent with it, as far as the files tell
+      await awaitRecordedAgent(second.db, run);
+      second.sandboxes.die(); // the second Orchestrator dies; the relaunched agent goes on
       await firstRelaunch.die(); // death 2
 
       const third = orchestrator(url, world);
@@ -281,7 +214,7 @@ describe("a dead agent", () => {
   });
 
   dbTest(
-    "whose shell fails before it records its relaunch is not repeated: the step fails once, its output kept once",
+    "whose relaunch fails before Claude starts is not repeated: the step fails, its output kept once",
     async () => {
       const world = outside();
       try {
@@ -294,11 +227,9 @@ describe("a dead agent", () => {
         startSession(world, sandbox);
         writeIn(world.sb.root(sandbox), "workspace/.factory/transcript.jsonl", '{"turn":1}\n');
         await turn.die(); // death 1
-        // The relaunch's shell fails before it writes the relaunch file: nothing starts, and the dead turn stays dead.
+        // The relaunch's command fails before Claude starts: its status is an exit code, and no agent runs.
         world.sb.before.push((_id, command) =>
-          command.includes(" -p --continue ") && command.includes("relaunch-1")
-            ? { exitCode: 1, stdout: "", stderr: "disk full" }
-            : undefined,
+          command.includes(" -p --continue ") ? { exitCode: 1, stdout: "", stderr: "disk full" } : undefined,
         );
 
         const second = orchestrator(url, world);
@@ -308,7 +239,7 @@ describe("a dead agent", () => {
         const [step] = await triageSteps(second.db, run);
         const kept = readFileSync(join(world.dataDir, "runs", run.id, "transcripts", `${stepId}-triage.jsonl`), "utf8");
         expect(step!.status).toBe("failed");
-        expect(step!.error).toContain("could not be relaunched");
+        expect(step!.error).toContain("claude exit 1");
         expect(relaunchCommands(world)).toHaveLength(1); // not repeated
         expect(triageAgentCalls(world)).toBe(0);
         expect(kept).toBe('{"turn":1}\n'); // kept once
@@ -319,7 +250,7 @@ describe("a dead agent", () => {
   );
 
   dbTest(
-    "whose call drops before it records its relaunch is not repeated: the step fails, the agent does not run",
+    "whose relaunch's start call drops is not repeated: the step fails, and its entry stays with no id",
     async () => {
       const world = outside();
       try {
@@ -330,56 +261,26 @@ describe("a dead agent", () => {
         first.sandboxes.die();
         startSession(world, await sandboxOf(first.db, stepId));
         await turn.die(); // death 1
-        // The call of the relaunch drops before the server gets it, so the relaunch file is never written.
         const second = orchestrator(url, world);
         second.sandboxes.refuseNextMatching(
-          (command) => command.includes(" -p --continue ") && command.includes("relaunch-1"),
+          (command) => command.includes(" -p --continue "),
           new SandboxTransportError("connection reset"),
         );
         await second.eng.recover();
         await Promise.all(second.eng.inflight);
 
         const [step] = await triageSteps(second.db, run);
-        expect(step!.status).toBe("failed");
-        expect(step!.error).toContain("could not be relaunched");
+        expect(step).toMatchObject({
+          status: "failed",
+          error: "triage: the agent's start call dropped before its command id was known",
+        });
+        expect(step!.agent_commands.at(-1)).toEqual({ id: null, turn: 1, relaunch: 1 });
         expect(triageAgentCalls(world)).toBe(0);
-        expect(relaunchCommands(world)).toHaveLength(0); // the relaunch never reached the server
       } finally {
         world.sb.cleanup();
       }
     },
   );
-
-  dbTest("whose exit code cannot be written is collected, not relaunched again", async () => {
-    const world = outside();
-    try {
-      const { url } = await freshDb();
-      const first = orchestrator(url, world);
-      const { run, turn } = await triageRunning(first, world);
-      const stepId = firstStepOf(run);
-      first.sandboxes.die();
-      startSession(world, await sandboxOf(first.db, stepId));
-      await turn.die(); // death 1
-      // The relaunched agent finishes, but its exit-code file cannot be written: that name is taken by a directory.
-      world.results.triage = (call) => {
-        if (call.command.includes(" -p --continue ")) {
-          mkdirSync(join(call.root, `workspace/.factory/turns/${stepId}/2.exit.tmp`), { recursive: true });
-        }
-        return TRIAGE;
-      };
-
-      const second = orchestrator(url, world);
-      await second.eng.recover();
-      await Promise.all(second.eng.inflight);
-
-      const steps = await triageSteps(second.db, run);
-      expect(summary(steps)).toEqual(["1:succeeded:null"]);
-      expect(relaunchCommands(world)).toHaveLength(1);
-      expect(triageAgentCalls(world)).toBe(1); // the relaunch ran the agent once
-    } finally {
-      world.sb.cleanup();
-    }
-  });
 
   dbTest("keeps every session that died on the step, in order, when the agent dies a third time", async () => {
     const world = outside();
@@ -458,81 +359,6 @@ describe("a dead agent", () => {
       }
     },
   );
-});
-
-describe("a call that does not report its wrapper's exit", () => {
-  // OpenSandbox reports -1 for a command a signal or its timeout killed, and 127 for one whose error is not a number.
-  for (const code of [-1, 127]) {
-    dbTest(
-      `during a relaunch (reported as ${code}) is settled from the turn's files: the agent is collected`,
-      async () => {
-        const world = outside();
-        try {
-          const { url } = await freshDb();
-          const first = orchestrator(url, world);
-          const { run, turn } = await triageRunning(first, world);
-          first.sandboxes.die();
-          startSession(world, await sandboxOf(first.db, firstStepOf(run)));
-          await turn.die(); // death 1
-          world.sb.reportedCodes.push((command) => (command.includes(" -p --continue ") ? code : undefined));
-          const relaunch = world.sb.holdNextTurn("triage");
-
-          const second = orchestrator(url, world);
-          const recovered = second.eng.recover();
-          await relaunch.started;
-          await relaunch.finish(); // the agent ends; its call reports `code`, though the wrapper exited 0
-          await recovered;
-          await Promise.all(second.eng.inflight);
-
-          const steps = await triageSteps(second.db, run);
-          expect(summary(steps)).toEqual(["1:succeeded:null"]);
-          expect(triageAgentCalls(world)).toBe(1);
-        } finally {
-          world.sb.cleanup();
-        }
-      },
-    );
-  }
-
-  dbTest("on the agent's first launch (reported as -1) is settled from its files: the agent is collected", async () => {
-    const world = outside();
-    try {
-      const { url } = await freshDb();
-      world.sb.reportedCodes.push((command) =>
-        command.includes("/workspace/schemas/triage.result.schema.json") ? -1 : undefined,
-      );
-      const first = orchestrator(url, world);
-      for (let tick = 0; tick < 2; tick++) await cycle(first.eng);
-
-      const run = (await first.db.runForIssue(world.ref))!;
-      const steps = await triageSteps(first.db, run);
-      expect(summary(steps)).toEqual(["1:succeeded:null"]);
-      expect(triageAgentCalls(world)).toBe(1);
-    } finally {
-      world.sb.cleanup();
-    }
-  });
-});
-
-describe("a turn without a util-linux setsid", () => {
-  for (const flavor of ["busybox", "missing"] as const) {
-    dbTest(`runs the agent in a plain shell when the sandbox's setsid is ${flavor}: the step finishes`, async () => {
-      const world = outside();
-      try {
-        world.sb.setsid = flavor;
-        const { url } = await freshDb();
-        const first = orchestrator(url, world);
-        for (let tick = 0; tick < 2; tick++) await cycle(first.eng);
-
-        const run = (await first.db.runForIssue(world.ref))!;
-        const steps = await triageSteps(first.db, run);
-        expect(summary(steps)).toEqual(["1:succeeded:null"]);
-        expect(triageAgentCalls(world)).toBe(1);
-      } finally {
-        world.sb.cleanup();
-      }
-    });
-  }
 });
 
 /** The Orchestrator reaches IMPLEMENT with its agent held. A test sets the world's results before this. */
@@ -777,8 +603,9 @@ describe("an Orchestrator restart during setup", () => {
     try {
       const { url } = await freshDb();
       const first = orchestrator(url, world);
-      // The first Orchestrator finished its setup and dies as it is about to launch the agent.
-      const run = await dyingAt(first, world, (command) => command.startsWith("unset ANTHROPIC_API_KEY;"));
+      // The first Orchestrator finished its setup and dies as it is about to start the agent.
+      dieBeforeTheAgent(first);
+      const run = await dyingAt(first, world, () => false);
       const loadedBefore = inputTarballs(world);
 
       const second = orchestrator(url, world);
@@ -844,7 +671,7 @@ describe("a step resumed from a wait", () => {
         const tarballs = world.sb.uploads.length;
 
         // The Owner answers; the first Orchestrator restores the sandbox from the wait's snapshot and dies as it launches the agent.
-        first.sandboxes.dieBeforeCommand = (command) => command.startsWith("unset ANTHROPIC_API_KEY;");
+        dieBeforeTheAgent(first);
         void first.eng.answerRun(run!.id, "v2", run!.state_seq);
         await first.sandboxes.died;
 
@@ -869,47 +696,70 @@ describe("a step resumed from a wait", () => {
 });
 
 describe("a re-attach within the step's time", () => {
-  const TURN_READ = "n=0; for f in";
-
-  dbTest("bounds each read of the agent's turn files by the step's remaining time", async () => {
+  dbTest("bounds each read of the agent's status by the step's remaining time", async () => {
     const world = outside();
     try {
       const { url } = await freshDb();
       const first = orchestrator(url, world);
       const { run, turn } = await triageRunning(first, world);
       first.sandboxes.die();
-      await aged(first.db, run, world.config.timeoutS("triage") - 200, 0); // 200 s of the step's time are left
+      await aged(first.db, run, world.config.timeoutS("triage") - 15, 0); // 15 s of the step's time are left: under a read's cap of 30 s
       world.clock.onSleep = () => turn.finish();
+
+      const reads = recordStatusReads(world);
 
       const second = orchestrator(url, world);
       await second.eng.recover();
       await Promise.all(second.eng.inflight);
 
-      const reads = world.sb.commands.filter((call) => call.command.startsWith(TURN_READ));
       expect(reads.length).toBeGreaterThan(0);
       for (const read of reads) {
         // A read the server stalls on cannot outlast the step: its client gives up when the step's time is spent.
-        expect(read.opts.abortS).toBeGreaterThan(0);
-        expect(read.opts.abortS).toBeLessThanOrEqual(200);
+        expect(read.abortS).toBeGreaterThan(0);
+        expect(read.abortS).toBeLessThanOrEqual(15);
       }
     } finally {
       world.sb.cleanup();
     }
   });
 
-  dbTest("does not relaunch a dead agent once the step's time is spent during the check", async () => {
+  dbTest(
+    "gives the relaunched agent's command at least the step's remaining time, so execd does not end it before the step is due",
+    async () => {
+      const world = outside();
+      try {
+        const { url } = await freshDb();
+        const first = orchestrator(url, world);
+        const { run, turn } = await triageRunning(first, world);
+        first.sandboxes.die();
+        startSession(world, await sandboxOf(first.db, firstStepOf(run)));
+        await turn.die();
+        await aged(first.db, run, world.config.timeoutS("triage") - 600, 0); // 600 s of the step's time are left
+
+        const second = orchestrator(url, world);
+        await second.eng.recover();
+        await Promise.all(second.eng.inflight);
+
+        const [relaunch] = relaunchCommands(world);
+        expect(relaunch!.opts.timeoutS).toBeGreaterThanOrEqual(590);
+      } finally {
+        world.sb.cleanup();
+      }
+    },
+  );
+
+  dbTest("does not relaunch a dead agent once the step's time is spent during the read", async () => {
     const world = outside();
     try {
       const { url } = await freshDb();
       const first = orchestrator(url, world);
       const { run, turn } = await triageRunning(first, world);
       first.sandboxes.die();
-      await turn.die(); // the agent is dead: the new Orchestrator reads it twice
+      await turn.die();
       await aged(first.db, run, world.config.timeoutS("triage") - 60, 0); // 60 s of the step's time are left
-      let reads = 0;
-      world.sb.before.push((_id, command) => {
-        // The second read of the turn's files returns after the step's time is spent.
-        if (command.startsWith(TURN_READ) && ++reads === 2) world.clock.millis += 120_000;
+      world.sb.faultHooks.push(({ kind }) => {
+        // The read that finds the agent dead returns after the step's time is spent.
+        if (kind === "status") world.clock.millis += 120_000;
       });
 
       const second = orchestrator(url, world);
@@ -938,10 +788,9 @@ describe("a re-attach within the step's time", () => {
       let relaunched = false;
       let dropped = false;
       world.sb.faultHooks.push((request) => {
-        if (request.kind !== "command") return undefined;
-        if (request.command.includes(" -p --continue ")) relaunched = true;
-        // The first read of the turn's files once the relaunch is done drops: the call did not reach the sandbox.
-        if (!relaunched || dropped || !request.command.startsWith(TURN_READ)) return undefined;
+        if (request.kind === "command" && request.command.includes(" -p --continue ")) relaunched = true;
+        // The first read of the relaunched agent's status drops: the call did not reach the sandbox.
+        if (!relaunched || dropped || request.kind !== "status") return undefined;
         dropped = true;
         return { unreachable: true };
       });
@@ -972,20 +821,21 @@ describe("a re-attach within the step's time", () => {
         await turn.die(); // death 1
         await aged(first.db, run, world.config.timeoutS("triage") - 36, 0); // 36 s of the step's time are left
         world.sb.before.push((_id, command) => {
-          // The relaunch starts with half a second of the step's time left: the read of its files after it has little time.
+          // The relaunch starts with 6.5 s of the step's time left, under the final read's grace of 10 s.
           if (command.includes(" -p --continue ")) world.clock.millis += 29_500;
         });
+        const reads = recordStatusReads(world);
 
         const second = orchestrator(url, world);
         await second.eng.recover();
         await Promise.all(second.eng.inflight);
 
         const steps = await triageSteps(second.db, run);
-        const relaunchAt = world.sb.commands.findIndex((call) => call.command.includes(" -p --continue "));
-        const reads = world.sb.commands.slice(relaunchAt + 1).filter((call) => call.command.startsWith(TURN_READ));
+        const afterRelaunch = reads.filter((read) => read.command.includes(" -p --continue "));
         expect(summary(steps)).toEqual(["1:succeeded:null"]);
-        expect(reads.length).toBeGreaterThan(0);
-        for (const read of reads) expect(read.opts.abortS).toBeGreaterThanOrEqual(5); // not 1 s
+        expect(afterRelaunch.length).toBeGreaterThan(0);
+        // The grace, not the 6.5 s left (and not the cap of 30 s, which the step's remaining time would otherwise give).
+        expect(afterRelaunch.map((read) => read.abortS)).toEqual(afterRelaunch.map(() => 10));
       } finally {
         world.sb.cleanup();
       }
@@ -993,7 +843,7 @@ describe("a re-attach within the step's time", () => {
   );
 
   dbTest(
-    "settles a relaunch that completes after the step's time is spent: the completed turn is not lost to the clock",
+    "collects a relaunch that completes after the step's time is spent: the agent that ended is not lost to the clock",
     async () => {
       const world = outside();
       try {
@@ -1095,6 +945,7 @@ describe("goal rounds after a re-attach", () => {
         const round2 = world.sb.holdNextTurn("implement");
         await turn.finish(); // round 1 ends; its check fails, so round 2 starts and is held
         await round2.started;
+        await awaitRecordedAgent(first.db, run);
         first.sandboxes.die(); // the first Orchestrator dies mid-round-2
         await round2.finish(); // round 2's session ends during the outage
 
@@ -1102,17 +953,13 @@ describe("goal rounds after a re-attach", () => {
         await second.eng.recover();
         await Promise.all(second.eng.inflight);
 
-        // Each implement session writes its turn's pid file, which names the turn it was launched as.
-        const turns = world.agentCalls
-          .filter((call) => call.skill === "implement")
-          .map((call) => Number(new RegExp(`turns/${stepId}/(\\d+)\\.pid\\.tmp`).exec(call.command)![1]));
         const step = (await second.db.getStep(stepId))!;
-        const turnFiles = join(world.sb.roots.get(sandbox)!, "workspace/.factory/turns", stepId);
+        const sessions = world.agentCalls.filter((call) => call.skill === "implement" && call.sandbox === sandbox);
         expect(step.reattaches).toHaveLength(1);
-        expect(turns.slice(0, 2)).toEqual([1, 2]); // round 1, then round 2, which the second Orchestrator collects
-        expect(turns[2]).toBe(3); // the session after it starts its own turn
-        expect(new Set(turns).size).toBe(turns.length); // no turn number is used twice
-        expect(readFileSync(join(turnFiles, "2.exit"), "utf8").trim()).toBe("0"); // the collected turn is not run again
+        // Round 1, then round 2, which the second Orchestrator collects, then the session after it, as a turn of its own.
+        expect(step.agent_commands.slice(0, 3).map((entry) => entry.turn)).toEqual([1, 2, 3]);
+        expect(new Set(step.agent_commands.map((entry) => entry.id)).size).toBe(step.agent_commands.length);
+        expect(sessions).toHaveLength(step.agent_commands.length); // the collected turn is not run again
         expect(step.status).toBe("succeeded");
         expect(step.outcome).toMatchObject({ ok: false });
       } finally {

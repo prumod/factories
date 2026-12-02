@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS steps (
   evidence JSONB NOT NULL DEFAULT '[]',
   provider TEXT NOT NULL DEFAULT 'claude',
   reattaches TIMESTAMPTZ[] NOT NULL DEFAULT '{}',
+  agent_commands JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(agent_commands) = 'array'),
   UNIQUE (run_id, state_seq, try)
 );
 CREATE TABLE IF NOT EXISTS effects (
@@ -110,6 +111,8 @@ ALTER TABLE runs ADD COLUMN IF NOT EXISTS automation TEXT;
 ALTER TABLE steps ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'claude';
 -- When each Orchestrator restart re-attached the step to its sandbox, oldest first.
 ALTER TABLE steps ADD COLUMN IF NOT EXISTS reattaches TIMESTAMPTZ[] NOT NULL DEFAULT '{}';
+-- The agent commands the step started in its sandbox, oldest first: an Orchestrator restart reads their status from these.
+ALTER TABLE steps ADD COLUMN IF NOT EXISTS agent_commands JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(agent_commands) = 'array');
 -- The factory (definition name) a run belongs to: one process runs every definition's engine.
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS factory TEXT;
 CREATE INDEX IF NOT EXISTS runs_factory ON runs (factory, arrival_at);
@@ -336,6 +339,19 @@ export interface Step {
   evidence: Array<string> | null;
   /** When each Orchestrator restart re-attached the step to its sandbox, oldest first. */
   reattaches: Array<Date>;
+  /** The agent commands the step started in its sandbox, oldest first. */
+  agent_commands: Array<AgentCommand>;
+}
+
+/**
+ * One agent command a step started in its sandbox (a background command, sandbox-runner.ts). It is recorded with no id
+ * before the command starts, and its id is set once the server returns it: an entry with no id is a start whose outcome is
+ * unknown. `turn` counts the agent calls of the step from 1; `relaunch` is 0 for a turn's launch and n for the step's nth relaunch of a dead agent.
+ */
+export interface AgentCommand {
+  id: string | null;
+  turn: number;
+  relaunch: number;
 }
 
 /** A step with the run it belongs to: the dashboard's "recent tries" of an agent. */
@@ -423,7 +439,7 @@ export interface NewRun {
   /** The branch of an earlier run that this run continues (its Workspace); absent or null: the run names a branch of its own when it first pushes. */
   branch?: string | null;
 }
-export type StepFields = Partial<Omit<Step, "id" | "run_id" | "reattaches">>;
+export type StepFields = Partial<Omit<Step, "id" | "run_id" | "reattaches" | "agent_commands">>;
 
 /** How a claimed step ended: what it produced, or why it failed or was interrupted, and when. */
 export type StepEnd =
@@ -599,6 +615,11 @@ export interface Db {
    * count, and its run is still at that state and state_seq with no Revert pending.
    */
   recordReattach(seen: Step, at: Date): Promise<boolean>;
+  /**
+   * Replace the step's agent commands. Fenced as recordReattach is: false, with nothing changed, unless the step still runs
+   * at the state and state_seq `seen` has, and its run is still there with no Revert pending.
+   */
+  recordAgentCommands(seen: Step, commands: Array<AgentCommand>): Promise<boolean>;
   claimStep(stepId: string): Promise<boolean>;
   stepsForRun(runId: string): Promise<Array<Step>>;
   /** The factory's steps that are running. */
@@ -1212,6 +1233,25 @@ export class PgDb implements Db {
              AND cardinality(reattaches) = $6 AND cardinality(reattaches) < $7
          RETURNING id`,
         [seen.id, at, seen.sandbox_id, seen.state, seen.state_seq, seen.reattaches.length, MAX_REATTACHES],
+      );
+      return rows.length > 0;
+    });
+  }
+
+  recordAgentCommands(seen: Step, commands: Array<AgentCommand>): Promise<boolean> {
+    return this.inTx(async (c) => {
+      const fenced = await this.exec(
+        c,
+        "SELECT 1 FROM runs WHERE id = $1 AND state = $2 AND state_seq = $3 AND revert_pending IS NULL FOR SHARE",
+        [seen.run_id, seen.state, seen.state_seq],
+      );
+      if (fenced.length === 0) return false;
+      const rows = await this.exec(
+        c,
+        `UPDATE steps SET agent_commands = $2
+           WHERE id = $1 AND status = 'running' AND state = $3 AND state_seq = $4 AND cardinality(reattaches) = $5
+         RETURNING id`,
+        [seen.id, j(commands), seen.state, seen.state_seq, seen.reattaches.length],
       );
       return rows.length > 0;
     });
