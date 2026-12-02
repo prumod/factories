@@ -12,6 +12,7 @@ import type { ChildProcess } from "node:child_process";
 import { Writable } from "node:stream";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 
 import { OpenSandbox, SandboxTransportError } from "../../src/opensandbox.js";
 import type {
@@ -55,14 +56,8 @@ const EXECD_PATH = /^\/execd\/([^/]+)\/command$/;
 const ENDPOINT_PATH = /^\/v1\/sandboxes\/([^/]+)\/endpoints\/\d+$/;
 
 /** The body of a command call: the command and its environment, as OpenSandbox's client sends them. */
-interface CommandBody {
-  command: string;
-  envs?: Record<string, string> | null;
-}
-
-function isCommandBody(value: unknown): value is CommandBody {
-  return typeof value === "object" && value !== null && "command" in value && typeof value.command === "string";
-}
+const commandBody = z.object({ command: z.string(), envs: z.record(z.string(), z.string()).nullish() });
+type CommandBody = z.infer<typeof commandBody>;
 
 /** The response a fault stands for. An unreachable server fails the request itself, as a refused connection does. */
 function faultResponse(fault: ServerFault): Response {
@@ -125,11 +120,11 @@ export class LocalSandboxes implements SandboxClient {
   /** A fresh sandbox, or, when `restoreFrom` names a snapshot, one with a copy of that snapshot's filesystem. */
   async create(opts: CreateSandbox): Promise<string> {
     this.created.push(opts);
-    return this.#boot(opts);
+    return this.boot(opts);
   }
 
   /** A new sandbox: a copy of the snapshot's filesystem when `restoreFrom` is set, else empty; either way its workspace and home exist. */
-  #boot(opts: RestoreSandbox): string {
+  private boot(opts: RestoreSandbox): string {
     const id = `sb-${++this.counter}`;
     const root = tmp("factory-sandbox-");
     if (opts.restoreFrom !== undefined) {
@@ -230,9 +225,9 @@ export class LocalSandboxes implements SandboxClient {
     if (endpoint) return this.serveEndpoint(endpoint[1]!);
     const command = EXECD_PATH.exec(path);
     if (command) {
-      const body: unknown = JSON.parse(String(init?.body));
-      if (!isCommandBody(body)) return new Response("not a command call", { status: 400 });
-      return this.serveCommand(command[1]!, body);
+      const body = commandBody.safeParse(JSON.parse(String(init?.body)));
+      if (!body.success) return new Response("not a command call", { status: 400 });
+      return this.serveCommand(command[1]!, body.data);
     }
     return new Response(`no route for ${path}`, { status: 599 });
   }
@@ -254,7 +249,7 @@ export class LocalSandboxes implements SandboxClient {
       // The call dropped, not the command: the stream resets while the command goes on (see runClaudeTurn).
       if (error instanceof SandboxTransportError) return droppedStream();
       this.failures.set(sandbox, error);
-      return new Response(error instanceof Error ? error.message : String(error), { status: 500 });
+      return new Response("the command raised an error", { status: 500 });
     }
   }
 
