@@ -269,6 +269,7 @@ export class Engine<C extends Ctx = Ctx> {
           stateSeq: step.state_seq,
           sandboxId: step.sandbox_id,
           reattaches: step.reattaches.length,
+          agentCommandUnknown: step.agent_commands.some((command) => command.id === null),
         },
         run: run && { state: run.state, stateSeq: run.state_seq, revertPending: Boolean(run.revert_pending) },
         stageProvider: this.stageProvider(step.state),
