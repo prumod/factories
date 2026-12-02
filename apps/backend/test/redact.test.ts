@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { REDACTED, redactJson, Redactor } from "../src/redact.js";
 import { REDACTION } from "./helpers.js";
+import { trackTmpDir } from "./tmp-dirs.js";
 
 const NAMES = ["CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_SLACK_WEBHOOK_URL"];
 let saved: Record<string, string | undefined>;
@@ -493,11 +494,10 @@ describe("matches the Python redactor", () => {
     Object.assign(process.env, c.env);
     let r: Redactor;
     if (c.kind === "policy") {
-      const dir = mkdtempSync(join(tmpdir(), "redact-"));
+      const dir = trackTmpDir(mkdtempSync(join(tmpdir(), "redact-")));
       const path = join(dir, "policy.yaml");
       writeFileSync(path, CUSTOM_POLICY);
       r = new Redactor(path);
-      rmSync(dir, { recursive: true });
     } else {
       r = new Redactor(REDACTION);
     }

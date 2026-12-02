@@ -26,16 +26,21 @@ import { FACTORY_FOLDER, filesOf } from "./e2e/factory-folder.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 import { GH_TOKEN, usePostgres } from "./step-harness.js";
 import type { Dict } from "./step-harness.js";
+import { trackTmpDir } from "./tmp-dirs.js";
 
 const { dbTest, freshDb } = usePostgres("serve-shutdown.test.ts");
 
 // `serve` keeps run clones and transcripts under FACTORY_DATA_DIR, which the config reads once, at import.
-vi.hoisted(() => {
+const dataDir = vi.hoisted(() => {
   const { mkdtempSync } = process.getBuiltinModule("node:fs");
   const { tmpdir } = process.getBuiltinModule("node:os");
   const { join } = process.getBuiltinModule("node:path");
-  process.env.FACTORY_DATA_DIR = mkdtempSync(join(tmpdir(), "factory-serve-data-"));
+  const dir = mkdtempSync(join(tmpdir(), "factory-serve-data-"));
+  process.env.FACTORY_DATA_DIR = dir;
+  return dir;
 });
+// Removed when this file ends (remove-tmp-dirs.ts).
+trackTmpDir(dataDir);
 
 const ISSUE = 7;
 /** The repository the engine fixture's definition names; the fixture is written as a factory of REPO. */

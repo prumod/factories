@@ -52,6 +52,7 @@ const server = (url: string, env: Record<string, string>) => ({
 export default defineConfig({
   testDir: "e2e",
   workers: WORKERS,
+  globalSetup: "./e2e/global-setup.ts",
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   reporter: "list",
