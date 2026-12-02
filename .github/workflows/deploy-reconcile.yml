@@ -1,0 +1,67 @@
+name: deploy-reconcile
+# Safety net for deploy.yml. deploy starts from a workflow_run event; GitHub sent none for one successful validate
+# run on main (b6fecf3, 2026-12-02), so main ran ahead of production until someone dispatched deploy by hand.
+# This workflow looks every 10 minutes. When the tip of main passed validate, no deploy is queued or running, no
+# deploy already failed for that commit, and the production checkout is on another commit, it dispatches deploy.
+# Running twice is safe: deploy shares the `deploy-factory` group and a second run of one commit changes nothing.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+# Dispatching deploy needs write access to Actions; reading its runs needs nothing more.
+permissions:
+  actions: write
+
+concurrency:
+  group: deploy-reconcile
+  cancel-in-progress: true
+
+jobs:
+  reconcile:
+    runs-on: [self-hosted, Linux, X64, factory-deploy]
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPOSITORY: ${{ github.repository }}
+      PRODUCTION_CHECKOUT: /home/tiago/Desktop/repos/factory
+      # A fresh validate success gets this long to start deploy by itself before we step in.
+      GRACE_SECONDS: 120
+    steps:
+      - name: Dispatch deploy when main is ahead of production
+        run: |
+          set -euo pipefail
+          tip="$(gh api "repos/$REPOSITORY/commits/main" --jq .sha)"
+          production="$(git -C "$PRODUCTION_CHECKOUT" rev-parse HEAD)"
+          echo "main=$tip production=$production"
+          if [ "$tip" = "$production" ]; then
+            echo "Production runs the tip of main."
+            exit 0
+          fi
+
+          validated_at="$(gh api "repos/$REPOSITORY/actions/workflows/validate.yml/runs?event=push&branch=main&head_sha=$tip&status=success" \
+            --jq '[.workflow_runs[].updated_at] | sort | last // empty')"
+          if [ -z "$validated_at" ]; then
+            echo "validate has not passed for $tip yet. Nothing to deploy."
+            exit 0
+          fi
+          age="$(( $(date +%s) - $(date -d "$validated_at" +%s) ))"
+          if [ "$age" -lt "$GRACE_SECONDS" ]; then
+            echo "validate passed ${age}s ago. Leaving deploy's own trigger time to start."
+            exit 0
+          fi
+
+          deploys="$(gh api "repos/$REPOSITORY/actions/workflows/deploy.yml/runs?per_page=30" --jq '.workflow_runs')"
+          active="$(jq '[.[] | select(.status != "completed")] | length' <<<"$deploys")"
+          if [ "$active" -gt 0 ]; then
+            echo "A deploy is queued or running ($active). Nothing to do."
+            exit 0
+          fi
+          failed="$(jq --arg sha "$tip" '[.[] | select(.head_sha == $sha and (.conclusion == "failure" or .conclusion == "timed_out"))] | length' <<<"$deploys")"
+          if [ "$failed" -gt 0 ]; then
+            echo "::warning::deploy already failed for $tip. Not retrying by itself; fix it, then dispatch deploy by hand."
+            exit 0
+          fi
+
+          echo "validate passed ${age}s ago, no deploy ran, production is behind. Dispatching deploy."
+          gh workflow run deploy.yml --repo "$REPOSITORY" --ref main
