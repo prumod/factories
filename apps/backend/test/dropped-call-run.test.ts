@@ -1,7 +1,7 @@
 /**
- * A run whose agent's call to the sandbox drops mid-run (an OpenSandbox server restart or a network blip), spec #282,
- * ticket #284. The factory's own parts are real: the engine, the step handlers, Postgres and a git remote on disk.
- * GitHub, OpenSandbox and Claude Code are fakes; the fake sandbox keeps the agent running after the call drops.
+ * A run whose calls to the sandbox fail while its agent works (an OpenSandbox server restart or a network blip), spec #282,
+ * ticket #284: the agent runs as a background command, and the step reads its status until it ends. The factory's own parts
+ * are real: the engine, the step handlers, Postgres and a git remote on disk. GitHub, OpenSandbox and Claude Code are fakes.
  * Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
  */
 import { describe, expect } from "vitest";
@@ -34,7 +34,7 @@ const TRIAGE = {
   route: "plan",
 };
 
-/** An engine over a real database whose triage agent exits with `exitCode` after its call dropped. */
+/** An engine over a real database whose triage agent exits with `exitCode`. */
 function drivenEngine(
   db: PgDb,
   exitCode: number,
@@ -84,11 +84,11 @@ async function cycle(eng: Engine<StepCtx>): Promise<void> {
   await Promise.all(eng.inflight);
 }
 
-describe("a call to the sandbox that drops mid-run", () => {
+describe("a run whose agent works while its calls to the sandbox fail", () => {
   dbTest("the step finishes as the same step and try, and the run moves on with no retry", async () => {
     const { db } = await freshDb();
     const { eng, sb, clock, ref } = drivenEngine(db, 0);
-    const turn = sb.dropNextCall();
+    const turn = sb.holdNextTurn();
     clock.onSleep = () => turn.finish();
 
     for (let tick = 0; tick < 3; tick++) await cycle(eng);
@@ -104,38 +104,33 @@ describe("a call to the sandbox that drops mid-run", () => {
     expect(clock.slept).toEqual([5000]);
   });
 
-  dbTest(
-    "a poll that waits out the step's time fails the step as a counted failure, and the sandbox goes",
-    async () => {
-      const { db } = await freshDb();
-      const { eng, sb, clock, ref } = drivenEngine(db, 0);
-      sb.dropNextCall(); // the agent never finishes
-      const limitS = load(ENGINE_DEF).timeoutS("triage");
-
-      // The first tick moves the run into triage; the second starts its step, which fails when its time is spent.
-      for (let tick = 0; tick < 2; tick++) await cycle(eng);
-
-      const run = (await db.runForIssue(ref))!;
-      const steps = (await db.stepsForRun(run.id)).filter((step) => step.state === "triage");
-      expect(steps.map((step) => `${step.id}:try ${step.try}:${step.status}`)).toEqual([
-        `${run.id}-s2-t1:try 1:failed`,
-      ]);
-      expect(steps[0]!.error).toBe("triage: timed out waiting for the agent after its call dropped");
-      expect(clock.slept.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThanOrEqual(limitS * 1000);
-      expect(sb.deleted).toHaveLength(1);
-    },
-  );
-
-  dbTest("a poll the server cannot take backs off, and the step finishes as the same try", async () => {
+  dbTest("a wait that reaches the step's time fails the step as a counted failure, and the sandbox goes", async () => {
     const { db } = await freshDb();
     const { eng, sb, clock, ref } = drivenEngine(db, 0);
-    const turn = sb.dropNextCall();
-    let unreachablePolls = 0;
-    sb.faultHooks.push(({ kind, command }) => {
-      if (kind === "endpoint" && command.startsWith("cat ") && ++unreachablePolls <= 3) return { unreachable: true };
+    sb.holdNextTurn(); // the agent never finishes
+    const limitS = load(ENGINE_DEF).timeoutS("triage");
+
+    // The first tick moves the run into triage; the second starts its step, which fails when its time is spent.
+    for (let tick = 0; tick < 2; tick++) await cycle(eng);
+
+    const run = (await db.runForIssue(ref))!;
+    const steps = (await db.stepsForRun(run.id)).filter((step) => step.state === "triage");
+    expect(steps.map((step) => `${step.id}:try ${step.try}:${step.status}`)).toEqual([`${run.id}-s2-t1:try 1:failed`]);
+    expect(steps[0]!.error).toBe("triage: timed out waiting for the agent");
+    expect(clock.slept.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThanOrEqual(limitS * 1000);
+    expect(sb.deleted).toHaveLength(1);
+  });
+
+  dbTest("a status read the server cannot take backs off, and the step finishes as the same try", async () => {
+    const { db } = await freshDb();
+    const { eng, sb, clock, ref } = drivenEngine(db, 0);
+    const turn = sb.holdNextTurn();
+    let unreachableReads = 0;
+    sb.faultHooks.push(({ kind }) => {
+      if (kind === "status" && ++unreachableReads <= 3) return { unreachable: true };
     });
     clock.onSleep = async () => {
-      if (unreachablePolls >= 3) await turn.finish();
+      if (unreachableReads >= 3) await turn.finish();
     };
 
     for (let tick = 0; tick < 3; tick++) await cycle(eng);
@@ -146,22 +141,22 @@ describe("a call to the sandbox that drops mid-run", () => {
       `${run.id}-s2-t1:try 1:succeeded`,
     ]);
     expect(sb.created).toHaveLength(1);
-    // One wait per unreachable poll, each longer than the one before it.
+    // One wait per unreachable read, each longer than the one before it.
     expect(clock.slept).toHaveLength(3);
     expect(clock.slept[1]!).toBeGreaterThan(clock.slept[0]!);
     expect(clock.slept[2]!).toBeGreaterThan(clock.slept[1]!);
   });
 
-  dbTest("a poll whose command the server answers 503 backs off, and the step finishes as the same try", async () => {
+  dbTest("a status read the server answers 503 backs off, and the step finishes as the same try", async () => {
     const { db } = await freshDb();
     const { eng, sb, clock, ref } = drivenEngine(db, 0);
-    const turn = sb.dropNextCall();
-    let unavailablePolls = 0;
-    sb.faultHooks.push(({ kind, command }) => {
-      if (kind === "command" && command.startsWith("cat ") && ++unavailablePolls <= 3) return { status: 503 };
+    const turn = sb.holdNextTurn();
+    let unavailableReads = 0;
+    sb.faultHooks.push(({ kind }) => {
+      if (kind === "status" && ++unavailableReads <= 3) return { status: 503 };
     });
     clock.onSleep = async () => {
-      if (unavailablePolls >= 3) await turn.finish();
+      if (unavailableReads >= 3) await turn.finish();
     };
 
     for (let tick = 0; tick < 3; tick++) await cycle(eng);
@@ -178,7 +173,7 @@ describe("a call to the sandbox that drops mid-run", () => {
   dbTest("a non-zero agent exit still fails the step, which the run retries as a counted failure", async () => {
     const { db } = await freshDb();
     const { eng, sb, clock, ref } = drivenEngine(db, 1);
-    const turn = sb.dropNextCall();
+    const turn = sb.holdNextTurn();
     clock.onSleep = () => turn.finish();
 
     for (let tick = 0; tick < 3; tick++) await cycle(eng);

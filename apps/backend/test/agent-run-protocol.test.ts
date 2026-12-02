@@ -1,66 +1,54 @@
 /**
- * The agent run protocol (spec #282, ticket #284): each agent turn leaves its outcome in the sandbox, so a call that
- * drops mid-run does not lose it. The world is step-harness.ts: the real step handlers, the fake OpenSandbox
- * (`LocalSandboxes`, which runs the turn's shell wrapper for real) and a fake Claude.
+ * The agent run protocol (spec #282): each agent turn runs as a background command, recorded on the step, and the
+ * Orchestrator waits for it by reading its status, so an OpenSandbox restart, a dropped call or an Orchestrator restart does
+ * not lose it. The world is step-harness.ts: the real step handlers, the fake OpenSandbox (`LocalSandboxes`, reached through
+ * the real client) and a fake Claude.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
+import type { AgentCommand } from "../src/db.js";
 import { AgentSandbox } from "../src/sandbox-runner.js";
 import { doTriage, execute } from "../src/steps.js";
-import { walkFiles, writeIn } from "./fakes.js";
+import type { ServerRequest } from "./fakes/local-sandboxes.js";
+import { writeIn } from "./fakes.js";
 import { stepFor, TRIAGE_OK, world } from "./step-harness.js";
 
-/** The files a sandbox holds under its turn folder, by extension. */
-function turnFiles(root: string, extension: "pid" | "exit"): Array<string> {
-  const folder = join(root, "workspace/.factory/turns");
-  return existsSync(folder) ? walkFiles(folder).filter((file) => file.endsWith(`.${extension}`)) : [];
-}
-
-describe("each agent turn leaves its outcome in the sandbox", () => {
-  test("a pid file exists while the agent runs, and the exit-code file written last holds the agent's exit code", async () => {
+describe("each agent turn is a background command recorded on the step", () => {
+  test("its entry is recorded before it starts and its id once known; its exit code comes from its status", async () => {
     const sandboxWorld = await world();
-    const whileRunning: { pids: number; exits: number; staleResult: boolean } = {
-      pids: -1,
-      exits: -1,
-      staleResult: true,
-    };
+    const step = stepFor(sandboxWorld);
+    const whileRunning: { commands: Array<AgentCommand>; staleResult: boolean } = { commands: [], staleResult: true };
     sandboxWorld.sb.agent = (call) => {
-      whileRunning.pids = turnFiles(call.root, "pid").length;
-      whileRunning.exits = turnFiles(call.root, "exit").length;
+      whileRunning.commands = structuredClone(sandboxWorld.mem.steps.get(step.id)!.agent_commands);
       whileRunning.staleResult = existsSync(join(call.root, "workspace/.factory/result.json"));
       return 3;
     };
-    // A result file from an earlier turn: the turn itself removes it, the Orchestrator does not.
+    // A result file from an earlier turn: the command itself removes it, the Orchestrator does not.
     sandboxWorld.sb.before.push((id, command) => {
       if (command.startsWith("unset ANTHROPIC_API_KEY;"))
         writeIn(sandboxWorld.sb.root(id), "workspace/.factory/result.json", JSON.stringify(TRIAGE_OK));
     });
 
-    const failure = await doTriage(sandboxWorld.ctx, sandboxWorld.run, stepFor(sandboxWorld)).catch(
-      (error: unknown) => error,
-    );
+    const failure = await doTriage(sandboxWorld.ctx, sandboxWorld.run, step).catch((error: unknown) => error);
 
-    const root = sandboxWorld.sb.roots.get("sb-1")!;
-    const exitFiles = turnFiles(root, "exit");
-    const pidFiles = turnFiles(root, "pid");
+    const started = sandboxWorld.sb.commands.find((call) => call.command.startsWith("unset ANTHROPIC_API_KEY;"))!;
     expect(String(failure)).toContain("triage: no result file (claude exit 3;");
-    expect(whileRunning).toEqual({ pids: 1, exits: 0, staleResult: false });
-    expect(exitFiles).toHaveLength(1);
-    expect(Number(readFileSync(exitFiles[0]!, "utf8"))).toBe(3);
-    expect(Number(readFileSync(pidFiles[0]!, "utf8"))).toBeGreaterThan(0);
+    expect(whileRunning).toEqual({ commands: [{ id: null, turn: 1, relaunch: 0 }], staleResult: false });
+    expect(sandboxWorld.mem.steps.get(step.id)!.agent_commands).toEqual([{ id: "cmd-1", turn: 1, relaunch: 0 }]);
+    expect(started.opts.cwd).toBe("/workspace/repo");
+    expect(started.command).toContain(" && exec claude -p ");
   });
 });
 
-describe("a turn whose setup fails", () => {
+describe("a turn whose command fails before Claude starts", () => {
   test("does not collect the result an earlier turn left: the step fails and the agent never runs", async () => {
     const sandboxWorld = await world();
     sandboxWorld.sb.before.push((id, command) => {
-      if (!command.startsWith("unset ANTHROPIC_API_KEY;")) return;
+      if (!command.startsWith("unset ANTHROPIC_API_KEY;")) return undefined;
       writeIn(sandboxWorld.sb.root(id), "workspace/.factory/result.json", JSON.stringify(TRIAGE_OK));
-      // The turn's folder cannot be created, so the turn's shell fails before it starts claude.
-      writeIn(sandboxWorld.sb.root(id), "workspace/.factory/turns", "not a folder");
+      return { exitCode: 1, stdout: "", stderr: "" };
     });
 
     const outcome = await doTriage(sandboxWorld.ctx, sandboxWorld.run, stepFor(sandboxWorld)).catch(
@@ -72,11 +60,10 @@ describe("a turn whose setup fails", () => {
   });
 });
 
-describe("a call that drops mid-run", () => {
-  test("waits for the agent: the step finishes with its result as the same step and try, with no failure", async () => {
+describe("a step waits for its agent by reading its status", () => {
+  test("the agent ends between two reads: the step finishes with its result as the same step and try", async () => {
     const sandboxWorld = await world();
-    const turn = sandboxWorld.sb.dropNextCall();
-    // The agent ends while the Orchestrator waits between two polls.
+    const turn = sandboxWorld.sb.holdNextTurn();
     sandboxWorld.clock.sleep = async (ms) => {
       sandboxWorld.clock.slept.push(ms);
       sandboxWorld.clock.t += ms;
@@ -90,15 +77,15 @@ describe("a call that drops mid-run", () => {
       [...sandboxWorld.mem.steps.values()].map((row) => ({ id: row.id, try: row.try, status: row.status })),
     ).toEqual([{ id: step.id, try: 1, status: "succeeded" }]);
     expect(sandboxWorld.mem.steps.get(step.id)!.outcome).toEqual(TRIAGE_OK);
-    expect(sandboxWorld.agentCalls).toHaveLength(1); // the agent was not launched again
+    expect(sandboxWorld.agentCalls).toHaveLength(1);
     expect(sandboxWorld.sb.created).toHaveLength(1);
     expect(sandboxWorld.clock.slept).toEqual([5000]);
   });
 
-  test("a non-zero agent exit after the drop fails the step as it does without a drop", async () => {
+  test("a non-zero exit code read from the status fails the step", async () => {
     const sandboxWorld = await world();
     sandboxWorld.sb.agent = () => 1;
-    const turn = sandboxWorld.sb.dropNextCall();
+    const turn = sandboxWorld.sb.holdNextTurn();
     sandboxWorld.clock.sleep = async (ms) => {
       sandboxWorld.clock.t += ms;
       await turn.finish();
@@ -111,9 +98,27 @@ describe("a call that drops mid-run", () => {
     expect(sandboxWorld.mem.steps.get(step.id)!.error).toContain("triage: no result file (claude exit 1;");
   });
 
-  test("polling stops when the step's time is spent, and the step fails", async () => {
+  test("an agent that dies in a step no Orchestrator restart re-attached fails the step: it is not relaunched", async () => {
     const sandboxWorld = await world();
-    sandboxWorld.sb.dropNextCall(); // the agent never finishes
+    const turn = sandboxWorld.sb.holdNextTurn();
+    sandboxWorld.clock.sleep = async (ms) => {
+      sandboxWorld.clock.t += ms;
+      await turn.die();
+    };
+    const step = stepFor(sandboxWorld);
+
+    await execute(sandboxWorld.ctx, step.id);
+
+    expect(sandboxWorld.mem.steps.get(step.id)).toMatchObject({
+      status: "failed",
+      error: "triage: the agent's turn ended without an exit code",
+    });
+    expect(sandboxWorld.sb.commands.filter((call) => call.command.includes(" -p --continue "))).toEqual([]);
+  });
+
+  test("reading stops when the step's time is spent, and the step fails", async () => {
+    const sandboxWorld = await world();
+    sandboxWorld.sb.holdNextTurn(); // the agent never finishes
     const step = stepFor(sandboxWorld);
     const limitS = sandboxWorld.ctx.cfg.timeoutS("triage");
 
@@ -122,25 +127,25 @@ describe("a call that drops mid-run", () => {
     const waitedS = sandboxWorld.clock.slept.reduce((sum, ms) => sum + ms, 0) / 1000;
     expect(sandboxWorld.mem.steps.get(step.id)).toMatchObject({
       status: "failed",
-      error: "triage: timed out waiting for the agent after its call dropped",
+      error: "triage: timed out waiting for the agent",
     });
     expect(waitedS).toBeGreaterThanOrEqual(limitS);
     expect(waitedS).toBeLessThan(limitS + 60);
     expect(sandboxWorld.sb.deleted).toEqual(["sb-1"]); // the sandbox goes with the failed step, and the agent with it
   });
 
-  test("a poll whose server is unreachable backs off instead of failing the step", async () => {
+  test("a status read the server cannot take backs off instead of failing the step", async () => {
     const sandboxWorld = await world();
-    const turn = sandboxWorld.sb.dropNextCall();
-    let unreachablePolls = 0;
-    // The fault hits the execd endpoint lookup of a poll, inside the real OpenSandbox.run, as an OpenSandbox server does while it restarts.
-    sandboxWorld.sb.faultHooks.push(({ kind, command }) => {
-      if (kind === "endpoint" && command.startsWith("cat ") && ++unreachablePolls <= 3) return { unreachable: true };
+    const turn = sandboxWorld.sb.holdNextTurn();
+    let unreachableReads = 0;
+    // An OpenSandbox server that restarts refuses the connection.
+    sandboxWorld.sb.faultHooks.push(({ kind }) => {
+      if (kind === "status" && ++unreachableReads <= 3) return { unreachable: true };
     });
     sandboxWorld.clock.sleep = async (ms) => {
       sandboxWorld.clock.slept.push(ms);
       sandboxWorld.clock.t += ms;
-      if (unreachablePolls >= 3) await turn.finish();
+      if (unreachableReads >= 3) await turn.finish();
     };
     const step = stepFor(sandboxWorld);
 
@@ -150,11 +155,15 @@ describe("a call that drops mid-run", () => {
     expect(sandboxWorld.clock.slept).toEqual([10_000, 20_000, 40_000]); // doubles after each transport error
   });
 
-  test("a poll that finds its sandbox gone (HTTP 404) stops polling at once and fails the step", async () => {
+  test("a status read that finds its sandbox gone (HTTP 404) stops at once and fails the step", async () => {
     const sandboxWorld = await world();
-    sandboxWorld.sb.dropNextCall(); // the agent never finishes
-    sandboxWorld.sb.faultHooks.push(({ kind, command }) => {
-      if (kind === "endpoint" && command.startsWith("cat ")) return { status: 404, body: "no sandbox" };
+    const turn = sandboxWorld.sb.holdNextTurn(); // the agent never finishes
+    let started = false;
+    void turn.started.then(() => {
+      started = true;
+    });
+    sandboxWorld.sb.faultHooks.push(({ kind }) => {
+      if (started && kind === "endpoint") return { status: 404, body: "no sandbox" };
     });
     const step = stepFor(sandboxWorld);
 
@@ -162,13 +171,16 @@ describe("a call that drops mid-run", () => {
 
     expect(sandboxWorld.mem.steps.get(step.id)).toMatchObject({ status: "failed" });
     expect(sandboxWorld.mem.steps.get(step.id)!.error).toContain("execd endpoint for sb-1: HTTP 404");
-    expect(sandboxWorld.clock.slept).toEqual([]); // no poll waited for the agent
+    expect(sandboxWorld.clock.slept).toEqual([]);
   });
 
-  test("a launch whose sandbox cannot be reached is not polled: the command was never sent", async () => {
+  test("a start whose sandbox cannot be reached is not waited for: the command was never sent", async () => {
     const sandboxWorld = await world();
-    sandboxWorld.sb.faultHooks.push(({ kind, command }) => {
-      if (kind === "endpoint" && command.startsWith("unset ANTHROPIC_API_KEY;")) return { unreachable: true };
+    const requests: Array<ServerRequest> = [];
+    sandboxWorld.sb.faultHooks.push((request) => {
+      requests.push(request);
+      if (request.kind === "endpoint" && request.command.startsWith("unset ANTHROPIC_API_KEY;"))
+        return { unreachable: true };
     });
     const step = stepFor(sandboxWorld);
 
@@ -177,34 +189,46 @@ describe("a call that drops mid-run", () => {
     expect(sandboxWorld.mem.steps.get(step.id)).toMatchObject({ status: "failed" });
     expect(sandboxWorld.mem.steps.get(step.id)!.error).toContain("unreachable");
     expect(sandboxWorld.clock.slept).toEqual([]);
-    expect(sandboxWorld.sb.commands.filter((call) => call.command.startsWith("cat "))).toEqual([]);
+    expect(requests.filter((request) => request.kind === "status")).toEqual([]);
     expect(sandboxWorld.agentCalls).toHaveLength(0);
   });
 
-  test("each poll asks for no more time than the step has left, and no sleep is negative", async () => {
+  test("a start whose call drops before the id fails the step, and its entry stays with no id", async () => {
     const sandboxWorld = await world();
-    sandboxWorld.sb.dropNextCall(); // the agent never finishes
-    const step = stepFor(sandboxWorld);
-    const limitS = sandboxWorld.ctx.cfg.timeoutS("triage");
-    const startMs = sandboxWorld.clock.t;
-    const polls: Array<{ leftS: number; timeoutS?: number; abortS?: number }> = [];
-    sandboxWorld.sb.before.push((_id, command) => {
-      if (!command.startsWith("cat ")) return;
-      const sent = sandboxWorld.sb.commands.at(-1)!.opts;
-      polls.push({
-        leftS: limitS - (sandboxWorld.clock.t - startMs) / 1000,
-        timeoutS: sent.timeoutS,
-        abortS: sent.abortS,
-      });
+    sandboxWorld.sb.holdNextTurn(); // the agent started; no one knows its id
+    sandboxWorld.sb.faultHooks.push(({ kind, command }) => {
+      if (kind === "command" && command.startsWith("unset ANTHROPIC_API_KEY;")) return { drop: true };
     });
+    const step = stepFor(sandboxWorld);
 
     await execute(sandboxWorld.ctx, step.id);
 
-    const overdrawn = polls.filter(
-      (poll) => (poll.timeoutS ?? Infinity) > poll.leftS || (poll.abortS ?? Infinity) > poll.leftS,
-    );
-    expect(polls.length).toBeGreaterThan(1);
-    expect(overdrawn).toEqual([]);
+    expect(sandboxWorld.mem.steps.get(step.id)).toMatchObject({
+      status: "failed",
+      error: "triage: the agent's start call dropped before its command id was known",
+      agent_commands: [{ id: null, turn: 1, relaunch: 0 }],
+    });
+    expect(sandboxWorld.sb.deleted).toEqual(["sb-1"]); // the sandbox goes, and the agent no one can read with it
+  });
+
+  test("each status read asks for no more time than the step has left, or the 10 s a last read gets; no sleep is negative", async () => {
+    const sandboxWorld = await world();
+    sandboxWorld.sb.holdNextTurn(); // the agent never finishes
+    const step = stepFor(sandboxWorld);
+    const limitS = sandboxWorld.ctx.cfg.timeoutS("triage");
+    const startMs = sandboxWorld.clock.t;
+    const reads: Array<{ leftS: number; abortS?: number }> = [];
+    const status = sandboxWorld.sb.commandStatus.bind(sandboxWorld.sb);
+    sandboxWorld.sb.commandStatus = (id, commandId, abortS) => {
+      reads.push({ leftS: limitS - (sandboxWorld.clock.t - startMs) / 1000, abortS });
+      return status(id, commandId, abortS);
+    };
+
+    await execute(sandboxWorld.ctx, step.id);
+
+    expect(reads.length).toBeGreaterThan(1);
+    expect(reads.filter((read) => (read.abortS ?? Infinity) > Math.max(read.leftS, 10))).toEqual([]);
+    expect(reads.at(-1)!.leftS).toBeLessThanOrEqual(0); // the spent time still allows one read
     expect(sandboxWorld.clock.slept.filter((ms) => ms < 0)).toEqual([]);
   });
 });
@@ -216,7 +240,7 @@ describe("a call that drops mid-run", () => {
 describe("a call made at any millisecond of the step's time", () => {
   const INTO_STEP_MS = 32_041;
 
-  test("a launch is sent, and its agent runs", async () => {
+  test("a start is sent, and its agent runs", async () => {
     const sandboxWorld = await world();
     const sb = await AgentSandbox.enter(sandboxWorld.ctx, sandboxWorld.run, stepFor(sandboxWorld));
     sandboxWorld.clock.t += INTO_STEP_MS;
@@ -225,14 +249,14 @@ describe("a call made at any millisecond of the step's time", () => {
 
     expect(outcome).toEqual({ kind: "result", result: TRIAGE_OK });
     expect(sandboxWorld.agentCalls).toHaveLength(1);
-    expect(sandboxWorld.clock.slept).toEqual([]); // nothing waited for an exit file
+    expect(sandboxWorld.clock.slept).toEqual([]); // the first read found the agent done
   });
 
-  test("a wait after a dropped call reads the agent's exit at its first poll after the agent ends", async () => {
+  test("a status read reads the agent's exit at its first read after the agent ends", async () => {
     const sandboxWorld = await world();
-    const turn = sandboxWorld.sb.dropNextCall();
+    const turn = sandboxWorld.sb.holdNextTurn();
     sandboxWorld.sb.before.push((_id, command) => {
-      // The launch is sent with the step's whole time; its polls come 32.041 s into the step.
+      // The start is sent with the step's whole time; its reads come 32.041 s into the step.
       if (command.startsWith("unset ANTHROPIC_API_KEY;")) sandboxWorld.clock.t += INTO_STEP_MS;
     });
     sandboxWorld.clock.sleep = async (ms) => {
@@ -245,12 +269,12 @@ describe("a call made at any millisecond of the step's time", () => {
     await execute(sandboxWorld.ctx, step.id);
 
     expect(sandboxWorld.mem.steps.get(step.id)).toMatchObject({ status: "succeeded", outcome: TRIAGE_OK });
-    expect(sandboxWorld.clock.slept).toEqual([5000]); // one poll before the agent ended, one after
+    expect(sandboxWorld.clock.slept).toEqual([5000]); // one read before the agent ended, one after
   });
 });
 
 describe("a sandbox an Orchestrator restart re-attached", () => {
-  test("its next turn after the collected one is new: a dropped call waits for that turn, not the earlier turn's exit code", async () => {
+  test("collects the step's latest command, and its next turn is a new command", async () => {
     const sandboxWorld = await world();
     const step = stepFor(sandboxWorld);
     // The Orchestrator that died ran one turn to its end in the sandbox.
@@ -262,17 +286,14 @@ describe("a sandbox an Orchestrator restart re-attached", () => {
       reattach: { sandbox: before.sid, restored: false },
     });
     const collected = await reattached.claude("triage the issue");
-    const turn = sandboxWorld.sb.dropNextCall();
-    sandboxWorld.clock.sleep = async (ms) => {
-      sandboxWorld.clock.slept.push(ms);
-      sandboxWorld.clock.t += ms;
-      await turn.finish();
-    };
     const next = await reattached.claude("go on", { round: 2 });
 
     expect(collected).toEqual({ kind: "result", result: TRIAGE_OK });
     expect(next).toEqual({ kind: "result", result: { ...TRIAGE_OK, summary: "second turn" } });
-    expect(sandboxWorld.agentCalls).toHaveLength(2); // the collected turn was not launched again
-    expect(sandboxWorld.clock.slept).toEqual([5000]); // it waited for the new turn's agent
+    expect(sandboxWorld.agentCalls).toHaveLength(2); // the collected turn was not started again
+    expect(sandboxWorld.mem.steps.get(step.id)!.agent_commands).toEqual([
+      { id: "cmd-1", turn: 1, relaunch: 0 },
+      { id: "cmd-2", turn: 2, relaunch: 0 },
+    ]);
   });
 });

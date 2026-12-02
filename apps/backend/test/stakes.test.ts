@@ -280,11 +280,11 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
     storeTest("a run that left GRADE while the grader worked stores no grade", async () => {
       const s = await criterion();
       s.w.results.grade = graderSays(good("docs"), good("no-any"));
-      const run = s.w.sb.run.bind(s.w.sb);
-      s.w.sb.run = async (id, command, opts) => {
+      const start = s.w.sb.startCommand.bind(s.w.sb);
+      s.w.sb.startCommand = async (id, command, opts) => {
         if (command.startsWith("unset ANTHROPIC_API_KEY;"))
           await s.w.ctx.db.transition("run-1", "ESCALATED", "timed out");
-        return run(id, command, opts);
+        return start(id, command, opts);
       };
       const out = await tryGrade(s);
       expect(out).toMatchObject({ status: "interrupted", graded: 0 });

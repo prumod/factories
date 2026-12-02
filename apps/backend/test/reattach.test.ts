@@ -74,7 +74,7 @@ describe("an Orchestrator restart while a step's agent works", () => {
       expect(steps.map((step) => `${step.try}:${step.status}`)).toEqual(["1:succeeded"]);
       expect((await second.db.getRun(run.id))!.state).toBe("plan");
       expect(triageAgentCalls(world)).toBe(1);
-      expect(world.clock.slept).toEqual([]); // nothing to wait for
+      expect(second.slept).toEqual([]); // nothing to wait for
     } finally {
       world.sb.cleanup();
     }
@@ -138,6 +138,46 @@ describe("an Orchestrator restart while a step's agent works", () => {
       world.sb.cleanup();
     }
   });
+
+  dbTest(
+    "an agent started with no id recorded is not re-attached: the sweep deletes its sandbox, and the step runs again uncounted",
+    async () => {
+      const world = outside();
+      try {
+        const { url } = await freshDb();
+        const first = orchestrator(url, world);
+        const turn = world.sb.holdNextTurn();
+        // The first Orchestrator records the start, the agent starts, and it dies before it records the agent's id.
+        const record = first.db.recordAgentCommands.bind(first.db);
+        first.db.recordAgentCommands = async (seen, commands) => {
+          if (commands.every((command) => command.id === null)) return record(seen, commands);
+          first.sandboxes.die();
+          return new Promise<boolean>(() => {});
+        };
+        await cycle(first.eng); // RECEIVED -> triage
+        first.eng.lastIntake = 0;
+        await first.eng.tick(); // the triage step starts its agent
+        await turn.started;
+        await first.sandboxes.died;
+        const run = (await first.db.runForIssue(world.ref))!;
+        const sandbox = (await first.db.getStep(`${run.id}-s2-t1`))!.sandbox_id!;
+
+        const second = orchestrator(url, world);
+        await second.eng.recover();
+        for (let tick = 0; tick < 2; tick++) await cycle(second.eng);
+
+        const steps = await triageSteps(second.db, run);
+        expect(steps.map((step) => `${step.try}:${step.status}:${step.error}`)).toEqual([
+          "1:interrupted:orchestrator restarted; its agent's command started with no id recorded",
+          "2:succeeded:null",
+        ]);
+        expect(world.sb.deleted).toContain(sandbox); // the sweep deleted it, and the agent no one could read with it
+        expect(triageAgentCalls(world)).toBe(1); // only the second try's agent did its work
+      } finally {
+        world.sb.cleanup();
+      }
+    },
+  );
 
   dbTest("the fourth re-attach of a step interrupts it instead, and it runs again uncounted", async () => {
     const world = outside();
@@ -257,14 +297,15 @@ describe("an Orchestrator restart while a step's agent works", () => {
       const { run } = await triageRunning(first, world); // the agent never finishes
       first.sandboxes.die();
       const limitS = world.config.timeoutS("triage");
-      await aged(first.db, run, limitS + 600, 1200); // 10 minutes past the timeout, after a 20-minute outage
+      await aged(first.db, run, limitS + 600, 1200);
+      world.clock.onSleep = async () => undefined; // each wait of the new Orchestrator goes by // 10 minutes past the timeout, after a 20-minute outage
 
       const second = orchestrator(url, world);
       await second.eng.recover();
       await Promise.all(second.eng.inflight);
 
       const step = (await second.db.getStep(`${run.id}-s2-t1`))!;
-      const waitedS = world.clock.slept.reduce((sum, ms) => sum + ms, 0) / 1000;
+      const waitedS = second.slept.reduce((sum, ms) => sum + ms, 0) / 1000;
       expect(step).toMatchObject({
         status: "failed",
         error: "triage: timed out waiting for the agent after an Orchestrator restart",
@@ -289,13 +330,14 @@ describe("an Orchestrator restart while a step's agent works", () => {
         first.sandboxes.die();
         const limitS = world.config.timeoutS("triage");
         await aged(first.db, run, limitS + 600.004, 1200);
+        world.clock.onSleep = async () => undefined; // each wait of the new Orchestrator goes by
 
         const second = orchestrator(url, world);
         await second.eng.recover();
         await Promise.all(second.eng.inflight);
 
         const step = (await second.db.getStep(`${run.id}-s2-t1`))!;
-        const waitedS = world.clock.slept.reduce((sum, ms) => sum + ms, 0) / 1000;
+        const waitedS = second.slept.reduce((sum, ms) => sum + ms, 0) / 1000;
         expect(step).toMatchObject({
           status: "failed",
           error: "triage: timed out waiting for the agent after an Orchestrator restart",
@@ -331,7 +373,7 @@ describe("an Orchestrator restart while a step's agent works", () => {
           status: "failed",
           error: "triage: timed out waiting for the agent after an Orchestrator restart",
         });
-        expect(world.clock.slept).toEqual([]);
+        expect(second.slept).toEqual([]);
         expect(escalated.state).toBe("ESCALATED");
       } finally {
         world.sb.cleanup();
@@ -498,7 +540,7 @@ describe("an Orchestrator restart while a step's agent works", () => {
         status: "failed",
         error: "triage: timed out waiting for the agent after an Orchestrator restart",
       });
-      expect(world.clock.slept).toEqual([]); // the step had no time left to wait
+      expect(second.slept).toEqual([]); // the step had no time left to wait
     } finally {
       world.sb.cleanup();
     }
@@ -595,7 +637,7 @@ describe("an Orchestrator restart while a step's agent works", () => {
 
         const step = (await second.db.getStep(`${run.id}-s2-t1`))!;
         expect(listings).toBe(1);
-        expect(world.clock.slept).toEqual([]);
+        expect(second.slept).toEqual([]);
         expect(step).toMatchObject({ status: "interrupted", error: "orchestrator restarted; re-attach is off" });
       } finally {
         world.sb.cleanup();
@@ -618,7 +660,7 @@ describe("an Orchestrator restart while a step's agent works", () => {
         await second.eng.recover();
 
         expect(listings).toBe(1);
-        expect(world.clock.slept).toEqual([]);
+        expect(second.slept).toEqual([]);
       } finally {
         world.sb.cleanup();
       }
@@ -644,7 +686,7 @@ describe("an Orchestrator restart while a step's agent works", () => {
         const steps = await triageSteps(second.db, run);
         expect(steps.map((step) => `${step.try}:${step.status}`)).toEqual(["1:succeeded"]);
         expect(triageAgentCalls(world)).toBe(1);
-        expect(world.clock.slept.length).toBeGreaterThan(0); // it backed off before it read again
+        expect(second.slept.length).toBeGreaterThan(0); // it backed off before it read again
       } finally {
         world.sb.cleanup();
       }
@@ -659,6 +701,7 @@ describe("an Orchestrator restart while a step's agent works", () => {
       const { run } = await triageRunning(first, world);
       first.sandboxes.die();
 
+      world.clock.onSleep = async () => undefined; // each wait of the new Orchestrator goes by
       const second = orchestrator(url, world);
       second.sandboxes.refuseNextRuns(Infinity, new SandboxUnreachableError("the sandbox server is down"));
       await second.eng.recover();
@@ -666,7 +709,7 @@ describe("an Orchestrator restart while a step's agent works", () => {
 
       const step = (await second.db.getStep(`${run.id}-s2-t1`))!;
       const limitS = world.config.timeoutS("triage");
-      const waitedS = world.clock.slept.reduce((sum, ms) => sum + ms, 0) / 1000;
+      const waitedS = second.slept.reduce((sum, ms) => sum + ms, 0) / 1000;
       expect(step).toMatchObject({
         status: "failed",
         error: "triage: timed out waiting for the agent after an Orchestrator restart",
