@@ -365,7 +365,6 @@ export class Seed {
     return this.db.codeHostConnections();
   }
 
-  /** The status of every step try, oldest first. */
   /** Whether a running step has recorded the id of every agent command it started: its Orchestrator then waits on the agent. */
   async agentRecorded(): Promise<boolean> {
     const rows = await this.db.q<{ agent_commands: Array<{ id: string | null }> }>(
@@ -376,6 +375,7 @@ export class Seed {
     );
   }
 
+  /** The status of every step try, oldest first. */
   async stepStatuses(): Promise<Array<string>> {
     return (await this.db.q<{ status: string }>("SELECT status FROM steps ORDER BY created_at, id")).map(
       (r) => r.status,

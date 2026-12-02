@@ -330,7 +330,7 @@ export async function triageRunning(
   await first.eng.tick(); // the triage step starts; its agent is held
   await turn.started;
   const run = (await first.db.runForIssue(world.ref))!;
-  await agentRecorded(first.db, run);
+  await awaitRecordedAgent(first.db, run);
   return { run, turn };
 }
 
@@ -338,7 +338,7 @@ export async function triageRunning(
  * Wait until the run's running step has recorded the id of its latest agent command: the Orchestrator then waits on the
  * agent. A test that kills the Orchestrator before that kills it in the window between the start and the id's record.
  */
-export async function agentRecorded(db: PgDb, run: Run): Promise<void> {
+export async function awaitRecordedAgent(db: PgDb, run: Run): Promise<void> {
   for (let attempt = 0; attempt < 500; attempt++) {
     const running = (await db.stepsForRun(run.id)).filter((step) => step.status === "running");
     if (running.some((step) => (step.agent_commands.at(-1)?.id ?? null) !== null && !hasPendingStart(step))) return;
@@ -372,7 +372,7 @@ export async function stateRunning(
     await Promise.race([Promise.all(first.eng.inflight), turn.started]);
   }
   const run = (await first.db.runForIssue(world.ref))!;
-  await agentRecorded(first.db, run);
+  await awaitRecordedAgent(first.db, run);
   return { run, turn };
 }
 

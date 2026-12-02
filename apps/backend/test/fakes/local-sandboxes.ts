@@ -109,19 +109,19 @@ function faultResponse(fault: ServerFault): Response {
 }
 
 /** A stream of execd events, one per line. */
-function events(list: Array<Record<string, unknown>>): Response {
+function buildEvents(list: Array<Record<string, unknown>>): Response {
   return new Response(list.map((event) => `${JSON.stringify(event)}\n`).join(""), {
     headers: { "Content-Type": "text/event-stream" },
   });
 }
 
 /** A command's result as the execd event stream: its output, then the completion event with the exit code. */
-function eventStream(result: CommandResult): Response {
+function buildEventStream(result: CommandResult): Response {
   const list: Array<Record<string, unknown>> = [];
   if (result.stdout) list.push({ type: "stdout", text: result.stdout });
   if (result.stderr) list.push({ type: "stderr", text: result.stderr });
   list.push({ type: "execution_complete", exit_code: result.exitCode });
-  return events(list);
+  return buildEvents(list);
 }
 
 /** A stream that resets before its first event. */
@@ -348,9 +348,9 @@ export class LocalSandboxes implements SandboxClient {
   }
 
   private serveCommand(sandbox: string, body: CommandBody): Response {
-    if (body.background) return events([{ type: "init", text: this.startBackground(sandbox, body) }]);
+    if (body.background) return buildEvents([{ type: "init", text: this.startBackground(sandbox, body) }]);
     try {
-      return eventStream(this.execute(sandbox, body.command, body.envs ?? {}));
+      return buildEventStream(this.execute(sandbox, body.command, body.envs ?? {}));
     } catch (error) {
       this.failures.set(sandbox, error);
       return new Response("the command raised an error", { status: 500 });

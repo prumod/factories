@@ -80,7 +80,7 @@ export function agentRunning(stateDir: string): boolean {
       return false;
     return readdirSync(commands)
       .filter((file) => file.endsWith(".pid"))
-      .some((file) => statusIn(commands, file.slice(0, -".pid".length))?.running === true);
+      .some((file) => readStatusIn(commands, file.slice(0, -".pid".length))?.running === true);
   });
 }
 
@@ -88,7 +88,7 @@ export function agentRunning(stateDir: string): boolean {
  * A background command's status from its files: running while its shell lives and has written no exit code. A code of 128
  * or more is a signal's, as execd reports it (-1); a shell that is gone with no code was killed.
  */
-function statusIn(commands: string, id: string): CommandStatus | null {
+function readStatusIn(commands: string, id: string): CommandStatus | null {
   const pidFile = join(commands, `${id}.pid`);
   if (!existsSync(pidFile)) return null;
   const exitFile = join(commands, `${id}.exit`);
@@ -99,11 +99,11 @@ function statusIn(commands: string, id: string): CommandStatus | null {
       ? { running: false, exitCode }
       : { running: false, exitCode, error: `exit status ${exitCode}` };
   }
-  if (alive(Number(readFileSync(pidFile, "utf8")))) return { running: true, exitCode: null };
+  if (isAlive(Number(readFileSync(pidFile, "utf8")))) return { running: true, exitCode: null };
   return { running: false, exitCode: -1, error: "signal: killed" };
 }
 
-function alive(pid: number): boolean {
+function isAlive(pid: number): boolean {
   try {
     // kill(0) would signal the caller's own process group: only a positive pid names a process of the sandbox.
     if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -279,7 +279,7 @@ export class DurableSandboxes implements SandboxClient {
 
   async commandStatus(id: string, commandId: string): Promise<CommandStatus | null> {
     this.root(id);
-    return statusIn(join(this.dir(id), COMMANDS_DIR), commandId);
+    return readStatusIn(join(this.dir(id), COMMANDS_DIR), commandId);
   }
 
   async interruptCommand(id: string, commandId: string): Promise<void> {

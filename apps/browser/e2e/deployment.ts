@@ -185,7 +185,7 @@ export class Deployment {
     return agentRunning(this.sandboxDir);
   }
 
-  /** Whether an agent runs and its step has recorded its command's id: the server then waits on it, and a restart re-attaches it. */
+  /** Whether an agent runs and its step has recorded its command's id: the server then waits on it, and an Orchestrator restart re-attaches it. */
   async agentWorking(): Promise<boolean> {
     return this.agentRunning() && (await this.seed.agentRecorded());
   }
