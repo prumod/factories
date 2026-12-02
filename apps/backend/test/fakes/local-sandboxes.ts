@@ -269,11 +269,11 @@ export class LocalSandboxes implements SandboxClient {
   /** A fresh sandbox, or, when `restoreFrom` names a snapshot, one with a copy of that snapshot's filesystem. */
   async create(opts: CreateSandbox): Promise<string> {
     this.created.push(opts);
-    return this.#boot(opts);
+    return this.boot(opts);
   }
 
   /** A new sandbox: a copy of the snapshot's filesystem when `restoreFrom` is set, else empty; either way its workspace and home exist. */
-  #boot(opts: RestoreSandbox): string {
+  private boot(opts: RestoreSandbox): string {
     const id = `sb-${++this.counter}`;
     const root = tmp("factory-sandbox-");
     if (opts.restoreFrom !== undefined) {

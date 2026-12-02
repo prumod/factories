@@ -643,8 +643,8 @@ test("a try that Orchestrator restarts re-attached lists each re-attach in its S
   page,
 }) => {
   const start = ago(1 * HOUR);
-  const firstRestart = after(start, 7 * MIN);
-  const secondRestart = after(start, 21 * MIN);
+  const firstReattach = after(start, 7 * MIN);
+  const secondReattach = after(start, 21 * MIN);
   const id = await seed.add({
     number: 206,
     title: "Deploy mid-flight",
@@ -654,24 +654,24 @@ test("a try that Orchestrator restarts re-attached lists each re-attach in its S
         state: "implement",
         at: after(start, 5 * MIN),
         attempt: 1,
-        tries: [{ status: "running", startedAt: after(start, 5 * MIN), reattaches: [firstRestart, secondRestart] }],
+        tries: [{ status: "running", startedAt: after(start, 5 * MIN), reattaches: [firstReattach, secondReattach] }],
       },
     ],
   });
   await openRun(page, id);
   await expand(page, "Implement").click();
   const lane = tries(workerLane(page, "Implement", "implementer"), "implementer");
+  await lane.nth(0).click();
+  const history = panel(page).getByRole("list", { name: "History" }).getByRole("listitem");
+
   await expect(lane).toHaveCount(1);
   // Still running, and its duration counts from the try's start, across the re-attaches.
   await expect(lane.nth(0)).toHaveAccessibleName(/^implementer try 1, 5\dm \d+s$/);
-
-  await lane.nth(0).click();
   await expect(panel(page)).toContainText("Running");
-  const history = panel(page).getByRole("list", { name: "History" }).getByRole("listitem");
   await expect(history).toHaveText([
     /^Orchestrator restart at .+; re-attached$/,
     /^Orchestrator restart at .+; re-attached$/,
   ]);
-  await expect(history.nth(0).locator("time")).toHaveAttribute("datetime", firstRestart.toISOString());
-  await expect(history.nth(1).locator("time")).toHaveAttribute("datetime", secondRestart.toISOString());
+  await expect(history.nth(0).locator("time")).toHaveAttribute("datetime", firstReattach.toISOString());
+  await expect(history.nth(1).locator("time")).toHaveAttribute("datetime", secondReattach.toISOString());
 });

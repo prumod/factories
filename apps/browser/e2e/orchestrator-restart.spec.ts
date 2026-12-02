@@ -41,7 +41,7 @@ async function stoppedMidStep(deployment: Deployment, signal: "SIGTERM" | "SIGKI
 }
 
 /** A new server on the same database and sandboxes, and the agent let go: the steps' statuses once none runs any more. */
-async function restartedAndFinished(deployment: Deployment): Promise<Array<string>> {
+async function finishedAcrossOrchestratorRestart(deployment: Deployment): Promise<Array<string>> {
   await deployment.start({ runsDriven: true });
   deployment.releaseAgents();
   await expect.poll(() => deployment.seed.stepStatuses(), { timeout: 60_000 }).not.toContain("running");
@@ -69,7 +69,7 @@ for (const { signal, ended } of STOPS) {
     const deployment = new Deployment();
     try {
       const first = await stoppedMidStep(deployment, signal);
-      const statuses = await restartedAndFinished(deployment);
+      const statuses = await finishedAcrossOrchestratorRestart(deployment);
       const history = await triageHistory(page, deployment, first.id);
 
       expect(first.ended).toEqual(ended);

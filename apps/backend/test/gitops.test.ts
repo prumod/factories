@@ -455,10 +455,13 @@ describe("the push broker at shutdown", () => {
       return result;
     });
     await pause(20);
-    expect(settled).toBe(false);
+    const settledWhileHeld = settled;
     push.finish();
     await push.done;
-    await expect(idle).resolves.toBe(true);
+    const idled = await idle;
+
+    expect(settledWhileHeld).toBe(false);
+    expect(idled).toBe(true);
   });
 
   test("idle waits for a push that queued behind the one in progress", async () => {
@@ -473,9 +476,12 @@ describe("the push broker at shutdown", () => {
     let settled = false;
     void idle.then(() => (settled = true));
     await pause(20);
-    expect(settled).toBe(false);
+    const settledWhileQueued = settled;
     second.finish();
-    await expect(idle).resolves.toBe(true);
+    const idled = await idle;
+
+    expect(settledWhileQueued).toBe(false);
+    expect(idled).toBe(true);
   });
 
   test("idle is false when a push still holds its lock after the time given", async () => {

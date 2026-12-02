@@ -30,7 +30,6 @@ import type { SandboxSpec, Worker } from "./config.js";
 import type {
   Clock,
   CommandResult,
-  Ctx,
   ProviderCredentials,
   RestoreSandbox,
   RunOptions,
@@ -76,9 +75,9 @@ const REAL_CLOCK: Clock = {
     }),
 };
 
-/** The step's clock: the context's, or real time. */
-export function clock(ctx: Pick<Ctx, "clock">): Clock {
-  return ctx.clock ?? REAL_CLOCK;
+/** The step's clock: the injected one, or real time. */
+export function clock(injected?: Clock): Clock {
+  return injected ?? REAL_CLOCK;
 }
 
 /** Python's s[:n] by code points. */
@@ -130,7 +129,7 @@ const DEAD_CONFIRM_MS = 6000;
 const MAX_RELAUNCHES = 2;
 /**
  * The shortest time the read that settles a completed relaunch may take, however little of the step's time is left: the turn
- * is done, and that read says how it ended. It may run this far past the step's time (the old read was cut to 1 s).
+ * is done, and that read says how it ended. It may run this far past the step's time.
  */
 const POST_RELAUNCH_GRACE_S = 10;
 
@@ -220,14 +219,14 @@ export interface SandboxEntryOptions {
 /** The latest agent turn of the step in its sandbox, as its files tell it: none yet, ended with its exit code, or with no exit code yet (its process alive or not). */
 type LatestTurn =
   | { kind: "none" }
-  | { kind: "exited"; turn: number; exitCode: number; restarts: number }
-  | { kind: "running"; turn: number; alive: boolean; restarts: number };
+  | { kind: "exited"; turn: number; exitCode: number; relaunches: number }
+  | { kind: "running"; turn: number; alive: boolean; relaunches: number };
 
 /** What a re-attached step finds when its turn is settled: nothing to wait for, an exit code, or an agent that died. */
 type SettledTurn =
   | { kind: "none" }
-  | { kind: "exited"; turn: number; exitCode: number; restarts: number }
-  | { kind: "dead"; turn: number; restarts: number };
+  | { kind: "exited"; turn: number; exitCode: number; relaunches: number }
+  | { kind: "dead"; turn: number; relaunches: number };
 
 /** The number of the turn a state describes; 0 when there is none. */
 function turnNumber(state: LatestTurn | SettledTurn): number {
@@ -420,8 +419,8 @@ export class AgentSandbox {
 
   /**
    * Whether the step loads its inputs into the sandbox: not when a snapshot put them there, nor when an earlier Orchestrator
-   * finished loading them (their done-marker is in the sandbox), nor when its agent already began (its turn files exist). A
-   * restart during setup leaves neither: they load again.
+   * finished loading them (their done-marker is in the sandbox), nor when its agent already began (its turn files exist).
+   * Setup that an Orchestrator restart interrupted leaves neither: they load again.
    */
   async needsInputs(): Promise<boolean> {
     if (this.restored) return false;
@@ -436,7 +435,7 @@ export class AgentSandbox {
   /**
    * Whether this re-attached step's agent already began a turn, which may still run: then the step's own commands that
    * come before the agent (a test command, a done check) are not run again, as they would race the agent and overwrite
-   * its evidence. False for a sandbox no restart re-attached, and for one whose agent has not begun.
+   * its evidence. False for a sandbox no Orchestrator restart re-attached, and for one whose agent has not begun.
    */
   async agentBegan(): Promise<boolean> {
     if (!this.attachPending || this.assignment.provider === "agy") return false;
@@ -452,7 +451,7 @@ export class AgentSandbox {
    * sandbox at once. Either way this throws Superseded.
    */
   static async enter(ctx: StepCtx, run: Run, step: Step, opts: SandboxEntryOptions = {}): Promise<AgentSandbox> {
-    const timer = clock(ctx);
+    const timer = clock(ctx.clock);
     let startedMs = timer.now();
     const assignment = assignmentFor(ctx.cfg, step.state);
     const worker = assignment.worker === null ? undefined : ctx.cfg.workers.get(assignment.worker);
@@ -471,7 +470,9 @@ export class AgentSandbox {
     const restored = reattach ? reattach.restored : opts.adopt !== undefined || opts.restoreFrom !== undefined;
     const live = new LiveSandbox(sid, ctx.sandboxes, restored);
     // A re-attached step's time runs from its state's entry, less the downtime, as the engine's step timeout counts it.
-    if (reattach) startedMs = timer.now() - (await runningSinceS(ctx.db, run.state_entered_at)) * 1000;
+    if (reattach)
+      startedMs =
+        timer.now() - (await runningSinceS((from, to) => ctx.db.downtimeS(from, to), run.state_entered_at)) * 1000;
     try {
       const updated = await ctx.db.updateStep(step.id, { sandbox_id: live.sid });
       await ensureCurrent(ctx, step);
@@ -630,13 +631,13 @@ export class AgentSandbox {
 
   /** Seconds left of the step's state timeout. */
   remainingS(): number {
-    return this.ctx.cfg.timeoutS(this.step.state) - (clock(this.ctx).now() - this.startedMs) / 1000;
+    return this.ctx.cfg.timeoutS(this.step.state) - (clock(this.ctx.clock).now() - this.startedMs) / 1000;
   }
 
   /**
    * Wait for a turn the Orchestrator lost contact with (`after`: how): read its exit-code file every 5 s, until it
    * appears or the step's time is spent.
-   * A poll the server cannot take (a restart, a dropped connection) backs off and polls again. Any other error, such as
+   * A poll the server cannot take (an OpenSandbox restart, a dropped connection) backs off and polls again. Any other error, such as
    * HTTP 404 for a sandbox that is gone, ends the wait at once. The result is the agent's own exit code.
    */
   private awaitExit(exitFile: string, kind: string, after: string): Promise<CommandResult> {
@@ -655,7 +656,7 @@ export class AgentSandbox {
 
   /**
    * Read the sandbox until `read` returns a value (null: not yet), every 5 s, within the step's remaining time. A read the
-   * server cannot take (a restart, a dropped connection) backs off and reads again. Any other error, such as HTTP 404 for a
+   * server cannot take (an OpenSandbox restart, a dropped connection) backs off and reads again. Any other error, such as HTTP 404 for a
    * sandbox that is gone, ends the wait at once. When the step's time is spent, the wait fails: `after` says how it began.
    * With a `graceS`, each read asks for at least `graceS` seconds, however little of the step's time is left, and the spent
    * time still allows one read: a turn that completed is not lost to the clock. Without it, a read never asks for more than
@@ -667,7 +668,7 @@ export class AgentSandbox {
     read: (budgetS: number) => Promise<Value | null>,
     graceS = 0,
   ): Promise<Value> {
-    const timer = clock(this.ctx);
+    const timer = clock(this.ctx.clock);
     let wait = EXIT_POLL_MS;
     let graced = false;
     for (;;) {
@@ -703,9 +704,9 @@ export class AgentSandbox {
     }
     if (state.turn === 0) return { kind: "none" };
     if (state.exit !== null) {
-      return { kind: "exited", turn: state.turn, exitCode: state.exit, restarts: state.restarts };
+      return { kind: "exited", turn: state.turn, exitCode: state.exit, relaunches: state.relaunches };
     }
-    return { kind: "running", turn: state.turn, alive: state.alive ?? false, restarts: state.restarts };
+    return { kind: "running", turn: state.turn, alive: state.alive ?? false, relaunches: state.relaunches };
   }
 
   /**
@@ -714,7 +715,7 @@ export class AgentSandbox {
    * code that appears between them is collected. Reads the server cannot take back off and go on (see `poll`).
    */
   private settle(kind: string): Promise<SettledTurn> {
-    const timer = clock(this.ctx);
+    const timer = clock(this.ctx.clock);
     return this.poll(kind, "after an Orchestrator restart", async (remainingS) => {
       let state = this.attachRead ?? (await this.latestTurn(kind, remainingS));
       this.attachRead = null;
@@ -726,7 +727,7 @@ export class AgentSandbox {
         state = await this.latestTurn(kind, left);
       }
       if (state.kind === "running")
-        return state.alive ? null : { kind: "dead", turn: state.turn, restarts: state.restarts };
+        return state.alive ? null : { kind: "dead", turn: state.turn, relaunches: state.relaunches };
       return state;
     });
   }
@@ -822,7 +823,7 @@ export class AgentSandbox {
     const role = RECORD_ROLE[kind];
     const round = opts.round ?? 1;
     const resume = opts.continueSession ?? (this.restored || round > 1);
-    // Claude's turn removes the previous result itself, after it writes its pid file; `agy` keeps today's behavior.
+    // Claude's turn removes the previous result itself, after it writes its pid file; `agy` removes it here first.
     if (resume && provider === "agy") await this.sh(`rm -f ${claude.RESULT_FILE}`);
     const timeout = Math.max(300, this.remainingS() - 120);
     const fullPrompt = claude.prompt(prompt, kind);
@@ -874,7 +875,7 @@ export class AgentSandbox {
       }
       // The relaunch that ran to completion: its result is the turn's outcome, as a launch's is.
       let relaunched: CommandResult | null = null;
-      // Relaunches this call started. The bound counts them as well as the restart files, so it holds even when a
+      // Relaunches this call started. The bound counts them as well as the relaunch files, so it holds even when a
       // relaunch's shell wrote no file; a dead turn's output is kept once, however many of its relaunches fail.
       let attempts = 0;
       let keptTurn = 0;
@@ -887,7 +888,7 @@ export class AgentSandbox {
           await this.keepOutput();
           keptTurn = dead.turn;
         }
-        if (Math.max(dead.restarts, attempts) >= MAX_RELAUNCHES) {
+        if (Math.max(dead.relaunches, attempts) >= MAX_RELAUNCHES) {
           throw new StepFailure(`${kind}: the agent died again after it was relaunched twice`);
         }
         if (opts.restartPrompt === undefined) throw new StepFailure(`${kind}: the agent died inside its sandbox`);
@@ -910,7 +911,7 @@ export class AgentSandbox {
               true,
               {
                 stepId: this.step.id,
-                number: dead.restarts + 1,
+                number: dead.relaunches + 1,
               },
             ),
             claude.env(token, gateway),
