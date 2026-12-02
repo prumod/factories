@@ -5,7 +5,17 @@
  * through the server proxy). Specs: OpenSandbox specs/sandbox-lifecycle.yml and
  * specs/execd-api.yaml, release-1.2.0.
  */
-import type { CommandResult, CreateSandbox, RestoreSandbox, RunOptions, SandboxClient, SandboxInfo } from "./ctx.js";
+import { z } from "zod";
+
+import type {
+  CommandResult,
+  CommandStatus,
+  CreateSandbox,
+  RestoreSandbox,
+  RunOptions,
+  SandboxClient,
+  SandboxInfo,
+} from "./ctx.js";
 import { getLogger } from "./log.js";
 
 const log = getLogger("factory.sandbox");
@@ -49,6 +59,13 @@ class SandboxStatusError extends SandboxError {
 }
 
 const UNREACHABLE_STATUSES = new Set([502, 503, 504]);
+
+/** GET /command/status/{id}: `exit_code` and `finished_at` once the command ended, `error` when it did not exit 0. */
+const commandStatusBody = z.object({
+  running: z.boolean(),
+  exit_code: z.number().int().nullish(),
+  error: z.string().nullish(),
+});
 
 function errorText(error: unknown): string {
   const cause = error instanceof Error && error.cause instanceof Error ? ` (${error.cause.message})` : "";
@@ -436,6 +453,121 @@ export class OpenSandbox implements SandboxClient {
     if (buf) onLine(buf);
     if (code === null) throw new SandboxTransportError("command stream ended without completion event");
     return { exitCode: Math.trunc(Number(code)), stdout: out.join(""), stderr: err.join("") };
+  }
+
+  /**
+   * Start a command in the background and return its id, the text of the stream's `init` event, as soon as the server sends
+   * it; the command goes on without the caller. Errors are classified as `run` classifies them. A call that drops before the
+   * id arrives throws SandboxTransportError: the command may be running, and its id is not known.
+   */
+  async startCommand(sid: string, command: string, opts: RunOptions): Promise<string> {
+    const ex = await this.commandEndpoint(sid);
+    try {
+      const r = await this.#fetch(ex.base + "/command", {
+        method: "POST",
+        headers: { ...ex.headers, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          command,
+          cwd: opts.cwd ?? "/workspace",
+          background: true,
+          timeout: Math.trunc((opts.timeoutS ?? 600) * 1000),
+          uid: opts.uid,
+          gid: opts.gid,
+          envs: opts.envs || {},
+        }),
+        signal: AbortSignal.timeout(this.#requestTimeoutMs),
+      });
+      await this.ensureAnswered(r, "start command");
+      const id = await this.initId(r);
+      if (id === null) throw new SandboxTransportError("command stream ended before the command's id");
+      return id;
+    } catch (error) {
+      if (error instanceof SandboxError) throw error;
+      throw new SandboxTransportError(`start command call dropped: ${errorText(error)}`);
+    }
+  }
+
+  /** The text of the stream's first `init` event; the rest of the stream is not read. Null when the stream ends without one. */
+  private async initId(r: Response): Promise<string | null> {
+    const reader = r.body?.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const chunk = await reader?.read();
+      if (chunk === undefined || chunk.done) return null;
+      buf += decoder.decode(chunk.value, { stream: true });
+      for (const line of buf.split(/\r\n|\r|\n/)) {
+        const ev = parseEvent(
+          line
+            .trim()
+            .replace(/^data:/, "")
+            .trim(),
+        );
+        if (ev?.type === "init" && typeof ev.text === "string" && ev.text !== "") {
+          await reader?.cancel();
+          return ev.text;
+        }
+      }
+    }
+  }
+
+  /**
+   * A background command's status; null when the server does not know the id (HTTP 404). `abortS` bounds the call (default:
+   * the request timeout). Errors are classified as `run` classifies them; a status read changes nothing in the sandbox.
+   */
+  async commandStatus(sid: string, id: string, abortS?: number): Promise<CommandStatus | null> {
+    const ex = await this.commandEndpoint(sid);
+    try {
+      const r = await this.#fetch(`${ex.base}/command/status/${encodeURIComponent(id)}`, {
+        headers: ex.headers,
+        signal: AbortSignal.timeout(abortS === undefined ? this.#requestTimeoutMs : Math.trunc(abortS * 1000)),
+      });
+      if (r.status === 404) {
+        await r.body?.cancel();
+        return null;
+      }
+      await this.ensureAnswered(r, `command status ${id}`);
+      const status = commandStatusBody.parse(await r.json());
+      return {
+        running: status.running,
+        exitCode: status.exit_code ?? null,
+        ...(status.error ? { error: status.error } : {}),
+      };
+    } catch (error) {
+      if (error instanceof SandboxError) throw error;
+      throw new SandboxTransportError(`command status call dropped: ${errorText(error)}`);
+    }
+  }
+
+  /**
+   * Interrupt a background command and the processes it started. A command that already ended, or one the server does not
+   * know, is fine: execd refuses to interrupt it (HTTP 500), and its status says it is not running.
+   */
+  async interruptCommand(sid: string, id: string): Promise<void> {
+    const ex = await this.commandEndpoint(sid);
+    let answer: string;
+    try {
+      const r = await this.#fetch(`${ex.base}/command?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers: ex.headers,
+        signal: AbortSignal.timeout(this.#requestTimeoutMs),
+      });
+      answer = `HTTP ${r.status}: ${head(await r.text(), 300)}`;
+      if (UNREACHABLE_STATUSES.has(r.status)) throw new SandboxUnreachableError(`interrupt command ${id}: ${answer}`);
+    } catch (error) {
+      if (error instanceof SandboxError) throw error;
+      throw new SandboxTransportError(`interrupt command call dropped: ${errorText(error)}`);
+    }
+    if ((await this.commandStatus(sid, id))?.running)
+      throw new SandboxError(`command ${id} still runs after its interrupt (${answer})`);
+  }
+
+  /** Throws for an answer that is not 200: 502, 503 and 504 as SandboxUnreachableError, others as SandboxError. */
+  private async ensureAnswered(r: Response, what: string): Promise<void> {
+    if (r.status === 200) return;
+    const detail = `${what}: HTTP ${r.status}: ${head(await r.text().catch(() => ""), 300)}`;
+    if (UNREACHABLE_STATUSES.has(r.status)) throw new SandboxUnreachableError(detail);
+    throw new SandboxError(detail);
   }
 
   async upload(sid: string, path: string, data: Uint8Array, mode = 644): Promise<void> {
