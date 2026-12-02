@@ -1,4 +1,7 @@
 name: deploy
+# The run name carries the commit it deploys: a workflow_run run records the tip of main as its head_sha, which can
+# be a later commit than the validated one. deploy-reconcile reads this name.
+run-name: deploy ${{ github.event.workflow_run.head_sha || github.sha }}
 on:
   # Runs after validate on main. Both jobs also require that the validated run came from this repository and
   # succeeded, so a fork's code never reaches the host. zizmor flags every workflow_run trigger; this is that guarded use.
