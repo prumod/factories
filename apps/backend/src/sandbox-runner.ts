@@ -725,7 +725,8 @@ export class AgentSandbox {
         gid: this.gid,
         envs,
         cwd: "/workspace/repo",
-        timeoutS: Math.max(300, this.remainingS() - 120),
+        // A backstop for a leaked process: `poll` bounds the wait by the step's time, so execd must not end the agent before.
+        timeoutS: Math.max(this.remainingS(), 0) + FINAL_READ_GRACE_S,
       });
     } catch (error) {
       if (!(error instanceof SandboxTransportError)) throw error;
@@ -752,7 +753,8 @@ export class AgentSandbox {
 
   /**
    * Wait for an agent command to end: read its status every 5 s within the step's time (see `poll`). A status with an exit
-   * code of 0 or more is how the agent ended; a signal's -1, or a command the sandbox's server does not know, is a dead agent.
+   * code of 0 or more is how the agent ended; a signal's -1 is a dead agent. A command the sandbox's server does not know
+   * (HTTP 404) fails the step: an execd that forgot it may leave its process running, so the sandbox is deleted, not reused.
    */
   private async awaitAgent(command: AgentCommand, after: string): Promise<AgentEnd> {
     const { kind } = this.assignment;
@@ -760,8 +762,10 @@ export class AgentSandbox {
     if (id === null) throw new StepFailure(`${kind}: the agent's command started with no id recorded`);
     const read = async (budgetS: number): Promise<AgentEnd | null> => {
       const status = await this.live.commandStatus(id, Math.min(POLL_READ_TIMEOUT_S, budgetS));
-      if (status?.running) return null;
-      const exitCode = status?.exitCode ?? -1;
+      if (status === null)
+        throw new StepFailure(`${kind}: the sandbox's server does not know the agent's command ${id}`);
+      if (status.running) return null;
+      const exitCode = status.exitCode ?? -1;
       return exitCode >= 0 ? { kind: "exited", exitCode } : { kind: "dead" };
     };
     return this.poll(kind, after, read, FINAL_READ_GRACE_S);

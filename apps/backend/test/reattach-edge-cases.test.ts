@@ -13,7 +13,7 @@ import type { Run, Step } from "../src/db.js";
 import { SandboxTransportError } from "../src/opensandbox.js";
 import { remoteSha, sh, writeIn } from "./fakes.js";
 import {
-  agentRecorded,
+  awaitRecordedAgent,
   cycle,
   dbTest,
   freshDb,
@@ -62,8 +62,8 @@ async function aged(db: PgDb, run: Run, ageS: number, downS: number): Promise<vo
 
 const summary = (steps: Array<Step>) => steps.map((step) => `${step.try}:${step.status}:${step.error}`);
 
-/** Each status read the server gets: the command it reads, and how long the client waits for it. */
-function statusReads(world: Outside): Array<{ command: string; abortS?: number }> {
+/** Each status read the server gets, as it is made: the command it reads, and how long the client waits for it. */
+function recordStatusReads(world: Outside): Array<{ command: string; abortS?: number }> {
   const reads: Array<{ command: string; abortS?: number }> = [];
   const status = world.sb.commandStatus.bind(world.sb);
   world.sb.commandStatus = (id, commandId, abortS) => {
@@ -118,28 +118,35 @@ describe("a dead agent", () => {
     },
   );
 
-  dbTest("whose command the sandbox's server no longer knows (an execd restart) is relaunched", async () => {
-    const world = outside();
-    try {
-      const { url } = await freshDb();
-      const first = orchestrator(url, world);
-      const { run, turn } = await triageRunning(first, world);
-      first.sandboxes.die();
-      startSession(world, await sandboxOf(first.db, firstStepOf(run)));
-      await turn.lose(); // its status reads as unknown (HTTP 404), in a sandbox that is still there
+  dbTest(
+    "whose command the sandbox's server no longer knows (an execd restart) is not relaunched: the sandbox goes, and the step is tried again in a clean one",
+    async () => {
+      const world = outside();
+      try {
+        const { url } = await freshDb();
+        const first = orchestrator(url, world);
+        const { run, turn } = await triageRunning(first, world);
+        first.sandboxes.die();
+        const sandbox = await sandboxOf(first.db, firstStepOf(run));
+        startSession(world, sandbox);
+        await turn.lose(); // its status reads as unknown (HTTP 404), in a sandbox that is still there
 
-      const second = orchestrator(url, world);
-      await second.eng.recover();
-      await Promise.all(second.eng.inflight);
+        const second = orchestrator(url, world);
+        await second.eng.recover();
+        await Promise.all(second.eng.inflight);
 
-      const steps = await triageSteps(second.db, run);
-      expect(summary(steps)).toEqual(["1:succeeded:null"]);
-      expect(relaunchCommands(world)).toHaveLength(1);
-      expect(triageAgentCalls(world)).toBe(1);
-    } finally {
-      world.sb.cleanup();
-    }
-  });
+        const [lost] = await triageSteps(second.db, run);
+        expect(lost).toMatchObject({
+          status: "failed",
+          error: expect.stringContaining("does not know the agent's command"),
+        });
+        expect(relaunchCommands(world)).toHaveLength(0);
+        expect(world.sb.deleted).toContain(sandbox);
+      } finally {
+        world.sb.cleanup();
+      }
+    },
+  );
 
   dbTest("that dies again after each relaunch fails the step on its third death", async () => {
     const world = outside();
@@ -185,7 +192,7 @@ describe("a dead agent", () => {
       const second = orchestrator(url, world);
       await second.eng.recover(); // relaunch 1
       await firstRelaunch.started;
-      await agentRecorded(second.db, run);
+      await awaitRecordedAgent(second.db, run);
       second.sandboxes.die(); // the second Orchestrator dies; the relaunched agent goes on
       await firstRelaunch.die(); // death 2
 
@@ -696,10 +703,10 @@ describe("a re-attach within the step's time", () => {
       const first = orchestrator(url, world);
       const { run, turn } = await triageRunning(first, world);
       first.sandboxes.die();
-      await aged(first.db, run, world.config.timeoutS("triage") - 200, 0); // 200 s of the step's time are left
+      await aged(first.db, run, world.config.timeoutS("triage") - 15, 0); // 15 s of the step's time are left: under a read's cap of 30 s
       world.clock.onSleep = () => turn.finish();
 
-      const reads = statusReads(world);
+      const reads = recordStatusReads(world);
 
       const second = orchestrator(url, world);
       await second.eng.recover();
@@ -709,12 +716,37 @@ describe("a re-attach within the step's time", () => {
       for (const read of reads) {
         // A read the server stalls on cannot outlast the step: its client gives up when the step's time is spent.
         expect(read.abortS).toBeGreaterThan(0);
-        expect(read.abortS).toBeLessThanOrEqual(30);
+        expect(read.abortS).toBeLessThanOrEqual(15);
       }
     } finally {
       world.sb.cleanup();
     }
   });
+
+  dbTest(
+    "gives the relaunched agent's command at least the step's remaining time, so execd does not end it before the step is due",
+    async () => {
+      const world = outside();
+      try {
+        const { url } = await freshDb();
+        const first = orchestrator(url, world);
+        const { run, turn } = await triageRunning(first, world);
+        first.sandboxes.die();
+        startSession(world, await sandboxOf(first.db, firstStepOf(run)));
+        await turn.die();
+        await aged(first.db, run, world.config.timeoutS("triage") - 600, 0); // 600 s of the step's time are left
+
+        const second = orchestrator(url, world);
+        await second.eng.recover();
+        await Promise.all(second.eng.inflight);
+
+        const [relaunch] = relaunchCommands(world);
+        expect(relaunch!.opts.timeoutS).toBeGreaterThanOrEqual(590);
+      } finally {
+        world.sb.cleanup();
+      }
+    },
+  );
 
   dbTest("does not relaunch a dead agent once the step's time is spent during the read", async () => {
     const world = outside();
@@ -789,10 +821,10 @@ describe("a re-attach within the step's time", () => {
         await turn.die(); // death 1
         await aged(first.db, run, world.config.timeoutS("triage") - 36, 0); // 36 s of the step's time are left
         world.sb.before.push((_id, command) => {
-          // The relaunch starts with half a second of the step's time left: the read of its status after it has little time.
+          // The relaunch starts with 6.5 s of the step's time left, under the final read's grace of 10 s.
           if (command.includes(" -p --continue ")) world.clock.millis += 29_500;
         });
-        const reads = statusReads(world);
+        const reads = recordStatusReads(world);
 
         const second = orchestrator(url, world);
         await second.eng.recover();
@@ -802,7 +834,8 @@ describe("a re-attach within the step's time", () => {
         const afterRelaunch = reads.filter((read) => read.command.includes(" -p --continue "));
         expect(summary(steps)).toEqual(["1:succeeded:null"]);
         expect(afterRelaunch.length).toBeGreaterThan(0);
-        for (const read of afterRelaunch) expect(read.abortS).toBeGreaterThanOrEqual(5); // not 0.5 s
+        // The grace, not the 6.5 s left (and not the cap of 30 s, which the step's remaining time would otherwise give).
+        expect(afterRelaunch.map((read) => read.abortS)).toEqual(afterRelaunch.map(() => 10));
       } finally {
         world.sb.cleanup();
       }
@@ -912,7 +945,7 @@ describe("goal rounds after a re-attach", () => {
         const round2 = world.sb.holdNextTurn("implement");
         await turn.finish(); // round 1 ends; its check fails, so round 2 starts and is held
         await round2.started;
-        await agentRecorded(first.db, run);
+        await awaitRecordedAgent(first.db, run);
         first.sandboxes.die(); // the first Orchestrator dies mid-round-2
         await round2.finish(); // round 2's session ends during the outage
 
