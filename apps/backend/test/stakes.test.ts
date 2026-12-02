@@ -280,6 +280,7 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
     storeTest("a run that left GRADE while the grader worked stores no grade", async () => {
       const s = await criterion();
       s.w.results.grade = graderSays(good("docs"), good("no-any"));
+      const turn = s.w.sb.holdNextTurn(); // the grader's command is still running when the step finds the run gone
       const start = s.w.sb.startCommand.bind(s.w.sb);
       s.w.sb.startCommand = async (id, command, opts) => {
         if (command.startsWith("unset ANTHROPIC_API_KEY;"))
@@ -288,6 +289,8 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
       };
       const out = await tryGrade(s);
       expect(out).toMatchObject({ status: "interrupted", graded: 0 });
+      expect(s.w.sb.interrupted).toHaveLength(1); // the step interrupted the grader's command it had just started
+      await turn.finish();
     });
   });
 });
