@@ -27,6 +27,32 @@ import {
   triageSteps,
 } from "./reattach-harness.js";
 
+/**
+ * Hold the first record of an agent command on `db` until `release()`: an Orchestrator that read its step before another
+ * re-attached it, and that records its command only after that. `arrived` resolves when the record is held.
+ */
+function holdFirstAgentRecord(db: PgDb): { arrived: Promise<void>; release: () => void } {
+  const record = db.recordAgentCommands.bind(db);
+  let release = () => {};
+  let arrive = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const arrived = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  let held = false;
+  db.recordAgentCommands = async (...args: Parameters<PgDb["recordAgentCommands"]>) => {
+    if (!held) {
+      held = true;
+      arrive();
+      await gate;
+    }
+    return record(...args);
+  };
+  return { arrived, release };
+}
+
 describe("an Orchestrator restart while a step's agent works", () => {
   dbTest(
     "the new Orchestrator re-attaches: the step finishes as the same step and try, with one re-attach recorded",
@@ -298,7 +324,8 @@ describe("an Orchestrator restart while a step's agent works", () => {
       first.sandboxes.die();
       const limitS = world.config.timeoutS("triage");
       await aged(first.db, run, limitS + 600, 1200);
-      world.clock.onSleep = async () => undefined; // each wait of the new Orchestrator goes by // 10 minutes past the timeout, after a 20-minute outage
+      // 10 minutes past the timeout, after a 20-minute outage
+      world.clock.onSleep = async () => undefined; // each wait of the new Orchestrator goes by
 
       const second = orchestrator(url, world);
       await second.eng.recover();
@@ -466,6 +493,42 @@ describe("an Orchestrator restart while a step's agent works", () => {
       world.sb.cleanup();
     }
   });
+
+  dbTest(
+    "an Orchestrator that read the step before a re-attach cannot record its agent command or start a second agent",
+    async () => {
+      const world = outside();
+      try {
+        const { url } = await freshDb();
+        const first = orchestrator(url, world);
+        const staleRecord = holdFirstAgentRecord(first.db);
+        const turn = world.sb.holdNextTurn();
+        first.eng.lastIntake = 0;
+        await first.eng.tick(); // RECEIVED -> triage
+        await Promise.all(first.eng.inflight);
+        first.eng.lastIntake = 0;
+        await first.eng.tick(); // the triage step starts, and waits to record its agent command
+        await staleRecord.arrived;
+        const run = (await first.db.runForIssue(world.ref))!;
+
+        const second = orchestrator(url, world);
+        await second.eng.recover(); // the second Orchestrator re-attaches the step and starts the agent
+        await turn.started;
+        staleRecord.release();
+        await Promise.all(first.eng.inflight);
+        await turn.finish();
+        await Promise.all(second.eng.inflight);
+
+        const [step] = await triageSteps(second.db, run);
+        const started = world.sb.commands.filter((call) => call.command.includes("exec claude"));
+        expect(step!.reattaches).toHaveLength(1);
+        expect(step!.agent_commands).toEqual([{ id: "cmd-1", turn: 1, relaunch: 0 }]);
+        expect(started).toHaveLength(1);
+      } finally {
+        world.sb.cleanup();
+      }
+    },
+  );
 
   dbTest("a Revert pending when the Orchestrator restarts: the step is interrupted, as the run moved on", async () => {
     const world = outside();

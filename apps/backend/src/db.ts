@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS steps (
   evidence JSONB NOT NULL DEFAULT '[]',
   provider TEXT NOT NULL DEFAULT 'claude',
   reattaches TIMESTAMPTZ[] NOT NULL DEFAULT '{}',
-  agent_commands JSONB NOT NULL DEFAULT '[]',
+  agent_commands JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(agent_commands) = 'array'),
   UNIQUE (run_id, state_seq, try)
 );
 CREATE TABLE IF NOT EXISTS effects (
@@ -112,7 +112,7 @@ ALTER TABLE steps ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'claud
 -- When each Orchestrator restart re-attached the step to its sandbox, oldest first.
 ALTER TABLE steps ADD COLUMN IF NOT EXISTS reattaches TIMESTAMPTZ[] NOT NULL DEFAULT '{}';
 -- The agent commands the step started in its sandbox, oldest first: an Orchestrator restart reads their status from these.
-ALTER TABLE steps ADD COLUMN IF NOT EXISTS agent_commands JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE steps ADD COLUMN IF NOT EXISTS agent_commands JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(agent_commands) = 'array');
 -- The factory (definition name) a run belongs to: one process runs every definition's engine.
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS factory TEXT;
 CREATE INDEX IF NOT EXISTS runs_factory ON runs (factory, arrival_at);
@@ -346,7 +346,7 @@ export interface Step {
 /**
  * One agent command a step started in its sandbox (a background command, sandbox-runner.ts). It is recorded with no id
  * before the command starts, and its id is set once the server returns it: an entry with no id is a start whose outcome is
- * unknown. `turn` counts the agent calls of the step from 1; `relaunch` is 0 for a turn's launch and n for its nth relaunch.
+ * unknown. `turn` counts the agent calls of the step from 1; `relaunch` is 0 for a turn's launch and n for the step's nth relaunch of a dead agent.
  */
 export interface AgentCommand {
   id: string | null;
@@ -1249,9 +1249,9 @@ export class PgDb implements Db {
       const rows = await this.exec(
         c,
         `UPDATE steps SET agent_commands = $2
-           WHERE id = $1 AND status = 'running' AND state = $3 AND state_seq = $4
+           WHERE id = $1 AND status = 'running' AND state = $3 AND state_seq = $4 AND cardinality(reattaches) = $5
          RETURNING id`,
-        [seen.id, j(commands), seen.state, seen.state_seq],
+        [seen.id, j(commands), seen.state, seen.state_seq, seen.reattaches.length],
       );
       return rows.length > 0;
     });
