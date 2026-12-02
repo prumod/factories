@@ -6,7 +6,10 @@ name: deploy-reconcile
 #   - no deploy run is queued or running;
 #   - no deploy run has finished for that commit since validate passed, whatever its conclusion: a failed deploy is not
 #     retried, and a deployed commit that someone rolled back is not deployed again;
-#   - the production checkout is on another commit.
+#   - the running production container is not built from that commit. It says so in its image label
+#     org.opencontainers.image.revision (set by deploy.yml). The git checkout on the host cannot say: a `git pull`
+#     there moved it to main twice without a deploy (b6fecf3 at 17:01Z, 3bfb3b0 at 20:11Z). A container without the
+#     label is treated as not built from the tip.
 # Running twice is safe: deploy shares the `deploy-factory` group and a second run of one commit changes nothing.
 on:
   schedule:
@@ -29,15 +32,16 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REPOSITORY: ${{ github.repository }}
-      PRODUCTION_CHECKOUT: /home/tiago/Desktop/repos/factory
+      PRODUCTION_CONTAINER: factory-factory-1
       GRACE_SECONDS: 120
     steps:
       - name: Dispatch deploy when main is ahead of production
         run: |
           set -euo pipefail
           tip="$(gh api "repos/$REPOSITORY/commits/main" --jq .sha)"
-          production="$(git -C "$PRODUCTION_CHECKOUT" rev-parse HEAD)"
-          echo "main=$tip production=$production"
+          # A container that is missing fails the step: do not guess what runs.
+          production="$(docker inspect "$PRODUCTION_CONTAINER" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+          echo "main=$tip production=${production:-unknown (no revision label)}"
           if [ "$tip" = "$production" ]; then
             echo "Production runs the tip of main."
             exit 0
