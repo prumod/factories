@@ -152,6 +152,29 @@ describe("a call to the sandbox that drops mid-run", () => {
     expect(clock.slept[2]!).toBeGreaterThan(clock.slept[1]!);
   });
 
+  dbTest("a poll whose command the server answers 503 backs off, and the step finishes as the same try", async () => {
+    const { db } = await freshDb();
+    const { eng, sb, clock, ref } = drivenEngine(db, 0);
+    const turn = sb.dropNextCall();
+    let unavailablePolls = 0;
+    sb.faultHooks.push(({ kind, command }) => {
+      if (kind === "command" && command.startsWith("cat ") && ++unavailablePolls <= 3) return { status: 503 };
+    });
+    clock.onSleep = async () => {
+      if (unavailablePolls >= 3) await turn.finish();
+    };
+
+    for (let tick = 0; tick < 3; tick++) await cycle(eng);
+
+    const run = (await db.runForIssue(ref))!;
+    const triageSteps = (await db.stepsForRun(run.id)).filter((step) => step.state === "triage");
+    expect(triageSteps.map((step) => `${step.id}:try ${step.try}:${step.status}`)).toEqual([
+      `${run.id}-s2-t1:try 1:succeeded`,
+    ]);
+    expect(sb.created).toHaveLength(1);
+    expect(clock.slept).toHaveLength(3);
+  });
+
   dbTest("a non-zero agent exit still fails the step, which the run retries as a counted failure", async () => {
     const { db } = await freshDb();
     const { eng, sb, clock, ref } = drivenEngine(db, 1);

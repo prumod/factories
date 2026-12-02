@@ -36,15 +36,15 @@ export function turnFiles(stepId: string, turn: number): TurnFiles {
 }
 
 /** The file that records the `number`-th relaunch of the step's agent: a relaunch is counted from the files, so any Orchestrator sees it. */
-export function restartFile(stepId: string, number: number): string {
-  return `${TURNS_DIR}/${stepId}/restart-${number}`;
+export function relaunchFile(stepId: string, number: number): string {
+  return `${TURNS_DIR}/${stepId}/relaunch-${number}`;
 }
 
 /**
  * A command that prints, one `name=value` per line, what the step's turn files say: `turn` (the number of the latest turn,
  * 0 when there is none; the number comes from the files, so a turn launched after it never reuses an earlier turn's files),
  * `exit` (that turn's exit code, once its exit-code file exists), `alive` (1 or 0: whether the turn's pid is a live process,
- * for a turn with a pid file and no exit-code file) and `restarts` (how many times the agent was relaunched).
+ * for a turn with a pid file and no exit-code file) and `relaunches` (how many times the agent was relaunched).
  */
 export function turnStateCommand(stepId: string): string {
   const dir = shellQuote(`${TURNS_DIR}/${stepId}`);
@@ -54,7 +54,7 @@ export function turnStateCommand(stepId: string): string {
     `echo "turn=$n"; ` +
     `if [ -f ${dir}/"$n".exit ]; then echo "exit=$(cat ${dir}/"$n".exit)"; ` +
     `elif [ -f ${dir}/"$n".pid ]; then if kill -0 "$(cat ${dir}/"$n".pid)" 2>/dev/null; then echo alive=1; else echo alive=0; fi; fi; ` +
-    `set -- ${dir}/restart-*; if [ -e "$1" ]; then echo "restarts=$#"; else echo restarts=0; fi`
+    `set -- ${dir}/relaunch-*; if [ -e "$1" ]; then echo "relaunches=$#"; else echo relaunches=0; fi`
   );
 }
 
@@ -65,7 +65,7 @@ export interface TurnState {
   exit: number | null;
   /** Whether the turn's pid is alive; null when the turn has an exit code or no pid file. */
   alive: boolean | null;
-  restarts: number;
+  relaunches: number;
 }
 
 /** Parse the output of turnStateCommand; null when it is not that output. */
@@ -80,10 +80,10 @@ export function parseTurnState(stdout: string): TurnState | null {
     return value !== undefined && /^\d+$/.test(value) ? Number(value) : null;
   };
   const turn = whole("turn");
-  const restarts = whole("restarts");
-  if (turn === null || restarts === null) return null;
+  const relaunches = whole("relaunches");
+  if (turn === null || relaunches === null) return null;
   const alive = whole("alive");
-  return { turn, exit: whole("exit"), alive: alive === null ? null : alive === 1, restarts };
+  return { turn, exit: whole("exit"), alive: alive === null ? null : alive === 1, relaunches };
 }
 
 /** A file that appears whole or not at all: write it under a temporary name, then rename it. */
@@ -97,7 +97,7 @@ function writeWhole(text: string, file: string): string {
  * too: a dead wrapper's agent can be stopped by its group (`stopTurnCommand`). Where `setsid -w` cannot run (busybox's, or
  * none), the session runs in a plain shell: the pid file then leads no group, and the stop kills the pid alone. The wrapper
  * writes the pid file first, removes the previous result file, runs Claude and writes the exit code last (`turn` names both
- * files). `restart` is the number of this relaunch of a dead agent: the command records it before the turn starts.
+ * files). `relaunch` names this relaunch of a dead agent: the command records its file before the turn starts.
  */
 export function command(
   prompt: string,
@@ -106,7 +106,7 @@ export function command(
   maxTurns = 80,
   effort?: string,
   resume = false,
-  restart?: { stepId: string; number: number },
+  relaunch?: { stepId: string; number: number },
 ): string {
   const args = [
     "claude",
@@ -131,7 +131,7 @@ export function command(
     `code=$?; ${writeWhole("$code", turn.exit)}; exit $code`;
   const prepare = [
     `mkdir -p ${shellQuote(turn.pid.slice(0, turn.pid.lastIndexOf("/")))}`,
-    ...(restart ? [`: > ${shellQuote(restartFile(restart.stepId, restart.number))}`] : []),
+    ...(relaunch ? [`: > ${shellQuote(relaunchFile(relaunch.stepId, relaunch.number))}`] : []),
   ];
   const quoted = shellQuote(session);
   return (

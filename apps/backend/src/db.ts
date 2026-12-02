@@ -732,9 +732,13 @@ export function now(): Date {
   return new Date();
 }
 
-/** Seconds the factory was running from `from` to `at`: wall time minus the stored downtime (heartbeat gaps). */
-export async function runningSinceS(db: Pick<Db, "downtimeS">, from: Date, at: Date = now()): Promise<number> {
-  return (at.getTime() - from.getTime()) / 1000 - (await db.downtimeS(from, at));
+/** Seconds the factory was running from `from` to `at`: wall time minus the stored downtime (heartbeat gaps) between them. */
+export async function runningSinceS(
+  downtimeS: (from: Date, to: Date) => Promise<number>,
+  from: Date,
+  at: Date = now(),
+): Promise<number> {
+  return (at.getTime() - from.getTime()) / 1000 - (await downtimeS(from, at));
 }
 
 /** A JSONB parameter (psycopg's Jsonb). Always JSON text, so null is the JSON value null and arrays stay JSON arrays. */

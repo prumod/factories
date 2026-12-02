@@ -79,10 +79,10 @@ describe("command", () => {
   test("a relaunch records its number first, before the pid file", () => {
     const cmd = claude.command("hi", "m", TURN, 5, undefined, true, { stepId: "step-1", number: 2 });
     expect(cmd).toContain(
-      "mkdir -p /workspace/.factory/turns/step-1 && : > /workspace/.factory/turns/step-1/restart-2 && " +
+      "mkdir -p /workspace/.factory/turns/step-1 && : > /workspace/.factory/turns/step-1/relaunch-2 && " +
         "if setsid -w true 2>/dev/null; then setsid -w sh -c 'echo $$ > ",
     );
-    expect(claude.command("hi", "m", TURN, 5)).not.toContain("restart-");
+    expect(claude.command("hi", "m", TURN, 5)).not.toContain("relaunch-");
   });
 
   test("shell quoting matches shlex.quote and survives the shell", () => {
@@ -187,25 +187,25 @@ describe("what a step's turn files say", () => {
   }
 
   test("no files: turn 0", () => {
-    expect(stateOf({})).toEqual({ turn: 0, exit: null, alive: null, restarts: 0 });
+    expect(stateOf({})).toEqual({ turn: 0, exit: null, alive: null, relaunches: 0 });
   });
 
   test("a pid file with no exit code: the turn runs while its process is alive", () => {
-    expect(stateOf({ "1.pid": `${process.pid}\n` })).toEqual({ turn: 1, exit: null, alive: true, restarts: 0 });
+    expect(stateOf({ "1.pid": `${process.pid}\n` })).toEqual({ turn: 1, exit: null, alive: true, relaunches: 0 });
   });
 
   test("a pid file with no exit code and a process that is gone: not alive", async () => {
-    expect(stateOf({ "1.pid": `${await deadPid()}\n` })).toEqual({ turn: 1, exit: null, alive: false, restarts: 0 });
+    expect(stateOf({ "1.pid": `${await deadPid()}\n` })).toEqual({ turn: 1, exit: null, alive: false, relaunches: 0 });
   });
 
   test("an exit code wins over the pid, and the latest turn is the highest number", async () => {
     const files = { "1.pid": "1\n", "1.exit": "0\n", "2.pid": `${await deadPid()}\n`, "2.exit": "3\n" };
-    expect(stateOf(files)).toEqual({ turn: 2, exit: 3, alive: null, restarts: 0 });
+    expect(stateOf(files)).toEqual({ turn: 2, exit: 3, alive: null, relaunches: 0 });
   });
 
   test("a file still being written (.tmp) is not a turn, and relaunches are counted", async () => {
-    const files = { "1.pid": `${process.pid}\n`, "2.pid.tmp": "99\n", "restart-1": "", "restart-2": "" };
-    expect(stateOf(files)).toEqual({ turn: 1, exit: null, alive: true, restarts: 2 });
+    const files = { "1.pid": `${process.pid}\n`, "2.pid.tmp": "99\n", "relaunch-1": "", "relaunch-2": "" };
+    expect(stateOf(files)).toEqual({ turn: 1, exit: null, alive: true, relaunches: 2 });
   });
 
   test("output that is not a turn state is not parsed", () => {

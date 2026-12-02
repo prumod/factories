@@ -30,6 +30,20 @@ describe("OPEN_PR", () => {
     return w;
   }
 
+  test("a shutdown is not held by CI: the push hold ends once the PR is recorded, while the checks are still pending", async () => {
+    const w = await verified();
+    // doImplement runs without execute(), which records a step's end: release the implement step's hold here.
+    for (const step of w.mem.steps.values()) w.ctx.pushBroker.endRecorded(step.id);
+    const run = structuredClone(w.mem.runs.get("run-1")!);
+    let idleWhileChecksPend: boolean | null = null;
+    w.gh.workflowRuns = async () => {
+      idleWhileChecksPend ??= await w.ctx.pushBroker.idle(1000);
+      return [{ name: "ci", status: "in_progress" }];
+    };
+    await doOpenPr(w.ctx, run, stepFor(w, { id: "run-1-s4-t2", try: 2 }));
+    expect(idleWhileChecksPend).toBe(true);
+  });
+
   test("the factory never merges: no request to GitHub merges the PR, whatever the run did", async () => {
     const w = await verified();
     const run = structuredClone(w.mem.runs.get("run-1")!);
