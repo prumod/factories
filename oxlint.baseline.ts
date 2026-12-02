@@ -2,13 +2,22 @@
  * Files that break a ratcheted rule today, by rule (see oxlint.config.ts). A new file is never listed, so it must pass the rule.
  * Fix a file, then delete its entry. Do not add one.
  */
-export const legacyFiles: Record<string, Array<string>> = {
+export const baselineFiles: Record<string, Array<string>> = {
   "factory/mysterious-name": [
     "apps/backend/src/config.ts",
     "apps/backend/src/cron.ts",
     "apps/backend/src/setup.ts",
     "apps/backend/src/steps.ts",
     "packages/api/chat.js",
+  ],
+  "factory/no-private-fields": [
+    "apps/backend/src/adapters/board.ts",
+    "apps/backend/src/adapters/github.ts",
+    "apps/backend/src/adapters/intake.ts",
+    "apps/backend/src/adapters/schedule.ts",
+    "apps/backend/src/api.ts",
+    "apps/backend/src/opensandbox.ts",
+    "apps/backend/test/fakes.ts",
   ],
   "factory/require-safety-comment-for-type-assertion": [
     "apps/backend/src/api.ts",
