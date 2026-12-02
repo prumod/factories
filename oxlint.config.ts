@@ -1,7 +1,7 @@
 import cloudflare from "@cloudflare/oxlint-config";
 import { defineConfig } from "oxlint";
 
-import { legacyFiles } from "./oxlint.legacy.ts";
+import { baselineFiles } from "./oxlint.baseline.ts";
 
 export default defineConfig({
   extends: [cloudflare],
@@ -17,7 +17,7 @@ export default defineConfig({
     "apps/browser/src/routeTree.gen.ts",
   ],
   overrides: [
-    ...Object.entries(legacyFiles).map(([rule, files]) => ({ files, rules: { [rule]: "off" as const } })),
+    ...Object.entries(baselineFiles).map(([rule, files]) => ({ files, rules: { [rule]: "off" as const } })),
     {
       files: ["apps/backend/test/**"],
       rules: {
@@ -36,9 +36,10 @@ export default defineConfig({
     // Active custom guardrails (zero existing violations on main)
     "factory/no-disabled-type-assertion-rules": "error",
 
-    // Ratcheted: each rule below is on for every file except those listed for it in oxlint.legacy.ts, which break it today.
+    // Ratcheted: each rule below is on for every file except those listed for it in oxlint.baseline.ts, which break it today.
     // A new file is never listed, so it must pass. Fix a listed file, then delete its entry; do not add one.
     "factory/mysterious-name": "error",
+    "factory/no-private-fields": "error",
     "factory/require-safety-comment-for-type-assertion": "error",
     "typescript/no-unsafe-type-assertion": "error",
     "id-length": ["error", { min: 2, properties: "never", exceptions: ["i", "j", "k", "e", "_", "$"] }],
@@ -52,7 +53,6 @@ export default defineConfig({
     "factory/no-module-mocking": "off", // 1 existing hit
     "factory/long-function": "off", // 22 existing hits
     "factory/long-parameter-list": "off", // 23 existing hits
-    "factory/no-private-fields": "off", // 118 existing hits
 
     // Kept off: the autofix wraps single-line ifs as `{stmt;}` on one line, and the codebase uses bare single-line ifs.
     curly: "off",

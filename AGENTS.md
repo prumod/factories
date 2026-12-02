@@ -1,14 +1,15 @@
 # AGENTS.md
 
-- Work items: https://github.com/prumod/factory/issues (see `docs/agents/issue-tracker.md`).
+- Work items: https://github.com/prumod/factories/issues (see `docs/agents/issue-tracker.md`).
 - Read the root `GLOSSARY.md` and relevant ADRs in `docs/adr/` first (`docs/agents/domain.md`).
 - Docs: run/setup `docs/running.md`, code rules `CODING_STANDARDS.md`, tests `docs/testing.md`, repo map `docs/layout.md` (read it before changing definition files, the template event system or the core).
 
 ## Landmines
 
 - `apps/backend` is a generic core: it must hold nothing specific to one organization (`scripts/check-core.sh` fails CI). Organization values go in a definition: a repository's `.prumod-factory/` folder.
+- A merge to `main` deploys production (`.github/workflows/deploy.yml`): ship new behavior behind a flag that is off in production until its staging acceptance passes.
 - Packages are deep modules: read `packages/README.md` before adding or importing one (`bun run lint:boundaries` enforces boundaries).
-- Bun runs scripts and installs; Node 22 runs the core, `tsc` and vitest.
+- Bun runs scripts and installs; Node 22 (`.nvmrc`; CI and the image use it) runs the core, `tsc` and vitest.
 - ui-sdk: before using it, follow the ui-sdk skill if installed and read `node_modules/@ui-sdk/react/docs/llms.txt`. For a new component, also search `core.md` in that folder by heading and read `rendering.md`.
 
 ## Commands
