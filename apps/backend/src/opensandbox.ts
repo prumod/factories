@@ -361,7 +361,7 @@ export class OpenSandbox implements SandboxClient {
   async run(sid: string, command: string, opts: RunOptions): Promise<CommandResult> {
     const ex = await this.commandEndpoint(sid);
     try {
-      return await this.#runCommand(ex, command, opts);
+      return await this.runCommand(ex, command, opts);
     } catch (error) {
       // An HTTP error or a non-zero exit is the server's own answer; anything else is a call that dropped.
       if (error instanceof SandboxError) throw error;
@@ -369,7 +369,7 @@ export class OpenSandbox implements SandboxClient {
     }
   }
 
-  async #runCommand(ex: Execd, command: string, opts: RunOptions): Promise<CommandResult> {
+  private async runCommand(ex: Execd, command: string, opts: RunOptions): Promise<CommandResult> {
     const timeoutS = opts.timeoutS ?? 600;
     const body = {
       command,
@@ -388,8 +388,12 @@ export class OpenSandbox implements SandboxClient {
       // time left (867.959 s) is seldom whole once multiplied in floating point.
       signal: AbortSignal.timeout(Math.trunc((opts.abortS ?? timeoutS + 120) * 1000)),
     });
-    if (r.status !== 200)
-      throw new SandboxError(`run command: HTTP ${r.status}: ${head(await r.text().catch(() => ""), 300)}`);
+    if (r.status !== 200) {
+      const detail = `run command: HTTP ${r.status}: ${head(await r.text().catch(() => ""), 300)}`;
+      // The server could not take the command (restarting, or a proxy that is down): it was not sent, as a failed lookup says.
+      if (UNREACHABLE_STATUSES.has(r.status)) throw new SandboxUnreachableError(detail);
+      throw new SandboxError(detail);
+    }
     const out: Array<string> = [];
     const err: Array<string> = [];
     let code: number | null = null;

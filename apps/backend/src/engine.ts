@@ -201,7 +201,7 @@ export class Engine<C extends Ctx = Ctx> {
   lastIntake = 0;
   /**
    * When the last orphaned-sandbox sweep ran, in seconds (see SANDBOX_SWEEP_INTERVAL_S). Starts at construction: recover()
-   * has just reaped what a restart left, so the first periodic sweep waits one interval.
+   * has just reaped what an Orchestrator restart left, so the first periodic sweep waits one interval.
    */
   lastSandboxSweep = Date.now() / 1000;
   readonly validateTicket: ValidateFunction;
@@ -307,7 +307,7 @@ export class Engine<C extends Ctx = Ctx> {
    * again, waiting longer each time, until the budget is spent. Null when it never answered; recovery then re-attaches nothing.
    */
   private async listForRecovery(budgetS: number): Promise<Array<SandboxInfo> | null> {
-    const timer = clock(this.ctx);
+    const timer = clock(this.ctx.clock);
     const startMs = timer.now();
     for (let waitMs = 1000; ; waitMs = Math.min(waitMs * 2, 15_000)) {
       try {
@@ -897,7 +897,7 @@ export class Engine<C extends Ctx = Ctx> {
     const at = now();
     const wallS = (at.getTime() - run.state_entered_at.getTime()) / 1000;
     if (wallS <= limitS) return wallS; // within the limit either way: skip the query
-    return runningSinceS(this.db, run.state_entered_at, at);
+    return runningSinceS((from, to) => this.db.downtimeS(from, to), run.state_entered_at, at);
   }
 
   async activeRuns(): Promise<number> {

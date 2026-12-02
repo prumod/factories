@@ -1,5 +1,5 @@
 /**
- * The edge cases of a re-attach (spec #282, ticket #286): a dead agent, a push already done, a restart during setup, a
+ * The edge cases of a re-attach (spec #282, ticket #286): a dead agent, a push already done, an Orchestrator restart during setup, a
  * step resumed from a wait, goal rounds, and the Verify step's own checks. The world is reattach-harness.ts: two or more
  * engines on one real Postgres, sharing one fake OpenSandbox server whose agent outlives the Orchestrator that called it.
  * Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
@@ -281,7 +281,7 @@ describe("a dead agent", () => {
   });
 
   dbTest(
-    "whose shell fails before it records its restart is not repeated: the step fails once, its output kept once",
+    "whose shell fails before it records its relaunch is not repeated: the step fails once, its output kept once",
     async () => {
       const world = outside();
       try {
@@ -294,9 +294,9 @@ describe("a dead agent", () => {
         startSession(world, sandbox);
         writeIn(world.sb.root(sandbox), "workspace/.factory/transcript.jsonl", '{"turn":1}\n');
         await turn.die(); // death 1
-        // The relaunch's shell fails before it writes the restart file: nothing starts, and the dead turn stays dead.
+        // The relaunch's shell fails before it writes the relaunch file: nothing starts, and the dead turn stays dead.
         world.sb.before.push((_id, command) =>
-          command.includes(" -p --continue ") && command.includes("restart-1")
+          command.includes(" -p --continue ") && command.includes("relaunch-1")
             ? { exitCode: 1, stdout: "", stderr: "disk full" }
             : undefined,
         );
@@ -319,7 +319,7 @@ describe("a dead agent", () => {
   );
 
   dbTest(
-    "whose call drops before it records its restart is not repeated: the step fails, the agent does not run",
+    "whose call drops before it records its relaunch is not repeated: the step fails, the agent does not run",
     async () => {
       const world = outside();
       try {
@@ -330,10 +330,10 @@ describe("a dead agent", () => {
         first.sandboxes.die();
         startSession(world, await sandboxOf(first.db, stepId));
         await turn.die(); // death 1
-        // The call of the relaunch drops before the server gets it, so the restart file is never written.
+        // The call of the relaunch drops before the server gets it, so the relaunch file is never written.
         const second = orchestrator(url, world);
         second.sandboxes.refuseNextMatching(
-          (command) => command.includes(" -p --continue ") && command.includes("restart-1"),
+          (command) => command.includes(" -p --continue ") && command.includes("relaunch-1"),
           new SandboxTransportError("connection reset"),
         );
         await second.eng.recover();
@@ -732,7 +732,7 @@ describe("a push already done", () => {
   );
 });
 
-describe("a restart during setup", () => {
+describe("an Orchestrator restart during setup", () => {
   /** The first Orchestrator takes the issue to its triage step, whose agent never launches because the Orchestrator dies first. */
   async function dyingAt(first: Orchestrator, world: Outside, command: (command: string) => boolean) {
     first.sandboxes.dieBeforeCommand = command;

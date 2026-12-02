@@ -233,7 +233,7 @@ async function runAttachments(ctx: StepCtx, run: Run, step: Step): Promise<Array
           },
         ],
   );
-  return ctx.db.attachStakes(run, stakes, ctx.cfg.scheduler, new Date(clock(ctx).now()));
+  return ctx.db.attachStakes(run, stakes, ctx.cfg.scheduler, new Date(clock(ctx.clock).now()));
 }
 
 export interface DoneCheckRound {
@@ -285,7 +285,7 @@ export type ImplementOutcome =
 type SandboxImplementResult =
   | { kind: "wait"; wait: WaitRequest; snapshotId: string }
   | { kind: "no_changes"; implement: Dict; doneCheck: DoneCheckSummary | null }
-  /** The Orchestrator that ran the step before a restart already pushed this sandbox's commit as the run's head. */
+  /** The Orchestrator that ran the step before an Orchestrator restart already pushed this sandbox's commit as the run's head. */
   | { kind: "pushed"; implement: Dict; doneCheck: DoneCheckSummary | null; head: string }
   | { kind: "bundled"; implement: Dict; bundle: Buffer; doneCheck: DoneCheckSummary | null };
 
@@ -300,7 +300,7 @@ function doneCheckField(doneCheck: DoneCheckSummary | null): Dict {
   };
 }
 
-/** The verification command of a goal-rounds step whose push happened before a restart: it runs once, at the pushed head. */
+/** The verification command of a goal-rounds step whose push happened before an Orchestrator restart: it runs once, at the pushed head. */
 async function pushedDoneCheck(sb: AgentSandbox, command: string): Promise<DoneCheckSummary> {
   const checkResult = await sb.doneCheck(command);
   return {
@@ -400,7 +400,7 @@ export async function runImplement(
           `step ${step.id}: its commit ${pushedHead} was pushed before the Orchestrator restart; recorded as bundled`,
         );
         // A goal-rounds step's verification command still runs once at the pushed head, with no agent turn: a failing check
-        // fails the step as it does when no restart happened.
+        // fails the step as it does when no Orchestrator restart happened.
         const pushedCheck = check === null ? null : await pushedDoneCheck(sb, check);
         return { kind: "pushed", implement, doneCheck: pushedCheck, head: pushedHead };
       }
@@ -876,7 +876,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   if (!existing) {
     // GitHub timestamps have one-second resolution; post the link comment in a later second
     // than the PR so the issue's history orders them correctly.
-    await clock(ctx).sleep(1500);
+    await clock(ctx.clock).sleep(1500);
   }
   const info = {
     url: pr.html_url,
@@ -888,6 +888,8 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     done: false,
   };
   await ctx.db.updateRun(run.id, { pr: info }, [pullRequestOpenedEvent(pr.number, pr.html_url)]);
+  // The push and the PR are recorded: shutdown stops waiting for this step now, not after the checks, which can take minutes.
+  ctx.pushBroker.endRecorded(step.id);
   await ctx.intake.comment(
     run.issue_ref,
     `${run.id}:pr`,
@@ -906,7 +908,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
  */
 async function scheduleStakes(ctx: StepCtx, run: Run, step: Step): Promise<void> {
   const settings = ctx.cfg.scheduler;
-  const at = new Date(clock(ctx).now());
+  const at = new Date(clock(ctx.clock).now());
   const moved = await ctx.db.scheduleStakes({ id: run.id, state_seq: step.state_seq }, at, (s, a) => {
     const grade = a.kind === "enforced" ? "good" : a.grade;
     return grade === null ? s : schedule.next(s, grade, settings, at);
@@ -965,7 +967,7 @@ function logUnavailable(ctx: StepCtx, what: string, error: unknown): string {
 
 export async function waitForChecks(ctx: StepCtx, sha: string): Promise<[string, Array<Dict>]> {
   const repo = ctx.cfg.currentTargetRepo;
-  const c = clock(ctx);
+  const c = clock(ctx.clock);
   const deadline = c.now() + Math.max(300, ctx.cfg.timeoutS("OPEN_PR") - 300) * 1000;
   const firstSeen = c.now() + 180_000;
   while (c.now() < deadline) {

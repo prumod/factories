@@ -309,7 +309,8 @@ describe("serve", () => {
     };
     await cmdServe(svc, abort.signal);
     expect(started).toEqual([settings]);
-    expect(order).toEqual(["api", "dashboard", "recover", "dashboard closed", "api closed"]);
+    // The dashboard listens after recovery: an operator action cannot race a re-attached step (ADR 0005).
+    expect(order).toEqual(["api", "recover", "dashboard", "dashboard closed", "api closed"]);
   });
 
   /** Serve once with the dashboard on, its data in `dataDir`; the services the dashboard got. */

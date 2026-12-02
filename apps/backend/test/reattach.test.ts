@@ -147,7 +147,7 @@ describe("an Orchestrator restart while a step's agent works", () => {
       const { run } = await triageRunning(first, world);
       first.sandboxes.die();
       // Three Orchestrators in turn re-attach the step, each dying soon after.
-      for (let restart = 0; restart < 3; restart++) {
+      for (let outage = 0; outage < 3; outage++) {
         const next = orchestrator(url, world);
         await next.eng.recover();
         next.sandboxes.die();
@@ -308,33 +308,36 @@ describe("an Orchestrator restart while a step's agent works", () => {
     },
   );
 
-  dbTest("a short restart counts as step time: a step past its timeout fails as any overlong step does", async () => {
-    const world = outside();
-    try {
-      const { url } = await freshDb();
-      const first = orchestrator(url, world);
-      const { run } = await triageRunning(first, world);
-      first.sandboxes.die();
-      const limitS = world.config.timeoutS("triage");
-      await aged(first.db, run, limitS + 60, 0);
+  dbTest(
+    "a short Orchestrator restart counts as step time: a step past its timeout fails as any overlong step does",
+    async () => {
+      const world = outside();
+      try {
+        const { url } = await freshDb();
+        const first = orchestrator(url, world);
+        const { run } = await triageRunning(first, world);
+        first.sandboxes.die();
+        const limitS = world.config.timeoutS("triage");
+        await aged(first.db, run, limitS + 60, 0);
 
-      const second = orchestrator(url, world);
-      await second.eng.recover();
-      await Promise.all(second.eng.inflight);
-      await cycle(second.eng);
+        const second = orchestrator(url, world);
+        await second.eng.recover();
+        await Promise.all(second.eng.inflight);
+        await cycle(second.eng);
 
-      const step = await second.db.getStep(`${run.id}-s2-t1`);
-      const escalated = (await second.db.getRun(run.id))!;
-      expect(step).toMatchObject({
-        status: "failed",
-        error: "triage: timed out waiting for the agent after an Orchestrator restart",
-      });
-      expect(world.clock.slept).toEqual([]);
-      expect(escalated.state).toBe("ESCALATED");
-    } finally {
-      world.sb.cleanup();
-    }
-  });
+        const step = await second.db.getStep(`${run.id}-s2-t1`);
+        const escalated = (await second.db.getRun(run.id))!;
+        expect(step).toMatchObject({
+          status: "failed",
+          error: "triage: timed out waiting for the agent after an Orchestrator restart",
+        });
+        expect(world.clock.slept).toEqual([]);
+        expect(escalated.state).toBe("ESCALATED");
+      } finally {
+        world.sb.cleanup();
+      }
+    },
+  );
 
   dbTest(
     "a re-attach another Orchestrator recorded first fails this one's fence: the step is not started and its sandbox waits for the sweep",
@@ -476,7 +479,7 @@ describe("an Orchestrator restart while a step's agent works", () => {
     },
   );
 
-  dbTest("60 to 90 s of downtime is a short restart: it counts as step time", async () => {
+  dbTest("60 to 90 s of downtime is a short Orchestrator restart: it counts as step time", async () => {
     const world = outside();
     try {
       const { url } = await freshDb();
@@ -623,7 +626,7 @@ describe("an Orchestrator restart while a step's agent works", () => {
   );
 
   dbTest(
-    "a read the server refuses after a restart is read again: the step finishes as its agent had exited",
+    "a read the server refuses after an Orchestrator restart is read again: the step finishes as its agent had exited",
     async () => {
       const world = outside();
       try {
@@ -692,11 +695,13 @@ describe("an Orchestrator restart while a step's agent works", () => {
         if (id === refused) throw new Error("the server refused the delete");
         return deleteOnServer(id);
       };
-      await expect(second.eng.recover()).resolves.toBeUndefined();
-
-      expect(world.sb.deleted).toEqual([deletable]);
+      const recovered = await second.eng.recover();
+      const deleted = [...world.sb.deleted];
       world.clock.onSleep = () => turn.finish(); // the re-attached agent ends, so the test ends with its step
       await Promise.all(second.eng.inflight);
+
+      expect(recovered).toBeUndefined();
+      expect(deleted).toEqual([deletable]);
     } finally {
       world.sb.cleanup();
     }

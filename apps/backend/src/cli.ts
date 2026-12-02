@@ -515,10 +515,11 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
           if ("missing" in chat) log.warning(`dashboard chat off: missing ${chat.missing.join(", ")}`);
           else services.chat = chat;
         }
-        // An operator action goes to the engine of the run's factory.
-        dashboardServer = await svc.dashboardServer(dashboard, services);
       }
       for (const engine of engines) await engine.recover();
+      // The dashboard listens once recovery has run, so an operator action (Answer, Approve, ...) cannot start a step beside a
+      // re-attached one. An action goes to the engine of the run's factory.
+      if (!("missing" in dashboard)) dashboardServer = await svc.dashboardServer(dashboard, services);
       ready.set();
       for (const engine of engines) track(engine.loop(running));
       if (poller) track(poller.run(running));
