@@ -487,27 +487,39 @@ export class OpenSandbox implements SandboxClient {
     }
   }
 
-  /** The text of the stream's first `init` event; the rest of the stream is not read. Null when the stream ends without one. */
+  /**
+   * The text of the stream's first `init` event; the rest of the stream is not read. Null when the stream ends without one.
+   * Ending the read never discards an id already parsed: a cancel that fails is ignored.
+   */
   private async initId(r: Response): Promise<string | null> {
     const reader = r.body?.getReader();
+    if (reader === undefined) return null;
     const decoder = new TextDecoder();
+    const initIn = (line: string): string | null => {
+      const ev = parseEvent(
+        line
+          .trim()
+          .replace(/^data:/, "")
+          .trim(),
+      );
+      return ev?.type === "init" && typeof ev.text === "string" && ev.text !== "" ? ev.text : null;
+    };
     let buf = "";
-    for (;;) {
-      const chunk = await reader?.read();
-      if (chunk === undefined || chunk.done) return null;
-      buf += decoder.decode(chunk.value, { stream: true });
-      for (const line of buf.split(/\r\n|\r|\n/)) {
-        const ev = parseEvent(
-          line
-            .trim()
-            .replace(/^data:/, "")
-            .trim(),
-        );
-        if (ev?.type === "init" && typeof ev.text === "string" && ev.text !== "") {
-          await reader?.cancel();
-          return ev.text;
+    try {
+      for (;;) {
+        const chunk = await reader.read();
+        buf += decoder.decode(chunk.done ? undefined : chunk.value, { stream: !chunk.done });
+        let i: number;
+        while ((i = buf.search(/\r\n|\r|\n/)) >= 0) {
+          const sep = buf.startsWith("\r\n", i) ? 2 : 1;
+          const id = initIn(buf.slice(0, i));
+          if (id !== null) return id;
+          buf = buf.slice(i + sep);
         }
+        if (chunk.done) return initIn(buf);
       }
+    } finally {
+      await reader.cancel().catch(() => undefined);
     }
   }
 
@@ -527,11 +539,13 @@ export class OpenSandbox implements SandboxClient {
         return null;
       }
       await this.ensureAnswered(r, `command status ${id}`);
-      const status = commandStatusBody.parse(await r.json());
+      const status = commandStatusBody.safeParse(await r.json());
+      if (!status.success)
+        throw new SandboxError(`command status ${id}: an answer of an unknown shape: ${status.error.message}`);
       return {
-        running: status.running,
-        exitCode: status.exit_code ?? null,
-        ...(status.error ? { error: status.error } : {}),
+        running: status.data.running,
+        exitCode: status.data.exit_code ?? null,
+        ...(status.data.error ? { error: status.data.error } : {}),
       };
     } catch (error) {
       if (error instanceof SandboxError) throw error;
@@ -540,8 +554,9 @@ export class OpenSandbox implements SandboxClient {
   }
 
   /**
-   * Interrupt a background command and the processes it started. A command that already ended, or one the server does not
-   * know, is fine: execd refuses to interrupt it (HTTP 500), and its status says it is not running.
+   * Interrupt a background command and the processes it started. HTTP 200 is enough: the process may take a moment to exit
+   * after its signal. A command that already ended, or one the server does not know, is fine: execd refuses to interrupt it
+   * (HTTP 500), and its status says it is not running.
    */
   async interruptCommand(sid: string, id: string): Promise<void> {
     const ex = await this.commandEndpoint(sid);
@@ -553,6 +568,7 @@ export class OpenSandbox implements SandboxClient {
         signal: AbortSignal.timeout(this.#requestTimeoutMs),
       });
       answer = `HTTP ${r.status}: ${head(await r.text(), 300)}`;
+      if (r.status === 200) return;
       if (UNREACHABLE_STATUSES.has(r.status)) throw new SandboxUnreachableError(`interrupt command ${id}: ${answer}`);
     } catch (error) {
       if (error instanceof SandboxError) throw error;
