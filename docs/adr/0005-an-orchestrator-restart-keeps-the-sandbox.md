@@ -24,7 +24,7 @@ An Orchestrator restart (a deploy, a crash, an OOM kill, the exit after a defini
 
 **Shutdown.** SIGTERM and SIGINT abort the serve loops. The process then waits, up to 25 s, until no push holds a lock and no step that pushed is still recording its end, closes the database pool and exits; it does not wait for running agents. A step is awaiting its end from its push (inside the push's lock) until its end is recorded, so the wait covers the step's end write too. The definition-change exit takes the same path before it exits with its restart code. The compose service gets a stop grace period of 60 s, so a push in progress can finish; there is no drain step. A second signal, of either kind, exits at once. Its known limits are listed below.
 
-**Rollout.** Re-attach is off by default: the compose file sets `FACTORY_REATTACH` to `0` unless the deployment sets it. Staging turns it on (`deploy/staging.env`). Ticket #283 flips the production default to on after the staging acceptance run passes. The code treats only `0` as off.
+**Rollout.** Re-attach is on by default. It ran on staging first, and a real Claude run survived an Orchestrator restart there (ticket #283). `FACTORY_REATTACH=0` turns it off. The code treats only `0` as off.
 
 ## Considered options
 
