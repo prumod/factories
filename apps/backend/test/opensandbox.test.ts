@@ -430,13 +430,15 @@ describe("execd", () => {
   test("an HTTP error or a non-zero exit code is not a transport error", async () => {
     fake.on("POST", new RegExp(`^${PROXY}/command$`), (_r, res) => void res.writeHead(500).end("boom"));
     const outcome = await client.run("sb-1", "x", { uid: 1, gid: 1 }).catch((error: unknown) => error);
-    expect(outcome).toBeInstanceOf(SandboxError);
-    expect(outcome).not.toBeInstanceOf(SandboxTransportError);
     fake.on("POST", new RegExp(`^${PROXY}/command$`), (_r, res) => {
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       res.end(sse([{ type: "error", error: { exit_code: 3 } }]));
     });
-    expect((await client.run("sb-1", "x", { uid: 1, gid: 1 })).exitCode).toBe(3);
+    const exited = await client.run("sb-1", "x", { uid: 1, gid: 1 });
+
+    expect(outcome).toBeInstanceOf(SandboxError);
+    expect(outcome).not.toBeInstanceOf(SandboxTransportError);
+    expect(exited.exitCode).toBe(3);
   });
 
   test("an endpoint lookup the server cannot answer is unreachable: the command was not sent", async () => {
@@ -464,6 +466,16 @@ describe("execd", () => {
       true,
       true,
     ]);
+  });
+
+  test("a command the server answers 502, 503 or 504 is unreachable: the command was not sent", async () => {
+    const outcomes: Array<unknown> = [];
+    for (const status of [502, 503, 504]) {
+      fake.on("POST", new RegExp(`^${PROXY}/command$`), (_r, res) => void res.writeHead(status).end("down"));
+      outcomes.push(await client.run("sb-1", "x", { uid: 1, gid: 1 }).catch((error: unknown) => error));
+    }
+
+    expect(outcomes.map((outcome) => outcome instanceof SandboxUnreachableError)).toEqual([true, true, true]);
   });
 
   test("an endpoint lookup that finds no sandbox is an HTTP error, not unreachable", async () => {

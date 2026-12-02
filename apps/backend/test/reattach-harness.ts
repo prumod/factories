@@ -153,7 +153,6 @@ export class Mortal implements SandboxClient {
   }
 }
 
-/** What outlives an Orchestrator: GitHub, the sandbox server, the git remote, the data directory and the clock. */
 /** The verifier's pass on the head it was given. */
 export function verifyOk(call: AgentCall): Record<string, unknown> {
   const head = JSON.parse(readFileSync(join(call.root, "workspace/.factory/verify-context.json"), "utf8")).head_sha;
@@ -170,6 +169,7 @@ export function verifyOk(call: AgentCall): Record<string, unknown> {
   };
 }
 
+/** What outlives an Orchestrator: GitHub, the sandbox server, the git remote, the data directory and the clock. */
 export interface Outside {
   config: Config;
   gh: FakeGitHub;

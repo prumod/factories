@@ -133,7 +133,7 @@ describe("a call that drops mid-run", () => {
     const sandboxWorld = await world();
     const turn = sandboxWorld.sb.dropNextCall();
     let unreachablePolls = 0;
-    // The fault hits the execd endpoint lookup of a poll, inside the real OpenSandbox.run, as a restarting server does.
+    // The fault hits the execd endpoint lookup of a poll, inside the real OpenSandbox.run, as an OpenSandbox server does while it restarts.
     sandboxWorld.sb.faultHooks.push(({ kind, command }) => {
       if (kind === "endpoint" && command.startsWith("cat ") && ++unreachablePolls <= 3) return { unreachable: true };
     });

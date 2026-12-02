@@ -371,6 +371,63 @@ describe("serve at shutdown", () => {
     30_000,
   );
 
+  dbTest(
+    "the dashboard starts after recovery, so no run action can start a step beside a re-attached one",
+    async () => {
+      const { url } = await freshDb();
+      const world = await servingAnImplementStep(url, { withRun: false });
+      const { sandboxes, svc } = world;
+      // Recovery lists the sandboxes first; the test holds that list until it lets it finish.
+      let listing = false;
+      let letListFinish!: () => void;
+      const listHeld = new Promise<void>((resolve) => {
+        letListFinish = resolve;
+      });
+      const list = sandboxes.list.bind(sandboxes);
+      sandboxes.list = async () => {
+        listing = true;
+        await listHeld;
+        return list();
+      };
+      let dashboardsStarted = 0;
+      svc.dashboard = () => ({
+        factories: [],
+        publicUrl: "https://factory.example.test",
+        allowedLogin: "ada",
+        clientId: "Iv23x",
+        clientSecret: "s3cret",
+        sessionSecret: "s".repeat(64),
+        githubWebUrl: "https://github.com",
+        githubApiUrl: "https://api.github.com",
+        staticDir: tmp("factory-dashboard-static-"),
+        githubAppId: null,
+        notifierConfigured: false,
+        dataDir: tmp("factory-dashboard-data-"),
+      });
+      svc.dashboardServer = async () => {
+        dashboardsStarted += 1;
+        return createServer();
+      };
+      try {
+        const stop = new AbortController();
+        const served = cmdServe(svc, stop.signal);
+        await until(() => listing, "the recovery to list the sandboxes");
+        const startedBeforeRecovery = dashboardsStarted;
+        letListFinish();
+        await until(world.isReady, "serve to be ready");
+        stop.abort();
+        const code = await served;
+
+        expect(startedBeforeRecovery).toBe(0);
+        expect(dashboardsStarted).toBe(1);
+        expect(code).toBe(0);
+      } finally {
+        letListFinish();
+        await world.seed.close();
+      }
+    },
+  );
+
   dbTest("serve returns 0 once stopped when no push is in progress", async () => {
     const { url } = await freshDb();
     const world = await servingAnImplementStep(url, { withRun: false });
