@@ -1,0 +1,38 @@
+rule: msg | functions with an if: 475 | if branches that ran: 808 | ifs with a recorded value: 436 | runtime ids not found statically: 0
+functions with score >= 2: 6
+  confirmed by running: 2
+  same text, ran: 0
+  same text, tests never ran this: 4
+
+2  schedule.ts:36  next
+   [confirmed by running] lines 37, 39
+      atom: grade === "good"
+      val:{due_at,ease_percent,gap_days,lapses,phase,step_index} "review"
+
+2  steps.ts:350  (anonymous)
+   [confirmed by running] lines 354, 373
+      atom: turn.kind === "wait"
+      val:{kind,snapshotId,wait} "wait"
+
+2  cli.ts:544  main
+   [same text, tests never ran this] lines 553(never ran), 566(never ran)
+      atom: !(error instanceof UsageError)
+      text:throw error
+
+2  config.ts:763  load
+   [same text, tests never ran this] lines 778(never ran), 821(never ran)
+      atom: !existsSync(path)
+      text:continue
+   [same text, tests never ran this] lines 781(never ran), 823(never ran)
+      atom: front === null
+      text:throw new Error(`${path}: no front matter`)
+
+2  dashboard.ts:605  (anonymous)
+   [same text, tests never ran this] lines 638(never ran), 643(never ran)
+      atom: c.req.header("cookie")?.includes(`__Host-${SESSION}=`)
+      text:deleteCookie(c, SESSION, HOST_COOKIE)
+
+2  engine-actions.ts:381  approveRun
+   [same text, tests never ran this] lines 388(never ran), 404
+      atom: error instanceof RunChangedError
+      text:throw changedWhileActing("approve", run)
