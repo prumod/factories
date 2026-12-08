@@ -7,7 +7,46 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { AccessRequest, AccessRequestList, WorkerDetail, WorkerList, WorkerRecentTry, WorkerSummary, AnswerRunRequest, ApproveRunRequest, AutomationList, AutomationSummary, CancelRunRequest, ConnectStarted, ContinueRunRequest, CurrentUser, DeletedStakeHistory, FactoryList, RegisterRepositoryRequest, RepositoryList, ReplyRunRequest, RequestChangesRunRequest, RerunRunRequest, RestartRunRequest, RetryRunRequest, RewindRunRequest, RouteRunRequest, RunActionResult, RunDetail, RunList, RunThreadDetail, RunThreadList, RunThreadLookup, RunThreadSummary, StakeGradeHistoryEntry, StakeList, StakeSummary, StopRunRequest, TryTranscript } from "@factory/api";
+import type {
+  AccessRequest,
+  AccessRequestList,
+  WorkerDetail,
+  WorkerList,
+  WorkerRecentTry,
+  WorkerSummary,
+  AnswerRunRequest,
+  ApproveRunRequest,
+  AutomationList,
+  AutomationSummary,
+  CancelRunRequest,
+  ConnectStarted,
+  ContinueRunRequest,
+  CurrentUser,
+  DeclineRunRequest,
+  DeletedStakeHistory,
+  FactoryList,
+  RegisterRepositoryRequest,
+  RepositoryList,
+  ReplyRunRequest,
+  RequestChangesRunRequest,
+  RerunRunRequest,
+  RestartRunRequest,
+  RetryRunRequest,
+  RewindRunRequest,
+  RouteRunRequest,
+  RunActionResult,
+  RunDetail,
+  RunList,
+  RunThreadDetail,
+  RunThreadList,
+  RunThreadLookup,
+  RunThreadSummary,
+  StakeGradeHistoryEntry,
+  StakeList,
+  StakeSummary,
+  StopRunRequest,
+  TryTranscript,
+} from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
 
@@ -40,7 +79,16 @@ import type { Connector } from "./connections.js";
 import { ListingError } from "./registry.js";
 import type { Registry } from "./registry.js";
 import { runThreads } from "./run-threads.js";
-import { disclosureOf, megabytes, recordedFiles, runViews, summary, ticketOf, tryResult, TRANSCRIPT_LIMIT_BYTES } from "./run-views.js";
+import {
+  disclosureOf,
+  megabytes,
+  recordedFiles,
+  runViews,
+  summary,
+  ticketOf,
+  tryResult,
+  TRANSCRIPT_LIMIT_BYTES,
+} from "./run-views.js";
 import type { StoredFile } from "./run-views.js";
 import { readTranscript } from "./transcript.js";
 import { sameSecret } from "./secrets-compare.js";
@@ -55,7 +103,21 @@ export interface DashboardFactory {
   /** The definition's redaction policy: recorded text (state reasons, step outcomes and errors) passes through it before it leaves the factory. */
   redactor: Pick<Redactor, "text">;
   /** The loaded definition: a Worker sub-lane is named after the Worker that has the step's role; the Workers, Automations and Stakes screens show the rest. */
-  definition: Pick<Config, "workers" | "blueprint" | "stages" | "workerDefaults" | "workerForRole" | "automations" | "skills" | "sandboxSecrets" | "stakes" | "scheduler"> & DefinitionSource & SettingsSources["definition"];
+  definition: Pick<
+    Config,
+    | "workers"
+    | "blueprint"
+    | "stages"
+    | "workerDefaults"
+    | "workerForRole"
+    | "automations"
+    | "skills"
+    | "sandboxSecrets"
+    | "stakes"
+    | "scheduler"
+  > &
+    DefinitionSource &
+    SettingsSources["definition"];
   /** The definition's files, read and redacted when it loaded (snapshotDefinition). */
   definitionFiles: DefinitionSnapshot;
 }
@@ -129,7 +191,10 @@ function baseUrl(name: string, value: string): string {
  *   <app dir>/client-id, <app dir>/client-secret: the GitHub App's OAuth client
  *   <FACTORY_SECRETS_DIR>/dashboard-session-secret: at least 32 characters
  */
-export function dashboardFromDeployment(cfgs: Array<Config>, dep: Deployment): DashboardSettings | { missing: Array<string> } {
+export function dashboardFromDeployment(
+  cfgs: Array<Config>,
+  dep: Deployment,
+): DashboardSettings | { missing: Array<string> } {
   const { env } = dep;
   const appDir = dep.appDir ?? GITHUB_APP_DIR;
   const secretsDir = env.FACTORY_SECRETS_DIR ?? "/run/factory-secrets";
@@ -143,13 +208,23 @@ export function dashboardFromDeployment(cfgs: Array<Config>, dep: Deployment): D
   if (!allowedLogin) missing.push("FACTORY_DASHBOARD_LOGIN");
   if (!clientId) missing.push(join(appDir, "client-id"));
   if (!clientSecret) missing.push(join(appDir, "client-secret"));
-  if (!sessionSecret || sessionSecret.length < 32) missing.push(`${join(secretsDir, SESSION_SECRET_FILE)} (at least 32 characters)`);
+  if (!sessionSecret || sessionSecret.length < 32)
+    missing.push(`${join(secretsDir, SESSION_SECRET_FILE)} (at least 32 characters)`);
   if (missing.length > 0) return { missing };
   // The dashboard's own secrets are redacted wherever the definition's text is shown, even though no policy lists them.
   const privateKey = readTrimmed(join(appDir, "private-key.pem"));
   const factories = cfgs.map((cfg): DashboardFactory => {
-    const redactor = new Redactor(cfg.definitionPath(REDACTION_POLICY), [...(privateKey ? [privateKey] : []), clientSecret!, sessionSecret!]);
-    return { name: cfg.name, redactor, definition: cfg, definitionFiles: snapshotDefinition(cfg, (text) => redactor.text(text)) };
+    const redactor = new Redactor(cfg.definitionPath(REDACTION_POLICY), [
+      ...(privateKey ? [privateKey] : []),
+      clientSecret!,
+      sessionSecret!,
+    ]);
+    return {
+      name: cfg.name,
+      redactor,
+      definition: cfg,
+      definitionFiles: snapshotDefinition(cfg, (text) => redactor.text(text)),
+    };
   });
   return {
     factories,
@@ -189,7 +264,13 @@ const HOST_COOKIE = { path: "/", secure: true, ...HOST_PREFIX } as const;
  * Rejects absolute and scheme-relative URLs, backslashes and control characters (open redirects).
  */
 export function safeNext(next: string | undefined | null, origin: string): string {
-  if (!next || !next.startsWith("/") || next.startsWith("//") || Array.from(next).some((ch) => ch === "\\" || ch.charCodeAt(0) < 0x20 || ch === "\u007f")) return "/";
+  if (
+    !next ||
+    !next.startsWith("/") ||
+    next.startsWith("//") ||
+    Array.from(next).some((ch) => ch === "\\" || ch.charCodeAt(0) < 0x20 || ch === "\u007f")
+  )
+    return "/";
   let u: URL;
   try {
     u = new URL(next, origin);
@@ -199,7 +280,8 @@ export function safeNext(next: string | undefined | null, origin: string): strin
   // Check what is returned, not only what came in: URL() collapses dot segments, so
   // "/a/..//evil.com" becomes the scheme-relative "//evil.com".
   const path = u.pathname + u.search + u.hash;
-  if (u.origin !== origin || u.pathname.startsWith("/auth/") || path.startsWith("//") || path.startsWith("/\\")) return "/";
+  if (u.origin !== origin || u.pathname.startsWith("/auth/") || path.startsWith("//") || path.startsWith("/\\"))
+    return "/";
   return path;
 }
 
@@ -240,31 +322,69 @@ export const DASHBOARD_PORT = 8081;
  * nothing else. The health check stays on the internal listener (api.ts), so a
  * tunnel to this port exposes only the dashboard.
  */
-export function serveDashboard(settings: DashboardSettings, services: DashboardServices, port = DASHBOARD_PORT, host = "0.0.0.0"): Promise<Server> {
+export function serveDashboard(
+  settings: DashboardSettings,
+  services: DashboardServices,
+  port = DASHBOARD_PORT,
+  host = "0.0.0.0",
+): Promise<Server> {
   return listen(createDashboardApp(settings, services), port, host);
 }
 
 /** What the dashboard reads from the database. */
-export type DashboardDb = Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "effectsForRun" | "recentSteps" | "attachmentsForRun" | "stakeSchedules" | "stakeGradeHistory" | "runThreads" | "runThread" | "runThreadById" | "runThreadOfRun" | "getOrCreateRunThread">;
+export type DashboardDb = Pick<
+  Db,
+  | "listRuns"
+  | "getRun"
+  | "states"
+  | "stepsForRun"
+  | "eventsForRun"
+  | "recentSteps"
+  | "attachmentsForRun"
+  | "stakeSchedules"
+  | "stakeGradeHistory"
+  | "runThreads"
+  | "runThread"
+  | "runThreadById"
+  | "runThreadOfRun"
+  | "getOrCreateRunThread"
+>;
 
 /** What approving or requesting changes names: the gate (`stateSeq` of the run) whose plan the operator saw. */
 const gateSchema = z.number().int().min(0);
 const GATE_BODY = 'it must carry "stateSeq", the run\'s stateSeq when the operator saw the plan';
 
 const approveBodySchema = z.object({ stateSeq: gateSchema }) satisfies z.ZodType<ApproveRunRequest>;
-const answerBodySchema = z.object({ answer: z.string() }) satisfies z.ZodType<AnswerRunRequest>;
-const requestChangesBodySchema = z.object({ stateSeq: gateSchema, feedback: z.string() }) satisfies z.ZodType<RequestChangesRunRequest>;
+const declineBodySchema = z.object({ stateSeq: gateSchema, note: z.string() }) satisfies z.ZodType<DeclineRunRequest>;
+const answerBodySchema = z.object({ answer: z.string(), stateSeq: gateSchema }) satisfies z.ZodType<AnswerRunRequest>;
+const requestChangesBodySchema = z.object({
+  stateSeq: gateSchema,
+  feedback: z.string(),
+}) satisfies z.ZodType<RequestChangesRunRequest>;
 const routeBodySchema = z.object({ stateSeq: gateSchema, route: z.string() }) satisfies z.ZodType<RouteRunRequest>;
 const replyBodySchema = z.object({ stateSeq: gateSchema, reply: z.string() }) satisfies z.ZodType<ReplyRunRequest>;
 const retryBodySchema = z.object({ note: z.string().optional() }) satisfies z.ZodType<RetryRunRequest>;
-const lifecycleBodySchema = z.object({ stateSeq: gateSchema.optional() }) satisfies z.ZodType<StopRunRequest & ContinueRunRequest & CancelRunRequest & RestartRunRequest>;
-const stepActionBodySchema = z.object({ step: z.string(), stateSeq: gateSchema.optional(), revert: z.boolean().optional() }) satisfies z.ZodType<RewindRunRequest & RerunRunRequest>;
+const lifecycleBodySchema = z.object({ stateSeq: gateSchema.optional() }) satisfies z.ZodType<
+  StopRunRequest & ContinueRunRequest & CancelRunRequest
+>;
+const restartBodySchema = z.object({
+  stateSeq: gateSchema.optional(),
+  workspace: z.enum(["new-worktree", "current-checkout"]).optional(),
+}) satisfies z.ZodType<RestartRunRequest>;
+const stepActionBodySchema = z.object({
+  step: z.string(),
+  stateSeq: gateSchema.optional(),
+  revert: z.boolean().optional(),
+}) satisfies z.ZodType<RewindRunRequest & RerunRunRequest>;
 
 /**
  * The HTTP status of each kind of refused operator action. revert_failed is 409: GitHub refused or could not
  * take the branch reset, and the run is unchanged, so the operator can retry.
  */
-const ACTION_REFUSAL = { not_found: 404, wrong_state: 409, invalid: 400, revert_failed: 409 } as const satisfies Record<RunActionError["kind"], number>;
+const ACTION_REFUSAL = { not_found: 404, wrong_state: 409, invalid: 400, revert_failed: 409 } as const satisfies Record<
+  RunActionError["kind"],
+  number
+>;
 
 function gradeEntry(entry: StakeGradeEntry, redact: (text: string) => string): StakeGradeHistoryEntry {
   const ticket = ticketOf(entry);
@@ -305,12 +425,28 @@ function workerSteps(definition: DashboardFactory["definition"], worker: Worker)
 }
 
 /** The foreman first, then the Workers in blueprint order (a Worker that runs no step goes last). */
-function workerSummaries(definition: DashboardFactory["definition"], redact: (text: string) => string): Array<{ worker: Worker; summary: WorkerSummary }> {
+function workerSummaries(
+  definition: DashboardFactory["definition"],
+  redact: (text: string) => string,
+): Array<{ worker: Worker; summary: WorkerSummary }> {
   const states = [...(definition.blueprint?.order ?? []), GRADE_STATE];
   const order = (steps: Array<string>) => (steps.length === 0 ? Infinity : states.indexOf(steps[0]!));
   return [...definition.workers.values()]
-    .map((worker) => ({ worker, summary: { name: worker.name, description: redact(worker.description), workerRole: worker.workerRole, steps: workerSteps(definition, worker) } }))
-    .sort((a, b) => Number(b.worker.workerRole === "FOREMAN") - Number(a.worker.workerRole === "FOREMAN") || order(a.summary.steps) - order(b.summary.steps) || a.worker.name.localeCompare(b.worker.name));
+    .map((worker) => ({
+      worker,
+      summary: {
+        name: worker.name,
+        description: redact(worker.description),
+        workerRole: worker.workerRole,
+        steps: workerSteps(definition, worker),
+      },
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.worker.workerRole === "FOREMAN") - Number(a.worker.workerRole === "FOREMAN") ||
+        order(a.summary.steps) - order(b.summary.steps) ||
+        a.worker.name.localeCompare(b.worker.name),
+    );
 }
 
 const RECENT_TRIES = 25;
@@ -331,7 +467,8 @@ function recentTry(step: StepOfRun, redact: (text: string) => string): WorkerRec
   };
 }
 
-const strings = (v: unknown): Array<string> => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+const strings = (v: unknown): Array<string> =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 
 export function createDashboardApp(settings: DashboardSettings, services: DashboardServices): Hono {
   const { db, actions, registry, connector } = services;
@@ -340,19 +477,45 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     await next();
     log.debug(`dashboard: ${c.req.method} ${c.req.path} ${c.res.status}`);
   });
-  const cookie = (maxAge: number, sameSite: "Strict" | "Lax"): CookieOptions => ({ ...HOST_COOKIE, httpOnly: true, sameSite, maxAge });
+  const cookie = (maxAge: number, sameSite: "Strict" | "Lax"): CookieOptions => ({
+    ...HOST_COOKIE,
+    httpOnly: true,
+    sameSite,
+    maxAge,
+  });
 
-  /** The signed-in user (owner or approved member), or null. */
+  /** The owner, an approved member, or null. */
+  async function roleOf(login: string): Promise<Session["role"] | null> {
+    if (sameLogin(login, settings.allowedLogin)) return "owner";
+    return (await db.accessRequest(login))?.status === "approved" ? "member" : null;
+  }
+
+  /**
+   * The signed-in user (owner or approved member), or null. A script has no browser: a GET that carries no session
+   * cookie may send a GitHub user token (`Authorization: Bearer`, such as `gh auth token`). GitHub says whose it is,
+   * and the same owner or approved-member rule applies. A token never authorizes a change.
+   */
   async function session(c: Context): Promise<Session | null> {
     const raw = await getSignedCookie(c, settings.sessionSecret, SESSION, HOST_PREFIX.prefix);
-    if (!raw) return null;
+    if (!raw) return tokenSession(c);
     const s = decode<Session>(raw);
     // Both cookies share the secret: a sign-in cookie's value moved into the session cookie has no login.
     if (!s || typeof s.login !== "string" || typeof s.exp !== "number" || s.exp <= nowS()) return null;
-    if (sameLogin(s.login, settings.allowedLogin)) return { ...s, role: "owner" };
-    const req = await db.accessRequest(s.login);
-    if (req?.status !== "approved") return null;
-    return { ...s, role: "member" };
+    const role = await roleOf(s.login);
+    return role ? { ...s, role } : null;
+  }
+
+  async function tokenSession(c: Context): Promise<Session | null> {
+    if (c.req.method !== "GET") return null;
+    const token = /^Bearer (\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
+    if (!token) return null;
+    try {
+      const user = await githubUser(settings, token);
+      const role = await roleOf(user.login);
+      return role ? { ...user, role, exp: nowS() } : null;
+    } catch {
+      return null;
+    }
   }
 
   const unauthorized = (c: Context) => c.json({ error: "sign in required" }, 401);
@@ -368,7 +531,10 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   async function act(c: Context, action: () => Promise<RunActionOutcome>) {
     try {
       const { run, recorded } = await action();
-      return c.json({ run: summary(run, disclosure(run.factory).redact), ...(recorded === undefined ? {} : { recorded }) } satisfies RunActionResult);
+      return c.json({
+        run: summary(run, disclosure(run.factory).redact),
+        ...(recorded === undefined ? {} : { recorded }),
+      } satisfies RunActionResult);
     } catch (error) {
       if (error instanceof RunActionError) return c.json({ error: error.message }, ACTION_REFUSAL[error.kind]);
       throw error;
@@ -396,7 +562,13 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   /** Send the browser to GitHub's sign-in; `connect` makes the sign-in also prove who owns the installation. */
   async function beginSignIn(c: Context, next: string, connect?: SignIn["connect"]) {
     const state = randomBytes(24).toString("base64url");
-    await setSignedCookie(c, SIGN_IN, encode({ state, next, exp: nowS() + SIGN_IN_TTL_S, ...(connect && { connect }) } satisfies SignIn), settings.sessionSecret, cookie(SIGN_IN_TTL_S, "Lax"));
+    await setSignedCookie(
+      c,
+      SIGN_IN,
+      encode({ state, next, exp: nowS() + SIGN_IN_TTL_S, ...(connect && { connect }) } satisfies SignIn),
+      settings.sessionSecret,
+      cookie(SIGN_IN_TTL_S, "Lax"),
+    );
     const to = new URL(`${settings.githubWebUrl}/login/oauth/authorize`);
     to.searchParams.set("client_id", settings.clientId);
     to.searchParams.set("redirect_uri", callbackUrl(settings));
@@ -437,8 +609,18 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     const state = c.req.query("state") ?? "";
     const code = c.req.query("code") ?? "";
     // A cookie of another kind (a session moved into this one) has no string state.
-    if (!pending || typeof pending.state !== "string" || typeof pending.exp !== "number" || pending.exp <= nowS() || !sameSecret(state, pending.state) || code === "") {
-      return c.text("sign-in failed: the request expired or did not come from this dashboard. Start again from the dashboard.", 400);
+    if (
+      !pending ||
+      typeof pending.state !== "string" ||
+      typeof pending.exp !== "number" ||
+      pending.exp <= nowS() ||
+      !sameSecret(state, pending.state) ||
+      code === ""
+    ) {
+      return c.text(
+        "sign-in failed: the request expired or did not come from this dashboard. Start again from the dashboard.",
+        400,
+      );
     }
     let user: Omit<CurrentUser, "role">;
     let userToken: string;
@@ -471,7 +653,8 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       if (!isOwner) return c.redirect(connectResult("refused"), 302);
       const { connect } = pending;
       if (typeof connect.draft !== "string") return c.redirect(connectResult("refused"), 302);
-      if (connect.kind === "install" && !Number.isSafeInteger(connect.installation)) return c.redirect(connectResult("refused"), 302);
+      if (connect.kind === "install" && !Number.isSafeInteger(connect.installation))
+        return c.redirect(connectResult("refused"), 302);
       if (connect.kind !== "install" && connect.kind !== "sync") return c.redirect(connectResult("refused"), 302);
       return c.redirect(connectResult(await finishConnect(connector, connect, user.login, userToken)), 302);
     }
@@ -496,7 +679,12 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   });
 
   /** Store the connection(s) that GitHub lists for the signed-in owner who started the draft; the draft is single-use. */
-  async function finishConnect(connector: Connector, connect: PendingConnect, login: string, userToken: string): Promise<ConnectResult> {
+  async function finishConnect(
+    connector: Connector,
+    connect: PendingConnect,
+    login: string,
+    userToken: string,
+  ): Promise<ConnectResult> {
     const draft = await connector.takeDraft(connect.draft);
     if (!draft) return "expired";
     if (!sameLogin(draft.owner_login, login)) return "refused";
@@ -504,7 +692,9 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     try {
       accessible = await userInstallations(settings, userToken);
     } catch (error) {
-      log.warning(`connect: GitHub could not list ${login}'s installations: ${error instanceof Error ? error.message : "error"}`);
+      log.warning(
+        `connect: GitHub could not list ${login}'s installations: ${error instanceof Error ? error.message : "error"}`,
+      );
       return "error";
     }
     if (connect.kind === "install") {
@@ -522,7 +712,9 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     try {
       await connector.completeAll(accessible);
     } catch (error) {
-      log.warning(`connect: could not store ${login}'s installations: ${error instanceof Error ? error.message : "error"}`);
+      log.warning(
+        `connect: could not store ${login}'s installations: ${error instanceof Error ? error.message : "error"}`,
+      );
       return "error";
     }
     log.info(`connect: ${login} synced installations [${accessible.join(", ")}]`);
@@ -551,7 +743,10 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
 
   app.get(`${DASHBOARD_API}/factories`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    return c.json({ factories: settings.factories.map((f) => ({ name: f.name })), registrations: (await registry?.registered()) ?? [] } satisfies FactoryList);
+    return c.json({
+      factories: settings.factories.map((f) => ({ name: f.name })),
+      registrations: (await registry?.registered()) ?? [],
+    } satisfies FactoryList);
   });
 
   // The registry's routes are the owner's; a member is refused with 403.
@@ -560,7 +755,7 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     if ("response" in auth) return auth.response;
     if (!registry) return c.json({ error: "the registry is not available" }, 404);
     try {
-      return c.json(await registry.repositories() satisfies RepositoryList);
+      return c.json((await registry.repositories()) satisfies RepositoryList);
     } catch (error) {
       if (error instanceof ListingError) return c.json({ error: error.message }, 502);
       throw error;
@@ -572,11 +767,18 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     if ("response" in auth) return auth.response;
     if (!registry) return c.json({ error: "the registry is not available" }, 404);
     const repo = ((await jsonBody(c)) as Partial<RegisterRepositoryRequest> | null)?.repo;
-    if (typeof repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return badRequest(c, 'the body must be {"repo": "owner/name"}');
+    if (typeof repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(repo))
+      return badRequest(c, 'the body must be {"repo": "owner/name"}');
     try {
       const outcome = await registry.register(repo);
-      if (outcome.kind === "not_visible") return c.json({ error: `no connected GitHub account lets the factory see ${repo}` }, 404);
+      if (outcome.kind === "not_visible")
+        return c.json({ error: `no connected GitHub account lets the factory see ${repo}` }, 404);
       if (outcome.kind === "already_registered") return c.json({ error: `${repo} is already registered` }, 409);
+      if (outcome.kind === "ids_pending")
+        return c.json(
+          { error: "the factory is still reading its registered repositories; try again in a minute" },
+          409,
+        );
       return c.json({ repo: outcome.repo }, 201);
     } catch (error) {
       if (error instanceof ListingError) return c.json({ error: error.message }, 502);
@@ -608,10 +810,12 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       const auth = await ownerSession(c);
       if ("response" in auth) return auth.response;
       const login = c.req.param("login");
-      if (sameLogin(login, settings.allowedLogin)) return c.json({ error: "the owner's access cannot be changed" }, 400);
+      if (sameLogin(login, settings.allowedLogin))
+        return c.json({ error: "the owner's access cannot be changed" }, 400);
       const outcome = await db.decideAccessRequest(login, decision);
       if (outcome.kind === "not_found") return c.json({ error: "no such access request" }, 404);
-      if (outcome.kind === "already_decided") return c.json({ error: `${outcome.request.login} was already ${outcome.request.status}` }, 409);
+      if (outcome.kind === "already_decided")
+        return c.json({ error: `${outcome.request.login} was already ${outcome.request.status}` }, 409);
       return c.json(accessView(outcome.request) satisfies AccessRequest);
     });
   }
@@ -635,7 +839,18 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     if (!(await session(c))) return unauthorized(c);
     const factory = factoryOf(c);
     if (!factory) return noFactory(c);
-    return c.json(factorySettings({ definition: factory.definition, githubAppId: settings.githubAppId, notifierConfigured: settings.notifierConfigured, allowedLogin: settings.allowedLogin, githubWebUrl: settings.githubWebUrl }, (text) => factory.redactor.text(text)));
+    return c.json(
+      factorySettings(
+        {
+          definition: factory.definition,
+          githubAppId: settings.githubAppId,
+          notifierConfigured: settings.notifierConfigured,
+          allowedLogin: settings.allowedLogin,
+          githubWebUrl: settings.githubWebUrl,
+        },
+        (text) => factory.redactor.text(text),
+      ),
+    );
   });
 
   app.get(`${DASHBOARD_API}/runs`, async (c) => {
@@ -658,13 +873,19 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     for (const [kind, file] of Object.entries(files)) {
       if (file.size > limit) {
         const what = kind === "stderr" ? "Its stderr" : "This try's transcript";
-        return c.json({ error: `${what} is ${megabytes(file.size)}, too large to show here (the limit is ${megabytes(limit)}). It is in the run's data directory on the factory host.` }, 413);
+        return c.json(
+          {
+            error: `${what} is ${megabytes(file.size)}, too large to show here (the limit is ${megabytes(limit)}). It is in the run's data directory on the factory host.`,
+          },
+          413,
+        );
       }
     }
     const read = async (file: StoredFile | undefined) => (file ? readFile(file.path, "utf8") : null);
     const transcript = await read(files.transcript);
     // The events come from the text this response carries: the stored, already-redacted file.
-    const { events, lineCount } = transcript === null ? { events: [], lineCount: 0 } : readTranscript(step.provider, transcript);
+    const { events, lineCount } =
+      transcript === null ? { events: [], lineCount: 0 } : readTranscript(step.provider, transcript);
     return c.json({ transcript, stderr: await read(files.stderr), events, lineCount } satisfies TryTranscript);
   });
 
@@ -676,14 +897,24 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       if (!parsed.success) return badRequest(c, GATE_BODY);
       return act(c, () => actions.approveRun(id, parsed.data.stateSeq));
     },
+    decline: async (c, id) => {
+      const parsed = declineBodySchema.safeParse(await jsonBody(c));
+      if (!parsed.success) return badRequest(c, `the body must be {"stateSeq": number, "note": string}: ${GATE_BODY}`);
+      return act(c, () => actions.declineRun(id, parsed.data.stateSeq, parsed.data.note));
+    },
     answer: async (c, id) => {
       const parsed = answerBodySchema.safeParse(await jsonBody(c));
-      if (!parsed.success) return badRequest(c, 'the body must be {"answer": string}');
-      return act(c, () => actions.answerRun(id, parsed.data.answer));
+      if (!parsed.success)
+        return badRequest(
+          c,
+          `the body must be {"answer": string, "stateSeq": number}: it must carry "stateSeq", the run's stateSeq when the operator saw its questions`,
+        );
+      return act(c, () => actions.answerRun(id, parsed.data.answer, parsed.data.stateSeq));
     },
     "request-changes": async (c, id) => {
       const parsed = requestChangesBodySchema.safeParse(await jsonBody(c));
-      if (!parsed.success) return badRequest(c, `the body must be {"stateSeq": number, "feedback": string}: ${GATE_BODY}`);
+      if (!parsed.success)
+        return badRequest(c, `the body must be {"stateSeq": number, "feedback": string}: ${GATE_BODY}`);
       return act(c, () => actions.requestChangesRun(id, parsed.data.stateSeq, parsed.data.feedback));
     },
     route: async (c, id) => {
@@ -714,7 +945,8 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       const factory = factoryOf(c);
       if (!factory) return noFactory(c);
       const thread = await db.runThread(factory.name, c.req.param("threadId"));
-      if (thread?.run.id !== c.req.param("runId")) return c.json({ error: "this thread can act only on its own run" }, 404);
+      if (thread?.run.id !== c.req.param("runId"))
+        return c.json({ error: "this thread can act only on its own run" }, 404);
       return run(c, thread.run.id);
     });
   }
@@ -723,7 +955,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     ["stop", (id: string, stateSeq?: number) => actions.stopRun(id, stateSeq)],
     ["continue", (id: string, stateSeq?: number) => actions.continueRun(id, stateSeq)],
     ["cancel", (id: string, stateSeq?: number) => actions.cancelRun(id, stateSeq)],
-    ["restart", (id: string, stateSeq?: number) => actions.restartRun(id, stateSeq)],
   ] as const) {
     app.post(`${DASHBOARD_API}/runs/:id/${action}`, async (c) => {
       if (!(await session(c))) return unauthorized(c);
@@ -733,15 +964,31 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     });
   }
 
+  // Restart also says where the new run starts.
+  app.post(`${DASHBOARD_API}/runs/:id/restart`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const parsed = restartBodySchema.safeParse(await jsonBody(c, {}));
+    if (!parsed.success)
+      return badRequest(c, 'the body must be {"stateSeq"?: number, "workspace"?: "new-worktree" | "current-checkout"}');
+    return act(c, () => actions.restartRun(c.req.param("id"), parsed.data.stateSeq, parsed.data.workspace));
+  });
+
   // Rewind and Rerun: each names the reached step to go back to. The engine refuses an unreached step (invalid).
   for (const [action, invoke] of [
-    ["rewind", (id: string, step: string, stateSeq?: number, revert?: boolean) => actions.rewindRun(id, step, stateSeq, revert)],
-    ["rerun", (id: string, step: string, stateSeq?: number, revert?: boolean) => actions.rerunRun(id, step, stateSeq, revert)],
+    [
+      "rewind",
+      (id: string, step: string, stateSeq?: number, revert?: boolean) => actions.rewindRun(id, step, stateSeq, revert),
+    ],
+    [
+      "rerun",
+      (id: string, step: string, stateSeq?: number, revert?: boolean) => actions.rerunRun(id, step, stateSeq, revert),
+    ],
   ] as const) {
     app.post(`${DASHBOARD_API}/runs/:id/${action}`, async (c) => {
       if (!(await session(c))) return unauthorized(c);
       const parsed = stepActionBodySchema.safeParse(await jsonBody(c, {}));
-      if (!parsed.success) return badRequest(c, 'the body must be {"step": string, "stateSeq"?: number, "revert"?: boolean}');
+      if (!parsed.success)
+        return badRequest(c, 'the body must be {"step": string, "stateSeq"?: number, "revert"?: boolean}');
       return act(c, () => invoke(c.req.param("id"), parsed.data.step, parsed.data.stateSeq, parsed.data.revert));
     });
   }
@@ -756,7 +1003,8 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   app.use(`${CHAT_API}/*`, async (c, next) => {
     const chat = services.chat;
     if (!chat) return next();
-    if (mounted?.chat !== chat) mounted = { chat, routes: chatRoutes(CHAT_API, chat, { user: session, runThread, origin: settings.publicUrl }) };
+    if (mounted?.chat !== chat)
+      mounted = { chat, routes: chatRoutes(CHAT_API, chat, { user: session, runThread, origin: settings.publicUrl }) };
     return mounted.routes.fetch(c.req.raw);
   });
 
@@ -796,7 +1044,9 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     if (!(await session(c))) return unauthorized(c);
     const factory = factoryOf(c);
     if (!factory) return noFactory(c);
-    return c.json({ workers: workerSummaries(factory.definition, (text) => factory.redactor.text(text)).map((w) => w.summary) } satisfies WorkerList);
+    return c.json({
+      workers: workerSummaries(factory.definition, (text) => factory.redactor.text(text)).map((w) => w.summary),
+    } satisfies WorkerList);
   });
 
   app.get(`${F}/workers/:name`, async (c) => {
@@ -818,14 +1068,18 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       runnerIsDefault: worker.inherits.runner,
       // A Worker's own skill replaces the factory skill of its name in the sandbox (steps.ts loadInputs).
       skills: [
-        ...factory.definition.skills.filter((s) => !worker.skills.some((own) => own.name === s.name)).map((s) => ({ ...s, scope: "factory" as const })),
+        ...factory.definition.skills
+          .filter((s) => !worker.skills.some((own) => own.name === s.name))
+          .map((s) => ({ ...s, scope: "factory" as const })),
         ...worker.skills.map((s) => ({ ...s, scope: "worker" as const })),
       ].map((s) => ({ ...s, description: redact(s.description) })),
       mcpServers: [],
       secrets: [...factory.definition.sandboxSecrets],
       prompt: redact(worker.prompt),
       // Another Worker of the same kind records the same role: only the steps of this Worker's own stages are its tries.
-      tries: (await db.recentSteps(factory.name, roles, base.steps, RECENT_TRIES)).map((step) => recentTry(step, redact)),
+      tries: (await db.recentSteps(factory.name, roles, base.steps, RECENT_TRIES)).map((step) =>
+        recentTry(step, redact),
+      ),
     } satisfies WorkerDetail);
   });
 
@@ -843,7 +1097,11 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
           name,
           provider: String(trigger.provider ?? ""),
           event: String(trigger.event ?? ""),
-          filter: { repositories: strings(filter.repos), assignees: strings(filter.assignees), labels: strings(filter.labels) },
+          filter: {
+            repositories: strings(filter.repos),
+            assignees: strings(filter.assignees),
+            labels: strings(filter.labels),
+          },
           instruction: factory.redactor.text(a.instruction),
           runs: runs.filter((r) => r.automation === name).map((r) => summary(r, (text) => factory.redactor.text(text))),
         };
@@ -856,7 +1114,10 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     const factory = factoryOf(c);
     if (!factory) return noFactory(c);
     const redact = (text: string) => factory.redactor.text(text);
-    const [schedules, history] = await Promise.all([db.stakeSchedules(factory.name), db.stakeGradeHistory(factory.name)]);
+    const [schedules, history] = await Promise.all([
+      db.stakeSchedules(factory.name),
+      db.stakeGradeHistory(factory.name),
+    ]);
     const gradesByStake = new Map<string, Array<StakeGradeHistoryEntry>>();
     for (const entry of history) {
       const list = gradesByStake.get(entry.stake) ?? [];
@@ -883,7 +1144,9 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     return c.json({ stakes, deletedStakes } satisfies StakeList);
   });
 
-  app.all(`${DASHBOARD_API}/*`, async (c) => ((await session(c)) ? c.json({ error: "not found" }, 404) : unauthorized(c)));
+  app.all(`${DASHBOARD_API}/*`, async (c) =>
+    (await session(c)) ? c.json({ error: "not found" }, 404) : unauthorized(c),
+  );
 
   const notFound = (c: Context) => c.json({ error: "not found" }, 404);
   app.notFound(notFound);
@@ -902,7 +1165,14 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     log.warning(`dashboard: no built browser app in ${staticDir} (bun run build)`);
     return app;
   }
-  app.get("/assets/*", serveStatic({ root: staticDir, onFound: (_p, c) => void c.header("Cache-Control", "public, max-age=31536000, immutable") }), notFound);
+  app.get(
+    "/assets/*",
+    serveStatic({
+      root: staticDir,
+      onFound: (_p, c) => void c.header("Cache-Control", "public, max-age=31536000, immutable"),
+    }),
+    notFound,
+  );
   const shell = readFileSync(join(staticDir, SHELL), "utf8");
   app.get("*", (c) => {
     c.header("Cache-Control", "no-store");
@@ -918,7 +1188,11 @@ const callbackUrl = (settings: DashboardSettings) => `${settings.publicUrl}/auth
 type ConnectResult = "done" | "none" | "expired" | "refused" | "error";
 const connectResult = (result: ConnectResult) => `/runs?connect=${result}`;
 
-const GITHUB_HEADERS = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "factory-dashboard" } as const;
+const GITHUB_HEADERS = {
+  Accept: "application/vnd.github+json",
+  "X-GitHub-Api-Version": "2022-11-28",
+  "User-Agent": "factory-dashboard",
+} as const;
 
 /** Exchange the OAuth code for the user's token. The session keeps none: the caller uses it and drops it. */
 async function exchangeCode(settings: DashboardSettings, code: string): Promise<string> {
@@ -926,11 +1200,17 @@ async function exchangeCode(settings: DashboardSettings, code: string): Promise<
   const r = await fetch(`${settings.githubWebUrl}/login/oauth/access_token`, {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
-    body: JSON.stringify({ client_id: settings.clientId, client_secret: settings.clientSecret, code, redirect_uri: callbackUrl(settings) }),
+    body: JSON.stringify({
+      client_id: settings.clientId,
+      client_secret: settings.clientSecret,
+      code,
+      redirect_uri: callbackUrl(settings),
+    }),
     signal,
   });
   const token = (await r.json().catch(() => ({}))) as { access_token?: string; error?: string };
-  if (!r.ok || !token.access_token) throw new Error(`token exchange: HTTP ${r.status}${token.error ? ` ${token.error}` : ""}`);
+  if (!r.ok || !token.access_token)
+    throw new Error(`token exchange: HTTP ${r.status}${token.error ? ` ${token.error}` : ""}`);
   return token.access_token;
 }
 
@@ -938,7 +1218,10 @@ async function exchangeCode(settings: DashboardSettings, code: string): Promise<
 async function userInstallations(settings: DashboardSettings, token: string): Promise<Array<number>> {
   const ids: Array<number> = [];
   for (let page = 1; ; page++) {
-    const r = await fetch(`${settings.githubApiUrl}/user/installations?per_page=100&page=${page}`, { headers: { ...GITHUB_HEADERS, Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
+    const r = await fetch(`${settings.githubApiUrl}/user/installations?per_page=100&page=${page}`, {
+      headers: { ...GITHUB_HEADERS, Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(15_000),
+    });
     if (!r.ok) throw new Error(`GET /user/installations: HTTP ${r.status}`);
     const { installations } = (await r.json()) as { installations?: Array<{ id?: unknown }> };
     const found = (installations ?? []).flatMap(({ id }) => (typeof id === "number" ? [id] : []));

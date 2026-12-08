@@ -19,7 +19,9 @@ async function open(page: Page, path: string, heading: string) {
   await expect(page.getByRole("heading", { name: heading, exact: true, level: 1 })).toBeVisible();
 }
 
-test("the Stakes page shows all six states with schedule fields, grade history links, and deleted stake history", async ({ page }) => {
+test("the Stakes page shows all six states with schedule fields, grade history links, and deleted stake history", async ({
+  page,
+}) => {
   const t1 = new Date("2026-03-01T10:00:00Z");
   const t2 = new Date("2026-03-05T14:30:00Z");
 
@@ -79,11 +81,46 @@ test("the Stakes page shows all six states with schedule fields, grade history l
     ],
   });
 
-  await seed.stakeSchedule({ stake: "review-rule", phase: "review", gapDays: 14, easePercent: 265, lapses: 0, dueAt: new Date("2026-03-15T10:00:00Z") });
-  await seed.stakeSchedule({ stake: "relearning-rule", phase: "relearning", gapDays: 2, easePercent: 230, lapses: 1, dueAt: new Date("2026-03-05T14:40:00Z") });
-  await seed.stakeSchedule({ stake: "suspended-rule", phase: "review", gapDays: 7, easePercent: 250, lapses: 0, dueAt: new Date("2026-03-12T08:00:00Z") });
-  await seed.stakeSchedule({ stake: "stuck-rule", phase: "relearning", gapDays: 1, easePercent: 130, lapses: 8, dueAt: new Date("2026-03-05T15:00:00Z") });
-  await seed.stakeSchedule({ stake: "throwout-rule", phase: "review", gapDays: 60, easePercent: 280, lapses: 0, dueAt: new Date("2026-05-04T09:00:00Z") });
+  await seed.stakeSchedule({
+    stake: "review-rule",
+    phase: "review",
+    gapDays: 14,
+    easePercent: 265,
+    lapses: 0,
+    dueAt: new Date("2026-03-15T10:00:00Z"),
+  });
+  await seed.stakeSchedule({
+    stake: "relearning-rule",
+    phase: "relearning",
+    gapDays: 2,
+    easePercent: 230,
+    lapses: 1,
+    dueAt: new Date("2026-03-05T14:40:00Z"),
+  });
+  await seed.stakeSchedule({
+    stake: "suspended-rule",
+    phase: "review",
+    gapDays: 7,
+    easePercent: 250,
+    lapses: 0,
+    dueAt: new Date("2026-03-12T08:00:00Z"),
+  });
+  await seed.stakeSchedule({
+    stake: "stuck-rule",
+    phase: "relearning",
+    gapDays: 1,
+    easePercent: 130,
+    lapses: 8,
+    dueAt: new Date("2026-03-05T15:00:00Z"),
+  });
+  await seed.stakeSchedule({
+    stake: "throwout-rule",
+    phase: "review",
+    gapDays: 60,
+    easePercent: 280,
+    lapses: 0,
+    dueAt: new Date("2026-05-04T09:00:00Z"),
+  });
 
   await open(page, `/factories/${FACTORY_NAME}/stakes`, "Stakes");
 
@@ -114,7 +151,10 @@ test("the Stakes page shows all six states with schedule fields, grade history l
   await expect(relearning).toContainText("src/webhooks.ts:42");
   await expect(relearning).toContainText("src/webhooks.ts:89");
   await expect(relearning.getByRole("row").nth(1).getByRole("cell").nth(2)).toHaveText("2");
-  await expect(relearning.getByRole("link", { name: "Handle webhook retries" })).toHaveAttribute("href", `/runs/${run2}`);
+  await expect(relearning.getByRole("link", { name: "Handle webhook retries" })).toHaveAttribute(
+    "href",
+    `/runs/${run2}`,
+  );
 
   const suspended = page.getByRole("region", { name: "suspended-rule", exact: true });
   await expect(suspended).toContainText("Suspended");
@@ -139,7 +179,10 @@ test("the Stakes page shows all six states with schedule fields, grade history l
   const deleted = page.getByRole("region", { name: "retired-rule", exact: true });
   await expect(deleted).toContainText("Deleted");
   await expect(deleted).toContainText("Good");
-  await expect(deleted.getByRole("link", { name: "Add user search endpoint" })).toHaveAttribute("href", `/runs/${run1}`);
+  await expect(deleted.getByRole("link", { name: "Add user search endpoint" })).toHaveAttribute(
+    "href",
+    `/runs/${run1}`,
+  );
 
   // State filter narrows to one state and persists in the URL.
   await page.getByLabel("Filter by state").selectOption("stuck");

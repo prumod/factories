@@ -5,7 +5,6 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
-import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
@@ -13,14 +12,14 @@ import { load } from "../src/config.js";
 import { createConnector } from "../src/connections.js";
 import type { Connector } from "../src/connections.js";
 import { snapshotDefinition } from "../src/dashboard-definition.js";
-import { serveDashboard } from "../src/dashboard.js";
+import { createDashboardApp } from "../src/dashboard.js";
 import type { DashboardSettings } from "../src/dashboard.js";
 import type { GitHubApp } from "../src/github-app.js";
 import { Redactor } from "../src/redact.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
 import type { FakeWorld } from "./e2e/github-fake.js";
 import { MemDb } from "./fakes.js";
-import { REDACTION, tmpPath } from "./helpers.js";
+import { listenFirst, REDACTION, tmpPath } from "./helpers.js";
 import type { HttpFake } from "./httpfake.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
@@ -41,7 +40,10 @@ const setWorld = (world: FakeWorld) => writeFileSync(worldFile, JSON.stringify(w
 beforeEach(async () => {
   const dataDir = tmpPath();
   worldFile = join(dataDir, "github-world.json");
-  setWorld({ installations: { [String(INSTALLATION)]: [] }, accounts: { [String(INSTALLATION)]: { name: "example-org", owners: ["ada"] } } });
+  setWorld({
+    installations: { [String(INSTALLATION)]: [] },
+    accounts: { [String(INSTALLATION)]: { name: "example-org", owners: ["ada"] } },
+  });
   github = await startGitHubFake(
     APP,
     [
@@ -51,11 +53,9 @@ beforeEach(async () => {
     undefined,
     { worldFile, dataDir },
   );
-  const probe = createServer();
-  await new Promise<void>((r) => { probe.listen(0, "127.0.0.1", r); });
-  const port = (probe.address() as { port: number }).port;
-  await new Promise((r) => { probe.close(r); });
-  base = `http://127.0.0.1:${port}`;
+  // The public URL must be known before the app is built: listen first, then build it.
+  const listening = await listenFirst();
+  ({ server, base } = listening);
   const staticDir = tmpPath();
   mkdirSync(staticDir, { recursive: true });
   writeFileSync(join(staticDir, "_shell.html"), "<!doctype html><title>shell</title>");
@@ -64,8 +64,13 @@ beforeEach(async () => {
       {
         name: "f",
         redactor: new Redactor(REDACTION),
-        definition: Object.assign(load(ENGINE_DEF), { workers: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] }),
-        definitionFiles: snapshotDefinition(load(ENGINE_DEF), (t) => t),
+        definition: Object.assign(load(ENGINE_DEF), {
+          workers: new Map(),
+          automations: new Map(),
+          skills: [],
+          sandboxSecrets: [],
+        }),
+        definitionFiles: snapshotDefinition(load(ENGINE_DEF), (text) => text),
       },
     ],
     publicUrl: base,
@@ -82,7 +87,16 @@ beforeEach(async () => {
     transcriptLimitBytes: 4096,
   };
   registry = new MemDb();
-  const app = { slug: async () => "example-app", accountName: async () => "example-org" } as unknown as GitHubApp;
+  const unused = async (): Promise<never> => {
+    throw new Error("the connect flow does not call this");
+  };
+  const app: GitHubApp = {
+    fileInstallation: () => null,
+    tokens: () => unused,
+    accountName: async () => "example-org",
+    slug: async () => "example-app",
+    installationRepositories: unused,
+  };
   connector = createConnector({ db: registry, app, webUrl: github.url });
   const access = new MemDb();
   const db = {
@@ -90,7 +104,7 @@ beforeEach(async () => {
     getRun: async () => null,
     states: async () => [],
     stepsForRun: async () => [],
-    effectsForRun: async () => [],
+    eventsForRun: async () => [],
     recentSteps: async () => [],
     attachmentsForRun: async () => [],
     stakeSchedules: async () => [],
@@ -102,26 +116,51 @@ beforeEach(async () => {
     getOrCreateRunThread: async () => null,
     accessRequests: () => access.accessRequests(),
     accessRequest: (login: string) => access.accessRequest(login),
-    recordAccessRequest: (user: { login: string; name: string; avatar_url: string }) => access.recordAccessRequest(user),
-    decideAccessRequest: (login: string, decision: "approved" | "denied") => access.decideAccessRequest(login, decision),
+    recordAccessRequest: (user: { login: string; name: string; avatar_url: string }) =>
+      access.recordAccessRequest(user),
+    decideAccessRequest: (login: string, decision: "approved" | "denied") =>
+      access.decideAccessRequest(login, decision),
   };
   const refuse = async (): Promise<never> => {
     throw new Error("no operator actions in these tests");
   };
-  const actions = { answerRun: refuse, approveRun: refuse, requestChangesRun: refuse, routeRun: refuse, replyRun: refuse, retryRun: refuse, stopRun: refuse, continueRun: refuse, cancelRun: refuse, restartRun: refuse, rewindRun: refuse, rerunRun: refuse };
-  server = await serveDashboard(settings, { db, actions, connector }, port, "127.0.0.1");
+  const actions = {
+    answerRun: refuse,
+    approveRun: refuse,
+    declineRun: refuse,
+    requestChangesRun: refuse,
+    routeRun: refuse,
+    replyRun: refuse,
+    retryRun: refuse,
+    stopRun: refuse,
+    continueRun: refuse,
+    cancelRun: refuse,
+    restartRun: refuse,
+    rewindRun: refuse,
+    rerunRun: refuse,
+  };
+  listening.handle(createDashboardApp(settings, { db, actions, connector }));
 });
 
 afterEach(async () => {
   server.closeAllConnections();
-  await new Promise((r) => { server.close(r); });
+  await new Promise((resolve) => {
+    server.close(resolve);
+  });
   await github.stop();
 });
 
 /** The owner's return from the install page for a draft started for `draftOwner`, signing in as `login`: where the dashboard sends the browser, and the draft's id. */
-async function returnFromInstallPage(draftOwner: string, login: string, installation = INSTALLATION): Promise<{ location: string; id: string }> {
+async function returnFromInstallPage(
+  draftOwner: string,
+  login: string,
+  installation = INSTALLATION,
+): Promise<{ location: string; id: string }> {
   const id = new URL(await connector.start(draftOwner)).searchParams.get("state")!;
-  const setup = await fetch(`${base}/auth/github-app/setup?installation_id=${installation}&state=${encodeURIComponent(id)}`, { redirect: "manual" });
+  const setup = await fetch(
+    `${base}/auth/github-app/setup?installation_id=${installation}&state=${encodeURIComponent(id)}`,
+    { redirect: "manual" },
+  );
   const signinCookie = setup.headers.getSetCookie()[0]!.split(";")[0]!;
   const authorize = new URL(setup.headers.get("location")!);
   const grant = new URL(`${github.url}/login/oauth/authorize/grant`);

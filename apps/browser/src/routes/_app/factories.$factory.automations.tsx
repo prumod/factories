@@ -26,7 +26,12 @@ function Filter({ term, values }: { term: string; values: Array<string> }) {
 }
 
 function Runs({ runs, now }: { runs: AutomationSummary["runs"]; now: number }) {
-  if (runs.length === 0) return <p className="py-4 text-sm text-muted-foreground">No runs yet: no issue has started a run through this automation.</p>;
+  if (runs.length === 0)
+    return (
+      <p className="py-4 text-sm text-muted-foreground">
+        No runs yet: no issue has started a run through this automation.
+      </p>
+    );
   return (
     <table className="w-full table-fixed text-sm">
       <thead>
@@ -52,7 +57,9 @@ function Runs({ runs, now }: { runs: AutomationSummary["runs"]; now: number }) {
             <td className="px-3 py-3 text-muted-foreground">
               <time dateTime={r.startedAt}>{startTime(r.startedAt)}</time>
             </td>
-            <td className="px-3 py-3 tabular-nums text-muted-foreground">{duration((r.endedAt ? Date.parse(r.endedAt) : now) - Date.parse(r.startedAt))}</td>
+            <td className="px-3 py-3 tabular-nums text-muted-foreground">
+              {duration((r.endedAt ? Date.parse(r.endedAt) : now) - Date.parse(r.startedAt))}
+            </td>
           </tr>
         ))}
       </tbody>
@@ -102,7 +109,11 @@ function Automation({ automation, now }: { automation: AutomationSummary; now: n
 function Automations() {
   const now = useNow();
   const { factory } = Route.useParams();
-  const { data } = useQuery({ queryKey: ["automations", factory], queryFn: () => api.automations(factory), refetchInterval: 3000 });
+  const { data } = useQuery({
+    queryKey: ["automations", factory],
+    queryFn: () => api.automations(factory),
+    refetchInterval: 3000,
+  });
   return (
     <>
       <PageHeader factory={factory} title="Automations" />

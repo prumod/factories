@@ -54,6 +54,17 @@ export function fixAttemptsRemain(fixAttempts: number, maxFixAttempts: number): 
   return fixAttempts < maxFixAttempts;
 }
 
+/**
+ * May one more send-back go to a Stage? Only while its count is under its rework_limit. A Stage with no limit is not capped
+ * here; the run's max_fix_attempts still caps the fix loop.
+ */
+export function reworkRemains(reworkCount: number, reworkLimit: number | null): boolean {
+  if (!isCount(reworkCount)) return false;
+  if (reworkLimit === null) return true;
+  if (!isCount(reworkLimit) || reworkLimit < 1) return false;
+  return reworkCount < reworkLimit;
+}
+
 function isCount(n: number): boolean {
   return Number.isSafeInteger(n) && n >= 0;
 }
@@ -74,7 +85,8 @@ export function headBindingViolations(verdictSha: unknown, headSha: string): Arr
  */
 export function tamperViolations(factoryFindings: ReadonlyArray<string>, tamperCheck: unknown): Array<string> {
   const out = factoryFindings.map((f) => `factory: ${f}`);
-  if (tamperCheck !== "clean") out.push(`verifier tamper check is ${JSON.stringify(tamperCheck) ?? "missing"}, not clean`);
+  if (tamperCheck !== "clean")
+    out.push(`verifier tamper check is ${JSON.stringify(tamperCheck) ?? "missing"}, not clean`);
   return out;
 }
 

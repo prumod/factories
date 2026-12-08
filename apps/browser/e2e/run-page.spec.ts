@@ -63,13 +63,23 @@ test("opening a run from the Runs list shows its header with state, timing and l
   await expect(header).toContainText("2 fix attempts");
   await expect(header).toContainText("tests still fail (after 2 fix attempts)");
   await expect(header.getByRole("link", { name: "Issue #101" })).toHaveAttribute("href", issueUrl(101));
-  await expect(header.getByRole("link", { name: "Branch factory/101-health-check" })).toHaveAttribute("href", `https://github.com/${REPO}/tree/factory/101-health-check`);
+  await expect(header.getByRole("link", { name: "Branch factory/101-health-check" })).toHaveAttribute(
+    "href",
+    `https://github.com/${REPO}/tree/factory/101-health-check`,
+  );
   await expect(header.getByRole("link", { name: "PR #140" })).toHaveAttribute("href", prUrl(140));
+  // A run with a branch can be followed by a new run in that branch.
+  await expect(header.getByRole("button", { name: "New run on this branch" })).toBeEnabled();
 });
 
 test("a run still going has a growing duration, no reason and no PR link yet", async ({ page }) => {
   const start = ago(5 * MIN);
-  const id = await seed.add({ number: 102, title: "Fix the login page", startedAt: start, history: [{ state: "triage", at: after(start, 1 * MIN), reason: "labelled issue" }] });
+  const id = await seed.add({
+    number: 102,
+    title: "Fix the login page",
+    startedAt: start,
+    history: [{ state: "triage", at: after(start, 1 * MIN), reason: "labelled issue" }],
+  });
 
   await openFromRunsList(page, "Fix the login page", id);
 
@@ -81,6 +91,7 @@ test("a run still going has a growing duration, no reason and no PR link yet", a
   await expect(header.getByRole("link", { name: "Issue #102" })).toBeVisible();
   await expect(header.getByRole("link", { name: /^PR/ })).toHaveCount(0);
   await expect(header.getByRole("link", { name: /^Branch/ })).toHaveCount(0);
+  await expect(header.getByRole("button", { name: "New run on this branch" })).toHaveCount(0);
   const before = await header.getByLabel("Total duration").textContent();
   await expect(header.getByLabel("Total duration")).not.toHaveText(before!, { timeout: 5000 });
 });
@@ -104,7 +115,12 @@ test("a rejected run shows why in its header", async ({ page }) => {
 
 test("a run's page follows the run without a reload", async ({ page }) => {
   const start = ago(30 * MIN);
-  const id = await seed.add({ number: 104, title: "Bump the linter", startedAt: start, history: [{ state: "triage", at: after(start, 1 * MIN) }] });
+  const id = await seed.add({
+    number: 104,
+    title: "Bump the linter",
+    startedAt: start,
+    history: [{ state: "triage", at: after(start, 1 * MIN) }],
+  });
   await openFromRunsList(page, "Bump the linter", id);
   await expect(phases(page)).toHaveText([/^Queued/, /^Triage/]);
   await page.evaluate(() => ((window as any).loadedOnce = true));
@@ -127,7 +143,9 @@ const phases = (page: Page) => page.getByRole("list", { name: "Phases" }).getByR
 // Stay bars only: a phase's Rewind and Rerun buttons sit in the same list but are not bars.
 const bars = (page: Page) => page.getByRole("list", { name: "Phases" }).locator("[data-start]");
 
-test("a run's phases show in pipeline order, each bar starting where the previous ended, labelled with its duration", async ({ page }) => {
+test("a run's phases show in pipeline order, each bar starting where the previous ended, labelled with its duration", async ({
+  page,
+}) => {
   const start = ago(2 * HOUR);
   const moves = [
     { state: "triage", at: after(start, 1 * MIN), reason: "labelled issue" },
@@ -152,14 +170,18 @@ test("a run's phases show in pipeline order, each bar starting where the previou
   const starts = [start, ...moves.map((m) => m.at)];
   for (const [i, at] of starts.entries()) {
     await expect(bars(page).nth(i)).toHaveAttribute("data-start", at.toISOString());
-    if (i + 1 < starts.length) await expect(bars(page).nth(i)).toHaveAttribute("data-end", starts[i + 1]!.toISOString());
+    if (i + 1 < starts.length)
+      await expect(bars(page).nth(i)).toHaveAttribute("data-end", starts[i + 1]!.toISOString());
   }
   await expect(bars(page).nth(4)).not.toHaveAttribute("data-end");
 
   // On screen, each bar starts where the previous one ended.
   const boxes = await Promise.all([0, 1, 2, 3, 4].map(async (i) => (await bars(page).nth(i).boundingBox())!));
   for (let i = 1; i < boxes.length; i++) {
-    expect(boxes[i]!.x, `bar ${i} starts where bar ${i - 1} ends`).toBeCloseTo(boxes[i - 1]!.x + boxes[i - 1]!.width, 0);
+    expect(boxes[i]!.x, `bar ${i} starts where bar ${i - 1} ends`).toBeCloseTo(
+      boxes[i - 1]!.x + boxes[i - 1]!.width,
+      0,
+    );
     expect(boxes[i]!.x).toBeGreaterThan(boxes[i - 1]!.x);
   }
   // The longest stay is the widest bar: lengths follow durations.
@@ -168,7 +190,12 @@ test("a run's phases show in pipeline order, each bar starting where the previou
 
 test("a phase still going grows up to now", async ({ page }) => {
   const start = ago(10 * MIN);
-  const id = await seed.add({ number: 112, title: "Speed up the build", startedAt: start, history: [{ state: "triage", at: after(start, 5 * MIN) }] });
+  const id = await seed.add({
+    number: 112,
+    title: "Speed up the build",
+    startedAt: start,
+    history: [{ state: "triage", at: after(start, 5 * MIN) }],
+  });
   await openFromRunsList(page, "Speed up the build", id);
 
   const triage = bars(page).nth(1);
@@ -202,7 +229,9 @@ test("phases the run never entered have no row, and a phase entered twice keeps 
   await openFromRunsList(page, "Clarify the export format", id);
 
   await expect(phases(page)).toHaveText([/^Queued/, /^Triage/, /^Needs info/, /^Plan/, /^Implement/, /^Verify/]);
-  await expect(page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Plan approval" })).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Plan approval" })).toHaveCount(
+    0,
+  );
   await expect(page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Open PR" })).toHaveCount(0);
   await expect(phases(page).nth(1).locator("[data-start]")).toHaveCount(2);
   await expect(phases(page).nth(4).locator("[data-start]")).toHaveCount(2);
@@ -226,7 +255,12 @@ test("waits on a human are drawn as waits, unlike agent work", async ({ page }) 
 
   await openFromRunsList(page, "Migrate the scheduler", id);
 
-  const bar = (phase: string) => page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: phase, exact: true }).locator("[data-start]").first();
+  const bar = (phase: string) =>
+    page
+      .getByRole("list", { name: "Phases" })
+      .getByRole("listitem", { name: phase, exact: true })
+      .locator("[data-start]")
+      .first();
   // Background: a hatched fill for waits, a plain one for work (bar colours differ per phase, so compare the pattern).
   const fill = (phase: string) => bar(phase).evaluate((el) => getComputedStyle(el).backgroundImage);
   const waits = ["Plan approval", "Needs info"];
@@ -277,7 +311,12 @@ test("an escalated run ends its timeline with a marker carrying the reason", asy
 
 test("a run still going has no end marker", async ({ page }) => {
   const start = ago(10 * MIN);
-  const id = await seed.add({ number: 142, title: "Tidy the README", startedAt: start, history: [{ state: "plan", at: after(start, 2 * MIN) }] });
+  const id = await seed.add({
+    number: 142,
+    title: "Tidy the README",
+    startedAt: start,
+    history: [{ state: "plan", at: after(start, 2 * MIN) }],
+  });
   await openFromRunsList(page, "Tidy the README", id);
   await expect(phases(page)).toHaveCount(2);
   await expect(page.getByRole("region", { name: "Timeline" }).getByRole("group", { name: "End" })).toHaveCount(0);
@@ -301,7 +340,10 @@ test("hovering a bar shows its phase, duration, reason and attempt", async ({ pa
 
   await openFromRunsList(page, "Handle empty uploads", id);
 
-  const implement = page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Implement" }).locator("[data-start]");
+  const implement = page
+    .getByRole("list", { name: "Phases" })
+    .getByRole("listitem", { name: "Implement" })
+    .locator("[data-start]");
   await implement.nth(1).hover();
   const tip = page.getByRole("tooltip");
   await expect(tip).toContainText("Implement");
@@ -310,7 +352,12 @@ test("hovering a bar shows its phase, duration, reason and attempt", async ({ pa
   await expect(tip).toContainText("Attempt 2");
 
   // Another bar shows its own: VERIFY records no attempt.
-  await page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Verify" }).locator("[data-start]").first().hover();
+  await page
+    .getByRole("list", { name: "Phases" })
+    .getByRole("listitem", { name: "Verify" })
+    .locator("[data-start]")
+    .first()
+    .hover();
   await expect(tip).toContainText("Verify");
   await expect(tip).toContainText("10m 0s");
   await expect(tip).toContainText("candidate commit 0123456789ab");
@@ -331,7 +378,10 @@ test("a bar reached with the keyboard shows its tooltip, and Escape hides it", a
 
   await openFromRunsList(page, "Retry the webhook", id);
 
-  const triage = page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Triage" }).locator("[data-start]");
+  const triage = page
+    .getByRole("list", { name: "Phases" })
+    .getByRole("listitem", { name: "Triage" })
+    .locator("[data-start]");
   // From the Queued bar, Tab passes Triage's Rewind and Rerun buttons, which sit before its bar, then reaches the bar.
   await bars(page).first().focus();
   await page.keyboard.press("Tab");
@@ -492,7 +542,9 @@ test("each duration label sits on its bar: inside when it fits, right beside it 
   expect(inside).toEqual(["28m 0s", "13m 0s", "32m 0s", "38m 0s", "26m 0s", "43m 0s"]);
 });
 
-test("Stop and Continue controls stop an active run, render STOPPED state and reason, and resume it", async ({ page }) => {
+test("Stop and Continue controls stop an active run, render STOPPED state and reason, and resume it", async ({
+  page,
+}) => {
   const start = ago(10 * MIN);
   const id = await seed.add({
     number: 210,
@@ -581,7 +633,41 @@ test("Continue resumes an ESCALATED run, and terminal runs disable both Stop and
   }
 });
 
-test("clicking Stop after a concurrent state move surfaces inline conflict feedback and refreshes", async ({ page }) => {
+test("Continue is disabled on ESCALATED and STOPPED runs when resumeState is null", async ({ page }) => {
+  // state verification
+  const start = ago(25 * MIN);
+  const escalatedNoTarget = await seed.add({
+    number: 215,
+    title: "Escalated without resume target",
+    startedAt: start,
+    resumeState: null,
+    history: [
+      { state: "triage", at: after(start, 1 * MIN) },
+      { state: "NEEDS_INFO", at: after(start, 2 * MIN) },
+      { state: "ESCALATED", at: after(start, 10 * MIN), reason: "NEEDS_INFO timed out" },
+    ],
+  });
+  const stoppedNoTarget = await seed.add({
+    number: 216,
+    title: "Stopped without resume target",
+    startedAt: start,
+    resumeState: null,
+    history: [
+      { state: "triage", at: after(start, 1 * MIN) },
+      { state: "STOPPED", at: after(start, 4 * MIN), reason: "stopped without target" },
+    ],
+  });
+
+  await openFromRunsList(page, "Escalated without resume target", escalatedNoTarget);
+  await expect(summary(page).getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
+
+  await page.goto(`/runs/${stoppedNoTarget}`);
+  await expect(summary(page).getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
+});
+
+test("clicking Stop after a concurrent state move surfaces inline conflict feedback and refreshes", async ({
+  page,
+}) => {
   const start = ago(15 * MIN);
   const id = await seed.add({
     number: 214,
@@ -602,7 +688,9 @@ test("clicking Stop after a concurrent state move surfaces inline conflict feedb
   await expect(header).toContainText("plan");
 });
 
-test("Cancel permanently cancels an active run, renders CANCELLED badge and reason, and disables Cancel while keeping Restart enabled", async ({ page }) => {
+test("Cancel permanently cancels an active run, renders CANCELLED badge and reason, and disables Cancel while keeping Restart enabled", async ({
+  page,
+}) => {
   const start = ago(10 * MIN);
   const id = await seed.add({
     number: 220,
@@ -635,7 +723,9 @@ test("Cancel permanently cancels an active run, renders CANCELLED badge and reas
   expect(await seed.issueComments(220)).toEqual([]);
 });
 
-test("Restart navigates to a new TRIAGE run from an active or terminal run, and Cancel is disabled on CANCELLED, REJECTED, and DONE runs", async ({ page }) => {
+test("Restart navigates to a new TRIAGE run from an active or terminal run, and Cancel is disabled on CANCELLED, REJECTED, and DONE runs", async ({
+  page,
+}) => {
   const start = ago(20 * MIN);
   const activeId = await seed.add({
     number: 221,
@@ -693,7 +783,9 @@ test("Restart navigates to a new TRIAGE run from an active or terminal run, and 
   await expect(summary(page)).toContainText("Restart done run");
 });
 
-test("clicking Cancel after a concurrent state move surfaces inline conflict feedback and refreshes", async ({ page }) => {
+test("clicking Cancel after a concurrent state move surfaces inline conflict feedback and refreshes", async ({
+  page,
+}) => {
   const start = ago(15 * MIN);
   const id = await seed.add({
     number: 224,

@@ -16,6 +16,8 @@ const LOOKS: Record<string, { label: string; bar: string }> = {
   RECEIVED: { label: "Queued", bar: "bg-zinc-400/10 border-zinc-400/60 text-zinc-300" },
   NEEDS_INFO: { label: "Needs info", bar: "bg-amber-400/15 border-amber-400/60 text-amber-200" },
   AWAIT_PLAN_APPROVAL: { label: "Plan approval", bar: "bg-amber-400/15 border-amber-400/60 text-amber-200" },
+  AWAIT_ANSWER: { label: "Awaiting answer", bar: "bg-amber-400/15 border-amber-400/60 text-amber-200" },
+  AWAIT_APPROVAL: { label: "Awaiting approval", bar: "bg-amber-400/15 border-amber-400/60 text-amber-200" },
   GRADE: { label: "Grade", bar: "bg-fuchsia-400/15 border-fuchsia-400/60 text-fuchsia-200" },
   OPEN_PR: { label: "Open PR", bar: "bg-emerald-400/15 border-emerald-400/60 text-emerald-200" },
   STOPPED: { label: "Stopped", bar: "bg-orange-400/15 border-orange-400/60 text-orange-200" },
@@ -29,7 +31,12 @@ const BY_KIND: Record<PhaseKind, string> = {
 };
 
 /** A blueprint Stage reads as its label and, when nested, its parent's ID; a core state as its fixed name; any other state as itself. */
-export function phaseLook({ state, kind, label, group }: Pick<TimelinePhase, "state" | "kind" | "label" | "group">): PhaseLook {
+export function phaseLook({
+  state,
+  kind,
+  label,
+  group,
+}: Pick<TimelinePhase, "state" | "kind" | "label" | "group">): PhaseLook {
   const known = LOOKS[state];
   const title = known?.label ?? label ?? state;
   return { title, group, label: group ? `${group} / ${title}` : title, bar: known?.bar ?? BY_KIND[kind] };
@@ -46,10 +53,22 @@ export interface TryResultLook {
 }
 
 export const TRY_RESULTS: Record<TryResult, TryResultLook> = {
-  queued: { label: "Not started", word: "not started", tone: "text-muted-foreground", bar: "bg-zinc-400/5 border-zinc-400/60 border-dotted text-zinc-400", failed: false },
+  queued: {
+    label: "Not started",
+    word: "not started",
+    tone: "text-muted-foreground",
+    bar: "bg-zinc-400/5 border-zinc-400/60 border-dotted text-zinc-400",
+    failed: false,
+  },
   running: { label: "Running", word: null, tone: "text-sky-300", bar: null, failed: false },
   succeeded: { label: "Succeeded", word: null, tone: "text-emerald-300", bar: null, failed: false },
   rejected: { label: "Rejected", word: "rejected", tone: "text-red-300", bar: FAILURE, failed: true },
   failed: { label: "Failed", word: "failed", tone: "text-red-300", bar: FAILURE, failed: true },
-  interrupted: { label: "Interrupted", word: "interrupted", tone: "text-zinc-400", bar: "bg-zinc-400/10 border-zinc-400/60 border-dashed text-zinc-400", failed: false },
+  interrupted: {
+    label: "Interrupted",
+    word: "interrupted",
+    tone: "text-zinc-400",
+    bar: "bg-zinc-400/10 border-zinc-400/60 border-dashed text-zinc-400",
+    failed: false,
+  },
 };

@@ -19,12 +19,7 @@ function ternaryDepth(node: ESTree.Expression): number {
   const expression = unwrapExpression(node);
   if (expression.type !== "ConditionalExpression") return 0;
   return (
-    1 +
-    Math.max(
-      ternaryDepth(expression.test),
-      ternaryDepth(expression.consequent),
-      ternaryDepth(expression.alternate),
-    )
+    1 + Math.max(ternaryDepth(expression.test), ternaryDepth(expression.consequent), ternaryDepth(expression.alternate))
   );
 }
 
@@ -68,10 +63,7 @@ export const maxTernaryDepthRule = defineRule({
         if (isNestedTernary(node)) return;
         const option = context.options?.[0];
         const maxDepth =
-          typeof option === "object" &&
-          option !== null &&
-          !Array.isArray(option) &&
-          typeof option.maxDepth === "number"
+          typeof option === "object" && option !== null && !Array.isArray(option) && typeof option.maxDepth === "number"
             ? option.maxDepth
             : 2;
         const depth = ternaryDepth(node);

@@ -46,11 +46,17 @@ describe("appTokens", () => {
   });
 
   test("without a request function, it mints tokens through the default HTTP client", async () => {
-    const fetch = vi.fn(async () =>
-      new Response(
-        JSON.stringify({ token: "ghs_default", expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(), permissions: {}, repository_selection: "selected" }),
-        { status: 201, headers: { "content-type": "application/json" } },
-      ),
+    const fetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            token: "ghs_default",
+            expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            permissions: {},
+            repository_selection: "selected",
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        ),
     );
     vi.stubGlobal("fetch", fetch);
     try {
@@ -82,7 +88,9 @@ describe("appTokens", () => {
 
 describe("appCredentialsFromDir", () => {
   /** A directory holding the App's three files, as deploy/github-app/ does. */
-  function appDir(files: Record<string, string> = { "app-id": "12345\n", "installation-id": "678\n", "private-key.pem": privateKey }): string {
+  function appDir(
+    files: Record<string, string> = { "app-id": "12345\n", "installation-id": "678\n", "private-key.pem": privateKey },
+  ): string {
     const dir = tmp("factory-app-");
     for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
     return dir;
@@ -94,9 +102,11 @@ describe("appCredentialsFromDir", () => {
 
   test("the installation ID is a positive integer", () => {
     for (const bad of ["", "0", "-3", "6.5", "abc"]) {
-      expect(() => appCredentialsFromDir(appDir({ "app-id": "12345", "installation-id": bad, "private-key.pem": privateKey })), bad).toThrow(
-        "installation-id must hold a positive integer",
-      );
+      expect(
+        () =>
+          appCredentialsFromDir(appDir({ "app-id": "12345", "installation-id": bad, "private-key.pem": privateKey })),
+        bad,
+      ).toThrow("installation-id must hold a positive integer");
     }
   });
 
@@ -106,7 +116,9 @@ describe("appCredentialsFromDir", () => {
   });
 
   test("an empty App ID is an error", () => {
-    expect(() => appCredentialsFromDir(appDir({ "app-id": "\n", "installation-id": "678", "private-key.pem": privateKey }))).toThrow("app-id is empty");
+    expect(() =>
+      appCredentialsFromDir(appDir({ "app-id": "\n", "installation-id": "678", "private-key.pem": privateKey })),
+    ).toThrow("app-id is empty");
   });
 });
 
@@ -132,7 +144,9 @@ describe("gitHubAppFromDir", () => {
   });
 
   test("an installation-id file that holds no positive integer is an error", () => {
-    expect(() => gitHubAppFromDir(appDir("abc")).fileInstallation()).toThrow("installation-id must hold a positive integer");
+    expect(() => gitHubAppFromDir(appDir("abc")).fileInstallation()).toThrow(
+      "installation-id must hold a positive integer",
+    );
   });
 
   test("a missing App file is an error that names it", () => {
@@ -189,13 +203,27 @@ describe("gitHubAppFromDir", () => {
     const request = (async (route: string, params: Record<string, any>) => {
       calls.push([route, params]);
       if (route.startsWith("POST /app/installations/")) {
-        return { data: { token: "ghs_installation", expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(), permissions: {}, repository_selection: "selected" } };
+        return {
+          data: {
+            token: "ghs_installation",
+            expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            permissions: {},
+            repository_selection: "selected",
+          },
+        };
       }
       const page = all.slice((params.page - 1) * params.per_page, params.page * params.per_page);
-      return { data: { total_count: all.length, repositories: page.map((full_name) => ({ full_name })) } };
+      return {
+        data: {
+          total_count: all.length,
+          repositories: page.map((name) => ({ id: all.indexOf(name) + 1, full_name: name })),
+        },
+      };
     }) as any;
 
-    expect(await gitHubAppFromDir(appDir(), request).installationRepositories(678)).toEqual(all);
+    expect((await gitHubAppFromDir(appDir(), request).installationRepositories(678)).map((repo) => repo.name)).toEqual(
+      all,
+    );
 
     const listings = calls.filter(([route]) => route === "GET /installation/repositories");
     expect(listings.map(([, params]) => params.page)).toEqual([1, 2, 3]);
@@ -204,7 +232,15 @@ describe("gitHubAppFromDir", () => {
 
   test("a listing GitHub refuses fails", async () => {
     const request = (async (route: string) => {
-      if (route.startsWith("POST ")) return { data: { token: "ghs_installation", expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(), permissions: {}, repository_selection: "selected" } };
+      if (route.startsWith("POST "))
+        return {
+          data: {
+            token: "ghs_installation",
+            expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            permissions: {},
+            repository_selection: "selected",
+          },
+        };
       throw new Error("Server Error");
     }) as any;
     await expect(gitHubAppFromDir(appDir(), request).installationRepositories(678)).rejects.toThrow("Server Error");

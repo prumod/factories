@@ -16,7 +16,8 @@ interface RunSearch {
 }
 
 export const Route = createFileRoute("/_app/runs_/$runId")({
-  validateSearch: (search: Record<string, unknown>): RunSearch => (typeof search.try === "string" && search.try !== "" ? { try: search.try } : {}),
+  validateSearch: (search: Record<string, unknown>): RunSearch =>
+    typeof search.try === "string" && search.try !== "" ? { try: search.try } : {},
   component: RunPage,
 });
 
@@ -28,12 +29,20 @@ function RunPage() {
   const { try: tryId } = Route.useSearch();
   const navigate = Route.useNavigate();
   const now = useNow();
-  const { data: run, error } = useQuery({ queryKey: ["run", runId], queryFn: () => api.run(runId), refetchInterval: POLL_MS });
+  const { data: run, error } = useQuery({
+    queryKey: ["run", runId],
+    queryFn: () => api.run(runId),
+    refetchInterval: POLL_MS,
+  });
   const selected = run ? findTry(run, tryId) : null;
   return (
     <>
       <PageHeader parent={{ label: "Runs", to: "/runs" }} title={run ? `#${run.issue.number}` : "Run"} />
-      {error && !run && <div className="px-6 py-10 text-sm text-muted-foreground">{error instanceof NotFound ? "There is no run with this id." : "The run could not be loaded. Retrying…"}</div>}
+      {error && !run && (
+        <div className="px-6 py-10 text-sm text-muted-foreground">
+          {error instanceof NotFound ? "There is no run with this id." : "The run could not be loaded. Retrying…"}
+        </div>
+      )}
       {run && (
         <>
           <RunSummary run={run} action={<RunThreadAction run={run} />} />

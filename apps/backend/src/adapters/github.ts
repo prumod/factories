@@ -1,6 +1,6 @@
 /** GitHub REST client and the GitHub IntakeAdapter. */
 import { marker, markerKey } from "./intake.js";
-import type { IntakeAdapter, Ticket } from "./intake.js";
+import type { IntakeAdapter, RepositoryIdentity, Ticket } from "./intake.js";
 
 import type { TokenSource } from "../github-app.js";
 
@@ -9,7 +9,10 @@ const API = "https://api.github.com";
 export class GitHubError extends Error {
   override name = "GitHubError";
   /** The HTTP status, when the error is an unexpected response. */
-  constructor(message: string, readonly status?: number) {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
     super(message);
   }
 }
@@ -66,7 +69,12 @@ export class GitHub implements GitHubApi {
     this.#apiUrl = opts.apiUrl ?? API;
     this.#timeoutMs = (opts.timeout ?? 30) * 1000;
     this.#fetch = opts.fetch ?? fetch;
-    this.#sleep = opts.sleep ?? ((ms) => new Promise((r) => { setTimeout(r, ms); }));
+    this.#sleep =
+      opts.sleep ??
+      ((ms) =>
+        new Promise((r) => {
+          setTimeout(r, ms);
+        }));
   }
 
   async #once(method: string, path: string, opts: RequestOptions): Promise<GitHubResponse> {
@@ -92,7 +100,12 @@ export class GitHub implements GitHubApi {
         await this.#sleep(2 ** attempt * 1000);
         continue;
       }
-      if (r.status === 502 || r.status === 503 || r.status === 504 || (r.status === 403 && r.text.toLowerCase().includes("rate limit"))) {
+      if (
+        r.status === 502 ||
+        r.status === 503 ||
+        r.status === 504 ||
+        (r.status === 403 && r.text.toLowerCase().includes("rate limit"))
+      ) {
         await this.#sleep(2 ** attempt * 5 * 1000);
         continue;
       }
@@ -146,18 +159,23 @@ export interface TimelineEvent {
 }
 
 /**
- * The issue_assigned trigger: was the issue assigned to a login in `assignees` (by a
- * person, not a bot) at a moment when it already carried a label in `labels`?
+ * The issue_assigned trigger: was the issue assigned to a login in `assignees` (by a person, not a bot) and does it
+ * carry a label in `labels`? The order of the assignment and the label does not matter.
  *
  * events: the issue's timeline from GET /repos/{repo}/issues/{n}/events, oldest first.
  */
-export function assignedWithLabel(events: ReadonlyArray<TimelineEvent>, assignees: ReadonlySet<string>, labels: ReadonlySet<string>): boolean {
+export function assignedWithLabel(
+  events: ReadonlyArray<TimelineEvent>,
+  assignees: ReadonlySet<string>,
+  labels: ReadonlySet<string>,
+): boolean {
   return lastAssignment(events, assignees, labels) !== null;
 }
 
 /**
  * When the latest assignment that meets the issue_assigned trigger happened (its event's created_at), or null. `authors`
- * (when not empty) are the logins that may have made the assignment.
+ * (when not empty) are the logins that may have made the assignment. The issue must carry a label in `labels` at the end
+ * of the timeline, whichever came first: the assignment or the label.
  */
 export function lastAssignment(
   events: ReadonlyArray<TimelineEvent>,
@@ -175,16 +193,19 @@ export function lastAssignment(
     } else if (kind === "unlabeled" && name) {
       present.delete(name);
     } else if (kind === "assigned") {
-      // Policy: an assignment triggers a run only when the assignee is targeted, a human in `authors`
-      // performed the assignment, and the issue already carried a trigger label at that moment.
+      // An assignment triggers a run only when the assignee is targeted and a human in `authors` performed it.
       const assigneeLogin = ev.assignee?.login;
-      const hasTriggerLabel = [...present].some((label) => labels.has(label));
-      if (assigneeLogin !== null && assigneeLogin !== undefined && assignees.has(assigneeLogin) && byPerson(ev, authors) && hasTriggerLabel) {
+      if (
+        assigneeLogin !== null &&
+        assigneeLogin !== undefined &&
+        assignees.has(assigneeLogin) &&
+        byPerson(ev, authors)
+      ) {
         last = ev.created_at ?? "";
       }
     }
   }
-  return last;
+  return [...present].some((label) => labels.has(label)) ? last : null;
 }
 
 /** The event was made by a person (not a bot) and, when `authors` is not empty, by one of them. */
@@ -196,7 +217,11 @@ function byPerson(ev: TimelineEvent, authors: ReadonlySet<string>): boolean {
  * When the latest labeling that meets the issue_labeled trigger happened (its event's created_at), or null: a label in
  * `labels` that a person (one of `authors`, when not empty) added and that the issue still carries.
  */
-export function lastLabeling(events: ReadonlyArray<TimelineEvent>, labels: ReadonlySet<string>, authors: ReadonlySet<string> = new Set()): string | null {
+export function lastLabeling(
+  events: ReadonlyArray<TimelineEvent>,
+  labels: ReadonlySet<string>,
+  authors: ReadonlySet<string> = new Set(),
+): string | null {
   const at = new Map<string, string>();
   for (const ev of events) {
     const name = ev.label?.name;
@@ -208,7 +233,12 @@ export function lastLabeling(events: ReadonlyArray<TimelineEvent>, labels: Reado
 }
 
 /** An issue_assigned trigger: automation name, assignees, labels and (optionally) the people who may assign. */
-export type Trigger = readonly [name: string, assignees: ReadonlyArray<string>, labels: ReadonlyArray<string>, authors?: ReadonlyArray<string>];
+export type Trigger = readonly [
+  name: string,
+  assignees: ReadonlyArray<string>,
+  labels: ReadonlyArray<string>,
+  authors?: ReadonlyArray<string>,
+];
 
 /** An automation's issue_labeled, issue_comment or pr_comment trigger. Empty labels/assignees restrict nothing; empty authors on comment triggers defaults to OWNER or MEMBER. */
 export interface EventTrigger {
@@ -253,8 +283,8 @@ function carries(issue: any, labels: ReadonlySet<string>): boolean {
  * IntakeAdapter for GitHub Issues and pull requests on one repository. Each trigger is an automation's github trigger,
  * and its filters combine with AND:
  *
- * - issue_assigned: an issue assigned to one of `assignees` (by a person, one of `authors` when given) while it carried
- *   a label in `labels`, and still carrying one.
+ * - issue_assigned: an issue assigned to one of `assignees` (by a person, one of `authors` when given) that carries a
+ *   label in `labels`. The assignment and the label may come in either order.
  * - issue_labeled: an open issue that carries a label in `labels`, which a person (one of `authors` when given) added;
  *   it is assigned to one of `assignees` when given.
  * - issue_comment / pr_comment: an open issue / pull request with a comment of the last day from a person other than the
@@ -267,13 +297,56 @@ export class GitHubIntake implements IntakeAdapter {
   private readonly triggers: Array<Filters>;
   private readonly now: () => Date;
 
-  constructor(readonly gh: GitHubApi, readonly repo: string, triggers: ReadonlyArray<Trigger | EventTrigger>, options: GitHubIntakeOptions = {}) {
+  /** The repository's id, once `repository()` has read it. */
+  repoId: number | null = null;
+
+  constructor(
+    readonly gh: GitHubApi,
+    /** The repository's name: the one in the definition until `repository()` reads the one GitHub gives it now. */
+    public repo: string,
+    triggers: ReadonlyArray<Trigger | EventTrigger>,
+    options: GitHubIntakeOptions = {},
+  ) {
     this.triggers = triggers.map((t) =>
       isEventTrigger(t)
-        ? { name: t.name, event: t.event, assignees: new Set(t.assignees), labels: new Set(t.labels), authors: new Set(t.authors) }
-        : { name: t[0], event: "issue_assigned", assignees: new Set(t[1]), labels: new Set(t[2]), authors: new Set(t[3] ?? []) },
+        ? {
+            name: t.name,
+            event: t.event,
+            assignees: new Set(t.assignees),
+            labels: new Set(t.labels),
+            authors: new Set(t.authors),
+          }
+        : {
+            name: t[0],
+            event: "issue_assigned",
+            assignees: new Set(t[1]),
+            labels: new Set(t[2]),
+            authors: new Set(t[3] ?? []),
+          },
     );
     this.now = options.now ?? (() => new Date());
+  }
+
+  /**
+   * The repository as GitHub names it now, read by its id when `pinned` has one (so a repository that took the old
+   * name is not read), else by the name in the definition. Every later call of this intake uses that name.
+   */
+  async repository(pinned: number | null): Promise<RepositoryIdentity> {
+    const found = await this.gh.json("GET", pinned === null ? `/repos/${this.repo}` : `/repositories/${pinned}`);
+    this.repo = String(found.full_name);
+    this.repoId = Number(found.id);
+    return { id: this.repoId, name: this.repo };
+  }
+
+  /** The repository GitHub says `name` is now: a renamed repository answers to its old name until another takes it. */
+  async identify(name: string): Promise<RepositoryIdentity | null> {
+    try {
+      const found = await this.gh.json("GET", `/repos/${name}`);
+      return { id: Number(found.id), name: String(found.full_name) };
+    } catch (error) {
+      if (error instanceof GitHubError && error.status === 404) return null;
+      throw error;
+    }
   }
 
   private ticket(issue: any, comments: Array<any>): Ticket {
@@ -281,6 +354,7 @@ export class GitHubIntake implements IntakeAdapter {
       source: "github",
       ref: `${this.repo}#${issue.number}`,
       repo: this.repo,
+      ...(this.repoId === null ? {} : { repo_id: this.repoId }),
       number: issue.number,
       title: issue.title,
       body: issue.body || "",
@@ -346,7 +420,12 @@ export class GitHubIntake implements IntakeAdapter {
   private async labeled(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
     const found = new Map<number, any>();
     for (const label of [...t.labels].sort()) {
-      const issues = await this.gh.paged(`/repos/${this.repo}/issues`, { state: "open", labels: label, sort: "created", direction: "asc" });
+      const issues = await this.gh.paged(`/repos/${this.repo}/issues`, {
+        state: "open",
+        labels: label,
+        sort: "created",
+        direction: "asc",
+      });
       for (const issue of issues) {
         if ("pull_request" in issue || !assignedTo(issue, t.assignees)) continue;
         found.set(issue.number, issue);
@@ -365,7 +444,11 @@ export class GitHubIntake implements IntakeAdapter {
   private async commented(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
     const since = new Date(this.now().getTime() - COMMENT_LOOKBACK_MS).toISOString();
     const newest = new Map<number, string>();
-    for (const c of await this.gh.paged(`/repos/${this.repo}/issues/comments`, { sort: "created", direction: "asc", since })) {
+    for (const c of await this.gh.paged(`/repos/${this.repo}/issues/comments`, {
+      sort: "created",
+      direction: "asc",
+      since,
+    })) {
       if (markerKey(c.body || "") !== null || c.created_at < since || c.user?.type === "Bot") continue;
       if (t.authors.size > 0) {
         if (!t.authors.has(c.user?.login ?? "")) continue;
@@ -373,7 +456,8 @@ export class GitHubIntake implements IntakeAdapter {
         continue;
       }
       const number = Number(/\/issues\/(\d+)$/.exec(c.issue_url ?? "")?.[1]);
-      if (Number.isInteger(number) && number > 0 && c.created_at > (newest.get(number) ?? "")) newest.set(number, c.created_at);
+      if (Number.isInteger(number) && number > 0 && c.created_at > (newest.get(number) ?? ""))
+        newest.set(number, c.created_at);
     }
     for (const number of [...newest.keys()].sort((a, b) => a - b)) {
       if (matched.has(number)) continue;
@@ -395,7 +479,9 @@ export class GitHubIntake implements IntakeAdapter {
     for (const c of await this.comments(number)) {
       if (markerKey(c.body || "") === key) return c.html_url;
     }
-    const c = await this.gh.json("POST", `/repos/${repo}/issues/${number}/comments`, { json: { body: `${body}\n\n${marker(key)}` } });
+    const c = await this.gh.json("POST", `/repos/${repo}/issues/${number}/comments`, {
+      json: { body: `${body}\n\n${marker(key)}` },
+    });
     return c.html_url;
   }
 }

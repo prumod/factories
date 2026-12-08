@@ -49,7 +49,10 @@ export const DEFAULT_POLL_SECONDS = 60;
 export function pollSecondsFromEnv(env: Record<string, string | undefined>): number {
   const raw = env.FACTORY_DEFINITIONS_POLL_SECONDS?.trim();
   const pollSeconds = raw ? Number(raw) : DEFAULT_POLL_SECONDS;
-  if (!Number.isInteger(pollSeconds) || pollSeconds <= 0) throw new DefinitionsError(`FACTORY_DEFINITIONS_POLL_SECONDS must be a positive integer, not ${JSON.stringify(raw)}`);
+  if (!Number.isInteger(pollSeconds) || pollSeconds <= 0)
+    throw new DefinitionsError(
+      `FACTORY_DEFINITIONS_POLL_SECONDS must be a positive integer, not ${JSON.stringify(raw)}`,
+    );
   return pollSeconds;
 }
 
@@ -63,7 +66,11 @@ export const errorMessage = (e: unknown): string => (e instanceof Error ? e.mess
 const sourceIdentity = (source: DefinitionSource) => ({ repo: source.repo, branch: source.branch, path: source.path });
 
 /** The name of the folder that holds every fetched commit of one source. */
-const sourceKey = (source: DefinitionSource): string => createHash("sha256").update(JSON.stringify(Object.values(sourceIdentity(source)))).digest("hex").slice(0, 16);
+const sourceKey = (source: DefinitionSource): string =>
+  createHash("sha256")
+    .update(JSON.stringify(Object.values(sourceIdentity(source))))
+    .digest("hex")
+    .slice(0, 16);
 
 const root = (source: DefinitionSource): string => join(source.dataDir, "definitions");
 const pointer = (source: DefinitionSource): string => join(root(source), sourceKey(source), "current.json");
@@ -106,11 +113,14 @@ export async function branchCommit(gh: GitHubApi, source: DefinitionSource): Pro
     sha = (await gh.json("GET", `/repos/${repo}/git/ref/heads/${branch}`))?.object?.sha;
   } catch (error) {
     if (error instanceof GitHubError && error.status === 404) {
-      throw new DefinitionsError(`definitions repo ${repo}: branch ${branch} not found, or the GitHub App is not installed on ${repo} (install it with Contents: read access)`);
+      throw new DefinitionsError(
+        `definitions repo ${repo}: branch ${branch} not found, or the GitHub App is not installed on ${repo} (install it with Contents: read access)`,
+      );
     }
     throw error;
   }
-  if (!isSha(sha)) throw new DefinitionsError(`definitions repo ${repo}: GitHub returned no commit for branch ${branch}`);
+  if (!isSha(sha))
+    throw new DefinitionsError(`definitions repo ${repo}: GitHub returned no commit for branch ${branch}`);
   return sha;
 }
 
@@ -119,7 +129,12 @@ export async function branchCommit(gh: GitHubApi, source: DefinitionSource): Pro
  * loaded (`loadedSha`) or already rejected (`rejectedSha`): then nothing else is requested. The folder
  * holds the repo's files under the source's subfolder, at its root.
  */
-export async function fetchDefinitions(gh: GitHubApi, source: DefinitionSource, loadedSha: string | null, rejectedSha: string | null = null): Promise<FetchedDefinitions | null> {
+export async function fetchDefinitions(
+  gh: GitHubApi,
+  source: DefinitionSource,
+  loadedSha: string | null,
+  rejectedSha: string | null = null,
+): Promise<FetchedDefinitions | null> {
   const sha = await branchCommit(gh, source);
   if (sha === loadedSha || sha === rejectedSha) return null;
   return downloadCommit(gh, source, sha, definitionFolder(source, sha));
@@ -129,24 +144,35 @@ export async function fetchDefinitions(gh: GitHubApi, source: DefinitionSource, 
  * Commit `sha`'s files under the source's subfolder, downloaded into `dir` (replaced when it exists).
  * Throws NoFilesError when the subfolder holds no file.
  */
-export async function downloadCommit(gh: GitHubApi, source: DefinitionSource, sha: string, dir: string): Promise<FetchedDefinitions> {
+export async function downloadCommit(
+  gh: GitHubApi,
+  source: DefinitionSource,
+  sha: string,
+  dir: string,
+): Promise<FetchedDefinitions> {
   const { repo } = source;
   const listing = await gh.json("GET", `/repos/${repo}/git/trees/${sha}`, { params: { recursive: 1 } });
-  if (listing?.truncated) throw new DefinitionsError(`definitions repo ${repo}: the tree of ${sha} is too large for GitHub to list in one call`);
+  if (listing?.truncated)
+    throw new DefinitionsError(
+      `definitions repo ${repo}: the tree of ${sha} is too large for GitHub to list in one call`,
+    );
   const prefix = source.path === "" ? "" : `${source.path}/`;
   const files: Array<{ path: string; sha: string }> = (listing?.tree ?? [])
     .filter((e: any) => e.type === "blob" && typeof e.path === "string" && e.path.startsWith(prefix))
     .map((e: any) => ({ path: e.path.slice(prefix.length), sha: e.sha }));
-  if (files.length === 0) throw new NoFilesError(`definitions repo ${repo}: no files under ${source.path || "the repo root"} at ${sha}`);
+  if (files.length === 0)
+    throw new NoFilesError(`definitions repo ${repo}: no files under ${source.path || "the repo root"} at ${sha}`);
 
   const partial = `${dir}.partial`;
   rmSync(partial, { recursive: true, force: true });
   try {
     for (const file of files) {
       const target = resolve(partial, file.path);
-      if (!target.startsWith(resolve(partial) + sep)) throw new DefinitionsError(`definitions repo ${repo}: unsafe path ${JSON.stringify(file.path)}`);
+      if (!target.startsWith(resolve(partial) + sep))
+        throw new DefinitionsError(`definitions repo ${repo}: unsafe path ${JSON.stringify(file.path)}`);
       const blob = await gh.json("GET", `/repos/${repo}/git/blobs/${file.sha}`);
-      if (blob?.encoding !== "base64" || typeof blob.content !== "string") throw new DefinitionsError(`definitions repo ${repo}: blob of ${file.path} is not base64 content`);
+      if (blob?.encoding !== "base64" || typeof blob.content !== "string")
+        throw new DefinitionsError(`definitions repo ${repo}: blob of ${file.path} is not base64 content`);
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, Buffer.from(blob.content, "base64"));
     }
@@ -164,7 +190,12 @@ export async function downloadCommit(gh: GitHubApi, source: DefinitionSource, sh
  * Downloads commit `sha` into a scratch folder, calls `use` with it and removes the folder. The watch's
  * folder (definitionFolder) is never written here, so a check cannot race the watch's own download.
  */
-export async function withScratchCommit<T>(gh: GitHubApi, source: DefinitionSource, sha: string, use: (from: FetchedDefinitions) => T): Promise<T> {
+export async function withScratchCommit<T>(
+  gh: GitHubApi,
+  source: DefinitionSource,
+  sha: string,
+  use: (from: FetchedDefinitions) => T,
+): Promise<T> {
   mkdirSync(root(source), { recursive: true });
   const scratch = mkdtempSync(join(root(source), ".check-"));
   try {
@@ -186,7 +217,13 @@ export function validationProblems(dir: string): string | null {
  * does with a folder and throws when it cannot. Resolves true once the new commit is recorded for the
  * next start, false when `signal` stops the watch.
  */
-export async function watchDefinitions(gh: GitHubApi, source: DefinitionSource, runningSha: string, build: (from: FetchedDefinitions) => void, signal: AbortSignal): Promise<boolean> {
+export async function watchDefinitions(
+  gh: GitHubApi,
+  source: DefinitionSource,
+  runningSha: string,
+  build: (from: FetchedDefinitions) => void,
+  signal: AbortSignal,
+): Promise<boolean> {
   const log = getLogger("factory");
   let rejectedSha: string | null = null;
   for (;;) {
@@ -200,7 +237,9 @@ export async function watchDefinitions(gh: GitHubApi, source: DefinitionSource, 
       if (fetched === null) continue;
       const problem = whyRejected(fetched, build);
       if (problem !== null) {
-        log.error(`definitions ${source.repo}@${source.branch} commit ${fetched.sha} rejected, still running commit ${runningSha}:\n${problem}`);
+        log.error(
+          `definitions ${source.repo}@${source.branch} commit ${fetched.sha} rejected, still running commit ${runningSha}:\n${problem}`,
+        );
         rejectedSha = fetched.sha;
         rmSync(fetched.dir, { recursive: true, force: true });
         continue;
@@ -213,7 +252,9 @@ export async function watchDefinitions(gh: GitHubApi, source: DefinitionSource, 
       }
       return true;
     } catch (error) {
-      log.warning(`definitions poll of ${source.repo}@${source.branch} failed, still running commit ${runningSha}; retrying on the next poll: ${errorMessage(error)}`);
+      log.warning(
+        `definitions poll of ${source.repo}@${source.branch} failed, still running commit ${runningSha}; retrying on the next poll: ${errorMessage(error)}`,
+      );
     }
   }
 }

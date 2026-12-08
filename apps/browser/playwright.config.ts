@@ -11,7 +11,25 @@ import { defineConfig, devices } from "@playwright/test";
 import { BASE_URL, SERVER_ENV, workerBaseUrl, workerDataDir, workerDatabaseUrl, workerPort } from "./e2e/world";
 
 /** The specs that write runs into a worker's database (apps/backend/test/e2e/seed.ts). */
-const SEEDING = ["runs.spec.ts", "run-page.spec.ts", "run-lanes.spec.ts", "run-transcript.spec.ts", "run-transcript-providers.spec.ts", "workers.spec.ts", "automations.spec.ts", "stakes.spec.ts", "contrast.spec.ts", "chat-approvals.spec.ts", "chat.spec.ts", "chat-tabs.spec.ts", "run-threads.spec.ts", "run-thread-chat.spec.ts", "run-threads-attention.spec.ts", "run-thread-gates.spec.ts", "blueprint-gates.spec.ts"];
+const SEEDING = [
+  "runs.spec.ts",
+  "run-page.spec.ts",
+  "run-lanes.spec.ts",
+  "run-transcript.spec.ts",
+  "run-transcript-providers.spec.ts",
+  "workers.spec.ts",
+  "automations.spec.ts",
+  "stakes.spec.ts",
+  "contrast.spec.ts",
+  "chat-approvals.spec.ts",
+  "chat.spec.ts",
+  "chat-tabs.spec.ts",
+  "run-threads.spec.ts",
+  "run-thread-chat.spec.ts",
+  "run-threads-attention.spec.ts",
+  "run-thread-gates.spec.ts",
+  "blueprint-gates.spec.ts",
+];
 
 /** Parallel workers, each with its own server for the seeded specs (world.ts). E2E_WORKERS overrides it. */
 const WORKERS = Number(process.env.E2E_WORKERS ?? Math.min(8, Math.max(4, availableParallelism())));
@@ -34,9 +52,13 @@ const server = (url: string, env: Record<string, string>) => ({
 export default defineConfig({
   testDir: "e2e",
   workers: WORKERS,
+  globalSetup: "./e2e/global-setup.ts",
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   reporter: "list",
+  // CI runs on runners that share one host with each other and with the factory (docs/running.md, "CI runner
+  // host"); two e2e jobs at once have taken a page past the default 5 s. As in apps/backend/vitest.config.ts.
+  ...(process.env.CI && { expect: { timeout: 15_000 } }),
   use: { baseURL: BASE_URL, trace: "retain-on-failure" },
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: SEEDING },

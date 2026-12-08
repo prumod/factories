@@ -9,8 +9,11 @@ The workflow of a factory, in `factory.yaml`: an `entry` Stage and the Stages th
 _Avoid_: Pipeline, state machine, workflow (alone)
 
 **Stage**:
-One node of the blueprint, with an ID (a dot path when nested, such as `work.verify`). A Stage names a Worker, a Runner, Skills and the Routes that leave it. A run is in one Stage at a time; a Rewind or Rerun targets a Stage the run has reached. A Stage of `kind: gate` is a Gate.
-_Avoid_: Step (for the node; a step is one run of a Stage), phase (for the node), state
+One node of the blueprint, with an ID (a dot path when nested, such as `work.verify`). A Stage names a Worker, a Runner, Skills and the Routes that leave it. A run is in one Stage at a time; a Rewind or Rerun targets a Stage the run has reached. A Stage of `kind: gate` is a Gate._Avoid_: Step (for the node; a step is one run of a Stage), phase (for the node), state
+
+**Step**:
+One run of a Stage, or of the core's own grading or pull-request phase. A Stage the run reaches again, by a rework, a Rewind or a Rerun, runs a new step. The Runner's sandbox, the Agent provider's session and the Transcript all belong to one step.
+_Avoid_: Stage (for one run of it)
 
 **Route**:
 An edge from a Stage to another Stage or to an end (`done`, `escalated`, `rejected`), with a plain-language `when` condition. The Stage's Worker picks the Route when the Stage has more than one.
@@ -31,6 +34,18 @@ _Avoid_: Provider (alone), runner, backend
 **Transcript**:
 The record an Agent provider keeps of one step run, stored as one file of lines. A resumed step appends each session's output to the same file.
 _Avoid_: Log, session file
+
+**Orchestrator**:
+The factory's one backend process, run as the `factory` service. It runs one engine per factory definition, starts each **Step** in its **Runner**'s sandbox, watches the agent there, and serves the dashboard.
+_Avoid_: Foreman (the triage Worker role and the dashboard chat agent), coordinator, engine (one per definition), factory (for the process)
+
+**Orchestrator restart**:
+The **Orchestrator** stopping and starting again while runs are in flight, from a deploy, a crash or a container restart, with no Owner or Member acting on a run.
+_Avoid_: Restart (alone; that is the run action), redeploy, recovery
+
+**Re-attach**:
+The **Orchestrator** taking back a running **Step** whose agent kept working in its sandbox after the Orchestrator lost contact with it, through an **Orchestrator restart** or an OpenSandbox restart. The step continues as the same try.
+_Avoid_: Resume (a step coming back after a wait), continue (the run action), adopt, reconnect
 
 **Rule**:
 A pattern to follow or a constraint to respect in Worker work. A rule says nothing about how long it applies.
@@ -114,9 +129,17 @@ _Avoid_: Resume, unpause, retry (for resuming a stopped or escalated run)
 An Owner or Member action on any non-terminal run (including `STOPPED` and `ESCALATED`) that stops any active sandbox, marks running or pending steps as interrupted, and moves the run into the permanent terminal `CANCELLED` state. A cancelled run is excluded from open runs and cannot be resumed with Continue. It makes no Code host issue or pull request mutations.
 _Avoid_: Abort, terminate, kill
 
+**Workspace**:
+The branch of the target repository that a run's Workers change, with the checkout of it. A run starts in a Workspace of its own: a new `factory/` branch, named for the issue and the run, that begins at the base branch. A new run starts in an earlier run's Workspace only when a person chooses it (New run on this branch) or the factory's `runs.new.workspace` is `current-checkout`. State made by one run (commits, pull requests) then reaches the next; otherwise it does not.
+_Avoid_: Worktree (a Git term; a Workspace is not a Git worktree), run branch, checkout (alone)
+
 **Restart**:
-An Owner or Member action on any run (regardless of state, Code host triggers, or open pull requests) that cancels the current run if it is non-terminal and creates a new run for the same issue from the blueprint's entry Stage using the stored ticket snapshot. It makes no Code host issue or pull request mutations. Restart retires the old Retry concept.
+An Owner or Member action on any run (regardless of state, Code host triggers, or open pull requests) that cancels the current run if it is non-terminal and creates a new run for the same issue from the blueprint's entry Stage using the stored ticket snapshot. The new run's Workspace is set by the factory's `runs.new.workspace`: a Workspace of its own (`new-worktree`, the default) or the restarted run's (`current-checkout`). It makes no Code host issue or pull request mutations. Restart retires the old Retry concept.
 _Avoid_: Retry (retired in favor of Restart), rerun (for starting a new run from scratch)
+
+**New run on this branch**:
+A Restart that always starts the new run in the restarted run's Workspace, whatever `runs.new.workspace` says. It is available on a run that has a branch.
+_Avoid_: Continue (that resumes the same run), restart on branch
 
 **Rewind**:
 An Owner or Member action on a run that has reached a Stage (its history keeps that Stage) that stops any active sandbox, marks running or pending steps as interrupted, records that Stage as the resume target, and pauses the run in `STOPPED`. Run history and Transcripts are kept. It makes no Code host issue or pull request mutations.

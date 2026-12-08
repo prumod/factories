@@ -10,10 +10,14 @@ import { beforeEach, describe, expect, test } from "vitest";
 
 import { REPO, tmpPath } from "./helpers.js";
 
-const TREE = ["apps", "packages", "scripts", "docker", "deploy", "Dockerfile", "definitions"];
+const TREE = ["apps", "packages", "scripts", "docker", "deploy", "Dockerfile", ".prumod-factory"];
 
 function run(cwd: string): SpawnSyncReturns<string> {
-  return spawnSync(join(cwd, "scripts", "check-core.sh"), [], { cwd, encoding: "utf8", env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` } });
+  return spawnSync(join(cwd, "scripts", "check-core.sh"), [], {
+    cwd,
+    encoding: "utf8",
+    env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
+  });
 }
 
 function gitAddAll(cwd: string): void {
@@ -45,16 +49,15 @@ test("repo code is generic", () => {
 const VIOLATIONS: Record<string, string> = {
   "target repo": 'export const REPO = "prumod/factory-test";\n',
   owner: 'export const OWNER = "prumod";\n',
-  alias: 'export const ALIAS = "Prumod";\n',
-  label: 'export const LABEL = "factory:Prumod";\n',
+  label: 'export const LABEL = "factory:Factory";\n',
   login: 'export const ASSIGNEE = "TiagoJacinto";\n',
   "model id": 'export const MODEL = "claude-sonnet-5-5";\n',
   "runner image": 'export const IMAGE = "node:22-bookworm-slim";\n',
-  "env target repo": 'export const REPO = process.env.FACTORY_TARGET_REPO;\n',
+  "env target repo": "export const REPO = process.env.FACTORY_TARGET_REPO;\n",
   "env trigger label": 'export const LABEL = process.env["FACTORY_TRIGGER_LABEL"];\n',
   "env other FACTORY_*": 'import { env } from "./config.js";\nexport const X = env("FACTORY_ASSIGNEES");\n',
-  "env FACTORY_LOG_LEVEL": 'export const X = process.env.FACTORY_LOG_LEVEL;\n',
-  "env from an env object": 'export const X = (env: NodeJS.ProcessEnv) => env.FACTORY_ASSIGNEES;\n',
+  "env FACTORY_LOG_LEVEL": "export const X = process.env.FACTORY_LOG_LEVEL;\n",
+  "env from an env object": "export const X = (env: NodeJS.ProcessEnv) => env.FACTORY_ASSIGNEES;\n",
 };
 
 describe("violation in code fails then passes when removed", () => {
@@ -91,7 +94,7 @@ test("literal list follows the definition", () => {
   writeFileSync(join(dir, "apps", "backend", "src", "adapters", "leak.ts"), 'export const ASSIGNEE = "acme-bot";\n');
   gitAddAll(dir);
   expect(run(dir).status).toBe(0);
-  const a = join(dir, "definitions/factory-test/automations/issue-assigned/automation.md");
+  const a = join(dir, ".prumod-factory/automations/issue-assigned/automation.md");
   writeFileSync(a, readFileSync(a, "utf8").replace("assignees: [", "assignees: [acme-bot, "));
   gitAddAll(dir);
   const r = run(dir);

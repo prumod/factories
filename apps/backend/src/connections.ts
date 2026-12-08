@@ -14,7 +14,9 @@ async function lookUpAccountName(app: GitHubApp, installationId: number): Promis
   try {
     return await app.accountName(installationId);
   } catch (error) {
-    getLogger("factory").warning(`could not look up the account of installation ${installationId}: ${errorMessage(error)}`);
+    getLogger("factory").warning(
+      `could not look up the account of installation ${installationId}: ${errorMessage(error)}`,
+    );
     return null;
   }
 }
@@ -29,7 +31,11 @@ export async function importInstallationFile(db: RegistryStore, app: GitHubApp):
   if (stored.length > 0) return stored;
   const installation_id = app.fileInstallation();
   if (installation_id === null) return [];
-  await db.addCodeHostConnection({ kind: "github", installation_id, account_name: await lookUpAccountName(app, installation_id) });
+  await db.addCodeHostConnection({
+    kind: "github",
+    installation_id,
+    account_name: await lookUpAccountName(app, installation_id),
+  });
   return db.codeHostConnections();
 }
 
@@ -37,7 +43,9 @@ export async function importInstallationFile(db: RegistryStore, app: GitHubApp):
 export function connectionTokens(app: GitHubApp, connection: CodeHostConnection | undefined): TokenSource {
   if (connection) return app.tokens(connection.installation_id);
   return async () => {
-    throw new Error("no GitHub connection: the App's settings directory has no installation-id file and the database holds no Code host connection");
+    throw new Error(
+      "no GitHub connection: the App's settings directory has no installation-id file and the database holds no Code host connection",
+    );
   };
 }
 
@@ -45,7 +53,10 @@ export function connectionTokens(app: GitHubApp, connection: CodeHostConnection 
  * The store and the GitHub token of a starting factory. The database opens, migrates and imports the
  * installation-id file on the first use of either, so a start refused before that touches no database.
  */
-export function connectOnDemand<D extends RegistryStore & { migrate(): Promise<void>; close(): Promise<void> }>(openDb: () => D, app: GitHubApp) {
+export function connectOnDemand<D extends RegistryStore & { migrate(): Promise<void>; close(): Promise<void> }>(
+  openDb: () => D,
+  app: GitHubApp,
+) {
   let db: D | null = null;
   let connected: Promise<{ db: D; tokens: TokenSource }> | null = null;
   const connect = () =>
@@ -92,14 +103,28 @@ export interface Connector {
   completeAll(installationIds: Array<number>): Promise<Array<CodeHostConnection>>;
 }
 
-export function createConnector({ db, app, webUrl, now = () => new Date() }: { db: RegistryStore; app: GitHubApp; webUrl: string; now?: () => Date }): Connector {
+export function createConnector({
+  db,
+  app,
+  webUrl,
+  now = () => new Date(),
+}: {
+  db: RegistryStore;
+  app: GitHubApp;
+  webUrl: string;
+  now?: () => Date;
+}): Connector {
   const createDraft = async (owner_login: string) => {
     const id = randomBytes(24).toString("base64url");
     await db.addConnectionDraft({ id, owner_login, expires_at: new Date(now().getTime() + DRAFT_TTL_MS) });
     return id;
   };
   const storeConnection = async (installation_id: number) =>
-    db.addCodeHostConnection({ kind: "github", installation_id, account_name: await lookUpAccountName(app, installation_id) });
+    db.addCodeHostConnection({
+      kind: "github",
+      installation_id,
+      account_name: await lookUpAccountName(app, installation_id),
+    });
   return {
     async start(owner_login) {
       const slug = await app.slug();

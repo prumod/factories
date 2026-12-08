@@ -5,26 +5,46 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
 import { assignmentFor } from "../src/blueprint.js";
-import { AgentSandbox, buildTar, doTriage, execute, PHASE_HANDLERS, StepFailure, STAGE_HANDLERS } from "../src/steps.js";
+import {
+  AgentSandbox,
+  buildTar,
+  doImplement,
+  doTriage,
+  doVerify,
+  execute,
+  PHASE_HANDLERS,
+  StepFailure,
+  STAGE_HANDLERS,
+} from "../src/steps.js";
 import { tmp, writeIn } from "./fakes.js";
-import { CFG, GH_TOKEN, OAUTH, stepFor, TRIAGE_OK, world } from "./step-harness.js";
+import { CFG, GH_TOKEN, moveRun, OAUTH, PLAN_OK, stepFor, TRIAGE_OK, world } from "./step-harness.js";
 
 describe("Claude result handling", () => {
   test("no result file: StepFailure with the final result event and the stderr tail", async () => {
     const w = await world();
     w.sb.agent = (call) => {
-      writeIn(call.root, "workspace/.factory/transcript.jsonl", JSON.stringify({ type: "result", subtype: "error_max_turns", result: "ran out" }) + "\n");
+      writeIn(
+        call.root,
+        "workspace/.factory/transcript.jsonl",
+        JSON.stringify({ type: "result", subtype: "error_max_turns", result: "ran out" }) + "\n",
+      );
       writeIn(call.root, "workspace/.factory/claude-stderr.txt", "boom\n");
       return 1;
     };
-    await expect(doTriage(w.ctx, w.run, stepFor(w))).rejects.toThrow("triage: no result file (claude exit 1; error_max_turns ran out; stderr: boom\n)");
+    await expect(doTriage(w.ctx, w.run, stepFor(w))).rejects.toThrow(
+      "triage: no result file (claude exit 1; error_max_turns ran out; stderr: boom\n)",
+    );
     expect(w.sb.deleted).toEqual(["sb-1"]); // the sandbox goes even when the step fails
   });
 
   test("a raw U+2028 inside the final result's text does not lose the result", async () => {
     const w = await world();
     w.sb.agent = (call) => {
-      writeIn(call.root, "workspace/.factory/transcript.jsonl", JSON.stringify({ type: "result", subtype: "error_during_execution", result: "first second" }) + "\n");
+      writeIn(
+        call.root,
+        "workspace/.factory/transcript.jsonl",
+        JSON.stringify({ type: "result", subtype: "error_during_execution", result: "first second" }) + "\n",
+      );
       return 1;
     };
     await expect(doTriage(w.ctx, w.run, stepFor(w))).rejects.toThrow("error_during_execution first second;");
@@ -33,8 +53,22 @@ describe("Claude result handling", () => {
   test("records each model once, sorted by code point, skipping lines that are not messages", async () => {
     const w = await world();
     w.sb.agent = (call) => {
-      const lines = ["[1,2]", "null", "not json", { type: "system", model: "b" }, { type: "system", model: "" }, { type: "assistant", message: null }, { type: "assistant", message: { model: "B" } }, { type: "result", modelUsage: null }, { type: "result", modelUsage: { b: {}, a: {} } }];
-      writeIn(call.root, "workspace/.factory/transcript.jsonl", lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n") + "\n");
+      const lines = [
+        "[1,2]",
+        "null",
+        "not json",
+        { type: "system", model: "b" },
+        { type: "system", model: "" },
+        { type: "assistant", message: null },
+        { type: "assistant", message: { model: "B" } },
+        { type: "result", modelUsage: null },
+        { type: "result", modelUsage: { b: {}, a: {} } },
+      ];
+      writeIn(
+        call.root,
+        "workspace/.factory/transcript.jsonl",
+        lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n") + "\n",
+      );
       writeIn(call.root, "workspace/.factory/result.json", JSON.stringify(TRIAGE_OK));
       return 0;
     };
@@ -47,8 +81,15 @@ describe("Claude result handling", () => {
     const w = await world();
     w.sb.agent = (call) => writeIn(call.root, "workspace/.factory/result.json", "{nope");
     await expect(doTriage(w.ctx, w.run, stepFor(w))).rejects.toThrow(/^triage: result file is not JSON/);
-    w.sb.agent = (call) => writeIn(call.root, "workspace/.factory/result.json", JSON.stringify({ skill: "triage", decision: "maybe", summary: "", extra: 1 }));
-    const err = (await doTriage(w.ctx, w.run, stepFor(w, { id: "run-1-s2-t2", try: 2 })).catch((error: unknown) => error)) as Error;
+    w.sb.agent = (call) =>
+      writeIn(
+        call.root,
+        "workspace/.factory/result.json",
+        JSON.stringify({ skill: "triage", decision: "maybe", summary: "", extra: 1 }),
+      );
+    const err = (await doTriage(w.ctx, w.run, stepFor(w, { id: "run-1-s2-t2", try: 2 })).catch(
+      (error: unknown) => error,
+    )) as Error;
     expect(err).toBeInstanceOf(StepFailure);
     expect(err.message).toMatch(/^triage: result does not match its schema: /);
     expect(err.message).toContain("(root): must NOT have additional properties");
@@ -74,8 +115,12 @@ describe("Claude result handling", () => {
     const before = r.setupCommands;
     r.setupCommands = ["echo ready > /workspace/ready.txt", "echo nope >&2; exit 3"];
     try {
-      await expect(doTriage(w.ctx, w.run, stepFor(w))).rejects.toThrow(`runner ${name} setup command failed (3): nope\n`);
-      expect(w.sb.commands.map((c) => c.command)).toContain("cd /workspace/repo 2>/dev/null || cd /workspace; echo ready > /workspace/ready.txt");
+      await expect(doTriage(w.ctx, w.run, stepFor(w))).rejects.toThrow(
+        `runner ${name} setup command failed (3): nope\n`,
+      );
+      expect(w.sb.commands.map((c) => c.command)).toContain(
+        "cd /workspace/repo 2>/dev/null || cd /workspace; echo ready > /workspace/ready.txt",
+      );
       expect(w.sb.deleted).toEqual(["sb-1"]);
     } finally {
       if (before === undefined) delete r.setupCommands;
@@ -85,7 +130,9 @@ describe("Claude result handling", () => {
 
   test("a sandbox that fails to extract its inputs fails the step", async () => {
     const w = await world();
-    w.sb.before.push((_id, cmd) => (cmd.startsWith("tar ") ? { exitCode: 2, stdout: "", stderr: "tar: broken" } : undefined));
+    w.sb.before.push((_id, cmd) =>
+      cmd.startsWith("tar ") ? { exitCode: 2, stdout: "", stderr: "tar: broken" } : undefined,
+    );
     await expect(doTriage(w.ctx, w.run, stepFor(w))).rejects.toThrow("could not load inputs into sandbox: tar: broken");
   });
 });
@@ -96,7 +143,10 @@ describe("execute", () => {
     w.results.triage = () => ({ ...TRIAGE_OK, summary: `clear ${GH_TOKEN}` });
     const ok = stepFor(w);
     await execute(w.ctx, ok.id);
-    expect(w.mem.steps.get(ok.id)).toMatchObject({ status: "succeeded", outcome: { ...TRIAGE_OK, summary: "clear [REDACTED]" } });
+    expect(w.mem.steps.get(ok.id)).toMatchObject({
+      status: "succeeded",
+      outcome: { ...TRIAGE_OK, summary: "clear [REDACTED]" },
+    });
     expect(w.mem.steps.get(ok.id)!.finished_at).toBeInstanceOf(Date);
 
     w.sb.agent = (call) => writeIn(call.root, "workspace/.factory/claude-stderr.txt", `leaked ${GH_TOKEN}`);
@@ -111,14 +161,20 @@ describe("execute", () => {
     };
     const crashed = stepFor(w, { id: "run-1-s2-t3", try: 3 });
     await execute(w.ctx, crashed.id);
-    expect(w.mem.steps.get(crashed.id)).toMatchObject({ status: "failed", error: "TypeError: socket hang up [REDACTED]" });
+    expect(w.mem.steps.get(crashed.id)).toMatchObject({
+      status: "failed",
+      error: "TypeError: socket hang up [REDACTED]",
+    });
   });
 
   test("an unknown state fails its step; the handler tables cover every stage kind and core phase", async () => {
     const w = await world("RECEIVED");
     const s = stepFor(w);
     await execute(w.ctx, s.id);
-    expect(w.mem.steps.get(s.id)).toMatchObject({ status: "failed", error: "Error: blueprint has no leaf stage RECEIVED" });
+    expect(w.mem.steps.get(s.id)).toMatchObject({
+      status: "failed",
+      error: "Error: blueprint has no leaf stage RECEIVED",
+    });
     expect(Object.keys(STAGE_HANDLERS)).toEqual(["triage", "plan", "implement", "verify", "stage"]);
     expect(Object.keys(PHASE_HANDLERS)).toEqual(["GRADE", "OPEN_PR"]);
   });
@@ -155,6 +211,35 @@ describe("AgentSandbox", () => {
     expect(seen[0]?.["factory-env"]).toBe("staging");
     expect(seen[1]?.["factory-env"]).toBeUndefined();
   });
+
+  test("doTriage short-circuits on a Worker wait request with snapshot and single release", async () => {
+    // state verification
+    const wTriage = await world("triage");
+    wTriage.results.triage = () => ({ skill: "question", prompt: "Clarify scope?" });
+    const triageOut = await doTriage(wTriage.ctx, wTriage.run, stepFor(wTriage));
+    expect(triageOut).toEqual({ skill: "question", prompt: "Clarify scope?", snapshot_id: "snap-sb-1-1" });
+    expect(wTriage.sb.snapshots).toEqual([{ sandbox: "sb-1", snapshot: "snap-sb-1-1" }]);
+    expect(wTriage.sb.deleted).toEqual(["sb-1"]);
+  });
+
+  test("doVerify short-circuits on a Worker wait request before evidence collection", async () => {
+    // state verification
+    const wVerify = await world("implement", { plan: PLAN_OK });
+    await doImplement(wVerify.ctx, wVerify.run, stepFor(wVerify));
+    const verifyRun = moveRun(wVerify, "verify", { head_sha: wVerify.mem.runs.get("run-1")!.head_sha });
+    wVerify.results.verify = () => ({ skill: "approval", kind: "tool use", text: "Run destructive check?" });
+    const verifyStep = stepFor(wVerify);
+    const verifyOut = await doVerify(wVerify.ctx, verifyRun, verifyStep);
+    expect(verifyOut).toEqual({
+      skill: "approval",
+      kind: "tool use",
+      text: "Run destructive check?",
+      snapshot_id: "snap-sb-2-1",
+    });
+    expect(wVerify.mem.steps.get(verifyStep.id)!.evidence).toEqual([]);
+    expect(wVerify.sb.snapshots).toEqual([{ sandbox: "sb-2", snapshot: "snap-sb-2-1" }]);
+    expect(wVerify.sb.deleted).toEqual(["sb-1", "sb-2"]);
+  });
 });
 
 describe("the input tarball", () => {
@@ -166,7 +251,10 @@ describe("the input tarball", () => {
     writeFileSync(join(src, "run.sh"), "#!/bin/sh\n");
     execFileSync("chmod", ["755", join(src, "run.sh")]);
     symlinkSync("run.sh", join(src, "link"));
-    const tgz = buildTar(new Map([["workspace/.factory/t.json", Buffer.from('{"a": "ü"}')]]), new Map([["workspace/repo", src]]));
+    const tgz = buildTar(
+      new Map([["workspace/.factory/t.json", Buffer.from('{"a": "ü"}')]]),
+      new Map([["workspace/repo", src]]),
+    );
     const out = tmp();
     writeFileSync(join(out, "in.tgz"), tgz);
     const r = spawnSync("tar", ["-xzf", "in.tgz", "--no-same-owner"], { cwd: out, encoding: "utf8" });

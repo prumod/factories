@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { createAppAuth } from "@octokit/auth-app";
 import { request as defaultRequest } from "@octokit/request";
 
+import type { RepositoryIdentity } from "./db.js";
+
 /** Returns a token that is valid now. Every GitHub request and every git push asks for one. */
 export type TokenSource = () => Promise<string>;
 
@@ -50,7 +52,12 @@ export function appCredentialsFromDir(dir: string = GITHUB_APP_DIR): AppCredenti
 export function appTokens(c: AppCredentials, request?: Parameters<typeof createAppAuth>[0]["request"]): TokenSource {
   // Omit `request` when absent: createAppAuth merges its options over its default client, so an
   // explicit `request: undefined` would replace the default with nothing.
-  const auth = createAppAuth({ appId: c.appId, privateKey: c.privateKey, installationId: c.installationId, ...(request && { request }) });
+  const auth = createAppAuth({
+    appId: c.appId,
+    privateKey: c.privateKey,
+    installationId: c.installationId,
+    ...(request && { request }),
+  });
   return async () => (await auth({ type: "installation" })).token;
 }
 
@@ -63,8 +70,8 @@ export interface GitHubApp {
   accountName(installationId: number): Promise<string>;
   /** The App's slug, the name in the URL of its install page. Rejects when GitHub cannot tell it. */
   slug(): Promise<string>;
-  /** The repositories (`owner/name`) the installation can see, as GitHub lists them now. Rejects when GitHub cannot list them. */
-  installationRepositories(installationId: number): Promise<Array<string>>;
+  /** The repositories (id and `owner/name`) the installation can see, as GitHub lists them now. Rejects when GitHub cannot list them. */
+  installationRepositories(installationId: number): Promise<Array<RepositoryIdentity>>;
 }
 
 /** GitHub's largest page. */
@@ -74,7 +81,11 @@ const LISTING_PAGE_SIZE = 100;
 const ACCOUNT_LOOKUP_TIMEOUT_MS = 10_000;
 
 /** The App from its settings directory. `request` replaces the HTTP client in tests. */
-export function gitHubAppFromDir(dir: string = GITHUB_APP_DIR, request: typeof defaultRequest = defaultRequest, lookupTimeoutMs = ACCOUNT_LOOKUP_TIMEOUT_MS): GitHubApp {
+export function gitHubAppFromDir(
+  dir: string = GITHUB_APP_DIR,
+  request: typeof defaultRequest = defaultRequest,
+  lookupTimeoutMs = ACCOUNT_LOOKUP_TIMEOUT_MS,
+): GitHubApp {
   const identity = appIdentityFromDir(dir);
   const tokens = (installationId: number) => appTokens({ ...identity, installationId }, request);
   return {
@@ -82,7 +93,7 @@ export function gitHubAppFromDir(dir: string = GITHUB_APP_DIR, request: typeof d
     tokens,
     installationRepositories: async (installationId) => {
       const token = await tokens(installationId)();
-      const names: Array<string> = [];
+      const names: Array<RepositoryIdentity> = [];
       for (let page = 1; ; page++) {
         const { data } = await request("GET /installation/repositories", {
           per_page: LISTING_PAGE_SIZE,
@@ -90,13 +101,16 @@ export function gitHubAppFromDir(dir: string = GITHUB_APP_DIR, request: typeof d
           headers: { authorization: `bearer ${token}` },
           request: { signal: AbortSignal.timeout(lookupTimeoutMs) },
         });
-        names.push(...data.repositories.map((repository) => repository.full_name));
+        names.push(...data.repositories.map(({ id, full_name }) => ({ id: Number(id), name: full_name })));
         if (data.repositories.length < LISTING_PAGE_SIZE) return names;
       }
     },
     slug: async () => {
       const { token } = await createAppAuth({ ...identity, request })({ type: "app" });
-      const { data } = await request("GET /app", { headers: { authorization: `bearer ${token}` }, request: { signal: AbortSignal.timeout(lookupTimeoutMs) } });
+      const { data } = await request("GET /app", {
+        headers: { authorization: `bearer ${token}` },
+        request: { signal: AbortSignal.timeout(lookupTimeoutMs) },
+      });
       if (!data?.slug) throw new Error("GitHub names no slug for the App");
       return data.slug;
     },

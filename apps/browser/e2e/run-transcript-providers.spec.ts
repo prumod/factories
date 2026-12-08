@@ -24,7 +24,20 @@ async function openTranscript(page: Page, transcript: string, provider: "claude"
     title: "Read every provider",
     startedAt: start,
     history: [
-      { state: "implement", at: at(MIN), tries: [{ status: "succeeded", startedAt: at(MIN), finishedAt: at(11 * MIN), outcome: { ok: true, reason: "done" }, provider, transcript }] },
+      {
+        state: "implement",
+        at: at(MIN),
+        tries: [
+          {
+            status: "succeeded",
+            startedAt: at(MIN),
+            finishedAt: at(11 * MIN),
+            outcome: { ok: true, reason: "done" },
+            provider,
+            transcript,
+          },
+        ],
+      },
       { state: "verify", at: at(12 * MIN) },
     ],
   });
@@ -38,14 +51,26 @@ async function openTranscript(page: Page, transcript: string, provider: "claude"
 }
 
 test("an agy transcript renders its message, tool call and finish line", async ({ page }) => {
-  const update = (step_index: number, state: string, step_type: string, fields: Record<string, unknown>) => ({ event: "step_update", conversation_id: "main", step_update: { conversation_id: "main", step_index, state, step_type, ...fields } });
+  const update = (step_index: number, state: string, step_type: string, fields: Record<string, unknown>) => ({
+    event: "step_update",
+    conversation_id: "main",
+    step_update: { conversation_id: "main", step_index, state, step_type, ...fields },
+  });
   const tool = { name: "run_command", parameters: { command: "npm test" } };
   const transcript = [
     { event: "init", conversation_id: "main", init: { model: "e2e-agy-model" } },
     update(0, "ACTIVE", "agent_response", { text_delta: "Running the tests." }),
     update(1, "ACTIVE", "tool", { tool_name: "run_command", tool_info: tool }),
-    update(1, "DONE", "tool", { tool_name: "run_command", duration_seconds: 2, tool_info: { ...tool, output: "1 passing" } }),
-    { event: "result", conversation_id: "main", result: { status: "SUCCESS", response: "done", num_turns: 2, duration_seconds: 5 } },
+    update(1, "DONE", "tool", {
+      tool_name: "run_command",
+      duration_seconds: 2,
+      tool_info: { ...tool, output: "1 passing" },
+    }),
+    {
+      event: "result",
+      conversation_id: "main",
+      result: { status: "SUCCESS", response: "done", num_turns: 2, duration_seconds: 5 },
+    },
   ]
     .map((l) => JSON.stringify(l))
     .join("\n");
@@ -68,7 +93,13 @@ test("a resumed step's transcript shows a Finished line after each session", asy
   await expect(tab.getByRole("region", { name: "Result" })).toHaveCount(2);
   await expect(tab.getByRole("region", { name: "Result" }).nth(0)).toContainText("Finished: success");
   await expect(tab.getByRole("region", { name: "Result" }).nth(1)).toContainText("Finished: success");
-  const [first, finished, second] = await Promise.all([tab.getByText("First session."), tab.getByRole("region", { name: "Result" }).nth(0), tab.getByText("Second session.")].map(async (l) => (await l.boundingBox())!));
+  const [first, finished, second] = await Promise.all(
+    [
+      tab.getByText("First session."),
+      tab.getByRole("region", { name: "Result" }).nth(0),
+      tab.getByText("Second session."),
+    ].map(async (l) => (await l.boundingBox())!),
+  );
   expect(finished!.y, "the first session's finish line follows its message").toBeGreaterThan(first!.y);
   expect(second!.y, "the second session starts after that line").toBeGreaterThan(finished!.y);
 });

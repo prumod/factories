@@ -32,10 +32,18 @@ test("slack payload names the run", async () => {
       res.writeHead(200).end();
     });
   });
-  await new Promise<void>((r) => { server.listen(0, "127.0.0.1", r); });
+  await new Promise<void>((r) => {
+    server.listen(0, "127.0.0.1", r);
+  });
   try {
     const { port } = server.address() as AddressInfo;
-    await new SlackNotifier(`http://127.0.0.1:${port}/slack`).notify("ESCALATED", "run-42", "o/r#1", "https://example.invalid/1", "needs a human");
+    await new SlackNotifier(`http://127.0.0.1:${port}/slack`).notify(
+      "ESCALATED",
+      "run-42",
+      "o/r#1",
+      "https://example.invalid/1",
+      "needs a human",
+    );
   } finally {
     server.close();
   }
@@ -46,27 +54,72 @@ test("slack payload names the run", async () => {
 const LABELS = new Set(["factory:Acme"]);
 const ASSIGNEES = new Set(["acme-bot"]);
 
-function ev(kind: string, kw: { label?: string; assignee?: string; actor_type?: string; at?: string } = {}): TimelineEvent {
-  const e: TimelineEvent = { event: kind, actor: { type: kw.actor_type ?? "User" }, created_at: kw.at ?? "2026-01-02T00:00:00Z" };
+function ev(
+  kind: string,
+  kw: { label?: string; assignee?: string; actor_type?: string; at?: string } = {},
+): TimelineEvent {
+  const e: TimelineEvent = {
+    event: kind,
+    actor: { type: kw.actor_type ?? "User" },
+    created_at: kw.at ?? "2026-01-02T00:00:00Z",
+  };
   if (kw.label !== undefined) e.label = { name: kw.label };
   if (kw.assignee !== undefined) e.assignee = { login: kw.assignee };
   return e;
 }
 
 test("label then assign triggers", () => {
-  expect(assignedWithLabel([ev("labeled", { label: "factory:Acme" }), ev("assigned", { assignee: "acme-bot" })], ASSIGNEES, LABELS)).toBe(true);
+  expect(
+    assignedWithLabel(
+      [ev("labeled", { label: "factory:Acme" }), ev("assigned", { assignee: "acme-bot" })],
+      ASSIGNEES,
+      LABELS,
+    ),
+  ).toBe(true);
 });
 
-test("assign before label does not trigger", () => {
-  expect(assignedWithLabel([ev("assigned", { assignee: "acme-bot" }), ev("labeled", { label: "factory:Acme" })], ASSIGNEES, LABELS)).toBe(false);
+test("assign before label triggers", () => {
+  expect(
+    assignedWithLabel(
+      [ev("assigned", { assignee: "acme-bot" }), ev("labeled", { label: "factory:Acme" })],
+      ASSIGNEES,
+      LABELS,
+    ),
+  ).toBe(true);
+});
+
+test("a label removed after the assignment does not trigger", () => {
+  expect(
+    assignedWithLabel(
+      [
+        ev("assigned", { assignee: "acme-bot" }),
+        ev("labeled", { label: "factory:Acme" }),
+        ev("unlabeled", { label: "factory:Acme" }),
+      ],
+      ASSIGNEES,
+      LABELS,
+    ),
+  ).toBe(false);
 });
 
 test("filters combine with AND", () => {
-  expect(assignedWithLabel([ev("labeled", { label: "other" }), ev("assigned", { assignee: "acme-bot" })], ASSIGNEES, LABELS)).toBe(false);
-  expect(assignedWithLabel([ev("labeled", { label: "factory:Acme" }), ev("assigned", { assignee: "someone" })], ASSIGNEES, LABELS)).toBe(false);
+  expect(
+    assignedWithLabel([ev("labeled", { label: "other" }), ev("assigned", { assignee: "acme-bot" })], ASSIGNEES, LABELS),
+  ).toBe(false);
   expect(
     assignedWithLabel(
-      [ev("labeled", { label: "factory:Acme" }), ev("unlabeled", { label: "factory:Acme" }), ev("assigned", { assignee: "acme-bot" })],
+      [ev("labeled", { label: "factory:Acme" }), ev("assigned", { assignee: "someone" })],
+      ASSIGNEES,
+      LABELS,
+    ),
+  ).toBe(false);
+  expect(
+    assignedWithLabel(
+      [
+        ev("labeled", { label: "factory:Acme" }),
+        ev("unlabeled", { label: "factory:Acme" }),
+        ev("assigned", { assignee: "acme-bot" }),
+      ],
       ASSIGNEES,
       LABELS,
     ),
@@ -75,7 +128,11 @@ test("filters combine with AND", () => {
 
 test("assignment by a bot does not trigger", () => {
   expect(
-    assignedWithLabel([ev("labeled", { label: "factory:Acme" }), ev("assigned", { assignee: "acme-bot", actor_type: "Bot" })], ASSIGNEES, LABELS),
+    assignedWithLabel(
+      [ev("labeled", { label: "factory:Acme" }), ev("assigned", { assignee: "acme-bot", actor_type: "Bot" })],
+      ASSIGNEES,
+      LABELS,
+    ),
   ).toBe(false);
 });
 
@@ -124,14 +181,21 @@ function issue(n: number, labels: Array<string>, assignees: Array<string>) {
 
 test("intake polls only the configured repo and qualifying issues", async () => {
   const gh = new FakeGitHub(
-    [issue(1, ["factory:Acme"], ["acme-bot"]), issue(2, ["other"], ["acme-bot"]), issue(3, ["factory:Acme"], ["acme-bot"])],
+    [
+      issue(1, ["factory:Acme"], ["acme-bot"]),
+      issue(2, ["other"], ["acme-bot"]),
+      issue(3, ["factory:Acme"], ["acme-bot"]),
+    ],
     {
       1: [ev("labeled", { label: "factory:Acme" }), ev("assigned", { assignee: "acme-bot" })],
       3: [ev("assigned", { assignee: "acme-bot" }), ev("labeled", { label: "factory:Acme" })],
     },
   );
   const tickets = await new GitHubIntake(gh, "acme/api", [["route", ["acme-bot"], ["factory:Acme"]]]).poll();
-  expect(tickets.map(([a, t]) => [a, t.ref])).toEqual([["route", "acme/api#1"]]);
+  expect(tickets.map(([a, t]) => [a, t.ref])).toEqual([
+    ["route", "acme/api#1"],
+    ["route", "acme/api#3"],
+  ]);
   expect(gh.calls.every(([path]) => path.startsWith("/repos/acme/api/"))).toBe(true);
 });
 
@@ -141,14 +205,22 @@ test("each issue goes to the first trigger whose label it carries", async () => 
     {
       1: [ev("labeled", { label: "bug" }), ev("assigned", { assignee: "acme-bot" })],
       2: [ev("labeled", { label: "feature" }), ev("assigned", { assignee: "acme-bot" })],
-      3: [ev("labeled", { label: "bug" }), ev("labeled", { label: "feature" }), ev("assigned", { assignee: "acme-bot" })],
+      3: [
+        ev("labeled", { label: "bug" }),
+        ev("labeled", { label: "feature" }),
+        ev("assigned", { assignee: "acme-bot" }),
+      ],
     },
   );
   const intake = new GitHubIntake(gh, "acme/api", [
     ["bug", ["acme-bot"], ["bug"]],
     ["feature", ["acme-bot"], ["feature"]],
   ]);
-  expect((await intake.poll()).map(([a, t]) => [a, t.number])).toEqual([["bug", 1], ["feature", 2], ["bug", 3]]);
+  expect((await intake.poll()).map(([a, t]) => [a, t.number])).toEqual([
+    ["bug", 1],
+    ["feature", 2],
+    ["bug", 3],
+  ]);
 });
 
 describe("gaps: intake", () => {
@@ -161,11 +233,17 @@ describe("gaps: intake", () => {
   });
 
   test("a ticket carries the time of the latest qualifying assignment, so a reassignment shows on the next poll", async () => {
-    const events = [ev("labeled", { label: "bug" }), ev("assigned", { assignee: "acme-bot", at: "2026-01-02T00:00:00Z" })];
+    const events = [
+      ev("labeled", { label: "bug" }),
+      ev("assigned", { assignee: "acme-bot", at: "2026-01-02T00:00:00Z" }),
+    ];
     const gh = new FakeGitHub([issue(1, ["bug"], ["acme-bot"])], { 1: events });
     const intake = new GitHubIntake(gh, "acme/api", [["bug", ["acme-bot"], ["bug"]]]);
     expect((await intake.poll())[0]![1].assigned_at).toBe("2026-01-02T00:00:00Z");
-    events.push(ev("unassigned", { assignee: "acme-bot" }), ev("assigned", { assignee: "acme-bot", at: "2026-01-03T00:00:00Z" }));
+    events.push(
+      ev("unassigned", { assignee: "acme-bot" }),
+      ev("assigned", { assignee: "acme-bot", at: "2026-01-03T00:00:00Z" }),
+    );
     expect((await intake.poll())[0]![1].assigned_at).toBe("2026-01-03T00:00:00Z");
   });
 
@@ -183,13 +261,21 @@ describe("gaps: intake", () => {
     });
     const out = await new GitHubIntake(gh, "acme/api", [["bug", ["b-bot", "a-bot"], ["bug"]]]).poll();
     expect(out.map(([a, t]) => [a, t.number])).toEqual([["bug", 1]]);
-    expect(gh.calls.filter(([p]) => !p.endsWith("/events")).map(([, params]) => params?.assignee)).toEqual(["a-bot", "b-bot"]);
+    expect(gh.calls.filter(([p]) => !p.endsWith("/events")).map(([, params]) => params?.assignee)).toEqual([
+      "a-bot",
+      "b-bot",
+    ]);
   });
 
   test("poll lists open issues by login, oldest first, and returns tickets without comments", async () => {
     const gh = new FakeGitHub([issue(1, ["bug"], ["acme-bot"])], { 1: bot });
-    const [[, ticket]] = await new GitHubIntake(gh, "acme/api", [["bug", ["acme-bot"], ["bug"]]]).poll() as [[string, any]];
-    expect(gh.calls[0]).toEqual(["/repos/acme/api/issues", { state: "open", assignee: "acme-bot", sort: "created", direction: "asc" }]);
+    const [[, ticket]] = (await new GitHubIntake(gh, "acme/api", [["bug", ["acme-bot"], ["bug"]]]).poll()) as [
+      [string, any],
+    ];
+    expect(gh.calls[0]).toEqual([
+      "/repos/acme/api/issues",
+      { state: "open", assignee: "acme-bot", sort: "created", direction: "asc" },
+    ]);
     expect(ticket).toEqual({
       source: "github",
       ref: "acme/api#1",
@@ -208,38 +294,69 @@ describe("gaps: intake", () => {
   });
 
   test("get marks factory comments", async () => {
-    const gh = new FakeGitHub([], {}, {
-      7: [
-        { id: 1, user: { login: "h" }, body: "hello", created_at: "t1" },
-        { id: 2, user: null, body: `hi\n\n${marker("k")}`, created_at: "t2" },
-        { id: 3, body: null, created_at: "t3" },
-      ],
-    }, [issue(7, ["bug"], [])]);
+    const gh = new FakeGitHub(
+      [],
+      {},
+      {
+        7: [
+          { id: 1, user: { login: "h" }, body: "hello", created_at: "t1" },
+          { id: 2, user: null, body: `hi\n\n${marker("k")}`, created_at: "t2" },
+          { id: 3, body: null, created_at: "t3" },
+        ],
+      },
+      [issue(7, ["bug"], [])],
+    );
     const t = await new GitHubIntake(gh, "acme/api", []).get("acme/api#7");
     expect(gh.requests[0]).toEqual(["GET", "/repos/acme/api/issues/7", undefined]);
-    expect(t.comments.map((c) => [c.id, c.author, c.from_factory])).toEqual([[1, "h", false], [2, "", true], [3, "", false]]);
+    expect(t.comments.map((c) => [c.id, c.author, c.from_factory])).toEqual([
+      [1, "h", false],
+      [2, "", true],
+      [3, "", false],
+    ]);
   });
 
   test("get marks a bot account's comment, so a gate does not take it for a person's reply", async () => {
-    const gh = new FakeGitHub([], {}, {
-      7: [
-        { id: 1, user: { login: "h", type: "User" }, body: "a person", created_at: "t1" },
-        { id: 2, user: { login: "ci-app[bot]", type: "Bot" }, body: "a bot", created_at: "t2" },
-      ],
-    }, [issue(7, ["bug"], [])]);
+    const gh = new FakeGitHub(
+      [],
+      {},
+      {
+        7: [
+          { id: 1, user: { login: "h", type: "User" }, body: "a person", created_at: "t1" },
+          { id: 2, user: { login: "ci-app[bot]", type: "Bot" }, body: "a bot", created_at: "t2" },
+        ],
+      },
+      [issue(7, ["bug"], [])],
+    );
     const t = await new GitHubIntake(gh, "acme/api", []).get("acme/api#7");
-    expect(t.comments.map((c) => [c.author, c.from_bot])).toEqual([["h", false], ["ci-app[bot]", true]]);
+    expect(t.comments.map((c) => [c.author, c.from_bot])).toEqual([
+      ["h", false],
+      ["ci-app[bot]", true],
+    ]);
   });
 
   test("get keeps the author association of a comment, so a gate can tell an Owner or a Member from anyone else", async () => {
-    const gh = new FakeGitHub([], {}, {
-      7: [
-        { id: 1, user: { login: "h", type: "User" }, body: "the owner", created_at: "t1", author_association: "OWNER" },
-        { id: 2, user: { login: "g", type: "User" }, body: "a passer-by", created_at: "t2" },
-      ],
-    }, [issue(7, ["bug"], [])]);
+    const gh = new FakeGitHub(
+      [],
+      {},
+      {
+        7: [
+          {
+            id: 1,
+            user: { login: "h", type: "User" },
+            body: "the owner",
+            created_at: "t1",
+            author_association: "OWNER",
+          },
+          { id: 2, user: { login: "g", type: "User" }, body: "a passer-by", created_at: "t2" },
+        ],
+      },
+      [issue(7, ["bug"], [])],
+    );
     const t = await new GitHubIntake(gh, "acme/api", []).get("acme/api#7");
-    expect(t.comments.map((c) => [c.author, c.author_association])).toEqual([["h", "OWNER"], ["g", undefined]]);
+    expect(t.comments.map((c) => [c.author, c.author_association])).toEqual([
+      ["h", "OWNER"],
+      ["g", undefined],
+    ]);
   });
 
   test("comment returns the URL of an existing comment with the same key and posts nothing", async () => {
@@ -249,9 +366,13 @@ describe("gaps: intake", () => {
   });
 
   test("comment posts the body followed by the marker when the key is new", async () => {
-    const gh = new FakeGitHub([], {}, { 7: [{ id: 1, body: marker("other"), html_url: "https://c/1" }] }, [{ html_url: "https://c/2" }]);
+    const gh = new FakeGitHub([], {}, { 7: [{ id: 1, body: marker("other"), html_url: "https://c/1" }] }, [
+      { html_url: "https://c/2" },
+    ]);
     expect(await new GitHubIntake(gh, "acme/api", []).comment("acme/api#7", "k1", "text")).toBe("https://c/2");
-    expect(gh.requests).toEqual([["POST", "/repos/acme/api/issues/7/comments", { json: { body: "text\n\n<!-- factory:k1 -->" } }]]);
+    expect(gh.requests).toEqual([
+      ["POST", "/repos/acme/api/issues/7/comments", { json: { body: "text\n\n<!-- factory:k1 -->" } }],
+    ]);
   });
 });
 
@@ -275,7 +396,13 @@ describe("gaps: marker and ref helpers", () => {
   });
 
   test("an assignment with no assignee or label name is ignored", () => {
-    expect(assignedWithLabel([{ event: "labeled" }, { event: "assigned" }, { event: "assigned", assignee: null }], ASSIGNEES, LABELS)).toBe(false);
+    expect(
+      assignedWithLabel(
+        [{ event: "labeled" }, { event: "assigned" }, { event: "assigned", assignee: null }],
+        ASSIGNEES,
+        LABELS,
+      ),
+    ).toBe(false);
   });
 });
 
@@ -292,7 +419,10 @@ describe("gaps: GitHub client", () => {
       if (r instanceof Error) throw r;
       return r;
     }) as unknown as typeof fetch;
-    const gh = new GitHub(async () => "tok-SECRET-123", { fetch: fetchFake, sleep: async (ms) => void sleeps.push(ms) });
+    const gh = new GitHub(async () => "tok-SECRET-123", {
+      fetch: fetchFake,
+      sleep: async (ms) => void sleeps.push(ms),
+    });
     return { gh, calls, sleeps };
   }
   const ok = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -412,7 +542,11 @@ describe("gaps: notifier", () => {
     });
     return new Promise<{ url: string; received: Array<any>; close: () => void }>((resolve) => {
       server.listen(0, "127.0.0.1", () =>
-        resolve({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/hook`, received, close: () => server.close() }),
+        resolve({
+          url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/hook`,
+          received,
+          close: () => server.close(),
+        }),
       );
     });
   }
@@ -441,7 +575,9 @@ describe("gaps: notifier", () => {
   test("a failing webhook raises with the status", async () => {
     const w = await webhook(500);
     try {
-      await expect(new SlackNotifier(w.url).notify("E", "r", "o/r#1", "u", "m")).rejects.toThrow("Slack webhook returned HTTP 500");
+      await expect(new SlackNotifier(w.url).notify("E", "r", "o/r#1", "u", "m")).rejects.toThrow(
+        "Slack webhook returned HTTP 500",
+      );
     } finally {
       w.close();
     }
@@ -458,7 +594,9 @@ describe("gaps: notifier", () => {
 
   test("a connection failure raises without the webhook URL", async () => {
     const url = "http://127.0.0.1:1/services/T0/B0/SECRETPART";
-    const err = (await new SlackNotifier(url).notify("E", "r", "o/r#1", "u", "m").catch((error: unknown) => error)) as Error;
+    const err = (await new SlackNotifier(url)
+      .notify("E", "r", "o/r#1", "u", "m")
+      .catch((error: unknown) => error)) as Error;
     expect(err).toBeInstanceOf(Error);
     expect(err.message).toMatch(/^Slack webhook request failed: /);
     expect(err.message).not.toContain("SECRETPART");

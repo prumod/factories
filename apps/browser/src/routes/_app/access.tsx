@@ -45,7 +45,8 @@ function RequestRow({
             @{request.login} · Requested <time dateTime={request.requestedAt}>{startTime(request.requestedAt)}</time>
             {request.decidedAt && (
               <>
-                {" "}· Decided <time dateTime={request.decidedAt}>{startTime(request.decidedAt)}</time>
+                {" "}
+                · Decided <time dateTime={request.decidedAt}>{startTime(request.decidedAt)}</time>
               </>
             )}
           </p>
@@ -53,10 +54,21 @@ function RequestRow({
       </div>
       {onDecide && (
         <div className="flex shrink-0 items-center gap-2">
-          <Button data-variant="ghost" disabled={busy} onClick={() => onDecide("deny")} className="h-8 text-muted-foreground hover:text-foreground">
+          <Button
+            data-variant="ghost"
+            disabled={busy}
+            onClick={() => onDecide("deny")}
+            className="h-8 text-muted-foreground hover:text-foreground"
+          >
             Deny
           </Button>
-          <Button data-variant="solid" disabled={busy} aria-busy={busy} onClick={() => onDecide("approve")} className="h-8 px-3.5">
+          <Button
+            data-variant="solid"
+            disabled={busy}
+            aria-busy={busy}
+            onClick={() => onDecide("approve")}
+            className="h-8 px-3.5"
+          >
             Approve
           </Button>
         </div>
@@ -85,7 +97,8 @@ function Access() {
   });
 
   const decide = useMutation({
-    mutationFn: ({ login, action }: { login: string; action: "approve" | "deny" }) => decideAccessRequest(login, action),
+    mutationFn: ({ login, action }: { login: string; action: "approve" | "deny" }) =>
+      decideAccessRequest(login, action),
     onMutate: ({ login }) => setDeciding(login),
     onSettled: () => setDeciding(null),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["access-requests"] }),
@@ -98,7 +111,9 @@ function Access() {
     return (
       <>
         <PageHeader title="Access" />
-        <p className="px-6 py-6 text-sm text-muted-foreground">Only the owner can view and manage dashboard access requests.</p>
+        <p className="px-6 py-6 text-sm text-muted-foreground">
+          Only the owner can view and manage dashboard access requests.
+        </p>
       </>
     );
   }
@@ -130,7 +145,9 @@ function Access() {
                       key={request.login}
                       request={request}
                       busy={deciding === request.login}
-                      onDecide={status === "pending" ? (action) => decide.mutate({ login: request.login, action }) : undefined}
+                      onDecide={
+                        status === "pending" ? (action) => decide.mutate({ login: request.login, action }) : undefined
+                      }
                     />
                   ))}
                 </ul>

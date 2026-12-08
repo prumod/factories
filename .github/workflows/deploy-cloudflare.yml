@@ -1,5 +1,5 @@
 name: deploy-cloudflare
-# The dashboard's Cloudflare edge and the routing labels (deploy/cloudflare/alchemy.run.ts; docs/running.md
+# The dashboard's Cloudflare edge (deploy/cloudflare/alchemy.run.ts; docs/running.md
 # "Expose the dashboard"). Not the factory application: `deploy` and `deploy-staging` do that on the host.
 # Manual on purpose: this changes who can reach the dashboard and which tunnel a hostname uses. Run `plan`
 # first, read it, then `deploy`.
@@ -7,8 +7,8 @@ name: deploy-cloudflare
 # GitHub environment `production` (the only setup):
 #   secrets   CLOUDFLARE_API_TOKEN   token scoped to the account and zone (Cloudflare Tunnel, Access apps and
 #                                    policies, DNS, Workers scripts and Secrets Store: edit)
-#             LABELS_TOKEN           GitHub token with `repo` scope on the target repos (the workflow's own
-#                                    GITHUB_TOKEN cannot touch other repos)
+#             LABELS_TOKEN           GitHub token with `repo` scope on the target repos, until a deploy has
+#                                    dropped the retained routing labels from the stack's state (#263)
 #   variable  FACTORY_OPERATOR_EMAIL the one email Access lets in (kept out of git)
 # The account id and hostnames are not secret and sit in `env` below, as in deploy-staging.yml.
 on:
@@ -30,17 +30,17 @@ concurrency:
 jobs:
   cloudflare:
     if: github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, Linux, X64, factory-host]
+    runs-on: [self-hosted, Linux, X64, factory-deploy]
     environment: production
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile

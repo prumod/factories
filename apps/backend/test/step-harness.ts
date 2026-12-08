@@ -19,10 +19,11 @@ import type { Clock, StepCtx } from "../src/ctx.js";
 import { createPushBroker } from "../src/push-broker.js";
 import { PgDb } from "../src/db.js";
 import type { Run, Step } from "../src/db.js";
-import { issueBranch } from "../src/gitops.js";
+import { runBranch } from "../src/gitops.js";
 import { Redactor } from "../src/redact.js";
-import { cannedAgent, FakeGitHub, LocalSandboxes, makeRemote, MemDb, tmp, walkFiles, writeIn } from "./fakes.js";
-import type { AgentCall } from "./fakes.js";
+import { cannedAgent, FakeGitHub, makeRemote, MemDb, tmp, walkFiles, writeIn } from "./fakes.js";
+import { LocalSandboxes } from "./fakes/local-sandboxes.js";
+import type { AgentCall } from "./fakes/local-sandboxes.js";
 import { REDACTION } from "./helpers.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
@@ -63,8 +64,21 @@ export function fakeClock(): Clock & { slept: Array<number>; t: number } {
   return c;
 }
 
-export const TRIAGE_OK = { skill: "triage", decision: "accept", summary: "clear", deliverable: "A subtract function", verification: "unit test" };
-export const PLAN_OK = { skill: "plan", summary: "Add subtract", steps: ["write it", "test it"], files: ["src/index.js"], tests: ["test/index.test.js"], risk: "low" };
+export const TRIAGE_OK = {
+  skill: "triage",
+  decision: "accept",
+  summary: "clear",
+  deliverable: "A subtract function",
+  verification: "unit test",
+};
+export const PLAN_OK = {
+  skill: "plan",
+  summary: "Add subtract",
+  steps: ["write it", "test it"],
+  files: ["src/index.js"],
+  tests: ["test/index.test.js"],
+  risk: "low",
+};
 
 export function verifyResult(call: AgentCall, over: Dict = {}): Dict {
   const ctxFile = JSON.parse(readFileSync(join(call.root, "workspace/.factory/verify-context.json"), "utf8"));
@@ -85,7 +99,11 @@ export function verifyResult(call: AgentCall, over: Dict = {}): Dict {
   };
 }
 
-export function implementResult(call: AgentCall, edit: (repo: string) => void = (repo) => writeFileSync(join(repo, "src/sub.js"), "module.exports = (a, b) => a - b;\n")): Dict {
+export function implementResult(
+  call: AgentCall,
+  edit: (repo: string) => void = (repo) =>
+    writeFileSync(join(repo, "src/sub.js"), "module.exports = (a, b) => a - b;\n"),
+): Dict {
   edit(join(call.root, "workspace/repo"));
   return { skill: "implement", status: "done", summary: "added subtract", commit_message: "Add subtract", notes: "" };
 }
@@ -147,7 +165,19 @@ export async function world(state = "triage", runOver: Partial<Run> = {}): Promi
     gitRemote,
     clock,
   };
-  return { ctx, mem, gh, sb, clock, remote, base, run, branch: issueBranch(7, "Add subtraction"), agentCalls, results };
+  return {
+    ctx,
+    mem,
+    gh,
+    sb,
+    clock,
+    remote,
+    base,
+    run,
+    branch: runBranch(7, "Add subtraction", "run-1"),
+    agentCalls,
+    results,
+  };
 }
 
 /** The role the engine records for a step in `state` (OPEN_PR and states with no stage run no agent). */
@@ -206,7 +236,9 @@ export interface Postgres {
 export function usePostgres(file: string): Postgres {
   const ADMIN_URL = process.env.FACTORY_TEST_DATABASE_URL;
   if (!ADMIN_URL) {
-    console.warn(`${file}: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).`);
+    console.warn(
+      `${file}: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).`,
+    );
   }
   const dbTest: typeof test.skip = ADMIN_URL ? test : test.skip;
 

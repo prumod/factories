@@ -15,7 +15,9 @@ import { PgDb } from "../src/db.js";
 
 const ADMIN_URL = process.env.FACTORY_TEST_DATABASE_URL;
 if (!ADMIN_URL) {
-  console.warn("chat-store.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).");
+  console.warn(
+    "chat-store.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).",
+  );
 }
 const dbTest = ADMIN_URL ? test : test.skip;
 
@@ -117,14 +119,27 @@ describe("an action call's stored result (a card decides once)", () => {
   const DONE = { status: "done", run: { id: "r-1", state: "IMPLEMENT", issue: 7, page: "/runs/r-1" } };
   const DECLINED = { status: "declined" };
   const CANCELLED = { error: "Tool call cancelled by user" };
-  const reply = (result?: unknown, status: Record<string, unknown> = { type: "requires-action", reason: "tool-calls" }, extra: Record<string, unknown> = {}): ChatHistoryItem => ({
+  const reply = (
+    result?: unknown,
+    status: Record<string, unknown> = { type: "requires-action", reason: "tool-calls" },
+    extra: Record<string, unknown> = {},
+  ): ChatHistoryItem => ({
     parentId: "u1",
     message: {
       id: "m1",
       role: "assistant",
       createdAt: "2026-11-20T10:00:00.000Z",
       status,
-      content: [{ type: "tool-call", toolCallId: "t1", toolName: "approve_run", args: { run_id: "r-1" }, ...(result === undefined ? {} : { result }), ...extra }],
+      content: [
+        {
+          type: "tool-call",
+          toolCallId: "t1",
+          toolName: "approve_run",
+          args: { run_id: "r-1" },
+          ...(result === undefined ? {} : { result }),
+          ...extra,
+        },
+      ],
     },
   });
   const storedCall = async (store: ReturnType<typeof chatHistory>) => {
@@ -137,7 +152,9 @@ describe("an action call's stored result (a card decides once)", () => {
     const store = chatHistory(connect(), redactor);
     expect(await store.append("thread-1", reply(DONE, { type: "complete", reason: "unknown" }))).toBe(true);
 
-    expect(await store.append("thread-1", reply(CANCELLED, { type: "complete", reason: "unknown" }, { isError: true }))).toBe(false);
+    expect(
+      await store.append("thread-1", reply(CANCELLED, { type: "complete", reason: "unknown" }, { isError: true })),
+    ).toBe(false);
 
     const call = await storedCall(store);
     expect(call.result).toEqual(DONE);
@@ -176,7 +193,10 @@ describe("an action call's stored result (a card decides once)", () => {
   /** The reply that resumes after a decision: a new message holding the same call, as the runtime stores it. */
   const resumed = (id: string, result: unknown, text: string): ChatHistoryItem => {
     const { message, parentId } = reply(result, { type: "complete", reason: "unknown" });
-    return { parentId, message: { ...message, id, content: [...(message.content as Array<unknown>), { type: "text", text }] } };
+    return {
+      parentId,
+      message: { ...message, id, content: [...(message.content as Array<unknown>), { type: "text", text }] },
+    };
   };
 
   dbTest("a stale tab's resumed reply, under a new id, is not stored over the factory's outcome", async () => {
@@ -201,7 +221,8 @@ describe("an action call's stored result (a card decides once)", () => {
     expect(await store.append("thread-1", reply(DONE, { type: "complete", reason: "unknown" }))).toBe(true);
 
     const { messages } = await store.load("thread-1");
-    for (const { message } of messages) expect((message.content as Array<Record<string, unknown>>)[0]!.result).toEqual(DONE);
+    for (const { message } of messages)
+      expect((message.content as Array<Record<string, unknown>>)[0]!.result).toEqual(DONE);
   });
 
   dbTest("a refused save still stores the done it brings for another call", async () => {
@@ -214,7 +235,13 @@ describe("an action call's stored result (a card decides once)", () => {
         role: "assistant",
         createdAt: "2026-11-20T10:00:00.000Z",
         status: { type: "complete", reason: "unknown" },
-        content: ["t1", "t2"].map((toolCallId, i) => ({ type: "tool-call", toolCallId, toolName: "approve_run", args: {}, result: [first, second][i] })),
+        content: ["t1", "t2"].map((toolCallId, i) => ({
+          type: "tool-call",
+          toolCallId,
+          toolName: "approve_run",
+          args: {},
+          result: [first, second][i],
+        })),
       },
     });
     await store.append("thread-1", twoCalls("m1", DECLINED, DONE));
@@ -230,7 +257,11 @@ describe("an action call's stored result (a card decides once)", () => {
   dbTest("two saves at once cannot both win: the done stays", async () => {
     const { connect } = await freshDatabase();
     const store = chatHistory(connect(), redactor);
-    await Promise.all([store.append("thread-1", reply(DONE)), store.append("thread-1", reply(DECLINED)), store.append("thread-1", reply(CANCELLED))]);
+    await Promise.all([
+      store.append("thread-1", reply(DONE)),
+      store.append("thread-1", reply(DECLINED)),
+      store.append("thread-1", reply(CANCELLED)),
+    ]);
     expect((await storedCall(store)).result).toEqual(DONE);
   });
 
@@ -243,12 +274,24 @@ describe("an action call's stored result (a card decides once)", () => {
     await other.query("BEGIN");
     await other.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["chat:thread-1"]);
     const { parentId, message } = reply(DONE);
-    await other.query("INSERT INTO chat_messages (thread_id, message_id, parent_id, message) VALUES ($1, $2, $3, $4)", ["thread-1", message.id, parentId, JSON.stringify(message)]);
+    await other.query("INSERT INTO chat_messages (thread_id, message_id, parent_id, message) VALUES ($1, $2, $3, $4)", [
+      "thread-1",
+      message.id,
+      parentId,
+      JSON.stringify(message),
+    ]);
 
     // With the lock it waits before it reads. Without it, it reads no row, waits on the insert, then overwrites the done.
     const declined = store.append("thread-1", reply(DECLINED));
     await expect
-      .poll(async () => (await db.q<{ n: number }>("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"))[0]!.n)
+      .poll(
+        async () =>
+          (
+            await db.q<{ n: number }>(
+              "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+          )[0]!.n,
+      )
       .toBe(1);
     await other.query("COMMIT");
     other.release();
@@ -261,9 +304,17 @@ describe("an action call's stored result (a card decides once)", () => {
 describe("keepActionResults (each call's outcome only moves up: pending, a non-done result, done)", () => {
   const DONE = { status: "done" };
   const DECLINED = { status: "declined" };
-  const call = (toolCallId: string, result?: unknown) => ({ type: "tool-call", toolCallId, toolName: "approve_run", args: {}, ...(result === undefined ? {} : { result }) });
-  const message = (id: string, ...calls: Array<Record<string, unknown>>) => ({ id, role: "assistant", content: calls }) as unknown as Parameters<typeof keepActionResults>[1];
-  const resultsOf = (m: Parameters<typeof keepActionResults>[1]) => (m.content as Array<Record<string, unknown>>).map((c) => c.result);
+  const call = (toolCallId: string, result?: unknown) => ({
+    type: "tool-call",
+    toolCallId,
+    toolName: "approve_run",
+    args: {},
+    ...(result === undefined ? {} : { result }),
+  });
+  const message = (id: string, ...calls: Array<Record<string, unknown>>) =>
+    ({ id, role: "assistant", content: calls }) as unknown as Parameters<typeof keepActionResults>[1];
+  const resultsOf = (m: Parameters<typeof keepActionResults>[1]) =>
+    (m.content as Array<Record<string, unknown>>).map((c) => c.result);
 
   test("a refused call does not drop the done that another call of the same save outranks", () => {
     // t1 was declined in m1 and the factory's done arrives with m2; t2 is done in m1 and m2 carries a stale decline.
@@ -288,7 +339,13 @@ describe("redaction (nothing stored holds a token)", () => {
         createdAt: "2026-11-20T10:00:00.000Z",
         content: [
           { type: "text", text: `token ${SECRET}` },
-          { type: "tool-call", toolCallId: "t1", toolName: "run_details", args: { q: SECRET }, result: { log: `x ${SECRET} y` } },
+          {
+            type: "tool-call",
+            toolCallId: "t1",
+            toolName: "run_details",
+            args: { q: SECRET },
+            result: { log: `x ${SECRET} y` },
+          },
         ],
       },
       runConfig: { custom: { note: SECRET } },

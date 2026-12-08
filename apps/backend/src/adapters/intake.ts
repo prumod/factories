@@ -59,11 +59,19 @@ export function withOperatorComments(fresh: Ticket, known: { comments?: Readonly
   return { ...fresh, comments };
 }
 
+/** A repository as GitHub names it now: its id stays the same when the repository is renamed. */
+export interface RepositoryIdentity {
+  id: number;
+  name: string;
+}
+
 /** A ticket validates against schemas/ticket.schema.json. `source` is where it came from: GitHub, the Board or a schedule. */
 export interface Ticket {
   source: string;
   ref: string;
   repo: string;
+  /** GitHub's id of `repo`: a rename keeps it (GitHub tickets only). */
+  repo_id?: number;
   number: number;
   title: string;
   body: string;
@@ -85,6 +93,14 @@ export interface IntakeAdapter {
   get(ref: string): Promise<Ticket>;
   /** Post a comment once per key. Return the comment's URL (existing or new). */
   comment(ref: string, key: string, body: string): Promise<string>;
+  /**
+   * The repository this intake reads, as GitHub names it now, and the one every later poll, `get` and `comment` uses.
+   * `pinned` is the id the repository had when the factory first read it: the repository with that id is the one
+   * wanted, whatever name another repository has taken since. Null when the source is not a repository.
+   */
+  repository?(pinned: number | null): Promise<RepositoryIdentity | null>;
+  /** The repository GitHub says `name` is, or null when it says none (the name is unknown, or the App cannot see it). */
+  identify?(name: string): Promise<RepositoryIdentity | null>;
 }
 
 /**
@@ -92,9 +108,7 @@ export interface IntakeAdapter {
  * different intake sources (e.g. GitHub Issues and Vercel Board) can run side by side.
  */
 export class CompositeIntake implements IntakeAdapter {
-  constructor(
-    readonly sources: ReadonlyArray<{ matches: (ref: string) => boolean; adapter: IntakeAdapter }>,
-  ) {}
+  constructor(readonly sources: ReadonlyArray<{ matches: (ref: string) => boolean; adapter: IntakeAdapter }>) {}
 
   async poll(): Promise<Array<[automation: string, ticket: Ticket]>> {
     const out: Array<[string, Ticket]> = [];
@@ -109,6 +123,22 @@ export class CompositeIntake implements IntakeAdapter {
     const found = this.sources.find((s) => s.matches(ref));
     if (!found) throw new Error(`no IntakeAdapter registered for ref ${ref}`);
     return found.adapter;
+  }
+
+  async repository(pinned: number | null): Promise<RepositoryIdentity | null> {
+    for (const { adapter } of this.sources) {
+      const found = await adapter.repository?.(pinned);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  async identify(name: string): Promise<RepositoryIdentity | null> {
+    for (const { adapter } of this.sources) {
+      const found = await adapter.identify?.(name);
+      if (found) return found;
+    }
+    return null;
   }
 
   get(ref: string): Promise<Ticket> {

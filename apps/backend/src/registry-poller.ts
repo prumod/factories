@@ -16,7 +16,16 @@ import type { GitHubApi } from "./adapters/github.js";
 import type { Config } from "./config.js";
 import { connectionTokens } from "./connections.js";
 import type { CodeHostConnection, RegistryStore } from "./db.js";
-import { branchCommit, currentFetched, errorMessage, fetchDefinitions, NoFilesError, recordCurrent, validationProblems, withScratchCommit } from "./definition-source.js";
+import {
+  branchCommit,
+  currentFetched,
+  errorMessage,
+  fetchDefinitions,
+  NoFilesError,
+  recordCurrent,
+  validationProblems,
+  withScratchCommit,
+} from "./definition-source.js";
 import type { DefinitionSource, FetchedDefinitions } from "./definition-source.js";
 import type { GitHubApp, TokenSource } from "./github-app.js";
 import { getLogger } from "./log.js";
@@ -80,10 +89,20 @@ const RUNNING: RegistrationState = { status: "running", reason: null };
 const NO_CONFIGURATION: RegistrationState = { status: "no_configuration", reason: null };
 const invalid = (reason: string): RegistrationState => ({ status: "invalid_configuration", reason });
 
-export function createRegistryPoller({ db, app, github, folder, pollSeconds, dataDir, host }: RegistryPollerDeps): RegistryPoller {
+export function createRegistryPoller({
+  db,
+  app,
+  github,
+  folder,
+  pollSeconds,
+  dataDir,
+  host,
+}: RegistryPollerDeps): RegistryPoller {
   const states = new Map<string, RegistrationState>();
   /** The repositories whose factory runs, and the commit each runs. */
   const running = new Map<string, string>();
+  /** Where each registration's folder is read from, by registration id; updated in place when GitHub renames the repository. */
+  const sources = new Map<string, DefinitionSource>();
   /** The commit of each repository's folder that was turned down, and why: it is not fetched again until the branch moves. */
   const turnedDown = new Map<string, { sha: string; state: RegistrationState }>();
   /** One client per connection, so each keeps its cached token. */
@@ -102,10 +121,13 @@ export function createRegistryPoller({ db, app, github, folder, pollSeconds, dat
     if (currentFetched(source)?.sha !== from.sha) rmSync(from.dir, { recursive: true, force: true });
   };
 
-  async function check(repo: string, key: string, client: { gh: GitHubApi; tokens: TokenSource }): Promise<RegistrationState> {
+  async function check(
+    source: DefinitionSource,
+    key: string,
+    client: { gh: GitHubApi; tokens: TokenSource },
+  ): Promise<RegistrationState> {
     const { gh, tokens } = client;
-    const { default_branch } = await gh.json("GET", `/repos/${repo}`);
-    const source: DefinitionSource = { repo, branch: default_branch, path: folder, pollSeconds, dataDir };
+    const { repo } = source;
     const runningSha = running.get(key);
     if (runningSha !== undefined) return checkRunning(gh, source, key, runningSha);
     const earlier = turnedDown.get(key);
@@ -134,7 +156,9 @@ export function createRegistryPoller({ db, app, github, folder, pollSeconds, dat
       // A factory that ran before keeps running on its last good configuration, and the head shows the reason.
       const lastGood = currentFetched(source);
       if (lastGood === null) return turnDown(fetched, invalid(reason));
-      log.warning(`${repo}: commit ${fetched.sha} of its factory folder is invalid (${reason}); starting its last good commit ${lastGood.sha}`);
+      log.warning(
+        `${repo}: commit ${fetched.sha} of its factory folder is invalid (${reason}); starting its last good commit ${lastGood.sha}`,
+      );
       discard(source, fetched);
       candidate = lastGood;
       broken = invalid(reason);
@@ -169,7 +193,12 @@ export function createRegistryPoller({ db, app, github, folder, pollSeconds, dat
    * A running factory keeps running on its commit. When the branch has moved, the new head is checked in a
    * scratch folder and its verdict is reported; the watch restarts the factory on a valid head, not this poll.
    */
-  async function checkRunning(gh: GitHubApi, source: DefinitionSource, key: string, runningSha: string): Promise<RegistrationState> {
+  async function checkRunning(
+    gh: GitHubApi,
+    source: DefinitionSource,
+    key: string,
+    runningSha: string,
+  ): Promise<RegistrationState> {
     const head = await branchCommit(gh, source);
     if (head === runningSha) return RUNNING;
     const earlier = turnedDown.get(key);
@@ -191,18 +220,37 @@ export function createRegistryPoller({ db, app, github, folder, pollSeconds, dat
 
   async function pass(): Promise<void> {
     const connections = new Map((await db.codeHostConnections()).map((c) => [c.id, c]));
-    for (const { repo, connection_id } of await db.registrations()) {
-      const key = repo.toLowerCase();
+    for (const { id, repo, repo_id, connection_id } of await db.registrations()) {
       const connection = connections.get(connection_id);
       if (!connection) {
-        states.set(key, { status: "unreachable", reason: "its GitHub connection is gone" });
+        states.set(repo.toLowerCase(), { status: "unreachable", reason: "its GitHub connection is gone" });
         continue;
       }
       try {
-        states.set(key, await check(repo, key, clientOf(connection)));
+        const client = clientOf(connection);
+        // Ask by id: a renamed repository keeps it. A registration older than the id is asked by name once, and gets its id.
+        const now = await client.gh.json("GET", repo_id === null ? `/repos/${repo}` : `/repositories/${repo_id}`);
+        if (now.full_name !== repo || now.id !== repo_id) {
+          if (now.full_name !== repo) log.info(`${repo} is now ${now.full_name}; the registration follows it`);
+          await db.updateRegistration(id, { id: now.id, name: now.full_name });
+          states.delete(repo.toLowerCase());
+        }
+        // One source per registration, kept current: the watch of a running factory reads it on every poll.
+        const key = String(id);
+        const source = sources.get(key) ?? {
+          repo: now.full_name,
+          branch: now.default_branch,
+          path: folder,
+          pollSeconds,
+          dataDir,
+        };
+        source.repo = now.full_name;
+        source.branch = now.default_branch;
+        sources.set(key, source);
+        states.set(now.full_name.toLowerCase(), await check(source, key, client));
       } catch (error) {
         // One repository GitHub cannot be asked about does not stop the others.
-        states.set(key, { status: "unreachable", reason: errorMessage(error) });
+        states.set(repo.toLowerCase(), { status: "unreachable", reason: errorMessage(error) });
       }
     }
   }

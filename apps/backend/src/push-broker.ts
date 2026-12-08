@@ -1,6 +1,6 @@
 /**
  * The one door from a run to its GitHub branch. The broker builds the run's Workspace, resolves the
- * Revert target, records what left for GitHub (the effects table), and serializes every write to a run's
+ * Revert target, names what left for GitHub (the events written with the run's change), and serializes every write to a run's
  * clone. The git work itself stays in gitops.ts.
  *
  * A Revert has a durable claim between its push and its move. claimRevert pins the target sha on the run
@@ -10,16 +10,11 @@
  */
 import { randomUUID } from "node:crypto";
 
-import type { WorkspaceEvent } from "@factory/api";
-
 import type { Config } from "./config.js";
-import type { Db, Effect, RevertPending, Run, RunFields, RunState } from "./db.js";
+import type { Db, RevertPending, Run, RunFields, RunState } from "./db.js";
+import type { EventRow, NewEvent } from "./events.js";
 import type { TokenSource } from "./github-app.js";
-import { GitError, issueBranch, PolicyError, Workspace } from "./gitops.js";
-
-/** An effect's kind is the kind of the workspace marker the dashboard draws for it. */
-const PUSH: WorkspaceEvent["kind"] = "push";
-const PULL_REQUEST: WorkspaceEvent["kind"] = "pull_request";
+import { GitError, PolicyError, runBranch, Workspace } from "./gitops.js";
 
 export interface PushValue {
   branch: string;
@@ -31,42 +26,31 @@ export interface PullRequestValue {
   url: string;
 }
 
-/** Record a push of `sha` to the run's `branch`; returns the effect's key. */
-export async function recordPush(db: Pick<Db, "recordEffect">, runId: string, branch: string, sha: string): Promise<string> {
-  const key = `${runId}:push:${sha}`;
-  await db.recordEffect(key, runId, PUSH, { branch, sha } satisfies PushValue);
-  return key;
+/** The fact that `sha` was pushed to the run's `branch`. Record it in the transaction that stores the run's new head. */
+export function pushedEvent(branch: string, sha: string): NewEvent {
+  return { kind: "pushed", subject: sha, payload: { branch, sha } satisfies PushValue };
 }
 
-/** The key of a Revert's push: one per claim, named by the claim's token. */
-export function revertKey(runId: string, token: string): string {
-  return `${runId}:revert:${token}`;
+/** The fact that a finished Revert pushed `sha` to `branch`: one per claim, named by the claim's token. Written in the same transaction as the move. */
+export function revertEvent(token: string, branch: string, sha: string): NewEvent {
+  return { kind: "pushed", subject: `revert:${token}`, payload: { branch, sha } satisfies PushValue };
 }
 
-/** The effect a finished Revert records: its push of `sha` to `branch`. Written in the same transaction as the move. */
-export function revertEffect(runId: string, token: string, branch: string, sha: string): { key: string; kind: string; value: PushValue } {
-  return { key: revertKey(runId, token), kind: PUSH, value: { branch, sha } satisfies PushValue };
+/** The fact that the factory opened (or found) the run's PR. Record it in the transaction that stores the run's `pr`. */
+export function pullRequestOpenedEvent(number: number, url: string): NewEvent {
+  return { kind: "pr_opened", subject: String(number), payload: { number, url } satisfies PullRequestValue };
 }
 
-/** Record that the factory opened (or found) the run's PR; returns the effect's key. */
-export async function recordPullRequest(db: Pick<Db, "recordEffect">, runId: string, number: number, url: string): Promise<string> {
-  const key = `${runId}:pull_request:${number}`;
-  await db.recordEffect(key, runId, PULL_REQUEST, { number, url } satisfies PullRequestValue);
-  return key;
+/** A pushed event's payload; null for another kind or a payload of the wrong shape. */
+export function pushOf(e: Pick<EventRow, "kind" | "payload">): PushValue | null {
+  const { branch, sha } = e.payload;
+  return e.kind === "pushed" && typeof branch === "string" && typeof sha === "string" ? { branch, sha } : null;
 }
 
-const fields = (e: Pick<Effect, "value">): Record<string, unknown> => (e.value !== null && typeof e.value === "object" ? (e.value as Record<string, unknown>) : {});
-
-/** A push effect's value; null for another kind or a value of the wrong shape. */
-export function pushOf(e: Pick<Effect, "kind" | "value">): PushValue | null {
-  const { branch, sha } = fields(e);
-  return e.kind === PUSH && typeof branch === "string" && typeof sha === "string" ? { branch, sha } : null;
-}
-
-/** A pull_request effect's value; null for another kind or a value of the wrong shape. */
-export function pullRequestOf(e: Pick<Effect, "kind" | "value">): PullRequestValue | null {
-  const { number, url } = fields(e);
-  return e.kind === PULL_REQUEST && typeof number === "number" && typeof url === "string" ? { number, url } : null;
+/** A pr_opened event's payload; null for another kind or a payload of the wrong shape. */
+export function pullRequestOf(e: Pick<EventRow, "kind" | "payload">): PullRequestValue | null {
+  const { number, url } = e.payload;
+  return e.kind === "pr_opened" && typeof number === "number" && typeof url === "string" ? { number, url } : null;
 }
 
 /** A Revert an operator asked for: the step to return to, the move that follows the push, and what stops first. */
@@ -105,11 +89,25 @@ export interface PushBroker {
    * Otherwise throws when a later step fails; the claim stays, and the next call tries again.
    */
   recover(run: Run, beforePush: () => Promise<void>): Promise<boolean>;
+  /**
+   * Shutdown: wait until no push holds a run's lock and no step is awaiting its end, for at most `timeoutMs`. True once
+   * neither is (a push that queues while it waits is waited for too); false when one is still open at the limit.
+   */
+  idle(timeoutMs: number): Promise<boolean>;
+  /** Whether a push holds a run's lock, or a step is awaiting its end, right now. */
+  holds(): boolean;
+  /**
+   * The step has pushed, and shutdown waits for it to record its end until `endRecorded(stepId)`. Call it inside the step's
+   * fenced push, so the lock and this wait overlap: the push's lock is never released with the step's end unaccounted for.
+   */
+  awaitingEnd(stepId: string): void;
+  /** The step's end is recorded or dropped: shutdown stops waiting for it. A step that never awaited its end is a no-op. */
+  endRecorded(stepId: string): void;
 }
 
 export interface PushBrokerOptions {
   db: Db;
-  cfg: Pick<Config, "targetRepo" | "baseBranch" | "protectedPaths" | "gitAuthorEnv">;
+  cfg: Pick<Config, "currentTargetRepo" | "baseBranch" | "protectedPaths" | "gitAuthorEnv">;
   /** The GitHub token source for fetch and push. Defaults to an empty token. */
   githubToken?: TokenSource;
   /** Run data root (the clones live under it). Same value as the step ctx's dataDir. */
@@ -118,15 +116,35 @@ export interface PushBrokerOptions {
   gitRemote?: (repo: string) => string;
 }
 
+/**
+ * Shutdown: wait until no broker holds a push lock or awaits a step's end at the same moment, for at most `timeoutMs`. A
+ * broker that was idle when checked can take a lock later, so the check repeats until every broker is idle together. True
+ * once they are; false when one is still held at the limit.
+ */
+export async function idleTogether(brokers: ReadonlyArray<PushBroker>, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const held = brokers.filter((broker) => broker.holds());
+    if (held.length === 0) return true;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return false;
+    await Promise.all(held.map((broker) => broker.idle(remaining)));
+  }
+}
+
 export function createPushBroker(opts: PushBrokerOptions): PushBroker {
   const { db, cfg } = opts;
   // In-process lock per run. One engine serves a factory, so one lock orders every write to a run's clone.
   const locks = new Map<string, Promise<void>>();
+  // Steps past their push whose end is not recorded yet. `recorded` settles at endRecorded.
+  const ends = new Map<string, { recorded: Promise<void>; record: () => void }>();
 
   async function locked<T>(runId: string, work: () => Promise<T>): Promise<T> {
     const previous = locks.get(runId) ?? Promise.resolve();
     let release!: () => void;
-    const held = new Promise<void>((resolve) => { release = resolve; });
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const tail = previous.then(() => held);
     locks.set(runId, tail);
     await previous;
@@ -145,18 +163,56 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
   }
 
   function workspaceOn(run: Run, branch: string): Workspace {
-    return new Workspace(run.id, cfg.targetRepo, cfg.baseBranch, branch, cfg.protectedPaths, {
+    return new Workspace(run.id, cfg.currentTargetRepo, cfg.baseBranch, branch, cfg.protectedPaths, {
       tokens: opts.githubToken ?? (async () => ""),
       dataDir: opts.dataDir,
-      remote: opts.gitRemote ? opts.gitRemote(cfg.targetRepo) : undefined,
+      remote: opts.gitRemote ? opts.gitRemote(cfg.currentTargetRepo) : undefined,
       authorEnv: cfg.gitAuthorEnv,
     });
   }
 
   return {
+    async idle(timeoutMs) {
+      let timer: NodeJS.Timeout | undefined;
+      const expired = new Promise<false>((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+      });
+      const quiet = (async (): Promise<true> => {
+        while (locks.size > 0 || ends.size > 0)
+          await Promise.allSettled([...locks.values(), ...Array.from(ends.values(), (end) => end.recorded)]);
+        return true;
+      })();
+      try {
+        return await Promise.race([quiet, expired]);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+
+    holds() {
+      return locks.size > 0 || ends.size > 0;
+    },
+
+    awaitingEnd(stepId) {
+      if (ends.has(stepId)) return;
+      let record!: () => void;
+      const recorded = new Promise<void>((resolve) => {
+        record = resolve;
+      });
+      ends.set(stepId, { recorded, record });
+    },
+
+    endRecorded(stepId) {
+      const end = ends.get(stepId);
+      if (!end) return;
+      ends.delete(stepId);
+      end.record();
+    },
+
     workspace(run) {
+      // A run that continues an earlier run's Workspace has its branch from the start; any other run's is named for it.
       const t = run.ticket;
-      return workspaceOn(run, issueBranch(t.number, t.title));
+      return workspaceOn(run, run.branch ?? runBranch(t.number, t.title, run.id));
     },
 
     fenced(runId, fence, work) {
@@ -195,7 +251,7 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
           await db.releaseRevert(run.id, token);
           throw error;
         }
-        return db.finishRevert(run.id, token, revertEffect(run.id, token, branch, sha));
+        return db.finishRevert(run.id, token, revertEvent(token, branch, sha));
       });
     },
 
@@ -219,11 +275,13 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
         if (remote !== pending.sha && remote !== pending.expected_head) {
           // Someone else moved the branch: do not rewrite it. Release the claim before the sandbox stops; the run stays where it was.
           await db.releaseRevert(run.id, pending.token);
-          throw new GitError(`${pending.branch} is at ${remote ?? "nothing"} on the remote, not at ${pending.expected_head}: the revert is dropped`);
+          throw new GitError(
+            `${pending.branch} is at ${remote ?? "nothing"} on the remote, not at ${pending.expected_head}: the revert is dropped`,
+          );
         }
         await beforePush();
         if (remote !== pending.sha) await workspace.pushRevert(pending.sha, pending.expected_head);
-        return db.finishRevert(run.id, pending.token, revertEffect(run.id, pending.token, pending.branch, pending.sha));
+        return db.finishRevert(run.id, pending.token, revertEvent(pending.token, pending.branch, pending.sha));
       });
     },
   };

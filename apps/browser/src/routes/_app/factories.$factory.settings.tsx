@@ -30,7 +30,9 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-const Mono = ({ children }: { children: ReactNode }) => <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{children}</code>;
+const Mono = ({ children }: { children: ReactNode }) => (
+  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{children}</code>
+);
 
 const list = (items: Array<string>) =>
   items.length === 0 ? (
@@ -51,7 +53,11 @@ function minutes(n: number): string {
 
 function Settings() {
   const { factory } = Route.useParams();
-  const { data } = useQuery({ queryKey: ["settings", factory], queryFn: () => api.settings(factory), refetchInterval: 5000 });
+  const { data } = useQuery({
+    queryKey: ["settings", factory],
+    queryFn: () => api.settings(factory),
+    refetchInterval: 5000,
+  });
   return (
     <>
       <PageHeader factory={factory} title="Settings" />
@@ -99,7 +105,12 @@ function Settings() {
           <Section title="GitHub App">
             <Field term="App id">{data.githubAppId ?? "Not configured"}</Field>
             <Field term="Settings page">
-              <a href={data.githubAppsUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">
+              <a
+                href={data.githubAppsUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="underline underline-offset-2 hover:text-foreground"
+              >
                 GitHub App settings
               </a>
             </Field>

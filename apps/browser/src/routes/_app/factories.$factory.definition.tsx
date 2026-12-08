@@ -10,7 +10,8 @@ import { PageHeader } from "@/components/page-header";
 import { api, NotFound, TooLarge } from "@/lib/api";
 
 export const Route = createFileRoute("/_app/factories/$factory/definition")({
-  validateSearch: (search: Record<string, unknown>): { file?: string } => (typeof search.file === "string" && search.file !== "" ? { file: search.file } : {}),
+  validateSearch: (search: Record<string, unknown>): { file?: string } =>
+    typeof search.file === "string" && search.file !== "" ? { file: search.file } : {},
   component: Definition,
 });
 
@@ -31,7 +32,16 @@ function tree(files: Array<DefinitionFile>): Array<TreeItemData> {
   return KINDS.flatMap(({ kind, label }) => {
     const own = files.filter((f) => f.kind === kind);
     if (own.length === 0) return [];
-    return [{ value: branch(kind), label, children: own.map((f) => ({ value: f.path, label: kind === "factory" ? f.path : f.path.slice(kind.length + 1) })) }];
+    return [
+      {
+        value: branch(kind),
+        label,
+        children: own.map((f) => ({
+          value: f.path,
+          label: kind === "factory" ? f.path : f.path.slice(kind.length + 1),
+        })),
+      },
+    ];
   });
 }
 
@@ -62,7 +72,12 @@ function Items({ items }: { items: Array<TreeItemData> }) {
 
 function FileView({ path }: { path: string }) {
   const { factory } = Route.useParams();
-  const { data, error } = useQuery({ queryKey: ["definition-file", factory, path], queryFn: () => api.definitionFile(factory, path), refetchInterval: 5000, retry: (n, e) => !(e instanceof NotFound || e instanceof TooLarge) && n < 3 });
+  const { data, error } = useQuery({
+    queryKey: ["definition-file", factory, path],
+    queryFn: () => api.definitionFile(factory, path),
+    refetchInterval: 5000,
+    retry: (n, e) => !(e instanceof NotFound || e instanceof TooLarge) && n < 3,
+  });
   if (data) {
     return (
       <section aria-label={`Contents of ${data.path}`}>
@@ -71,7 +86,8 @@ function FileView({ path }: { path: string }) {
       </section>
     );
   }
-  if (error instanceof NotFound) return <p className="text-sm text-muted-foreground">There is no such file in the definition.</p>;
+  if (error instanceof NotFound)
+    return <p className="text-sm text-muted-foreground">There is no such file in the definition.</p>;
   if (error instanceof TooLarge) return <p className="text-sm text-muted-foreground">{error.message}</p>;
   if (error) return <p className="text-sm text-muted-foreground">The file could not be loaded. Retrying…</p>;
   return null;
@@ -81,7 +97,11 @@ function Definition() {
   const { file } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const { factory } = Route.useParams();
-  const { data } = useQuery({ queryKey: ["definition", factory], queryFn: () => api.definition(factory), refetchInterval: 5000 });
+  const { data } = useQuery({
+    queryKey: ["definition", factory],
+    queryFn: () => api.definition(factory),
+    refetchInterval: 5000,
+  });
   const items = data ? tree(data.files) : [];
   const paths = new Set(data?.files.map((f) => f.path));
   return (
@@ -100,7 +120,12 @@ function Definition() {
               <div className="flex min-w-0 items-baseline gap-3">
                 <dt className="text-muted-foreground">Folder on GitHub</dt>
                 <dd className="min-w-0 break-all">
-                  <a href={data.folderUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">
+                  <a
+                    href={data.folderUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline underline-offset-2 hover:text-foreground"
+                  >
                     {data.folderUrl}
                   </a>
                 </dd>
@@ -124,7 +149,13 @@ function Definition() {
               </Tree>
             )}
           </div>
-          <div className="min-w-0">{file ? <FileView path={file} /> : <p className="text-sm text-muted-foreground">Select a file to read it.</p>}</div>
+          <div className="min-w-0">
+            {file ? (
+              <FileView path={file} />
+            ) : (
+              <p className="text-sm text-muted-foreground">Select a file to read it.</p>
+            )}
+          </div>
         </div>
       </div>
     </>

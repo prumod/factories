@@ -4,12 +4,31 @@ import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, FACTORY_NAME, SECOND_FACTORY_NAME } from "./world";
 
 const WORKSPACE = ["New Chat", "Inbox", "Runs", "MCPs", "Secrets"];
-const FACTORY_SCREENS = ["Chat", "Workers", "Automations", "Stakes", "Scorers", "Self-improvement", "Benchmarks", "Definition", "Settings"];
+const FACTORY_SCREENS = [
+  "Chat",
+  "Workers",
+  "Automations",
+  "Stakes",
+  "Scorers",
+  "Self-improvement",
+  "Benchmarks",
+  "Definition",
+  "Settings",
+];
 const BUILT = new Set(["New Chat", "Runs", "Chat", "Workers", "Automations", "Stakes", "Definition", "Settings"]);
 /** The path of each built factory screen, below /factories/<name>. */
-const SCREEN_PATH: Record<string, string> = { Chat: "chat", Workers: "workers", Automations: "automations", Stakes: "stakes", Definition: "definition", Settings: "settings" };
+const SCREEN_PATH: Record<string, string> = {
+  Chat: "chat",
+  Workers: "workers",
+  Automations: "automations",
+  Stakes: "stakes",
+  Definition: "definition",
+  Settings: "settings",
+};
 
-test("the sidebar shows every item, only built ones are clickable, and the user's name and avatar are bottom-left", async ({ page }) => {
+test("the sidebar shows every item, only built ones are clickable, and the user's name and avatar are bottom-left", async ({
+  page,
+}) => {
   await page.goto("/runs");
   await signInOnGitHub(page, ALLOWED.login);
 
@@ -33,7 +52,8 @@ test("the sidebar shows every item, only built ones are clickable, and the user'
 
   // Greyed-out items are marked disabled for assistive technology too.
   for (const item of [...WORKSPACE, ...FACTORY_SCREENS].filter((i) => !BUILT.has(i))) {
-    for (const greyed of await nav.getByText(item, { exact: true }).all()) await expect(greyed).toHaveAttribute("aria-disabled", "true");
+    for (const greyed of await nav.getByText(item, { exact: true }).all())
+      await expect(greyed).toHaveAttribute("aria-disabled", "true");
   }
 
   const avatar = sidebar.getByRole("img", { name: ALLOWED.name });
@@ -55,7 +75,7 @@ test("a factory screen names its factory in the header", async ({ page }) => {
   await expect(header.getByText(SECOND_FACTORY_NAME, { exact: true })).toBeVisible();
 });
 
-test("each factory is a collapsible group of its screens, as in Warp", async ({ page }) => {
+test("each factory is a collapsible group of its screens, as in the reference dashboard", async ({ page }) => {
   await page.goto("/runs");
   await signInOnGitHub(page, ALLOWED.login);
 

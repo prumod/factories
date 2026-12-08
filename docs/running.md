@@ -2,7 +2,7 @@
 
 The factory turns a GitHub issue on a target repo into a verified pull request. A run starts when an
 issue that carries the routing label is assigned to a login in the automation's `assignees`.
-It runs on one host under Docker Compose. One deployment runs every factory under `definitions/`.
+It runs on one host under Docker Compose. One deployment runs the factory of every registered repository.
 
 ## Core and definitions
 
@@ -13,24 +13,23 @@ layout: `factory.yaml` (with its `blueprint`), `workers/`, `stages/`, `automatio
 The definitions are the only input that names an organization, repo, person, model or runner image;
 `scripts/check-core.sh` fails CI if the core does. Secrets come from `deploy/.env`.
 
-Each subdirectory of `definitions/` that holds a `factory.yaml` is one factory. This repo holds one:
+Each factory's definition is the `.prumod-factory/` folder on its target repository's default branch. It runs once the owner registers the repository (see "Registering a repository"). The image holds no definition.
 
-| Definition | Target repo | Routing label |
-|---|---|---|
-| `definitions/factory-test/` | prumod/factory-test | `factory:Prumod` |
-
-The prumod/cairn factory is not in this repo. Its definition is the `.prumod-factory/` folder on prumod/cairn's default branch, which runs once the owner registers prumod/cairn (see "Registering a repository").
+| Repository | Routing label |
+|---|---|
+| prumod/factory (this repo's `.prumod-factory/`) | `factory:Factory` |
+| prumod/factory-test | `factory:Prumod` |
+| prumod/cairn | `factory:Cairn` |
 
 The `factory` process runs one engine per definition. Each engine polls its own repo and drives its own
 runs; the engines share the database, the GitHub App, OpenSandbox, the Slack webhook and the dashboard.
 Every run records the `name` of its factory (`factory.yaml`), so each definition needs a unique `name`,
 and the App's installation must include every target repo.
 
-To add a factory, add a definition directory under `definitions/` and rebuild. Do not change the core.
-`FACTORY_DEFINITIONS_DIR` names another directory of definitions (absolute path, in `deploy/.env`).
+To add a factory, add a `.prumod-factory/` folder to its repository and register the repository. Do not change the core.
 
-- `docker compose ... up --build` copies the definitions into the image (`/app/definitions`), so a definition change needs a rebuild.
-- `scripts/validate.sh` checks every definition under `definitions/` by default, or the directory you pass it.
+- A definition change needs no rebuild: the registry poller picks up each push to the default branch.
+- `scripts/validate.sh DIR` checks the definition in `DIR`, for example `scripts/validate.sh .prumod-factory`.
 
 ## What runs
 
@@ -38,7 +37,7 @@ To add a factory, add a definition directory under `definitions/` and rebuild. D
 |---|---|
 | `init` | One-shot. Generates internal secrets (database password, sandbox API key, dashboard session secret) into the `secrets` volume. Runs before every start; existing secrets are kept. |
 | `postgres` | Database `factory` (runs, states, steps, effects). |
-| `opensandbox` | OpenSandbox server. Starts one fresh sandbox per step from the image of the Stage's Runner (`definitions/<name>/runners/*.yaml`: `dockerImage`, the target repo's toolchain), as `sandbox_user` (uid 1000), with deny-by-default egress: the core hosts in the definition's `policies/egress.yaml` plus the runner's `egress` list, enforced by name and by IP (`deploy/opensandbox.toml`: `mode = "dns+nft"`). The factory mounts its agent tools read-only at `/opt/factory-tools` (see below). |
+| `opensandbox` | OpenSandbox server. Starts one fresh sandbox per step from the image of the Stage's Runner (`.prumod-factory/runners/*.yaml`: `dockerImage`, the target repo's toolchain), as `sandbox_user` (uid 1000), with deny-by-default egress: the core hosts in the definition's `policies/egress.yaml` plus the runner's `egress` list, enforced by name and by IP (`deploy/opensandbox.toml`: `mode = "dns+nft"`). The factory mounts its agent tools read-only at `/opt/factory-tools` (see below). |
 | `factory` | The orchestrator: one engine per definition polls issues, interprets the blueprint, starts each step, runs Claude Code in sandboxes, pushes branches, opens the PR, writes run records. It also serves the dashboard. |
 
 ## Flow
@@ -54,6 +53,7 @@ RECEIVED → triage → plan → [AWAIT_PLAN_APPROVAL] → implement → verify 
 
 - The stage IDs (`triage`, `plan`, `implement`, `verify`, or dot paths such as `work.verify`) come from the blueprint; `GRADE` and `OPEN_PR` are the core's phases and belong to no blueprint.
 - A triage stage (the FOREMAN Worker) posts the restated deliverable on the issue before any coding, or asks a question (NEEDS_INFO) when the issue is unclear. The run resumes on the next comment from an Owner or Member (not from the factory or a bot).
+- A Worker in any stage can ask a Question with options or for free text. The run waits in `AWAIT_ANSWER` with no sandbox running (a snapshot keeps the sandbox's files and the Worker's session), and its Run Thread shows the Question with a button per option and a reply box. The answer resumes the asking stage, whose Worker continues where it stopped. Set its limit with `timeouts_minutes.AWAIT_ANSWER`; the run escalates when it runs out.
 - Each stage runs the Worker its blueprint entry, its `stages/<id>.md` or its `worker.md` names, with that stage's skills (repo-wide, the Worker's own and the ones the stage references). `GRADE` runs the definition's one GRADER Worker.
 - Plans with a risk listed in `plan_approval.required_for_risk` (empty by default) wait for a `/factory approve` comment.
 - Stake scheduling is tuned in the optional `scheduler` block of `factory.yaml` (snake_case keys such as `learning_steps_minutes` and `max_gap_days`; see `apps/backend/schemas/factory.schema.json`). A setting left out takes Anki's default.
@@ -62,7 +62,7 @@ RECEIVED → triage → plan → [AWAIT_PLAN_APPROVAL] → implement → verify 
 - After opening the PR, the factory waits for the GitHub Actions workflow runs on its head commit (`wait_for_ci_checks`, default true); CI from other services is not seen.
 - TRIAGE writes the deliverable's `verification` as a command (`{"run": "..."}`) when one can show the result, otherwise as a criterion. With a command, an implement stage with `goal_rounds: true` is a goal loop: after each Claude Code session the factory runs the command in the sandbox and, while it fails, continues the session (`claude -p --continue`) with its output, up to `max_goal_rounds` sessions within the stage timeout. The verify stage runs the command again; a non-zero exit fails the verdict. A criterion is judged by the reviewer.
 - A failing verdict or red CI goes back to the implement stage up to `max_fix_attempts` times, then the run is ESCALATED: a comment on the issue and a Slack notice. A red CI fix attempt gets each failed job's log, the last 200 lines and redacted, in its `feedback.json` (`checks[].log`); the core fetches it, because the coder's sandbox holds no GitHub token.
-- The PR body holds the `run_id`, the plan, the verifier verdict and links to the evidence branch. The work branch is `factory/issue-<n>-<slug>`, the evidence branch the same name plus `-evidence`. The PR body says `Closes #<n>`, and the factory comments the PR link on the issue.
+- The PR body holds the `run_id`, the plan, the verifier verdict and links to the evidence branch. The work branch is `factory/issue-<n>-<slug>-<run id>`, the run's own Workspace, so a second run for the issue starts on a branch of its own from the base branch; the evidence branch is the same name plus `-evidence`. To make new runs start on the branch of the run they follow instead, set `runs.new.workspace: current-checkout` in `factory.yaml` (default `new-worktree`); the dashboard's **New run on this branch** does it for one run. The PR body says `Closes #<n>`, and the factory comments the PR link on the issue.
 - Closing the issue rejects its run, except in OPEN_PR: once the PR is open, the PR decides.
 - When TRIAGE rejects an issue as out of scope, the factory comments the reason and leaves the issue open. To retry a REJECTED or ESCALATED run, fix the issue, then unassign and reassign the factory: the new assignment starts a new run. An issue that only stays assigned does not start another run.
 
@@ -77,7 +77,7 @@ Prerequisites: Docker Engine with Compose 2.17 or later, `gh`, `jq`, Node 22 or 
 1. Create the GitHub App: `scripts/setup.sh github-app create --public-url https://<dashboard hostname>` (see "Create the GitHub App from the setup page" below). Or create it by hand (next section) and generate its private key on the App's settings page (Private keys).
 2. Install the App on the target repo only, then `scripts/setup.sh github-app --key deploy/github-app/private-key.pem` (after `github-app create`) or `scripts/setup.sh github-app --key ~/Downloads/<key>.pem --move` (an App made by hand). It finds the App and installation from the key, writes `deploy/github-app/`, sets `FACTORY_GITHUB_APP_DIR` and checks that the App can mint a token, reaches the target repo and has every permission it needs. Finding the installation lists the organization's installations with `gh`, so it needs an organization owner; otherwise pass `--app-id N --installation-id N` (the installation ID ends the URL `.../settings/installations/<id>`).
 3. `claude setup-token`, then `scripts/setup.sh env` (it asks for the token without echoing it; or `--claude-token-file PATH`) writes `deploy/.env`.
-4. `scripts/setup.sh prepare` creates the routing labels and pulls the container images.
+4. `scripts/setup.sh prepare` pulls the container images. With `FACTORY_DEFINITIONS_DIR` set to a checkout of a factory folder, for example `FACTORY_DEFINITIONS_DIR=$PWD/.prumod-factory scripts/setup.sh prepare`, it also creates that factory's routing labels.
 5. `scripts/setup.sh doctor`, then start the stack (step 3 of the manual path below).
 
 The manual path follows.
@@ -147,14 +147,17 @@ The factory takes its GitHub token from a stored Code host connection ([ADR 0001
    FACTORY_SLACK_WEBHOOK_URL=...                    # optional; Slack incoming webhook
    ```
 
-   Optional: `FACTORY_DEFINITIONS_DIR` (absolute path of a directory of factory definitions; default the repo's `definitions/`),
-   `FACTORY_DATA_DIR` (host directory for run data, default `deploy/data`),
+   Optional: `FACTORY_CLAUDE_GATEWAY_URL` and `FACTORY_CLAUDE_GATEWAY_TOKEN` (the base URL and the key of an Anthropic-compatible proxy such as CLIProxyAPI). When both are set, Claude Code in an agent sandbox sends its requests to that URL with that key, and the sandbox gets no `CLAUDE_CODE_OAUTH_TOKEN`; with only one set, the subscription token is used. The URL must be reachable from a sandbox, and its host must be in the definition's `policies/egress.yaml`. The dashboard chat still runs on `CLAUDE_CODE_OAUTH_TOKEN`. Add `FACTORY_CLAUDE_GATEWAY_TOKEN` to the definition's `policies/redaction.yaml` `env_values`.
+   Optional: `FACTORY_DATA_DIR` (host directory for run data, default `deploy/data`),
    `FACTORY_SUBNET` (compose network, default `10.213.47.0/24`; change it if it overlaps a network on the host).
+   Optional: `FACTORY_REATTACH=0` turns re-attach off: an Orchestrator restart then interrupts every running step (see [Stop, restart, reset](#stop-restart-reset)).
    The target repos, routing labels and assignees come only from the definitions, never from the environment.
 
 2. Create each factory's routing label on its target repo once:
+   `gh label create factory:Factory -R prumod/factory --description "Factory picks this up"`,
    `gh label create factory:Prumod -R prumod/factory-test --description "Factory picks this up"` and
    `gh label create factory:Cairn -R prumod/cairn --description "Factory picks this up"`.
+   A new factory needs its label created the same way: Alchemy no longer manages labels.
 
 3. Start everything and wait until all services are healthy:
 
@@ -246,13 +249,14 @@ The owner (the allowed login) registers a repository from the dashboard. In the 
 
 The sidebar lists each registered repository with the state of its factory folder on its default branch. The folder is the one `FACTORY_DEFINITIONS_PATH` names (`deploy/docker-compose.yml` defaults it to `.prumod-factory`); without it the registry is off and its routes answer 404.
 **The registry poller.** Every `FACTORY_DEFINITIONS_POLL_SECONDS`, and once right after each registration, the factory reads the registrations, oldest first, and fetches and validates each default branch's folder with the same fetcher and checks as a registered repository. A valid folder starts that factory's engine inside the running process, with the token of the connection that holds the repository. No other factory stops or restarts, and no step in progress is interrupted. A repository that shows "no configuration" and then gains a valid folder starts at the next poll, with no click. The dashboard's factory list and the chat's settings follow the factories that run, with no page reload (the sidebar asks every 3 seconds).
+**Renaming a repository.** A registration holds GitHub's id for the repository, so the poller follows a rename: the registration takes the new name, the factory keeps running, and a new repository that takes the old name is a different, unregistered repository. The factory also keeps working on its target repository after a rename, with no duplicate run for an issue that has one. It finds the target by the id it had when it first read it, and it uses GitHub's current name for it. Update `repositories` in `factory.yaml` and `filter.repos` in its automations to the new name; the factory logs a warning until you do. Runs stored before the factory kept repository ids are matched to their repository the first time the factory polls, by asking GitHub what repository their ref's name is; deploy the factory before renaming a repository that has such runs, because a name that another repository has already taken answers for that repository. While an older registration still has no id, registering answers 409 for a minute. A factory needs GitHub to find its target repository on every poll: while GitHub cannot answer, it starts no run and advances none. After a rename the factory forgets its last good definitions folder for the repository (it is stored under the repository's name), so a broken definitions commit then stops the factory instead of falling back. To point a factory at a different repository that now has the old name, delete the factory's row for that name from the `factory_targets` table by hand; the factory then reads the name again.
 
 A registered repository's factory folder runs code in the factory process, because templates are compiled and run in-process. Whoever can push to the repository's default branch can run that code, so grant push access accordingly.
 
 **Changes to a running factory.** While a registered factory runs, each poll checks its default branch for a new commit:
 
 - **Same commit:** nothing happens. There is no download and no validation.
-- **New commit that validates and loads:** the factory records it, keeps only that folder and the previous one of that repo, and exits with code 75. Docker restarts the container, which runs the new config. Steps in progress are interrupted and run again from the start.
+- **New commit that validates and loads:** the factory records it, keeps only that folder and the previous one of that repo, and exits with code 75. Docker restarts the container, which runs the new config. This is an Orchestrator restart: each step in progress is re-attached to its sandbox and finishes as the same try, as after a deploy (see [Stop, restart, reset](#stop-restart-reset)).
 - **New commit that fails validation or fails to load:** the factory logs `commit <sha> rejected` with the reason, keeps running the old config and does not restart. It does not try that commit again until the factory next starts. Push a fix to apply a new commit.
 - **GitHub error (network, rate limit, auth):** the factory logs a warning, keeps the old config and retries on the next poll.
 
@@ -277,6 +281,13 @@ secrets volume and restart: `init` makes a new one.
 The session cookie is `Secure`, so browsers send it only over HTTPS (or to `localhost`). Put the dashboard
 behind HTTPS (the Cloudflare Tunnel below) and use that address as `FACTORY_PUBLIC_URL`.
 
+A script reads the dashboard API with a GitHub user token instead of the cookie. Send `Authorization: Bearer <token>`
+(for example `gh auth token`) on a `GET`. The factory asks GitHub whose token it is and applies the same rule as
+sign-in: the allowed login, or a member the owner approved, gets 200; anyone else gets 401. The token is not stored.
+A token authorizes only `GET`: every operator action still needs the browser session.
+Example, the labels that trigger a factory (`automations[].filter.labels`):
+`curl -H "Authorization: Bearer $(gh auth token)" $FACTORY_PUBLIC_URL/api/dashboard/factories/<name>/automations`.
+
 The dashboard's chat (`/api/dashboard/chat`, issue #48) runs Claude in the `factory` service through the
 Claude Agent SDK. One chat serves every factory: it runs on `CLAUDE_CODE_OAUTH_TOKEN` and the
 `workerDefaults.model` of the definition that sets `chat: true` in `factory.yaml` (or the only
@@ -286,10 +297,10 @@ it reads the runs of every factory through its own read tools, each run redacted
 policy, and an action that changes a run runs only after the operator approves it in the chat; the approval
 calls the operator action routes, which go to the engine of the run's factory, need the dashboard session
 and refuse a request from another origin:
-`POST /api/dashboard/runs/:id/answer` (body `{"answer": "…"}`, for a NEEDS_INFO run),
+`POST /api/dashboard/runs/:id/answer` (body `{"answer": "…", "stateSeq": N}`, for a NEEDS_INFO run, or an AWAIT_ANSWER run's Question: a choice or free text),
 `POST /api/dashboard/runs/:id/approve` (an AWAIT_PLAN_APPROVAL run) and
 `POST /api/dashboard/runs/:id/retry` (an ESCALATED or REJECTED run; body `{"note": "…"}`, optional).
-An answer or a note is also posted on the issue; the response's `recorded` says whether that post worked.
+An answer to NEEDS_INFO or a note is also posted on the issue; the response's `recorded` says whether that post worked. An answer to a Question is not posted: the Run Thread is where it is asked and answered.
 Without `CLAUDE_CODE_OAUTH_TOKEN` the chat stays off and the `factory` log says so. Its Claude Code keeps
 session transcripts in its own `CLAUDE_CONFIG_DIR`, `$FACTORY_DATA_DIR/chat/claude`, so a paused approval
 survives a restart. The chat's history and paused approvals are in Postgres. The factory turns CopilotKit's
@@ -347,9 +358,8 @@ its `chat session init` lines name each session's tools and MCP server status. T
 **Declarative alternative (Alchemy v2).** `deploy/cloudflare/alchemy.run.ts` manages, for production
 (`127.0.0.1:8780`) and, if set, staging (`127.0.0.1:8782`): one tunnel of its own (`factory-dashboard`, remotely
 managed ingress), the proxied DNS records, the `factory operator` Access policy, one Access application that
-covers every dashboard hostname, and the routing labels on the target repos (read from each automation's
-trigger `filter` in `definitions/`, so a new factory needs no change; the `gh label create` commands in "Setup"
-and "Staging" are then not needed). It replaces steps 2 to 6 below. Its state lives in a Cloudflare Worker
+covers every dashboard hostname. It does not manage the routing labels: create them as in "Setup" and "Staging".
+It replaces steps 2 to 6 below. Its state lives in a Cloudflare Worker
 (`factory-state`, Alchemy's `Cloudflare.state()`); all of it fits the Cloudflare free plan.
 
 Sign in once with all OAuth scopes (the default scopes cannot manage tunnels, Access or DNS). In a terminal
@@ -360,7 +370,7 @@ bunx alchemy profile edit --reconfigure Cloudflare`, choose **All Scopes**, appr
 cd deploy/cloudflare
 export FACTORY_OPERATOR_EMAIL=you@example.com FACTORY_HOSTNAME=factory.example.com \
   FACTORY_STAGING_HOSTNAME=factory-staging.example.com  # staging optional; the zone is example.com
-export GITHUB_TOKEN="$(gh auth token)"      # `repo` scope: for the labels
+export GITHUB_TOKEN="$(gh auth token)"      # `repo` scope: until the retained labels leave the state (#263)
 bunx alchemy plan   --stage prod --adopt    # review
 bunx alchemy deploy --stage prod --adopt    # --adopt takes over an existing policy, Access app or DNS record
 ```
@@ -370,7 +380,7 @@ moves traffic, and a record the stack stops declaring is deleted, so the stack a
 hostname's record. To migrate hostnames that are on another tunnel, hold their records back with
 `FACTORY_DNS_HOLD`, then release one id at a time after the new tunnel's connector runs:
 
-1. Deploy with `FACTORY_DNS_HOLD=Prod,Staging` (creates the tunnel, adopts Access, creates the labels).
+1. Deploy with `FACTORY_DNS_HOLD=Prod,Staging` (creates the tunnel, adopts Access).
 2. Run the connector as a second service next to any existing one: put the tunnel's token (Cloudflare dashboard →
    Zero Trust → Networks → Connectors, or `GET /accounts/<id>/cfd_tunnel/<id>/token`) in `/etc/cloudflared/factory-token`
    (mode 0600), and run `cloudflared --no-autoupdate tunnel run --token-file /etc/cloudflared/factory-token` as a
@@ -492,11 +502,11 @@ never reachable without it.
 
 ## Deploying the v1alpha2 cutover (paired `prumod/cairn` change)
 
-The core accepts only `schemaVersion: v1alpha2` definitions. A v1alpha1 definition fails validation and its factory does not start. `definitions/factory-test` and this repo's `.prumod-factory/` are already migrated. The `prumod/cairn` definition is not migrated by this change: make the paired change there first, then deploy the core.
+The core accepts only `schemaVersion: v1alpha2` definitions. A v1alpha1 definition fails validation and its factory does not start. prumod/factory-test's and this repo's `.prumod-factory/` are already migrated. The `prumod/cairn` definition is not migrated by this change: make the paired change there first, then deploy the core.
 
 Do this in `prumod/cairn`'s `.prumod-factory/`, in one pull request:
 
-1. In `factory.yaml`, set `schemaVersion: v1alpha2`. Rename `agentDefaults` to `workerDefaults` (same keys: `model`, `runner`, optional `provider` and `effort`). Add a `blueprint` with an `entry` stage ID and `stages`. Copy the four stages of `definitions/factory-test/factory.yaml` (`triage`, `plan`, `implement`, `verify`) as the starting point; each stage names a `worker`, its `skills` and its `routes`. The `plan` stage names `worker: planner`, and a v1alpha1 definition has no planner worker: copy `definitions/factory-test/workers/planner/worker.md` to `workers/planner/worker.md` in cairn's `.prumod-factory/`. A worker's name is its folder name: the copied file must sit in a folder named `planner`, because the `plan` stage's `worker: planner` looks it up by that name, and a stage that names a worker the definition does not have fails validation. In `timeouts_minutes`, rename the keys `TRIAGE`, `PLAN`, `IMPLEMENT` and `VERIFY` to the lowercase stage IDs `triage`, `plan`, `implement` and `verify`, and leave the other keys as they are: the core looks up each stage's limit by its lowercase ID, and an uppercase key is ignored, so the stage gets the 60-minute default. If cairn defines any `gate` stages, put their wait timeouts under `gate_timeouts_minutes` (keyed by gate stage ID), not under `timeouts_minutes` (validation rejects gate IDs under `timeouts_minutes` and step IDs under `gate_timeouts_minutes`). Any other key is rejected: remove `scorers`, `benchmarks`, `hooks`, `mcp`.
+1. In `factory.yaml`, set `schemaVersion: v1alpha2`. Rename `agentDefaults` to `workerDefaults` (same keys: `model`, `runner`, optional `provider` and `effort`). Add a `blueprint` with an `entry` stage ID and `stages`. Copy the four stages of this repo's `.prumod-factory/factory.yaml` (`triage`, `plan`, `implement`, `verify`) as the starting point; each stage names a `worker`, its `skills` and its `routes`. The `plan` stage names `worker: planner`, and a v1alpha1 definition has no planner worker: copy this repo's `.prumod-factory/workers/planner/worker.md` to `workers/planner/worker.md` in cairn's `.prumod-factory/`. A worker's name is its folder name: the copied file must sit in a folder named `planner`, because the `plan` stage's `worker: planner` looks it up by that name, and a stage that names a worker the definition does not have fails validation. In `timeouts_minutes`, rename the keys `TRIAGE`, `PLAN`, `IMPLEMENT` and `VERIFY` to the lowercase stage IDs `triage`, `plan`, `implement` and `verify`, and leave the other keys as they are: the core looks up each stage's limit by its lowercase ID, and an uppercase key is ignored, so the stage gets the 60-minute default. If cairn defines any `gate` stages, put their wait timeouts under `gate_timeouts_minutes` (keyed by gate stage ID), not under `timeouts_minutes` (validation rejects gate IDs under `timeouts_minutes` and step IDs under `gate_timeouts_minutes`). Any other key is rejected: remove `scorers`, `benchmarks`, `hooks`, `mcp`.
 2. Rename each `agents/<name>/agent.md` to `workers/<name>/worker.md`. Replace `agentType` with `workerRole` (`FOREMAN`, `TRIAGE`, `SPEC`, `IMPLEMENT`, `REVIEW`, `GRADER` or `CUSTOM`). The tree under each agent directory (for example `skills/`) moves with it.
 3. Move each step's instructions that were in `prompts/*.tsx` to `stages/<stage id>.md`, as Markdown. Keep the instructions only; the core now adds the Worker prompt, the run context and the routes.
 4. Delete `messages/` and `prompts/`. Validation rejects both: the core owns those templates (`apps/backend/src/core-templates.tsx`). Text the old templates carried that cairn still needs goes into a stage's instructions or a Worker's prompt.
@@ -509,14 +519,16 @@ Runs in flight: their stored states (`TRIAGE`, `PLAN`, `IMPLEMENT`, `VERIFY`) ar
 
 ## Staging
 
-Staging is a second factory on the same host, with production's secrets and definitions but its own
+Staging is a second factory on the same host, with production's secrets but its own
 containers (`factory-staging`), image (`factory:staging`), network, ports (dashboard `127.0.0.1:8782`), data
 (`deploy/data-staging/`) and agent tools volume. [`deploy/staging.env`](../deploy/staging.env) sets them.
+Its database is its own, so it runs only the repositories registered on the staging dashboard, from their default branches.
 Both factories watch the same target repos; staging takes only issues whose label ends in `@staging`
 (`FACTORY_ENVIRONMENT=staging` turns each automation label `L` into `L@staging`), so it never picks up
 production's issues and production never picks up its issues.
 
 1. Once, create the staging labels:
+   `gh label create 'factory:Factory@staging' -R prumod/factory --description "Staging factory picks this up"`,
    `gh label create 'factory:Prumod@staging' -R prumod/factory-test --description "Staging factory picks this up"` and
    `gh label create 'factory:Cairn@staging' -R prumod/cairn --description "Staging factory picks this up"`.
 2. Deploy a branch: check it out, then, from the repo root,
@@ -531,14 +543,41 @@ production's issues and production never picks up its issues.
 
 ## Stop, restart, reset
 
-- Stop: `docker compose -f deploy/docker-compose.yml down`. Runs resume on the next start: an interrupted step is retried without counting as a fix attempt, and its sandbox is removed. Comments, pushes and the PR are not duplicated.
+- Stop: `docker compose -f deploy/docker-compose.yml down`. Runs go on at the next start. Comments, pushes and the PR are not duplicated.
+- Orchestrator restart (a deploy, a crash, an OOM kill, the exit after a definition change), with re-attach on (see Deploys): the agent of a running step goes on in its sandbox. At startup the new Orchestrator re-attaches each running step whose own sandbox is still there: it waits for the agent, or collects the result the agent left while the Orchestrator was down, and the step finishes as the same step and try. The step's Summary on the dashboard shows one "Orchestrator restart at <time>; re-attached" line per re-attach. A step is interrupted instead, and retried without counting as a fix attempt, when its sandbox is gone (a Docker host or daemon restart), when its run moved on (a Stop, Cancel, Rewind or Rerun wins), when it runs on `agy`, in GRADE or OPEN_PR, when the Orchestrator died between starting its agent and recording the agent's command id, or when 3 Orchestrator restarts have already re-attached it. The log has one line per step with the reason. A re-attached step whose agent command the sandbox's server no longer knows fails and is retried in a clean sandbox. Every other sandbox of the factory is removed. The step timeout counts wall time since the Stage was entered, less any outage longer than 120 s.
+- Deploys: a deploy recreates the Orchestrator without waiting for running steps; they are re-attached. To go back to interrupting them, set `FACTORY_REATTACH=0` in `deploy/.env` and recreate the `factory` service; the setting applies from the next start. The Orchestrator gets 60 s to stop (`stop_grace_period: 60s` on the `factory` service), only so that a push in progress can finish: on SIGTERM or SIGINT it stops its loops, waits, up to 25 s, until no push holds a lock and no pushed step is still recording its end, closes the database pool and exits. It does not wait for running agents, and there is no drain step. After 60 s Docker sends SIGKILL; the re-attach is the same. Upgrading from a version that ran the agent as turn files: a step that version started and that still runs has no recorded agent command, so the new Orchestrator launches a second agent beside it. On a deployment with `FACTORY_REATTACH=1`, wait for running steps to end (or accept an interrupt) before this upgrade.
 - Reset all state: `docker compose -f deploy/docker-compose.yml down -v` and remove `deploy/data/`.
-- Continuous delivery: `.github/workflows/deploy.yml` builds and pushes the image on the self-hosted runner (`[self-hosted, Linux, X64, factory-host]`) to `ghcr.io` after `validate` succeeds on `main` (or on `workflow_dispatch`), then the self-hosted runner (`[self-hosted, Linux, X64, factory-host]`) pulls the image, updates `/home/tiago/Desktop/repos/factory` to the validated commit, runs `docker compose -f deploy/docker-compose.yml up -d --no-build --wait --remove-orphans`, and checks the dashboard listener on `127.0.0.1:8780` (`factory.prumod.eu`). `.github/workflows/deploy-staging.yml` builds and pushes pull requests (or a chosen ref via `workflow_dispatch`) on the self-hosted runner to `ghcr.io`, then the self-hosted runner pulls the image, updates `/home/tiago/Desktop/repos/factory-staging`, runs `docker compose -f deploy/docker-compose.yml --env-file deploy/.env --env-file deploy/staging.env up -d --no-build --wait --remove-orphans`, and checks `127.0.0.1:8782` (`factory-staging.prumod.eu`).
+- Continuous delivery: `.github/workflows/deploy.yml` builds and pushes the image on the deploy runner (`[self-hosted, Linux, X64, factory-deploy]`; see [CI runner host](#ci-runner-host)) to `ghcr.io` after `validate` succeeds on `main` (or on `workflow_dispatch`), then the deploy runner pulls the image, updates `/home/tiago/Desktop/repos/factory` to the validated commit, runs `docker compose -f deploy/docker-compose.yml up -d --no-build --wait --remove-orphans`, and checks the dashboard listener on `127.0.0.1:8780` (`factory.prumod.eu`). `.github/workflows/deploy-staging.yml` builds and pushes pull requests (or a chosen ref via `workflow_dispatch`) on the deploy runner to `ghcr.io`, then the deploy runner pulls the image, updates `/home/tiago/Desktop/repos/factory-staging`, runs `docker compose -f deploy/docker-compose.yml --env-file deploy/.env --env-file deploy/staging.env up -d --no-build --wait --remove-orphans`, and checks `127.0.0.1:8782` (`factory-staging.prumod.eu`).
+- Safety net: `.github/workflows/deploy-reconcile.yml` runs every 5 minutes on the deploy runner. It dispatches `deploy` when the tip of `main` passed `validate` at least 2 minutes ago, no `deploy` run is queued or running, no `deploy` run for that commit has finished since (a run is named `deploy <sha>`; a failed deploy is not retried by itself, and a rolled-back commit is not deployed again), and the running `factory-factory-1` container is not built from that commit (it reads the image label `org.opencontainers.image.revision`, which `deploy` sets; the host checkout cannot say, because a `git pull` there moves it without a deploy). It exists because GitHub once sent no `workflow_run` event for a successful `validate` run (`b6fecf3`, 2026-12-02). When you want to deploy such a commit anyway, dispatch `deploy` by hand. Check the safety net with Actions → deploy-reconcile → Run workflow.
+
+## CI runner host
+
+CI (`validate`) and the deploys run on self-hosted GitHub Actions runners on the same machine as the factory. `validate` runs on the label `factory-host`; `deploy`, `deploy-staging` and `deploy-cloudflare` run on `factory-deploy`, so a deploy never waits behind tests. Each runner is a systemd service (`actions.runner.*`) in its own directory under `~/.local/share/`.
+
+| Runner | Label | Directory | `.env` | State |
+| --- | --- | --- | --- | --- |
+| `dell-precision-5810-factory` | `factory-host` | `actions-runner` | `TMPDIR=/mnt/ci-tmp-1` | enabled |
+| `dell-precision-5810-factory-2` | `factory-host` | `actions-runner-2` | `TMPDIR=/mnt/ci-tmp-2`, `E2E_PORT=4273` | enabled |
+| `dell-precision-5810-factory-3` | `factory-deploy` | `actions-runner-3` | `TMPDIR=/mnt/nvme/ci-tmp-3` | enabled |
+| `dell-precision-5810-factory-4` | `factory-host` | `actions-runner-4` | `TMPDIR=/mnt/ci-tmp-4`, `E2E_PORT=4373` | enabled |
+| `dell-precision-5810-factory-5` | `factory-host` | `actions-runner-5` | `TMPDIR=/mnt/ci-tmp-5`, `E2E_PORT=4473` | enabled |
+
+- A runner's `.env` reaches the job processes (the Worker), not the Listener. Restart the service after you edit it.
+- Each `factory-host` runner's `TMPDIR` is its own 2 GiB tmpfs (`/mnt/ci-tmp-N`, in `/etc/fstab`; runner 3 keeps a directory on the NVMe). Not the NVMe disk: the fake sandboxes in the tests copy a snapshot per sandbox, about 330 MiB written per test file, and the NVMe sustains about 75 MB/s. With four jobs at once, `afterAll(removeTmpDirs)` (`apps/backend/test/remove-tmp-dirs.ts`) waited behind the writes past its 10 s hook limit, while the CPU was idle. On tmpfs the same load passed with the hook at 1 s. One `typescript` job peaks at about 560 MiB of `TMPDIR`, an `e2e` job at about 70 MiB. Not `/tmp` either: it is one 16 GB tmpfs shared by everything, and a full run filled it (`ENOSPC`).
+- Make test temp directories with `tmp()` or `tmpPath()` (`apps/backend/test/fakes.ts`, `helpers.ts`): each test file removes what it made. The e2e servers keep their temp files under `SERVER_TMP` (`apps/browser/e2e/world.ts`), which the suite removes with its data directories; Node's compile cache and Playwright's transform cache live in `node_modules/.cache`, not in `TMPDIR`.
+- Each job is capped to 12 vitest workers and 6 Playwright workers (`VITEST_MAX_WORKERS`, `E2E_WORKERS` in `.github/workflows/validate.yml`), the fastest of four settings tried with two pushes at once and four runners: 4/2, 8/4, 12/6 and 16/8 (two rounds each, `typescript` / `e2e` run step, median): 164 s / 422 s, 135 s / 251 s, 110 s / 208 s, 176 s / 262 s; only 8/4 failed a job. Uncapped, with `TMPDIR` already on tmpfs, `typescript` and `e2e` jobs ran 400-490 s instead of 140-200 s and tests that wait on a server or a database timed out at 30 s: `stakes*` and `engine-db` in vitest, the specs that start their own backend in Playwright.
+- Under `CI`, vitest gives each test 30 s, not 5 s (`apps/backend/vitest.config.ts`), and Playwright gives each `expect` 15 s, not 5 s (`apps/browser/playwright.config.ts`), because the runners share the host with each other and with the factory.
+- The host has Chromium's system libraries installed once (`sudo bunx --cwd apps/browser playwright install-deps chromium`). The `e2e` job installs only the browser: two jobs installing the libraries at once collide on the apt lock.
+- One push to a pull request runs two `factory-host` jobs at once (`typescript` and `e2e`), so four `factory-host` runners let two pushes start without waiting.
+- Each `factory-host` runner after the first has its own `E2E_PORT`, 100 above the last, so its e2e servers stay off the other runners' ports (`apps/browser/e2e/world.ts`). A test server that needs its URL before it listens binds port 0 first (`listenFirst` in `apps/backend/test/helpers.ts`), or retries on a new port when it loses one (`apps/browser/e2e/deployment.ts`); see #238.
+- Every runner also has the labels `self-hosted, Linux, X64`. Give a runner only one of `factory-host` and `factory-deploy`: a runner with both lets tests hold up a deploy.
+- To stop a runner: `sudo systemctl disable --now` with the name of its `actions.runner.*` service. With the deploy runner stopped, deploys wait in the queue until it is back.
+- `validate` cancels the older run of the same pull request when you push again. A pull request that is a draft does not build a staging image.
 
 ## Security
 
 - The GitHub App's key stays in the `factory` service. Sandboxes return their work as a git bundle; the factory checks it, refuses changes to `protected_paths`, and pushes only to `factory/` branches.
-- Claude receives `CLAUDE_CODE_OAUTH_TOKEN` only in the environment of the one command that runs it. `ANTHROPIC_API_KEY` is unset; the factory refuses to start if it is set.
+- Claude receives `CLAUDE_CODE_OAUTH_TOKEN` (or, with a gateway set, `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`) only in the environment of the one command that runs it. `ANTHROPIC_API_KEY` is unset; the factory refuses to start if it is set.
 - Sandboxes run as uid 1000 and reach only the core hosts in their definition's `policies/egress.yaml` and their runner's `egress` hosts. Each sandbox is destroyed after its step.
 - The dashboard is reached only through the Cloudflare Tunnel to `127.0.0.1:8780`, behind Cloudflare Access that allows one email. The health check (port 8080) is never published.
 - The dashboard changes runs only through the operator actions (answer, approve, retry: `POST /api/dashboard/runs/:id/…`), which the chat calls after the operator approves them; each goes to the engine of the run's factory. Every dashboard page and API request needs a session: a cookie signed with a deployment secret, `HttpOnly`, `Secure` and `SameSite`, issued only to `FACTORY_DASHBOARD_LOGIN`. Sign-in checks the OAuth `state`, returns only to paths on the dashboard, and keeps no GitHub user token (the connect flow uses it once, to ask GitHub which installations the user can access, and drops it). The App's client secret and the session secret never reach the browser or the logs.

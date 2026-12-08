@@ -1,4 +1,4 @@
-# Copied from warpdotdev/warp-factory-examples, example 12 (MIT License, Copyright (C) 2026 Denver Technologies, Inc.). See LICENSES/warp-factory-examples.txt.
+# Copied from an example set (MIT License, Copyright (C) 2026 Denver Technologies, Inc.). See LICENSES/example-set.txt.
 description: >-
   Runs prumod/factory's Bun workspace. The node:22-bookworm-slim image
   provides Node 22 for the core, vitest and scripts/validate.sh. Setup

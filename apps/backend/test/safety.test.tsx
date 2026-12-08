@@ -12,7 +12,12 @@ import type { EventData, EventName, StageContext } from "../src/templates.js";
 import { runWith } from "./fixtures.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
-const base = { id: "run-1", ticket: { number: 7 }, automation: "issue-assigned", pr: { url: "https://github.com/acme/api/pull/9" } };
+const base = {
+  id: "run-1",
+  ticket: { number: 7 },
+  automation: "issue-assigned",
+  pr: { url: "https://github.com/acme/api/pull/9" },
+};
 const plan = { summary: "Add CSV export.", steps: ["Add toCsv", "Add the button"], files: ["src/csv.ts"], risk: "low" };
 const verdict = {
   verdict: "fail",
@@ -31,15 +36,42 @@ const verdict = {
 const RUNS: Record<string, Record<string, unknown>> = {
   "nothing yet": { ...base },
   "first attempt": { ...base, plan, verdict },
-  "fix after a verifier rejection": { ...base, plan, verdict, fix_attempts: 2, feedback: { source: "verifier", verdict } },
-  "fix after an implementer failure": { ...base, plan, fix_attempts: 1, feedback: { source: "implement", reason: "tests fail", implement: {} } },
-  "fix after failed CI": { ...base, plan, verdict, fix_attempts: 1, feedback: { source: "ci", checks: [{ name: "build" }] } },
-  "fix after a deleted branch": { ...base, plan, fix_attempts: 1, feedback: { source: "open_pr", reason: "branch deleted" } },
+  "fix after a verifier rejection": {
+    ...base,
+    plan,
+    verdict,
+    fix_attempts: 2,
+    feedback: { source: "verifier", verdict },
+  },
+  "fix after an implementer failure": {
+    ...base,
+    plan,
+    fix_attempts: 1,
+    feedback: { source: "implement", reason: "tests fail", implement: {} },
+  },
+  "fix after failed CI": {
+    ...base,
+    plan,
+    verdict,
+    fix_attempts: 1,
+    feedback: { source: "ci", checks: [{ name: "build" }] },
+  },
+  "fix after a deleted branch": {
+    ...base,
+    plan,
+    fix_attempts: 1,
+    feedback: { source: "open_pr", reason: "branch deleted" },
+  },
   "high-risk plan without files": { ...base, plan: { ...plan, files: [], risk: "high", risk_reason: "touches auth" } },
   "verdict without checks": { ...base, plan, verdict: { ...verdict, checks: [] } },
 };
 
-const prData = { evidenceBranch: "factory/issue-7-evidence", evidenceNames: ["log.txt", "s.png"], testOutput: "1 failed", lapses: [] };
+const prData = {
+  evidenceBranch: "factory/issue-7-evidence",
+  evidenceNames: ["log.txt", "s.png"],
+  testOutput: "1 failed",
+  lapses: [],
+};
 
 const cfg = load(ENGINE_DEF);
 /** The definition with no protected paths and no test command. */
@@ -55,14 +87,23 @@ const stageOf = (kind: StageContext["kind"], over: Partial<StageContext> = {}): 
   instructions: "Do what the stage says.",
   verification: null,
   enforced: [],
-  routes: [{ to: "next", when: "the stage is done" }, { to: "rejected", when: "the issue is out of scope", label: "Reject" }],
+  routes: [
+    { to: "next", when: "the stage is done" },
+    { to: "rejected", when: "the issue is out of scope", label: "Reject" },
+  ],
   skills: ["triage", "local-check"],
   goalRounds: false,
   ...over,
 });
 
 /** The event data for each message of the core's templates. */
-const PROMPT_EVENTS = ["stage-prompt", "goal-round-prompt", "grading-prompt"] as const;
+const PROMPT_EVENTS = [
+  "stage-prompt",
+  "goal-round-prompt",
+  "wait-reply-prompt",
+  "restart-prompt",
+  "grading-prompt",
+] as const;
 type MessageEvent = Exclude<EventName, (typeof PROMPT_EVENTS)[number] | "chat-prompt">;
 const MESSAGE_EVENTS: { [N in MessageEvent]: Array<EventData[N]> } = {
   deliverable: [
@@ -70,7 +111,16 @@ const MESSAGE_EVENTS: { [N in MessageEvent]: Array<EventData[N]> } = {
     { deliverable: "A CSV button.", verification: { run: "npm test -- csv" } },
   ],
   "needs-info": [{ questions: ["Include hidden columns?", "Is there a row limit?"] }],
-  gate: [{ label: "Plan approval", text: "Approve the plan before any code is written?", routes: [{ to: "implement", when: "the operator approves", label: "Approve" }, { to: "plan", when: "the operator asks for changes" }] }],
+  gate: [
+    {
+      label: "Plan approval",
+      text: "Approve the plan before any code is written?",
+      routes: [
+        { to: "implement", when: "the operator approves", label: "Approve" },
+        { to: "plan", when: "the operator asks for changes" },
+      ],
+    },
+  ],
   "operator-answer": [{ answer: "Yes, include hidden columns." }],
   "operator-retry": [{ note: "Use the v2 client." }],
   "plan-approval": [{}],
@@ -81,7 +131,13 @@ const MESSAGE_EVENTS: { [N in MessageEvent]: Array<EventData[N]> } = {
   "pr-body": [
     prData,
     { ...prData, evidenceBranch: null, evidenceNames: [], testOutput: "" },
-    { ...prData, lapses: [{ stake: "no-any", violation_count: 1, reason: "It adds an any." }, { stake: "docs", violation_count: 3, reason: "Three functions lack docs." }] },
+    {
+      ...prData,
+      lapses: [
+        { stake: "no-any", violation_count: 1, reason: "It adds an any." },
+        { stake: "docs", violation_count: 3, reason: "Three functions lack docs." },
+      ],
+    },
   ],
 };
 
@@ -89,7 +145,10 @@ const MESSAGE_EVENTS: { [N in MessageEvent]: Array<EventData[N]> } = {
 const TEMPLATES: Record<string, (run: Run) => string> = {};
 const handler = (event: EventName) => cfg.handlers.get(event)!;
 for (const [event, list] of Object.entries(MESSAGE_EVENTS)) {
-  list.forEach((data, i) => (TEMPLATES[`${event} #${i + 1}`] = (run) => handler(event as EventName)({ run, factory: cfg, ...data })));
+  list.forEach(
+    (data, i) =>
+      (TEMPLATES[`${event} #${i + 1}`] = (run) => handler(event as EventName)({ run, factory: cfg, ...data })),
+  );
 }
 const check = { command: "npm test -- csv", exitCode: 1, output: "1 failed\n", round: 2, of: 3 };
 const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: Array<[Config, EventData[N]]> } = {
@@ -104,18 +163,42 @@ const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: Array<[Config, Event
         stage: stageOf("implement", {
           goalRounds: true,
           verification: { run: "npm test -- csv" },
-          enforced: [{ stake: "no-any", rule: "Never use `any`." }, { stake: "docs", rule: "Document it.\n\nEvery function." }],
+          enforced: [
+            { stake: "no-any", rule: "Never use `any`." },
+            { stake: "docs", rule: "Document it.\n\nEvery function." },
+          ],
         }),
       },
     ],
     [bare, { stage: stageOf("implement", { goalRounds: true, verification: "Click it." }) }],
     [bare, { stage: stageOf("implement", { verification: null }) }],
   ],
-  "goal-round-prompt": [[cfg, { stage: stageOf("implement", { goalRounds: true }), check }], [cfg, { stage: stageOf("implement", { goalRounds: true }), check: { ...check, output: "" } }]],
+  "goal-round-prompt": [
+    [cfg, { stage: stageOf("implement", { goalRounds: true }), check }],
+    [cfg, { stage: stageOf("implement", { goalRounds: true }), check: { ...check, output: "" } }],
+  ],
+  "wait-reply-prompt": [
+    [
+      cfg,
+      {
+        stage: stageOf("triage"),
+        request: "Which API version should the change target?\n\nChoices: v1; v2",
+        reply: "v2",
+      },
+    ],
+    [cfg, { stage: stageOf("implement"), request: "Which API version?", reply: "" }],
+  ],
+  "restart-prompt": [
+    [cfg, { stage: stageOf("triage") }],
+    [cfg, { stage: stageOf("implement", { goalRounds: true }) }],
+  ],
   "grading-prompt": [[cfg, { worker: cfg.workers.get("grader")! }]],
 };
 for (const [event, list] of Object.entries(PROMPT_DATA)) {
-  list.forEach(([factory, data], i) => (TEMPLATES[`${event} #${i + 1}`] = (run) => handler(event as EventName)({ run, factory, ...data })));
+  list.forEach(
+    ([factory, data], i) =>
+      (TEMPLATES[`${event} #${i + 1}`] = (run) => handler(event as EventName)({ run, factory, ...data })),
+  );
 }
 // The chat prompt belongs to no run: every kind of run renders the same text.
 TEMPLATES["chat-prompt #1"] = () => handler("chat-prompt")({ factory: cfg, factories: [cfg, bare] });

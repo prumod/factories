@@ -24,8 +24,16 @@ import { join } from "node:path";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import type { McpSdkServerConfigWithInstance, Query } from "@anthropic-ai/claude-agent-sdk";
 import type { WorkerTry, RunDetail, RunSummary } from "@factory/api";
-import { ACTION_STATES, CHAT_AGENT, READ_TOOL_NAMES, READ_TOOL_PREFIX, READ_TOOL_SERVER } from "@factory/api/chat";
-import type { ReadToolName, RunAction } from "@factory/api/chat";
+import {
+  ACTION_STATES,
+  CHAT_AGENT,
+  describeRunState,
+  isGateWait,
+  READ_TOOL_NAMES,
+  READ_TOOL_PREFIX,
+  READ_TOOL_SERVER,
+} from "@factory/api/chat";
+import type { ReadToolName, RunAction, RunNeedAction } from "@factory/api/chat";
 import { concatMap, from, switchMap } from "rxjs";
 import type { Observable } from "rxjs";
 import { z } from "zod";
@@ -53,23 +61,36 @@ const runPageUrl = (id: string) => `/runs/${id}`;
 
 /**
  * What the operator does for a run that waits on them: the states each action accepts (@factory/api/chat
- * ACTION_STATES), except REJECTED. The engine accepts a retry there (the operator may overrule a
- * triage rejection), but a REJECTED run waits for nobody: it is a decision, not a stop.
+ * ACTION_STATES), except REJECTED, plus blueprint gates (`gate:*`, which accept route or reply).
  */
-const NEEDS: Record<string, Array<RunAction>> = {};
+const NEEDS: Record<string, Array<RunNeedAction>> = {};
 for (const action of Object.keys(ACTION_STATES) as Array<RunAction>) {
   for (const state of ACTION_STATES[action].filter((s) => s !== "REJECTED")) (NEEDS[state] ??= []).push(action);
+}
+
+const GATE_NEEDS: Array<RunNeedAction> = ["route", "reply"];
+
+function needsForState(state: string): Array<RunNeedAction> | undefined {
+  if (isGateWait(state)) return GATE_NEEDS;
+  return NEEDS[state];
 }
 
 /**
  * What list_runs answers: every run, newest first, or with `needsMe` only the latest run of each
  * issue that waits for the operator. `needs` lists what the operator could do, on the latest runs.
  */
-export function listRuns(runs: Array<RunSummary>, needsMe: boolean): Array<RunSummary & { page: string; needs?: Array<RunAction> }> {
+export function listRuns(
+  runs: Array<RunSummary>,
+  needsMe: boolean,
+): Array<RunSummary & { page: string; needs?: Array<RunNeedAction> }> {
   const seen = new Set<string>();
   const latest = runs.filter((r) => !seen.has(r.issue.ref) && seen.add(r.issue.ref));
-  const listed = needsMe ? latest.filter((r) => NEEDS[r.state]) : runs;
-  return listed.map((r) => ({ ...r, page: runPageUrl(r.id), ...(NEEDS[r.state] && latest.includes(r) ? { needs: NEEDS[r.state] } : {}) }));
+  const latestSet = new Set(latest);
+  const listed = needsMe ? latest.filter((r) => describeRunState(r.state).needsOperator) : runs;
+  return listed.map((r) => {
+    const needs = latestSet.has(r) ? needsForState(r.state) : undefined;
+    return { ...r, page: runPageUrl(r.id), ...(needs ? { needs } : {}) };
+  });
 }
 
 /** Tries that did not succeed: what an explanation of a run's end is built from. */
@@ -78,13 +99,22 @@ const PROBLEM_RESULTS: ReadonlySet<WorkerTry["result"]> = new Set(["failed", "re
 const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }] });
 const refuse = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
 
-const FACTORY = z.string().optional().describe("The factory's name (`factory` on each run). An issue or PR number names a run only within one factory's repository.");
+const FACTORY = z
+  .string()
+  .optional()
+  .describe(
+    "The factory's name (`factory` on each run). An issue or PR number names a run only within one factory's repository.",
+  );
 
 /** How a tool names one run: by exactly one of run_id, issue or pr; `factory` narrows an issue or PR number to its repository. */
 const RUN_REF = {
   run_id: z.string().optional().describe("The run's id."),
   issue: z.number().int().optional().describe("The issue number in the factory's repository: its latest run."),
-  pr: z.number().int().optional().describe("The pull request number in the factory's repository: the run that opened it."),
+  pr: z
+    .number()
+    .int()
+    .optional()
+    .describe("The pull request number in the factory's repository: the run that opened it."),
   factory: FACTORY,
 };
 type RunRef = z.infer<z.ZodObject<typeof RUN_REF>>;
@@ -97,7 +127,9 @@ async function findRun(views: RunViews, ref: RunRef): Promise<RunDetail | string
   if (id === undefined) {
     const what = ref.issue !== undefined ? `issue #${ref.issue}` : `pull request #${ref.pr}`;
     const matches = (await views.runs()).filter(
-      (r) => (ref.factory === undefined || r.factory === ref.factory) && (ref.issue !== undefined ? r.issue.number === ref.issue : r.pr?.number === ref.pr),
+      (r) =>
+        (ref.factory === undefined || r.factory === ref.factory) &&
+        (ref.issue !== undefined ? r.issue.number === ref.issue : r.pr?.number === ref.pr),
     );
     const factories = [...new Set(matches.map((r) => r.factory))];
     if (factories.length > 1) return `${what} has runs in the factories ${factories.join(", ")}: give the factory too`;
@@ -108,7 +140,9 @@ async function findRun(views: RunViews, ref: RunRef): Promise<RunDetail | string
   }
   const run = await views.run(id);
   if (!run) return `no run ${id}`;
-  return ref.factory === undefined || run.factory === ref.factory ? run : `run ${id} belongs to the factory ${run.factory}, not ${ref.factory}`;
+  return ref.factory === undefined || run.factory === ref.factory
+    ? run
+    : `run ${id} belongs to the factory ${run.factory}, not ${ref.factory}`;
 }
 
 function summaryOf(run: RunDetail): RunSummary & { page: string } {
@@ -121,7 +155,10 @@ function withoutTicks(run: RunDetail) {
   return {
     ...run,
     page: runPageUrl(run.id),
-    phases: run.phases.map((p) => ({ ...p, workers: p.workers.map((w) => ({ ...w, tries: w.tries.map(({ toolCalls: _, ...t }) => t) })) })),
+    phases: run.phases.map((p) => ({
+      ...p,
+      workers: p.workers.map((w) => ({ ...w, tries: w.tries.map(({ toolCalls: _, ...t }) => t) })),
+    })),
   };
 }
 
@@ -164,10 +201,16 @@ export function readTools(views: RunViews): McpSdkServerConfigWithInstance {
         "list_runs" satisfies ReadToolName,
         "List the runs of every factory (each names its `factory`), newest first, each with its dashboard page. With factory, only that factory's runs. " +
           "With needs_me, only the runs that wait for the operator: " +
-          "NEEDS_INFO (questions to answer), AWAIT_PLAN_APPROVAL (a plan to approve) and ESCALATED (to retry; only when no newer run of the issue replaced it). " +
-          "`needs` lists what the operator could do: for a plan, approve or request-changes.",
+          "NEEDS_INFO (questions to answer), AWAIT_ANSWER (a Worker's Question to answer: a choice or free text), AWAIT_APPROVAL (a Worker's Approval request to approve or decline), AWAIT_PLAN_APPROVAL (a plan to approve), blueprint gates (gate:<stage>, to route or reply) and ESCALATED (to retry; only when no newer run of the issue replaced it). " +
+          "`needs` lists what the operator could do: for a plan, approve or request-changes; for a gate, route or reply.",
         { needs_me: z.boolean().optional().describe("Only the runs that wait for the operator."), factory: FACTORY },
-        async ({ needs_me, factory }) => json({ runs: listRuns((await views.runs()).filter((r) => factory === undefined || r.factory === factory), needs_me === true) }),
+        async ({ needs_me, factory }) =>
+          json({
+            runs: listRuns(
+              (await views.runs()).filter((r) => factory === undefined || r.factory === factory),
+              needs_me === true,
+            ),
+          }),
         readOnly,
       ),
       tool(
@@ -237,7 +280,11 @@ export class FactoryChatAgent extends ClaudeAgentAdapter {
   private redactor: TextRedactor;
   private scopes: RunThreadScopes;
 
-  constructor(config: ConstructorParameters<typeof ClaudeAgentAdapter>[0] & { sessionRecovery: { store: ChatSessionBindings } }, redactor: TextRedactor, scopes: RunThreadScopes) {
+  constructor(
+    config: ConstructorParameters<typeof ClaudeAgentAdapter>[0] & { sessionRecovery: { store: ChatSessionBindings } },
+    redactor: TextRedactor,
+    scopes: RunThreadScopes,
+  ) {
     super(config);
     this.store = config.sessionRecovery.store;
     this.redactor = redactor;
@@ -255,8 +302,16 @@ export class FactoryChatAgent extends ClaudeAgentAdapter {
 
   override abortRun(): void {
     // Private in the adapter, and shared by every clone (its clone()): the thread's running query.
-    const query = (this as unknown as { activeQueries: Map<string, Pick<Query, "interrupt">> }).activeQueries.get(this.threadId);
-    query?.interrupt().catch((error: unknown) => log.warning(`chat: could not interrupt thread ${this.threadId}: ${this.redactor.text(error instanceof Error ? error.message : String(error))}`));
+    const query = (this as unknown as { activeQueries: Map<string, Pick<Query, "interrupt">> }).activeQueries.get(
+      this.threadId,
+    );
+    query
+      ?.interrupt()
+      .catch((error: unknown) =>
+        log.warning(
+          `chat: could not interrupt thread ${this.threadId}: ${this.redactor.text(error instanceof Error ? error.message : String(error))}`,
+        ),
+      );
   }
 
   override run(input: RunAgentInput): Observable<BaseEvent> {
@@ -264,7 +319,10 @@ export class FactoryChatAgent extends ClaudeAgentAdapter {
     let started = false;
     // The browser sends the whole conversation, including the operator's words in an action's result:
     // the model reads them redacted, as the stored history does.
-    const safe: RunAgentInput = { ...input, messages: redactJson(input.messages, (t) => this.redactor.text(t)) as RunAgentInput["messages"] };
+    const safe: RunAgentInput = {
+      ...input,
+      messages: redactJson(input.messages, (t) => this.redactor.text(t)) as RunAgentInput["messages"],
+    };
     // A scope that cannot be read fails the turn: it never runs with every factory's runs.
     return from(this.scopes(input.threadId)).pipe(
       switchMap((scope) => super.run(scope ? ({ ...safe, [SCOPE]: scope } as ScopedInput) : safe)),
@@ -277,10 +335,16 @@ export class FactoryChatAgent extends ClaudeAgentAdapter {
   }
 
   /** In a Run Thread: the read tools see only its run, and the prompt says so. */
-  override buildOptions(...[input, profileOptions, resolveFrontendResult]: Parameters<ClaudeAgentAdapter["buildOptions"]>): ReturnType<ClaudeAgentAdapter["buildOptions"]> {
+  override buildOptions(
+    ...[input, profileOptions, resolveFrontendResult]: Parameters<ClaudeAgentAdapter["buildOptions"]>
+  ): ReturnType<ClaudeAgentAdapter["buildOptions"]> {
     const scope = (input as ScopedInput)[SCOPE];
     if (!scope) return super.buildOptions(input, profileOptions, resolveFrontendResult);
-    const options = super.buildOptions(input, { ...profileOptions, mcpServers: { ...profileOptions?.mcpServers, [READ_TOOL_SERVER]: readTools(scope.views) } }, resolveFrontendResult);
+    const options = super.buildOptions(
+      input,
+      { ...profileOptions, mcpServers: { ...profileOptions?.mcpServers, [READ_TOOL_SERVER]: readTools(scope.views) } },
+      resolveFrontendResult,
+    );
     return { ...options, systemPrompt: `${options.systemPrompt as string}\n\n${scope.prompt}` };
   }
 
@@ -309,29 +373,39 @@ function claudeEnv(settings: ChatAgentSettings): Record<string, string> {
 }
 
 /** The chat's agent: the read tools, no built-in tools, paused approvals kept in `bindings`, and what it logs redacted. */
-export function chatAgent(settings: ChatAgentSettings, views: RunViews, bindings: ChatSessionBindings, redactor: TextRedactor, scopes: RunThreadScopes = async () => null): FactoryChatAgent {
-  return new FactoryChatAgent({
-    agentId: CHAT_AGENT,
-    description: "Answers questions about the factory's runs, and proposes actions the operator approves.",
-    model: settings.model,
-    systemPrompt: settings.systemPrompt,
-    // Claude Code's built-in tools (Bash, Read, Edit, ...) are off; the read tools run without asking.
-    tools: [],
-    allowedTools: [...READ_TOOL_CALL_NAMES],
-    // An explicit environment: no ANTHROPIC_API_KEY, whatever the factory's own holds.
-    env: claudeEnv(settings),
-    // Sessions are stored by working directory: a fixed one, so a restarted backend finds them.
-    cwd: settings.claudeConfigDir,
-    sessionRecovery: {
-      profile: PROFILE,
-      store: bindings,
-      // A fresh read-tools server per run: one MCP server serves one connection.
-      resolveProfile: async (profile) => {
-        if (profile !== PROFILE) throw new Error(`unknown chat profile ${profile}`);
-        return { mcpServers: { [READ_TOOL_SERVER]: readTools(views) } };
+export function chatAgent(
+  settings: ChatAgentSettings,
+  views: RunViews,
+  bindings: ChatSessionBindings,
+  redactor: TextRedactor,
+  scopes: RunThreadScopes = async () => null,
+): FactoryChatAgent {
+  return new FactoryChatAgent(
+    {
+      agentId: CHAT_AGENT,
+      description: "Answers questions about the factory's runs, and proposes actions the operator approves.",
+      model: settings.model,
+      systemPrompt: settings.systemPrompt,
+      // Claude Code's built-in tools (Bash, Read, Edit, ...) are off; the read tools run without asking.
+      tools: [],
+      allowedTools: [...READ_TOOL_CALL_NAMES],
+      // An explicit environment: no ANTHROPIC_API_KEY, whatever the factory's own holds.
+      env: claudeEnv(settings),
+      // Sessions are stored by working directory: a fixed one, so a restarted backend finds them.
+      cwd: settings.claudeConfigDir,
+      sessionRecovery: {
+        profile: PROFILE,
+        store: bindings,
+        // A fresh read-tools server per run: one MCP server serves one connection.
+        resolveProfile: async (profile) => {
+          if (profile !== PROFILE) throw new Error(`unknown chat profile ${profile}`);
+          return { mcpServers: { [READ_TOOL_SERVER]: readTools(views) } };
+        },
       },
     },
-  }, redactor, scopes);
+    redactor,
+    scopes,
+  );
 }
 
 /**
@@ -346,7 +420,9 @@ export function chatDefinition(cfgs: ReadonlyArray<Config>): Config {
   }
   if (chosen.length === 1) return chosen[0]!;
   if (cfgs.length === 1) return cfgs[0]!;
-  throw new Error(`several definitions are loaded (${cfgs.map((c) => c.name).join(", ")}); set chat: true in one factory.yaml`);
+  throw new Error(
+    `several definitions are loaded (${cfgs.map((c) => c.name).join(", ")}); set chat: true in one factory.yaml`,
+  );
 }
 
 /**
@@ -356,11 +432,20 @@ export function chatDefinition(cfgs: ReadonlyArray<Config>): Config {
  *   CLAUDE_CODE_OAUTH_TOKEN   the subscription token (required)
  *   `dataDir`                 FACTORY_DATA_DIR: the chat's CLAUDE_CONFIG_DIR is <dataDir>/chat/claude
  */
-export function chatFromDeployment(cfgs: ReadonlyArray<Config>, env: NodeJS.ProcessEnv, dataDir: string): ChatAgentSettings | { missing: Array<string> } {
+export function chatFromDeployment(
+  cfgs: ReadonlyArray<Config>,
+  env: NodeJS.ProcessEnv,
+  dataDir: string,
+): ChatAgentSettings | { missing: Array<string> } {
   const cfg = chatDefinition(cfgs);
   const oauthToken = env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
   if (!oauthToken) return { missing: ["CLAUDE_CODE_OAUTH_TOKEN"] };
-  return { model: cfg.defaultModel, systemPrompt: cfg.chatPrompt(cfgs), oauthToken, claudeConfigDir: join(dataDir, "chat", "claude") };
+  return {
+    model: cfg.defaultModel,
+    systemPrompt: cfg.chatPrompt(cfgs),
+    oauthToken,
+    claudeConfigDir: join(dataDir, "chat", "claude"),
+  };
 }
 
 /**
@@ -369,7 +454,12 @@ export function chatFromDeployment(cfgs: ReadonlyArray<Config>, env: NodeJS.Proc
  * agent steps run in sandboxes with their own environment. A chat's own text (its history, paused
  * calls and logs) belongs to no one factory, so every factory's policy redacts it.
  */
-export function chatServices(cfgs: ReadonlyArray<Config>, dashboard: RunViewSettings, db: Db, env: NodeJS.ProcessEnv = process.env): ChatServices | { missing: Array<string> } {
+export function chatServices(
+  cfgs: ReadonlyArray<Config>,
+  dashboard: RunViewSettings,
+  db: Db,
+  env: NodeJS.ProcessEnv = process.env,
+): ChatServices | { missing: Array<string> } {
   const settings = chatFromDeployment(cfgs, env, dashboard.dataDir);
   if ("missing" in settings) return settings;
   mkdirSync(settings.claudeConfigDir, { recursive: true });
@@ -384,6 +474,12 @@ export function chatServices(cfgs: ReadonlyArray<Config>, dashboard: RunViewSett
     // The adapter ships CommonJS typings (no `exports`), so its AbstractAgent is @ag-ui/client's
     // CommonJS declaration and the runtime's is the ESM one: the same class to TypeScript's eyes
     // only through this cast. The runtime calls agents by their methods, not by instanceof.
-    agent: chatAgent(settings, views, sessionBindings(db, redactor), redactor, runThreadScopes(cfgs, views, db)) as unknown as AbstractAgent,
+    agent: chatAgent(
+      settings,
+      views,
+      sessionBindings(db, redactor),
+      redactor,
+      runThreadScopes(cfgs, views, db),
+    ) as unknown as AbstractAgent,
   };
 }

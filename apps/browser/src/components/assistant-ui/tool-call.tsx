@@ -7,7 +7,7 @@
 import type { ToolCallMessagePartComponent, ToolCallMessagePartProps } from "@assistant-ui/react";
 import type { RunSummary } from "@factory/api";
 import { READ_TOOL_PREFIX } from "@factory/api/chat";
-import type { RunAction } from "@factory/api/chat";
+import type { RunNeedAction } from "@factory/api/chat";
 import { Link } from "@tanstack/react-router";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { CircleAlert, FileSearch, ListFilter, LoaderCircle, SearchCheck, Wrench } from "lucide-react";
@@ -21,7 +21,7 @@ import { isRecord, parseToolResult } from "@/lib/tool-result";
 import { cn } from "@/lib/utils";
 
 /** A run as list_runs finds it: `needs` is what the operator would do (chat.ts listRuns). */
-type FoundRun = RunSummary & { needs?: Array<RunAction> };
+type FoundRun = RunSummary & { needs?: Array<RunNeedAction> };
 
 /** The refusal text of a failed call, or null. A refusal comes back as `{error: true, content}`. */
 function refusal(result: unknown, isError: boolean | undefined): string | null {
@@ -92,11 +92,21 @@ function describe(tool: string, args: Record<string, unknown>, result: unknown):
         icon: FileSearch,
         running: `Reading ${runRef(args)}`,
         done: `Read ${runRef(args)}`,
-        ...(run && { found: run.state, details: <ul><RunLine run={run} /></ul> }),
+        ...(run && {
+          found: run.state,
+          details: (
+            <ul>
+              <RunLine run={run} />
+            </ul>
+          ),
+        }),
       };
     }
     case "why_escalated": {
-      const explained = isRecord(v) && isRecord(v.run) ? (v as { run: FoundRun; end: { reason: string | null } | null; problems: Array<unknown> }) : null;
+      const explained =
+        isRecord(v) && isRecord(v.run)
+          ? (v as { run: FoundRun; end: { reason: string | null } | null; problems: Array<unknown> })
+          : null;
       const problems = explained?.problems.length ?? 0;
       return {
         icon: SearchCheck,
@@ -125,7 +135,9 @@ function Raw({ label, value }: { label: string; value: unknown }) {
   return (
     <div>
       <p className="mb-1 text-xs text-muted-foreground">{label}</p>
-      <pre className="max-h-64 overflow-auto rounded-md border bg-background/60 p-2.5 font-mono text-xs whitespace-pre-wrap">{text}</pre>
+      <pre className="max-h-64 overflow-auto rounded-md border bg-background/60 p-2.5 font-mono text-xs whitespace-pre-wrap">
+        {text}
+      </pre>
     </div>
   );
 }
@@ -152,7 +164,15 @@ function viewOf({ toolName, args, result, isError, status }: ToolCallMessagePart
   const known = describe(tool, args, result);
   if (known) {
     const label = running ? known.running : known.done;
-    if (refused) return { tool, phase, icon: known.icon, label, found: "refused", details: <p className="text-red-400">{refused}</p> };
+    if (refused)
+      return {
+        tool,
+        phase,
+        icon: known.icon,
+        label,
+        found: "refused",
+        details: <p className="text-red-400">{refused}</p>,
+      };
     return { tool, phase, icon: known.icon, label, found: stopped ? "stopped" : known.found, details: known.details };
   }
   return {
@@ -187,7 +207,9 @@ function CallLine({ view }: { view: CallView }) {
         {view.label}
         {phase === "running" && "…"}
       </span>
-      {phase !== "running" && view.found && <span className="shrink-0 text-xs text-muted-foreground/70">· {view.found}</span>}
+      {phase !== "running" && view.found && (
+        <span className="shrink-0 text-xs text-muted-foreground/70">· {view.found}</span>
+      )}
     </>
   );
 }

@@ -22,15 +22,24 @@ export class LiveServer {
 
   async start(): Promise<void> {
     const token = process.env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
-    if (!SCRIPTED && !token) throw new Error("the live chat check needs CLAUDE_CODE_OAUTH_TOKEN (or LIVE_CHAT_SCRIPTED=1 to debug it on the scripted agent)");
+    if (!SCRIPTED && !token)
+      throw new Error(
+        "the live chat check needs CLAUDE_CODE_OAUTH_TOKEN (or LIVE_CHAT_SCRIPTED=1 to debug it on the scripted agent)",
+      );
     mkdirSync(fileURLToPath(new URL("../test-results", import.meta.url)), { recursive: true });
     const log = createWriteStream(LOG, { flags: "a" });
-    const env = { ...process.env, ...SERVER_ENV, ...(SCRIPTED ? {} : { FACTORY_E2E_LIVE_CHAT: "1", CLAUDE_CODE_OAUTH_TOKEN: token }) };
+    const env = {
+      ...process.env,
+      ...SERVER_ENV,
+      ...(SCRIPTED ? {} : { FACTORY_E2E_LIVE_CHAT: "1", CLAUDE_CODE_OAUTH_TOKEN: token }),
+    };
     const child = spawn("node", ["dist/test/e2e/server.js"], { cwd: backend, env, stdio: ["ignore", "pipe", "pipe"] });
     child.stdout.pipe(log);
     child.stderr.pipe(log);
     this.child = child;
-    const exited = new Promise<never>((_, reject) => { child.once("exit", (code) => reject(new Error(`the backend exited with ${code}: see ${LOG}`))); });
+    const exited = new Promise<never>((_, reject) => {
+      child.once("exit", (code) => reject(new Error(`the backend exited with ${code}: see ${LOG}`)));
+    });
     // Only an exit before it listens fails the start; stop() ends it later.
     exited.catch(() => undefined);
     const ready = (async () => {
@@ -40,7 +49,9 @@ export class LiveServer {
         } catch {
           // Not listening yet.
         }
-        await new Promise((r) => { setTimeout(r, 500); });
+        await new Promise((r) => {
+          setTimeout(r, 500);
+        });
       }
       throw new Error(`the backend did not start in 60s: see ${LOG}`);
     })();
@@ -51,7 +62,9 @@ export class LiveServer {
     const child = this.child;
     this.child = null;
     if (!child || child.exitCode !== null) return;
-    const exited = new Promise<void>((r) => { child.once("exit", () => r()); });
+    const exited = new Promise<void>((r) => {
+      child.once("exit", () => r());
+    });
     child.kill("SIGTERM");
     await exited;
   }

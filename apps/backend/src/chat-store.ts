@@ -27,7 +27,8 @@ export interface ChatHistoryStore {
 type Message = ChatHistoryItem["message"];
 type ToolCall = { type: "tool-call"; toolCallId: string; toolName: string; result?: unknown; isError?: boolean };
 
-const isActionCall = (p: unknown): p is ToolCall => isObject(p) && p.type === "tool-call" && typeof p.toolName === "string" && Object.hasOwn(ACTION_TOOLS, p.toolName);
+const isActionCall = (p: unknown): p is ToolCall =>
+  isObject(p) && p.type === "tool-call" && typeof p.toolName === "string" && Object.hasOwn(ACTION_TOOLS, p.toolName);
 
 /** A result as text once it went through the agent, or as the object the browser made: the same value either way. */
 function parsed(result: unknown): unknown {
@@ -72,10 +73,16 @@ export interface ChatMerge {
 const ActionProgress = { Pending: 0, NonDone: 1, Done: 2 } as const;
 type ActionProgress = (typeof ActionProgress)[keyof typeof ActionProgress];
 
-const progressOf = (call: ToolCall): ActionProgress => (call.result === undefined ? ActionProgress.Pending : isDone(call.result) ? ActionProgress.Done : ActionProgress.NonDone);
+const progressOf = (call: ToolCall): ActionProgress =>
+  call.result === undefined
+    ? ActionProgress.Pending
+    : isDone(call.result)
+      ? ActionProgress.Done
+      : ActionProgress.NonDone;
 
 /** The call that got further; the first one when both got as far (their results may still differ). Monotonic: a call never goes back. */
-const further = (first: ToolCall, second: ToolCall): ToolCall => (progressOf(second) > progressOf(first) ? second : first);
+const further = (first: ToolCall, second: ToolCall): ToolCall =>
+  progressOf(second) > progressOf(first) ? second : first;
 
 /** What `incoming` becomes against `held`, the furthest stored copy of the same call. */
 type CallMerge = {
@@ -136,7 +143,11 @@ export function keepActionResults(stored: ReadonlyArray<Message>, incoming: Mess
       ? [
           {
             ...m,
-            content: (m.content as Array<unknown>).map((p) => (isActionCall(p) && p.result !== undefined && outranked.has(p.toolCallId) ? withResult(p, outranked.get(p.toolCallId)!) : p)),
+            content: (m.content as Array<unknown>).map((p) =>
+              isActionCall(p) && p.result !== undefined && outranked.has(p.toolCallId)
+                ? withResult(p, outranked.get(p.toolCallId)!)
+                : p,
+            ),
           },
         ]
       : [],
@@ -146,7 +157,15 @@ export function keepActionResults(stored: ReadonlyArray<Message>, incoming: Mess
   // Its last call got its result back: as stored, the reply no longer waits for a decision.
   const decided = content.filter(isActionCall).every((p) => p.result !== undefined);
   const paused = isObject(incoming.status) && incoming.status.type === "requires-action";
-  return { message: { ...incoming, content, ...(decided && paused ? { status: { type: "complete", reason: "unknown" } } : {}) }, rewrite, refused };
+  return {
+    message: {
+      ...incoming,
+      content,
+      ...(decided && paused ? { status: { type: "complete", reason: "unknown" } } : {}),
+    },
+    rewrite,
+    refused,
+  };
 }
 
 /** `value` with every string in it redacted. */

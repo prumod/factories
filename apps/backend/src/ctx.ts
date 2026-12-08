@@ -17,10 +17,15 @@ export interface SandboxInfo {
   metadata?: Record<string, string> | null;
 }
 
-/** The OpenSandbox client, as the engine uses it (opensandbox.OpenSandbox list and delete). */
+/** The OpenSandbox client, as the engine uses it (opensandbox.OpenSandbox list and delete, and the snapshots of mid-Stage waits). */
 export interface Sandboxes {
   list(): Promise<Array<SandboxInfo>>;
   delete(id: string): Promise<void>;
+  /** Snapshots a running sandbox; resolves with the snapshot id once it is Ready. */
+  snapshot(sid: string): Promise<string>;
+  /** Creates a sandbox from a snapshot, with no image; resolves with the new sandbox id once it runs. */
+  restore(snapshotId: string, opts: RestoreSandbox): Promise<string>;
+  deleteSnapshot(snapshotId: string): Promise<void>;
 }
 
 /** Text redaction (redact.Redactor). */
@@ -45,6 +50,10 @@ export interface Ctx {
   dataDir?: string;
   /** The git URL of a repository, OWNER/NAME (default https://github.com/OWNER/NAME.git). */
   gitRemote?: (repo: string) => string;
+  /** Wall clock and sleep: the PR comment ordering, the CI wait, an agent's wait and the startup listing (default: real time). */
+  clock?: Clock;
+  /** Whether an Orchestrator restart re-attaches running steps to their sandboxes (FACTORY_REATTACH; default on). */
+  reattach?: boolean;
 }
 
 /**
@@ -62,6 +71,8 @@ export type EngineCtx<C extends Ctx = Ctx> = C & { execute: StepExecutor<C> };
 /** opensandbox.OpenSandbox.create keyword arguments. */
 export interface CreateSandbox {
   image: string;
+  /** Snapshot id to restore from instead of starting fresh from `image`. */
+  restoreFrom?: string;
   env: Record<string, string>;
   metadata: Record<string, string>;
   egressAllow: Array<string>;
@@ -73,12 +84,18 @@ export interface CreateSandbox {
   home: string;
 }
 
+/** opensandbox.OpenSandbox.restore keyword arguments: the create arguments without the image, which the snapshot holds. */
+export type RestoreSandbox = Omit<CreateSandbox, "image">;
+
 export interface RunOptions {
   uid: number;
   gid: number;
   envs?: Record<string, string> | null;
   cwd?: string;
+  /** How long the command may run in the sandbox (server side). */
   timeoutS?: number;
+  /** How long the client waits for the call before it gives up (default: timeoutS + 120 s). */
+  abortS?: number;
 }
 
 export interface CommandResult {
@@ -87,10 +104,26 @@ export interface CommandResult {
   stderr: string;
 }
 
+/**
+ * A background command's status as execd keeps it. A command that ended has its exit code; one a signal ended (a kill, an
+ * interrupt, its timeout) has -1 and an `error` such as `signal: killed`.
+ */
+export interface CommandStatus {
+  running: boolean;
+  exitCode: number | null;
+  error?: string;
+}
+
 /** The whole OpenSandbox client (opensandbox.OpenSandbox). */
 export interface SandboxClient extends Sandboxes {
   create(opts: CreateSandbox): Promise<string>;
   run(id: string, command: string, opts: RunOptions): Promise<CommandResult>;
+  /** Start a command in the background; resolves with its id once the server has it. */
+  startCommand(id: string, command: string, opts: RunOptions): Promise<string>;
+  /** A background command's status; null when the server does not know the command. `abortS` bounds the call. */
+  commandStatus(id: string, commandId: string, abortS?: number): Promise<CommandStatus | null>;
+  /** Interrupt a background command and its child processes; a command that already ended is fine. */
+  interruptCommand(id: string, commandId: string): Promise<void>;
   upload(id: string, path: string, data: Uint8Array, mode?: number): Promise<void>;
   /** The file's bytes; null when it does not exist. */
   download(id: string, path: string): Promise<Buffer | null>;
@@ -101,6 +134,12 @@ export interface ByteRedactor extends TextRedactor {
   bytes(b: Uint8Array): Buffer;
 }
 
+/** Where Claude Code sends its requests instead of api.anthropic.com, and the key the gateway accepts. */
+export interface ClaudeGateway {
+  url: string;
+  token: string;
+}
+
 /**
  * The host secrets the agent providers run on. The sandbox runner reads them through this, so a step's code never
  * touches the environment or the host's files (sandbox-runner.ts: HOST_CREDENTIALS is the default).
@@ -108,6 +147,11 @@ export interface ByteRedactor extends TextRedactor {
 export interface ProviderCredentials {
   /** The Claude Code subscription token (CLAUDE_CODE_OAUTH_TOKEN), or undefined when it is not set. */
   claudeOauthToken(): string | undefined;
+  /**
+   * A Claude gateway (an Anthropic-compatible proxy) the agent's Claude Code uses instead of the subscription token, or
+   * undefined when none is set. Both values must be set for it to count.
+   */
+  claudeGateway?(): ClaudeGateway | undefined;
   /** The host path of the agy OAuth token file. The file may not exist; the runner checks it. */
   agyAuthFile(): string;
 }
@@ -123,8 +167,6 @@ export interface StepCtx extends Ctx {
   dataDir?: string;
   /** The git URL of a repository, OWNER/NAME (default https://github.com/OWNER/NAME.git). */
   gitRemote?: (repo: string) => string;
-  /** Wall clock and sleep, for the PR comment ordering and the CI wait (default: real time). */
-  clock?: Clock;
   /** Provider credentials (default: the host's, sandbox-runner.ts HOST_CREDENTIALS). Tests pass their own. */
   credentials?: ProviderCredentials;
 }

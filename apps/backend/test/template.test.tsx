@@ -49,7 +49,8 @@ describe("render", () => {
   it("prints inline tags as Markdown inside a paragraph", () => {
     const out = render(
       <p>
-        Run <code>npm test</code>, <strong>never</strong> skip it, <em>ever</em>. See <a href="https://example.com/docs">the docs</a>.
+        Run <code>npm test</code>, <strong>never</strong> skip it, <em>ever</em>. See{" "}
+        <a href="https://example.com/docs">the docs</a>.
       </p>,
     );
     expect(out).toBe("Run `npm test`, **never** skip it, *ever*. See [the docs](https://example.com/docs).");
@@ -68,5 +69,4 @@ describe("render", () => {
     );
     expect(out).toBe("# Title\n\n## Rules\n\n- Write tests first\n\n### Notes");
   });
-
 });

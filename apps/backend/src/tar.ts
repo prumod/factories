@@ -15,7 +15,10 @@ function octal(n: number, width: number): string {
   return n.toString(8).padStart(width - 1, "0") + "\0";
 }
 
-function header(name: string, opts: { size: number; mode: number; mtime: number; type: string; linkname?: string }): Buffer {
+function header(
+  name: string,
+  opts: { size: number; mode: number; mtime: number; type: string; linkname?: string },
+): Buffer {
   const h = Buffer.alloc(BLOCK);
   h.write(name, 0, 100, "utf8");
   h.write(octal(opts.mode & 0o7777, 8), 100, 8, "ascii");

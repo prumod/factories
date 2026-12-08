@@ -29,7 +29,11 @@ describe.each(STORES)("the registry (%s)", (_store, storeTest, open) => {
 
   storeTest("lists connections oldest first and keeps an unset account name unset", async () => {
     const db = await open();
-    const first = await db.addCodeHostConnection({ kind: "github", installation_id: 3_000_000_000, account_name: null });
+    const first = await db.addCodeHostConnection({
+      kind: "github",
+      installation_id: 3_000_000_000,
+      account_name: null,
+    });
     const second = await db.addCodeHostConnection({ kind: "github", installation_id: 5, account_name: "second" });
 
     expect(first.installation_id).toBe(3_000_000_000);
@@ -41,16 +45,30 @@ describe.each(STORES)("the registry (%s)", (_store, storeTest, open) => {
     const db = await open();
     const connection = await db.addCodeHostConnection(INSTALLATION);
 
-    const registered = await db.addRegistration("Example-Org/Repo", connection.id);
+    const registered = await db.addRegistration({ id: 7, name: "Example-Org/Repo" }, connection.id);
 
-    expect(registered).toMatchObject({ repo: "Example-Org/Repo", connection_id: connection.id });
-    expect(await db.addRegistration("example-org/repo", connection.id)).toBeNull();
+    expect(registered).toMatchObject({ repo: "Example-Org/Repo", repo_id: 7, connection_id: connection.id });
+    expect(await db.addRegistration({ id: 8, name: "example-org/repo" }, connection.id)).toBeNull();
     expect(await db.registrations()).toEqual([registered]);
+  });
+
+  storeTest("registers a repository once, whatever name GitHub gives it now, and follows a rename", async () => {
+    const db = await open();
+    const connection = await db.addCodeHostConnection(INSTALLATION);
+    const registered = (await db.addRegistration({ id: 7, name: "example-org/old" }, connection.id))!;
+
+    expect(await db.addRegistration({ id: 7, name: "example-org/new" }, connection.id)).toBeNull();
+    await db.updateRegistration(registered.id, { id: 7, name: "example-org/new" });
+    expect(await db.registrations()).toEqual([{ ...registered, repo: "example-org/new" }]);
+    expect(await db.addRegistration({ id: 9, name: "example-org/old" }, connection.id)).toMatchObject({
+      repo: "example-org/old",
+      repo_id: 9,
+    });
   });
 
   storeTest("refuses a registration on a connection that is not stored", async () => {
     const db = await open();
-    await expect(db.addRegistration("example-org/repo", 999)).rejects.toThrow();
+    await expect(db.addRegistration({ id: 7, name: "example-org/repo" }, 999)).rejects.toThrow();
     expect(await db.registrations()).toEqual([]);
   });
 
@@ -60,7 +78,11 @@ describe.each(STORES)("the registry (%s)", (_store, storeTest, open) => {
     await db.addConnectionDraft({ id: "draft-1", owner_login: "owner", expires_at });
     const before = new Date(expires_at.getTime() - 1);
 
-    expect(await db.consumeConnectionDraft("draft-1", before)).toEqual({ id: "draft-1", owner_login: "owner", expires_at });
+    expect(await db.consumeConnectionDraft("draft-1", before)).toEqual({
+      id: "draft-1",
+      owner_login: "owner",
+      expires_at,
+    });
     expect(await db.consumeConnectionDraft("draft-1", before)).toBeNull();
   });
 
@@ -74,7 +96,11 @@ describe.each(STORES)("the registry (%s)", (_store, storeTest, open) => {
 
   storeTest("consumes no draft that is unknown", async () => {
     const db = await open();
-    await db.addConnectionDraft({ id: "draft-1", owner_login: "owner", expires_at: new Date("2026-11-23T12:00:00.000Z") });
+    await db.addConnectionDraft({
+      id: "draft-1",
+      owner_login: "owner",
+      expires_at: new Date("2026-11-23T12:00:00.000Z"),
+    });
 
     expect(await db.consumeConnectionDraft("unknown", new Date("2026-11-23T11:00:00.000Z"))).toBeNull();
   });

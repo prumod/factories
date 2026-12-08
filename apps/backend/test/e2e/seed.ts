@@ -12,7 +12,9 @@ import { j, PgDb } from "../../src/db.js";
 import type { AccessRequestRow, CitedLine, CodeHostConnection, ConnectionDraft, Registration } from "../../src/db.js";
 import type { AttachmentKind, Grade, Phase } from "../../src/schedule.js";
 import type { StakeCheck } from "../../src/stakes.js";
-import { recordPullRequest, recordPush } from "../../src/push-broker.js";
+import { eventId } from "../../src/event-id.js";
+import type { NewEvent } from "../../src/events.js";
+import { pullRequestOpenedEvent, pushedEvent } from "../../src/push-broker.js";
 
 /**
  * The stage whose step puts a run into each core wait, and the route that step chose. The engine resumes a waiting run
@@ -24,7 +26,13 @@ const WAIT_CAUSE: Record<string, { stage: string; outcome: Record<string, unknow
 };
 
 /** The role the engine records for a step of each stage of the engine definition, and for Grading. */
-const STATE_ROLE: Record<string, string> = { triage: RECORD_ROLE.triage, plan: RECORD_ROLE.plan, implement: RECORD_ROLE.implement, verify: RECORD_ROLE.verify, grade: RECORD_ROLE.grade };
+const STATE_ROLE: Record<string, string> = {
+  triage: RECORD_ROLE.triage,
+  plan: RECORD_ROLE.plan,
+  implement: RECORD_ROLE.implement,
+  verify: RECORD_ROLE.verify,
+  grade: RECORD_ROLE.grade,
+};
 
 export const REPO = "example-org/example-repo";
 export const issueUrl = (n: number) => `https://github.com/${REPO}/issues/${n}`;
@@ -62,6 +70,8 @@ export interface SeedTry {
   transcript?: string;
   /** Claude Code's stderr, stored next to the transcript when there was any. */
   stderr?: string;
+  /** When Orchestrator restarts re-attached the try to its sandbox. */
+  reattaches?: Array<Date>;
 }
 
 /**
@@ -77,9 +87,11 @@ function withWaitCauses(history: Array<SeedMove>): Array<SeedMove> {
       const done: SeedTry = { status: "succeeded", startedAt: before, finishedAt: before, outcome: cause.outcome };
       const prev = out.at(-1);
       // A question comes from the Stage the run was in (a lowercase Stage ID), else from triage.
-      const stage = move.state === "NEEDS_INFO" && prev && prev.state === prev.state.toLowerCase() ? prev.state : cause.stage;
+      const stage =
+        move.state === "NEEDS_INFO" && prev && prev.state === prev.state.toLowerCase() ? prev.state : cause.stage;
       if (prev?.state === stage) {
-        if (!(prev.tries ?? []).some((t) => t.status === "succeeded")) out[out.length - 1] = { ...prev, tries: [...(prev.tries ?? []), done] };
+        if (!(prev.tries ?? []).some((t) => t.status === "succeeded"))
+          out[out.length - 1] = { ...prev, tries: [...(prev.tries ?? []), done] };
       } else {
         out.push({ state: stage, at: before, reason: "seeded", tries: [done] });
       }
@@ -165,8 +177,17 @@ export class Seed {
    * `dataDir` is the server's FACTORY_DATA_DIR: tries with a transcript store it there.
    * `factory` is the factory runs belong to unless a run names its own.
    */
-  constructor({ databaseUrl = process.env.FACTORY_TEST_DATABASE_URL, dataDir, factory }: { databaseUrl?: string; dataDir?: string; factory: string }) {
-    if (!databaseUrl) throw new Error("FACTORY_TEST_DATABASE_URL is not set: run under apps/backend/test/with-postgres.sh");
+  constructor({
+    databaseUrl = process.env.FACTORY_TEST_DATABASE_URL,
+    dataDir,
+    factory,
+  }: {
+    databaseUrl?: string;
+    dataDir?: string;
+    factory: string;
+  }) {
+    if (!databaseUrl)
+      throw new Error("FACTORY_TEST_DATABASE_URL is not set: run under apps/backend/test/with-postgres.sh");
     this.db = new PgDb({ connectionString: databaseUrl });
     this.dataDir = dataDir;
     this.factory = factory;
@@ -176,14 +197,20 @@ export class Seed {
   async reset(): Promise<void> {
     await this.db.migrate();
     // One statement: the server's engine opens threads for runs that need a person, and a thread opened between two deletes would still reference its run.
-    await this.db.q("TRUNCATE run_threads, stake_attachments, stake_schedules, effects, steps, run_states, runs");
+    await this.db.q(
+      "TRUNCATE run_threads, stake_attachments, stake_schedules, effects, events, steps, run_states, runs",
+    );
   }
 
   /** Insert a run that went through `run.history` (or straight to `run.state`); returns its id. */
   async add(run: SeedRun): Promise<string> {
-    const given = run.history ?? (run.state ? [{ state: run.state, at: run.enteredAt ?? new Date(), reason: "seeded" }] : null);
+    const given =
+      run.history ?? (run.state ? [{ state: run.state, at: run.enteredAt ?? new Date(), reason: "seeded" }] : null);
     if (!given) throw new Error("seed: give a run its state or its history");
     const history = withWaitCauses(given);
+    if (run.done && history.at(-1)?.state !== "DONE") {
+      history.push({ state: "DONE", at: history.at(-1)!.at });
+    }
     const id = `run-e2e-${run.number}-${Math.random().toString(16).slice(2, 8)}`;
     const ref = `${REPO}#${run.number}`;
     const ticket = {
@@ -204,16 +231,23 @@ export class Seed {
     let prevState = "RECEIVED";
     for (const move of history) {
       if (move.state === "RECEIVED") continue;
-      const fields = move.state === "STOPPED" || move.state === "ESCALATED" ? { resume_state: prevState } : { resume_state: null };
+      const fields =
+        move.state === "STOPPED" || move.state === "ESCALATED" ? { resume_state: prevState } : { resume_state: null };
       await this.db.transition(id, move.state, move.reason ?? null, move.attempt ?? null, fields);
       await this.stampLatestState(id, move.at);
       if (move.baselineSha !== undefined) {
-        await this.db.q("UPDATE run_states SET baseline_sha = $2 WHERE run_id = $1 AND id = (SELECT max(id) FROM run_states WHERE run_id = $1)", id, move.baselineSha);
+        await this.db.q(
+          "UPDATE run_states SET baseline_sha = $2 WHERE run_id = $1 AND id = (SELECT max(id) FROM run_states WHERE run_id = $1)",
+          id,
+          move.baselineSha,
+        );
       }
       for (const [i, t] of (move.tries ?? []).entries()) await this.addTry(id, i + 1, t);
       prevState = move.state;
     }
-    const pr: { url?: string; number?: number; done?: boolean } = run.prUrl ? { url: run.prUrl, number: Number(run.prUrl.split("/").pop()), done: run.done ?? false } : {};
+    const pr: { url?: string; number?: number; done?: boolean } = run.prUrl
+      ? { url: run.prUrl, number: Number(run.prUrl.split("/").pop()), done: run.done ?? false }
+      : {};
     await this.db.updateRun(id, {
       fix_attempts: run.fixAttempts ?? 0,
       pr,
@@ -226,13 +260,18 @@ export class Seed {
     const enteredAt = history.at(-1)!.state === "RECEIVED" ? run.startedAt : history.at(-1)!.at;
     for (const push of run.pushes ?? []) {
       if (!run.branch) throw new Error("seed: a push needs the run's branch");
-      await this.stampEffect(await recordPush(this.db, id, run.branch, push.sha), push.at);
+      await this.recordEvent(id, pushedEvent(run.branch, push.sha), push.at);
     }
     if (run.prOpenedAt) {
       if (!run.prUrl) throw new Error("seed: an opened PR needs its prUrl");
-      await this.stampEffect(await recordPullRequest(this.db, id, pr.number!, run.prUrl), run.prOpenedAt);
+      await this.recordEvent(id, pullRequestOpenedEvent(pr.number!, run.prUrl), run.prOpenedAt);
     }
-    await this.db.q("UPDATE runs SET created_at = $2, arrival_at = $2, state_entered_at = $3, updated_at = $3 WHERE id = $1", id, run.startedAt, enteredAt);
+    await this.db.q(
+      "UPDATE runs SET created_at = $2, arrival_at = $2, state_entered_at = $3, updated_at = $3 WHERE id = $1",
+      id,
+      run.startedAt,
+      enteredAt,
+    );
     for (const a of run.attachments ?? []) {
       await this.db.q(
         `INSERT INTO stake_attachments (run_id, stake, kind, rule, stake_check, grade, violation_count, cited_lines, reason, attached_at)
@@ -286,7 +325,11 @@ export class Seed {
 
   /** The comments of the run's ticket as the run stores them: the operator's answers and feedback are in here. */
   async ticketComments(id: string): Promise<Array<{ author: string; body: string; from_factory: boolean }>> {
-    return ((await this.db.getRun(id))!.ticket.comments ?? []) as Array<{ author: string; body: string; from_factory: boolean }>;
+    return ((await this.db.getRun(id))!.ticket.comments ?? []) as Array<{
+      author: string;
+      body: string;
+      from_factory: boolean;
+    }>;
   }
 
   /** What the planner does when it writes a new plan: the run's plan is replaced. */
@@ -296,13 +339,19 @@ export class Seed {
 
   /** The bodies of the comments the factory posted on the issue, in order (the E2E server's GitHub keeps them). */
   async issueComments(issue: number): Promise<Array<string>> {
-    const rows = await this.db.q<{ value: { body: string } }>("SELECT value FROM effects WHERE run_id = $1 AND kind = 'e2e-issue-comment' ORDER BY at, key", `issue#${issue}`);
+    const rows = await this.db.q<{ value: { body: string } }>(
+      "SELECT value FROM effects WHERE run_id = $1 AND kind = 'e2e-issue-comment' ORDER BY at, key",
+      `issue#${issue}`,
+    );
     return rows.map((r) => r.value.body);
   }
 
   /** How many chat messages are stored for a thread, under any login's history key. */
   async chatMessageCount(threadId: string): Promise<number> {
-    const row = await this.db.one<{ n: number }>("SELECT count(*)::int AS n FROM chat_messages WHERE thread_id LIKE '%:' || $1", threadId);
+    const row = await this.db.one<{ n: number }>(
+      "SELECT count(*)::int AS n FROM chat_messages WHERE thread_id LIKE '%:' || $1",
+      threadId,
+    );
     return row!.n;
   }
 
@@ -316,9 +365,21 @@ export class Seed {
     return this.db.codeHostConnections();
   }
 
+  /** Whether a running step has recorded the id of every agent command it started: its Orchestrator then waits on the agent. */
+  async agentRecorded(): Promise<boolean> {
+    const rows = await this.db.q<{ agent_commands: Array<{ id: string | null }> }>(
+      "SELECT agent_commands FROM steps WHERE status = 'running'",
+    );
+    return rows.some(
+      (row) => row.agent_commands.length > 0 && row.agent_commands.every((command) => command.id !== null),
+    );
+  }
+
   /** The status of every step try, oldest first. */
   async stepStatuses(): Promise<Array<string>> {
-    return (await this.db.q<{ status: string }>("SELECT status FROM steps ORDER BY created_at, id")).map((r) => r.status);
+    return (await this.db.q<{ status: string }>("SELECT status FROM steps ORDER BY created_at, id")).map(
+      (r) => r.status,
+    );
   }
 
   /** The repositories registered, oldest first. */
@@ -360,35 +421,48 @@ export class Seed {
     const run = (await this.db.getRun(id))!;
     const role = t.role ?? STATE_ROLE[run.state.toLowerCase()] ?? null;
     const step = (await this.db.createStep(run, role, t.model ?? "e2e-model-small", tryNo, t.provider ?? "claude"))!;
-    await this.db.updateStep(step.id, {
-      status: t.status,
-      created_at: t.startedAt,
-      started_at: t.startedAt,
-      finished_at: t.finishedAt ?? null,
-      outcome: t.outcome ?? null,
-      error: t.error ?? null,
-    });
-    if (t.transcript === undefined) return;
-    // Where and how AgentSandbox.claude (steps.ts) stores them.
-    if (!this.dataDir) throw new Error("seed: a try with a transcript needs the Seed's dataDir");
-    const dir = join(this.dataDir, "runs", id, "transcripts");
-    mkdirSync(dir, { recursive: true });
-    const paths = [join(dir, `${step.id}-${role}.jsonl`)];
-    writeFileSync(paths[0]!, t.transcript);
-    if (t.stderr !== undefined) {
-      paths.push(join(dir, `${step.id}-${role}.stderr.txt`));
-      writeFileSync(paths[1]!, t.stderr);
+    let paths: Array<string> = [];
+    if (t.transcript !== undefined) {
+      // Where and how AgentSandbox.claude (steps.ts) stores them.
+      if (!this.dataDir) throw new Error("seed: a try with a transcript needs the Seed's dataDir");
+      const dir = join(this.dataDir, "runs", id, "transcripts");
+      mkdirSync(dir, { recursive: true });
+      paths = [join(dir, `${step.id}-${role}.jsonl`)];
+      writeFileSync(paths[0]!, t.transcript);
+      if (t.stderr !== undefined) {
+        paths.push(join(dir, `${step.id}-${role}.stderr.txt`));
+        writeFileSync(paths[1]!, t.stderr);
+      }
     }
-    await this.db.updateStep(step.id, { transcripts: paths });
+    await this.db.q(
+      `UPDATE steps
+       SET status = $2, created_at = $3, started_at = $4, finished_at = $5, outcome = $6, error = $7, transcripts = $8,
+           reattaches = $9
+       WHERE id = $1`,
+      step.id,
+      t.status,
+      t.startedAt,
+      t.startedAt,
+      t.finishedAt ?? null,
+      JSON.stringify(t.outcome ?? null),
+      t.error ?? null,
+      JSON.stringify(paths),
+      t.reattaches ?? [],
+    );
   }
 
-  /** Date a recorded effect (by its key). */
-  private async stampEffect(key: string, at: Date): Promise<void> {
-    await this.db.q("UPDATE effects SET at = $2 WHERE key = $1", key, at);
+  /** Record an event for the run, dated `at`. */
+  private async recordEvent(runId: string, event: NewEvent, at: Date): Promise<void> {
+    await this.db.updateRun(runId, {}, [event]);
+    await this.db.q("UPDATE events SET created_at = $2 WHERE id = $1", eventId(runId, event.kind, event.subject), at);
   }
 
   /** Date the run's latest run_states row. */
   private async stampLatestState(id: string, at: Date): Promise<void> {
-    await this.db.q("UPDATE run_states SET at = $2 WHERE run_id = $1 AND id = (SELECT max(id) FROM run_states WHERE run_id = $1)", id, at);
+    await this.db.q(
+      "UPDATE run_states SET at = $2 WHERE run_id = $1 AND id = (SELECT max(id) FROM run_states WHERE run_id = $1)",
+      id,
+      at,
+    );
   }
 }

@@ -2,7 +2,7 @@
 description: Checks assigned issues for scope, delegates implementation, and reports results on the issue.
 workerRole: FOREMAN
 ---
-<!-- Adapted from warpdotdev/warp-factory-examples, example 12 (MIT License, Copyright (C) 2026 Denver Technologies, Inc.). See LICENSES/warp-factory-examples.txt. -->
+<!-- Adapted from an example set (MIT License, Copyright (C) 2026 Denver Technologies, Inc.). See LICENSES/example-set.txt. -->
 # Foreman
 
 Scope assigned issues, delegate implementation, and report on the original

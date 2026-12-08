@@ -12,14 +12,24 @@ import type { CommandResult, CreateSandbox, RunOptions } from "../src/ctx.js";
 import { chatServices, FactoryChatAgent } from "../src/chat.js";
 import type { ChatServices } from "../src/chat-routes.js";
 import type { DashboardServices, DashboardSettings } from "../src/dashboard.js";
-import { cmdRunRecord, cmdSandboxExec, cmdServe, main, parseArgs, shellJoin, shellQuote, UsageError } from "../src/cli.js";
+import {
+  cmdRunRecord,
+  cmdSandboxExec,
+  cmdServe,
+  main,
+  parseArgs,
+  shellJoin,
+  shellQuote,
+  UsageError,
+} from "../src/cli.js";
 import type { Io, Services } from "../src/cli.js";
-import { FakeGitHub, LocalSandboxes, MemDb, tmp } from "./fakes.js";
+import { FakeGitHub, MemDb, tmp } from "./fakes.js";
+import { LocalSandboxes } from "./fakes/local-sandboxes.js";
 import { ROOT } from "./helpers.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
 // ajv-formats is CommonJS: under NodeNext its default import is the module object.
-const addFormats = (addFormatsModule).default;
+const addFormats = addFormatsModule.default;
 
 type Dict = Record<string, any>;
 
@@ -54,7 +64,15 @@ class CliDb extends MemDb {
     return [...this.runs.values()].find((r) => r.issue_ref === ref) ?? null;
   }
   override async states(runId: string) {
-    return [{ state: "RECEIVED", at: new Date("2026-01-01T00:00:00Z"), reason: "labelled issue", attempt: null, run_id: runId }];
+    return [
+      {
+        state: "RECEIVED",
+        at: new Date("2026-01-01T00:00:00Z"),
+        reason: "labelled issue",
+        attempt: null,
+        run_id: runId,
+      },
+    ];
   }
 }
 
@@ -103,10 +121,26 @@ describe("argument handling", () => {
   });
 
   test("sandbox-exec takes an optional --factory, then the command after --", () => {
-    expect(parseArgs(["sandbox-exec", "--", "echo", "-n", "hi"])).toEqual({ cmd: "sandbox-exec", factory: null, command: ["echo", "-n", "hi"] });
-    expect(parseArgs(["sandbox-exec", "echo", "hi"])).toEqual({ cmd: "sandbox-exec", factory: null, command: ["echo", "hi"] });
-    expect(parseArgs(["sandbox-exec", "--factory", "cairn", "--", "id"])).toEqual({ cmd: "sandbox-exec", factory: "cairn", command: ["id"] });
-    expect(parseArgs(["sandbox-exec", "--factory=cairn", "id"])).toEqual({ cmd: "sandbox-exec", factory: "cairn", command: ["id"] });
+    expect(parseArgs(["sandbox-exec", "--", "echo", "-n", "hi"])).toEqual({
+      cmd: "sandbox-exec",
+      factory: null,
+      command: ["echo", "-n", "hi"],
+    });
+    expect(parseArgs(["sandbox-exec", "echo", "hi"])).toEqual({
+      cmd: "sandbox-exec",
+      factory: null,
+      command: ["echo", "hi"],
+    });
+    expect(parseArgs(["sandbox-exec", "--factory", "cairn", "--", "id"])).toEqual({
+      cmd: "sandbox-exec",
+      factory: "cairn",
+      command: ["id"],
+    });
+    expect(parseArgs(["sandbox-exec", "--factory=cairn", "id"])).toEqual({
+      cmd: "sandbox-exec",
+      factory: "cairn",
+      command: ["id"],
+    });
     expect(() => parseArgs(["sandbox-exec", "--factory"])).toThrow(/expected one argument/);
     expect(() => parseArgs(["sandbox-exec"])).toThrow(/needs a command/);
     expect(() => parseArgs(["sandbox-exec", "--"])).toThrow(/needs a command/);
@@ -128,7 +162,9 @@ describe("argument handling", () => {
     expect(shellQuote("")).toBe("''");
     expect(shellQuote("plain-word/1.2")).toBe("plain-word/1.2");
     expect(shellQuote("a_b")).toBe("'a_b'");
-    expect(shellJoin(["echo", "a b", "it's", "$HOME", "x=1:2,3@4%5+6"])).toBe(`echo 'a b' 'it'"'"'s' '$HOME' x=1:2,3@4%5+6`);
+    expect(shellJoin(["echo", "a b", "it's", "$HOME", "x=1:2,3@4%5+6"])).toBe(
+      `echo 'a b' 'it'"'"'s' '$HOME' x=1:2,3@4%5+6`,
+    );
   });
 });
 
@@ -146,7 +182,13 @@ describe("serve", () => {
     const svc: Services = {
       configs: () => over.cfgs ?? [load(ENGINE_DEF)],
       db: () => over.db as unknown as ReturnType<Services["db"]>,
-      githubApp: () => ({ fileInstallation: () => 678, tokens: () => appToken, accountName: async () => "example-org", slug: async () => "example-app", installationRepositories: async () => [] }),
+      githubApp: () => ({
+        fileInstallation: () => 678,
+        tokens: () => appToken,
+        accountName: async () => "example-org",
+        slug: async () => "example-app",
+        installationRepositories: async () => [],
+      }),
       github: (tokens) => {
         calls.github.push(tokens);
         return gh;
@@ -267,14 +309,23 @@ describe("serve", () => {
     };
     await cmdServe(svc, abort.signal);
     expect(started).toEqual([settings]);
-    expect(order).toEqual(["api", "dashboard", "recover", "dashboard closed", "api closed"]);
+    // The dashboard listens after recovery: an operator action cannot race a re-attached step (ADR 0005).
+    expect(order).toEqual(["api", "recover", "dashboard", "dashboard closed", "api closed"]);
   });
 
   /** Serve once with the dashboard on, its data in `dataDir`; the services the dashboard got. */
-  async function servedDashboard(dataDir = tmp("factory-data-"), over: { db?: CliDb; cfgs?: Array<Config> } = {}): Promise<DashboardServices> {
+  async function servedDashboard(
+    dataDir = tmp("factory-data-"),
+    over: { db?: CliDb; cfgs?: Array<Config> } = {},
+  ): Promise<DashboardServices> {
     const abort = new AbortController();
     abort.abort();
-    const { svc } = services({ order: [], db: over.db ?? new CliDb(), abort, ...(over.cfgs ? { cfgs: over.cfgs } : {}) });
+    const { svc } = services({
+      order: [],
+      db: over.db ?? new CliDb(),
+      abort,
+      ...(over.cfgs ? { cfgs: over.cfgs } : {}),
+    });
     const got: Array<DashboardServices> = [];
     svc.dashboard = () => ({ factories: [], dataDir }) as unknown as DashboardSettings;
     svc.dashboardServer = async (_s, served) => {
@@ -303,9 +354,21 @@ describe("serve", () => {
     expect(cfgs.length).toBeGreaterThan(1);
     const second = cfgs[1]!;
     const db = new CliDb();
-    const waiting = db.addRun({ id: "run-second", factory: second.name, state: "AWAIT_PLAN_APPROVAL", waiting_since: new Date(), ticket: { ref: `${second.targetRepo}#5` } });
+    const waiting = db.addRun({
+      id: "run-second",
+      factory: second.name,
+      state: "AWAIT_PLAN_APPROVAL",
+      waiting_since: new Date(),
+      ticket: { ref: `${second.targetRepo}#5` },
+    });
     // The plan the operator approves was written by the plan stage's Worker, which chose the route it goes on.
-    db.addStep(waiting, { id: "run-second-s2-t1", state: "plan", role: "planner", status: "succeeded", outcome: { route: "implement" } });
+    db.addStep(waiting, {
+      id: "run-second-s2-t1",
+      state: "plan",
+      role: "planner",
+      status: "succeeded",
+      outcome: { route: "implement" },
+    });
     const served = await servedDashboard(tmp("factory-data-"), { db, cfgs });
     const { run } = await served.actions.approveRun("run-second", db.runs.get("run-second")!.state_seq);
     expect(run).toMatchObject({ id: "run-second", factory: second.name, state: "implement" });
@@ -316,7 +379,10 @@ describe("serve", () => {
     const abort = new AbortController();
     abort.abort();
     const { svc } = services({ order: [], db: new CliDb(), abort });
-    const fake = { history: { load: async () => ({ headId: null, messages: [] }), append: async () => undefined }, agent: {} } as unknown as ChatServices;
+    const fake = {
+      history: { load: async () => ({ headId: null, messages: [] }), append: async () => undefined },
+      agent: {},
+    } as unknown as ChatServices;
     const asked: Array<unknown> = [];
     svc.dashboard = () => ({ factories: [], dataDir: tmp("factory-data-") }) as unknown as DashboardSettings;
     svc.chat = (cfgs, _settings, db) => (asked.push([cfgs.map((c) => c.name), db]), fake);
@@ -408,7 +474,13 @@ describe("the repository registry", () => {
     const svc: Services = {
       configs: over.cfgs,
       db: () => db as unknown as ReturnType<Services["db"]>,
-      githubApp: () => ({ slug: async () => "example-app", fileInstallation: () => null, tokens: () => async () => "t", accountName: async () => "example-org", installationRepositories: async () => [] }),
+      githubApp: () => ({
+        slug: async () => "example-app",
+        fileInstallation: () => null,
+        tokens: () => async () => "t",
+        accountName: async () => "example-org",
+        installationRepositories: async () => [],
+      }),
       github: () => gh,
       sandboxes: () => new LocalSandboxes(() => undefined),
       notifier: () => ({ notify: async () => undefined }),
@@ -456,7 +528,9 @@ describe("run-record", () => {
     const ref = `${load(ENGINE_DEF).targetRepo}#3`;
     db.addRun({ id: "run-1", ticket: { ref } });
     const io = captureIo();
-    expect(await cmdRunRecord({ configs: () => [load(ENGINE_DEF)], db: () => db } as unknown as Services, ref, io)).toBe(0);
+    expect(
+      await cmdRunRecord({ configs: () => [load(ENGINE_DEF)], db: () => db } as unknown as Services, ref, io),
+    ).toBe(0);
     const record = JSON.parse(io.out_.join(""));
     expect(record.run_id).toBe("run-1");
     expect(record.factory).toBe("factory-test");
@@ -467,7 +541,9 @@ describe("run-record", () => {
   test("exits 3 with the reason on stderr when the issue has no run", async () => {
     const db = new CliDb();
     const io = captureIo();
-    expect(await cmdRunRecord({ configs: () => [load(ENGINE_DEF)], db: () => db } as unknown as Services, "o/r#1", io)).toBe(3);
+    expect(
+      await cmdRunRecord({ configs: () => [load(ENGINE_DEF)], db: () => db } as unknown as Services, "o/r#1", io),
+    ).toBe(3);
     expect(io.err_.join("")).toBe("no run for o/r#1\n");
     expect(io.out_).toEqual([]);
     expect(db.events).toEqual(["close"]);
@@ -499,14 +575,27 @@ describe("sandbox-exec", () => {
     const order: Array<string> = [];
     const { client, seen } = fakeSandboxes({ exitCode: 7, stdout: "out\n", stderr: "err\n" }, order);
     const io = captureIo();
-    const code = await cmdSandboxExec({ configs: () => [cfg], sandboxes: () => client } as unknown as Services, null, ["sh", "-c", "echo 'a b'; exit 7"], io);
+    const code = await cmdSandboxExec(
+      { configs: () => [cfg], sandboxes: () => client } as unknown as Services,
+      null,
+      ["sh", "-c", "echo 'a b'; exit 7"],
+      io,
+    );
     expect(code).toBe(7);
     expect(io.out_.join("")).toBe("out\n");
     expect(io.err_.join("")).toBe("err\n");
     expect(order).toEqual(["create", "run", "delete sb-1"]);
     const spec = cfg.runner(cfg.defaultRunner);
     const [uid, gid] = cfg.sandboxUser;
-    expect(seen.created).toMatchObject({ image: spec.image, egressAllow: spec.egress, cpu: spec.cpu, memory: spec.memory, uid, gid, env: {} });
+    expect(seen.created).toMatchObject({
+      image: spec.image,
+      egressAllow: spec.egress,
+      cpu: spec.cpu,
+      memory: spec.memory,
+      uid,
+      gid,
+      env: {},
+    });
     expect(seen.created?.metadata).toEqual({ factory: cfg.name, "factory-run": "sandbox-exec" });
     expect(seen.command).toBe(`sh -c 'echo '"'"'a b'"'"'; exit 7'`);
     expect(seen.opts).toMatchObject({ uid, gid, cwd: "/workspace" });
@@ -518,7 +607,14 @@ describe("sandbox-exec", () => {
     client.run = async () => {
       throw new Error("sandbox gone");
     };
-    await expect(cmdSandboxExec({ configs: () => [load(ENGINE_DEF)], sandboxes: () => client } as unknown as Services, null, ["true"], captureIo())).rejects.toThrow("sandbox gone");
+    await expect(
+      cmdSandboxExec(
+        { configs: () => [load(ENGINE_DEF)], sandboxes: () => client } as unknown as Services,
+        null,
+        ["true"],
+        captureIo(),
+      ),
+    ).rejects.toThrow("sandbox gone");
     expect(order).toEqual(["create", "delete sb-1"]);
   });
 
@@ -529,7 +625,10 @@ describe("sandbox-exec", () => {
     const { client, seen } = fakeSandboxes({ exitCode: 0, stdout: "", stderr: "" }, order);
     const svc = { configs: () => cfgs, sandboxes: () => client } as unknown as Services;
     expect(await main(["sandbox-exec", "--factory", target.name, "--", "true"], svc, captureIo())).toBe(0);
-    expect(seen.created).toMatchObject({ image: target.runner(target.defaultRunner).image, metadata: { factory: target.name } });
+    expect(seen.created).toMatchObject({
+      image: target.runner(target.defaultRunner).image,
+      metadata: { factory: target.name },
+    });
     order.length = 0;
     const io = captureIo();
     expect(await main(["sandbox-exec", "--factory", "nope", "--", "true"], svc, io)).toBe(2);

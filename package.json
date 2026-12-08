@@ -1,38 +1,43 @@
 {
   "name": "factory",
   "private": true,
-  "type": "module",
   "description": "The factory: bun workspaces. apps/ holds the deployable apps (apps/backend: the generic core; apps/browser: the dashboard); packages/ holds code more than one app uses (packages/api: the dashboard API's types).",
-  "packageManager": "bun@1.4.4",
-  "engines": {
-    "node": ">=22",
-    "bun": ">=1.4"
-  },
-  "devDependencies": {
-    "@cloudflare/oxlint-config": "0.2.0",
-    "@oxlint/plugins": "1.95.0",
-    "dependency-cruiser": "18.8.0",
-    "lefthook": "2.2.2",
-    "oxlint": "1.95.0",
-    "tsrs": "7.1.0-beta.tsrs5"
-  },
+  "license": "Apache-2.0",
   "workspaces": [
     "apps/*",
     "packages/*"
   ],
+  "type": "module",
   "scripts": {
     "build": "bun run --cwd apps/backend build && bun run --cwd apps/browser build",
     "lint": "oxlint . && scripts/check-no-js-sources.sh",
     "lint:boundaries": "depcruise packages",
+    "lint:workflows": "scripts/lint-workflows.sh",
+    "format": "oxfmt .",
+    "format:check": "oxfmt --check .",
     "typecheck": "bun run --cwd apps/backend build && bun run typecheck:built",
     "typecheck:built": "scripts/parallel.sh \"bun run --cwd packages/api typecheck\" \"bun run --cwd apps/backend typecheck\" \"bun run --cwd apps/browser typecheck:built\" \"bun run lint:boundaries\"",
     "test": "apps/backend/test/with-postgres.sh bun run --cwd apps/backend test",
-    "check": "bun run build && scripts/parallel.sh \"bun run typecheck:built\" \"bun run lint\" \"bun run test\" \"scripts/validate.sh && scripts/check-core.sh && scripts/check-tests.sh\"",
+    "check": "bun run build && scripts/parallel.sh \"bun run typecheck:built\" \"bun run lint\" \"bun run format:check\" \"bun run test\" \"scripts/validate.sh .prumod-factory && scripts/check-core.sh && scripts/check-tests.sh\"",
     "ci": "bun run check && bun run e2e:run",
     "server": "docker compose -f deploy/docker-compose.yml up -d --build --wait",
     "prepare": "lefthook install --reset-hooks-path || true",
     "e2e": "bun run build && bun run e2e:run",
     "e2e:run": "apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e",
     "e2e:live": "bun run build && apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e:live"
-  }
+  },
+  "devDependencies": {
+    "@cloudflare/oxlint-config": "0.2.0",
+    "@oxlint/plugins": "1.95.0",
+    "dependency-cruiser": "18.8.0",
+    "lefthook": "2.2.2",
+    "oxfmt": "0.78.0",
+    "oxlint": "1.95.0",
+    "tsrs": "7.1.0-beta.tsrs5"
+  },
+  "engines": {
+    "bun": ">=1.4",
+    "node": ">=22"
+  },
+  "packageManager": "bun@1.4.4"
 }

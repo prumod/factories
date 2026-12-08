@@ -7,7 +7,9 @@ import { defineConfig } from "vitest/config";
  * cannot reach; transformed from ESM, its imports of the Agent SDK take a test's mock
  * (test/chat-agent.test.ts fakes the SDK's query, so no Claude Code runs).
  */
-const claudeAdapterEsm = createRequire(import.meta.url).resolve("@ag-ui/claude-agent-sdk").replace(/index\.js$/, "index.mjs");
+const claudeAdapterEsm = createRequire(import.meta.url)
+  .resolve("@ag-ui/claude-agent-sdk")
+  .replace(/index\.js$/, "index.mjs");
 
 const src = (file: string) => fileURLToPath(new URL(`./src/${file}`, import.meta.url));
 
@@ -22,6 +24,9 @@ export default defineConfig({
   },
   test: {
     include: ["test/**/*.test.{ts,tsx}"],
+    // CI runs on runners that share one host with each other and with the factory (docs/running.md, "CI runner
+    // host"). There, a test that takes 0.5 s alone has taken over 5 s (#238), so the limit catches hangs only.
+    ...(process.env.CI && { testTimeout: 30_000 }),
     globalSetup: ["test/require-db-in-ci.ts"],
     setupFiles: ["test/clear-git-env.ts", "test/remove-tmp-dirs.ts"],
     server: { deps: { inline: [/@ag-ui\/claude-agent-sdk/] } },

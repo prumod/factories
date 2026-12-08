@@ -18,7 +18,20 @@ function run(state: string): Run {
     id: "run-1",
     factory: "factory-test",
     issue_ref: "acme/api#1",
-    ticket: { source: "github", ref: "acme/api#1", repo: "acme/api", number: 1, title: "t", body: "", url: "https://example.test/acme/api/issues/1", author: "a", labels: [], state: "open", created_at: at(0).toISOString(), comments: [] },
+    ticket: {
+      source: "github",
+      ref: "acme/api#1",
+      repo: "acme/api",
+      number: 1,
+      title: "t",
+      body: "",
+      url: "https://example.test/acme/api/issues/1",
+      author: "a",
+      labels: [],
+      state: "open",
+      created_at: at(0).toISOString(),
+      comments: [],
+    },
     state,
     state_seq: 1,
     state_entered_at: at(0),
@@ -50,7 +63,7 @@ async function phasesOf(dir: string, states: Array<string>, current = states.at(
       getRun: async () => run(current),
       states: async () => moves,
       stepsForRun: async () => [],
-      effectsForRun: async () => [],
+      eventsForRun: async () => [],
       attachmentsForRun: async () => [],
     },
   );
@@ -61,7 +74,13 @@ describe("the timeline's Stages", () => {
   test("a flat Stage has its ID, its label and no group", async () => {
     const phases = await phasesOf(variant(), ["RECEIVED", "triage", "plan"]);
 
-    expect(phases.find((p) => p.state === "plan")).toMatchObject({ state: "plan", label: "Plan", group: null, kind: "work", step: true });
+    expect(phases.find((p) => p.state === "plan")).toMatchObject({
+      state: "plan",
+      label: "Plan",
+      group: null,
+      kind: "work",
+      step: true,
+    });
   });
 
   test("a nested Stage keeps its dot-path ID, its own label and its parent as the group", async () => {
@@ -111,7 +130,13 @@ describe("the timeline's Stages", () => {
 
     const phases = await phasesOf(dir, ["RECEIVED", "triage", "plan", "gate:work.approve-plan"]);
 
-    expect(phases.at(-1)).toMatchObject({ state: "gate:work.approve-plan", label: "Plan approval", group: "work", kind: "wait", step: true });
+    expect(phases.at(-1)).toMatchObject({
+      state: "gate:work.approve-plan",
+      label: "Plan approval",
+      group: "work",
+      kind: "wait",
+      step: true,
+    });
   });
 
   test("after a reply, the gate's routing row is a gate row too, so both rows of the gate are marked and no other row is", async () => {
@@ -126,16 +151,32 @@ describe("the timeline's Stages", () => {
   });
 
   test("waits, the core phases and a stopped run carry no Stage", async () => {
-    const phases = await phasesOf(variant(nested), ["RECEIVED", "triage", "NEEDS_INFO", "work.implement", "OPEN_PR", "STOPPED"]);
+    const phases = await phasesOf(variant(nested), [
+      "RECEIVED",
+      "triage",
+      "NEEDS_INFO",
+      "work.implement",
+      "OPEN_PR",
+      "STOPPED",
+    ]);
 
     const byState = new Map(phases.map((p) => [p.state, p]));
-    for (const state of ["NEEDS_INFO", "OPEN_PR", "STOPPED"]) expect(byState.get(state), state).toMatchObject({ label: null, group: null });
+    for (const state of ["NEEDS_INFO", "OPEN_PR", "STOPPED"])
+      expect(byState.get(state), state).toMatchObject({ label: null, group: null });
     expect(byState.get("NEEDS_INFO")!.kind).toBe("wait");
     expect(byState.get("OPEN_PR")!.step).toBe(true);
   });
 
   test("the phases stand in the order the run entered its Stages, nested ones included", async () => {
-    const phases = await phasesOf(variant(nested), ["RECEIVED", "triage", "plan", "work.implement", "work.verify", "work.implement", "work.verify"]);
+    const phases = await phasesOf(variant(nested), [
+      "RECEIVED",
+      "triage",
+      "plan",
+      "work.implement",
+      "work.verify",
+      "work.implement",
+      "work.verify",
+    ]);
 
     expect(phases.map((p) => p.state)).toEqual(["RECEIVED", "triage", "plan", "work.implement", "work.verify"]);
     expect(phases.find((p) => p.state === "work.implement")!.stays).toHaveLength(2);

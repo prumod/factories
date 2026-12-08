@@ -7,7 +7,16 @@ import { assignmentFor } from "../src/blueprint.js";
 import type { Run } from "../src/db.js";
 import { doImplement, doOpenPr, doVerify, prBody, Superseded, waitForChecks } from "../src/steps.js";
 import { remoteSha, sh, tmp } from "./fakes.js";
-import { CFG, expectNoGitHubToken, GH_TOKEN, implementResult, moveRun, PLAN_OK, stepFor, world } from "./step-harness.js";
+import {
+  CFG,
+  expectNoGitHubToken,
+  GH_TOKEN,
+  implementResult,
+  moveRun,
+  PLAN_OK,
+  stepFor,
+  world,
+} from "./step-harness.js";
 import type { World } from "./step-harness.js";
 
 describe("OPEN_PR", () => {
@@ -20,6 +29,20 @@ describe("OPEN_PR", () => {
     moveRun(w, "OPEN_PR", { verdict: JSON.parse(w.ctx.redactor.text(JSON.stringify(v))) });
     return w;
   }
+
+  test("a shutdown is not held by CI: the push hold ends once the PR is recorded, while the checks are still pending", async () => {
+    const w = await verified();
+    // doImplement runs without execute(), which records a step's end: release the implement step's hold here.
+    for (const step of w.mem.steps.values()) w.ctx.pushBroker.endRecorded(step.id);
+    const run = structuredClone(w.mem.runs.get("run-1")!);
+    let idleWhileChecksPend: boolean | null = null;
+    w.gh.workflowRuns = async () => {
+      idleWhileChecksPend ??= await w.ctx.pushBroker.idle(1000);
+      return [{ name: "ci", status: "in_progress" }];
+    };
+    await doOpenPr(w.ctx, run, stepFor(w, { id: "run-1-s4-t2", try: 2 }));
+    expect(idleWhileChecksPend).toBe(true);
+  });
 
   test("the factory never merges: no request to GitHub merges the PR, whatever the run did", async () => {
     const w = await verified();
@@ -38,7 +61,12 @@ describe("OPEN_PR", () => {
     const label = CFG.issueTriggers()[0]!.filter.labels[0];
     expect(w.gh.pulls).toHaveLength(1);
     const pr = w.gh.pulls[0]!;
-    expect(pr).toMatchObject({ head: w.branch, base: CFG.baseBranch, title: "Add subtraction (factory #7)", labels: [label] });
+    expect(pr).toMatchObject({
+      head: w.branch,
+      base: CFG.baseBranch,
+      title: "Add subtraction (factory #7)",
+      labels: [label],
+    });
     expect(out).toEqual({ pr_url: pr.html_url, pr_number: pr.number, ci: "success", ci_detail: [] });
     expect(w.mem.runs.get("run-1")!.pr).toEqual({
       url: pr.html_url,
@@ -50,17 +78,25 @@ describe("OPEN_PR", () => {
       done: false,
     });
     expect([...w.gh.markers(7)]).toEqual([["run-1:pr", 1]]);
-    const opened = () => [...w.mem.effects.values()].filter((e) => e.kind === "pull_request");
-    expect(opened().map((e) => e.value)).toEqual([{ number: pr.number, url: pr.html_url }]);
+    const opened = () => w.mem.outbox.filter((e) => e.kind === "pr_opened");
+    expect(opened().map((e) => e.payload)).toEqual([{ number: pr.number, url: pr.html_url }]);
     expect(w.gh.comments[0]!.body).toContain(CFG.emit("pr-opened", { ...run, pr: { url: pr.html_url } }, {}));
     expect(w.clock.slept).toEqual([1500]); // the link comment lands a second after the PR
 
     // Evidence branch: an orphan commit by the factory's git author holding the evidence files.
     const ev = `refs/heads/${w.branch}-evidence`;
     const a = CFG.raw.git_author;
-    expect(sh(w.remote, `git log --format='%an <%ae>|%P|%s' ${ev}`)).toBe(`${a.name} <${a.email}>||Evidence for factory run run-1`);
-    expect(sh(w.remote, `git ls-tree --name-only ${ev}`).split("\n")).toEqual(["notes.txt", "shot.png", "test-command-output.txt"]);
-    expect(pr.body).toContain(`![shot.png](https://github.com/${CFG.targetRepo}/blob/${w.branch}-evidence/shot.png?raw=true)`);
+    expect(sh(w.remote, `git log --format='%an <%ae>|%P|%s' ${ev}`)).toBe(
+      `${a.name} <${a.email}>||Evidence for factory run run-1`,
+    );
+    expect(sh(w.remote, `git ls-tree --name-only ${ev}`).split("\n")).toEqual([
+      "notes.txt",
+      "shot.png",
+      "test-command-output.txt",
+    ]);
+    expect(pr.body).toContain(
+      `![shot.png](https://github.com/${CFG.targetRepo}/blob/${w.branch}-evidence/shot.png?raw=true)`,
+    );
     expect(pr.body).not.toContain(GH_TOKEN);
 
     // A second run of the step (a retry or a restart) finds the PR and the comment.
@@ -76,16 +112,72 @@ describe("OPEN_PR", () => {
     expectNoGitHubToken(w);
   });
 
+  test("a PR on the branch that was closed without merging is left alone: the run opens a new PR and records that one", async () => {
+    const w = await verified();
+    const run = structuredClone(w.mem.runs.get("run-1")!);
+    w.gh.pulls.push({
+      number: 90,
+      head: w.branch,
+      base: CFG.baseBranch,
+      title: "old",
+      body: "old",
+      state: "closed",
+      labels: [],
+      merged_at: null,
+      html_url: "https://github.example.test/pull/90",
+    });
+    const out = await doOpenPr(w.ctx, run, stepFor(w));
+    expect(out.pr_number).not.toBe(90);
+    expect(w.gh.pulls).toHaveLength(2);
+    expect(w.gh.pulls[0]).toMatchObject({ number: 90, state: "closed", title: "old", body: "old" });
+    expect(w.gh.pulls[1]).toMatchObject({ number: out.pr_number, state: "open", head: w.branch });
+    expect(w.mem.runs.get("run-1")!.pr).toMatchObject({ number: out.pr_number, url: w.gh.pulls[1]!.html_url });
+    expect(w.clock.slept).toEqual([1500]); // a new PR's link comment waits a second, as for any first opening
+
+    // A retry reuses the new PR: the closed one is never patched.
+    const again = await doOpenPr(w.ctx, run, stepFor(w, { id: "run-1-s4-t2", try: 2 }));
+    expect(again.pr_number).toBe(out.pr_number);
+    expect(w.gh.pulls).toHaveLength(2);
+    expect(w.gh.calls).not.toContain(`PATCH /repos/${CFG.targetRepo}/pulls/90`);
+  });
+
+  test("a merged PR on the branch is reused, not replaced", async () => {
+    const w = await verified();
+    const run = structuredClone(w.mem.runs.get("run-1")!);
+    w.gh.pulls.push({
+      number: 91,
+      head: w.branch,
+      base: CFG.baseBranch,
+      title: "old",
+      body: "old",
+      state: "closed",
+      labels: [],
+      merged_at: "2026-11-26T00:00:00Z",
+      html_url: "https://github.example.test/pull/91",
+    });
+    const out = await doOpenPr(w.ctx, run, stepFor(w));
+    expect(out.pr_number).toBe(91);
+    expect(w.gh.pulls).toHaveLength(1);
+  });
+
   test("a verdict that no longer matches the branch head is invalidated: no PR", async () => {
     const w = await verified();
     const run = structuredClone(w.mem.runs.get("run-1")!);
     sh(w.remote, `git update-ref refs/heads/${w.branch} ${w.base}`); // someone moved the branch
     const out = await doOpenPr(w.ctx, run, stepFor(w));
-    expect(out).toEqual({ invalidated: true, remote_sha: w.base, reason: `verdict is for ${run.head_sha}, branch head is ${w.base}` });
+    expect(out).toEqual({
+      invalidated: true,
+      remote_sha: w.base,
+      reason: `verdict is for ${run.head_sha}, branch head is ${w.base}`,
+    });
     expect(w.gh.pulls).toEqual([]);
     sh(w.remote, `git update-ref -d refs/heads/${w.branch}`);
     const gone = await doOpenPr(w.ctx, run, stepFor(w, { id: "x2", try: 2 }));
-    expect(gone).toEqual({ invalidated: true, remote_sha: null, reason: `verdict is for ${run.head_sha}, branch head is None` });
+    expect(gone).toEqual({
+      invalidated: true,
+      remote_sha: null,
+      reason: `verdict is for ${run.head_sha}, branch head is None`,
+    });
   });
 
   test("ensure_current: a run that left OPEN_PR opens nothing and pushes no evidence", async () => {
@@ -116,7 +208,15 @@ describe("OPEN_PR", () => {
   test("a failed CI job's log reaches the fix feedback, so the coder can see the failing assertion", async () => {
     const w = await verified();
     const run = structuredClone(w.mem.runs.get("run-1")!);
-    w.gh.workflowRuns = async () => [{ id: 7, name: "Agent checks", status: "completed", conclusion: "failure", html_url: "https://ci.example.test/runs/7" }];
+    w.gh.workflowRuns = async () => [
+      {
+        id: 7,
+        name: "Agent checks",
+        status: "completed",
+        conclusion: "failure",
+        html_url: "https://ci.example.test/runs/7",
+      },
+    ];
     w.gh.workflowJobs = async () => [{ id: 70, name: "Agent checks", conclusion: "failure" }];
     w.gh.jobLog = async () =>
       [
@@ -134,9 +234,21 @@ describe("OPEN_PR", () => {
   test("the fix attempt after a CI failure reads the failing job's log in feedback.json", async () => {
     const w = await verified();
     const run = structuredClone(w.mem.runs.get("run-1")!);
-    w.gh.workflowRuns = async () => [{ id: 7, name: "Agent checks", status: "completed", conclusion: "failure", html_url: "https://ci.example.test/runs/7" }];
+    w.gh.workflowRuns = async () => [
+      {
+        id: 7,
+        name: "Agent checks",
+        status: "completed",
+        conclusion: "failure",
+        html_url: "https://ci.example.test/runs/7",
+      },
+    ];
     w.gh.workflowJobs = async () => [{ id: 70, name: "Agent checks", conclusion: "failure" }];
-    w.gh.jobLog = async () => ['2026-11-25T22:09:11.4576531Z     Expected: "dark|loading"', "2026-11-25T22:09:11.4576532Z     Received: null"].join("\n");
+    w.gh.jobLog = async () =>
+      [
+        '2026-11-25T22:09:11.4576531Z     Expected: "dark|loading"',
+        "2026-11-25T22:09:11.4576532Z     Received: null",
+      ].join("\n");
     const out = await doOpenPr(w.ctx, run, stepFor(w));
     // The engine turns a CI failure into the next attempt's feedback (fixOrEscalate with source "ci").
     const fixRun = moveRun(w, "implement", { fix_attempts: 1, feedback: { source: "ci", checks: out.ci_detail } });
@@ -152,7 +264,15 @@ describe("OPEN_PR", () => {
   test("only the last 200 lines of a failed job's log reach the feedback", async () => {
     const w = await verified();
     const run = structuredClone(w.mem.runs.get("run-1")!);
-    w.gh.workflowRuns = async () => [{ id: 7, name: "Agent checks", status: "completed", conclusion: "failure", html_url: "https://ci.example.test/runs/7" }];
+    w.gh.workflowRuns = async () => [
+      {
+        id: 7,
+        name: "Agent checks",
+        status: "completed",
+        conclusion: "failure",
+        html_url: "https://ci.example.test/runs/7",
+      },
+    ];
     w.gh.workflowJobs = async () => [{ id: 70, name: "Agent checks", conclusion: "failure" }];
     w.gh.jobLog = async () => Array.from({ length: 300 }, (_, i) => `line ${i + 1}`).join("\n");
     const out = await doOpenPr(w.ctx, run, stepFor(w));
@@ -165,7 +285,15 @@ describe("OPEN_PR", () => {
   test("a log GitHub will not give does not stop the fix attempt: the run is still a CI failure, and the feedback says so", async () => {
     const w = await verified();
     const run = structuredClone(w.mem.runs.get("run-1")!);
-    w.gh.workflowRuns = async () => [{ id: 7, name: "Agent checks", status: "completed", conclusion: "failure", html_url: "https://ci.example.test/runs/7" }];
+    w.gh.workflowRuns = async () => [
+      {
+        id: 7,
+        name: "Agent checks",
+        status: "completed",
+        conclusion: "failure",
+        html_url: "https://ci.example.test/runs/7",
+      },
+    ];
     w.gh.workflowJobs = async () => [{ id: 70, name: "Agent checks", conclusion: "failure" }];
     w.gh.jobLog = async () => {
       throw new Error("GET /repos/o/r/actions/jobs/70/logs: HTTP 410: logs expired");
@@ -179,7 +307,15 @@ describe("OPEN_PR", () => {
   test("a failed job past the first 100 jobs of the run still reaches the feedback", async () => {
     const w = await verified();
     const run = structuredClone(w.mem.runs.get("run-1")!);
-    w.gh.workflowRuns = async () => [{ id: 7, name: "Agent checks", status: "completed", conclusion: "failure", html_url: "https://ci.example.test/runs/7" }];
+    w.gh.workflowRuns = async () => [
+      {
+        id: 7,
+        name: "Agent checks",
+        status: "completed",
+        conclusion: "failure",
+        html_url: "https://ci.example.test/runs/7",
+      },
+    ];
     w.gh.workflowJobs = async () => [
       ...Array.from({ length: 149 }, (_, i) => ({ id: 1000 + i, name: `job ${i}`, conclusion: "success" })),
       { id: 150, name: "last job", conclusion: "failure" },
@@ -192,7 +328,15 @@ describe("OPEN_PR", () => {
   test("a timed-out job's log reaches the feedback", async () => {
     const w = await verified();
     const run = structuredClone(w.mem.runs.get("run-1")!);
-    w.gh.workflowRuns = async () => [{ id: 7, name: "Agent checks", status: "completed", conclusion: "failure", html_url: "https://ci.example.test/runs/7" }];
+    w.gh.workflowRuns = async () => [
+      {
+        id: 7,
+        name: "Agent checks",
+        status: "completed",
+        conclusion: "failure",
+        html_url: "https://ci.example.test/runs/7",
+      },
+    ];
     w.gh.workflowJobs = async () => [{ id: 71, name: "slow suite", conclusion: "timed_out" }];
     w.gh.jobLog = async () => "the job ran past its limit";
     const out = await doOpenPr(w.ctx, run, stepFor(w));
@@ -202,7 +346,15 @@ describe("OPEN_PR", () => {
   test("a CI log is redacted before it reaches the feedback", async () => {
     const w = await verified();
     const run = structuredClone(w.mem.runs.get("run-1")!);
-    w.gh.workflowRuns = async () => [{ id: 7, name: "Agent checks", status: "completed", conclusion: "failure", html_url: "https://ci.example.test/runs/7" }];
+    w.gh.workflowRuns = async () => [
+      {
+        id: 7,
+        name: "Agent checks",
+        status: "completed",
+        conclusion: "failure",
+        html_url: "https://ci.example.test/runs/7",
+      },
+    ];
     w.gh.workflowJobs = async () => [{ id: 70, name: "Agent checks", conclusion: "failure" }];
     w.gh.jobLog = async () => `Authorization: Bearer ${GH_TOKEN}`;
     const out = await doOpenPr(w.ctx, run, stepFor(w));
@@ -254,7 +406,10 @@ describe("the PR body", () => {
         model: "m-v",
         tamper_check: "clean",
         summary: `ok ${GH_TOKEN}`,
-        checks: [{ name: "a", result: "pass", detail: "x|y" }, { name: "b", result: "fail", detail: null }],
+        checks: [
+          { name: "a", result: "pass", detail: "x|y" },
+          { name: "b", result: "fail", detail: null },
+        ],
         evidence_files: [testOut],
       },
     } as Run;
@@ -306,6 +461,8 @@ describe("the PR body", () => {
   test("without a plan, a verdict or evidence, it is the header and the footer", async () => {
     const w = await world("OPEN_PR");
     const body = prBody(w.ctx, { ...w.run, plan: null, verdict: null }, null, [], []);
-    expect(body).toBe("Factory run `run-1` for #7. Closes #7.\n\nA human reviews and merges this PR. The factory never merges.");
+    expect(body).toBe(
+      "Factory run `run-1` for #7. Closes #7.\n\nA human reviews and merges this PR. The factory never merges.",
+    );
   });
 });

@@ -110,11 +110,15 @@ export function parseNumstat(output: string): Map<string, number> {
 
 /** Parse `ocr delegate rule --format json` stdout into rule groups; falls back to a single default group. */
 export function parseOcrRuleGroups(jsonText: string, fallbackFiles: ReadonlyArray<string>): Array<OcrRuleGroup> {
-  const parsed = JSON.parse(jsonText) as { groups?: Array<{ source?: string; pattern?: string; rule?: string; files?: Array<string> }> };
+  const parsed = JSON.parse(jsonText) as {
+    groups?: Array<{ source?: string; pattern?: string; rule?: string; files?: Array<string> }>;
+  };
   const rawGroups = Array.isArray(parsed?.groups) ? parsed.groups : [];
   const groups: Array<OcrRuleGroup> = [];
   for (const g of rawGroups) {
-    const files = Array.isArray(g.files) ? g.files.filter((f): f is string => typeof f === "string" && f.length > 0) : [];
+    const files = Array.isArray(g.files)
+      ? g.files.filter((f): f is string => typeof f === "string" && f.length > 0)
+      : [];
     if (files.length === 0) continue;
     groups.push({
       source: typeof g.source === "string" && g.source ? g.source : "system",
@@ -246,7 +250,8 @@ export function parseAgyOutput(stdout: string, stderr: string, exitCode: number)
   }
 
   const totalTokens = typeof parsed?.usage?.total_tokens === "number" ? parsed.usage.total_tokens : null;
-  const durationS = typeof parsed?.duration_seconds === "number" ? Number(parsed.duration_seconds.toFixed(1)) : undefined;
+  const durationS =
+    typeof parsed?.duration_seconds === "number" ? Number(parsed.duration_seconds.toFixed(1)) : undefined;
 
   if (parsed?.status === "SUCCESS" && parsed.structured_output && typeof parsed.structured_output === "object") {
     const out = parsed.structured_output as Record<string, any>;
@@ -286,7 +291,11 @@ export function parseAgyOutput(stdout: string, stderr: string, exitCode: number)
 }
 
 /** Merge per-batch results into a single ShadowReviewResult. */
-export function mergeBatchResults(cfg: CodeReviewConfig, results: ReadonlyArray<BatchRunResult>, wallS: number): ShadowReviewResult {
+export function mergeBatchResults(
+  cfg: CodeReviewConfig,
+  results: ReadonlyArray<BatchRunResult>,
+  wallS: number,
+): ShadowReviewResult {
   const okBatches = results.filter((b) => b.ok);
   const failedBatches = results.filter((b) => !b.ok);
   const failVerdicts = okBatches.filter((b) => b.verdict === "fail");
@@ -470,7 +479,9 @@ export async function runOcrReview(
       try {
         groups = parseOcrRuleGroups(ocrRes.stdout, reviewFiles);
       } catch (error) {
-        log.warning(`ocr-review: could not parse ocr output (${(error as Error).message}); falling back to default group`);
+        log.warning(
+          `ocr-review: could not parse ocr output (${(error as Error).message}); falling back to default group`,
+        );
         groups = [{ source: "system", pattern: "default", rule: "", files: reviewFiles }];
       }
     } else {
@@ -538,6 +549,12 @@ export async function runOcrReview(
     const wallS = (Date.now() - startedMs) / 1000;
     return mergeBatchResults(cfg, results, wallS);
   } finally {
-    await sb.sh(`rm -rf "$HOME/${SANDBOX_AUTH_REL}" ${shellQuote(SANDBOX_AUTH_STAGE)} ${shellQuote(SANDBOX_DIFF_DIR)}`, null, 30).catch(() => undefined);
+    await sb
+      .sh(
+        `rm -rf "$HOME/${SANDBOX_AUTH_REL}" ${shellQuote(SANDBOX_AUTH_STAGE)} ${shellQuote(SANDBOX_DIFF_DIR)}`,
+        null,
+        30,
+      )
+      .catch(() => undefined);
   }
 }

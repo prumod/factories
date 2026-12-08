@@ -1,5 +1,6 @@
 /** Run records: the JSON that scripts/run-record.sh prints (schemas/run-record.schema.json). */
 
+import type { EventKind } from "./events.js";
 import { runPhase } from "./engine.js";
 import type { AttachmentKind, Grade } from "./schedule.js";
 
@@ -17,7 +18,15 @@ export interface RunRow {
   verdict: unknown;
   verdict_history: Array<unknown> | null;
   fix_attempts: number;
-  pr: { url?: string | null; number?: number | null; branch?: string | null; head_sha?: string | null; merged_at?: string | null; ci?: unknown; done?: boolean } | null;
+  pr: {
+    url?: string | null;
+    number?: number | null;
+    branch?: string | null;
+    head_sha?: string | null;
+    merged_at?: string | null;
+    ci?: unknown;
+    done?: boolean;
+  } | null;
   created_at: Instant;
   updated_at: Instant;
 }
@@ -44,8 +53,8 @@ export interface RunStateRow {
   attempt: number | null;
 }
 
-export interface EffectRow {
-  value: unknown;
+export interface EventPayloadRow {
+  payload: unknown;
 }
 
 export interface AttachmentRow {
@@ -62,7 +71,7 @@ export interface AttachmentRow {
 export interface RecordStore {
   stepsForRun(runId: string): Promise<Array<StepRow>>;
   states(runId: string): Promise<Array<RunStateRow>>;
-  effectsForRun(runId: string, kind: string): Promise<Array<EffectRow>>;
+  eventsForRun(runId: string, kind: EventKind): Promise<Array<EventPayloadRow>>;
   attachmentsForRun(runId: string): Promise<Array<AttachmentRow>>;
 }
 
@@ -76,7 +85,11 @@ function iso(v: Instant): string | null {
   return v instanceof Date ? v.toISOString() : v;
 }
 
-export async function build(run: RunRow, store: RecordStore, cfg?: AgentLookup | null): Promise<Record<string, unknown>> {
+export async function build(
+  run: RunRow,
+  store: RecordStore,
+  cfg?: AgentLookup | null,
+): Promise<Record<string, unknown>> {
   const steps = await store.stepsForRun(run.id);
   const agents: Array<Record<string, unknown>> = [];
   const transcripts: Array<string> = [];
@@ -101,7 +114,7 @@ export async function build(run: RunRow, store: RecordStore, cfg?: AgentLookup |
   const pr = run.pr || {};
   const status = runPhase(run);
   const states = await store.states(run.id);
-  const notifications = await store.effectsForRun(run.id, "notification");
+  const notifications = await store.eventsForRun(run.id, "notification");
   const attachments = await store.attachmentsForRun(run.id);
   return {
     run_id: run.id,
@@ -119,7 +132,9 @@ export async function build(run: RunRow, store: RecordStore, cfg?: AgentLookup |
       run_id: a.run_id,
       stake: a.stake,
       kind: a.kind,
-      ...(a.grade === null ? {} : { grade: a.grade, violation_count: a.violation_count, cited_lines: a.cited_lines ?? [], reason: a.reason }),
+      ...(a.grade === null
+        ? {}
+        : { grade: a.grade, violation_count: a.violation_count, cited_lines: a.cited_lines ?? [], reason: a.reason }),
     })),
     pr: {
       url: pr.url ?? null,
@@ -140,7 +155,7 @@ export async function build(run: RunRow, store: RecordStore, cfg?: AgentLookup |
     })),
     transcripts,
     evidence,
-    notifications: notifications.map((e) => e.value),
+    notifications: notifications.map((e) => e.payload),
     created_at: iso(run.created_at),
     updated_at: iso(run.updated_at),
   };

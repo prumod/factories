@@ -28,8 +28,11 @@ export const BRANCH_PREFIX = "factory/";
 const GIT_TIMEOUT_MS = 600_000;
 const MAX_OUTPUT = 512 * 1024 * 1024;
 
-/** factory/issue-<n>-<slug>: the only branches the push broker writes (plus their -evidence twins). */
-export function issueBranch(number: number, title: string): string {
+/**
+ * factory/issue-<n>-<slug>-<run id without its `run-` prefix>: a run's own Workspace, and the only branches the push
+ * broker writes (plus their -evidence twins). The run id keeps two runs for one issue off each other's branch.
+ */
+export function runBranch(number: number, title: string, runId: string): string {
   const slug =
     title
       .toLowerCase()
@@ -37,7 +40,7 @@ export function issueBranch(number: number, title: string): string {
       .replaceAll(/^-+|-+$/g, "")
       .slice(0, 40)
       .replace(/-+$/, "") || "change";
-  return `${BRANCH_PREFIX}issue-${Math.trunc(number)}-${slug}`;
+  return `${BRANCH_PREFIX}issue-${Math.trunc(number)}-${slug}-${runId.replace(/^run-/, "")}`;
 }
 
 /**
@@ -65,19 +68,28 @@ export interface GitResult {
 /** Run git with args; never throws for a non-zero exit. */
 export function gitRun(args: Array<string>, env: NodeJS.ProcessEnv): Promise<GitResult> {
   return new Promise((resolve, reject) => {
-    execFile("git", args, { env, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_OUTPUT, encoding: "utf8" }, (err, stdout, stderr) => {
-      if (err && typeof err.code !== "number") {
-        // Not an exit status: git missing, killed by the timeout, or output too large.
-        reject(new GitError(`git ${args[0]} failed: ${err.killed ? "timed out" : err.message.slice(-400)}`));
-        return;
-      }
-      resolve({ code: err ? (err.code as number) : 0, stdout, stderr });
-    });
+    execFile(
+      "git",
+      args,
+      { env, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_OUTPUT, encoding: "utf8" },
+      (err, stdout, stderr) => {
+        if (err && typeof err.code !== "number") {
+          // Not an exit status: git missing, killed by the timeout, or output too large.
+          reject(new GitError(`git ${args[0]} failed: ${err.killed ? "timed out" : err.message.slice(-400)}`));
+          return;
+        }
+        resolve({ code: err ? (err.code as number) : 0, stdout, stderr });
+      },
+    );
   });
 }
 
 /** git -C repo args; its stdout, stripped. Throws GitError on a non-zero exit. */
-export async function git(repo: string, args: Array<string>, opts: { env: NodeJS.ProcessEnv; check?: boolean }): Promise<string> {
+export async function git(
+  repo: string,
+  args: Array<string>,
+  opts: { env: NodeJS.ProcessEnv; check?: boolean },
+): Promise<string> {
   const r = await gitRun(["-C", repo, ...args], opts.env);
   if ((opts.check ?? true) && r.code !== 0) {
     // git never echoes the extraheader; keep stderr short anyway.
@@ -85,7 +97,6 @@ export async function git(repo: string, args: Array<string>, opts: { env: NodeJS
   }
   return r.stdout.trim();
 }
-
 
 export interface WorkspaceOptions {
   /** The GitHub token for every fetch and push; asked for at each git command, so it can be refreshed. */
@@ -228,7 +239,13 @@ export class Workspace {
    * `expectedRemote` means the branch must not exist. A moved remote makes git refuse, so nothing is overwritten.
    */
   private async forcePush(head: string, expectedRemote: string): Promise<void> {
-    await this.git(["push", "--quiet", `--force-with-lease=refs/heads/${this.branch}:${expectedRemote}`, "origin", `${head}:refs/heads/${this.branch}`]);
+    await this.git([
+      "push",
+      "--quiet",
+      `--force-with-lease=refs/heads/${this.branch}:${expectedRemote}`,
+      "origin",
+      `${head}:refs/heads/${this.branch}`,
+    ]);
     this.observedRemoteHead = head;
   }
 
@@ -237,7 +254,8 @@ export class Workspace {
    * pushed to the branch since then, and overwrites nothing.
    */
   async push(head: string): Promise<void> {
-    if (this.observedRemoteHead === undefined) throw new GitError(`${this.branch} was not checked out, so its remote head is unknown`);
+    if (this.observedRemoteHead === undefined)
+      throw new GitError(`${this.branch} was not checked out, so its remote head is unknown`);
     await this.assertPushable(head);
     await this.forcePush(head, this.observedRemoteHead ?? "");
   }
@@ -265,7 +283,10 @@ export class Workspace {
    */
   async assertRemoteHead(expected: string): Promise<void> {
     const remote = await this.remoteBranchSha();
-    if (remote !== expected) throw new GitError(`${this.branch} is at ${remote ?? "nothing"} on the remote, not at the run's head ${expected}`);
+    if (remote !== expected)
+      throw new GitError(
+        `${this.branch} is at ${remote ?? "nothing"} on the remote, not at the run's head ${expected}`,
+      );
   }
 
   /**
@@ -309,7 +330,17 @@ export class Workspace {
       await git(d, ["add", "-A"], { env });
       await git(d, ["commit", "--quiet", "-m", `Evidence for factory run ${this.runId}`], { env });
       const expected = await this.remoteEvidenceSha(d, env);
-      await git(d, ["push", "--quiet", `--force-with-lease=refs/heads/${branch}:${expected ?? ""}`, this.remote, `HEAD:refs/heads/${branch}`], { env });
+      await git(
+        d,
+        [
+          "push",
+          "--quiet",
+          `--force-with-lease=refs/heads/${branch}:${expected ?? ""}`,
+          this.remote,
+          `HEAD:refs/heads/${branch}`,
+        ],
+        { env },
+      );
     } finally {
       rmSync(d, { recursive: true, force: true });
     }

@@ -7,14 +7,11 @@ x-logging: &logging
   driver: json-file
   options: {max-size: "20m", max-file: "5"}
 
-# The factory image: the generic core plus the factory definitions (one directory each, with
-# factory.yaml, workers/, stages/, automations/, runners/, skills/, policies/, stakes/) from
-# FACTORY_DEFINITIONS_DIR (absolute path; default: the repo's definitions/).
+# The factory image: the generic core. The factory definitions come from the registered
+# repositories (FACTORY_DEFINITIONS_PATH below).
 x-agent-build: &agent-build
   context: ..
   dockerfile: Dockerfile
-  additional_contexts:
-    definitions: ${FACTORY_DEFINITIONS_DIR:-../definitions}
 
 services:
   # One-shot: generates internal secrets into the secrets volume, fixes volume ownership and
@@ -78,17 +75,27 @@ services:
     build: *agent-build
     image: ${FACTORY_IMAGE:-factory:local}
     restart: unless-stopped
+    # A stop (a deploy recreates the service) gets 60 s, then SIGKILL. The Orchestrator needs at most 25 s of it, to let a
+    # push in progress finish; it does not wait for running agents, which the next Orchestrator re-attaches (ADR 0005).
+    stop_grace_period: 60s
     logging: *logging
     depends_on:
       postgres: {condition: service_healthy}
       opensandbox: {condition: service_healthy}
     environment:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?set CLAUDE_CODE_OAUTH_TOKEN in deploy/.env}
+      # Optional Claude gateway for agent sandboxes (an Anthropic-compatible proxy). Both set: Claude Code in a
+      # sandbox uses them instead of CLAUDE_CODE_OAUTH_TOKEN. The sandbox's egress policy must allow the gateway's host.
+      FACTORY_CLAUDE_GATEWAY_URL: ${FACTORY_CLAUDE_GATEWAY_URL:-}
+      FACTORY_CLAUDE_GATEWAY_TOKEN: ${FACTORY_CLAUDE_GATEWAY_TOKEN:-}
       # Named volume with the agent tools bundle; every agent sandbox mounts it read-only.
       FACTORY_TOOLS_VOLUME: ${FACTORY_TOOLS_VOLUME:-factory-agent-tools}
       # Unset in production. Elsewhere (e.g. staging), automation labels gain "@<environment>".
       FACTORY_ENVIRONMENT: ${FACTORY_ENVIRONMENT:-}
       FACTORY_SLACK_WEBHOOK_URL: ${FACTORY_SLACK_WEBHOOK_URL:-}
+      # 0 turns re-attach off: an Orchestrator restart then interrupts every running step and retries it
+      # (docs/running.md "Stop, restart, reset").
+      FACTORY_REATTACH: ${FACTORY_REATTACH:-}
       FACTORY_SECRETS_DIR: /run/factory-secrets
       FACTORY_DATA_DIR: /var/lib/factory
       # The folder in each registered repository that holds its factory (apps/backend/src/registry-poller.ts;

@@ -110,6 +110,22 @@
           "items": {
             "$ref": "#/$defs/stage"
           }
+        },
+        "approvals": {
+          "description": "Where approved or declined mid-Stage Approval requests lead, by kind.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "$ref": "#/$defs/approvalRoute"
+            },
+            "tool use": {
+              "$ref": "#/$defs/approvalRoute"
+            },
+            "stage move": {
+              "$ref": "#/$defs/approvalRoute"
+            }
+          }
         }
       }
     },
@@ -137,6 +153,23 @@
     "base_branch": {
       "type": "string",
       "minLength": 1
+    },
+    "runs": {
+      "description": "How runs start.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "new": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "workspace": {
+              "description": "Where a new run for an issue that already had a run starts: `new-worktree` (default) on a new branch of its own from the base branch; `current-checkout` on the branch of the run it follows.",
+              "enum": ["new-worktree", "current-checkout"]
+            }
+          }
+        }
+      }
     },
     "protected_paths": {
       "type": "array",
@@ -400,6 +433,20 @@
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9-]*$"
     },
+    "approvalRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "approve": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$"
+        },
+        "decline": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$"
+        }
+      }
+    },
     "route": {
       "type": "object",
       "additionalProperties": false,
@@ -464,6 +511,12 @@
         },
         "goal_rounds": {
           "type": "boolean"
+        },
+        "rework_limit": {
+          "description": "Send-backs to this Stage the run allows (a failed verify, or a Worker's route back into it) before it escalates. A gate's operator choice does not count.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
         },
         "stages": {
           "type": "array",

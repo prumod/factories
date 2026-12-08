@@ -3,14 +3,30 @@ import { ChevronRight } from "lucide-react";
 import { Fragment } from "react";
 
 /** A screen above this one in the header. */
-type Parent = { label: string; to: "/runs" } | { label: string; to: "/factories/$factory/workers" | "/factories/$factory/chat"; params: { factory: string } };
+type Parent =
+  | { label: string; to: "/runs" }
+  | { label: string; to: "/factories/$factory/workers" | "/factories/$factory/chat"; params: { factory: string } };
 
-/** The bar on top of every screen, like Warp's breadcrumb header: the factory a screen belongs to, the parent screen, then this one. */
-export function PageHeader({ title, factory, parent, heading = true }: { title: string; factory?: string; parent?: Parent; heading?: boolean }) {
+/** The bar on top of every screen, like the reference dashboard's breadcrumb header: the factory a screen belongs to, the parent screen, then this one. */
+export function PageHeader({
+  title,
+  factory,
+  parent,
+  heading = true,
+}: {
+  title: string;
+  factory?: string;
+  parent?: Parent;
+  heading?: boolean;
+}) {
   const crumbs = [
     factory && <span className="text-muted-foreground">{factory}</span>,
     parent && (
-      <Link to={parent.to} params={"params" in parent ? parent.params : {}} className="text-muted-foreground hover:text-foreground">
+      <Link
+        to={parent.to}
+        params={"params" in parent ? parent.params : {}}
+        className="text-muted-foreground hover:text-foreground"
+      >
         {parent.label}
       </Link>
     ),

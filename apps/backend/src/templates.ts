@@ -10,7 +10,7 @@ import type { ResultKind } from "./blueprint.js";
 import type { Config, Worker } from "./config.js";
 import type { Run } from "./db.js";
 
-/** What every event carries: the run and the whole loaded definition (definitions/<name>/). An event of no run (RunlessEvent) carries only the definition. */
+/** What every event carries: the run and the whole loaded definition (one factory folder). An event of no run (RunlessEvent) carries only the definition. */
 export interface EventBase {
   run: Run;
   /** factory.yaml settings (e.g. `protectedPaths`, `testCommand`, `targetRepo`, `limit("max_fix_attempts")`, `raw`), workers and automations. */
@@ -104,6 +104,16 @@ export interface EventData {
   "stage-prompt": { stage: StageContext };
   /** The prompt of a `claude -p --continue` round of a stage with goal-rounds: the verification command still fails. */
   "goal-round-prompt": { stage: StageContext; check: DoneCheck };
+  /**
+   * The prompt of a `claude -p --continue` turn that resumes a Stage after a wait (ADR 0002): what the Worker asked for
+   * (`request`) and the person's reply (`reply`), both redacted.
+   */
+  "wait-reply-prompt": { stage: StageContext; request: string; reply: string };
+  /**
+   * The prompt of a `claude -p --continue` turn that relaunches an agent that died inside its sandbox while an Orchestrator
+   * restart left it unwatched (ADR 0005): it tells the agent its session was interrupted, to continue and to check its last tool call.
+   */
+  "restart-prompt": { stage: StageContext };
   /** The prompt of the core's Grading phase for its GRADER Worker. The rules it grades are in its input files, not here. */
   "grading-prompt": { worker: Worker };
   /**
@@ -122,7 +132,8 @@ export type RunlessEvent = "chat-prompt";
 /** Events about one run: Config.emit renders them. */
 export type RunEvent = Exclude<EventName, RunlessEvent>;
 /** What a handler of event N receives. */
-export type EventPayload<N extends EventName> = (N extends RunlessEvent ? Omit<EventBase, "run"> : EventBase) & EventData[N];
+export type EventPayload<N extends EventName> = (N extends RunlessEvent ? Omit<EventBase, "run"> : EventBase) &
+  EventData[N];
 /** A handler returns the event's text as Markdown (JSX). */
 export type Handler<N extends EventName> = (payload: EventPayload<N>) => string;
 /** Registers the handler of one event; a definition file's default export receives it. */
@@ -142,6 +153,8 @@ export const EVENTS: ReadonlyArray<EventName> = [
   "pr-body",
   "stage-prompt",
   "goal-round-prompt",
+  "wait-reply-prompt",
+  "restart-prompt",
   "grading-prompt",
   "chat-prompt",
   "run-thread-prompt",

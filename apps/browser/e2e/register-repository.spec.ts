@@ -1,7 +1,12 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
-import { folderWithoutFactory, INVALID_FIRST_REASON, invalidFactoryFolder, validFactoryFolder } from "../../backend/dist/test/e2e/factory-folder.js";
+import {
+  folderWithoutFactory,
+  INVALID_FIRST_REASON,
+  invalidFactoryFolder,
+  validFactoryFolder,
+} from "../../backend/dist/test/e2e/factory-folder.js";
 import { Deployment } from "./deployment";
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, FACTORY_NAME, INSTALLATION_ID, OTHER } from "./world";
@@ -26,14 +31,21 @@ test.describe("registering a repository", () => {
     deployment.setGitHub({ installations: { [INSTALLATION_ID]: ["acme/api", "acme/web"] } });
   });
 
-  test("an unapproved login gets 401 and a signed-in member gets 403 from the registration and repository-list endpoints, and nothing is registered", async ({ browser, page }) => {
+  test("an unapproved login gets 401 and a signed-in member gets 403 from the registration and repository-list endpoints, and nothing is registered", async ({
+    browser,
+    page,
+  }) => {
     await page.goto(`${deployment.url}/runs`);
     await signInOnGitHub(page, OTHER.login);
     await expect(page).toHaveURL(/\/awaiting-approval$/);
 
     const origin = { Origin: deployment.url };
     expect((await page.request.get(`${deployment.url}${API}/repositories`)).status()).toBe(401);
-    expect((await page.request.post(`${deployment.url}${API}/repositories`, { data: { repo: "acme/api" }, headers: origin })).status()).toBe(401);
+    expect(
+      (
+        await page.request.post(`${deployment.url}${API}/repositories`, { data: { repo: "acme/api" }, headers: origin })
+      ).status(),
+    ).toBe(401);
 
     // Owner approves OTHER, who then signs in as a member and gets 403.
     const owner = await (await browser.newContext()).newPage();
@@ -47,11 +59,17 @@ test.describe("registering a repository", () => {
     await signInOnGitHub(page, OTHER.login);
     await expect(page).toHaveURL(/\/runs$/);
     expect((await page.request.get(`${deployment.url}${API}/repositories`)).status()).toBe(403);
-    expect((await page.request.post(`${deployment.url}${API}/repositories`, { data: { repo: "acme/api" }, headers: origin })).status()).toBe(403);
+    expect(
+      (
+        await page.request.post(`${deployment.url}${API}/repositories`, { data: { repo: "acme/api" }, headers: origin })
+      ).status(),
+    ).toBe(403);
     expect(await deployment.seed.registrations()).toEqual([]);
   });
 
-  test("the owner's repository list is exactly what GitHub says the installation can see, and registering one writes nothing to it", async ({ page }) => {
+  test("the owner's repository list is exactly what GitHub says the installation can see, and registering one writes nothing to it", async ({
+    page,
+  }) => {
     await page.goto(`${deployment.url}/runs`);
     await signInOnGitHub(page, ALLOWED.login);
 
@@ -65,7 +83,10 @@ test.describe("registering a repository", () => {
       ],
     });
 
-    const registered = await page.request.post(`${deployment.url}${API}/repositories`, { data: { repo: "acme/api" }, headers: { Origin: deployment.url } });
+    const registered = await page.request.post(`${deployment.url}${API}/repositories`, {
+      data: { repo: "acme/api" },
+      headers: { Origin: deployment.url },
+    });
     expect(registered.status()).toBe(201);
     expect(await deployment.seed.registrations()).toEqual([expect.objectContaining({ repo: "acme/api" })]);
     expect((await (await page.request.get(`${deployment.url}${API}/repositories`)).json()).repositories).toEqual([
@@ -88,7 +109,14 @@ test.describe("registering a repository", () => {
     await page.goto(`${deployment.url}/runs`);
     await signInOnGitHub(page, ALLOWED.login);
     for (const repo of ["acme/api", "acme/web", "acme/docs", "acme/site"]) {
-      expect((await page.request.post(`${deployment.url}${API}/repositories`, { data: { repo }, headers: { Origin: deployment.url } })).status()).toBe(201);
+      expect(
+        (
+          await page.request.post(`${deployment.url}${API}/repositories`, {
+            data: { repo },
+            headers: { Origin: deployment.url },
+          })
+        ).status(),
+      ).toBe(201);
     }
 
     const { registrations } = await (await page.request.get(`${deployment.url}${API}/factories`)).json();
@@ -108,7 +136,9 @@ test.describe("registering a repository", () => {
   };
   const sidebar = (page: Page) => page.getByRole("complementary");
 
-  test("the add button is hidden until the pointer is over the Factories row, and visible when it has keyboard focus", async ({ page }) => {
+  test("the add button is hidden until the pointer is over the Factories row, and visible when it has keyboard focus", async ({
+    page,
+  }) => {
     await signIn(page);
     const add = sidebar(page).getByRole("button", { name: "Add a factory" });
     await expect(add).toHaveCSS("opacity", "0");
@@ -136,9 +166,18 @@ test.describe("registering a repository", () => {
     return page.getByRole("dialog", { name: "Add a factory" });
   };
 
-  test("the picker lists the repositories GitHub says the installation can see, and registered ones are greyed out and cannot be chosen", async ({ page }) => {
+  test("the picker lists the repositories GitHub says the installation can see, and registered ones are greyed out and cannot be chosen", async ({
+    page,
+  }) => {
     await signIn(page);
-    expect((await page.request.post(`${deployment.url}${API}/repositories`, { data: { repo: "acme/web" }, headers: { Origin: deployment.url } })).status()).toBe(201);
+    expect(
+      (
+        await page.request.post(`${deployment.url}${API}/repositories`, {
+          data: { repo: "acme/web" },
+          headers: { Origin: deployment.url },
+        })
+      ).status(),
+    ).toBe(201);
     await page.reload();
 
     const dialog = await openDialog(page);
@@ -179,7 +218,10 @@ test.describe("registering a repository", () => {
     const invalid = registered.getByRole("listitem").filter({ hasText: "acme/web" });
     await expect(invalid).toContainText("invalid configuration");
     await expect(invalid).toContainText(INVALID_FIRST_REASON);
-    expect(await deployment.seed.registrations()).toEqual([expect.objectContaining({ repo: "acme/api" }), expect.objectContaining({ repo: "acme/web" })]);
+    expect(await deployment.seed.registrations()).toEqual([
+      expect.objectContaining({ repo: "acme/api" }),
+      expect.objectContaining({ repo: "acme/web" }),
+    ]);
     expect(deployment.repositoryWrites()).toEqual([]);
   });
 

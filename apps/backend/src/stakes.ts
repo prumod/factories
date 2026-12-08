@@ -33,7 +33,9 @@ export interface Stake {
 /** Content hash of a stake's rule text and check (ignoring `suspended` and YAML formatting). */
 export function stakeContentHash(stake: Pick<Stake, "rule" | "check">): string {
   const check = typeof stake.check === "string" ? ["criterion", stake.check] : ["run", stake.check.run];
-  return createHash("sha256").update(JSON.stringify([stake.rule, check])).digest("hex");
+  return createHash("sha256")
+    .update(JSON.stringify([stake.rule, check]))
+    .digest("hex");
 }
 
 /** A stake's display/lifecycle state, derived from its file, stored schedule, and scheduler settings. */
@@ -66,7 +68,11 @@ export function isStuckReset(
   stored: Pick<StoredStakeSchedule, "lapses" | "content_hash">,
   settings: Pick<SchedulerSettings, "stuck_threshold_lapses">,
 ): boolean {
-  return stored.lapses >= settings.stuck_threshold_lapses && stored.content_hash !== null && stored.content_hash !== stakeContentHash(stake);
+  return (
+    stored.lapses >= settings.stuck_threshold_lapses &&
+    stored.content_hash !== null &&
+    stored.content_hash !== stakeContentHash(stake)
+  );
 }
 
 /**
@@ -139,7 +145,7 @@ function pathSegments(e: ErrorObject): Array<string> {
   return e.instancePath
     .split("/")
     .slice(1)
-    .map((s) => s.replaceAll('~1', "/").replaceAll('~0', "~"));
+    .map((s) => s.replaceAll("~1", "/").replaceAll("~0", "~"));
 }
 
 function compareSegments(a: Array<string>, b: Array<string>): number {

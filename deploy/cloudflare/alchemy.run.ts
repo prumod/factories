@@ -1,6 +1,3 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as GitHub from "@alchemy.run/github";
 import * as Alchemy from "alchemy";
@@ -8,14 +5,12 @@ import * as Output from "alchemy/Output";
 import { Config } from "effect";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { parse } from "yaml";
 
 /**
  * The dashboard's Cloudflare edge, declared once: one Tunnel carries each public hostname to its
  * factory's dashboard port on the host (and to nothing else), a proxied CNAME points the hostname at
  * the tunnel, and Access lets only the operator's email through. The factory itself (Postgres,
- * OpenSandbox, the engine) stays on the host. It also declares each factory's GitHub routing labels: see
- * docs/running.md "Expose the dashboard" and issue #103.
+ * OpenSandbox, the engine) stays on the host. See docs/running.md "Expose the dashboard".
  *
  * Environment (read at deploy time):
  *   CLOUDFLARE_ZONE        optional: the zone, when it is not the hostname's last two labels
@@ -26,34 +21,6 @@ import { parse } from "yaml";
  *                          a hostname from another tunnel; default none. Never hold a record the stack manages:
  *                          a record the stack stops declaring is deleted.
  */
-/**
- * Each factory's routing labels, read from the definitions (the only place that names an organization:
- * scripts/check-core.sh). A label is a `labels` entry of an automation trigger filter, created on every
- * repo that filter lists. `FACTORY_DEFINITIONS_DIR` overrides the default `definitions/`.
- */
-const routingLabels = (dir: string) => {
-  const found = new Map<string, { owner: string; repository: string; name: string }>();
-  for (const def of readdirSync(dir, { withFileTypes: true })) {
-    const automations = join(dir, def.name, "automations");
-    if (!def.isDirectory() || !existsSync(automations)) continue;
-    for (const a of readdirSync(automations, { withFileTypes: true })) {
-      const file = join(automations, a.name, "automation.md");
-      if (!existsSync(file)) continue;
-      const text = readFileSync(file, "utf8");
-      const front = text.startsWith("---") ? (parse(text.split("---")[1] ?? "") ?? {}) : {};
-      for (const trigger of front.triggers ?? []) {
-        for (const repo of trigger.filter?.repos ?? []) {
-          const [owner, repository] = String(repo).split("/");
-          for (const name of trigger.filter?.labels ?? []) {
-            found.set(`${repo}#${name}`, { owner, repository, name });
-          }
-        }
-      }
-    }
-  }
-  return [...found.values()];
-};
-
 const environments = [
   { id: "Prod", hostnameKey: "FACTORY_HOSTNAME", port: 8780 },
   { id: "Staging", hostnameKey: "FACTORY_STAGING_HOSTNAME", port: 8782 },
@@ -69,6 +36,8 @@ const optional = (key: string) =>
 export default Alchemy.Stack(
   "factory-cloudflare",
   {
+    // GitHub: the routing labels this stack used to declare are in its state, retained (#263). The provider
+    // stays until a deploy has dropped those rows; the labels themselves stay on GitHub.
     providers: Layer.mergeAll(Cloudflare.providers(), GitHub.providers()),
     state: Cloudflare.state({ workerName: "factory-state" }),
   },
@@ -76,8 +45,7 @@ export default Alchemy.Stack(
     // The zone is the hostname's parent domain (factory.example.com -> example.com); CLOUDFLARE_ZONE
     // overrides it for a hostname under a multi-label suffix such as example.co.uk.
     const hostname0 = yield* Config.String("FACTORY_HOSTNAME");
-    const zoneName =
-      (yield* optional("CLOUDFLARE_ZONE")) ?? hostname0.split(".").slice(-2).join(".");
+    const zoneName = (yield* optional("CLOUDFLARE_ZONE")) ?? hostname0.split(".").slice(-2).join(".");
     const operator = yield* Config.String("FACTORY_OPERATOR_EMAIL");
     const zone = Cloudflare.Zone.Zone.lookup({ name: zoneName });
 
@@ -134,27 +102,6 @@ export default Alchemy.Stack(
         content: Output.interpolate`${tunnel.tunnelId}.cfargotunnel.com`,
         proxied: true,
       });
-    }
-
-    // Routing labels: production's, and staging's ("<label>@staging") when staging is declared.
-    const staging = dashboards.some((d) => d.id === "Staging");
-    const definitions =
-      process.env.FACTORY_DEFINITIONS_DIR ??
-      resolve(dirname(fileURLToPath(import.meta.url)), "../../definitions");
-    for (const label of routingLabels(definitions)) {
-      yield* GitHub.Label(`${label.repository}-${label.name}`, {
-        ...label,
-        color: "0e8a16",
-        description: "Factory picks this up (managed by Alchemy)",
-      });
-      if (staging) {
-        yield* GitHub.Label(`${label.repository}-${label.name}@staging`, {
-          ...label,
-          name: `${label.name}@staging`,
-          color: "fbca04",
-          description: "Staging factory picks this up (managed by Alchemy)",
-        });
-      }
     }
 
     // Run on the host: sudo cloudflared service install <token>

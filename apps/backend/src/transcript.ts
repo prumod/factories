@@ -5,7 +5,15 @@
  * the raw view, and a raw U+2028 inside a JSON string stays inside its line. The text read here is the
  * stored file, which the step runner has already redacted.
  */
-import type { SubagentRun, ToolTick, TranscriptEvent, TranscriptFinish, TranscriptMessage, TranscriptToolCall, TryToolCalls } from "@factory/api";
+import type {
+  SubagentRun,
+  ToolTick,
+  TranscriptEvent,
+  TranscriptFinish,
+  TranscriptMessage,
+  TranscriptToolCall,
+  TryToolCalls,
+} from "@factory/api";
 
 import type { AgentProvider } from "./config.js";
 import { isObject } from "./json.js";
@@ -67,7 +75,20 @@ const toolLabel = (c: TranscriptToolCall) => `${c.name}: ${c.summary}`;
 
 /** A call that has no result yet. */
 function newToolCall(id: string, name: string, input: Json, line: number, parentId: string | null): TranscriptToolCall {
-  return { kind: "tool", id, name, input, summary: summarise(input), path: repoFile(input) || null, result: null, durationMs: null, line, parentId, activity: [], subagent: null };
+  return {
+    kind: "tool",
+    id,
+    name,
+    input,
+    summary: summarise(input),
+    path: repoFile(input) || null,
+    result: null,
+    durationMs: null,
+    line,
+    parentId,
+    activity: [],
+    subagent: null,
+  };
 }
 
 /** A tool result's text: a string, or its blocks. */
@@ -110,13 +131,25 @@ function readClaude(lines: Array<ParsedLine>): Adapted {
             last.text += `\n\n${piece.text}`;
             textBlocks.get(last)!.push(piece);
           } else {
-            const m: TranscriptMessage = { kind: "message", id: `${turn}@${index}`, text: piece.text, line: index, parentId };
+            const m: TranscriptMessage = {
+              kind: "message",
+              id: `${turn}@${index}`,
+              text: piece.text,
+              line: index,
+              parentId,
+            };
             turnOf.set(m, turn);
             textBlocks.set(m, [piece]);
             container.push(m);
           }
         } else if (block.type === "tool_use" && stringOrNull(block.id)) {
-          const call = newToolCall(block.id as string, stringOrNull(block.name) || "tool", isObject(block.input) ? block.input : {}, index, parentId);
+          const call = newToolCall(
+            block.id as string,
+            stringOrNull(block.name) || "tool",
+            isObject(block.input) ? block.input : {},
+            index,
+            parentId,
+          );
           containerOf(parentId).push(call);
           calls.set(call.id, call);
         }
@@ -133,7 +166,10 @@ function readClaude(lines: Array<ParsedLine>): Adapted {
         call.result = { text: resultText(block.content), isError: block.is_error === true, output, line: index };
         const started = times.get(call.line);
         const ended = times.get(index);
-        call.durationMs = num(output?.durationMs) ?? num(output?.totalDurationMs) ?? (started !== undefined && ended !== undefined ? ended - started : null);
+        call.durationMs =
+          num(output?.durationMs) ??
+          num(output?.totalDurationMs) ??
+          (started !== undefined && ended !== undefined ? ended - started : null);
       }
     } else if (line.type === "result") {
       if (isObject(line.modelUsage)) models.push(...Object.keys(line.modelUsage));
@@ -150,7 +186,8 @@ function readClaude(lines: Array<ParsedLine>): Adapted {
     }
   }
   for (const call of calls.values()) {
-    if (SUBAGENT_TOOLS.has(call.name) || call.activity.length > 0) call.subagent = { type: text(call.input.subagent_type) || "subagent", description: text(call.input.description) };
+    if (SUBAGENT_TOOLS.has(call.name) || call.activity.length > 0)
+      call.subagent = { type: text(call.input.subagent_type) || "subagent", description: text(call.input.description) };
   }
   return { events, models, unmatchedErrors, textBlocks };
 }
@@ -194,37 +231,65 @@ function readAgy(lines: Array<ParsedLine>): Adapted {
       const parent = subagentCalls.get(conversation) ?? null;
       const container = parent?.activity ?? events;
       const info = isObject(update.tool_info) ? update.tool_info : null;
-      const started = isObject(update.subagent_info) && Array.isArray(update.subagent_info.subagents) ? update.subagent_info.subagents.filter(isObject) : [];
+      const started =
+        isObject(update.subagent_info) && Array.isArray(update.subagent_info.subagents)
+          ? update.subagent_info.subagents.filter(isObject)
+          : [];
       if (update.step_type === "agent_response") {
         const delta = stringOrNull(update.text_delta);
         if (!delta) continue;
         const message = messages.get(key);
         if (message) message.text += delta;
         else {
-          const m: TranscriptMessage = { kind: "message", id: key, text: delta, line: index, parentId: parent?.id ?? null };
+          const m: TranscriptMessage = {
+            kind: "message",
+            id: key,
+            text: delta,
+            line: index,
+            parentId: parent?.id ?? null,
+          };
           messages.set(key, m);
           container.push(m);
         }
-      } else if (update.step_type === "tool" || update.step_type === "subagent" || info || stringOrNull(update.tool_name) || started.length > 0) {
+      } else if (
+        update.step_type === "tool" ||
+        update.step_type === "subagent" ||
+        info ||
+        stringOrNull(update.tool_name) ||
+        started.length > 0
+      ) {
         let call = calls.get(key);
         if (!call) {
           call = newToolCall(key, "tool", {}, index, parent?.id ?? null);
           calls.set(key, call);
           container.push(call);
         }
-        call.name = stringOrNull(info?.name) || stringOrNull(update.tool_name) || (update.step_type === "subagent" ? "subagent" : call.name);
+        call.name =
+          stringOrNull(info?.name) ||
+          stringOrNull(update.tool_name) ||
+          (update.step_type === "subagent" ? "subagent" : call.name);
         if (isObject(info?.parameters)) call.input = info.parameters;
         if (started.length > 0 || update.step_type === "subagent") {
           const first = started[0];
-          call.subagent = { type: text(first?.type_name) || call.subagent?.type || "subagent", description: firstLine(text(first?.initial_prompt)) || call.subagent?.description || "" };
-          if (Object.keys(call.input).length === 0 && call.subagent.description) call.input = { description: call.subagent.description };
-          for (const s of started) if (stringOrNull(s.conversation_id)) subagentCalls.set(s.conversation_id as string, call);
+          call.subagent = {
+            type: text(first?.type_name) || call.subagent?.type || "subagent",
+            description: firstLine(text(first?.initial_prompt)) || call.subagent?.description || "",
+          };
+          if (Object.keys(call.input).length === 0 && call.subagent.description)
+            call.input = { description: call.subagent.description };
+          for (const s of started)
+            if (stringOrNull(s.conversation_id)) subagentCalls.set(s.conversation_id as string, call);
         }
         call.summary = summarise(call.input);
         call.path = repoFile(call.input) || null;
         if (update.state === "DONE" || update.state === "ERROR") {
           const error = isObject(info?.error) ? info.error : null;
-          call.result = { text: [stringOrNull(error?.message), stringOrNull(info?.output)].filter(Boolean).join("\n"), isError: update.state === "ERROR" || error !== null, output: info, line: index };
+          call.result = {
+            text: [stringOrNull(error?.message), stringOrNull(info?.output)].filter(Boolean).join("\n"),
+            isError: update.state === "ERROR" || error !== null,
+            output: info,
+            line: index,
+          };
           call.durationMs = msFromSeconds(update.duration_seconds);
         }
       }
@@ -259,11 +324,26 @@ export function readTranscript(provider: AgentProvider, stored: string): Transcr
 
 /** The run timeline's ticks and subagent lanes. */
 export function toolCalls(transcript: Transcript): TryToolCalls {
-  const tick = (c: TranscriptToolCall): ToolTick => ({ label: toolLabel(c), line: c.line, failed: c.result?.isError === true });
+  const tick = (c: TranscriptToolCall): ToolTick => ({
+    label: toolLabel(c),
+    line: c.line,
+    failed: c.result?.isError === true,
+  });
   const top = transcript.events.filter(isToolCall);
   const subagents: Array<SubagentRun> = top.flatMap((c) =>
     c.subagent
-      ? [{ id: c.id, type: c.subagent.type, description: c.subagent.description, line: c.line, endLine: c.result?.line ?? null, durationMs: c.durationMs, failed: c.result?.isError === true, calls: c.activity.filter(isToolCall).map(tick) }]
+      ? [
+          {
+            id: c.id,
+            type: c.subagent.type,
+            description: c.subagent.description,
+            line: c.line,
+            endLine: c.result?.line ?? null,
+            durationMs: c.durationMs,
+            failed: c.result?.isError === true,
+            calls: c.activity.filter(isToolCall).map(tick),
+          },
+        ]
       : [],
   );
   return { lines: transcript.lineCount, calls: top.map(tick), subagents };
@@ -307,7 +387,8 @@ export function transcriptEnd(transcript: Transcript): { finished: boolean; text
     steps.push({ line: event.line, text: `[tool call] ${toolLabel(event)}` });
     if (event.result?.isError) steps.push({ line: event.result.line, text: `[tool error] ${event.result.text}` });
   }
-  for (const error of transcript.unmatchedErrors) if (error.parentId === null) steps.push({ line: error.line, text: `[tool error] ${error.text}` });
+  for (const error of transcript.unmatchedErrors)
+    if (error.parentId === null) steps.push({ line: error.line, text: `[tool error] ${error.text}` });
   steps.sort((a, b) => a.line - b.line);
   const kept: Array<string> = [];
   let size = 0;

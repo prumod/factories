@@ -1,14 +1,15 @@
 import type { RunDetail } from "@factory/api";
+import { canCancelRunState, canContinueRun, canStopRunState } from "@factory/api/chat";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";
-import { Ban, Pause, Play, RotateCcw } from "lucide-react";
+import { Ban, GitBranch, Pause, Play, RotateCcw } from "lucide-react";
 
 import { cancelRun, continueRun, rerunRun, restartRun, rewindRun, stopRun } from "@/lib/api";
 import type { RunActionResponse } from "@/lib/api";
 import { invalidateAfterRunAction } from "@/lib/run-action-cache";
 
-type LifecycleAction = "stop" | "continue" | "cancel" | "restart";
+type LifecycleAction = "stop" | "continue" | "cancel" | "restart" | "restart-on-branch";
 
 export type StepAction = "rewind" | "rerun";
 
@@ -43,11 +44,12 @@ export type StepControls = ReturnType<typeof useStepControls>;
 export function useRunLifecycleControls(run: RunDetail) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const isDone = run.state === "OPEN_PR" && run.stateClass === "succeeded";
-  const canStop = !["STOPPED", "ESCALATED", "CANCELLED", "REJECTED"].includes(run.state) && !isDone;
-  const canContinue = run.state === "STOPPED" || run.state === "ESCALATED";
-  const canCancel = !["CANCELLED", "REJECTED"].includes(run.state) && !isDone;
+  const canStop = canStopRunState(run.state);
+  const canContinue = canContinueRun(run.state, run.resumeState);
+  const canCancel = canCancelRunState(run.state);
   const canRestart = true;
+  // A run's branch is its Workspace: a new run can start in it only once the run has one.
+  const canRestartOnBranch = run.branch !== null;
 
   const mutation = useMutation<RunActionResponse, Error, LifecycleAction>({
     mutationFn: (action) => {
@@ -55,11 +57,12 @@ export function useRunLifecycleControls(run: RunDetail) {
       if (action === "stop") return stopRun(run.id, body);
       if (action === "continue") return continueRun(run.id, body);
       if (action === "cancel") return cancelRun(run.id, body);
+      if (action === "restart-on-branch") return restartRun(run.id, { ...body, workspace: "current-checkout" });
       return restartRun(run.id, body);
     },
     onSuccess: async (data, action) => {
       await invalidateAfterRunAction(queryClient, run.id);
-      if (action === "restart" && data.ok) {
+      if ((action === "restart" || action === "restart-on-branch") && data.ok) {
         await invalidateAfterRunAction(queryClient, data.result.run.id);
         await navigate({ to: "/runs/$runId", params: { runId: data.result.run.id } });
       }
@@ -77,6 +80,7 @@ export function useRunLifecycleControls(run: RunDetail) {
     canContinue,
     canCancel,
     canRestart,
+    canRestartOnBranch,
     isPending: mutation.isPending,
     pendingAction: mutation.isPending ? mutation.variables : null,
     feedback,
@@ -89,6 +93,7 @@ export function RunLifecycleButtons({
   canContinue,
   canCancel,
   canRestart,
+  canRestartOnBranch,
   isPending,
   pendingAction,
   onTrigger,
@@ -97,6 +102,7 @@ export function RunLifecycleButtons({
   canContinue: boolean;
   canCancel: boolean;
   canRestart: boolean;
+  canRestartOnBranch: boolean;
   isPending: boolean;
   pendingAction: LifecycleAction | null;
   onTrigger: (action: LifecycleAction) => void;
@@ -143,6 +149,19 @@ export function RunLifecycleButtons({
         <RotateCcw aria-hidden className="size-3.5" />
         Restart
       </Button>
+      {canRestartOnBranch && (
+        <Button
+          data-variant="outline"
+          disabled={isPending}
+          aria-busy={pendingAction === "restart-on-branch"}
+          onClick={() => onTrigger("restart-on-branch")}
+          title="Start a new run in this run's branch, with its commits, instead of on a branch of its own"
+          className="h-8 gap-1.5 px-3"
+        >
+          <GitBranch aria-hidden className="size-3.5" />
+          New run on this branch
+        </Button>
+      )}
     </div>
   );
 }

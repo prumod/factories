@@ -32,7 +32,12 @@ function run(id: string, issue: number, state: string, minute: number, fields: P
     id,
     factory: "app",
     issue_ref: `acme/app#${issue}`,
-    ticket: { repo: "acme/app", number: issue, title: `Issue ${issue}`, url: `https://github.com/acme/app/issues/${issue}` },
+    ticket: {
+      repo: "acme/app",
+      number: issue,
+      title: `Issue ${issue}`,
+      url: `https://github.com/acme/app/issues/${issue}`,
+    },
     state,
     state_seq: 1,
     state_entered_at: at(minute),
@@ -72,6 +77,8 @@ function step(fields: Partial<Step> & Pick<Step, "id" | "run_id" | "state">): St
     models_used: null,
     transcripts: null,
     evidence: null,
+    reattaches: [],
+    agent_commands: [],
     ...fields,
   };
 }
@@ -93,7 +100,7 @@ beforeEach(async () => {
     getRun: async (id) => runs.find((r) => r.id === id) ?? null,
     states: async (id) => states.get(id) ?? [],
     stepsForRun: async (id) => steps.filter((s) => s.run_id === id),
-    effectsForRun: async () => [],
+    eventsForRun: async () => [],
     recentSteps: async () => [],
     attachmentsForRun: async () => [],
     stakeSchedules: async () => [],
@@ -105,7 +112,11 @@ beforeEach(async () => {
     getOrCreateRunThread: async () => null,
   };
   const factories = [
-    { name: "app", redactor, definition: { workerForRole: (role: string) => (role === "verifier" ? ({ name: "reviewer" } as any) : null) } },
+    {
+      name: "app",
+      redactor,
+      definition: { workerForRole: (role: string) => (role === "verifier" ? ({ name: "reviewer" } as any) : null) },
+    },
     { name: "web", redactor: otherRedactor, definition: { workerForRole: () => null } },
   ];
   const views = runViews({ factories, dataDir, transcriptLimitBytes: TRANSCRIPT_LIMIT }, db);
@@ -122,7 +133,10 @@ afterEach(async () => {
 
 /** Call a tool; its JSON result, or the error text when the tool refused. */
 async function call(name: string, args: Record<string, unknown> = {}): Promise<{ error: string } | any> {
-  const r = (await client.callTool({ name, arguments: args })) as { content: Array<{ type: string; text: string }>; isError?: boolean };
+  const r = (await client.callTool({ name, arguments: args })) as {
+    content: Array<{ type: string; text: string }>;
+    isError?: boolean;
+  };
   const text = r.content.map((c) => c.text).join("");
   return r.isError ? { error: text } : JSON.parse(text);
 }
@@ -130,7 +144,11 @@ async function call(name: string, args: Record<string, unknown> = {}): Promise<{
 test("the model gets three read tools, and the chat pre-approves exactly them", async () => {
   const { tools } = await client.listTools();
   expect(tools.map((t) => t.name).sort()).toEqual(["get_run", "list_runs", "why_escalated"]);
-  expect([...READ_TOOL_CALL_NAMES].sort()).toEqual(["mcp__factory__get_run", "mcp__factory__list_runs", "mcp__factory__why_escalated"]);
+  expect([...READ_TOOL_CALL_NAMES].sort()).toEqual([
+    "mcp__factory__get_run",
+    "mcp__factory__list_runs",
+    "mcp__factory__why_escalated",
+  ]);
 });
 
 describe("list_runs", () => {
@@ -147,14 +165,43 @@ describe("list_runs", () => {
 
   test("lists every run, newest first, each with its factory and dashboard page", async () => {
     const { runs: listed } = await call("list_runs");
-    expect(listed.map((r: any) => r.id)).toEqual(["r-busy", "r-retried", "r-old-stuck", "r-stuck", "r-plan", "r-question"]);
-    expect(listed[0]).toMatchObject({ id: "r-busy", factory: "app", state: "verify", page: "/runs/r-busy", issue: { number: 5, url: "https://github.com/acme/app/issues/5" } });
+    expect(listed.map((r: any) => r.id)).toEqual([
+      "r-busy",
+      "r-retried",
+      "r-old-stuck",
+      "r-stuck",
+      "r-plan",
+      "r-question",
+    ]);
+    expect(listed[0]).toMatchObject({
+      id: "r-busy",
+      factory: "app",
+      state: "verify",
+      page: "/runs/r-busy",
+      issue: { number: 5, url: "https://github.com/acme/app/issues/5" },
+    });
   });
 
   test("an issue title or PR link with a secret reaches the model redacted, by its own factory's policy", async () => {
     runs.push(
-      run("r-leak", 6, "OPEN_PR", 7, { ticket: { repo: "acme/app", number: 6, title: `Fix ${SECRET}`, url: `https://github.com/acme/app/issues/6?t=${SECRET}` }, pr: { url: `https://github.com/acme/app/pull/9?t=${SECRET}`, number: 9, done: false } }),
-      run("r-leak-web", 7, "OPEN_PR", 8, { factory: "web", ticket: { repo: "acme/web", number: 7, title: `Fix ${OTHER_SECRET}`, url: "https://github.com/acme/web/issues/7" } }),
+      run("r-leak", 6, "OPEN_PR", 7, {
+        ticket: {
+          repo: "acme/app",
+          number: 6,
+          title: `Fix ${SECRET}`,
+          url: `https://github.com/acme/app/issues/6?t=${SECRET}`,
+        },
+        pr: { url: `https://github.com/acme/app/pull/9?t=${SECRET}`, number: 9, done: false },
+      }),
+      run("r-leak-web", 7, "OPEN_PR", 8, {
+        factory: "web",
+        ticket: {
+          repo: "acme/web",
+          number: 7,
+          title: `Fix ${OTHER_SECRET}`,
+          url: "https://github.com/acme/web/issues/7",
+        },
+      }),
     );
     const { runs: listed } = await call("list_runs");
     expect(JSON.stringify(listed)).not.toContain(SECRET);
@@ -164,11 +211,22 @@ describe("list_runs", () => {
   });
 
   test("lists the runs of every factory; with factory, only that factory's", async () => {
-    runs.push(run("r-web", 1, "NEEDS_INFO", 7, { factory: "web", issue_ref: "acme/web#1", ticket: { repo: "acme/web", number: 1, title: "Issue 1", url: "https://github.com/acme/web/issues/1" } }));
+    runs.push(
+      run("r-web", 1, "NEEDS_INFO", 7, {
+        factory: "web",
+        issue_ref: "acme/web#1",
+        ticket: { repo: "acme/web", number: 1, title: "Issue 1", url: "https://github.com/acme/web/issues/1" },
+      }),
+    );
     expect((await call("list_runs")).runs[0]).toMatchObject({ id: "r-web", factory: "web" });
     expect((await call("list_runs", { factory: "web" })).runs.map((r: any) => r.id)).toEqual(["r-web"]);
     // Issue #1 of each repository is its own issue: both wait for the operator.
-    expect((await call("list_runs", { needs_me: true })).runs.map((r: any) => r.id)).toEqual(["r-web", "r-stuck", "r-plan", "r-question"]);
+    expect((await call("list_runs", { needs_me: true })).runs.map((r: any) => r.id)).toEqual([
+      "r-web",
+      "r-stuck",
+      "r-plan",
+      "r-question",
+    ]);
   });
 
   test("what needs me: questions to answer, plans to approve, and escalations no newer run of the issue replaced", async () => {
@@ -179,6 +237,22 @@ describe("list_runs", () => {
       ["r-question", ["answer"]],
     ]);
     expect(listed.every((r: any) => r.page === `/runs/${r.id}`)).toBe(true);
+  });
+
+  test("what needs me includes runs waiting at a blueprint gate (gate:*) unless replaced by a newer run", async () => {
+    // result verification
+    runs.push(
+      run("r-gate-old", 10, "gate:approve-plan", 7),
+      run("r-gate-replaced", 10, "implement", 8),
+      run("r-gate", 11, "gate:approve-plan", 9),
+    );
+    const { runs: listed } = await call("list_runs", { needs_me: true });
+    expect(listed.map((r: any) => [r.id, r.needs])).toEqual([
+      ["r-gate", ["route", "reply"]],
+      ["r-stuck", ["retry"]],
+      ["r-plan", ["approve", "request-changes"]],
+      ["r-question", ["answer"]],
+    ]);
   });
 });
 
@@ -212,7 +286,13 @@ describe("get_run", () => {
   });
 
   test("each run's text goes through its own factory's policy", async () => {
-    runs.push(run("r-web", 3, "triage", 4, { factory: "web", issue_ref: "acme/web#3", ticket: { repo: "acme/web", number: 3, title: "Issue 3", url: "https://github.com/acme/web/issues/3" } }));
+    runs.push(
+      run("r-web", 3, "triage", 4, {
+        factory: "web",
+        issue_ref: "acme/web#3",
+        ticket: { repo: "acme/web", number: 3, title: "Issue 3", url: "https://github.com/acme/web/issues/3" },
+      }),
+    );
     states.set("r-web", [{ state: "triage", at: at(4), reason: `${OTHER_SECRET} and ${SECRET}`, attempt: 1 }]);
     const r = await call("get_run", { run_id: "r-web" });
     expect(r).toMatchObject({ id: "r-web", factory: "web" });
@@ -220,18 +300,28 @@ describe("get_run", () => {
   });
 
   test("an issue number two factories share needs the factory; with it, that factory's run", async () => {
-    runs.push(run("r-web-7", 7, "triage", 4, { factory: "web", issue_ref: "acme/web#7", ticket: { repo: "acme/web", number: 7, title: "Issue 7", url: "https://github.com/acme/web/issues/7" } }));
+    runs.push(
+      run("r-web-7", 7, "triage", 4, {
+        factory: "web",
+        issue_ref: "acme/web#7",
+        ticket: { repo: "acme/web", number: 7, title: "Issue 7", url: "https://github.com/acme/web/issues/7" },
+      }),
+    );
     expect(await call("get_run", { issue: 7 })).toEqual({ error: expect.stringContaining("give the factory too") });
     expect(await call("get_run", { issue: 7, factory: "web" })).toMatchObject({ id: "r-web-7", factory: "web" });
     expect(await call("get_run", { issue: 7, factory: "app" })).toMatchObject({ id: "r-second", factory: "app" });
-    expect(await call("get_run", { run_id: "r-web-7", factory: "app" })).toEqual({ error: expect.stringContaining("belongs to the factory web") });
+    expect(await call("get_run", { run_id: "r-web-7", factory: "app" })).toEqual({
+      error: expect.stringContaining("belongs to the factory web"),
+    });
   });
 
   test("no such run, or not exactly one way to find it, is an error the model reads", async () => {
     expect(await call("get_run", { run_id: "nope" })).toEqual({ error: expect.stringContaining("no run") });
     expect(await call("get_run", { issue: 99 })).toEqual({ error: expect.stringContaining("no run") });
     expect(await call("get_run", {})).toEqual({ error: expect.stringContaining("exactly one") });
-    expect(await call("get_run", { run_id: "r-first", issue: 7 })).toEqual({ error: expect.stringContaining("exactly one") });
+    expect(await call("get_run", { run_id: "r-first", issue: 7 })).toEqual({
+      error: expect.stringContaining("exactly one"),
+    });
   });
 });
 
@@ -250,9 +340,19 @@ describe("why_escalated", () => {
     writeFileSync(
       transcript,
       [
-        JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "npm test" } }] } }),
-        JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", is_error: true, content: "1 failing" }] } }),
-        JSON.stringify({ type: "result", subtype: "success", result: `The export test fails: the CSV header is missing. ${SECRET}` }),
+        JSON.stringify({
+          type: "assistant",
+          message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "npm test" } }] },
+        }),
+        JSON.stringify({
+          type: "user",
+          message: { content: [{ type: "tool_result", tool_use_id: "t1", is_error: true, content: "1 failing" }] },
+        }),
+        JSON.stringify({
+          type: "result",
+          subtype: "success",
+          result: `The export test fails: the CSV header is missing. ${SECRET}`,
+        }),
       ].join("\n") + "\n",
     );
     steps = [
@@ -266,7 +366,16 @@ describe("why_escalated", () => {
         transcripts: [transcript],
         started_at: at(3),
       }),
-      step({ id: "s-crash", run_id: "r-esc", state: "implement", try: 2, role: "implementer", status: "failed", error: `sandbox died with ${SECRET}`, started_at: at(5) }),
+      step({
+        id: "s-crash",
+        run_id: "r-esc",
+        state: "implement",
+        try: 2,
+        role: "implementer",
+        status: "failed",
+        error: `sandbox died with ${SECRET}`,
+        started_at: at(5),
+      }),
     ];
   });
 
@@ -282,8 +391,24 @@ describe("why_escalated", () => {
     ]);
     // Only the tries that did not succeed: the verifier's rejection and the crashed implement try.
     expect(r.problems).toEqual([
-      expect.objectContaining({ state: "verify", worker: "reviewer", try: 1, result: "rejected", outcome: { verdict: "fail", summary: "header missing" }, failedToolCalls: ["Bash: npm test"], transcriptEnd: { finished: true, text: "The export test fails: the CSV header is missing. [REDACTED]" } }),
-      expect.objectContaining({ state: "implement", worker: "implementer", try: 2, result: "failed", error: "sandbox died with [REDACTED]", failedToolCalls: [], transcriptEnd: null }),
+      expect.objectContaining({
+        state: "verify",
+        worker: "reviewer",
+        try: 1,
+        result: "rejected",
+        outcome: { verdict: "fail", summary: "header missing" },
+        failedToolCalls: ["Bash: npm test"],
+        transcriptEnd: { finished: true, text: "The export test fails: the CSV header is missing. [REDACTED]" },
+      }),
+      expect.objectContaining({
+        state: "implement",
+        worker: "implementer",
+        try: 2,
+        result: "failed",
+        error: "sandbox died with [REDACTED]",
+        failedToolCalls: [],
+        transcriptEnd: null,
+      }),
     ]);
     expect(JSON.stringify(r)).not.toContain(SECRET);
   });
@@ -301,8 +426,14 @@ describe("why_escalated", () => {
     return r.problems.find((p: any) => p.try === 2 && p.state === "implement");
   }
   const said = (text: string) => ({ type: "assistant", message: { content: [{ type: "text", text }] } });
-  const calls = (id: string, command: string) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command } }] } });
-  const failed = (id: string, output: string) => ({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: true, content: output }] } });
+  const calls = (id: string, command: string) => ({
+    type: "assistant",
+    message: { content: [{ type: "tool_use", id, name: "Bash", input: { command } }] },
+  });
+  const failed = (id: string, output: string) => ({
+    type: "user",
+    message: { content: [{ type: "tool_result", tool_use_id: id, is_error: true, content: output }] },
+  });
 
   test("a try killed before it finished: what the agent said and did last, redacted", async () => {
     const problem = await crashedTry([
@@ -325,7 +456,10 @@ describe("why_escalated", () => {
   test("a transcript too large to read whole still gives its end", async () => {
     const filler = Array.from({ length: 200 }, (_, i) => said(`Step ${i}: ${"x".repeat(100)}`));
     const problem = await crashedTry([...filler, said("Out of time: the export still fails.")]);
-    expect(problem.transcriptEnd).toEqual({ finished: false, text: expect.stringContaining("Out of time: the export still fails.") });
+    expect(problem.transcriptEnd).toEqual({
+      finished: false,
+      text: expect.stringContaining("Out of time: the export still fails."),
+    });
   });
 
   test("the end is bounded: a long last message is cut, keeping its end", async () => {
@@ -336,7 +470,18 @@ describe("why_escalated", () => {
 
   test("each text block of a turn is bounded on its own, so a long block does not crowd out the one before it", async () => {
     const [first, second] = ["A".repeat(900), "B".repeat(900)];
-    const problem = await crashedTry([{ type: "assistant", message: { id: "turn-1", content: [{ type: "text", text: first }, { type: "text", text: second }] } }]);
+    const problem = await crashedTry([
+      {
+        type: "assistant",
+        message: {
+          id: "turn-1",
+          content: [
+            { type: "text", text: first },
+            { type: "text", text: second },
+          ],
+        },
+      },
+    ]);
     expect(problem.transcriptEnd).toEqual({ finished: false, text: `${first}\n${second}` });
   });
 

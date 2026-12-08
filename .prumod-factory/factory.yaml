@@ -1,5 +1,5 @@
 # The factory definition (v1alpha2): a blueprint of Stages, run by Workers on Runners.
-# Adapted from an MIT-licensed example (see LICENSES/warp-factory-examples.txt).
+# Adapted from an MIT-licensed example (see LICENSES/example-set.txt).
 # Validated by scripts/validate.sh against apps/backend/schemas/factory.schema.json.
 schemaVersion: v1alpha2
 name: factory
@@ -11,7 +11,8 @@ repositories:
   - owner: prumod
     name: factory
 workerDefaults:
-  model: claude-sonnet-5-5
+  model: claude-haiku-5-5
+  effort: xhigh
   runner: linux-small
 
 blueprint:
@@ -68,7 +69,7 @@ protected_paths:
 # The factory runs this in the verifier sandbox; a non-zero exit fails the verdict.
 # The runner's setup puts bun in /workspace/.tools; the core, the scripts and the
 # backend's vitest suite run here. Postgres tests skip without a database.
-test_command: "export PATH=/workspace/.tools/node_modules/.bin:$PATH && bun run build && bun run typecheck:built && bun run --cwd apps/backend test && scripts/validate.sh && scripts/validate.sh .prumod-factory && scripts/check-core.sh"
+test_command: "export PATH=/workspace/.tools/node_modules/.bin:$PATH && bun run build && bun run typecheck:built && bun run --cwd apps/backend test && scripts/validate.sh .prumod-factory && scripts/check-core.sh"
 # Seconds between polls of the GitHub automation triggers.
 poll_interval_seconds: 20
 

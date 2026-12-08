@@ -22,6 +22,20 @@ describe("tests/test_claude_runner.py", () => {
     expect(e).not.toHaveProperty("ANTHROPIC_API_KEY");
   });
 
+  test("with a gateway, env carries its url and key and no subscription token", () => {
+    const e = claude.env("value", { url: "http://172.17.0.1:8317", token: "gateway-key" });
+    expect(e.ANTHROPIC_BASE_URL).toBe("http://172.17.0.1:8317");
+    expect(e.ANTHROPIC_AUTH_TOKEN).toBe("gateway-key");
+    expect(e).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
+    expect(e).not.toHaveProperty("ANTHROPIC_API_KEY");
+  });
+
+  test("without a gateway, env has no gateway variables", () => {
+    const e = claude.env("value");
+    expect(e).not.toHaveProperty("ANTHROPIC_BASE_URL");
+    expect(e).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
+  });
+
   test("prompt is the step's rendered prompt, then the step contract", () => {
     const p = claude.prompt("# Foreman\nScope the issue.\n\n## Automation\nA label was added.", "triage");
     expect(p.startsWith("# Foreman\nScope the issue.\n\n## Automation\nA label was added.\n\n---")).toBe(true);
@@ -31,9 +45,10 @@ describe("tests/test_claude_runner.py", () => {
 });
 
 describe("command", () => {
-  test("the exact command: workdir, flags in order, output files", () => {
+  test("the exact command: it removes the old result, then becomes Claude, its output in the transcript and stderr files", () => {
     expect(claude.command("hi", "m", 5)).toBe(
-      "unset ANTHROPIC_API_KEY; cd /workspace/repo && claude -p hi --model m --output-format stream-json --verbose " +
+      "unset ANTHROPIC_API_KEY; rm -f /workspace/.factory/result.json && " +
+        "exec claude -p hi --model m --output-format stream-json --verbose " +
         "--permission-mode bypassPermissions --max-turns 5 > /workspace/.factory/transcript.jsonl 2> /workspace/.factory/claude-stderr.txt",
     );
     expect(claude.command("hi", "m")).toContain("--max-turns 80");
@@ -45,7 +60,7 @@ describe("command", () => {
   });
 
   test("resume continues the sandbox's last session with --continue", () => {
-    expect(claude.command("hi", "m", 5, undefined, true)).toContain(" && claude -p --continue hi --model m ");
+    expect(claude.command("hi", "m", 5, undefined, true)).toContain(" && exec claude -p --continue hi --model m ");
     expect(claude.command("hi", "m", 5)).not.toContain("--continue");
   });
 
@@ -54,7 +69,7 @@ describe("command", () => {
     expect(claude.shellQuote("a-b_c.d/e:f,g@h%i+j=k")).toBe("a-b_c.d/e:f,g@h%i+j=k");
     expect(claude.shellQuote("it's $HOME `x`")).toBe(`'it'"'"'s $HOME \`x\`'`);
     expect(claude.shellQuote("é")).toBe("'é'");
-    const tricky = "line1\nit's \"quoted\" $(rm -rf /) `x` \\ ; | & *";
+    const tricky = 'line1\nit\'s "quoted" $(rm -rf /) `x` \\ ; | & *';
     const r = spawnSync("sh", ["-c", `printf %s ${claude.shellQuote(tricky)}`], { encoding: "utf8" });
     expect(r.stdout).toBe(tricky);
   });

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fail when code holds data that belongs to one organization or person, or reads it
-# from the environment. The definitions (definitions/<name>/: factory.yaml, workers/, stages/, automations/,
+# from the environment. The definitions (.prumod-factory/: factory.yaml, workers/, stages/, automations/,
 # runners/, skills/, policies/, stakes/) are the only place for such data; deployment
 # secrets are the only other input.
 # Code: apps/ (apps/backend: the TypeScript core and its schemas; apps/browser), packages/ (code
@@ -23,7 +23,7 @@ static='The factory (is working|needs more|stopped|will not|opened)|prumod|facto
 #    repositories (owner, name, owner/name), alias, routing labels, assignees,
 #    agent models and runner images.
 # (Needs Node >= 22 and `bun install`: it reads the definition with the same YAML parser as the core.)
-literals="$(node - "${FACTORY_DEFINITIONS_DIR:-$root/definitions}" <<'JS'
+literals="$(node - "${FACTORY_DEFINITIONS_DIR:-$root/.prumod-factory}" <<'JS'
 const fs = require("node:fs");
 const path = require("node:path");
 const yaml = require("yaml");
@@ -42,10 +42,13 @@ const files = (d, sub, name) => {
     .map((e) => (name ? path.join(dir, e.name, name) : path.join(dir, e.name)))
     .filter((p) => fs.existsSync(p));
 };
-const defs = fs.readdirSync(root, { withFileTypes: true })
-  .filter((e) => e.isDirectory() && !e.name.startsWith("."))
-  .map((e) => path.join(root, e.name))
-  .filter((d) => fs.existsSync(path.join(d, "factory.yaml")));
+// ROOT is one definition when it holds factory.yaml, else a folder of them.
+const defs = fs.existsSync(path.join(root, "factory.yaml"))
+  ? [root]
+  : fs.readdirSync(root, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && !e.name.startsWith("."))
+      .map((e) => path.join(root, e.name))
+      .filter((d) => fs.existsSync(path.join(d, "factory.yaml")));
 for (const d of defs) {
   const f = load(path.join(d, "factory.yaml"));
   vals.add(f.name);
@@ -63,7 +66,9 @@ for (const d of defs) {
     vals.add((((load(p) || {}).platform || {}).linux || {}).dockerImage);
   }
 }
-console.log([...vals].filter((v) => typeof v === "string" && v.length >= 3).sort().join("\n"));
+// This repo's own factory is named after the core ("factory", alias "Factory"): the core's own word, not organization data.
+const own = (v) => v.toLowerCase() === "factory";
+console.log([...vals].filter((v) => typeof v === "string" && v.length >= 3 && !own(v)).sort().join("\n"));
 JS
 )"
 
@@ -89,10 +94,15 @@ hits="$( { git grep --untracked -n -I -E "$static" -- "${code[@]}" "${skip[@]}" 
 #   deployment, not what the factory does); GITHUB_WEB_URL and GITHUB_API_URL, GitHub's addresses;
 #   ENVIRONMENT, the deployment's environment name (staging), which only suffixes the definition's labels;
 #   AGY_AUTH_FILE, the deployment path to the mounted agy OAuth token file for VERIFY code_review;
+#   CLAUDE_GATEWAY_URL and CLAUDE_GATEWAY_TOKEN, the address and key of an Anthropic-compatible proxy that
+#   agent sandboxes use instead of the subscription token (apps/backend/src/sandbox-runner.ts): a deployment
+#   address and a deployment secret, like GITHUB_API_URL and GITHUB_TOKEN;
 #   DEFINITIONS_PATH, the folder in each registered repository that holds its factory (setting it turns
 #   the registry on), and DEFINITIONS_POLL_SECONDS, how often the registry checks them
-#   (apps/backend/src/cli.ts, apps/backend/src/definition-source.ts).
-allowed_env='FACTORY_(DEFINITIONS_PATH|DEFINITIONS_POLL_SECONDS|GITHUB_TOKEN|SLACK_WEBHOOK_URL|HOME|DATA_DIR|DEFINITIONS_DIR|DATABASE_URL|SECRETS_DIR|TOOLS_VOLUME|SUBNET|PUBLIC_URL|DASHBOARD_LOGIN|GITHUB_WEB_URL|GITHUB_API_URL|ENVIRONMENT|AGY_AUTH_FILE)'
+#   (apps/backend/src/cli.ts, apps/backend/src/definition-source.ts);
+#   REATTACH, the kill switch of re-attach after an Orchestrator restart (0: off), an operator's choice for the
+#   whole deployment, not a factory's (apps/backend/src/cli.ts, docs/adr/0005-an-orchestrator-restart-keeps-the-sandbox.md).
+allowed_env='FACTORY_(DEFINITIONS_PATH|DEFINITIONS_POLL_SECONDS|GITHUB_TOKEN|SLACK_WEBHOOK_URL|HOME|DATA_DIR|DEFINITIONS_DIR|DATABASE_URL|SECRETS_DIR|TOOLS_VOLUME|SUBNET|PUBLIC_URL|DASHBOARD_LOGIN|GITHUB_WEB_URL|GITHUB_API_URL|ENVIRONMENT|AGY_AUTH_FILE|CLAUDE_GATEWAY_URL|CLAUDE_GATEWAY_TOKEN|REATTACH)'
 #   TypeScript (apps/, packages/): process.env.FACTORY_*, process.env["FACTORY_*"], env.FACTORY_* (an env
 #   object passed in) and env("FACTORY_*") (config.env).
 #   Shell (scripts/, docker/, deploy/*.sh, Dockerfile): $FACTORY_* or ${FACTORY_*.

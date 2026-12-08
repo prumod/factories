@@ -9,11 +9,14 @@ import { beforeEach, describe, expect, test } from "vitest";
 
 import { REPO, tmpPath } from "./helpers.js";
 
-const COPY = ["definitions", "apps", "packages", "scripts", "docker", "deploy", "Dockerfile"];
+const COPY = [".prumod-factory", "apps", "packages", "scripts", "docker", "deploy", "Dockerfile"];
 // Build output, installed dependencies and run data are not code.
 const SKIP = [
   join(REPO, "deploy", "data"),
-  ...["backend", "browser"].flatMap((app) => [join(REPO, "apps", app, "dist"), join(REPO, "apps", app, "node_modules")]),
+  ...["backend", "browser"].flatMap((app) => [
+    join(REPO, "apps", app, "dist"),
+    join(REPO, "apps", app, "node_modules"),
+  ]),
   join(REPO, "apps", "browser", "test-results"),
   join(REPO, "packages", "api", "node_modules"),
 ];
@@ -23,13 +26,22 @@ let dir: string;
 /** A copy of the repo's core and definition in its own git repository, so a planted file never touches the real checkout. */
 beforeEach(() => {
   dir = tmpPath();
-  for (const name of COPY) if (existsSync(join(REPO, name))) cpSync(join(REPO, name), join(dir, name), { recursive: true, filter: (src) => !SKIP.some((s) => src.startsWith(s)) });
+  for (const name of COPY)
+    if (existsSync(join(REPO, name)))
+      cpSync(join(REPO, name), join(dir, name), {
+        recursive: true,
+        filter: (src) => !SKIP.some((s) => src.startsWith(s)),
+      });
   symlinkSync(join(REPO, "node_modules"), join(dir, "node_modules"));
   spawnSync("git", ["init", "--quiet"], { cwd: dir });
 });
 
 function check(): { status: number | null; stdout: string; stderr: string } {
-  const r = spawnSync("bash", [join(dir, "scripts/check-core.sh")], { cwd: dir, encoding: "utf8", env: { ...process.env, FACTORY_DEFINITIONS_DIR: "" } });
+  const r = spawnSync("bash", [join(dir, "scripts/check-core.sh")], {
+    cwd: dir,
+    encoding: "utf8",
+    env: { ...process.env, FACTORY_DEFINITIONS_DIR: "" },
+  });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
@@ -56,19 +68,25 @@ describe("check-core.sh", () => {
     expect(r.stderr).toContain("move it to the definition");
   });
 
-  test.each(["apps/browser/src/planted.ts", "packages/api/src/planted.ts"])("fails on an organization name planted in %s", (file) => {
-    plant(file, 'export const owner = "prumod";\n');
-    const r = check();
-    expect(r.status).toBe(1);
-    expect(r.stderr).toContain(`${file}:1:`);
-  });
+  test.each(["apps/browser/src/planted.ts", "packages/api/src/planted.ts"])(
+    "fails on an organization name planted in %s",
+    (file) => {
+      plant(file, 'export const owner = "prumod";\n');
+      const r = check();
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain(`${file}:1:`);
+    },
+  );
 
-  test.each(["apps/browser/src/env.ts", "packages/api/src/env.ts"])("fails on a read of a variable outside the allowed list in %s", (file) => {
-    plant(file, "export const a = process.env.FACTORY_LOG_LEVEL;\n");
-    const r = check();
-    expect(r.status).toBe(1);
-    expect(r.stderr).toContain(`${file}:1:`);
-  });
+  test.each(["apps/browser/src/env.ts", "packages/api/src/env.ts"])(
+    "fails on a read of a variable outside the allowed list in %s",
+    (file) => {
+      plant(file, "export const a = process.env.FACTORY_LOG_LEVEL;\n");
+      const r = check();
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain(`${file}:1:`);
+    },
+  );
 
   test.each([
     ["process.env.FACTORY_LOG_LEVEL", "export const a = process.env.FACTORY_LOG_LEVEL;\n"],

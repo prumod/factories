@@ -33,7 +33,8 @@ export function scheduleRef(automation: string, firing: Date): string {
 
 function parseRef(ref: string): { automation: string; firing: Date } {
   const m = REF.exec(ref);
-  if (!m) throw new Error(`invalid schedule ref ${JSON.stringify(ref)}: expected 'schedule:<automation>:<YYYYMMDDTHHMMZ>'`);
+  if (!m)
+    throw new Error(`invalid schedule ref ${JSON.stringify(ref)}: expected 'schedule:<automation>:<YYYYMMDDTHHMMZ>'`);
   return { automation: m[1]!, firing: new Date(`${m[2]}-${m[3]}-${m[4]}T${m[5]}:${m[6]}:00Z`) };
 }
 

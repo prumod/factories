@@ -5,7 +5,6 @@
  * model runs.
  */
 import type { Server } from "node:http";
-import { createServer } from "node:net";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -13,12 +12,13 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AbstractAgent, EventType } from "@ag-ui/client";
 import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
 import type { ChatHistoryItem, RunActionResult } from "@factory/api";
+import { RUN_THREAD_FACTORY_HEADER } from "@factory/api/chat";
 import { Observable } from "rxjs";
 
 import { load } from "../src/config.js";
 import { snapshotDefinition } from "../src/dashboard-definition.js";
 import type { ChatHistoryStore } from "../src/chat-store.js";
-import { serveDashboard } from "../src/dashboard.js";
+import { createDashboardApp } from "../src/dashboard.js";
 import type { DashboardSettings } from "../src/dashboard.js";
 import type { Run } from "../src/db.js";
 import { RunActionError } from "../src/engine.js";
@@ -26,7 +26,7 @@ import type { RunActions } from "../src/engine.js";
 import { Redactor } from "../src/redact.js";
 import { startGitHubFake } from "./e2e/github-fake.js";
 import { MemDb } from "./fakes.js";
-import { REDACTION, tmpPath } from "./helpers.js";
+import { listenFirst, REDACTION, tmpPath } from "./helpers.js";
 import type { HttpFake } from "./httpfake.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
@@ -69,14 +69,6 @@ function run(fields: Partial<Run> = {}): Run {
     updated_at: at,
     ...fields,
   };
-}
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((r) => { probe.listen(0, "127.0.0.1", r); });
-  const port = (probe.address() as { port: number }).port;
-  await new Promise((r) => { probe.close(r); });
-  return port;
 }
 
 /**
@@ -126,9 +118,13 @@ interface Dashboard {
 const started: Array<Dashboard> = [];
 
 /** A dashboard that lets `allowedLogin` sign in; `history` lets two dashboards share one store. */
-async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() }: { allowedLogin?: string; history?: ChatHistoryStore } = {}): Promise<Dashboard> {
-  const port = await freePort();
-  const base = `http://127.0.0.1:${port}`;
+async function startDashboard({
+  allowedLogin = "Ada",
+  history = memoryHistory(),
+  threadsById = new Map<string, Run>(),
+}: { allowedLogin?: string; history?: ChatHistoryStore; threadsById?: Map<string, Run> } = {}): Promise<Dashboard> {
+  // The public URL must be known before the app is built: listen first, then build it.
+  const { server, base, handle } = await listenFirst();
   const staticDir = tmpPath();
   writeFileSync(join(staticDir, "_shell.html"), "<!doctype html><title>shell</title>");
   const settings: DashboardSettings = {
@@ -136,7 +132,12 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
       {
         name: "f",
         redactor: new Redactor(REDACTION),
-        definition: Object.assign(load(ENGINE_DEF), { workers: new Map(), automations: new Map(), skills: [], sandboxSecrets: [] }),
+        definition: Object.assign(load(ENGINE_DEF), {
+          workers: new Map(),
+          automations: new Map(),
+          skills: [],
+          sandboxSecrets: [],
+        }),
         definitionFiles: snapshotDefinition(load(ENGINE_DEF), (t) => t),
       },
     ],
@@ -158,8 +159,9 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
     return { run: engineReply, ...(engineRecorded === undefined ? {} : { recorded: engineRecorded }) };
   };
   const actions: RunActions = {
-    answerRun: (id, answer) => reply("answer", id, answer),
+    answerRun: (id, answer, stateSeq) => reply("answer", id, answer, stateSeq),
     approveRun: (id, stateSeq) => reply("approve", id, stateSeq),
+    declineRun: (id, stateSeq, note) => reply("decline", id, stateSeq, note),
     requestChangesRun: (id, stateSeq, feedback) => reply("request-changes", id, stateSeq, feedback),
     routeRun: (id, stateSeq, route) => reply("route", id, stateSeq, route),
     replyRun: (id, stateSeq, text) => reply("reply", id, stateSeq, text),
@@ -177,22 +179,27 @@ async function startDashboard({ allowedLogin = "Ada", history = memoryHistory() 
     getRun: async () => null,
     states: async () => [],
     stepsForRun: async () => [],
-    effectsForRun: async () => [],
+    eventsForRun: async () => [],
     recentSteps: async () => [],
     attachmentsForRun: async () => [],
     stakeSchedules: async () => [],
     stakeGradeHistory: async () => [],
     runThreads: async () => [],
     runThread: async () => null,
-    runThreadById: async () => null,
+    runThreadById: async (id: string) => {
+      const bound = threadsById.get(id);
+      return bound ? { id, created_at: bound.created_at, run: bound } : null;
+    },
     runThreadOfRun: async () => null,
     getOrCreateRunThread: async () => null,
     accessRequests: () => access.accessRequests(),
     accessRequest: (login: string) => access.accessRequest(login),
-    recordAccessRequest: (user: { login: string; name: string; avatar_url: string }) => access.recordAccessRequest(user),
-    decideAccessRequest: (login: string, decision: "approved" | "denied") => access.decideAccessRequest(login, decision),
+    recordAccessRequest: (user: { login: string; name: string; avatar_url: string }) =>
+      access.recordAccessRequest(user),
+    decideAccessRequest: (login: string, decision: "approved" | "denied") =>
+      access.decideAccessRequest(login, decision),
   };
-  const server = await serveDashboard(settings, { db, actions, chat: { history, agent: new EchoAgent() } }, port, "127.0.0.1");
+  handle(createDashboardApp(settings, { db, actions, chat: { history, agent: new EchoAgent() } }));
   const dashboard = { base, server };
   started.push(dashboard);
   return dashboard;
@@ -213,7 +220,9 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const { server } of started.splice(0)) {
     server.closeAllConnections();
-    await new Promise((r) => { server.close(r); });
+    await new Promise((r) => {
+      server.close(r);
+    });
   }
   await github.stop();
 });
@@ -228,11 +237,18 @@ async function signIn(login = "ada", at = base): Promise<string> {
   grant.searchParams.set("login", login);
   const callbackUrl = (await fetch(grant, { redirect: "manual" })).headers.get("location")!;
   const callback = await fetch(callbackUrl, { redirect: "manual", headers: { Cookie: signinCookie } });
-  return callback.headers.getSetCookie().find((c) => c.startsWith("__Host-factory_session="))!.split(";")[0]!;
+  return callback.headers
+    .getSetCookie()
+    .find((c) => c.startsWith("__Host-factory_session="))!
+    .split(";")[0]!;
 }
 
 const post = (path: string, body: unknown, cookie = "", at = base) =>
-  fetch(at + path, { method: "POST", headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) }, body: JSON.stringify(body) });
+  fetch(at + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) },
+    body: JSON.stringify(body),
+  });
 
 describe("operator actions", () => {
   test("approving a run's plan needs a session and leaves the run alone without one", async () => {
@@ -262,18 +278,32 @@ describe("operator actions", () => {
   });
 
   test("answering passes the operator's answer to the engine", async () => {
-    const r = await post("/api/dashboard/runs/run-1/answer", { answer: "Include hidden columns." }, await signIn());
+    const r = await post(
+      "/api/dashboard/runs/run-1/answer",
+      { answer: "Include hidden columns.", stateSeq: 3 },
+      await signIn(),
+    );
     expect(r.status).toBe(200);
-    expect(calls).toEqual([["answer", "run-1", "Include hidden columns."]]);
+    expect(calls).toEqual([["answer", "run-1", "Include hidden columns.", 3]]);
   });
 
   test("approving and requesting changes must name the plan's gate: a body without a whole-number stateSeq is refused before the engine sees it", async () => {
     const cookie = await signIn();
     for (const stateSeq of [undefined, "3", 3.5, -1, null]) {
       expect((await post("/api/dashboard/runs/run-1/approve", { stateSeq }, cookie)).status).toBe(400);
-      expect((await post("/api/dashboard/runs/run-1/request-changes", { stateSeq, feedback: "x" }, cookie)).status).toBe(400);
+      expect(
+        (await post("/api/dashboard/runs/run-1/request-changes", { stateSeq, feedback: "x" }, cookie)).status,
+      ).toBe(400);
     }
     expect((await post("/api/dashboard/runs/run-1/approve", {}, cookie)).status).toBe(400);
+    expect(calls).toEqual([]);
+  });
+
+  test("an answer must name the stateSeq of the questions it answers: a body without a whole-number stateSeq is refused before the engine sees it", async () => {
+    const cookie = await signIn();
+    for (const stateSeq of [undefined, "3", 3.5, -1, null]) {
+      expect((await post("/api/dashboard/runs/run-1/answer", { answer: "x", stateSeq }, cookie)).status).toBe(400);
+    }
     expect(calls).toEqual([]);
   });
 
@@ -289,10 +319,15 @@ describe("operator actions", () => {
   test("requesting changes passes the operator's feedback to the engine, and refuses a body without it", async () => {
     engineReply = run({ state: "plan" });
     const cookie = await signIn();
-    const r = await post("/api/dashboard/runs/run-1/request-changes", { stateSeq: 3, feedback: "Split the migration." }, cookie);
+    const r = await post(
+      "/api/dashboard/runs/run-1/request-changes",
+      { stateSeq: 3, feedback: "Split the migration." },
+      cookie,
+    );
     expect(r.status).toBe(200);
     expect(((await r.json()) as RunActionResult).run).toMatchObject({ id: "run-1", state: "plan" });
-    for (const body of [{ stateSeq: 3 }, { stateSeq: 3, feedback: 42 }, "Split the migration."]) expect((await post("/api/dashboard/runs/run-1/request-changes", body, cookie)).status).toBe(400);
+    for (const body of [{ stateSeq: 3 }, { stateSeq: 3, feedback: 42 }, "Split the migration."])
+      expect((await post("/api/dashboard/runs/run-1/request-changes", body, cookie)).status).toBe(400);
     expect((await post("/api/dashboard/runs/run-1/request-changes", { stateSeq: 3, feedback: "x" })).status).toBe(401);
     expect(calls).toEqual([["request-changes", "run-1", 3, "Split the migration."]]);
   });
@@ -313,11 +348,19 @@ describe("operator actions", () => {
 
   test("retrying without a body, or with an empty one, is a retry without a note", async () => {
     const cookie = await signIn();
-    const bare = (headers: Record<string, string> = {}) => fetch(`${base}/api/dashboard/runs/run-1/retry`, { method: "POST", headers: { Cookie: cookie, Origin: base, ...headers } });
+    const bare = (headers: Record<string, string> = {}) =>
+      fetch(`${base}/api/dashboard/runs/run-1/retry`, {
+        method: "POST",
+        headers: { Cookie: cookie, Origin: base, ...headers },
+      });
     expect((await bare()).status).toBe(200);
     expect((await bare({ "Content-Type": "application/json" })).status).toBe(200);
     // A body that is there but is not an object is still refused.
-    const malformed = await fetch(`${base}/api/dashboard/runs/run-1/retry`, { method: "POST", headers: { Cookie: cookie, Origin: base, "Content-Type": "application/json" }, body: "[" });
+    const malformed = await fetch(`${base}/api/dashboard/runs/run-1/retry`, {
+      method: "POST",
+      headers: { Cookie: cookie, Origin: base, "Content-Type": "application/json" },
+      body: "[",
+    });
     expect(malformed.status).toBe(400);
     expect(calls).toEqual([
       ["retry", "run-1", undefined],
@@ -327,12 +370,13 @@ describe("operator actions", () => {
 
   test("the result says whether the operator's words were recorded on the issue, so the approval card can show a failed post", async () => {
     const cookie = await signIn();
-    const recorded = async (path: string, body: unknown) => ((await (await post(path, body, cookie)).json()) as RunActionResult).recorded;
+    const recorded = async (path: string, body: unknown) =>
+      ((await (await post(path, body, cookie)).json()) as RunActionResult).recorded;
     engineRecorded = false;
-    expect(await recorded("/api/dashboard/runs/run-1/answer", { answer: "x" })).toBe(false);
+    expect(await recorded("/api/dashboard/runs/run-1/answer", { answer: "x", stateSeq: 3 })).toBe(false);
     expect(await recorded("/api/dashboard/runs/run-1/retry", { note: "x" })).toBe(false);
     engineRecorded = true;
-    expect(await recorded("/api/dashboard/runs/run-1/answer", { answer: "x" })).toBe(true);
+    expect(await recorded("/api/dashboard/runs/run-1/answer", { answer: "x", stateSeq: 3 })).toBe(true);
     // Nothing to record (approve, retry without a note): the field is absent.
     engineRecorded = undefined;
     expect(await recorded("/api/dashboard/runs/run-1/approve", { stateSeq: 3 })).toBeUndefined();
@@ -348,7 +392,11 @@ describe("operator actions", () => {
 describe("cross-site requests", () => {
   /** What a hostile page's form can send: a simple cross-site POST, with the operator's cookie attached. */
   const forged = (path: string, origin: string | null, cookie: string, type = "text/plain") =>
-    fetch(base + path, { method: "POST", headers: { "Content-Type": type, ...(origin ? { Origin: origin } : {}), Cookie: cookie }, body: JSON.stringify({ answer: "x", note: "x" }) });
+    fetch(base + path, {
+      method: "POST",
+      headers: { "Content-Type": type, ...(origin ? { Origin: origin } : {}), Cookie: cookie },
+      body: JSON.stringify({ answer: "x", note: "x" }),
+    });
 
   test.each([
     "/api/dashboard/runs/run-1/approve",
@@ -371,10 +419,10 @@ describe("cross-site requests", () => {
     const r = await fetch(`${base}/api/dashboard/runs/run-1/answer`, {
       method: "POST",
       headers: { "Content-Type": "text/plain", Origin: base, Cookie: await signIn() },
-      body: JSON.stringify({ answer: "Include hidden columns." }),
+      body: JSON.stringify({ answer: "Include hidden columns.", stateSeq: 3 }),
     });
     expect(r.status).toBe(200);
-    expect(calls).toEqual([["answer", "run-1", "Include hidden columns."]]);
+    expect(calls).toEqual([["answer", "run-1", "Include hidden columns.", 3]]);
   });
 });
 
@@ -387,7 +435,12 @@ describe("chat history", () => {
 
   test("a save the store refuses answers 409, so the tab loads what is stored", async () => {
     const refusing = (await startDashboard({ history: { ...memoryHistory(), append: async () => false } })).base;
-    const r = await post("/api/dashboard/chat/history/thread-1", item("m1", "hi"), await signIn("ada", refusing), refusing);
+    const r = await post(
+      "/api/dashboard/chat/history/thread-1",
+      item("m1", "hi"),
+      await signIn("ada", refusing),
+      refusing,
+    );
     expect(r.status).toBe(409);
     expect(((await r.json()) as { error: string }).error).toContain("different action result");
   });
@@ -395,26 +448,45 @@ describe("chat history", () => {
   test("what the client appends to a thread loads back in order, with its head", async () => {
     const cookie = await signIn();
     expect((await post("/api/dashboard/chat/history/thread-1", item("m1", "What needs me?"), cookie)).status).toBe(204);
-    expect((await post("/api/dashboard/chat/history/thread-1", item("m2", "Retry run-1", "m1"), cookie)).status).toBe(204);
+    expect((await post("/api/dashboard/chat/history/thread-1", item("m2", "Retry run-1", "m1"), cookie)).status).toBe(
+      204,
+    );
     const r = await get("/api/dashboard/chat/history/thread-1", cookie);
     expect(r.status).toBe(200);
-    expect(await r.json()).toEqual({ headId: "m2", messages: [item("m1", "What needs me?"), item("m2", "Retry run-1", "m1")] });
+    expect(await r.json()).toEqual({
+      headId: "m2",
+      messages: [item("m1", "What needs me?"), item("m2", "Retry run-1", "m1")],
+    });
   });
 
   test("a message whose parent was never stored is refused, so a thread holds no orphan", async () => {
     const cookie = await signIn();
-    const reply = { ...item("a1", "an answer", "u-lost"), message: { id: "a1", role: "assistant", content: [{ type: "text", text: "an answer" }], createdAt: "2026-11-20T09:00:01.000Z" } };
+    const reply = {
+      ...item("a1", "an answer", "u-lost"),
+      message: {
+        id: "a1",
+        role: "assistant",
+        content: [{ type: "text", text: "an answer" }],
+        createdAt: "2026-11-20T09:00:01.000Z",
+      },
+    };
     const r = await post("/api/dashboard/chat/history/thread-1", reply, cookie);
     expect(r.status).toBe(409);
     expect(((await r.json()) as { error: string }).error).toContain("parent");
-    expect(await (await get("/api/dashboard/chat/history/thread-1", cookie)).json()).toEqual({ headId: null, messages: [] });
+    expect(await (await get("/api/dashboard/chat/history/thread-1", cookie)).json()).toEqual({
+      headId: null,
+      messages: [],
+    });
     // Its parent stored, the same reply is kept.
     expect((await post("/api/dashboard/chat/history/thread-1", item("u-lost", "a question"), cookie)).status).toBe(204);
     expect((await post("/api/dashboard/chat/history/thread-1", reply, cookie)).status).toBe(204);
   });
 
   test("a thread nothing was appended to loads empty", async () => {
-    expect(await (await get("/api/dashboard/chat/history/never-used", await signIn())).json()).toEqual({ headId: null, messages: [] });
+    expect(await (await get("/api/dashboard/chat/history/never-used", await signIn())).json()).toEqual({
+      headId: null,
+      messages: [],
+    });
   });
 
   test("reading and appending need a session", async () => {
@@ -424,8 +496,13 @@ describe("chat history", () => {
 
   test("an item without a message id, or a malformed thread id, is refused", async () => {
     const cookie = await signIn();
-    expect((await post("/api/dashboard/chat/history/thread-1", { message: { role: "user" }, parentId: null }, cookie)).status).toBe(400);
-    expect((await post("/api/dashboard/chat/history/thread-1", { message: { id: "m1" }, parentId: 3 }, cookie)).status).toBe(400);
+    expect(
+      (await post("/api/dashboard/chat/history/thread-1", { message: { role: "user" }, parentId: null }, cookie))
+        .status,
+    ).toBe(400);
+    expect(
+      (await post("/api/dashboard/chat/history/thread-1", { message: { id: "m1" }, parentId: 3 }, cookie)).status,
+    ).toBe(400);
     expect((await get(`/api/dashboard/chat/history/${"x".repeat(200)}`, cookie)).status).toBe(400);
     expect((await get("/api/dashboard/chat/history/a%2Fb", cookie)).status).toBe(400);
   });
@@ -434,7 +511,9 @@ describe("chat history", () => {
     // The operator changes FACTORY_DASHBOARD_LOGIN; the new login guesses the old thread id.
     const history = memoryHistory();
     const ada = await startDashboard({ allowedLogin: "ada", history });
-    await post("/api/dashboard/chat/history/thread-1", item("m1", "secret plans"), await signIn("ada", ada.base)).then((r) => expect(r.status).toBe(204));
+    await post("/api/dashboard/chat/history/thread-1", item("m1", "secret plans"), await signIn("ada", ada.base)).then(
+      (r) => expect(r.status).toBe(204),
+    );
     const bob = await startDashboard({ allowedLogin: "bob", history });
     const r = await get("/api/dashboard/chat/history/thread-1", await signIn("bob", bob.base), bob.base);
     expect(await r.json()).toEqual({ headId: null, messages: [] });
@@ -454,7 +533,11 @@ describe("the chat agent endpoint", () => {
   const runAgent = (threadId: string, cookie = "", at = base) =>
     fetch(`${at}/api/dashboard/chat/agent/factory/run`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...(cookie ? { Cookie: cookie } : {}) },
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+        ...(cookie ? { Cookie: cookie } : {}),
+      },
       body: JSON.stringify(input(threadId)),
     });
 
@@ -514,11 +597,15 @@ describe("Stop and Continue HTTP routes", () => {
     const signinCarol = startCarol.headers.getSetCookie()[0]!.split(";")[0]!;
     const authCarol = new URL(startCarol.headers.get("location")!);
     const grantCarol = new URL(`${github.url}/login/oauth/authorize/grant`);
-    for (const k of ["client_id", "redirect_uri", "state"]) grantCarol.searchParams.set(k, authCarol.searchParams.get(k)!);
+    for (const k of ["client_id", "redirect_uri", "state"])
+      grantCarol.searchParams.set(k, authCarol.searchParams.get(k)!);
     grantCarol.searchParams.set("login", "carol");
     const cbCarol = (await fetch(grantCarol, { redirect: "manual" })).headers.get("location")!;
     const resCarol = await fetch(cbCarol, { redirect: "manual", headers: { Cookie: signinCarol } });
-    const carolCookie = resCarol.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+    const carolCookie = resCarol.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
     expect((await post("/api/dashboard/runs/run-1/stop", {}, carolCookie)).status).toBe(401);
     expect((await post("/api/dashboard/runs/run-1/continue", {}, carolCookie)).status).toBe(401);
 
@@ -577,11 +664,15 @@ describe("Cancel and Restart HTTP routes", () => {
     const signinCarol = startCarol.headers.getSetCookie()[0]!.split(";")[0]!;
     const authCarol = new URL(startCarol.headers.get("location")!);
     const grantCarol = new URL(`${github.url}/login/oauth/authorize/grant`);
-    for (const k of ["client_id", "redirect_uri", "state"]) grantCarol.searchParams.set(k, authCarol.searchParams.get(k)!);
+    for (const k of ["client_id", "redirect_uri", "state"])
+      grantCarol.searchParams.set(k, authCarol.searchParams.get(k)!);
     grantCarol.searchParams.set("login", "carol");
     const cbCarol = (await fetch(grantCarol, { redirect: "manual" })).headers.get("location")!;
     const resCarol = await fetch(cbCarol, { redirect: "manual", headers: { Cookie: signinCarol } });
-    const carolCookie = resCarol.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+    const carolCookie = resCarol.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
     expect((await post("/api/dashboard/runs/run-1/cancel", {}, carolCookie)).status).toBe(401);
     expect((await post("/api/dashboard/runs/run-1/restart", {}, carolCookie)).status).toBe(401);
 
@@ -625,4 +716,40 @@ describe("Cancel and Restart HTTP routes", () => {
     expect((await post("/api/dashboard/runs/run-1/cancel", { stateSeq: 1 }, ada)).status).toBe(409);
     expect((await post("/api/dashboard/runs/run-1/restart", { stateSeq: 1 }, ada)).status).toBe(409);
   });
+});
+
+describe("Run Thread 423 chat lock at wait states", () => {
+  test.each(["NEEDS_INFO", "AWAIT_PLAN_APPROVAL", "gate:approve-plan"])(
+    "refuses user history append and agent turns with 423 when the bound run waits in %s",
+    async (state) => {
+      // result verification
+      const threadsById = new Map<string, Run>([["thread-gate", run({ id: "run-gate", state })]]);
+      const { base: gateBase } = await startDashboard({ threadsById });
+      const cookie = await signIn("Ada", gateBase);
+      const headers = { Cookie: cookie, "Content-Type": "application/json", [RUN_THREAD_FACTORY_HEADER]: "f" };
+
+      const historyRes = await fetch(`${gateBase}/api/dashboard/chat/history/thread-gate`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ message: { id: "u1", role: "user", content: [] }, parentId: null }),
+      });
+      expect(historyRes.status).toBe(423);
+
+      const agentRes = await fetch(`${gateBase}/api/dashboard/chat/agent/factory/run`, {
+        method: "POST",
+        headers: { ...headers, Accept: "text/event-stream" },
+        body: JSON.stringify({
+          threadId: "thread-gate",
+          runId: "ag-1",
+          messages: [{ id: "u1", role: "user", content: "hello" }],
+          tools: [],
+          context: [],
+          state: {},
+          forwardedProps: {},
+        }),
+      });
+      expect(agentRes.status).toBe(423);
+      expect(EchoAgent.runs).toEqual([]);
+    },
+  );
 });

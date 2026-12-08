@@ -1,13 +1,27 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { resolve, sep } from "node:path";
 
-import type { DefinitionFile, DefinitionFileContent, DefinitionKind, DefinitionList, FactorySettings } from "@factory/api";
+import type {
+  DefinitionFile,
+  DefinitionFileContent,
+  DefinitionKind,
+  DefinitionList,
+  FactorySettings,
+} from "@factory/api";
 
 import type { Config, GitHubFolder } from "./config.js";
 
 export const DEFINITION_FILE_LIMIT_BYTES = 1024 * 1024;
 
-const KINDS: ReadonlyArray<DefinitionKind> = ["workers", "stages", "automations", "runners", "skills", "policies", "stakes"];
+const KINDS: ReadonlyArray<DefinitionKind> = [
+  "workers",
+  "stages",
+  "automations",
+  "runners",
+  "skills",
+  "policies",
+  "stakes",
+];
 
 export type DefinitionSource = Pick<Config, "files" | "definitionDir" | "version" | "githubFolder">;
 
@@ -41,14 +55,19 @@ export type DefinitionSnapshot = ReadonlyMap<string, FileResult>;
  * the version hashes, not what is on disk later. A file whose real path (symlinks resolved) leaves
  * the definition directory, or that is over the limit, is kept as a refusal instead of content.
  */
-export function snapshotDefinition(definition: Pick<Config, "files" | "definitionDir">, redact: (text: string) => string, limit = DEFINITION_FILE_LIMIT_BYTES): DefinitionSnapshot {
+export function snapshotDefinition(
+  definition: Pick<Config, "files" | "definitionDir">,
+  redact: (text: string) => string,
+  limit = DEFINITION_FILE_LIMIT_BYTES,
+): DefinitionSnapshot {
   const root = realpathSync(definition.definitionDir);
   const snapshot = new Map<string, FileResult>();
   for (const path of definition.files) {
     const real = realpathSync(resolve(definition.definitionDir, path));
     const { size } = statSync(real);
     if (!real.startsWith(root + sep)) snapshot.set(path, { status: 404, error: "no such file" });
-    else if (size > limit) snapshot.set(path, { status: 413, error: `${path} is ${(size / 1024).toFixed(0)} KB, too large to show here.` });
+    else if (size > limit)
+      snapshot.set(path, { status: 413, error: `${path} is ${(size / 1024).toFixed(0)} KB, too large to show here.` });
     else snapshot.set(path, { file: { path, content: redact(readFileSync(real, "utf8")) } });
   }
   return snapshot;
@@ -59,14 +78,32 @@ export function definitionFile(snapshot: DefinitionSnapshot, path: string): File
 }
 
 export interface SettingsSources {
-  definition: Pick<Config, "targetRepo" | "baseBranch" | "limit" | "pollIntervalS" | "timeoutsMinutes" | "gateTimeoutsMinutes" | "planApprovalRisks" | "waitForChecks" | "protectedPaths" | "testCommand" | "gitAuthor" | "notifyAdapter" | "notifyEvents">;
+  definition: Pick<
+    Config,
+    | "targetRepo"
+    | "baseBranch"
+    | "limit"
+    | "pollIntervalS"
+    | "timeoutsMinutes"
+    | "gateTimeoutsMinutes"
+    | "planApprovalRisks"
+    | "waitForChecks"
+    | "protectedPaths"
+    | "testCommand"
+    | "gitAuthor"
+    | "notifyAdapter"
+    | "notifyEvents"
+  >;
   githubAppId: string | null;
   notifierConfigured: boolean;
   allowedLogin: string;
   githubWebUrl: string;
 }
 
-export function factorySettings({ definition: d, githubAppId, notifierConfigured, allowedLogin, githubWebUrl }: SettingsSources, redact: (text: string) => string): FactorySettings {
+export function factorySettings(
+  { definition: d, githubAppId, notifierConfigured, allowedLogin, githubWebUrl }: SettingsSources,
+  redact: (text: string) => string,
+): FactorySettings {
   const author = d.gitAuthor;
   return {
     targetRepository: redact(d.targetRepo),
@@ -82,7 +119,11 @@ export function factorySettings({ definition: d, githubAppId, notifierConfigured
     protectedPaths: d.protectedPaths.map(redact),
     testCommand: d.testCommand === null ? null : redact(d.testCommand),
     gitAuthor: { name: redact(author.name), email: redact(author.email) },
-    notifications: { adapter: redact(d.notifyAdapter), events: d.notifyEvents.map(redact), configured: notifierConfigured },
+    notifications: {
+      adapter: redact(d.notifyAdapter),
+      events: d.notifyEvents.map(redact),
+      configured: notifierConfigured,
+    },
     githubAppId,
     githubAppsUrl: `${githubWebUrl}/settings/apps`,
     allowedLogin,

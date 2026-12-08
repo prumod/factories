@@ -11,7 +11,9 @@ const WEB = "https://github.com";
 
 describe("the definition's link to its GitHub folder", () => {
   test("a definition fetched from a repo's folder links to that folder at the commit the factory runs", () => {
-    const [cfg] = loadFolders([{ dir: ENGINE_DEF, githubFolder: { repo: "prumod/cairn", path: ".prumod-factory", sha: SHA } }]);
+    const [cfg] = loadFolders([
+      { dir: ENGINE_DEF, githubFolder: { repo: "prumod/cairn", path: ".prumod-factory", sha: SHA } },
+    ]);
     expect(definitionList(cfg!, WEB).folderUrl).toBe(`${WEB}/prumod/cairn/tree/${SHA}/.prumod-factory`);
   });
 
@@ -31,11 +33,15 @@ describe("the definition's link to its GitHub folder", () => {
   });
 
   test("a folder at the repo root links to the commit's root", () => {
-    expect(folderPageUrl({ repo: "acme/definitions", path: "", sha: SHA }, WEB)).toBe(`${WEB}/acme/definitions/tree/${SHA}`);
+    expect(folderPageUrl({ repo: "acme/definitions", path: "", sha: SHA }, WEB)).toBe(
+      `${WEB}/acme/definitions/tree/${SHA}`,
+    );
   });
 
   test("each segment of the folder path is encoded", () => {
-    expect(folderPageUrl({ repo: "acme/definitions", path: "my factories/acme", sha: SHA }, WEB)).toBe(`${WEB}/acme/definitions/tree/${SHA}/my%20factories/acme`);
+    expect(folderPageUrl({ repo: "acme/definitions", path: "my factories/acme", sha: SHA }, WEB)).toBe(
+      `${WEB}/acme/definitions/tree/${SHA}/my%20factories/acme`,
+    );
   });
 
   test("a definition loaded from the image has no folder link", () => {
