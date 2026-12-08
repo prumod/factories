@@ -4,7 +4,7 @@
  * callback that writes the result file), and a git remote on disk.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -33,12 +33,15 @@ export function sh(cwd: string, cmd: string, env: NodeJS.ProcessEnv = {}): strin
 
 export const AUTHOR = { GIT_AUTHOR_NAME: "seed", GIT_AUTHOR_EMAIL: "seed@example.test", GIT_COMMITTER_NAME: "seed", GIT_COMMITTER_EMAIL: "seed@example.test" };
 
-/** A bare git remote with a main branch: a tiny Node project, a test, a CI workflow and a test script. */
-export function makeRemote(): { remote: string; seed: string; base: string } {
-  const root = tmp("factory-remote-");
+/** The remote and seed makeRemote copies: built once per module instance (one per test file; the E2E server loads it once). */
+let remoteTemplate: { root: string; base: string } | undefined;
+
+function buildRemoteTemplate(): { root: string; base: string } {
+  const root = tmp("factory-remote-template-");
   const remote = join(root, "remote.git");
   const seed = join(root, "seed");
-  sh(root, `git init --quiet --bare -b main ${remote} && git init --quiet -b main ${seed}`);
+  // An empty template: no sample hooks to write for each repository.
+  sh(root, `git init --quiet --template= --bare -b main ${remote} && git init --quiet --template= -b main ${seed}`);
   const files: Record<string, string> = {
     "package.json": '{"name":"demo","scripts":{"test":"sh run-tests.sh"}}\n',
     "src/index.js": "module.exports = (a, b) => a + b;\n",
@@ -51,7 +54,25 @@ export function makeRemote(): { remote: string; seed: string; base: string } {
     writeFileSync(join(seed, p), text);
   }
   sh(seed, `git add -A && git commit --quiet -m seed && git remote add origin ${remote} && git push --quiet origin main`, AUTHOR);
-  return { remote, seed, base: sh(seed, "git rev-parse HEAD") };
+  return { root, base: sh(seed, "git rev-parse HEAD") };
+}
+
+/**
+ * A bare git remote with a main branch: a tiny Node project, a test, a CI workflow and a test script. Each call
+ * gets its own copy of one prebuilt remote and seed (no git process), with the seed's `origin` pointing at the
+ * copy. Every call returns the same `base` sha.
+ */
+export function makeRemote(): { remote: string; seed: string; base: string } {
+  remoteTemplate ??= buildRemoteTemplate();
+  const root = tmp("factory-remote-");
+  cpSync(remoteTemplate.root, root, { recursive: true, preserveTimestamps: true });
+  const remote = join(root, "remote.git");
+  const seed = join(root, "seed");
+  const config = join(seed, ".git", "config");
+  writeFileSync(config, readFileSync(config, "utf8").replaceAll(join(remoteTemplate.root, "remote.git"), remote));
+  // The tests drop hooks (pre-receive) into the remote; an empty template leaves no hooks directory.
+  mkdirSync(join(remote, "hooks"));
+  return { remote, seed, base: remoteTemplate.base };
 }
 
 export function remoteSha(remote: string, ref: string): string | null {
