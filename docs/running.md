@@ -274,6 +274,18 @@ A new factory is refused, and its repository shows "invalid configuration" namin
 
 Registering needs a Code host connection: connect one from the dialog ("Connecting a GitHub account" above) or import the `installation-id` file ("The `installation-id` file and Code host connections"). Validating a folder compiles its templates inside the factory process, so register only repositories you trust. Another login cannot sign in, so every registry route answers 401 without the owner's session. A registered repository's templates run with the factory's secrets once its factory starts. Nothing removes a registration yet: delete its row from the `registrations` table by hand.
 
+**Registering without the browser.** `register-repo` makes the same registration from the factory container: the same
+checks as the dashboard's route, and the same row. It runs only where the container's `FACTORY_ENVIRONMENT` is `staging`: `deploy/staging.env` sets that, and production leaves it unset. On the staging stack, from the repo root:
+
+```
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env --env-file deploy/staging.env exec factory bun dist/src/cli.js register-repo --repo prumod/factory-test
+```
+
+Expected: `registered prumod/factory-test` on stdout and exit code 0. The exit codes are: 4 when the registry refuses (the
+message says whether no connection can see the repository, it is already registered, or a registration is still
+pending an id), 1 when GitHub cannot list the repositories, and 2 when `FACTORY_ENVIRONMENT` is not `staging` or the arguments are wrong. The
+command writes no file to the repository. The poller starts the factory at its next poll (`FACTORY_DEFINITIONS_POLL_SECONDS`).
+
 The `init` service generates the session cookie's signing secret (`dashboard-session-secret` in the secrets
 volume). Sessions last 7 days or until sign-out. To end every session at once, delete that file from the
 secrets volume and restart: `init` makes a new one.

@@ -4,11 +4,14 @@
  *   bun dist/src/cli.js serve
  *   bun dist/src/cli.js run-record --issue OWNER/REPO#N
  *   bun dist/src/cli.js sandbox-exec [--factory NAME] -- CMD...
+ *   bun dist/src/cli.js register-repo --repo OWNER/REPO
  *
  * `serve` loads every definition in FACTORY_DEFINITIONS_DIR and runs one engine per factory.
+ * `register-repo` does what the dashboard's registration does, without a browser; it runs only where FACTORY_ENVIRONMENT is staging.
  *
- * Exit codes: 0 ok; 2 bad arguments or a refused start; 3 no run for the issue (run-record);
- * for sandbox-exec, the exit code of CMD.
+ * Exit codes: 0 ok; 1 GitHub could not list the repositories (register-repo); 2 bad arguments, a refused start, or
+ * register-repo while it is off; 3 no run for the issue (run-record); 4 register-repo refused by the registry; for
+ * sandbox-exec, the exit code of CMD.
  */
 import { readFileSync, realpathSync } from "node:fs";
 import type { Server } from "node:http";
@@ -47,7 +50,8 @@ import { createPushBroker, idleTogether } from "./push-broker.js";
 import type { PushBroker } from "./push-broker.js";
 import { Redactor } from "./redact.js";
 import * as records from "./records.js";
-import { createRegistry } from "./registry.js";
+import { createRegistry, ListingError } from "./registry.js";
+import type { RegisterOutcome } from "./registry.js";
 import { createRegistryPoller } from "./registry-poller.js";
 import type { RegistryPoller, StartingFactory } from "./registry-poller.js";
 import { execute } from "./steps.js";
@@ -55,17 +59,38 @@ import { execute } from "./steps.js";
 export const USAGE = `usage: factory <command>
   serve
   run-record --issue OWNER/REPO#N
-  sandbox-exec [--factory NAME] -- CMD...`;
+  sandbox-exec [--factory NAME] -- CMD...
+  register-repo --repo OWNER/REPO`;
 
 export type Command =
   | { cmd: "serve" }
   | { cmd: "run-record"; issue: string }
-  | { cmd: "sandbox-exec"; factory: string | null; command: Array<string> };
+  | { cmd: "sandbox-exec"; factory: string | null; command: Array<string> }
+  | { cmd: "register-repo"; repo: string };
 
 /** A bad command line: the message goes to stderr with the usage, exit code 2 (argparse's). */
 export class UsageError extends Error {}
 
-/** argparse's grammar for the three verbs. */
+/** The same owner/name shape the dashboard's registration route accepts. */
+const REPO_NAME = /^[\w.-]+\/[\w.-]+$/;
+
+/** The value of `name VALUE` or `name=VALUE` in `rest`, and the arguments that are not that option. */
+function option(rest: ReadonlyArray<string>, name: string): { value: string | undefined; extra: Array<string> } {
+  let value: string | undefined;
+  const extra: Array<string> = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]!;
+    if (a === name) {
+      const v = rest[++i];
+      if (v === undefined) throw new UsageError(`argument ${name}: expected one argument`);
+      value = v;
+    } else if (a.startsWith(`${name}=`)) value = a.slice(name.length + 1);
+    else extra.push(a);
+  }
+  return { value, extra };
+}
+
+/** argparse's grammar for the verbs. */
 export function parseArgs(argv: ReadonlyArray<string>): Command {
   const [cmd, ...rest] = argv;
   if (cmd === undefined) throw new UsageError("a command is required");
@@ -74,20 +99,17 @@ export function parseArgs(argv: ReadonlyArray<string>): Command {
       if (rest.length > 0) throw new UsageError(`unrecognized arguments: ${rest.join(" ")}`);
       return { cmd };
     case "run-record": {
-      let issue: string | undefined;
-      const extra: Array<string> = [];
-      for (let i = 0; i < rest.length; i++) {
-        const a = rest[i]!;
-        if (a === "--issue") {
-          const v = rest[++i];
-          if (v === undefined) throw new UsageError("argument --issue: expected one argument");
-          issue = v;
-        } else if (a.startsWith("--issue=")) issue = a.slice("--issue=".length);
-        else extra.push(a);
-      }
+      const { value: issue, extra } = option(rest, "--issue");
       if (extra.length > 0) throw new UsageError(`unrecognized arguments: ${extra.join(" ")}`);
       if (!issue) throw new UsageError("the following arguments are required: --issue");
       return { cmd, issue };
+    }
+    case "register-repo": {
+      const { value: repo, extra } = option(rest, "--repo");
+      if (extra.length > 0) throw new UsageError(`unrecognized arguments: ${extra.join(" ")}`);
+      if (!repo) throw new UsageError("the following arguments are required: --repo");
+      if (!REPO_NAME.test(repo)) throw new UsageError(`--repo must be OWNER/NAME, not ${repo}`);
+      return { cmd, repo };
     }
     case "sandbox-exec": {
       let args = [...rest];
@@ -105,7 +127,7 @@ export function parseArgs(argv: ReadonlyArray<string>): Command {
       return { cmd, factory, command };
     }
     default:
-      throw new UsageError(`invalid choice: '${cmd}' (choose from serve, run-record, sandbox-exec)`);
+      throw new UsageError(`invalid choice: '${cmd}' (choose from serve, run-record, sandbox-exec, register-repo)`);
   }
 }
 
@@ -580,6 +602,57 @@ export async function cmdRunRecord(svc: Services, issue: string, io: Io = proces
   }
 }
 
+/** Why the registry refused `repo`, in the words the dashboard's registration route uses. */
+function refusal(repo: string, kind: Exclude<RegisterOutcome["kind"], "registered">): string {
+  switch (kind) {
+    case "not_visible":
+      return `no connected GitHub account lets the factory see ${repo}`;
+    case "already_registered":
+      return `${repo} is already registered`;
+    case "ids_pending":
+      return "the factory is still reading its registered repositories; try again in a minute";
+  }
+}
+
+/**
+ * Register `repo` with the registry the dashboard's registration route calls, so the same checks apply. The registration is
+ * a database row: the factory starts it at its next poll (FACTORY_DEFINITIONS_POLL_SECONDS). The command runs only where the
+ * container's FACTORY_ENVIRONMENT is staging; production leaves that unset, so the command is off there.
+ */
+export async function cmdRegisterRepo(
+  svc: Services,
+  repo: string,
+  io: Io = processIo,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<number> {
+  if (env.FACTORY_ENVIRONMENT?.trim() !== "staging") {
+    io.err("register-repo is off: it runs only where FACTORY_ENVIRONMENT=staging\n");
+    return 2;
+  }
+  const db = svc.db();
+  try {
+    const registry = createRegistry({
+      db,
+      app: svc.githubApp(),
+      states: () => new Map(),
+      afterRegister: async () => {},
+    });
+    const outcome = await registry.register(repo);
+    if (outcome.kind !== "registered") {
+      io.err(`${refusal(repo, outcome.kind)}\n`);
+      return 4;
+    }
+    io.out(`registered ${outcome.repo}\n`);
+    return 0;
+  } catch (error) {
+    if (!(error instanceof ListingError)) throw error;
+    io.err(`${error.message}\n`);
+    return 1;
+  } finally {
+    await db.close();
+  }
+}
+
 /** Run CMD in a fresh sandbox with the factory's agent image, user and egress policy (default: the first factory). */
 export async function cmdSandboxExec(
   svc: Services,
@@ -637,6 +710,8 @@ export async function main(
       return cmdServe(svc, signal);
     case "run-record":
       return cmdRunRecord(svc, parsed.issue, io);
+    case "register-repo":
+      return cmdRegisterRepo(svc, parsed.repo, io);
     case "sandbox-exec":
       try {
         return await cmdSandboxExec(svc, parsed.factory, parsed.command, io);
