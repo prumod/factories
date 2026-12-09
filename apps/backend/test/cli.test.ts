@@ -13,6 +13,7 @@ import { chatServices, FactoryChatAgent } from "../src/chat.js";
 import type { ChatServices } from "../src/chat-routes.js";
 import type { DashboardServices, DashboardSettings } from "../src/dashboard.js";
 import {
+  cmdRegisterRepo,
   cmdRunRecord,
   cmdSandboxExec,
   cmdServe,
@@ -23,6 +24,7 @@ import {
   UsageError,
 } from "../src/cli.js";
 import type { Io, Services } from "../src/cli.js";
+import type { GitHubApp } from "../src/github-app.js";
 import { FakeGitHub, MemDb, tmp } from "./fakes.js";
 import { LocalSandboxes } from "./fakes/local-sandboxes.js";
 import { ROOT } from "./helpers.js";
@@ -546,6 +548,87 @@ describe("run-record", () => {
     ).toBe(3);
     expect(io.err_.join("")).toBe("no run for o/r#1\n");
     expect(io.out_).toEqual([]);
+    expect(db.events).toEqual(["close"]);
+  });
+});
+
+describe("register-repo", () => {
+  const on = { FACTORY_ENVIRONMENT: "staging" };
+
+  /** A store with one GitHub connection, and a GitHub App whose installation lists what `list` returns. */
+  async function store(list: () => Promise<Array<{ id: number; name: string }>>) {
+    const db = new CliDb();
+    await db.addCodeHostConnection({ kind: "github", installation_id: 1, account_name: "prumod" });
+    const unused = async (): Promise<never> => {
+      throw new Error("register-repo does not call this");
+    };
+    const app: GitHubApp = {
+      fileInstallation: () => null,
+      tokens: () => unused,
+      accountName: unused,
+      slug: unused,
+      installationRepositories: list,
+    };
+    const svc = { db: () => db, githubApp: () => app } as unknown as Services;
+    return { db, svc };
+  }
+
+  test("parses --repo as OWNER/NAME, in either spelling", () => {
+    expect(parseArgs(["register-repo", "--repo", "prumod/factory-test"])).toEqual({
+      cmd: "register-repo",
+      repo: "prumod/factory-test",
+    });
+    expect(parseArgs(["register-repo", "--repo=prumod/factory-test"])).toEqual({
+      cmd: "register-repo",
+      repo: "prumod/factory-test",
+    });
+    expect(() => parseArgs(["register-repo"])).toThrow(/--repo/);
+    expect(() => parseArgs(["register-repo", "--repo", "factory-test"])).toThrow(/OWNER\/NAME/);
+    expect(() => parseArgs(["register-repo", "--repo", "prumod/factory-test", "extra"])).toThrow(/unrecognized/);
+  });
+
+  test("is off unless the container's FACTORY_ENVIRONMENT is staging, and opens no database", async () => {
+    const { db, svc } = await store(async () => [{ id: 7, name: "prumod/factory-test" }]);
+    for (const env of [{}, { FACTORY_ENVIRONMENT: "" }, { FACTORY_ENVIRONMENT: "production" }]) {
+      const io = captureIo();
+      expect(await cmdRegisterRepo(svc, "prumod/factory-test", io, env)).toBe(2);
+      expect(io.err_.join("")).toContain("FACTORY_ENVIRONMENT=staging");
+    }
+    expect(db.events).toEqual([]);
+    expect(await db.registrations()).toEqual([]);
+  });
+
+  test("registers a visible repository with the connection that holds it, as the dashboard does", async () => {
+    const { db, svc } = await store(async () => [{ id: 7, name: "prumod/factory-test" }]);
+    const io = captureIo();
+    expect(await cmdRegisterRepo(svc, "Prumod/Factory-Test", io, on)).toBe(0);
+    expect(io.out_.join("")).toBe("registered prumod/factory-test\n");
+    expect(io.err_).toEqual([]);
+    expect(await db.registrations()).toEqual([
+      expect.objectContaining({ repo: "prumod/factory-test", repo_id: 7, connection_id: 1 }),
+    ]);
+    expect(db.events).toEqual(["close"]);
+  });
+
+  test("refuses a repository no connection can see, and a second registration, without writing", async () => {
+    const { db, svc } = await store(async () => [{ id: 7, name: "prumod/factory-test" }]);
+    const io = captureIo();
+    expect(await cmdRegisterRepo(svc, "prumod/other", io, on)).toBe(4);
+    expect(io.err_.join("")).toBe("no connected GitHub account lets the factory see prumod/other\n");
+    expect(await cmdRegisterRepo(svc, "prumod/factory-test", io, on)).toBe(0);
+    expect(await cmdRegisterRepo(svc, "prumod/factory-test", io, on)).toBe(4);
+    expect(io.err_.join("")).toContain("prumod/factory-test is already registered\n");
+    expect(await db.registrations()).toHaveLength(1);
+  });
+
+  test("reports a GitHub listing failure on stderr and exits 1, with nothing written", async () => {
+    const { db, svc } = await store(async () => {
+      throw new Error("rate limited");
+    });
+    const io = captureIo();
+    expect(await cmdRegisterRepo(svc, "prumod/factory-test", io, on)).toBe(1);
+    expect(io.err_.join("")).toMatch(/could not list the repositories .*rate limited/);
+    expect(await db.registrations()).toEqual([]);
     expect(db.events).toEqual(["close"]);
   });
 });
