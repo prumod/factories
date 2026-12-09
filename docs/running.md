@@ -171,7 +171,7 @@ The factory takes its GitHub token from a stored Code host connection ([ADR 0001
    the `factory-agent-tools` volume, and every sandbox mounts it read-only at `/opt/factory-tools` and
    has `/opt/factory-tools/bin` on its `PATH`. So the runner image only needs the target repo's
    toolchain and glibc; the factory adds its tools to any such image.
-   Pull the runner images once beforehand: `docker pull node:22-bookworm-slim && docker pull oven/bun:1.3.14-debian`.
+   Pull the runner images once beforehand: `docker pull oven/bun:1.4.4-debian`.
    OpenSandbox pulls its `execd` and `egress` images on the first sandbox; pull them once beforehand so the first step does not time out:
    `docker pull opensandbox/execd:release-1.2.0 && docker pull opensandbox/egress:release-1.2.0`.
 
