@@ -162,7 +162,8 @@ describe("lifecycle", () => {
     fake.on("GET", /^\/v1\/sandboxes$/, async (_r, res) => (await slow(300), json(res, 200, { items: [] })));
     const short = new OpenSandbox(fake.url, KEY, { sleep: async () => {}, readyTimeoutS: 5, requestTimeoutS: 0.1 });
     expect(await short.create(opts())).toBe("sb-1");
-    await expect(short.list()).rejects.toThrow(/timeout|abort/i);
+    // Bun's AbortSignal.timeout says "The operation timed out."; Node's says "The operation was aborted due to timeout".
+    await expect(short.list()).rejects.toThrow(/timed? ?out|timeout|abort/i);
   });
 
   test("a sandbox that never runs times out", async () => {
@@ -521,15 +522,23 @@ describe("execd", () => {
 
   test("upload sends metadata and file as multipart; download returns bytes or null", async () => {
     let form: FormData | null = null;
+    // The metadata part's media type as it goes on the wire. Bun appends ";charset=utf-8" (Node does not), and Bun's
+    // formData() drops the type, so the check reads the raw part header.
+    let metaType: string | null = null;
     fake.on("POST", new RegExp(`^${PROXY}/files/upload$`), async (r, res) => {
-      form = await new Response(r.body, { headers: { "content-type": String(r.headers["content-type"]) } }).formData();
+      const headers = { "content-type": String(r.headers["content-type"]) };
+      const bytes = Buffer.from(await new Response(r.body, { headers }).arrayBuffer());
+      metaType =
+        /name="metadata"[\s\S]*?Content-Type: ([^\r\n]+)/.exec(bytes.toString("latin1"))?.[1]?.split(";")[0]?.trim() ??
+        null;
+      form = await new Response(bytes, { headers }).formData();
       res.writeHead(200).end();
     });
     const data = Buffer.from([0, 1, 2, 255]);
     await client.upload("sb-1", "/workspace/in.tgz", data);
     const meta = form!.get("metadata") as File;
     expect(meta.name).toBe("metadata");
-    expect(meta.type).toBe("application/json");
+    expect(metaType).toBe("application/json");
     expect(JSON.parse(await meta.text())).toEqual({ path: "/workspace/in.tgz", mode: 644 });
     const file = form!.get("file") as File;
     expect(Buffer.from(await file.arrayBuffer())).toEqual(data);

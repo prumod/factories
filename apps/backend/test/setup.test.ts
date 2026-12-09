@@ -483,7 +483,15 @@ describe("github-app create", () => {
     // Linux routes all of 127.0.0.0/8 to the loopback device: a server bound to every address answers on
     // 127.0.0.2 too, one bound to 127.0.0.1 does not.
     const elsewhere = page.replace("127.0.0.1", "127.0.0.2");
-    await expect(fetch(elsewhere)).rejects.toMatchObject({ cause: { code: "ECONNREFUSED" } });
+    // Node puts the code on the error's cause; Bun puts it on the error itself.
+    const refused = await fetch(elsewhere).then(
+      () => null,
+      (error: unknown) => {
+        const { cause, code } = error as { cause?: { code?: string }; code?: string };
+        return cause?.code ?? code;
+      },
+    );
+    expect(refused).toBe("ECONNREFUSED");
     await clickCreate(page);
     expect(await exit).toBe(0);
   });

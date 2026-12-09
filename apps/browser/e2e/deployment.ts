@@ -109,7 +109,7 @@ export class Deployment {
     this.url = `http://127.0.0.1:${port}`;
     const { E2E_INSTALLATION_ID: _file, ...env } = SERVER_ENV;
     let output = "";
-    const server = spawn("node", ["dist/test/e2e/server.js"], {
+    const server = spawn("bun", ["dist/test/e2e/server.js"], {
       cwd: BACKEND,
       stdio: ["ignore", "pipe", "pipe"],
       env: {

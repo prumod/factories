@@ -10,7 +10,7 @@
  * apps/browser/playwright.config.ts starts it and sets the E2E_* variables (apps/browser/e2e/world.ts).
  *
  *   E2E_PORT=4173 E2E_FACTORY_NAME=... E2E_ALLOWED=login:Name E2E_OTHER=login:Name \
- *     FACTORY_TEST_DATABASE_URL=postgres://... node dist/test/e2e/server.js
+ *     FACTORY_TEST_DATABASE_URL=postgres://... bun dist/test/e2e/server.js
  */
 import { generateKeyPairSync } from "node:crypto";
 import {

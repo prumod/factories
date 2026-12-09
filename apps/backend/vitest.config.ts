@@ -29,6 +29,7 @@ export default defineConfig({
     ...(process.env.CI && { testTimeout: 30_000 }),
     globalSetup: ["test/require-db-in-ci.ts"],
     setupFiles: ["test/clear-git-env.ts", "test/remove-tmp-dirs.ts"],
-    server: { deps: { inline: [/@ag-ui\/claude-agent-sdk/] } },
+    // Under Bun, vitest loses zod's `z` binding when it externalizes zod (vitest 4.1.11, Bun 1.4.5): inline it.
+    server: { deps: { inline: [/@ag-ui\/claude-agent-sdk/, /zod/] } },
   },
 });

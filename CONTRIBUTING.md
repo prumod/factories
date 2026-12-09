@@ -9,7 +9,7 @@
 
 ## Set up and check
 
-You need Node 22 or later and Bun. The database tests need Docker.
+You need Bun. The database tests need Docker.
 
 ```sh
 bun install    # Install dependencies and the git hooks

@@ -68,7 +68,7 @@ RECEIVED → triage → plan → [AWAIT_PLAN_APPROVAL] → implement → verify 
 
 ## Set up
 
-Prerequisites: Docker Engine with Compose 2.17 or later, `gh`, `jq`, Node 22 or later, Bun (`bun install` once).
+Prerequisites: Docker Engine with Compose 2.17 or later, `gh`, `jq`, Bun (`bun install` once).
 
 ### Quick path
 
