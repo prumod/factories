@@ -1,0 +1,65 @@
+name: repro-gha-cache-upload
+
+# Throwaway reproduction of the staging build's cache export (type=gha, mode=max) on the factory-deploy runner.
+# Pushes no image and deploys nothing. Delete this file and its branch when the investigation ends.
+on:
+  push:
+    branches: [repro/gha-cache-upload]
+  workflow_dispatch:
+    inputs:
+      layer_mb:
+        description: "Size of each of the six test layers, in megabytes"
+        required: false
+        default: "250"
+
+concurrency:
+  group: repro-gha-cache-upload
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: [self-hosted, Linux, X64, factory-deploy]
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: Start uplink and NVMe sampler
+        run: |
+          iface=$(ip route get 1.1.1.1 | awk '{for (i = 1; i <= NF; i++) if ($i == "dev") print $(i + 1)}')
+          echo "uplink interface: ${iface}"
+          setsid nohup repro/sample.sh "${iface}" "${RUNNER_TEMP}/sample.tsv" >/dev/null 2>&1 &
+          echo $! > "${RUNNER_TEMP}/sampler.pid"
+      - name: Build six test layers and export cache to GitHub Actions
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: repro
+          file: repro/Dockerfile
+          build-args: LAYER_MB=${{ inputs.layer_mb || '250' }}
+          push: false
+          outputs: type=cacheonly
+          no-cache: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Stop sampler and summarize uplink and NVMe use
+        if: always()
+        run: |
+          kill "$(cat "${RUNNER_TEMP}/sampler.pid")" 2>/dev/null || true
+          awk -F'\t' '
+            NR == 1 { next }
+            NR == 2 { t0 = $1; pt = $1; ptx = $2; pw = $3; pio = $5; next }
+            {
+              b = int(($1 - t0) / 600)
+              span[b] += $1 - pt; tx[b] += $2 - ptx; w[b] += ($3 - pw) * 512; io[b] += $5 - pio
+              pt = $1; ptx = $2; pw = $3; pio = $5; last = b
+            }
+            END {
+              print "| minutes since sampler start | uplink MB/s | NVMe write MB/s | NVMe busy % |"
+              print "|---|---|---|---|"
+              for (b = 0; b <= last; b++)
+                printf "| %d-%d | %.3f | %.2f | %.1f |\n", b * 10, b * 10 + 10, tx[b] / span[b] / 1e6, w[b] / span[b] / 1e6, io[b] / (span[b] * 1000) * 100
+            }' "${RUNNER_TEMP}/sample.tsv" | tee -a "${GITHUB_STEP_SUMMARY}"
