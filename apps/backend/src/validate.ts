@@ -17,6 +17,7 @@ import { YAMLParseError } from "yaml";
 import { approvalRouteProblems, isTerminalOutcome, reworkLimitProblem, stageNodes } from "./blueprint.js";
 import { FRONT_MATTER, loadYaml } from "./config.js";
 import type { Dict } from "./config.js";
+import { readOfsDefinition } from "./ofs-definition.js";
 import { cronProblems, timezoneProblem } from "./cron.js";
 import { codepointCompare, findCoreDir, globStar, isDir, isFile } from "./paths.js";
 import { readStakes, STAKE_SCHEMA } from "./stakes.js";
@@ -565,12 +566,13 @@ export class Checker {
     return found;
   }
 
-  policies(): void {
+  policies(required = true): void {
     const dir = join(this.root, "policies");
     for (const path of globStar(dir, listDir(dir), (n) => /^.*\.y.*ml$/.test(n))) {
       const doc = this.loadYamlFile(path);
       if (doc !== null) this.check(path, doc, "policy.schema.json");
     }
+    if (!required) return;
     for (const [kind, rel] of [
       ["egress", "policies/egress.yaml"],
       ["redaction", "policies/redaction.yaml"],
@@ -591,8 +593,39 @@ export class Checker {
   factoryName: string | null = null;
   /** `chat` in factory.yaml, once run() has read it. */
   chat = false;
+  private isOfs = false;
+
+  get requiresChatDefinition(): boolean {
+    return !this.isOfs;
+  }
 
   run(): number {
+    const path = join(this.root, "factory.yaml");
+    if (isFile(path)) {
+      const text = readFileSync(path, "utf8");
+      let doc: Dict | null = null;
+      try {
+        doc = loadYaml(text) as Dict | null;
+      } catch (error) {
+        if (!(error instanceof YAMLParseError)) throw error;
+      }
+      if (doc?.schemaVersion === "0.1") {
+        this.isOfs = true;
+        try {
+          const definition = readOfsDefinition(this.root, CORE, text);
+          this.factoryName = definition.raw.name;
+          this.out("ok factory.yaml (Open Factory Spec 0.1)");
+          this.policies(false);
+          this.skills(join(this.root, "skills"));
+          this.stakes();
+          for (const error of this.errors) this.errOut(`INVALID ${error}`);
+          return this.errors.length > 0 ? 1 : 0;
+        } catch (error) {
+          this.errOut(`INVALID ${(error as Error).message}`);
+          return 1;
+        }
+      }
+    }
     this.schemas();
     this.checkLegacyDirs();
     const factory = this.factory();
@@ -635,12 +668,14 @@ export function main(
   let code = 0;
   const names = new Map<string, string>();
   const chatDefs: Array<string> = [];
+  let requiresChatDefinition = false;
   for (const def of defs) {
     const rel = relative(dir, def);
     io.out(`definition ${rel}`);
     const checker = new Checker(def, io.out, io.err);
     code = Math.max(code, checker.run());
     if (checker.chat) chatDefs.push(rel);
+    requiresChatDefinition ||= checker.requiresChatDefinition;
     const name = checker.factoryName;
     if (name === null) continue;
     const other = names.get(name);
@@ -651,7 +686,7 @@ export function main(
     names.set(name, def);
   }
   if (defs.length > 1) {
-    if (chatDefs.length === 0) {
+    if (requiresChatDefinition && chatDefs.length === 0) {
       io.err("INVALID no definition sets chat: true; set it in one factory.yaml");
       code = 1;
     } else if (chatDefs.length > 1) {

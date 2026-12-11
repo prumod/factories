@@ -1145,8 +1145,11 @@ export class Engine<C extends Ctx = Ctx> {
   /** The route the Worker chose when it is a declared escalated or rejected outcome of the stage, else null. Never escalates. */
   private async terminalPick(stage: FlatStage, chosen: unknown): Promise<Picked | null> {
     const route = chosenRoute(stage, chosen);
-    if (route === null || (route.to !== "escalated" && route.to !== "rejected")) return null;
-    return { route, next: nextOf(this.blueprint, route) };
+    if (route === null) return null;
+    const next = nextOf(this.blueprint, route);
+    return next.kind === "terminal" && (next.outcome === "escalated" || next.outcome === "rejected")
+      ? { route, next }
+      : null;
   }
 
   /**

@@ -63,7 +63,7 @@ import type { RunAction } from "@factory/api/chat";
 import { chatRoutes } from "./chat-routes.js";
 import type { ChatServices } from "./chat-routes.js";
 import { assignmentFor, GRADE_STATE, RECORD_ROLE } from "./blueprint.js";
-import { DATA_DIR, REDACTION_POLICY } from "./config.js";
+import { DATA_DIR } from "./config.js";
 import type { Config, Worker } from "./config.js";
 import type { AccessRequestRow, AccessStore, Db, StakeGradeEntry, StepOfRun } from "./db.js";
 import { RunActionError } from "./engine.js";
@@ -214,7 +214,7 @@ export function dashboardFromDeployment(
   // The dashboard's own secrets are redacted wherever the definition's text is shown, even though no policy lists them.
   const privateKey = readTrimmed(join(appDir, "private-key.pem"));
   const factories = cfgs.map((cfg): DashboardFactory => {
-    const redactor = new Redactor(cfg.definitionPath(REDACTION_POLICY), [
+    const redactor = new Redactor(cfg.redactionPolicyPath, [
       ...(privateKey ? [privateKey] : []),
       clientSecret!,
       sessionSecret!,

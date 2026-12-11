@@ -76,6 +76,17 @@ function replaceBytes(b: Buffer, from: Buffer, to: Buffer): Buffer {
   return Buffer.from(b.toString("latin1").replaceAll(from.toString("latin1"), to.toString("latin1")), "latin1");
 }
 
+const DEFAULT_REDACTION = {
+  env_values: ["CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_SLACK_WEBHOOK_URL"],
+  patterns: [
+    "sk-ant-[A-Za-z0-9_-]{10,}",
+    "gh[pousr]_[A-Za-z0-9]{20,}",
+    "github_pat_[A-Za-z0-9_]{20,}",
+    String.raw`https://hooks\.slack\.com/services/[A-Za-z0-9/]+`,
+    String.raw`(?i)authorization:\s*(bearer|token|basic)\s+[A-Za-z0-9._~+/=-]+`,
+  ],
+};
+
 export class Redactor {
   readonly envNames: Array<string>;
   readonly patterns: Array<RegExp>;
@@ -83,10 +94,13 @@ export class Redactor {
   /** `extra`: secret values that are not in the environment, like files the deployment mounts. */
   /** `policyPath`: the definition's policies/redaction.yaml. */
   constructor(
-    path: string,
+    path: string | null,
     private readonly extra: Array<string> = [],
   ) {
-    const policy = parseYaml(readFileSync(path, "utf8")) as { env_values?: Array<string>; patterns?: Array<string> };
+    const policy =
+      path === null
+        ? DEFAULT_REDACTION
+        : (parseYaml(readFileSync(path, "utf8")) as { env_values?: Array<string>; patterns?: Array<string> });
     if (!Array.isArray(policy?.env_values) || !Array.isArray(policy?.patterns)) {
       throw new Error(`${path}: redaction policy needs env_values and patterns`);
     }

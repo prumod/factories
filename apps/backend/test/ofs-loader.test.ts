@@ -1,0 +1,328 @@
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+
+import { assignmentFor } from "../src/blueprint.js";
+import { load } from "../src/config.js";
+import type { Dict } from "../src/config.js";
+import { read, validate } from "./helpers.js";
+import { flatOfs, writeOfsFile } from "./ofs-definition.js";
+
+test("loads a flat OFS definition and validates it through the CLI entry point", () => {
+  const root = flatOfs();
+  const checked = validate(root);
+  const factory = load(root);
+  expect(checked.stderr).toBe("");
+  expect(checked.returncode).toBe(0);
+  expect(factory.entryStage(null)).toBe("implement");
+  expect(factory.blueprint?.stages.get("verify")).toMatchObject({
+    label: "Verify the change",
+    prompt: "Run the checks and report a verdict.",
+    inputs: "The changed repository",
+    outputs: "A verdict",
+    routes: [{ to: "end" }],
+  });
+  expect(assignmentFor(factory, "verify")).toMatchObject({ worker: "checker", kind: "verify", model: "test-model" });
+  expect(factory.runner("linux").image).toBe("factory-test:1");
+});
+
+function rejects(root: string, reason: RegExp): void {
+  const checked = validate(root);
+  expect(() => load(root)).toThrow(reason);
+  expect(checked.returncode).toBe(1);
+  expect(checked.stderr).toMatch(reason);
+}
+
+test.each<[string, (factory: Dict) => void, RegExp]>([
+  [
+    "M4: defaults without a model or harness",
+    (definition) => delete definition.workerDefaults.model,
+    /workerDefaults.*model/,
+  ],
+  [
+    "M4: defaults with both model and harness",
+    (definition) => {
+      definition.workerDefaults.harness = { type: "claude-code", model: "test" };
+    },
+    /workerDefaults.*model or harness/,
+  ],
+  [
+    "M13: a missing default Runner",
+    (definition) => {
+      definition.workerDefaults.runner = "absent";
+    },
+    /runner 'absent'.*runners/,
+  ],
+  [
+    "M13: a missing scorer default Runner",
+    (definition) => {
+      definition.scorerDefaults = { runner: "absent" };
+    },
+    /scorerDefaults.runner.*absent/,
+  ],
+  [
+    "M14: a root worker other than the Foreman",
+    (definition) => {
+      definition.blueprint.worker = "builder";
+    },
+    /blueprint.worker.*Foreman/,
+  ],
+  [
+    "M17: start points to end",
+    (definition) => {
+      definition.blueprint.start.to = "end";
+    },
+    /start.to.*'end'.*sibling/,
+  ],
+  [
+    "M17: a conditional start points outside the scope",
+    (definition) => {
+      definition.blueprint.start.to = [
+        { stage: "implement", when: "always" },
+        { stage: "missing", when: "otherwise" },
+      ];
+    },
+    /start.to.*'missing'.*sibling/,
+  ],
+  [
+    "M18: a loop without an exit to end",
+    (definition) => {
+      definition.blueprint.stages.verify.to = "implement";
+    },
+    /end.*not reachable from start/,
+  ],
+  [
+    "unknown stage worker",
+    (definition) => {
+      definition.blueprint.stages.implement.worker = "missing";
+    },
+    /stage 'implement'.*unknown worker 'missing'/,
+  ],
+  [
+    "unknown stage target",
+    (definition) => {
+      definition.blueprint.stages.verify.to = "missing";
+    },
+    /stage 'verify'.*target 'missing'/,
+  ],
+  [
+    "legacy done target",
+    (definition) => {
+      definition.blueprint.stages.verify.to = "done";
+    },
+    /stage 'verify'.*target 'done'/,
+  ],
+  [
+    "missing prompt file",
+    (definition) => {
+      definition.blueprint.stages.verify.prompt.file = "missing.md";
+    },
+    /verify.*prompt.file.*missing.md/,
+  ],
+  [
+    "prompt path outside the root",
+    (definition) => {
+      definition.blueprint.stages.verify.prompt.file = "../other.md";
+    },
+    /verify.*prompt.file.*inside/,
+  ],
+  [
+    "nested Scope",
+    (definition) => {
+      definition.blueprint.stages.implement = {
+        worker: "builder",
+        to: "verify",
+        start: { to: "build" },
+        stages: { build: { worker: "builder", prompt: "Build.", to: "end" } },
+      };
+    },
+    /nested Scopes are not supported yet/,
+  ],
+  [
+    "Gate",
+    (definition) => {
+      definition.blueprint.stages.implement.gates = { approval: { prompt: "Approve?", outputs: "Yes." } };
+    },
+    /Gates are not supported yet/,
+  ],
+  ["missing Blueprint", (definition) => delete definition.blueprint, /without a blueprint are not supported yet/],
+  [
+    "misspelled root key",
+    (definition) => {
+      definition.protected_path = [];
+    },
+    /protected_path.*additional propert/,
+  ],
+  [
+    "misspelled Stage key",
+    (definition) => {
+      definition.blueprint.stages.verify.rework_limt = 1;
+    },
+    /verify.*rework_limt.*additional propert/,
+  ],
+  [
+    "misspelled prompt key",
+    (definition) => {
+      definition.blueprint.stages.verify.prompt.fiel = "stages/verify.md";
+    },
+    /verify\/prompt.*fiel.*additional propert/,
+  ],
+  [
+    "reserved Stage name",
+    (definition) => {
+      definition.blueprint.stages.end = definition.blueprint.stages.verify;
+    },
+    /blueprint\/stages.*end/,
+  ],
+])("rejects %s", (_name, edit, reason) => rejects(flatOfs(edit), reason));
+
+test("M2: rejects duplicate YAML Stage names", () => {
+  const root = flatOfs();
+  const file = "factory.yaml";
+  writeOfsFile(root, file, read(join(root, file)).replace("    verify:", "    verify: {}\n    verify:"));
+  rejects(root, /factory.yaml.*invalid YAML.*keys must be unique/);
+});
+
+test("M3: rejects a Worker without closing front matter", () => {
+  const root = flatOfs();
+  writeOfsFile(root, "workers/driver/worker.md", "---\nworkerRole: foreman\n");
+  rejects(root, /driver\/worker.md.*missing YAML front matter/);
+});
+
+test("M9: rejects a tree without Workers", () => {
+  const root = flatOfs();
+  rmSync(join(root, "workers"), { recursive: true });
+  rejects(root, /at least one worker/);
+});
+
+test.each(["zero", "two"])("M10: rejects %s Foremen", (count) => {
+  const root = flatOfs();
+  const name = count === "zero" ? "driver" : "builder";
+  const role = count === "zero" ? "custom" : "foreman";
+  writeOfsFile(root, `workers/${name}/worker.md`, `---\nworkerRole: ${role}\n---\nDo the work.\n`);
+  rejects(root, /exactly one.*foreman/);
+});
+
+test("M13: rejects a Worker's missing Runner", () => {
+  const root = flatOfs();
+  writeOfsFile(root, "workers/builder/worker.md", "---\nrunner: absent\n---\nBuild.\n");
+  rejects(root, /builder\/worker.md.*runner 'absent'/);
+});
+
+test.each([
+  ["M1: missing schemaVersion", ""],
+  ["M1: a numeric schemaVersion", "schemaVersion: 0.1\n"],
+])("%s", (_name, version) => {
+  const root = flatOfs();
+  const file = "factory.yaml";
+  writeOfsFile(root, file, read(join(root, file)).replace(/^schemaVersion:.*\n/m, version));
+  rejects(root, /schemaVersion/);
+});
+
+test.each([
+  ["M25: a missing Linux image", "platform: {linux: {}}", /platform\/linux.*dockerImage/],
+  ["M26: a Linux runner with macOS settings", "platform: {linux: {dockerImage: image}, mac: {}}", /Linux.*mac/],
+  ["M27: a macOS runner with Linux settings", "platform: {os: macos, linux: {dockerImage: image}}", /macOS.*linux/],
+  [
+    "M28: a Windows runner with Linux settings",
+    "platform: {os: windows, linux: {dockerImage: image}}",
+    /Windows.*linux/,
+  ],
+  ["M28: a Windows runner with macOS settings", "platform: {os: windows, mac: {}}", /Windows.*mac/],
+] as const)("%s", (_name, runner, reason) => {
+  const root = flatOfs();
+  writeOfsFile(root, "runners/linux.yaml", runner);
+  rejects(root, reason);
+});
+
+test("resolves sparse Harness settings, preserving empty model and cleared reasoning", () => {
+  const root = flatOfs((definition: Dict) => {
+    definition.workerDefaults = {
+      harness: { type: "agy", model: "default-model", reasoningLevel: "high", auth: { source: "environment" } },
+      runner: "linux",
+    };
+  });
+  writeOfsFile(
+    root,
+    "workers/builder/worker.md",
+    `---
+workerRole: implement
+runner: null
+harness:
+  type: null
+  model: ""
+  reasoningLevel: null
+  auth: null
+---
+Build.
+`,
+  );
+  writeOfsFile(root, "workers/checker/worker.md", "---\nworkerRole: verify\nmodel: shorthand\n---\nCheck.\n");
+  const factory = load(root);
+  expect(factory.workerDefaults).toMatchObject({ provider: "agy", model: "default-model", effort: "high" });
+  expect(assignmentFor(factory, "implement")).toMatchObject({ runner: "linux", provider: "agy", model: "" });
+  expect(assignmentFor(factory, "implement").effort).toBeUndefined();
+  expect(factory.workers.get("builder")?.auth).toBeNull();
+  expect(assignmentFor(factory, "verify")).toMatchObject({ provider: "claude", model: "shorthand" });
+});
+
+test("scorers inherit only from scorerDefaults and can override the model", () => {
+  const root = flatOfs((definition: Dict) => {
+    definition.scorerDefaults = { model: "judge", runner: "linux" };
+  });
+  const scorer = (name: string, extra: string) => `---
+name: ${name}
+scopeMode: task
+passingScore: 0.5
+labels: [{value: fail, score: 0}, {value: pass, score: 1}]
+${extra}---
+Check the result.
+`;
+  writeOfsFile(root, "scorers/first/scorer.md", scorer("First", "runner: null\n"));
+  writeOfsFile(root, "scorers/second/scorer.md", scorer("Second", "model: specialist\n"));
+  const factory = load(root);
+  expect(factory.scorers.get("first")?.front).toMatchObject({ model: "judge", runner: "linux" });
+  expect(factory.scorers.get("second")?.front).toMatchObject({ model: "specialist", runner: "linux" });
+});
+
+test("allows x- keys alongside validated plain extensions", () => {
+  const root = flatOfs((definition: Dict) => {
+    definition["x-integration"] = { external: true };
+    definition.protected_paths = ["src/private/**"];
+    definition.blueprint.stages.implement.rework_limit = 2;
+    definition.blueprint.stages.verify.prompt["x-editor"] = { language: "markdown" };
+  });
+  const checked = validate(root);
+  const factory = load(root);
+  expect(checked.stderr).toBe("");
+  expect(factory.protectedPaths).toEqual(["src/private/**"]);
+  expect(factory.blueprint?.stages.get("implement")?.reworkLimit).toBe(2);
+});
+
+test("accepts empty Worker front matter and assigns the custom role", () => {
+  const root = flatOfs();
+  writeOfsFile(root, "workers/custom/worker.md", "---\r\n---\r\nRead the result.\r\n");
+  const factory = load(root);
+  expect(factory.workers.get("custom")).toMatchObject({ workerRole: "custom", prompt: "Read the result." });
+});
+
+test.each(["provider: claude", "effort: high"])("rejects legacy 0.1 Worker setting %s", (option) => {
+  const root = flatOfs();
+  writeOfsFile(root, "workers/builder/worker.md", `---\nworkerRole: implement\n${option}\n---\nBuild.\n`);
+  rejects(root, /builder\/worker.md.*additional propert/);
+});
+
+test("uses a declared Runner when workerDefaults.runner is omitted", () => {
+  const root = flatOfs((definition: Dict) => {
+    delete definition.workerDefaults.runner;
+  });
+  const factory = load(root);
+  expect(factory.defaultRunner).toBe("linux");
+  expect(assignmentFor(factory, "implement").runner).toBe("linux");
+});
+
+test("M12: rejects spawnableBy when a Blueprint defines spawning", () => {
+  const root = flatOfs();
+  writeOfsFile(root, "workers/builder/worker.md", "---\nspawnableBy: []\n---\nBuild.\n");
+  rejects(root, /builder\/worker.md.*spawnableBy.*not supported yet/);
+});

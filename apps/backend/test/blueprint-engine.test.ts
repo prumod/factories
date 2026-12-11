@@ -28,6 +28,7 @@ import { AUTHOR, cannedAgent, FakeGitHub, makeRemote, remoteSha, sh, tmp, writeI
 import { LocalSandboxes } from "./fakes/local-sandboxes.js";
 import type { AgentCall } from "./fakes/local-sandboxes.js";
 import { variant, stageOf, nested } from "./engine-definition.js";
+import { flatOfs, writeOfsFile } from "./ofs-definition.js";
 import { write, REDACTION } from "./helpers.js";
 import { GH_TOKEN, usePostgres } from "./step-harness.js";
 import type { Dict } from "./step-harness.js";
@@ -276,6 +277,64 @@ function routeNested(o: Outside): void {
   o.results.plan = () => ({ ...PLAN, route: "work.implement" });
   o.results.implement = (call) => ({ ...implementOk(call), route: "work.verify" });
 }
+
+function addOfsIntake(dir: string): void {
+  writeOfsFile(
+    dir,
+    "automations/issue-assigned/automation.md",
+    `---
+triggers:
+  - provider: github
+    event: issue_assigned
+    filter:
+      repos: [example/api]
+      assignees: [factory-bot]
+      labels: [factory]
+---
+Implement the assigned issue.
+`,
+  );
+}
+
+describe("a run walks a flat Open Factory Spec Blueprint", () => {
+  dbTest("delivers a verified change when the verifier chooses end", async () => {
+    const dir = flatOfs();
+    addOfsIntake(dir);
+    const { o, db, run } = await play(dir, (world) => {
+      world.results.verify = (call) => verdict(call, { route: "end" });
+    });
+    // state verification
+    expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "OPEN_PR", "DONE"]);
+    expect(run.pr).toMatchObject({ done: true });
+    expect(o.gh.pulls).toHaveLength(1);
+  });
+
+  for (const target of ["escalated", "rejected"]) {
+    for (const sibling of [true, false]) {
+      dbTest(`routes to ${target} ${sibling ? "as a sibling Stage" : "as an outcome"}`, async () => {
+        const dir = flatOfs((definition) => {
+          const stages: Dict = definition.blueprint.stages;
+          stages.implement.to = [
+            { stage: target, when: "the ordinary review needs a second look" },
+            { stage: "verify", when: "the ordinary review is enough" },
+          ];
+          if (sibling) stages[target] = stages.verify;
+        });
+        addOfsIntake(dir);
+        const { db, run } = await play(dir, (world) => {
+          world.results.implement = (call) => ({ ...implementOk(call), route: target });
+          world.results.verify = (call) => verdict(call, { route: "end" });
+        });
+        // state verification
+        expect(await history(db, run)).toEqual(
+          sibling
+            ? ["RECEIVED", "implement", target, "OPEN_PR", "DONE"]
+            : ["RECEIVED", "implement", target.toUpperCase()],
+        );
+      });
+    }
+  }
+});
 
 describe("a run walks the blueprint", () => {
   dbTest(

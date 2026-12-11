@@ -56,6 +56,8 @@ export interface StageContext {
   workerPrompt: string;
   /** The stage's instructions: stages/<id>.md, or the blueprint entry's inline `prompt`. */
   instructions: string;
+  inputs?: string | undefined;
+  outputs?: string | undefined;
   /** The verification the run's triage accepted, when it has one: a command the factory runs, or a criterion the reviewer judges. */
   verification: Verification | null;
   /** The rules of the run's enforced attachments. */

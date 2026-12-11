@@ -388,7 +388,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         intake,
         sandboxes,
         pushBroker,
-        redactor: new Redactor(cfg.definitionPath(config.REDACTION_POLICY)),
+        redactor: new Redactor(cfg.redactionPolicyPath),
         notifier,
         threadSync,
         execute,
