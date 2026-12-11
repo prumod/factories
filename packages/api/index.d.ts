@@ -778,12 +778,17 @@ export type DefinitionKind =
   | "runners"
   | "skills"
   | "policies"
-  | "stakes";
+  | "stakes"
+  | "scorers"
+  | "benchmarks"
+  | "webhooks";
 
 export interface DefinitionFile {
   /** Relative to the definition directory, with `/`. Also the file's id. */
   path: string;
   kind: DefinitionKind;
+  /** Set when the file holds a spec feature the factory loads but does not run yet (`scorer`, `benchmark`, `webhook`, `integrations`); the dashboard badges it "not running yet". */
+  notRunningYet?: string;
 }
 
 /** GET /api/dashboard/definition: the loaded definition's files, its version and where it lives on GitHub. */

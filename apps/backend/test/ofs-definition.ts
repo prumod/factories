@@ -47,3 +47,18 @@ function flatFactory() {
     },
   };
 }
+
+const scorer =
+  "---\nname: Quality\nscopeMode: task\npassingScore: 0.5\nlabels: [{value: fail, score: 0}, {value: pass, score: 1}]\n---\nCheck the result.\n";
+
+/** A flat definition that also holds the features the factory loads but does not run yet: a scorer, a benchmark, a webhook and an integration. */
+export function flatOfsWithMeasures(): string {
+  const root = flatOfs((factory: Record<string, unknown>) => {
+    factory.integrations = [{ type: "slack" }];
+  });
+  writeOfsFile(root, "scorers/quality/scorer.md", scorer);
+  writeOfsFile(root, "benchmarks/bench/suite.yaml", "name: Bench\nstage: implement\ntasks: [first]\n");
+  writeOfsFile(root, "benchmarks/bench/tasks/first.yaml", "title: First\nprompt: Do it.\nsuccessCriteria: Done.\n");
+  writeOfsFile(root, "webhooks/sentry.yaml", "authMode: token\nsecretName: SENTRY\n");
+  return root;
+}

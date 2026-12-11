@@ -21,9 +21,12 @@ const KINDS: ReadonlyArray<DefinitionKind> = [
   "skills",
   "policies",
   "stakes",
+  "scorers",
+  "benchmarks",
+  "webhooks",
 ];
 
-export type DefinitionSource = Pick<Config, "files" | "definitionDir" | "version" | "githubFolder">;
+export type DefinitionSource = Pick<Config, "files" | "definitionDir" | "version" | "githubFolder" | "notRunningYet">;
 
 function kindOf(path: string): DefinitionKind | null {
   if (path === "factory.yaml") return "factory";
@@ -34,7 +37,8 @@ function kindOf(path: string): DefinitionKind | null {
 export function definitionList(definition: DefinitionSource, githubWebUrl: string): DefinitionList {
   const files = definition.files.flatMap((path): Array<DefinitionFile> => {
     const kind = kindOf(path);
-    return kind ? [{ path, kind }] : [];
+    const feature = definition.notRunningYet.get(path);
+    return kind ? [{ path, kind, ...(feature === undefined ? {} : { notRunningYet: feature }) }] : [];
   });
   const folderUrl = definition.githubFolder === null ? null : folderPageUrl(definition.githubFolder, githubWebUrl);
   return { version: definition.version, files, folderUrl };

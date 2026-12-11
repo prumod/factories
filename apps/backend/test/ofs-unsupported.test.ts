@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import { load } from "../src/config.js";
 import type { Dict } from "../src/config.js";
 import { validate } from "./helpers.js";
-import { flatOfs, writeOfsFile } from "./ofs-definition.js";
+import { flatOfs, flatOfsWithMeasures, writeOfsFile } from "./ofs-definition.js";
 
 /** Spec features this factory cannot run (#331): a feature that changes what a run does or can access is rejected at load. */
 
@@ -196,6 +196,12 @@ test.each(["low", "medium", "high", "xhigh", "max"])("accepts the reasoningLevel
 
 test.each<[string, string, RegExp]>([
   ["a Worker folder without worker.md", "workers/orphan/notes.md", /workers\/orphan.*worker.md.*missing/],
+  ["a scorer folder without scorer.md", "scorers/orphan/notes.md", /scorers\/orphan.*scorer.md.*missing/],
+  [
+    "an automation folder without automation.md",
+    "automations/orphan/notes.md",
+    /automations\/orphan.*automation.md.*missing/,
+  ],
 ])("rejects %s", (_name, file, reason) => {
   const root = flatOfs();
   writeOfsFile(root, file, "Notes.\n");
@@ -208,24 +214,8 @@ test("a Worker's skills folder alone is not a Worker folder without worker.md", 
   expect(load(root).workers.has("builder")).toBe(true);
 });
 
-const scorer =
-  "---\nname: Quality\nscopeMode: task\npassingScore: 0.5\nlabels: [{value: fail, score: 0}, {value: pass, score: 1}]\n---\nCheck the result.\n";
-const suite = "name: Bench\nstage: implement\ntasks: [first]\n";
-const task = "title: First\nprompt: Do it.\nsuccessCriteria: Done.\n";
-
-function withMeasures(): string {
-  const root = flatOfs((factory: Dict) => {
-    factory.integrations = [{ type: "slack" }];
-  });
-  writeOfsFile(root, "scorers/quality/scorer.md", scorer);
-  writeOfsFile(root, "benchmarks/bench/suite.yaml", suite);
-  writeOfsFile(root, "benchmarks/bench/tasks/first.yaml", task);
-  writeOfsFile(root, "webhooks/sentry.yaml", "authMode: token\nsecretName: SENTRY\n");
-  return root;
-}
-
 test("loads scorers, benchmarks, webhooks and integrations and lists each as not running yet", () => {
-  const root = withMeasures();
+  const root = flatOfsWithMeasures();
   const checked = validate(root);
   const factory = load(root);
   expect(checked.stderr).toBe("");
@@ -273,13 +263,13 @@ test.each<[string, string, string, RegExp]>([
     /scorers\/quality\/scorer.md.*front matter/,
   ],
 ])("rejects %s", (_name, file, contents, reason) => {
-  const root = withMeasures();
+  const root = flatOfsWithMeasures();
   writeOfsFile(root, file, contents);
   rejects(root, reason);
 });
 
 test("rejects a benchmark folder without suite.yaml", () => {
-  const root = withMeasures();
+  const root = flatOfsWithMeasures();
   rmSync(join(root, "benchmarks/bench/suite.yaml"));
   rejects(root, /benchmarks\/bench.*suite.yaml.*missing/);
 });
