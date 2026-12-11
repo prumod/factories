@@ -54,6 +54,8 @@ import { FACTORY_FOLDER } from "./factory-folder.js";
 import { fakeChatAgent } from "./fake-chat-agent.js";
 import { startGitHubFake } from "./github-fake.js";
 import { ENGINE_DEF, nested, variant } from "../engine-definition.js";
+import { flatOfs } from "../ofs-definition.js";
+import { REPO } from "./seed.js";
 
 function need(name: string): string {
   const v = process.env[name];
@@ -336,11 +338,33 @@ writeFileSync(
     .replace(/^(\s+)- owner: .*$/m, "$1- owner: example-org"),
 );
 
-const cfg = load(definition);
+const inlineStages = process.env.E2E_INLINE_STAGES === "1";
+if (inlineStages) appendFileSync(secondYaml, "\nchat: true\n");
+const activeDefinition = inlineStages
+  ? flatOfs((factory) => {
+      const [owner, name] = REPO.split("/") as [string, string];
+      factory.name = FACTORY_NAME;
+      factory.repositories = [{ owner, name }];
+      factory.blueprint.start.to = "read";
+      const stages: Record<string, unknown> = factory.blueprint.stages;
+      delete stages.implement;
+      delete stages.verify;
+      stages.read = { worker: "driver", prompt: "Read the issue.", to: "decide" };
+      stages.decide = {
+        worker: "driver",
+        prompt: "Decide what to do.",
+        to: [
+          { stage: "rejected", when: "out of scope" },
+          { stage: "end", when: "in scope" },
+        ],
+      };
+    }, dir("inline-definition"))
+  : definition;
+const cfg = load(activeDefinition);
 const cfgs: Array<Config> = [cfg, load(secondDefinition)];
 const e2eGit = makeRemote();
 mkdirSync(need("FACTORY_DATA_DIR"), { recursive: true });
-writeFileSync(join(need("FACTORY_DATA_DIR"), "definition-dir"), definition);
+writeFileSync(join(need("FACTORY_DATA_DIR"), "definition-dir"), activeDefinition);
 writeFileSync(join(need("FACTORY_DATA_DIR"), "factory-version"), cfg.version);
 writeFileSync(join(need("FACTORY_DATA_DIR"), "e2e-git-remote"), e2eGit.remote);
 writeFileSync(join(need("FACTORY_DATA_DIR"), "e2e-git-seed"), e2eGit.seed);

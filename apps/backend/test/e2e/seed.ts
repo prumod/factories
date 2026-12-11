@@ -3,7 +3,7 @@
  * backend's own PgDb, the way the engine writes them, with the timestamps the screen should show.
  * The suite's server never advances them (test/e2e/server.ts), so a test owns the state of its runs.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { RECORD_ROLE } from "../../src/blueprint.js";
@@ -380,6 +380,18 @@ export class Seed {
     return (await this.db.q<{ status: string }>("SELECT status FROM steps ORDER BY created_at, id")).map(
       (r) => r.status,
     );
+  }
+
+  async workerSessions(runId: string) {
+    return (await this.db.stepsForRun(runId)).map((step) => {
+      const path = step.transcripts?.[0];
+      const firstLine = path ? readFileSync(path, "utf8").split("\n")[0] : undefined;
+      return {
+        stage: step.state,
+        sandbox: step.sandbox_id,
+        session: firstLine ? JSON.parse(firstLine).session_id : null,
+      };
+    });
   }
 
   /** The repositories registered, oldest first. */
