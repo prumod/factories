@@ -68,6 +68,6 @@ export function env(oauthTokenValue: string, gateway?: ClaudeGateway): Record<st
 }
 
 /** The step's prompt followed by the step protocol: the kind of result, where inputs and the result go. */
-export function prompt(body: string, kind: string): string {
-  return [body.trim(), StepProtocol({ kind })].filter((part) => part !== "").join("\n\n");
+export function prompt(body: string, kind: string, stageOutputs = false): string {
+  return [body.trim(), StepProtocol({ kind, stageOutputs })].filter((part) => part !== "").join("\n\n");
 }

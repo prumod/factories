@@ -110,6 +110,7 @@ export interface DashboardFactory {
     | "blueprint"
     | "stages"
     | "workerDefaults"
+    | "scorerDefaults"
     | "workerForRole"
     | "automations"
     | "skills"

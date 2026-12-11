@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { DEF } from "../definition-paths.js";
+import { flatOfsWithMeasures } from "../ofs-definition.js";
 
 /** The folder the harness's deployment names in FACTORY_DEFINITIONS_PATH. */
 export const FACTORY_FOLDER = ".prumod-factory";
@@ -32,6 +33,16 @@ export function validFactoryFolder({
   );
   const yaml = `${FACTORY_FOLDER}/factory.yaml`;
   files[yaml] = `${files[yaml]!.replace(/^name: .*$/m, `name: ${name}`).trimEnd()}${chat ? "\nchat: true" : ""}\n`;
+  return files;
+}
+
+/** A valid 0.1 factory folder that also holds a scorer, a benchmark, a webhook and an integration: features the factory loads but does not run yet. */
+export function ofsFactoryFolder({ name = "factory-ofs" }: { name?: string } = {}): Record<string, string> {
+  const files = Object.fromEntries(
+    Object.entries(filesOf(flatOfsWithMeasures())).map(([path, text]) => [`${FACTORY_FOLDER}/${path}`, text]),
+  );
+  const yaml = `${FACTORY_FOLDER}/factory.yaml`;
+  files[yaml] = files[yaml]!.replace(/^name: .*$/m, `name: ${name}`);
   return files;
 }
 

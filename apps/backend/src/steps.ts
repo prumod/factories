@@ -32,6 +32,7 @@ import {
   fenceOf,
   jsonIndent,
   runDir,
+  SessionSnapshot,
   StepFailure,
   Superseded,
   tail,
@@ -42,6 +43,7 @@ import * as tamper from "./tamper.js";
 import type { EnforcedRule, Lapse, StageContext, Verification } from "./templates.js";
 import { pullRequestOpenedEvent, pushedEvent } from "./push-broker.js";
 import { waitReplyOf } from "./waits.js";
+import { recordChildRun } from "./worker-session.js";
 
 export { AgentSandbox, buildTar, LiveSandbox, StepFailure, Superseded } from "./sandbox-runner.js";
 export type { AgentTurnOptions, SandboxEntryOptions, StepAgentOutcome, WaitRequest } from "./sandbox-runner.js";
@@ -109,6 +111,7 @@ export function stageContext(
   return {
     id: stage.id,
     kind: a.kind,
+    workerRole: a.workerRole,
     label: stage.label,
     workerPrompt: worker?.prompt ?? "",
     instructions: stage.prompt ?? file?.body ?? "",
@@ -794,7 +797,7 @@ export async function doGrade(ctx: StepCtx, run: Run, step: Step): Promise<Dict>
       "change.diff": diff,
       "implement-transcript.jsonl": transcript,
     });
-    const turn = await sb.claude(ctx.cfg.emit("grading-prompt", run, { worker: sb.worker! }));
+    const turn = await sb.claude(ctx.cfg.emit("grading-prompt", run, { worker: sb.worker }));
     if (turn.kind === "wait") throw new StepFailure("grade: wait requests are not allowed in GRADE");
     return turn.result;
   });
@@ -1039,15 +1042,30 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
   const run = (await ctx.db.getRun(step.run_id))!;
   log.info(`step ${stepId} (${step.state}) started`);
   try {
+    await using sessionSnapshot = new SessionSnapshot(ctx.sandboxes);
     const handler = handlerOf(ctx, step.state);
     // The run may have moved on since the step was claimed: a step that no longer counts does no work.
     await ensureCurrent(ctx, step);
-    let outcome = await handler(ctx, run, step, sandboxEntry(run, step));
+    let outcome = await handler(ctx, run, step, {
+      ...sandboxEntry(run, step),
+      sessionSnapshot,
+    });
+    outcome = await recordChildRun(ctx, run, step, outcome);
     outcome = redactJson(outcome, (text) => ctx.redactor.text(text)) as Dict; // agent text is stored redacted
-    if (await endStep(ctx, stepId, { status: "succeeded", outcome, finished_at: now() }))
+    const snapshot = sessionSnapshot.id;
+    if (
+      await endStep(ctx, stepId, {
+        status: "succeeded",
+        outcome,
+        finished_at: now(),
+        ...(snapshot === undefined ? {} : { session_snapshot_id: snapshot }),
+      })
+    ) {
+      sessionSnapshot.recorded();
       log.info(`step ${stepId} succeeded`);
-    // A wait's snapshot is held by the outcome only: when the step's ending is not recorded, no run will resume from it.
-    else if (typeof outcome.snapshot_id === "string") await discardSnapshot(ctx, outcome.snapshot_id);
+    } else {
+      if (typeof outcome.snapshot_id === "string") await discardSnapshot(ctx, outcome.snapshot_id);
+    }
   } catch (error) {
     try {
       if (error instanceof Superseded) {

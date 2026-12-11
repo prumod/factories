@@ -152,8 +152,7 @@ export function CommandOutput(props: { text: string }): string {
 }
 
 /** The step contract every agent prompt ends with: the kind of result, where inputs and the result go. */
-export function StepProtocol(props: { kind: string }) {
-  const { kind } = props;
+export function StepProtocol({ kind, stageOutputs = false }: { kind: string; stageOutputs?: boolean }) {
   return (
     <>
       ---
@@ -163,6 +162,11 @@ export function StepProtocol(props: { kind: string }) {
         matches /workspace/schemas/{kind}.result.schema.json to the file named by the FACTORY_RESULT_FILE environment
         variable.
       </p>
+      {stageOutputs && (
+        <p>
+          Extend the result object with an <code>outputs</code> field for the Stage outputs described above.
+        </p>
+      )}
     </>
   );
 }

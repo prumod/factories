@@ -24,6 +24,60 @@ const STOPS = [
   { signal: "SIGKILL", ended: { code: null, signal: "SIGKILL" } },
 ] as const;
 
+async function waitForCompletedSteps(deployment: Deployment, count: number): Promise<void> {
+  const completed = Array.from({ length: count }, () => "succeeded");
+  await expect.poll(() => deployment.seed.stepStatuses(), { timeout: 30_000 }).toEqual(completed);
+}
+
+async function waitForStage(deployment: Deployment, runId: string, stage: string): Promise<void> {
+  await expect.poll(() => deployment.seed.runState(runId), { timeout: 30_000 }).toBe(stage);
+}
+
+test("the Foreman resumes its session after the Orchestrator restarts between inline Stages", async () => {
+  const deployment = new Deployment();
+  const options = { runsDriven: true, inlineStages: true };
+  try {
+    await deployment.start({ ...options, holdStage: "decide" });
+    deployment.agentResult("triage", {
+      skill: "triage",
+      decision: "accept",
+      summary: "Read the issue",
+      deliverable: "Assess the request",
+      verification: "Explain the decision",
+    });
+    const id = await deployment.seed.add({
+      number: 62,
+      title: "Deploy between Stages",
+      state: "read",
+      startedAt: new Date(Date.now() - MIN),
+    });
+    deployment.releaseAgents();
+    await waitForStage(deployment, id, "decide");
+    const ended = await deployment.terminate("SIGKILL");
+    const stopped = await deployment.seed.stepStatuses();
+    const [first] = await deployment.seed.workerSessions(id);
+
+    deployment.agentResult("triage", REJECT);
+    await deployment.start(options);
+    await waitForCompletedSteps(deployment, 2);
+    const [, second] = await deployment.seed.workerSessions(id);
+
+    expect(ended).toEqual({ code: null, signal: "SIGKILL" });
+    expect(stopped).toEqual(["succeeded"]);
+    expect(first?.stage).toBe("read");
+    expect(second?.stage).toBe("decide");
+    expect(first?.sandbox).toBeTruthy();
+    expect(second?.sandbox).toBeTruthy();
+    expect(second?.sandbox).not.toBe(first?.sandbox);
+    expect(first?.session).toBeTruthy();
+    expect(second?.session).toBe(first?.session);
+  } catch (error) {
+    throw new Error(`${error instanceof Error ? error.message : error}\n--- the factory's log ---\n${deployment.log}`);
+  } finally {
+    await deployment.close();
+  }
+});
+
 /** A run whose triage step is mid-agent in a sandbox, with the first server stopped by `signal`. Returns the run and how the server ended. */
 async function stoppedMidStep(deployment: Deployment, signal: "SIGTERM" | "SIGKILL") {
   await deployment.start({ runsDriven: true });

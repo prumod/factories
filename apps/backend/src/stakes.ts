@@ -14,6 +14,13 @@ import type { Dict, SchedulerSettings } from "./config.js";
 import { codepointCompare, findCoreDir, isDir } from "./paths.js";
 import type { Phase, Schedule } from "./schedule.js";
 
+export const STAKE_GRADING_PROMPT = `Grade each unaided Stake attachment against the change and the implementer's transcript.
+The implementer worked without seeing these rules. Judge whether the change kept each rule and how much effort that took.
+
+Read grade-context.json, change.diff and implement-transcript.jsonl in /workspace/.factory.
+Write one grade per attachment. Use the command's recorded exit code for command checks and cite the evidence for criterion violations.
+Leave the code untouched and write only the grading result.`;
+
 /** A stake's check, in the same two forms as a deliverable's verification: a command or a criterion. */
 export type StakeCheck = string | { run: string };
 

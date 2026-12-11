@@ -25,7 +25,7 @@ export interface Sandboxes {
   snapshot(sid: string): Promise<string>;
   /** Creates a sandbox from a snapshot, with no image; resolves with the new sandbox id once it runs. */
   restore(snapshotId: string, opts: RestoreSandbox): Promise<string>;
-  deleteSnapshot(snapshotId: string): Promise<void>;
+  deleteSnapshot(snapshotId: string, strict?: boolean): Promise<void>;
 }
 
 /** Text redaction (redact.Redactor). */

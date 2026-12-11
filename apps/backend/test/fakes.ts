@@ -3,6 +3,7 @@
  * (commands run in a local directory that stands in for the sandbox's root), Claude Code (a
  * callback that writes the result file), and a git remote on disk.
  */
+import { isTerminalState } from "@factory/api/chat";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -750,10 +751,26 @@ export class MemDb implements Partial<Db> {
     Object.assign(s, { status: "running", started_at: new Date() });
     return true;
   }
+  private readonly sessionSnapshotReleases = new Map<string, string>();
+
+  async pendingSessionSnapshotReleases(factory: string): Promise<Array<string>> {
+    return [...this.sessionSnapshotReleases].flatMap(([snapshot, runId]) =>
+      this.runs.get(runId)?.factory === factory ? [snapshot] : [],
+    );
+  }
+
+  async recordSessionSnapshotRelease(snapshotId: string): Promise<void> {
+    this.sessionSnapshotReleases.delete(snapshotId);
+  }
+
   /** As PgDb.completeStep: only a running step takes an ending. */
   async completeStep(id: string, end: StepEnd): Promise<boolean> {
     const s = this.steps.get(id);
     if (!s || s.status !== "running") return false;
+    if (end.status === "succeeded" && end.session_snapshot_id !== undefined) {
+      const run = this.runs.get(s.run_id);
+      if (!run || run.state_seq !== s.state_seq || run.revert_pending) return false;
+    }
     Object.assign(s, structuredClone(end));
     return true;
   }
@@ -1001,6 +1018,13 @@ export class MemDb implements Partial<Db> {
     }
     if (rework !== null)
       this.reworkCounts.set(`${id}\u0000${rework}`, (this.reworkCounts.get(`${id}\u0000${rework}`) ?? 0) + 1);
+    const snapshots = [...this.steps.values()]
+      .filter((step) => step.run_id === id && step.session_snapshot_id)
+      .sort((first, second) => second.state_seq - first.state_seq || second.try - first.try);
+    for (const step of snapshots.slice(isTerminalState(state) ? 0 : 1)) {
+      this.sessionSnapshotReleases.set(step.session_snapshot_id!, id);
+      step.session_snapshot_id = null;
+    }
     this.recordEvents(id, events);
     return true;
   }

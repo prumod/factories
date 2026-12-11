@@ -4,7 +4,7 @@ import { join } from "node:path";
 import pg from "pg";
 
 import type { ChatHistoryItem } from "@factory/api";
-import { TERMINAL_STATES } from "@factory/api/chat";
+import { isTerminalState, TERMINAL_STATES } from "@factory/api/chat";
 
 import type { Harness, SchedulerSettings } from "./config.js";
 import type { RepositoryIdentity } from "./adapters/intake.js";
@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS steps (
   provider TEXT NOT NULL DEFAULT 'claude',
   reattaches TIMESTAMPTZ[] NOT NULL DEFAULT '{}',
   agent_commands JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(agent_commands) = 'array'),
+  session_snapshot_id TEXT,
   UNIQUE (run_id, state_seq, try)
 );
 CREATE TABLE IF NOT EXISTS effects (
@@ -113,6 +114,13 @@ ALTER TABLE steps ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'claud
 ALTER TABLE steps ADD COLUMN IF NOT EXISTS reattaches TIMESTAMPTZ[] NOT NULL DEFAULT '{}';
 -- The agent commands the step started in its sandbox, oldest first: an Orchestrator restart reads their status from these.
 ALTER TABLE steps ADD COLUMN IF NOT EXISTS agent_commands JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(agent_commands) = 'array');
+ALTER TABLE steps ADD COLUMN IF NOT EXISTS session_snapshot_id TEXT;
+CREATE INDEX IF NOT EXISTS steps_session_snapshots ON steps (run_id, state_seq DESC, try DESC)
+  WHERE session_snapshot_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS session_snapshot_releases (
+  snapshot_id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES runs(id)
+);
 -- The factory (definition name) a run belongs to: one process runs every definition's engine.
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS factory TEXT;
 CREATE INDEX IF NOT EXISTS runs_factory ON runs (factory, arrival_at);
@@ -334,6 +342,8 @@ export interface Step {
   outcome: Dict | null;
   error: string | null;
   sandbox_id: string | null;
+  /** The stored Harness session this inline Stage hands back to its Scope. */
+  session_snapshot_id?: string | null;
   models_used: Array<string> | null;
   transcripts: Array<string> | null;
   evidence: Array<string> | null;
@@ -443,7 +453,7 @@ export type StepFields = Partial<Omit<Step, "id" | "run_id" | "reattaches" | "ag
 
 /** How a claimed step ended: what it produced, or why it failed or was interrupted, and when. */
 export type StepEnd =
-  | { status: "succeeded"; outcome: Dict; finished_at: Date }
+  | { status: "succeeded"; outcome: Dict; finished_at: Date; session_snapshot_id?: string }
   | { status: "failed" | "interrupted"; error: string; finished_at: Date };
 
 /** What one save of a chat message writes: the message (null: nothing) and new content for other stored messages. */
@@ -609,6 +619,8 @@ export interface Db {
   interruptStep(stepId: string, error: string): Promise<boolean>;
   /** Record how a claimed step ended. Only a `running` step takes it: false, with nothing changed, when the step has already ended. */
   completeStep(stepId: string, end: StepEnd): Promise<boolean>;
+  pendingSessionSnapshotReleases(factory: string): Promise<Array<string>>;
+  recordSessionSnapshotRelease(snapshotId: string): Promise<void>;
   /**
    * Record that an Orchestrator restart re-attached the step at `at`. Fenced on the step as the decision saw it `seen`:
    * false, with nothing changed, unless the step still runs on its sandbox at the same state, state_seq and re-attach
@@ -1097,6 +1109,7 @@ export class PgDb implements Db {
       "INSERT INTO run_states (run_id, state, at, reason, attempt, baseline_sha) VALUES ($1, $2, $3, $4, $5, $6)",
       [runId, state, t, reason, attempt, baselineSha],
     );
+    await this.queueSessionSnapshotReleases(c, runId, state);
     // A grade holds for the commit that goes to the PR and survives completion. Any other move drops it: a fix attempt is graded again, and an escalated or rejected run has none.
     if (state !== "OPEN_PR" && state !== "DONE") {
       await c.query(
@@ -1105,6 +1118,36 @@ export class PgDb implements Db {
       );
     }
     return true;
+  }
+
+  /** Keep one live snapshot between Stages. Every retired reference becomes a durable release request. */
+  private async queueSessionSnapshotReleases(c: Queryable, runId: string, state: string): Promise<void> {
+    await c.query(
+      `WITH retired AS MATERIALIZED (
+         SELECT id, session_snapshot_id FROM steps
+         WHERE run_id = $1 AND session_snapshot_id IS NOT NULL
+         ORDER BY state_seq DESC, try DESC OFFSET $2
+       ), cleared AS (
+         UPDATE steps SET session_snapshot_id = NULL FROM retired WHERE steps.id = retired.id
+         RETURNING retired.session_snapshot_id
+       )
+       INSERT INTO session_snapshot_releases (run_id, snapshot_id)
+       SELECT $1, session_snapshot_id FROM cleared ON CONFLICT DO NOTHING`,
+      [runId, isTerminalState(state) ? 0 : 1],
+    );
+  }
+
+  async pendingSessionSnapshotReleases(factory: string): Promise<Array<string>> {
+    const rows = await this.q<{ snapshot_id: string }>(
+      `SELECT snapshot_id FROM session_snapshot_releases JOIN runs ON runs.id = run_id
+       WHERE runs.factory = $1 ORDER BY snapshot_id`,
+      factory,
+    );
+    return rows.map(({ snapshot_id: snapshotId }) => snapshotId);
+  }
+
+  async recordSessionSnapshotRelease(snapshotId: string): Promise<void> {
+    await this.q("DELETE FROM session_snapshot_releases WHERE snapshot_id = $1", snapshotId);
   }
 
   claimRevert(runId: string, fromSeq: number, pending: RevertPending): Promise<boolean> {
@@ -1214,7 +1257,19 @@ export class PgDb implements Db {
   }
 
   completeStep(stepId: string, end: StepEnd): Promise<boolean> {
-    return this.setStep(stepId, end, "status = 'running'");
+    if (end.status !== "succeeded" || end.session_snapshot_id === undefined)
+      return this.setStep(stepId, end, "status = 'running'");
+    return this.inTx(async (connection) => {
+      // A Move must see this snapshot or win the fence before the Step can record it.
+      const current = await this.exec(
+        connection,
+        `SELECT 1 FROM runs JOIN steps ON steps.run_id = runs.id
+         WHERE steps.id = $1 AND runs.state_seq = steps.state_seq AND runs.revert_pending IS NULL
+         FOR SHARE OF runs`,
+        [stepId],
+      );
+      return current.length > 0 && this.setStep(stepId, end, "status = 'running'", connection);
+    });
   }
 
   recordReattach(seen: Step, at: Date): Promise<boolean> {
@@ -1258,7 +1313,12 @@ export class PgDb implements Db {
   }
 
   /** Set the fields of a step where `guard` (an SQL condition; "" for none) holds. True when the step was updated. */
-  private async setStep(stepId: string, fields: StepFields, guard: string): Promise<boolean> {
+  private async setStep(
+    stepId: string,
+    fields: StepFields,
+    guard: string,
+    connection: Queryable = this.pool,
+  ): Promise<boolean> {
     const cols: Array<string> = [];
     const vals: Array<unknown> = [];
     for (const [k, v] of Object.entries(fields)) {
@@ -1267,9 +1327,10 @@ export class PgDb implements Db {
     }
     vals.push(stepId);
     const where = guard === "" ? "" : ` AND ${guard}`;
-    const rows = await this.q(
+    const rows = await this.exec(
+      connection,
       `UPDATE steps SET ${cols.join(", ")} WHERE id = $${vals.length}${where} RETURNING id`,
-      ...vals,
+      vals,
     );
     return rows.length > 0;
   }

@@ -54,6 +54,8 @@ import { FACTORY_FOLDER } from "./factory-folder.js";
 import { fakeChatAgent } from "./fake-chat-agent.js";
 import { startGitHubFake } from "./github-fake.js";
 import { ENGINE_DEF, nested, variant } from "../engine-definition.js";
+import { flatOfs } from "../ofs-definition.js";
+import { REPO } from "./seed.js";
 
 function need(name: string): string {
   const v = process.env[name];
@@ -82,11 +84,19 @@ class OneRepoGitHub extends FakeGitHub {
  * (fakes/durable-sandboxes.ts): a spec restarts the server on the same database and the same sandboxes (spec #282).
  */
 const RUNS_DRIVEN = process.env.E2E_RUNS_DRIVEN === "1";
+const HOLD_STAGE = process.env.E2E_HOLD_STAGE;
 
 /** The engine sees no open runs: the suite writes runs into the database (seed.ts) and owns their state. */
 class SeededDb extends PgDb {
   override async openRuns(_factory: string): Promise<[]> {
     return [];
+  }
+}
+
+/** Let the engine Move into the held Stage, and leave its Steps for the next server. */
+class DrivenDb extends PgDb {
+  override async openRuns(factory: string) {
+    return (await super.openRuns(factory)).filter((run) => run.state !== HOLD_STAGE);
   }
 }
 
@@ -336,11 +346,33 @@ writeFileSync(
     .replace(/^(\s+)- owner: .*$/m, "$1- owner: example-org"),
 );
 
-const cfg = load(definition);
+const inlineStages = process.env.E2E_INLINE_STAGES === "1";
+if (inlineStages) appendFileSync(secondYaml, "\nchat: true\n");
+const activeDefinition = inlineStages
+  ? flatOfs((factory) => {
+      const [owner, name] = REPO.split("/") as [string, string];
+      factory.name = FACTORY_NAME;
+      factory.repositories = [{ owner, name }];
+      factory.blueprint.start.to = "read";
+      const stages: Record<string, unknown> = factory.blueprint.stages;
+      delete stages.implement;
+      delete stages.verify;
+      stages.read = { worker: "driver", prompt: "Read the issue.", to: "decide" };
+      stages.decide = {
+        worker: "driver",
+        prompt: "Decide what to do.",
+        to: [
+          { stage: "rejected", when: "out of scope" },
+          { stage: "end", when: "in scope" },
+        ],
+      };
+    }, dir("inline-definition"))
+  : definition;
+const cfg = load(activeDefinition);
 const cfgs: Array<Config> = [cfg, load(secondDefinition)];
 const e2eGit = makeRemote();
 mkdirSync(need("FACTORY_DATA_DIR"), { recursive: true });
-writeFileSync(join(need("FACTORY_DATA_DIR"), "definition-dir"), definition);
+writeFileSync(join(need("FACTORY_DATA_DIR"), "definition-dir"), activeDefinition);
 writeFileSync(join(need("FACTORY_DATA_DIR"), "factory-version"), cfg.version);
 writeFileSync(join(need("FACTORY_DATA_DIR"), "e2e-git-remote"), e2eGit.remote);
 writeFileSync(join(need("FACTORY_DATA_DIR"), "e2e-git-seed"), e2eGit.seed);
@@ -406,7 +438,7 @@ const svc: Services = {
         ? []
         : cfgs,
   db: () =>
-    RUNS_DRIVEN ? new PgDb({ connectionString: databaseUrl }) : new SeededDb({ connectionString: databaseUrl }),
+    RUNS_DRIVEN ? new DrivenDb({ connectionString: databaseUrl }) : new SeededDb({ connectionString: databaseUrl }),
   githubApp: () => gitHubAppFromDir(signingAppDir, request.defaults({ baseUrl: github.url })),
   // The fixture factory's repository is in memory; any other repository (a registered one) is on the HTTP fake.
   github: (tokens) => {

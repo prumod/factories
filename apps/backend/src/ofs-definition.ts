@@ -6,6 +6,8 @@ import { CORE_PHASES, FIXED_WAIT_STATES, STAGE_NAME_PATTERN } from "@factory/api
 import { ofsTarget, reworkLimitOf } from "./blueprint.js";
 import type { Automation, Blueprint, BlueprintRoute, Dict, FlatStage, WorkerDefaults } from "./config.js";
 import { readOfsTriggers } from "./ofs-automation.js";
+import { readNotRunningYet } from "./ofs-measures.js";
+import type { NotRunningYet } from "./ofs-measures.js";
 import { checkOfsSchema } from "./ofs-schema.js";
 import { globStar, isDir, isFile } from "./paths.js";
 
@@ -20,6 +22,8 @@ export interface OfsDefinition {
   workers: Map<string, OfsMarkdown>;
   runners: Map<string, Dict>;
   scorers: Map<string, OfsMarkdown>;
+  /** Files of features that load but do not run yet, by feature. */
+  notRunningYet: NotRunningYet;
   automations: Map<string, Automation>;
   blueprint: Blueprint;
   promptFiles: Array<string>;
@@ -39,9 +43,11 @@ function listDefinitionFiles(root: string, directory: string, suffix: string): A
   const dir = join(root, directory);
   if (!isDir(dir)) return [];
   const names = readdirSync(dir);
-  return suffix.endsWith(".md")
-    ? globStar(dir, names, (name) => isDir(join(dir, name)), suffix).filter(isFile)
-    : globStar(dir, names, (name) => name.endsWith(suffix)).filter(isFile);
+  if (!suffix.endsWith(".md")) return globStar(dir, names, (name) => name.endsWith(suffix)).filter(isFile);
+  const files = globStar(dir, names, (name) => isDir(join(dir, name)), suffix);
+  const orphan = files.find((file) => !isFile(file));
+  if (orphan) throw new Error(`${directory}/${basename(dirname(orphan))}: ${suffix} is missing`);
+  return files;
 }
 
 function readMarkdown(coreDir: string, path: string, schema: string): OfsMarkdown {
@@ -175,15 +181,19 @@ export function ofsWorkerSettings(defaults: Dict, defaultRunner: string, worker:
     provider: type === "agy" ? "agy" : "claude",
     model: over.model ?? base.model,
     runner,
-    ...(typeof effort === "string" ? { effort } : {}),
+    ...(typeof effort === "string" && effort !== "" ? { effort } : {}),
   };
 }
 
 const supportedHarnesses = new Set(["claude-code", "agy"]);
+/** The empty string clears an inherited level (the schema allows it on an override). */
+const supportedReasoningLevels = new Set(["", "low", "medium", "high", "xhigh", "max"]);
 
 function checkHarness(harness: Dict | undefined, source: string): void {
   if (typeof harness?.type === "string" && !supportedHarnesses.has(harness.type))
     throw new Error(`${source}: harness type '${harness.type}' is not supported yet`);
+  if (typeof harness?.reasoningLevel === "string" && !supportedReasoningLevels.has(harness.reasoningLevel))
+    throw new Error(`${source}: harness reasoningLevel '${harness.reasoningLevel}' is not supported yet`);
   if (harness?.auth?.source === "secret")
     throw new Error(`${source}: harness auth.source 'secret' is not supported yet`);
 }
@@ -209,21 +219,17 @@ function readRunner(coreDir: string, file: string): Dict {
 function readScorer(coreDir: string, path: string, defaults: Dict, runners: ReadonlyMap<string, Dict>): OfsMarkdown {
   const scorer = readMarkdown(coreDir, path, "scorer.schema.json");
   const { front } = scorer;
+  checkUnavailable(front, ["secrets", "mcpServers"], path);
   checkRunner(runners, front.runner, path);
   return {
     ...scorer,
-    front: {
-      ...front,
-      model: front.model ?? defaults.model,
-      runner: front.runner ?? defaults.runner,
-      secrets: front.secrets ?? defaults.secrets,
-      mcpServers: front.mcpServers ?? defaults.mcpServers,
-    },
+    front: { ...front, model: front.model ?? defaults.model, runner: front.runner ?? defaults.runner },
   };
 }
 
 function readAutomation(coreDir: string, file: string, stages: ReadonlyMap<string, FlatStage>): Automation {
   const { front, body } = readMarkdown(coreDir, file, "automation.schema.json");
+  checkHarness(front.harness, file);
   checkUnavailable(front, ["worker", "model", "harness", "runner", "secrets", "mcpServers", "requiredRepos"], file);
   if (front.stage !== undefined && !stages.has(front.stage)) {
     throw new Error(`${file}: stage '${front.stage}' is not a Stage of the Blueprint`);
@@ -261,6 +267,7 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
   checkUnavailable(raw, ["secrets", "mcpServers", "cloudProviders"], path);
   checkUnavailable(raw.workerDefaults, ["secrets", "mcpServers"], `${path} workerDefaults`);
   checkHarness(raw.workerDefaults.harness, `${path} workerDefaults`);
+  checkUnavailable(raw.scorerDefaults ?? {}, ["secrets", "mcpServers"], `${path} scorerDefaults`);
   const workers = new Map(
     listDefinitionFiles(root, "workers", "worker.md").map((file) => [
       basename(dirname(file)),
@@ -289,16 +296,21 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
       throw new Error(`${path}: timeouts_minutes names unknown Stage or core state '${state}'`);
     }
   }
+  const scorers = new Map(
+    listDefinitionFiles(root, "scorers", "scorer.md").map((file) => [
+      basename(dirname(file)),
+      readScorer(coreDir, file, raw.scorerDefaults ?? {}, runners),
+    ]),
+  );
   return {
     raw,
     workers,
     runners,
-    scorers: new Map(
-      listDefinitionFiles(root, "scorers", "scorer.md").map((file) => [
-        basename(dirname(file)),
-        readScorer(coreDir, file, raw.scorerDefaults ?? {}, runners),
-      ]),
-    ),
+    scorers,
+    notRunningYet: readNotRunningYet(coreDir, root, {
+      integrations: raw.integrations ?? [],
+      scorerFiles: [...scorers.values()].map(({ path: file }) => file),
+    }),
     automations: new Map(
       listDefinitionFiles(root, "automations", "automation.md").map((file) => [
         basename(dirname(file)),
