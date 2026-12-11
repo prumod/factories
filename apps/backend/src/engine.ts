@@ -1301,7 +1301,11 @@ export class Engine<C extends Ctx = Ctx> {
     const problems =
       verdict?.verdict === "pass"
         ? headBindingViolations(verdict.commit_sha, head)
-        : ["no passing verification of the change"];
+        : [
+            this.blueprint.format === "0.1"
+              ? "no verify-role Stage passed on the head commit"
+              : "no passing verification of the change",
+          ];
     if (problems.length > 0) {
       await this.escalate(run, `the change cannot be delivered: ${problems.join("; ")}`);
       return;

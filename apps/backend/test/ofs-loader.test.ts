@@ -1,11 +1,13 @@
-import { rmSync } from "node:fs";
+import { cpSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
+import { canStopRunState } from "@factory/api/chat";
 
 import { assignmentFor } from "../src/blueprint.js";
 import { load } from "../src/config.js";
 import type { Dict } from "../src/config.js";
-import { read, validate } from "./helpers.js";
+import { Redactor } from "../src/redact.js";
+import { ROOT, copyDefinition, read, tmpPath, validate, write } from "./helpers.js";
 import { flatOfs, writeOfsFile } from "./ofs-definition.js";
 
 test("loads a flat OFS definition and validates it through the CLI entry point", () => {
@@ -75,14 +77,21 @@ test.each<[string, (factory: Dict) => void, RegExp]>([
     /start.to.*'end'.*sibling/,
   ],
   [
-    "M17: a conditional start points outside the scope",
+    "M17: a single start target points outside the scope",
     (definition) => {
-      definition.blueprint.start.to = [
-        { stage: "implement", when: "always" },
-        { stage: "missing", when: "otherwise" },
-      ];
+      definition.blueprint.start.to = [{ stage: "missing", when: "always" }];
     },
     /start.to.*'missing'.*sibling/,
+  ],
+  [
+    "conditional start with several targets",
+    (definition) => {
+      definition.blueprint.start.to = [
+        { stage: "implement", when: "code changes" },
+        { stage: "verify", when: "docs only" },
+      ];
+    },
+    /conditional start is not supported yet/,
   ],
   [
     "M18: a loop without an exit to end",
@@ -176,6 +185,41 @@ test.each<[string, (factory: Dict) => void, RegExp]>([
   ],
 ])("rejects %s", (_name, edit, reason) => rejects(flatOfs(edit), reason));
 
+test.each(["Code Review", "DONE", "gate:review", "code.review"])("rejects unsupported Stage name %s", (name) => {
+  const root = flatOfs((definition: Dict) => {
+    definition.blueprint.stages[name] = definition.blueprint.stages.verify;
+  });
+  rejects(root, new RegExp(`Stage name '${name}' is not supported yet`));
+});
+
+test("loads code_review as a stoppable Stage", () => {
+  const root = flatOfs((definition: Dict) => {
+    const stages = definition.blueprint.stages;
+    stages.implement.to = "code_review";
+    stages.code_review = stages.verify;
+    delete stages.verify;
+    definition.timeouts_minutes = { code_review: 3, OPEN_PR: 20, AWAIT_ANSWER: 30 };
+  });
+  const checked = validate(root);
+  const factory = load(root);
+  expect(checked.stderr).toBe("");
+  expect(checked.returncode).toBe(0);
+  expect(factory.blueprint?.stages.has("code_review")).toBe(true);
+  expect(canStopRunState("code_review")).toBe(true);
+  expect(factory.timeoutS("code_review")).toBe(180);
+  expect(factory.timeoutS("OPEN_PR")).toBe(1200);
+  expect(factory.timeoutS("AWAIT_ANSWER")).toBe(1800);
+});
+
+test("v1alpha2 validation still rejects underscores in Stage IDs", () => {
+  const root = copyDefinition();
+  const file = join(root, "factory.yaml");
+  write(file, read(file).replace("id: implement", "id: code_review"));
+  const checked = validate(root);
+  expect(checked.returncode).toBe(1);
+  expect(checked.stderr).toMatch(/code_review|must match pattern/);
+});
+
 test("M2: rejects duplicate YAML Stage names", () => {
   const root = flatOfs();
   const file = "factory.yaml";
@@ -262,7 +306,7 @@ Build.
   expect(factory.workerDefaults).toMatchObject({ provider: "agy", model: "default-model", effort: "high" });
   expect(assignmentFor(factory, "implement")).toMatchObject({ runner: "linux", provider: "agy", model: "" });
   expect(assignmentFor(factory, "implement").effort).toBeUndefined();
-  expect(factory.workers.get("builder")?.auth).toBeNull();
+  expect(factory.workers.get("builder")).not.toHaveProperty("auth");
   expect(assignmentFor(factory, "verify")).toMatchObject({ provider: "claude", model: "shorthand" });
 });
 
@@ -325,4 +369,90 @@ test("M12: rejects spawnableBy when a Blueprint defines spawning", () => {
   const root = flatOfs();
   writeOfsFile(root, "workers/builder/worker.md", "---\nspawnableBy: []\n---\nBuild.\n");
   rejects(root, /builder\/worker.md.*spawnableBy.*not supported yet/);
+});
+
+test("rejects a definition without any Runner", () => {
+  const root = flatOfs((definition: Dict) => {
+    delete definition.workerDefaults.runner;
+  });
+  rmSync(join(root, "runners"), { recursive: true });
+  rejects(root, /a definition without a Runner is not supported yet/);
+});
+
+test("rejects several Runners when workerDefaults.runner is omitted", () => {
+  const root = flatOfs((definition: Dict) => {
+    delete definition.workerDefaults.runner;
+  });
+  writeOfsFile(root, "runners/another.yaml", read(join(root, "runners/linux.yaml")));
+  rejects(root, /name a default runner in workerDefaults.runner/);
+});
+
+test("rejects an unknown Stage Skill", () => {
+  const root = flatOfs((definition: Dict) => {
+    definition.blueprint.stages.verify.skills = ["missing"];
+  });
+  rejects(root, /Stage 'verify'.*unknown skill 'missing'/);
+});
+
+test("rejects an unknown Worker Skill", () => {
+  const root = flatOfs();
+  writeOfsFile(root, "workers/builder/worker.md", "---\nworkerRole: implement\nskills: [missing]\n---\nBuild.\n");
+  rejects(root, /builder\/worker.md.*unknown skill 'missing'/);
+});
+
+test("rejects an unknown timeouts_minutes key", () => {
+  const root = flatOfs((definition: Dict) => {
+    definition.timeouts_minutes = { implemnt: 3 };
+  });
+  rejects(root, /timeouts_minutes.*unknown Stage or core state 'implemnt'/);
+});
+
+test.each(["factory", "repository"])("rejects an unsupported %s code forge", (source) => {
+  const root = flatOfs((definition: Dict) => {
+    if (source === "factory") definition.codeForges = ["github", "gitlab"];
+    else definition.repositories[0].codeForge = "gitlab";
+  });
+  rejects(root, /code forge 'gitlab' is not supported yet/);
+});
+
+test("lets authors clear secrets and MCP servers with empty collections", () => {
+  const root = flatOfs((definition: Dict) => {
+    definition.secrets = [];
+    definition.mcpServers = {};
+    definition.workerDefaults.secrets = [];
+    definition.workerDefaults.mcpServers = {};
+  });
+  writeOfsFile(
+    root,
+    "workers/builder/worker.md",
+    "---\nworkerRole: implement\nsecrets: []\nmcpServers: {}\n---\nBuild.\n",
+  );
+  const checked = validate(root);
+  const factory = load(root);
+  expect(checked.stderr).toBe("");
+  expect(checked.returncode).toBe(0);
+  expect(assignmentFor(factory, "implement").worker).toBe("builder");
+  expect(factory.sandboxSecrets).toEqual([]);
+});
+
+test("reads omitted settings and policies from the core defaults", () => {
+  const root = flatOfs((definition: Dict) => {
+    definition.max_fix_attempts = 2;
+  });
+  const core = tmpPath();
+  write(join(core, "bun.lock"), "");
+  cpSync(join(ROOT, "schemas"), join(core, "schemas"), { recursive: true });
+  writeOfsFile(core, "defaults/ofs-settings.yaml", "base_branch: trunk\nmax_fix_attempts: 9\n");
+  writeOfsFile(core, "defaults/policies/egress.yaml", "kind: egress\ndefault_action: deny\nallow: [example.net]\n");
+  writeOfsFile(
+    core,
+    "defaults/policies/redaction.yaml",
+    "kind: redaction\nenv_values: []\npatterns: [private-value]\n",
+  );
+  const factory = load(root, core);
+  const redactor = new Redactor(factory.redactionPolicyPath);
+  expect(factory.baseBranch).toBe("trunk");
+  expect(factory.limit("max_fix_attempts")).toBe(2);
+  expect(factory.runner("linux").egress).toEqual(["example.net"]);
+  expect(redactor.text("remove private-value")).toBe("remove [REDACTED]");
 });

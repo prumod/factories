@@ -309,6 +309,53 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     expect(o.gh.pulls).toHaveLength(1);
   });
 
+  dbTest("escalates at end when a review Worker ran without a verify-role Stage", async () => {
+    const dir = flatOfs((definition: Dict) => {
+      const stages = definition.blueprint.stages;
+      stages.implement.to = "review";
+      stages.review = { worker: "checker", prompt: "Review the change.", to: "end" };
+      delete stages.verify;
+    });
+    writeOfsFile(dir, "workers/checker/worker.md", "---\nworkerRole: review\n---\nReview the change.\n");
+    addOfsIntake(dir);
+    const { o, db, run } = await play(dir, (world) => {
+      world.results.implement = (call) => ({ ...implementOk(call), route: "review" });
+      world.results.stage = () => ({ skill: "stage", summary: "Reviewed", route: "end" });
+    });
+    expect(await history(db, run)).toEqual(["RECEIVED", "implement", "review", "ESCALATED"]);
+    expect(await lastReason(db, run)).toContain("no verify-role Stage passed on the head commit");
+    expect(o.gh.pulls).toEqual([]);
+  });
+
+  dbTest("sends a failed verify verdict back to implement before escalating at the fix limit", async () => {
+    const dir = flatOfs((definition: Dict) => {
+      definition.max_fix_attempts = 1;
+    });
+    addOfsIntake(dir);
+    const { o, db, run } = await play(dir, (world) => {
+      implementEachRound(world);
+      world.results.verify = (call) => verdict(call, { verdict: "fail", summary: "still wrong", route: "end" });
+    });
+    expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "implement", "verify", "ESCALATED"]);
+    expect(await lastReason(db, run)).toContain("still wrong (after 1 fix attempts)");
+    expect(o.gh.pulls).toEqual([]);
+  });
+
+  dbTest("refuses a change to a default protected path before pushing", async () => {
+    const dir = flatOfs();
+    addOfsIntake(dir);
+    const { o, db, run } = await play(dir, (world) => {
+      world.results.implement = (call) => {
+        writeFileSync(join(call.root, "workspace/repo/.github/workflows/ci.yml"), "on: [push, pull_request]\n");
+        return implementOk(call);
+      };
+    });
+    expect(run.state).toBe("ESCALATED");
+    expect(await lastReason(db, run)).toContain(".github/workflows/ci.yml");
+    expect(remoteSha(o.remote, `refs/heads/${runBranch(ISSUE, TITLE, run.id)}`)).toBeNull();
+    expect(o.gh.pulls).toEqual([]);
+  });
+
   for (const target of ["escalated", "rejected"]) {
     for (const sibling of [true, false]) {
       dbTest(`routes to ${target} ${sibling ? "as a sibling Stage" : "as an outcome"}`, async () => {

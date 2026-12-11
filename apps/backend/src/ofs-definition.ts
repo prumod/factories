@@ -1,14 +1,7 @@
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse } from "yaml";
-import {
-  CORE_PHASES,
-  FIXED_WAIT_STATES,
-  QUEUED_STATE,
-  RESUMABLE_STATES,
-  TERMINAL_STATES,
-  isWaitState,
-} from "@factory/api/chat";
+import { CORE_PHASES, FIXED_WAIT_STATES } from "@factory/api/chat";
 
 import { ofsTarget, reworkLimitOf } from "./blueprint.js";
 import type { Automation, Blueprint, BlueprintRoute, Dict, FlatStage, WorkerDefaults } from "./config.js";
@@ -31,7 +24,7 @@ export interface OfsDefinition {
   promptFiles: Array<string>;
 }
 
-function yaml(text: string, path: string): unknown {
+function parseYaml(text: string, path: string): unknown {
   try {
     return parse(text);
   } catch (error) {
@@ -41,7 +34,7 @@ function yaml(text: string, path: string): unknown {
   }
 }
 
-function files(root: string, directory: string, suffix: string): Array<string> {
+function listDefinitionFiles(root: string, directory: string, suffix: string): Array<string> {
   const dir = join(root, directory);
   if (!isDir(dir)) return [];
   const names = readdirSync(dir);
@@ -50,12 +43,12 @@ function files(root: string, directory: string, suffix: string): Array<string> {
     : globStar(dir, names, (name) => name.endsWith(suffix)).filter(isFile);
 }
 
-function markdown(coreDir: string, path: string, schema: string): OfsMarkdown {
+function readMarkdown(coreDir: string, path: string, schema: string): OfsMarkdown {
   const text = readFileSync(path, "utf8").replaceAll(/\r\n?/g, "\n");
   const content = text.startsWith("---\n") ? text.slice(4) : "";
   const fence = /^---(?:\n|$)/m.exec(content);
   if (!fence) throw new Error(`${path}: missing YAML front matter between --- lines`);
-  const front = yaml(content.slice(0, fence.index), path) ?? {};
+  const front = parseYaml(content.slice(0, fence.index), path) ?? {};
   return {
     path,
     front: checkOfsSchema(coreDir, schema, path, front),
@@ -63,7 +56,7 @@ function markdown(coreDir: string, path: string, schema: string): OfsMarkdown {
   };
 }
 
-function transitions(raw: string | Array<{ stage: string; when: string }>): Array<BlueprintRoute> {
+function routesOf(raw: string | Array<{ stage: string; when: string }>): Array<BlueprintRoute> {
   return typeof raw === "string" ? [{ to: raw, when: "always" }] : raw.map(({ stage, when }) => ({ to: stage, when }));
 }
 
@@ -86,17 +79,8 @@ function checkedPrompt(root: string, stage: string, file: string): string {
   return path;
 }
 
-const CORE_STATES = new Set([
-  QUEUED_STATE,
-  ...CORE_PHASES,
-  ...FIXED_WAIT_STATES,
-  ...RESUMABLE_STATES,
-  ...TERMINAL_STATES,
-]);
-
 function flatStage(root: string, id: string, raw: Dict): { stage: FlatStage; path?: string } {
-  if (CORE_STATES.has(id) || isWaitState(id))
-    throw new Error(`blueprint stage '${id}' conflicts with a core run state`);
+  if (!/^[a-z][a-z0-9_-]*$/.test(id)) throw new Error(`Stage name '${id}' is not supported yet`);
   if (raw.stages) throw new Error(`blueprint stage '${id}': nested Scopes are not supported yet`);
   if (raw.gates) throw new Error(`blueprint stage '${id}': Gates are not supported yet`);
   const path = typeof raw.prompt === "string" ? undefined : checkedPrompt(root, id, raw.prompt.file);
@@ -116,7 +100,7 @@ function flatStage(root: string, id: string, raw: Dict): { stage: FlatStage; pat
       skills: raw.skills ?? [],
       goalRounds: raw.goal_rounds === true,
       reworkLimit: reworkLimitOf(id, raw),
-      routes: transitions(raw.to),
+      routes: routesOf(raw.to),
     },
   };
 }
@@ -133,28 +117,43 @@ function checkWorkers(raw: Dict, workers: ReadonlyMap<string, OfsMarkdown>, runn
   if (raw.blueprint.worker !== foremen[0]![0]) {
     throw new Error(`blueprint.worker '${raw.blueprint.worker}' must name the Foreman '${foremen[0]![0]}'`);
   }
+  if (runners.size > 1 && typeof raw.workerDefaults.runner !== "string") {
+    throw new Error("runners/: name a default runner in workerDefaults.runner");
+  }
   checkRunner(runners, raw.workerDefaults.runner, "factory.yaml workerDefaults.runner");
   checkRunner(runners, raw.scorerDefaults?.runner, "factory.yaml scorerDefaults.runner");
   for (const { path, front } of workers.values()) checkRunner(runners, front.runner, path);
 }
 
+function checkSkillReferences(root: string, workerFile: string, skills: ReadonlyArray<string>, source: string): void {
+  for (const skill of skills) {
+    if (
+      !isFile(join(root, "skills", skill, "SKILL.md")) &&
+      !isFile(join(dirname(workerFile), "skills", skill, "SKILL.md"))
+    ) {
+      throw new Error(`${source} references unknown skill '${skill}'`);
+    }
+  }
+}
+
 function checkBlueprint(
-  start: ReadonlyArray<BlueprintRoute>,
+  root: string,
+  entry: string,
   stages: ReadonlyMap<string, FlatStage>,
   workers: ReadonlyMap<string, OfsMarkdown>,
 ): void {
-  for (const { to } of start) {
-    if (!stages.has(to)) throw new Error(`blueprint.start.to target '${to}' must be a sibling stage`);
-  }
-  for (const { id, worker, routes } of stages.values()) {
-    if (!workers.has(worker!)) throw new Error(`blueprint stage '${id}' references unknown worker '${worker}'`);
+  if (!stages.has(entry)) throw new Error(`blueprint.start.to target '${entry}' must be a sibling stage`);
+  for (const { id, worker, routes, skills } of stages.values()) {
+    const assigned = workers.get(worker!);
+    if (!assigned) throw new Error(`blueprint stage '${id}' references unknown worker '${worker}'`);
+    checkSkillReferences(root, assigned.path, skills, `blueprint Stage '${id}'`);
     for (const { to } of routes) {
       if (!ofsTarget(stages, to))
         throw new Error(`blueprint stage '${id}' target '${to}' is not a sibling stage or an outcome`);
     }
   }
 
-  const pending = new Set(start.map(({ to }) => to));
+  const pending = new Set([entry]);
   for (const id of pending) {
     for (const { to } of stages.get(id)!.routes) {
       if (to === "end") return;
@@ -170,14 +169,12 @@ export function ofsWorkerSettings(defaults: Dict, defaultRunner: string, worker:
   const runner = worker.runner ?? defaults.runner ?? defaultRunner;
   if (typeof worker.model === "string") return { provider: "claude", model: worker.model, runner };
   const type = over.type ?? base.type;
-  const auth = Object.hasOwn(over, "auth") ? over.auth : base.auth;
   const effort = Object.hasOwn(over, "reasoningLevel") ? over.reasoningLevel : base.reasoningLevel;
   return {
     provider: type === "agy" ? "agy" : "claude",
     model: over.model ?? base.model,
     runner,
     ...(typeof effort === "string" ? { effort } : {}),
-    ...(auth !== undefined ? { auth } : {}),
   };
 }
 
@@ -192,12 +189,15 @@ function checkHarness(harness: Dict | undefined, source: string): void {
 
 function checkUnavailable(raw: Dict, keys: ReadonlyArray<string>, source: string): void {
   for (const key of keys) {
-    if ((raw[key] ?? null) !== null) throw new Error(`${source}: '${key}' is not supported yet`);
+    const value = raw[key];
+    if (value === undefined || value === null) continue;
+    if ((key === "secrets" || key === "mcpServers") && Object.keys(value).length === 0) continue;
+    throw new Error(`${source}: '${key}' is not supported yet`);
   }
 }
 
 function readRunner(coreDir: string, file: string): Dict {
-  const runner = checkOfsSchema(coreDir, "runner.schema.json", file, yaml(readFileSync(file, "utf8"), file));
+  const runner = checkOfsSchema(coreDir, "runner.schema.json", file, parseYaml(readFileSync(file, "utf8"), file));
   const os = runner.platform?.os ?? "linux";
   if (os !== "linux") throw new Error(`${file}: runner platform '${os}' is not supported yet`);
   if (runner.capabilities?.computerUse === true) throw new Error(`${file}: runner computerUse is not supported yet`);
@@ -206,7 +206,7 @@ function readRunner(coreDir: string, file: string): Dict {
 }
 
 function readScorer(coreDir: string, path: string, defaults: Dict, runners: ReadonlyMap<string, Dict>): OfsMarkdown {
-  const scorer = markdown(coreDir, path, "scorer.schema.json");
+  const scorer = readMarkdown(coreDir, path, "scorer.schema.json");
   const { front } = scorer;
   checkRunner(runners, front.runner, path);
   return {
@@ -223,7 +223,7 @@ function readScorer(coreDir: string, path: string, defaults: Dict, runners: Read
 
 /** The trigger shape this engine already runs. Other OFS automation behavior lands separately. */
 function readAutomation(coreDir: string, file: string): Automation {
-  const { front, body } = markdown(coreDir, file, "automation.schema.json");
+  const { front, body } = readMarkdown(coreDir, file, "automation.schema.json");
   checkUnavailable(
     front,
     ["stage", "worker", "model", "harness", "runner", "secrets", "mcpServers", "requiredRepos"],
@@ -245,45 +245,65 @@ function readAutomation(coreDir: string, file: string): Automation {
   return { triggers: front.enabled === false ? [] : triggers, instruction: body.trim() };
 }
 
+function checkCodeForges(raw: Dict, path: string): void {
+  const repositoryForges = (raw.repositories ?? []).flatMap(({ codeForge }: Dict) =>
+    codeForge === undefined ? [] : [codeForge],
+  );
+  for (const forge of [...(raw.codeForges ?? []), ...repositoryForges]) {
+    if (forge !== "github") throw new Error(`${path}: code forge '${forge}' is not supported yet`);
+  }
+}
+
+const coreTimeoutStates = new Set([...CORE_PHASES, ...FIXED_WAIT_STATES]);
+
 export function readOfsDefinition(root: string, coreDir: string, text: string): OfsDefinition {
   const path = join(root, "factory.yaml");
-  const raw = checkOfsSchema(coreDir, "factory.schema.json", path, yaml(text, path));
+  const raw = checkOfsSchema(coreDir, "factory.schema.json", path, parseYaml(text, path));
+  checkCodeForges(raw, path);
   if (!raw.blueprint) throw new Error(`${path}: definitions without a blueprint are not supported yet`);
   checkUnavailable(raw, ["secrets", "mcpServers", "cloudProviders", "networkPolicy"], path);
   checkUnavailable(raw.workerDefaults, ["secrets", "mcpServers"], `${path} workerDefaults`);
   checkHarness(raw.workerDefaults.harness, `${path} workerDefaults`);
   const workers = new Map(
-    files(root, "workers", "worker.md").map((file) => [
+    listDefinitionFiles(root, "workers", "worker.md").map((file) => [
       basename(dirname(file)),
-      markdown(coreDir, file, "worker.schema.json"),
+      readMarkdown(coreDir, file, "worker.schema.json"),
     ]),
   );
   for (const { path: file, front } of workers.values()) {
     checkUnavailable(front, ["secrets", "mcpServers", "requiredRepos", "spawnableBy", "networkPolicy"], file);
     checkHarness(front.harness, file);
+    checkSkillReferences(root, file, front.skills ?? [], file);
   }
   const runners = new Map(
-    files(root, "runners", ".yaml").map((file) => [basename(file, ".yaml"), readRunner(coreDir, file)]),
+    listDefinitionFiles(root, "runners", ".yaml").map((file) => [basename(file, ".yaml"), readRunner(coreDir, file)]),
   );
+  if (runners.size === 0) throw new Error("runners/: a definition without a Runner is not supported yet");
   checkWorkers(raw, workers, runners);
-  if (runners.size === 0) throw new Error("runners/: this runtime requires a Linux runner with a dockerImage");
-  const start = transitions(raw.blueprint.start.to);
+  const start = routesOf(raw.blueprint.start.to);
+  if (start.length > 1) throw new Error(`${path}: conditional start is not supported yet`);
+  const entry = start[0]!.to;
   const rawStages: Dict = raw.blueprint.stages;
   const leaves = Object.entries(rawStages).map(([id, stage]) => flatStage(root, id, stage));
   const stages = new Map(leaves.map(({ stage }) => [stage.id, stage]));
-  checkBlueprint(start, stages, workers);
+  checkBlueprint(root, entry, stages, workers);
+  for (const state of Object.keys(raw.timeouts_minutes ?? {})) {
+    if (!stages.has(state) && !coreTimeoutStates.has(state)) {
+      throw new Error(`${path}: timeouts_minutes names unknown Stage or core state '${state}'`);
+    }
+  }
   return {
     raw,
     workers,
     runners,
     scorers: new Map(
-      files(root, "scorers", "scorer.md").map((file) => [
+      listDefinitionFiles(root, "scorers", "scorer.md").map((file) => [
         basename(dirname(file)),
         readScorer(coreDir, file, raw.scorerDefaults ?? {}, runners),
       ]),
     ),
     automations: new Map(
-      files(root, "automations", "automation.md").map((file) => [
+      listDefinitionFiles(root, "automations", "automation.md").map((file) => [
         basename(dirname(file)),
         readAutomation(coreDir, file),
       ]),
@@ -291,7 +311,7 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
     blueprint: {
       format: "0.1",
       worker: raw.blueprint.worker,
-      entry: start[0]!.to,
+      entry,
       stages,
       order: [...stages.keys()],
       approvals: {},

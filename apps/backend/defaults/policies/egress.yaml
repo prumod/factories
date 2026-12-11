@@ -1,0 +1,10 @@
+kind: egress
+default_action: deny
+allow:
+  - github.com
+  - api.github.com
+  - codeload.github.com
+  - objects.githubusercontent.com
+  - api.anthropic.com
+  - daily-cloudcode-pa.googleapis.com
+  - oauth2.googleapis.com

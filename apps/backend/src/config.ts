@@ -53,9 +53,9 @@ export const DEFINITION_FILES = [
   "policies",
   "stakes",
 ];
-// The TypeScript core (dist/ is built from src/) and what it runs on: the schemas and the dependencies,
+// The TypeScript core (dist/ is built from src/) and what it runs on: the schemas, defaults and dependencies,
 // locked in the repo root's bun.lock (LOCK_FILE).
-export const CORE_FILES = ["src", "schemas", "package.json"];
+export const CORE_FILES = ["src", "schemas", "defaults", "package.json"];
 export const LOCK_FILE = "bun.lock";
 export const EGRESS_POLICY = "policies/egress.yaml";
 export const REDACTION_POLICY = "policies/redaction.yaml";
@@ -156,7 +156,6 @@ export interface Worker {
   provider: Harness;
   model: string;
   effort?: string;
-  auth?: WorkerDefaults["auth"];
   runner: string;
   prompt: string;
   skillsDir: string;
@@ -307,7 +306,6 @@ export const SCHEDULER_DEFAULTS: Readonly<SchedulerSettings> = {
 
 /** `workerDefaults` in factory.yaml, every setting resolved. */
 export interface WorkerDefaults {
-  auth?: { source: "environment" } | null;
   model: string;
   runner: string;
   provider: Harness;
@@ -676,9 +674,13 @@ export class Config {
     return join(this.coreDir, "schemas", name);
   }
 
-  get redactionPolicyPath(): string | null {
-    const path = this.definitionPath(REDACTION_POLICY);
-    return this.raw.schemaVersion === "0.1" && !isFile(path) ? null : path;
+  policyPath(name: string): string {
+    const path = this.definitionPath(name);
+    return this.raw.schemaVersion === "0.1" && !isFile(path) ? join(this.coreDir, "defaults", name) : path;
+  }
+
+  get redactionPolicyPath(): string {
+    return this.policyPath(REDACTION_POLICY);
   }
 
   definitionPath(rel: string): string {
@@ -785,30 +787,6 @@ function flattenBlueprint(rawBlueprint: Dict | undefined): Blueprint | null {
   return { entry, stages, order, approvals };
 }
 
-const OFS_SETTINGS = {
-  base_branch: "main",
-  max_concurrent_runs: 1,
-  max_fix_attempts: 2,
-  max_goal_rounds: 3,
-  max_step_retries: 1,
-  poll_interval_seconds: 20,
-  protected_paths: [".github/workflows/**", ".github/CODEOWNERS"],
-  timeouts_minutes: {},
-  sandbox_user: { uid: 1000, gid: 1000 },
-  git_author: { name: "Factory", email: "factory@users.noreply.github.com" },
-  notify: { adapter: "slack", events: [] },
-};
-
-const OFS_CORE_HOSTS = [
-  "github.com",
-  "api.github.com",
-  "codeload.github.com",
-  "objects.githubusercontent.com",
-  "api.anthropic.com",
-  "daily-cloudcode-pa.googleapis.com",
-  "oauth2.googleapis.com",
-];
-
 function loadOfsStages(cfg: Config, ofs: OfsDefinition): void {
   cfg.blueprint = ofs.blueprint;
   cfg.runners = ofs.runners;
@@ -909,7 +887,13 @@ export function load(root: string, coreDir: string = HOME, githubFolder: GitHubF
   if (!ofs && doc?.schemaVersion !== "v1alpha2") {
     throw new Error(`${join(root, "factory.yaml")}: schemaVersion must be "0.1" or "v1alpha2"`);
   }
-  const raw = ofs ? { ...structuredClone(OFS_SETTINGS), ...doc, description: doc.description ?? "" } : doc;
+  const raw = ofs
+    ? {
+        ...(loadYaml(read(join(coreDir, "defaults", "ofs-settings.yaml"))) as Dict),
+        ...doc,
+        description: doc.description ?? "",
+      }
+    : doc;
   const included = ofs ? definitionFiles(root) : [];
   const extraFiles = ofs
     ? [...ofs.promptFiles, ...[...ofs.scorers.values()].map(({ path }) => relative(root, path))]
@@ -937,8 +921,7 @@ export function load(root: string, coreDir: string = HOME, githubFolder: GitHubF
     ? (loadYaml(read(join(root, PERMISSIONS_POLICY))) as Dict | null)
     : null;
   cfg.sandboxSecrets = [...(permissions?.secrets?.allowed_in_sandbox ?? [])];
-  const egress = join(root, EGRESS_POLICY);
-  cfg.egressAllow = ofs && !isFile(egress) ? [...OFS_CORE_HOSTS] : (loadYaml(read(egress)) as Dict).allow;
+  cfg.egressAllow = (loadYaml(read(cfg.policyPath(EGRESS_POLICY))) as Dict).allow;
   return cfg;
 }
 

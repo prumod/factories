@@ -61,6 +61,7 @@ COPY apps/browser/src /app/apps/browser/src
 RUN --mount=type=tmpfs,target=/tmp \
     bun run build && rm -rf apps/browser/src apps/browser/dist/server node_modules/.cache
 COPY apps/backend/schemas /app/apps/backend/schemas
+COPY apps/backend/defaults /app/apps/backend/defaults
 COPY deploy/init.sh /app/deploy/init.sh
 # The image holds no factory definition: each registered repository's factory folder
 # (FACTORY_DEFINITIONS_PATH) brings one (docs/running.md "Registering a repository"). The process runs one engine per factory.

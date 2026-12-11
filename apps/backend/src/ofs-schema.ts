@@ -35,7 +35,7 @@ function addLegacy(ajv: Ajv2020, coreDir: string, file: string, name: string): v
   ajv.addSchema({ ...schema, $id: name }, name);
 }
 
-function overlay(name: string, schema: Dict): Dict {
+function overlaySchema(name: string, schema: Dict): Dict {
   if (name === "factory.schema.json") {
     Object.assign(
       schema.properties,
@@ -51,7 +51,7 @@ function overlay(name: string, schema: Dict): Dict {
   return schema;
 }
 
-function schemas(coreDir: string): Ajv2020 {
+function ofsValidator(coreDir: string): Ajv2020 {
   const cached = validators.get(coreDir);
   if (cached) return cached;
   const ajv = new Ajv2020({ allErrors: true, strict: false });
@@ -61,14 +61,14 @@ function schemas(coreDir: string): Ajv2020 {
   const dir = join(coreDir, "schemas", "open-factory-spec");
   for (const name of readdirSync(dir).filter((file) => file.endsWith(".schema.json"))) {
     const schema: Dict = JSON.parse(readFileSync(join(dir, name), "utf8"));
-    ajv.addSchema(overlay(name, schema), name);
+    ajv.addSchema(overlaySchema(name, schema), name);
   }
   validators.set(coreDir, ajv);
   return ajv;
 }
 
 export function checkOfsSchema(coreDir: string, name: string, path: string, value: unknown): Dict {
-  const validate = schemas(coreDir).getSchema<Dict>(name);
+  const validate = ofsValidator(coreDir).getSchema<Dict>(name);
   if (!validate) throw new Error(`missing open-factory-spec schema '${name}'`);
   const doc: Dict = typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
   if (validate(value)) return doc;
