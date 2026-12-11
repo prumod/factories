@@ -1060,8 +1060,13 @@ export class AgentSandbox {
     const waitSkill = waitSkillOf(result);
     if (waitSkill !== null) {
       if (kind === "transition") {
-        const request = waitSkill === "question" ? "asked a Question" : "requested approval";
-        throw new ForemanChoiceFailure(`The Foreman ${request} during a Transition choice`);
+        if (waitSkill === "approval") {
+          throw new ForemanChoiceFailure("The Foreman requested approval during a Transition choice");
+        }
+        const reason = "The Foreman asked a Question during a Transition choice";
+        const question = QuestionWaitSchema.safeParse(result);
+        const prompt = question.success ? this.ctx.redactor.text(question.data.prompt).trim().slice(0, 500) : "";
+        throw new ForemanChoiceFailure(prompt ? `${reason}. ${prompt}` : reason);
       }
       const wait = parseWaitRequest(kind, waitSkill, result);
       const snapshotId = await this.snapshotAndRelease();

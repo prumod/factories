@@ -553,13 +553,18 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
 
   dbTest("a Question during a Foreman choice escalates without retrying", async () => {
     const { db, run } = await play(conditionalExit(), (world) => {
-      world.results.transition = () => ({ skill: "question", prompt: "Is the change ready to verify?" });
+      world.results.transition = () => ({
+        skill: "question",
+        prompt: `Is the change ready to verify with ${GH_TOKEN}?`,
+      });
     });
     const choices = (await db.stepsForRun(run.id)).filter((step) => step.role === "foreman");
 
     expect(await history(db, run)).toEqual(["RECEIVED", "implement", "ESCALATED"]);
     expect(choices).toHaveLength(1);
-    expect(await lastReason(db, run)).toContain("The Foreman asked a Question during a Transition choice");
+    expect(await lastReason(db, run)).toBe(
+      "The Foreman asked a Question during a Transition choice. Is the change ready to verify with [REDACTED]?",
+    );
   });
 
   dbTest("a Stage named escalated wins when the Foreman chooses it", async () => {
