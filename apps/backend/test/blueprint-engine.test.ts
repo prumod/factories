@@ -1551,14 +1551,8 @@ describe("no route a Worker chooses gets past the hard guardrails", () => {
 // ---- grading ----
 
 describe("Grading of unaided Stake attachments is a core phase after verification", () => {
-  const withStake = () =>
-    variant((_f, d) => {
-      mkdirSync(join(d, "stakes"));
-      write(
-        join(d, "stakes/no-any.md"),
-        "---\ncheck: No new any.\nsuspended: false\n---\nNever use the any type in new code.\n",
-      );
-    });
+  const stake = "---\ncheck: No new any.\nsuspended: false\n---\nNever use the any type in new code.\n";
+  const withStake = () => variant((_f, d) => writeOfsFile(d, "stakes/no-any.md", stake));
 
   /** The run takes the stake as an unaided attachment, as the schedule decides for a stake that is due for recall. */
   async function attachUnaided(db: PgDb, o: Outside): Promise<void> {
@@ -1574,6 +1568,30 @@ describe("Grading of unaided Stake attachments is a core phase after verificatio
       at,
     );
   }
+
+  dbTest("grades an OFS unaided attachment with scorerDefaults and no Grader Worker", async () => {
+    const dir = flatOfs((definition: Dict) => {
+      definition.scorerDefaults = { model: "stake-judge", runner: "judging" };
+    });
+    writeOfsFile(dir, "runners/judging.yaml", "platform:\n  arch: aarch64\n  linux:\n    dockerImage: judge-test:1\n");
+    writeOfsFile(dir, "stakes/no-any.md", stake);
+    addOfsIntake(dir);
+    const o = outside(dir);
+    o.results.verify = (call) => verdict(call, { route: "end" });
+    const { db } = await freshDb();
+    const eng = factory(db, o);
+    await cycle(eng);
+    await attachUnaided(db, o);
+    const run = await runToEnd(eng, db, o);
+    const gradeCall = o.agentCalls.find((call) => call.skill === "grade");
+    // state verification
+    expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "GRADE", "OPEN_PR", "DONE"]);
+    expect(await db.attachmentsForRun(run.id)).toMatchObject([{ stake: "no-any", kind: "unaided", grade: "good" }]);
+    expect(gradeCall?.command).toContain("--model stake-judge");
+    expect(gradeCall?.command).toContain("Grade each unaided Stake attachment");
+    expect(o.sb.created).toContainEqual(expect.objectContaining({ image: "judge-test:1" }));
+    expect(o.gh.pulls).toHaveLength(1);
+  });
 
   dbTest(
     "runs automatically between verification and the PR, outside the blueprint, and records the grades",

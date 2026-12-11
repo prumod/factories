@@ -476,6 +476,15 @@ export class Config {
     return this.workerDefaults.model;
   }
 
+  /** The OFS Stake judge's model and runner. An empty model lets Claude Code choose its default. */
+  get scorerDefaults(): Pick<WorkerDefaults, "model" | "runner"> | null {
+    if (this.raw.schemaVersion !== "0.1") return null;
+    return {
+      model: this.raw.scorerDefaults?.model ?? "",
+      runner: this.raw.scorerDefaults?.runner ?? this.defaultRunner,
+    };
+  }
+
   /** The issue_assigned trigger of one automation: its filter, and its instruction for the foreman. */
   issueTrigger(automation: string): Trigger {
     const t = this.issueTriggers().find((x) => x.name === automation);

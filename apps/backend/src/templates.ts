@@ -117,8 +117,8 @@ export interface EventData {
    * restart left it unwatched (ADR 0005): it tells the agent its session was interrupted, to continue and to check its last tool call.
    */
   "restart-prompt": { stage: StageContext };
-  /** The prompt of the core's Grading phase for its GRADER Worker. The rules it grades are in its input files, not here. */
-  "grading-prompt": { worker: Worker };
+  /** The Grading phase prompt. The v1alpha2 GRADER Worker supplies its own prompt. */
+  "grading-prompt": { worker: Worker | undefined };
   /**
    * The dashboard chat model's system prompt. A chat belongs to no run: the payload has no `run`.
    * One chat serves every factory the process runs (`factories`, in definition order); the
