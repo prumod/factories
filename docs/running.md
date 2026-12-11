@@ -37,7 +37,7 @@ To add a factory, add a `.prumod-factory/` folder to its repository and register
 |---|---|
 | `init` | One-shot. Generates internal secrets (database password, sandbox API key, dashboard session secret) into the `secrets` volume. Runs before every start; existing secrets are kept. |
 | `postgres` | Database `factory` (runs, states, steps, effects). |
-| `opensandbox` | OpenSandbox server. Starts one fresh sandbox per step from the image of the Stage's Runner (`.prumod-factory/runners/*.yaml`: `dockerImage`, the target repo's toolchain), as `sandbox_user` (uid 1000), with deny-by-default egress: the core hosts in the definition's `policies/egress.yaml` plus the runner's `egress` list, enforced by name and by IP (`deploy/opensandbox.toml`: `mode = "dns+nft"`). The factory mounts its agent tools read-only at `/opt/factory-tools` (see below). |
+| `opensandbox` | OpenSandbox server. Starts one fresh sandbox per step from the image of the Stage's Runner (`.prumod-factory/runners/*.yaml`: `dockerImage`, the target repo's toolchain), as `sandbox_user` (uid 1000), with deny-by-default egress: for a v1alpha2 definition, the core hosts in the definition's `policies/egress.yaml` plus the runner's `egress` list; for a 0.1 definition, the core allowlist (`apps/backend/defaults/policies/egress.yaml`) with the Worker's or factory's `networkPolicy` applied; enforced by name and by IP (`deploy/opensandbox.toml`: `mode = "dns+nft"`). The factory mounts its agent tools read-only at `/opt/factory-tools` (see below). |
 | `factory` | The orchestrator: one engine per definition polls issues, interprets the blueprint, starts each step, runs Claude Code in sandboxes, pushes branches, opens the PR, writes run records. It also serves the dashboard. |
 
 ## Flow
