@@ -454,7 +454,8 @@ export type StepFields = Partial<Omit<Step, "id" | "run_id" | "reattaches" | "ag
 /** How a claimed step ended: what it produced, or why it failed or was interrupted, and when. */
 export type StepEnd =
   | { status: "succeeded"; outcome: Dict; finished_at: Date; session_snapshot_id?: string }
-  | { status: "failed" | "interrupted"; error: string; finished_at: Date };
+  | { status: "failed"; error: string; finished_at: Date; outcome?: Dict }
+  | { status: "interrupted"; error: string; finished_at: Date };
 
 /** What one save of a chat message writes: the message (null: nothing) and new content for other stored messages. */
 export type ChatMessageMerge = (

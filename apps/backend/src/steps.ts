@@ -31,6 +31,7 @@ import {
   DONE_CHECK_OUTPUT,
   ensureCurrent,
   fenceOf,
+  ForemanChoiceFailure,
   jsonIndent,
   runDir,
   SessionSnapshot,
@@ -1108,6 +1109,7 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
           status: "failed",
           error: cut(ctx.redactor.text(error.message), 2000),
           finished_at: now(),
+          ...(error instanceof ForemanChoiceFailure ? { outcome: { retryable: false } } : {}),
         });
         log.warning(`step ${stepId} failed: ${cut(ctx.redactor.text(error.message), 500)}`);
       } else {

@@ -17,7 +17,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { QUEUED_STATE } from "@factory/api/chat";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { ErrorObject, ValidateFunction } from "ajv/dist/2020.js";
 import { z } from "zod";
@@ -61,6 +60,9 @@ const log = getLogger("factory.sandbox-runner");
 export class StepFailure extends Error {
   override name = "StepFailure";
 }
+
+/** A Foreman choice that must escalate the run on the next tick. */
+export class ForemanChoiceFailure extends StepFailure {}
 
 /** The run moved on while this step ran; drop its effects. */
 export class Superseded extends Error {
@@ -558,8 +560,8 @@ export class AgentSandbox {
       opts,
     );
     if (reattach) {
-      // Conditional start uses the queued state, so only time since the Foreman began counts toward its timeout.
-      const enteredAt = step.state === QUEUED_STATE ? (step.started_at ?? step.created_at) : run.state_entered_at;
+      const enteredAt =
+        step.role === RECORD_ROLE.transition ? (step.started_at ?? step.created_at) : run.state_entered_at;
       startedMs = timer.now() - (await runningSinceS((from, to) => ctx.db.downtimeS(from, to), enteredAt)) * 1000;
     }
     try {
@@ -760,6 +762,7 @@ export class AgentSandbox {
       const remainingS = this.remainingS();
       if (remainingS <= 0) {
         if (graceS === 0 || graced) {
+          if (kind === "transition") throw new ForemanChoiceFailure("The Foreman's choice timed out");
           throw new StepFailure(`${kind}: timed out waiting for the agent${after === "" ? "" : ` ${after}`}`);
         }
         graced = true;
@@ -1055,7 +1058,11 @@ export class AgentSandbox {
       throw new StepFailure(`${kind}: result file is not JSON: ${(error as Error).message}`);
     }
     const waitSkill = waitSkillOf(result);
-    if (waitSkill !== null && kind !== "transition") {
+    if (waitSkill !== null) {
+      if (kind === "transition") {
+        const request = waitSkill === "question" ? "asked a Question" : "requested approval";
+        throw new ForemanChoiceFailure(`The Foreman ${request} during a Transition choice`);
+      }
       const wait = parseWaitRequest(kind, waitSkill, result);
       const snapshotId = await this.snapshotAndRelease();
       return { kind: "wait", wait, snapshotId };

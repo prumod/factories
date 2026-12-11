@@ -920,10 +920,37 @@ export class Engine<C extends Ctx = Ctx> {
 
   /** Seconds the factory has been running since the run entered its state: wall time minus downtime. `limitS` is the limit the caller checks the age against: a step's timeout, or a gate's own limit. */
   async runningAgeS(run: Run, limitS: number = this.ctx.cfg.timeoutS(run.state)): Promise<number> {
-    const at = now();
-    const wallS = (at.getTime() - run.state_entered_at.getTime()) / 1000;
+    return this.runningAgeSince(run.state_entered_at, limitS);
+  }
+
+  private async runningAgeSince(enteredAt: Date, limitS: number, at?: Date): Promise<number> {
+    at ??= now();
+    const wallS = (at.getTime() - enteredAt.getTime()) / 1000;
     if (wallS <= limitS) return wallS; // within the limit either way: skip the query
-    return runningSinceS((from, to) => this.db.downtimeS(from, to), run.state_entered_at, at);
+    return runningSinceS((from, to) => this.db.downtimeS(from, to), enteredAt, at);
+  }
+
+  private async timeoutReason(run: Run, step: Step | null | undefined): Promise<string | null> {
+    if (step?.role === RECORD_ROLE.transition) {
+      const limit = this.ctx.cfg.timeoutS(run.state);
+      if (
+        step.started_at === null ||
+        (await this.runningAgeSince(step.started_at, limit, step.finished_at ?? undefined)) <= limit
+      )
+        return null;
+      const minutes = Math.floor(limit / 60);
+      return `The Foreman's choice timed out after ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+    }
+    const limit = stateTimeoutS(this.ctx.cfg, run.state);
+    if (limit === null) return null;
+    const age =
+      step?.status === "succeeded" && step.finished_at
+        ? await this.runningAgeSince(run.state_entered_at, limit, step.finished_at)
+        : await this.runningAgeS(run, limit);
+    if (age <= limit) return null;
+    const gate = gateOfWait(run.state);
+    const label = gate !== null ? `gate ${gate}` : run.state;
+    return `${label} timed out after ${Math.floor(limit / 60)} minutes`;
   }
 
   async activeRuns(): Promise<number> {
@@ -943,18 +970,19 @@ export class Engine<C extends Ctx = Ctx> {
     const state = run.state;
     const desc = describeRunState(state);
     if (desc.lifecycle === "Resumable" || desc.lifecycle === "PermanentTerminal") return;
-    const limit = stateTimeoutS(this.ctx.cfg, state);
-    if (limit !== null && (await this.runningAgeS(run, limit)) > limit) {
-      const gate = gateOfWait(state);
-      const label = gate !== null ? `gate ${gate}` : state;
-      await this.escalate(run, `${label} timed out after ${Math.floor(limit / 60)} minutes`);
+    const blueprint = this.ctx.cfg.blueprint;
+    const choosingStart = desc.lifecycle === "Queued" && this.ctx.cfg.startTransitions(run.automation) !== undefined;
+    const ofsStage = blueprint?.format === "0.1" && blueprint.stages.has(state);
+    const step = choosingStart || ofsStage ? await this.db.currentStep(run) : undefined;
+    const timeout = await this.timeoutReason(run, step);
+    if (timeout !== null) {
+      await this.escalate(run, timeout);
       return;
     }
     if (desc.lifecycle === "Queued") {
-      if (this.ctx.cfg.startTransitions(run.automation)) {
-        const step = await this.db.currentStep(run);
+      if (choosingStart) {
         if (step || (await this.activeRuns()) < this.ctx.cfg.limit("max_concurrent_runs")) {
-          await this.driveStep(run);
+          await this.driveStep(run, step);
         }
         return;
       }
@@ -969,12 +997,12 @@ export class Engine<C extends Ctx = Ctx> {
         await this.enterStage(run, entry, "picked from the queue");
       }
     } else if (isStepState(this.ctx.cfg, state)) {
-      await this.driveStep(run);
+      await this.driveStep(run, step);
     }
   }
 
-  async driveStep(run: Run): Promise<void> {
-    let step = await this.db.currentStep(run);
+  async driveStep(run: Run, current?: Step | null): Promise<void> {
+    let step = current === undefined ? await this.db.currentStep(run) : current;
     if (step === null) {
       let created: { role: string | null; model: string | null; provider: Step["provider"] };
       try {
@@ -997,6 +1025,10 @@ export class Engine<C extends Ctx = Ctx> {
       await this.retry(run, step, false);
     } else if (st === "failed") {
       const routing = step.role === RECORD_ROLE.transition;
+      if (routing && step.outcome?.retryable === false) {
+        await this.escalate(run, py(step.error));
+        return;
+      }
       const tries = (await this.db.stepsForRun(run.id)).filter(
         (s) =>
           s.state_seq === run.state_seq && s.status === "failed" && (s.role === RECORD_ROLE.transition) === routing,

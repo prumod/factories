@@ -306,6 +306,7 @@ export function registerCoreTemplates(on: On): void {
         conditions in declaration order. Write the target of the first matching Transition as <code>route</code> and
         explain your choice in <code>reason</code>.
       </p>
+      <p>Questions belong inside a Stage. If you need a person to decide, choose a declared escalation Transition.</p>
     </>
   ));
 
