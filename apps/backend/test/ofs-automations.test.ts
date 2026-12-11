@@ -142,6 +142,152 @@ describe("filters accept a plain list, in and not_in", () => {
   });
 });
 
+describe("Warp's documented examples load and start runs (B1)", () => {
+  test("issue_assigned with repos and labels and no assignee filter starts a run for any person's assignment", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1, {
+      labels: ["factory-ready"],
+      assignees: ["anyone"],
+      events: [labeled("factory-ready", "2026-11-25T09:00:00Z"), assigned("anyone", "alice", "2026-11-25T09:01:00Z")],
+    });
+    gh.issue(2, {
+      labels: ["other"],
+      assignees: ["anyone"],
+      events: [labeled("other", "2026-11-25T09:00:00Z"), assigned("anyone", "alice", "2026-11-25T09:01:00Z")],
+    });
+    const root = definition({ auto: github("issue_assigned", "{repos: [example/api], labels: [factory-ready]}") });
+    expect(await started(root, gh)).toEqual([["auto", 1]]);
+  });
+
+  test("issue_assigned with only repos matches an assignment of any label", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1, { assignees: ["dev"], events: [assigned("dev", "alice", "2026-11-25T09:01:00Z")] });
+    gh.issue(2, { assignees: [] });
+    const root = definition({ auto: github("issue_assigned", "{repos: [example/api]}") });
+    expect(await started(root, gh)).toEqual([["auto", 1]]);
+  });
+
+  test("an exclusion-only issue_labeled trigger enumerates open issues and skips the excluded label", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1, { labels: ["go"], events: [labeled("go", "2026-11-25T09:00:00Z")] });
+    gh.issue(2, { labels: ["go", "blocked"], events: [labeled("go", "2026-11-25T09:00:00Z")] });
+    gh.issue(3, { labels: ["blocked"], events: [labeled("blocked", "2026-11-25T09:00:00Z")] });
+    gh.issue(4, { labels: ["urgent"], events: [labeled("urgent", "2026-11-25T09:00:00Z")] });
+    const root = definition({
+      auto: github("issue_labeled", "{repos: [example/api], labels: {not_in: [blocked]}}"),
+    });
+    expect(await started(root, gh)).toEqual([
+      ["auto", 1],
+      ["auto", 4],
+    ]);
+  });
+
+  test("an issue_labeled trigger with no labels filter matches any label a person added", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1, { labels: ["anything"], events: [labeled("anything", "2026-11-25T09:00:00Z")] });
+    gh.issue(2, { labels: [] });
+    const root = definition({ auto: github("issue_labeled", "{repos: [example/api]}") });
+    expect(await started(root, gh)).toEqual([["auto", 1]]);
+  });
+
+  test("an inclusion list keeps the selective query: one search per listed value, never the whole repository", async () => {
+    const gh = new FakeGitHub(REPO);
+    const searches: Array<Record<string, unknown>> = [];
+    const paged = gh.paged.bind(gh);
+    gh.paged = (path, params) => {
+      if (path.endsWith("/issues")) searches.push({ ...params });
+      return paged(path, params);
+    };
+    const root = definition({
+      labeled: github("issue_labeled", "{repos: [example/api], labels: [go, ship]}"),
+      assigned: github("issue_assigned", "{repos: [example/api], assignees: [dev]}"),
+      byLabel: github("issue_assigned", "{repos: [example/api], labels: [factory-ready]}"),
+    });
+    await started(root, gh);
+    expect(searches.map((search) => Object.keys(search).sort().join())).not.toContain("direction,sort,state");
+    expect(searches).toHaveLength(4);
+  });
+});
+
+describe("GitHub logins and repository names compare case-insensitively (S4)", () => {
+  test("a not_in author excludes a comment whose login differs only in case", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1);
+    gh.issue(2);
+    gh.comment(1, "from the excluded person", { login: "Alice", at: minutesAgo(5) });
+    gh.comment(2, "from someone else", { login: "Bob", at: minutesAgo(5) });
+    const root = definition({ auto: github("issue_commented", "{repos: [example/api], authors: {not_in: [alice]}}") });
+    expect(await started(root, gh)).toEqual([["auto", 2]]);
+  });
+
+  test("an in author matches a comment whose login differs only in case", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1);
+    gh.comment(1, "hello", { login: "ALICE", at: minutesAgo(5) });
+    const root = definition({ auto: github("issue_commented", "{repos: [example/api], authors: [alice]}") });
+    expect(await started(root, gh)).toEqual([["auto", 1]]);
+  });
+
+  test("assignees and the person who assigned compare without case", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1, {
+      labels: ["go"],
+      assignees: ["Dev"],
+      events: [labeled("go", "2026-11-25T09:00:00Z"), assigned("Dev", "Maintainer", "2026-11-25T09:01:00Z")],
+    });
+    gh.issue(2, {
+      labels: ["go"],
+      assignees: ["Dev"],
+      events: [labeled("go", "2026-11-25T09:00:00Z"), assigned("Dev", "Stranger", "2026-11-25T09:01:00Z")],
+    });
+    const root = definition({
+      auto: github(
+        "issue_assigned",
+        "{repos: [example/api], assignees: [dev], labels: [go], authors: {in: [maintainer], not_in: [STRANGER]}}",
+      ),
+    });
+    expect(await started(root, gh)).toEqual([["auto", 1]]);
+  });
+
+  test("a repos filter matches the target repository whatever the case of its name", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1, { labels: ["go"], events: [labeled("go", "2026-11-25T09:00:00Z")] });
+    const root = definition({
+      included: github("issue_labeled", "{repos: [Example/API], labels: [go]}"),
+      excluded: github("issue_labeled", "{repos: {not_in: [EXAMPLE/api]}, labels: [go]}"),
+    });
+    expect(await started(root, gh)).toEqual([["included", 1]]);
+  });
+
+  test.each([
+    ["authors", "{repos: [example/api], authors: {in: [Alice], not_in: [alice]}}"],
+    ["assignees", "{repos: [example/api], assignees: {in: [Dev], not_in: [dev]}, labels: [go]}"],
+    ["repos", "{repos: {in: [Example/Api], not_in: [example/api]}, labels: [go]}"],
+  ])("a %s login in both in and not_in is rejected even when the case differs", (_key, filter) => {
+    expect(() => load(definition({ auto: github("issue_assigned", filter) }))).toThrow(/is in both in and not_in/);
+  });
+});
+
+describe("a comment trigger follows only its declared filters (S5)", () => {
+  test("an exclusion-only authors filter lets a collaborator who is not an owner or member start a run", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1);
+    gh.comment(1, "from a collaborator", { login: "carol", at: minutesAgo(5), author_association: "COLLABORATOR" });
+    const root = definition({
+      auto: github("issue_commented", "{repos: [example/api], authors: {not_in: [blocked-user]}}"),
+    });
+    expect(await started(root, gh)).toEqual([["auto", 1]]);
+  });
+
+  test("a comment trigger with no authors filter lets any person start a run", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1);
+    gh.comment(1, "from a passer-by", { login: "carol", at: minutesAgo(5), author_association: "NONE" });
+    const root = definition({ auto: github("issue_commented", "{repos: [example/api]}") });
+    expect(await started(root, gh)).toEqual([["auto", 1]]);
+  });
+});
+
 describe("the GitHub events Warp names", () => {
   test("issue_assigned starts a run for an issue a person assigned", async () => {
     const gh = new FakeGitHub(REPO);
@@ -310,14 +456,19 @@ describe("unknown events, keys and operators are rejected at load", () => {
       /filter 'labels' must be a list or an in\/not_in object of strings/,
     ],
     [
-      "an issue_labeled trigger that names no label to look for",
-      github("issue_labeled", "{repos: [example/api], labels: {not_in: [blocked]}}"),
-      /issue_labeled needs filter 'labels' to list at least one label in/,
+      "an event named after an inherited object property",
+      github("toString", "{repos: [example/api]}"),
+      /trigger 'github\/toString' is not supported yet/,
     ],
     [
-      "an issue_assigned trigger that names no assignee to look for",
-      github("issue_assigned", "{repos: [example/api], labels: [go]}"),
-      /issue_assigned needs filter 'assignees' to list at least one login in/,
+      "keywords on a comment event, naming the key",
+      github("pull_request_commented", "{repos: [example/api], keywords: [retest]}"),
+      /filter key 'keywords' is not supported yet/,
+    ],
+    [
+      "skip_bots self, naming the key",
+      github("issue_labeled", "{repos: [example/api], labels: [go], skip_bots: self}"),
+      /filter key 'skip_bots' is not supported yet/,
     ],
     [
       "a filter on a schedule",

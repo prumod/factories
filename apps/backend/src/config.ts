@@ -237,6 +237,8 @@ export interface GitHubTrigger {
   labels: Array<string>;
   authors: Array<string>;
   exclude: GitHubExclusions;
+  /** A 0.1 trigger: logins compare without case, absent filters are wildcards, and only declared filters apply. */
+  ofs: boolean;
 }
 
 /** One schedule trigger of an automation: a five-field cron in an IANA timezone (UTC unless the trigger names one). */
@@ -424,15 +426,20 @@ export class Config {
    */
   githubTriggers(): Array<GitHubTrigger> {
     const env = this.environment;
+    const ofs = this.raw.schemaVersion === "0.1";
     const withEnvironment = (labels: ReadonlyArray<string>) =>
       env === null ? [...labels] : labels.map((l) => `${l}@${env}`);
+    const forTarget = (t: Dict): boolean =>
+      ofs
+        ? allowsValue(matcherOf(t.filter?.repos, { ignoreCase: true }), this.targetRepo, { ignoreCase: true })
+        : (t.filter?.repos ?? []).includes(this.targetRepo);
     return [...this.automations.keys()].sort(codepointCompare).flatMap((name) =>
       this.automations
         .get(name)!
-        .triggers.filter((t) => t.provider === "github" && allowsValue(matcherOf(t.filter?.repos), this.targetRepo))
+        .triggers.filter((t) => t.provider === "github" && forTarget(t))
         .map((t) => {
           const [assignees, labels, authors] = ["assignees", "labels", "authors"].map((key) =>
-            matcherOf(t.filter?.[key]),
+            matcherOf(t.filter?.[key], { ignoreCase: ofs && key !== "labels" }),
           );
           return {
             name,
@@ -445,6 +452,7 @@ export class Config {
               labels: withEnvironment(labels!.notIn),
               authors: [...authors!.notIn],
             },
+            ofs,
           };
         }),
     );

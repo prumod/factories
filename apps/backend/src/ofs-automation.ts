@@ -12,32 +12,28 @@ import { parseMatcher } from "./matcher.js";
 const ASSIGNMENT_KEYS = ["repos", "labels", "assignees", "authors", "skip_bots"];
 const COMMENT_KEYS = ["repos", "labels", "authors", "keywords", "skip_bots"];
 
-/** The filter keys Warp documents for each GitHub event this factory runs. */
-const GITHUB_EVENTS: Readonly<Record<string, ReadonlyArray<string>>> = {
-  issue_assigned: ASSIGNMENT_KEYS,
-  issue_labeled: ASSIGNMENT_KEYS,
-  issue_commented: COMMENT_KEYS,
-  pull_request_commented: COMMENT_KEYS,
-};
+/** The filter keys Warp documents for each GitHub event this factory runs. A Map: an event named `toString` is no event. */
+const GITHUB_EVENTS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
+  ["issue_assigned", ASSIGNMENT_KEYS],
+  ["issue_labeled", ASSIGNMENT_KEYS],
+  ["issue_commented", COMMENT_KEYS],
+  ["pull_request_commented", COMMENT_KEYS],
+]);
 
-/** The enumerating filter an event's intake searches by: without values to search for, it can find nothing. */
-const SEARCH_KEYS: Readonly<Record<string, { key: string; noun: string }>> = {
-  issue_assigned: { key: "assignees", noun: "login" },
-  issue_labeled: { key: "labels", noun: "label" },
-};
+/** The filters whose values GitHub compares without regard to case: logins and `owner/repo` names. */
+const CASE_INSENSITIVE_KEYS = new Set(["repos", "assignees", "authors"]);
 
-function checkGitHubFilter(file: string, event: string, filter: Dict): void {
+function checkGitHubFilter(file: string, event: string, keys: ReadonlyArray<string>, filter: Dict): void {
   for (const [key, value] of Object.entries(filter)) {
-    if (!GITHUB_EVENTS[event]!.includes(key))
-      throw new Error(`${file}: unknown filter key '${key}' for github/${event}`);
+    if (!keys.includes(key)) throw new Error(`${file}: unknown filter key '${key}' for github/${event}`);
     if (key === "keywords") throw new Error(`${file}: filter key 'keywords' is not supported yet`);
     if (key === "skip_bots") {
       // Bots' events never start a run, which is what `all` (Warp's default) asks for.
       if (value !== undefined && value !== null && value !== "all")
-        throw new Error(`${file}: filter key 'skip_bots' is not supported yet`);
+        throw new Error(`${file}: filter key 'skip_bots' is not supported yet (skip_bots: ${String(value)})`);
       continue;
     }
-    const parsed = parseMatcher(value);
+    const parsed = parseMatcher(value, { ignoreCase: CASE_INSENSITIVE_KEYS.has(key) });
     if ("problem" in parsed) {
       throw new Error(
         parsed.problem === "shape"
@@ -46,15 +42,6 @@ function checkGitHubFilter(file: string, event: string, filter: Dict): void {
       );
     }
   }
-  const search = SEARCH_KEYS[event];
-  if (search && parseMatcherIn(filter[search.key]).length === 0) {
-    throw new Error(`${file}: ${event} needs filter '${search.key}' to list at least one ${search.noun} in`);
-  }
-}
-
-function parseMatcherIn(value: unknown): ReadonlyArray<string> {
-  const parsed = parseMatcher(value);
-  return "matcher" in parsed ? parsed.matcher.in : [];
 }
 
 function readScheduleTrigger(file: string, trigger: Dict): Dict {
@@ -82,11 +69,10 @@ export function readOfsTriggers(file: string, entries: ReadonlyArray<Dict>): Arr
   return entries.map((trigger) => {
     const { provider, event } = trigger;
     if (provider === "schedule" && event === "cron_fired") return readScheduleTrigger(file, trigger);
-    if (provider !== "github" || GITHUB_EVENTS[event] === undefined) {
-      throw new Error(`${file}: trigger '${provider}/${event}' is not supported yet`);
-    }
+    const keys = provider === "github" ? GITHUB_EVENTS.get(event) : undefined;
+    if (keys === undefined) throw new Error(`${file}: trigger '${provider}/${event}' is not supported yet`);
     if (trigger.timezone !== undefined) throw new Error(`${file}: timezone belongs to schedule triggers`);
-    checkGitHubFilter(file, event, trigger.filter ?? {});
+    checkGitHubFilter(file, event, keys, trigger.filter ?? {});
     return { provider, event, filter: trigger.filter ?? {} };
   });
 }

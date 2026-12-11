@@ -330,7 +330,12 @@ export class FakeGitHub implements GitHubApi {
     let m: RegExpExecArray | null;
     if (method === "GET" && rest === "/issues") {
       return [...this.issues.values()]
-        .filter((i) => i.state === p.state && (p.assignee === undefined || i.assignees.includes(String(p.assignee))))
+        .filter(
+          (i) =>
+            i.state === p.state &&
+            (p.assignee === undefined ||
+              i.assignees.some((login) => login.toLowerCase() === String(p.assignee).toLowerCase())),
+        )
         .flatMap((i) =>
           p.labels === undefined ||
           String(p.labels)
