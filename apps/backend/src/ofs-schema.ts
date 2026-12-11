@@ -35,8 +35,11 @@ function addLegacy(ajv: Ajv2020, coreDir: string, file: string, name: string): v
   ajv.addSchema({ ...schema, $id: name }, name);
 }
 
-function overlaySchema(name: string, schema: Dict): Dict {
+export function overlaySchema(name: string, schema: Dict): Dict {
   if (name === "factory.schema.json") {
+    if (!schema.properties || typeof schema.properties !== "object") throw new Error(`${name}: /properties missing`);
+    if (!schema.$defs?.blueprintStage?.properties || typeof schema.$defs.blueprintStage.properties !== "object")
+      throw new Error(`${name}: /$defs/blueprintStage/properties missing`);
     Object.assign(
       schema.properties,
       Object.fromEntries(factoryKeys.map((key) => [key, { $ref: `${legacyFactory}#/properties/${key}` }])),
@@ -47,7 +50,10 @@ function overlaySchema(name: string, schema: Dict): Dict {
       rework_limit: { $ref: `${legacyFactory}#/$defs/stage/properties/rework_limit` },
     });
   }
-  if (name === "worker.schema.json") schema.properties.skills = { $ref: `${legacyWorker}#/properties/skills` };
+  if (name === "worker.schema.json") {
+    if (!schema.properties || typeof schema.properties !== "object") throw new Error(`${name}: /properties missing`);
+    schema.properties.skills = { $ref: `${legacyWorker}#/properties/skills` };
+  }
   return schema;
 }
 
