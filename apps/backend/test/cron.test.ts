@@ -1,7 +1,7 @@
 /** Level 1: the cron expressions of `schedule` triggers: what they accept and when they fire. */
 import { describe, expect, test } from "vitest";
 
-import { cronProblems, firingsInGrace, latestFiring, timezoneProblem } from "../src/cron.js";
+import { cronProblems, expandCron, firingsInGrace, latestFiring, timezoneProblem } from "../src/cron.js";
 
 const at = (iso: string) => new Date(iso);
 const GRACE = 900;
@@ -142,5 +142,64 @@ describe("cronProblems and timezoneProblem", () => {
     expect(timezoneProblem("Europe/Lisbon")).toBeNull();
     expect(timezoneProblem("UTC")).toBeNull();
     expect(timezoneProblem("Mars/Olympus")).toMatch(/Mars\/Olympus/);
+  });
+});
+
+describe("@every fires on a UTC grid anchored at the epoch", () => {
+  const DAY = 24 * 3600;
+  const spacing = (firings: Array<Date>) =>
+    firings.slice(1).map((firing, i) => (firing.getTime() - firings[i]!.getTime()) / 3_600_000);
+
+  test.each([
+    ["@every 60m", "@every 1h"],
+    ["@every 1440m", "@every 24h"],
+    ["@every 360m", "@every 6h"],
+  ])("%s and %s are the same schedule", (minutes, hours) => {
+    const [first, second] = [minutes, hours].map((expr) => expandCron(expr));
+    expect(first).toEqual(second);
+    const now = at("2026-11-25T12:00:00Z");
+    expect(firingsInGrace((first as { cron: string }).cron, "UTC", now, DAY)).toEqual(
+      firingsInGrace((second as { cron: string }).cron, "UTC", now, DAY),
+    );
+  });
+
+  test("an interval that divides the day but not the hour fires on the epoch's grid", () => {
+    const { cron } = expandCron("@every 90m") as { cron: string };
+    expect(firingsInGrace(cron, "UTC", at("2026-11-25T04:59:00Z"), 6 * 3600)).toEqual([
+      at("2026-11-25T00:00:00Z"),
+      at("2026-11-25T01:30:00Z"),
+      at("2026-11-25T03:00:00Z"),
+      at("2026-11-25T04:30:00Z"),
+    ]);
+  });
+
+  test.each([
+    ["spring forward in New York", "America/New_York", "2026-03-08T23:59:00Z"],
+    ["fall back in New York", "America/New_York", "2026-11-01T23:59:00Z"],
+    ["spring forward in Lisbon", "Europe/Lisbon", "2026-03-29T23:59:00Z"],
+  ])("%s does not make the intervals uneven", (_name, timezone, now) => {
+    const { cron } = expandCron("@every 6h") as { cron: string };
+    const firings = firingsInGrace(cron, timezone, at(now), DAY);
+    expect(firings).toHaveLength(4);
+    expect(spacing(firings)).toEqual([6, 6, 6]);
+  });
+
+  test("the timezone does not move the grid", () => {
+    const { cron } = expandCron("@every 6h") as { cron: string };
+    const now = at("2026-07-01T12:30:00Z");
+    expect(firingsInGrace(cron, "Asia/Kolkata", now, DAY)).toEqual(firingsInGrace(cron, "UTC", now, DAY));
+  });
+
+  test.each(["@every 7m", "@every 5h", "@every 48h", "@every 0m", "@every 1d", "@every 1h30m", "@every"])(
+    "%s is not supported yet",
+    (expr) => {
+      expect(expandCron(expr)).toEqual({ problem: expect.stringMatching(/not supported yet/) });
+    },
+  );
+
+  test("calendar cron keeps the trigger's timezone", () => {
+    expect(firingsInGrace("0 9 * * *", "America/New_York", at("2026-11-25T14:05:00Z"), GRACE)).toEqual([
+      at("2026-11-25T14:00:00Z"),
+    ]);
   });
 });

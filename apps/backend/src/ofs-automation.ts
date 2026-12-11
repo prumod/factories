@@ -46,6 +46,9 @@ function checkGitHubFilter(file: string, event: string, keys: ReadonlyArray<stri
 
 function readScheduleTrigger(file: string, trigger: Dict): Dict {
   if (trigger.filter !== undefined) throw new Error(`${file}: schedule triggers take no filter`);
+  // A firing's run key names the automation and the minute only, so two schedules of one automation would collapse into one run.
+  if (trigger.schedule.name !== undefined)
+    throw new Error(`${file}: schedule.name is not supported yet (schedule '${trigger.schedule.name}')`);
   const name = basename(dirname(file));
   if (!/^[A-Za-z0-9._-]+$/.test(name)) {
     throw new Error(
@@ -66,6 +69,9 @@ function readScheduleTrigger(file: string, trigger: Dict): Dict {
 
 /** The triggers of the automation at `file`, checked, in the shape the engine's intake reads. */
 export function readOfsTriggers(file: string, entries: ReadonlyArray<Dict>): Array<Dict> {
+  const schedules = entries.filter(({ provider, event }) => provider === "schedule" && event === "cron_fired");
+  if (schedules.length > 1)
+    throw new Error(`${file}: more than one schedule trigger in an automation is not supported yet`);
   return entries.map((trigger) => {
     const { provider, event } = trigger;
     if (provider === "schedule" && event === "cron_fired") return readScheduleTrigger(file, trigger);

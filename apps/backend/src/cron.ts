@@ -3,7 +3,8 @@
  * an expression, and its firings in a grace window. A field is `*`, a number, a range (`1-5`), a step (`10-50/20`, or a star with a step) or a
  * comma-separated list of those. Day of week 0 and 7 are both Sunday. As in cron, a day of month and a day of week that
  * are both restricted fire on either. A fixed time that a spring-forward skips (the local time the clocks jump over) does not
- * fire on that day: `firingsInGrace` never moves it to the first minute after the gap.
+ * fire on that day: `firingsInGrace` never moves it to the first minute after the gap. `@every <minutes>m` is not
+ * calendar cron: it fires on the UTC grid of whole intervals since the epoch, whatever the timezone.
  */
 
 const FIELDS: ReadonlyArray<readonly [name: string, lo: number, hi: number]> = [
@@ -86,20 +87,26 @@ const DESCRIPTORS: Readonly<Record<string, string>> = {
   "@annually": "0 0 1 1 *",
 };
 
-/** `@every 30m` or `@every 6h` as the cron that fires on the same clock-aligned grid, when the interval divides the hour or the day. */
-function everyAsCron(interval: string): string | null {
+const MINUTES_PER_DAY = 1440;
+const EVERY = /^@every (\d+)m$/;
+
+/**
+ * `@every 60m` and `@every 1h` as one canonical `@every <minutes>m`, when the interval divides a day. Such an interval
+ * fires on the UTC grid anchored at the epoch (see `firingsInGrace`), so a restart or a daylight-saving change never
+ * moves a firing.
+ */
+function everyInMinutes(interval: string): string | null {
   const match = /^(\d+)([mh])$/.exec(interval);
   if (!match) return null;
-  const count = Number(match[1]);
-  if (match[2] === "m") return count >= 1 && count < 60 && 60 % count === 0 ? `*/${count} * * * *` : null;
-  if (count === 24) return DESCRIPTORS["@daily"]!;
-  return count >= 1 && count < 24 && 24 % count === 0 ? `0 */${count} * * *` : null;
+  const minutes = Number(match[1]) * (match[2] === "h" ? 60 : 1);
+  return minutes >= 1 && MINUTES_PER_DAY % minutes === 0 ? `@every ${minutes}m` : null;
 }
 
 /**
- * The five-field cron a schedule's `cron` stands for: a five-field expression as written, or a descriptor (`@hourly`,
+ * The expression a schedule's `cron` stands for: a five-field expression as written, or a descriptor (`@hourly`,
  * `@daily`, `@midnight`, `@weekly`, `@monthly`, `@yearly`, `@annually`, and `@every` with minutes or hours that divide
- * the hour or the day, which fires on the clock's grid rather than from the start). The reason when it is neither.
+ * a day, which fires on a UTC grid anchored at the epoch and is written back as `@every <minutes>m`). The reason when
+ * it is none of them.
  */
 export function expandCron(expr: string): { cron: string } | { problem: string } {
   const text = expr.trim();
@@ -110,7 +117,7 @@ export function expandCron(expr: string): { cron: string } | { problem: string }
   const [name, ...rest] = text.split(/\s+/);
   const descriptor = DESCRIPTORS[name!];
   if (descriptor !== undefined && rest.length === 0) return { cron: descriptor };
-  const every = name === "@every" && rest.length === 1 ? everyAsCron(rest[0]!) : null;
+  const every = name === "@every" && rest.length === 1 ? everyInMinutes(rest[0]!) : null;
   return every === null ? { problem: "this descriptor is not supported yet" } : { cron: every };
 }
 
@@ -168,15 +175,26 @@ function repeatsEarlier(t: number, timezone: string): boolean {
   return [HOUR_MS, HALF_HOUR_MS].some((back) => wallClock(new Date(t - back), timezone).join() === here);
 }
 
+/** The minutes in the grace window that fall on the grid of `@every <minutes>m`: UTC minutes since the epoch that divide by it. */
+function everyFiringsInGrace(minutes: number, now: Date, graceS: number): Array<Date> {
+  const newest = Math.floor(now.getTime() / MINUTE_MS);
+  const oldest = Math.floor((now.getTime() - graceS * 1000) / MINUTE_MS) + 1;
+  return Array.from({ length: Math.max(0, newest - oldest + 1) }, (_, i) => oldest + i)
+    .filter((minute) => minute % minutes === 0)
+    .map((minute) => new Date(minute * MINUTE_MS));
+}
+
 /**
  * Every minute in the `graceS` seconds up to `now` (inclusive) that `expr` fires in `timezone`, oldest first. The grace
  * window bounds how late a firing is still due: a firing missed for longer is dropped, not replayed.
  * A fixed hour (an hour field other than `*`) fires once per wall-clock time: where a fall-back repeats the time, only
  * its first occurrence fires. A fixed hour whose time a spring-forward skips does not fire that day: the clock never shows
  * that time, so no minute matches it (`30 1 * * *` in Europe/Lisbon has no firing on the day the clocks jump from 01:00 to 02:00).
- * Throws when `expr` is not valid or `timezone` is unknown.
+ * An `@every` expression ignores `timezone`: it fires on the UTC grid. Throws when `expr` is not valid or `timezone` is unknown.
  */
 export function firingsInGrace(expr: string, timezone: string, now: Date, graceS: number): Array<Date> {
+  const every = EVERY.exec(expr.trim());
+  if (every) return everyFiringsInGrace(Number(every[1]), now, graceS);
   const parsed = parse(expr);
   if ("problems" in parsed) throw new Error(`invalid cron '${expr}': ${parsed.problems.join("; ")}`);
   const [minute, hour, dayOfMonth, month, dayOfWeek] = parsed.fields as [

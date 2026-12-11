@@ -362,6 +362,8 @@ describe("schedules", () => {
 
   test.each([
     ["@hourly", "2026-11-25T07:02:00Z", "20261125T0700Z"],
+    ["@every 60m", "2026-11-25T07:02:00Z", "20261125T0700Z"],
+    ["@every 1h", "2026-11-25T07:02:00Z", "20261125T0700Z"],
     ["@every 30m", "2026-11-25T07:32:00Z", "20261125T0730Z"],
     ["@every 6h", "2026-11-25T06:02:00Z", "20261125T0600Z"],
   ])("%s fires once per firing", async (cron, time, minute) => {
@@ -499,6 +501,16 @@ describe("unknown events, keys and operators are rejected at load", () => {
       "an @every interval that no cron expression can express",
       "triggers:\n  - {provider: schedule, event: cron_fired, schedule: {cron: '@every 7m'}}\n",
       /schedule cron '@every 7m': .*not supported yet/,
+    ],
+    [
+      "a named schedule, which would need its own identity",
+      "triggers:\n  - {provider: schedule, event: cron_fired, schedule: {name: nightly, cron: '@daily'}}\n",
+      /schedule\.name is not supported yet \(schedule 'nightly'\)/,
+    ],
+    [
+      "several schedules in one automation",
+      "triggers:\n  - {provider: schedule, event: cron_fired, schedule: {cron: '@daily'}}\n  - {provider: schedule, event: cron_fired, schedule: {cron: '@hourly'}}\n",
+      /more than one schedule trigger in an automation is not supported yet/,
     ],
     [
       "a stage the Blueprint does not have",
