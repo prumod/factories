@@ -1,3 +1,4 @@
+import { SANDBOX_HOME } from "../../src/opensandbox.js";
 /**
  * OpenSandbox as the dashboard E2E fakes it when a test restarts the Orchestrator (spec #282): a sandbox that outlives
  * the process that made it. Each sandbox is a directory under one state folder, and the state is the folder, so a second
@@ -256,7 +257,9 @@ export class DurableSandboxes implements SandboxClient {
       );
       return { exitCode: extract.status ?? 1, stdout: extract.stdout, stderr: extract.stderr };
     }
-    const local = command.replaceAll("/workspace", `${root}/workspace`);
+    const local = command
+      .replaceAll("/workspace", `${root}/workspace`)
+      .replaceAll(SANDBOX_HOME, `${root}${SANDBOX_HOME}`);
     const ran = spawnSync("sh", ["-c", local], { cwd: join(root, "workspace"), env, encoding: "utf8" });
     return { exitCode: ran.status ?? 1, stdout: ran.stdout, stderr: ran.stderr };
   }

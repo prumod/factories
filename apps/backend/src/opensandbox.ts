@@ -309,13 +309,17 @@ export class OpenSandbox implements SandboxClient {
     throw new SandboxError(`snapshot ${id} not ready after ${this.#readyTimeoutS}s (state ${state})`);
   }
 
-  /** Deletes a snapshot no longer needed. A snapshot already gone is fine; other failures are logged, as delete() logs them. */
-  async deleteSnapshot(snapshotId: string): Promise<void> {
+  /** A snapshot already gone is fine. Durable release requests use strict mode to retry other failures. */
+  async deleteSnapshot(snapshotId: string, strict = false): Promise<void> {
     try {
       const r = await this.#api("DELETE", `/snapshots/${snapshotId}`);
       await r.body?.cancel();
-      if (![200, 202, 204, 404].includes(r.status)) log.warning(`delete snapshot ${snapshotId}: HTTP ${r.status}`);
+      if (![200, 202, 204, 404].includes(r.status)) {
+        if (strict) throw new SandboxError(`delete snapshot ${snapshotId}: HTTP ${r.status}`);
+        log.warning(`delete snapshot ${snapshotId}: HTTP ${r.status}`);
+      }
     } catch (error) {
+      if (strict) throw error;
       log.warning(`delete snapshot ${snapshotId}: ${error instanceof Error ? error.name : "Error"}`);
     }
   }

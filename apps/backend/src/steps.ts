@@ -32,6 +32,7 @@ import {
   fenceOf,
   jsonIndent,
   runDir,
+  SessionSnapshot,
   StepFailure,
   Superseded,
   tail,
@@ -1038,22 +1039,19 @@ async function discardSnapshot(ctx: StepCtx, snapshot: string): Promise<void> {
 export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
   const step = (await ctx.db.getStep(stepId))!;
   const run = (await ctx.db.getRun(step.run_id))!;
-  const captured: { snapshot?: string } = {};
   log.info(`step ${stepId} (${step.state}) started`);
   try {
+    await using sessionSnapshot = new SessionSnapshot(ctx.sandboxes);
     const handler = handlerOf(ctx, step.state);
     // The run may have moved on since the step was claimed: a step that no longer counts does no work.
     await ensureCurrent(ctx, step);
     let outcome = await handler(ctx, run, step, {
       ...sandboxEntry(run, step),
-      captureSession: (snapshot) => {
-        captured.snapshot = snapshot;
-      },
+      sessionSnapshot,
     });
     outcome = await recordChildRun(ctx, run, step, outcome);
     outcome = redactJson(outcome, (text) => ctx.redactor.text(text)) as Dict; // agent text is stored redacted
-    const { snapshot } = captured;
-    delete captured.snapshot;
+    const snapshot = sessionSnapshot.id;
     if (
       await endStep(ctx, stepId, {
         status: "succeeded",
@@ -1062,10 +1060,10 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
         ...(snapshot === undefined ? {} : { session_snapshot_id: snapshot }),
       })
     ) {
+      sessionSnapshot.recorded();
       log.info(`step ${stepId} succeeded`);
     } else {
       if (typeof outcome.snapshot_id === "string") await discardSnapshot(ctx, outcome.snapshot_id);
-      if (snapshot !== undefined) await discardSnapshot(ctx, snapshot);
     }
   } catch (error) {
     try {
@@ -1092,7 +1090,6 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
       log.exception(`step ${stepId}: could not record its failure`, error);
     }
   } finally {
-    if (captured.snapshot !== undefined) await discardSnapshot(ctx, captured.snapshot);
     // The end is recorded, or was dropped: shutdown no longer waits for a push's step (PushBroker.awaitingEnd).
     ctx.pushBroker.endRecorded(stepId);
   }

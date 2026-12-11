@@ -1,3 +1,4 @@
+import { SANDBOX_HOME } from "../../src/opensandbox.js";
 /**
  * OpenSandbox as the step tests fake it: each sandbox is a local directory that stands in for its filesystem root.
  * Commands run in `sh` with every /workspace path moved under that directory; the Claude command calls the agent
@@ -493,7 +494,9 @@ export class LocalSandboxes implements SandboxClient {
       const code = this.agent({ skill: skillOf(command), root, command, envs, sandbox: id }) ?? 0;
       return { exitCode: code, stdout: "", stderr: "" };
     }
-    const local = command.replaceAll("/workspace", `${root}/workspace`);
+    const local = command
+      .replaceAll("/workspace", `${root}/workspace`)
+      .replaceAll(SANDBOX_HOME, `${root}${SANDBOX_HOME}`);
     const ran = spawnSync("sh", ["-c", local], {
       cwd: join(root, "workspace"),
       env: { PATH: process.env.PATH, HOME: join(root, "home/agent"), ...envs },

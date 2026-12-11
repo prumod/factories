@@ -24,6 +24,8 @@ An Orchestrator restart (a deploy, a crash, an OOM kill, the exit after a defini
 
 **Shutdown.** SIGTERM and SIGINT abort the serve loops. The process then waits, up to 25 s, until no push holds a lock and no step that pushed is still recording its end, closes the database pool and exits; it does not wait for running agents. A step is awaiting its end from its push (inside the push's lock) until its end is recorded, so the wait covers the step's end write too. The definition-change exit takes the same path before it exits with its restart code. The compose service gets a stop grace period of 60 s, so a push in progress can finish; there is no drain step. A second signal, of either kind, exits at once. Its known limits are listed below.
 
+**Between inline Stages in Open Factory Spec 0.1.** Each new Step gets a fresh sandbox. An inline Step restores the Scope Worker's latest session snapshot and loads the current Stage's inputs. If the snapshot is missing or cannot be restored, the Worker reads the stored Transcripts of its completed inline Steps in a new Harness session. A committed Move drops superseded snapshot references and queues them for deletion. A terminal Move releases all snapshots for the run. The Transcripts remain in the run history.
+
 **Rollout.** Re-attach is on by default. It ran on staging first, and a real Claude run survived an Orchestrator restart there (ticket #283). `FACTORY_REATTACH=0` turns it off. The code treats only `0` as off.
 
 ## Considered options

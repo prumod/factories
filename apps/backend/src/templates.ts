@@ -116,6 +116,7 @@ export interface EventData {
    * restart left it unwatched (ADR 0005): it tells the agent its session was interrupted, to continue and to check its last tool call.
    */
   "restart-prompt": { stage: StageContext };
+  "session-recovery-prompt": { transcript: string };
   /** The prompt of the core's Grading phase for its GRADER Worker. The rules it grades are in its input files, not here. */
   "grading-prompt": { worker: Worker };
   /**
@@ -157,6 +158,7 @@ export const EVENTS: ReadonlyArray<EventName> = [
   "goal-round-prompt",
   "wait-reply-prompt",
   "restart-prompt",
+  "session-recovery-prompt",
   "grading-prompt",
   "chat-prompt",
   "run-thread-prompt",
