@@ -135,7 +135,7 @@ test("Rewind with Revert branch toggled on resets and force-pushes the factory/ 
   expect(await seed.issueComments(503)).toEqual([]);
 });
 
-test("Rerun with Revert branch toggled on resets the factory/ branch to the base SHA for an early step and transitions immediately", async ({
+test("Rerun with Revert branch toggled on resets the factory/ branch to the base SHA for an early step and moves immediately", async ({
   page,
 }) => {
   // result verification: Rerun with Revert on moves straight to PLAN and resets the branch to base.

@@ -137,9 +137,9 @@ describe.each(STORES)("stakes: after the grades (%s)", (_store, storeTest, start
     "a run that ends %s keeps no grades, even after it reached the PR",
     async (end) => {
       const s = await gradedWithLapse(start);
-      await s.w.ctx.db.transition("run-1", "OPEN_PR", "graded");
+      await s.w.ctx.db.move("run-1", "OPEN_PR", "graded");
       expect((await attachmentsOf(s, "run-1")).map((a) => a.grade)).toEqual(["again", "good"]);
-      await s.w.ctx.db.transition("run-1", end, "stopped");
+      await s.w.ctx.db.move("run-1", end, "stopped");
       expect(await attachmentsOf(s, "run-1")).toEqual([
         { run_id: "run-1", stake: "docs", kind: "unaided" },
         { run_id: "run-1", stake: "no-any", kind: "unaided" },
@@ -149,7 +149,7 @@ describe.each(STORES)("stakes: after the grades (%s)", (_store, storeTest, start
 
   storeTest("a fix attempt drops the old commit's grades, and the new commit is graded", async () => {
     const s = await gradedWithLapse(start);
-    await s.w.ctx.db.transition("run-1", "OPEN_PR", "graded");
+    await s.w.ctx.db.move("run-1", "OPEN_PR", "graded");
     await s.fixAttemptAfterCi("run-1");
     expect((await attachmentsOf(s, "run-1")).every((a) => a.grade === undefined)).toBe(true);
     await implemented(s, "run-1");

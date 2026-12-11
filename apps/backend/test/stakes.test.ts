@@ -202,7 +202,7 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
       });
       await s.unaided("run-1", "docs", "no-any");
       await implemented(s, "run-1");
-      await s.w.ctx.db.transition("run-1", "GRADE", "verifier passed");
+      await s.w.ctx.db.move("run-1", "GRADE", "verifier passed");
       return s;
     };
     /** Run GRADE through the step executor; the step's status and error, and whether any grade was stored. */
@@ -259,7 +259,7 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
       });
       await s.unaided("run-1", "no-any");
       await implemented(s, "run-1");
-      await s.w.ctx.db.transition("run-1", "GRADE", "verifier passed");
+      await s.w.ctx.db.move("run-1", "GRADE", "verifier passed");
       s.w.sb.agent = () => 0;
       const out = await tryGrade(s);
       expect(out).toMatchObject({ status: "failed", graded: 0 });
@@ -270,7 +270,7 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
       const s = await start({ "no-any.md": `---\ncheck:\n  run: "true"\nsuspended: false\n---\n${RULE}\n` });
       await s.unaided("run-1", "no-any");
       await implemented(s, "run-1");
-      await s.w.ctx.db.transition("run-1", "GRADE", "verifier passed");
+      await s.w.ctx.db.move("run-1", "GRADE", "verifier passed");
       s.w.results.grade = graderSays(good("no-any", { grade: "again", violation_count: 1 }));
       const out = await tryGrade(s);
       expect(out).toMatchObject({ status: "failed", graded: 0 });
@@ -283,8 +283,7 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
       const turn = s.w.sb.holdNextTurn(); // the grader's command is still running when the step finds the run gone
       const start = s.w.sb.startCommand.bind(s.w.sb);
       s.w.sb.startCommand = async (id, command, opts) => {
-        if (command.startsWith("unset ANTHROPIC_API_KEY;"))
-          await s.w.ctx.db.transition("run-1", "ESCALATED", "timed out");
+        if (command.startsWith("unset ANTHROPIC_API_KEY;")) await s.w.ctx.db.move("run-1", "ESCALATED", "timed out");
         return start(id, command, opts);
       };
       const out = await tryGrade(s);
@@ -453,7 +452,7 @@ describe.each(STORES)("stakes: file changes (%s)", (_store, storeTest, start) =>
     await implemented(s, "esc-docs");
     s.w.results.grade = graderSays(good("docs", { grade: "hard" }));
     await grade(s, "esc-docs");
-    await s.w.ctx.db.transition("esc-docs", "ESCALATED", "timed out");
+    await s.w.ctx.db.move("esc-docs", "ESCALATED", "timed out");
 
     // Delete no-any.md: it stops scheduling, even past its relearning due time and far in the future.
     deleteStake(s, "no-any.md");

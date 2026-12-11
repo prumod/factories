@@ -7,7 +7,7 @@
  * also wait (NEEDS_INFO, AWAIT_PLAN_APPROVAL, and a Worker's Question in AWAIT_ANSWER, whose sandbox is snapshotted and
  * released until the answer: waits.ts), stop (STOPPED) or end (REJECTED, ESCALATED, CANCELLED). Hard guardrails
  * hold whatever route a Worker chooses: the fix loop is capped at max_fix_attempts, a PR opens only for a change whose
- * verdict names its head commit, and the factory never merges. One scheduler loop owns every transition; step
+ * verdict names its head commit, and the factory never merges. One scheduler loop owns every move; step
  * executions only write their own step row. All state is in Postgres, so a restarted orchestrator resumes each run
  * from its last completed state.
  */
@@ -54,7 +54,7 @@ import {
 } from "./blueprint.js";
 import { assignmentFor } from "./blueprint.js";
 import type { Next } from "./blueprint.js";
-import type { AgentProvider, BlueprintRoute, Config, FlatStage } from "./config.js";
+import type { BlueprintRoute, Config, FlatStage, Harness } from "./config.js";
 import type { Ctx, EngineCtx, SandboxInfo } from "./ctx.js";
 import { now, runningSinceS } from "./db.js";
 import type { Run, RunFields, Step } from "./db.js";
@@ -272,7 +272,7 @@ export class Engine<C extends Ctx = Ctx> {
           agentCommandUnknown: step.agent_commands.some((command) => command.id === null),
         },
         run: run && { state: run.state, stateSeq: run.state_seq, revertPending: Boolean(run.revert_pending) },
-        stageProvider: this.stageProvider(step.state),
+        stageHarness: this.stageHarness(step.state),
         sandbox: listed && this.presenceOf(step, listed),
       });
       if (plan.kind === "reattach") {
@@ -298,8 +298,8 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  /** The provider the loaded definition gives the stage of `state` now; null when the definition has no stage of that ID. */
-  private stageProvider(state: string): AgentProvider | null {
+  /** The Harness the loaded definition gives the stage of `state` now; null when the definition has no stage of that ID. */
+  private stageHarness(state: string): Harness | null {
     return this.ctx.cfg.blueprint?.stages.has(state) ? assignmentFor(this.ctx.cfg, state).provider : null;
   }
 
@@ -799,7 +799,7 @@ export class Engine<C extends Ctx = Ctx> {
     return this.actions.replyRun(runId, stateSeq, reply);
   }
 
-  // ---- transitions ----
+  // ---- moves ----
 
   /**
    * The only way a run changes state: one transaction that also writes run_states. It applies only
@@ -819,7 +819,7 @@ export class Engine<C extends Ctx = Ctx> {
     const stored = this.ctx.redactor.text(reason);
     const spent = spentSnapshot(run, state, fields);
     const applied: RunFields = spent ? { ...fields, wait_snapshot_id: null } : fields;
-    if (!(await this.db.transition(run.id, state, stored, attempt, applied, run.state_seq, events, rework)))
+    if (!(await this.db.move(run.id, state, stored, attempt, applied, run.state_seq, events, rework)))
       throw new RunChangedError(run);
     if (spent) await this.discardSnapshot(spent);
     await this.announce(run, state, stored);
@@ -971,7 +971,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /**
-   * What a new step of the state records: the run-record role, model and Agent provider of the Worker its stage resolves
+   * What a new step of the state records: the run-record role, model and Harness of the Worker its stage resolves
    * to. OPEN_PR runs no agent. A state that is no stage throws.
    */
   private stepRecord(state: string): { role: string | null; model: string | null; provider: Step["provider"] } {

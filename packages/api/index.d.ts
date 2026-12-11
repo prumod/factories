@@ -470,7 +470,7 @@ export interface TranscriptMessage {
 export interface TranscriptToolResult {
   text: string;
   isError: boolean;
-  /** The Agent provider's structured output for the call, when it recorded one. */
+  /** The Harness's structured output for the call, when it recorded one. */
   output: Record<string, unknown> | null;
   line: number;
 }
@@ -497,10 +497,10 @@ export interface TranscriptToolCall {
 /** The end of one session: a resumed step's file holds one per session. */
 export interface TranscriptFinish {
   kind: "finish";
-  /** How the session ended, as the Agent provider names it; null when it recorded none. */
+  /** How the session ended, as the Harness names it; null when it recorded none. */
   subtype: string | null;
   isError: boolean;
-  /** The session's final text; null when the Agent provider recorded none. */
+  /** The session's final text; null when the Harness recorded none. */
   text: string | null;
   turns: number | null;
   durationMs: number | null;
@@ -517,7 +517,7 @@ export type TranscriptEvent = TranscriptMessage | TranscriptToolCall | Transcrip
  * 404 when the run has no such try.
  */
 export interface TryTranscript {
-  /** The Agent provider's lines (one JSON message per line), unchanged; null when the try stored no transcript. */
+  /** The Harness's lines (one JSON message per line), unchanged; null when the try stored no transcript. */
   transcript: string | null;
   /** The agent's stderr, unchanged; null when it wrote none. */
   stderr: string | null;

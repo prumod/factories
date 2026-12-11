@@ -31,7 +31,7 @@ import type {
   Clock,
   CommandResult,
   CommandStatus,
-  ProviderCredentials,
+  HarnessCredentials,
   RestoreSandbox,
   RunOptions,
   SandboxClient,
@@ -58,7 +58,7 @@ export class Superseded extends Error {
 }
 
 /** The host's credentials: the subscription token from the environment, the agy token file from the host. */
-export const HOST_CREDENTIALS: ProviderCredentials = {
+export const HOST_CREDENTIALS: HarnessCredentials = {
   claudeOauthToken: () => process.env.CLAUDE_CODE_OAUTH_TOKEN,
   claudeGateway: () => {
     const url = process.env.FACTORY_CLAUDE_GATEWAY_URL?.trim();
@@ -377,7 +377,7 @@ export class LiveSandbox {
  * resolves to (blueprint.ts assignmentFor): its Worker, Runner and Skills. Satisfies ocr-review's ReviewSandbox.
  */
 export class AgentSandbox {
-  private readonly credentials: ProviderCredentials;
+  private readonly credentials: HarnessCredentials;
   /** Models of every agent session in this sandbox. */
   private models: Set<string>;
   /** The agent commands the step started, as recorded on the step: a new Orchestrator reads their status from it. */

@@ -1,8 +1,8 @@
 /**
  * Reads a stored Transcript, for every backend consumer: the run timeline's ticks and subagents, the
- * chat's end-of-run text, and the step runner's models used and final result. One function per Agent
- * provider turns its lines into the same events. Lines split on `\n` only, so line numbers agree with
- * the raw view, and a raw U+2028 inside a JSON string stays inside its line. The text read here is the
+ * chat's end-of-run text, and the step runner's models used and final result. One function per Harness
+ * turns its lines into the same events. Lines split on `\n` only, so line numbers agree with the raw
+ * view, and a raw U+2028 inside a JSON string stays inside its line. The text read here is the
  * stored file, which the step runner has already redacted.
  */
 import type {
@@ -15,7 +15,7 @@ import type {
   TryToolCalls,
 } from "@factory/api";
 
-import type { AgentProvider } from "./config.js";
+import type { Harness } from "./config.js";
 import { isObject } from "./json.js";
 import type { Json } from "./json.js";
 import { codepointCompare } from "./paths.js";
@@ -298,15 +298,15 @@ function readAgy(lines: Array<ParsedLine>): Adapted {
   return { events, models, unmatchedErrors: [], textBlocks: new Map() };
 }
 
-/** The adapter of each Agent provider: a new one is a type error until it has an adapter here. */
-const ADAPTERS: Record<AgentProvider, (lines: Array<ParsedLine>) => Adapted> = { claude: readClaude, agy: readAgy };
+/** The adapter of each Harness: a new one is a type error until it has an adapter here. */
+const ADAPTERS: Record<Harness, (lines: Array<ParsedLine>) => Adapted> = { claude: readClaude, agy: readAgy };
 
 /**
- * The events of a stored transcript. The step's Agent provider picks the adapter; a step with none
+ * The events of a stored transcript. The step's Harness picks the adapter; a step with none
  * stored, or with a value this version does not know, is a Claude step. A line that is not a JSON
  * object still counts as a line.
  */
-export function readTranscript(provider: AgentProvider, stored: string): Transcript {
+export function readTranscript(provider: Harness, stored: string): Transcript {
   const raw = stored.split("\n");
   if (raw.at(-1) === "") raw.pop();
   const lines: Array<ParsedLine> = [];

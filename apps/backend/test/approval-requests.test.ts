@@ -66,7 +66,7 @@ describe("Approval requests (features/waits/approval-requests.feature)", () => {
     await w.actions.declineRun(w.runId, 4, "Narrow the scope first");
 
     expect((await w.run()).state).toBe("spec");
-    expect((await w.lastTransition()).reason).toContain("Narrow the scope first");
+    expect((await w.lastMove()).reason).toContain("Narrow the scope first");
   });
 
   dbTest("Declining at the Stage's Rework limit escalates the run", async () => {

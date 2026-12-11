@@ -111,7 +111,7 @@ async function succeededStep(
 
 /**
  * Put a run in a wait state the way the engine does: after a succeeded step of the stage that put it there (triage asked a
- * question, or plan wrote the plan and chose its route). `move` is the transition into the wait.
+ * question, or plan wrote the plan and chose its route). `move` is the move into the wait.
  */
 async function wait(
   db: PgDb,
@@ -125,7 +125,7 @@ async function wait(
       ? ["triage", "triage", { decision: "needs_info", questions: ["Which one?"] }]
       : ["plan", "planner", { route: "implement" }];
   await succeededStep(db, run, stage, role, outcome);
-  await db.transition(run.id, state, reason, null, { waiting_since: waitingSince });
+  await db.move(run.id, state, reason, null, { waiting_since: waitingSince });
 }
 
 /**
@@ -426,7 +426,7 @@ describe("store", () => {
     expect(await db.runForIssue(firing.ref, "second")).toMatchObject({ id: "sched-b" });
   });
 
-  dbTest("runs: the latest per issue, JSONB round trip, transitions bump state_seq and write run_states", async () => {
+  dbTest("runs: the latest per issue, JSONB round trip, moves bump state_seq and write run_states", async () => {
     const { db } = await freshDb();
     const t = makeTicket();
     const run = (await db.createRun("run-a", F, t, "v1", "issue-assigned"))!;
@@ -461,15 +461,15 @@ describe("store", () => {
     ); // psycopg's Jsonb(None)
     expect(r.branch).toBe("b");
 
-    await db.transition("run-a", "triage", "go", null, { fix_attempts: 2 });
+    await db.move("run-a", "triage", "go", null, { fix_attempts: 2 });
     r = (await db.getRun("run-a"))!;
     expect([r.state, r.state_seq, r.fix_attempts]).toEqual(["triage", 2, 2]);
     expect(await db.states("run-a")).toMatchObject([
       { state: "RECEIVED", reason: "labelled issue", attempt: null },
       { state: "triage", reason: "go", attempt: null },
     ]);
-    // A failing transition changes nothing: the state, the seq and run_states roll back together.
-    await expect(db.transition("run-a", "plan", "x", 1, { no_such_column: 1 } as any)).rejects.toThrow();
+    // A failing move changes nothing: the state, the seq and run_states roll back together.
+    await expect(db.move("run-a", "plan", "x", 1, { no_such_column: 1 } as any)).rejects.toThrow();
     expect(await db.getRun("run-a")).toMatchObject({ state: "triage", state_seq: 2 });
     expect(await db.states("run-a")).toHaveLength(2);
   });
@@ -489,9 +489,9 @@ describe("store", () => {
       ["e", t5],
     ] as const)
       await db.createRun(id, F, t, "v", "x");
-    await db.transition("c", "ESCALATED", "x");
-    await db.transition("d", "DONE", "PR ready");
-    await db.transition("e", "OPEN_PR", "x");
+    await db.move("c", "ESCALATED", "x");
+    await db.move("d", "DONE", "PR ready");
+    await db.move("e", "OPEN_PR", "x");
     expect((await db.openRuns(F)).map((r) => r.id)).toEqual(["b", "a", "e"]);
   });
 
@@ -500,10 +500,10 @@ describe("store", () => {
     const { db } = await freshDb();
     const legacy = (await db.createRun("legacy-done", F, makeTicket(), "v", "x"))!;
     const active = (await db.createRun("active-pr", F, makeTicket(), "v", "x"))!;
-    await db.transition(legacy.id, "OPEN_PR", "opened", null, {
+    await db.move(legacy.id, "OPEN_PR", "opened", null, {
       pr: { url: "https://example.test/pull/1", number: 1, done: true },
     });
-    await db.transition(active.id, "OPEN_PR", "opened", null, {
+    await db.move(active.id, "OPEN_PR", "opened", null, {
       pr: { url: "https://example.test/pull/2", number: 2, done: false },
     });
 
@@ -517,7 +517,7 @@ describe("store", () => {
     expect((await db.getRun(legacy.id))!.state).toBe("DONE");
   });
 
-  dbTest("a step records its Agent provider; a row from before the column reads as Claude", async () => {
+  dbTest("a step records its Harness; a row from before the column reads as Claude", async () => {
     const { db, url } = await freshDb();
     const run = (await db.createRun("r", F, makeTicket(), "v", "x"))!;
     expect(await db.createStep(run, "triage", "m", 1, "agy")).toMatchObject({ provider: "agy" });
@@ -890,7 +890,7 @@ describe("engine on Postgres", () => {
     },
   );
 
-  dbTest("comments and notices are idempotent when a transition fails after them", async () => {
+  dbTest("comments and notices are idempotent when a move fails after them", async () => {
     const { db } = await freshDb();
     const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
@@ -1081,7 +1081,7 @@ describe("a Run Thread that cannot be created", () => {
     const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const run = (await db.createRun("run-escalated", F, w.open(makeTicket()), "v", "issue-assigned"))!;
-    await db.transition(run.id, "ESCALATED", "gave up");
+    await db.move(run.id, "ESCALATED", "gave up");
     const threads = breakThreads(db);
 
     await cycle(eng, w);
@@ -1105,11 +1105,11 @@ describe("Run Threads on first deploy and on a failing intake", () => {
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     const old = (await db.createRun("run-old", F, t, "v", "issue-assigned"))!;
-    await db.transition(old.id, "ESCALATED", "gave up");
+    await db.move(old.id, "ESCALATED", "gave up");
     const retry = (await db.createRun("run-retry", F, t, "v", "issue-assigned", old.id))!;
-    await db.transition(retry.id, "NEEDS_INFO", "unclear");
+    await db.move(retry.id, "NEEDS_INFO", "unclear");
     const other = (await db.createRun("run-other", F, w.open(makeTicket({ number: 2 })), "v", "issue-assigned"))!;
-    await db.transition(other.id, "ESCALATED", "gave up");
+    await db.move(other.id, "ESCALATED", "gave up");
 
     await eng.repairThreads();
 
@@ -1127,7 +1127,7 @@ describe("Run Threads on first deploy and on a failing intake", () => {
     };
     const eng = new Engine(ctx);
     const run = (await db.createRun("run-escalated", F, w.open(makeTicket()), "v", "issue-assigned"))!;
-    await db.transition(run.id, "ESCALATED", "gave up");
+    await db.move(run.id, "ESCALATED", "gave up");
 
     eng.lastIntake = 0;
     await expect(eng.tick()).rejects.toThrow("GitHub is down");
@@ -1157,7 +1157,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
         waitsAfter[1] as Dict,
       );
     }
-    await db.transition(
+    await db.move(
       run.id,
       state,
       "seeded",
@@ -1456,7 +1456,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
         const w = new DbTestWorld();
         const eng = new Engine(w.ctx(db));
         const run = await seed(db, w, "NEEDS_INFO");
-        interleaveAfterRead(db, (id) => db.transition(id, tick, "the tick"));
+        interleaveAfterRead(db, (id) => db.move(id, tick, "the tick"));
 
         await expect(eng.answerRun(run.id, "an answer", run.state_seq)).rejects.toMatchObject({
           name: "RunActionError",
@@ -1473,7 +1473,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
       const w = new DbTestWorld();
       const eng = new Engine(w.ctx(db));
       const run = await seed(db, w, "AWAIT_PLAN_APPROVAL");
-      interleaveAfterRead(db, (id) => db.transition(id, "REJECTED", "issue closed by a person"));
+      interleaveAfterRead(db, (id) => db.move(id, "REJECTED", "issue closed by a person"));
 
       await expect(eng.approveRun(run.id, run.state_seq)).rejects.toMatchObject({ kind: "wrong_state" });
 
@@ -1508,7 +1508,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
       const w = new DbTestWorld();
       const eng = new Engine(w.ctx(db));
       const stale = await seed(db, w, "NEEDS_INFO");
-      await db.transition(stale.id, "ESCALATED", "timed out");
+      await db.move(stale.id, "ESCALATED", "timed out");
 
       await expect(eng.move(stale, "triage", "the author answered")).rejects.toThrow(/changed/);
 
@@ -1523,7 +1523,7 @@ describe("operator actions: answer, approve, request changes, retry", () => {
           const w = new DbTestWorld();
           const eng = new Engine(w.ctx(db));
           const { run, active } = await runInImplement(db, `run-race-${action}`);
-          interleaveAfterRead(db, (id) => db.transition(id, "implement", "the tick"));
+          interleaveAfterRead(db, (id) => db.move(id, "implement", "the tick"));
 
           const attempt = {
             stop: () => eng.stopRun(run.id),
@@ -1608,11 +1608,11 @@ describe("operator actions: answer, approve, request changes, retry", () => {
     const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const run = await seed(db, w, "NEEDS_INFO");
-    const transition = db.transition.bind(db);
+    const move = db.move.bind(db);
     let calls = 0;
-    db.transition = async (...args) => {
+    db.move = async (...args) => {
       if (calls++ === 0) throw new Error("database blip");
-      return transition(...args);
+      return move(...args);
     };
 
     await expect(eng.answerRun(run.id, "first answer", run.state_seq)).rejects.toThrow("database blip");
@@ -1768,12 +1768,12 @@ function interleaveAfterRead(db: PgDb, during: (runId: string) => Promise<unknow
 /** A run that finished plan (its Transcript kept) and is now in implement with an active, running sandbox step. */
 async function runInImplement(db: PgDb, name: string): Promise<{ run: Run; plan: Step; active: Step }> {
   const created = (await db.createRun(name, F, makeTicket(), "v", "issue-assigned"))!;
-  await db.transition(created.id, "triage", "triage accepted");
-  await db.transition(created.id, "plan", "triage accepted");
+  await db.move(created.id, "triage", "triage accepted");
+  await db.move(created.id, "plan", "triage accepted");
   const plan = (await db.createStep((await db.getRun(created.id))!, "planner", "m", 1, "claude"))!;
   await db.claimStep(plan.id);
   await db.updateStep(plan.id, { status: "succeeded", transcripts: ["plan-transcript"] });
-  await db.transition(created.id, "implement", "plan approved");
+  await db.move(created.id, "implement", "plan approved");
   const run = (await db.getRun(created.id))!;
   const active = (await db.createStep(run, "coder", "m", 1, "claude"))!;
   await db.claimStep(active.id);
@@ -1965,7 +1965,7 @@ describe("Stop and Continue lifecycle controls", () => {
       const t = w.open(makeTicket());
       const created = (await db.createRun(`run-stop-${state.toLowerCase()}`, F, t, "v", "issue-assigned"))!;
       if (state !== "RECEIVED") {
-        await db.transition(
+        await db.move(
           created.id,
           state,
           "seeded",
@@ -2045,7 +2045,7 @@ describe("Stop and Continue lifecycle controls", () => {
       const eng = new Engine(w.ctx(db));
       const t = w.open(makeTicket());
       const created = (await db.createRun("run-continue-stopped", F, t, "v", "issue-assigned"))!;
-      await db.transition(created.id, "plan", "triage accepted");
+      await db.move(created.id, "plan", "triage accepted");
       const inPlan = (await db.getRun(created.id))!;
       const { run: stopped } = await eng.stopRun(inPlan.id, inPlan.state_seq);
 
@@ -2069,7 +2069,7 @@ describe("Stop and Continue lifecycle controls", () => {
       const eng = new Engine(w.ctx(db));
       const t = w.open(makeTicket());
       const created = (await db.createRun("run-continue-escalated", F, t, "v", "issue-assigned"))!;
-      await db.transition(created.id, "verify", "candidate commit");
+      await db.move(created.id, "verify", "candidate commit");
       const inVerify = (await db.getRun(created.id))!;
       await eng.escalate(inVerify, "verifier failed");
 
@@ -2094,7 +2094,7 @@ describe("Stop and Continue lifecycle controls", () => {
       const eng = new Engine(w.ctx(db));
       const t = w.open(makeTicket());
       const created = (await db.createRun(`run-esc-${waitState}`, F, t, "v", "issue-assigned"))!;
-      await db.transition(created.id, waitState, "waiting", null, { waiting_since: new Date() });
+      await db.move(created.id, waitState, "waiting", null, { waiting_since: new Date() });
       const waiting = (await db.getRun(created.id))!;
 
       await eng.escalate(waiting, `${waitState} timed out`);
@@ -2118,7 +2118,7 @@ describe("Stop and Continue lifecycle controls", () => {
       const eng = new Engine(w.ctx(db));
       const t = w.open(makeTicket());
       const created = (await db.createRun("run-esc-gate", F, t, "v", "issue-assigned"))!;
-      await db.transition(created.id, "gate:approve-plan", "waiting at gate", null, {
+      await db.move(created.id, "gate:approve-plan", "waiting at gate", null, {
         waiting_since: new Date(Date.now() - 60_000),
       });
       const atGate = (await db.getRun(created.id))!;
@@ -2145,7 +2145,7 @@ describe("Stop and Continue lifecycle controls", () => {
     const eng = new Engine(w.ctx(db));
     const t = w.open(makeTicket());
     const created = (await db.createRun("run-stop-null-resume", F, t, "v", "issue-assigned"))!;
-    await db.transition(created.id, "STOPPED", "seeded without target", null, { resume_state: null });
+    await db.move(created.id, "STOPPED", "seeded without target", null, { resume_state: null });
     const stopped = (await db.getRun(created.id))!;
 
     await expect(eng.continueRun(stopped.id, stopped.state_seq)).rejects.toMatchObject({
@@ -2164,7 +2164,7 @@ describe("Stop and Continue lifecycle controls", () => {
       const t = w.open(makeTicket());
       const created = (await db.createRun(`run-wait-start-${waitState}`, F, t, "v", "issue-assigned"))!;
       const earlier = new Date(Date.now() - 60_000);
-      await db.transition(created.id, waitState, "waiting", null, { waiting_since: earlier });
+      await db.move(created.id, waitState, "waiting", null, { waiting_since: earlier });
       const { run: stopped } = await eng.stopRun(created.id);
       const before = Date.now();
       const { run: resumed } = await eng.continueRun(stopped.id, stopped.state_seq);
@@ -2175,7 +2175,7 @@ describe("Stop and Continue lifecycle controls", () => {
   );
 
   dbTest(
-    "finishing OPEN_PR enters DONE via transition, preserves stake grades, and allows reassignment to start a new run",
+    "finishing OPEN_PR enters DONE via move, preserves stake grades, and allows reassignment to start a new run",
     async () => {
       // state verification
       const { db } = await freshDb();
@@ -2183,12 +2183,12 @@ describe("Stop and Continue lifecycle controls", () => {
       const eng = new Engine(w.ctx(db));
       const t = w.open(makeTicket());
       const created = (await db.createRun("run-done-reassign", F, t, "v", "issue-assigned"))!;
-      await db.transition(created.id, "GRADE", "verified");
+      await db.move(created.id, "GRADE", "verified");
       await db.q(
         "INSERT INTO stake_attachments (run_id, stake, kind, rule, stake_check, grade, violation_count, reason, attached_at) VALUES ($1, 'no-any', 'unaided', 'R', '\"C\"', 'good', 0, 'clean', now())",
         created.id,
       );
-      await db.transition(created.id, "OPEN_PR", "graded");
+      await db.move(created.id, "OPEN_PR", "graded");
       const atPr = (await db.getRun(created.id))!;
       const step = (await db.createStep(atPr, null, null, 1, "claude"))!;
       await db.claimStep(step.id);
@@ -2236,7 +2236,7 @@ describe("Stop and Continue lifecycle controls", () => {
       ] as const) {
         const t = w.open(makeTicket());
         const r = (await db.createRun(`run-disallow-stop-${label}`, F, t, "v", "issue-assigned"))!;
-        await db.transition(r.id, state, "seeded", null, { pr });
+        await db.move(r.id, state, "seeded", null, { pr });
         await expect(eng.stopRun(r.id)).rejects.toMatchObject({ kind: "wrong_state" });
       }
 
@@ -2244,16 +2244,16 @@ describe("Stop and Continue lifecycle controls", () => {
       for (const state of ["RECEIVED", "triage", "NEEDS_INFO", "REJECTED", "OPEN_PR"]) {
         const t = w.open(makeTicket());
         const r = (await db.createRun(`run-disallow-cont-${state}`, F, t, "v", "issue-assigned"))!;
-        if (state !== "RECEIVED") await db.transition(r.id, state, "seeded");
+        if (state !== "RECEIVED") await db.move(r.id, state, "seeded");
         await expect(eng.continueRun(r.id)).rejects.toMatchObject({ kind: "wrong_state" });
       }
 
       // Stale state_seq conflict on stopRun and continueRun
       const t = w.open(makeTicket());
       const r = (await db.createRun("run-conflict", F, t, "v", "issue-assigned"))!;
-      await db.transition(r.id, "triage", "go");
+      await db.move(r.id, "triage", "go");
       const atTriage = (await db.getRun(r.id))!;
-      await db.transition(r.id, "plan", "next");
+      await db.move(r.id, "plan", "next");
       await expect(eng.stopRun(r.id, atTriage.state_seq)).rejects.toMatchObject({ kind: "wrong_state" });
 
       const atPlan = (await db.getRun(r.id))!;
@@ -2292,7 +2292,7 @@ describe("Cancel and Restart lifecycle controls", () => {
       const t = w.open(makeTicket());
       const created = (await db.createRun(`run-cancel-${state.toLowerCase()}`, F, t, "v", "issue-assigned"))!;
       if (state !== "RECEIVED") {
-        await db.transition(
+        await db.move(
           created.id,
           state,
           "seeded",
@@ -2354,15 +2354,15 @@ describe("Cancel and Restart lifecycle controls", () => {
       ] as const) {
         const t = w.open(makeTicket());
         const r = (await db.createRun(`run-disallow-cancel-${label}`, F, t, "v", "issue-assigned"))!;
-        await db.transition(r.id, state, "seeded", null, { pr });
+        await db.move(r.id, state, "seeded", null, { pr });
         await expect(eng.cancelRun(r.id)).rejects.toMatchObject({ kind: "wrong_state" });
       }
 
       const t = w.open(makeTicket());
       const r = (await db.createRun("run-cancel-conflict", F, t, "v", "issue-assigned"))!;
-      await db.transition(r.id, "triage", "go");
+      await db.move(r.id, "triage", "go");
       const atTriage = (await db.getRun(r.id))!;
-      await db.transition(r.id, "plan", "next");
+      await db.move(r.id, "plan", "next");
       await expect(eng.cancelRun(r.id, atTriage.state_seq)).rejects.toMatchObject({ kind: "wrong_state" });
 
       const atPlan = (await db.getRun(r.id))!;
@@ -2384,7 +2384,7 @@ describe("Cancel and Restart lifecycle controls", () => {
       const eng = new Engine(w.ctx(db));
       const t = w.open(makeTicket());
       const created = (await db.createRun("run-restart-active", F, t, "v", "issue-assigned"))!;
-      await db.transition(created.id, "implement", "plan ready");
+      await db.move(created.id, "implement", "plan ready");
       const inImpl = (await db.getRun(created.id))!;
       const step = (await db.createStep(inImpl, "coder", "m", 1, "claude"))!;
       await db.claimStep(step.id);
@@ -2420,7 +2420,7 @@ describe("Cancel and Restart lifecycle controls", () => {
       const eng = new Engine(w.ctx(db));
       const t = w.open(makeTicket());
       const created = (await db.createRun(`run-restart-term-${label.toLowerCase()}`, F, t, "v", "issue-assigned"))!;
-      await db.transition(created.id, state, "seeded", null, { pr });
+      await db.move(created.id, state, "seeded", null, { pr });
       const term = (await db.getRun(created.id))!;
       w.tickets.delete(t.ref);
 
@@ -2453,7 +2453,7 @@ describe("Cancel and Restart lifecycle controls", () => {
       const eng = new Engine(ctx);
       const t = w.open(makeTicket());
       const created = (await db.createRun("run-with-branch", F, t, "v", "issue-assigned"))!;
-      await db.transition(created.id, terminal ? "CANCELLED" : "implement", "seeded");
+      await db.move(created.id, terminal ? "CANCELLED" : "implement", "seeded");
       await db.updateRun(created.id, { branch: "factory/issue-1-old-20261127-aaaaaa" });
       const old = (await db.getRun(created.id))!;
 
@@ -2477,7 +2477,7 @@ describe("Cancel and Restart lifecycle controls", () => {
         const eng = new Engine(ctx);
         const t = w.open(makeTicket());
         const first = (await db.createRun("run-first", F, t, "v", "issue-assigned"))!;
-        await db.transition(first.id, "ESCALATED", "seeded");
+        await db.move(first.id, "ESCALATED", "seeded");
         await db.updateRun(first.id, { branch: "factory/issue-1-first-20261127-aaaaaa" });
 
         const retried = await eng.retryRun(first.id);
@@ -2499,9 +2499,9 @@ describe("Cancel and Restart lifecycle controls", () => {
 
     const t = w.open(makeTicket());
     const r = (await db.createRun("run-restart-conflict", F, t, "v", "issue-assigned"))!;
-    await db.transition(r.id, "triage", "go");
+    await db.move(r.id, "triage", "go");
     const atTriage = (await db.getRun(r.id))!;
-    await db.transition(r.id, "plan", "next");
+    await db.move(r.id, "plan", "next");
     await expect(eng.restartRun(r.id, atTriage.state_seq)).rejects.toMatchObject({ kind: "wrong_state" });
   });
 
@@ -2514,7 +2514,7 @@ describe("Cancel and Restart lifecycle controls", () => {
       const eng = new Engine(w.ctx(db));
       const t = w.open(makeTicket());
       const r = (await db.createRun("run-restart-scheduler-race", F, t, "v", "issue-assigned"))!;
-      await db.transition(r.id, "implement", "plan ready");
+      await db.move(r.id, "implement", "plan ready");
       const atImpl = (await db.getRun(r.id))!;
       const replace = db.replaceRun.bind(db);
       db.replaceRun = async (...args) => {
@@ -2554,7 +2554,7 @@ describe("Cancel and Restart lifecycle controls", () => {
       const eng = new Engine(w.ctx(db));
       const t = w.open(makeTicket());
       const created = (await db.createRun(`run-restart-twice-${label.toLowerCase()}`, F, t, "v", "issue-assigned"))!;
-      await db.transition(created.id, state, "seeded", null, { pr });
+      await db.move(created.id, state, "seeded", null, { pr });
       const term = (await db.getRun(created.id))!;
 
       const { run: first } = await eng.restartRun(term.id, term.state_seq);
@@ -2578,7 +2578,7 @@ describe("Cancel and Restart lifecycle controls", () => {
       const eng = new Engine(w.ctx(db));
       const t = w.open(makeTicket());
       const created = (await db.createRun("run-restart-concurrent", F, t, "v", "issue-assigned"))!;
-      await db.transition(created.id, "CANCELLED", "seeded");
+      await db.move(created.id, "CANCELLED", "seeded");
       const term = (await db.getRun(created.id))!;
 
       const results = await Promise.allSettled([
@@ -2602,7 +2602,7 @@ describe("Cancel and Restart lifecycle controls", () => {
       const eng = new Engine(w.ctx(db));
       const t = w.open(makeTicket());
       const r = (await db.createRun("run-restart-bad-ticket", F, t, "v", "issue-assigned"))!;
-      await db.transition(r.id, "implement", "plan ready");
+      await db.move(r.id, "implement", "plan ready");
       const step = (await db.createStep((await db.getRun(r.id))!, "coder", "m", 1, "claude"))!;
       await db.claimStep(step.id);
       await db.updateStep(step.id, { sandbox_id: "sb-restart-bad" });
@@ -2626,7 +2626,7 @@ describe("Cancel and Restart lifecycle controls", () => {
       const { db } = await freshDb();
       const t = makeTicket();
       const r = (await db.createRun("run-replace-old", F, t, "v", "issue-assigned"))!;
-      await db.transition(r.id, "implement", "plan ready");
+      await db.move(r.id, "implement", "plan ready");
       const atImpl = (await db.getRun(r.id))!;
       const next = { runId: "run-replace-new", factory: F, ticket: t, version: "v", automation: "issue-assigned" };
 
@@ -2708,10 +2708,10 @@ describe("Rewind and Rerun step controls", () => {
     const eng = new Engine(w.ctx(db));
     const pr = { done: false, url: "https://example.test/pull/7", number: 7 };
     const created = (await db.createRun(`run-${action}-open-pr`, F, makeTicket(), "v", "issue-assigned"))!;
-    await db.transition(created.id, "triage", "triage accepted");
-    await db.transition(created.id, "plan", "triage accepted");
-    await db.transition(created.id, "implement", "plan approved");
-    await db.transition(created.id, "OPEN_PR", "pull request opened", null, { pr });
+    await db.move(created.id, "triage", "triage accepted");
+    await db.move(created.id, "plan", "triage accepted");
+    await db.move(created.id, "implement", "plan approved");
+    await db.move(created.id, "OPEN_PR", "pull request opened", null, { pr });
     const open = (await db.getRun(created.id))!;
 
     const { run } = await eng[action](open.id, "implement", open.state_seq);
@@ -2742,10 +2742,10 @@ describe("Rewind and Rerun step controls", () => {
         "v",
         "issue-assigned",
       ))!;
-      await db.transition(created.id, "triage", "triage accepted");
-      await db.transition(created.id, "plan", "triage accepted");
-      await db.transition(created.id, "implement", "plan approved");
-      await db.transition(created.id, source, "seeded", null, { resume_state: "implement" });
+      await db.move(created.id, "triage", "triage accepted");
+      await db.move(created.id, "plan", "triage accepted");
+      await db.move(created.id, "implement", "plan approved");
+      await db.move(created.id, source, "seeded", null, { resume_state: "implement" });
       const paused = (await db.getRun(created.id))!;
       const historyBefore = await stateNames(db, created.id);
 
@@ -2768,10 +2768,10 @@ describe("Rewind and Rerun step controls", () => {
       const eng = new Engine(w.ctx(db));
       const limit = w.ctx(db).cfg.limit("max_fix_attempts");
       const created = (await db.createRun(`run-${action}-fix-loop`, F, makeTicket(), "v", "issue-assigned"))!;
-      await db.transition(created.id, "triage", "triage accepted");
-      await db.transition(created.id, "plan", "triage accepted");
-      await db.transition(created.id, "implement", "plan approved");
-      await db.transition(created.id, "ESCALATED", "after fix attempts", null, {
+      await db.move(created.id, "triage", "triage accepted");
+      await db.move(created.id, "plan", "triage accepted");
+      await db.move(created.id, "implement", "plan approved");
+      await db.move(created.id, "ESCALATED", "after fix attempts", null, {
         resume_state: "implement",
         fix_attempts: limit,
         feedback: { reason: "kept" },
@@ -2798,8 +2798,8 @@ describe("Rewind and Rerun step controls", () => {
       const w = new DbTestWorld();
       const eng = new Engine(w.ctx(db));
       const created = (await db.createRun(`run-${action}-unreached`, F, makeTicket(), "v", "issue-assigned"))!;
-      await db.transition(created.id, "triage", "triage accepted");
-      await db.transition(created.id, "implement", "skipped plan");
+      await db.move(created.id, "triage", "triage accepted");
+      await db.move(created.id, "implement", "skipped plan");
       const at = (await db.getRun(created.id))!;
 
       for (const step of ["plan", "verify", "STOPPED", "NOT_A_STEP"]) {
@@ -2821,18 +2821,18 @@ describe("Rewind and Rerun step controls", () => {
       const eng = new Engine(w.ctx(db));
 
       const rejected = (await db.createRun(`run-${action}-rejected`, F, makeTicket(), "v", "issue-assigned"))!;
-      await db.transition(rejected.id, "triage", "triage accepted");
-      await db.transition(rejected.id, "REJECTED", "not for the factory");
+      await db.move(rejected.id, "triage", "triage accepted");
+      await db.move(rejected.id, "REJECTED", "not for the factory");
       await expect(eng[action](rejected.id, "triage")).rejects.toMatchObject({ kind: "wrong_state" });
 
       const done = (await db.createRun(`run-${action}-done`, F, makeTicket(), "v", "issue-assigned"))!;
-      await db.transition(done.id, "triage", "triage accepted");
-      await db.transition(done.id, "plan", "triage accepted");
-      await db.transition(done.id, "implement", "plan approved");
-      await db.transition(done.id, "OPEN_PR", "pull request opened", null, {
+      await db.move(done.id, "triage", "triage accepted");
+      await db.move(done.id, "plan", "triage accepted");
+      await db.move(done.id, "implement", "plan approved");
+      await db.move(done.id, "OPEN_PR", "pull request opened", null, {
         pr: { url: "https://example.test/pull/8", number: 8 },
       });
-      await db.transition(done.id, "DONE", "PR ready");
+      await db.move(done.id, "DONE", "PR ready");
       await expect(eng[action](done.id, "implement")).rejects.toMatchObject({ kind: "wrong_state" });
 
       expect((await db.getRun(rejected.id))!.state).toBe("REJECTED");
@@ -2851,9 +2851,9 @@ describe("Rewind and Rerun step controls", () => {
       await expect(eng[action]("no-such-run", "plan")).rejects.toMatchObject({ kind: "not_found" });
 
       const created = (await db.createRun(`run-${action}-stale`, F, makeTicket(), "v", "issue-assigned"))!;
-      await db.transition(created.id, "triage", "triage accepted");
+      await db.move(created.id, "triage", "triage accepted");
       const atTriage = (await db.getRun(created.id))!;
-      await db.transition(created.id, "plan", "triage accepted");
+      await db.move(created.id, "plan", "triage accepted");
 
       await expect(eng[action](created.id, "triage", atTriage.state_seq)).rejects.toMatchObject({
         kind: "wrong_state",
@@ -2873,9 +2873,9 @@ describe("Rewind and Rerun step controls", () => {
       const w = new DbTestWorld();
       const eng = new Engine(w.ctx(db));
       const created = (await db.createRun(`run-${action}-race`, F, makeTicket(), "v", "issue-assigned"))!;
-      await db.transition(created.id, "triage", "triage accepted");
-      await db.transition(created.id, "plan", "triage accepted");
-      await db.transition(created.id, "implement", "plan approved");
+      await db.move(created.id, "triage", "triage accepted");
+      await db.move(created.id, "plan", "triage accepted");
+      await db.move(created.id, "implement", "plan approved");
       const at = (await db.getRun(created.id))!;
 
       const results = await Promise.allSettled([
@@ -2917,21 +2917,21 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
     const ticket = makeTicket();
     const branch = opts.branch ?? runBranch(ticket.number, ticket.title, id);
     const created = (await db.createRun(id, F, ticket, "v", "issue-assigned"))!;
-    await db.transition(created.id, "triage", "picked");
-    await db.transition(created.id, "plan", "triage accepted");
-    await db.transition(created.id, "implement", "plan ready", 1);
+    await db.move(created.id, "triage", "picked");
+    await db.move(created.id, "plan", "triage accepted");
+    await db.move(created.id, "implement", "plan ready", 1);
     const commit1 = pushCommit(seed, branch, "a.txt", "first", "first commit");
     await db.updateRun(created.id, { branch, base_sha: base, head_sha: commit1 });
-    await db.transition(created.id, "verify", "candidate 1");
-    await db.transition(created.id, "implement", "fix attempt 1", 2);
+    await db.move(created.id, "verify", "candidate 1");
+    await db.move(created.id, "implement", "fix attempt 1", 2);
     const commit2 = pushCommit(seed, branch, "b.txt", "second", "second commit");
     await db.updateRun(created.id, { head_sha: commit2 });
-    await db.transition(created.id, "verify", "candidate 2");
-    await db.transition(created.id, "OPEN_PR", "verified", null, opts.pr ? { pr: opts.pr } : {});
+    await db.move(created.id, "verify", "candidate 2");
+    await db.move(created.id, "OPEN_PR", "verified", null, opts.pr ? { pr: opts.pr } : {});
     return { run: (await db.getRun(created.id))!, remote, seed, base, branch, commit1, commit2 };
   }
 
-  dbTest("step baseline commit SHAs and run base_sha are recorded at each state transition", async () => {
+  dbTest("step baseline commit SHAs and run base_sha are recorded at each state move", async () => {
     // state verification
     const { db } = await freshDb();
     const { run, base, commit1, commit2 } = await runWithTwoCommits(db, "run-baselines");
@@ -3063,8 +3063,8 @@ describe("Opt-in Branch Revert on Rewind and Rerun", () => {
       const w = new DbTestWorld();
       const eng = new Engine(w.ctx(db));
       const created = (await db.createRun(`run-${action}-no-branch`, F, makeTicket(), "v", "issue-assigned"))!;
-      await db.transition(created.id, "triage", "picked");
-      await db.transition(created.id, "plan", "triage accepted");
+      await db.move(created.id, "triage", "picked");
+      await db.move(created.id, "plan", "triage accepted");
       const before = (await db.getRun(created.id))!;
       expect(before.branch).toBeNull();
 
@@ -3393,7 +3393,7 @@ describe("the sandbox sweep and the guarded step writes", () => {
     state = "triage",
   ): Promise<{ run: Run; step: Step }> {
     const created = (await db.createRun(name, F, makeTicket(), "v", "issue-assigned"))!;
-    if (state !== "RECEIVED") await db.transition(created.id, state, "seeded");
+    if (state !== "RECEIVED") await db.move(created.id, state, "seeded");
     const step = (await db.createStep((await db.getRun(created.id))!, "coder", "m", 1, "claude"))!;
     await db.claimStep(step.id);
     if (sandboxId !== null) await db.updateStep(step.id, { sandbox_id: sandboxId });
@@ -3403,10 +3403,10 @@ describe("the sandbox sweep and the guarded step writes", () => {
   dbTest.each([
     [
       "was stopped",
-      (db: PgDb, id: string) => db.transition(id, "STOPPED", "stopped by operator", null, { resume_state: "triage" }),
+      (db: PgDb, id: string) => db.move(id, "STOPPED", "stopped by operator", null, { resume_state: "triage" }),
     ],
-    ["was cancelled", (db: PgDb, id: string) => db.transition(id, "CANCELLED", "cancelled by operator")],
-    ["moved on to a new state_seq in the same state", (db: PgDb, id: string) => db.transition(id, "triage", "rewound")],
+    ["was cancelled", (db: PgDb, id: string) => db.move(id, "CANCELLED", "cancelled by operator")],
+    ["moved on to a new state_seq in the same state", (db: PgDb, id: string) => db.move(id, "triage", "rewound")],
   ])("the sweep reaps the sandbox of a step whose run %s, and interrupts that step", async (_label, move) => {
     const { db } = await freshDb();
     const w = new DbTestWorld();
@@ -3503,7 +3503,7 @@ describe("the sandbox sweep and the guarded step writes", () => {
       await eng.sweepSandboxes();
       expect(w.deletedSandboxes).toEqual([]);
 
-      await db.transition(run.id, "STOPPED", "stopped by operator", null, { resume_state: "triage" });
+      await db.move(run.id, "STOPPED", "stopped by operator", null, { resume_state: "triage" });
       await eng.sweepSandboxes();
       expect(w.deletedSandboxes).toEqual(["sb-registering"]);
       expect(await db.getStep(step.id)).toMatchObject({ status: "interrupted", error: "orphaned sandbox reaped" });
@@ -3584,7 +3584,7 @@ describe("the sandbox sweep and the guarded step writes", () => {
     const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const created = (await db.createRun("run-stale-tick", F, makeTicket(), "v", "issue-assigned"))!;
-    await db.transition(created.id, "triage", "picked from the queue");
+    await db.move(created.id, "triage", "picked from the queue");
     const stale = (await db.getRun(created.id))!; // the snapshot a tick takes
     await eng.stopRun(created.id, stale.state_seq); // the operator stops the run before that tick acts
 
@@ -3600,7 +3600,7 @@ describe("the sandbox sweep and the guarded step writes", () => {
   dbTest("createStep refuses a run with a Revert pending", async () => {
     const { db } = await freshDb();
     const created = (await db.createRun("run-revert-fence", F, makeTicket(), "v", "issue-assigned"))!;
-    await db.transition(created.id, "triage", "picked from the queue");
+    await db.move(created.id, "triage", "picked from the queue");
     const run = (await db.getRun(created.id))!;
     const pending: RevertPending = {
       token: "t-1",
@@ -3699,7 +3699,7 @@ describe("the sandbox sweep and the guarded step writes", () => {
       const w = new DbTestWorld();
       const { run, step } = await runningStep(db, "run-exec-moved", null);
       const handler = vi.spyOn(STAGE_HANDLERS, "triage");
-      await db.transition(run.id, "STOPPED", "stopped by operator", null, { resume_state: "triage" });
+      await db.move(run.id, "STOPPED", "stopped by operator", null, { resume_state: "triage" });
 
       await execute(w.ctx(db) as unknown as StepCtx, step.id);
 
