@@ -1593,6 +1593,25 @@ describe("Grading of unaided Stake attachments is a core phase after verificatio
     expect(o.gh.pulls).toHaveLength(1);
   });
 
+  dbTest("grades an OFS unaided attachment on the default model and Runner without scorerDefaults", async () => {
+    const dir = flatOfs();
+    writeOfsFile(dir, "stakes/no-any.md", stake);
+    addOfsIntake(dir);
+    const o = outside(dir);
+    o.results.verify = (call) => verdict(call, { route: "end" });
+    const { db } = await freshDb();
+    const eng = factory(db, o);
+    await cycle(eng);
+    await attachUnaided(db, o);
+    const run = await runToEnd(eng, db, o);
+    const gradeCall = o.agentCalls.find((call) => call.skill === "grade");
+    // state verification
+    expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "GRADE", "OPEN_PR", "DONE"]);
+    expect(await db.attachmentsForRun(run.id)).toMatchObject([{ stake: "no-any", kind: "unaided", grade: "good" }]);
+    expect(gradeCall?.command).not.toContain("--model");
+    expect(o.sb.created).toContainEqual(expect.objectContaining({ image: "factory-test:1" }));
+  });
+
   dbTest(
     "runs automatically between verification and the PR, outside the blueprint, and records the grades",
     async () => {

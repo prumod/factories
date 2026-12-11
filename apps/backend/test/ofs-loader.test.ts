@@ -247,6 +247,12 @@ test.each(["zero", "two"])("M10: rejects %s Foremen", (count) => {
   rejects(root, /exactly one.*foreman/);
 });
 
+test("rejects the grader role, which 0.1 replaces with core Grading", () => {
+  const root = flatOfs();
+  writeOfsFile(root, "workers/judge/worker.md", "---\nworkerRole: grader\n---\nGrade.\n");
+  rejects(root, /judge\/worker\.md.*workerRole/);
+});
+
 test("M13: rejects a Worker's missing Runner", () => {
   const root = flatOfs();
   writeOfsFile(root, "workers/builder/worker.md", "---\nrunner: absent\n---\nBuild.\n");
