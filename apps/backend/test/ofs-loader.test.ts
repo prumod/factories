@@ -264,6 +264,11 @@ test.each([
 });
 
 test.each([
+  [
+    "rejects legacy Runner egress as an unknown key",
+    "platform: {linux: {dockerImage: image}}\negress: [legacy.example]\n",
+    /linux\.yaml.*'egress'.*additional properties/,
+  ],
   ["M25: a missing Linux image", "platform: {linux: {}}", /platform\/linux.*dockerImage/],
   ["M26: a Linux runner with macOS settings", "platform: {linux: {dockerImage: image}, mac: {}}", /Linux.*mac/],
   ["M27: a macOS runner with Linux settings", "platform: {os: macos, linux: {dockerImage: image}}", /macOS.*linux/],

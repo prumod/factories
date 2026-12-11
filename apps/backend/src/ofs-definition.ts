@@ -261,7 +261,7 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
   const raw = checkOfsSchema(coreDir, "factory.schema.json", path, parseYaml(text, path));
   checkCodeForges(raw, path);
   if (!raw.blueprint) throw new Error(`${path}: definitions without a blueprint are not supported yet`);
-  checkUnavailable(raw, ["secrets", "mcpServers", "cloudProviders", "networkPolicy"], path);
+  checkUnavailable(raw, ["secrets", "mcpServers", "cloudProviders"], path);
   checkUnavailable(raw.workerDefaults, ["secrets", "mcpServers"], `${path} workerDefaults`);
   checkHarness(raw.workerDefaults.harness, `${path} workerDefaults`);
   const workers = new Map(
@@ -271,7 +271,7 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
     ]),
   );
   for (const { path: file, front } of workers.values()) {
-    checkUnavailable(front, ["secrets", "mcpServers", "requiredRepos", "spawnableBy", "networkPolicy"], file);
+    checkUnavailable(front, ["secrets", "mcpServers", "requiredRepos", "spawnableBy"], file);
     checkHarness(front.harness, file);
     checkSkillReferences(root, file, front.skills ?? [], file);
   }
