@@ -144,10 +144,20 @@ describe("the vendored Open Factory Spec 0.1 schemas", () => {
     expect(compiled).toEqual(SCHEMA_NAMES.map(() => "function"));
   });
 
-  test("are rejected by Ajv strict mode (strictRequired, strictTypes), so a loader must set strict: false", () => {
-    const strictAjv = buildAjv(schemas, true);
+  test("are rejected by Ajv strict mode: factory by strictRequired, worker by strictTypes, so a loader must set strict: false", () => {
+    // Ajv compiles a schema on first use, so each file gets its own strict instance and its own diagnostic.
+    const strictDiagnostic = (name: SchemaName): string => {
+      try {
+        buildAjv(schemas, true).getSchema(`${name}.schema.json`);
+        return "compiles";
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+    };
 
-    expect(() => SCHEMA_NAMES.forEach((name) => strictAjv.getSchema(`${name}.schema.json`))).toThrow(/strict mode/);
+    expect(strictDiagnostic("common")).toBe("compiles");
+    expect(strictDiagnostic("factory")).toMatch(/strictRequired/);
+    expect(strictDiagnostic("worker")).toMatch(/strictTypes/);
   });
 
   test("close every object that defines properties: additionalProperties false, and only x- keys open", () => {
@@ -156,9 +166,10 @@ describe("the vendored Open Factory Spec 0.1 schemas", () => {
     const defining = allObjectNodes.filter(
       ({ node }) => isRecord(node.properties) && (node.type !== undefined || node.additionalProperties !== undefined),
     );
+    // Each defining object accepts exactly the `x-` extension keys, with any value: no other pattern widens it.
     const notStrict = defining.filter(
       ({ node }) =>
-        node.additionalProperties !== false || !isRecord(node.patternProperties) || !("^x-" in node.patternProperties),
+        node.additionalProperties !== false || JSON.stringify(node.patternProperties) !== JSON.stringify({ "^x-": {} }),
     );
 
     expect(defining).toHaveLength(39);
@@ -174,6 +185,20 @@ describe("the vendored Open Factory Spec 0.1 schemas", () => {
     );
 
     expect(open.map(({ path }) => path)).toEqual(["automation/$defs/trigger/properties/filter"]);
+  });
+
+  test("accept any key and any value in an automation's trigger filter", () => {
+    const automationWith = (filter: unknown): Json => ({
+      displayName: "Filtered",
+      triggers: [{ provider: "github", event: "issue_labeled", filter }],
+    });
+    const filters = [
+      { repos: ["acme-eng/storefront"], labels: { in: ["factory-ready"] } },
+      { runtimeDefinedKey: "text", another_key: 42, "kebab-key": true },
+      { nested: { deeper: [1, { anything: null }] }, "x-extension": [] },
+    ];
+
+    expect(filters.map((filter) => accepts("automation", automationWith(filter)))).toEqual(filters.map(() => true));
   });
 
   test("reject a plain unknown key and accept an x- key, at the root and nested", () => {
@@ -192,6 +217,7 @@ describe("the spec's own documentation examples", () => {
   /** A fenced snippet of the spec's README or docs; `kind` is the schema its file is checked against. */
   type Snippet = { source: string; kind: SchemaName | "skill"; document: unknown };
 
+  const BLUEPRINT_FRAGMENTS = ["docs/blueprints.md:14", "upstream-README.md:88"];
   const FENCE = /```(yaml|markdown)\n([\s\S]*?)```/g;
   const FRONT_MATTER = /^---\n([\s\S]*?)\n?---[ \t]*(?:\n[\s\S]*)?$/;
 
@@ -232,9 +258,10 @@ describe("the spec's own documentation examples", () => {
       }
       const document = asRecord(parse(body, { uniqueKeys: true }), source);
       const kind = kindOfYaml(document);
-      // A blueprint snippet is a fragment of factory.yaml: wrap it in a minimal factory.
-      const isFragment = kind === "factory" && !document.schemaVersion;
-      return { source, kind, document: isFragment ? baseFactory({ blueprint: document.blueprint }) : document };
+      // The two blueprint snippets are fragments of factory.yaml: merge each whole fragment into a minimal factory.
+      // Any other snippet is validated as parsed.
+      const complete = BLUEPRINT_FRAGMENTS.includes(source) ? baseFactory(document) : document;
+      return { source, kind, document: complete };
     });
   };
 

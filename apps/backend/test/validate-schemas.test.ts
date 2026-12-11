@@ -1,6 +1,10 @@
 import type * as AjvModule from "ajv/dist/2020.js";
 import { describe, expect, test, vi } from "vitest";
 
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { Checker } from "../src/validate.js";
 import { DEF } from "./definition-paths.js";
 
@@ -31,5 +35,38 @@ describe("checking the core schemas", () => {
     expect(checker.errors).toEqual([]);
     expect(checker.checked).toBeGreaterThan(1);
     expect(built.ajvs).toBe(1);
+  });
+
+  test("checks the JSON files in nested folders too, named by their path under the schema root", () => {
+    const lines: Array<string> = [];
+    const checker = new Checker(
+      DEF,
+      (line) => lines.push(line),
+      () => undefined,
+    );
+
+    checker.schemas();
+
+    expect(checker.errors).toEqual([]);
+    expect(lines).toContain("ok schemas/open-factory-spec/common.schema.json (JSON Schema 2020-12)");
+    expect(lines).toContain("ok schemas/factory.schema.json (JSON Schema 2020-12)");
+  });
+
+  test("reports an invalid schema in a nested folder by its path under the schema root", () => {
+    const root = mkdtempSync(join(tmpdir(), "schemas-"));
+    mkdirSync(join(root, "vendored", "deeper"), { recursive: true });
+    writeFileSync(join(root, "top.schema.json"), JSON.stringify({ type: "object" }));
+    writeFileSync(join(root, "vendored", "deeper", "bad.schema.json"), JSON.stringify({ type: 12 }));
+    const checker = new Checker(
+      DEF,
+      () => undefined,
+      () => undefined,
+    );
+
+    checker.schemas(root);
+
+    expect(checker.checked).toBe(2);
+    expect(checker.errors).toHaveLength(1);
+    expect(checker.errors[0]).toMatch(/^schemas\/vendored\/deeper\/bad\.schema\.json: not a valid JSON Schema/);
   });
 });
