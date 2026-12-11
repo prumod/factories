@@ -1281,7 +1281,7 @@ export class Engine<C extends Ctx = Ctx> {
       return;
     }
     const kind = assignStage(this.ctx.cfg, target).kind;
-    const sendBack = this.isRouteBack(stage.id, next.id);
+    const sendBack = await this.isRouteBack(run.id, stage.id, next.id);
     if (kind === "implement" && run.head_sha && run.head_sha !== run.base_sha) {
       const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
       await this.fixOrEscalate(run, feedback, `${stage.id} sent the change back to ${next.id}: ${about}`, next.id, {
@@ -1305,18 +1305,23 @@ export class Engine<C extends Ctx = Ctx> {
     );
   }
 
-  /** A route back: its target stands at or before its source in the blueprint's order. Every loop contains one, so counting them bounds every loop. */
-  private isRouteBack(from: string, to: string): boolean {
+  /** OFS 0.1 counts returns to Stages already reached. v1alpha2 counts routes back in declaration order. */
+  private async isRouteBack(runId: string, from: string, to: string): Promise<boolean> {
+    if (this.blueprint.format === "0.1") {
+      return from === to || (await this.db.states(runId)).some(({ state }) => state === to);
+    }
     const order = this.blueprint.order;
     return order.indexOf(to) <= order.indexOf(from);
   }
 
   /**
    * Allows one more send-back to `stage` and returns true. When its rework_limit is spent, escalates the run with `reason` and returns false.
-   * A Stage with no rework_limit is uncapped, so its count is not read.
+   * In 0.1, a Stage with no rework_limit uses the factory's max_fix_attempts.
    */
   private async takeSendBackOrEscalate(run: Run, stage: string, reason: string): Promise<boolean> {
-    const limit = this.stage(stage).reworkLimit;
+    const limit =
+      this.stage(stage).reworkLimit ??
+      (this.blueprint.format === "0.1" ? this.ctx.cfg.limit("max_fix_attempts") : null);
     if (limit === null) return true;
     if (reworkRemains(await this.db.reworkCount(run.id, stage), limit)) return true;
     await this.escalate(run, `${reason} (${stage} reached its rework limit of ${limit})`);

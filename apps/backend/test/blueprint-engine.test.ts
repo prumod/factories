@@ -389,6 +389,36 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     expect(o.gh.pulls).toEqual([]);
   });
 
+  dbTest.each([
+    [undefined, 2],
+    [1, 1],
+  ] as const)("bounds a Foreman loop without a Stage rework_limit (factory setting %s)", async (configured, limit) => {
+    const dir = flatOfs((definition: Dict) => {
+      if (configured !== undefined) definition.max_fix_attempts = configured;
+      definition.blueprint.start.to = "read";
+      definition.blueprint.stages = {
+        read: {
+          worker: "driver",
+          prompt: "Read the issue.",
+          to: [
+            { stage: "read", when: "There is more to read" },
+            { stage: "end", when: "There is nothing left to read" },
+          ],
+        },
+      };
+    });
+    addOfsIntake(dir);
+
+    const { db, run } = await play(dir);
+
+    expect(await history(db, run)).toEqual([
+      "RECEIVED",
+      ...Array.from({ length: limit + 1 }, () => "read"),
+      "ESCALATED",
+    ]);
+    expect(await lastReason(db, run)).toContain(`read reached its rework limit of ${limit}`);
+  });
+
   dbTest("the Foreman chooses a conditional start before any Stage runs", async () => {
     const dir = flatOfs((definition: Dict) => {
       definition.blueprint.start.to = [
