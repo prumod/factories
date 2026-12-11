@@ -1336,7 +1336,7 @@ export class Engine<C extends Ctx = Ctx> {
       return;
     }
     const kind = assignStage(this.ctx.cfg, target).kind;
-    const sendBack = await this.isRouteBack(run.id, stage.id, next.id);
+    const sendBack = await this.isRouteBack(run, stage.id, next.id);
     if (kind === "implement" && run.head_sha && run.head_sha !== run.base_sha) {
       const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
       await this.fixOrEscalate(run, feedback, `${stage.id} sent the change back to ${next.id}: ${about}`, next.id, {
@@ -1360,10 +1360,13 @@ export class Engine<C extends Ctx = Ctx> {
     );
   }
 
-  /** OFS 0.1 counts returns to Stages already reached. v1alpha2 counts routes back in declaration order. */
-  private async isRouteBack(runId: string, from: string, to: string): Promise<boolean> {
+  /** OFS 0.1 counts returns since the run started or the last Rewind or Rerun. v1alpha2 uses declaration order. */
+  private async isRouteBack(run: Run, from: string, to: string): Promise<boolean> {
     if (this.blueprint.format === "0.1") {
-      return from === to || (await this.db.states(runId)).some(({ state }) => state === to);
+      if (from === to) return true;
+      const states = await this.db.states(run.id);
+      const startSeq = run.rework_start_seq ?? 1;
+      return states.slice(-(run.state_seq - startSeq + 1)).some(({ state }) => state === to);
     }
     const order = this.blueprint.order;
     return order.indexOf(to) <= order.indexOf(from);

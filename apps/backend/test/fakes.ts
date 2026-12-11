@@ -1016,8 +1016,9 @@ export class MemDb implements Partial<Db> {
       for (const a of this.attachments.filter((x) => x.run_id === id))
         Object.assign(a, { grade: null, violation_count: null, cited_lines: null, reason: null });
     }
-    if (rework !== null)
-      this.reworkCounts.set(`${id}\u0000${rework}`, (this.reworkCounts.get(`${id}\u0000${rework}`) ?? 0) + 1);
+    if (rework !== null) {
+      r.rework_counts = { ...r.rework_counts, [rework]: (r.rework_counts?.[rework] ?? 0) + 1 };
+    }
     const snapshots = [...this.steps.values()]
       .filter((step) => step.run_id === id && step.session_snapshot_id)
       .sort((first, second) => second.state_seq - first.state_seq || second.try - first.try);
@@ -1029,10 +1030,8 @@ export class MemDb implements Partial<Db> {
     return true;
   }
 
-  /** Send-backs per run and Stage, keyed by the run's ID and the Stage's, joined by a NUL. */
-  reworkCounts = new Map<string, number>();
   async reworkCount(id: string, stage: string): Promise<number> {
-    return this.reworkCounts.get(`${id}\u0000${stage}`) ?? 0;
+    return this.runs.get(id)?.rework_counts?.[stage] ?? 0;
   }
 
   lastHeartbeat: Date | null = null;

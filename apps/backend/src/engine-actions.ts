@@ -294,13 +294,17 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     revert: boolean,
     move: { state: string; reason: string; fields: RunFields },
   ): Promise<Run> {
+    const fields =
+      ctx.cfg.blueprint?.format === "0.1"
+        ? { ...move.fields, rework_counts: {}, rework_start_seq: run.state_seq + 1 }
+        : move.fields;
     if (revert && run.branch) {
       let moved: boolean;
       try {
         moved = await ctx.pushBroker.revert(run, {
           step,
           states,
-          move,
+          move: { ...move, fields },
           beforePush: async () => {
             await host.killCurrentSandbox(run);
             await host.postGateOfWait(run, move.state, move.reason);
@@ -314,7 +318,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       }
       if (!moved) throw changedWhileActing(action, run);
       // The Revert's move committed in the push broker's transaction: the snapshot it spends is deleted here, once.
-      const spent = spentSnapshot(run, move.state, move.fields);
+      const spent = spentSnapshot(run, move.state, fields);
       if (spent) await host.discardSnapshot(spent);
       await host.announce(run, move.state, move.reason);
       return loadRun(run.id);
@@ -322,7 +326,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     // A revert with no branch has nothing to reset, but it still stops the sandbox before the move, as before.
     if (revert) await host.killCurrentSandbox(run);
     await host.postGateOfWait(run, move.state, move.reason);
-    const moved = await moveForOperator(run, action, move.state, move.reason, null, move.fields);
+    const moved = await moveForOperator(run, action, move.state, move.reason, null, fields);
     if (!revert) await host.killCurrentSandbox(run);
     return moved;
   }

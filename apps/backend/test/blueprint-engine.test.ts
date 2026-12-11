@@ -420,6 +420,63 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     expect(await lastReason(db, run)).toContain(`read reached its rework limit of ${limit}`);
   });
 
+  dbTest.each(["rewind", "rerun"] as const)(
+    "a %s resets reached Stages and rework counts after escalation",
+    async (action) => {
+      const dir = flatOfs((definition: Dict) => {
+        definition.blueprint.start.to = "read";
+        definition.blueprint.stages = {
+          read: { worker: "driver", prompt: "Read the issue.", to: "review" },
+          review: {
+            worker: "driver",
+            prompt: "Review the issue.",
+            to: [
+              { stage: "read", when: "The issue needs another pass" },
+              { stage: "rejected", when: "The issue is out of scope" },
+              { stage: "end", when: "The issue has been resolved" },
+            ],
+          },
+        };
+      });
+      addOfsIntake(dir);
+      const { o, db, eng, run } = await play(dir);
+      const escalation = await lastReason(db, run);
+      if (action === "rewind") {
+        const { run: stopped } = await eng.rewindRun(run.id, "read", run.state_seq);
+        await eng.continueRun(stopped.id, stopped.state_seq);
+      } else {
+        await eng.rerunRun(run.id, "read", run.state_seq);
+      }
+      let returned = false;
+      o.results.transition = () => {
+        const route = returned ? "rejected" : "read";
+        returned = true;
+        return { skill: "transition", route, reason: "Follow the declared Transition" };
+      };
+      const ended = await runToEnd(eng, db, o);
+
+      expect(escalation).toContain("read reached its rework limit of 2");
+      expect(await history(db, ended)).toEqual([
+        "RECEIVED",
+        "read",
+        "review",
+        "read",
+        "review",
+        "read",
+        "review",
+        "ESCALATED",
+        ...(action === "rewind" ? ["STOPPED"] : []),
+        "read",
+        "review",
+        "read",
+        "review",
+        "REJECTED",
+      ]);
+      expect(await db.reworkCount(run.id, "read")).toBe(1);
+      expect(await db.reworkCount(run.id, "review")).toBe(1);
+    },
+  );
+
   function conditionalExit(): string {
     const dir = flatOfs((definition: Dict) => {
       definition.blueprint.stages.implement.to = [
