@@ -1017,7 +1017,9 @@ export class MemDb implements Partial<Db> {
         Object.assign(a, { grade: null, violation_count: null, cited_lines: null, reason: null });
     }
     if (rework !== null) {
-      r.rework_counts = { ...r.rework_counts, [rework]: (r.rework_counts?.[rework] ?? 0) + 1 };
+      const counts = r.rework_counts ?? {};
+      const count = Object.hasOwn(counts, rework) ? counts[rework]! : 0;
+      r.rework_counts = { ...counts, [rework]: count + 1 };
     }
     const snapshots = [...this.steps.values()]
       .filter((step) => step.run_id === id && step.session_snapshot_id)
@@ -1031,7 +1033,8 @@ export class MemDb implements Partial<Db> {
   }
 
   async reworkCount(id: string, stage: string): Promise<number> {
-    return this.runs.get(id)?.rework_counts?.[stage] ?? 0;
+    const counts = this.runs.get(id)?.rework_counts;
+    return counts && Object.hasOwn(counts, stage) ? counts[stage]! : 0;
   }
 
   lastHeartbeat: Date | null = null;
