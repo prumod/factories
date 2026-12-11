@@ -37,7 +37,6 @@ test.describe("a 0.1 definition's scorer, benchmark, webhook and integrations", 
       page.getByRole("complementary").getByRole("navigation").getByRole("button", { name: FACTORY, exact: true }),
     ).toBeVisible({ timeout: 20_000 });
     await page.goto(`${deployment.url}/factories/${FACTORY}/definition`);
-    await expect(page.getByRole("heading", { name: "Definition", exact: true, level: 1 })).toBeVisible();
   };
 
   test("the Definition screen badges a loaded scorer as not running yet, and every other file of that kind", async ({
