@@ -661,8 +661,9 @@ export class Config {
   private ofsEgress(workerName: string | null): Array<string> {
     const workerPolicy = workerName === null ? undefined : this.workers.get(workerName)?.networkPolicy;
     const policy: NetworkPolicy | null | undefined = workerPolicy ?? this.raw.networkPolicy;
-    const allowed = new Set([...this.egressAllow, ...(policy?.allowedHosts ?? [])]);
-    const denied = new Set(policy?.deniedHosts);
+    const host = (name: string) => name.toLowerCase();
+    const allowed = new Set([...this.egressAllow, ...(policy?.allowedHosts ?? [])].map(host));
+    const denied = new Set((policy?.deniedHosts ?? []).map(host));
     return [...allowed].filter((host) => !denied.has(host));
   }
 

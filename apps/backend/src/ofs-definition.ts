@@ -261,6 +261,12 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
   const raw = checkOfsSchema(coreDir, "factory.schema.json", path, parseYaml(text, path));
   checkCodeForges(raw, path);
   if (!raw.blueprint) throw new Error(`${path}: definitions without a blueprint are not supported yet`);
+  const egressPolicy = join(root, "policies", "egress.yaml");
+  if (isFile(egressPolicy)) {
+    throw new Error(
+      `${egressPolicy}: 0.1 definitions set egress with networkPolicy.allowedHosts on the factory or a Worker`,
+    );
+  }
   checkUnavailable(raw, ["secrets", "mcpServers", "cloudProviders"], path);
   checkUnavailable(raw.workerDefaults, ["secrets", "mcpServers"], `${path} workerDefaults`);
   checkHarness(raw.workerDefaults.harness, `${path} workerDefaults`);

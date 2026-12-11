@@ -126,7 +126,7 @@ export async function world(state = "triage", runOver: Partial<Run> = {}, cfg = 
   cfg.raw.test_command = "sh run-tests.sh";
   const { remote, base } = makeRemote();
   const repo = cfg.targetRepo;
-  const trig = runOver.automation === null ? undefined : cfg.issueTriggers()[0];
+  const trig = cfg.automations.size === 0 ? undefined : cfg.issueTriggers()[0];
   const gh = new FakeGitHub(repo);
   gh.issue(7, { title: "Add subtraction", labels: trig ? [trig.filter.labels[0], "other"] : ["other"] });
   const intake = new GitHubIntake(gh, repo, trig ? [[trig.name, trig.filter.assignees, trig.filter.labels]] : []);

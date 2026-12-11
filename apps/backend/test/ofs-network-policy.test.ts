@@ -8,7 +8,7 @@ import { flatOfs, writeOfsFile } from "./ofs-definition.js";
 import { stepFor, world } from "./step-harness.js";
 
 async function workerSandboxSpec(root: string, stage = "implement") {
-  const runWorld = await world(stage, { automation: null }, load(root));
+  const runWorld = await world(stage, {}, load(root));
   const step = stepFor(runWorld);
   await AgentSandbox.use(runWorld.ctx, runWorld.run, step, async () => {});
   const created = runWorld.sb.created[0];
@@ -28,7 +28,6 @@ const coreHosts = [
 
 test("a Worker without a policy gets only the core allowlist", async () => {
   const root = flatOfs();
-  writeOfsFile(root, "policies/egress.yaml", "kind: egress\ndefault_action: deny\nallow: [legacy.example]\n");
   const spec = await workerSandboxSpec(root);
 
   // communication verification
@@ -90,4 +89,20 @@ test("an empty Worker networkPolicy clears the factory policy", async () => {
 
   // communication verification
   expect(empty).toEqual(omitted);
+});
+
+test("networkPolicy hosts match case-insensitively", async () => {
+  const root = flatOfs((definition: Dict) => {
+    definition.networkPolicy = { allowedHosts: ["Example.COM", "example.com"], deniedHosts: ["GitHub.com"] };
+  });
+  const spec = await workerSandboxSpec(root);
+
+  // communication verification
+  expect(spec.networkPolicy).toEqual({
+    defaultAction: "deny",
+    egress: [...coreHosts.filter((host) => host !== "github.com"), "example.com"].map((target) => ({
+      action: "allow",
+      target,
+    })),
+  });
 });

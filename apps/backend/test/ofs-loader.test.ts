@@ -263,6 +263,12 @@ test.each([
   rejects(root, /schemaVersion/);
 });
 
+test("rejects a definition egress policy and names networkPolicy", () => {
+  const root = flatOfs();
+  writeOfsFile(root, "policies/egress.yaml", "kind: egress\ndefault_action: deny\nallow: [legacy.example]\n");
+  rejects(root, /policies\/egress\.yaml.*networkPolicy\.allowedHosts/);
+});
+
 test.each([
   [
     "rejects legacy Runner egress as an unknown key",
