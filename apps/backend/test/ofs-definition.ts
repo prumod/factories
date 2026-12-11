@@ -1,17 +1,19 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { stringify } from "yaml";
 
-import { tmpPath, write } from "./helpers.js";
+import { tmp } from "./fakes.js";
 
 export function writeOfsFile(root: string, file: string, contents: string): void {
   const path = join(root, file);
   mkdirSync(dirname(path), { recursive: true });
-  write(path, contents);
+  writeFileSync(path, contents);
 }
 
-export function flatOfs(edit: (factory: ReturnType<typeof flatFactory>) => void = () => undefined): string {
-  const root = tmpPath();
+export function flatOfs(
+  edit: (factory: ReturnType<typeof flatFactory>) => void = () => undefined,
+  root = tmp("factory-ofs-"),
+): string {
   const factory = flatFactory();
   edit(factory);
   writeOfsFile(root, "factory.yaml", stringify(factory));

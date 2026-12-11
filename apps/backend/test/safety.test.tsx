@@ -102,6 +102,7 @@ const PROMPT_EVENTS = [
   "goal-round-prompt",
   "wait-reply-prompt",
   "restart-prompt",
+  "session-recovery-prompt",
   "grading-prompt",
 ] as const;
 type MessageEvent = Exclude<EventName, (typeof PROMPT_EVENTS)[number] | "chat-prompt">;
@@ -192,6 +193,7 @@ const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: Array<[Config, Event
     [cfg, { stage: stageOf("triage") }],
     [cfg, { stage: stageOf("implement", { goalRounds: true }) }],
   ],
+  "session-recovery-prompt": [[cfg, { transcript: "/workspace/.factory/session-transcript.jsonl" }]],
   "grading-prompt": [[cfg, { worker: cfg.workers.get("grader")! }]],
 };
 for (const [event, list] of Object.entries(PROMPT_DATA)) {

@@ -1,11 +1,11 @@
+import { SANDBOX_HOME } from "../../src/opensandbox.js";
 /**
  * OpenSandbox as the dashboard E2E fakes it when a test restarts the Orchestrator (spec #282): a sandbox that outlives
  * the process that made it. Each sandbox is a directory under one state folder, and the state is the folder, so a second
  * server on the same folder lists the first one's sandboxes and reads the status of their background commands. A Claude
  * turn is a background command: a real `sh` in its own process group that runs a stand-in `claude` program, so SIGTERM or
  * SIGKILL to the server leaves the agent running, as a real sandbox would, and the shell writes the command's exit code to
- * the state folder when it ends. `LocalSandboxes` keeps the agent in the server's own process; this fake cannot, and it has
- * no snapshots.
+ * the state folder when it ends. Snapshots copy that filesystem to a folder that also outlives the server.
  *
  * The stand-in `claude` waits for the file `agent-go` in the state folder (`releaseAgents`), then copies the canned
  * result of its step's skill (`agent-results/<skill>.json`, `cannedResult`) to the result file and exits.
@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import {
   appendFileSync,
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -30,6 +31,7 @@ import type {
   CommandResult,
   CommandStatus,
   CreateSandbox,
+  RestoreSandbox,
   RunOptions,
   SandboxClient,
   SandboxInfo,
@@ -43,7 +45,15 @@ const COMMANDS_DIR = "commands";
 
 /** The stand-in for the `claude` program: it holds until released, then leaves its step's canned result. */
 const FAKE_CLAUDE = `#!/bin/sh
-echo '{"type":"system","subtype":"init","model":"claude-e2e","session_id":"e2e-session"}'
+sessionFile="$FAKE_CLAUDE_ROOT/home/agent/.claude/projects/-workspace-repo/session"
+if [ "$2" = "--continue" ]; then
+  session=$(cat "$sessionFile") || exit 1
+else
+  session=$(basename "$(dirname "$FAKE_CLAUDE_ROOT")")
+  mkdir -p "$(dirname "$sessionFile")"
+  printf '%s\n' "$session" > "$sessionFile"
+fi
+printf '{"type":"system","subtype":"init","model":"claude-e2e","session_id":"%s"}\n' "$session"
 while [ ! -f "$FAKE_CLAUDE_GO" ]; do sleep 0.1; done
 canned="$FAKE_CLAUDE_RESULTS/$FAKE_CLAUDE_SKILL.json"
 if [ ! -f "$canned" ]; then echo "no canned result for $FAKE_CLAUDE_SKILL" >&2; exit 1; fi
@@ -197,14 +207,19 @@ export class DurableSandboxes implements SandboxClient {
     if (existsSync(pids)) killGroups(pids); // deleting a sandbox ends its processes
   }
 
-  async snapshot(): Promise<string> {
-    throw new Error("DurableSandboxes has no snapshots");
+  async snapshot(id: string): Promise<string> {
+    const snapshot = `snap-${randomUUID()}`;
+    mkdirSync(join(this.stateDir, "snapshots"), { recursive: true });
+    cpSync(this.root(id), join(this.stateDir, "snapshots", snapshot), { recursive: true, verbatimSymlinks: true });
+    return snapshot;
   }
-  async restore(): Promise<string> {
-    throw new Error("DurableSandboxes has no snapshots");
+  async restore(snapshot: string, opts: RestoreSandbox): Promise<string> {
+    const id = await this.create({ ...opts, image: "" });
+    cpSync(join(this.stateDir, "snapshots", snapshot), this.root(id), { recursive: true, verbatimSymlinks: true });
+    return id;
   }
-  async deleteSnapshot(): Promise<void> {
-    throw new Error("DurableSandboxes has no snapshots");
+  async deleteSnapshot(snapshot: string): Promise<void> {
+    rmSync(join(this.stateDir, "snapshots", snapshot), { recursive: true, force: true });
   }
 
   async upload(id: string, path: string, data: Uint8Array): Promise<void> {
@@ -242,7 +257,9 @@ export class DurableSandboxes implements SandboxClient {
       );
       return { exitCode: extract.status ?? 1, stdout: extract.stdout, stderr: extract.stderr };
     }
-    const local = command.replaceAll("/workspace", `${root}/workspace`);
+    const local = command
+      .replaceAll("/workspace", `${root}/workspace`)
+      .replaceAll(SANDBOX_HOME, `${root}${SANDBOX_HOME}`);
     const ran = spawnSync("sh", ["-c", local], { cwd: join(root, "workspace"), env, encoding: "utf8" });
     return { exitCode: ran.status ?? 1, stdout: ran.stdout, stderr: ran.stderr };
   }

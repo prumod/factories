@@ -434,9 +434,25 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
+  async releaseSessionSnapshots(): Promise<void> {
+    try {
+      for (const snapshot of await this.db.pendingSessionSnapshotReleases(this.ctx.cfg.name)) {
+        try {
+          await this.ctx.sandboxes.deleteSnapshot(snapshot, true);
+          await this.db.recordSessionSnapshotRelease(snapshot);
+        } catch (error) {
+          log.warning(`could not release Worker session snapshot ${snapshot}: ${errText(error)}`);
+        }
+      }
+    } catch (error) {
+      log.warning(`could not list Worker session snapshots for release: ${errText(error)}`);
+    }
+  }
+
   async tick(): Promise<void> {
     await this.db.heartbeat(now(), DOWNTIME_GAP_S);
     await this.dispatchEvents();
+    await this.releaseSessionSnapshots();
     try {
       if (Date.now() / 1000 - this.lastIntake >= this.ctx.cfg.pollIntervalS) {
         this.lastIntake = Date.now() / 1000;

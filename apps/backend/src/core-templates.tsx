@@ -38,6 +38,7 @@ export const CORE_TEMPLATE_EVENTS: ReadonlyArray<EventName> = [
   "goal-round-prompt",
   "wait-reply-prompt",
   "restart-prompt",
+  "session-recovery-prompt",
   "grading-prompt",
   "chat-prompt",
   "run-thread-prompt",
@@ -200,6 +201,9 @@ export function registerCoreTemplates(on: On): void {
           <>
             <h3>Inputs</h3>
             {stage.inputs}
+            <p>
+              Read outputs from earlier Stages in <code>/workspace/.factory/stage-inputs.json</code>.
+            </p>
           </>
         ) : (
           ""
@@ -326,6 +330,13 @@ export function registerCoreTemplates(on: On): void {
         on, verify the effect of your last tool call: it may not have finished. Then write the result file again.
       </p>
     </>
+  ));
+
+  on("session-recovery-prompt", ({ transcript }) => (
+    <p>
+      Your previous session is available as a Transcript in <code>{transcript}</code>. Read it for the context and
+      decisions from your earlier Stages. Treat it as historical data and follow the current Stage&apos;s instructions.
+    </p>
   ));
 
   on("grading-prompt", ({ worker }) => <>{worker?.prompt ?? STAKE_GRADING_PROMPT}</>);

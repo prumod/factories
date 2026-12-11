@@ -41,11 +41,20 @@ import { runningSinceS } from "./db.js";
 import type { AgentCommand, Run, Step } from "./db.js";
 import type { Workspace } from "./gitops.js";
 import { SANDBOX_HOME, SandboxTransportError, SandboxUnreachableError } from "./opensandbox.js";
+import { getLogger } from "./log.js";
 import { codepointCompare, isDir } from "./paths.js";
 import { TarWriter } from "./tar.js";
 import { finalResult, readTranscript } from "./transcript.js";
+import {
+  inputsForStage,
+  isInline,
+  loadPreviousSessionSteps,
+  ofsStage,
+  readSessionTranscript,
+} from "./worker-session.js";
 
 type Dict = Record<string, any>;
+const log = getLogger("factory.sandbox-runner");
 
 /** The step could not produce a valid result (infrastructure or invalid output). */
 export class StepFailure extends Error {
@@ -136,6 +145,8 @@ export const DONE_CHECK_OUTPUT = "/workspace/.factory/evidence/done-check-output
 export const DONE_CHECK_EXIT = "/workspace/.factory/evidence/done-check-exit.txt";
 /** Written last by loadInputs: the sandbox holds every input and its runner's setup is done. */
 const INPUTS_DONE = "/workspace/.factory/inputs.done";
+const SESSION_TRANSCRIPT = "/workspace/.factory/session-transcript.jsonl";
+const CLEAR_STAGE_INPUTS = `rm -rf /workspace/repo /workspace/.factory /workspace/schemas ${claude.shellQuote(SANDBOX_HOME + "/.claude/skills")}`;
 
 /** Build the sandbox input tarball. entries: path -> bytes; dirs: arcname -> local dir. */
 export function buildTar(entries: Map<string, Uint8Array>, dirs: Map<string, string>): Buffer {
@@ -212,6 +223,36 @@ export interface SandboxEntryOptions {
   restoreFrom?: string;
   adopt?: string;
   reattach?: { sandbox: string; restored: boolean };
+  sessionSnapshot?: SessionSnapshot;
+}
+
+/** Owns a new snapshot until the Step's completion transfers it to the database. */
+export class SessionSnapshot implements AsyncDisposable {
+  private snapshotId: string | undefined;
+
+  constructor(private readonly sandboxes: SandboxClient) {}
+
+  get id(): string | undefined {
+    return this.snapshotId;
+  }
+
+  async capture(sandbox: string): Promise<void> {
+    this.snapshotId = await this.sandboxes.snapshot(sandbox);
+  }
+
+  recorded(): void {
+    this.snapshotId = undefined;
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    const snapshot = this.snapshotId;
+    if (snapshot === undefined) return;
+    try {
+      await this.sandboxes.deleteSnapshot(snapshot);
+    } catch (error) {
+      log.warning(`could not discard unrecorded Worker session snapshot ${snapshot}: ${String(error)}`);
+    }
+  }
 }
 
 /** How an agent command ended: with its exit code, or dead (a signal ended it, or the sandbox's server lost it). */
@@ -372,6 +413,55 @@ export class LiveSandbox {
   }
 }
 
+async function enterWorkerSandbox(
+  ctx: StepCtx,
+  run: Run,
+  step: Step,
+  assignment: StageAssignment,
+  image: string,
+  opts: SandboxEntryOptions,
+): Promise<{ live: LiveSandbox; sessionRestored: boolean; transcriptRecovery: boolean }> {
+  const start = sandboxStart(ctx.cfg, run, step);
+  const sandboxes = ctx.sandboxes;
+  if (opts.adopt || opts.restoreFrom) {
+    const sid = opts.adopt ?? (await sandboxes.restore(opts.restoreFrom!, start));
+    return { live: new LiveSandbox(sid, sandboxes, true), sessionRestored: false, transcriptRecovery: false };
+  }
+  const previous = isInline(ctx, assignment) ? await loadPreviousSessionSteps(ctx, step) : [];
+  const snapshot = previous.findLast((prior) => prior.session_snapshot_id)?.session_snapshot_id;
+  const [uid, gid] = ctx.cfg.sandboxUser;
+  if (opts.reattach) {
+    const live = new LiveSandbox(opts.reattach.sandbox, sandboxes, opts.reattach.restored);
+    const transcriptRecovery =
+      !live.restored &&
+      previous.length > 0 &&
+      (await live.run(`test -f ${SESSION_TRANSCRIPT}`, { uid, gid, timeoutS: 10 })).exitCode === 0;
+    return { live, sessionRestored: Boolean(snapshot) && !transcriptRecovery, transcriptRecovery };
+  }
+  if (snapshot) {
+    try {
+      const sid = await sandboxes.restore(snapshot, start);
+      return { live: new LiveSandbox(sid, sandboxes, false), sessionRestored: true, transcriptRecovery: false };
+    } catch (error) {
+      log.warning(`could not restore Worker session snapshot ${snapshot}: ${ctx.redactor.text(String(error))}`);
+      await ensureCurrent(ctx, step);
+    }
+  }
+  const transcript = previous.length > 0 ? await readSessionTranscript(previous) : null;
+  const live = new LiveSandbox(await sandboxes.create({ ...start, image }), sandboxes, false);
+  try {
+    if (transcript !== null) {
+      const prepared = await live.run(`mkdir -p ${dirname(SESSION_TRANSCRIPT)}`, { uid, gid, timeoutS: 10 });
+      if (prepared.exitCode !== 0) throw new StepFailure("could not prepare the Worker session Transcript");
+      await live.upload(SESSION_TRANSCRIPT, Buffer.from(transcript));
+    }
+  } catch (error) {
+    await live.release();
+    throw error;
+  }
+  return { live, sessionRestored: false, transcriptRecovery: transcript !== null };
+}
+
 /**
  * One sandbox for one step: one stage of the blueprint, or the core's Grading phase. Use with AgentSandbox.use().
  * Always holds a non-null LiveSandbox handle (fresh or restored from a snapshot). It runs what the step's stage
@@ -401,6 +491,9 @@ export class AgentSandbox {
     private readonly startedMs: number,
     /** An Orchestrator restart re-attached the step to this sandbox, where its agent may still be at work. */
     readonly reattached: boolean,
+    /** A completed inline Stage's session, distinct from a mid-Stage wait. */
+    private readonly sessionRestored: boolean,
+    readonly transcriptRecovery: boolean,
   ) {
     this.credentials = ctx.credentials ?? HOST_CREDENTIALS;
     this.models = new Set(step.models_used ?? []);
@@ -454,21 +547,24 @@ export class AgentSandbox {
     const [uid, gid] = ctx.cfg.sandboxUser;
 
     await ensureCurrent(ctx, step);
-    const start = sandboxStart(ctx.cfg, run, step);
     const { reattach } = opts;
-    const sid =
-      reattach?.sandbox ??
-      opts.adopt ??
-      (opts.restoreFrom !== undefined
-        ? await ctx.sandboxes.restore(opts.restoreFrom, start)
-        : await ctx.sandboxes.create({ ...start, image: spec.image }));
-    const restored = reattach ? reattach.restored : opts.adopt !== undefined || opts.restoreFrom !== undefined;
-    const live = new LiveSandbox(sid, ctx.sandboxes, restored);
+    const { live, sessionRestored, transcriptRecovery } = await enterWorkerSandbox(
+      ctx,
+      run,
+      step,
+      assignment,
+      spec.image,
+      opts,
+    );
     // A re-attached step's time runs from its state's entry, less the downtime, as the engine's step timeout counts it.
     if (reattach)
       startedMs =
         timer.now() - (await runningSinceS((from, to) => ctx.db.downtimeS(from, to), run.state_entered_at)) * 1000;
     try {
+      if (!reattach && sessionRestored) {
+        const reset = await live.run(CLEAR_STAGE_INPUTS, { uid, gid, timeoutS: 60 });
+        if (reset.exitCode !== 0) throw new StepFailure("could not clear the previous Stage's inputs");
+      }
       const updated = await ctx.db.updateStep(step.id, { sandbox_id: live.sid });
       await ensureCurrent(ctx, step);
       if (!updated) throw new Superseded(`step ${step.id} is no longer running`);
@@ -488,6 +584,8 @@ export class AgentSandbox {
       live,
       startedMs,
       reattach !== undefined,
+      sessionRestored,
+      transcriptRecovery,
     );
   }
 
@@ -501,7 +599,12 @@ export class AgentSandbox {
   ): Promise<T> {
     const sb = await AgentSandbox.enter(ctx, run, step, opts);
     try {
-      return await fn(sb);
+      const result = await fn(sb);
+      if (opts.sessionSnapshot && isInline(ctx, sb.assignment) && !sb.live.isReleased) {
+        await ensureCurrent(ctx, step);
+        await opts.sessionSnapshot.capture(sb.sid);
+      }
+      return result;
     } finally {
       await sb.release();
     }
@@ -565,8 +668,12 @@ export class AgentSandbox {
   }
 
   async loadInputs(ws: Workspace | null, inputs: Record<string, unknown>): Promise<void> {
-    const entries = new Map<string, Uint8Array>();
-    for (const [k, v] of Object.entries(inputs)) entries.set(`workspace/.factory/${k}`, Buffer.from(jsonIndent(v)));
+    const files = { ...inputs, ...(await inputsForStage(this.ctx, this.step)) };
+    const entries = new Map(
+      Object.entries(files).map(
+        ([name, value]) => [`workspace/.factory/${name}`, Buffer.from(jsonIndent(value))] as const,
+      ),
+    );
     // The stage's Skills as Claude Code skills: the repo-wide ones, then the Worker's own, which replace a repo-wide skill of the same name.
     const skills = SANDBOX_HOME.replace(/^\/+/, "") + "/.claude/skills";
     const dirs = new Map<string, string>([["workspace/schemas", join(this.ctx.cfg.coreDir, "schemas")]]);
@@ -698,7 +805,7 @@ export class AgentSandbox {
       if (this.remainingS() <= 0) {
         throw new StepFailure(`${kind}: the step's time is spent, so the dead agent is not relaunched`);
       }
-      command = await this.startAgent(claude.prompt(restartPrompt, kind), true, envs, command.turn, relaunches + 1);
+      command = await this.startAgent(this.resultPrompt(restartPrompt), true, envs, command.turn, relaunches + 1);
       end = await this.awaitAgent(command, "after its relaunch");
     }
     return end.exitCode;
@@ -833,6 +940,14 @@ export class AgentSandbox {
     return found.exit;
   }
 
+  private resultPrompt(prompt: string): string {
+    return claude.prompt(prompt, this.assignment.kind, this.declaresOutputs());
+  }
+
+  private declaresOutputs(): boolean {
+    return ofsStage(this.ctx, this.step.state)?.outputs !== undefined;
+  }
+
   /**
    * Run the step's agent (Claude Code or `agy`); store the redacted transcript; return a typed StepAgentOutcome.
    * `prompt` is the step's rendered stage prompt; the core adds the step protocol.
@@ -843,11 +958,15 @@ export class AgentSandbox {
     const { kind, model, provider } = this.assignment;
     const role = RECORD_ROLE[kind];
     const round = opts.round ?? 1;
-    const resume = opts.continueSession ?? (this.restored || round > 1);
+    const resume = opts.continueSession ?? (this.restored || this.sessionRestored || round > 1);
     // Claude's command removes the previous result itself; `agy` removes it here first.
     if (resume && provider === "agy") await this.sh(`rm -f ${claude.RESULT_FILE}`);
     const timeout = Math.max(300, this.remainingS() - 120);
-    const fullPrompt = claude.prompt(prompt, kind);
+    const recovery =
+      this.transcriptRecovery && !resume
+        ? this.ctx.cfg.emit("session-recovery-prompt", this.run, { transcript: SESSION_TRANSCRIPT })
+        : "";
+    const fullPrompt = this.resultPrompt(recovery ? `${recovery}\n\n${prompt}` : prompt);
 
     let r: CommandResult;
     let transcriptFile: string;
@@ -939,8 +1058,12 @@ export class AgentSandbox {
       const snapshotId = await this.snapshotAndRelease();
       return { kind: "wait", wait, snapshotId };
     }
+    const fields =
+      this.declaresOutputs() && result !== null && typeof result === "object" && !Array.isArray(result)
+        ? Object.fromEntries(Object.entries(result).filter(([key]) => key !== "outputs"))
+        : result;
     const validate = validator(this.ctx.cfg.schemaPath(`${kind}.result.schema.json`));
-    if (!validate(result)) {
+    if (!validate(fields)) {
       const errors = [...(validate.errors ?? [])].sort((a, b) => codepointCompare(a.instancePath, b.instancePath));
       throw new StepFailure(
         `${kind}: result does not match its schema: ` +
