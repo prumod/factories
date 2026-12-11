@@ -54,7 +54,7 @@ import {
 } from "./blueprint.js";
 import { assignmentFor } from "./blueprint.js";
 import type { Next } from "./blueprint.js";
-import type { Harness, BlueprintRoute, Config, FlatStage } from "./config.js";
+import type { BlueprintRoute, Config, FlatStage, Harness } from "./config.js";
 import type { Ctx, EngineCtx, SandboxInfo } from "./ctx.js";
 import { now, runningSinceS } from "./db.js";
 import type { Run, RunFields, Step } from "./db.js";
@@ -272,7 +272,7 @@ export class Engine<C extends Ctx = Ctx> {
           agentCommandUnknown: step.agent_commands.some((command) => command.id === null),
         },
         run: run && { state: run.state, stateSeq: run.state_seq, revertPending: Boolean(run.revert_pending) },
-        stageProvider: this.stageProvider(step.state),
+        stageHarness: this.stageHarness(step.state),
         sandbox: listed && this.presenceOf(step, listed),
       });
       if (plan.kind === "reattach") {
@@ -298,8 +298,8 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  /** The provider the loaded definition gives the stage of `state` now; null when the definition has no stage of that ID. */
-  private stageProvider(state: string): Harness | null {
+  /** The Harness the loaded definition gives the stage of `state` now; null when the definition has no stage of that ID. */
+  private stageHarness(state: string): Harness | null {
     return this.ctx.cfg.blueprint?.stages.has(state) ? assignmentFor(this.ctx.cfg, state).provider : null;
   }
 

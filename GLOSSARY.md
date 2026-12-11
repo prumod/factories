@@ -20,8 +20,8 @@ An edge from a Stage to another Stage or to an end (`done`, `escalated`, `reject
 _Avoid_: Transition, edge
 
 **Move**:
-A run’s change from one state to another: into a Stage, a wait, a pause or an end.
-_Avoid_: Transition (the Blueprint link), state change
+A run's change from one state to another: into a Stage, a wait, a pause or an end.
+_Avoid_: Transition, state change
 
 **Worker**:
 The role a Stage hands its work to, defined in `workers/<name>/worker.md`: a prompt, a `workerRole` and optional model, effort, Runner and Skills. One Worker can serve several Stages.
@@ -33,7 +33,7 @@ _Avoid_: Sandbox (for the definition), executor, harness
 
 **Harness**:
 The tool that runs a Worker's session in a step, such as Claude or `agy`. Each one writes its Transcript in its own line format.
-_Avoid_: Provider (alone), runner, backend
+_Avoid_: Agent provider (reads as the model's company), provider (alone), runner, backend
 
 **Transcript**:
 The record a Harness keeps of one step run, stored as one file of lines. A resumed step appends each session's output to the same file.

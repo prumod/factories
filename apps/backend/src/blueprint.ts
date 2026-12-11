@@ -5,7 +5,7 @@
  */
 import { GATE_WAIT_PREFIX } from "@factory/api/chat";
 
-import type { Harness, Blueprint, BlueprintRoute, Config, FlatStage, StagePrompt, Worker } from "./config.js";
+import type { Blueprint, BlueprintRoute, Config, FlatStage, Harness, StagePrompt, Worker } from "./config.js";
 
 /** The outcomes a route may end a run with, besides a stage (validated on load: validate.ts). */
 export const TERMINAL_OUTCOMES: ReadonlyArray<string> = ["done", "escalated", "rejected"];

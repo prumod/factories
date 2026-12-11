@@ -26,7 +26,7 @@ import { isTerminalState } from "@factory/api/chat";
 
 import { gateOfWait } from "./blueprint.js";
 import type { GateView } from "./blueprint.js";
-import type { Harness, Config } from "./config.js";
+import type { Config, Harness } from "./config.js";
 import type { Db, Run, RunState, StakeAttachment, Step } from "./db.js";
 import { isStepState, looksLikeStepState, runPhase } from "./engine.js";
 import type { RunPhase } from "./engine.js";

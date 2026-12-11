@@ -1,8 +1,8 @@
 /**
  * Reads a stored Transcript, for every backend consumer: the run timeline's ticks and subagents, the
- * chat's end-of-run text, and the step runner's models used and final result. One function per Agent
- * provider turns its lines into the same events. Lines split on `\n` only, so line numbers agree with
- * the raw view, and a raw U+2028 inside a JSON string stays inside its line. The text read here is the
+ * chat's end-of-run text, and the step runner's models used and final result. One function per Harness
+ * turns its lines into the same events. Lines split on `\n` only, so line numbers agree with the raw
+ * view, and a raw U+2028 inside a JSON string stays inside its line. The text read here is the
  * stored file, which the step runner has already redacted.
  */
 import type {
