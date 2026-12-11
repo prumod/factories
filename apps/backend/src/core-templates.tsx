@@ -189,6 +189,12 @@ export function registerCoreTemplates(on: On): void {
         {stage.workerPrompt}
         <h2>Stage: {stage.label}</h2>
         {stage.instructions}
+        {stage.workerRole === "review" && (
+          <p>
+            Report review findings in the summary. Leave the change untouched. The Verify Stage decides whether it
+            passes.
+          </p>
+        )}
         {stage.inputs ? (
           <>
             <h3>Inputs</h3>

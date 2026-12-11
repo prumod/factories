@@ -51,6 +51,7 @@ export interface StageContext {
   id: string;
   /** The kind of result the stage writes, which its Worker's role decides (blueprint.ts ResultKind). */
   kind: ResultKind;
+  workerRole?: string;
   label: string;
   /** The stage's Worker prompt (the worker.md body); empty for a stage with no Worker. */
   workerPrompt: string;

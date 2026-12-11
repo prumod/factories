@@ -327,6 +327,43 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     expect(o.gh.pulls).toEqual([]);
   });
 
+  dbTest.each([
+    ["pass", "DONE", 1],
+    ["fail", "ESCALATED", 0],
+  ])(
+    "records adverse review findings and lets the %s verify verdict decide delivery",
+    async (verdictValue, state, pulls) => {
+      const dir = flatOfs((definition: Dict) => {
+        definition.max_fix_attempts = 1;
+        definition.blueprint.stages.implement.to = "review";
+        definition.blueprint.stages.review = { worker: "reviewer", prompt: "Review the change.", to: "verify" };
+      });
+      writeOfsFile(dir, "workers/reviewer/worker.md", "---\nworkerRole: review\n---\nRead the change.\n");
+      addOfsIntake(dir);
+      const summary = "The change fails the maintainability review.";
+      const { o, db, run } = await play(dir, (world) => {
+        implementEachRound(world);
+        const implement = world.results.implement!;
+        world.results.implement = (call) => ({ ...implement(call), route: "review" });
+        world.results.stage = () => ({ skill: "stage", summary, route: "verify" });
+        world.results.verify = (call) => verdict(call, { verdict: verdictValue, route: "end" });
+      });
+      const review = (await db.stepsForRun(run.id)).find((step) => step.state === "review");
+      // state verification
+      expect(review).toMatchObject({ status: "succeeded", outcome: { summary } });
+      expect(run.state).toBe(state);
+      expect(run.verdict_history).toEqual([
+        expect.objectContaining({ verdict: verdictValue }),
+        ...(verdictValue === "fail" ? [expect.objectContaining({ verdict: "fail" })] : []),
+      ]);
+      expect(run.verdict).toMatchObject({ verdict: verdictValue, commit_sha: run.head_sha });
+      expect(o.gh.pulls).toHaveLength(pulls);
+      expect(o.agentCalls.find((call) => call.skill === "stage")?.command).toContain(
+        "Report review findings in the summary.",
+      );
+    },
+  );
+
   dbTest("sends a failed verify verdict back to implement before escalating at the fix limit", async () => {
     const dir = flatOfs((definition: Dict) => {
       definition.max_fix_attempts = 1;

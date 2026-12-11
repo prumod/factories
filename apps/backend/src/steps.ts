@@ -109,6 +109,7 @@ export function stageContext(
   return {
     id: stage.id,
     kind: a.kind,
+    workerRole: a.workerRole,
     label: stage.label,
     workerPrompt: worker?.prompt ?? "",
     instructions: stage.prompt ?? file?.body ?? "",
