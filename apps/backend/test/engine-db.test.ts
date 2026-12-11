@@ -369,6 +369,7 @@ describe("store", () => {
       "run_states",
       "run_threads",
       "runs",
+      "session_snapshot_releases",
       "stake_attachments",
       "stake_schedules",
       "steps",

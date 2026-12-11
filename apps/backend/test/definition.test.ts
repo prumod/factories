@@ -343,7 +343,7 @@ describe("templates", () => {
     expect(config.load(DEF).defaultModel).toBe("claude-sonnet-5-5");
   });
 
-  test("the event table lists every text the factory needs: its comments, the PR body, the stage, goal-round, wait-reply, restart and grading prompts and the chat prompt", () => {
+  test("the event table lists every text the factory needs: its comments, the PR body, the stage, goal-round, wait-reply, restart, session recovery and grading prompts and the chat prompt", () => {
     expect([...EVENTS].sort()).toEqual(
       [
         "deliverable",
@@ -360,6 +360,7 @@ describe("templates", () => {
         "goal-round-prompt",
         "wait-reply-prompt",
         "restart-prompt",
+        "session-recovery-prompt",
         "grading-prompt",
         "chat-prompt",
         "run-thread-prompt",
