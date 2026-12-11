@@ -539,6 +539,43 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     expect(o.gh.pulls).toEqual([]);
   });
 
+  dbTest.each([
+    ["pass", "DONE", 1],
+    ["fail", "ESCALATED", 0],
+  ])(
+    "records adverse review findings and lets the %s verify verdict decide delivery",
+    async (verdictValue, state, pulls) => {
+      const dir = flatOfs((definition: Dict) => {
+        definition.max_fix_attempts = 1;
+        definition.blueprint.stages.implement.to = "review";
+        definition.blueprint.stages.review = { worker: "reviewer", prompt: "Review the change.", to: "verify" };
+      });
+      writeOfsFile(dir, "workers/reviewer/worker.md", "---\nworkerRole: review\n---\nRead the change.\n");
+      addOfsIntake(dir);
+      const summary = "The change fails the maintainability review.";
+      const { o, db, run } = await play(dir, (world) => {
+        implementEachRound(world);
+        const implement = world.results.implement!;
+        world.results.implement = (call) => ({ ...implement(call), route: "review" });
+        world.results.stage = () => ({ skill: "stage", summary, route: "verify" });
+        world.results.verify = (call) => verdict(call, { verdict: verdictValue, route: "end" });
+      });
+      const review = (await db.stepsForRun(run.id)).find((step) => step.state === "review");
+      // state verification
+      expect(review).toMatchObject({ status: "succeeded", outcome: { summary } });
+      expect(run.state).toBe(state);
+      expect(run.verdict_history).toEqual([
+        expect.objectContaining({ verdict: verdictValue }),
+        ...(verdictValue === "fail" ? [expect.objectContaining({ verdict: "fail" })] : []),
+      ]);
+      expect(run.verdict).toMatchObject({ verdict: verdictValue, commit_sha: run.head_sha });
+      expect(o.gh.pulls).toHaveLength(pulls);
+      expect(o.agentCalls.find((call) => call.skill === "stage")?.command).toContain(
+        "Report review findings in the summary.",
+      );
+    },
+  );
+
   dbTest("sends a failed verify verdict back to implement before escalating at the fix limit", async () => {
     const dir = flatOfs((definition: Dict) => {
       definition.max_fix_attempts = 1;
@@ -1726,14 +1763,8 @@ describe("no route a Worker chooses gets past the hard guardrails", () => {
 // ---- grading ----
 
 describe("Grading of unaided Stake attachments is a core phase after verification", () => {
-  const withStake = () =>
-    variant((_f, d) => {
-      mkdirSync(join(d, "stakes"));
-      write(
-        join(d, "stakes/no-any.md"),
-        "---\ncheck: No new any.\nsuspended: false\n---\nNever use the any type in new code.\n",
-      );
-    });
+  const stake = "---\ncheck: No new any.\nsuspended: false\n---\nNever use the any type in new code.\n";
+  const withStake = () => variant((_f, d) => writeOfsFile(d, "stakes/no-any.md", stake));
 
   /** The run takes the stake as an unaided attachment, as the schedule decides for a stake that is due for recall. */
   async function attachUnaided(db: PgDb, o: Outside): Promise<void> {
@@ -1749,6 +1780,49 @@ describe("Grading of unaided Stake attachments is a core phase after verificatio
       at,
     );
   }
+
+  dbTest("grades an OFS unaided attachment with scorerDefaults and no Grader Worker", async () => {
+    const dir = flatOfs((definition: Dict) => {
+      definition.scorerDefaults = { model: "stake-judge", runner: "judging" };
+    });
+    writeOfsFile(dir, "runners/judging.yaml", "platform:\n  arch: aarch64\n  linux:\n    dockerImage: judge-test:1\n");
+    writeOfsFile(dir, "stakes/no-any.md", stake);
+    addOfsIntake(dir);
+    const o = outside(dir);
+    o.results.verify = (call) => verdict(call, { route: "end" });
+    const { db } = await freshDb();
+    const eng = factory(db, o);
+    await cycle(eng);
+    await attachUnaided(db, o);
+    const run = await runToEnd(eng, db, o);
+    const gradeCall = o.agentCalls.find((call) => call.skill === "grade");
+    // state verification
+    expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "GRADE", "OPEN_PR", "DONE"]);
+    expect(await db.attachmentsForRun(run.id)).toMatchObject([{ stake: "no-any", kind: "unaided", grade: "good" }]);
+    expect(gradeCall?.command).toContain("--model stake-judge");
+    expect(gradeCall?.command).toContain("Grade each unaided Stake attachment");
+    expect(o.sb.created).toContainEqual(expect.objectContaining({ image: "judge-test:1" }));
+    expect(o.gh.pulls).toHaveLength(1);
+  });
+
+  dbTest("grades an OFS unaided attachment on the default model and Runner without scorerDefaults", async () => {
+    const dir = flatOfs();
+    writeOfsFile(dir, "stakes/no-any.md", stake);
+    addOfsIntake(dir);
+    const o = outside(dir);
+    o.results.verify = (call) => verdict(call, { route: "end" });
+    const { db } = await freshDb();
+    const eng = factory(db, o);
+    await cycle(eng);
+    await attachUnaided(db, o);
+    const run = await runToEnd(eng, db, o);
+    const gradeCall = o.agentCalls.find((call) => call.skill === "grade");
+    // state verification
+    expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "GRADE", "OPEN_PR", "DONE"]);
+    expect(await db.attachmentsForRun(run.id)).toMatchObject([{ stake: "no-any", kind: "unaided", grade: "good" }]);
+    expect(gradeCall?.command).not.toContain("--model");
+    expect(o.sb.created).toContainEqual(expect.objectContaining({ image: "factory-test:1" }));
+  });
 
   dbTest(
     "runs automatically between verification and the PR, outside the blueprint, and records the grades",

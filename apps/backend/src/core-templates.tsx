@@ -19,6 +19,7 @@ import {
   TestCommand,
   TestOutput,
 } from "./components.js";
+import { STAKE_GRADING_PROMPT } from "./stakes.js";
 import type { EventName, Handler, On } from "./templates.js";
 
 /** Events whose templates are owned by the core. */
@@ -190,6 +191,12 @@ export function registerCoreTemplates(on: On): void {
         {stage.workerPrompt}
         <h2>Stage: {stage.label}</h2>
         {stage.instructions}
+        {factory.raw.schemaVersion === "0.1" && stage.workerRole === "review" && (
+          <p>
+            Report review findings in the summary. Leave the change untouched. The Verify Stage decides whether it
+            passes.
+          </p>
+        )}
         {stage.inputs ? (
           <>
             <h3>Inputs</h3>
@@ -332,7 +339,7 @@ export function registerCoreTemplates(on: On): void {
     </p>
   ));
 
-  on("grading-prompt", ({ worker }) => <>{worker.prompt}</>);
+  on("grading-prompt", ({ worker }) => <>{worker?.prompt ?? STAKE_GRADING_PROMPT}</>);
 
   on("chat-prompt", ({ factories }) => (
     <>

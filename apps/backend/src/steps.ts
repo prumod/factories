@@ -111,6 +111,7 @@ export function stageContext(
   return {
     id: stage.id,
     kind: a.kind,
+    workerRole: a.workerRole,
     label: stage.label,
     workerPrompt: worker?.prompt ?? "",
     instructions: stage.prompt ?? file?.body ?? "",
@@ -796,7 +797,7 @@ export async function doGrade(ctx: StepCtx, run: Run, step: Step): Promise<Dict>
       "change.diff": diff,
       "implement-transcript.jsonl": transcript,
     });
-    const turn = await sb.claude(ctx.cfg.emit("grading-prompt", run, { worker: sb.worker! }));
+    const turn = await sb.claude(ctx.cfg.emit("grading-prompt", run, { worker: sb.worker }));
     if (turn.kind === "wait") throw new StepFailure("grade: wait requests are not allowed in GRADE");
     return turn.result;
   });

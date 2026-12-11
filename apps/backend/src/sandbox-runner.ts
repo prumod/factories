@@ -292,7 +292,8 @@ export function sandboxStart(
   run: Pick<Run, "id">,
   step: Pick<Step, "id" | "state">,
 ): RestoreSandbox {
-  const spec = cfg.runner(assignmentFor(cfg, step.state).runner);
+  const { runner, worker } = assignmentFor(cfg, step.state);
+  const spec = cfg.runner(runner, worker);
   const [uid, gid] = cfg.sandboxUser;
   return {
     env: {},
@@ -542,7 +543,7 @@ export class AgentSandbox {
     let startedMs = timer.now();
     const assignment = assignmentFor(ctx.cfg, step.state);
     const worker = assignment.worker === null ? undefined : ctx.cfg.workers.get(assignment.worker);
-    const spec = ctx.cfg.runner(assignment.runner);
+    const spec = ctx.cfg.runner(assignment.runner, assignment.worker);
     const [uid, gid] = ctx.cfg.sandboxUser;
 
     await ensureCurrent(ctx, step);

@@ -321,15 +321,31 @@ export function assignStage(cfg: Assignable, stage: FlatStage): StageAssignment 
 /** The grading phase's state: a core phase between verification and the PR, never a stage of the blueprint. */
 export const GRADE_STATE = "GRADE";
 
-/** What a step in `state` runs with: the grader for the Grading phase, else the blueprint stage of that ID. Any other state fails closed. */
-export function assignmentFor(cfg: Assignable & Pick<Config, "blueprint">, state: string): StageAssignment {
+/** What a step in `state` runs with: the Grading phase's judge or the blueprint Stage of that ID. */
+export function assignmentFor(
+  cfg: Assignable & Pick<Config, "blueprint" | "scorerDefaults">,
+  state: string,
+): StageAssignment {
   if (state === GRADE_STATE) return assignGrader(cfg);
   if (cfg.blueprint === null) throw new Error("the definition declares no blueprint stages");
   return assignStage(cfg, stageOf(cfg.blueprint, state));
 }
 
-/** The Worker the core grades with: the definition's one GRADER Worker. More or fewer than one fails closed. */
-export function assignGrader(cfg: Assignable): StageAssignment {
+/** Grading uses scorerDefaults in OFS 0.1 and the definition's GRADER Worker in v1alpha2. */
+export function assignGrader(cfg: Assignable & Pick<Config, "scorerDefaults">): StageAssignment {
+  const scorer = cfg.scorerDefaults;
+  if (scorer !== null) {
+    return {
+      stage: GRADE_STATE,
+      worker: null,
+      workerRole: "CUSTOM",
+      kind: "grade",
+      provider: "claude",
+      ...scorer,
+      skills: [],
+      referencedSkills: [],
+    };
+  }
   const graders = [...cfg.workers.values()].filter((w) => w.workerRole === "GRADER");
   if (graders.length !== 1)
     throw new Error(`Grading needs exactly one GRADER Worker; the definition has ${graders.length}`);

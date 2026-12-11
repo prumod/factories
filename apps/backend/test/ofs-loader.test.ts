@@ -247,6 +247,12 @@ test.each(["zero", "two"])("M10: rejects %s Foremen", (count) => {
   rejects(root, /exactly one.*foreman/);
 });
 
+test("rejects the grader role, which 0.1 replaces with core Grading", () => {
+  const root = flatOfs();
+  writeOfsFile(root, "workers/judge/worker.md", "---\nworkerRole: grader\n---\nGrade.\n");
+  rejects(root, /judge\/worker\.md.*workerRole/);
+});
+
 test("M13: rejects a Worker's missing Runner", () => {
   const root = flatOfs();
   writeOfsFile(root, "workers/builder/worker.md", "---\nrunner: absent\n---\nBuild.\n");
@@ -263,7 +269,18 @@ test.each([
   rejects(root, /schemaVersion/);
 });
 
+test("rejects a definition egress policy and names networkPolicy", () => {
+  const root = flatOfs();
+  writeOfsFile(root, "policies/egress.yaml", "kind: egress\ndefault_action: deny\nallow: [legacy.example]\n");
+  rejects(root, /policies\/egress\.yaml.*networkPolicy\.allowedHosts/);
+});
+
 test.each([
+  [
+    "rejects legacy Runner egress as an unknown key",
+    "platform: {linux: {dockerImage: image}}\negress: [legacy.example]\n",
+    /linux\.yaml.*'egress'.*additional properties/,
+  ],
   ["M25: a missing Linux image", "platform: {linux: {}}", /platform\/linux.*dockerImage/],
   ["M26: a Linux runner with macOS settings", "platform: {linux: {dockerImage: image}, mac: {}}", /Linux.*mac/],
   ["M27: a macOS runner with Linux settings", "platform: {os: macos, linux: {dockerImage: image}}", /macOS.*linux/],
