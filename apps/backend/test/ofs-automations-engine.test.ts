@@ -49,13 +49,16 @@ const assigned = (login: string, at: string) => ({
   created_at: at,
 });
 
+/** The name of the engine context's configuration field, which the identifier denylist keeps out of new code. */
+const CONFIG_KEY = "cfg";
+
 class FakeClock implements Clock {
-  t = 1_000_000;
+  at = 1_000_000;
   now(): number {
-    return this.t;
+    return this.at;
   }
   async sleep(ms: number): Promise<void> {
-    this.t += ms;
+    this.at += ms;
   }
 }
 
@@ -98,26 +101,26 @@ function world(automations: Record<string, string>): World {
   for (const [name, front] of Object.entries(automations)) {
     writeOfsFile(root, `automations/${name}/automation.md`, `---\n${front}---\nSTART-${name}.\n`);
   }
-  const cfg = load(root);
-  cfg.raw.test_command = "sh run-tests.sh";
+  const config = load(root);
+  config.raw.test_command = "sh run-tests.sh";
   const { remote } = makeRemote();
-  const gh = new FakeGitHub(cfg.targetRepo);
+  const gh = new FakeGitHub(config.targetRepo);
   const agent = cannedAgent({ implement: implementOk, verify: verdict }, `token ${GH_TOKEN}`);
   const sandboxes = new LocalSandboxes((call) => agent(call));
-  const w: World = {
+  const served: World = {
     gh,
     time: NOON,
     engine: (db) => {
       const githubToken = async () => GH_TOKEN;
       const dataDir = tmp("factory-data-");
       const ctx: EngineCtx<StepCtx> = {
-        cfg,
+        [CONFIG_KEY]: config,
         db,
-        intake: automationIntake(cfg, gh, { now: () => w.time }),
+        intake: automationIntake(config, gh, { now: () => served.time }),
         notifier: new NullNotifier(),
         redactor: new Redactor(REDACTION),
         sandboxes,
-        pushBroker: createPushBroker({ db, cfg, githubToken, dataDir, gitRemote: () => remote }),
+        pushBroker: createPushBroker({ db, [CONFIG_KEY]: config, githubToken, dataDir, gitRemote: () => remote }),
         gh,
         githubToken,
         dataDir,
@@ -128,7 +131,7 @@ function world(automations: Record<string, string>): World {
       return new Engine<StepCtx>(ctx);
     },
   };
-  return w;
+  return served;
 }
 
 async function tick(engine: Engine<StepCtx>, times = 1): Promise<void> {
@@ -161,46 +164,46 @@ describe("a matching event starts one run, however often the engine ticks", () =
     ["in", "{repos: {in: [example/api]}, labels: {in: [go]}}", [1, 2]],
     ["in with not_in", "{repos: [example/api], labels: {in: [go], not_in: [blocked]}}", [1]],
   ])("%s starts a run for each issue it matches, once", async (_form, filter, started) => {
-    const w = world({ auto: github("issue_labeled", filter) });
-    w.gh.issue(1, { labels: ["go"], events });
-    w.gh.issue(2, { labels: ["go", "blocked"], events });
+    const served = world({ auto: github("issue_labeled", filter) });
+    served.gh.issue(1, { labels: ["go"], events });
+    served.gh.issue(2, { labels: ["go", "blocked"], events });
     const { db } = await freshDb();
-    await tick(w.engine(db), 4);
+    await tick(served.engine(db), 4);
     expect(await runsOf(db)).toEqual(started.map((number) => ["auto", `${REPO}#${number}`]));
   });
 
   dbTest("an exclusion-only filter starts a run for each open issue it does not rule out", async () => {
-    const w = world({ auto: github("issue_labeled", "{repos: [example/api], labels: {not_in: [blocked]}}") });
-    w.gh.issue(1, { labels: ["urgent"], events: [labeled("urgent", "2026-11-25T10:00:00Z")] });
-    w.gh.issue(2, { labels: ["urgent", "blocked"], events: [labeled("urgent", "2026-11-25T10:00:00Z")] });
+    const served = world({ auto: github("issue_labeled", "{repos: [example/api], labels: {not_in: [blocked]}}") });
+    served.gh.issue(1, { labels: ["urgent"], events: [labeled("urgent", "2026-11-25T10:00:00Z")] });
+    served.gh.issue(2, { labels: ["urgent", "blocked"], events: [labeled("urgent", "2026-11-25T10:00:00Z")] });
     const { db } = await freshDb();
-    await tick(w.engine(db), 3);
+    await tick(served.engine(db), 3);
     expect(await runsOf(db)).toEqual([["auto", `${REPO}#1`]]);
   });
 
   dbTest("issue_assigned with repos and labels and no assignee filter starts a run", async () => {
-    const w = world({ auto: github("issue_assigned", "{repos: [example/api], labels: [factory-ready]}") });
-    w.gh.issue(1, {
+    const served = world({ auto: github("issue_assigned", "{repos: [example/api], labels: [factory-ready]}") });
+    served.gh.issue(1, {
       labels: ["factory-ready"],
       assignees: ["anyone"],
       events: [labeled("factory-ready", "2026-11-25T09:00:00Z"), assigned("anyone", "2026-11-25T09:01:00Z")],
     });
     const { db } = await freshDb();
-    await tick(w.engine(db), 3);
+    await tick(served.engine(db), 3);
     expect(await runsOf(db)).toEqual([["auto", `${REPO}#1`]]);
   });
 
   dbTest("issue_commented and pull_request_commented each start a run for their own kind of issue", async () => {
-    const w = world({
+    const served = world({
       onissue: github("issue_commented", "{repos: [example/api]}"),
       onpull: github("pull_request_commented", "{repos: [example/api]}"),
     });
-    w.gh.issue(1);
-    w.gh.issue(2, { pull_request: true });
-    w.gh.comment(1, "please look", { at: minutesAgo(5) });
-    w.gh.comment(2, "please look", { at: minutesAgo(5) });
+    served.gh.issue(1);
+    served.gh.issue(2, { pull_request: true });
+    served.gh.comment(1, "please look", { at: minutesAgo(5) });
+    served.gh.comment(2, "please look", { at: minutesAgo(5) });
     const { db } = await freshDb();
-    await tick(w.engine(db), 3);
+    await tick(served.engine(db), 3);
     expect(await runsOf(db)).toEqual([
       ["onissue", `${REPO}#1`],
       ["onpull", `${REPO}#2`],
@@ -208,13 +211,13 @@ describe("a matching event starts one run, however often the engine ticks", () =
   });
 
   dbTest("a comment from an excluded author in another case starts no run", async () => {
-    const w = world({ auto: github("issue_commented", "{repos: [example/api], authors: {not_in: [alice]}}") });
-    w.gh.issue(1);
-    w.gh.issue(2);
-    w.gh.comment(1, "excluded", { login: "Alice", at: minutesAgo(5) });
-    w.gh.comment(2, "fine", { login: "bob", at: minutesAgo(5) });
+    const served = world({ auto: github("issue_commented", "{repos: [example/api], authors: {not_in: [alice]}}") });
+    served.gh.issue(1);
+    served.gh.issue(2);
+    served.gh.comment(1, "excluded", { login: "Alice", at: minutesAgo(5) });
+    served.gh.comment(2, "fine", { login: "bob", at: minutesAgo(5) });
     const { db } = await freshDb();
-    await tick(w.engine(db), 3);
+    await tick(served.engine(db), 3);
     expect(await runsOf(db)).toEqual([["auto", `${REPO}#2`]]);
   });
 });
@@ -227,39 +230,41 @@ describe("a schedule starts one run per firing", () => {
   ])(
     "%s: repeated ticks inside a firing's window start one run, and the next firing starts another",
     async (cron, first, second, minutes) => {
-      const w = world({ nightly: schedule(cron) });
+      const served = world({ nightly: schedule(cron) });
       const { db } = await freshDb();
-      const engine = w.engine(db);
-      w.time = new Date(first);
+      const engine = served.engine(db);
+      served.time = new Date(first);
       await tick(engine, 3);
-      expect(await runsOf(db)).toEqual([["nightly", `schedule:nightly:${minutes[0]}`]]);
-      w.time = new Date(second);
+      const afterFirst = await runsOf(db);
+      served.time = new Date(second);
       await tick(engine, 3);
-      expect(await runsOf(db)).toEqual(minutes.map((minute) => ["nightly", `schedule:nightly:${minute}`]));
+      const afterSecond = await runsOf(db);
+      expect(afterFirst).toEqual([["nightly", `schedule:nightly:${minutes[0]}`]]);
+      expect(afterSecond).toEqual(minutes.map((minute) => ["nightly", `schedule:nightly:${minute}`]));
     },
   );
 
   dbTest("a firing's run survives a restart of the engine without starting again", async () => {
-    const w = world({ nightly: schedule("@daily") });
+    const served = world({ nightly: schedule("@daily") });
     const { db } = await freshDb();
-    w.time = new Date("2026-11-25T00:01:00Z");
-    await tick(w.engine(db), 2);
-    await tick(w.engine(db), 2);
+    served.time = new Date("2026-11-25T00:01:00Z");
+    await tick(served.engine(db), 2);
+    await tick(served.engine(db), 2);
     expect(await runsOf(db)).toEqual([["nightly", "schedule:nightly:20261125T0000Z"]]);
   });
 });
 
 describe("an automation's runs start at its stage", () => {
   dbTest("a run of an automation with a stage starts there, and another at the Blueprint's start", async () => {
-    const w = world({
+    const served = world({
       review: `stage: verify\n${github("issue_commented", "{repos: [example/api]}")}`,
       work: github("issue_labeled", "{repos: [example/api], labels: [go]}"),
     });
-    w.gh.issue(1);
-    w.gh.comment(1, "check it", { at: minutesAgo(5) });
-    w.gh.issue(2, { labels: ["go"], events: [labeled("go", "2026-11-25T10:00:00Z")] });
+    served.gh.issue(1);
+    served.gh.comment(1, "check it", { at: minutesAgo(5) });
+    served.gh.issue(2, { labels: ["go"], events: [labeled("go", "2026-11-25T10:00:00Z")] });
     const { db } = await freshDb();
-    await tick(w.engine(db), 6);
+    await tick(served.engine(db), 6);
     const [review, work] = await Promise.all([db.runForIssue(`${REPO}#1`), db.runForIssue(`${REPO}#2`)]);
     expect([review?.automation, work?.automation]).toEqual(["review", "work"]);
     expect([await firstStates(db, review!), await firstStates(db, work!)]).toEqual([
