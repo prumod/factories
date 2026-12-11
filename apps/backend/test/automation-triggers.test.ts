@@ -624,7 +624,7 @@ describe("a GitHub automation starts a run at its entry Stage with its instructi
       await cycle(eng);
       expect((await allRuns(db)).map((r) => r.id)).toEqual([first.id]);
 
-      await db.transition(first.id, "REJECTED", "ended for the test");
+      await db.move(first.id, "REJECTED", "ended for the test");
       await cycle(eng);
       expect((await allRuns(db)).map((r) => r.id)).toEqual([first.id]); // both comments are older than the end of the run
       w.time = new Date(t0.getTime() + 3_600_000);
@@ -859,7 +859,7 @@ describe("a schedule automation", () => {
     const eng = engine(db, w);
     await cycle(eng);
     const [first] = await scheduleRuns(db);
-    await db.transition(first!.id, "REJECTED", "ended for the test");
+    await db.move(first!.id, "REJECTED", "ended for the test");
     await cycle(eng, 2);
     expect(await scheduleRuns(db)).toHaveLength(1);
   });

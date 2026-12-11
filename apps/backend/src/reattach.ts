@@ -2,7 +2,7 @@
  * Whether an Orchestrator restart re-attaches a running step to its sandbox (spec #282, ADR 0005). A pure decision in
  * the manner of ADR 0003: it takes facts, not services, and returns the plan the engine's recovery carries out.
  */
-import type { AgentProvider } from "./config.js";
+import type { Harness } from "./config.js";
 
 /** What the sandbox server lists for the step's sandbox: this step's own, none, or one that is not this step's. */
 export type SandboxPresence = "present" | "missing" | "foreign";
@@ -13,7 +13,7 @@ export interface ReattachFacts {
   enabled: boolean;
   step: {
     status: string;
-    provider: AgentProvider;
+    provider: Harness;
     state: string;
     stateSeq: number;
     sandboxId: string | null;
@@ -25,7 +25,7 @@ export interface ReattachFacts {
   /** The step's run; null when it no longer exists. */
   run: { state: string; stateSeq: number; revertPending: boolean } | null;
   /** The provider the loaded definition gives the step's stage now; null when the definition has no stage of that ID. */
-  stageProvider: AgentProvider | null;
+  stageProvider: Harness | null;
   /** The step's sandbox as listed; null when the sandboxes could not be listed. */
   sandbox: SandboxPresence | null;
 }

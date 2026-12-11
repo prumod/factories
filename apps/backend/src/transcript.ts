@@ -15,7 +15,7 @@ import type {
   TryToolCalls,
 } from "@factory/api";
 
-import type { AgentProvider } from "./config.js";
+import type { Harness } from "./config.js";
 import { isObject } from "./json.js";
 import type { Json } from "./json.js";
 import { codepointCompare } from "./paths.js";
@@ -298,15 +298,15 @@ function readAgy(lines: Array<ParsedLine>): Adapted {
   return { events, models, unmatchedErrors: [], textBlocks: new Map() };
 }
 
-/** The adapter of each Agent provider: a new one is a type error until it has an adapter here. */
-const ADAPTERS: Record<AgentProvider, (lines: Array<ParsedLine>) => Adapted> = { claude: readClaude, agy: readAgy };
+/** The adapter of each Harness: a new one is a type error until it has an adapter here. */
+const ADAPTERS: Record<Harness, (lines: Array<ParsedLine>) => Adapted> = { claude: readClaude, agy: readAgy };
 
 /**
- * The events of a stored transcript. The step's Agent provider picks the adapter; a step with none
+ * The events of a stored transcript. The step's Harness picks the adapter; a step with none
  * stored, or with a value this version does not know, is a Claude step. A line that is not a JSON
  * object still counts as a line.
  */
-export function readTranscript(provider: AgentProvider, stored: string): Transcript {
+export function readTranscript(provider: Harness, stored: string): Transcript {
   const raw = stored.split("\n");
   if (raw.at(-1) === "") raw.pop();
   const lines: Array<ParsedLine> = [];

@@ -260,13 +260,13 @@ describe.each(STORES)("stakes: the gap (%s)", (_store, storeTest, start) => {
     expect(await nextRun(s, "esc")).toEqual({ kinds: ["unaided"], ruleInPrompt: false });
     s.w.results.grade = graderSays(good("no-any", { grade: "easy" }));
     await grade(s, "esc");
-    await s.w.ctx.db.transition("esc", "ESCALATED", "stopped");
+    await s.w.ctx.db.move("esc", "ESCALATED", "stopped");
 
     // Still due at once on the next run: the schedule never moved.
     expect(await nextRun(s, "after-esc")).toEqual({ kinds: ["unaided"], ruleInPrompt: false });
     s.w.results.grade = graderSays(good("no-any", { grade: "good" }));
     await grade(s, "after-esc");
-    await s.w.ctx.db.transition("after-esc", "REJECTED", "closed");
+    await s.w.ctx.db.move("after-esc", "REJECTED", "closed");
 
     expect(await nextRun(s, "after-rej")).toEqual({ kinds: ["unaided"], ruleInPrompt: false });
   });
@@ -335,11 +335,11 @@ describe.each(STORES)("stakes: the gap (%s)", (_store, storeTest, start) => {
       await db.updateRun("run-1", {
         verdict: { verdict: "pass", commit_sha: head, model: "m", tamper_check: "clean", summary: "ok", checks: [] },
       });
-      await db.transition("run-1", "OPEN_PR", "verified");
+      await db.move("run-1", "OPEN_PR", "verified");
       const run = (await db.getRun("run-1"))!;
       const step = await s.step("run-1");
       s.w.gh.workflowRuns = async () => {
-        await db.transition("run-1", "ESCALATED", "timed out");
+        await db.move("run-1", "ESCALATED", "timed out");
         return [{ name: "ci", status: "completed", conclusion: "success", html_url: "https://ci.example.test/ok" }];
       };
       await expect(doOpenPr(s.w.ctx, run, step)).rejects.toBeInstanceOf(Superseded);

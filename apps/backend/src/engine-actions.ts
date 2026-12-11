@@ -1,6 +1,6 @@
 /**
  * Operator actions on runs: the dashboard UI and Foreman/Run Thread chat call these through RunActions.
- * Each action validates the run's state (and optional stateSeq), applies the state transition through
+ * Each action validates the run's state (and optional stateSeq), applies the state move through
  * the owning Engine, and tears down any active sandbox or posts an idempotent record when required.
  */
 import { createHash } from "node:crypto";
@@ -71,7 +71,7 @@ export interface RunActions {
   rerunRun(runId: string, step: string, stateSeq?: number, revert?: boolean): Promise<RunActionOutcome>;
 }
 
-/** The narrow engine surface operator actions need so state transitions stay owned by Engine. */
+/** The narrow engine surface operator actions need so state moves stay owned by Engine. */
 export interface EngineActionHost<C extends Ctx = Ctx> {
   readonly ctx: EngineCtx<C>;
   move(run: Run, state: string, reason: string, attempt?: number | null, fields?: RunFields): Promise<void>;

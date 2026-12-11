@@ -148,21 +148,21 @@ async function seedRun(
   const ticket = makeTicket();
   const branch = runBranch(ticket.number, ticket.title, id);
   const created = (await db.createRun(id, FACTORY, ticket, "v", "issue-assigned"))!;
-  await db.transition(created.id, "triage", "picked");
-  await db.transition(created.id, "plan", "triage accepted");
-  await db.transition(created.id, IMPLEMENT, "plan ready", 1);
+  await db.move(created.id, "triage", "picked");
+  await db.move(created.id, "plan", "triage accepted");
+  await db.move(created.id, IMPLEMENT, "plan ready", 1);
   const commit1 = pushCommit(seed, branch, opts.bad ? ".github/workflows/ci.yml" : "a.txt", "first");
   await db.updateRun(created.id, { branch, base_sha: base, head_sha: commit1 });
-  await db.transition(created.id, VERIFY, "candidate 1");
-  await db.transition(created.id, IMPLEMENT, "fix attempt 1", 2);
+  await db.move(created.id, VERIFY, "candidate 1");
+  await db.move(created.id, IMPLEMENT, "fix attempt 1", 2);
   const commit2 = pushCommit(seed, branch, "b.txt", "second");
   await db.updateRun(created.id, {
     head_sha: commit2,
     verdict: { verdict: "pass", commit_sha: commit2, tamper_check: "clean" },
   });
-  await db.transition(created.id, VERIFY, "candidate 2");
+  await db.move(created.id, VERIFY, "candidate 2");
   if (opts.final)
-    await db.transition(
+    await db.move(
       created.id,
       opts.final,
       "seeded",
@@ -225,9 +225,9 @@ describe("Rewind and Rerun reach nested leaf Stages", () => {
       const w = new World();
       const { remote } = makeRemote();
       const created = (await db.createRun(`run-${action}-unreached`, FACTORY, makeTicket(), "v", "issue-assigned"))!;
-      await db.transition(created.id, "triage", "picked");
-      await db.transition(created.id, "plan", "triage accepted");
-      await db.transition(created.id, IMPLEMENT, "plan ready", 1);
+      await db.move(created.id, "triage", "picked");
+      await db.move(created.id, "plan", "triage accepted");
+      await db.move(created.id, IMPLEMENT, "plan ready", 1);
       const run = (await db.getRun(created.id))!;
       const eng = engineFor(db, w, { remote });
 
@@ -729,11 +729,11 @@ describe("Stop, Continue, Cancel and Restart on a nested blueprint", () => {
     const s = await seedRun(db, id);
     w.tickets.set(s.run.issue_ref, makeTicketFor(s.run));
     if (state === VERIFY || state === IMPLEMENT) {
-      if (state === IMPLEMENT) await db.transition(id, IMPLEMENT, "fix attempt 2", 3);
-    } else if (state === "NEEDS_INFO") await db.transition(id, state, "asked", null, { waiting_since: new Date() });
+      if (state === IMPLEMENT) await db.move(id, IMPLEMENT, "fix attempt 2", 3);
+    } else if (state === "NEEDS_INFO") await db.move(id, state, "asked", null, { waiting_since: new Date() });
     else if (state === "AWAIT_PLAN_APPROVAL")
-      await db.transition(id, state, "high risk", null, { waiting_since: new Date() });
-    else if (state === "ESCALATED") await db.transition(id, state, "stuck", null, { resume_state: VERIFY });
+      await db.move(id, state, "high risk", null, { waiting_since: new Date() });
+    else if (state === "ESCALATED") await db.move(id, state, "stuck", null, { resume_state: VERIFY });
     return { ...s, run: (await db.getRun(id))! };
   }
   const makeTicketFor = (run: Run): Ticket => run.ticket as Ticket;
@@ -787,7 +787,7 @@ describe("Stop, Continue, Cancel and Restart on a nested blueprint", () => {
 
       const { run: resumed } = await eng.continueRun(s.run.id, s.run.state_seq);
       expect(resumed).toMatchObject({ state: VERIFY, resume_state: null });
-      await db.transition(resumed.id, "ESCALATED", "stuck again", null, { resume_state: VERIFY });
+      await db.move(resumed.id, "ESCALATED", "stuck again", null, { resume_state: VERIFY });
       const stuck = (await db.getRun(resumed.id))!;
       const { run: fresh } = await eng.restartRun(stuck.id, stuck.state_seq);
 

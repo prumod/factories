@@ -196,7 +196,7 @@ export function stepFor(w: World, over: Partial<Step> = {}): Step {
   return w.mem.addStep(run, { role: roleFor(w.ctx.cfg, over.state ?? run.state), ...over });
 }
 
-/** Move the run to a state, as the engine's transition would. */
+/** Move the run to a state, as the engine's move would. */
 export function moveRun(w: World, state: string, fields: Partial<Run> = {}): Run {
   const r = w.mem.runs.get(w.run.id)!;
   Object.assign(r, { state, state_seq: r.state_seq + 1, ...fields });

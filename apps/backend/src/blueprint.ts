@@ -5,7 +5,7 @@
  */
 import { GATE_WAIT_PREFIX } from "@factory/api/chat";
 
-import type { AgentProvider, Blueprint, BlueprintRoute, Config, FlatStage, StagePrompt, Worker } from "./config.js";
+import type { Harness, Blueprint, BlueprintRoute, Config, FlatStage, StagePrompt, Worker } from "./config.js";
 
 /** The outcomes a route may end a run with, besides a stage (validated on load: validate.ts). */
 export const TERMINAL_OUTCOMES: ReadonlyArray<string> = ["done", "escalated", "rejected"];
@@ -267,7 +267,7 @@ export interface StageAssignment {
   kind: ResultKind;
   runner: string;
   model: string;
-  provider: AgentProvider;
+  provider: Harness;
   effort?: string;
   /** Every Skill the stage's sandbox gets: the repo-wide ones, the Worker's own, then those the stage and its Worker reference. */
   skills: Array<string>;
@@ -278,7 +278,7 @@ export interface StageAssignment {
 /**
  * The stage's assignment. Its settings follow one precedence: the blueprint entry, then the stage's stages/<id>.md front
  * matter, then the Worker, then `workerDefaults`. The entry and the front matter can name the Worker and the Runner; the
- * Worker and `workerDefaults` hold the model, the Agent provider and the effort. A stage with no Worker runs on
+ * Worker and `workerDefaults` hold the model, the Harness and the effort. A stage with no Worker runs on
  * `workerDefaults` and writes a plain `stage` result. Its Skills are the repo-wide skills, then the Worker's own, then
  * every skill the stage and its Worker reference, without duplicates.
  */

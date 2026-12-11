@@ -7,7 +7,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { RECORD_ROLE } from "../../src/blueprint.js";
-import type { AgentProvider } from "../../src/config.js";
+import type { Harness } from "../../src/config.js";
 import { j, PgDb } from "../../src/db.js";
 import type { AccessRequestRow, CitedLine, CodeHostConnection, ConnectionDraft, Registration } from "../../src/db.js";
 import type { AttachmentKind, Grade, Phase } from "../../src/schedule.js";
@@ -64,9 +64,9 @@ export interface SeedTry {
   /** Defaults to the role the engine records for the state (blueprint.ts RECORD_ROLE). */
   role?: string;
   model?: string;
-  /** The Agent provider that ran it; "claude" when unset. */
-  provider?: AgentProvider;
-  /** The try's stored transcript (the Agent provider's stream-json lines), as the IMPLEMENT/VERIFY/... step writes it into the run's data directory. */
+  /** The Harness that ran it; "claude" when unset. */
+  provider?: Harness;
+  /** The try's stored transcript (the Harness's stream-json lines), as the IMPLEMENT/VERIFY/... step writes it into the run's data directory. */
   transcript?: string;
   /** Claude Code's stderr, stored next to the transcript when there was any. */
   stderr?: string;
@@ -233,7 +233,7 @@ export class Seed {
       if (move.state === "RECEIVED") continue;
       const fields =
         move.state === "STOPPED" || move.state === "ESCALATED" ? { resume_state: prevState } : { resume_state: null };
-      await this.db.transition(id, move.state, move.reason ?? null, move.attempt ?? null, fields);
+      await this.db.move(id, move.state, move.reason ?? null, move.attempt ?? null, fields);
       await this.stampLatestState(id, move.at);
       if (move.baselineSha !== undefined) {
         await this.db.q(
@@ -320,7 +320,7 @@ export class Seed {
 
   /** What the engine does to a run: move it to `state` now. */
   async move(id: string, state: string, reason = "seeded"): Promise<void> {
-    await this.db.transition(id, state, reason);
+    await this.db.move(id, state, reason);
   }
 
   /** The comments of the run's ticket as the run stores them: the operator's answers and feedback are in here. */

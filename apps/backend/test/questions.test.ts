@@ -75,7 +75,7 @@ describe("Questions (features/waits/questions.feature)", () => {
     await w.actions.answerRun(w.runId, "Use v2, and keep the v1 route working", 3);
 
     expect((await w.run()).state).toBe("spec");
-    expect((await w.lastTransition()).reason).toContain("Use v2, and keep the v1 route working");
+    expect((await w.lastMove()).reason).toContain("Use v2, and keep the v1 route working");
   });
 
   dbTest("Question answer that sends work back counts toward the target Stage's Rework limit", async () => {

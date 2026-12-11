@@ -141,7 +141,7 @@ export interface ClaudeGateway {
 }
 
 /**
- * The host secrets the agent providers run on. The sandbox runner reads them through this, so a step's code never
+ * The host secrets the harnesses run on. The sandbox runner reads them through this, so a step's code never
  * touches the environment or the host's files (sandbox-runner.ts: HOST_CREDENTIALS is the default).
  */
 export interface ProviderCredentials {

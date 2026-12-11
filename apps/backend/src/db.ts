@@ -1,4 +1,4 @@
-/** Postgres persistence: runs, state transitions, steps and the events outbox (orchestrator/db.py). */
+/** Postgres persistence: runs, state moves, steps and the events outbox (orchestrator/db.py). */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import pg from "pg";
@@ -6,7 +6,7 @@ import pg from "pg";
 import type { ChatHistoryItem } from "@factory/api";
 import { TERMINAL_STATES } from "@factory/api/chat";
 
-import type { AgentProvider, SchedulerSettings } from "./config.js";
+import type { Harness, SchedulerSettings } from "./config.js";
 import type { RepositoryIdentity } from "./adapters/intake.js";
 import { isScheduleRef } from "./adapters/schedule.js";
 import { eventId } from "./event-id.js";
@@ -107,7 +107,7 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_pending ON events (created_at) WHERE delivered_at IS NULL;
 CREATE INDEX IF NOT EXISTS events_run ON events (run_id, created_at);
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS automation TEXT;
--- The Agent provider that wrote a step's transcript: it picks how the transcript is read.
+-- The Harness that wrote a step's transcript: it picks how the transcript is read.
 ALTER TABLE steps ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'claude';
 -- When each Orchestrator restart re-attached the step to its sandbox, oldest first.
 ALTER TABLE steps ADD COLUMN IF NOT EXISTS reattaches TIMESTAMPTZ[] NOT NULL DEFAULT '{}';
@@ -326,7 +326,7 @@ export interface Step {
   try: number;
   role: string | null;
   model: string | null;
-  provider: AgentProvider;
+  provider: Harness;
   status: StepStatus;
   created_at: Date;
   started_at: Date | null;
@@ -562,7 +562,7 @@ export interface Db {
    * state_seq (no other move came first); false when it is not, with nothing changed. `events` are recorded in the
    * move's transaction, only when the move applies. With `rework`, the move also adds one send-back to that Stage's count.
    */
-  transition(
+  move(
     runId: string,
     state: string,
     reason?: string | null,
@@ -572,11 +572,11 @@ export interface Db {
     events?: Array<NewEvent>,
     rework?: string | null,
   ): Promise<boolean>;
-  /** How many send-backs the run has sent to `stage`: the counts `transition` raises with `rework`. Zero when there are none. */
+  /** How many send-backs the run has sent to `stage`: the counts `move` raises with `rework`. Zero when there are none. */
   reworkCount(runId: string, stage: string): Promise<number>;
   /**
    * Claim a Revert: pin `pending` on the run when it is still at `fromSeq` and no claim is pending. The run's state
-   * does not move. False, with nothing written, when either check fails. While a claim is pending, transition() refuses.
+   * does not move. False, with nothing written, when either check fails. While a claim is pending, move() refuses.
    */
   claimRevert(runId: string, fromSeq: number, pending: RevertPending): Promise<boolean>;
   /**
@@ -600,7 +600,7 @@ export interface Db {
     role: string | null,
     model: string | null,
     tryNo: number,
-    provider: AgentProvider,
+    provider: Harness,
   ): Promise<Step | null>;
   getStep(stepId: string): Promise<Step | null>;
   /** Update fields of a `running` step. False, with nothing changed, when the step is not running. */
@@ -787,7 +787,7 @@ function scopeOf(ref: string, factory: string | undefined): string | null {
 
 /**
  * The Postgres store. Every statement autocommits on a pooled connection (db.py's autocommit
- * connection per thread); transition() checks out one connection for its transaction, and
+ * connection per thread); move() checks out one connection for its transaction, and
  * migrate() holds one connection for the session-level advisory lock.
  */
 export class PgDb implements Db {
@@ -899,7 +899,7 @@ export class PgDb implements Db {
     next: NewRun,
   ): Promise<Run | null> {
     const replaced = await this.inTx(async (c) => {
-      if (!(await this.transitionOn(c, runId, "CANCELLED", reason, null, fields, fromSeq))) return false;
+      if (!(await this.moveRunOn(c, runId, "CANCELLED", reason, null, fields, fromSeq))) return false;
       return this.insertRunOn(c, next);
     });
     return replaced ? this.getRun(next.runId) : null;
@@ -1020,8 +1020,8 @@ export class PgDb implements Db {
     }
   }
 
-  /** Move a run to a new state. Every transition bumps state_seq; steps belong to one seq. */
-  transition(
+  /** Move a run to a new state. Every move bumps state_seq; steps belong to one seq. */
+  move(
     runId: string,
     state: string,
     reason: string | null = null,
@@ -1032,7 +1032,7 @@ export class PgDb implements Db {
     rework: string | null = null,
   ): Promise<boolean> {
     return this.inTx(async (c) => {
-      const moved = await this.transitionOn(c, runId, state, reason, attempt, fields, fromSeq, rework);
+      const moved = await this.moveRunOn(c, runId, state, reason, attempt, fields, fromSeq, rework);
       if (moved) await this.insertEventsOn(c, runId, events);
       return moved;
     });
@@ -1051,7 +1051,7 @@ export class PgDb implements Db {
    * The move on the caller's transaction. With `fromSeq` it applies only if the run is still at that state_seq;
    * false, with nothing written, when it is not. A move that applies with `rework` adds one to that Stage's count.
    */
-  private async transitionOn(
+  private async moveRunOn(
     c: Queryable,
     runId: string,
     state: string,
@@ -1177,7 +1177,7 @@ export class PgDb implements Db {
     role: string | null,
     model: string | null,
     tryNo: number,
-    provider: AgentProvider,
+    provider: Harness,
   ): Promise<Step | null> {
     const sid = `${run.id}-s${run.state_seq}-t${tryNo}`;
     return this.inTx(async (c) => {
@@ -1440,7 +1440,7 @@ export class PgDb implements Db {
     const c = await this.pool.connect();
     try {
       await c.query("BEGIN");
-      // The row lock orders this against transition(), which drops grades when the run leaves.
+      // The row lock orders this against move(), which drops grades when the run leaves.
       const current = await c.query(
         "SELECT 1 FROM runs WHERE id = $1 AND state = 'GRADE' AND state_seq = $2 FOR UPDATE",
         [run.id, run.state_seq],

@@ -12,12 +12,16 @@ _Avoid_: Pipeline, state machine, workflow (alone)
 One node of the blueprint, with an ID (a dot path when nested, such as `work.verify`). A Stage names a Worker, a Runner, Skills and the Routes that leave it. A run is in one Stage at a time; a Rewind or Rerun targets a Stage the run has reached. A Stage of `kind: gate` is a Gate._Avoid_: Step (for the node; a step is one run of a Stage), phase (for the node), state
 
 **Step**:
-One run of a Stage, or of the core's own grading or pull-request phase. A Stage the run reaches again, by a rework, a Rewind or a Rerun, runs a new step. The Runner's sandbox, the Agent provider's session and the Transcript all belong to one step.
+One run of a Stage, or of the core's own grading or pull-request phase. A Stage the run reaches again, by a rework, a Rewind or a Rerun, runs a new step. The Runner's sandbox, the Harness's session and the Transcript all belong to one step.
 _Avoid_: Stage (for one run of it)
 
 **Route**:
 An edge from a Stage to another Stage or to an end (`done`, `escalated`, `rejected`), with a plain-language `when` condition. The Stage's Worker picks the Route when the Stage has more than one.
 _Avoid_: Transition, edge
+
+**Move**:
+A run’s change from one state to another: into a Stage, a wait, a pause or an end.
+_Avoid_: Transition (the Blueprint link), state change
 
 **Worker**:
 The role a Stage hands its work to, defined in `workers/<name>/worker.md`: a prompt, a `workerRole` and optional model, effort, Runner and Skills. One Worker can serve several Stages.
@@ -25,14 +29,14 @@ _Avoid_: Agent (for the definition), actor, bot
 
 **Runner**:
 The sandbox a Stage's step runs in, defined in `runners/<name>.yaml`: image, shape, setup commands and extra egress hosts.
-_Avoid_: Sandbox (for the definition), executor, agent provider
+_Avoid_: Sandbox (for the definition), executor, harness
 
-**Agent provider**:
+**Harness**:
 The tool that runs a Worker's session in a step, such as Claude or `agy`. Each one writes its Transcript in its own line format.
 _Avoid_: Provider (alone), runner, backend
 
 **Transcript**:
-The record an Agent provider keeps of one step run, stored as one file of lines. A resumed step appends each session's output to the same file.
+The record a Harness keeps of one step run, stored as one file of lines. A resumed step appends each session's output to the same file.
 _Avoid_: Log, session file
 
 **Orchestrator**:
@@ -122,7 +126,7 @@ An Owner or Member action on a queued, active, or waiting run that stops any act
 _Avoid_: Pause, halt, kill
 
 **Continue**:
-An Owner or Member action on a `STOPPED` or `ESCALATED` run that resumes execution from its recorded resume target (clearing that target on transition) so the scheduler drives that Stage on the next tick. It makes no Code host issue or pull request mutations.
+An Owner or Member action on a `STOPPED` or `ESCALATED` run that resumes execution from its recorded resume target (clearing that target on a move) so the scheduler drives that Stage on the next tick. It makes no Code host issue or pull request mutations.
 _Avoid_: Resume, unpause, retry (for resuming a stopped or escalated run)
 
 **Cancel**:
@@ -146,7 +150,7 @@ An Owner or Member action on a run that has reached a Stage (its history keeps t
 _Avoid_: Undo, go back
 
 **Rerun**:
-An Owner or Member action on a run that has reached a Stage that stops any active sandbox, marks running or pending steps as interrupted, and transitions the run directly to that Stage, which runs again. Run history and Transcripts are kept. It makes no Code host issue or pull request mutations.
+An Owner or Member action on a run that has reached a Stage that stops any active sandbox, marks running or pending steps as interrupted, and moves the run directly to that Stage, which runs again. Run history and Transcripts are kept. It makes no Code host issue or pull request mutations.
 _Avoid_: Retry (for a Stage the run already left), restart (Restart is Cancel-and-Restart, not this)
 
 **Gate**:

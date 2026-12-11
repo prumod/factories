@@ -17,7 +17,7 @@ The target repo's agents follow that repo's own AGENTS.md and standards.
   - Never log, print, store or post a token. Pass stored text through `apps/backend/src/redact.ts` first.
   - The GitHub token stays in the `factory` service. Sandboxes never receive it.
   - Claude runs only on `CLAUDE_CODE_OAUTH_TOKEN`. Never set `ANTHROPIC_API_KEY`; never use `--bare`.
-- Every external side effect (comment, PR, push, notification) is idempotent: record it as a row of the `events` table, written in the same transaction as the change that causes it (`Db.updateRun`, `Db.transition`), or find it by its marker before you repeat it. A subscriber of the outbox (`apps/backend/src/event-subscribers.ts`) may see an event twice and must tolerate it.
+- Every external side effect (comment, PR, push, notification) is idempotent: record it as a row of the `events` table, written in the same transaction as the change that causes it (`Db.updateRun`, `Db.move`), or find it by its marker before you repeat it. A subscriber of the outbox (`apps/backend/src/event-subscribers.ts`) may see an event twice and must tolerate it.
 - State changes go through `Engine.move` so each one lands in `run_states`.
 - Tests follow `docs/testing.md`: which suite proves which change, and what to fake. Never weaken a test to make a change pass.
 - Validate external inputs (HTTP request bodies, query parameters, webhook payloads) at the boundary with `zod` rather than ad-hoc type guards.

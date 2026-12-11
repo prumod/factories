@@ -1,6 +1,6 @@
 /**
  * The hard core guardrails, as pure checks. No route a Worker chooses can bypass them: the engine runs
- * each one before it commits a transition or an external effect that depends on it.
+ * each one before it commits a move or an external effect that depends on it.
  *
  * Each check returns its violations; an empty list passes. Every check fails closed: a value it cannot
  * read is a violation, never a pass. The checks read facts only; the caller decides what to do with them.
