@@ -217,7 +217,7 @@ describe("the spec's own documentation examples", () => {
   /** A fenced snippet of the spec's README or docs; `kind` is the schema its file is checked against. */
   type Snippet = { source: string; kind: SchemaName | "skill"; document: unknown };
 
-  const BLUEPRINT_FRAGMENTS = ["docs/blueprints.md:14", "upstream-README.md:88"];
+  const BLUEPRINT_FRAGMENTS = new Set(["docs/blueprints.md:14", "upstream-README.md:88"]);
   const FENCE = /```(yaml|markdown)\n([\s\S]*?)```/g;
   const FRONT_MATTER = /^---\n([\s\S]*?)\n?---[ \t]*(?:\n[\s\S]*)?$/;
 
@@ -260,7 +260,7 @@ describe("the spec's own documentation examples", () => {
       const kind = kindOfYaml(document);
       // The two blueprint snippets are fragments of factory.yaml: merge each whole fragment into a minimal factory.
       // Any other snippet is validated as parsed.
-      const complete = BLUEPRINT_FRAGMENTS.includes(source) ? baseFactory(document) : document;
+      const complete = BLUEPRINT_FRAGMENTS.has(source) ? baseFactory(document) : document;
       return { source, kind, document: complete };
     });
   };
