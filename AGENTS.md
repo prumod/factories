@@ -9,7 +9,7 @@
 - `apps/backend` is a generic core: it must hold nothing specific to one organization (`scripts/check-core.sh` fails CI). Organization values go in a definition: a repository's `.prumod-factory/` folder.
 - A merge to `main` deploys production (`.github/workflows/deploy.yml`): ship new behavior behind a flag that is off in production until its staging acceptance passes.
 - Packages are deep modules: read `packages/README.md` before adding or importing one (`bun run lint:boundaries` enforces boundaries).
-- Bun runs scripts and installs; Node 22 (`.nvmrc`; CI and the image use it) runs the core, `tsc` and vitest.
+- Bun runs the core, the scripts, `tsc`, vitest and the installs. Node 22 stays in the factory image only for the screenshot helper (`docker/bundle-tools.sh`).
 - ui-sdk: before using it, follow the ui-sdk skill if installed and read `node_modules/@ui-sdk/react/docs/llms.txt`. For a new component, also search `core.md` in that folder by heading and read `rendering.md`.
 
 ## Commands

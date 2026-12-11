@@ -22,8 +22,8 @@ static='The factory (is working|needs more|stopped|will not|opened)|prumod|facto
 # 2. Every literal a definition sets that names an organization, person or image:
 #    repositories (owner, name, owner/name), alias, routing labels, assignees,
 #    agent models and runner images.
-# (Needs Node >= 22 and `bun install`: it reads the definition with the same YAML parser as the core.)
-literals="$(node - "${FACTORY_DEFINITIONS_DIR:-$root/.prumod-factory}" <<'JS'
+# (Needs Bun and `bun install`: it reads the definition with the same YAML parser as the core.)
+literals="$(bun - "${FACTORY_DEFINITIONS_DIR:-$root/.prumod-factory}" <<'JS'
 const fs = require("node:fs");
 const path = require("node:path");
 const yaml = require("yaml");
@@ -74,8 +74,8 @@ JS
 
 # Allowed exceptions, each with its reason (matched against "path:line:text"):
 #   scripts/check-core.sh            holds the patterns themselves.
-#   Dockerfile FROM line             the factory's own build base (Node: the core's runtime,
-#                                    Claude Code and Playwright). It builds the tools bundle;
+#   Dockerfile FROM line             the factory's own build base. Bun runs the core; Node stays for the
+#                                    screenshot helper and Playwright (docker/bundle-tools.sh). It builds the tools bundle;
 #                                    agent steps never run in it (they use runners/*.yaml dockerImage).
 #   deploy/docker-compose.yml        the default folder in each registered repository, .prumod-factory, in the
 #   FACTORY_DEFINITIONS_PATH line   deployment's compose file. deploy/.env overrides it; the core code holds no default.

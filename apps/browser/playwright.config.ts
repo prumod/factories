@@ -38,7 +38,7 @@ const backend = fileURLToPath(new URL("../backend", import.meta.url));
 
 /** The backend harness on `url`. */
 const server = (url: string, env: Record<string, string>) => ({
-  command: "node dist/test/e2e/server.js",
+  command: "bun dist/test/e2e/server.js",
   cwd: backend,
   // The dashboard's listener (the step API's port is internal and random here).
   url: `${url}/signed-out`,

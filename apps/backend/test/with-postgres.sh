@@ -9,7 +9,7 @@ set -euo pipefail
 fail() { echo "with-postgres.sh: $*" >&2; exit 1; }
 command -v psql >/dev/null || fail "psql is not installed (install the postgresql-client package)"
 [ "$#" -gt 0 ] || set -- bun run --cwd apps/backend test
-port=$(node -e "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})")
+port=$(bun -e "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})")
 password=factory-test
 # A throwaway server: skip durability, so creating and dropping a database per test stays fast on
 # slow disks (VMs), where the database tests otherwise hit vitest's timeouts.

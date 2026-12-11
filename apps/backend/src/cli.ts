@@ -1,9 +1,9 @@
 /**
  * Factory command line.
  *
- *   node dist/src/cli.js serve
- *   node dist/src/cli.js run-record --issue OWNER/REPO#N
- *   node dist/src/cli.js sandbox-exec [--factory NAME] -- CMD...
+ *   bun dist/src/cli.js serve
+ *   bun dist/src/cli.js run-record --issue OWNER/REPO#N
+ *   bun dist/src/cli.js sandbox-exec [--factory NAME] -- CMD...
  *
  * `serve` loads every definition in FACTORY_DEFINITIONS_DIR and runs one engine per factory.
  *

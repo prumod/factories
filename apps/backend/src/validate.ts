@@ -1,7 +1,7 @@
 /**
  * Schema-check every file of a factory definition (v1alpha2 layout).
  *
- * Usage: node dist/src/validate.js DIR. DIR is one definition when it holds factory.yaml (with workers/,
+ * Usage: bun dist/src/validate.js DIR. DIR is one definition when it holds factory.yaml (with workers/,
  * stages/, automations/, runners/, skills/, policies/ and optional stakes/); otherwise every subdirectory of
  * DIR that holds factory.yaml is one, and their factory names must differ. The JSON Schemas are the
  * core's (schemas/ in the core directory). Prints one line per checked file to stdout and every

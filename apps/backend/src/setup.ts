@@ -1,11 +1,11 @@
 /**
  * Host setup commands: get a machine ready to run the factory (see docs/running.md).
  *
- *   node dist/src/setup.js doctor
- *   node dist/src/setup.js github-app --key PATH [--app-id N --installation-id N] [--move]
- *   node dist/src/setup.js github-app create [--name NAME] [--public-url URL] [--force]
- *   node dist/src/setup.js env [--claude-token-file PATH | --claude-token-stdin]
- *   node dist/src/setup.js prepare
+ *   bun dist/src/setup.js doctor
+ *   bun dist/src/setup.js github-app --key PATH [--app-id N --installation-id N] [--move]
+ *   bun dist/src/setup.js github-app create [--name NAME] [--public-url URL] [--force]
+ *   bun dist/src/setup.js env [--claude-token-file PATH | --claude-token-stdin]
+ *   bun dist/src/setup.js prepare
  *
  * They run on the host, not in the factory container; scripts/setup.sh starts them. The target
  * repo, routing labels and runner image come from the definition. No command prints a secret.
@@ -314,8 +314,8 @@ export async function runChecks(h: Host): Promise<Array<Check>> {
   const repos = targetRepos(h);
   const p = paths(h);
 
-  const node = process.versions.node;
-  add("Node 22 or later", versionAtLeast(node, [22]), node, "install Node 22 or later");
+  const bun = process.versions.bun ?? "not running on Bun";
+  add("Bun 1.4 or later", versionAtLeast(bun, [1, 4]), bun, "install Bun 1.4 or later (https://bun.sh)");
 
   const docker = await h.exec("docker", ["version", "--format", "{{.Server.Version}}"]);
   add(

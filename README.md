@@ -36,7 +36,7 @@ To add a factory, add a `.prumod-factory/` folder to its repository and register
 
 ## Quick start
 
-You need Docker Engine with Compose 2.17 or later, `gh`, `jq`, Node 22 or later, and Bun.
+You need Docker Engine with Compose 2.17 or later, `gh`, `jq`, and Bun.
 
 1. Install dependencies:
 

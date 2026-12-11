@@ -1,9 +1,9 @@
-# The factory image: the orchestrator (the TypeScript core on Node, git) and the agent tools bundle.
+# The factory image: the orchestrator (the TypeScript core on Bun, git) and the agent tools bundle.
 # Agent steps do not run in this image: each runs in the image its runner names
 # (runners/<name>.yaml), with the tools bundle (Claude Code, the screenshot helper,
 # git, curl) mounted read-only at /opt/factory-tools (docker/bundle-tools.sh).
-# Node here is the factory's own runtime: the core, Claude Code and Playwright. Bun is the
-# package manager only: it installs the dependencies and runs the build script.
+# Bun runs the core and the scripts. Node stays in this image only for the screenshot helper, whose
+# tools bundle copies node (docker/bundle-tools.sh), and for the Playwright CLI that installs the browser.
 # Keep in step with "packageManager" in package.json (CI reads the version from there).
 ARG BUN_VERSION=1.4.4
 FROM oven/bun:${BUN_VERSION}-slim AS bun
@@ -67,4 +67,4 @@ COPY deploy/init.sh /app/deploy/init.sh
 
 USER agent
 ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["node", "apps/backend/dist/src/cli.js", "serve"]
+CMD ["bun", "apps/backend/dist/src/cli.js", "serve"]
