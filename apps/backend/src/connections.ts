@@ -89,14 +89,18 @@ export interface Connector {
    * already has on GitHub (for accounts where the App is already installed).
    */
   startSync(ownerLogin: string): Promise<string>;
-  /** The draft, unless `id` is unknown or has expired. */
-  draft(id: string): Promise<ConnectionDraft | null>;
-  /** Stores the connection to `installationId` (an installation already stored keeps its row) and deletes the draft. */
-  complete(draft: ConnectionDraft, installationId: number): Promise<CodeHostConnection>;
-  /** Stores a connection for each installation (existing rows are kept) and deletes the draft. */
-  completeAll(draft: ConnectionDraft, installationIds: Array<number>): Promise<Array<CodeHostConnection>>;
-  /** Deletes the draft without storing anything. */
-  discard(draft: ConnectionDraft): Promise<void>;
+  /** Whether `id` names a draft that has not expired. The draft stays: only `takeDraft` takes it. */
+  isOpen(id: string): Promise<boolean>;
+  /**
+   * Takes the draft: single-use, so of concurrent callers with the same `id` one gets it. Null when
+   * `id` is unknown, expired or already taken. A caller that got the draft and stores nothing has
+   * discarded it.
+   */
+  takeDraft(id: string): Promise<ConnectionDraft | null>;
+  /** Stores the connection to `installationId`; an installation already stored keeps its row. */
+  complete(installationId: number): Promise<CodeHostConnection>;
+  /** Stores a connection for each installation; existing rows are kept. */
+  completeAll(installationIds: Array<number>): Promise<Array<CodeHostConnection>>;
 }
 
 export function createConnector({
@@ -133,18 +137,13 @@ export function createConnector({
       const id = await createDraft(owner_login);
       return `/auth/github-app/sync?state=${encodeURIComponent(id)}`;
     },
-    draft: (id) => db.connectionDraft(id, now()),
-    async complete(draft, installation_id) {
-      const connection = await storeConnection(installation_id);
-      await db.deleteConnectionDraft(draft.id);
-      return connection;
-    },
-    async completeAll(draft, installationIds) {
+    isOpen: (id) => db.hasConnectionDraft(id, now()),
+    takeDraft: (id) => db.consumeConnectionDraft(id, now()),
+    complete: storeConnection,
+    async completeAll(installationIds) {
       const connections: Array<CodeHostConnection> = [];
       for (const installation_id of installationIds) connections.push(await storeConnection(installation_id));
-      await db.deleteConnectionDraft(draft.id);
       return connections;
     },
-    discard: (draft) => db.deleteConnectionDraft(draft.id),
   };
 }

@@ -10,7 +10,7 @@ import pg from "pg";
 import { afterAll, afterEach, describe, expect, test } from "vitest";
 
 import type { ChatHistoryItem } from "@factory/api";
-import { chatHistory, sessionBindings } from "../src/chat-store.js";
+import { chatHistory, keepActionResults, sessionBindings } from "../src/chat-store.js";
 import { PgDb } from "../src/db.js";
 
 const ADMIN_URL = process.env.FACTORY_TEST_DATABASE_URL;
@@ -225,6 +225,35 @@ describe("an action call's stored result (a card decides once)", () => {
       expect((message.content as Array<Record<string, unknown>>)[0]!.result).toEqual(DONE);
   });
 
+  dbTest("a refused save still stores the done it brings for another call", async () => {
+    const { connect } = await freshDatabase();
+    const store = chatHistory(connect(), redactor);
+    const twoCalls = (id: string, first: unknown, second: unknown): ChatHistoryItem => ({
+      parentId: "u1",
+      message: {
+        id,
+        role: "assistant",
+        createdAt: "2026-11-20T10:00:00.000Z",
+        status: { type: "complete", reason: "unknown" },
+        content: ["t1", "t2"].map((toolCallId, i) => ({
+          type: "tool-call",
+          toolCallId,
+          toolName: "approve_run",
+          args: {},
+          result: [first, second][i],
+        })),
+      },
+    });
+    await store.append("thread-1", twoCalls("m1", DECLINED, DONE));
+
+    // The save carries the factory's done for t1 and a stale Reject for t2, which is refused: the message is not stored.
+    expect(await store.append("thread-1", twoCalls("m2", DONE, DECLINED))).toBe(false);
+
+    const { messages } = await store.load("thread-1");
+    expect(messages.map((m) => m.message.id)).toEqual(["m1"]);
+    expect((messages[0]!.message.content as Array<Record<string, unknown>>).map((c) => c.result)).toEqual([DONE, DONE]);
+  });
+
   dbTest("two saves at once cannot both win: the done stays", async () => {
     const { connect } = await freshDatabase();
     const store = chatHistory(connect(), redactor);
@@ -269,6 +298,33 @@ describe("an action call's stored result (a card decides once)", () => {
 
     expect(await declined).toBe(false);
     expect((await storedCall(store)).result).toEqual(DONE);
+  });
+});
+
+describe("keepActionResults (each call's outcome only moves up: pending, a non-done result, done)", () => {
+  const DONE = { status: "done" };
+  const DECLINED = { status: "declined" };
+  const call = (toolCallId: string, result?: unknown) => ({
+    type: "tool-call",
+    toolCallId,
+    toolName: "approve_run",
+    args: {},
+    ...(result === undefined ? {} : { result }),
+  });
+  const message = (id: string, ...calls: Array<Record<string, unknown>>) =>
+    ({ id, role: "assistant", content: calls }) as unknown as Parameters<typeof keepActionResults>[1];
+  const resultsOf = (m: Parameters<typeof keepActionResults>[1]) =>
+    (m.content as Array<Record<string, unknown>>).map((c) => c.result);
+
+  test("a refused call does not drop the done that another call of the same save outranks", () => {
+    // t1 was declined in m1 and the factory's done arrives with m2; t2 is done in m1 and m2 carries a stale decline.
+    const stored = [message("m1", call("t1", DECLINED), call("t2", DONE))];
+
+    const merge = keepActionResults(stored, message("m2", call("t1", DONE), call("t2", DECLINED)));
+
+    expect(merge.refused).toBe(true);
+    expect(merge.message).toBeNull();
+    expect(merge.rewrite.map((m) => [m.id, resultsOf(m)])).toEqual([["m1", [DONE, DONE]]]);
   });
 });
 
