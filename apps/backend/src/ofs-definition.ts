@@ -106,6 +106,7 @@ function flatStage(root: string, id: string, raw: Dict): { stage: FlatStage; pat
       skills: raw.skills ?? [],
       goalRounds: raw.goal_rounds === true,
       reworkLimit: reworkLimitOf(id, raw),
+      unconditionalTransition: typeof raw.to === "string",
       routes: routesOf(raw.to),
     },
   };

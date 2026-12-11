@@ -22,6 +22,7 @@ import type { Run } from "../src/db.js";
 import { Engine, RunActionError } from "../src/engine.js";
 import { runBranch } from "../src/gitops.js";
 import { createPushBroker } from "../src/push-broker.js";
+import { build as buildRunRecord } from "../src/records.js";
 import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
 import { AUTHOR, cannedAgent, FakeGitHub, makeRemote, remoteSha, sh, tmp, writeIn } from "./fakes.js";
@@ -346,7 +347,7 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     const session = routing?.transcripts?.[0]
       ? JSON.parse(readFileSync(routing.transcripts[0], "utf8").split("\n")[0]!).session_id
       : null;
-    const prompt = o.agentCalls.filter((call) => call.skill === "transition")[1]?.command;
+    const prompt = o.agentCalls.find((call) => call.skill === "transition")?.command;
 
     expect(await history(db, run)).toEqual(["RECEIVED", "read", "review", "implement", "verify", "OPEN_PR", "DONE"]);
     expect(session).toBe("session-sb-1");
@@ -532,6 +533,66 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     expect(await lastReason(db, run)).toContain("route missing is not a route of stage start");
   });
 
+  dbTest("a single unconditional Transition moves directly after a Stage finishes", async () => {
+    const dir = flatOfs();
+    addOfsIntake(dir);
+    const { o, db, run } = await play(dir);
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "OPEN_PR", "DONE"]);
+    expect(o.agentCalls.map((call) => call.skill)).toEqual(["implement", "verify"]);
+  });
+
+  dbTest("a single conditional Transition still asks the Foreman and records its Worker", async () => {
+    const dir = flatOfs((definition: Dict) => {
+      definition.blueprint.stages.implement.to = [{ stage: "verify", when: "always" }];
+    });
+    addOfsIntake(dir);
+    const { o, db, run } = await play(dir);
+    const record = await buildRunRecord(run, db, o.cfg);
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "OPEN_PR", "DONE"]);
+    expect(record.agents).toContainEqual(
+      expect.objectContaining({ state: "implement", role: "foreman", agent: "driver" }),
+    );
+  });
+
+  dbTest("approves a 0.1 plan using the Foreman's stored choice independently of Step order", async () => {
+    const dir = flatOfs((definition: Dict) => {
+      definition.blueprint.start.to = "plan";
+      definition.blueprint.stages = {
+        plan: {
+          worker: "planner",
+          prompt: "Plan the change.",
+          to: [
+            { stage: "rejected", when: "The plan is out of scope" },
+            { stage: "implement", when: "The plan is actionable" },
+          ],
+        },
+        ...definition.blueprint.stages,
+      };
+    });
+    writeOfsFile(dir, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nPlan the change.\n");
+    addOfsIntake(dir);
+    const world = outside(dir);
+    // Exercise the current engine approval path until 0.1 definitions can declare Gates.
+    world.cfg.raw.plan_approval = { required_for_risk: ["high"] };
+    world.results.plan = () => ({ ...PLAN, risk: "high", route: "rejected" });
+    world.results.transition = (call) => chooseTransition(call, "implement");
+    const { db } = await freshDb();
+    const engine = factory(db, world);
+    const waiting = await untilState(engine, db, world, "AWAIT_PLAN_APPROVAL");
+    const steps = await db.stepsForRun(waiting.id);
+    const listing = vi.spyOn(db, "stepsForRun").mockResolvedValue(steps.toReversed());
+    try {
+      await engine.approveRun(waiting.id, waiting.state_seq);
+    } finally {
+      listing.mockRestore();
+    }
+
+    expect(waiting.plan?.route).toBe("implement");
+    expect(await history(db, waiting)).toEqual(["RECEIVED", "plan", "AWAIT_PLAN_APPROVAL", "implement"]);
+  });
+
   dbTest("the Foreman chooses a conditional start before any Stage runs", async () => {
     const dir = flatOfs((definition: Dict) => {
       definition.blueprint.start.to = [
@@ -555,7 +616,11 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     const dir = flatOfs((definition: Dict) => {
       definition.blueprint.start.to = "read";
       definition.blueprint.stages = {
-        read: { worker: "driver", prompt: "Read the issue.", to: "decide" },
+        read: {
+          worker: "driver",
+          prompt: "Read the issue.",
+          to: [{ stage: "decide", when: "The issue has been read" }],
+        },
         decide: {
           worker: "driver",
           prompt: "Decide what to do.",
@@ -779,7 +844,7 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     const child = stageSteps[1]!;
 
     expect(await history(db, run)).toEqual(["RECEIVED", "read", "investigate", "decide", "REJECTED"]);
-    expect(sessions).toEqual(["session-sb-1", "session-sb-3", "session-sb-1"]);
+    expect(sessions).toEqual(["session-sb-1", "session-sb-2", "session-sb-1"]);
     expect(child.model).toBe("child-model");
     expect(child.outcome?.child_run).toMatchObject({
       id: child.id,

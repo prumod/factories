@@ -192,6 +192,7 @@ export interface FlatStage {
   goalRounds: boolean;
   /** The Stage's own rework limit (factory.schema.json, stage); null when it sets none. */
   reworkLimit: number | null;
+  unconditionalTransition?: boolean;
   routes: Array<BlueprintRoute>;
 }
 
@@ -636,6 +637,9 @@ export class Config {
    * `worker`), or null when no worker or several have it: a step names its worker only when the definition makes it unambiguous.
    */
   workerForRole(role: string): Worker | null {
+    if (role === "foreman" && this.blueprint?.format === "0.1") {
+      return this.workers.get(this.blueprint.worker!) ?? null;
+    }
     const roles = RECORD_ROLE_WORKER_ROLES[role];
     if (roles === undefined) return null;
     const found = [...this.workers.values()].filter((w) => roles.includes(w.workerRole));

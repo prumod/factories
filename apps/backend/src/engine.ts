@@ -742,18 +742,23 @@ export class Engine<C extends Ctx = Ctx> {
 
   /** The stage whose plan waits for a person: the revision of an operator's change request goes back to it. */
   async revisionStage(run: Run): Promise<string> {
+    if (this.blueprint.format === "0.1") {
+      const state = (await this.db.states(run.id)).findLast(({ state }) => this.blueprint.stages.has(state));
+      if (!state) throw new Error(`run ${run.id} waits in ${run.state} with no Stage that put it there`);
+      return state.state;
+    }
     return (await this.waitingStep(run)).state;
   }
 
   /**
-   * An approved plan takes the route its Worker named when it wrote the plan (the route was checked before the run waited), as
-   * go() takes any route: a gate posts its prompt and waits, and a route into an implement stage after the run has a change is
-   * a fix attempt.
+   * An approved plan takes the route checked before the run waited. Approval opens a gate if the route enters one.
+   * Returning to an implement Stage after the run has a change counts as a fix attempt.
    */
   async approvePlan(run: Run, reason: string): Promise<void> {
-    const step = await this.waitingStep(run);
-    const stage = this.stage(step.state);
-    const route = selectRoute(stage, (step.outcome ?? {}).route);
+    const step = this.blueprint.format === "0.1" ? null : await this.waitingStep(run);
+    const stage = this.stage(step?.state ?? (await this.revisionStage(run)));
+    const choice = step === null ? run.plan : step.outcome;
+    const route = selectRoute(stage, choice?.route);
     const next = nextOf(this.blueprint, route);
     if (next.kind !== "stage")
       throw new Error(`the plan of run ${run.id} routes to ${route.to}, which is no stage to approve into`);
@@ -1103,7 +1108,7 @@ export class Engine<C extends Ctx = Ctx> {
     } else {
       const stage = this.stage(s);
       if (this.blueprint.format === "0.1") {
-        await this.startTransition(run, stage, step);
+        await this.completeOfsStage(run, stage, out, step.try);
         return;
       }
       switch (assignStage(this.ctx.cfg, stage).kind) {
@@ -1125,14 +1130,22 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  private async startTransition(run: Run, stage: FlatStage, step: Step): Promise<void> {
-    const outcome = step.outcome!;
+  private async completeOfsStage(run: Run, stage: FlatStage, outcome: Dict, stageTry: number): Promise<void> {
     const kind = assignStage(this.ctx.cfg, stage).kind;
     if (kind === "triage" && outcome.decision === "needs_info") return this.onTriage(run, stage, outcome);
     if (kind === "implement" && !outcome.ok) return this.onImplement(run, stage, outcome);
+    if (stage.unconditionalTransition) {
+      return this.takeTransition(
+        run,
+        stage,
+        outcome,
+        stage.routes[0]!.to,
+        outcome.summary ?? outcome.reason ?? outcome.implement?.summary ?? `${stage.id} finished`,
+      );
+    }
     // Both Steps share the Stage's state sequence, so recovering a routing turn keeps the completed Stage.
     const foreman = this.stepRecord(run.state, RECORD_ROLE.transition);
-    const routing = await this.db.createStep(run, foreman.role, foreman.model, step.try + 1, foreman.provider);
+    const routing = await this.db.createStep(run, foreman.role, foreman.model, stageTry + 1, foreman.provider);
     if (routing) await this.start(routing);
   }
 
@@ -1146,6 +1159,16 @@ export class Engine<C extends Ctx = Ctx> {
     }
     const stage = this.stage(run.state);
     const outcome = (await completedStageStep(this.db, step)).outcome!;
+    await this.takeTransition(run, stage, outcome, route, reason);
+  }
+
+  private async takeTransition(
+    run: Run,
+    stage: FlatStage,
+    outcome: Dict,
+    route: string,
+    reason: string,
+  ): Promise<void> {
     const kind = assignStage(this.ctx.cfg, stage).kind;
     const judged = kind === "verify" ? await this.recordVerdict(run, outcome) : run;
     if (kind === "plan") return this.onPlan(run, stage, { ...outcome, route }, reason);

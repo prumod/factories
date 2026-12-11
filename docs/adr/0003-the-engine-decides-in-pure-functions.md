@@ -8,6 +8,8 @@ An engine method decides a run's next move and carries it out in the same body, 
 
 The first slice is the wait lifecycle: entering a wait, approving, declining, answering, timing out and delivering. It lives in a `waits/` folder with its own `Run` type, mapped from the stored row by the repository. The rest of the Engine moves over when a feature next changes it, never in one refactor.
 
+The engine takes the Stage Worker's route in `v1alpha2`. In Open Factory Spec 0.1, the engine takes the Foreman's Transition choice and makes the Move. [ADR 0006](0006-the-foreman-picks-root-transitions.md)
+
 ## Considered options
 
 - **The whole Engine at once.** Rejected: `engine.ts` is 1,282 lines, and one refactor would hide behavior changes in a very large diff.
