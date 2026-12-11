@@ -53,6 +53,11 @@ test("each automation shows its trigger, its filters and the instruction the for
   await expect(filter(other, "Repositories")).toHaveText("example-org/example-repo, example-org/other-repo");
   await expect(filter(other, "Assignees")).toHaveText("alice, bob");
   await expect(filter(other, "Labels")).toHaveText("bug, urgent");
+  await expect(filter(other, "Excluded labels")).toHaveText("wontfix");
+  await expect(filter(other, "Excluded authors")).toHaveText("mallory");
+  await expect(filter(other, "Authors")).toHaveText("Any");
+  await expect(filter(other, "Excluded assignees")).toHaveCount(0);
+  await expect(filter(main, "Excluded labels")).toHaveCount(0);
   await expect(other).toContainText("Fix the bug the issue describes.");
 
   expect(bodies.length).toBeGreaterThan(0);

@@ -425,6 +425,33 @@ describe("a GitHub token as the credential of a script", () => {
       repositories: ["acme/api"],
       assignees: ["dev"],
       labels: ["go"],
+      authors: [],
+      exclude: { repositories: [], assignees: [], labels: ["blocked"], authors: [] },
+    });
+  });
+
+  test("an exclusion-only filter shows as exclusions, not as no filter", async () => {
+    served.automations.set("auto", {
+      instruction: "Start.",
+      triggers: [
+        {
+          provider: "github",
+          event: "issue_commented",
+          filter: {
+            repos: { not_in: ["acme/old"] },
+            authors: { not_in: ["mallory"] },
+            labels: { not_in: ["blocked"] },
+          },
+        },
+      ],
+    });
+    const r = await bearer("/api/dashboard/factories/f/automations", await githubToken("ada"));
+    expect((await r.json()).automations[0].filter).toEqual({
+      repositories: [],
+      assignees: [],
+      labels: [],
+      authors: [],
+      exclude: { repositories: ["acme/old"], assignees: [], labels: ["blocked"], authors: ["mallory"] },
     });
   });
 

@@ -287,6 +287,7 @@ sign-in: the allowed login, or a member the owner approved, gets 200; anyone els
 A token authorizes only `GET`: every operator action still needs the browser session.
 Example, the labels that trigger a factory (`automations[].filter.labels`):
 `curl -H "Authorization: Bearer $(gh auth token)" $FACTORY_PUBLIC_URL/api/dashboard/factories/<name>/automations`.
+Each automation's `filter` lists the values a field matches (`repositories`, `assignees`, `labels`, `authors`; an empty list restricts nothing) and, under `filter.exclude`, the values a `not_in` rules out.
 
 The dashboard's chat (`/api/dashboard/chat`, issue #48) runs Claude in the `factory` service through the
 Claude Agent SDK. One chat serves every factory: it runs on `CLAUDE_CODE_OAUTH_TOKEN` and the

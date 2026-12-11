@@ -14,6 +14,19 @@ export const Route = createFileRoute("/_app/factories/$factory/automations")({ c
 const PROVIDERS: Record<string, string> = { github: "GitHub" };
 const EVENTS: Record<string, string> = { issue_assigned: "Issue assigned" };
 
+/** What a filter excludes: drawn only when it excludes something, so a trigger with no exclusion looks as before. */
+function Exclusion({ term, values }: { term: string; values: Array<string> }) {
+  if (values.length === 0) return null;
+  return (
+    <li>
+      <dl>
+        <dt className="text-xs text-muted-foreground">Excluded {term.toLowerCase()}</dt>
+        <dd className="mt-1 text-sm">{values.join(", ")}</dd>
+      </dl>
+    </li>
+  );
+}
+
 function Filter({ term, values }: { term: string; values: Array<string> }) {
   return (
     <li>
@@ -93,6 +106,11 @@ function Automation({ automation, now }: { automation: AutomationSummary; now: n
         <Filter term="Repositories" values={automation.filter.repositories} />
         <Filter term="Assignees" values={automation.filter.assignees} />
         <Filter term="Labels" values={automation.filter.labels} />
+        <Filter term="Authors" values={automation.filter.authors} />
+        <Exclusion term="Repositories" values={automation.filter.exclude.repositories} />
+        <Exclusion term="Assignees" values={automation.filter.exclude.assignees} />
+        <Exclusion term="Labels" values={automation.filter.exclude.labels} />
+        <Exclusion term="Authors" values={automation.filter.exclude.authors} />
       </ul>
       <h3 className="mt-6 mb-2 text-xs font-medium text-muted-foreground">Instruction</h3>
       <div className="space-y-2 rounded-md border bg-muted/40 p-3 text-sm">

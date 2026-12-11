@@ -1107,6 +1107,13 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
             repositories: [...matcherOf(filter.repos).in],
             assignees: [...matcherOf(filter.assignees).in],
             labels: [...matcherOf(filter.labels).in],
+            authors: [...matcherOf(filter.authors).in],
+            exclude: {
+              repositories: [...matcherOf(filter.repos).notIn],
+              assignees: [...matcherOf(filter.assignees).notIn],
+              labels: [...matcherOf(filter.labels).notIn],
+              authors: [...matcherOf(filter.authors).notIn],
+            },
           },
           instruction: factory.redactor.text(a.instruction),
           runs: runs.filter((r) => r.automation === name).map((r) => summary(r, (text) => factory.redactor.text(text))),
