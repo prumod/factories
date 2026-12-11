@@ -3,6 +3,8 @@ import { marker, markerKey } from "./intake.js";
 import type { IntakeAdapter, RepositoryIdentity, Ticket } from "./intake.js";
 
 import type { TokenSource } from "../github-app.js";
+import { getLogger } from "../log.js";
+import type { Logger } from "../log.js";
 
 const API = "https://api.github.com";
 
@@ -205,6 +207,8 @@ export function assignedWithLabel(
  */
 export function lastAssignment(events: ReadonlyArray<TimelineEvent>, match: EventMatch): string | null {
   let last: string | null = null;
+  // A 0.1 trigger keeps the assignments still standing: an `unassigned` event undoes its assignee's. v1alpha2 ignores it.
+  const standing = new Map<string, string>();
   const present = new Set<string>();
   for (const ev of events) {
     const kind = ev.event;
@@ -213,16 +217,20 @@ export function lastAssignment(events: ReadonlyArray<TimelineEvent>, match: Even
       present.add(name);
     } else if (kind === "unlabeled" && name) {
       present.delete(name);
+    } else if (kind === "unassigned") {
+      standing.delete(loginOf(match, ev.assignee?.login));
     } else if (kind === "assigned") {
       // An assignment triggers a run only when the assignee is targeted and a human in `authors` performed it.
       const assignee = ev.assignee?.login;
       if (assignee !== null && assignee !== undefined && assigneeAllowed(match, assignee) && byPerson(ev, match)) {
         last = ev.created_at ?? "";
+        standing.set(loginOf(match, assignee), last);
       }
     }
   }
   const labeled = [...present].some((label) => match.labels.has(label));
-  return (match.ofs && match.labels.size === 0) || labeled ? last : null;
+  if (!((match.ofs && match.labels.size === 0) || labeled)) return null;
+  return match.ofs ? ([...standing.values()].sort().at(-1) ?? null) : last;
 }
 
 function assigneeAllowed(match: EventMatch, assignee: string): boolean {
@@ -296,7 +304,15 @@ export interface EventTrigger {
 export interface GitHubIntakeOptions {
   /** The clock the comment lookback reads (default: the system clock). */
   now?: () => Date;
+  /** Where a listing or timeline that reached POLL_ROW_CAP is reported (default: the "github-intake" logger). */
+  log?: Logger;
 }
+
+/**
+ * The most rows one listing or timeline read returns (GitHub pages hold 100). Past it a poll sees only the oldest rows,
+ * so a read that reaches it is logged.
+ */
+export const POLL_ROW_CAP = 1000;
 
 /** How far back a comment still starts a run: comments are events, not state, so only recent ones count. */
 const COMMENT_LOOKBACK_MS = 24 * 3_600_000;
@@ -344,6 +360,11 @@ function assignedTo(issue: any, t: Filters): boolean {
   );
 }
 
+/** The issue is assigned to someone now, and to one of `assignees` when the trigger lists any. */
+function assignedNow(issue: any, t: Filters): boolean {
+  return (issue.assignees ?? []).length > 0 && assignedTo(issue, t);
+}
+
 /** The issue has no label filter or carries one of `labels`, and carries none of the excluded. */
 function carries(issue: any, t: Filters): boolean {
   return holds(
@@ -370,6 +391,7 @@ function carries(issue: any, t: Filters): boolean {
 export class GitHubIntake implements IntakeAdapter {
   private readonly triggers: Array<Filters>;
   private readonly now: () => Date;
+  private readonly log: Logger;
 
   /** The repository's id, once `repository()` has read it. */
   repoId: number | null = null;
@@ -389,6 +411,7 @@ export class GitHubIntake implements IntakeAdapter {
       ),
     );
     this.now = options.now ?? (() => new Date());
+    this.log = options.log ?? getLogger("github-intake");
   }
 
   /**
@@ -458,15 +481,23 @@ export class GitHubIntake implements IntakeAdapter {
   }
 
   /** The open issues (pull requests left out) that any of `searches` finds, by number. A search with no parameters lists them all. */
-  private async searched(searches: ReadonlyArray<Params>, keep: (issue: any) => boolean): Promise<Map<number, any>> {
+  private async searched(
+    trigger: Filters,
+    searches: ReadonlyArray<Params>,
+    keep: (issue: any) => boolean,
+  ): Promise<Map<number, any>> {
     const found = new Map<number, any>();
     for (const search of searches) {
-      const issues = await this.gh.paged(`/repos/${this.repo}/issues`, {
-        state: "open",
-        ...search,
-        sort: "created",
-        direction: "asc",
-      });
+      const issues = await this.gh.paged(
+        `/repos/${this.repo}/issues`,
+        { state: "open", ...search, sort: "created", direction: "asc" },
+        POLL_ROW_CAP,
+      );
+      if (issues.length >= POLL_ROW_CAP) {
+        this.log.warning(
+          `trigger '${trigger.name}' on ${this.repo}: the open-issue listing (${JSON.stringify(search)}) reached its cap of ${POLL_ROW_CAP} rows; the issues after them are not examined`,
+        );
+      }
       for (const issue of issues) if (!("pull_request" in issue) && keep(issue)) found.set(issue.number, issue);
     }
     return found;
@@ -483,6 +514,17 @@ export class GitHubIntake implements IntakeAdapter {
     return t.ofs ? [{}] : [];
   }
 
+  /** The issue's timeline, oldest first, up to POLL_ROW_CAP events: a longer one is logged and read as far as it goes. */
+  private async timeline(trigger: Filters, number: number): Promise<Array<TimelineEvent>> {
+    const events = await this.gh.paged(`/repos/${this.repo}/issues/${number}/events`, undefined, POLL_ROW_CAP);
+    if (events.length >= POLL_ROW_CAP) {
+      this.log.warning(
+        `trigger '${trigger.name}' on ${this.repo}#${number}: the timeline reached its cap of ${POLL_ROW_CAP} events; the events after them are not examined`,
+      );
+    }
+    return events;
+  }
+
   private async assigned(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
     const searches = this.searchesOf(
       t,
@@ -490,13 +532,14 @@ export class GitHubIntake implements IntakeAdapter {
       [...t.labels].sort().map((label) => ({ labels: label })),
     );
     const found = await this.searched(
+      t,
       searches,
-      (issue) => carries(issue, t) && assignedTo(issue, { ...t, assignees: NONE }),
+      (issue) => carries(issue, t) && assignedTo(issue, { ...t, assignees: NONE }) && (!t.ofs || assignedNow(issue, t)),
     );
     for (const number of [...found.keys()].sort((a, b) => a - b)) {
       if (matched.has(number)) continue;
       // Read the timeline on every poll: a reassignment after a finished run starts a new one.
-      const events = await this.gh.paged(`/repos/${this.repo}/issues/${number}/events`);
+      const events = await this.timeline(t, number);
       const assignedAt = lastAssignment(events, t);
       if (assignedAt === null) continue;
       matched.set(number, [t.name, { ...this.ticket(found.get(number), []), assigned_at: assignedAt }]);
@@ -510,13 +553,14 @@ export class GitHubIntake implements IntakeAdapter {
       [...t.assignees].sort().map((assignee) => ({ assignee })),
     );
     const found = await this.searched(
+      t,
       searches,
       (issue) => assignedTo(issue, t) && carries(issue, { ...t, labels: NONE }),
     );
     for (const number of [...found.keys()].sort((a, b) => a - b)) {
       if (matched.has(number)) continue;
       // Read the timeline on every poll: a label added again after a finished run starts a new one.
-      const events = await this.gh.paged(`/repos/${this.repo}/issues/${number}/events`);
+      const events = await this.timeline(t, number);
       const labeledAt = lastLabeling(events, t);
       if (labeledAt === null) continue;
       matched.set(number, [t.name, { ...this.ticket(found.get(number), []), assigned_at: labeledAt }]);

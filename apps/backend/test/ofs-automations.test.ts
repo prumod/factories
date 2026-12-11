@@ -8,8 +8,11 @@
 import { describe, expect, test } from "vitest";
 
 import { automationIntake } from "../src/adapters/automations.js";
+import { GitHubIntake } from "../src/adapters/github.js";
+import type { EventTrigger } from "../src/adapters/github.js";
 import { load } from "../src/config.js";
 import type { Dict } from "../src/config.js";
+import type { Logger } from "../src/log.js";
 import { FakeGitHub } from "./fakes.js";
 import { validate } from "./helpers.js";
 import { flatOfs, writeOfsFile } from "./ofs-definition.js";
@@ -206,6 +209,155 @@ describe("Warp's documented examples load and start runs (B1)", () => {
     await started(root, gh);
     expect(searches.map((search) => Object.keys(search).sort().join())).not.toContain("direction,sort,state");
     expect(searches).toHaveLength(4);
+  });
+});
+
+describe("an assignment that was undone starts no run (S10)", () => {
+  const unassigned = (login: string, at: string) => ({
+    event: "unassigned",
+    assignee: { login },
+    actor: person("alice"),
+    created_at: at,
+  });
+
+  test("assigned to Dev, Dev removed, then the label go applied: no run, with or without an assignee filter", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1, {
+      labels: ["go"],
+      assignees: [],
+      events: [
+        assigned("dev", "alice", "2026-11-25T09:00:00Z"),
+        unassigned("dev", "2026-11-25T09:30:00Z"),
+        labeled("go", "2026-11-25T10:00:00Z"),
+      ],
+    });
+    const byLabel = definition({ auto: github("issue_assigned", "{repos: [example/api], labels: [go]}") });
+    const byAssignee = definition({
+      auto: github("issue_assigned", "{repos: [example/api], assignees: [dev], labels: [go]}"),
+    });
+    expect([await started(byLabel, gh), await started(byAssignee, gh)]).toEqual([[], []]);
+  });
+
+  test("an assignment made again after the removal starts a run at the new assignment", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1, {
+      labels: ["go"],
+      assignees: ["dev"],
+      events: [
+        assigned("dev", "alice", "2026-11-25T09:00:00Z"),
+        unassigned("dev", "2026-11-25T09:30:00Z"),
+        labeled("go", "2026-11-25T10:00:00Z"),
+        assigned("dev", "alice", "2026-11-25T11:00:00Z"),
+      ],
+    });
+    const root = definition({ auto: github("issue_assigned", "{repos: [example/api], labels: [go]}") });
+    const polled = await automationIntake(load(root), gh, { now: () => NOW }).poll();
+    expect(polled.map(([name, ticket]) => [name, ticket.number, ticket.assigned_at])).toEqual([
+      ["auto", 1, "2026-11-25T11:00:00Z"],
+    ]);
+  });
+
+  test("one assignee removed while another stays: the run starts at the remaining assignment", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1, {
+      labels: ["go"],
+      assignees: ["ops"],
+      events: [
+        assigned("ops", "alice", "2026-11-25T09:00:00Z"),
+        assigned("dev", "alice", "2026-11-25T09:10:00Z"),
+        unassigned("dev", "2026-11-25T09:30:00Z"),
+        labeled("go", "2026-11-25T10:00:00Z"),
+      ],
+    });
+    const root = definition({ auto: github("issue_assigned", "{repos: [example/api], labels: [go]}") });
+    const polled = await automationIntake(load(root), gh, { now: () => NOW }).poll();
+    expect(polled.map(([name, ticket]) => [name, ticket.assigned_at])).toEqual([["auto", "2026-11-25T09:00:00Z"]]);
+  });
+});
+
+describe("a listing or a timeline that reaches its cap is reported, not dropped silently", () => {
+  const CAP = 1000;
+  const warnings: Array<string> = [];
+  const logger: Logger = {
+    debug: () => undefined,
+    info: () => undefined,
+    warning: (message) => void warnings.push(message),
+    error: () => undefined,
+    exception: () => undefined,
+  };
+  const trigger = (over: Partial<EventTrigger>): EventTrigger => ({
+    name: "auto",
+    event: "issue_labeled",
+    assignees: [],
+    labels: [],
+    authors: [],
+    ofs: true,
+    ...over,
+  });
+
+  /** A GitHub whose listing and timelines hold `rows` rows each, with the cap they were asked for recorded. */
+  function crowded(rows: number, asked: Array<number>): FakeGitHub {
+    const gh = new FakeGitHub(REPO);
+    gh.paged = async (path, _params, limit) => {
+      asked.push(limit ?? -1);
+      if (path.endsWith("/issues")) {
+        return Array.from({ length: rows }, (_, index) => ({
+          number: index + 1,
+          title: "t",
+          state: "open",
+          labels: [{ name: "go" }],
+          assignees: [],
+        }));
+      }
+      return Array.from({ length: rows }, () => labeled("go", "2026-11-25T09:00:00Z"));
+    };
+    return gh;
+  }
+
+  test("an open-issue listing that reaches the cap warns with the trigger and the cap", async () => {
+    warnings.length = 0;
+    const asked: Array<number> = [];
+    const intake = new GitHubIntake(crowded(CAP, asked), REPO, [trigger({ name: "wide" })], {
+      now: () => NOW,
+      log: logger,
+    });
+    await intake.poll();
+    expect(
+      warnings.filter(
+        (message) => message.includes("wide") && message.includes(String(CAP)) && message.includes("listing"),
+      ),
+    ).toHaveLength(1);
+    expect(asked).toContain(CAP);
+  });
+
+  test("a timeline that reaches the cap warns with the trigger, the issue and the cap", async () => {
+    warnings.length = 0;
+    const asked: Array<number> = [];
+    const gh = crowded(CAP, asked);
+    const listing = gh.paged;
+    gh.paged = async (path, params, limit) =>
+      path.endsWith("/issues") ? (await listing(path, params, limit)).slice(0, 1) : listing(path, params, limit);
+    const intake = new GitHubIntake(gh, REPO, [trigger({ name: "deep" })], { now: () => NOW, log: logger });
+    await intake.poll();
+    expect(
+      warnings.filter(
+        (message) =>
+          message.includes("deep") &&
+          message.includes("#1") &&
+          message.includes(String(CAP)) &&
+          message.includes("timeline"),
+      ),
+    ).toHaveLength(1);
+  });
+
+  test("a listing and timelines below the cap warn about nothing", async () => {
+    warnings.length = 0;
+    const intake = new GitHubIntake(crowded(3, []), REPO, [trigger({ name: "small" })], {
+      now: () => NOW,
+      log: logger,
+    });
+    await intake.poll();
+    expect(warnings).toEqual([]);
   });
 });
 

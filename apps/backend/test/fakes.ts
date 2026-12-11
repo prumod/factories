@@ -301,7 +301,7 @@ export class FakeGitHub implements GitHubApi {
     return m;
   }
 
-  async paged(path: string, params: Params = {}): Promise<Array<any>> {
+  async paged(path: string, params: Params = {}, _limit?: number): Promise<Array<any>> {
     return this.json("GET", path, { params });
   }
 
