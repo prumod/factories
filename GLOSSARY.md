@@ -93,6 +93,38 @@ _Avoid_: Leech, failing stake
 A stake a human has paused: it attaches to no run until a human resumes it. It says nothing about how well the stake was holding.
 _Avoid_: Paused stake, stuck stake (for a pause by choice)
 
+**Stake state**:
+The position a stake is in: Learning, Review, Relearning, Suspended, Stuck or Ready to throw out.
+_Avoid_: Status, stage, phase (in glossary text; in code, `Phase` names only Learning, Review and Relearning)
+
+**Learning**:
+A stake's first state, before it graduates to Review. Its attachment is enforced.
+
+**Review**:
+A stake that has graduated from Learning. Its attachment is unaided, an active recall, and its gap grows each time it passes.
+
+**Relearning**:
+A stake in Review that lapsed. Its attachment is enforced until it passes its relearning steps and returns to Review.
+
+**Ready to throw out**:
+A stake in Review whose gap has reached the factory's maximum. It still attaches, and a person decides whether to delete it.
+
+**Ticket**:
+The GitHub issue a run works on. A ticket can have several runs, one after another.
+_Avoid_: Issue (in glossary text; GitHub's own word)
+
+**Merged**:
+A run whose pull request has merged into the base branch. The factory never merges, so only the Code host's merge makes a run merged.
+_Avoid_: Succeeded (which meant the PR opened and CI did not fail), delivered
+
+**Closed unmerged**:
+A pull request closed on the Code host without a merge. Its run ends `REJECTED`.
+_Avoid_: Abandoned, cancelled
+
+**Event**:
+A fact the engine records about a run, such as `merged` or `pr_opened`. It is written in the same transaction as the change that causes it, and subscribers receive it once it is recorded.
+_Avoid_: Outbox, notification, effect (for a recorded fact)
+
 **Code host**:
 The service that holds a repository's code and where the factory opens pull requests, such as GitHub. A factory can work with more than one kind of code host.
 _Avoid_: Git provider, provider (alone), forge, platform
