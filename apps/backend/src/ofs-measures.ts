@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import { parse } from "yaml";
 
 import type { Dict } from "./config.js";
@@ -41,6 +41,13 @@ function checkSuite(coreDir: string, root: string, slug: string): Array<string> 
   for (const task of suite.tasks ?? []) {
     if (!taskFiles.includes(join(folder, "tasks", `${task}.yaml`)))
       throw new Error(`${suiteFile}: task '${task}' has no benchmarks/${slug}/tasks/${task}.yaml`);
+  }
+  const listed = new Set<string>(suite.tasks ?? []);
+  const unlisted = taskFiles.find((file) => !listed.has(basename(file, ".yaml")));
+  if (unlisted) {
+    throw new Error(
+      `${suiteFile}: task '${basename(unlisted, ".yaml")}' (tasks/${basename(unlisted)}) is not listed in tasks`,
+    );
   }
   for (const file of taskFiles) readYaml(coreDir, "benchmark-task.schema.json", file);
   return [suiteFile, ...taskFiles];

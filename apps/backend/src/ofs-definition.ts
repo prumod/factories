@@ -180,12 +180,13 @@ export function ofsWorkerSettings(defaults: Dict, defaultRunner: string, worker:
     provider: type === "agy" ? "agy" : "claude",
     model: over.model ?? base.model,
     runner,
-    ...(typeof effort === "string" ? { effort } : {}),
+    ...(typeof effort === "string" && effort !== "" ? { effort } : {}),
   };
 }
 
 const supportedHarnesses = new Set(["claude-code", "agy"]);
-const supportedReasoningLevels = new Set(["low", "medium", "high", "xhigh", "max"]);
+/** The empty string clears an inherited level (the schema allows it on an override). */
+const supportedReasoningLevels = new Set(["", "low", "medium", "high", "xhigh", "max"]);
 
 function checkHarness(harness: Dict | undefined, source: string): void {
   if (typeof harness?.type === "string" && !supportedHarnesses.has(harness.type))
@@ -217,22 +218,18 @@ function readRunner(coreDir: string, file: string): Dict {
 function readScorer(coreDir: string, path: string, defaults: Dict, runners: ReadonlyMap<string, Dict>): OfsMarkdown {
   const scorer = readMarkdown(coreDir, path, "scorer.schema.json");
   const { front } = scorer;
+  checkUnavailable(front, ["secrets", "mcpServers"], path);
   checkRunner(runners, front.runner, path);
   return {
     ...scorer,
-    front: {
-      ...front,
-      model: front.model ?? defaults.model,
-      runner: front.runner ?? defaults.runner,
-      secrets: front.secrets ?? defaults.secrets,
-      mcpServers: front.mcpServers ?? defaults.mcpServers,
-    },
+    front: { ...front, model: front.model ?? defaults.model, runner: front.runner ?? defaults.runner },
   };
 }
 
 /** The trigger shape this engine already runs. Other OFS automation behavior lands separately. */
 function readAutomation(coreDir: string, file: string): Automation {
   const { front, body } = readMarkdown(coreDir, file, "automation.schema.json");
+  checkHarness(front.harness, file);
   checkUnavailable(
     front,
     ["stage", "worker", "model", "harness", "runner", "secrets", "mcpServers", "requiredRepos"],
@@ -279,6 +276,7 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
   checkUnavailable(raw, ["secrets", "mcpServers", "cloudProviders"], path);
   checkUnavailable(raw.workerDefaults, ["secrets", "mcpServers"], `${path} workerDefaults`);
   checkHarness(raw.workerDefaults.harness, `${path} workerDefaults`);
+  checkUnavailable(raw.scorerDefaults ?? {}, ["secrets", "mcpServers"], `${path} scorerDefaults`);
   const workers = new Map(
     listDefinitionFiles(root, "workers", "worker.md").map((file) => [
       basename(dirname(file)),

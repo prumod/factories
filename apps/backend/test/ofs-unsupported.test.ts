@@ -2,6 +2,7 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 
+import { assignmentFor } from "../src/blueprint.js";
 import { load } from "../src/config.js";
 import type { Dict } from "../src/config.js";
 import { validate } from "./helpers.js";
@@ -30,6 +31,13 @@ const worker = (front: string) =>
 const automation = (front: string) => writeFile("automations/assigned/automation.md", `---\n${front}---\nStart.\n`);
 
 const issueAssigned = "triggers:\n  - {provider: github, event: issue_assigned}\n";
+
+const scorerFront =
+  "name: Quality\nscopeMode: task\npassingScore: 0.5\nlabels: [{value: fail, score: 0}, {value: pass, score: 1}]\n";
+
+const scorer = (extra: string) => writeFile("scorers/quality/scorer.md", `---\n${scorerFront}${extra}---\nCheck.\n`);
+
+const docsServer = { docs: { url: "https://docs.example.com/mcp" } };
 
 test.each<[string, () => string, RegExp]>([
   [
@@ -172,6 +180,46 @@ test.each<[string, () => string, RegExp]>([
     /builder\/worker.md.*reasoningLevel 'extreme' is not supported yet/,
   ],
   [
+    "secrets on scorerDefaults",
+    editFactory((factory) => (factory.scorerDefaults = { secrets: ["TOKEN"] })),
+    /factory.yaml scorerDefaults.*'secrets' is not supported yet/,
+  ],
+  [
+    "mcpServers on scorerDefaults",
+    editFactory((factory) => (factory.scorerDefaults = { mcpServers: docsServer })),
+    /factory.yaml scorerDefaults.*'mcpServers' is not supported yet/,
+  ],
+  [
+    "secrets in a scorer's front matter",
+    scorer("secrets: [TOKEN]\n"),
+    /quality\/scorer.md.*'secrets' is not supported yet/,
+  ],
+  [
+    "mcpServers in a scorer's front matter",
+    scorer("mcpServers:\n  docs: {url: 'https://docs.example.com/mcp'}\n"),
+    /quality\/scorer.md.*'mcpServers' is not supported yet/,
+  ],
+  [
+    "a harness type other than claude-code or agy on an automation",
+    automation(`${issueAssigned}harness:\n  type: codex\n  model: m\n`),
+    /assigned\/automation.md.*harness type 'codex' is not supported yet/,
+  ],
+  [
+    "harness auth.source secret on an automation",
+    automation(`${issueAssigned}harness:\n  auth: {source: secret, secretName: TOKEN}\n`),
+    /assigned\/automation.md.*harness auth.source 'secret' is not supported yet/,
+  ],
+  [
+    "a reasoningLevel the Harnesses cannot run on an automation",
+    automation(`${issueAssigned}harness:\n  reasoningLevel: extreme\n`),
+    /assigned\/automation.md.*reasoningLevel 'extreme' is not supported yet/,
+  ],
+  [
+    "a harness override on an automation the factory can run in other respects",
+    automation(`${issueAssigned}harness:\n  type: claude-code\n  model: m\n`),
+    /assigned\/automation.md.*'harness' is not supported yet/,
+  ],
+  [
     "a definition without a Blueprint",
     editFactory((factory) => delete factory.blueprint),
     /without a blueprint are not supported yet/,
@@ -192,6 +240,21 @@ test.each(["low", "medium", "high", "xhigh", "max"])("accepts the reasoningLevel
     factory.workerDefaults = { harness: { type: "claude-code", model: "m", reasoningLevel: level }, runner: "linux" };
   });
   expect(load(root).workerDefaults.effort).toBe(level);
+});
+
+test("a Worker's empty reasoningLevel clears the effort it inherits", () => {
+  const root = flatOfs((factory: Dict) => {
+    factory.workerDefaults = { harness: { type: "claude-code", model: "m", reasoningLevel: "high" }, runner: "linux" };
+  });
+  writeOfsFile(
+    root,
+    "workers/builder/worker.md",
+    '---\nworkerRole: implement\nharness:\n  reasoningLevel: ""\n---\nBuild.\n',
+  );
+  const factory = load(root);
+  expect(factory.workerDefaults.effort).toBe("high");
+  expect(assignmentFor(factory, "implement").effort).toBeUndefined();
+  expect(assignmentFor(factory, "verify").effort).toBe("high");
 });
 
 test.each<[string, string, RegExp]>([
@@ -249,6 +312,12 @@ test.each<[string, string, string, RegExp]>([
     "benchmarks/bench/suite.yaml",
     "name: Bench\nstage: implement\ntasks: [absent]\n",
     /benchmarks\/bench\/suite.yaml.*task 'absent'.*tasks\/absent.yaml/,
+  ],
+  [
+    "a task file the suite does not list",
+    "benchmarks/bench/suite.yaml",
+    "name: Bench\nstage: implement\ntasks: []\n",
+    /benchmarks\/bench\/suite.yaml.*task 'first'.*not listed/,
   ],
   [
     "a task without a prompt",
