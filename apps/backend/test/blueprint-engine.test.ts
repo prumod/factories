@@ -31,6 +31,7 @@ import type { AgentCall } from "./fakes/local-sandboxes.js";
 import { variant, stageOf, nested } from "./engine-definition.js";
 import { flatOfs, writeOfsFile } from "./ofs-definition.js";
 import { write, REDACTION } from "./helpers.js";
+import { awaitRecordedAgent, Mortal } from "./reattach-harness.js";
 import { GH_TOKEN, usePostgres } from "./step-harness.js";
 import type { Dict } from "./step-harness.js";
 
@@ -217,7 +218,12 @@ class RecordingThreadSync implements ThreadSyncAdapter {
   }
 }
 
-function factory(db: PgDb, o: Outside, threadSync?: ThreadSyncAdapter): Engine<StepCtx> {
+function factory(
+  db: PgDb,
+  o: Outside,
+  threadSync?: ThreadSyncAdapter,
+  sandboxes: EngineCtx<StepCtx>["sandboxes"] = o.sb,
+): Engine<StepCtx> {
   const githubToken = async () => GH_TOKEN;
   const ctx: EngineCtx<StepCtx> = {
     cfg: o.cfg,
@@ -225,7 +231,7 @@ function factory(db: PgDb, o: Outside, threadSync?: ThreadSyncAdapter): Engine<S
     intake: o.intake,
     notifier: new NullNotifier(),
     redactor: new Redactor(REDACTION),
-    sandboxes: o.sb,
+    sandboxes,
     pushBroker: createPushBroker({ db, cfg: o.cfg, githubToken, dataDir: o.dataDir, gitRemote: () => o.remote }),
     gh: o.gh,
     githubToken,
@@ -717,6 +723,54 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     expect(await lastReason(db, run)).toBe("Follow the declared Transition");
     expect(choices).toHaveLength(1);
     expect(transcript).toContain('"session_id":"session-sb-1"');
+  });
+
+  dbTest("an Orchestrator restart re-attaches a running Foreman choice within its own deadline", async () => {
+    const world = outside(inlineStages());
+    world.cfg.raw.timeouts_minutes.read = 1;
+    const { db } = await freshDb();
+    const sandboxes = new Mortal(world.sb);
+    const first = factory(db, world, undefined, sandboxes);
+    const sleep = world.clock.sleep.bind(world.clock);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() - 50_000);
+      const stage = await untilState(first, db, world, "read");
+      await cycle(first);
+      vi.setSystemTime(stage.state_entered_at.getTime() + 55_000);
+      const turn = world.sb.holdNextTurn("transition");
+      world.clock.sleep = () => sandboxes.died;
+      await first.advance(stage);
+      await turn.started;
+      await awaitRecordedAgent(db, stage);
+      const choice = (await db.currentStep(stage))!;
+      sandboxes.die();
+
+      vi.setSystemTime(choice.started_at!.getTime() + 25_000);
+      world.clock.sleep = async (ms) => {
+        await sleep(ms);
+        await turn.finish();
+      };
+      const restarted = factory(db, world);
+      await restarted.recover();
+      const ended = await runToEnd(restarted, db, world);
+      const choices = (await db.stepsForRun(ended.id)).filter(
+        (step) => step.role === "foreman" && step.state === "read",
+      );
+
+      expect(await history(db, ended)).toEqual(["RECEIVED", "read", "decide", "REJECTED"]);
+      expect(choices).toHaveLength(1);
+      expect(choices[0]).toMatchObject({
+        id: choice.id,
+        status: "succeeded",
+        agent_commands: choice.agent_commands,
+        outcome: { skill: "transition", route: "decide" },
+      });
+      expect(choices[0]!.reattaches).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+      world.sb.cleanup();
+    }
   });
 
   dbTest.each([
