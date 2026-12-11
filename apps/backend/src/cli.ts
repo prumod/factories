@@ -588,7 +588,7 @@ export async function cmdSandboxExec(
   io: Io = processIo,
 ): Promise<number> {
   const cfg = pick(svc.configs(), factory);
-  const spec = cfg.runner(cfg.defaultRunner); // the same sandbox spec agent steps get
+  const spec = cfg.runner(cfg.defaultRunner); // the default Runner's spec; in 0.1 it has the factory's networkPolicy, not a Worker's
   const [uid, gid] = cfg.sandboxUser;
   const client = svc.sandboxes();
   const sid = await client.create({

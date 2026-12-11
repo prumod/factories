@@ -122,18 +122,17 @@ export interface World {
   results: Record<string, (call: AgentCall) => Dict>;
 }
 
-export async function world(state = "triage", runOver: Partial<Run> = {}): Promise<World> {
-  const cfg = CFG;
+export async function world(state = "triage", runOver: Partial<Run> = {}, cfg = CFG): Promise<World> {
   cfg.raw.test_command = "sh run-tests.sh";
   const { remote, base } = makeRemote();
   const repo = cfg.targetRepo;
-  const trig = cfg.issueTriggers()[0]!;
+  const trig = cfg.automations.size === 0 ? undefined : cfg.issueTriggers()[0];
   const gh = new FakeGitHub(repo);
-  gh.issue(7, { title: "Add subtraction", labels: [trig.filter.labels[0], "other"] });
-  const intake = new GitHubIntake(gh, repo, [[trig.name, trig.filter.assignees, trig.filter.labels]]);
+  gh.issue(7, { title: "Add subtraction", labels: trig ? [trig.filter.labels[0], "other"] : ["other"] });
+  const intake = new GitHubIntake(gh, repo, trig ? [[trig.name, trig.filter.assignees, trig.filter.labels]] : []);
   const mem = new MemDb();
   const ticket = await intake.get(`${repo}#7`);
-  const run = mem.addRun({ id: "run-1", ticket, state, automation: trig.name, ...runOver });
+  const run = mem.addRun({ id: "run-1", ticket, state, automation: trig?.name ?? null, ...runOver });
   const agentCalls: Array<AgentCall> = [];
   const results: Record<string, (call: AgentCall) => Dict> = {
     triage: () => TRIAGE_OK,
