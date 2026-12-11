@@ -437,25 +437,49 @@ export class Config {
       this.automations
         .get(name)!
         .triggers.filter((t) => t.provider === "github" && forTarget(t))
-        .map((t) => {
-          const [assignees, labels, authors] = ["assignees", "labels", "authors"].map((key) =>
-            matcherOf(t.filter?.[key], { ignoreCase: ofs && key !== "labels" }),
-          );
-          return {
-            name,
-            event: GITHUB_EVENT_KINDS[t.event as string] ?? (t.event as GitHubEvent),
-            assignees: [...assignees!.in],
-            labels: withEnvironment(labels!.in),
-            authors: [...authors!.in],
-            exclude: {
-              assignees: [...assignees!.notIn],
-              labels: withEnvironment(labels!.notIn),
-              authors: [...authors!.notIn],
-            },
-            ofs,
-          };
-        }),
+        .map((t) => (ofs ? this.ofsTrigger(name, t, withEnvironment) : this.legacyTrigger(name, t, withEnvironment))),
     );
+  }
+
+  /** A v1alpha2 github trigger as main reads it: its lists as written, with no matcher parsing and no exclusions. */
+  private legacyTrigger(
+    name: string,
+    t: Dict,
+    withEnvironment: (labels: ReadonlyArray<string>) => Array<string>,
+  ): GitHubTrigger {
+    return {
+      name,
+      event: t.event as GitHubEvent,
+      assignees: [...(t.filter.assignees ?? [])],
+      labels: withEnvironment(t.filter.labels ?? []),
+      authors: [...(t.filter.authors ?? [])],
+      exclude: { assignees: [], labels: [], authors: [] },
+      ofs: false,
+    };
+  }
+
+  /** A 0.1 github trigger: filters parsed as matchers (`in` and `not_in`), logins folded to lower case. */
+  private ofsTrigger(
+    name: string,
+    t: Dict,
+    withEnvironment: (labels: ReadonlyArray<string>) => Array<string>,
+  ): GitHubTrigger {
+    const [assignees, labels, authors] = ["assignees", "labels", "authors"].map((key) =>
+      matcherOf(t.filter?.[key], { ignoreCase: key !== "labels" }),
+    );
+    return {
+      name,
+      event: GITHUB_EVENT_KINDS[t.event as string] ?? (t.event as GitHubEvent),
+      assignees: [...assignees!.in],
+      labels: withEnvironment(labels!.in),
+      authors: [...authors!.in],
+      exclude: {
+        assignees: [...assignees!.notIn],
+        labels: withEnvironment(labels!.notIn),
+        authors: [...authors!.notIn],
+      },
+      ofs: true,
+    };
   }
 
   /** Every schedule trigger of every automation, ordered by automation name and then by declaration. */
