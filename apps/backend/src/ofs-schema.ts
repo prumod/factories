@@ -35,24 +35,30 @@ function addLegacy(ajv: Ajv2020, coreDir: string, file: string, name: string): v
   ajv.addSchema({ ...schema, $id: name }, name);
 }
 
+/** Adds our keys to an upstream `properties` object; a key upstream already defines means the overlay no longer matches. */
+function addKeys(name: string, pointer: string, target: unknown, keys: Dict): void {
+  if (!target || typeof target !== "object") throw new Error(`${name}: ${pointer} missing`);
+  const taken = Object.keys(keys).filter((key) => Object.hasOwn(target, key));
+  if (taken.length > 0) throw new Error(`${name}: ${pointer} already defines ${taken.join(", ")}`);
+  Object.assign(target, keys);
+}
+
 export function overlaySchema(name: string, schema: Dict): Dict {
   if (name === "factory.schema.json") {
-    if (!schema.properties || typeof schema.properties !== "object") throw new Error(`${name}: /properties missing`);
-    if (!schema.$defs?.blueprintStage?.properties || typeof schema.$defs.blueprintStage.properties !== "object")
-      throw new Error(`${name}: /$defs/blueprintStage/properties missing`);
-    Object.assign(
+    addKeys(
+      name,
+      "/properties",
       schema.properties,
       Object.fromEntries(factoryKeys.map((key) => [key, { $ref: `${legacyFactory}#/properties/${key}` }])),
     );
-    Object.assign(schema.$defs.blueprintStage.properties, {
+    addKeys(name, "/$defs/blueprintStage/properties", schema.$defs?.blueprintStage?.properties, {
       skills: { $ref: `${legacyFactory}#/$defs/stage/properties/skills` },
       goal_rounds: { $ref: `${legacyFactory}#/$defs/stage/properties/goal_rounds` },
       rework_limit: { $ref: `${legacyFactory}#/$defs/stage/properties/rework_limit` },
     });
   }
   if (name === "worker.schema.json") {
-    if (!schema.properties || typeof schema.properties !== "object") throw new Error(`${name}: /properties missing`);
-    schema.properties.skills = { $ref: `${legacyWorker}#/properties/skills` };
+    addKeys(name, "/properties", schema.properties, { skills: { $ref: `${legacyWorker}#/properties/skills` } });
   }
   return schema;
 }

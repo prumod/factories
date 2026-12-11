@@ -47,3 +47,14 @@ test("an overlay target that no longer resolves fails", () => {
   expect(result.status).not.toBe(0);
   expect(result.stdout + result.stderr).toContain("$defs/blueprintStage/properties");
 });
+
+test("an upstream key that collides with an overlay key fails and names it", () => {
+  const directory = upstream();
+  const path = join(directory, "worker.schema.json");
+  const schema = JSON.parse(readFileSync(path, "utf8"));
+  schema.properties.skills = { type: "array" };
+  writeFileSync(path, JSON.stringify(schema));
+  const result = check(directory);
+  expect(result.status).not.toBe(0);
+  expect(result.stdout + result.stderr).toContain("worker.schema.json: /properties already defines skills");
+});
