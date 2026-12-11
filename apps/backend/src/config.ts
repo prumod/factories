@@ -148,6 +148,11 @@ export interface Trigger {
   instruction: string;
 }
 
+interface NetworkPolicy {
+  allowedHosts?: Array<string>;
+  deniedHosts?: Array<string>;
+}
+
 /** workers/<name>/worker.md: who does a stage's work. Its settings default to `workerDefaults` in factory.yaml. */
 export interface Worker {
   name: string;
@@ -157,6 +162,7 @@ export interface Worker {
   model: string;
   effort?: string;
   runner: string;
+  networkPolicy?: NetworkPolicy | null;
   prompt: string;
   skillsDir: string;
   skills: Array<SkillInfo>;
@@ -634,15 +640,12 @@ export class Config {
     return entry;
   }
 
-  /**
-   * The OpenSandbox sandbox spec for runners/<name>.yaml. Its egress allowlist is the
-   * core hosts every factory needs (policies/egress.yaml) plus the runner's own `egress`.
-   */
-  runner(name: string): SandboxSpec {
+  /** The OpenSandbox spec for a Runner using the assigned Worker's policy when present. */
+  runner(name: string, workerName: string | null = null): SandboxSpec {
     const ofs = this.raw.schemaVersion === "0.1";
     const r = this.runners.get(name);
     if (r === undefined) throw new Error(`no runner ${name}`);
-    const egress = [...new Set<string>([...this.egressAllow, ...(r.egress ?? [])])];
+    const egress = ofs ? this.ofsEgress(workerName) : [...new Set<string>([...this.egressAllow, ...(r.egress ?? [])])];
     const shape = ofs ? (r.instanceShape ?? { vcpus: 2, memoryGb: 4 }) : r.instanceShape;
     return {
       image: r.platform.linux.dockerImage,
@@ -653,6 +656,15 @@ export class Config {
         : [...(r.setupCommands ?? [])],
       egress,
     };
+  }
+
+  private ofsEgress(workerName: string | null): Array<string> {
+    const workerPolicy = workerName === null ? undefined : this.workers.get(workerName)?.networkPolicy;
+    const policy: NetworkPolicy | null | undefined = workerPolicy ?? this.raw.networkPolicy;
+    const host = (name: string) => name.toLowerCase();
+    const allowed = new Set([...this.egressAllow, ...(policy?.allowedHosts ?? [])].map(host));
+    const denied = new Set((policy?.deniedHosts ?? []).map(host));
+    return [...allowed].filter((host) => !denied.has(host));
   }
 
   get defaultRunner(): string {
@@ -676,7 +688,9 @@ export class Config {
 
   policyPath(name: string): string {
     const path = this.definitionPath(name);
-    return this.raw.schemaVersion === "0.1" && !isFile(path) ? join(this.coreDir, "defaults", name) : path;
+    return this.raw.schemaVersion === "0.1" && (name === EGRESS_POLICY || !isFile(path))
+      ? join(this.coreDir, "defaults", name)
+      : path;
   }
 
   get redactionPolicyPath(): string {
@@ -800,6 +814,7 @@ function loadOfsStages(cfg: Config, ofs: OfsDefinition): void {
       description: String(front.description ?? "").trim(),
       workerRole: front.workerRole ?? "custom",
       ...ofsWorkerSettings(ofs.raw.workerDefaults, defaultRunner, front),
+      networkPolicy: front.networkPolicy,
       prompt: body.replaceAll(HTML_COMMENT, "").trim(),
       skillsDir,
       skills: loadSkills(skillsDir),
