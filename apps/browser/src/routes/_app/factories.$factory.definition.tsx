@@ -49,12 +49,12 @@ function tree(files: Array<DefinitionFile>): Array<TreeItemData> {
 }
 
 /** Marks a file whose feature the factory loads but does not run yet; `title` names the feature. */
-function NotRunningYet({ feature }: { feature: string | undefined }) {
+function NotRunningYet({ feature, className }: { feature: string | undefined; className: string }) {
   if (feature === undefined) return null;
   return (
     <span
       title={feature}
-      className="ml-auto shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground"
+      className={`${className} shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground`}
     >
       not running yet
     </span>
@@ -76,7 +76,7 @@ function Items({ items, notRunningYet }: { items: Array<TreeItemData>; notRunnin
           <File aria-hidden className="size-4 text-muted-foreground" />
         )}
         <span className="truncate">{item.label}</span>
-        <NotRunningYet feature={notRunningYet.get(item.value)} />
+        <NotRunningYet feature={notRunningYet.get(item.value)} className="ml-auto" />
       </TreeItemLabel>
       {item.children && (
         <TreeGroup className="pl-4">
@@ -87,7 +87,7 @@ function Items({ items, notRunningYet }: { items: Array<TreeItemData>; notRunnin
   ));
 }
 
-function FileView({ path }: { path: string }) {
+function FileView({ path, notRunningYet }: { path: string; notRunningYet: string | undefined }) {
   const { factory } = Route.useParams();
   const { data, error } = useQuery({
     queryKey: ["definition-file", factory, path],
@@ -98,7 +98,10 @@ function FileView({ path }: { path: string }) {
   if (data) {
     return (
       <section aria-label={`Contents of ${data.path}`}>
-        <h2 className="mb-2 font-mono text-sm">{data.path}</h2>
+        <h2 className="mb-2 flex flex-wrap items-center gap-2 font-mono text-sm">
+          {data.path}
+          <NotRunningYet feature={notRunningYet} className="font-sans" />
+        </h2>
         <Code key={data.path} path={data.path} code={data.content} className="max-h-[calc(100dvh-12rem)]" />
       </section>
     );
@@ -171,7 +174,7 @@ function Definition() {
           </div>
           <div className="min-w-0">
             {file ? (
-              <FileView path={file} />
+              <FileView path={file} notRunningYet={notRunningYet.get(file)} />
             ) : (
               <p className="text-sm text-muted-foreground">Select a file to read it.</p>
             )}

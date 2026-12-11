@@ -58,5 +58,13 @@ test.describe("a 0.1 definition's scorer, benchmark, webhook and integrations", 
     await expect(file("factory.yaml").getByText("not running yet")).toHaveAttribute("title", "integrations");
     await expect(file("builder/worker.md").getByText("not running yet")).toHaveCount(0);
     await expect(page.getByRole("tree", { name: "Definition files" })).toContainText("Scorers");
+
+    await file("quality/scorer.md").click();
+    const contents = page.getByRole("region", { name: "Contents of scorers/quality/scorer.md" });
+    await expect(contents.getByText("not running yet")).toHaveAttribute("title", "scorer");
+    await file("builder/worker.md").click();
+    const worker = page.getByRole("region", { name: "Contents of workers/builder/worker.md" });
+    await expect(worker).toBeVisible();
+    await expect(worker.getByText("not running yet")).toHaveCount(0);
   });
 });
