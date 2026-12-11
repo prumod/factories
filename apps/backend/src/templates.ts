@@ -51,6 +51,8 @@ export interface StageContext {
   id: string;
   /** The kind of result the stage writes, which its Worker's role decides (blueprint.ts ResultKind). */
   kind: ResultKind;
+  /** The role of the stage's Worker as its worker.md declares it; a 0.1 review Worker's findings are advisory. */
+  workerRole?: string;
   label: string;
   /** The stage's Worker prompt (the worker.md body); empty for a stage with no Worker. */
   workerPrompt: string;
@@ -116,8 +118,8 @@ export interface EventData {
    * restart left it unwatched (ADR 0005): it tells the agent its session was interrupted, to continue and to check its last tool call.
    */
   "restart-prompt": { stage: StageContext };
-  /** The prompt of the core's Grading phase for its GRADER Worker. The rules it grades are in its input files, not here. */
-  "grading-prompt": { worker: Worker };
+  /** The Grading phase prompt. The v1alpha2 GRADER Worker supplies its own prompt. */
+  "grading-prompt": { worker: Worker | undefined };
   /**
    * The dashboard chat model's system prompt. A chat belongs to no run: the payload has no `run`.
    * One chat serves every factory the process runs (`factories`, in definition order); the
