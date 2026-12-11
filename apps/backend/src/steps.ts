@@ -112,6 +112,8 @@ export function stageContext(
     label: stage.label,
     workerPrompt: worker?.prompt ?? "",
     instructions: stage.prompt ?? file?.body ?? "",
+    ...(stage.inputs === undefined ? {} : { inputs: stage.inputs }),
+    ...(stage.outputs === undefined ? {} : { outputs: stage.outputs }),
     verification: over.verification ?? null,
     enforced: over.enforced ?? [],
     routes: stage.routes,

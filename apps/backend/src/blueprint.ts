@@ -223,9 +223,22 @@ export function selectRoute(stage: FlatStage, chosen: unknown): BlueprintRoute {
 
 /** Where a declared route leads. A target that is neither a leaf stage nor a terminal outcome throws. */
 export function nextOf(bp: Blueprint, route: BlueprintRoute): Next {
-  if (isTerminalOutcome(route.to)) return { kind: "terminal", outcome: route.to };
-  if (bp.stages.has(route.to)) return { kind: "stage", id: route.to };
+  if (bp.format === "0.1") {
+    const next = ofsTarget(bp.stages, route.to);
+    if (next) return next;
+  } else {
+    if (isTerminalOutcome(route.to)) return { kind: "terminal", outcome: route.to };
+    if (bp.stages.has(route.to)) return { kind: "stage", id: route.to };
+  }
   throw new Error(`route to ${route.to} leads to no leaf stage or terminal outcome`);
+}
+
+/** OFS outcomes with a matching sibling stage take that stage; `end` always completes the scope. */
+export function ofsTarget(stages: ReadonlyMap<string, FlatStage>, target: string): Next | null {
+  if (target === "end") return { kind: "terminal", outcome: "done" };
+  if (stages.has(target)) return { kind: "stage", id: target };
+  if (target === "escalated" || target === "rejected") return { kind: "terminal", outcome: target };
+  return null;
 }
 
 /** What `assignStage` reads of a definition. */
@@ -239,6 +252,11 @@ export type Assignable = Pick<Config, "workers" | "stages" | "skills" | "workerD
 export type ResultKind = "triage" | "plan" | "implement" | "verify" | "grade" | "stage";
 
 const ROLE_KIND: Readonly<Record<string, ResultKind>> = {
+  foreman: "triage",
+  triage: "triage",
+  spec: "plan",
+  implement: "implement",
+  verify: "verify",
   FOREMAN: "triage",
   TRIAGE: "triage",
   SPEC: "plan",
@@ -334,7 +352,7 @@ function assignment(
       throw new Error(`stage ${stage} references skill ${name}, which no skills/ or worker folder holds`);
   }
   const workerRole = worker?.workerRole ?? "CUSTOM";
-  const effort = worker?.effort ?? defaults.effort;
+  const effort = worker?.inherits.effort === false ? worker.effort : (worker?.effort ?? defaults.effort);
   return {
     stage,
     worker: worker?.name ?? null,

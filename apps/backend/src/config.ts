@@ -18,6 +18,8 @@ import { approvalRoutesOf, reworkLimitOf, stageNodes } from "./blueprint.js";
 import type { ApprovalRoutes } from "./blueprint.js";
 import type { Run } from "./db.js";
 import { codepointCompare, defaultDefinitionsDir, findCoreDir, globStar, isDir, isFile, repoRoot } from "./paths.js";
+import { ofsWorkerSettings, readOfsDefinition } from "./ofs-definition.js";
+import type { OfsDefinition, OfsMarkdown } from "./ofs-definition.js";
 import { render } from "./template.js";
 import { loadStakes } from "./stakes.js";
 import type { Stake } from "./stakes.js";
@@ -51,9 +53,9 @@ export const DEFINITION_FILES = [
   "policies",
   "stakes",
 ];
-// The TypeScript core (dist/ is built from src/) and what it runs on: the schemas and the dependencies,
+// The TypeScript core (dist/ is built from src/) and what it runs on: the schemas, defaults and dependencies,
 // locked in the repo root's bun.lock (LOCK_FILE).
-export const CORE_FILES = ["src", "schemas", "package.json"];
+export const CORE_FILES = ["src", "schemas", "defaults", "package.json"];
 export const LOCK_FILE = "bun.lock";
 export const EGRESS_POLICY = "policies/egress.yaml";
 export const REDACTION_POLICY = "policies/redaction.yaml";
@@ -107,10 +109,11 @@ export function definitionFiles(definitionDir: string): Array<string> {
 }
 
 /** Content hash of the definition and the core code: the factory_version of a run. */
-function computeVersion(definitionDir: string, coreDir: string): string {
+function computeVersion(definitionDir: string, coreDir: string, extraFiles: Array<string> = []): string {
   const h = createHash("sha256");
   const parts: Array<[string, string]> = [
     ...DEFINITION_FILES.map((t): [string, string] => [definitionDir, t]),
+    ...extraFiles.map((t): [string, string] => [definitionDir, t]),
     ...CORE_FILES.map((t): [string, string] => [coreDir, t]),
     [repoRoot(coreDir), LOCK_FILE],
   ];
@@ -176,6 +179,9 @@ export interface FlatStage {
   worker?: string;
   runner?: string;
   prompt?: string;
+  description?: string;
+  inputs?: string;
+  outputs?: string;
   skills: Array<string>;
   goalRounds: boolean;
   /** The Stage's own rework limit (factory.schema.json, stage); null when it sets none. */
@@ -184,6 +190,8 @@ export interface FlatStage {
 }
 
 export interface Blueprint {
+  format?: "0.1";
+  worker?: string;
   entry: string;
   stages: Map<string, FlatStage>;
   order: Array<string>;
@@ -306,12 +314,12 @@ export interface WorkerDefaults {
 
 /** The workerRoles each run-record role stands for (what a step's `role` column holds). */
 const RECORD_ROLE_WORKER_ROLES: Readonly<Record<string, ReadonlyArray<string>>> = {
-  triage: ["FOREMAN", "TRIAGE"],
-  planner: ["SPEC"],
-  coder: ["IMPLEMENT"],
-  verifier: ["REVIEW"],
+  triage: ["FOREMAN", "TRIAGE", "foreman", "triage"],
+  planner: ["SPEC", "spec"],
+  coder: ["IMPLEMENT", "implement"],
+  verifier: ["REVIEW", "verify"],
   grader: ["GRADER"],
-  worker: ["CUSTOM"],
+  worker: ["CUSTOM", "custom", "review"],
 };
 
 export class Config {
@@ -323,6 +331,8 @@ export class Config {
   blueprint: Blueprint | null = null;
   /** by name */
   automations = new Map<string, Automation>();
+  /** OFS scorer declarations with effective defaults, by directory slug. */
+  scorers = new Map<string, OfsMarkdown>();
   /** stakes/<name>.md, by name */
   stakes = new Map<string, Stake>();
   /** by name */
@@ -448,6 +458,11 @@ export class Config {
   get workerDefaults(): WorkerDefaults {
     const defaults = this.raw.workerDefaults;
     if (!defaults) throw new Error("factory.yaml lacks workerDefaults");
+    if (this.raw.schemaVersion === "0.1") {
+      const runner = this.runners.keys().next().value;
+      if (runner === undefined) throw new Error("this runtime requires a Linux runner with a dockerImage");
+      return ofsWorkerSettings(defaults, runner);
+    }
     return {
       model: req(defaults, "model"),
       runner: req(defaults, "runner"),
@@ -624,14 +639,18 @@ export class Config {
    * core hosts every factory needs (policies/egress.yaml) plus the runner's own `egress`.
    */
   runner(name: string): SandboxSpec {
+    const ofs = this.raw.schemaVersion === "0.1";
     const r = this.runners.get(name);
     if (r === undefined) throw new Error(`no runner ${name}`);
     const egress = [...new Set<string>([...this.egressAllow, ...(r.egress ?? [])])];
+    const shape = ofs ? (r.instanceShape ?? { vcpus: 2, memoryGb: 4 }) : r.instanceShape;
     return {
       image: r.platform.linux.dockerImage,
-      cpu: String(r.instanceShape.vcpus),
-      memory: `${r.instanceShape.memoryGb}Gi`,
-      setup: [...(r.setupCommands ?? [])],
+      cpu: String(shape.vcpus),
+      memory: `${shape.memoryGb}Gi`,
+      setup: ofs
+        ? (r.setupCommands ?? []).filter((line: string | null) => line !== null)
+        : [...(r.setupCommands ?? [])],
       egress,
     };
   }
@@ -653,6 +672,15 @@ export class Config {
 
   schemaPath(name: string): string {
     return join(this.coreDir, "schemas", name);
+  }
+
+  policyPath(name: string): string {
+    const path = this.definitionPath(name);
+    return this.raw.schemaVersion === "0.1" && !isFile(path) ? join(this.coreDir, "defaults", name) : path;
+  }
+
+  get redactionPolicyPath(): string {
+    return this.policyPath(REDACTION_POLICY);
   }
 
   definitionPath(rel: string): string {
@@ -759,18 +787,35 @@ function flattenBlueprint(rawBlueprint: Dict | undefined): Blueprint | null {
   return { entry, stages, order, approvals };
 }
 
-/** Load the definition in root. `githubFolder` is the GitHub folder it was fetched from: the version carries its commit. */
-export function load(root: string, coreDir: string = HOME, githubFolder: GitHubFolder | null = null): Config {
-  const raw = loadYaml(read(join(root, "factory.yaml"))) as Dict;
-  const version = computeVersion(root, coreDir);
-  const cfg = new Config(
-    raw,
-    root,
-    coreDir,
-    githubFolder === null ? version : `${version}@${githubFolder.sha.slice(0, 12)}`,
-    githubFolder,
-  );
-  cfg.environment = process.env.FACTORY_ENVIRONMENT || null;
+function loadOfsStages(cfg: Config, ofs: OfsDefinition): void {
+  cfg.blueprint = ofs.blueprint;
+  cfg.runners = ofs.runners;
+  cfg.scorers = ofs.scorers;
+  cfg.automations = ofs.automations;
+  const defaultRunner = cfg.defaultRunner;
+  for (const [name, { path, front, body }] of ofs.workers) {
+    const skillsDir = join(dirname(path), "skills");
+    cfg.workers.set(name, {
+      name,
+      description: String(front.description ?? "").trim(),
+      workerRole: front.workerRole ?? "custom",
+      ...ofsWorkerSettings(ofs.raw.workerDefaults, defaultRunner, front),
+      prompt: body.replaceAll(HTML_COMMENT, "").trim(),
+      skillsDir,
+      skills: loadSkills(skillsDir),
+      referencedSkills: front.skills ?? [],
+      inherits: {
+        provider: (front.model ?? null) === null && (front.harness?.type ?? null) === null,
+        model: (front.model ?? null) === null && (front.harness?.model ?? null) === null,
+        effort: (front.model ?? null) === null && !Object.hasOwn(front.harness ?? {}, "reasoningLevel"),
+        runner: (front.runner ?? null) === null,
+      },
+    });
+  }
+}
+
+function loadLegacyDefinition(cfg: Config): void {
+  const { definitionDir: root, raw } = cfg;
   const defaults = raw.workerDefaults ?? {};
 
   const workersDir = join(root, "workers");
@@ -828,20 +873,55 @@ export function load(root: string, coreDir: string = HOME, githubFolder: GitHubF
     });
   }
 
-  cfg.stakes = loadStakes(root, coreDir);
-
-  cfg.files = definitionFiles(root);
-
   const runnersDir = join(root, "runners");
   for (const path of globStar(runnersDir, dirNames(runnersDir), (n) => n.endsWith(".yaml"))) {
     cfg.runners.set(basename(path).slice(0, -".yaml".length), loadYaml(read(path)) as Dict);
   }
+}
+
+/** Load the definition in root. `githubFolder` is the GitHub folder it was fetched from: the version carries its commit. */
+export function load(root: string, coreDir: string = HOME, githubFolder: GitHubFolder | null = null): Config {
+  const text = read(join(root, "factory.yaml"));
+  const doc = loadYaml(text) as Dict;
+  const ofs = doc?.schemaVersion === "0.1" ? readOfsDefinition(root, coreDir, text) : null;
+  if (!ofs && doc?.schemaVersion !== "v1alpha2") {
+    throw new Error(`${join(root, "factory.yaml")}: schemaVersion must be "0.1" or "v1alpha2"`);
+  }
+  const raw = ofs
+    ? {
+        ...(loadYaml(read(join(coreDir, "defaults", "ofs-settings.yaml"))) as Dict),
+        ...doc,
+        description: doc.description ?? "",
+      }
+    : doc;
+  const included = ofs ? definitionFiles(root) : [];
+  const extraFiles = ofs
+    ? [...ofs.promptFiles, ...[...ofs.scorers.values()].map(({ path }) => relative(root, path))]
+        .filter((file) => !included.includes(file))
+        .sort(codepointCompare)
+    : [];
+  const version = computeVersion(root, coreDir, [...new Set(extraFiles)]);
+  const cfg = new Config(
+    raw,
+    root,
+    coreDir,
+    githubFolder === null ? version : `${version}@${githubFolder.sha.slice(0, 12)}`,
+    githubFolder,
+  );
+  cfg.environment = process.env.FACTORY_ENVIRONMENT || null;
+  if (ofs) loadOfsStages(cfg, ofs);
+  else loadLegacyDefinition(cfg);
+
+  cfg.stakes = loadStakes(root, coreDir);
+
+  cfg.files = ofs ? [...included, ...new Set(extraFiles)] : definitionFiles(root);
+
   cfg.skills = loadSkills(join(root, "skills"));
   const permissions = existsSync(join(root, PERMISSIONS_POLICY))
     ? (loadYaml(read(join(root, PERMISSIONS_POLICY))) as Dict | null)
     : null;
   cfg.sandboxSecrets = [...(permissions?.secrets?.allowed_in_sandbox ?? [])];
-  cfg.egressAllow = (loadYaml(read(join(root, EGRESS_POLICY))) as Dict).allow;
+  cfg.egressAllow = (loadYaml(read(cfg.policyPath(EGRESS_POLICY))) as Dict).allow;
   return cfg;
 }
 

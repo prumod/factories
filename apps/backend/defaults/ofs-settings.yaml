@@ -1,0 +1,11 @@
+base_branch: main
+max_concurrent_runs: 1
+max_fix_attempts: 2
+max_goal_rounds: 3
+max_step_retries: 1
+poll_interval_seconds: 20
+protected_paths: [".github/workflows/**", ".github/CODEOWNERS"]
+timeouts_minutes: {}
+sandbox_user: {uid: 1000, gid: 1000}
+git_author: {name: Factory, email: factory@users.noreply.github.com}
+notify: {adapter: slack, events: []}

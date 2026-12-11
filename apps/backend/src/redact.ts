@@ -81,7 +81,7 @@ export class Redactor {
   readonly patterns: Array<RegExp>;
 
   /** `extra`: secret values that are not in the environment, like files the deployment mounts. */
-  /** `policyPath`: the definition's policies/redaction.yaml. */
+  /** `path`: the redaction policy selected for the factory. */
   constructor(
     path: string,
     private readonly extra: Array<string> = [],

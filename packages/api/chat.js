@@ -61,7 +61,10 @@ export const TERMINAL_STATES = ["DONE", "REJECTED", "ESCALATED", "CANCELLED"];
 /** Fixed states in which a run needs a person's attention (Run Thread opened on entry). */
 export const ATTENTION_STATES = [...FIXED_WAIT_STATES, "ESCALATED"];
 
-const STAGE_ID_PATTERN = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
+/** One Stage name segment: the names a 0.1 Blueprint may use, and each dot-separated part of a v1alpha2 Stage ID. */
+export const STAGE_NAME_PATTERN = /^[a-z][a-z0-9_-]*$/;
+
+const STAGE_ID_PATTERN = /^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$/;
 
 /** Whether a run state is a blueprint gate's `gate:<stage>` wait. */
 export const isGateWait = (state) => state.startsWith(GATE_WAIT_PREFIX);

@@ -50,6 +50,8 @@ export declare function isRunThreadGate(state: string): state is RunThreadGateSt
 export declare function isResumableState(state: string): boolean;
 export declare function isPermanentTerminalState(state: string): boolean;
 export declare function isTerminalState(state: string): boolean;
+/** One Stage name segment: the names a 0.1 Blueprint may use, and each dot-separated part of a v1alpha2 Stage ID. */
+export declare const STAGE_NAME_PATTERN: RegExp;
 export declare function looksLikeStepState(state: string): boolean;
 export declare function isAttentionState(state: string): boolean;
 export declare function describeRunState(state: string): RunStateDescriptor;

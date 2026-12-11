@@ -189,6 +189,22 @@ export function registerCoreTemplates(on: On): void {
         {stage.workerPrompt}
         <h2>Stage: {stage.label}</h2>
         {stage.instructions}
+        {stage.inputs ? (
+          <>
+            <h3>Inputs</h3>
+            {stage.inputs}
+          </>
+        ) : (
+          ""
+        )}
+        {stage.outputs ? (
+          <>
+            <h3>Outputs</h3>
+            {stage.outputs}
+          </>
+        ) : (
+          ""
+        )}
         {instruction ? (
           <>
             <h2>Automation</h2>
