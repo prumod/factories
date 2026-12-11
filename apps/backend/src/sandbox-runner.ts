@@ -17,6 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { QUEUED_STATE } from "@factory/api/chat";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { ErrorObject, ValidateFunction } from "ajv/dist/2020.js";
 import { z } from "zod";
@@ -290,9 +291,9 @@ function writeOutput(path: string, bytes: Buffer, append: boolean): void {
 export function sandboxStart(
   cfg: StepCtx["cfg"],
   run: Pick<Run, "id">,
-  step: Pick<Step, "id" | "state">,
+  step: Pick<Step, "id" | "state"> & Partial<Pick<Step, "role">>,
 ): RestoreSandbox {
-  const { runner, worker } = assignmentFor(cfg, step.state);
+  const { runner, worker } = assignmentFor(cfg, step.state, step.role);
   const spec = cfg.runner(runner, worker);
   const [uid, gid] = cfg.sandboxUser;
   return {
@@ -541,7 +542,7 @@ export class AgentSandbox {
   static async enter(ctx: StepCtx, run: Run, step: Step, opts: SandboxEntryOptions = {}): Promise<AgentSandbox> {
     const timer = clock(ctx.clock);
     let startedMs = timer.now();
-    const assignment = assignmentFor(ctx.cfg, step.state);
+    const assignment = assignmentFor(ctx.cfg, step.state, step.role);
     const worker = assignment.worker === null ? undefined : ctx.cfg.workers.get(assignment.worker);
     const spec = ctx.cfg.runner(assignment.runner, assignment.worker);
     const [uid, gid] = ctx.cfg.sandboxUser;
@@ -556,10 +557,11 @@ export class AgentSandbox {
       spec.image,
       opts,
     );
-    // A re-attached step's time runs from its state's entry, less the downtime, as the engine's step timeout counts it.
-    if (reattach)
-      startedMs =
-        timer.now() - (await runningSinceS((from, to) => ctx.db.downtimeS(from, to), run.state_entered_at)) * 1000;
+    if (reattach) {
+      // Conditional start uses the queued state, so only time since the Foreman began counts toward its timeout.
+      const enteredAt = step.state === QUEUED_STATE ? (step.started_at ?? step.created_at) : run.state_entered_at;
+      startedMs = timer.now() - (await runningSinceS((from, to) => ctx.db.downtimeS(from, to), enteredAt)) * 1000;
+    }
     try {
       if (!reattach && sessionRestored) {
         const reset = await live.run(CLEAR_STAGE_INPUTS, { uid, gid, timeoutS: 60 });
@@ -945,7 +947,7 @@ export class AgentSandbox {
   }
 
   private declaresOutputs(): boolean {
-    return ofsStage(this.ctx, this.step.state)?.outputs !== undefined;
+    return this.assignment.kind !== "transition" && ofsStage(this.ctx, this.step.state)?.outputs !== undefined;
   }
 
   /**
@@ -1053,7 +1055,7 @@ export class AgentSandbox {
       throw new StepFailure(`${kind}: result file is not JSON: ${(error as Error).message}`);
     }
     const waitSkill = waitSkillOf(result);
-    if (waitSkill !== null) {
+    if (waitSkill !== null && kind !== "transition") {
       const wait = parseWaitRequest(kind, waitSkill, result);
       const snapshotId = await this.snapshotAndRelease();
       return { kind: "wait", wait, snapshotId };
@@ -1073,6 +1075,8 @@ export class AgentSandbox {
             .join("; "),
       );
     }
-    return { kind: "result", result: result as Dict };
+    const outcome = result as Dict;
+    if (kind !== "transition" && ofsStage(this.ctx, this.step.state)) delete outcome.route;
+    return { kind: "result", result: outcome };
   }
 }

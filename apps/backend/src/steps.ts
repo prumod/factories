@@ -5,9 +5,10 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { QUEUED_STATE } from "@factory/api/chat";
 
 import { withOperatorComments } from "./adapters/intake.js";
-import { assignmentFor, stageOf } from "./blueprint.js";
+import { assignmentFor, RECORD_ROLE, stageOf } from "./blueprint.js";
 import type { StageAssignment } from "./blueprint.js";
 import type { StepCtx } from "./ctx.js";
 import { now } from "./db.js";
@@ -43,7 +44,7 @@ import * as tamper from "./tamper.js";
 import type { EnforcedRule, Lapse, StageContext, Verification } from "./templates.js";
 import { pullRequestOpenedEvent, pushedEvent } from "./push-broker.js";
 import { waitReplyOf } from "./waits.js";
-import { recordChildRun } from "./worker-session.js";
+import { completedStageStep, readStageOutputs, recordChildRun } from "./worker-session.js";
 
 export { AgentSandbox, buildTar, LiveSandbox, StepFailure, Superseded } from "./sandbox-runner.js";
 export type { AgentTurnOptions, SandboxEntryOptions, StepAgentOutcome, WaitRequest } from "./sandbox-runner.js";
@@ -207,6 +208,37 @@ export const doStage = (ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntry
     }),
     entry,
   );
+
+async function doTransition(ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntryOptions): Promise<Dict> {
+  const starting = step.state === QUEUED_STATE;
+  const blueprint = ctx.cfg.blueprint!;
+  const stage = starting ? null : stageOf(blueprint, step.state);
+  const routes = stage?.routes ?? ctx.cfg.startTransitions(run.automation);
+  if (!routes) throw new StepFailure("the Blueprint declares no start Transitions");
+  const finished = stage === null ? null : await completedStageStep(ctx.db, step);
+  const outputs = finished === null ? null : readStageOutputs(finished.outcome!);
+  const workerPrompt = ctx.cfg.workers.get(blueprint.worker!)?.prompt ?? "";
+  const prompt = ctx.cfg.emit("transition-prompt", run, { stage: stage?.id ?? null, workerPrompt });
+  return AgentSandbox.use(
+    ctx,
+    run,
+    step,
+    async (sandbox) => {
+      if (await sandbox.needsInputs()) {
+        const workspace = ctx.pushBroker.workspace(run);
+        await workspace.checkout(run.head_sha ?? (await freshBase(workspace)));
+        await sandbox.loadInputs(workspace, {
+          "ticket.json": await ticket(ctx, run),
+          "transition.json": { stage: stage?.id ?? "start", outputs, routes },
+        });
+      }
+      const turn = await sandbox.claude(prompt, { restartPrompt: prompt });
+      if (turn.kind !== "result") throw new StepFailure("a Transition requires a choice");
+      return turn.result;
+    },
+    entry,
+  );
+}
 
 async function freshBase(ws: Workspace): Promise<string> {
   await ws.sync();
@@ -1043,14 +1075,15 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
   log.info(`step ${stepId} (${step.state}) started`);
   try {
     await using sessionSnapshot = new SessionSnapshot(ctx.sandboxes);
-    const handler = handlerOf(ctx, step.state);
+    const transition = step.role === RECORD_ROLE.transition;
+    const handler = transition ? doTransition : handlerOf(ctx, step.state);
     // The run may have moved on since the step was claimed: a step that no longer counts does no work.
     await ensureCurrent(ctx, step);
     let outcome = await handler(ctx, run, step, {
       ...sandboxEntry(run, step),
       sessionSnapshot,
     });
-    outcome = await recordChildRun(ctx, run, step, outcome);
+    if (!transition) outcome = await recordChildRun(ctx, run, step, outcome);
     outcome = redactJson(outcome, (text) => ctx.redactor.text(text)) as Dict; // agent text is stored redacted
     const snapshot = sessionSnapshot.id;
     if (

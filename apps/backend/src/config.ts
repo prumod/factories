@@ -199,6 +199,7 @@ export interface Blueprint {
   format?: "0.1";
   worker?: string;
   entry: string;
+  startTransitions?: Array<BlueprintRoute>;
   stages: Map<string, FlatStage>;
   order: Array<string>;
   approvals: ApprovalRoutes;
@@ -649,6 +650,11 @@ export class Config {
     const entry = named ?? bp.entry;
     if (!bp.stages.has(entry)) throw new Error(`entry stage ${entry} is not a leaf stage of the blueprint`);
     return entry;
+  }
+
+  startTransitions(automation: string | null): ReadonlyArray<BlueprintRoute> | undefined {
+    if (automation !== null && this.automations.get(automation)?.entryStage !== undefined) return undefined;
+    return this.blueprint?.startTransitions;
   }
 
   /** The OpenSandbox spec for a Runner using the assigned Worker's policy when present. */

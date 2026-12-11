@@ -106,6 +106,7 @@ export interface EventData {
    * and its outgoing routes).
    */
   "stage-prompt": { stage: StageContext };
+  "transition-prompt": { stage: string | null; workerPrompt: string };
   /** The prompt of a `claude -p --continue` round of a stage with goal-rounds: the verification command still fails. */
   "goal-round-prompt": { stage: StageContext; check: DoneCheck };
   /**
@@ -157,6 +158,7 @@ export const EVENTS: ReadonlyArray<EventName> = [
   "rejected",
   "pr-body",
   "stage-prompt",
+  "transition-prompt",
   "goal-round-prompt",
   "wait-reply-prompt",
   "restart-prompt",

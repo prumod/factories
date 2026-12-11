@@ -144,11 +144,15 @@ function checkSkillReferences(root: string, workerFile: string, skills: Readonly
 
 function checkBlueprint(
   root: string,
-  entry: string,
+  start: ReadonlyArray<BlueprintRoute>,
   stages: ReadonlyMap<string, FlatStage>,
   workers: ReadonlyMap<string, OfsMarkdown>,
 ): void {
-  if (!stages.has(entry)) throw new Error(`blueprint.start.to target '${entry}' must be a sibling stage`);
+  for (const { to } of start) {
+    if (ofsTarget(stages, to)?.kind !== "stage") {
+      throw new Error(`blueprint.start.to target '${to}' must be a sibling stage`);
+    }
+  }
   for (const { id, worker, routes, skills } of stages.values()) {
     const assigned = workers.get(worker!);
     if (!assigned) throw new Error(`blueprint stage '${id}' references unknown worker '${worker}'`);
@@ -159,7 +163,7 @@ function checkBlueprint(
     }
   }
 
-  const pending = new Set([entry]);
+  const pending = new Set(start.map(({ to }) => to));
   for (const id of pending) {
     for (const { to } of stages.get(id)!.routes) {
       if (to === "end") return;
@@ -294,12 +298,10 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
   if (runners.size === 0) throw new Error("runners/: a definition without a Runner is not supported yet");
   checkWorkers(raw, workers, runners);
   const start = routesOf(raw.blueprint.start.to);
-  if (start.length > 1) throw new Error(`${path}: conditional start is not supported yet`);
-  const entry = start[0]!.to;
   const rawStages: Dict = raw.blueprint.stages;
   const leaves = Object.entries(rawStages).map(([id, stage]) => flatStage(root, id, stage));
   const stages = new Map(leaves.map(({ stage }) => [stage.id, stage]));
-  checkBlueprint(root, entry, stages, workers);
+  checkBlueprint(root, start, stages, workers);
   for (const state of Object.keys(raw.timeouts_minutes ?? {})) {
     if (!stages.has(state) && !coreTimeoutStates.has(state)) {
       throw new Error(`${path}: timeouts_minutes names unknown Stage or core state '${state}'`);
@@ -329,7 +331,8 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
     blueprint: {
       format: "0.1",
       worker: raw.blueprint.worker,
-      entry,
+      entry: start[0]!.to,
+      ...(Array.isArray(raw.blueprint.start.to) ? { startTransitions: start } : {}),
       stages,
       order: [...stages.keys()],
       approvals: {},

@@ -553,11 +553,13 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
         if (spent) await host.discardSnapshot(spent);
         await host.killCurrentSandbox(run);
       }
-      try {
-        await host.enterStage(fresh, ctx.cfg.entryStage(run.automation), "restarted by operator");
-      } catch (error) {
-        // The scheduler may pick up the fresh RECEIVED run on its own tick first. The run has then left RECEIVED, which is what the restart wants.
-        if (!(error instanceof RunChangedError)) throw error;
+      if (!ctx.cfg.startTransitions(fresh.automation)) {
+        try {
+          await host.enterStage(fresh, ctx.cfg.entryStage(run.automation), "restarted by operator");
+        } catch (error) {
+          // The scheduler may already have moved the fresh run out of RECEIVED.
+          if (!(error instanceof RunChangedError)) throw error;
+        }
       }
       return { run: await loadRun(fresh.id) };
     },

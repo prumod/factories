@@ -84,14 +84,14 @@ test.each<[string, (factory: Dict) => void, RegExp]>([
     /start.to.*'missing'.*sibling/,
   ],
   [
-    "conditional start with several targets",
+    "M17: a later conditional start target points outside the scope",
     (definition) => {
       definition.blueprint.start.to = [
         { stage: "implement", when: "code changes" },
-        { stage: "verify", when: "docs only" },
+        { stage: "missing", when: "docs only" },
       ];
     },
-    /conditional start is not supported yet/,
+    /start.to.*'missing'.*sibling/,
   ],
   [
     "M18: a loop without an exit to end",
