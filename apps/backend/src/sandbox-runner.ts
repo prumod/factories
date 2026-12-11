@@ -45,6 +45,7 @@ import { getLogger } from "./log.js";
 import { codepointCompare, isDir } from "./paths.js";
 import { TarWriter } from "./tar.js";
 import { finalResult, readTranscript } from "./transcript.js";
+import { NO_APPROVAL_REQUESTS } from "./waits.js";
 import {
   inputsForStage,
   isInline,
@@ -1054,9 +1055,7 @@ export class AgentSandbox {
     }
     const waitSkill = waitSkillOf(result);
     if (waitSkill === "approval" && this.ctx.cfg.blueprint?.format === "0.1") {
-      throw new StepFailure(
-        `${kind}: a 0.1 definition has no approval requests: ask a Question with the choices "approve" and "decline"`,
-      );
+      throw new StepFailure(`${kind}: ${NO_APPROVAL_REQUESTS}`);
     }
     if (waitSkill !== null) {
       const wait = parseWaitRequest(kind, waitSkill, result);
