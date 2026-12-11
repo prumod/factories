@@ -1,10 +1,11 @@
 import { describe, expect, test } from "vitest";
 import { join } from "node:path";
 
-import { loadFolders } from "../src/config.js";
+import { load, loadFolders } from "../src/config.js";
 import { definitionList, folderPageUrl } from "../src/dashboard-definition.js";
 import { edit, tmpPath } from "./helpers.js";
 import { ENGINE_DEF, copyEngineDefinition } from "./engine-definition.js";
+import { flatOfsWithMeasures } from "./ofs-definition.js";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const WEB = "https://github.com";
@@ -47,5 +48,34 @@ describe("the definition's link to its GitHub folder", () => {
   test("a definition loaded from the image has no folder link", () => {
     const [cfg] = loadFolders([{ dir: ENGINE_DEF, githubFolder: null }]);
     expect(definitionList(cfg!, WEB).folderUrl).toBeNull();
+  });
+});
+
+describe("the definition's files for features that do not run yet", () => {
+  test("a scorer, a benchmark, a webhook and the integrations in factory.yaml each name their feature", () => {
+    const { files } = definitionList(load(flatOfsWithMeasures()), WEB);
+    const flagged = Object.fromEntries(
+      files.flatMap(({ path, notRunningYet }) => (notRunningYet ? [[path, notRunningYet]] : [])),
+    );
+    expect(flagged).toEqual({
+      "factory.yaml": "integrations",
+      "scorers/quality/scorer.md": "scorer",
+      "benchmarks/bench/suite.yaml": "benchmark",
+      "benchmarks/bench/tasks/first.yaml": "benchmark",
+      "webhooks/sentry.yaml": "webhook",
+    });
+    expect(
+      files.filter(({ kind }) => ["scorers", "benchmarks", "webhooks"].includes(kind)).map(({ path }) => path),
+    ).toEqual([
+      "benchmarks/bench/suite.yaml",
+      "benchmarks/bench/tasks/first.yaml",
+      "scorers/quality/scorer.md",
+      "webhooks/sentry.yaml",
+    ]);
+  });
+
+  test("a v1alpha2 definition flags nothing", () => {
+    const [cfg] = loadFolders([{ dir: ENGINE_DEF, githubFolder: null }]);
+    expect(definitionList(cfg!, WEB).files.filter((file) => "notRunningYet" in file)).toEqual([]);
   });
 });

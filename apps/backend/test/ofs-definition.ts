@@ -1,3 +1,4 @@
+/** The 0.1 test definitions. No vitest import here or in what it loads: the E2E server (test/e2e/factory-folder.ts) runs it under plain Node. */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { stringify } from "yaml";
@@ -48,4 +49,19 @@ function flatFactory() {
       },
     },
   };
+}
+
+const scorer =
+  "---\nname: Quality\nscopeMode: task\npassingScore: 0.5\nlabels: [{value: fail, score: 0}, {value: pass, score: 1}]\n---\nCheck the result.\n";
+
+/** A flat definition that also holds the features the factory loads but does not run yet: a scorer, a benchmark, a webhook and an integration. */
+export function flatOfsWithMeasures(): string {
+  const root = flatOfs((factory: Record<string, unknown>) => {
+    factory.integrations = [{ type: "slack" }];
+  });
+  writeOfsFile(root, "scorers/quality/scorer.md", scorer);
+  writeOfsFile(root, "benchmarks/bench/suite.yaml", "name: Bench\nstage: implement\ntasks: [first]\n");
+  writeOfsFile(root, "benchmarks/bench/tasks/first.yaml", "title: First\nprompt: Do it.\nsuccessCriteria: Done.\n");
+  writeOfsFile(root, "webhooks/sentry.yaml", "authMode: token\nsecretName: SENTRY\n");
+  return root;
 }

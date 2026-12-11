@@ -339,6 +339,8 @@ export class Config {
   automations = new Map<string, Automation>();
   /** OFS scorer declarations with effective defaults, by directory slug. */
   scorers = new Map<string, OfsMarkdown>();
+  /** Files of spec features that load but do not run yet (scorers, benchmarks, webhooks, integrations): path to feature name. Empty for v1alpha2. */
+  notRunningYet: ReadonlyMap<string, string> = new Map();
   /** stakes/<name>.md, by name */
   stakes = new Map<string, Stake>();
   /** by name */
@@ -814,6 +816,7 @@ function loadOfsStages(cfg: Config, ofs: OfsDefinition): void {
   cfg.blueprint = ofs.blueprint;
   cfg.runners = ofs.runners;
   cfg.scorers = ofs.scorers;
+  cfg.notRunningYet = ofs.notRunningYet;
   cfg.automations = ofs.automations;
   const defaultRunner = cfg.defaultRunner;
   for (const [name, { path, front, body }] of ofs.workers) {
@@ -920,7 +923,7 @@ export function load(root: string, coreDir: string = HOME, githubFolder: GitHubF
     : doc;
   const included = ofs ? definitionFiles(root) : [];
   const extraFiles = ofs
-    ? [...ofs.promptFiles, ...[...ofs.scorers.values()].map(({ path }) => relative(root, path))]
+    ? [...ofs.promptFiles, ...ofs.notRunningYet.keys()]
         .filter((file) => !included.includes(file))
         .sort(codepointCompare)
     : [];
