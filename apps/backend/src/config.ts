@@ -17,6 +17,7 @@ import type { RunWorkspace } from "@factory/api";
 import { approvalRoutesOf, reworkLimitOf, stageNodes } from "./blueprint.js";
 import type { ApprovalRoutes } from "./blueprint.js";
 import type { Run } from "./db.js";
+import { allowsValue, matcherOf } from "./matcher.js";
 import { codepointCompare, defaultDefinitionsDir, findCoreDir, globStar, isDir, isFile, repoRoot } from "./paths.js";
 import { ofsWorkerSettings, readOfsDefinition } from "./ofs-definition.js";
 import type { OfsDefinition, OfsMarkdown } from "./ofs-definition.js";
@@ -214,6 +215,19 @@ export interface StagePrompt {
 
 export type GitHubEvent = "issue_assigned" | "issue_labeled" | "issue_comment" | "pr_comment";
 
+/** The kind of a 0.1 definition's GitHub event, which Warp spells `issue_commented` and `pull_request_commented`. */
+const GITHUB_EVENT_KINDS: Readonly<Record<string, GitHubEvent>> = {
+  issue_commented: "issue_comment",
+  pull_request_commented: "pr_comment",
+};
+
+/** The values a github trigger's filters exclude (`not_in`): each list is empty when the filter excludes nothing. */
+export interface GitHubExclusions {
+  assignees: Array<string>;
+  labels: Array<string>;
+  authors: Array<string>;
+}
+
 /** One github trigger of an automation, its filters resolved: each list is empty when the filter is absent. */
 export interface GitHubTrigger {
   /** The automation's name. */
@@ -222,6 +236,7 @@ export interface GitHubTrigger {
   assignees: Array<string>;
   labels: Array<string>;
   authors: Array<string>;
+  exclude: GitHubExclusions;
 }
 
 /** One schedule trigger of an automation: a five-field cron in an IANA timezone (UTC unless the trigger names one). */
@@ -407,21 +422,30 @@ export class Config {
    */
   githubTriggers(): Array<GitHubTrigger> {
     const env = this.environment;
-    const out: Array<GitHubTrigger> = [];
-    for (const name of [...this.automations.keys()].sort(codepointCompare)) {
-      for (const t of this.automations.get(name)!.triggers) {
-        if (t.provider !== "github" || !(t.filter?.repos ?? []).includes(this.targetRepo)) continue;
-        const labels: Array<string> = t.filter.labels ?? [];
-        out.push({
-          name,
-          event: t.event,
-          assignees: [...(t.filter.assignees ?? [])],
-          labels: env === null ? [...labels] : labels.map((l) => `${l}@${env}`),
-          authors: [...(t.filter.authors ?? [])],
-        });
-      }
-    }
-    return out;
+    const withEnvironment = (labels: ReadonlyArray<string>) =>
+      env === null ? [...labels] : labels.map((l) => `${l}@${env}`);
+    return [...this.automations.keys()].sort(codepointCompare).flatMap((name) =>
+      this.automations
+        .get(name)!
+        .triggers.filter((t) => t.provider === "github" && allowsValue(matcherOf(t.filter?.repos), this.targetRepo))
+        .map((t) => {
+          const [assignees, labels, authors] = ["assignees", "labels", "authors"].map((key) =>
+            matcherOf(t.filter?.[key]),
+          );
+          return {
+            name,
+            event: GITHUB_EVENT_KINDS[t.event as string] ?? (t.event as GitHubEvent),
+            assignees: [...assignees!.in],
+            labels: withEnvironment(labels!.in),
+            authors: [...authors!.in],
+            exclude: {
+              assignees: [...assignees!.notIn],
+              labels: withEnvironment(labels!.notIn),
+              authors: [...authors!.notIn],
+            },
+          };
+        }),
+    );
   }
 
   /** Every schedule trigger of every automation, ordered by automation name and then by declaration. */

@@ -47,6 +47,9 @@ function overlaySchema(name: string, schema: Dict): Dict {
       rework_limit: { $ref: `${legacyFactory}#/$defs/stage/properties/rework_limit` },
     });
   }
+  if (name === "automation.schema.json") {
+    schema.$defs.trigger.properties.timezone = { type: "string", minLength: 1 };
+  }
   if (name === "worker.schema.json") schema.properties.skills = { $ref: `${legacyWorker}#/properties/skills` };
   return schema;
 }

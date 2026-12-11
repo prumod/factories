@@ -76,6 +76,44 @@ export function cronProblems(expr: string): Array<string> {
   return "problems" in parsed ? parsed.problems : [];
 }
 
+const DESCRIPTORS: Readonly<Record<string, string>> = {
+  "@hourly": "0 * * * *",
+  "@daily": "0 0 * * *",
+  "@midnight": "0 0 * * *",
+  "@weekly": "0 0 * * 0",
+  "@monthly": "0 0 1 * *",
+  "@yearly": "0 0 1 1 *",
+  "@annually": "0 0 1 1 *",
+};
+
+/** `@every 30m` or `@every 6h` as the cron that fires on the same clock-aligned grid, when the interval divides the hour or the day. */
+function everyAsCron(interval: string): string | null {
+  const match = /^(\d+)([mh])$/.exec(interval);
+  if (!match) return null;
+  const count = Number(match[1]);
+  if (match[2] === "m") return count >= 1 && count < 60 && 60 % count === 0 ? `*/${count} * * * *` : null;
+  if (count === 24) return DESCRIPTORS["@daily"]!;
+  return count >= 1 && count < 24 && 24 % count === 0 ? `0 */${count} * * *` : null;
+}
+
+/**
+ * The five-field cron a schedule's `cron` stands for: a five-field expression as written, or a descriptor (`@hourly`,
+ * `@daily`, `@midnight`, `@weekly`, `@monthly`, `@yearly`, `@annually`, and `@every` with minutes or hours that divide
+ * the hour or the day, which fires on the clock's grid rather than from the start). The reason when it is neither.
+ */
+export function expandCron(expr: string): { cron: string } | { problem: string } {
+  const text = expr.trim();
+  if (!text.startsWith("@")) {
+    const [problem] = cronProblems(text);
+    return problem === undefined ? { cron: text } : { problem };
+  }
+  const [name, ...rest] = text.split(/\s+/);
+  const descriptor = DESCRIPTORS[name!];
+  if (descriptor !== undefined && rest.length === 0) return { cron: descriptor };
+  const every = name === "@every" && rest.length === 1 ? everyAsCron(rest[0]!) : null;
+  return every === null ? { problem: "this descriptor is not supported yet" } : { cron: every };
+}
+
 /** Why `timezone` is not an IANA timezone name the runtime knows, or null when it is one. */
 export function timezoneProblem(timezone: string): string | null {
   try {

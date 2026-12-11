@@ -182,6 +182,7 @@ export function lastAssignment(
   assignees: ReadonlySet<string>,
   labels: ReadonlySet<string>,
   authors: ReadonlySet<string> = new Set(),
+  excludedAuthors: ReadonlySet<string> = new Set(),
 ): string | null {
   let last: string | null = null;
   const present = new Set<string>();
@@ -199,18 +200,19 @@ export function lastAssignment(
         assigneeLogin !== null &&
         assigneeLogin !== undefined &&
         assignees.has(assigneeLogin) &&
-        byPerson(ev, authors)
+        byPerson(ev, authors, excludedAuthors)
       ) {
         last = ev.created_at ?? "";
       }
     }
   }
-  return [...present].some((label) => labels.has(label)) ? last : null;
+  return labels.size === 0 || [...present].some((label) => labels.has(label)) ? last : null;
 }
 
-/** The event was made by a person (not a bot) and, when `authors` is not empty, by one of them. */
-function byPerson(ev: TimelineEvent, authors: ReadonlySet<string>): boolean {
-  return ev.actor?.type !== "Bot" && (authors.size === 0 || authors.has(ev.actor?.login ?? ""));
+/** The event was made by a person (not a bot), by one of `authors` when that is not empty, and by none of `excluded`. */
+function byPerson(ev: TimelineEvent, authors: ReadonlySet<string>, excluded: ReadonlySet<string> = new Set()): boolean {
+  const login = ev.actor?.login ?? "";
+  return ev.actor?.type !== "Bot" && (authors.size === 0 || authors.has(login)) && !excluded.has(login);
 }
 
 /**
@@ -221,12 +223,13 @@ export function lastLabeling(
   events: ReadonlyArray<TimelineEvent>,
   labels: ReadonlySet<string>,
   authors: ReadonlySet<string> = new Set(),
+  excludedAuthors: ReadonlySet<string> = new Set(),
 ): string | null {
   const at = new Map<string, string>();
   for (const ev of events) {
     const name = ev.label?.name;
     if (!name || !labels.has(name)) continue;
-    if (ev.event === "labeled" && byPerson(ev, authors)) at.set(name, ev.created_at ?? "");
+    if (ev.event === "labeled" && byPerson(ev, authors, excludedAuthors)) at.set(name, ev.created_at ?? "");
     else if (ev.event === "unlabeled") at.delete(name);
   }
   return [...at.values()].sort().at(-1) ?? null;
@@ -240,13 +243,24 @@ export type Trigger = readonly [
   authors?: ReadonlyArray<string>,
 ];
 
-/** An automation's issue_labeled, issue_comment or pr_comment trigger. Empty labels/assignees restrict nothing; empty authors on comment triggers defaults to OWNER or MEMBER. */
-export interface EventTrigger {
-  name: string;
-  event: "issue_labeled" | "issue_comment" | "pr_comment";
+/** The logins and labels a trigger's `not_in` filters exclude. */
+export interface TriggerExclusions {
   assignees: ReadonlyArray<string>;
   labels: ReadonlyArray<string>;
   authors: ReadonlyArray<string>;
+}
+
+/**
+ * An automation's github trigger. Empty labels/assignees restrict nothing; empty authors on comment triggers defaults to
+ * OWNER or MEMBER. `exclude` (none when absent) names the assignees, labels and authors that stop a match.
+ */
+export interface EventTrigger {
+  name: string;
+  event: "issue_assigned" | "issue_labeled" | "issue_comment" | "pr_comment";
+  assignees: ReadonlyArray<string>;
+  labels: ReadonlyArray<string>;
+  authors: ReadonlyArray<string>;
+  exclude?: TriggerExclusions;
 }
 
 export interface GitHubIntakeOptions {
@@ -263,20 +277,34 @@ interface Filters {
   assignees: Set<string>;
   labels: Set<string>;
   authors: Set<string>;
+  exclude: { assignees: Set<string>; labels: Set<string>; authors: Set<string> };
 }
 
 function isEventTrigger(t: Trigger | EventTrigger): t is EventTrigger {
   return !Array.isArray(t);
 }
 
-/** The issue has no assignee filter, or is assigned to one of `assignees`. */
-function assignedTo(issue: any, assignees: ReadonlySet<string>): boolean {
-  return assignees.size === 0 || (issue.assignees ?? []).some((a: any) => assignees.has(a.login));
+/** `values` has none of `excluded`, and one of `included` when that is not empty. */
+function holds(values: ReadonlyArray<string>, included: ReadonlySet<string>, excluded: ReadonlySet<string>): boolean {
+  return (included.size === 0 || values.some((v) => included.has(v))) && !values.some((v) => excluded.has(v));
 }
 
-/** The issue has no label filter, or carries one of `labels`. */
-function carries(issue: any, labels: ReadonlySet<string>): boolean {
-  return labels.size === 0 || (issue.labels ?? []).some((l: any) => labels.has(l.name));
+/** The issue has no assignee filter or is assigned to one of `assignees`, and is assigned to none of the excluded. */
+function assignedTo(issue: any, t: Filters): boolean {
+  return holds(
+    (issue.assignees ?? []).map((a: any) => a.login),
+    t.assignees,
+    t.exclude.assignees,
+  );
+}
+
+/** The issue has no label filter or carries one of `labels`, and carries none of the excluded. */
+function carries(issue: any, t: Filters): boolean {
+  return holds(
+    (issue.labels ?? []).map((l: any) => l.name),
+    t.labels,
+    t.exclude.labels,
+  );
 }
 
 /**
@@ -315,6 +343,11 @@ export class GitHubIntake implements IntakeAdapter {
             assignees: new Set(t.assignees),
             labels: new Set(t.labels),
             authors: new Set(t.authors),
+            exclude: {
+              assignees: new Set(t.exclude?.assignees),
+              labels: new Set(t.exclude?.labels),
+              authors: new Set(t.exclude?.authors),
+            },
           }
         : {
             name: t[0],
@@ -322,6 +355,7 @@ export class GitHubIntake implements IntakeAdapter {
             assignees: new Set(t[1]),
             labels: new Set(t[2]),
             authors: new Set(t[3] ?? []),
+            exclude: { assignees: new Set(), labels: new Set(), authors: new Set() },
           },
     );
     this.now = options.now ?? (() => new Date());
@@ -403,7 +437,8 @@ export class GitHubIntake implements IntakeAdapter {
         direction: "asc",
       });
       for (const issue of issues) {
-        if ("pull_request" in issue || !carries(issue, t.labels)) continue;
+        if ("pull_request" in issue || !carries(issue, t) || !assignedTo(issue, { ...t, assignees: new Set() }))
+          continue;
         found.set(issue.number, issue);
       }
     }
@@ -411,7 +446,7 @@ export class GitHubIntake implements IntakeAdapter {
       if (matched.has(number)) continue;
       // Read the timeline on every poll: a reassignment after a finished run starts a new one.
       const events = await this.gh.paged(`/repos/${this.repo}/issues/${number}/events`);
-      const assignedAt = lastAssignment(events, t.assignees, t.labels, t.authors);
+      const assignedAt = lastAssignment(events, t.assignees, t.labels, t.authors, t.exclude.authors);
       if (assignedAt === null) continue;
       matched.set(number, [t.name, { ...this.ticket(found.get(number), []), assigned_at: assignedAt }]);
     }
@@ -427,7 +462,7 @@ export class GitHubIntake implements IntakeAdapter {
         direction: "asc",
       });
       for (const issue of issues) {
-        if ("pull_request" in issue || !assignedTo(issue, t.assignees)) continue;
+        if ("pull_request" in issue || !assignedTo(issue, t) || !carries(issue, { ...t, labels: new Set() })) continue;
         found.set(issue.number, issue);
       }
     }
@@ -435,7 +470,7 @@ export class GitHubIntake implements IntakeAdapter {
       if (matched.has(number)) continue;
       // Read the timeline on every poll: a label added again after a finished run starts a new one.
       const events = await this.gh.paged(`/repos/${this.repo}/issues/${number}/events`);
-      const labeledAt = lastLabeling(events, t.labels, t.authors);
+      const labeledAt = lastLabeling(events, t.labels, t.authors, t.exclude.authors);
       if (labeledAt === null) continue;
       matched.set(number, [t.name, { ...this.ticket(found.get(number), []), assigned_at: labeledAt }]);
     }
@@ -450,6 +485,7 @@ export class GitHubIntake implements IntakeAdapter {
       since,
     })) {
       if (markerKey(c.body || "") !== null || c.created_at < since || c.user?.type === "Bot") continue;
+      if (t.exclude.authors.has(c.user?.login ?? "")) continue;
       if (t.authors.size > 0) {
         if (!t.authors.has(c.user?.login ?? "")) continue;
       } else if (c.author_association !== "OWNER" && c.author_association !== "MEMBER") {
@@ -463,7 +499,7 @@ export class GitHubIntake implements IntakeAdapter {
       if (matched.has(number)) continue;
       const issue = await this.gh.json("GET", `/repos/${this.repo}/issues/${number}`);
       if (issue.state !== "open" || "pull_request" in issue !== (t.event === "pr_comment")) continue;
-      if (!carries(issue, t.labels) || !assignedTo(issue, t.assignees)) continue;
+      if (!carries(issue, t) || !assignedTo(issue, t)) continue;
       matched.set(number, [t.name, { ...this.ticket(issue, []), assigned_at: newest.get(number)! }]);
     }
   }

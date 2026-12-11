@@ -1,0 +1,360 @@
+/**
+ * Warp's automation syntax in a 0.1 definition (issue #329): filters as a plain list, `in` or `not_in`; the GitHub
+ * events `issue_assigned`, `issue_labeled`, `issue_commented` and `pull_request_commented`; schedules written as
+ * `provider: schedule`, `event: cron_fired`, `schedule: {cron}`; and `stage` for the Stage an automation starts at.
+ *
+ * Each test loads a definition from disk and polls its intake against the fake GitHub, so it proves what starts a run.
+ */
+import { describe, expect, test } from "vitest";
+
+import { automationIntake } from "../src/adapters/automations.js";
+import { load } from "../src/config.js";
+import type { Dict } from "../src/config.js";
+import { FakeGitHub } from "./fakes.js";
+import { validate } from "./helpers.js";
+import { flatOfs, writeOfsFile } from "./ofs-definition.js";
+
+const NOW = new Date("2026-11-25T12:00:00Z");
+const minutesAgo = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000);
+const REPO = "example/api";
+
+const person = (login: string) => ({ type: "User", login });
+const labeled = (name: string, at: string) => ({
+  event: "labeled",
+  label: { name },
+  actor: person("alice"),
+  created_at: at,
+});
+const assigned = (login: string, by: string, at: string) => ({
+  event: "assigned",
+  assignee: { login },
+  actor: person(by),
+  created_at: at,
+});
+
+/** A flat 0.1 definition whose automations are `automations` (front matter by name). */
+function definition(automations: Record<string, string>): string {
+  const root = flatOfs();
+  for (const [name, front] of Object.entries(automations)) {
+    writeOfsFile(root, `automations/${name}/automation.md`, `---\n${front}---\nStart.\n`);
+  }
+  return root;
+}
+
+const github = (event: string, filter: string) =>
+  `triggers:\n  - provider: github\n    event: ${event}\n    filter: ${filter}\n`;
+
+/** The (automation, issue number) pairs the definition's intake finds on `gh`. */
+async function started(root: string, gh: FakeGitHub): Promise<Array<[string, number]>> {
+  const polled = await automationIntake(load(root), gh, { now: () => NOW }).poll();
+  return polled.map(([name, ticket]) => [name, ticket.number]);
+}
+
+describe("filters accept a plain list, in and not_in", () => {
+  const events = (...extra: Array<Dict>) => [labeled("go", "2026-11-25T10:00:00Z"), ...extra];
+
+  test.each([
+    ["a plain list", "{repos: [example/api], labels: [go]}"],
+    ["in", "{repos: {in: [example/api]}, labels: {in: [go]}}"],
+    ["in with not_in", "{repos: [example/api], labels: {in: [go], not_in: [blocked]}}"],
+  ])("%s: a matching issue starts a run", async (_form, filter) => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1, { labels: ["go"], events: events() });
+    expect(await started(definition({ auto: github("issue_labeled", filter) }), gh)).toEqual([["auto", 1]]);
+  });
+
+  test("not_in: an issue that carries a not_in label starts no run, and one without it still does", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1, { labels: ["go", "blocked"], events: events() });
+    gh.issue(2, { labels: ["go"], events: events() });
+    const root = definition({
+      auto: github("issue_labeled", "{repos: [example/api], labels: {in: [go], not_in: [blocked]}}"),
+    });
+    expect(await started(root, gh)).toEqual([["auto", 2]]);
+  });
+
+  test("not_in on assignees: an issue also assigned to a not_in login starts no run", async () => {
+    const gh = new FakeGitHub(REPO);
+    const timeline = [labeled("go", "2026-11-25T09:00:00Z"), assigned("dev", "alice", "2026-11-25T09:01:00Z")];
+    gh.issue(1, { labels: ["go"], assignees: ["dev", "other"], events: timeline });
+    gh.issue(2, { labels: ["go"], assignees: ["dev"], events: timeline });
+    const root = definition({
+      auto: github("issue_assigned", "{repos: [example/api], assignees: {in: [dev], not_in: [other]}, labels: [go]}"),
+    });
+    expect(await started(root, gh)).toEqual([["auto", 2]]);
+  });
+
+  test("not_in on authors: the person who assigned the issue is excluded", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1, {
+      labels: ["go"],
+      assignees: ["dev"],
+      events: [labeled("go", "2026-11-25T09:00:00Z"), assigned("dev", "stranger", "2026-11-25T09:01:00Z")],
+    });
+    gh.issue(2, {
+      labels: ["go"],
+      assignees: ["dev"],
+      events: [labeled("go", "2026-11-25T09:00:00Z"), assigned("dev", "maintainer", "2026-11-25T09:01:00Z")],
+    });
+    const root = definition({
+      auto: github(
+        "issue_assigned",
+        "{repos: [example/api], assignees: [dev], labels: [go], authors: {not_in: [stranger]}}",
+      ),
+    });
+    expect(await started(root, gh)).toEqual([["auto", 2]]);
+  });
+
+  test("not_in on a comment's author and on the issue's labels", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1);
+    gh.issue(2);
+    gh.issue(3, { labels: ["blocked"] });
+    gh.comment(1, "excluded author", { login: "bot-owner", at: minutesAgo(5) });
+    gh.comment(2, "fine", { login: "maintainer", at: minutesAgo(5) });
+    gh.comment(3, "excluded label", { login: "maintainer", at: minutesAgo(5) });
+    const root = definition({
+      auto: github(
+        "issue_commented",
+        "{repos: [example/api], authors: {not_in: [bot-owner]}, labels: {not_in: [blocked]}}",
+      ),
+    });
+    expect(await started(root, gh)).toEqual([["auto", 2]]);
+  });
+
+  test("not_in on repos: an automation that excludes the target repository starts no run", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1, { labels: ["go"], events: events() });
+    const root = definition({ auto: github("issue_labeled", "{repos: {not_in: [example/api]}, labels: [go]}") });
+    expect(await started(root, gh)).toEqual([]);
+  });
+
+  test("empty lists, null and empty matcher objects add no restriction", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1, { labels: ["go"], assignees: ["dev"], events: events() });
+    const root = definition({
+      auto: github(
+        "issue_labeled",
+        "{repos: [example/api], labels: [go], assignees: {}, authors: [], skip_bots: null}",
+      ),
+    });
+    expect(await started(root, gh)).toEqual([["auto", 1]]);
+  });
+});
+
+describe("the GitHub events Warp names", () => {
+  test("issue_assigned starts a run for an issue a person assigned", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1, {
+      labels: ["go"],
+      assignees: ["dev"],
+      events: [labeled("go", "2026-11-25T09:00:00Z"), assigned("dev", "alice", "2026-11-25T09:01:00Z")],
+    });
+    const root = definition({
+      auto: github("issue_assigned", "{repos: [example/api], assignees: [dev], labels: [go]}"),
+    });
+    expect(await started(root, gh)).toEqual([["auto", 1]]);
+  });
+
+  test("issue_labeled starts a run for an issue a person labeled", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1, { labels: ["go"], events: [labeled("go", "2026-11-25T09:00:00Z")] });
+    const root = definition({ auto: github("issue_labeled", "{repos: [example/api], labels: [go]}") });
+    expect(await started(root, gh)).toEqual([["auto", 1]]);
+  });
+
+  test("issue_commented starts a run for a comment on an issue, and not for one on a pull request", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1);
+    gh.issue(2, { pull_request: true });
+    gh.comment(1, "please look", { at: minutesAgo(5) });
+    gh.comment(2, "please look", { at: minutesAgo(5) });
+    const root = definition({ auto: github("issue_commented", "{repos: [example/api]}") });
+    expect(await started(root, gh)).toEqual([["auto", 1]]);
+  });
+
+  test("pull_request_commented starts a run for a comment on a pull request, and not for one on an issue", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1);
+    gh.issue(2, { pull_request: true });
+    gh.comment(1, "please look", { at: minutesAgo(5) });
+    gh.comment(2, "please look", { at: minutesAgo(5) });
+    const root = definition({ auto: github("pull_request_commented", "{repos: [example/api]}") });
+    expect(await started(root, gh)).toEqual([["auto", 2]]);
+  });
+});
+
+describe("schedules", () => {
+  const schedule = (cron: string, extra = "") =>
+    `triggers:\n  - provider: schedule\n    event: cron_fired\n    schedule: {cron: '${cron}'}\n${extra}`;
+
+  /** The refs the intake finds when polled at each of `times`, with the refs that appear at all. */
+  async function refsAt(root: string, ...times: Array<string>): Promise<Array<Array<string>>> {
+    const factory = load(root);
+    const gh = new FakeGitHub(REPO);
+    return Promise.all(
+      times.map(async (time) =>
+        (await automationIntake(factory, gh, { now: () => new Date(time) }).poll()).map(([, ticket]) => ticket.ref),
+      ),
+    );
+  }
+
+  test("@daily fires once per firing, however often the intake polls inside its window", async () => {
+    const root = definition({ nightly: schedule("@daily") });
+    const refs = await refsAt(root, "2026-11-25T00:01:00Z", "2026-11-25T00:06:00Z", "2026-11-25T00:11:00Z");
+    expect(refs).toEqual(Array.from({ length: 3 }, () => ["schedule:nightly:20261125T0000Z"]));
+    expect(await refsAt(root, "2026-11-26T00:02:00Z")).toEqual([["schedule:nightly:20261126T0000Z"]]);
+    expect(await refsAt(root, "2026-11-25T12:00:00Z")).toEqual([[]]);
+  });
+
+  test("a five-field cron fires once per firing", async () => {
+    const root = definition({ weekdays: schedule("30 9 * * 1-5") });
+    const refs = await refsAt(root, "2026-11-25T09:31:00Z", "2026-11-25T09:40:00Z");
+    expect(refs).toEqual(Array.from({ length: 2 }, () => ["schedule:weekdays:20261125T0930Z"]));
+    expect(await refsAt(root, "2026-11-28T09:31:00Z")).toEqual([[]]);
+  });
+
+  test.each([
+    ["@hourly", "2026-11-25T07:02:00Z", "20261125T0700Z"],
+    ["@every 30m", "2026-11-25T07:32:00Z", "20261125T0730Z"],
+    ["@every 6h", "2026-11-25T06:02:00Z", "20261125T0600Z"],
+  ])("%s fires once per firing", async (cron, time, minute) => {
+    const root = definition({ often: schedule(cron) });
+    expect(await refsAt(root, time, new Date(Date.parse(time) + 60_000).toISOString())).toEqual(
+      Array.from({ length: 2 }, () => [`schedule:often:${minute}`]),
+    );
+  });
+
+  test("timezone is ours: the cron fires at local time", async () => {
+    const root = definition({ morning: schedule("0 9 * * *", "    timezone: America/New_York\n") });
+    expect(await refsAt(root, "2026-11-25T14:02:00Z", "2026-11-25T09:02:00Z")).toEqual([
+      ["schedule:morning:20261125T1400Z"],
+      [],
+    ]);
+  });
+});
+
+describe("an automation targets a Stage with stage", () => {
+  test("a run of that automation starts at the Stage, and another automation at the Blueprint's start", () => {
+    const root = definition({
+      review: `stage: verify\n${github("issue_commented", "{repos: [example/api]}")}`,
+      work: github("issue_labeled", "{repos: [example/api], labels: [go]}"),
+    });
+    const factory = load(root);
+    expect([factory.entryStage("review"), factory.entryStage("work")]).toEqual(["verify", "implement"]);
+  });
+});
+
+function rejects(root: string, reason: RegExp): void {
+  const checked = validate(root);
+  expect(() => load(root)).toThrow(reason);
+  expect(checked.returncode).toBe(1);
+  expect(checked.stderr).toMatch(reason);
+}
+
+describe("unknown events, keys and operators are rejected at load", () => {
+  test.each<[string, string, RegExp]>([
+    [
+      "the v1alpha2 comment event name",
+      github("issue_comment", "{repos: [example/api]}"),
+      /auto\/automation.md.*trigger 'github\/issue_comment' is not supported yet/,
+    ],
+    [
+      "an event no provider has",
+      github("issue_exploded", "{repos: [example/api]}"),
+      /trigger 'github\/issue_exploded' is not supported yet/,
+    ],
+    [
+      "a schedule event other than cron_fired",
+      "triggers:\n  - {provider: schedule, event: tick}\n",
+      /trigger 'schedule\/tick' is not supported yet/,
+    ],
+    [
+      "a filter key the event does not have",
+      github("issue_labeled", "{repos: [example/api], labels: [go], label: [go]}"),
+      /auto\/automation.md.*unknown filter key 'label' for github\/issue_labeled/,
+    ],
+    [
+      "a filter key that only another event has",
+      github("issue_commented", "{repos: [example/api], assignees: [dev]}"),
+      /unknown filter key 'assignees' for github\/issue_commented/,
+    ],
+    [
+      "a filter key Warp has and this factory does not run yet",
+      github("issue_commented", "{repos: [example/api], keywords: [retest]}"),
+      /filter key 'keywords' is not supported yet/,
+    ],
+    [
+      "skip_bots other than all",
+      github("issue_commented", "{repos: [example/api], skip_bots: none}"),
+      /filter key 'skip_bots' is not supported yet/,
+    ],
+    [
+      "an operator other than in and not_in",
+      github("issue_labeled", "{repos: [example/api], labels: {contains: [go]}}"),
+      /filter 'labels': unknown operator 'contains'/,
+    ],
+    [
+      "a value in both in and not_in",
+      github("issue_labeled", "{repos: [example/api], labels: {in: [go], not_in: [go]}}"),
+      /filter 'labels': 'go' is in both in and not_in/,
+    ],
+    [
+      "a matcher that is not a list",
+      github("issue_labeled", "{repos: [example/api], labels: go}"),
+      /filter 'labels' must be a list or an in\/not_in object of strings/,
+    ],
+    [
+      "a list with a value that is not a string",
+      github("issue_labeled", "{repos: [example/api], labels: [3]}"),
+      /filter 'labels' must be a list or an in\/not_in object of strings/,
+    ],
+    [
+      "an issue_labeled trigger that names no label to look for",
+      github("issue_labeled", "{repos: [example/api], labels: {not_in: [blocked]}}"),
+      /issue_labeled needs filter 'labels' to list at least one label in/,
+    ],
+    [
+      "an issue_assigned trigger that names no assignee to look for",
+      github("issue_assigned", "{repos: [example/api], labels: [go]}"),
+      /issue_assigned needs filter 'assignees' to list at least one login in/,
+    ],
+    [
+      "a filter on a schedule",
+      "triggers:\n  - {provider: schedule, event: cron_fired, schedule: {cron: '@daily'}, filter: {labels: [go]}}\n",
+      /schedule triggers take no filter/,
+    ],
+    [
+      "a schedule key on a github trigger",
+      "triggers:\n  - {provider: github, event: issue_labeled, filter: {repos: [example/api], labels: [go]}, schedule: {cron: '@daily'}}\n",
+      /\[OFS automation.schema.json\]/,
+    ],
+    [
+      "a timezone on a github trigger",
+      "triggers:\n  - {provider: github, event: issue_labeled, filter: {repos: [example/api], labels: [go]}, timezone: UTC}\n",
+      /timezone belongs to schedule triggers/,
+    ],
+    [
+      "a timezone that is not an IANA name",
+      "triggers:\n  - {provider: schedule, event: cron_fired, schedule: {cron: '@daily'}, timezone: Mars/Base}\n",
+      /timezone 'Mars\/Base' is not an IANA timezone name/,
+    ],
+    [
+      "a cron with an out-of-range field",
+      "triggers:\n  - {provider: schedule, event: cron_fired, schedule: {cron: '61 * * * *'}}\n",
+      /schedule cron '61 \* \* \* \*'.*minute/,
+    ],
+    [
+      "an @every interval that no cron expression can express",
+      "triggers:\n  - {provider: schedule, event: cron_fired, schedule: {cron: '@every 7m'}}\n",
+      /schedule cron '@every 7m': .*not supported yet/,
+    ],
+    [
+      "a stage the Blueprint does not have",
+      `stage: nowhere\n${github("issue_labeled", "{repos: [example/api], labels: [go]}")}`,
+      /stage 'nowhere' is not a Stage of the Blueprint/,
+    ],
+  ])("%s", (_name, front, reason) => {
+    rejects(definition({ auto: front }), reason);
+  });
+});

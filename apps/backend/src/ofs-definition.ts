@@ -5,6 +5,7 @@ import { CORE_PHASES, FIXED_WAIT_STATES, STAGE_NAME_PATTERN } from "@factory/api
 
 import { ofsTarget, reworkLimitOf } from "./blueprint.js";
 import type { Automation, Blueprint, BlueprintRoute, Dict, FlatStage, WorkerDefaults } from "./config.js";
+import { readOfsTriggers } from "./ofs-automation.js";
 import { checkOfsSchema } from "./ofs-schema.js";
 import { globStar, isDir, isFile } from "./paths.js";
 
@@ -221,28 +222,18 @@ function readScorer(coreDir: string, path: string, defaults: Dict, runners: Read
   };
 }
 
-/** The trigger shape this engine already runs. Other OFS automation behavior lands separately. */
-function readAutomation(coreDir: string, file: string): Automation {
+function readAutomation(coreDir: string, file: string, stages: ReadonlyMap<string, FlatStage>): Automation {
   const { front, body } = readMarkdown(coreDir, file, "automation.schema.json");
-  checkUnavailable(
-    front,
-    ["stage", "worker", "model", "harness", "runner", "secrets", "mcpServers", "requiredRepos"],
-    file,
-  );
-  const entries: Array<Dict> = front.triggers;
-  const triggers = entries.map(({ provider, event, filter }) => {
-    if (provider !== "github" || event !== "issue_assigned") {
-      throw new Error(`${file}: trigger '${provider}/${event}' is not supported yet`);
-    }
-    const allowed = new Set(["repos", "assignees", "labels", "authors"]);
-    for (const [key, values] of Object.entries(filter ?? {})) {
-      if (!allowed.has(key) || !Array.isArray(values) || !values.every((value) => typeof value === "string")) {
-        throw new Error(`${file}: trigger filter '${key}' is not supported yet`);
-      }
-    }
-    return { provider, event, filter: filter ?? {} };
-  });
-  return { triggers: front.enabled === false ? [] : triggers, instruction: body.trim() };
+  checkUnavailable(front, ["worker", "model", "harness", "runner", "secrets", "mcpServers", "requiredRepos"], file);
+  if (front.stage !== undefined && !stages.has(front.stage)) {
+    throw new Error(`${file}: stage '${front.stage}' is not a Stage of the Blueprint`);
+  }
+  const triggers = readOfsTriggers(file, front.triggers);
+  return {
+    triggers: front.enabled === false ? [] : triggers,
+    instruction: body.trim(),
+    ...(front.stage === undefined ? {} : { entryStage: front.stage }),
+  };
 }
 
 function checkCodeForges(raw: Dict, path: string): void {
@@ -311,7 +302,7 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
     automations: new Map(
       listDefinitionFiles(root, "automations", "automation.md").map((file) => [
         basename(dirname(file)),
-        readAutomation(coreDir, file),
+        readAutomation(coreDir, file, stages),
       ]),
     ),
     blueprint: {
