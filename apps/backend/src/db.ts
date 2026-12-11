@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS steps (
   provider TEXT NOT NULL DEFAULT 'claude',
   reattaches TIMESTAMPTZ[] NOT NULL DEFAULT '{}',
   agent_commands JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(agent_commands) = 'array'),
+  session_snapshot_id TEXT,
   UNIQUE (run_id, state_seq, try)
 );
 CREATE TABLE IF NOT EXISTS effects (
@@ -113,6 +114,7 @@ ALTER TABLE steps ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'claud
 ALTER TABLE steps ADD COLUMN IF NOT EXISTS reattaches TIMESTAMPTZ[] NOT NULL DEFAULT '{}';
 -- The agent commands the step started in its sandbox, oldest first: an Orchestrator restart reads their status from these.
 ALTER TABLE steps ADD COLUMN IF NOT EXISTS agent_commands JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(agent_commands) = 'array');
+ALTER TABLE steps ADD COLUMN IF NOT EXISTS session_snapshot_id TEXT;
 -- The factory (definition name) a run belongs to: one process runs every definition's engine.
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS factory TEXT;
 CREATE INDEX IF NOT EXISTS runs_factory ON runs (factory, arrival_at);
@@ -334,6 +336,8 @@ export interface Step {
   outcome: Dict | null;
   error: string | null;
   sandbox_id: string | null;
+  /** The stored Harness session this inline Stage hands back to its Scope. */
+  session_snapshot_id?: string | null;
   models_used: Array<string> | null;
   transcripts: Array<string> | null;
   evidence: Array<string> | null;
@@ -443,7 +447,7 @@ export type StepFields = Partial<Omit<Step, "id" | "run_id" | "reattaches" | "ag
 
 /** How a claimed step ended: what it produced, or why it failed or was interrupted, and when. */
 export type StepEnd =
-  | { status: "succeeded"; outcome: Dict; finished_at: Date }
+  | { status: "succeeded"; outcome: Dict; finished_at: Date; session_snapshot_id?: string }
   | { status: "failed" | "interrupted"; error: string; finished_at: Date };
 
 /** What one save of a chat message writes: the message (null: nothing) and new content for other stored messages. */

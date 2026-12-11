@@ -193,6 +193,9 @@ export function registerCoreTemplates(on: On): void {
           <>
             <h3>Inputs</h3>
             {stage.inputs}
+            <p>
+              Read outputs from earlier Stages in <code>/workspace/.factory/stage-inputs.json</code>.
+            </p>
           </>
         ) : (
           ""

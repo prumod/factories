@@ -297,6 +297,120 @@ Implement the assigned issue.
 }
 
 describe("a run walks a flat Open Factory Spec Blueprint", () => {
+  dbTest.each([
+    ["the second Foreman Stage resumes the first session in a new sandbox", false],
+    ["an inline Stage retries from the saved session when its sandbox is lost", true],
+  ] as const)("%s", async (_name, loseSandbox) => {
+    const dir = flatOfs((definition: Dict) => {
+      definition.blueprint.start.to = "read";
+      definition.blueprint.stages = {
+        read: { worker: "driver", prompt: "Read the issue.", to: "decide" },
+        decide: {
+          worker: "driver",
+          prompt: "Decide what to do.",
+          to: [
+            { stage: "rejected", when: "out of scope" },
+            { stage: "end", when: "in scope" },
+          ],
+        },
+      };
+    });
+    addOfsIntake(dir);
+    const workspaceFiles: Array<boolean> = [];
+    const { o, db, run } = await play(dir, (world) => {
+      if (loseSandbox) {
+        world.sb.faultHooks.push((request) =>
+          request.sandbox === "sb-2" && request.kind === "status" ? { status: 404 } : undefined,
+        );
+      }
+      world.results.triage = (call) => {
+        const path = "workspace/repo/stage-scratch.txt";
+        if (call.command.includes("Read the issue.")) {
+          writeIn(call.root, path, "Stage-local scratch");
+          return { ...TRIAGE, route: "decide" };
+        }
+        workspaceFiles.push(existsSync(join(call.root, path)));
+        return { ...TRIAGE, route: "rejected" };
+      };
+    });
+    const steps = await db.stepsForRun(run.id);
+    const transcripts = steps
+      .filter((step) => step.status === "succeeded")
+      .map((step) => JSON.parse(readFileSync(step.transcripts![0]!, "utf8").split("\n")[0]!));
+    const sandboxes = loseSandbox ? ["sb-1", "sb-2", "sb-3"] : ["sb-1", "sb-2"];
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "read", "decide", "REJECTED"]);
+    expect(steps.map((step) => step.status)).toEqual(
+      loseSandbox ? ["succeeded", "failed", "succeeded"] : ["succeeded", "succeeded"],
+    );
+    expect(o.agentCalls.map((call) => call.sandbox)).toEqual(sandboxes);
+    expect(o.sb.deleted).toEqual(sandboxes);
+    expect(transcripts.map((turn) => turn.session_id)).toEqual(["session-sb-1", "session-sb-1"]);
+    expect(workspaceFiles).toEqual(loseSandbox ? [false, false] : [false]);
+  });
+
+  dbTest("another Worker starts a child session and hands back its outputs", async () => {
+    const dir = flatOfs((definition: Dict) => {
+      definition.blueprint.start.to = "read";
+      definition.blueprint.stages = {
+        read: { worker: "driver", prompt: "Read the issue.", to: "investigate" },
+        investigate: {
+          worker: "checker",
+          prompt: "Investigate the issue.",
+          inputs: "The issue assessment.",
+          outputs: "One finding.",
+          to: "decide",
+        },
+        decide: {
+          worker: "driver",
+          prompt: "Decide what to do.",
+          inputs: "The finding.",
+          to: [
+            { stage: "rejected", when: "out of scope" },
+            { stage: "end", when: "in scope" },
+          ],
+        },
+      };
+    });
+    writeOfsFile(dir, "workers/checker/worker.md", "---\nworkerRole: custom\nmodel: child-model\n---\nInvestigate.\n");
+    addOfsIntake(dir);
+    const inputs: Array<unknown> = [];
+    const readInputs = (call: AgentCall) => {
+      const file = join(call.root, "workspace/.factory/stage-inputs.json");
+      inputs.push(existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null);
+    };
+    const { db, run } = await play(dir, (world) => {
+      world.results.triage = (call) => {
+        if (call.command.includes("Read the issue.")) return { ...TRIAGE, route: "investigate" };
+        readInputs(call);
+        return { ...TRIAGE, route: "rejected" };
+      };
+      world.results.stage = (call) => {
+        readInputs(call);
+        return { skill: "stage", summary: "Investigated.", outputs: { finding: "Already handled" } };
+      };
+    });
+    const steps = await db.stepsForRun(run.id);
+    const sessions = steps.map(
+      (step) => JSON.parse(readFileSync(step.transcripts![0]!, "utf8").split("\n")[0]!).session_id,
+    );
+    const child = steps[1]!;
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "read", "investigate", "decide", "REJECTED"]);
+    expect(sessions).toEqual(["session-sb-1", "session-sb-2", "session-sb-1"]);
+    expect(child.model).toBe("child-model");
+    expect(child.outcome?.child_run).toMatchObject({
+      id: child.id,
+      worker: "checker",
+      inputs: { instructions: "The issue assessment.", stages: { read: { deliverable: TRIAGE.deliverable } } },
+      outputs: { finding: "Already handled" },
+    });
+    expect(inputs).toMatchObject([
+      { instructions: "The issue assessment.", stages: { read: { deliverable: TRIAGE.deliverable } } },
+      { instructions: "The finding.", stages: { investigate: { finding: "Already handled" } } },
+    ]);
+  });
+
   dbTest("delivers a verified change when the verifier chooses end", async () => {
     const dir = flatOfs();
     addOfsIntake(dir);

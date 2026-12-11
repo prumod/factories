@@ -71,6 +71,7 @@ import type { SandboxPresence } from "./reattach.js";
 import { clock, sandboxStart } from "./sandbox-runner.js";
 import { approvalOf, askingStep, requestText, spentSnapshot, waitStateOf } from "./waits.js";
 import type { WaitReply } from "./waits.js";
+import { previousSessionSnapshot } from "./worker-session.js";
 import type { EventData, RunEvent } from "./templates.js";
 
 export { routeRunActions, RunActionError, type RunActionOutcome, type RunActions };
@@ -1005,6 +1006,10 @@ export class Engine<C extends Ctx = Ctx> {
    */
   async onSuccess(run: Run, step: Step): Promise<void> {
     const out = step.outcome as Dict;
+    if (step.session_snapshot_id) {
+      const previous = await previousSessionSnapshot(this.db, step);
+      if (previous !== undefined) await this.discardSnapshot(previous);
+    }
     // The step resumed from a wait has ended: the snapshot it resumed from is spent, whatever the step chose next.
     if (run.wait_snapshot_id) run = await this.spendWaitSnapshot(run);
     // A Worker's request in any Stage: the run waits for a person. The decline note stays until the Stage succeeds.
