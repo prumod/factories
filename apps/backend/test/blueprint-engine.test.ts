@@ -509,6 +509,62 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     ]);
   });
 
+  dbTest("an unplanned approval is a Question, and the decline goes back to the asking Stage's Worker", async () => {
+    const dir = flatOfs();
+    addOfsIntake(dir);
+    const world = outside(dir);
+    const asked = {
+      skill: "question",
+      prompt: "Approve this release note: 'Adds subtract'?",
+      choices: ["approve", "decline"],
+    };
+    const prompts: Array<string> = [];
+    world.results.implement = (call) => {
+      prompts.push(call.command);
+      return prompts.length === 1 ? asked : implementOk(call);
+    };
+    world.results.verify = (call) => verdict(call, { route: "end" });
+    const { db } = await freshDb();
+    const engine = factory(db, world);
+    const ref = `${world.gh.repo}#${ISSUE}`;
+    for (let tick = 0; tick < 6 && (await db.runForIssue(ref))?.state !== "AWAIT_ANSWER"; tick++) await cycle(engine);
+    const waiting = (await db.runForIssue(ref))!;
+
+    await engine.answerRun(waiting.id, "decline", waiting.state_seq);
+    const run = await runToEnd(engine, db, world);
+
+    expect(waiting.state).toBe("AWAIT_ANSWER");
+    expect(await history(db, run)).toEqual([
+      "RECEIVED",
+      "implement",
+      "AWAIT_ANSWER",
+      "implement",
+      "verify",
+      "OPEN_PR",
+      "DONE",
+    ]);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("decline");
+    expect(prompts[1]).toContain("Approve this release note");
+  });
+
+  dbTest("an approval request is not a 0.1 Worker result: the Step fails instead of waiting", async () => {
+    const dir = flatOfs();
+    addOfsIntake(dir);
+    const world = outside(dir);
+    world.results.implement = () => ({ skill: "approval", kind: "content", text: "Adds subtract" });
+    const { db } = await freshDb();
+    const engine = factory(db, world);
+    const ref = `${world.gh.repo}#${ISSUE}`;
+    for (let tick = 0; tick < 3; tick++) await cycle(engine);
+    const run = (await db.runForIssue(ref))!;
+    const [step] = await db.stepsForRun(run.id);
+
+    expect(await history(db, run)).not.toContain("AWAIT_APPROVAL");
+    expect(step!.status).toBe("failed");
+    expect(step!.error ?? "").toContain("approval");
+  });
+
   dbTest("delivers a verified change when the verifier chooses end", async () => {
     const dir = flatOfs();
     addOfsIntake(dir);

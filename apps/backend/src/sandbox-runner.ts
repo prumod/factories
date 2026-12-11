@@ -1053,6 +1053,11 @@ export class AgentSandbox {
       throw new StepFailure(`${kind}: result file is not JSON: ${(error as Error).message}`);
     }
     const waitSkill = waitSkillOf(result);
+    if (waitSkill === "approval" && this.ctx.cfg.blueprint?.format === "0.1") {
+      throw new StepFailure(
+        `${kind}: a 0.1 definition has no approval requests: ask a Question with the choices "approve" and "decline"`,
+      );
+    }
     if (waitSkill !== null) {
       const wait = parseWaitRequest(kind, waitSkill, result);
       const snapshotId = await this.snapshotAndRelease();
