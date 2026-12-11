@@ -268,6 +268,21 @@ async function play(dir: string, setup: (o: Outside) => void = () => undefined) 
   return { o, db, eng, run };
 }
 
+/** The lines the continuation prompt (wait-reply-prompt) shows between `heading` and the next paragraph, fences dropped. */
+function blockAfter(command: string, heading: string): string {
+  const start = command.indexOf(heading);
+  if (start < 0) return "";
+  const lines = command.slice(start + heading.length).split("\n");
+  const body = lines.slice(1).filter((line) => !line.startsWith("```"));
+  const end = body.findIndex((line, index) => index > 0 && line.trim() === "");
+  return body
+    .slice(0, end < 0 ? undefined : end)
+    .join("\n")
+    .trim();
+}
+const replyBlockOf = (command: string): string => blockAfter(command, "Their reply:");
+const requestBlockOf = (command: string): string => blockAfter(command, "You asked:");
+
 const lastReason = async (db: PgDb, run: Run): Promise<string> => (await db.states(run.id)).at(-1)!.reason ?? "";
 
 // ---- routing through flat and nested Stages ----
@@ -509,44 +524,48 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     ]);
   });
 
-  dbTest("an unplanned approval is a Question, and the decline goes back to the asking Stage's Worker", async () => {
-    const dir = flatOfs();
-    addOfsIntake(dir);
-    const world = outside(dir);
-    const asked = {
-      skill: "question",
-      prompt: "Approve this release note: 'Adds subtract'?",
-      choices: ["approve", "decline"],
-    };
-    const prompts: Array<string> = [];
-    world.results.implement = (call) => {
-      prompts.push(call.command);
-      return prompts.length === 1 ? asked : implementOk(call);
-    };
-    world.results.verify = (call) => verdict(call, { route: "end" });
-    const { db } = await freshDb();
-    const engine = factory(db, world);
-    const ref = `${world.gh.repo}#${ISSUE}`;
-    for (let tick = 0; tick < 6 && (await db.runForIssue(ref))?.state !== "AWAIT_ANSWER"; tick++) await cycle(engine);
-    const waiting = (await db.runForIssue(ref))!;
+  dbTest.each(["approve", "decline"])(
+    "an unplanned approval is a Question, and the %s reaches the asking Stage's Worker",
+    async (reply) => {
+      const dir = flatOfs();
+      addOfsIntake(dir);
+      const world = outside(dir);
+      const asked = {
+        skill: "question",
+        prompt: "Approve this release note: 'Adds subtract'?",
+        choices: ["approve", "decline"],
+      };
+      const prompts: Array<string> = [];
+      world.results.implement = (call) => {
+        prompts.push(call.command);
+        return prompts.length === 1 ? asked : implementOk(call);
+      };
+      world.results.verify = (call) => verdict(call, { route: "end" });
+      const { db } = await freshDb();
+      const engine = factory(db, world);
+      const ref = `${world.gh.repo}#${ISSUE}`;
+      for (let tick = 0; tick < 6 && (await db.runForIssue(ref))?.state !== "AWAIT_ANSWER"; tick++)
+        await cycle(engine);
+      const waiting = (await db.runForIssue(ref))!;
 
-    await engine.answerRun(waiting.id, "decline", waiting.state_seq);
-    const run = await runToEnd(engine, db, world);
+      await engine.answerRun(waiting.id, reply, waiting.state_seq);
+      const run = await runToEnd(engine, db, world);
 
-    expect(waiting.state).toBe("AWAIT_ANSWER");
-    expect(await history(db, run)).toEqual([
-      "RECEIVED",
-      "implement",
-      "AWAIT_ANSWER",
-      "implement",
-      "verify",
-      "OPEN_PR",
-      "DONE",
-    ]);
-    expect(prompts).toHaveLength(2);
-    expect(prompts[1]).toContain("decline");
-    expect(prompts[1]).toContain("Approve this release note");
-  });
+      expect(waiting.state).toBe("AWAIT_ANSWER");
+      expect(await history(db, run)).toEqual([
+        "RECEIVED",
+        "implement",
+        "AWAIT_ANSWER",
+        "implement",
+        "verify",
+        "OPEN_PR",
+        "DONE",
+      ]);
+      expect(prompts).toHaveLength(2);
+      expect(replyBlockOf(prompts[1]!)).toBe(reply);
+      expect(requestBlockOf(prompts[1]!)).toContain("Approve this release note");
+    },
+  );
 
   dbTest("an approval request is not a 0.1 Worker result: the Step fails instead of waiting", async () => {
     const dir = flatOfs();
