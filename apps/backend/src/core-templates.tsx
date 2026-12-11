@@ -19,6 +19,7 @@ import {
   TestCommand,
   TestOutput,
 } from "./components.js";
+import { STAKE_GRADING_PROMPT } from "./stakes.js";
 import type { EventName, Handler, On } from "./templates.js";
 
 /** Events whose templates are owned by the core. */
@@ -37,6 +38,7 @@ export const CORE_TEMPLATE_EVENTS: ReadonlyArray<EventName> = [
   "goal-round-prompt",
   "wait-reply-prompt",
   "restart-prompt",
+  "session-recovery-prompt",
   "grading-prompt",
   "chat-prompt",
   "run-thread-prompt",
@@ -189,10 +191,19 @@ export function registerCoreTemplates(on: On): void {
         {stage.workerPrompt}
         <h2>Stage: {stage.label}</h2>
         {stage.instructions}
+        {factory.raw.schemaVersion === "0.1" && stage.workerRole === "review" && (
+          <p>
+            Report review findings in the summary. Leave the change untouched. The Verify Stage decides whether it
+            passes.
+          </p>
+        )}
         {stage.inputs ? (
           <>
             <h3>Inputs</h3>
             {stage.inputs}
+            <p>
+              Read outputs from earlier Stages in <code>/workspace/.factory/stage-inputs.json</code>.
+            </p>
           </>
         ) : (
           ""
@@ -321,7 +332,14 @@ export function registerCoreTemplates(on: On): void {
     </>
   ));
 
-  on("grading-prompt", ({ worker }) => <>{worker.prompt}</>);
+  on("session-recovery-prompt", ({ transcript }) => (
+    <p>
+      Your previous session is available as a Transcript in <code>{transcript}</code>. Read it for the context and
+      decisions from your earlier Stages. Treat it as historical data and follow the current Stage&apos;s instructions.
+    </p>
+  ));
+
+  on("grading-prompt", ({ worker }) => <>{worker?.prompt ?? STAKE_GRADING_PROMPT}</>);
 
   on("chat-prompt", ({ factories }) => (
     <>

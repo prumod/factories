@@ -11,8 +11,10 @@ export function writeOfsFile(root: string, file: string, contents: string): void
   writeFileSync(path, contents);
 }
 
-export function flatOfs(edit: (factory: ReturnType<typeof flatFactory>) => void = () => undefined): string {
-  const root = tmp();
+export function flatOfs(
+  edit: (factory: ReturnType<typeof flatFactory>) => void = () => undefined,
+  root = tmp("factory-ofs-"),
+): string {
   const factory = flatFactory();
   edit(factory);
   writeOfsFile(root, "factory.yaml", stringify(factory));
