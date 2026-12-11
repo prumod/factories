@@ -18,7 +18,7 @@ import { approvalRouteProblems, isTerminalOutcome, reworkLimitProblem, stageNode
 import { FRONT_MATTER, loadYaml } from "./config.js";
 import type { Dict } from "./config.js";
 import { cronProblems, timezoneProblem } from "./cron.js";
-import { findCoreDir, globStar, isDir, isFile } from "./paths.js";
+import { codepointCompare, findCoreDir, globStar, isDir, isFile } from "./paths.js";
 import { readStakes, STAKE_SCHEMA } from "./stakes.js";
 
 // ajv-formats is CommonJS: under NodeNext its default import is the module object.
@@ -34,6 +34,20 @@ function formatValue(v: unknown): string {
 
 function listDir(base: string): Array<string> {
   return isDir(base) ? readdirSync(base) : [];
+}
+
+/** Paths of the `.json` files under `base`, relative to it, sorted like `globStar`. */
+function nestedJsonFiles(base: string): Array<string> {
+  return listDir(base)
+    .filter((name) => !name.startsWith("."))
+    .flatMap((name) =>
+      isDir(join(base, name))
+        ? nestedJsonFiles(join(base, name)).map((file) => join(name, file))
+        : name.endsWith(".json")
+          ? [name]
+          : [],
+    )
+    .sort(codepointCompare);
 }
 
 function newAjv(): Ajv2020 {
@@ -167,20 +181,21 @@ export class Checker {
 
   // ---- core ----
 
-  schemas(): void {
-    const dir = join(CORE, "schemas");
-    const files = globStar(dir, listDir(dir), (n) => n.endsWith(".json"));
+  /** Meta-validates every JSON file under `dir`, nested folders included, naming each by its path under `dir`. */
+  schemas(dir = join(CORE, "schemas")): void {
+    const files = nestedJsonFiles(dir);
     if (files.length === 0) this.errors.push("schemas/: no schemas found");
     // One Ajv for all files: each new one rebuilds the JSON Schema meta-schema, and that cost was most of a check.
     const ajv = newAjv();
-    for (const path of files) {
+    for (const file of files) {
+      const name = `schemas/${file}`;
       this.checked += 1;
       try {
-        const schema = JSON.parse(readFileSync(path, "utf8")) as Dict;
+        const schema = JSON.parse(readFileSync(join(dir, file), "utf8")) as Dict;
         if (!ajv.validateSchema(schema)) throw new Error(ajv.errorsText(ajv.errors));
-        this.out(`ok schemas/${basename(path)} (JSON Schema 2020-12)`);
+        this.out(`ok ${name} (JSON Schema 2020-12)`);
       } catch (error) {
-        this.errors.push(`schemas/${basename(path)}: not a valid JSON Schema: ${(error as Error).message}`);
+        this.errors.push(`${name}: not a valid JSON Schema: ${(error as Error).message}`);
       }
     }
   }
