@@ -1,0 +1,18 @@
+{
+  "id": "typescript-public-api-api",
+  "title": "TypeScript public API: @factory/api",
+  "extractor": "typescript-public-api",
+  "renderer": "api",
+  "inputs": {
+    "tsconfig": "packages/api/tsconfig.json"
+  },
+  "relevance": [
+    "packages/api/tsconfig.json",
+    "packages/api/**/*.ts",
+    "packages/api/**/*.tsx",
+    "packages/api/**/*.mts",
+    "packages/api/**/*.cts",
+    "packages/api/**/package.json",
+    "packages/api/**/tsconfig*.json"
+  ]
+}

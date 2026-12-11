@@ -1,0 +1,111 @@
+{
+  "format": "projections.bookmarks",
+  "version": 0,
+  "bookmarks": [
+    {
+      "id": "typescript-public-api-api-pr-162",
+      "title": "#162 feat: land v1alpha2 declarative blueprint factory on main (#156)",
+      "projectionId": "typescript-public-api-api",
+      "before": "22a0bd3f5d1fe5424039891ef28cbbd6e0c4d7e4",
+      "after": "cf82b43b615dc6c3965c4f3f2520a7cf47484f46"
+    },
+    {
+      "id": "typescript-public-api-api-pr-39",
+      "title": "#39 Dashboard: Agents and Automations (read-only)",
+      "projectionId": "typescript-public-api-api",
+      "before": "59556af197af3a5f3040e6e9ae576ae1c77d5e97",
+      "after": "3834fb0f8da257eed87ccf1eb38c4639711d64b6"
+    },
+    {
+      "id": "typescript-public-api-api-pr-71",
+      "title": "#71 Stakes: temporary rules for factory agents, scheduled like Anki",
+      "projectionId": "typescript-public-api-api",
+      "before": "a6e8328e0543f4b65db6942355fe5f33f494f69f",
+      "after": "893ba5f92ebbb3f59556a03f950bf5934d712635"
+    },
+    {
+      "id": "workspace-dependencies-pr-56",
+      "title": "#56 Dashboard chat, backend: engine actions, chat stores, Claude agent over AG-UI (#48)",
+      "projectionId": "workspace-dependencies",
+      "before": "e5a958e98cab95334c9129b515db5de1901f2ece",
+      "after": "4d5726550b19d74845aabcc55aec3ce919d8b231"
+    },
+    {
+      "id": "workspace-dependencies-pr-38",
+      "title": "#38 Dashboard: transcripts (Transcript and Raw tabs, tool ticks, subagents)",
+      "projectionId": "workspace-dependencies",
+      "before": "7f402467ba99c1eb03ab5d0a68c1ccbdfa3d45a2",
+      "after": "59556af197af3a5f3040e6e9ae576ae1c77d5e97"
+    },
+    {
+      "id": "workspace-dependencies-pr-133",
+      "title": "#133 Upgrade Vitest to 4.1.11",
+      "projectionId": "workspace-dependencies",
+      "before": "21d9492115c00510c97859485144824d1d02e5bb",
+      "after": "1e27ad96106304c000656bf50c8633f22811c351"
+    },
+    {
+      "id": "github-actions-jobs-deploy-pr-81",
+      "title": "#81 Build deployment images on GitHub Actions runners",
+      "projectionId": "github-actions-jobs-deploy",
+      "before": "e3894e77704d5f05e1e2551ecdab22f17e7ff391",
+      "after": "5fc40895f66657289ba412b0ad00cf6288d5fc6d"
+    },
+    {
+      "id": "github-actions-jobs-deploy-pr-251",
+      "title": "#251 Prepare the repository to go public: fork-safe CI, secret and workflow gates, license",
+      "projectionId": "github-actions-jobs-deploy",
+      "before": "e3a7b221313abfae4ae026a05e29a6a4cf5d7fff",
+      "after": "ccfed0423a929e378f0a77adae112e86bcf4284d"
+    },
+    {
+      "id": "github-actions-jobs-deploy-pr-245",
+      "title": "#245 ci: run deploys on their own runner label so they never wait behind tests",
+      "projectionId": "github-actions-jobs-deploy",
+      "before": "7a0024bab503ca79ded0c50bfd2c6494ffa3d69c",
+      "after": "9a014838c9071046e2541f2ff5f3a4447af686cc"
+    },
+    {
+      "id": "github-actions-jobs-deploy-staging-pr-81",
+      "title": "#81 Build deployment images on GitHub Actions runners",
+      "projectionId": "github-actions-jobs-deploy-staging",
+      "before": "e3894e77704d5f05e1e2551ecdab22f17e7ff391",
+      "after": "5fc40895f66657289ba412b0ad00cf6288d5fc6d"
+    },
+    {
+      "id": "github-actions-jobs-deploy-staging-pr-245",
+      "title": "#245 ci: run deploys on their own runner label so they never wait behind tests",
+      "projectionId": "github-actions-jobs-deploy-staging",
+      "before": "7a0024bab503ca79ded0c50bfd2c6494ffa3d69c",
+      "after": "9a014838c9071046e2541f2ff5f3a4447af686cc"
+    },
+    {
+      "id": "github-actions-jobs-deploy-staging-pr-235",
+      "title": "#235 ci: cancel superseded validate runs and skip staging deploys of draft pull requests",
+      "projectionId": "github-actions-jobs-deploy-staging",
+      "before": "92a35b33a0a53cb502fe200466a773c5151ba821",
+      "after": "e6228ec66d24a8aae553da7fa42253cf10ef7abe"
+    },
+    {
+      "id": "github-actions-jobs-validate-pr-10",
+      "title": "#10 Port the factory core from Python to TypeScript",
+      "projectionId": "github-actions-jobs-validate",
+      "before": "a2a286e8d4db513bef772974204c4a384b62e419",
+      "after": "d368255fd1b511a2ae254d8e6d6340b6eff1e089"
+    },
+    {
+      "id": "github-actions-jobs-validate-pr-93",
+      "title": "#93 Make the pre-push hook fast and CI quicker: parallel jobs, split stakes tests",
+      "projectionId": "github-actions-jobs-validate",
+      "before": "0a5fd7c817c9d954249973177a5b598e100b8286",
+      "after": "7c75b88779c16e8a615674f1b5b50d1ad55d35cc"
+    },
+    {
+      "id": "github-actions-jobs-validate-pr-251",
+      "title": "#251 Prepare the repository to go public: fork-safe CI, secret and workflow gates, license",
+      "projectionId": "github-actions-jobs-validate",
+      "before": "e3a7b221313abfae4ae026a05e29a6a4cf5d7fff",
+      "after": "ccfed0423a929e378f0a77adae112e86bcf4284d"
+    }
+  ]
+}

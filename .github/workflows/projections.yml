@@ -1,0 +1,44 @@
+# Projects every pull request and push to main with the definitions in .github/projections/ (docs:
+# https://github.com/githubnext/projections/blob/main/docs/setup/ci.md). It uploads the extractions, which
+# `projections compare --ci` compares, posts a summary comment on the pull request with PNG snapshots, commits main's
+# snapshots to .github/projections/snapshots, and attests the artifact.
+# Its own job, apart from validate: it needs write access, which the jobs that test the code don't get. It runs on a
+# GitHub-hosted runner, which has the Chrome the snapshots draw with. No projection runs repository code, so no trust.
+name: projections
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions: {}
+concurrency:
+  group: projections-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  project:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # snapshots-commit on main, snapshots-branch on pull requests
+      pull-requests: write # comment
+      id-token: write # attest
+      attestations: write # attest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false # extractors never see the token
+      # The TypeScript public API projection reads the repository's own installed TypeScript.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - uses: githubnext/projections@b51f670997b375db50d1e1253d02aa03e5f72b9f # v0.4.0
+        with:
+          comment: true
+          snapshots: >-
+            typescript-public-api-api workspace-dependencies github-actions-jobs-deploy
+            github-actions-jobs-deploy-staging github-actions-jobs-validate
+          snapshots-branch: projections-snapshots
+          snapshots-commit: true
+          attest: true
