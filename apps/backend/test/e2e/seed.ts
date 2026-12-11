@@ -382,6 +382,10 @@ export class Seed {
     );
   }
 
+  async runState(runId: string): Promise<string | undefined> {
+    return (await this.db.getRun(runId))?.state;
+  }
+
   async workerSessions(runId: string) {
     return (await this.db.stepsForRun(runId)).map((step) => {
       const path = step.transcripts?.[0];

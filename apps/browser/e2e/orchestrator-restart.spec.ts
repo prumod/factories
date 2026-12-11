@@ -29,11 +29,15 @@ async function waitForCompletedSteps(deployment: Deployment, count: number): Pro
   await expect.poll(() => deployment.seed.stepStatuses(), { timeout: 30_000 }).toEqual(completed);
 }
 
+async function waitForStage(deployment: Deployment, runId: string, stage: string): Promise<void> {
+  await expect.poll(() => deployment.seed.runState(runId), { timeout: 30_000 }).toBe(stage);
+}
+
 test("the Foreman resumes its session after the Orchestrator restarts between inline Stages", async () => {
   const deployment = new Deployment();
   const options = { runsDriven: true, inlineStages: true };
   try {
-    await deployment.start(options);
+    await deployment.start({ ...options, holdStage: "decide" });
     deployment.agentResult("triage", {
       skill: "triage",
       decision: "accept",
@@ -48,7 +52,7 @@ test("the Foreman resumes its session after the Orchestrator restarts between in
       startedAt: new Date(Date.now() - MIN),
     });
     deployment.releaseAgents();
-    await waitForCompletedSteps(deployment, 1);
+    await waitForStage(deployment, id, "decide");
     const ended = await deployment.terminate("SIGKILL");
     const stopped = await deployment.seed.stepStatuses();
     const [first] = await deployment.seed.workerSessions(id);

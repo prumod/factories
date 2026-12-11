@@ -84,11 +84,19 @@ class OneRepoGitHub extends FakeGitHub {
  * (fakes/durable-sandboxes.ts): a spec restarts the server on the same database and the same sandboxes (spec #282).
  */
 const RUNS_DRIVEN = process.env.E2E_RUNS_DRIVEN === "1";
+const HOLD_STAGE = process.env.E2E_HOLD_STAGE;
 
 /** The engine sees no open runs: the suite writes runs into the database (seed.ts) and owns their state. */
 class SeededDb extends PgDb {
   override async openRuns(_factory: string): Promise<[]> {
     return [];
+  }
+}
+
+/** Let the engine Move into the held Stage, and leave its Steps for the next server. */
+class DrivenDb extends PgDb {
+  override async openRuns(factory: string) {
+    return (await super.openRuns(factory)).filter((run) => run.state !== HOLD_STAGE);
   }
 }
 
@@ -430,7 +438,7 @@ const svc: Services = {
         ? []
         : cfgs,
   db: () =>
-    RUNS_DRIVEN ? new PgDb({ connectionString: databaseUrl }) : new SeededDb({ connectionString: databaseUrl }),
+    RUNS_DRIVEN ? new DrivenDb({ connectionString: databaseUrl }) : new SeededDb({ connectionString: databaseUrl }),
   githubApp: () => gitHubAppFromDir(signingAppDir, request.defaults({ baseUrl: github.url })),
   // The fixture factory's repository is in memory; any other repository (a registered one) is on the HTTP fake.
   github: (tokens) => {
