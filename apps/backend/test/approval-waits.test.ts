@@ -114,13 +114,13 @@ describe("Approval requests (AWAIT_APPROVAL)", () => {
       approvalKind: "content",
       text: "Publish key [REDACTED]?",
     });
-    expect((await w.lastTransition()).reason).not.toContain(SECRET);
+    expect((await w.lastMove()).reason).not.toContain(SECRET);
 
     await w.actions.declineRun(w.runId, (await w.run()).state_seq, `Remove ${SECRET} first`);
 
     const run = await w.run();
     expect(run.state).toBe("spec");
-    expect((await w.lastTransition()).reason).toBe("the operator declined: Remove [REDACTED] first");
+    expect((await w.lastMove()).reason).toBe("the operator declined: Remove [REDACTED] first");
     expect(JSON.stringify(run.feedback)).not.toContain(SECRET);
     expect(run.feedback).toMatchObject({ source: "decline", stage: "spec", note: "Remove [REDACTED] first" });
   });
@@ -316,7 +316,7 @@ async function waitingForDone(db: PgDb, route: "approve" | "decline"): Promise<{
   const engine = new Engine(ctx);
   const run = await db.createRun("run-1", FACTORY, makeTicket(), "v", "issue-assigned");
   if (!run) throw new Error("the run was not created");
-  await db.transition(run.id, "implement", "entered for the test");
+  await db.move(run.id, "implement", "entered for the test");
   const w = new Waits(cfg, db, sb, engine, routeRunActions([engine]), run.id);
   await enterWait(w, "AWAIT_APPROVAL", APPROVAL_CONTENT);
   await db.updateRun(run.id, {
@@ -344,12 +344,12 @@ describe("approve or decline routed to done (the terminal route that delivers th
     );
 
     dbTest(
-      `${route} to done that loses the run to a newer transition keeps the wait snapshot and does not delete it`,
+      `${route} to done that loses the run to a newer move keeps the wait snapshot and does not delete it`,
       async () => {
         const { db } = await freshDb();
         const { w, snapshot } = await waitingForDone(db, route);
         const stale = await w.run();
-        // A newer transition moves the run on after the operator read it: the route's move is refused.
+        // A newer move moves the run on after the operator read it: the route's move is refused.
         await w.atSeq(stale.state_seq + 1);
 
         const attempt =

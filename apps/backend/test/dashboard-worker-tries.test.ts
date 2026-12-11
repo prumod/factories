@@ -48,13 +48,13 @@ describe("a Worker's recent tries", () => {
 
     // The older steps: 30 tries of the implementer's own state, IMPLEMENT.
     const mine = (await db.createRun("run-mine", "f", ticket(1), "v", "issue-assigned"))!;
-    await db.transition(mine.id, "implement", "plan ready", 1, {});
+    await db.move(mine.id, "implement", "plan ready", 1, {});
     const atImplement = (await db.getRun(mine.id))!;
     for (let i = 1; i <= 30; i++) await db.createStep(atImplement, role, "m", i, "claude");
 
     // The newer steps: 100 tries of another state (triage) that share the implementer's role.
     const other = (await db.createRun("run-other", "f", ticket(2), "v", "issue-assigned"))!;
-    await db.transition(other.id, "triage", "picked from the queue", 1, {});
+    await db.move(other.id, "triage", "picked from the queue", 1, {});
     const atTriage = (await db.getRun(other.id))!;
     for (let i = 1; i <= 100; i++) await db.createStep(atTriage, role, "m", i, "claude");
 

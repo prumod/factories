@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { GitHubError } from "../src/adapters/github.js";
 import type { GitHubApi, Params } from "../src/adapters/github.js";
 import { markerKey } from "../src/adapters/intake.js";
-import type { AgentProvider, SchedulerSettings } from "../src/config.js";
+import type { Harness, SchedulerSettings } from "../src/config.js";
 import type {
   AccessRequestRow,
   AgentCommand,
@@ -678,7 +678,7 @@ export class MemDb implements Partial<Db> {
     role: string | null,
     model: string | null,
     tryNo: number,
-    provider: AgentProvider,
+    provider: Harness,
   ): Promise<Step | null> {
     const r = this.runs.get(run.id);
     if (!r || r.state !== run.state || r.state_seq !== run.state_seq || r.revert_pending) return null;
@@ -959,7 +959,7 @@ export class MemDb implements Partial<Db> {
     const p = r?.revert_pending;
     if (!r || !p || p.token !== token) return false;
     r.revert_pending = null;
-    await this.transition(id, p.move.state, p.move.reason, p.move.attempt, {
+    await this.move(id, p.move.state, p.move.reason, p.move.attempt, {
       ...(structuredClone(p.move.fields) as RunFields),
       head_sha: p.sha,
     });
@@ -975,8 +975,8 @@ export class MemDb implements Partial<Db> {
       r.factory === factory && r.revert_pending ? [structuredClone(r)] : [],
     );
   }
-  /** As PgDb.transition: every move bumps state_seq, and any move but OPEN_PR or DONE drops the run's grades. A pending Revert refuses every move. */
-  async transition(
+  /** As PgDb.move: every move bumps state_seq, and any move but OPEN_PR or DONE drops the run's grades. A pending Revert refuses every move. */
+  async move(
     id: string,
     state: string,
     reason: string | null = null,

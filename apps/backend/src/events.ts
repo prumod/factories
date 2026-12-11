@@ -1,7 +1,7 @@
 /**
  * The events outbox and the internal event bus. An engine-recorded fact (a push, a PR opening, a notification) is
  * written to the `events` table in the same transaction as the change that caused it (see `Db.updateRun`,
- * `Db.transition` and `Db.finishRevert`). The dispatcher then delivers each pending row to its subscriber on the
+ * `Db.move` and `Db.finishRevert`). The dispatcher then delivers each pending row to its subscriber on the
  * engine's tick. Delivery is at least once: a row stays pending until its subscriber returns, so a subscriber must
  * tolerate the same event twice (it gets the same `id` each time).
  */

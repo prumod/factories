@@ -139,11 +139,11 @@ export class Waits {
     return runPrompt(run, await this.db.states(run.id), await this.db.stepsForRun(run.id), (text) => text);
   }
 
-  /** The state of the run's latest transition, and its reason. */
-  async lastTransition(): Promise<{ state: string; reason: string | null }> {
+  /** The state of the run's latest move, and its reason. */
+  async lastMove(): Promise<{ state: string; reason: string | null }> {
     const states = await this.db.states(this.runId);
     const last = states.at(-1);
-    if (!last) throw new Error(`no transitions for ${this.runId}`);
+    if (!last) throw new Error(`no moves for ${this.runId}`);
     return { state: last.state, reason: last.reason ?? null };
   }
 }
@@ -173,7 +173,7 @@ export async function startWaits(db: PgDb, stage: string): Promise<Waits> {
   const engine = new Engine(ctx);
   const run = await db.createRun("run-1", FACTORY, makeTicket(), "v", "issue-assigned");
   if (!run) throw new Error("the run was not created");
-  await db.transition(run.id, stage, "entered for the test");
+  await db.move(run.id, stage, "entered for the test");
   return new Waits(cfg, db, sb, engine, routeRunActions([engine]), run.id);
 }
 

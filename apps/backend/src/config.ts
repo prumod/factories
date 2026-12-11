@@ -137,7 +137,7 @@ export interface SkillInfo {
   description: string;
 }
 
-export type AgentProvider = "claude" | "agy";
+export type Harness = "claude" | "agy";
 
 export interface Trigger {
   name: string;
@@ -150,7 +150,7 @@ export interface Worker {
   name: string;
   description: string;
   workerRole: string;
-  provider: AgentProvider;
+  provider: Harness;
   model: string;
   effort?: string;
   runner: string;
@@ -300,7 +300,7 @@ export const SCHEDULER_DEFAULTS: Readonly<SchedulerSettings> = {
 export interface WorkerDefaults {
   model: string;
   runner: string;
-  provider: AgentProvider;
+  provider: Harness;
   effort?: string;
 }
 
@@ -451,7 +451,7 @@ export class Config {
     return {
       model: req(defaults, "model"),
       runner: req(defaults, "runner"),
-      provider: (defaults.provider || "claude") as AgentProvider,
+      provider: (defaults.provider || "claude") as Harness,
       ...(defaults.effort ? { effort: String(defaults.effort) } : {}),
     };
   }
@@ -784,7 +784,7 @@ export function load(root: string, coreDir: string = HOME, githubFolder: GitHubF
       name,
       description: String(front.description ?? "").trim(),
       workerRole: front.workerRole,
-      provider: (front.provider || defaults.provider || "claude") as AgentProvider,
+      provider: (front.provider || defaults.provider || "claude") as Harness,
       model: front.model || defaults.model,
       effort: front.effort || defaults.effort,
       runner: front.runner || defaults.runner,

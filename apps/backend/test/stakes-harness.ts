@@ -95,7 +95,7 @@ export async function inMemory(files: Record<string, string>, scheduler?: Dict):
       return w.mem.addStep(r, { id: `${id}-s${r.state_seq}-t${tryNo}`, role: roleFor(w.ctx.cfg, r.state), try: tryNo });
     },
     fixAttemptAfterCi: async (id) => {
-      await w.ctx.db.transition(id, "implement", "fix attempt 1: CI failed", 2, {
+      await w.ctx.db.move(id, "implement", "fix attempt 1: CI failed", 2, {
         fix_attempts: 1,
         feedback: { source: "ci", checks: [] },
       });
@@ -138,7 +138,7 @@ export function onPostgres(w: World, db: PgDb, dir: string): Staked {
   });
   const newRun = async (id: string, ticket = w.run.ticket) => {
     await db.createRun(id, w.run.factory, ticket, "v", w.run.automation!);
-    await db.transition(id, "implement", "plan ready", 1, { plan: PLAN_OK });
+    await db.move(id, "implement", "plan ready", 1, { plan: PLAN_OK });
     return (await db.getRun(id))!;
   };
   return {
@@ -147,7 +147,7 @@ export function onPostgres(w: World, db: PgDb, dir: string): Staked {
     newRun,
     fixAttempt: async (id) => {
       const r = (await db.getRun(id))!;
-      await db.transition(id, "implement", "fix", r.fix_attempts + 2, {
+      await db.move(id, "implement", "fix", r.fix_attempts + 2, {
         fix_attempts: r.fix_attempts + 1,
         feedback: { source: "implement", reason: "again" },
       });
@@ -157,7 +157,7 @@ export function onPostgres(w: World, db: PgDb, dir: string): Staked {
       return (await db.createStep(r, roleFor(w.ctx.cfg, r.state), "m", tryNo, "claude"))!;
     },
     fixAttemptAfterCi: async (id) => {
-      await db.transition(id, "implement", "fix attempt 1: CI failed", 2, {
+      await db.move(id, "implement", "fix attempt 1: CI failed", 2, {
         fix_attempts: 1,
         feedback: { source: "ci", checks: [] },
       });
@@ -244,7 +244,7 @@ export async function implemented(s: Staked, id: string): Promise<string> {
 
 /** Move the run to GRADE and run one GRADE step. */
 export async function grade(s: Staked, id: string): Promise<Dict> {
-  await s.w.ctx.db.transition(id, "GRADE", "verifier passed");
+  await s.w.ctx.db.move(id, "GRADE", "verifier passed");
   const step = await s.step(id);
   await s.w.ctx.db.claimStep(step.id);
   return doGrade(s.w.ctx, (await s.w.ctx.db.getRun(id))!, step);
@@ -290,7 +290,7 @@ export async function openPr(s: Staked, id = "run-1"): Promise<string> {
   await db.updateRun(id, {
     verdict: { verdict: "pass", commit_sha: head, model: "m", tamper_check: "clean", summary: "ok", checks: [] },
   });
-  await db.transition(id, "OPEN_PR", "graded");
+  await db.move(id, "OPEN_PR", "graded");
   await doOpenPr(s.w.ctx, (await db.getRun(id))!, await s.step(id));
   const pr = (await db.getRun(id))!.pr!;
   return s.w.gh.pulls.find((p) => p.number === pr.number)!.body;

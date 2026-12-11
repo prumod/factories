@@ -238,7 +238,7 @@ describe("stage setting precedence: blueprint entry > stage Markdown front matte
     expect(assignStage(defaults, stage(defaults, "implement")).runner).toBe("linux-small");
   });
 
-  test("the model, Agent provider and effort come from the Worker, else workerDefaults", () => {
+  test("the model, Harness and effort come from the Worker, else workerDefaults", () => {
     const cfg = layered((raw) => {
       raw.blueprint.stages[2].worker = "other";
       raw.workerDefaults.effort = "low";

@@ -2,7 +2,7 @@
  * Whether an Orchestrator restart re-attaches a running step to its sandbox (spec #282, ADR 0005). A pure decision in
  * the manner of ADR 0003: it takes facts, not services, and returns the plan the engine's recovery carries out.
  */
-import type { AgentProvider } from "./config.js";
+import type { Harness } from "./config.js";
 
 /** What the sandbox server lists for the step's sandbox: this step's own, none, or one that is not this step's. */
 export type SandboxPresence = "present" | "missing" | "foreign";
@@ -13,7 +13,7 @@ export interface ReattachFacts {
   enabled: boolean;
   step: {
     status: string;
-    provider: AgentProvider;
+    provider: Harness;
     state: string;
     stateSeq: number;
     sandboxId: string | null;
@@ -24,8 +24,8 @@ export interface ReattachFacts {
   };
   /** The step's run; null when it no longer exists. */
   run: { state: string; stateSeq: number; revertPending: boolean } | null;
-  /** The provider the loaded definition gives the step's stage now; null when the definition has no stage of that ID. */
-  stageProvider: AgentProvider | null;
+  /** The Harness the loaded definition gives the step's stage now; null when the definition has no stage of that ID. */
+  stageHarness: Harness | null;
   /** The step's sandbox as listed; null when the sandboxes could not be listed. */
   sandbox: SandboxPresence | null;
 }
@@ -52,9 +52,9 @@ export function decideReattach(facts: ReattachFacts): ReattachPlan {
     return interrupt("the run moved on");
   if (step.provider !== "claude") return interrupt(`its agent runs on ${step.provider}`);
   if (Object.hasOwn(NOT_REATTACHED, step.state)) return interrupt(NOT_REATTACHED[step.state]!);
-  // A definition change since the step started can drop its stage or move it to another provider: its agent is then not the stage's.
-  if (facts.stageProvider === null) return interrupt("its stage is no longer in the definition");
-  if (facts.stageProvider !== "claude") return interrupt(`its stage now runs on ${facts.stageProvider}`);
+  // A definition change since the step started can drop its stage or move it to another Harness: its agent is then not the stage's.
+  if (facts.stageHarness === null) return interrupt("its stage is no longer in the definition");
+  if (facts.stageHarness !== "claude") return interrupt(`its stage now runs on ${facts.stageHarness}`);
   if (facts.sandbox === null) return interrupt("the sandboxes could not be listed");
   if (step.sandboxId === null || facts.sandbox === "missing") return interrupt("its sandbox was gone");
   if (facts.sandbox === "foreign") return interrupt("its sandbox is not its own");

@@ -93,9 +93,9 @@ describe("transactional atomicity", () => {
       subject: "ESCALATED:",
       payload: { event: "ESCALATED", message: "m" },
     };
-    expect(await db.transition(run.id, "ESCALATED", "r", null, {}, run.state_seq + 5, [event])).toBe(false);
+    expect(await db.move(run.id, "ESCALATED", "r", null, {}, run.state_seq + 5, [event])).toBe(false);
     expect(await db.eventsForRun(run.id)).toEqual([]);
-    expect(await db.transition(run.id, "ESCALATED", "r", null, {}, run.state_seq, [event])).toBe(true);
+    expect(await db.move(run.id, "ESCALATED", "r", null, {}, run.state_seq, [event])).toBe(true);
     expect((await db.getRun(run.id))!.state).toBe("ESCALATED");
     expect(await db.eventsForRun(run.id, "notification")).toHaveLength(1);
   });
@@ -104,7 +104,7 @@ describe("transactional atomicity", () => {
     const { db } = await freshDb();
     const run = await newRun(db);
     await expect(
-      db.transition(run.id, "ESCALATED", "r", null, {}, run.state_seq, [
+      db.move(run.id, "ESCALATED", "r", null, {}, run.state_seq, [
         { kind: "bogus" as never, subject: "x", payload: {} },
       ]),
     ).rejects.toThrow();

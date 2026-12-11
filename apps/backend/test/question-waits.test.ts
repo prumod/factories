@@ -45,7 +45,7 @@ describe("Questions (AWAIT_ANSWER)", () => {
 
       const run = await w.run();
       expect(run.state).toBe("ESCALATED");
-      expect((await w.lastTransition()).reason).toContain("reached its rework limit of 1");
+      expect((await w.lastMove()).reason).toContain("reached its rework limit of 1");
       expect(w.sb.snapshotsDeleted).toEqual([snapshot]);
       expect(run.wait_snapshot_id).toBeNull();
     },
@@ -71,7 +71,7 @@ describe("Questions (AWAIT_ANSWER)", () => {
       await w.submit(PLAN_BACK_TO_SPEC);
 
       expect((await w.run()).state).toBe("ESCALATED");
-      expect((await w.lastTransition()).reason).toContain("reached its rework limit of 1");
+      expect((await w.lastMove()).reason).toContain("reached its rework limit of 1");
     },
   );
 
@@ -94,12 +94,12 @@ describe("Questions (AWAIT_ANSWER)", () => {
       prompt: "Is [REDACTED] the key?",
       choices: ["use [REDACTED]", "rotate it"],
     });
-    expect((await w.lastTransition()).reason).not.toContain(SECRET);
+    expect((await w.lastMove()).reason).not.toContain(SECRET);
 
     await w.actions.answerRun(w.runId, `rotate ${SECRET}`, (await w.run()).state_seq);
 
     const run = await w.run();
-    expect((await w.lastTransition()).reason).toBe("the operator answered: rotate [REDACTED]");
+    expect((await w.lastMove()).reason).toBe("the operator answered: rotate [REDACTED]");
     expect(JSON.stringify(run.feedback)).not.toContain(SECRET);
     expect(run.feedback).toMatchObject({
       source: "wait",

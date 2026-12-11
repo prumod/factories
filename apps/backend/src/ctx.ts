@@ -141,10 +141,10 @@ export interface ClaudeGateway {
 }
 
 /**
- * The host secrets the agent providers run on. The sandbox runner reads them through this, so a step's code never
+ * The host secrets the harnesses run on. The sandbox runner reads them through this, so a step's code never
  * touches the environment or the host's files (sandbox-runner.ts: HOST_CREDENTIALS is the default).
  */
-export interface ProviderCredentials {
+export interface HarnessCredentials {
   /** The Claude Code subscription token (CLAUDE_CODE_OAUTH_TOKEN), or undefined when it is not set. */
   claudeOauthToken(): string | undefined;
   /**
@@ -168,7 +168,7 @@ export interface StepCtx extends Ctx {
   /** The git URL of a repository, OWNER/NAME (default https://github.com/OWNER/NAME.git). */
   gitRemote?: (repo: string) => string;
   /** Provider credentials (default: the host's, sandbox-runner.ts HOST_CREDENTIALS). Tests pass their own. */
-  credentials?: ProviderCredentials;
+  credentials?: HarnessCredentials;
 }
 
 export interface Clock {

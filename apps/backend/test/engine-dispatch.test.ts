@@ -1,6 +1,6 @@
 /**
  * The engine starts each step itself: it claims the pending step and runs it in the background.
- * These cases cover the engine's transitions with a fake store. test/engine-db.test.ts runs the
+ * These cases cover the engine's moves with a fake store. test/engine-db.test.ts runs the
  * engine against Postgres.
  */
 import { describe, expect, test } from "vitest";
@@ -143,7 +143,7 @@ interface Calls {
   reverifies: Array<Dict>;
 }
 
-/** An engine whose transitions and side effects are recorded instead of run. */
+/** An engine whose moves and side effects are recorded instead of run. */
 function spyEngine(over: Partial<Db> = {}, cfgRaw: Dict = {}) {
   const made = makeEngine(over);
   const { eng } = made;
