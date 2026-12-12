@@ -212,7 +212,6 @@ export const doTriage = (ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntr
 export const doPlan = (ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntryOptions): Promise<Dict> =>
   doRead(ctx, run, step, async (r) => ({ "deliverable.json": await deliverable(ctx, r) }), entry);
 
-/** A plain stage reads the run's feedback too: a gate's Worker gets the person's reply there (engine.ts resumeGate). */
 export const doStage = (ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntryOptions): Promise<Dict> =>
   doRead(
     ctx,
@@ -221,7 +220,6 @@ export const doStage = (ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntry
     async (r) => ({
       "deliverable.json": await deliverable(ctx, r),
       "plan.json": r.plan || {},
-      ...(r.feedback ? { "feedback.json": r.feedback } : {}),
     }),
     entry,
   );
@@ -449,7 +447,6 @@ export async function runImplement(
     "deliverable.json": d,
     "plan.json": run.plan || {},
   };
-  if (run.feedback) inputs["feedback.json"] = run.feedback;
 
   const sandboxResult = await AgentSandbox.use(
     ctx,

@@ -246,6 +246,11 @@ export function registerCoreTemplates(on: On): void {
         ) : (
           ""
         )}
+        {stage.kind === "stage" && run.feedback?.scopeEntry === true && (
+          <p>
+            Read the send-back feedback in <code>/workspace/.factory/feedback.json</code>.
+          </p>
+        )}
         {run.feedback?.source === "gate" && run.feedback.gate === stage.id ? (
           <>
             <h2>The reply at the gate</h2>
@@ -355,7 +360,8 @@ export function registerCoreTemplates(on: On): void {
       </p>
       {scope !== undefined && (
         <p>
-          Read the Scope inputs in <code>/workspace/.factory/stage-inputs.json</code> if that file is present.
+          Read the Scope inputs in <code>/workspace/.factory/stage-inputs.json</code> and the send-back feedback in{" "}
+          <code>/workspace/.factory/feedback.json</code> when those files are present.
         </p>
       )}
       {scopeOutputs.length > 0 && (

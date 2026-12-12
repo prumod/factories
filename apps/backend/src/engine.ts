@@ -855,7 +855,13 @@ export class Engine<C extends Ctx = Ctx> {
     const spent = spentSnapshot(run, state, fields);
     const scope = run.scope_handoff?.stage;
     const clearHandoff = scope !== undefined && !isResumableState(state) && (run.state === scope || state !== scope);
+    const clearScopeFeedback =
+      run.feedback?.scopeEntry === true &&
+      !isResumableState(state) &&
+      !(isResumableState(run.state) && state === run.resume_state) &&
+      this.ctx.cfg.blueprint?.stages.get(state)?.parent !== run.state;
     const applied: RunFields = {
+      ...(clearScopeFeedback ? { feedback: null } : {}),
       ...(clearHandoff ? { scope_handoff: null } : {}),
       ...fields,
       ...(spent ? { wait_snapshot_id: null } : {}),
@@ -1356,8 +1362,8 @@ export class Engine<C extends Ctx = Ctx> {
 
   /**
    * Take the run along a picked route. `reason` is the move's reason; `about` says what the stage found when the route ends
-   * the run. A route into an implement Stage or nested Scope after the run has a change is a fix attempt, capped at max_fix_attempts
-   * whichever stage sent the run back; a route to `done` goes through deliver. A route back to a Stage counts
+   * the run. Once the run has a change, routes into implement Stages and returns to previously entered Scopes count
+   * against max_fix_attempts. A route to `done` goes through deliver. A route back to a Stage counts
    * against that Stage's rework_limit, whether a Worker or an operator at a gate chose it.
    */
   private async go(
@@ -1385,12 +1391,17 @@ export class Engine<C extends Ctx = Ctx> {
       return;
     }
     const kind = assignStage(this.ctx.cfg, target).kind;
-    const sendBack = await this.isRouteBack(run, stage.id, next.id);
-    if ((kind === "implement" || target.scopeStart) && run.head_sha && run.head_sha !== run.base_sha) {
+    const { sendBack, previouslyEntered } = await this.routeHistory(run, stage.id, next.id);
+    const fixesChange = kind === "implement" || (target.scopeStart && previouslyEntered);
+    if (fixesChange && run.head_sha && run.head_sha !== run.base_sha) {
       const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
-      await this.fixOrEscalate(run, feedback, `${stage.id} sent the change back to ${next.id}: ${about}`, next.id, {
-        rework: sendBack,
-      });
+      await this.fixOrEscalate(
+        run,
+        target.scopeStart ? { ...feedback, scopeEntry: true } : feedback,
+        `${stage.id} sent the change back to ${next.id}: ${about}`,
+        next.id,
+        { rework: sendBack },
+      );
       return;
     }
     if (
@@ -1403,22 +1414,24 @@ export class Engine<C extends Ctx = Ctx> {
       next.id,
       reason,
       kind === "implement" ? 1 : null,
-      over.fields ?? {},
+      target.scopeStart ? { ...over.fields, feedback: null } : (over.fields ?? {}),
       [],
       sendBack ? next.id : null,
     );
   }
 
-  /** OFS 0.1 counts returns since the run started or the last Rewind or Rerun. v1alpha2 uses declaration order. */
-  private async isRouteBack(run: Run, from: string, to: string): Promise<boolean> {
-    if (this.blueprint.format === "0.1") {
-      if (from === to) return true;
-      const states = await this.db.states(run.id);
-      const startSeq = run.rework_start_seq ?? 1;
-      return states.slice(-(run.state_seq - startSeq + 1)).some(({ state }) => state === to);
+  /** Fix attempts use the whole Scope history. OFS rework counts start over after Rewind or Rerun. */
+  private async routeHistory(run: Run, from: string, to: string) {
+    if (this.blueprint.format !== "0.1") {
+      const order = this.blueprint.order;
+      return { sendBack: order.indexOf(to) <= order.indexOf(from), previouslyEntered: false };
     }
-    const order = this.blueprint.order;
-    return order.indexOf(to) <= order.indexOf(from);
+    const states = await this.db.states(run.id);
+    const lastEntry = states.findLastIndex(({ state }) => state === to) + 1;
+    return {
+      sendBack: from === to || lastEntry >= (run.rework_start_seq ?? 1),
+      previouslyEntered: lastEntry > 0,
+    };
   }
 
   /**

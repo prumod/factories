@@ -23,7 +23,7 @@ import { z } from "zod";
 
 import * as agy from "./agy.js";
 import * as claude from "./claude.js";
-import { assignmentFor, isTransitionRole, RECORD_ROLE } from "./blueprint.js";
+import { assignmentFor, isTransitionRole, RECORD_ROLE, SCOPE_START_ROLE } from "./blueprint.js";
 import type { StageAssignment } from "./blueprint.js";
 import { DATA_DIR } from "./config.js";
 import type { SandboxSpec, StageGate, Worker } from "./config.js";
@@ -680,8 +680,12 @@ export class AgentSandbox {
   }
 
   async loadInputs(ws: Workspace | null, inputs: Record<string, unknown>): Promise<void> {
-    const parent = ofsStage(this.ctx, this.step.state)?.parent;
-    const feedback = parent && this.run.feedback ? { "feedback.json": this.run.feedback } : {};
+    const { kind } = this.assignment;
+    const receivesFeedback =
+      kind === "implement" ||
+      kind === "stage" ||
+      (this.step.role === SCOPE_START_ROLE && this.run.feedback?.scopeEntry === true);
+    const feedback = receivesFeedback && this.run.feedback ? { "feedback.json": this.run.feedback } : {};
     const files = { ...feedback, ...inputs, ...(await inputsForStage(this.ctx, this.step)) };
     const entries = new Map(
       Object.entries(files).map(
