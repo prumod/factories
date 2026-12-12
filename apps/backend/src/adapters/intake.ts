@@ -24,6 +24,13 @@ export function markerKey(body: string | null | undefined): string | null {
   return [...(body || "").matchAll(MARKER_RE)].at(-1)?.[1] ?? null;
 }
 
+const FOOTER_RE = /<!-- factory:([A-Za-z0-9:._-]+) -->\s*$/;
+
+/** The key of the marker that ends the body (the footer, then optional whitespace): a marker anywhere else is quoted text. */
+export function footerKey(body: string | null | undefined): string | null {
+  return FOOTER_RE.exec(body || "")?.[1] ?? null;
+}
+
 /** The source refused a comment for good: posting the same body again cannot succeed. */
 export class CommentRejectedError extends Error {
   override name = "CommentRejectedError";

@@ -360,7 +360,11 @@ describe("gaps: intake", () => {
   });
 
   test("comment returns the URL of an existing comment with the same key and posts nothing", async () => {
-    const gh = new FakeGitHub([], {}, { 7: [{ id: 1, body: `x ${marker("k1")}`, html_url: "https://c/1" }] });
+    const gh = new FakeGitHub(
+      [],
+      {},
+      { 7: [{ id: 1, body: `x ${marker("k1")}`, html_url: "https://c/1", user: { type: "Bot" } }] },
+    );
     expect(await new GitHubIntake(gh, "acme/api", []).comment("acme/api#7", "k1", "text")).toBe("https://c/1");
     expect(gh.requests).toEqual([]);
   });
@@ -381,31 +385,55 @@ describe("gaps: intake", () => {
 });
 
 describe("a comment posted through the GitHub client lands once", () => {
-  type Stored = { id: number; body: string; html_url: string; user: { type: string } };
+  type Stored = { id: number; body: string; html_url: string; user: { type: string }; updated_at: string };
 
-  /** An issue's comment thread behind GitHub's REST paths. `outcomes` says how each POST ends once it is stored. */
-  function issue(outcomes: Array<"ok" | "lost" | "unavailable" | "dropped">) {
-    const stored: Array<Stored> = [];
+  const NOW = new Date("2026-06-01T12:00:00Z");
+  const LONG_AGO = "2026-01-01T00:00:00Z";
+
+  /** A comment on the issue; `user` is who wrote it. */
+  const comment = (id: number, body: string, user = "Bot", updated_at = LONG_AGO): Stored => ({
+    id,
+    body,
+    html_url: `https://c/${id}`,
+    user: { type: user },
+    updated_at,
+  });
+
+  /**
+   * An issue's comment thread behind GitHub's REST paths: pages of 100 and the `since` filter on the comment's update time.
+   * `outcomes` says how each POST ends once it is stored; `failGets` maps the number of a GET (from 1) to the status it answers.
+   */
+  function issue(
+    outcomes: Array<"ok" | "lost" | "unavailable" | "dropped" | "unauthorized">,
+    opts: { seed?: Array<Stored>; failGets?: Record<number, number> } = {},
+  ) {
+    const stored: Array<Stored> = [...(opts.seed ?? [])];
     let posts = 0;
+    let gets = 0;
     const fetchFake = (async (url: URL, init: RequestInit) => {
-      if (init.method === "GET") return new Response(JSON.stringify(stored), { status: 200 });
+      if (init.method === "GET") {
+        gets++;
+        const failure = opts.failGets?.[gets];
+        if (failure !== undefined) return new Response("Not Found", { status: failure });
+        const since = url.searchParams.get("since");
+        const page = Number(url.searchParams.get("page") ?? 1);
+        const perPage = Number(url.searchParams.get("per_page") ?? 30);
+        const visible = stored.filter((c) => since === null || c.updated_at >= since);
+        return new Response(JSON.stringify(visible.slice((page - 1) * perPage, page * perPage)), { status: 200 });
+      }
       posts++;
-      const body = JSON.parse(String(init.body)).body as string;
-      const comment = {
-        id: stored.length + 1,
-        body,
-        html_url: `https://c/${stored.length + 1}`,
-        user: { type: "Bot" },
-      };
       const outcome = outcomes.shift() ?? "ok";
+      if (outcome === "unauthorized") return new Response("Bad credentials", { status: 401 });
+      const body = JSON.parse(String(init.body)).body as string;
+      const posted = comment(stored.length + 1, body, "Bot", NOW.toISOString());
       if (outcome === "dropped") throw Object.assign(new TypeError("fetch failed"), { name: "TypeError" });
-      stored.push(comment);
+      stored.push(posted);
       if (outcome === "lost") throw Object.assign(new TypeError("fetch failed"), { name: "TypeError" });
       if (outcome === "unavailable") return new Response("unavailable", { status: 503 });
-      return new Response(JSON.stringify(comment), { status: 201 });
+      return new Response(JSON.stringify(posted), { status: 201 });
     }) as unknown as typeof fetch;
     const gh = new GitHub(async () => "tok", { fetch: fetchFake, sleep: async () => undefined });
-    return { stored, intake: new GitHubIntake(gh, "acme/api", []), posts: () => posts };
+    return { stored, intake: new GitHubIntake(gh, "acme/api", [], { now: () => NOW }), posts: () => posts };
   }
 
   test.each(["lost", "unavailable"] as const)(
@@ -448,9 +476,16 @@ describe("a comment posted through the GitHub client lands once", () => {
   });
 
   test.each([
-    [422, "Validation Failed", true],
+    [400, "Bad Request", true],
     [404, "Not Found", true],
+    [410, "Gone", true],
+    [413, "Payload Too Large", true],
+    [422, "Validation Failed", true],
+    [401, "Bad credentials", false],
+    [403, "Resource not accessible by integration", false],
     [403, "You have exceeded a secondary rate limit", false],
+    [422, "You have exceeded a secondary rate limit. Please wait", false],
+    [422, "Abuse detection mechanism triggered", false],
     [429, "slow down", false],
     [408, "timeout", false],
     [500, "oops", false],
@@ -468,6 +503,76 @@ describe("a comment posted through the GitHub client lands once", () => {
 
     expect(failure).toBeInstanceOf(forGood ? CommentRejectedError : GitHubError);
     expect(failure).toHaveProperty("message", expect.stringContaining(String(status)));
+  });
+
+  test("a 401 is tried again on the next call and then posts once", async () => {
+    const { stored, intake, posts } = issue(["unauthorized"]);
+
+    const first = await intake.comment("acme/api#7", "k1", "text").catch((error: unknown) => error);
+    expect(first).toBeInstanceOf(GitHubError);
+    expect(first).not.toBeInstanceOf(CommentRejectedError);
+    expect(await intake.comment("acme/api#7", "k1", "text")).toBe("https://c/1");
+
+    expect(stored).toHaveLength(1);
+    expect(posts()).toBe(2);
+  });
+
+  test("a lost response is found even when the issue holds more comments than one listing reads", async () => {
+    const older = Array.from({ length: 1000 }, (_, i) => comment(i + 1, marker(`older-${i}`)));
+    const { stored, intake, posts } = issue(["lost"], { seed: older });
+
+    expect(await intake.comment("acme/api#7", "k1", "text")).toBe("https://c/1001");
+
+    expect(stored).toHaveLength(1001);
+    expect(posts()).toBe(1);
+  });
+
+  test("a human comment quoting the key inline does not stand for the factory's comment", async () => {
+    const { stored, intake, posts } = issue([], {
+      seed: [comment(1, `The footer looks like \`${marker("k1")}\` in the source.`, "User")],
+    });
+
+    expect(await intake.comment("acme/api#7", "k1", "text")).toBe("https://c/2");
+
+    expect(posts()).toBe(1);
+    expect(stored).toHaveLength(2);
+  });
+
+  test("a human comment ending with a matching footer does not stand for the factory's comment", async () => {
+    const { stored, intake, posts } = issue([], { seed: [comment(1, `copied\n\n${marker("k1")}\n`, "User")] });
+
+    expect(await intake.comment("acme/api#7", "k1", "text")).toBe("https://c/2");
+
+    expect(posts()).toBe(1);
+    expect(stored).toHaveLength(2);
+  });
+
+  test("a bot's comment ending with the footer, with trailing whitespace, is the factory's", async () => {
+    const { intake, posts } = issue([], { seed: [comment(1, `text\n\n${marker("k1")}\n\n`)] });
+
+    expect(await intake.comment("acme/api#7", "k1", "text")).toBe("https://c/1");
+
+    expect(posts()).toBe(0);
+  });
+
+  test("a lookup that fails before the POST is an ordinary error, not a refusal", async () => {
+    const { intake, posts } = issue([], { failGets: { 1: 404 } });
+
+    const failure = await intake.comment("acme/api#7", "k1", "text").catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(GitHubError);
+    expect(failure).not.toBeInstanceOf(CommentRejectedError);
+    expect(posts()).toBe(0);
+  });
+
+  test("a lookup that fails after an ambiguous POST is an ordinary error, not a refusal", async () => {
+    const { intake, posts } = issue(["dropped"], { failGets: { 2: 404 } });
+
+    const failure = await intake.comment("acme/api#7", "k1", "text").catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(GitHubError);
+    expect(failure).not.toBeInstanceOf(CommentRejectedError);
+    expect(posts()).toBe(1);
   });
 
   test("a marker quoted in the output neither hides the footer nor stands for another comment's key", async () => {
