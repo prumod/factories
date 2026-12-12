@@ -75,7 +75,7 @@ import { clock, sandboxStart } from "./sandbox-runner.js";
 import { approvalOf, askingStep, NO_APPROVAL_REQUESTS, requestText, spentSnapshot, waitStateOf } from "./waits.js";
 import type { WaitReply } from "./waits.js";
 import type { EventData, RunEvent } from "./templates.js";
-import { completedStageStep, readStageOutputs } from "./worker-session.js";
+import { completedStageStep, namedOutput, readStageOutputs } from "./worker-session.js";
 
 export { routeRunActions, RunActionError, type RunActionOutcome, type RunActions };
 
@@ -1166,8 +1166,8 @@ export class Engine<C extends Ctx = Ctx> {
 
   private async completeOfsStage(run: Run, stage: FlatStage, outcome: Dict, stageTry: number): Promise<void> {
     const kind = assignStage(this.ctx.cfg, stage).kind;
-    if (kind === "triage" && outcome.decision === "needs_info") return this.onTriage(run, stage, outcome);
     if (kind === "implement" && !outcome.ok) return this.onImplement(run, stage, outcome);
+    await this.postStageComment(run, stage, outcome);
     if (stage.unconditionalTransition) {
       return this.takeTransition(
         run,
@@ -1212,12 +1212,33 @@ export class Engine<C extends Ctx = Ctx> {
   ): Promise<void> {
     const kind = assignStage(this.ctx.cfg, stage).kind;
     const judged = kind === "verify" ? await this.recordVerdict(run, outcome) : run;
-    if (kind === "plan") return this.onPlan(run, stage, { ...outcome, route }, reason, outputs);
     const picked = await this.pick(judged, stage, route);
     if (!picked) return;
-    if (kind === "triage" && outcome.decision === "accept") await this.postDeliverable(run, outcome);
+    // The plan is kept with the Transition the Foreman took, so a later Stage reads where the plan led.
+    if (kind === "plan") await this.db.updateRun(run.id, { plan: { ...outcome, route } });
     const feedback = kind === "verify" ? { source: "verifier", verdict: outcome } : undefined;
-    await this.go(judged, stage, picked, reason, { feedback, outputs });
+    await this.go(judged, stage, picked, reason, {
+      feedback,
+      outputs,
+      fields: kind === "plan" ? { feedback: null } : {},
+    });
+  }
+
+  /**
+   * A 0.1 Stage's `comment` names one output of its result, which the core posts on the issue when the Stage's visit ends.
+   * The key holds the visit's state sequence, so a visit posts once however often the completion is read again, and a Stage
+   * entered again posts again. A result without that output posts nothing. The deliverable keeps the core's own template.
+   */
+  private async postStageComment(run: Run, stage: FlatStage, outcome: Dict): Promise<void> {
+    const output = stage.comment;
+    const value = output === undefined ? undefined : namedOutput(outcome, output);
+    if (output === undefined || value === undefined || value === null) return;
+    const text = typeof value === "string" ? value : JSON.stringify(value);
+    const body =
+      output === "deliverable" && outcome.verification !== undefined
+        ? this.ctx.cfg.emit("deliverable", run, { deliverable: text, verification: outcome.verification })
+        : this.ctx.cfg.emit("output-comment", run, { stage: stage.id, output, text });
+    await this.comment(run, `${run.id}:comment:${stage.id}:${run.state_seq}`, body);
   }
 
   private async postDeliverable(run: Run, outcome: Dict): Promise<void> {
@@ -1250,20 +1271,14 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  private async onPlan(
-    run: Run,
-    stage: FlatStage,
-    out: Dict,
-    reason = "plan ready",
-    outputs = readStageOutputs(out),
-  ): Promise<void> {
+  private async onPlan(run: Run, stage: FlatStage, out: Dict): Promise<void> {
     // The route is checked before the run waits for a person, so an approval always has somewhere to go.
     const picked = await this.pick(run, stage, out.route);
     if (!picked) return;
     await this.db.updateRun(run.id, { plan: out });
     // A terminal route has no stage to approve into, so the run never waits for an approval it could not use.
     if (picked.next.kind === "terminal") {
-      await this.go(run, stage, picked, reason, { outputs });
+      await this.go(run, stage, picked, "plan ready");
     } else if (this.ctx.cfg.planApprovalRisks.includes(out.risk)) {
       await this.comment(
         run,
@@ -1272,7 +1287,7 @@ export class Engine<C extends Ctx = Ctx> {
       );
       await this.move(run, "AWAIT_PLAN_APPROVAL", `${out.risk} risk plan`, null, { waiting_since: now() });
     } else {
-      await this.go(run, stage, picked, reason, { fields: { feedback: null } });
+      await this.go(run, stage, picked, "plan ready", { fields: { feedback: null } });
     }
   }
 

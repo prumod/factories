@@ -143,6 +143,27 @@ test.each<[string, (factory: Dict) => void, RegExp]>([
     /Gate name '12' is not supported yet/,
   ],
   [
+    "an empty Stage comment",
+    (definition) => {
+      definition.blueprint.stages.implement.comment = "";
+    },
+    /comment.*fewer than 1 characters/,
+  ],
+  [
+    "a misspelled Stage comment key",
+    (definition) => {
+      definition.blueprint.stages.implement.coment = "summary";
+    },
+    /coment.*additional propert/,
+  ],
+  [
+    "plan_approval, which Gates replace",
+    (definition) => {
+      definition.plan_approval = { required_for_risk: ["high"] };
+    },
+    /plan_approval.*additional propert/,
+  ],
+  [
     "Gate without outputs",
     (definition) => {
       definition.blueprint.stages.implement.gates = { approval: { prompt: "Approve?" } };
@@ -522,6 +543,13 @@ test.each<[string, (definition: Dict) => void, RegExp]>([
       };
     },
     /stage 'work'.*Gates on a nested Scope are not supported yet/,
+  ],
+  [
+    "a comment on a nested Scope",
+    (definition) => {
+      definition.blueprint.stages.work.comment = "outputs";
+    },
+    /stage 'work'.*comment on a nested Scope is not supported yet/,
   ],
   [
     "a timeout on a Scope",

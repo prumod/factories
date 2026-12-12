@@ -40,6 +40,15 @@ export function readStageOutputs(outcome: Outcome): unknown {
   return outcome;
 }
 
+/** The output of a Stage result that `name` names: a field of its `outputs`, else a field of the result; undefined when it holds none. */
+export function namedOutput(outcome: Outcome, name: string): unknown {
+  const declared: unknown = outcome.outputs;
+  if (declared !== null && typeof declared === "object" && Object.hasOwn(declared, name)) {
+    return Reflect.get(declared, name);
+  }
+  return Object.hasOwn(outcome, name) ? outcome[name] : undefined;
+}
+
 function buildStageInputs(instructions: string, steps: ReadonlyArray<Step>) {
   const completed = steps.filter(
     (prior) =>

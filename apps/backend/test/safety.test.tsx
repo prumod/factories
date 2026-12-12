@@ -113,6 +113,7 @@ const MESSAGE_EVENTS: { [N in MessageEvent]: Array<EventData[N]> } = {
     { deliverable: "A CSV button.", verification: "Click it." },
     { deliverable: "A CSV button.", verification: { run: "npm test -- csv" } },
   ],
+  "output-comment": [{ stage: "triage", output: "assessment", text: "Low risk; one file changes." }],
   "needs-info": [{ questions: ["Include hidden columns?", "Is there a row limit?"] }],
   gate: [
     {

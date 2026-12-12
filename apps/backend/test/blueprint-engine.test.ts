@@ -1059,6 +1059,264 @@ describe("declared Gates in a 0.1 Stage", () => {
   });
 });
 
+describe("the triage and plan rules live in a 0.1 Blueprint", () => {
+  const ambiguity = {
+    when: "The issue is ambiguous",
+    prompt: "Which behavior do you want?",
+    outputs: "The answers to the questions",
+  };
+  const highRisk = {
+    when: "The plan's risk is high",
+    prompt: "Approve this high-risk plan?",
+    outputs: "approve or revise, with feedback",
+  };
+  const deliverableComments = (o: Outside): Array<string> =>
+    o.gh.comments.filter(({ issue }) => issue === ISSUE).map(({ body }) => body);
+
+  function ruleDefinition(triage: Dict = {}, plan: Dict = {}): string {
+    const dir = flatOfs((definition: Dict) => {
+      definition.blueprint.start.to = "triage";
+      definition.blueprint.stages = {
+        triage: {
+          worker: "driver",
+          prompt: "Triage the issue.",
+          rework_limit: 2,
+          to: [
+            { stage: "rejected", when: "The issue is out of scope" },
+            { stage: "plan", when: "The issue is clear" },
+            { stage: "triage", when: "The issue needs more detail" },
+          ],
+          ...triage,
+        },
+        plan: {
+          worker: "planner",
+          prompt: "Plan the change.",
+          to: [
+            { stage: "rejected", when: "The plan is out of scope" },
+            { stage: "implement", when: "The plan is actionable" },
+          ],
+          ...plan,
+        },
+        ...definition.blueprint.stages,
+      };
+    });
+    writeOfsFile(dir, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nPlan the change.\n");
+    addOfsIntake(dir);
+    return dir;
+  }
+
+  /** The Foreman reads the triage outputs and the Gate replies, as the Stage's `to` conditions ask it to. */
+  function foremanReads(o: Outside, reason = "The Foreman read the outputs"): void {
+    o.results.transition = (call) => {
+      const context = transitionContext(call);
+      const replies = Object.values<Dict>(context.gates ?? {})
+        .map(({ reply }) => reply)
+        .join(" ");
+      if (context.stage === "triage") {
+        const rejected = context.outputs?.decision === "reject" || replies.includes("out of scope");
+        const unclear = context.outputs?.decision === "needs_info";
+        return { ...chooseTransition(call, rejected || unclear ? "rejected" : "plan"), reason };
+      }
+      return { ...chooseTransition(call, replies.includes("revise") ? "rejected" : "implement"), reason };
+    };
+  }
+
+  /** A triage Worker that opens the `questions` Gate on its first turn and accepts once it has the reply. */
+  function triageAsks(o: Outside): void {
+    o.results.triage = (call) =>
+      call.command.includes("Their reply:")
+        ? TRIAGE
+        : {
+            skill: "gate",
+            gate: "questions",
+            gate_verdicts: [{ name: "questions", opened: true, reason: "The title leaves the behavior open" }],
+          };
+  }
+
+  dbTest.each([
+    ["out of scope for us", ["RECEIVED", "triage", "AWAIT_GATE", "triage", "REJECTED"]],
+    [
+      "subtract two numbers",
+      ["RECEIVED", "triage", "AWAIT_GATE", "triage", "plan", "implement", "verify", "OPEN_PR", "DONE"],
+    ],
+  ])(
+    "a Gate on the triage Stage pauses the run and the reply %j sends it where the driver picks",
+    async (reply, moves) => {
+      // state verification
+      const o = outside(ruleDefinition({ gates: { questions: ambiguity } }));
+      triageAsks(o);
+      foremanReads(o);
+      const { db } = await freshDb();
+      const eng = factory(db, o);
+      const waiting = await untilState(eng, db, o, "AWAIT_GATE");
+      await eng.replyRun(waiting.id, waiting.state_seq, reply);
+      const run = await runToEnd(eng, db, o);
+      const routed = o.agentCalls.find(
+        (call) => call.skill === "transition" && transitionContext(call).stage === "triage",
+      )!;
+
+      expect(transitionContext(routed).gates.questions).toEqual({ reply, outputs: ambiguity.outputs });
+      expect(await history(db, run)).toEqual(moves);
+    },
+  );
+
+  dbTest("a triage that needs information asks through a Gate and never enters NEEDS_INFO", async () => {
+    // state verification
+    const o = outside(ruleDefinition({ gates: { questions: ambiguity } }));
+    triageAsks(o);
+    foremanReads(o);
+    const { db } = await freshDb();
+    const eng = factory(db, o);
+    const waiting = await untilState(eng, db, o, "AWAIT_GATE");
+    const prompt = runPrompt(waiting, await db.states(waiting.id), await db.stepsForRun(waiting.id), (text) => text);
+
+    expect(prompt).toMatchObject({ kind: "gate", text: expect.stringContaining(ambiguity.prompt) });
+    expect(await history(db, waiting)).not.toContain("NEEDS_INFO");
+  });
+
+  dbTest("a triage result that says needs_info is data for the Foreman, not a wait", async () => {
+    // state verification
+    const o = outside(ruleDefinition());
+    o.results.triage = () => ({
+      skill: "triage",
+      decision: "needs_info",
+      summary: "unclear",
+      questions: ["Which numbers?"],
+    });
+    foremanReads(o, "The issue cannot be started");
+    const { db } = await freshDb();
+    const run = await runToEnd(factory(db, o), db, o);
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "REJECTED"]);
+    expect(await lastReason(db, run)).toContain("The issue cannot be started");
+    expect(deliverableComments(o).join("\n")).not.toContain("needs more information");
+  });
+
+  dbTest("a triage that rejects the issue ends in REJECTED through a Transition to rejected", async () => {
+    // state verification
+    const world = outside(ruleDefinition());
+    world.results.triage = () => ({ skill: "triage", decision: "reject", summary: "no", reason: "Out of scope" });
+    foremanReads(world, "The issue asks for a new product");
+    const { db } = await freshDb();
+    const run = await runToEnd(factory(db, world), db, world);
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "REJECTED"]);
+    expect(await lastReason(db, run)).toContain("The issue asks for a new product");
+  });
+
+  dbTest.each([false, true])("a Gate on the plan Stage opens only when its condition holds (%s)", async (high) => {
+    // state verification
+    const o = outside(ruleDefinition({}, { gates: { approval: highRisk } }));
+    o.results.plan = (call) =>
+      high && !call.command.includes("Their reply:")
+        ? {
+            skill: "gate",
+            gate: "approval",
+            gate_verdicts: [{ name: "approval", opened: true, reason: "The plan changes the schema" }],
+          }
+        : {
+            ...PLAN,
+            risk: high ? "high" : "low",
+            ...(call.command.includes("Their reply:")
+              ? {}
+              : { gate_verdicts: [{ name: "approval", opened: false, reason: "The plan is small" }] }),
+          };
+    foremanReads(o);
+    const { db } = await freshDb();
+    const eng = factory(db, o);
+    const waiting = high ? await untilState(eng, db, o, "AWAIT_GATE") : null;
+    if (waiting) await eng.replyRun(waiting.id, waiting.state_seq, "approve");
+    const run = await runToEnd(eng, db, o);
+    const moves = await history(db, run);
+
+    expect(moves.includes("AWAIT_GATE")).toBe(high);
+    expect(moves).not.toContain("AWAIT_PLAN_APPROVAL");
+    expect(run).toMatchObject({ state: "DONE", plan: expect.objectContaining({ route: "implement" }) });
+  });
+
+  describe("a Stage's comment names an output the core posts on the issue", () => {
+    const accepted = (visit: number): Dict => ({ ...TRIAGE, deliverable: `A subtract function, visit ${visit}` });
+
+    dbTest("posts the deliverable once, after the Foreman's Transition is picked", async () => {
+      // state verification
+      const o = outside(ruleDefinition({ comment: "deliverable" }));
+      foremanReads(o);
+      const { db } = await freshDb();
+      const run = await runToEnd(factory(db, o), db, o);
+      const posted = deliverableComments(o).filter((body) => body.includes("Deliverable:"));
+
+      expect(run.state).toBe("DONE");
+      expect(posted).toHaveLength(1);
+      expect(posted[0]).toContain("A subtract function");
+      expect(posted[0]).toContain("unit test");
+    });
+
+    dbTest("posts once per visit when the Stage is entered again", async () => {
+      // state verification
+      const o = outside(ruleDefinition({ comment: "deliverable" }));
+      let visit = 0;
+      o.results.triage = () => accepted(++visit);
+      let routed = 0;
+      o.results.transition = (call) =>
+        chooseTransition(
+          call,
+          transitionContext(call).stage === "triage" ? (++routed === 1 ? "triage" : "plan") : "implement",
+        );
+      const { db } = await freshDb();
+      const run = await runToEnd(factory(db, o), db, o);
+      const posted = deliverableComments(o).filter((body) => body.includes("Deliverable:"));
+
+      expect(run.state).toBe("DONE");
+      expect(posted).toHaveLength(2);
+      expect(posted[0]).toContain("visit 1");
+      expect(posted[1]).toContain("visit 2");
+    });
+
+    dbTest("a Gate holds the post until its reply completes the Stage", async () => {
+      // state verification
+      const o = outside(ruleDefinition({ comment: "deliverable", gates: { questions: ambiguity } }));
+      triageAsks(o);
+      foremanReads(o);
+      const { db } = await freshDb();
+      const eng = factory(db, o);
+      const waiting = await untilState(eng, db, o, "AWAIT_GATE");
+      const before = deliverableComments(o).filter((body) => body.includes("Deliverable:"));
+      await eng.replyRun(waiting.id, waiting.state_seq, "subtract two numbers");
+      await runToEnd(eng, db, o);
+      const after = deliverableComments(o).filter((body) => body.includes("Deliverable:"));
+
+      expect(before).toHaveLength(0);
+      expect(after).toHaveLength(1);
+    });
+
+    dbTest("posts a named output of the Stage's result through the core's output template, redacted", async () => {
+      // state verification
+      const o = outside(ruleDefinition({ comment: "assessment", outputs: "An assessment of the issue" }));
+      o.results.triage = () => ({ ...TRIAGE, outputs: { assessment: "Rotate sk-ant-abcdefghijklmnop first" } });
+      foremanReads(o);
+      const { db } = await freshDb();
+      await runToEnd(factory(db, o), db, o);
+      const posted = deliverableComments(o).filter((body) => body.includes("assessment"));
+
+      expect(posted).toHaveLength(1);
+      expect(posted[0]).toContain("Rotate [REDACTED] first");
+      expect(posted[0]).toContain("`triage`");
+    });
+
+    dbTest("posts nothing when the result holds no such output", async () => {
+      // state verification
+      const o = outside(ruleDefinition({ comment: "deliverable" }));
+      o.results.triage = () => ({ skill: "triage", decision: "reject", summary: "no", reason: "Out of scope" });
+      foremanReads(o);
+      const { db } = await freshDb();
+      const run = await runToEnd(factory(db, o), db, o);
+
+      expect(run.state).toBe("REJECTED");
+      expect(deliverableComments(o).filter((body) => body.includes("Deliverable:"))).toHaveLength(0);
+    });
+  });
+});
+
 describe("a run walks a flat Open Factory Spec Blueprint", () => {
   dbTest("the Foreman reads review outputs and chooses the next Stage in its own session", async () => {
     const dir = flatOfs((definition: Dict) => {
@@ -1371,13 +1629,14 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     );
   });
 
-  dbTest("approves a 0.1 plan using the Foreman's stored choice independently of Step order", async () => {
+  dbTest("a 0.1 plan Gate reply drives the Foreman's choice independently of Step order", async () => {
     const dir = flatOfs((definition: Dict) => {
       definition.blueprint.start.to = "plan";
       definition.blueprint.stages = {
         plan: {
           worker: "planner",
           prompt: "Plan the change.",
+          gates: { approval: { when: "The plan's risk is high", prompt: "Approve?", outputs: "approve or revise" } },
           to: [
             { stage: "rejected", when: "The plan is out of scope" },
             { stage: "implement", when: "The plan is actionable" },
@@ -1389,23 +1648,29 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     writeOfsFile(dir, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nPlan the change.\n");
     addOfsIntake(dir);
     const world = outside(dir);
-    // Exercise the current engine approval path until 0.1 definitions can declare Gates.
-    world.cfg.raw.plan_approval = { required_for_risk: ["high"] };
-    world.results.plan = () => ({ ...PLAN, risk: "high", route: "rejected" });
+    world.results.plan = (call) =>
+      call.command.includes("Their reply:")
+        ? { ...PLAN, risk: "high", route: "rejected" }
+        : {
+            skill: "gate",
+            gate: "approval",
+            gate_verdicts: [{ name: "approval", opened: true, reason: "The plan changes the schema" }],
+          };
     world.results.transition = (call) => chooseTransition(call, "implement");
     const { db } = await freshDb();
     const engine = factory(db, world);
-    const waiting = await untilState(engine, db, world, "AWAIT_PLAN_APPROVAL");
+    const waiting = await untilState(engine, db, world, "AWAIT_GATE");
     const steps = await db.stepsForRun(waiting.id);
     const listing = vi.spyOn(db, "stepsForRun").mockResolvedValue(steps.toReversed());
     try {
-      await engine.approveRun(waiting.id, waiting.state_seq);
+      await engine.replyRun(waiting.id, waiting.state_seq, "approve");
     } finally {
       listing.mockRestore();
     }
+    const resumed = await untilState(engine, db, world, "implement");
 
-    expect(waiting.plan?.route).toBe("implement");
-    expect(await history(db, waiting)).toEqual(["RECEIVED", "plan", "AWAIT_PLAN_APPROVAL", "implement"]);
+    expect(resumed.plan?.route).toBe("implement");
+    expect(await history(db, resumed)).toEqual(["RECEIVED", "plan", "AWAIT_GATE", "plan", "implement"]);
   });
 
   dbTest("the Foreman chooses a conditional start before any Stage runs", async () => {
