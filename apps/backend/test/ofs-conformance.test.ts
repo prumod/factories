@@ -17,8 +17,6 @@ import type { Dict } from "../src/config.js";
 import { validate } from "./helpers.js";
 import { flatOfs, nestedOfs, writeOfsFile } from "./ofs-definition.js";
 
-type Edit = (root: string) => void;
-
 interface Must {
   /** The MUST's number in section 5, with the clause it states. */
   id: string;
