@@ -1031,7 +1031,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   });
   // The PR carries the routing label(s) that started the run: the issue's labels that are in
   // the automation's `labels` filter (adding a label the PR already has is a no-op).
-  const filterLabels = ctx.cfg.routingLabels(run.automation!);
+  const filterLabels = ctx.cfg.routingLabels(run.automation);
   const routing = ((run.ticket.labels ?? []) as Array<string>).filter((x) => filterLabels.includes(x));
   if (routing.length > 0)
     await ctx.gh.json("POST", `/repos/${repo}/issues/${pr.number}/labels`, { json: { labels: routing } });

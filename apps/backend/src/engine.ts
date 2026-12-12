@@ -625,7 +625,7 @@ export class Engine<C extends Ctx = Ctx> {
    */
   private async startRun(
     t: Ticket,
-    automation: string,
+    automation: string | null,
     after?: string | null,
     workspace: RunWorkspace = this.ctx.cfg.newRunWorkspace,
     approvalId?: string,
@@ -659,7 +659,7 @@ export class Engine<C extends Ctx = Ctx> {
       const last = await db.runForIssue(ticket.ref, cfg.name);
       if (last && !isTerminalState(last.state))
         throw new RunActionError("wrong_state", "This issue already has an open run.");
-      const run = await this.startRun(ticket, "dashboard", last?.id ?? null);
+      const run = await this.startRun(ticket, null, last?.id ?? null);
       if (!run) throw new RunActionError("wrong_state", "A new run for this issue already started.");
       return { run };
     }
@@ -685,7 +685,7 @@ export class Engine<C extends Ctx = Ctx> {
     this.assertTicket(ticket);
     return {
       run: await db.createQuestionRun(
-        { runId, factory: cfg.name, ticket, version: cfg.version, automation: "dashboard" },
+        { runId, factory: cfg.name, ticket, version: cfg.version, automation: null },
         { id: randomUUID(), author: ticket.author, text: question },
       ),
     };
@@ -1075,7 +1075,10 @@ export class Engine<C extends Ctx = Ctx> {
     const latest = ofs ? await this.db.currentStep(run) : undefined;
     const workflow = latest?.follow_up_id ? await this.db.workflowStep(run) : latest;
     if (run.ticket.source === "question" && state === QUEUED_STATE) {
-      if (!ofs) return;
+      if (!ofs) {
+        await this.move(run, "ESCALATED", "question runs require an Open Factory Spec 0.1 factory");
+        return;
+      }
       const turn = (await this.db.followUps(run.id))[0];
       if (turn?.step?.status === "succeeded") {
         await this.move(run, "DONE", "answered by the Foreman");

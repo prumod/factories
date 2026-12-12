@@ -2021,6 +2021,94 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     }
   });
 
+  dbTest("an operator task starts at the Blueprint entry even with an automation named dashboard", async () => {
+    const dir = inlineStages();
+    writeOfsFile(
+      dir,
+      "automations/dashboard/automation.md",
+      `---
+stage: decide
+triggers:
+  - provider: github
+    event: issue_labeled
+    filter:
+      repos: [example/api]
+      labels: [dashboard]
+---
+Use the automation's entry.
+`,
+    );
+    const world = outside(dir);
+    world.gh.issue(ISSUE, { title: "Open issue without an automation label" });
+    const { db } = await freshDb();
+    const eng = factory(db, world);
+
+    const { run } = await eng.createOperatorRun("alice", { kind: "task", issue: ISSUE });
+    await cycle(eng);
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "read"]);
+  });
+
+  dbTest("an operator task refuses a closed issue", async () => {
+    const world = outside(inlineStages());
+    world.gh.issue(ISSUE, { state: "closed" });
+    const { db } = await freshDb();
+    const eng = factory(db, world);
+
+    await expect(eng.createOperatorRun("alice", { kind: "task", issue: ISSUE })).rejects.toMatchObject({
+      kind: "invalid",
+      message: "Choose an open issue.",
+    });
+    expect(await db.listRuns()).toEqual([]);
+  });
+
+  dbTest("an operator task refuses an issue with an open run", async () => {
+    const world = outside(inlineStages());
+    const { db } = await freshDb();
+    const eng = factory(db, world);
+    const { run } = await eng.createOperatorRun("alice", { kind: "task", issue: ISSUE });
+
+    await expect(eng.createOperatorRun("alice", { kind: "task", issue: ISSUE })).rejects.toMatchObject({
+      kind: "wrong_state",
+      message: "This issue already has an open run.",
+    });
+    expect((await db.listRuns()).map(({ id }) => id)).toEqual([run.id]);
+  });
+
+  dbTest("a queued question escalates if its factory returns to v1alpha2", async () => {
+    const questionFactory = outside(inlineStages());
+    const legacy = outside(
+      variant((definition) => {
+        definition.name = questionFactory.cfg.name;
+      }),
+    );
+    const { db } = await freshDb();
+    const { run } = await factory(db, questionFactory).createOperatorRun("alice", {
+      kind: "question",
+      text: "Which runs escalated?",
+    });
+
+    await factory(db, legacy).advance(run);
+    const states = await history(db, run);
+    const reason = await lastReason(db, run);
+
+    expect(states).toEqual(["RECEIVED", "ESCALATED"]);
+    expect(reason).toBe("question runs require an Open Factory Spec 0.1 factory");
+    expect(legacy.agentCalls).toEqual([]);
+  });
+
+  dbTest("Retry refuses an escalated question with the same message as Restart", async () => {
+    const world = outside(inlineStages());
+    const { db } = await freshDb();
+    const eng = factory(db, world);
+    const { run } = await eng.createOperatorRun("alice", { kind: "question", text: "Which runs escalated?" });
+    await db.move(run.id, "ESCALATED", "the Foreman could not answer the question");
+    const refusal = { kind: "invalid", message: "Submit a new question to start another run." };
+
+    await expect(eng.restartRun(run.id)).rejects.toMatchObject(refusal);
+    await expect(eng.retryRun(run.id)).rejects.toMatchObject(refusal);
+  });
+
   dbTest("root Worker Stages and Transition picks receive no factory read snapshot", async () => {
     const world = outside(inlineStages());
     const { db } = await freshDb();
@@ -2086,7 +2174,7 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     const { db } = await freshDb();
     const eng = factory(db, world);
     const { run } = await eng.createOperatorRun("alice", { kind: "question", text: "What ran lately?" });
-    for (const index of Array.from({ length: 500 }, (_, index) => index)) {
+    for (let index = 0; index < 500; index++) {
       const id = `history-${index}`;
       await db.createRun(id, run.factory, run.ticket, world.cfg.version, "test");
       await db.move(id, "DONE");
@@ -2217,36 +2305,42 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     });
   }
 
-  dbTest("the Foreman's MCP tools filter runs and read milestones only in its own factory", async () => {
-    const { db, eng, world, run } = await threadForFollowUp();
-    const ticket = { ...run.ticket, labels: ["priority"] };
-    await db.createRun("own-run", run.factory, ticket, world.cfg.version, "test");
-    await db.createRun("other-run", "other-factory", ticket, world.cfg.version, "test");
-    await db.move("own-run", "ESCALATED", "Verification failed");
-    await db.move("other-run", "ESCALATED", "Private outcome");
-    let results: Array<unknown> = [];
-    world.results.followup = ({ root }) => {
-      results = callFactoryTools(root, [
-        { name: "list_runs", arguments: { state: "ESCALATED", labels: ["priority"], since: "2000-01-01T00:00:00Z" } },
-        { name: "list_runs", arguments: { before: "2000-01-01T00:00:00Z" } },
-        { name: "read_run", arguments: { run_id: "own-run" } },
-        { name: "read_run", arguments: { run_id: "other-run" } },
-      ]);
-      return { skill: "followup", reply: "One run escalated." };
-    };
-    await eng.sendFollowUp(run.id, "alice", "Did any priority runs escalate?");
-    await cycle(eng);
-    const [filtered, before, own, other] = results;
+  dbTest(
+    "the Foreman's MCP tools filter its own factory's runs and redact stored secrets from milestones",
+    async () => {
+      const { db, eng, world, run } = await threadForFollowUp();
+      const ticket = { ...run.ticket, labels: ["priority"] };
+      await db.createRun("own-run", run.factory, ticket, world.cfg.version, "test");
+      await db.createRun("other-run", "other-factory", ticket, world.cfg.version, "test");
+      await db.move("own-run", "ESCALATED", `Verification failed with ${GH_TOKEN}`);
+      await db.move("other-run", "ESCALATED", "Private outcome");
+      let results: Array<unknown> = [];
+      world.results.followup = ({ root }) => {
+        results = callFactoryTools(root, [
+          { name: "list_runs", arguments: { state: "ESCALATED", labels: ["priority"], since: "2000-01-01T00:00:00Z" } },
+          { name: "list_runs", arguments: { before: "2000-01-01T00:00:00Z" } },
+          { name: "read_run", arguments: { run_id: "own-run" } },
+          { name: "read_run", arguments: { run_id: "other-run" } },
+        ]);
+        return { skill: "followup", reply: "One run escalated." };
+      };
+      await eng.sendFollowUp(run.id, "alice", "Did any priority runs escalate?");
+      await cycle(eng);
+      const [filtered, before, own, other] = results;
 
-    expect(filtered).toMatchObject({ runs: [{ id: "own-run" }] });
-    expect(before).toEqual({ runs: [] });
-    expect(own).toMatchObject({
-      run: { id: "own-run", state: "ESCALATED" },
-      milestones: expect.arrayContaining([expect.objectContaining({ to: "ESCALATED", reason: "Verification failed" })]),
-    });
-    expect(other).toBeNull();
-    expect(JSON.stringify(results)).not.toContain("Private outcome");
-  });
+      expect(filtered).toMatchObject({ runs: [{ id: "own-run" }] });
+      expect(before).toEqual({ runs: [] });
+      expect(own).toMatchObject({
+        run: { id: "own-run", state: "ESCALATED" },
+        milestones: expect.arrayContaining([
+          expect.objectContaining({ to: "ESCALATED", reason: "Verification failed with [REDACTED]" }),
+        ]),
+      });
+      expect(JSON.stringify(own)).not.toContain(GH_TOKEN);
+      expect(other).toBeNull();
+      expect(JSON.stringify(results)).not.toContain("Private outcome");
+    },
+  );
 
   dbTest("a follow-up resumes the Foreman's session and posts its answer in the thread", async () => {
     const { db, eng, world, run, thread, threads } = await threadForFollowUp();

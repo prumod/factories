@@ -15,7 +15,7 @@ import addFormatsModule from "ajv-formats";
 import { YAMLParseError } from "yaml";
 
 import { approvalRouteProblems, isTerminalOutcome, reworkLimitProblem, stageNodes } from "./blueprint.js";
-import { FRONT_MATTER, loadYaml } from "./config.js";
+import { FRONT_MATTER, loadYaml, removedDashboardChatProblem } from "./config.js";
 import type { Dict } from "./config.js";
 import { readOfsDefinition } from "./ofs-definition.js";
 import { cronProblems, timezoneProblem } from "./cron.js";
@@ -246,8 +246,9 @@ export class Checker {
     if (doc === null) return null;
     if (typeof doc === "object" && !Array.isArray(doc)) {
       const obj = doc as Dict;
-      if (obj.schemaVersion === "v1alpha2" && Object.hasOwn(obj, "chat")) {
-        this.err(path, "'chat' was removed with the dashboard chat (#339). Delete it from factory.yaml.");
+      const chatProblem = removedDashboardChatProblem(obj);
+      if (chatProblem !== null) {
+        this.err(path, chatProblem);
         return null;
       }
       if (obj.schemaVersion === "v1alpha1") {

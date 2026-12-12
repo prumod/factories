@@ -37,6 +37,16 @@ function otherOrg(tmp: string): string {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("definition", () => {
+  test("refuses to load a v1alpha2 definition with the removed chat key", () => {
+    const dir = copyDefinition(tmpPath());
+    const path = join(dir, "factory.yaml");
+    write(path, `${read(path)}\nchat: true\n`);
+
+    expect(() => config.load(dir)).toThrow(
+      "'chat' was removed with the dashboard chat (#339). Delete it from factory.yaml.",
+    );
+  });
+
   test("test_states_map_to_workers_by_worker_role", () => {
     const cfg = config.load(ENGINE_DEF);
     const byState: Record<string, string> = {};

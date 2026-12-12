@@ -508,7 +508,7 @@ export class Config {
   }
 
   /** The labels the automation's github triggers route by: a PR it opens carries those the ticket has. Empty for a schedule. */
-  routingLabels(automation: string): Array<string> {
+  routingLabels(automation: string | null): Array<string> {
     return [
       ...new Set(
         this.githubTriggers()
@@ -972,13 +972,22 @@ function loadLegacyDefinition(cfg: Config): void {
   }
 }
 
+export function removedDashboardChatProblem(doc: Dict | null): string | null {
+  return doc?.schemaVersion === "v1alpha2" && Object.hasOwn(doc, "chat")
+    ? "'chat' was removed with the dashboard chat (#339). Delete it from factory.yaml."
+    : null;
+}
+
 /** Load the definition in root. `githubFolder` is the GitHub folder it was fetched from: the version carries its commit. */
 export function load(root: string, coreDir: string = HOME, githubFolder: GitHubFolder | null = null): Config {
-  const text = read(join(root, "factory.yaml"));
+  const path = join(root, "factory.yaml");
+  const text = read(path);
   const doc = loadYaml(text) as Dict;
+  const chatProblem = removedDashboardChatProblem(doc);
+  if (chatProblem !== null) throw new Error(`${path}: ${chatProblem}`);
   const ofs = doc?.schemaVersion === "0.1" ? readOfsDefinition(root, coreDir, text) : null;
   if (!ofs && doc?.schemaVersion !== "v1alpha2") {
-    throw new Error(`${join(root, "factory.yaml")}: schemaVersion must be "0.1" or "v1alpha2"`);
+    throw new Error(`${path}: schemaVersion must be "0.1" or "v1alpha2"`);
   }
   const raw = ofs
     ? {

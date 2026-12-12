@@ -51,6 +51,10 @@ export class RunActionError extends Error {
   }
 }
 
+function assertRunCanStartAgain(source: unknown): void {
+  if (source === "question") throw new RunActionError("invalid", "Submit a new question to start another run.");
+}
+
 /** The operator actions an engine offers (the dashboard and Foreman proposals call them). */
 export interface OperatorRunActions {
   answerRun(runId: string, answer: string, stateSeq: number): Promise<RunActionOutcome>;
@@ -89,7 +93,7 @@ export interface EngineActionHost<C extends Ctx = Ctx> {
   announce(run: Run, state: string, reason: string | null): Promise<void>;
   startRun(
     t: Ticket,
-    automation: string,
+    automation: string | null,
     afterRunId?: string,
     workspace?: RunWorkspace,
     approvalId?: string,
@@ -207,16 +211,19 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
     return run;
   }
 
-  /** The run, if it is in a state `action` accepts (@factory/api/run-states ACTION_STATES); otherwise a RunActionError. */
-  async function loadRunInState(runId: string, action: RunAction): Promise<Run> {
+  function assertRunInState(run: Run, action: RunAction): void {
     const states = ACTION_STATES[action];
-    const run = await loadRun(runId);
     if (!states.includes(run.state)) {
       throw new RunActionError(
         "wrong_state",
-        `cannot ${action} run ${runId}: it is in ${run.state}, not ${states.join(" or ")}`,
+        `cannot ${action} run ${run.id}: it is in ${run.state}, not ${states.join(" or ")}`,
       );
     }
+  }
+
+  async function loadRunInState(runId: string, action: RunAction): Promise<Run> {
+    const run = await loadRun(runId);
+    assertRunInState(run, action);
     return run;
   }
 
@@ -392,7 +399,9 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
     },
 
     async retryRun(runId, note) {
-      const run = await loadRunInState(runId, "retry");
+      const run = await loadRun(runId);
+      assertRunCanStartAgain(run.ticket.source);
+      assertRunInState(run, "retry");
       const match = (await ctx.intake.poll()).find(([, t]) => t.ref === run.issue_ref);
       if (!match) {
         throw new RunActionError(
@@ -585,11 +594,10 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
 
     async restartRun(runId, stateSeq, workspace, approvalId) {
       const run = await loadRun(runId);
-      if (run.ticket.source === "question")
-        throw new RunActionError("invalid", "Submit a new question to start another run.");
+      assertRunCanStartAgain(run.ticket.source);
       assertStateSeq(run, "restart", stateSeq);
       const ticket = run.ticket as Ticket;
-      const automation = run.automation ?? "";
+      const automation = ctx.cfg.blueprint?.format === "0.1" ? run.automation : (run.automation ?? "");
       host.assertTicket(ticket);
       let fresh: Run | null;
       if (isPermanentTerminalState(run.state)) {

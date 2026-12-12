@@ -516,7 +516,7 @@ export interface NewRun {
   factory: string;
   ticket: Dict;
   version: string;
-  automation: string;
+  automation: string | null;
   /** The branch of an earlier run that this run continues (its Workspace); absent or null: the run names a branch of its own when it first pushes. */
   branch?: string | null;
 }
@@ -616,7 +616,7 @@ export interface Db {
     factory: string,
     ticket: Dict,
     version: string,
-    automation: string,
+    automation: string | null,
     after?: string | null,
     branch?: string | null,
     approvalId?: string,
@@ -970,7 +970,7 @@ export class PgDb implements Db {
     factory: string,
     ticket: Dict,
     version: string,
-    automation: string,
+    automation: string | null,
     after?: string | null,
     branch?: string | null,
     approvalId?: string,
@@ -1061,7 +1061,7 @@ export class PgDb implements Db {
       t,
       run.ticket.source === "question"
         ? "question submitted"
-        : run.automation === "dashboard"
+        : run.automation === null
           ? "task submitted"
           : "labelled issue",
     ]);
