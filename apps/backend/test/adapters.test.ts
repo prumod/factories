@@ -315,6 +315,25 @@ describe("gaps: intake", () => {
     ]);
   });
 
+  test("get does not take a person's comment quoting a marker for the factory's", async () => {
+    const gh = new FakeGitHub(
+      [],
+      {},
+      {
+        7: [
+          { id: 1, user: { login: "h" }, body: `Our footer is \`${marker("k")}\`, see above.`, created_at: "t1" },
+          { id: 2, user: { login: "f" }, body: `answer\n\n${marker("k")}\n`, created_at: "t2" },
+        ],
+      },
+      [issue(7, ["bug"], [])],
+    );
+    const t = await new GitHubIntake(gh, "acme/api", []).get("acme/api#7");
+    expect(t.comments.map((c) => [c.id, c.from_factory])).toEqual([
+      [1, false],
+      [2, true],
+    ]);
+  });
+
   test("get marks a bot account's comment, so a gate does not take it for a person's reply", async () => {
     const gh = new FakeGitHub(
       [],
@@ -404,7 +423,7 @@ describe("a comment posted through the GitHub client lands once", () => {
    * `outcomes` says how each POST ends once it is stored; `failGets` maps the number of a GET (from 1) to the status it answers.
    */
   function issue(
-    outcomes: Array<"ok" | "lost" | "unavailable" | "dropped" | "unauthorized">,
+    outcomes: Array<"ok" | "lost" | "unavailable" | "dropped" | "unauthorized" | "throttled">,
     opts: { seed?: Array<Stored>; failGets?: Record<number, number> } = {},
   ) {
     const stored: Array<Stored> = [...(opts.seed ?? [])];
@@ -424,6 +443,10 @@ describe("a comment posted through the GitHub client lands once", () => {
       posts++;
       const outcome = outcomes.shift() ?? "ok";
       if (outcome === "unauthorized") return new Response("Bad credentials", { status: 401 });
+      if (outcome === "throttled")
+        return new Response(JSON.stringify({ message: "You have exceeded a secondary rate limit. Please wait." }), {
+          status: 422,
+        });
       const body = JSON.parse(String(init.body)).body as string;
       const posted = comment(stored.length + 1, body, "Bot", NOW.toISOString());
       if (outcome === "dropped") throw Object.assign(new TypeError("fetch failed"), { name: "TypeError" });
@@ -486,6 +509,15 @@ describe("a comment posted through the GitHub client lands once", () => {
     [403, "You have exceeded a secondary rate limit", false],
     [422, "You have exceeded a secondary rate limit. Please wait", false],
     [422, "Abuse detection mechanism triggered", false],
+    [
+      422,
+      JSON.stringify({
+        message: "Validation Failed",
+        errors: [{ field: "body", message: "mentions an abuse report" }],
+      }),
+      true,
+    ],
+    [400, "Invalid throttle setting", true],
     [429, "slow down", false],
     [408, "timeout", false],
     [500, "oops", false],
@@ -516,6 +548,41 @@ describe("a comment posted through the GitHub client lands once", () => {
     expect(stored).toHaveLength(1);
     expect(posts()).toBe(2);
   });
+
+  test("a throttling 422 is tried again on the next call and then posts once", async () => {
+    const { stored, intake, posts } = issue(["throttled"]);
+
+    const first = await intake.comment("acme/api#7", "k1", "text").catch((error: unknown) => error);
+    expect(first).toBeInstanceOf(GitHubError);
+    expect(first).not.toBeInstanceOf(CommentRejectedError);
+    expect(await intake.comment("acme/api#7", "k1", "text")).toBe("https://c/1");
+
+    expect(stored).toHaveLength(1);
+    expect(posts()).toBe(2);
+  });
+
+  test("a lost response is found even when many older comments were edited just now", async () => {
+    const edited = Array.from({ length: 1000 }, (_, i) => comment(i + 1, `edited ${i}`, "User", NOW.toISOString()));
+    const { stored, intake, posts } = issue(["lost"], { seed: edited });
+
+    expect(await intake.comment("acme/api#7", "k1", "text")).toBe("https://c/1001");
+
+    expect(stored).toHaveLength(1001);
+    expect(posts()).toBe(1);
+  });
+
+  test.each(["lost", "unavailable"] as const)(
+    "the last attempt's %s response is looked for before the call fails",
+    async (outcome) => {
+      const older = Array.from({ length: 1000 }, (_, i) => comment(i + 1, `older ${i}`, "User"));
+      const { stored, intake, posts } = issue(["dropped", "dropped", "dropped", outcome], { seed: older });
+
+      expect(await intake.comment("acme/api#7", "k1", "text")).toBe("https://c/1001");
+
+      expect(stored).toHaveLength(1001);
+      expect(posts()).toBe(4);
+    },
+  );
 
   test("a lost response is found even when the issue holds more comments than one listing reads", async () => {
     const older = Array.from({ length: 1000 }, (_, i) => comment(i + 1, marker(`older-${i}`)));
