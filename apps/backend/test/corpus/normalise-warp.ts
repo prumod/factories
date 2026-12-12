@@ -1,8 +1,11 @@
 /**
  * Turns one of Warp's example factories (warpdotdev/warp-factory-examples, `v1alpha1`, Warp's dialect) into an
  * Open Factory Spec 0.1 tree, so the conformance corpus can load it. `README.md` in this folder says what each rule
- * does and why. The rules change keys and nothing else: every other file, and every prompt, is copied byte for byte,
- * so a normalised example says what Warp's example said.
+ * does and why, with the behavior each drop loses. The rules change keys; the YAML they touch (`factory.yaml` and the
+ * front matter of Workers and scorers) is parsed and written again, so its comments and layout change. What is
+ * preserved, and checked by `ofs-corpus-normaliser.test.ts`: the parsed Blueprint (every route and prompt), the Markdown
+ * of every Worker and scorer, and every other file byte for byte. The parsed values of the rewritten files outside the
+ * Blueprint are preserved except for the rules below.
  *
  * Run it by hand: `bun apps/backend/test/corpus/normalise-warp.ts <examples dir> <output dir>`.
  */
@@ -25,15 +28,18 @@ export const WARP_ONLY_KEYS = {
   scorer: ["selfImprovement"],
 } as const;
 
-/** The only values the spec gives `harness.auth.source`; Warp's dialect adds `managed` and `managedSecret`. */
-const SPEC_AUTH_SOURCES = new Set(["secret", "environment"]);
+/**
+ * The two `harness.auth.source` values of Warp's dialect that the spec does not have (the spec's are `secret` and
+ * `environment`). Any other value, a typo included, stays and reaches the schema.
+ */
+const WARP_AUTH_SOURCES = new Set(["managed", "managedSecret"]);
 
 const without = (value: Dict, keys: ReadonlyArray<string>): Dict =>
   Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
 
-/** A harness whose `auth` names a source the spec does not have loses that `auth`; the rest of the harness stays. */
+/** A harness whose `auth` names one of Warp's two own sources loses that `auth`; the rest of the harness stays. */
 const specAuth = (value: Dict): Dict =>
-  value.harness?.auth && !SPEC_AUTH_SOURCES.has(value.harness.auth.source)
+  value.harness?.auth && WARP_AUTH_SOURCES.has(value.harness.auth.source)
     ? { ...value, harness: without(value.harness, ["auth"]) }
     : value;
 

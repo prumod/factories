@@ -22,16 +22,30 @@ fails the test. To move the pin, copy the new `examples/` folder, update the has
   snippet names: a Worker, a Runner, a prompt file, an automation that starts a run. The two Blueprint fragments, which
   the spec says belong in `factory.yaml`, are merged into a minimal `factory.yaml`.
 - **Warp's 21 examples** are `schemaVersion: v1alpha1` in Warp's own dialect, not OFS 0.1 (Warp's docs say its format
-  "implements" the spec). `normalise-warp.ts` turns each into a 0.1 tree. It changes keys only; every prompt and every
-  other file is copied byte for byte:
+  "implements" the spec). `normalise-warp.ts` turns each into a 0.1 tree by rewriting keys. The trees are generated at
+  test time from the unedited vendored files.
 
-  | Rule | Why |
-  |---|---|
-  | `schemaVersion` becomes `"0.1"` | Warp declares `v1alpha1`. |
-  | `workerRole` is lowercased (`FOREMAN` becomes `foreman`) | The spec's roles are lowercase. |
-  | Warp-only keys are dropped: factory `alias` and `credentialStrategy`, `workerDefaults.workerHost`, scorer `selfImprovement` | The spec's schemas reject keys they do not define. |
-  | A harness `auth` block whose `source` is not `secret` or `environment` (Warp: `managed`, `managedSecret`) is dropped | The spec has two sources. |
-  | A scorer without a `name` gets its folder name | Warp takes a scorer's identity from its folder; the spec wants a `name`. |
+  **What is preserved**, checked for all 21 trees by `ofs-corpus-normaliser.test.ts`: the parsed Blueprint (every
+  route and every prompt value), the Markdown of every Worker and scorer, and every file the normaliser does not
+  rewrite, byte for byte. **What is not**: `factory.yaml` and the front matter of Workers and scorers are parsed and
+  written again, so their comments, key order and quoting change, and the rules below drop or change keys. Outside the
+  Blueprint, the parsed values of those files are preserved except for those rules.
+
+  Each rule below loses Warp behavior, so a tree that loads after normalising does not run everything Warp's example
+  ran. Today the two trees that load, `monorepo-product` and `related-services`, incur only the `alias` drop. Every tree
+  that incurs another drop is rejected for a named reason (`outcomes.ts`). If a limitation lifts and one of those starts
+  to load, check what its drops mean before reading the load as proof.
+
+  | Rule | Why | What a normalised tree loses | Trees that incur it |
+  |---|---|---|---|
+  | `schemaVersion` becomes `"0.1"` | Warp declares `v1alpha1`. | Nothing: a version marker. | all 21 |
+  | `workerRole` is lowercased (`FOREMAN` becomes `foreman`) | The spec's roles are lowercase. | Nothing: the same role. | all 21 |
+  | Factory `alias` is dropped | The spec's schema rejects it. | The handle Warp's docs call the factory's name (what people @-mention, what the `factory:<alias>` label names). Automations that filter on a `factory:<alias>` label keep that text. | 18: every tree except `blueprint-human-gate`, `blueprint-linear`, `blueprint-revision-loop` |
+  | Factory `credentialStrategy` is dropped | The spec's schema rejects it. | Warp's credential policy (`EXECUTOR`); the factory's own credential handling applies. | `sdlc-issue-to-pr` |
+  | `workerDefaults.workerHost` is dropped | The spec's schema rejects it. | The route to the self-hosted machine `factory-worker`: the normalised tree selects no self-hosted host. | `self-hosted-worker` (rejected: no Blueprint) |
+  | Scorer `selfImprovement` is dropped | The spec's schema rejects it. | Warp's feeding of the scorer's results into self-improvement; the scorer still scores. | `sdlc-issue-to-pr` (`task-compliance`), `warp-default-blueprint` (its 6 scorers) |
+  | A harness `auth` whose `source` is `managed` or `managedSecret` is dropped, in a Worker or in `workerDefaults`; any other value stays and reaches the schema | The spec's sources are `secret` and `environment`. | The explicit authentication of the harness (team-scoped API-key secrets): the Worker uses whatever default applies. | `multi-harness` (Workers `implementer` and `reviewer`; rejected for its harness type) |
+  | A scorer without a `name` gets its folder name | Warp takes a scorer's identity from its folder; the spec wants a `name`. | Nothing: the same identity. | `sdlc-issue-to-pr` (`task-compliance`, `review-quality`) |
 
   After these rules, all 21 trees pass the OFS schemas. Run it by hand with
   `bun apps/backend/test/corpus/normalise-warp.ts <examples dir> <output dir>`.
