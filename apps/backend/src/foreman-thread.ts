@@ -103,6 +103,6 @@ export class ForemanThread {
       if (step?.follow_up_id === pending.id) await start(step);
       return true;
     }
-    return turns.some((turn) => !turn.decision && turn.step?.state_seq === run.state_seq && turn.step.outcome?.action);
+    return false;
   }
 }

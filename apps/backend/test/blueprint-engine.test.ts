@@ -1628,27 +1628,87 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     expect(ended?.run.state).toBe("REJECTED");
   });
 
-  dbTest("a Cancel proposed by the Foreman only takes effect after a person approves it", async () => {
-    const { eng, world, run, thread, threads } = await threadForFollowUp();
-    world.results.followup = () => ({
-      skill: "followup",
-      reply: "I propose cancelling this run.",
-      action: { name: "cancel" },
-    });
-    await eng.sendFollowUp(run.id, "alice", "Please cancel this run.");
+  async function proposeFollowUp(
+    setup: Awaited<ReturnType<typeof threadForFollowUp>>,
+    action: { name: string; stage?: string },
+  ) {
+    const { eng, world, run, thread, threads } = setup;
+    world.results.followup = () => ({ skill: "followup", reply: "I propose a run action.", action });
+    await eng.sendFollowUp(run.id, "alice", "What should we do about this run?");
     await cycle(eng);
-    await cycle(eng);
-    const awaiting = await threads.read(run.factory, thread.id);
-    const followUp = awaiting?.conversation?.followUps[0];
-    if (!followUp) throw new Error("the Foreman posted no reply");
-    await eng.decideFollowUp(run.id, followUp.id, true);
-    const approved = await threads.read(run.factory, thread.id);
+    const detail = await threads.read(run.factory, thread.id);
+    const followUp = detail?.conversation?.followUps[0];
+    if (!followUp?.action) throw new Error("the Foreman posted no proposal");
+    return followUp;
+  }
 
-    // state verification
-    expect(awaiting?.run.state).toBe("read");
-    expect(followUp.action).toMatchObject({ name: "cancel", decision: null });
-    expect(approved?.run.state).toBe("CANCELLED");
-    expect(approved?.conversation?.followUps[0]?.action).toMatchObject({ decision: "approved" });
+  dbTest("a pending Cancel proposal permits routing and cancels only with approval", async () => {
+    const setup = await threadForFollowUp();
+    const { eng, db, world, run, thread, threads } = setup;
+    const proposal = await proposeFollowUp(setup, { name: "cancel" });
+    const routing = world.sb.holdNextTurn("transition");
+    await eng.advance(run);
+    const during = await db.workflowStep(run);
+    const before = await threads.read(run.factory, thread.id);
+    if (during?.role === "foreman") await routing.started;
+    try {
+      expect(during?.role).toBe("foreman");
+      expect(before?.run.state).toBe("read");
+      expect(proposal.action).toMatchObject({ name: "cancel", decision: null });
+
+      await eng.decideFollowUp(run.id, proposal.id, true);
+      const after = await threads.read(run.factory, thread.id);
+
+      expect(after?.run.state).toBe("CANCELLED");
+      expect(after?.conversation?.followUps[0]?.action).toMatchObject({ decision: "approved" });
+    } finally {
+      if (during?.role === "foreman") await routing.finish();
+      await Promise.all(eng.inflight);
+    }
+  });
+
+  dbTest("a run moves while a proposal waits and refuses the stale approval", async () => {
+    const setup = await threadForFollowUp();
+    const { eng, db, run, thread, threads } = setup;
+    const proposal = await proposeFollowUp(setup, { name: "cancel" });
+    await cycle(eng);
+    await cycle(eng);
+    const moved = await db.getRun(run.id);
+    const detail = await threads.read(run.factory, thread.id);
+
+    expect(moved?.state).toBe("decide");
+    expect(detail?.conversation?.followUps[0]?.action).toMatchObject({ decision: "expired" });
+    await expect(eng.decideFollowUp(run.id, proposal.id, true)).rejects.toMatchObject({ kind: "wrong_state" });
+  });
+
+  dbTest("reject leaves the run in place and the proposal refuses a second decision", async () => {
+    const setup = await threadForFollowUp();
+    const { eng, run, thread, threads } = setup;
+    const proposal = await proposeFollowUp(setup, { name: "cancel" });
+    const result = await eng.decideFollowUp(run.id, proposal.id, false);
+    const detail = await threads.read(run.factory, thread.id);
+
+    expect(result.run.state_seq).toBe(run.state_seq);
+    expect(detail?.conversation?.followUps[0]?.action).toMatchObject({ decision: "rejected" });
+    await expect(eng.decideFollowUp(run.id, proposal.id, true)).rejects.toMatchObject({ kind: "wrong_state" });
+  });
+
+  dbTest.each([
+    [{ name: "stop" }, "STOPPED", "read"],
+    [{ name: "rewind", stage: "read" }, "STOPPED", "read"],
+    [{ name: "rerun", stage: "read" }, "read", null],
+    [{ name: "restart" }, "CANCELLED", null],
+  ] as const)("applies an approved $name proposal", async (action, state, resumeState) => {
+    const setup = await threadForFollowUp();
+    const { eng, db, run, thread, threads } = setup;
+    const proposal = await proposeFollowUp(setup, action);
+    const approved = await eng.decideFollowUp(run.id, proposal.id, true);
+    const original = await db.getRun(run.id);
+    const detail = await threads.read(run.factory, thread.id);
+
+    expect(original).toMatchObject({ state, resume_state: resumeState, state_seq: run.state_seq + 1 });
+    expect(detail?.conversation?.followUps[0]?.action).toMatchObject({ decision: "approved" });
+    if (action.name === "restart") expect(approved.run.id).not.toBe(run.id);
   });
 
   dbTest.each([
