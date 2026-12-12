@@ -148,6 +148,13 @@ test.each<[string, (factory: Dict) => void, RegExp]>([
     /nested Scopes are not supported yet/,
   ],
   [
+    "integer-like Gate name",
+    (definition) => {
+      definition.blueprint.stages.implement.gates = { "12": { prompt: "Approve?", outputs: "Yes or no" } };
+    },
+    /Gate name '12' is not supported yet/,
+  ],
+  [
     "Gate without outputs",
     (definition) => {
       definition.blueprint.stages.implement.gates = { approval: { prompt: "Approve?" } };
