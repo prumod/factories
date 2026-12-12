@@ -392,8 +392,6 @@ describe("store", () => {
     for (const c of cols) (byTable[c.table_name] ??= []).push(c.column_name);
     expect(Object.keys(byTable).sort()).toEqual([
       "access_requests",
-      "chat_messages",
-      "chat_session_bindings",
       "code_host_connections",
       "connection_drafts",
       "downtime",

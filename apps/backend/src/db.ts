@@ -13,6 +13,7 @@ import { eventId } from "./event-id.js";
 import { effectAsEvent, EVENT_KINDS } from "./events.js";
 import type { EffectRow, EventKind, EventRow, NewEvent } from "./events.js";
 import { getLogger } from "./log.js";
+import { DROP_DASHBOARD_CHAT } from "./migrations/drop-dashboard-chat.js";
 import { codepointCompare } from "./paths.js";
 import { MAX_REATTACHES } from "./reattach.js";
 import { attachmentKind } from "./schedule.js";
@@ -203,23 +204,6 @@ ALTER TABLE runs ADD COLUMN IF NOT EXISTS stakes_scheduled_at TIMESTAMPTZ;
 ALTER TABLE stake_schedules ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;
 -- Hash of the stake's rule text and check: changing either restarts a stuck stake at learning.
 ALTER TABLE stake_schedules ADD COLUMN IF NOT EXISTS content_hash TEXT;
--- The dashboard chat. History: one row per message of a thread, in the order first appended (seq).
--- message and run_config are the JSON the client's history adapter sends, kept as data.
-CREATE TABLE IF NOT EXISTS chat_messages (
-  thread_id TEXT NOT NULL,
-  message_id TEXT NOT NULL,
-  seq BIGSERIAL NOT NULL,
-  parent_id TEXT,
-  message JSONB NOT NULL,
-  run_config JSONB,
-  PRIMARY KEY (thread_id, message_id)
-);
-CREATE INDEX IF NOT EXISTS chat_messages_thread_seq ON chat_messages (thread_id, seq);
--- The chat agent's session per thread, with its pending approval, so a paused approval survives a restart.
-CREATE TABLE IF NOT EXISTS chat_session_bindings (
-  thread_id TEXT PRIMARY KEY,
-  binding JSONB NOT NULL
-);
 -- A run's thread (0..1): the run's conversation with the operator. Its milestones are read from run_states and the run's PR, never stored.
 CREATE UNIQUE INDEX IF NOT EXISTS runs_id_factory ON runs (id, factory);
 CREATE TABLE IF NOT EXISTS run_threads (
@@ -893,6 +877,7 @@ export class PgDb implements Db {
       await c.query(`SELECT pg_advisory_lock(${MIGRATE_LOCK})`);
       try {
         await c.query(SCHEMA);
+        await c.query(DROP_DASHBOARD_CHAT);
         const migrated = await c.query(
           `UPDATE runs SET state = 'DONE', state_entered_at = updated_at
            WHERE state = 'OPEN_PR' AND COALESCE(pr->>'done', 'false') = 'true'`,
