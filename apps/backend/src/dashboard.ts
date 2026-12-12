@@ -25,6 +25,7 @@ import type {
   DeclineRunRequest,
   DeletedStakeHistory,
   FactoryList,
+  NewRunRequest,
   RegisterRepositoryRequest,
   RepositoryList,
   ReplyRunRequest,
@@ -532,13 +533,16 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   }
 
   /** Run an operator action and answer with the run as it is now, or with the engine's refusal. */
-  async function act(c: Context, action: () => Promise<RunActionOutcome>) {
+  async function act(c: Context, action: () => Promise<RunActionOutcome>, status: 200 | 201 = 200) {
     try {
       const { run, recorded } = await action();
-      return c.json({
-        run: summary(run, disclosure(run.factory).redact),
-        ...(recorded === undefined ? {} : { recorded }),
-      } satisfies RunActionResult);
+      return c.json(
+        {
+          run: summary(run, disclosure(run.factory).redact),
+          ...(recorded === undefined ? {} : { recorded }),
+        } satisfies RunActionResult,
+        status,
+      );
     } catch (error) {
       if (error instanceof RunActionError) return c.json({ error: error.message }, ACTION_REFUSAL[error.kind]);
       throw error;
@@ -755,7 +759,10 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   app.get(`${DASHBOARD_API}/factories`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
     return c.json({
-      factories: settings.factories.map((f) => ({ name: f.name })),
+      factories: settings.factories.map((f) => ({
+        name: f.name,
+        ...(f.definition.blueprint?.format === "0.1" ? { blueprintFormat: "0.1" as const } : {}),
+      })),
       registrations: (await registry?.registered()) ?? [],
     } satisfies FactoryList);
   });
@@ -867,6 +874,21 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   app.get(`${DASHBOARD_API}/runs`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
     return c.json({ runs: await views.runs() } satisfies RunList);
+  });
+
+  const newRunBody = z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("task"), issue: z.number().int().positive() }),
+    z.object({ kind: z.literal("question"), text: z.string().trim().min(1).max(MAX_FOLLOW_UP_LENGTH) }),
+  ]) satisfies z.ZodType<NewRunRequest>;
+
+  app.post(`${F}/runs`, async (c) => {
+    const user = await session(c);
+    if (!user) return unauthorized(c);
+    const factory = factoryOf(c);
+    if (!factory) return noFactory(c);
+    const parsed = newRunBody.safeParse(await jsonBody(c, {}));
+    if (!parsed.success) return badRequest(c, "Enter an issue number or a question.");
+    return act(c, () => actions.createOperatorRun(factory.name, user.login, parsed.data), 201);
   });
 
   app.get(`${DASHBOARD_API}/runs/:id`, async (c) => {

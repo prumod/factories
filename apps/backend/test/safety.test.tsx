@@ -163,7 +163,10 @@ const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: Array<[Config, Event
     [cfg, { stage: null, workerPrompt: "Drive the run." }],
     [cfg, { stage: "verify", workerPrompt: "Drive the run." }],
   ],
-  "foreman-reply-prompt": [[cfg, { workerPrompt: "Drive the run." }]],
+  "foreman-reply-prompt": [
+    [cfg, { workerPrompt: "Drive the run.", question: false }],
+    [cfg, { workerPrompt: "Drive the run.", question: true }],
+  ],
   "stage-prompt": [
     [cfg, { stage: stageOf("triage") }],
     [cfg, { stage: stageOf("plan") }],

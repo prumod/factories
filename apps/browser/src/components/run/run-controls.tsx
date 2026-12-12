@@ -47,7 +47,7 @@ export function useRunLifecycleControls(run: RunDetail) {
   const canStop = canStopRunState(run.state);
   const canContinue = canContinueRun(run.state, run.resumeState);
   const canCancel = canCancelRunState(run.state);
-  const canRestart = true;
+  const canRestart = run.kind !== "question";
   // A run's branch is its Workspace: a new run can start in it only once the run has one.
   const canRestartOnBranch = run.branch !== null;
 

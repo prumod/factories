@@ -36,6 +36,7 @@ export interface AccessRequestList {
 
 /** GET /api/dashboard/factory: the loaded factory definition's identity. */
 export interface FactorySummary {
+  blueprintFormat?: "0.1";
   /** `name` in factory.yaml: the factory's key in URLs and on its runs. */
   name: string;
 }
@@ -90,7 +91,10 @@ export interface RegisterRepositoryRequest {
 export type RunStateClass = "running" | "waiting" | "stopped" | "succeeded" | "rejected" | "escalated" | "cancelled";
 
 /** One row of the Runs list. */
+export type NewRunRequest = { kind: "task"; issue: number } | { kind: "question"; text: string };
+
 export interface RunSummary {
+  kind?: "question";
   id: string;
   /** The factory (`name` in factory.yaml) whose engine owns the run. */
   factory: string;

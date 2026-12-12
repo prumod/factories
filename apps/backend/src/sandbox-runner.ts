@@ -25,6 +25,14 @@ import * as agy from "./agy.js";
 import * as claude from "./claude.js";
 import { assignmentFor, isTransitionRole, RECORD_ROLE, SCOPE_START_ROLE } from "./blueprint.js";
 import type { StageAssignment } from "./blueprint.js";
+import {
+  FACTORY_MCP_COMMAND,
+  FACTORY_MCP_CONFIG,
+  FACTORY_MCP_DATA,
+  FACTORY_MCP_SERVER,
+  factoryMcpConfig,
+  factoryRunSnapshot,
+} from "./factory-read-tools.js";
 import { DATA_DIR } from "./config.js";
 import type { SandboxSpec, StageGate, Worker } from "./config.js";
 import type {
@@ -709,7 +717,7 @@ export class AgentSandbox {
         "mkdir -p /workspace/.factory/evidence && git config --global --add safe.directory '*'",
     );
     if (r.exitCode !== 0) throw new StepFailure(`could not load inputs into sandbox: ${tail(r.stderr, 400)}`);
-    for (const cmd of this.spec.setup) {
+    for (const cmd of this.run.ticket.source === "question" ? [] : this.spec.setup) {
       // runners/<name>.yaml setupCommands
       r = await this.sh(`cd /workspace/repo 2>/dev/null || cd /workspace; ${cmd}`, null, 900);
       if (r.exitCode !== 0) {
@@ -748,6 +756,37 @@ export class AgentSandbox {
     const output = this.ctx.redactor.text(((await this.fetch(path)) ?? Buffer.alloc(0)).toString("utf8"));
     await this.sh(`rm -f ${path}`);
     return { exitCode: r.exitCode, output };
+  }
+
+  private get usesFactoryMcp(): boolean {
+    const blueprint = this.ctx.cfg.blueprint;
+    return blueprint?.format === "0.1" && this.assignment.worker === blueprint.worker;
+  }
+
+  private async prepareFactoryMcp(): Promise<void> {
+    if (!this.usesFactoryMcp || this.agentBegan()) return;
+    await this.putInputs({
+      "factory-mcp.json": JSON.stringify(factoryMcpConfig),
+      "factory-read-server.mjs": readFileSync(join(this.ctx.cfg.coreDir, "dist/factory-read-server.mjs"), "utf8"),
+      "factory-runs.json": JSON.stringify(await factoryRunSnapshot(this.ctx)),
+    });
+    if (this.assignment.provider === "agy") {
+      const added = await this.sh(
+        `agy mcp add factory ${FACTORY_MCP_COMMAND} ${FACTORY_MCP_SERVER} ${FACTORY_MCP_DATA}`,
+        agy.env(),
+      );
+      if (added.exitCode !== 0) throw new StepFailure("could not configure the factory MCP server");
+    }
+  }
+
+  private async clearFactoryMcp(): Promise<void> {
+    if (!this.usesFactoryMcp) return;
+    if (this.assignment.provider === "agy") {
+      const removed = await this.sh("agy mcp remove factory", agy.env());
+      if (removed.exitCode !== 0) throw new StepFailure("could not remove the factory MCP server");
+    }
+    const removed = await this.sh(`rm -f ${FACTORY_MCP_CONFIG} ${FACTORY_MCP_SERVER} ${FACTORY_MCP_DATA}`);
+    if (removed.exitCode !== 0) throw new StepFailure("could not clear the factory MCP files");
   }
 
   /** Seconds left of the step's state timeout. */
@@ -848,14 +887,17 @@ export class AgentSandbox {
     await this.recordCommands([...earlier, { id: null, turn, relaunch }]);
     let id: string;
     try {
-      id = await this.live.startCommand(claude.command(prompt, model, undefined, effort, resume), {
-        uid: this.uid,
-        gid: this.gid,
-        envs,
-        cwd: "/workspace/repo",
-        // A backstop for a leaked process: `poll` bounds the wait by the step's time, so execd must not end the agent before.
-        timeoutS: Math.max(this.remainingS(), 0) + FINAL_READ_GRACE_S,
-      });
+      id = await this.live.startCommand(
+        claude.command(prompt, model, undefined, effort, resume, this.usesFactoryMcp ? FACTORY_MCP_CONFIG : undefined),
+        {
+          uid: this.uid,
+          gid: this.gid,
+          envs,
+          cwd: "/workspace/repo",
+          // A backstop for a leaked process: `poll` bounds the wait by the step's time, so execd must not end the agent before.
+          timeoutS: Math.max(this.remainingS(), 0) + FINAL_READ_GRACE_S,
+        },
+      );
     } catch (error) {
       if (!(error instanceof SandboxTransportError)) throw error;
       throw new StepFailure(`${kind}: the agent's start call dropped before its command id was known`);
@@ -1075,6 +1117,7 @@ export class AgentSandbox {
         : "";
     const fullPrompt = this.resultPrompt(recovery ? `${recovery}\n\n${prompt}` : prompt);
 
+    await this.prepareFactoryMcp();
     let r: CommandResult;
     let transcriptFile: string;
     let stderrFile: string;
@@ -1120,6 +1163,7 @@ export class AgentSandbox {
       stderrFile = claude.STDERR_FILE;
     }
 
+    await this.clearFactoryMcp();
     const transcript = this.ctx.redactor.bytes((await this.fetch(transcriptFile)) ?? Buffer.alloc(0));
     const stderr = this.ctx.redactor.bytes((await this.fetch(stderrFile)) ?? Buffer.alloc(0));
     // Every session of the step goes to one transcript (and one stderr file), in order: the dashboard shows a step's

@@ -114,7 +114,7 @@ export interface EventData {
     scope?: string | undefined;
     scopeOutputs?: Array<string>;
   };
-  "foreman-reply-prompt": { workerPrompt: string };
+  "foreman-reply-prompt": { workerPrompt: string; question: boolean };
   /** The prompt of a `claude -p --continue` round of a stage with goal-rounds: the verification command still fails. */
   "goal-round-prompt": { stage: StageContext; check: DoneCheck };
   /**

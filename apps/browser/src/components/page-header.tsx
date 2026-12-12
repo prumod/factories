@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
+import type { ReactNode } from "react";
 import { Fragment } from "react";
 
 /** A screen above this one in the header. */
@@ -13,11 +14,13 @@ export function PageHeader({
   factory,
   parent,
   heading = true,
+  action,
 }: {
   title: string;
   factory?: string;
   parent?: Parent;
   heading?: boolean;
+  action?: ReactNode;
 }) {
   const crumbs = [
     factory && <span className="text-muted-foreground">{factory}</span>,
@@ -40,6 +43,7 @@ export function PageHeader({
         </Fragment>
       ))}
       {heading ? <h1 className="font-semibold">{title}</h1> : <span className="font-semibold">{title}</span>}
+      {action && <div className="ml-auto">{action}</div>}
     </header>
   );
 }

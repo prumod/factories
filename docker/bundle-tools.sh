@@ -68,6 +68,7 @@ wrap() {  # wrap NAME 'ENV=... ' TARGET [ARGS...]
   chmod 755 "$T/bin/$name"
 }
 L='LD_LIBRARY_PATH="$T/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" '
+wrap factory-node "$L" '"$T/libexec/node"'
 wrap claude '' '"$T/libexec/claude"'
 wrap ocr 'SSL_CERT_FILE="$T/etc/ssl/ca-certificates.crt" ' '"$T/libexec/ocr"'
 wrap agy 'SSL_CERT_FILE="$T/etc/ssl/ca-certificates.crt" ' '"$T/libexec/agy"'

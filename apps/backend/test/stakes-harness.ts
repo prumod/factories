@@ -441,6 +441,7 @@ export async function stakesApi(s: Staked): Promise<StakeList> {
     {
       db: s.w.ctx.db,
       actions: {
+        createOperatorRun: refuse,
         sendFollowUp: refuse,
         decideFollowUp: refuse,
         answerRun: refuse,

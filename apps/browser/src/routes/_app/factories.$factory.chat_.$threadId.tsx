@@ -129,7 +129,7 @@ function ForemanConversation({
       <ol aria-label="Run milestones and conversation" className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
         {entries.map(({ node }) => node)}
       </ol>
-      {gate ?? <ForemanComposer thread={thread} />}
+      {gate ?? ((thread.run.kind !== "question" || thread.run.state === "DONE") && <ForemanComposer thread={thread} />)}
     </>
   );
 }
@@ -165,7 +165,7 @@ function RunThreadPage() {
       <PageHeader
         factory={factory}
         parent={{ label: "Chat", to: "/factories/$factory/chat", params: { factory } }}
-        title={thread ? `#${thread.run.issue.number}` : "Thread"}
+        title={thread?.run.kind === "question" ? "Question" : thread ? `#${thread.run.issue.number}` : "Thread"}
         heading={false}
       />
       {error && (
@@ -178,7 +178,9 @@ function RunThreadPage() {
           <div className="flex items-start justify-between gap-4">
             <h1 className="text-lg font-semibold">
               {thread.run.issue.title}{" "}
-              <span className="font-normal text-muted-foreground">#{thread.run.issue.number}</span>
+              {thread.run.kind !== "question" && (
+                <span className="font-normal text-muted-foreground">#{thread.run.issue.number}</span>
+              )}
             </h1>
             <RunStateBadge stateClass={thread.run.stateClass} state={thread.run.state} />
           </div>

@@ -623,6 +623,7 @@ export interface Db {
    * `fromSeq` the cancel applies only if the run is still at that state_seq; null, with nothing written, when it is not.
    * Throws, with nothing written, when the replacement cannot be inserted.
    */
+  createQuestionRun(run: NewRun, turn: Pick<FollowUp, "id" | "author" | "text">): Promise<Run>;
   replaceRun(runId: string, fromSeq: number, reason: string, fields: RunFields, next: NewRun): Promise<Run | null>;
   getRun(runId: string): Promise<Run | null>;
   /**
@@ -633,7 +634,7 @@ export interface Db {
   /** The factory's runs that are not over, oldest first. */
   openRuns(factory: string): Promise<Array<Run>>;
   /** Every run of every factory, newest first (the dashboard's Runs list). */
-  listRuns(): Promise<Array<Run>>;
+  listRuns(factory?: string): Promise<Array<Run>>;
   /** Update the run's fields and record `events` for them, in one transaction: both land or neither does. */
   updateRun(runId: string, fields: RunFields, events?: Array<NewEvent>): Promise<void>;
   /**
@@ -992,6 +993,24 @@ export class PgDb implements Db {
     return created ? this.getRun(runId) : null;
   }
 
+  async createQuestionRun(run: NewRun, turn: Pick<FollowUp, "id" | "author" | "text">): Promise<Run> {
+    return this.inTx(async (c) => {
+      await this.insertRunOn(c, run);
+      await c.query("INSERT INTO run_threads (id, factory, run_id) VALUES ($1, $2, $3)", [
+        turn.id,
+        run.factory,
+        run.runId,
+      ]);
+      await c.query("INSERT INTO foreman_follow_ups (id, run_id, author, text) VALUES ($1, $2, $3, $4)", [
+        turn.id,
+        run.runId,
+        turn.author,
+        turn.text,
+      ]);
+      return (await this.exec<Run>(c, "SELECT * FROM runs WHERE id = $1", [run.runId]))[0]!;
+    });
+  }
+
   async replaceRun(
     runId: string,
     fromSeq: number,
@@ -1039,9 +1058,14 @@ export class PgDb implements Db {
         run.branch ?? null,
       ],
     );
-    await c.query("INSERT INTO run_states (run_id, state, at, reason) VALUES ($1, 'RECEIVED', $2, 'labelled issue')", [
+    await c.query("INSERT INTO run_states (run_id, state, at, reason) VALUES ($1, 'RECEIVED', $2, $3)", [
       run.runId,
       t,
+      run.ticket.source === "question"
+        ? "question submitted"
+        : run.automation === "dashboard"
+          ? "task submitted"
+          : "labelled issue",
     ]);
     return true;
   }
@@ -1085,8 +1109,11 @@ export class PgDb implements Db {
     );
   }
 
-  listRuns(): Promise<Array<Run>> {
-    return this.q<Run>("SELECT * FROM runs ORDER BY created_at DESC, arrival_at DESC, id");
+  listRuns(factory?: string): Promise<Array<Run>> {
+    return this.q<Run>(
+      "SELECT * FROM runs WHERE ($1::text IS NULL OR factory = $1) ORDER BY created_at DESC, arrival_at DESC, id",
+      factory ?? null,
+    );
   }
 
   private async updateRunOn(c: Queryable, runId: string, fields: RunFields): Promise<void> {

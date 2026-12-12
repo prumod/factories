@@ -7,6 +7,7 @@
  * route a Worker chooses gets past the hard guardrails; and unaided Stake attachments are graded by the core.
  * Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
  */
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -1539,6 +1540,97 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     if (!thread) throw new Error("the run has no thread");
     return { db, eng, world, run, thread, threads };
   }
+
+  dbTest("a question run answers in its Run Thread and leaves the repository alone", async () => {
+    const { db } = await freshDb();
+    const world = outside(inlineStages());
+    world.gh.issues.clear();
+    const eng = factory(db, world);
+    const question = "Which runs escalated this week?";
+    world.results.followup = () => ({ skill: "followup", reply: "No runs escalated." });
+
+    const { run } = await eng.createOperatorRun("alice", { kind: "question", text: question });
+    await cycle(eng);
+    await cycle(eng);
+    const threads = runThreads(
+      {
+        dataDir: world.dataDir,
+        factories: [{ name: run.factory, definition: world.cfg, redactor: new Redactor(REDACTION) }],
+      },
+      db,
+    );
+    const lookup = await threads.ofRun(run.factory, run.id);
+    const thread = lookup?.thread && (await threads.read(run.factory, lookup.thread.id));
+
+    expect(await db.getRun(run.id)).toMatchObject({ state: "DONE", branch: null, pr: {} });
+    expect(world.gh.pulls).toEqual([]);
+    expect(sh(world.remote, "git for-each-ref --format='%(refname)' refs/heads")).toBe("refs/heads/main");
+    expect(thread && thread.conversation?.followUps).toMatchObject([{ text: question, reply: "No runs escalated." }]);
+  });
+
+  dbTest("the Foreman's MCP tools filter runs and read milestones only in its own factory", async () => {
+    const { db, eng, world, run } = await threadForFollowUp();
+    const ticket = { ...run.ticket, labels: ["priority"] };
+    await db.createRun("own-run", run.factory, ticket, world.cfg.version, "test");
+    await db.createRun("other-run", "other-factory", ticket, world.cfg.version, "test");
+    await db.move("own-run", "ESCALATED", "Verification failed");
+    await db.move("other-run", "ESCALATED", "Private outcome");
+    const calls: Array<Dict> = [];
+    world.results.followup = ({ root }) => {
+      const config = JSON.parse(readFileSync(join(root, "workspace/.factory/factory-mcp.json"), "utf8"));
+      const server = config.mcpServers.factory;
+      const request = (id: number, method: string, params: Record<string, unknown>) => ({
+        jsonrpc: "2.0",
+        id,
+        method,
+        params,
+      });
+      const toolCall = (id: number, name: string, args: Record<string, unknown>) =>
+        request(id, "tools/call", { name, arguments: args });
+      const input =
+        [
+          request(1, "initialize", {
+            protocolVersion: "2025-03-26",
+            capabilities: {},
+            clientInfo: { name: "test", version: "1" },
+          }),
+          { jsonrpc: "2.0", method: "notifications/initialized" },
+          toolCall(2, "list_runs", { state: "ESCALATED", labels: ["priority"], since: "2000-01-01T00:00:00Z" }),
+          toolCall(3, "list_runs", { before: "2000-01-01T00:00:00Z" }),
+          toolCall(4, "read_run", { run_id: "own-run" }),
+          toolCall(5, "read_run", { run_id: "other-run" }),
+        ]
+          .map((line) => JSON.stringify(line))
+          .join("\n") + "\n";
+      const output = execFileSync(
+        process.execPath,
+        server.args.map((path: string) => join(root, path)),
+        { input, encoding: "utf8" },
+      );
+      calls.push(
+        ...output
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line)),
+      );
+      return { skill: "followup", reply: "One run escalated." };
+    };
+    await eng.sendFollowUp(run.id, "alice", "Did any priority runs escalate?");
+    await cycle(eng);
+    const toolResult = (id: number) => {
+      const call = calls.find((entry) => entry.id === id);
+      return call?.result?.content?.[0]?.text === undefined ? undefined : JSON.parse(call.result.content[0].text);
+    };
+
+    expect(toolResult(2)).toMatchObject({ runs: [{ id: "own-run" }] });
+    expect(toolResult(3)).toEqual({ runs: [] });
+    expect(toolResult(4)).toMatchObject({
+      run: { id: "own-run", state: "ESCALATED" },
+      milestones: expect.arrayContaining([expect.objectContaining({ to: "ESCALATED", reason: "Verification failed" })]),
+    });
+    expect(toolResult(5)).toBeNull();
+    expect(JSON.stringify(calls)).not.toContain("Private outcome");
+  });
 
   dbTest("a follow-up resumes the Foreman's session and posts its answer in the thread", async () => {
     const { db, eng, world, run, thread, threads } = await threadForFollowUp();

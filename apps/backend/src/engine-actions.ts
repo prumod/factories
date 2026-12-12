@@ -4,7 +4,7 @@
  * the owning Engine, and tears down any active sandbox or posts an idempotent record when required.
  */
 import { createHash } from "node:crypto";
-import type { RunWorkspace } from "@factory/api";
+import type { NewRunRequest, RunWorkspace } from "@factory/api";
 import {
   ACTION_STATES,
   isPermanentTerminalState,
@@ -77,6 +77,7 @@ export interface OperatorRunActions {
 }
 
 export interface RunActions extends OperatorRunActions {
+  createOperatorRun(factory: string, author: string, request: NewRunRequest): Promise<RunActionOutcome>;
   sendFollowUp(runId: string, author: string, text: string): Promise<RunActionOutcome>;
   decideFollowUp(runId: string, id: string, approve: boolean): Promise<RunActionOutcome>;
 }
@@ -169,6 +170,11 @@ export function routeRunActions<C extends Ctx>(engines: ReadonlyArray<Engine<C>>
     return engine;
   }
   return {
+    createOperatorRun: async (factory, author, request) => {
+      const engine = engines.find((candidate) => candidate.ctx.cfg.name === factory);
+      if (!engine) throw new RunActionError("not_found", `no such factory ${factory}`);
+      return engine.createOperatorRun(author, request);
+    },
     sendFollowUp: async (runId, author, text) => (await engineOf(runId)).sendFollowUp(runId, author, text),
     decideFollowUp: async (runId, id, approve) => (await engineOf(runId)).decideFollowUp(runId, id, approve),
     answerRun: async (runId, answer, stateSeq) => (await engineOf(runId)).answerRun(runId, answer, stateSeq),
@@ -579,6 +585,8 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
 
     async restartRun(runId, stateSeq, workspace, approvalId) {
       const run = await loadRun(runId);
+      if (run.ticket.source === "question")
+        throw new RunActionError("invalid", "Submit a new question to start another run.");
       assertStateSeq(run, "restart", stateSeq);
       const ticket = run.ticket as Ticket;
       const automation = run.automation ?? "";

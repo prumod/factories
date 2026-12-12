@@ -74,6 +74,7 @@ export function summary(run: Run, redact: (text: string) => string): RunSummary 
       : null;
   return {
     id: run.id,
+    ...(run.ticket.source === "question" ? { kind: "question" as const } : {}),
     factory: run.factory,
     issue: { ref: redact(run.issue_ref), number: ticket.number, title: redact(ticket.title), url: redact(ticket.url) },
     state: run.state,

@@ -148,6 +148,7 @@ beforeEach(async () => {
     createDashboardApp(settings, {
       db,
       actions: {
+        createOperatorRun: refuse,
         sendFollowUp: refuse,
         decideFollowUp: refuse,
         answerRun: refuse,

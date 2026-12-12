@@ -318,7 +318,8 @@ async function doFollowUp(ctx: StepCtx, run: Run, step: Step, entry: SandboxEntr
   const followUp = await ctx.db.getFollowUp(step.follow_up_id!);
   if (!followUp || followUp.run_id !== run.id) throw new StepFailure("the follow-up is missing");
   const foreman = ctx.cfg.workers.get(ctx.cfg.blueprint!.worker!)!;
-  const prompt = ctx.cfg.emit("foreman-reply-prompt", run, { workerPrompt: foreman.prompt });
+  const question = run.ticket.source === "question";
+  const prompt = ctx.cfg.emit("foreman-reply-prompt", run, { workerPrompt: foreman.prompt, question });
   return AgentSandbox.use(
     ctx,
     run,
@@ -354,7 +355,8 @@ async function doFollowUp(ctx: StepCtx, run: Run, step: Step, entry: SandboxEntr
       const turn = await sandbox.claude(prompt, { restartPrompt: prompt });
       if (turn.kind !== "result") throw new StepFailure("a Foreman follow-up must return a reply");
       const discarded = await restoreFollowUpRepo(sandbox, digest);
-      return discarded ? { ...turn.result, repo_changes_discarded: true } : turn.result;
+      const result = question ? { skill: "followup", reply: turn.result.reply } : turn.result;
+      return discarded ? { ...result, repo_changes_discarded: true } : result;
     },
     entry,
   );

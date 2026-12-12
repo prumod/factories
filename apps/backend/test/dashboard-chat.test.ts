@@ -159,6 +159,7 @@ async function startDashboard({
     return { run: engineReply, ...(engineRecorded === undefined ? {} : { recorded: engineRecorded }) };
   };
   const actions: RunActions = {
+    createOperatorRun: () => reply("new-run"),
     sendFollowUp: (id, author, text) => reply("follow-up", id, author, text),
     decideFollowUp: (id, followUp, approve) => reply("decide-follow-up", id, followUp, approve),
     answerRun: (id, answer, stateSeq) => reply("answer", id, answer, stateSeq),

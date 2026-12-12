@@ -36,6 +36,9 @@ export class ForemanThread {
 
   async send(runId: string, author: string, rawText: string): Promise<RunActionOutcome> {
     const run = await this.run(runId);
+    if (run.ticket.source === "question" && run.state !== "DONE") {
+      throw new RunActionError("waiting", "Follow-ups are available after the Foreman answers.");
+    }
     if (run.state === "AWAIT_GATE" || run.state === "AWAIT_ANSWER") {
       throw new RunActionError("waiting", "Reply to the open Gate or Question before sending a follow-up.");
     }

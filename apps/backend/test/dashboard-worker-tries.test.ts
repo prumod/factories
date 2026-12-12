@@ -76,6 +76,7 @@ describe("a Worker's recent tries", () => {
       {
         db,
         actions: {
+          createOperatorRun: refuse,
           sendFollowUp: refuse,
           decideFollowUp: refuse,
           answerRun: refuse,
