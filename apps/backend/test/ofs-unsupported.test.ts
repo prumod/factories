@@ -225,6 +225,11 @@ test.each<[string, () => string, RegExp]>([
     /without a blueprint are not supported yet/,
   ],
   [
+    "an approvals map on the Blueprint",
+    editFactory((factory) => (factory.blueprint.approvals = { content: { approve: "implement" } })),
+    /blueprint\.approvals.*a 0\.1 definition has no approvals map: ask a Question with the choices "approve" and "decline"/,
+  ],
+  [
     "a definition without a Runner",
     () => {
       const root = flatOfs((factory: Dict) => delete factory.workerDefaults.runner);

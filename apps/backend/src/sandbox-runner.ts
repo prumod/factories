@@ -45,6 +45,7 @@ import { getLogger } from "./log.js";
 import { codepointCompare, isDir } from "./paths.js";
 import { TarWriter } from "./tar.js";
 import { finalResult, readTranscript } from "./transcript.js";
+import { NO_APPROVAL_REQUESTS } from "./waits.js";
 import {
   inputsForStage,
   isInline,
@@ -1058,6 +1059,9 @@ export class AgentSandbox {
       throw new StepFailure(`${kind}: result file is not JSON: ${(error as Error).message}`);
     }
     const waitSkill = waitSkillOf(result);
+    if (waitSkill === "approval" && this.ctx.cfg.blueprint?.format === "0.1") {
+      throw new StepFailure(`${kind}: ${NO_APPROVAL_REQUESTS}`);
+    }
     if (waitSkill !== null) {
       if (kind === "transition") {
         if (waitSkill === "approval") {

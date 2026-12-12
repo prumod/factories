@@ -24,6 +24,10 @@ export function spentSnapshot(run: Pick<Run, "wait_snapshot_id">, state: string,
   return isTerminalState(state) || fields.wait_snapshot_id === null ? run.wait_snapshot_id : null;
 }
 
+/** Why a 0.1 definition refuses an approval request: its Worker asks a Question instead. */
+export const NO_APPROVAL_REQUESTS =
+  'a 0.1 definition has no approval requests: ask a Question with the choices "approve" and "decline"';
+
 /** The wait state each kind of Worker request puts a run in, by the request's `skill`. */
 export const WAIT_REQUEST_STATES: Readonly<Record<string, string>> = {
   question: "AWAIT_ANSWER",

@@ -26,7 +26,7 @@ import { chosenRoute, gateOfWait, stateOfTarget } from "./blueprint.js";
 import type { BlueprintRoute } from "./config.js";
 import { isRewindable, isStepState, isStoppable, RunChangedError } from "./engine.js";
 import type { Engine } from "./engine.js";
-import { spentSnapshot } from "./waits.js";
+import { NO_APPROVAL_REQUESTS, spentSnapshot } from "./waits.js";
 
 const log = getLogger("factory.engine");
 
@@ -100,6 +100,8 @@ export interface EngineActionHost<C extends Ctx = Ctx> {
   approveApproval(run: Run, reason: string): Promise<void>;
   /** Decline a mid-Stage Approval request (AWAIT_APPROVAL) with a redacted note, counting toward Rework limit (engine.ts declineApproval). */
   declineApproval(run: Run, note: string, reason: string): Promise<void>;
+  /** Escalate the run with a reason an operator reads (engine.ts escalate); `fields` override the move's fields. */
+  escalate(run: Run, reason: string, fields?: RunFields): Promise<void>;
   /** Delete a wait snapshot that nothing resumes from any more, once its move has committed (engine.ts discardSnapshot). */
   discardSnapshot(snapshot: string): Promise<void>;
 }
@@ -507,6 +509,17 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       assertStateSeq(run, "continue", stateSeq);
       if (!run.resume_state) {
         throw new RunActionError("wrong_state", `cannot continue run ${runId}: no resume state recorded`);
+      }
+      // A 0.1 definition has no approval wait to return to; the escalation's move spends the stopped run's wait snapshot.
+      if (run.resume_state === "AWAIT_APPROVAL" && ctx.cfg.blueprint?.format === "0.1") {
+        const reason = `the stopped run waited for an approval, but ${NO_APPROVAL_REQUESTS}`;
+        try {
+          await host.escalate(run, reason, { resume_state: null });
+        } catch (error) {
+          if (error instanceof RunChangedError) throw changedWhileActing("continue", run);
+          throw error;
+        }
+        return { run: await loadRun(run.id) };
       }
       await host.postGateOfWait(run, run.resume_state, "resumed by operator");
       const resumed = await moveForOperator(run, "continue", run.resume_state, "resumed by operator", null, {
