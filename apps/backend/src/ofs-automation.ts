@@ -70,6 +70,8 @@ function readScheduleTrigger(file: string, trigger: Dict): Dict {
 /** The triggers of the automation at `file`, checked, in the shape the engine's intake reads. */
 export function readOfsTriggers(file: string, entries: ReadonlyArray<Dict>): Array<Dict> {
   const schedules = entries.filter(({ provider, event }) => provider === "schedule" && event === "cron_fired");
+  if (schedules.filter(({ schedule }) => schedule.name === undefined).length > 1)
+    throw new Error(`${file}: at most one schedule trigger may omit schedule.name`);
   if (schedules.length > 1)
     throw new Error(`${file}: more than one schedule trigger in an automation is not supported yet`);
   return entries.map((trigger) => {
