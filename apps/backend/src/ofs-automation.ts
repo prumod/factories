@@ -44,10 +44,13 @@ function checkGitHubFilter(file: string, event: string, keys: ReadonlyArray<stri
   }
 }
 
+/** A null `schedule.name` is no name: `optionalText` in the OFS schema makes null the same as omitting the key. */
+const isUnnamed = (schedule: Dict): boolean => schedule.name === undefined || schedule.name === null;
+
 function readScheduleTrigger(file: string, trigger: Dict): Dict {
   if (trigger.filter !== undefined) throw new Error(`${file}: schedule triggers take no filter`);
   // A firing's run key names the automation and the minute only, so two schedules of one automation would collapse into one run.
-  if (trigger.schedule.name !== undefined)
+  if (!isUnnamed(trigger.schedule))
     throw new Error(`${file}: schedule.name is not supported yet (schedule '${trigger.schedule.name}')`);
   const name = basename(dirname(file));
   if (!/^[A-Za-z0-9._-]+$/.test(name)) {
@@ -70,7 +73,7 @@ function readScheduleTrigger(file: string, trigger: Dict): Dict {
 /** The triggers of the automation at `file`, checked, in the shape the engine's intake reads. */
 export function readOfsTriggers(file: string, entries: ReadonlyArray<Dict>): Array<Dict> {
   const schedules = entries.filter(({ provider, event }) => provider === "schedule" && event === "cron_fired");
-  if (schedules.filter(({ schedule }) => schedule.name === undefined).length > 1)
+  if (schedules.filter(({ schedule }) => isUnnamed(schedule)).length > 1)
     throw new Error(`${file}: at most one schedule trigger may omit schedule.name`);
   if (schedules.length > 1)
     throw new Error(`${file}: more than one schedule trigger in an automation is not supported yet`);

@@ -259,6 +259,26 @@ const MUSTS: ReadonlyArray<Must> = [
     error: "<root>/automations/start/automation.md: at most one schedule trigger may omit schedule.name",
   },
   {
+    id: "M23: at most one inline schedule omits schedule.name",
+    broken: "two schedule triggers with a null name",
+    build: withFiles(
+      automation(
+        "triggers:\n  - {provider: schedule, event: cron_fired, schedule: {cron: '@daily', name: null}}\n  - {provider: schedule, event: cron_fired, schedule: {cron: '@hourly', name: null}}\n",
+      ),
+    ),
+    error: "<root>/automations/start/automation.md: at most one schedule trigger may omit schedule.name",
+  },
+  {
+    id: "M23: at most one inline schedule omits schedule.name",
+    broken: "one schedule trigger with a null name and one without a name",
+    build: withFiles(
+      automation(
+        "triggers:\n  - {provider: schedule, event: cron_fired, schedule: {cron: '@daily', name: null}}\n  - {provider: schedule, event: cron_fired, schedule: {cron: '@hourly'}}\n",
+      ),
+    ),
+    error: "<root>/automations/start/automation.md: at most one schedule trigger may omit schedule.name",
+  },
+  {
     id: "M24: only a schedule trigger declares schedule",
     broken: "a GitHub trigger with a schedule",
     build: withFiles(
@@ -536,12 +556,36 @@ describe("a repository reference that names its forge goes on to the unsupported
   });
 });
 
+describe("schedule names (M23) and the limit on several schedules", () => {
+  const schedules = (...triggers: ReadonlyArray<string>): string =>
+    `triggers:\n${triggers.map((trigger) => `  - {provider: schedule, event: cron_fired, schedule: {${trigger}}}\n`).join("")}`;
+
+  test.each([
+    // Only one trigger omits its name, so M23 holds; a firing's run key cannot tell two schedules apart yet.
+    ["one named and one unnamed schedule", schedules("cron: '@daily', name: nightly", "cron: '@hourly'")],
+    [
+      "one named and one null-named schedule",
+      schedules("cron: '@daily', name: nightly", "cron: '@hourly', name: null"),
+    ],
+    ["two named schedules", schedules("cron: '@daily', name: nightly", "cron: '@hourly', name: hourly")],
+  ])("%s: not supported yet, a limit of this factory and not a violation of M23", (_name, front) => {
+    expect(messageOf(withFiles(automation(front))())).toBe(
+      "<root>/automations/start/automation.md: more than one schedule trigger in an automation is not supported yet",
+    );
+  });
+});
+
 describe("a definition that is close to a MUST but keeps it loads", () => {
   test.each([
     // M30 names credential-bearing headers, not words: a header that merely contains `auth` or `token` carries an event id.
     ["M30: X-Author-Delivery-Id", webhook("deliveryIdHeader: X-Author-Delivery-Id\n")],
     ["M30: X-Token-Id", webhook("deliveryIdHeader: X-Token-Id\n")],
     ["M30: X-Request-Id", webhook("deliveryIdHeader: X-Request-Id\n")],
+    // `name: null` is the same as no name (`optionalText` in common.schema.json), so one such schedule is one unnamed schedule.
+    [
+      "M23: one schedule with a null name",
+      automation("triggers:\n  - {provider: schedule, event: cron_fired, schedule: {cron: '@daily', name: null}}\n"),
+    ],
   ])("%s", (_name, files) => {
     const root = withFiles(files)();
     expect(messageOf(root)).toBeNull();
