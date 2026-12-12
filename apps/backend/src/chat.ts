@@ -410,19 +410,17 @@ export function chatAgent(
 
 /**
  * The definition that supplies the dashboard chat's model and system prompt: the one with
- * `chat: true` in factory.yaml, or the sole definition when only one is loaded.
+ * `chat: true` in factory.yaml, or the sole definition when only one is loaded. Null when several
+ * are loaded and none sets it: the chat is then off, and every factory still starts.
  */
-export function chatDefinition(cfgs: ReadonlyArray<Config>): Config {
+export function chatDefinition(cfgs: ReadonlyArray<Config>): Config | null {
   if (cfgs.length === 0) throw new Error("the chat needs at least one factory definition");
   const chosen = cfgs.filter((c) => c.chat);
   if (chosen.length > 1) {
     throw new Error(`at most one definition may set chat: true (found: ${chosen.map((c) => c.name).join(", ")})`);
   }
   if (chosen.length === 1) return chosen[0]!;
-  if (cfgs.length === 1) return cfgs[0]!;
-  throw new Error(
-    `several definitions are loaded (${cfgs.map((c) => c.name).join(", ")}); set chat: true in one factory.yaml`,
-  );
+  return cfgs.length === 1 ? cfgs[0]! : null;
 }
 
 /**
@@ -438,6 +436,7 @@ export function chatFromDeployment(
   dataDir: string,
 ): ChatAgentSettings | { missing: Array<string> } {
   const cfg = chatDefinition(cfgs);
+  if (!cfg) return { missing: ["chat: true in one factory.yaml"] };
   const oauthToken = env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
   if (!oauthToken) return { missing: ["CLAUDE_CODE_OAUTH_TOKEN"] };
   return {
