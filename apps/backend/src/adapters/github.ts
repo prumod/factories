@@ -34,8 +34,8 @@ const THROTTLE = /secondary rate limit|rate limit exceeded|abuse detection/i;
 function responseMessage(text: string): string {
   try {
     const parsed: unknown = JSON.parse(text);
-    if (parsed && typeof parsed === "object" && typeof (parsed as { message?: unknown }).message === "string")
-      return (parsed as { message: string }).message;
+    if (typeof parsed === "object" && parsed !== null && "message" in parsed && typeof parsed.message === "string")
+      return parsed.message;
   } catch {
     // Not JSON: GitHub's text is the message.
   }
