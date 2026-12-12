@@ -246,6 +246,10 @@ export class Checker {
     if (doc === null) return null;
     if (typeof doc === "object" && !Array.isArray(doc)) {
       const obj = doc as Dict;
+      if (obj.schemaVersion === "v1alpha2" && Object.hasOwn(obj, "chat")) {
+        this.err(path, "'chat' was removed with the dashboard chat (#339). Delete it from factory.yaml.");
+        return null;
+      }
       if (obj.schemaVersion === "v1alpha1") {
         this.err(path, "schemaVersion 'v1alpha1' is not supported; migrate to schemaVersion: v1alpha2");
       }

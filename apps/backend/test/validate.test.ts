@@ -26,6 +26,11 @@ const INVALID: Array<Case> = [
     stderr: "max_fix_attempts",
   },
   {
+    name: "rejects the removed dashboard chat key with instructions",
+    mutate: (dir) => edit(join(dir, "factory.yaml"), "schemaVersion: v1alpha2", "schemaVersion: v1alpha2\nchat: true"),
+    stderr: "'chat' was removed with the dashboard chat (#339). Delete it from factory.yaml.",
+  },
+  {
     name: "test_wrong_schema_version_fails",
     mutate: (d) => edit(join(d, "factory.yaml"), "schemaVersion: v1alpha2", "schemaVersion: v2"),
   },

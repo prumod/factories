@@ -96,6 +96,20 @@ describe("a running factory", () => {
 });
 
 describe("a newly valid factory", () => {
+  test("reports the removed chat key as invalid configuration and does not start the factory", async () => {
+    const { poller, starts, push } = await setup();
+    const files = validFactoryFolder({ name: "acme-api" });
+    const path = `${FACTORY_FOLDER}/factory.yaml`;
+    push(ACME_API, { ...files, [path]: `${files[path]}\nchat: true\n` });
+    await poller.sync();
+
+    expect(poller.states.get(ACME_API)).toEqual({
+      status: "invalid_configuration",
+      reason: "factory.yaml: 'chat' was removed with the dashboard chat (#339). Delete it from factory.yaml.",
+    });
+    expect(starts).toEqual([]);
+  });
+
   test("a name a running factory uses is refused: invalid configuration naming the clash, and it does not start", async () => {
     const { poller, starts, push } = await setup([ACME_API, ACME_TWIN]);
     push(ACME_API, validFactoryFolder({ name: "acme-api" }));
