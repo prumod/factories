@@ -44,12 +44,9 @@ const expectedOf = (expected: Outcome | undefined, name: string): Outcome => {
   return expected;
 };
 
+/** The matrix runs once, through the public loader. `validate` agreement is checked below on representative trees. */
 function expectOutcome(root: string, expected: Outcome): void {
-  const actual = outcomeOf(root);
-  const checked = validate(root);
-  expect(actual).toEqual("loads" in expected ? { loads: true } : { rejected: expected.rejected });
-  // The validate command, which CI runs on definitions, agrees with the loader.
-  expect(checked.returncode).toBe("loads" in expected ? 0 : 1);
+  expect(outcomeOf(root)).toEqual("loads" in expected ? { loads: true } : { rejected: expected.rejected });
 }
 
 describe("the pinned sources", () => {
@@ -78,5 +75,23 @@ describe("Warp's example factories, normalised to 0.1", () => {
 describe("the spec's documentation snippets, wrapped into minimal trees", () => {
   test.each(docTreeNames)("%s", (name) => {
     expectOutcome(docTree(name), expectedOf(DOC_OUTCOMES[name], name));
+  });
+});
+
+describe("the validate command, which CI runs on definitions, agrees with the loader", () => {
+  // One tree of each kind: it loads, or it is rejected by a limitation, a feature ban, a missing Blueprint.
+  const REPRESENTATIVE: ReadonlyArray<readonly [string, () => string, Outcome]> = [
+    ["warp: monorepo-product (loads)", () => warpTree("monorepo-product"), WARP_OUTCOMES["monorepo-product"]!],
+    ["warp: code-review-only (no Blueprint)", () => warpTree("code-review-only"), WARP_OUTCOMES["code-review-only"]!],
+    ["warp: multi-harness (harness type)", () => warpTree("multi-harness"), WARP_OUTCOMES["multi-harness"]!],
+    ["doc: blueprint (loads)", () => docTree("blueprint"), DOC_OUTCOMES.blueprint!],
+    ["doc: factory (no Blueprint)", () => docTree("factory"), DOC_OUTCOMES.factory!],
+  ];
+
+  test.each(REPRESENTATIVE)("%s", (_name, tree, expected) => {
+    const root = tree();
+    const checked = validate(root);
+    expect(checked.returncode).toBe("loads" in expected ? 0 : 1);
+    if ("rejected" in expected) expect(checked.stderr).toContain(expected.rejected.replaceAll("<root>", root));
   });
 });

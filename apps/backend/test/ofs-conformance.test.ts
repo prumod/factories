@@ -559,11 +559,29 @@ describe("the MUSTs of SPEC.md section 5", () => {
       (must) => [`${must.deferred === undefined ? "" : "(deferred) "}${must.id} -- ${must.broken}`, must] as const,
     ),
   )("%s", (_name, must) => {
+    expect(messageOf(must.build())).toBe(must.error);
+  });
+});
+
+/** One row per kind of check: this factory's loader, a schema, a name lookup in a Worker file, a measure. */
+const VALIDATED = [
+  "M5: with several codeForges every repository declares codeForge -- two forges, a repository without codeForge",
+  "M6: a requiredRepos entry matches a declared repository -- a Worker requires a repository the factory does not declare",
+  "M19: an automation declares at least one trigger -- triggers is empty",
+  "M30: deliveryIdHeader names no credential-bearing header -- deliveryIdHeader is Authorization",
+  "M34: a scorer has a label at or above passingScore -- every label below passingScore",
+];
+
+describe("the validate command, which CI runs on definitions, rejects what the loader rejects", () => {
+  const rows = MUSTS.map((must) => [`${must.id} -- ${must.broken}`, must] as const);
+
+  test("the representative rows exist", () => {
+    expect(VALIDATED.filter((name) => !rows.some(([title]) => title === name))).toEqual([]);
+  });
+
+  test.each(rows.filter(([title]) => VALIDATED.includes(title)))("%s", (_name, must) => {
     const root = must.build();
-    const message = messageOf(root);
     const checked = validate(root);
-    expect(message).toBe(must.error);
-    // The validate command, which CI runs on definitions, rejects it too.
     expect(checked.returncode).toBe(1);
     expect(checked.stderr).toContain(must.error.replaceAll("<root>", root));
   });

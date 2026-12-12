@@ -57,6 +57,12 @@ first problem it meets. When a recorded limitation lifts (for example a core def
 held back start to load or meet their next reason: `ofs-corpus.test.ts` fails and names them, and the table is updated
 in the same change. `ofs-corpus-run.test.ts` runs every definition that loads, in an application test.
 
+The matrix loads each tree once, through the public loader (`load`). The `validate` command, which CI runs on
+definitions, loads the same tree again, so `ofs-corpus.test.ts` and `ofs-conformance.test.ts` check that it agrees with
+the loader on a few representative trees and rows in a separate block, not on every row. The first test of each file
+pays the one-time compilation of the OFS schemas (about 0.3 s), so it exceeds the 50 ms unit budget of #326; the other
+tests take 1 to 50 ms.
+
 `ofs-conformance.test.ts` is the other half: one rejected definition, with its exact error, for every MUST in the
 spec's section 5. Three rows are **deferred** (`deferred: "<reason>"`): M8 (secret values never appear in Factory
 files), M11 (every `spawnableBy` name exists) and M12 (`spawnableBy` is absent when a Blueprint exists). Decision 13
