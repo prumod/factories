@@ -515,6 +515,15 @@ test.each<[string, (definition: Dict) => void, RegExp]>([
     /Foreman.*nested Scope stage 'implement'/,
   ],
   [
+    "a Gate on a nested Scope",
+    (definition) => {
+      definition.blueprint.stages.work.gates = {
+        signoff: { prompt: "Sign off the Scope?", outputs: "approve or revise" },
+      };
+    },
+    /stage 'work'.*Gates on a nested Scope are not supported yet/,
+  ],
+  [
     "a timeout on a Scope",
     (definition) => {
       definition.timeouts_minutes = { work: 30 };

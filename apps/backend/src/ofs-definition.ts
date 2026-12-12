@@ -88,6 +88,9 @@ function checkedPrompt(root: string, stage: string, file: string): string {
 
 function flatStage(root: string, id: string, raw: Dict, parent: string | null): { stage: FlatStage; path?: string } {
   if (!STAGE_NAME_PATTERN.test(id)) throw new Error(`Stage name '${id}' is not supported yet`);
+  if (raw.gates !== undefined && raw.stages !== undefined) {
+    throw new Error(`blueprint stage '${id}': Gates on a nested Scope are not supported yet`);
+  }
   const gates = Object.entries<Omit<StageGate, "name">>(raw.gates ?? {}).map(([name, gate]) => {
     if (/^\d+$/.test(name)) throw new Error(`blueprint stage '${id}': Gate name '${name}' is not supported yet`);
     return {
