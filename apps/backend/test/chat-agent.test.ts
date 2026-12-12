@@ -691,13 +691,27 @@ describe("the chat's own text, which belongs to no one factory", () => {
     expect(settings.model).toBe("claude-opus-5-5");
   });
 
-  test("chatDefinition refuses multiple definitions unless exactly one sets chat: true", () => {
+  test("with several definitions and none setting chat: true, the chat is off rather than the start refused", () => {
     const first = copyEngineDefinition();
     edit(join(first, "factory.yaml"), "name: factory-test", "name: alpha");
     const second = copyEngineDefinition();
     edit(join(second, "factory.yaml"), "name: factory-test", "name: beta");
 
-    expect(() => chatDefinition([load(first), load(second)])).toThrow(/set chat: true in one factory\.yaml/);
+    expect(chatDefinition([load(first), load(second)])).toBeNull();
+    expect(
+      chatFromDeployment(
+        [load(first), load(second)],
+        { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-test-token" },
+        tmpPath(),
+      ),
+    ).toEqual({ missing: ["chat: true in one factory.yaml"] });
+  });
+
+  test("chatDefinition refuses two definitions that both set chat: true", () => {
+    const first = copyEngineDefinition();
+    edit(join(first, "factory.yaml"), "name: factory-test", "name: alpha");
+    const second = copyEngineDefinition();
+    edit(join(second, "factory.yaml"), "name: factory-test", "name: beta");
 
     edit(join(first, "factory.yaml"), "wait_for_ci_checks: true", "wait_for_ci_checks: true\nchat: true");
     edit(join(second, "factory.yaml"), "wait_for_ci_checks: true", "wait_for_ci_checks: true\nchat: true");
