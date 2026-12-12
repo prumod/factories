@@ -643,6 +643,8 @@ export interface Db {
   getStep(stepId: string): Promise<Step | null>;
   /** Update fields of a `running` step. False, with nothing changed, when the step is not running. */
   updateStep(stepId: string, fields: StepFields): Promise<boolean>;
+  /** Replace the outcome of a succeeded Step: the engine adds what it learned while handling the result. False when the Step is not a succeeded one. */
+  amendOutcome(stepId: string, outcome: Dict): Promise<boolean>;
   /** Interrupt a step that is `running` or `pending`. False, with nothing changed, when it has already ended. */
   interruptStep(stepId: string, error: string): Promise<boolean>;
   /** Record how a claimed step ended. Only a `running` step takes it: false, with nothing changed, when the step has already ended. */
@@ -1275,6 +1277,10 @@ export class PgDb implements Db {
 
   updateStep(stepId: string, fields: StepFields): Promise<boolean> {
     return this.setStep(stepId, fields, "status = 'running'");
+  }
+
+  amendOutcome(stepId: string, outcome: Dict): Promise<boolean> {
+    return this.setStep(stepId, { outcome }, "status = 'succeeded'");
   }
 
   interruptStep(stepId: string, error: string): Promise<boolean> {

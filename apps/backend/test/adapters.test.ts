@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { describe, expect, test } from "vitest";
 import { assignedWithLabel, GitHub, GitHubError, GitHubIntake, splitRef } from "../src/adapters/github.js";
 import type { GitHubApi, Params, RequestOptions, TimelineEvent } from "../src/adapters/github.js";
-import { marker, markerKey } from "../src/adapters/intake.js";
+import { CommentRejectedError, marker, markerKey } from "../src/adapters/intake.js";
 import { NullNotifier, SlackNotifier } from "../src/adapters/notify.js";
 
 test("marker round trip", () => {
@@ -425,6 +425,49 @@ describe("a comment posted through the GitHub client lands once", () => {
     expect(await intake.comment("acme/api#7", "k1", "text")).toBe("https://c/1");
     expect(stored).toHaveLength(1);
     expect(posts()).toBe(2);
+  });
+
+  test("a body over GitHub's limit is posted cut, with a note and the footer", async () => {
+    const { stored, intake } = issue([]);
+
+    await intake.comment("acme/api#7", "k1", `${"x".repeat(70_000)}`);
+
+    expect(stored).toHaveLength(1);
+    expect(stored[0]!.body.length).toBeLessThanOrEqual(65_536);
+    expect(stored[0]!.body).toContain("cut");
+    expect(markerKey(stored[0]!.body)).toBe("k1");
+  });
+
+  test("a cut never splits a character in two", async () => {
+    const { stored, intake } = issue([]);
+
+    await intake.comment("acme/api#7", "k1", "😀".repeat(40_000));
+
+    expect(stored[0]!.body.length).toBeLessThanOrEqual(65_536);
+    expect(stored[0]!.body).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
+
+  test.each([
+    [422, "Validation Failed", true],
+    [404, "Not Found", true],
+    [403, "You have exceeded a secondary rate limit", false],
+    [429, "slow down", false],
+    [408, "timeout", false],
+    [500, "oops", false],
+  ])("a %i answer (%s) is a refusal for good: %s", async (status, text, forGood) => {
+    const gh = new GitHub(async () => "tok", {
+      fetch: (async (_url: URL, init: RequestInit) =>
+        init.method === "GET"
+          ? new Response("[]", { status: 200 })
+          : new Response(text, { status })) as unknown as typeof fetch,
+      sleep: async () => undefined,
+    });
+    const failure = await new GitHubIntake(gh, "acme/api", [])
+      .comment("acme/api#7", "k1", "text")
+      .catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(forGood ? CommentRejectedError : GitHubError);
+    expect(failure).toHaveProperty("message", expect.stringContaining(String(status)));
   });
 
   test("a marker quoted in the output neither hides the footer nor stands for another comment's key", async () => {

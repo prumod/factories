@@ -4,6 +4,7 @@
  * first. Depends on the database and the run data directory only, so both the dashboard and the chat
  * can use it.
  */
+import { z } from "zod";
 import { open, readFile, realpath, stat } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 
@@ -255,6 +256,23 @@ function gateMilestones(step: Step, redact: (text: string) => string): Array<Run
   }));
 }
 
+const undeliveredComment = z.object({ output: z.string(), reason: z.string() });
+
+/** The comment a Stage's `comment` names that the Code host refused for good: the Stage's Step recorded it. */
+function undeliveredCommentMilestones(step: Step, redact: (text: string) => string): Array<RunMilestone> {
+  const parsed = undeliveredComment.safeParse(step.outcome?.comment_undelivered);
+  if (step.status !== "succeeded" || step.finished_at === null || !parsed.success) return [];
+  return [
+    {
+      kind: "comment_undelivered",
+      at: step.finished_at.toISOString(),
+      stage: step.state,
+      output: redact(parsed.data.output),
+      reason: redact(parsed.data.reason),
+    },
+  ];
+}
+
 /** A run's milestones from its moves, completed Steps and PR record, in recorded order. */
 export function runMilestones(
   run: Run,
@@ -287,8 +305,9 @@ export function runMilestones(
   }
   const verdictsBySequence = new Map<number, Array<RunMilestone>>();
   for (const step of steps) {
-    const verdicts = gateMilestones(step, redact);
-    if (verdicts.length > 0) verdictsBySequence.set(step.state_seq, verdicts);
+    const found = [...gateMilestones(step, redact), ...undeliveredCommentMilestones(step, redact)];
+    if (found.length > 0)
+      verdictsBySequence.set(step.state_seq, [...(verdictsBySequence.get(step.state_seq) ?? []), ...found]);
   }
   // The initial RECEIVED move is sequence 1. PR milestones do not advance it.
   let sequence = 0;

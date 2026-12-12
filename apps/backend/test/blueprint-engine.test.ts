@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, vi } from "vitest";
 
-import { GitHubIntake } from "../src/adapters/github.js";
+import { GitHubError, GitHubIntake } from "../src/adapters/github.js";
 import { NullNotifier } from "../src/adapters/notify.js";
 import type { ThreadReply, ThreadSyncAdapter } from "../src/adapters/thread-sync.js";
 import { load } from "../src/config.js";
@@ -1346,6 +1346,76 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
       expect(fed).toEqual([{ summary }]);
       expect(posted).toHaveLength(1);
       expect(posted[0]).toContain(summary);
+    });
+
+    describe("a comment GitHub does not take", () => {
+      const report = (text: string): Dict => ({ ...TRIAGE, outputs: { report: text } });
+      const reporting = () => ruleDefinition({ comment: "report", outputs: "A report" });
+      const reports = (o: Outside) => deliverableComments(o).filter((body) => body.includes("`triage`"));
+      const delivery = (milestones: Array<Dict>) => milestones.filter(({ kind }) => kind === "comment_undelivered");
+
+      dbTest("a report longer than GitHub's body limit is posted cut, with a note saying so", async () => {
+        // state verification
+        const o = outside(reporting());
+        o.results.triage = () => report("x".repeat(70_000));
+        foremanReads(o);
+        const { db } = await freshDb();
+        const run = await runToEnd(factory(db, o), db, o);
+
+        expect(run.state).toBe("DONE");
+        expect(reports(o)).toHaveLength(1);
+        expect(reports(o)[0]!.length).toBeLessThanOrEqual(65_536);
+        expect(reports(o)[0]).toContain("cut");
+      });
+
+      dbTest("a refusal that retrying cannot cure is recorded as a milestone and routing goes on", async () => {
+        // state verification
+        const o = outside(reporting());
+        o.results.triage = () => report("A report GitHub refuses");
+        o.gh.commentFailure = (body) =>
+          body.includes("A report GitHub refuses")
+            ? new GitHubError('POST /comments: HTTP 422: {"message":"Validation Failed"}', 422)
+            : undefined;
+        foremanReads(o);
+        const { db } = await freshDb();
+        const run = await runToEnd(factory(db, o), db, o);
+        const milestones = runMilestones(
+          run,
+          await db.states(run.id),
+          [],
+          (text) => text,
+          await db.stepsForRun(run.id),
+        );
+
+        expect(run.state).toBe("DONE");
+        expect(reports(o)).toHaveLength(0);
+        expect(delivery(milestones)).toEqual([
+          expect.objectContaining({ stage: "triage", output: "report", reason: expect.stringContaining("422") }),
+        ]);
+      });
+
+      dbTest("a failure that may pass is tried again, and posts once when it does", async () => {
+        // state verification
+        const o = outside(reporting());
+        o.results.triage = () => report("A report that waits");
+        let refusals = 0;
+        o.gh.commentFailure = () =>
+          ++refusals === 1 ? new GitHubError("POST /comments: HTTP 502: bad gateway", 502) : undefined;
+        foremanReads(o);
+        const { db } = await freshDb();
+        const run = await runToEnd(factory(db, o), db, o);
+        const milestones = runMilestones(
+          run,
+          await db.states(run.id),
+          [],
+          (text) => text,
+          await db.stepsForRun(run.id),
+        );
+
+        expect(run.state).toBe("DONE");
+        expect(reports(o)).toHaveLength(1);
+        expect(delivery(milestones)).toEqual([]);
+      });
     });
 
     dbTest("posts nothing when the result holds no such output", async () => {

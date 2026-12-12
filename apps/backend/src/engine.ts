@@ -33,7 +33,7 @@ import {
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { ValidateFunction } from "ajv/dist/2020.js";
 
-import { operatorComment, withOperatorComments } from "./adapters/intake.js";
+import { CommentRejectedError, operatorComment, withOperatorComments } from "./adapters/intake.js";
 import type { Ticket } from "./adapters/intake.js";
 import { redactTicket } from "./redact.js";
 import {
@@ -1034,7 +1034,7 @@ export class Engine<C extends Ctx = Ctx> {
 
   private async driveScope(run: Run, stage: FlatStage, start: NonNullable<FlatStage["scopeStart"]>): Promise<void> {
     if (run.scope_handoff?.stage === stage.id) {
-      return this.completeOfsStage(run, stage, { outputs: run.scope_handoff.outputs }, 0);
+      return this.completeOfsStage(run, stage, { outputs: run.scope_handoff.outputs }, null);
     }
     if (start.unconditional) return this.enterStage(run, start.routes[0]!.to, `start of Scope '${stage.id}'`);
     return this.driveStep(run, null, SCOPE_START_ROLE);
@@ -1142,7 +1142,7 @@ export class Engine<C extends Ctx = Ctx> {
     } else {
       const stage = this.stage(s);
       if (this.blueprint.format === "0.1") {
-        await this.completeOfsStage(run, stage, out, step.try);
+        await this.completeOfsStage(run, stage, out, step);
         return;
       }
       switch (assignStage(this.ctx.cfg, stage).kind) {
@@ -1164,10 +1164,11 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  private async completeOfsStage(run: Run, stage: FlatStage, outcome: Dict, stageTry: number): Promise<void> {
+  /** `step` is the Stage's own Step; null for a Scope, which has none and posts no comment. */
+  private async completeOfsStage(run: Run, stage: FlatStage, outcome: Dict, step: Step | null): Promise<void> {
     const kind = assignStage(this.ctx.cfg, stage).kind;
     if (kind === "implement" && !outcome.ok) return this.onImplement(run, stage, outcome);
-    await this.postStageComment(run, stage, outcome);
+    if (step) await this.postStageComment(run, stage, step);
     if (stage.unconditionalTransition) {
       return this.takeTransition(
         run,
@@ -1179,7 +1180,7 @@ export class Engine<C extends Ctx = Ctx> {
     }
     // Both Steps share the Stage's state sequence, so recovering a routing turn keeps the completed Stage.
     const driver = this.stepRecord(run.state, RECORD_ROLE.transition);
-    const routing = await this.db.createStep(run, driver.role, driver.model, stageTry + 1, driver.provider);
+    const routing = await this.db.createStep(run, driver.role, driver.model, (step?.try ?? 0) + 1, driver.provider);
     if (routing) await this.start(routing);
   }
 
@@ -1228,8 +1229,11 @@ export class Engine<C extends Ctx = Ctx> {
    * A 0.1 Stage's `comment` names one output of its result, which the core posts on the issue when the Stage's visit ends.
    * The key holds the visit's state sequence, so a visit posts once however often the completion is read again, and a Stage
    * entered again posts again. A result without that output posts nothing. The deliverable keeps the core's own template.
+   * A failure that may pass throws, so the next tick posts again; a refusal for good is recorded on the Stage's Step, where
+   * the run's milestones read it, and routing goes on.
    */
-  private async postStageComment(run: Run, stage: FlatStage, outcome: Dict): Promise<void> {
+  private async postStageComment(run: Run, stage: FlatStage, step: Step): Promise<void> {
+    const outcome = step.outcome as Dict;
     const output = stage.comment;
     const value = output === undefined ? undefined : namedOutput(outcome, output);
     if (output === undefined || value === undefined || value === null) return;
@@ -1238,7 +1242,14 @@ export class Engine<C extends Ctx = Ctx> {
       output === "deliverable" && outcome.verification !== undefined
         ? this.ctx.cfg.emit("deliverable", run, { deliverable: text, verification: outcome.verification })
         : this.ctx.cfg.emit("output-comment", run, { stage: stage.id, output, text });
-    await this.comment(run, `${run.id}:comment:${stage.id}:${run.state_seq}`, body);
+    try {
+      await this.comment(run, `${run.id}:comment:${stage.id}:${run.state_seq}`, body);
+    } catch (error) {
+      if (!(error instanceof CommentRejectedError)) throw error;
+      const reason = this.ctx.redactor.text(error.message);
+      log.warning(`run ${run.id}: the comment on '${output}' of ${stage.id} was refused for good: ${reason}`);
+      await this.db.amendOutcome(step.id, { ...outcome, comment_undelivered: { output, reason } });
+    }
   }
 
   private async postDeliverable(run: Run, outcome: Dict): Promise<void> {

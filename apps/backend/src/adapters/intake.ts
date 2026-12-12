@@ -24,6 +24,11 @@ export function markerKey(body: string | null | undefined): string | null {
   return [...(body || "").matchAll(MARKER_RE)].at(-1)?.[1] ?? null;
 }
 
+/** The source refused a comment for good: posting the same body again cannot succeed. */
+export class CommentRejectedError extends Error {
+  override name = "CommentRejectedError";
+}
+
 export interface TicketComment {
   id: number | string;
   author: string;

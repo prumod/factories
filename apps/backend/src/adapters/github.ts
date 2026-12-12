@@ -1,5 +1,5 @@
 /** GitHub REST client and the GitHub IntakeAdapter. */
-import { marker, markerKey } from "./intake.js";
+import { CommentRejectedError, marker, markerKey } from "./intake.js";
 import type { IntakeAdapter, RepositoryIdentity, Ticket } from "./intake.js";
 
 import type { TokenSource } from "../github-app.js";
@@ -7,6 +7,32 @@ import { getLogger } from "../log.js";
 import type { Logger } from "../log.js";
 
 const API = "https://api.github.com";
+
+/** The most characters GitHub accepts in an issue comment. */
+const COMMENT_LIMIT = 65_536;
+
+/** The comment `body` and its footer, cut to GitHub's limit with a note saying so; the footer stays last. */
+function boundedComment(body: string, footer: string): string {
+  const whole = `${body}\n\n${footer}`;
+  if (whole.length <= COMMENT_LIMIT) return whole;
+  const note = `\n\n_(The comment was cut: it was ${whole.length} characters, over GitHub's limit of ${COMMENT_LIMIT}.)_`;
+  const kept = body.slice(0, COMMENT_LIMIT - note.length - footer.length - 2);
+  // A cut between the halves of a surrogate pair would leave half a character.
+  return `${kept.replace(/[\uD800-\uDBFF]$/, "")}${note}\n\n${footer}`;
+}
+
+/** An answer that retrying the same request cannot change: a 4xx other than a timeout or a rate limit. */
+function refusedForGood(error: unknown): error is GitHubError {
+  return (
+    error instanceof GitHubError &&
+    error.status !== undefined &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    error.status !== 408 &&
+    error.status !== 429 &&
+    !(error.status === 403 && error.message.toLowerCase().includes("rate limit"))
+  );
+}
 
 export class GitHubError extends Error {
   override name = "GitHubError";
@@ -616,14 +642,18 @@ export class GitHubIntake implements IntakeAdapter {
     const posted = async () => (await this.comments(number)).find((c) => markerKey(c.body || "") === key);
     const existing = await posted();
     if (existing) return existing.html_url;
-    const c = await this.gh.json("POST", `/repos/${repo}/issues/${number}/comments`, {
-      json: { body: `${body}\n\n${marker(key)}` },
-      // A lost answer or a 5xx may hide a comment that landed: the retry looks for it first.
-      landed: async () => {
-        const found = await posted();
-        return found && { status: 201, text: JSON.stringify(found) };
-      },
-    });
+    const c = await this.gh
+      .json("POST", `/repos/${repo}/issues/${number}/comments`, {
+        json: { body: boundedComment(body, marker(key)) },
+        // A lost answer or a 5xx may hide a comment that landed: the retry looks for it first.
+        landed: async () => {
+          const found = await posted();
+          return found && { status: 201, text: JSON.stringify(found) };
+        },
+      })
+      .catch((error: unknown) => {
+        throw refusedForGood(error) ? new CommentRejectedError(error.message, { cause: error }) : error;
+      });
     return c.html_url;
   }
 }
