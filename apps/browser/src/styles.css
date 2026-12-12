@@ -3,7 +3,6 @@
 @import "@ui-sdk/core/web.css" layer(components);
 @import "@fontsource-variable/inter";
 @source "../../../node_modules/streamdown/dist/*.js";
-@source "../../../node_modules/@streamdown/code/dist/*.js";
 
 /*
  * Dark only. The theme's colours, tuned by eye to a reference dashboard's published screens:
@@ -183,58 +182,4 @@
     color-mix(in oklab, currentColor 18%, transparent) 0 4px,
     transparent 4px 9px
   );
-}
-
-/*
- * The chat's Markdown (components/assistant-ui/markdown-text.tsx): Streamdown frames a code block
- * and a table twice (a padded box around a bordered body). One frame here, like the dashboard's
- * cards. Outside any layer, so these win over Streamdown's own utility classes.
- */
-.chat-markdown {
-  [data-streamdown="code-block"] {
-    gap: 0;
-    padding: 0;
-    overflow: hidden;
-    border-radius: var(--radius);
-    background: var(--card);
-  }
-  [data-streamdown="code-block-header"] {
-    height: 2.25rem;
-    padding-inline: 0.75rem;
-    border-bottom: 1px solid var(--border);
-    font-size: 0.75rem;
-  }
-  [data-streamdown="code-block-header"] > span {
-    margin: 0;
-  }
-  [data-streamdown="code-block-actions"] {
-    border: 0;
-    background: transparent;
-    backdrop-filter: none;
-  }
-  [data-streamdown="code-block-actions"]:where(*) {
-    padding-block: 0;
-  }
-  [data-streamdown="code-block-body"] {
-    padding: 0.875rem 1rem;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    font-size: 0.8125rem;
-    line-height: 1.6;
-  }
-  [data-streamdown="table-wrapper"] {
-    gap: 0;
-    padding: 0;
-    overflow: hidden;
-    border-radius: var(--radius);
-    background: transparent;
-  }
-  [data-streamdown="table-wrapper"] > div:has(> table) {
-    border: 0;
-    border-radius: 0;
-  }
-  [data-streamdown="table-header"] {
-    background: var(--card);
-  }
 }

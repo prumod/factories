@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { ForemanAction } from "@factory/api";
-import { isWaitState } from "@factory/api/chat";
+import { isWaitState } from "@factory/api/run-states";
 
 import { RECORD_ROLE, assignmentFor } from "./blueprint.js";
 import type { Ctx } from "./ctx.js";

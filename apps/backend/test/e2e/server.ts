@@ -2,10 +2,7 @@
  * The backend the Playwright suite (apps/browser/e2e) drives: `cmdServe`, the factory's real `serve`
  * command, with the real step and dashboard server, a real Postgres (FACTORY_TEST_DATABASE_URL, from
  * test/with-postgres.sh) and a fixture definition directory. GitHub is replaced by an HTTP fake
- * (OAuth and API); the services the engine loop talks to are in-memory fakes, and the chat's model is
- * a scripted AG-UI agent (fake-chat-agent.ts). With FACTORY_E2E_LIVE_CHAT=1 the chat is the real one
- * (chat.ts chatServices: Claude on CLAUDE_CODE_OAUTH_TOKEN, the fixture definition's own model) and the
- * rest stays fake: the live check, apps/browser/playwright.live.config.ts.
+ * (OAuth and API), and the engine uses a scripted Harness.
  *
  * apps/browser/playwright.config.ts starts it and sets the E2E_* variables (apps/browser/e2e/world.ts).
  *
@@ -26,17 +23,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { EventType } from "@ag-ui/client";
-import type { CustomEvent } from "@ag-ui/client";
-import { CHAT_AGENT } from "@factory/api/chat";
 import { request } from "@octokit/request";
 import pg from "pg";
-import { tap } from "rxjs";
 
 import { GitHub } from "../../src/adapters/github.js";
 import { serve } from "../../src/api.js";
-import { chatServices, FactoryChatAgent } from "../../src/chat.js";
-import { chatHistory } from "../../src/chat-store.js";
 import { cmdServe, exitIfStopped, stopOnShutdownSignals } from "../../src/cli.js";
 import type { Services } from "../../src/cli.js";
 import { load, loadFolders } from "../../src/config.js";
@@ -45,13 +36,10 @@ import { dashboardFromDeployment, serveDashboard } from "../../src/dashboard.js"
 import { PgDb } from "../../src/db.js";
 import { gitHubAppFromDir } from "../../src/github-app.js";
 import type { TokenSource } from "../../src/github-app.js";
-import { runThreadScopes } from "../../src/run-threads.js";
-import { redactAll, runViews } from "../../src/run-views.js";
 import { FakeGitHub, makeRemote } from "../fakes.js";
 import { DurableSandboxes } from "../fakes/durable-sandboxes.js";
 import { LocalSandboxes } from "../fakes/local-sandboxes.js";
 import { FACTORY_FOLDER } from "./factory-folder.js";
-import { fakeChatAgent } from "./fake-chat-agent.js";
 import { startGitHubFake } from "./github-fake.js";
 import { ENGINE_DEF, nested, variant } from "../engine-definition.js";
 import { flatOfs, nestedOfs } from "../ofs-definition.js";
@@ -108,29 +96,6 @@ const OTHER = user("E2E_OTHER");
 const FACTORY_NAME = need("E2E_FACTORY_NAME");
 /** factory.yaml `name` of the second fixture definition: the dashboard lists both. */
 const SECOND_FACTORY_NAME = need("E2E_SECOND_FACTORY_NAME");
-/** The real chat agent in place of the scripted one. */
-const LIVE_CHAT = process.env.FACTORY_E2E_LIVE_CHAT === "1";
-if (LIVE_CHAT && !process.env.CLAUDE_CODE_OAUTH_TOKEN?.trim())
-  throw new Error("FACTORY_E2E_LIVE_CHAT=1 needs CLAUDE_CODE_OAUTH_TOKEN");
-if (LIVE_CHAT) {
-  // The live check's record, in its server log, of what each Claude session started with: tool names and MCP status only.
-  const run = Reflect.get(FactoryChatAgent.prototype, "run");
-  FactoryChatAgent.prototype.run = function (this: FactoryChatAgent, input) {
-    return run.call(this, input).pipe(
-      tap((event) => {
-        if (event.type !== EventType.CUSTOM || (event as CustomEvent).name !== "system:init") return;
-        const { tools, mcp_servers } = (event as CustomEvent).value as {
-          tools?: Array<string>;
-          mcp_servers?: Array<{ name: string; status: string }>;
-        };
-        const mcpServers = mcp_servers?.map(({ name, status }) => ({ name, status }));
-        console.log(
-          `chat session init: ${JSON.stringify({ thread: input.threadId, afterDecision: input.messages.at(-1)?.role === "tool", tools, mcpServers })}`,
-        );
-      }),
-    );
-  };
-}
 const databaseUrl = process.env.FACTORY_TEST_DATABASE_URL;
 if (!databaseUrl) throw new Error("FACTORY_TEST_DATABASE_URL is not set: run under apps/backend/test/with-postgres.sh");
 
@@ -166,10 +131,9 @@ const dir = (name: string) => {
 const definition = dir("definition");
 cpSync(ENGINE_DEF, definition, { recursive: true });
 const factoryYaml = join(definition, "factory.yaml");
-// The live chat runs on the definition's default model, a real one.
 const named = readFileSync(factoryYaml, "utf8").replace(/^name: .*$/m, `name: ${FACTORY_NAME}`);
-const configured = LIVE_CHAT ? named : named.replace(/^(\s+model): .*$/m, "$1: claude-e2e-default");
-writeFileSync(factoryYaml, `${configured.trimEnd()}\nchat: true\n`);
+const configured = named.replace(/^(\s+model): .*$/m, "$1: claude-e2e-default");
+writeFileSync(factoryYaml, `${configured.trimEnd()}\n`);
 const reviewer = join(definition, "workers", "reviewer", "worker.md");
 writeFileSync(reviewer, readFileSync(reviewer, "utf8").replace(/^model: .*$/m, "model: claude-e2e-review"));
 const first = join(definition, "automations", "issue-assigned", "automation.md");
@@ -329,8 +293,6 @@ const env = {
   FACTORY_DEFINITIONS_PATH: FACTORY_FOLDER,
   // The registry's poll, so a spec waits seconds for a registered factory to start.
   FACTORY_DEFINITIONS_POLL_SECONDS: "1",
-  // As chat.ts chatServices sets it for the real chat: the runtime sends no telemetry.
-  COPILOTKIT_TELEMETRY_DISABLED: "true",
 };
 Object.assign(process.env, env);
 
@@ -348,7 +310,6 @@ writeFileSync(
 
 const inlineStages = process.env.E2E_INLINE_STAGES === "1";
 const nestedScopes = process.env.E2E_NESTED_SCOPES === "1";
-if (inlineStages || nestedScopes) appendFileSync(secondYaml, "\nchat: true\n");
 const activeDefinition = nestedScopes
   ? nestedOfs((factory) => {
       const [owner, name] = REPO.split("/") as [string, string];
@@ -396,7 +357,7 @@ writeFileSync(join(need("FACTORY_DATA_DIR"), "e2e-git-seed"), e2eGit.seed);
 writeFileSync(join(need("FACTORY_DATA_DIR"), "e2e-git-base"), e2eGit.base);
 /**
  * GitHub's issues for the runs the suite seeded for the fixture factory: each meets the first
- * automation's trigger, so a retry (chat.spec.ts) finds its issue. Only issues that have a run are
+ * automation's trigger, so a retry finds its issue. Only issues that have a run are
  * listed, so the engine's intake starts no run of its own. The comments it receives are kept in the
  * database for the suite.
  */
@@ -483,15 +444,6 @@ const svc: Services = {
   dashboard: (c) => dashboardFromDeployment(c, { env: process.env, appDir }),
   // The health check on any free port: the suite reaches only the dashboard, as a browser through a tunnel would.
   api: (db, ready) => serve(db, ready, 0, "127.0.0.1"),
-  // The real history store, and a scripted AG-UI agent in place of the model (fake-chat-agent.ts); live, the real chat.
-  chat: (chatCfgs, dashboard, db) => {
-    if (LIVE_CHAT) return chatServices(chatCfgs, dashboard, db);
-    const views = runViews(dashboard, db);
-    return {
-      history: chatHistory(db, { text: redactAll(dashboard) }),
-      agent: fakeChatAgent(views, CHAT_AGENT, runThreadScopes(chatCfgs, views, db)),
-    };
-  },
   dashboardServer: (settings, services) => serveDashboard(settings, services, port, "127.0.0.1"),
   gitRemote: () => e2eGit.remote,
 };

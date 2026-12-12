@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 
-import { canCancelRunState, canContinueRun, canStopRunState, describeRunState } from "@factory/api/chat";
+import { canCancelRunState, canContinueRun, canStopRunState, describeRunState } from "@factory/api/run-states";
 import { load } from "../src/config.js";
 import {
   CORE_PHASES,

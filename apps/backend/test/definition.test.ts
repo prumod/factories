@@ -331,15 +331,7 @@ describe("definition: gaps the Python tests do not cover", () => {
 });
 
 describe("templates", () => {
-  test("the chat's system prompt is the core's chat-prompt template, rendered without a run for every factory", () => {
-    const cfg = config.load(copyEngineDefinition());
-    const prompt = cfg.chatPrompt([cfg, config.load(ENGINE_DEF)]);
-    expect(prompt).toContain(cfg.targetRepo);
-    // One line per factory the chat covers.
-    expect(prompt.match(new RegExp(`- \`${cfg.name}\`: issues of ${cfg.targetRepo}`, "g"))).toHaveLength(2);
-  });
-
-  test("the chat runs on the definition's default model", () => {
+  test("the definition exposes its default model", () => {
     expect(config.load(DEF).defaultModel).toBe("claude-sonnet-5-5");
   });
 
@@ -365,8 +357,6 @@ describe("templates", () => {
         "restart-prompt",
         "session-recovery-prompt",
         "grading-prompt",
-        "chat-prompt",
-        "run-thread-prompt",
       ].sort(),
     );
   });

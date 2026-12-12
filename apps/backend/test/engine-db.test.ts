@@ -6,7 +6,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ACTION_STATES } from "@factory/api/chat";
+import { ACTION_STATES } from "@factory/api/run-states";
 import pg from "pg";
 import { afterEach, describe, expect, test, vi } from "vitest";
 

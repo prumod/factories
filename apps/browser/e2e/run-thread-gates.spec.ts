@@ -82,7 +82,7 @@ async function openThread(page: Page, runId: string): Promise<string> {
       { timeout: 30_000, message: "the run's thread was never created" },
     )
     .not.toBe("");
-  await page.goto(`/factories/${FACTORY_NAME}/chat/${id}`);
+  await page.goto(`/factories/${FACTORY_NAME}/threads/${id}`);
   return id;
 }
 
@@ -199,7 +199,7 @@ test("Request changes saves the redacted feedback and returns the run to PLAN; i
   await expect(page.getByRole("region", { name: "Prompt" })).toContainText("Second plan, migration split out", {
     timeout: 30_000,
   });
-  await expect(page).toHaveURL(new RegExp(`/chat/${threadId}$`));
+  await expect(page).toHaveURL(new RegExp(`/threads/${threadId}$`));
   await expect(milestones(page).last()).toHaveText(/plan → AWAIT_PLAN_APPROVAL/);
   const again = gate(page, "Review the plan");
   await expect(again.getByRole("button", { name: "Approve" })).toBeEnabled();

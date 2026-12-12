@@ -122,7 +122,6 @@ beforeEach(async () => {
     followUps: async () => [],
     runThreads: async () => [],
     runThread: async () => null,
-    runThreadById: async () => null,
     runThreadOfRun: async () => null,
     getOrCreateRunThread: async () => null,
     accessRequests: () => stored.access.accessRequests(),

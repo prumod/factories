@@ -16,16 +16,15 @@ import { Route as SignedOutRouteImport } from './routes/signed-out'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppSplatRouteImport } from './routes/_app/$'
 import { Route as AppAccessRouteImport } from './routes/_app/access'
-import { Route as AppChatRouteImport } from './routes/_app/chat'
 import { Route as AppRunsRouteImport } from './routes/_app/runs'
 import { Route as AppRunsRunIdRouteImport } from './routes/_app/runs_.$runId'
 import { Route as AppFactoriesFactoryAutomationsRouteImport } from './routes/_app/factories.$factory.automations'
-import { Route as AppFactoriesFactoryChatRouteImport } from './routes/_app/factories.$factory.chat'
 import { Route as AppFactoriesFactoryDefinitionRouteImport } from './routes/_app/factories.$factory.definition'
 import { Route as AppFactoriesFactorySettingsRouteImport } from './routes/_app/factories.$factory.settings'
 import { Route as AppFactoriesFactoryStakesRouteImport } from './routes/_app/factories.$factory.stakes'
+import { Route as AppFactoriesFactoryThreadsRouteImport } from './routes/_app/factories.$factory.threads'
 import { Route as AppFactoriesFactoryWorkersRouteImport } from './routes/_app/factories.$factory.workers'
-import { Route as AppFactoriesFactoryChatThreadIdRouteImport } from './routes/_app/factories.$factory.chat_.$threadId'
+import { Route as AppFactoriesFactoryThreadsThreadIdRouteImport } from './routes/_app/factories.$factory.threads_.$threadId'
 import { Route as AppFactoriesFactoryWorkersNameRouteImport } from './routes/_app/factories.$factory.workers_.$name'
 
 const AppRoute = AppRouteImport.update({
@@ -62,11 +61,6 @@ const AppAccessRoute = AppAccessRouteImport.update({
   path: '/access',
   getParentRoute: () => AppRoute,
 } as any)
-const AppChatRoute = AppChatRouteImport.update({
-  id: '/chat',
-  path: '/chat',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppRunsRoute = AppRunsRouteImport.update({
   id: '/runs',
   path: '/runs',
@@ -83,11 +77,6 @@ const AppFactoriesFactoryAutomationsRoute =
     path: '/factories/$factory/automations',
     getParentRoute: () => AppRoute,
   } as any)
-const AppFactoriesFactoryChatRoute = AppFactoriesFactoryChatRouteImport.update({
-  id: '/factories/$factory/chat',
-  path: '/factories/$factory/chat',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppFactoriesFactoryDefinitionRoute =
   AppFactoriesFactoryDefinitionRouteImport.update({
     id: '/factories/$factory/definition',
@@ -106,16 +95,22 @@ const AppFactoriesFactoryStakesRoute =
     path: '/factories/$factory/stakes',
     getParentRoute: () => AppRoute,
   } as any)
+const AppFactoriesFactoryThreadsRoute =
+  AppFactoriesFactoryThreadsRouteImport.update({
+    id: '/factories/$factory/threads',
+    path: '/factories/$factory/threads',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppFactoriesFactoryWorkersRoute =
   AppFactoriesFactoryWorkersRouteImport.update({
     id: '/factories/$factory/workers',
     path: '/factories/$factory/workers',
     getParentRoute: () => AppRoute,
   } as any)
-const AppFactoriesFactoryChatThreadIdRoute =
-  AppFactoriesFactoryChatThreadIdRouteImport.update({
-    id: '/factories/$factory/chat_/$threadId',
-    path: '/factories/$factory/chat/$threadId',
+const AppFactoriesFactoryThreadsThreadIdRoute =
+  AppFactoriesFactoryThreadsThreadIdRouteImport.update({
+    id: '/factories/$factory/threads_/$threadId',
+    path: '/factories/$factory/threads/$threadId',
     getParentRoute: () => AppRoute,
   } as any)
 const AppFactoriesFactoryWorkersNameRoute =
@@ -132,16 +127,15 @@ export interface FileRoutesByFullPath {
   '/signed-out': typeof SignedOutRoute
   '/$': typeof AppSplatRoute
   '/access': typeof AppAccessRoute
-  '/chat': typeof AppChatRoute
   '/runs': typeof AppRunsRoute
   '/runs/$runId': typeof AppRunsRunIdRoute
   '/factories/$factory/automations': typeof AppFactoriesFactoryAutomationsRoute
-  '/factories/$factory/chat': typeof AppFactoriesFactoryChatRoute
   '/factories/$factory/definition': typeof AppFactoriesFactoryDefinitionRoute
   '/factories/$factory/settings': typeof AppFactoriesFactorySettingsRoute
   '/factories/$factory/stakes': typeof AppFactoriesFactoryStakesRoute
+  '/factories/$factory/threads': typeof AppFactoriesFactoryThreadsRoute
   '/factories/$factory/workers': typeof AppFactoriesFactoryWorkersRoute
-  '/factories/$factory/chat/$threadId': typeof AppFactoriesFactoryChatThreadIdRoute
+  '/factories/$factory/threads/$threadId': typeof AppFactoriesFactoryThreadsThreadIdRoute
   '/factories/$factory/workers/$name': typeof AppFactoriesFactoryWorkersNameRoute
 }
 export interface FileRoutesByTo {
@@ -150,17 +144,16 @@ export interface FileRoutesByTo {
   '/signed-out': typeof SignedOutRoute
   '/$': typeof AppSplatRoute
   '/access': typeof AppAccessRoute
-  '/chat': typeof AppChatRoute
   '/runs': typeof AppRunsRoute
   '/': typeof AppIndexRoute
   '/runs/$runId': typeof AppRunsRunIdRoute
   '/factories/$factory/automations': typeof AppFactoriesFactoryAutomationsRoute
-  '/factories/$factory/chat': typeof AppFactoriesFactoryChatRoute
   '/factories/$factory/definition': typeof AppFactoriesFactoryDefinitionRoute
   '/factories/$factory/settings': typeof AppFactoriesFactorySettingsRoute
   '/factories/$factory/stakes': typeof AppFactoriesFactoryStakesRoute
+  '/factories/$factory/threads': typeof AppFactoriesFactoryThreadsRoute
   '/factories/$factory/workers': typeof AppFactoriesFactoryWorkersRoute
-  '/factories/$factory/chat/$threadId': typeof AppFactoriesFactoryChatThreadIdRoute
+  '/factories/$factory/threads/$threadId': typeof AppFactoriesFactoryThreadsThreadIdRoute
   '/factories/$factory/workers/$name': typeof AppFactoriesFactoryWorkersNameRoute
 }
 export interface FileRoutesById {
@@ -171,17 +164,16 @@ export interface FileRoutesById {
   '/signed-out': typeof SignedOutRoute
   '/_app/$': typeof AppSplatRoute
   '/_app/access': typeof AppAccessRoute
-  '/_app/chat': typeof AppChatRoute
   '/_app/runs': typeof AppRunsRoute
   '/_app/': typeof AppIndexRoute
   '/_app/runs_/$runId': typeof AppRunsRunIdRoute
   '/_app/factories/$factory/automations': typeof AppFactoriesFactoryAutomationsRoute
-  '/_app/factories/$factory/chat': typeof AppFactoriesFactoryChatRoute
   '/_app/factories/$factory/definition': typeof AppFactoriesFactoryDefinitionRoute
   '/_app/factories/$factory/settings': typeof AppFactoriesFactorySettingsRoute
   '/_app/factories/$factory/stakes': typeof AppFactoriesFactoryStakesRoute
+  '/_app/factories/$factory/threads': typeof AppFactoriesFactoryThreadsRoute
   '/_app/factories/$factory/workers': typeof AppFactoriesFactoryWorkersRoute
-  '/_app/factories/$factory/chat_/$threadId': typeof AppFactoriesFactoryChatThreadIdRoute
+  '/_app/factories/$factory/threads_/$threadId': typeof AppFactoriesFactoryThreadsThreadIdRoute
   '/_app/factories/$factory/workers_/$name': typeof AppFactoriesFactoryWorkersNameRoute
 }
 export interface FileRouteTypes {
@@ -193,16 +185,15 @@ export interface FileRouteTypes {
     | '/signed-out'
     | '/$'
     | '/access'
-    | '/chat'
     | '/runs'
     | '/runs/$runId'
     | '/factories/$factory/automations'
-    | '/factories/$factory/chat'
     | '/factories/$factory/definition'
     | '/factories/$factory/settings'
     | '/factories/$factory/stakes'
+    | '/factories/$factory/threads'
     | '/factories/$factory/workers'
-    | '/factories/$factory/chat/$threadId'
+    | '/factories/$factory/threads/$threadId'
     | '/factories/$factory/workers/$name'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -211,17 +202,16 @@ export interface FileRouteTypes {
     | '/signed-out'
     | '/$'
     | '/access'
-    | '/chat'
     | '/runs'
     | '/'
     | '/runs/$runId'
     | '/factories/$factory/automations'
-    | '/factories/$factory/chat'
     | '/factories/$factory/definition'
     | '/factories/$factory/settings'
     | '/factories/$factory/stakes'
+    | '/factories/$factory/threads'
     | '/factories/$factory/workers'
-    | '/factories/$factory/chat/$threadId'
+    | '/factories/$factory/threads/$threadId'
     | '/factories/$factory/workers/$name'
   id:
     | '__root__'
@@ -231,17 +221,16 @@ export interface FileRouteTypes {
     | '/signed-out'
     | '/_app/$'
     | '/_app/access'
-    | '/_app/chat'
     | '/_app/runs'
     | '/_app/'
     | '/_app/runs_/$runId'
     | '/_app/factories/$factory/automations'
-    | '/_app/factories/$factory/chat'
     | '/_app/factories/$factory/definition'
     | '/_app/factories/$factory/settings'
     | '/_app/factories/$factory/stakes'
+    | '/_app/factories/$factory/threads'
     | '/_app/factories/$factory/workers'
-    | '/_app/factories/$factory/chat_/$threadId'
+    | '/_app/factories/$factory/threads_/$threadId'
     | '/_app/factories/$factory/workers_/$name'
   fileRoutesById: FileRoutesById
 }
@@ -303,13 +292,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAccessRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/chat': {
-      id: '/_app/chat'
-      path: '/chat'
-      fullPath: '/chat'
-      preLoaderRoute: typeof AppChatRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/_app/runs': {
       id: '/_app/runs'
       path: '/runs'
@@ -329,13 +311,6 @@ declare module '@tanstack/react-router' {
       path: '/factories/$factory/automations'
       fullPath: '/factories/$factory/automations'
       preLoaderRoute: typeof AppFactoriesFactoryAutomationsRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/factories/$factory/chat': {
-      id: '/_app/factories/$factory/chat'
-      path: '/factories/$factory/chat'
-      fullPath: '/factories/$factory/chat'
-      preLoaderRoute: typeof AppFactoriesFactoryChatRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/factories/$factory/definition': {
@@ -359,6 +334,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppFactoriesFactoryStakesRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/factories/$factory/threads': {
+      id: '/_app/factories/$factory/threads'
+      path: '/factories/$factory/threads'
+      fullPath: '/factories/$factory/threads'
+      preLoaderRoute: typeof AppFactoriesFactoryThreadsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/factories/$factory/workers': {
       id: '/_app/factories/$factory/workers'
       path: '/factories/$factory/workers'
@@ -366,11 +348,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppFactoriesFactoryWorkersRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/factories/$factory/chat_/$threadId': {
-      id: '/_app/factories/$factory/chat_/$threadId'
-      path: '/factories/$factory/chat/$threadId'
-      fullPath: '/factories/$factory/chat/$threadId'
-      preLoaderRoute: typeof AppFactoriesFactoryChatThreadIdRouteImport
+    '/_app/factories/$factory/threads_/$threadId': {
+      id: '/_app/factories/$factory/threads_/$threadId'
+      path: '/factories/$factory/threads/$threadId'
+      fullPath: '/factories/$factory/threads/$threadId'
+      preLoaderRoute: typeof AppFactoriesFactoryThreadsThreadIdRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/factories/$factory/workers_/$name': {
@@ -386,34 +368,33 @@ declare module '@tanstack/react-router' {
 interface AppRouteChildren {
   AppSplatRoute: typeof AppSplatRoute
   AppAccessRoute: typeof AppAccessRoute
-  AppChatRoute: typeof AppChatRoute
   AppRunsRoute: typeof AppRunsRoute
   AppIndexRoute: typeof AppIndexRoute
   AppRunsRunIdRoute: typeof AppRunsRunIdRoute
   AppFactoriesFactoryAutomationsRoute: typeof AppFactoriesFactoryAutomationsRoute
-  AppFactoriesFactoryChatRoute: typeof AppFactoriesFactoryChatRoute
   AppFactoriesFactoryDefinitionRoute: typeof AppFactoriesFactoryDefinitionRoute
   AppFactoriesFactorySettingsRoute: typeof AppFactoriesFactorySettingsRoute
   AppFactoriesFactoryStakesRoute: typeof AppFactoriesFactoryStakesRoute
+  AppFactoriesFactoryThreadsRoute: typeof AppFactoriesFactoryThreadsRoute
   AppFactoriesFactoryWorkersRoute: typeof AppFactoriesFactoryWorkersRoute
-  AppFactoriesFactoryChatThreadIdRoute: typeof AppFactoriesFactoryChatThreadIdRoute
+  AppFactoriesFactoryThreadsThreadIdRoute: typeof AppFactoriesFactoryThreadsThreadIdRoute
   AppFactoriesFactoryWorkersNameRoute: typeof AppFactoriesFactoryWorkersNameRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppSplatRoute: AppSplatRoute,
   AppAccessRoute: AppAccessRoute,
-  AppChatRoute: AppChatRoute,
   AppRunsRoute: AppRunsRoute,
   AppIndexRoute: AppIndexRoute,
   AppRunsRunIdRoute: AppRunsRunIdRoute,
   AppFactoriesFactoryAutomationsRoute: AppFactoriesFactoryAutomationsRoute,
-  AppFactoriesFactoryChatRoute: AppFactoriesFactoryChatRoute,
   AppFactoriesFactoryDefinitionRoute: AppFactoriesFactoryDefinitionRoute,
   AppFactoriesFactorySettingsRoute: AppFactoriesFactorySettingsRoute,
   AppFactoriesFactoryStakesRoute: AppFactoriesFactoryStakesRoute,
+  AppFactoriesFactoryThreadsRoute: AppFactoriesFactoryThreadsRoute,
   AppFactoriesFactoryWorkersRoute: AppFactoriesFactoryWorkersRoute,
-  AppFactoriesFactoryChatThreadIdRoute: AppFactoriesFactoryChatThreadIdRoute,
+  AppFactoriesFactoryThreadsThreadIdRoute:
+    AppFactoriesFactoryThreadsThreadIdRoute,
   AppFactoriesFactoryWorkersNameRoute: AppFactoriesFactoryWorkersNameRoute,
 }
 

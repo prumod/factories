@@ -1,5 +1,5 @@
 import type { RunDetail } from "@factory/api";
-import { canCancelRunState, canContinueRun, canStopRunState } from "@factory/api/chat";
+import { canCancelRunState, canContinueRun, canStopRunState } from "@factory/api/run-states";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";

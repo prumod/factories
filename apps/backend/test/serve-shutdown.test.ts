@@ -225,7 +225,6 @@ async function servingAnImplementStep(
     sandboxes: () => sandboxes,
     notifier: () => new NullNotifier(),
     dashboard: () => ({ missing: ["FACTORY_PUBLIC_URL"] }),
-    chat: () => ({ missing: [] }),
     api: async (_db, readiness) => {
       ready = readiness;
       return createServer();

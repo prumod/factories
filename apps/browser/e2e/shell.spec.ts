@@ -3,9 +3,9 @@ import { expect, test } from "@playwright/test";
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, FACTORY_NAME, SECOND_FACTORY_NAME } from "./world";
 
-const WORKSPACE = ["New Chat", "Inbox", "Runs", "MCPs", "Secrets"];
+const WORKSPACE = ["Inbox", "Runs", "MCPs", "Secrets"];
 const FACTORY_SCREENS = [
-  "Chat",
+  "Threads",
   "Workers",
   "Automations",
   "Stakes",
@@ -15,10 +15,10 @@ const FACTORY_SCREENS = [
   "Definition",
   "Settings",
 ];
-const BUILT = new Set(["New Chat", "Runs", "Chat", "Workers", "Automations", "Stakes", "Definition", "Settings"]);
+const BUILT = new Set(["Runs", "Threads", "Workers", "Automations", "Stakes", "Definition", "Settings"]);
 /** The path of each built factory screen, below /factories/<name>. */
 const SCREEN_PATH: Record<string, string> = {
-  Chat: "chat",
+  Threads: "threads",
   Workers: "workers",
   Automations: "automations",
   Stakes: "stakes",

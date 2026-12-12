@@ -10,7 +10,7 @@
  */
 import { z } from "zod";
 
-import { isTerminalState } from "@factory/api/chat";
+import { isTerminalState } from "@factory/api/run-states";
 
 import type { Run, RunFields, Step } from "./db.js";
 

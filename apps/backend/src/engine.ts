@@ -30,7 +30,7 @@ import {
   QUEUED_STATE,
   RESUMABLE_STATES,
   TERMINAL_STATES,
-} from "@factory/api/chat";
+} from "@factory/api/run-states";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { ValidateFunction } from "ajv/dist/2020.js";
 
@@ -76,7 +76,7 @@ import type { SandboxPresence } from "./reattach.js";
 import { clock, sandboxStart } from "./sandbox-runner.js";
 import { approvalOf, askingStep, NO_APPROVAL_REQUESTS, requestText, spentSnapshot, waitStateOf } from "./waits.js";
 import type { WaitReply } from "./waits.js";
-import type { EventData, RunEvent } from "./templates.js";
+import type { EventData, EventName } from "./templates.js";
 import { completedStageStep, readStageOutputs } from "./worker-session.js";
 
 export { routeRunActions, RunActionError, type RunActionOutcome, type RunActions };
@@ -85,7 +85,7 @@ const log = getLogger("factory.engine");
 
 type Dict = Record<string, any>;
 
-/** Re-exported from the shared run-state descriptor (@factory/api/chat). */
+/** Re-exported from the shared run-state descriptor (@factory/api/run-states). */
 export { ATTENTION_STATES, CORE_PHASES, looksLikeStepState, RESUMABLE_STATES };
 export const WAIT_STATES: ReadonlyArray<string> = FIXED_WAIT_STATES;
 export const TERMINAL: ReadonlyArray<string> = TERMINAL_STATES;
@@ -1978,7 +1978,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /** Emit `event` for this run, with the fields the step just produced (they are not on `run` yet). */
-  markdown<N extends RunEvent>(event: N, run: Run, fields: Partial<Run>, data: EventData[N]): string {
+  markdown<N extends EventName>(event: N, run: Run, fields: Partial<Run>, data: EventData[N]): string {
     return this.ctx.cfg.emit(event, { ...run, ...fields }, data);
   }
 }

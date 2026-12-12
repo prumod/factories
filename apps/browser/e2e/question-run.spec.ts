@@ -21,6 +21,8 @@ test("a person asks a question from New run and reads the Foreman's answer", asy
 
     await expect(page.getByText("No runs escalated this week.", { exact: true })).toBeVisible({ timeout: 30_000 });
     expect(deployment.repositoryWrites()).toEqual([]);
+    expect((await page.request.get(`${deployment.url}/chat`)).status()).toBe(404);
+    expect((await page.request.get(`${deployment.url}/api/dashboard/chat/history/old-chat`)).status()).toBe(404);
   } finally {
     await deployment.close();
   }

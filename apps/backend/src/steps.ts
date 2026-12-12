@@ -5,7 +5,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { isTerminalState, QUEUED_STATE } from "@factory/api/chat";
+import { isTerminalState, QUEUED_STATE } from "@factory/api/run-states";
 
 import { withOperatorComments } from "./adapters/intake.js";
 import { assignmentFor, isTransitionRole, SCOPE_START_ROLE, stageOf } from "./blueprint.js";

@@ -147,7 +147,7 @@ The factory takes its GitHub token from a stored Code host connection ([ADR 0001
    FACTORY_SLACK_WEBHOOK_URL=...                    # optional; Slack incoming webhook
    ```
 
-   Optional: `FACTORY_CLAUDE_GATEWAY_URL` and `FACTORY_CLAUDE_GATEWAY_TOKEN` (the base URL and the key of an Anthropic-compatible proxy such as CLIProxyAPI). When both are set, Claude Code in an agent sandbox sends its requests to that URL with that key, and the sandbox gets no `CLAUDE_CODE_OAUTH_TOKEN`; with only one set, the subscription token is used. The URL must be reachable from a sandbox, and its host must be in the definition's `policies/egress.yaml`. The dashboard chat still runs on `CLAUDE_CODE_OAUTH_TOKEN`. Add `FACTORY_CLAUDE_GATEWAY_TOKEN` to the definition's `policies/redaction.yaml` `env_values`.
+   Optional: `FACTORY_CLAUDE_GATEWAY_URL` and `FACTORY_CLAUDE_GATEWAY_TOKEN` (the base URL and the key of an Anthropic-compatible proxy such as CLIProxyAPI). When both are set, Claude Code in an agent sandbox sends its requests to that URL with that key, and the sandbox gets no `CLAUDE_CODE_OAUTH_TOKEN`; with only one set, the subscription token is used. The URL must be reachable from a sandbox, and its host must be in the definition's `policies/egress.yaml`. Add `FACTORY_CLAUDE_GATEWAY_TOKEN` to the definition's `policies/redaction.yaml` `env_values`.
    Optional: `FACTORY_DATA_DIR` (host directory for run data, default `deploy/data`),
    `FACTORY_SUBNET` (compose network, default `10.213.47.0/24`; change it if it overlaps a network on the host).
    Optional: `FACTORY_REATTACH=0` turns re-attach off: an Orchestrator restart then interrupts every running step (see [Stop, restart, reset](#stop-restart-reset)).
@@ -248,7 +248,7 @@ Record the date, the staging commit and the result of each item in the pull requ
 The owner (the allowed login) registers a repository from the dashboard. In the sidebar, point at the "Factories" heading and click the **+** button at its right (it is always shown on touch screens and when it has keyboard focus). The dialog lists the repositories that the stored Code host connections let the factory see. It reads them from GitHub each time it opens. A repository that is already registered is greyed out and marked "registered". Choosing one registers it: the factory records the repository and its connection in the database, and writes nothing to the repository. If GitHub cannot list the repositories, the dialog shows the error and the rest of the dashboard keeps working.
 
 The sidebar lists each registered repository with the state of its factory folder on its default branch. The folder is the one `FACTORY_DEFINITIONS_PATH` names (`deploy/docker-compose.yml` defaults it to `.prumod-factory`); without it the registry is off and its routes answer 404.
-**The registry poller.** Every `FACTORY_DEFINITIONS_POLL_SECONDS`, and once right after each registration, the factory reads the registrations, oldest first, and fetches and validates each default branch's folder with the same fetcher and checks as a registered repository. A valid folder starts that factory's engine inside the running process, with the token of the connection that holds the repository. No other factory stops or restarts, and no step in progress is interrupted. A repository that shows "no configuration" and then gains a valid folder starts at the next poll, with no click. The dashboard's factory list and the chat's settings follow the factories that run, with no page reload (the sidebar asks every 3 seconds).
+**The registry poller.** Every `FACTORY_DEFINITIONS_POLL_SECONDS`, and once right after each registration, the factory reads the registrations, oldest first, and fetches and validates each default branch's folder with the same fetcher and checks as a registered repository. A valid folder starts that factory's engine inside the running process, with the token of the connection that holds the repository. No other factory stops or restarts, and no step in progress is interrupted. A repository that shows "no configuration" and then gains a valid folder starts at the next poll, with no click. The dashboard's factory list follows the factories that run, with no page reload (the sidebar asks every 3 seconds).
 **Renaming a repository.** A registration holds GitHub's id for the repository, so the poller follows a rename: the registration takes the new name, the factory keeps running, and a new repository that takes the old name is a different, unregistered repository. The factory also keeps working on its target repository after a rename, with no duplicate run for an issue that has one. It finds the target by the id it had when it first read it, and it uses GitHub's current name for it. Update `repositories` in `factory.yaml` and `filter.repos` in its automations to the new name; the factory logs a warning until you do. Runs stored before the factory kept repository ids are matched to their repository the first time the factory polls, by asking GitHub what repository their ref's name is; deploy the factory before renaming a repository that has such runs, because a name that another repository has already taken answers for that repository. While an older registration still has no id, registering answers 409 for a minute. A factory needs GitHub to find its target repository on every poll: while GitHub cannot answer, it starts no run and advances none. After a rename the factory forgets its last good definitions folder for the repository (it is stored under the repository's name), so a broken definitions commit then stops the factory instead of falling back. To point a factory at a different repository that now has the old name, delete the factory's row for that name from the `factory_targets` table by hand; the factory then reads the name again.
 
 A registered repository's factory folder runs code in the factory process, because templates are compiled and run in-process. Whoever can push to the repository's default branch can run that code, so grant push access accordingly.
@@ -260,15 +260,15 @@ A registered repository's factory folder runs code in the factory process, becau
 - **New commit that fails validation or fails to load:** the factory logs `commit <sha> rejected` with the reason, keeps running the old config and does not restart. It does not try that commit again until the factory next starts. Push a fix to apply a new commit.
 - **GitHub error (network, rate limit, auth):** the factory logs a warning, keeps the old config and retries on the next poll.
 
-The factory may start with nothing registered, and with no definition in the image: it then runs only the dashboard, with an empty "Factories" list and the **+** button, and the chat is off until the first factory starts. (Without the registry, an image with no definition still refuses to start.)
+The factory may start with nothing registered, and with no definition in the image: it then runs only the dashboard, with an empty "Factories" list and the **+** button. (Without the registry, an image with no definition still refuses to start.)
 
-A new factory is refused, and its repository shows "invalid configuration" naming the clash, when its `name` equals a running factory's name, or when it sets `chat: true` while a running factory already does (and when the several factories would leave the chat's factory undecided). The factory already running keeps its name and chat role. Registration order decides: the image's definitions first, then registrations oldest first. A running registered factory keeps today's restart rule: a changed definition that validates restarts the process (exit code 75) on the new commit; a later broken push is rejected and the last good configuration keeps running; after a restart a broken latest commit starts the last good commit the factory recorded. Nothing stops a factory whose registration is deleted from the database until the process restarts.
+A new factory is refused, and its repository shows "invalid configuration" naming the clash, when its `name` equals a running factory's name. The factory already running keeps its name. Registration order decides: the image's definitions first, then registrations oldest first. A running registered factory keeps today's restart rule: a changed definition that validates restarts the process (exit code 75) on the new commit; a later broken push is rejected and the last good configuration keeps running; after a restart a broken latest commit starts the last good commit the factory recorded. Nothing stops a factory whose registration is deleted from the database until the process restarts.
 
 | Sidebar | Meaning |
 |---|---|
 | checking | The factory has not looked at the repository yet (a registration made by hand in the database). |
 | no configuration | The default branch has no `factory.yaml` in the factory folder. |
-| invalid configuration | The folder fails validation (same checks as `scripts/validate.sh`), loads badly, or clashes with a running factory's name or `chat: true`. The first problem is shown under it. |
+| invalid configuration | The folder fails validation (same checks as `scripts/validate.sh`), loads badly, or clashes with a running factory's name. The first problem is shown under it. |
 | running | The factory runs in the process. |
 | unreachable | GitHub could not be asked (the repository is gone from the App's access, or GitHub failed). The reason is shown under it. Other factories are not affected. |
 
@@ -289,70 +289,11 @@ Example, the labels that trigger a factory (`automations[].filter.labels`):
 `curl -H "Authorization: Bearer $(gh auth token)" $FACTORY_PUBLIC_URL/api/dashboard/factories/<name>/automations`.
 Each automation's `filter` lists the values a field matches (`repositories`, `assignees`, `labels`, `authors`; an empty list restricts nothing) and, under `filter.exclude`, the values a `not_in` rules out.
 
-The dashboard's chat (`/api/dashboard/chat`, issue #48) runs Claude in the `factory` service through the
-Claude Agent SDK. One chat serves every factory: it runs on `CLAUDE_CODE_OAUTH_TOKEN` and the
-`workerDefaults.model` of the definition that sets `chat: true` in `factory.yaml` (or the only
-definition when one is loaded), and the core's `chat-prompt` template (`apps/backend/src/core-templates.tsx`) writes its system prompt,
-which names every factory. It has no Claude Code built-in tools:
-it reads the runs of every factory through its own read tools, each run redacted through its own factory's
-policy, and an action that changes a run runs only after the operator approves it in the chat; the approval
-calls the operator action routes, which go to the engine of the run's factory, need the dashboard session
-and refuse a request from another origin:
-`POST /api/dashboard/runs/:id/answer` (body `{"answer": "…", "stateSeq": N}`, for a NEEDS_INFO run, or an AWAIT_ANSWER run's Question: a choice or free text),
-`POST /api/dashboard/runs/:id/approve` (an AWAIT_PLAN_APPROVAL run) and
-`POST /api/dashboard/runs/:id/retry` (an ESCALATED or REJECTED run; body `{"note": "…"}`, optional).
-An answer to NEEDS_INFO or a note is also posted on the issue; the response's `recorded` says whether that post worked. An answer to a Question is not posted: the Run Thread is where it is asked and answered.
-Without `CLAUDE_CODE_OAUTH_TOKEN` the chat stays off and the `factory` log says so. Its Claude Code keeps
-session transcripts in its own `CLAUDE_CONFIG_DIR`, `$FACTORY_DATA_DIR/chat/claude`, so a paused approval
-survives a restart. The chat's history and paused approvals are in Postgres. The factory turns CopilotKit's
-telemetry off.
+### Ask a factory a question
 
-The chat has one conversation per browser: the dashboard keeps its id in the browser's local storage. Another
-browser, a private window, or this browser after its site data is cleared starts an empty conversation; the
-earlier one stays in Postgres, but the dashboard has no way to open it again. Tabs of one browser show the
-same conversation: when one tab stores a message or decides an approval card, the others load the conversation
-again, so a card decided in one tab shows decided in the others. A draft in the composer stays. A tab waits to
-load while its own reply runs, while a card's Approve request is on its way, and while a card holds an edited
-answer or note; it loads once that ends. Pressing Approve or Reject in a tab that is behind changes nothing yet:
-the tab loads first, keeps the edit, and the card asks the operator to check it and decide again. One reply runs
-at a time: a message sent from another tab meanwhile fails with "Thread already running"; send it again once the
-reply ends.
+On **Runs**, select **New run**, choose an Open Factory Spec 0.1 factory, and select **Question**. Submit the question to open its Run Thread and read the Foreman's answer. A question run does not create a branch or pull request. Open **Threads** under a factory in the sidebar to return to its existing Run Threads. Threads for v1alpha2 runs show milestones and controls for open waits.
 
-Sending a message cancels the cards still waiting, so Send is off while a decision is on its way in any tab and
-while the tab is behind. Send also stays off when the chat is reopened during a decision, until the card has the
-factory's response. An Approve request that hangs keeps Send off in every tab until the request ends or the tab
-that sent it closes. A tab that an edit keeps behind offers **Load latest**, which keeps the edit and the
-draft. While one tab's Approve is on its way, the other tabs lock that card; a tab that closes gives the card
-back. A card left and reopened during its request shows it deciding and then shows the factory's response. The
-backend keeps an action's stored result: an old copy from another tab cannot replace it, and the factory's `done`
-replaces a stored Reject or cancel. Browsers offer the lock (Web Locks) only on a secure origin: on plain http to
-another host the chat works, but tabs do not lock each other's cards or wait for each other's decisions.
-
-A full page load or a closed tab during Approve still loses the response. The card can then show waiting although
-the factory acted, and Reject would record "Nothing changed" even though the action ran. Check before deciding.
-After an answer or a plan approval, the card shows the run's new state, and a second Approve is refused. A retry
-leaves its run in its old state: look for a newer run of the issue on the Runs page, or press Approve, which the
-factory refuses if a newer run exists. If a tab sends or rejects in the moment before it hears of another tab's
-decision, the model can be told the action did not happen, while the stored card shows what the factory did.
-
-The factory redacts the output of the chat's read tools at the source, and what it stores in Postgres (the chat history, the operator's answers and notes).
-It does not redact those session transcripts: they hold the operator's chat messages as typed. This is accepted
-for a single-operator dashboard on the factory host. Do not paste secrets into the chat.
-
-#### Check the chat with the real model
-
-`bun run e2e:live` runs the chat on the real model, with GitHub faked, seeded runs and a throwaway Postgres. It
-needs a subscription token, spends its usage (six conversations), and is not part of `bun run e2e` or CI:
-
-```sh
-CLAUDE_CODE_OAUTH_TOKEN="$(cat <file holding the token>)" bun run e2e:live
-```
-
-It checks the answers about runs, the card each action reaches, Reject, the read tools after a decision resumes
-the session, and a backend restart with one card decided and one waiting
-(`apps/browser/e2e-live/chat-live.spec.ts`). The backend's log is `apps/browser/test-results/live-server.log`;
-its `chat session init` lines name each session's tools and MCP server status. To debug the spec without a token, run it on the scripted agent:
-`LIVE_CHAT_SCRIPTED=1 apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e:live`.
+The Foreman's `factory` MCP server runs over stdio inside its sandbox. Each Foreman turn receives a redacted snapshot of its own factory's runs. The tools filter by state, time window and labels, and read a run's milestones and outcome. They use the snapshot for the duration of the turn and require no network access or database credentials. Questions cover one factory at a time.
 
 ### Expose the dashboard: Cloudflare Tunnel and Access
 
@@ -581,5 +522,5 @@ CI (`validate`) and the deploys run on self-hosted GitHub Actions runners on the
 - Claude receives `CLAUDE_CODE_OAUTH_TOKEN` (or, with a gateway set, `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`) only in the environment of the one command that runs it. `ANTHROPIC_API_KEY` is unset; the factory refuses to start if it is set.
 - Sandboxes run as uid 1000 and reach only the core hosts in their definition's `policies/egress.yaml` and their runner's `egress` hosts. Each sandbox is destroyed after its step.
 - The dashboard is reached only through the Cloudflare Tunnel to `127.0.0.1:8780`, behind Cloudflare Access that allows one email. The health check (port 8080) is never published.
-- The dashboard changes runs only through the operator actions (answer, approve, retry: `POST /api/dashboard/runs/:id/…`), which the chat calls after the operator approves them; each goes to the engine of the run's factory. Every dashboard page and API request needs a session: a cookie signed with a deployment secret, `HttpOnly`, `Secure` and `SameSite`, issued only to `FACTORY_DASHBOARD_LOGIN`. Sign-in checks the OAuth `state`, returns only to paths on the dashboard, and keeps no GitHub user token (the connect flow uses it once, to ask GitHub which installations the user can access, and drops it). The App's client secret and the session secret never reach the browser or the logs.
+- The dashboard changes runs only through the operator actions (answer, approve, retry: `POST /api/dashboard/runs/:id/…`); each goes to the engine of the run's factory. Every dashboard page and API request needs a session: a cookie signed with a deployment secret, `HttpOnly`, `Secure` and `SameSite`, issued only to `FACTORY_DASHBOARD_LOGIN`. Sign-in checks the OAuth `state`, returns only to paths on the dashboard, and keeps no GitHub user token (the connect flow uses it once, to ask GitHub which installations the user can access, and drops it). The App's client secret and the session secret never reach the browser or the logs.
 - Docker publishes each sandbox's ports (its command API among them) only on the Docker host gateway address, never on the host's other interfaces (`deploy/opensandbox-start.sh`). Other containers on the host can still reach that address.

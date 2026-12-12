@@ -221,10 +221,6 @@
     "wait_for_ci_checks": {
       "type": "boolean"
     },
-    "chat": {
-      "description": "True on the one definition that supplies the dashboard chat's model (workerDefaults.model). Required on exactly one definition when several are loaded.",
-      "type": "boolean"
-    },
     "sandbox_user": {
       "type": "object",
       "additionalProperties": false,

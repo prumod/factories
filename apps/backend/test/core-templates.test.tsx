@@ -173,7 +173,7 @@ const SAMPLE_RUN = {
 } as unknown as Run;
 
 describe("core-owned .tsx templates", () => {
-  test("renders Code host comments, PR body, dashboard chat prompt, and Run Thread prompt without per-repo messages/ or prompts/", () => {
+  test("renders Code host comments and the PR body without per-repo messages/ or prompts/", () => {
     const dir = makeMinimalV1Alpha2();
     const cfg = load(dir);
 
@@ -217,15 +217,6 @@ describe("core-owned .tsx templates", () => {
     expect(prBody).toContain("Closes #7");
     expect(prBody).toContain("Verifier verdict");
     expect(prBody).toContain("The factory never merges.");
-
-    const chatPrompt = cfg.chatPrompt([cfg]);
-    expect(chatPrompt).toContain("acme-factory");
-    expect(chatPrompt).toContain("acme/app");
-
-    const runThreadPrompt = cfg.emit("run-thread-prompt", SAMPLE_RUN, {});
-    expect(runThreadPrompt).toContain("run-42");
-    expect(runThreadPrompt).toContain("acme-factory");
-    expect(runThreadPrompt).toContain("acme/app#7");
   });
 });
 
@@ -255,8 +246,6 @@ const RENDERINGS: ReadonlyArray<readonly [string, (cfg: ReturnType<typeof load>)
         lapses: [],
       }),
   ],
-  ["chat-prompt", (cfg) => cfg.chatPrompt([cfg])],
-  ["run-thread-prompt", (cfg) => cfg.emit("run-thread-prompt", SAMPLE_RUN, {})],
 ];
 
 describe("core-owned .tsx templates: exact rendered output", () => {

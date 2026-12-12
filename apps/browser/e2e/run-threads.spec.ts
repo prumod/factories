@@ -42,13 +42,15 @@ async function openRun(page: Page, id: string) {
 
 const milestones = (page: Page) => page.getByRole("list", { name: "Run milestones" }).getByRole("listitem");
 
-test("Create Thread opens the run's new thread in its factory's chat with the milestones so far", async ({ page }) => {
+test("Create Thread opens the run's new thread in its factory's thread list with the milestones so far", async ({
+  page,
+}) => {
   const id = await seed.add(shippedRun(201, "Add a health check"));
 
   await openRun(page, id);
   await page.getByRole("button", { name: "Create Thread" }).click();
 
-  await expect(page).toHaveURL(new RegExp(`/factories/${FACTORY_NAME}/chat/[A-Za-z0-9_-]+$`));
+  await expect(page).toHaveURL(new RegExp(`/factories/${FACTORY_NAME}/threads/[A-Za-z0-9_-]+$`));
   await expect(page.getByRole("heading", { name: "Add a health check #201" })).toBeVisible();
   await expect(milestones(page)).toHaveText([
     /^RECEIVED/,
@@ -64,7 +66,7 @@ test("a run that has a thread offers Open Thread, which opens that same thread",
   const id = await seed.add(shippedRun(202, "Fix the login page"));
   await openRun(page, id);
   await page.getByRole("button", { name: "Create Thread" }).click();
-  await expect(page).toHaveURL(/\/chat\/[A-Za-z0-9_-]+$/);
+  await expect(page).toHaveURL(/\/threads\/[A-Za-z0-9_-]+$/);
   const threadUrl = page.url();
 
   await page.getByRole("link", { name: "View run" }).click();
@@ -112,7 +114,7 @@ const createThread = (page: Page, factory: string, runId: string) =>
     { factory, runId },
   );
 
-test("a factory's chat lists only that factory's Run Threads and opens any of them", async ({ page }) => {
+test("a factory's Threads page shows its Run Threads and opens any of them", async ({ page }) => {
   const mine = await seed.add(shippedRun(204, "Thread in this factory"));
   const noThread = await seed.add(shippedRun(205, "Run without a thread"));
   const theirs = await seed.add(shippedRun(206, "Thread in the other factory", SECOND_FACTORY_NAME));
@@ -123,25 +125,25 @@ test("a factory's chat lists only that factory's Run Threads and opens any of th
   await page
     .getByRole("navigation", { name: "Dashboard" })
     .getByRole("list", { name: FACTORY_NAME })
-    .getByRole("link", { name: "Chat", exact: true })
+    .getByRole("link", { name: "Threads", exact: true })
     .click();
 
-  await expect(page).toHaveURL(`/factories/${FACTORY_NAME}/chat`);
+  await expect(page).toHaveURL(`/factories/${FACTORY_NAME}/threads`);
   const threads = page.getByRole("list", { name: "Run Threads" }).getByRole("listitem");
   await expect(threads).toHaveCount(1);
   await expect(threads).toContainText("Thread in this factory");
   await threads.getByRole("link", { name: /Thread in this factory/ }).click();
-  await expect(page).toHaveURL(`/factories/${FACTORY_NAME}/chat/${threadId}`);
+  await expect(page).toHaveURL(`/factories/${FACTORY_NAME}/threads/${threadId}`);
   await expect(milestones(page).first()).toContainText("RECEIVED");
 
-  await page.goto(`/factories/${SECOND_FACTORY_NAME}/chat`);
+  await page.goto(`/factories/${SECOND_FACTORY_NAME}/threads`);
   await expect(page.getByRole("list", { name: "Run Threads" }).getByRole("listitem")).toHaveText([
     /Thread in the other factory/,
   ]);
 });
 
-test("a factory's chat without threads says so", async ({ page }) => {
-  await page.goto(`/factories/${FACTORY_NAME}/chat`);
+test("a factory's thread list without threads says so", async ({ page }) => {
+  await page.goto(`/factories/${FACTORY_NAME}/threads`);
   await signInOnGitHub(page, ALLOWED.login);
   await expect(page.getByText("No Run Threads yet")).toBeVisible();
 });
@@ -165,7 +167,7 @@ test("a thread or run of another factory is not reachable through this factory",
   );
   expect(results).toEqual({ created: 404, looked: 404, ownerThread: null });
 
-  await page.goto(`/factories/${FACTORY_NAME}/chat/${threadId}`);
+  await page.goto(`/factories/${FACTORY_NAME}/threads/${threadId}`);
   await expect(page.getByText("This factory has no such thread.")).toBeVisible();
 });
 
@@ -219,24 +221,22 @@ test("milestones keep a repeated plan gate and a fix attempt with its reason", a
   ]);
 });
 
-test("a thread created after the factory's chat was opened is in its list right away", async ({ page }) => {
+test("a thread created after the factory's thread list was opened is in its list right away", async ({ page }) => {
   await seed.add(shippedRun(208, "Fresh thread"));
-  await page.goto(`/factories/${FACTORY_NAME}/chat`);
+  await page.goto(`/factories/${FACTORY_NAME}/threads`);
   await signInOnGitHub(page, ALLOWED.login);
   await expect(page.getByText("No Run Threads yet")).toBeVisible();
 
   await page.getByRole("link", { name: "Runs", exact: true }).click();
   await page.getByRole("link", { name: "Fresh thread" }).click();
   await page.getByRole("button", { name: "Create Thread" }).click();
-  await expect(page).toHaveURL(/\/chat\/[A-Za-z0-9_-]+$/);
-  await page.getByRole("link", { name: "Chat", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/threads\/[A-Za-z0-9_-]+$/);
+  await page.getByRole("link", { name: "Threads", exact: true }).first().click();
 
   await expect(page.getByRole("list", { name: "Run Threads" }).getByRole("listitem")).toHaveText([/Fresh thread/]);
 });
 
-test("milestones are derived on each read: new moves appear, secrets are redacted, nothing is stored in the chat", async ({
-  page,
-}) => {
+test("milestones are derived on each read: new moves appear, secrets are redacted", async ({ page }) => {
   const id = await seed.add({
     number: 209,
     title: "Derived milestones",
@@ -250,7 +250,6 @@ test("milestones are derived on each read: new moves appear, secrets are redacte
   await page.getByRole("button", { name: "Create Thread" }).click();
   await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/, /^triage → implement/]);
   await expect(page.locator("body")).not.toContainText(LEAKED_TOKEN);
-  const threadId = page.url().split("/").pop()!;
 
   await seed.move(id, "verify", "candidate ready");
   await page.reload();
@@ -261,7 +260,6 @@ test("milestones are derived on each read: new moves appear, secrets are redacte
     /^triage → implement/,
     /^implement → verify/,
   ]);
-  expect(await seed.chatMessageCount(threadId)).toBe(0);
 });
 
 test("the database refuses a second thread for a run, and a thread under another factory", async ({ page }) => {
@@ -317,4 +315,40 @@ test("an open thread shows a new move without a reload", async ({ page }) => {
   await seed.move(id, "plan", "triage accepted");
 
   await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/, /^triage → plan/], { timeout: 15_000 });
+});
+
+test("a thread's action route acts only on the thread's own run", async ({ page }) => {
+  const mine = await seed.add({ number: 309, title: "Mine", state: "ESCALATED", startedAt: after(30 * MIN) });
+  const other = await seed.add({ number: 310, title: "Other", state: "ESCALATED", startedAt: after(10 * MIN) });
+  const foreign = await seed.add({
+    number: 311,
+    title: "Foreign",
+    state: "ESCALATED",
+    startedAt: after(10 * MIN),
+    factory: SECOND_FACTORY_NAME,
+  });
+  await openRun(page, mine);
+  const threadId = await createThread(page, FACTORY_NAME, mine);
+  const before = await page.request
+    .get("/api/dashboard/runs")
+    .then(async (response) => ((await response.json()) as { runs: Array<unknown> }).runs.length);
+
+  for (const runId of [other, foreign]) {
+    const response = await page.request.post(
+      `/api/dashboard/factories/${FACTORY_NAME}/threads/${threadId}/runs/${runId}/retry`,
+      { data: {} },
+    );
+    expect(response.status()).toBe(404);
+  }
+  const wrongFactory = await page.request.post(
+    `/api/dashboard/factories/${SECOND_FACTORY_NAME}/threads/${threadId}/runs/${mine}/retry`,
+    { data: {} },
+  );
+  expect(wrongFactory.status()).toBe(404);
+
+  expect(
+    await page.request
+      .get("/api/dashboard/runs")
+      .then(async (response) => ((await response.json()) as { runs: Array<unknown> }).runs.length),
+  ).toBe(before);
 });

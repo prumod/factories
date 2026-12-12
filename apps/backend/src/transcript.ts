@@ -1,6 +1,6 @@
 /**
  * Reads a stored Transcript, for every backend consumer: the run timeline's ticks and subagents, the
- * chat's end-of-run text, and the step runner's models used and final result. One function per Harness
+ * step runner's models used and final result. One function per Harness
  * turns its lines into the same events. Lines split on `\n` only, so line numbers agree with the raw
  * view, and a raw U+2028 inside a JSON string stays inside its line. The text read here is the
  * stored file, which the step runner has already redacted.
@@ -27,10 +27,6 @@ export interface Transcript {
   lineCount: number;
   /** Every model the transcript names, once each, sorted by code point. */
   models: Array<string>;
-  /** Failed tool results whose call is not in the text, as in a tail read from the middle of a file. */
-  unmatchedErrors: Array<{ text: string; line: number; parentId: string | null }>;
-  /** The text blocks a merged message came from, in order: transcriptEnd bounds each one on its own. */
-  textBlocks: Map<TranscriptMessage, Array<{ text: string; line: number }>>;
 }
 
 type ParsedLine = { index: number; value: Json };
@@ -105,12 +101,10 @@ function resultText(content: unknown): string {
 function readClaude(lines: Array<ParsedLine>): Adapted {
   const events: Array<TranscriptEvent> = [];
   const models: Array<string> = [];
-  const unmatchedErrors: Transcript["unmatchedErrors"] = [];
   const calls = new Map<string, TranscriptToolCall>();
   const times = new Map<number, number>();
   // A turn's next text block joins its message only while nothing came between them.
   const turnOf = new WeakMap<TranscriptMessage, string>();
-  const textBlocks: Transcript["textBlocks"] = new Map();
   const containerOf = (parent: string | null) => (parent && calls.get(parent)?.activity) || events;
 
   for (const { index, value: line } of lines) {
@@ -129,7 +123,6 @@ function readClaude(lines: Array<ParsedLine>): Adapted {
           const piece = { text: block.text as string, line: index };
           if (last?.kind === "message" && turnOf.get(last) === turn) {
             last.text += `\n\n${piece.text}`;
-            textBlocks.get(last)!.push(piece);
           } else {
             const m: TranscriptMessage = {
               kind: "message",
@@ -139,7 +132,6 @@ function readClaude(lines: Array<ParsedLine>): Adapted {
               parentId,
             };
             turnOf.set(m, turn);
-            textBlocks.set(m, [piece]);
             container.push(m);
           }
         } else if (block.type === "tool_use" && stringOrNull(block.id)) {
@@ -158,10 +150,7 @@ function readClaude(lines: Array<ParsedLine>): Adapted {
       for (const block of message.content.filter(isObject)) {
         if (block.type !== "tool_result") continue;
         const call = calls.get(text(block.tool_use_id));
-        if (!call) {
-          if (block.is_error === true) unmatchedErrors.push({ text: resultText(block.content), line: index, parentId });
-          continue;
-        }
+        if (!call) continue;
         const output = isObject(line.tool_use_result) ? line.tool_use_result : null;
         call.result = { text: resultText(block.content), isError: block.is_error === true, output, line: index };
         const started = times.get(call.line);
@@ -189,7 +178,7 @@ function readClaude(lines: Array<ParsedLine>): Adapted {
     if (SUBAGENT_TOOLS.has(call.name) || call.activity.length > 0)
       call.subagent = { type: text(call.input.subagent_type) || "subagent", description: text(call.input.description) };
   }
-  return { events, models, unmatchedErrors, textBlocks };
+  return { events, models };
 }
 
 /**
@@ -295,7 +284,7 @@ function readAgy(lines: Array<ParsedLine>): Adapted {
       }
     }
   }
-  return { events, models, unmatchedErrors: [], textBlocks: new Map() };
+  return { events, models };
 }
 
 /** The adapter of each Harness: a new one is a type error until it has an adapter here. */
@@ -353,50 +342,4 @@ export function toolCalls(transcript: Transcript): TryToolCalls {
 export function finalResult(transcript: Transcript): { subtype: string; result: string } | null {
   const last = transcript.events.filter((e): e is TranscriptFinish => e.kind === "finish").at(-1);
   return last ? { subtype: last.subtype ?? "", result: last.text ?? "" } : null;
-}
-
-/** The most text transcriptEnd gives: enough for the chat model to explain a try, small enough for a tool result. */
-export const TRANSCRIPT_END_CHARS = 4000;
-/** The most of one step (a message, a tool call, a tool error) the end of an unfinished try shows. */
-const STEP_CHARS = 1000;
-
-/** `s` cut to `max` characters, keeping its start (`end` false) or its end. */
-function cut(s: string, max: number, end: boolean): string {
-  if (s.length <= max) return s;
-  return end ? `…${s.slice(s.length - max + 1)}` : `${s.slice(0, max - 1)}…`;
-}
-
-/**
- * How a try's transcript ends, at most TRANSCRIPT_END_CHARS long. A try that finished has a finish
- * event with text (`finished`). A try that was killed or timed out has none: then the last things
- * the agent said, the tool calls it made and the tool errors it got, oldest first, with the newest
- * kept when they do not all fit. Subagents' lines are left out. Null when there is nothing to show.
- */
-export function transcriptEnd(transcript: Transcript): { finished: boolean; text: string } | null {
-  const finish = transcript.events.filter((e): e is TranscriptFinish => e.kind === "finish" && e.text !== null).at(-1);
-  if (finish) return { finished: true, text: cut(finish.text!, TRANSCRIPT_END_CHARS, false) };
-  const steps: Array<{ line: number; text: string }> = [];
-  for (const event of transcript.events) {
-    if (event.kind === "finish" || event.parentId !== null) continue;
-    if (event.kind === "message") {
-      for (const block of transcript.textBlocks.get(event) ?? [event]) {
-        if (block.text.trim()) steps.push({ line: block.line, text: block.text.trim() });
-      }
-      continue;
-    }
-    steps.push({ line: event.line, text: `[tool call] ${toolLabel(event)}` });
-    if (event.result?.isError) steps.push({ line: event.result.line, text: `[tool error] ${event.result.text}` });
-  }
-  for (const error of transcript.unmatchedErrors)
-    if (error.parentId === null) steps.push({ line: error.line, text: `[tool error] ${error.text}` });
-  steps.sort((a, b) => a.line - b.line);
-  const kept: Array<string> = [];
-  let size = 0;
-  for (const step of steps.reverse()) {
-    const shown = cut(step.text, Math.min(STEP_CHARS, TRANSCRIPT_END_CHARS - size), true);
-    if (size > 0 && size + shown.length + 1 > TRANSCRIPT_END_CHARS) break;
-    kept.unshift(shown);
-    size += shown.length + 1;
-  }
-  return kept.length ? { finished: false, text: kept.join("\n") } : null;
 }

@@ -1,7 +1,7 @@
 import { cpSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { canStopRunState } from "@factory/api/chat";
+import { canStopRunState } from "@factory/api/run-states";
 
 import { assignmentFor } from "../src/blueprint.js";
 import { load } from "../src/config.js";

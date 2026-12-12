@@ -1,5 +1,5 @@
 /**
- * Operator actions on runs: the dashboard UI and Foreman/Run Thread chat call these through RunActions.
+ * Operator actions on runs: the dashboard UI and Foreman proposals call these through RunActions.
  * Each action validates the run's state (and optional stateSeq), applies the state move through
  * the owning Engine, and tears down any active sandbox or posts an idempotent record when required.
  */
@@ -11,8 +11,8 @@ import {
   isResumableState,
   isWaitState,
   RESUMABLE_STATES,
-} from "@factory/api/chat";
-import type { RunAction } from "@factory/api/chat";
+} from "@factory/api/run-states";
+import type { RunAction } from "@factory/api/run-states";
 
 import { operatorComment } from "./adapters/intake.js";
 import type { Ticket } from "./adapters/intake.js";
@@ -51,7 +51,7 @@ export class RunActionError extends Error {
   }
 }
 
-/** The operator actions an engine offers (the dashboard and its chat call them). */
+/** The operator actions an engine offers (the dashboard and Foreman proposals call them). */
 export interface OperatorRunActions {
   answerRun(runId: string, answer: string, stateSeq: number): Promise<RunActionOutcome>;
   approveRun(runId: string, stateSeq: number): Promise<RunActionOutcome>;
@@ -207,7 +207,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
     return run;
   }
 
-  /** The run, if it is in a state `action` accepts (@factory/api/chat ACTION_STATES); otherwise a RunActionError. */
+  /** The run, if it is in a state `action` accepts (@factory/api/run-states ACTION_STATES); otherwise a RunActionError. */
   async function loadRunInState(runId: string, action: RunAction): Promise<Run> {
     const states = ACTION_STATES[action];
     const run = await loadRun(runId);

@@ -133,26 +133,6 @@ test.describe("a registered repository becomes a running factory", () => {
     expect(deployment.alive()).toBe(true);
   });
 
-  test("a new factory that sets chat: true while another already does shows invalid configuration naming the clash", async ({
-    page,
-  }) => {
-    deployment.setGitHub({
-      installations: { [INSTALLATION_ID]: ["acme/chatty"] },
-      repos: { "acme/chatty": { files: validFactoryFolder({ name: "acme-chatty", chat: true }) } },
-    });
-    await signIn(page);
-    await register(page, "acme/chatty");
-    await page.reload();
-
-    const clash = registration(page, "acme/chatty");
-    await expect(clash).toContainText("invalid configuration");
-    await expect(clash).toContainText("chat: true");
-    await expect(clash).toContainText(FACTORY_NAME);
-    await expect(factoryButton(page, "acme-chatty")).toHaveCount(0);
-    await expect(factoryButton(page, FACTORY_NAME)).toBeVisible();
-    expect(deployment.alive()).toBe(true);
-  });
-
   test("a broken push to a running factory keeps its last good configuration running", async ({ page }) => {
     deployment.setGitHub({
       installations: { [INSTALLATION_ID]: ["acme/steady"] },
@@ -218,12 +198,12 @@ test.describe("a factory that starts with nothing registered", () => {
     await deployment.close();
   });
 
-  test("runs only the dashboard, with an empty Factories list and the add button, and its first factory starts live with the chat", async ({
+  test("runs only the dashboard, with an empty Factories list and the add button, and its first factory starts live", async ({
     page,
   }) => {
     deployment.setGitHub({
       installations: { [INSTALLATION_ID]: ["acme/first"] },
-      repos: { "acme/first": { files: validFactoryFolder({ name: "acme-first", chat: true }) } },
+      repos: { "acme/first": { files: validFactoryFolder({ name: "acme-first" }) } },
     });
     await page.goto(`${deployment.url}/runs`);
     await signInOnGitHub(page, ALLOWED.login);
@@ -235,8 +215,6 @@ test.describe("a factory that starts with nothing registered", () => {
       factories: [],
       registrations: [],
     });
-    // No factory, so no chat yet.
-    expect((await page.request.get(`${deployment.url}${API}/chat/history/t1`)).status()).toBe(404);
 
     await sidebar.getByText("Factories", { exact: true }).hover();
     await sidebar.getByRole("button", { name: "Add a factory" }).click();
@@ -245,7 +223,6 @@ test.describe("a factory that starts with nothing registered", () => {
     await expect(sidebar.getByRole("navigation").getByRole("button", { name: "acme-first", exact: true })).toBeVisible({
       timeout: 20_000,
     });
-    expect((await page.request.get(`${deployment.url}${API}/chat/history/t1`)).status()).toBe(200);
     expect(deployment.alive()).toBe(true);
   });
 });

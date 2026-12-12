@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import pg from "pg";
 
-import type { ChatHistoryItem, ForemanAction } from "@factory/api";
-import { isTerminalState, TERMINAL_STATES } from "@factory/api/chat";
+import type { ForemanAction } from "@factory/api";
+import { isTerminalState, TERMINAL_STATES } from "@factory/api/run-states";
 
 import type { Harness, SchedulerSettings } from "./config.js";
 import type { RepositoryIdentity } from "./adapters/intake.js";
@@ -524,12 +524,6 @@ export type StepEnd =
   | { status: "failed"; error: string; finished_at: Date; outcome?: Dict }
   | { status: "interrupted"; error: string; finished_at: Date };
 
-/** What one save of a chat message writes: the message (null: nothing) and new content for other stored messages. */
-export type ChatMessageMerge = (
-  stored: Array<ChatHistoryItem["message"]>,
-  incoming: ChatHistoryItem["message"],
-) => { message: ChatHistoryItem["message"] | null; rewrite: Array<ChatHistoryItem["message"]> };
-
 /** A run's thread, with the run it is bound to. */
 export interface RunThread {
   id: string;
@@ -597,7 +591,6 @@ export interface Db {
   /** One thread of `factory`; null when it has no such thread. */
   runThread(factory: string, threadId: string): Promise<RunThread | null>;
   /** A thread by its id alone, whichever factory holds it; null when there is none. */
-  runThreadById(threadId: string): Promise<RunThread | null>;
   /** The thread bound to a run of `factory`, if any. */
   runThreadOfRun(factory: string, runId: string): Promise<RunThread | null>;
   /** The run's thread, created under `id` when it has none; null when `factory` has no such run. */
@@ -755,20 +748,6 @@ export interface Db {
     at: Date,
     next: (schedule: Schedule, attachment: StakeAttachment) => Schedule,
   ): Promise<boolean>;
-  /**
-   * Store a chat message, one save of a thread at a time; one with the same thread and message id is
-   * replaced in place (it keeps its position). `merge` decides what is stored from the thread's stored
-   * messages; null stores `item` as it is, without reading them.
-   */
-  appendChatMessage(threadId: string, item: ChatHistoryItem, merge: ChatMessageMerge | null): Promise<void>;
-  /** A thread's chat messages, in the order they were first appended. */
-  chatMessages(threadId: string): Promise<Array<ChatHistoryItem>>;
-  /** The chat session binding of a thread (JSON), or null. */
-  loadChatSessionBinding(threadId: string): Promise<Dict | null>;
-  /** Store a thread's chat session binding, replacing the earlier one. */
-  saveChatSessionBinding(threadId: string, binding: Dict): Promise<void>;
-  /** Forget a thread's chat session binding. */
-  deleteChatSessionBinding(threadId: string): Promise<void>;
   /** The engine is running at `at`. A gap of more than `gapS` seconds since the last heartbeat is stored as downtime. */
   heartbeat(at: Date, gapS: number): Promise<void>;
   /** Seconds of stored downtime between `from` and `to`. */
@@ -1784,89 +1763,6 @@ export class PgDb implements Db {
     }
   }
 
-  // ---- chat ----
-
-  async appendChatMessage(threadId: string, item: ChatHistoryItem, merge: ChatMessageMerge | null): Promise<void> {
-    const c = await this.pool.connect();
-    try {
-      await c.query("BEGIN");
-      // One save of a thread at a time, also when the message has no row yet: `merge` reads what the last one stored.
-      await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`chat:${threadId}`]);
-      let message: ChatHistoryItem["message"] | null = item.message;
-      let rewrite: Array<ChatHistoryItem["message"]> = [];
-      if (merge) {
-        const rows = await this.exec<{ message: ChatHistoryItem["message"] }>(
-          c,
-          "SELECT message FROM chat_messages WHERE thread_id = $1 ORDER BY seq",
-          [threadId],
-        );
-        ({ message, rewrite } = merge(
-          rows.map((r) => r.message),
-          item.message,
-        ));
-      }
-      for (const m of rewrite) {
-        await c.query("UPDATE chat_messages SET message = $3 WHERE thread_id = $1 AND message_id = $2", [
-          threadId,
-          m.id,
-          j(m),
-        ]);
-      }
-      if (message) {
-        await c.query(
-          `INSERT INTO chat_messages (thread_id, message_id, parent_id, message, run_config) VALUES ($1, $2, $3, $4, $5)
-           ON CONFLICT (thread_id, message_id) DO UPDATE SET parent_id = EXCLUDED.parent_id, message = EXCLUDED.message, run_config = EXCLUDED.run_config`,
-          [
-            threadId,
-            item.message.id,
-            item.parentId,
-            j(message),
-            item.runConfig === undefined ? null : j(item.runConfig),
-          ],
-        );
-      }
-      await c.query("COMMIT");
-    } catch (error) {
-      await c.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      c.release();
-    }
-  }
-
-  async chatMessages(threadId: string): Promise<Array<ChatHistoryItem>> {
-    const rows = await this.q<{
-      parent_id: string | null;
-      message: ChatHistoryItem["message"];
-      run_config: Dict | null;
-    }>("SELECT parent_id, message, run_config FROM chat_messages WHERE thread_id = $1 ORDER BY seq", threadId);
-    return rows.map((r) => ({
-      parentId: r.parent_id,
-      message: r.message,
-      ...(r.run_config ? { runConfig: r.run_config } : {}),
-    }));
-  }
-
-  async loadChatSessionBinding(threadId: string): Promise<Dict | null> {
-    return (
-      (await this.one<{ binding: Dict }>("SELECT binding FROM chat_session_bindings WHERE thread_id = $1", threadId))
-        ?.binding ?? null
-    );
-  }
-
-  async saveChatSessionBinding(threadId: string, binding: Dict): Promise<void> {
-    await this.q(
-      `INSERT INTO chat_session_bindings (thread_id, binding) VALUES ($1, $2)
-       ON CONFLICT (thread_id) DO UPDATE SET binding = EXCLUDED.binding`,
-      threadId,
-      j(binding),
-    );
-  }
-
-  async deleteChatSessionBinding(threadId: string): Promise<void> {
-    await this.q("DELETE FROM chat_session_bindings WHERE thread_id = $1", threadId);
-  }
-
   // ---- run threads ----
 
   private async runThreadRows(where: string, ...args: Array<unknown>): Promise<Array<RunThread>> {
@@ -1889,10 +1785,6 @@ export class PgDb implements Db {
 
   async runThread(factory: string, threadId: string): Promise<RunThread | null> {
     return (await this.runThreadRows("t.factory = $1 AND t.id = $2", factory, threadId))[0] ?? null;
-  }
-
-  async runThreadById(threadId: string): Promise<RunThread | null> {
-    return (await this.runThreadRows("t.id = $1", threadId))[0] ?? null;
   }
 
   async runThreadOfRun(factory: string, runId: string): Promise<RunThread | null> {

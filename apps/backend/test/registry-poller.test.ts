@@ -52,7 +52,7 @@ async function setup(repos: ReadonlyArray<string> = [ACME_API]) {
   const host: RegistryHost = {
     load: (from) => {
       const yaml = readFileSync(join(from.dir, "factory.yaml"), "utf8");
-      return { name: yaml.match(/^name: (.*)$/m)![1]!.trim(), chat: /^chat: true$/m.test(yaml) } as unknown as Config;
+      return { name: yaml.match(/^name: (.*)$/m)![1]!.trim() } as unknown as Config;
     },
     refusal: (cfg) => clash(running, cfg),
     start: async (factory) => {
@@ -105,19 +105,6 @@ describe("a newly valid factory", () => {
     expect(poller.states.get(ACME_TWIN)).toEqual({
       status: "invalid_configuration",
       reason: "the factory name acme-api is already used by a running factory",
-    });
-    expect(starts.map((s) => s.cfg.name)).toEqual(["acme-api"]);
-  });
-
-  test("chat: true is refused while a running factory already has it: invalid configuration naming that factory, and it does not start", async () => {
-    const { poller, starts, push } = await setup([ACME_API, ACME_TWIN]);
-    push(ACME_API, validFactoryFolder({ name: "acme-api", chat: true }));
-    push(ACME_TWIN, validFactoryFolder({ name: "acme-chatty", chat: true }));
-    await poller.sync();
-
-    expect(poller.states.get(ACME_TWIN)).toEqual({
-      status: "invalid_configuration",
-      reason: "chat: true is already set by the running factory acme-api",
     });
     expect(starts.map((s) => s.cfg.name)).toEqual(["acme-api"]);
   });

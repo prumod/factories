@@ -38,7 +38,7 @@ import type {
   StopRunRequest,
   TryTranscript,
 } from "@factory/api";
-import type { RunAction } from "@factory/api/chat";
+import type { RunAction } from "@factory/api/run-states";
 
 export const DASHBOARD_API = "/api/dashboard";
 
@@ -173,7 +173,7 @@ export type RunActionResponse =
   | { ok: true; result: RunActionResult }
   | { ok: false; status: 400 | 404 | 409; error: string };
 
-/** The actions a Run Thread's controls send: the chat's approval set, and a blueprint gate's route button and reply. */
+/** Operator actions available from a Run Thread. */
 export type RunThreadAction = RunAction | "route" | "reply";
 
 /**

@@ -62,7 +62,7 @@ async function openThread(page: Page, runId: string): Promise<string> {
       { timeout: 30_000, message: "the run's thread was never created" },
     )
     .not.toBe("");
-  await page.goto(`/factories/${FACTORY_NAME}/chat/${id}`);
+  await page.goto(`/factories/${FACTORY_NAME}/threads/${id}`);
   return id;
 }
 

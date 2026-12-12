@@ -50,7 +50,7 @@ export interface FactoryList {
 /**
  * What a registered repository is: `pending` until the factory has looked at it, `no_configuration` when its default
  * branch's `factory.yaml` is missing, `invalid_configuration` when the folder fails validation or clashes with a running
- * factory's name or chat role (`reason` is the first problem), `running` when its factory runs in the process, and
+ * factory's name (`reason` is the first problem), `running` when its factory runs in the process, and
  * `unreachable` when GitHub could not be asked.
  */
 export type RegistrationStatus = "pending" | "no_configuration" | "invalid_configuration" | "running" | "unreachable";
@@ -686,29 +686,6 @@ export interface RerunRunRequest {
   stateSeq?: number;
   /** When true and the run has a branch, reset and force-push the factory/ branch to `step`'s baseline commit. Defaults to false. */
   revert?: boolean;
-}
-
-/**
- * One message of a chat thread, as assistant-ui's ThreadHistoryAdapter appends it
- * (ExportedMessageRepositoryItem) in JSON: the body of POST /api/dashboard/chat/history/:threadId
- * (204). `message` is a ThreadMessage with `createdAt` as an ISO string; the client revives it as a
- * Date on load. Appending an id again replaces that message and keeps its place.
- */
-export interface ChatHistoryItem {
-  message: { id: string; [key: string]: unknown };
-  parentId: string | null;
-  runConfig?: Record<string, unknown>;
-}
-
-/**
- * GET /api/dashboard/chat/history/:threadId: what the ThreadHistoryAdapter's `load` returns
- * (ExportedMessageRepository). Oldest first; `headId` is the last message's id, null for a thread
- * with none. A thread belongs to the signed-in login. A thread id is 1 to 128 of [A-Za-z0-9_-]; any
- * other answers 400.
- */
-export interface ChatHistory {
-  headId: string | null;
-  messages: Array<ChatHistoryItem>;
 }
 
 /** The body of every error response. */

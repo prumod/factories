@@ -133,7 +133,7 @@ test.describe("dashboard access approval", () => {
     await ownerAgain.context().close();
   });
 
-  test("a member can use a run action and the chat, and gets 403 on owner-only endpoints", async ({ browser }) => {
+  test("a member can use a run action, and gets 403 on owner-only endpoints", async ({ browser }) => {
     // Seed a pending request for OTHER and approve via owner, plus a run awaiting plan approval.
     const pendingPage = await signInFresh(browser, OTHER.login);
     await expect(pendingPage).toHaveURL(/\/awaiting-approval$/);
@@ -161,18 +161,18 @@ test.describe("dashboard access approval", () => {
       },
     });
 
-    // Sign in as the approved member on /chat.
-    await pendingPage.goto(`${deployment.url}/chat`);
+    await pendingPage.goto(`${deployment.url}/runs/${runId}`);
     await signInOnGitHub(pendingPage, OTHER.login);
-    await expect(pendingPage.getByRole("textbox", { name: "Message" })).toBeVisible();
+    const thread = await pendingPage.request.post(
+      `${deployment.url}${API}/factories/${FACTORY_NAME}/runs/${runId}/thread`,
+      { data: {} },
+    );
+    const threadId: unknown = (await thread.json()).id;
+    if (typeof threadId !== "string") throw new Error("Member could not open the Run Thread.");
+    await pendingPage.goto(`${deployment.url}/factories/${FACTORY_NAME}/threads/${threadId}`);
+    await pendingPage.getByRole("region", { name: "Review the plan" }).getByRole("button", { name: "Approve" }).click();
+    await expect(pendingPage.getByRole("region", { name: "Review the plan" })).toHaveCount(0);
 
-    // Member uses the chat and approves the run via the approval card (run action).
-    await pendingPage.getByRole("textbox", { name: "Message" }).fill("approve");
-    await pendingPage.getByRole("button", { name: "Send" }).click();
-    const card = pendingPage.getByRole("region", { name: "Approve the plan" });
-    await expect(card).toBeVisible();
-    await card.getByRole("button", { name: "Approve" }).click();
-    await expect(pendingPage.getByText(/Approved the plan of #202\..*implement/)).toBeVisible();
     const runResp = await pendingPage.request.get(`${deployment.url}${API}/runs/${runId}`);
     expect((await runResp.json()).state).toBe("implement");
 

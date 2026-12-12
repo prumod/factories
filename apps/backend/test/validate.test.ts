@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
@@ -392,38 +392,5 @@ describe("stakes: validation", () => {
     const r = validate(withStakes({ "notes.txt": "x" }));
     expect(r.returncode).toBe(1);
     expect(r.stderr).toContain("stakes/notes.txt: not a stake");
-  });
-});
-
-describe("validate: chat flag across multiple definitions", () => {
-  function twoDefinitions(firstChat: boolean, secondChat: boolean): string {
-    const root = tmpPath();
-    mkdirSync(root, { recursive: true });
-    const a = join(root, "alpha");
-    const b = join(root, "beta");
-    cpSync(DEF, a, { recursive: true });
-    cpSync(DEF, b, { recursive: true });
-    edit(join(a, "factory.yaml"), "name: factory-test", "name: alpha");
-    edit(join(b, "factory.yaml"), "name: factory-test", "name: beta");
-    if (firstChat) edit(join(a, "factory.yaml"), "wait_for_ci_checks: true", "wait_for_ci_checks: true\nchat: true");
-    if (secondChat) edit(join(b, "factory.yaml"), "wait_for_ci_checks: true", "wait_for_ci_checks: true\nchat: true");
-    return root;
-  }
-
-  test("passes when exactly one definition sets chat: true", () => {
-    const r = validate(twoDefinitions(false, true));
-    expect(r.returncode, r.stderr).toBe(0);
-  });
-
-  test("fails when multiple definitions are present and none sets chat: true", () => {
-    const r = validate(twoDefinitions(false, false));
-    expect(r.returncode).toBe(1);
-    expect(r.stderr).toContain("no definition sets chat: true");
-  });
-
-  test("fails when more than one definition sets chat: true", () => {
-    const r = validate(twoDefinitions(true, true));
-    expect(r.returncode).toBe(1);
-    expect(r.stderr).toContain("more than one definition sets chat: true");
   });
 });

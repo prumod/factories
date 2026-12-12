@@ -8,11 +8,10 @@ import { readFile } from "node:fs/promises";
 import type { ForemanFollowUp, ForemanMessage, RunThreadDetail, RunThreadLookup, RunThreadSummary } from "@factory/api";
 
 import { gateView, isTransitionRole, scopeForStep } from "./blueprint.js";
-import type { Config } from "./config.js";
 import { MAX_FOLLOW_UP_ATTEMPTS } from "./db.js";
 import type { Db, FollowUpTurn, RunThread, Step } from "./db.js";
 import { disclosureOf, recordedFiles, runMilestones, runPrompt, summary, TRANSCRIPT_LIMIT_BYTES } from "./run-views.js";
-import type { RunViews, RunViewSettings } from "./run-views.js";
+import type { RunViewSettings } from "./run-views.js";
 import { readTranscript } from "./transcript.js";
 
 export interface RunThreads {
@@ -24,40 +23,6 @@ export interface RunThreads {
   ofRun(factory: string, runId: string): Promise<RunThreadLookup | null>;
   /** The run's thread, created when it has none; null when the factory has no such run. */
   getOrCreate(factory: string, runId: string): Promise<RunThreadSummary | null>;
-}
-
-/** What a chat turn in a Run Thread is limited to: the run's views, and the prompt that says so. */
-export interface RunThreadScope {
-  views: RunViews;
-  prompt: string;
-}
-
-/** The scope of a chat thread; null for a conversation that is no Run Thread. */
-export type RunThreadScopes = (threadId: string) => Promise<RunThreadScope | null>;
-
-/** `views` that see only the run `runId`. */
-export function viewsOfRun(views: RunViews, runId: string): RunViews {
-  return {
-    runs: async () => (await views.runs()).filter((r) => r.id === runId),
-    run: async (id) => (id === runId ? views.run(id) : null),
-    transcriptEnd: async (id, tryId) => (id === runId ? views.transcriptEnd(id, tryId) : null),
-  };
-}
-
-/** Reads a thread's scope from the database on each turn: the client's word is not part of it. */
-export function runThreadScopes(
-  cfgs: ReadonlyArray<Config>,
-  views: RunViews,
-  db: Pick<Db, "runThreadById">,
-): RunThreadScopes {
-  return async (threadId) => {
-    const thread = await db.runThreadById(threadId);
-    if (!thread) return null;
-    const cfg = cfgs.find((c) => c.name === thread.run.factory);
-    if (!cfg)
-      throw new Error(`run thread ${threadId} belongs to the factory ${thread.run.factory}, which is not loaded`);
-    return { views: viewsOfRun(views, thread.run.id), prompt: cfg.emit("run-thread-prompt", thread.run, {}) };
-  };
 }
 
 function threadSummary(thread: RunThread, redact: (text: string) => string): RunThreadSummary {

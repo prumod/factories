@@ -20,19 +20,12 @@ export function filesOf(dir: string, prefix = ""): Record<string, string> {
   );
 }
 
-/**
- * A valid factory folder (the v1alpha2 test definition). `name` is the factory's `name`; `chat` makes it the
- * factory that writes the dashboard chat's prompt.
- */
-export function validFactoryFolder({
-  name = "factory-test",
-  chat = false,
-}: { name?: string; chat?: boolean } = {}): Record<string, string> {
+export function validFactoryFolder({ name = "factory-test" }: { name?: string } = {}): Record<string, string> {
   const files = Object.fromEntries(
     Object.entries(filesOf(DEF)).map(([path, text]) => [`${FACTORY_FOLDER}/${path}`, text]),
   );
   const yaml = `${FACTORY_FOLDER}/factory.yaml`;
-  files[yaml] = `${files[yaml]!.replace(/^name: .*$/m, `name: ${name}`).trimEnd()}${chat ? "\nchat: true" : ""}\n`;
+  files[yaml] = `${files[yaml]!.replace(/^name: .*$/m, `name: ${name}`).trimEnd()}\n`;
   return files;
 }
 

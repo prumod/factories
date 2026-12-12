@@ -41,7 +41,7 @@ _Avoid_: Log, session file
 
 **Orchestrator**:
 The factory's one backend process, run as the `factory` service. It runs one engine per factory definition, starts each **Step** in its **Runner**'s sandbox, watches the agent there, and serves the dashboard.
-_Avoid_: Foreman (the triage Worker role and the dashboard chat agent), coordinator, engine (one per definition), factory (for the process)
+_Avoid_: Foreman (the Worker that drives the root Scope), coordinator, engine (one per definition), factory (for the process)
 
 **Orchestrator restart**:
 The **Orchestrator** stopping and starting again while runs are in flight, from a deploy, a crash or a container restart, with no Owner or Member acting on a run.
@@ -164,6 +164,9 @@ _Avoid_: Approval gate (Gate is a blueprint checkpoint), plan approval, sign-off
 **Question**:
 A request an agent makes during a Stage for a person to choose one of the options the agent wrote, or to answer in free text. The run waits in the state `AWAIT_ANSWER` until a person answers. The answer goes back to the asking Stage, whose Worker picks the next step. If no one answers within 7 days, the run ends in `ESCALATED`. In a 0.1 definition an unplanned approval is a Question with the choices `approve` and `decline`, and the Worker continues or not on the answer.
 _Avoid_: Approval request (its answers are fixed), needs info (the retired `NEEDS_INFO`), clarification
+
+**Question run**:
+An Open Factory Spec 0.1 run started from the dashboard to ask one factory's Foreman a question. The Foreman answers in the Run Thread and the run ends without a branch or pull request.
 
 **Decline**:
 An Owner or Member's answer to an approval request that sends the run back to the same Stage with a note, so the Stage runs again. The run does not end. Each decline counts toward the Rework limit of that Stage.
