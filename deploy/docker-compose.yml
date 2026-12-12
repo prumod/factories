@@ -101,6 +101,9 @@ services:
       # The folder in each registered repository that holds its factory (apps/backend/src/registry-poller.ts;
       # docs/running.md "Registering a repository").
       FACTORY_DEFINITIONS_PATH: ${FACTORY_DEFINITIONS_PATH:-.prumod-factory}
+      # Unset: every folder is read from its repository's default branch. Set: from this branch where a
+      # repository has it (docs/running.md "Registering a repository").
+      FACTORY_DEFINITIONS_BRANCH: ${FACTORY_DEFINITIONS_BRANCH:-}
       FACTORY_DEFINITIONS_POLL_SECONDS: ${FACTORY_DEFINITIONS_POLL_SECONDS:-}
       OPENSANDBOX_URL: http://opensandbox:8090
       # The dashboard (apps/backend/src/dashboard.ts; docs/running.md "Dashboard"). Without the public

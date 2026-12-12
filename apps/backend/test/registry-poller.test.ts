@@ -9,6 +9,7 @@ import { describe, expect, test } from "vitest";
 
 import { clash } from "../src/cli.js";
 import type { GitHubApp } from "../src/github-app.js";
+import { loadFolders } from "../src/config.js";
 import type { Config } from "../src/config.js";
 import { watchDefinitions } from "../src/definition-source.js";
 import { createRegistryPoller } from "../src/registry-poller.js";
@@ -25,14 +26,19 @@ const ACME_API = "acme/api";
 const ACME_TWIN = "acme/twin";
 
 /** The poller over fake GitHub, with a host that starts what it is given and refuses clashes as cli.ts does. */
-async function setup(repos: ReadonlyArray<string> = [ACME_API]) {
+async function setup(
+  repos: ReadonlyArray<string> = [ACME_API],
+  { definitionsBranch, realLoad = false }: { definitionsBranch?: string; realLoad?: boolean } = {},
+) {
   const gh = new FakeGitHub("acme/factory");
   const serve = gh.json.bind(gh);
   // A repository's id stays when it is renamed: `names` is what GitHub calls each id now.
   const names = new Map(repos.map((repo, i) => [i + 1, repo]));
   const named = (id: number) => ({ id, full_name: names.get(id)!, default_branch: "main" });
   // GitHub answers GET /repos/{owner}/{name} and GET /repositories/{id} with the repository; the fake serves the git data.
+  const requests: Array<string> = [];
   gh.json = async (method: string, path: string, opts?: any) => {
+    requests.push(path);
     const byId = /^\/repositories\/(\d+)$/.exec(path);
     if (byId) return named(Number(byId[1]));
     if (/^\/repos\/[^/]+\/[^/]+$/.test(path)) {
@@ -51,6 +57,7 @@ async function setup(repos: ReadonlyArray<string> = [ACME_API]) {
   const starts: Array<StartingFactory> = [];
   const host: RegistryHost = {
     load: (from) => {
+      if (realLoad) return loadFolders([{ dir: from.dir, githubFolder: from }])[0]!;
       const yaml = readFileSync(join(from.dir, "factory.yaml"), "utf8");
       return { name: yaml.match(/^name: (.*)$/m)![1]!.trim() } as unknown as Config;
     },
@@ -66,6 +73,7 @@ async function setup(repos: ReadonlyArray<string> = [ACME_API]) {
     app: { tokens: () => async () => "ghs_test" } as unknown as GitHubApp,
     github: () => gh,
     folder: FACTORY_FOLDER,
+    ...(definitionsBranch === undefined ? {} : { definitionsBranch }),
     pollSeconds: 60,
     dataDir,
     host,
@@ -73,10 +81,12 @@ async function setup(repos: ReadonlyArray<string> = [ACME_API]) {
   return {
     gh,
     db,
+    requests,
     rename: (id: number, name: string) => names.set(id, name),
     poller,
     starts,
-    push: (repo: string, files: Record<string, string>) => gh.pushDefinitions(repo, "main", files),
+    push: (repo: string, files: Record<string, string>, branch = "main") => gh.pushDefinitions(repo, branch, files),
+    deleteBranch: (repo: string, branch: string) => gh.deleteDefinitionsBranch(repo, branch),
   };
 }
 
@@ -177,5 +187,85 @@ describe("a registered repository that GitHub renamed", () => {
     await poller.sync();
 
     expect((await db.registrations()).map(({ repo, repo_id }) => [repo, repo_id])).toEqual([[ACME_API, 1]]);
+  });
+});
+
+describe("the definitions branch", () => {
+  const STAGING = "factory-staging";
+
+  test("a repository with the branch loads its factory folder from it, not from the default branch", async () => {
+    const { poller, starts, push } = await setup([ACME_API], { definitionsBranch: STAGING });
+    push(ACME_API, validFactoryFolder({ name: "from-main" }));
+    const staged = push(ACME_API, validFactoryFolder({ name: "from-staging" }), STAGING);
+    await poller.sync();
+
+    expect(poller.states.get(ACME_API)).toEqual({ status: "running", reason: null });
+    expect(starts.map((s) => [s.cfg.name, s.source.branch, s.sha])).toEqual([["from-staging", STAGING, staged]]);
+  });
+
+  test("a repository without the branch loads from its default branch", async () => {
+    const { poller, starts, push } = await setup([ACME_API, ACME_TWIN], { definitionsBranch: STAGING });
+    push(ACME_API, validFactoryFolder({ name: "acme-api" }));
+    push(ACME_TWIN, validFactoryFolder({ name: "acme-twin" }));
+    push(ACME_TWIN, validFactoryFolder({ name: "twin-staging" }), STAGING);
+    await poller.sync();
+
+    expect(starts.map((s) => [s.cfg.name, s.source.branch])).toEqual([
+      ["acme-api", "main"],
+      ["twin-staging", STAGING],
+    ]);
+  });
+
+  test("production, with the setting unset, reads the default branch and never asks about another", async () => {
+    const { poller, starts, push, requests } = await setup();
+    push(ACME_API, validFactoryFolder({ name: "from-main" }));
+    push(ACME_API, validFactoryFolder({ name: "from-staging" }), STAGING);
+    await poller.sync();
+
+    expect(starts.map((s) => [s.cfg.name, s.source.branch])).toEqual([["from-main", "main"]]);
+    expect(requests.filter((path) => path.includes("/git/ref/heads/"))).toEqual([
+      `/repos/${ACME_API}/git/ref/heads/main`,
+    ]);
+  });
+
+  test("creating or deleting the branch takes effect on the next poll, without a restart", async () => {
+    const { poller, starts, push, deleteBranch } = await setup([ACME_API], { definitionsBranch: STAGING });
+    push(ACME_API, validFactoryFolder({ name: "acme-api" }));
+    await poller.sync();
+    const [{ source }] = starts as [StartingFactory];
+    expect(source.branch).toBe("main");
+
+    push(ACME_API, validFactoryFolder({ name: "acme-api" }), STAGING);
+    await poller.sync();
+    expect(source.branch).toBe(STAGING);
+
+    deleteBranch(ACME_API, STAGING);
+    await poller.sync();
+    expect(source.branch).toBe("main");
+    expect(starts).toHaveLength(1);
+  });
+
+  test("a run still bases on the repository's default branch: the base comes from factory.yaml, not from where the folder was read", async () => {
+    const { poller, starts, push } = await setup([ACME_API], { definitionsBranch: STAGING, realLoad: true });
+    push(ACME_API, validFactoryFolder({ name: "acme-api" }), STAGING);
+    await poller.sync();
+
+    const [{ cfg, source }] = starts as [StartingFactory];
+    expect(source.branch).toBe(STAGING);
+    expect(cfg.baseBranch).toBe("main");
+    expect(cfg.githubFolder).toMatchObject({ repo: ACME_API, path: FACTORY_FOLDER });
+  });
+
+  test("a GitHub failure while looking for the branch is not mistaken for its absence", async () => {
+    const { poller, gh, push } = await setup([ACME_API], { definitionsBranch: STAGING });
+    push(ACME_API, validFactoryFolder({ name: "acme-api" }));
+    const serve = gh.json.bind(gh);
+    gh.json = async (method: string, path: string, opts?: any) => {
+      if (path.endsWith(`/git/ref/heads/${STAGING}`)) throw new Error("GitHub: HTTP 502");
+      return serve(method, path, opts);
+    };
+    await poller.sync();
+
+    expect(poller.states.get(ACME_API)).toEqual({ status: "unreachable", reason: "GitHub: HTTP 502" });
   });
 });

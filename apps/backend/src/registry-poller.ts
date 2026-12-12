@@ -1,6 +1,6 @@
 /**
  * The registry poller: on the definitions poll interval it reads the registrations, fetches and validates
- * each repository's factory folder on its default branch (definition-source.ts) and has the process start
+ * each repository's factory folder on the deployment's definitions branch when the repository has one, else on its default branch (definition-source.ts) and has the process start
  * a valid factory's engine, in the running process. Nothing else stops and no step in progress is
  * interrupted. A new factory that clashes with a running one by name is refused and
  * the running factory keeps both. Registrations are read oldest first, so registration order decides.
@@ -21,6 +21,7 @@ import {
   currentFetched,
   errorMessage,
   fetchDefinitions,
+  hasBranch,
   NoFilesError,
   recordCurrent,
   validationProblems,
@@ -38,7 +39,7 @@ export type RegistrationState = Pick<RegisteredRepository, "status" | "reason">;
 /** A valid factory, with what the process needs to run it and to watch its folder for a changed definition. */
 export interface StartingFactory {
   cfg: Config;
-  /** Where its folder came from: the repository's default branch. */
+  /** Where its folder came from: the definitions branch, or the repository's default branch. */
   source: DefinitionSource;
   /** The commit of the folder that loaded. */
   sha: string;
@@ -64,6 +65,8 @@ export interface RegistryPollerDeps {
   github: (tokens: TokenSource) => GitHubApi;
   /** The folder of a default branch that holds the factory (the deployment's FACTORY_DEFINITIONS_PATH). */
   folder: string;
+  /** The branch to read the folder from where a repository has it (the deployment's FACTORY_DEFINITIONS_BRANCH); unset: always the default branch. Only the folder's source: a run still targets the repository's default branch. */
+  definitionsBranch?: string;
   pollSeconds: number;
   /** The data volume the fetched folders live on. */
   dataDir: string;
@@ -94,6 +97,7 @@ export function createRegistryPoller({
   app,
   github,
   folder,
+  definitionsBranch,
   pollSeconds,
   dataDir,
   host,
@@ -235,17 +239,22 @@ export function createRegistryPoller({
           await db.updateRegistration(id, { id: now.id, name: now.full_name });
           states.delete(repo.toLowerCase());
         }
+        // Asked on every pass, so creating or deleting the definitions branch takes effect without a restart.
+        const branch =
+          definitionsBranch !== undefined && (await hasBranch(client.gh, now.full_name, definitionsBranch))
+            ? definitionsBranch
+            : now.default_branch;
         // One source per registration, kept current: the watch of a running factory reads it on every poll.
         const key = String(id);
         const source = sources.get(key) ?? {
           repo: now.full_name,
-          branch: now.default_branch,
+          branch,
           path: folder,
           pollSeconds,
           dataDir,
         };
         source.repo = now.full_name;
-        source.branch = now.default_branch;
+        source.branch = branch;
         sources.set(key, source);
         states.set(now.full_name.toLowerCase(), await check(source, key, client));
       } catch (error) {

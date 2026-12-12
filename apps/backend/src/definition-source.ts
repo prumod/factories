@@ -16,7 +16,7 @@ import type { GitHubFolder } from "./config.js";
 import { getLogger } from "./log.js";
 import { main as validate } from "./validate.js";
 
-/** A registered repository's default branch and the subfolder that holds its factory. */
+/** The branch of a registered repository that holds its factory folder (its default branch, or the deployment's definitions branch) and the subfolder that holds the factory. */
 export interface DefinitionSource {
   /** `owner/name`. */
   repo: string;
@@ -44,6 +44,11 @@ export class NoFilesError extends DefinitionsError {
 }
 
 export const DEFAULT_POLL_SECONDS = 60;
+
+/** The branch every registered repository's factory folder is read from when it has one: FACTORY_DEFINITIONS_BRANCH, unset for its default branch. */
+export function definitionsBranchFromEnv(env: Record<string, string | undefined>): string | undefined {
+  return env.FACTORY_DEFINITIONS_BRANCH?.trim() || undefined;
+}
 
 /** How often the registry checks its repositories: FACTORY_DEFINITIONS_POLL_SECONDS, default a minute. */
 export function pollSecondsFromEnv(env: Record<string, string | undefined>): number {
@@ -103,6 +108,17 @@ export function recordCurrent(source: DefinitionSource, sha: string): void {
   const tmp = `${pointer(source)}.tmp`;
   writeFileSync(tmp, JSON.stringify({ ...sourceIdentity(source), sha }));
   renameSync(tmp, pointer(source));
+}
+
+/** Whether `repo` has a branch named `branch`. Any failure but GitHub's 404 is thrown: an error is not an absent branch. */
+export async function hasBranch(gh: GitHubApi, repo: string, branch: string): Promise<boolean> {
+  try {
+    await gh.json("GET", `/repos/${repo}/git/ref/heads/${branch}`);
+    return true;
+  } catch (error) {
+    if (error instanceof GitHubError && error.status === 404) return false;
+    throw error;
+  }
 }
 
 /** The head commit of the source's branch. Throws when GitHub names none. */

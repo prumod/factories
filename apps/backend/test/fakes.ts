@@ -201,6 +201,11 @@ export class FakeGitHub implements GitHubApi {
     return sha;
   }
 
+  /** Delete `branch` of a definitions repo; its commits stay. */
+  deleteDefinitionsBranch(repo: string, branch: string): void {
+    this.repos.get(repo)?.branches.delete(branch);
+  }
+
   private definitionsRoute(method: string, path: string, p: Params): any | undefined {
     const m = /^\/repos\/([^/]+\/[^/]+)\/git\/(.*)$/.exec(path);
     if (!m || method !== "GET" || m[1] === this.repo) return undefined;
