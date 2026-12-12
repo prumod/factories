@@ -610,6 +610,7 @@ export interface Db {
     automation: string,
     after?: string | null,
     branch?: string | null,
+    approvalId?: string,
   ): Promise<Run | null>;
   /**
    * Cancel a run and insert its replacement in one transaction, so the run is never cancelled without it. With
@@ -967,10 +968,21 @@ export class PgDb implements Db {
     automation: string,
     after?: string | null,
     branch?: string | null,
+    approvalId?: string,
   ): Promise<Run | null> {
-    const created = await this.inTx((c) =>
-      this.insertRunOn(c, { runId, factory, ticket, version, automation, branch }, after),
-    );
+    const created = await this.inTx(async (connection) => {
+      if (!(await this.insertRunOn(connection, { runId, factory, ticket, version, automation, branch }, after))) {
+        return false;
+      }
+      // A Restart of a terminal run inserts its replacement without moving the original.
+      if (approvalId !== undefined) {
+        await connection.query(
+          "UPDATE foreman_follow_ups SET decision = 'approved' WHERE id = $1 AND run_id = $2 AND decision = 'applying'",
+          [approvalId, after],
+        );
+      }
+      return true;
+    });
     return created ? this.getRun(runId) : null;
   }
 
@@ -1332,9 +1344,32 @@ export class PgDb implements Db {
   }
 
   async recoverFollowUpDecisions(factory: string): Promise<void> {
+    // The first move after the proposal is the only one that could have passed its state_seq fence.
     await this.q(
-      `UPDATE foreman_follow_ups f SET decision = 'failed' FROM runs r
-       WHERE r.id = f.run_id AND r.factory = $1 AND f.decision = 'applying'`,
+      `WITH applied AS (
+         SELECT f.id
+         FROM foreman_follow_ups f JOIN runs r ON r.id = f.run_id
+         JOIN LATERAL (
+           SELECT state_seq, outcome->'action' AS action
+           FROM steps WHERE follow_up_id = f.id AND status = 'succeeded'
+           ORDER BY state_seq DESC, try DESC LIMIT 1
+         ) proposal ON r.state_seq > proposal.state_seq
+         JOIN LATERAL (
+           SELECT state, reason FROM run_states WHERE run_id = r.id
+           ORDER BY id OFFSET proposal.state_seq LIMIT 1
+         ) move ON true
+         WHERE r.factory = $1 AND f.decision = 'applying' AND CASE proposal.action->>'name'
+           WHEN 'stop' THEN move.state = 'STOPPED' AND move.reason = 'stopped by operator'
+           WHEN 'cancel' THEN move.state = 'CANCELLED' AND move.reason = 'cancelled by operator'
+           WHEN 'restart' THEN move.state = 'CANCELLED' AND move.reason = 'cancelled by operator (restarted)'
+           WHEN 'rewind' THEN move.state = 'STOPPED' AND move.reason = 'rewound to ' || (proposal.action->>'stage') || ' by operator'
+           WHEN 'rerun' THEN move.reason = 'rerun from ' || (proposal.action->>'stage') || ' by operator'
+           ELSE false
+         END
+       )
+       UPDATE foreman_follow_ups f
+       SET decision = CASE WHEN f.id IN (SELECT id FROM applied) THEN 'approved' ELSE 'failed' END
+       FROM runs r WHERE r.id = f.run_id AND r.factory = $1 AND f.decision = 'applying'`,
       factory,
     );
   }

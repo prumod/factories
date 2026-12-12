@@ -66,7 +66,12 @@ export interface OperatorRunActions {
   continueRun(runId: string, stateSeq?: number): Promise<RunActionOutcome>;
   cancelRun(runId: string, stateSeq?: number): Promise<RunActionOutcome>;
   /** `workspace` says where the new run starts; without it the factory's `runs.new.workspace` does. */
-  restartRun(runId: string, stateSeq?: number, workspace?: RunWorkspace): Promise<RunActionOutcome>;
+  restartRun(
+    runId: string,
+    stateSeq?: number,
+    workspace?: RunWorkspace,
+    approvalId?: string,
+  ): Promise<RunActionOutcome>;
   rewindRun(runId: string, step: string, stateSeq?: number, revert?: boolean): Promise<RunActionOutcome>;
   rerunRun(runId: string, step: string, stateSeq?: number, revert?: boolean): Promise<RunActionOutcome>;
 }
@@ -81,7 +86,13 @@ export interface EngineActionHost<C extends Ctx = Ctx> {
   readonly ctx: EngineCtx<C>;
   move(run: Run, state: string, reason: string, attempt?: number | null, fields?: RunFields): Promise<void>;
   announce(run: Run, state: string, reason: string | null): Promise<void>;
-  startRun(t: Ticket, automation: string, afterRunId?: string, workspace?: RunWorkspace): Promise<Run | null>;
+  startRun(
+    t: Ticket,
+    automation: string,
+    afterRunId?: string,
+    workspace?: RunWorkspace,
+    approvalId?: string,
+  ): Promise<Run | null>;
   assertTicket(t: Ticket): void;
   newRunId(): string;
   killCurrentSandbox(run: Run): Promise<void>;
@@ -566,7 +577,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
       return { run: cancelled };
     },
 
-    async restartRun(runId, stateSeq, workspace) {
+    async restartRun(runId, stateSeq, workspace, approvalId) {
       const run = await loadRun(runId);
       assertStateSeq(run, "restart", stateSeq);
       const ticket = run.ticket as Ticket;
@@ -574,7 +585,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
       host.assertTicket(ticket);
       let fresh: Run | null;
       if (isPermanentTerminalState(run.state)) {
-        fresh = await host.startRun(ticket, automation, run.id, workspace);
+        fresh = await host.startRun(ticket, automation, run.id, workspace, approvalId);
         if (!fresh)
           throw new RunActionError("wrong_state", `cannot restart run ${runId}: a newer run for ${ticket.ref} exists`);
       } else {

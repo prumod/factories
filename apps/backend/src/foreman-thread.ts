@@ -51,7 +51,7 @@ export class ForemanThread {
       }
       if (!approve) return { run };
       try {
-        const result = await this.apply(run, action, step.state_seq);
+        const result = await this.apply(run, action, step.state_seq, id);
         await db.finishFollowUpDecision(id, "approved");
         return result;
       } catch (error) {
@@ -63,14 +63,14 @@ export class ForemanThread {
     }
   }
 
-  private apply(run: Run, action: ForemanAction, stateSeq: number): Promise<RunActionOutcome> {
+  private apply(run: Run, action: ForemanAction, stateSeq: number, approvalId: string): Promise<RunActionOutcome> {
     switch (action.name) {
       case "stop":
         return this.actions.stopRun(run.id, stateSeq);
       case "cancel":
         return this.actions.cancelRun(run.id, stateSeq);
       case "restart":
-        return this.actions.restartRun(run.id, stateSeq);
+        return this.actions.restartRun(run.id, stateSeq, undefined, approvalId);
       case "rewind":
         return this.actions.rewindRun(run.id, action.stage, stateSeq);
       case "rerun":

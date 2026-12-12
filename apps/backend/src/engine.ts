@@ -226,7 +226,8 @@ export class Engine<C extends Ctx = Ctx> {
       ctx,
       move: (run, state, reason, attempt, fields) => this.move(run, state, reason, attempt, fields),
       announce: (run, state, reason) => this.announce(run, state, reason),
-      startRun: (t, automation, afterRunId, workspace) => this.startRun(t, automation, afterRunId, workspace),
+      startRun: (t, automation, afterRunId, workspace, approvalId) =>
+        this.startRun(t, automation, afterRunId, workspace, approvalId),
       assertTicket: (t) => this.assertTicket(t),
       newRunId: () => this.newRunId(),
       killCurrentSandbox: (run) => this.killCurrentSandbox(run),
@@ -626,6 +627,7 @@ export class Engine<C extends Ctx = Ctx> {
     automation: string,
     after?: string | null,
     workspace: RunWorkspace = this.ctx.cfg.newRunWorkspace,
+    approvalId?: string,
   ): Promise<Run | null> {
     this.assertTicket(t);
     const runId = this.newRunId();
@@ -638,6 +640,7 @@ export class Engine<C extends Ctx = Ctx> {
       automation,
       after,
       branch,
+      approvalId,
     );
     if (run) log.info(`new run ${runId} for ${t.ref}`);
     return run;

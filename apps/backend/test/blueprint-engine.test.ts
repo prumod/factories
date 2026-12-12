@@ -1701,6 +1701,107 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     return followUp;
   }
 
+  dbTest("an Orchestrator restart re-attaches a running follow-up and records its reply once", async () => {
+    const world = outside(inlineStages());
+    const { db } = await freshDb();
+    const sandboxes = new Mortal(world.sb);
+    const first = factory(db, world, undefined, sandboxes);
+    const run = await untilState(first, db, world, "read");
+    await cycle(first);
+    world.results.followup = () => ({ skill: "followup", reply: "The issue has been read." });
+    const turn = world.sb.holdNextTurn("followup");
+    const sleep = world.clock.sleep.bind(world.clock);
+    world.clock.sleep = () => sandboxes.died;
+    await first.sendFollowUp(run.id, "alice", "Has the issue been read?");
+    await first.advance(run);
+    await turn.started;
+    await awaitRecordedAgent(db, run);
+    const running = (await db.currentStep(run))!;
+    sandboxes.die();
+
+    world.clock.sleep = async (ms) => {
+      await sleep(ms);
+      await turn.finish();
+    };
+    const restarted = factory(db, world);
+    try {
+      await restarted.recover();
+      await Promise.all(restarted.inflight);
+      const steps = (await db.stepsForRun(run.id)).filter((step) => step.follow_up_id);
+
+      expect(steps).toHaveLength(1);
+      expect(steps[0]).toMatchObject({
+        id: running.id,
+        status: "succeeded",
+        agent_commands: running.agent_commands,
+        outcome: { reply: "The issue has been read." },
+      });
+      expect(steps[0]?.reattaches).toHaveLength(1);
+    } finally {
+      world.sb.cleanup();
+    }
+  });
+
+  dbTest.each([
+    ["stopRun", "STOPPED"],
+    ["cancelRun", "CANCELLED"],
+  ] as const)("a follow-up interrupted by %s can answer after the move", async (action, state) => {
+    const { eng, db, world, run, thread, threads } = await threadForFollowUp();
+    world.results.followup = () => ({ skill: "followup", reply: "Here is what happened." });
+    const turn = world.sb.holdNextTurn("followup");
+    world.clock.sleep = async () => world.sb.nextTurnEnd();
+    await eng.sendFollowUp(run.id, "alice", "What happened?");
+    await eng.advance(run);
+    await turn.started;
+    await awaitRecordedAgent(db, run);
+    const moved = await eng[action](run.id, run.state_seq);
+    await turn.finish();
+    await Promise.all(eng.inflight);
+    await cycle(eng);
+    const steps = (await db.stepsForRun(run.id)).filter((step) => step.follow_up_id);
+    const detail = await threads.read(run.factory, thread.id);
+
+    expect(moved.run.state).toBe(state);
+    expect(steps.map((step) => step.status)).toEqual(["interrupted", "succeeded"]);
+    expect(detail?.conversation?.followUps).toMatchObject([{ reply: "Here is what happened." }]);
+  });
+
+  dbTest.each([true, false])(
+    "an Orchestrator restart confirms an applying approval only if it took effect (%s)",
+    async (applied) => {
+      const setup = await threadForFollowUp();
+      const { eng, db, world, run, thread, threads } = setup;
+      await proposeFollowUp(setup, { name: "cancel" });
+      const [turn] = await db.followUps(run.id);
+      await db.claimFollowUpDecision(turn!, "applying");
+      if (applied) await eng.cancelRun(run.id, run.state_seq);
+      else await cycle(eng);
+      const restarted = factory(db, world);
+      await restarted.recover();
+      const detail = await threads.read(run.factory, thread.id);
+
+      expect(detail?.run.state).toBe(applied ? "CANCELLED" : "read");
+      expect(detail?.conversation?.followUps[0]?.action).toMatchObject({
+        decision: applied ? "approved" : "failed",
+      });
+    },
+  );
+
+  dbTest("a replacement run confirms an approved Restart of an already ended run", async () => {
+    const setup = await threadForFollowUp();
+    const { eng, db, world, run, thread, threads } = setup;
+    const ended = (await eng.cancelRun(run.id, run.state_seq)).run;
+    const proposal = await proposeFollowUp({ ...setup, run: ended }, { name: "restart" });
+    const finish = vi.spyOn(db, "finishFollowUpDecision").mockResolvedValueOnce(undefined);
+    const replacement = await eng.decideFollowUp(ended.id, proposal.id, true);
+    finish.mockRestore();
+    await factory(db, world).recover();
+    const detail = await threads.read(run.factory, thread.id);
+
+    expect(replacement.run.id).not.toBe(run.id);
+    expect(detail?.conversation?.followUps[0]?.action).toMatchObject({ decision: "approved" });
+  });
+
   dbTest("a pending Cancel proposal permits routing and cancels only with approval", async () => {
     const setup = await threadForFollowUp();
     const { eng, db, world, run, thread, threads } = setup;
