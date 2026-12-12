@@ -34,7 +34,7 @@ import { dashboardFromDeployment, serveDashboard } from "./dashboard.js";
 import type { DashboardServices, DashboardSettings } from "./dashboard.js";
 import { PgDb } from "./db.js";
 import type { Db } from "./db.js";
-import { errorMessage, pollSecondsFromEnv, watchDefinitions } from "./definition-source.js";
+import { definitionsBranchFromEnv, errorMessage, pollSecondsFromEnv, watchDefinitions } from "./definition-source.js";
 import type { DefinitionSource, FetchedDefinitions } from "./definition-source.js";
 import { Engine, routeRunActions } from "./engine.js";
 import { gitHubAppFromDir } from "./github-app.js";
@@ -435,6 +435,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
           app,
           github: svc.github,
           folder: registryFolder,
+          definitionsBranch: definitionsBranchFromEnv(process.env),
           pollSeconds,
           dataDir: config.DATA_DIR,
           host: {
@@ -455,7 +456,9 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
               await engine.recover();
               live.push(cfg);
               engines.push(engine);
-              log.info(`${describe(cfg)}, started from the registered repository ${source.repo} commit ${sha}`);
+              log.info(
+                `${describe(cfg)}, started from the registered repository ${source.repo} branch ${source.branch} commit ${sha}`,
+              );
               refreshDashboard();
               track(engine.loop(running));
               // A changed definition of a running factory keeps today's behaviour: validate, record, restart on the new commit.

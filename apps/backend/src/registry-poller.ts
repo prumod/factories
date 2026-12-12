@@ -1,6 +1,6 @@
 /**
  * The registry poller: on the definitions poll interval it reads the registrations, fetches and validates
- * each repository's factory folder on its default branch (definition-source.ts) and has the process start
+ * each repository's factory folder on the deployment's definitions branch when the repository has one, else on its default branch (definition-source.ts) and has the process start
  * a valid factory's engine, in the running process. Nothing else stops and no step in progress is
  * interrupted. A new factory that clashes with a running one by name is refused and
  * the running factory keeps both. Registrations are read oldest first, so registration order decides.
@@ -21,8 +21,10 @@ import {
   currentFetched,
   errorMessage,
   fetchDefinitions,
+  hasBranch,
   NoFilesError,
   recordCurrent,
+  sameSource,
   validationProblems,
   withScratchCommit,
 } from "./definition-source.js";
@@ -38,7 +40,7 @@ export type RegistrationState = Pick<RegisteredRepository, "status" | "reason">;
 /** A valid factory, with what the process needs to run it and to watch its folder for a changed definition. */
 export interface StartingFactory {
   cfg: Config;
-  /** Where its folder came from: the repository's default branch. */
+  /** Where its folder came from: the definitions branch, or the repository's default branch. */
   source: DefinitionSource;
   /** The commit of the folder that loaded. */
   sha: string;
@@ -64,6 +66,8 @@ export interface RegistryPollerDeps {
   github: (tokens: TokenSource) => GitHubApi;
   /** The folder of a default branch that holds the factory (the deployment's FACTORY_DEFINITIONS_PATH). */
   folder: string;
+  /** The branch to read the folder from where a repository has it (the deployment's FACTORY_DEFINITIONS_BRANCH); unset: always the default branch. Only the folder's source: a run still targets the repository's default branch. */
+  definitionsBranch?: string;
   pollSeconds: number;
   /** The data volume the fetched folders live on. */
   dataDir: string;
@@ -94,6 +98,7 @@ export function createRegistryPoller({
   app,
   github,
   folder,
+  definitionsBranch,
   pollSeconds,
   dataDir,
   host,
@@ -103,8 +108,13 @@ export function createRegistryPoller({
   const running = new Map<string, string>();
   /** Where each registration's folder is read from, by registration id; updated in place when GitHub renames the repository. */
   const sources = new Map<string, DefinitionSource>();
-  /** The commit of each repository's folder that was turned down, and why: it is not fetched again until the branch moves. */
-  const turnedDown = new Map<string, { sha: string; state: RegistrationState }>();
+  /** The commit of each repository's folder that was turned down on a source, and why: it is not fetched again from that source until the branch moves. */
+  const turnedDown = new Map<string, { source: DefinitionSource; sha: string; state: RegistrationState }>();
+  /** What was turned down on `source`, if anything. */
+  const turnedDownOn = (key: string, source: DefinitionSource) => {
+    const earlier = turnedDown.get(key);
+    return earlier !== undefined && sameSource(earlier.source, source) ? earlier : undefined;
+  };
   /** One client per connection, so each keeps its cached token. */
   const clients = new Map<number, { gh: GitHubApi; tokens: TokenSource }>();
   const clientOf = (connection: CodeHostConnection) => {
@@ -121,16 +131,18 @@ export function createRegistryPoller({
     if (currentFetched(source)?.sha !== from.sha) rmSync(from.dir, { recursive: true, force: true });
   };
 
+  /** `selected` is what the watch of a running factory reads; every request of this check names the source as it was when it began. */
   async function check(
-    source: DefinitionSource,
+    selected: DefinitionSource,
     key: string,
     client: { gh: GitHubApi; tokens: TokenSource },
   ): Promise<RegistrationState> {
     const { gh, tokens } = client;
+    const source = { ...selected };
     const { repo } = source;
     const runningSha = running.get(key);
     if (runningSha !== undefined) return checkRunning(gh, source, key, runningSha);
-    const earlier = turnedDown.get(key);
+    const earlier = turnedDownOn(key, source);
     let fetched: FetchedDefinitions | null;
     try {
       fetched = await fetchDefinitions(gh, source, null, earlier?.sha ?? null);
@@ -141,7 +153,7 @@ export function createRegistryPoller({
     // The commit turned down last time: the same verdict.
     if (fetched === null) return earlier!.state;
     const turnDown = (from: FetchedDefinitions, state: RegistrationState) => {
-      turnedDown.set(key, { sha: from.sha, state });
+      turnedDown.set(key, { source, sha: from.sha, state });
       discard(source, from);
       return state;
     };
@@ -176,13 +188,13 @@ export function createRegistryPoller({
     recordCurrent(source, candidate.sha);
     running.set(key, candidate.sha);
     try {
-      await host.start({ cfg, source, sha: candidate.sha, gh, tokens });
+      await host.start({ cfg, source: selected, sha: candidate.sha, gh, tokens });
     } catch (error) {
       running.delete(key);
       throw error;
     }
     if (broken !== null) {
-      turnedDown.set(key, { sha: fetched.sha, state: broken });
+      turnedDown.set(key, { source, sha: fetched.sha, state: broken });
       return broken;
     }
     turnedDown.delete(key);
@@ -201,7 +213,7 @@ export function createRegistryPoller({
   ): Promise<RegistrationState> {
     const head = await branchCommit(gh, source);
     if (head === runningSha) return RUNNING;
-    const earlier = turnedDown.get(key);
+    const earlier = turnedDownOn(key, source);
     if (earlier?.sha === head) return earlier.state;
     let state: RegistrationState;
     try {
@@ -214,7 +226,7 @@ export function createRegistryPoller({
       if (!(error instanceof NoFilesError)) throw error;
       state = NO_CONFIGURATION;
     }
-    turnedDown.set(key, { sha: head, state });
+    turnedDown.set(key, { source, sha: head, state });
     return state;
   }
 
@@ -235,17 +247,22 @@ export function createRegistryPoller({
           await db.updateRegistration(id, { id: now.id, name: now.full_name });
           states.delete(repo.toLowerCase());
         }
+        // Asked on every pass, so creating or deleting the definitions branch takes effect without a restart.
+        const branch =
+          definitionsBranch !== undefined && (await hasBranch(client.gh, now.full_name, definitionsBranch))
+            ? definitionsBranch
+            : now.default_branch;
         // One source per registration, kept current: the watch of a running factory reads it on every poll.
         const key = String(id);
         const source = sources.get(key) ?? {
           repo: now.full_name,
-          branch: now.default_branch,
+          branch,
           path: folder,
           pollSeconds,
           dataDir,
         };
         source.repo = now.full_name;
-        source.branch = now.default_branch;
+        source.branch = branch;
         sources.set(key, source);
         states.set(now.full_name.toLowerCase(), await check(source, key, client));
       } catch (error) {
