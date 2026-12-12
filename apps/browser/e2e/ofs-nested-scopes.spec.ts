@@ -22,20 +22,20 @@ test("the run page groups a nested OFS Stage under its Scope and reruns it by St
     await signInOnGitHub(page, ALLOWED.login);
 
     const phases = page.getByRole("list", { name: "Phases" });
-    const scope = phases.getByRole("listitem", { name: "work", exact: true });
-    const implement = phases.getByRole("listitem", { name: "work / Implement", exact: true });
+    const scope = phases.getByRole("listitem", { name: "Build loop", exact: true });
+    const implement = phases.getByRole("listitem", { name: "Build loop / Implement", exact: true });
     await test.step("The timeline shows the Scope and its Stage", async () => {
       await expect(scope).toBeVisible();
-      await expect(implement.locator('[data-slot="stage-group"]')).toHaveText("work");
+      await expect(implement.locator('[data-slot="stage-group"]')).toHaveText("Build loop");
     });
 
     await test.step("Rewind pauses at the Stage named implement", async () => {
-      await implement.getByRole("button", { name: "Rewind to work / Implement", exact: true }).click();
+      await implement.getByRole("button", { name: "Rewind to Build loop / Implement", exact: true }).click();
       await expect.poll(() => deployment.seed.runState(id)).toBe("STOPPED");
       await expect(page.getByText(/Resume at implement/)).toBeVisible();
     });
 
-    await implement.getByRole("button", { name: "Rerun from work / Implement", exact: true }).click();
+    await implement.getByRole("button", { name: "Rerun from Build loop / Implement", exact: true }).click();
 
     await expect.poll(() => deployment.seed.runState(id)).toBe("implement");
     await expect.poll(() => deployment.agentWorking()).toBe(true);

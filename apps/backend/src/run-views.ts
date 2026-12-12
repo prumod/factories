@@ -549,8 +549,14 @@ export function disclosureOf(
           ? isStepState({ blueprint: factory.definition.blueprint }, stageIdOf(state))
           : looksLikeStepState(state),
       stage: (state) => {
-        const stage = factory.definition.blueprint?.stages.get(stageIdOf(state));
-        return stage ? { label: stage.label, group: stage.parent, gate: stage.kind === "gate" } : null;
+        const blueprint = factory.definition.blueprint;
+        const stage = blueprint?.stages.get(stageIdOf(state));
+        if (!stage) return null;
+        const group =
+          blueprint?.format === "0.1" && stage.parent !== null
+            ? (blueprint.stages.get(stage.parent)?.label ?? stage.parent)
+            : stage.parent;
+        return { label: stage.label, group, gate: stage.kind === "gate" };
       },
       workerName: (role, state) => {
         const bp = factory.definition.blueprint;

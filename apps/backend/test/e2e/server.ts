@@ -354,6 +354,7 @@ const activeDefinition = nestedScopes
       const [owner, name] = REPO.split("/") as [string, string];
       factory.name = FACTORY_NAME;
       factory.repositories = [{ owner, name }];
+      factory.blueprint.stages.work.displayName = "Build loop";
     }, dir("nested-ofs-definition"))
   : inlineStages
     ? flatOfs((factory) => {
