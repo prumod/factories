@@ -29,8 +29,10 @@ function FactoryThreads() {
                   {...threadPage(factory, thread.id)}
                   className="min-w-0 flex-1 truncate font-medium hover:underline"
                 >
-                  {thread.run.issue.title}{" "}
-                  <span className="font-normal text-muted-foreground">#{thread.run.issue.number}</span>
+                  {thread.run.issue.title}
+                  {thread.run.kind !== "question" && (
+                    <span className="font-normal text-muted-foreground"> #{thread.run.issue.number}</span>
+                  )}
                 </Link>
                 <RunStateBadge stateClass={thread.run.stateClass} state={thread.run.state} />
                 <time dateTime={thread.createdAt} className="shrink-0 text-xs text-muted-foreground">

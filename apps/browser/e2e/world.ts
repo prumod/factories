@@ -54,7 +54,7 @@ export const VERSION_FILE = join(DATA_DIR, "factory-version");
 /** Where the server writes the path of its fixture definition directory, so a test can change a file there after the definition loaded. */
 export const DEFINITION_DIR_FILE = join(DATA_DIR, "definition-dir");
 
-/** The backend harness's environment, as both Playwright configs start it (playwright.config.ts, playwright.live.config.ts). */
+/** The backend harness's environment, as playwright.config.ts starts it. */
 export const SERVER_ENV: Record<string, string> = {
   E2E_PORT: String(PORT),
   E2E_FACTORY_NAME: FACTORY_NAME,
