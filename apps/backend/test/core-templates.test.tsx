@@ -257,6 +257,20 @@ const RENDERINGS: ReadonlyArray<readonly [string, (cfg: ReturnType<typeof load>)
   ],
 ];
 
+describe("the Foreman's Run Thread prompt", () => {
+  test.each([false, true])(
+    "tells the Foreman to say it could not read the runs, never to guess, when the read tools are missing (question: %s)",
+    (question) => {
+      const cfg = load(makeMinimalV1Alpha2());
+
+      const prompt = cfg.emit("foreman-reply-prompt", SAMPLE_RUN, { workerPrompt: "Drive the run.", question });
+
+      expect(prompt).toContain("If those tools are not available in this turn");
+      expect(prompt).toContain("never guess run data");
+    },
+  );
+});
+
 describe("core-owned .tsx templates: exact rendered output", () => {
   const cfg = load(makeMinimalV1Alpha2());
 
