@@ -1192,6 +1192,22 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
     expect(deliverableComments(o).join("\n")).not.toContain("needs more information");
   });
 
+  dbTest("a needs_info result stops nothing when the triage Stage routes unconditionally to plan", async () => {
+    // state verification: documents that the definition, not the core, decides what a needs_info result does
+    const o = outside(ruleDefinition({ to: "plan" }));
+    o.results.triage = () => ({ skill: "triage", decision: "needs_info", summary: "unclear", questions: ["Which?"] });
+    const routed: Array<string> = [];
+    o.results.transition = (call) => {
+      routed.push(transitionContext(call).stage);
+      return chooseTransition(call, "implement");
+    };
+    const { db } = await freshDb();
+    const run = await runToEnd(factory(db, o), db, o);
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "triage", "plan", "implement", "verify", "OPEN_PR", "DONE"]);
+    expect(routed).toEqual(["plan"]);
+  });
+
   dbTest("a triage that rejects the issue ends in REJECTED through a Transition to rejected", async () => {
     // state verification
     const world = outside(ruleDefinition());
