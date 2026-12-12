@@ -96,6 +96,13 @@ const MUSTS: ReadonlyArray<Must> = [
       "<root>/workers/builder/worker.md: requiredRepos 'example/api' exists on several forges (github, gitlab): declare its codeForge",
   },
   {
+    id: "M7: a requiredRepos entry names its codeForge when the repository is on several forges",
+    broken: "an automation requires example/api, on GitHub and GitLab, without codeForge",
+    build: withFiles(automation(`${ASSIGNED}requiredRepos: [{owner: example, name: api}]\n`), twoForges),
+    error:
+      "<root>/automations/start/automation.md: requiredRepos 'example/api' exists on several forges (github, gitlab): declare its codeForge",
+  },
+  {
     id: "M8: secret values never appear in Factory files",
     broken: "a token value where a secret name goes",
     build: edit((factory) => (factory.secrets = ["ghp_0123456789abcdefghijklmnopqrstuvwxyz"])),
@@ -509,6 +516,23 @@ describe("the MUSTs of SPEC.md section 5", () => {
     // The validate command, which CI runs on definitions, rejects it too.
     expect(checked.returncode).toBe(1);
     expect(checked.stderr).toContain(must.error.replaceAll("<root>", root));
+  });
+});
+
+describe("a repository reference that names its forge goes on to the unsupported-feature rejections", () => {
+  test.each([
+    [
+      "a Worker",
+      withFiles(worker("requiredRepos: [{owner: example, name: api, codeForge: github}]\n"), twoForges),
+      "<root>/workers/builder/worker.md: 'requiredRepos' is not supported yet",
+    ],
+    [
+      "an automation",
+      withFiles(automation(`${ASSIGNED}requiredRepos: [{owner: example, name: api, codeForge: github}]\n`), twoForges),
+      "<root>/automations/start/automation.md: 'requiredRepos' is not supported yet",
+    ],
+  ])("%s", (_name, build, error) => {
+    expect(messageOf(build())).toBe(error);
   });
 });
 

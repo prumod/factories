@@ -407,6 +407,13 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
     ]),
   );
   checkScorerNames(root, [...scorers.values()]);
+  // Read before the forge rejection, as the Workers are: M6 and M7 explain a bad reference before an unsupported forge hides it.
+  const automations = new Map(
+    listDefinitionFiles(root, "automations", "automation.md").map((file) => [
+      basename(dirname(file)),
+      readAutomation(coreDir, file, raw, stages),
+    ]),
+  );
   checkCodeForges(raw, path);
   return {
     raw,
@@ -419,12 +426,7 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
       workers: new Set(workers.keys()),
       stages: new Set(stages.keys()),
     }),
-    automations: new Map(
-      listDefinitionFiles(root, "automations", "automation.md").map((file) => [
-        basename(dirname(file)),
-        readAutomation(coreDir, file, raw, stages),
-      ]),
-    ),
+    automations,
     blueprint,
     promptFiles: nodes.flatMap(({ path: file }) => (file === undefined ? [] : [relative(root, file)])),
   };
