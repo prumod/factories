@@ -1417,6 +1417,99 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
         expect(reports(o)).toHaveLength(1);
         expect(delivery(milestones)).toEqual([]);
       });
+
+      const refusal = () => new GitHubError('POST /comments: HTTP 422: {"message":"Validation Failed"}', 422);
+      const milestonesOf = async (db: PgDb, run: Run) =>
+        runMilestones(run, await db.states(run.id), [], (text) => text, await db.stepsForRun(run.id));
+
+      dbTest(
+        "the Foreman's input, the saved plan and the route are the same whether the comments were delivered or refused",
+        async () => {
+          // state verification
+          const play = async (refused: boolean) => {
+            const o = outside(
+              ruleDefinition(
+                { comment: "report", outputs: "A report" },
+                { comment: "approach", outputs: "An approach" },
+              ),
+            );
+            o.results.triage = () => report("A triage report");
+            o.results.plan = () => ({ ...PLAN, outputs: { approach: "An approach" } });
+            o.gh.commentFailure = (body) =>
+              refused && (body.includes("A triage report") || body.includes("An approach")) ? refusal() : undefined;
+            const fed: Array<unknown> = [];
+            o.results.transition = (call) => {
+              const context = transitionContext(call);
+              fed.push([context.stage, context.outputs]);
+              return chooseTransition(call, context.stage === "triage" ? "plan" : "implement");
+            };
+            const { db } = await freshDb();
+            const run = await runToEnd(factory(db, o), db, o);
+            const steps = await db.stepsForRun(run.id);
+            return {
+              fed,
+              // The child session's id holds the run's own id.
+              plan: JSON.parse(JSON.stringify(run.plan).replaceAll(run.id, "RUN")),
+              route: await history(db, run),
+              polluted: steps.filter(({ outcome }) => outcome && "comment_undelivered" in outcome),
+              undelivered: (await milestonesOf(db, run)).filter(({ kind }) => kind === "comment_undelivered"),
+            };
+          };
+          const delivered = await play(false);
+          const refused = await play(true);
+
+          expect(delivered.undelivered).toEqual([]);
+          expect(refused.undelivered).toHaveLength(2);
+          expect(refused.polluted).toEqual([]);
+          expect(refused.fed).toEqual(delivered.fed);
+          expect(refused.plan).toEqual(delivered.plan);
+          expect(refused.route).toEqual(delivered.route);
+        },
+      );
+
+      dbTest("a replay that delivers the comment clears the refusal that was recorded before it", async () => {
+        // state verification
+        const o = outside(reporting());
+        o.results.triage = () => report("A report GitHub takes the second time");
+        let refusals = 0;
+        o.gh.commentFailure = () => (++refusals === 1 ? refusal() : undefined);
+        foremanReads(o);
+        const { db } = await freshDb();
+        // The process stops after the refusal is recorded and before the routing turn is created.
+        const create = db.createStep.bind(db);
+        let stopped = false;
+        vi.spyOn(db, "createStep").mockImplementation(async (...args) => {
+          if (refusals === 1 && !stopped) {
+            stopped = true;
+            throw new Error("the process stopped");
+          }
+          return create(...args);
+        });
+        const run = await runToEnd(factory(db, o), db, o);
+
+        expect(stopped).toBe(true);
+        expect(run.state).toBe("DONE");
+        expect(reports(o)).toHaveLength(1);
+        expect(delivery(await milestonesOf(db, run))).toEqual([]);
+      });
+
+      dbTest("a delivery record written after the Stage's visit ended changes nothing", async () => {
+        // state verification
+        const o = outside(reporting());
+        o.results.triage = () => report("A report GitHub refuses");
+        o.gh.commentFailure = (body) => (body.includes("A report GitHub refuses") ? refusal() : undefined);
+        foremanReads(o);
+        const { db } = await freshDb();
+        const run = await runToEnd(factory(db, o), db, o);
+        const visited = (await db.stepsForRun(run.id)).find(({ state }) => state === "triage")!;
+
+        const cleared = await db.recordCommentDelivery(visited, null);
+        const added = await db.recordCommentDelivery(visited, { output: "other", reason: "late" });
+        const after = (await db.stepsForRun(run.id)).find(({ id }) => id === visited.id)!;
+
+        expect([cleared, added]).toEqual([false, false]);
+        expect(after.comment_undelivered).toEqual({ output: "report", reason: expect.stringContaining("422") });
+      });
     });
 
     dbTest("posts nothing when the result holds no such output", async () => {

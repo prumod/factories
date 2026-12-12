@@ -1286,8 +1286,8 @@ export class Engine<C extends Ctx = Ctx> {
    * A 0.1 Stage's `comment` names one output of its result, which the core posts on the issue when the Stage's visit ends.
    * The key holds the visit's state sequence, so a visit posts once however often the completion is read again, and a Stage
    * entered again posts again. A result without that output posts nothing. The deliverable keeps the core's own template.
-   * A failure that may pass throws, so the next tick posts again; a refusal for good is recorded on the Stage's Step, where
-   * the run's milestones read it, and routing goes on.
+   * A failure that may pass throws, so the next tick posts again; a refusal for good is recorded beside the Stage's Step
+   * (not in its result), where the run's milestones read it, and routing goes on.
    */
   private async postStageComment(run: Run, stage: FlatStage, step: Step): Promise<void> {
     const outcome = step.outcome as Dict;
@@ -1301,11 +1301,14 @@ export class Engine<C extends Ctx = Ctx> {
         : this.ctx.cfg.emit("output-comment", run, { stage: stage.id, output, text });
     try {
       await this.comment(run, `${run.id}:comment:${stage.id}:${run.state_seq}`, body);
+      // A replay that delivers what an earlier pass was refused supersedes the refusal.
+      if (step.comment_undelivered) await this.db.recordCommentDelivery(step, null);
     } catch (error) {
       if (!(error instanceof CommentRejectedError)) throw error;
       const reason = this.ctx.redactor.text(error.message);
       log.warning(`run ${run.id}: the comment on '${output}' of ${stage.id} was refused for good: ${reason}`);
-      await this.db.amendOutcome(step.id, { ...outcome, comment_undelivered: { output, reason } });
+      // Kept apart from the Worker's result: routing, the Foreman's input and the saved plan do not depend on delivery.
+      await this.db.recordCommentDelivery(step, { output, reason });
     }
   }
 

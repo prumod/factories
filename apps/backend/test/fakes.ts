@@ -375,7 +375,7 @@ export class FakeGitHub implements GitHubApi {
         body: opts.json.body,
         created_at: new Date().toISOString(),
         html_url: `https://github.example.test/${this.repo}/issues/${n}#c${this.nextId}`,
-        user: { login: "factory-bot" },
+        user: { login: "factory-bot", type: "Bot" },
       };
       this.comments.push(c);
       return c;

@@ -260,7 +260,7 @@ const undeliveredComment = z.object({ output: z.string(), reason: z.string() });
 
 /** The comment a Stage's `comment` names that the Code host refused for good: the Stage's Step recorded it. */
 function undeliveredCommentMilestones(step: Step, redact: (text: string) => string): Array<RunMilestone> {
-  const parsed = undeliveredComment.safeParse(step.outcome?.comment_undelivered);
+  const parsed = undeliveredComment.safeParse(step.comment_undelivered);
   if (step.status !== "succeeded" || step.finished_at === null || !parsed.success) return [];
   return [
     {
