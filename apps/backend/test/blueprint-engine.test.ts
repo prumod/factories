@@ -1674,49 +1674,75 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     );
   });
 
-  dbTest("a 0.1 plan Gate reply drives the Foreman's choice independently of Step order", async () => {
-    const dir = flatOfs((definition: Dict) => {
-      definition.blueprint.start.to = "plan";
-      definition.blueprint.stages = {
-        plan: {
-          worker: "planner",
-          prompt: "Plan the change.",
-          gates: { approval: { when: "The plan's risk is high", prompt: "Approve?", outputs: "approve or revise" } },
-          to: [
-            { stage: "rejected", when: "The plan is out of scope" },
-            { stage: "implement", when: "The plan is actionable" },
-          ],
-        },
-        ...definition.blueprint.stages,
+  dbTest.each([
+    ["approve", "implement", ["RECEIVED", "triage", "plan", "AWAIT_GATE", "plan", "implement"]],
+    ["revise: out of scope", "rejected", ["RECEIVED", "triage", "plan", "AWAIT_GATE", "plan", "REJECTED"]],
+  ])(
+    "a 0.1 plan Gate reply %j reaches the Foreman, which picks %s whatever order the Steps are listed in",
+    async (reply, picked, moves) => {
+      const dir = flatOfs((definition: Dict) => {
+        definition.blueprint.start.to = "triage";
+        definition.blueprint.stages = {
+          triage: {
+            worker: "driver",
+            prompt: "Triage the issue.",
+            to: [{ stage: "plan", when: "The issue is clear" }],
+          },
+          plan: {
+            worker: "planner",
+            prompt: "Plan the change.",
+            gates: { approval: { when: "The plan's risk is high", prompt: "Approve?", outputs: "approve or revise" } },
+            to: [
+              { stage: "rejected", when: "The plan is out of scope" },
+              { stage: "implement", when: "The plan is actionable" },
+            ],
+          },
+          ...definition.blueprint.stages,
+        };
+      });
+      writeOfsFile(dir, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nPlan the change.\n");
+      addOfsIntake(dir);
+      const world = outside(dir);
+      world.results.plan = (call) =>
+        call.command.includes("Their reply:")
+          ? { ...PLAN, risk: "high" }
+          : {
+              skill: "gate",
+              gate: "approval",
+              gate_verdicts: [{ name: "approval", opened: true, reason: "The plan changes the schema" }],
+            };
+      // The choice follows the Gate reply the Foreman is shown: it cannot pick `implement` without having read it.
+      world.results.transition = (call) => {
+        const context = transitionContext(call);
+        return chooseTransition(
+          call,
+          context.stage === "plan" && String(context.gates?.approval?.reply ?? "").startsWith("revise")
+            ? "rejected"
+            : context.routes.at(-1).to,
+        );
       };
-    });
-    writeOfsFile(dir, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nPlan the change.\n");
-    addOfsIntake(dir);
-    const world = outside(dir);
-    world.results.plan = (call) =>
-      call.command.includes("Their reply:")
-        ? { ...PLAN, risk: "high", route: "rejected" }
-        : {
-            skill: "gate",
-            gate: "approval",
-            gate_verdicts: [{ name: "approval", opened: true, reason: "The plan changes the schema" }],
-          };
-    world.results.transition = (call) => chooseTransition(call, "implement");
-    const { db } = await freshDb();
-    const engine = factory(db, world);
-    const waiting = await untilState(engine, db, world, "AWAIT_GATE");
-    const steps = await db.stepsForRun(waiting.id);
-    const listing = vi.spyOn(db, "stepsForRun").mockResolvedValue(steps.toReversed());
-    try {
-      await engine.replyRun(waiting.id, waiting.state_seq, "approve");
-    } finally {
-      listing.mockRestore();
-    }
-    const resumed = await untilState(engine, db, world, "implement");
+      const { db } = await freshDb();
+      const engine = factory(db, world);
+      const waiting = await untilState(engine, db, world, "AWAIT_GATE");
+      // Every read of the run's Steps comes back newest first, so nothing may rely on the listing's order.
+      const original = db.stepsForRun.bind(db);
+      const listing = vi.spyOn(db, "stepsForRun").mockImplementation(async (id) => (await original(id)).toReversed());
+      const steps = await db.stepsForRun(waiting.id);
+      let run: Run;
+      try {
+        await engine.replyRun(waiting.id, waiting.state_seq, reply);
+        run =
+          picked === "implement" ? await untilState(engine, db, world, "implement") : await runToEnd(engine, db, world);
+      } finally {
+        listing.mockRestore();
+      }
 
-    expect(resumed.plan?.route).toBe("implement");
-    expect(await history(db, resumed)).toEqual(["RECEIVED", "plan", "AWAIT_GATE", "plan", "implement"]);
-  });
+      expect(steps.length).toBeGreaterThan(2);
+      expect(steps[0]!.state_seq).toBeGreaterThan(steps.at(-1)!.state_seq);
+      expect(run.plan?.route).toBe(picked);
+      expect(await history(db, run)).toEqual(moves);
+    },
+  );
 
   dbTest("the Foreman chooses a conditional start before any Stage runs", async () => {
     const dir = flatOfs((definition: Dict) => {
