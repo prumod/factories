@@ -11,17 +11,17 @@ export function positiveIntFromId(id: string): number {
   return (digest.readUInt32BE(0) % 2_147_483_646) + 1;
 }
 
-// Every comment the factory posts carries an invisible marker with an idempotency
-// key, so a restarted run can tell which comments it already posted.
-const MARKER_RE = /<!-- factory:([A-Za-z0-9:._-]+) -->/;
+// Every comment the factory posts ends with an invisible marker holding an idempotency
+// key, so a restarted run can tell which comments it already posted. The footer is the
+// last marker: text quoted inside the comment may hold markers of its own, ahead of it.
+const MARKER_RE = /<!-- factory:([A-Za-z0-9:._-]+) -->/g;
 
 export function marker(key: string): string {
   return `<!-- factory:${key} -->`;
 }
 
 export function markerKey(body: string | null | undefined): string | null {
-  const m = MARKER_RE.exec(body || "");
-  return m ? m[1]! : null;
+  return [...(body || "").matchAll(MARKER_RE)].at(-1)?.[1] ?? null;
 }
 
 export interface TicketComment {

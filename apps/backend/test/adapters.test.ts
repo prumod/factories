@@ -371,8 +371,71 @@ describe("gaps: intake", () => {
     ]);
     expect(await new GitHubIntake(gh, "acme/api", []).comment("acme/api#7", "k1", "text")).toBe("https://c/2");
     expect(gh.requests).toEqual([
-      ["POST", "/repos/acme/api/issues/7/comments", { json: { body: "text\n\n<!-- factory:k1 -->" } }],
+      [
+        "POST",
+        "/repos/acme/api/issues/7/comments",
+        { json: { body: "text\n\n<!-- factory:k1 -->" }, landed: expect.any(Function) },
+      ],
     ]);
+  });
+});
+
+describe("a comment posted through the GitHub client lands once", () => {
+  type Stored = { id: number; body: string; html_url: string; user: { type: string } };
+
+  /** An issue's comment thread behind GitHub's REST paths. `outcomes` says how each POST ends once it is stored. */
+  function issue(outcomes: Array<"ok" | "lost" | "unavailable" | "dropped">) {
+    const stored: Array<Stored> = [];
+    let posts = 0;
+    const fetchFake = (async (url: URL, init: RequestInit) => {
+      if (init.method === "GET") return new Response(JSON.stringify(stored), { status: 200 });
+      posts++;
+      const body = JSON.parse(String(init.body)).body as string;
+      const comment = {
+        id: stored.length + 1,
+        body,
+        html_url: `https://c/${stored.length + 1}`,
+        user: { type: "Bot" },
+      };
+      const outcome = outcomes.shift() ?? "ok";
+      if (outcome === "dropped") throw Object.assign(new TypeError("fetch failed"), { name: "TypeError" });
+      stored.push(comment);
+      if (outcome === "lost") throw Object.assign(new TypeError("fetch failed"), { name: "TypeError" });
+      if (outcome === "unavailable") return new Response("unavailable", { status: 503 });
+      return new Response(JSON.stringify(comment), { status: 201 });
+    }) as unknown as typeof fetch;
+    const gh = new GitHub(async () => "tok", { fetch: fetchFake, sleep: async () => undefined });
+    return { stored, intake: new GitHubIntake(gh, "acme/api", []), posts: () => posts };
+  }
+
+  test.each(["lost", "unavailable"] as const)(
+    "a POST that the server stored but answered with a %s response is not posted again",
+    async (outcome) => {
+      const { stored, intake, posts } = issue([outcome]);
+
+      expect(await intake.comment("acme/api#7", "run-1:comment:triage:2", "The plan")).toBe("https://c/1");
+      expect(stored.map(({ body }) => body)).toEqual(["The plan\n\n<!-- factory:run-1:comment:triage:2 -->"]);
+      expect(posts()).toBe(1);
+    },
+  );
+
+  test("a POST that never reached the server is posted again", async () => {
+    const { stored, intake, posts } = issue(["dropped"]);
+
+    expect(await intake.comment("acme/api#7", "k1", "text")).toBe("https://c/1");
+    expect(stored).toHaveLength(1);
+    expect(posts()).toBe(2);
+  });
+
+  test("a marker quoted in the output neither hides the footer nor stands for another comment's key", async () => {
+    const { stored, intake } = issue([]);
+    const quoted = "Example: <!-- factory:doc-example -->";
+
+    await intake.comment("acme/api#7", "k1", quoted);
+    await intake.comment("acme/api#7", "k1", quoted);
+    await intake.comment("acme/api#7", "doc-example", "a real comment");
+
+    expect(stored.map(({ body }) => markerKey(body))).toEqual(["k1", "doc-example"]);
   });
 });
 

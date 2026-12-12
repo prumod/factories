@@ -24,6 +24,11 @@ export type Params = Record<string, string | number>;
 export interface RequestOptions {
   params?: Params;
   json?: unknown;
+  /**
+   * For a write whose failure can be ambiguous (the server may have applied it before the answer was lost): asked before each
+   * retry, it returns the response of the write when it did land, so the retry does not apply it twice.
+   */
+  landed?: () => Promise<GitHubResponse | undefined>;
 }
 
 /** What the intake needs from GitHub. Tests pass a fake; `GitHub` is the real client. */
@@ -95,6 +100,8 @@ export class GitHub implements GitHubApi {
   async request(method: string, path: string, opts: RequestOptions = {}): Promise<GitHubResponse> {
     let r: GitHubResponse | undefined;
     for (let attempt = 0; attempt < 4; attempt++) {
+      const done = attempt > 0 ? await opts.landed?.() : undefined;
+      if (done) return done;
       try {
         r = await this.#once(method, path, opts);
       } catch (error) {
@@ -606,11 +613,16 @@ export class GitHubIntake implements IntakeAdapter {
 
   async comment(ref: string, key: string, body: string): Promise<string> {
     const [repo, number] = splitRef(ref);
-    for (const c of await this.comments(number)) {
-      if (markerKey(c.body || "") === key) return c.html_url;
-    }
+    const posted = async () => (await this.comments(number)).find((c) => markerKey(c.body || "") === key);
+    const existing = await posted();
+    if (existing) return existing.html_url;
     const c = await this.gh.json("POST", `/repos/${repo}/issues/${number}/comments`, {
       json: { body: `${body}\n\n${marker(key)}` },
+      // A lost answer or a 5xx may hide a comment that landed: the retry looks for it first.
+      landed: async () => {
+        const found = await posted();
+        return found && { status: 201, text: JSON.stringify(found) };
+      },
     });
     return c.html_url;
   }
