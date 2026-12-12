@@ -236,6 +236,15 @@ const RENDERINGS: ReadonlyArray<readonly [string, (cfg: ReturnType<typeof load>)
     (cfg) => cfg.emit("deliverable", SAMPLE_RUN, { deliverable: "Fix login", verification: { run: "npm test" } }),
   ],
   [
+    "output-comment",
+    (cfg) =>
+      cfg.emit("output-comment", SAMPLE_RUN, {
+        stage: "triage",
+        output: "assessment",
+        text: "Low risk; one file changes.",
+      }),
+  ],
+  [
     "needs-info",
     (cfg) => cfg.emit("needs-info", SAMPLE_RUN, { questions: ["Which OAuth provider?", "Which scopes?"] }),
   ],

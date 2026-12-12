@@ -25,6 +25,7 @@ import type { EventName, Handler, On } from "./templates.js";
 /** Events whose templates are owned by the core. */
 export const CORE_TEMPLATE_EVENTS: ReadonlyArray<EventName> = [
   "deliverable",
+  "output-comment",
   "needs-info",
   "gate",
   "operator-answer",
@@ -63,6 +64,18 @@ export function registerCoreTemplates(on: On): void {
           <strong>Verification:</strong> <code>{verification.run}</code> exits 0.
         </p>
       )}
+      <p>
+        Work is in progress on this issue (run <code>{run.id}</code>).
+      </p>
+    </>
+  ));
+
+  on("output-comment", ({ run, stage, output, text }) => (
+    <>
+      <p>
+        <strong>{output}</strong> from the <code>{stage}</code> Stage:
+      </p>
+      <p>{text}</p>
       <p>
         Work is in progress on this issue (run <code>{run.id}</code>).
       </p>

@@ -41,6 +41,18 @@ export function readStageOutputs(outcome: Outcome): unknown {
   return outcome;
 }
 
+/**
+ * The output of a Stage result that `name` names. The outputs routing reads come first (`readStageOutputs`: a dispatched
+ * child's `outputs`, the Stage's own `outputs`, the implement Worker's `outputs`), then the role result's own fields
+ * (`implement.summary`, `deliverable`). Undefined when none holds it.
+ */
+export function namedOutput(outcome: Outcome, name: string): unknown {
+  const holder = [readStageOutputs(outcome), outcome.implement, outcome].find(
+    (candidate) => candidate !== null && typeof candidate === "object" && Object.hasOwn(candidate, name),
+  );
+  return holder === undefined ? undefined : Reflect.get(holder, name);
+}
+
 function buildStageInputs(instructions: string, steps: ReadonlyArray<Step>) {
   const completed = steps.filter(
     (prior) =>

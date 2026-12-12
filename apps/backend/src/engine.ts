@@ -33,7 +33,7 @@ import {
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { ValidateFunction } from "ajv/dist/2020.js";
 
-import { operatorComment, withOperatorComments } from "./adapters/intake.js";
+import { CommentRejectedError, operatorComment, withOperatorComments } from "./adapters/intake.js";
 import type { Ticket } from "./adapters/intake.js";
 import { redactTicket } from "./redact.js";
 import {
@@ -76,7 +76,7 @@ import { clock, sandboxStart } from "./sandbox-runner.js";
 import { approvalOf, askingStep, NO_APPROVAL_REQUESTS, requestText, spentSnapshot, waitStateOf } from "./waits.js";
 import type { WaitReply } from "./waits.js";
 import type { EventData, RunEvent } from "./templates.js";
-import { completedStageStep, readStageOutputs } from "./worker-session.js";
+import { completedStageStep, namedOutput, readStageOutputs } from "./worker-session.js";
 
 export { routeRunActions, RunActionError, type RunActionOutcome, type RunActions };
 
@@ -1069,7 +1069,7 @@ export class Engine<C extends Ctx = Ctx> {
 
   private async driveScope(run: Run, stage: FlatStage, start: NonNullable<FlatStage["scopeStart"]>): Promise<void> {
     if (run.scope_handoff?.stage === stage.id) {
-      return this.completeOfsStage(run, stage, { outputs: run.scope_handoff.outputs }, 0);
+      return this.completeOfsStage(run, stage, { outputs: run.scope_handoff.outputs }, null);
     }
     if (start.unconditional) return this.enterStage(run, start.routes[0]!.to, `start of Scope '${stage.id}'`);
     return this.driveStep(run, null, SCOPE_START_ROLE);
@@ -1193,7 +1193,7 @@ export class Engine<C extends Ctx = Ctx> {
     } else {
       const stage = this.stage(s);
       if (this.blueprint.format === "0.1") {
-        await this.completeOfsStage(run, stage, out, step.try);
+        await this.completeOfsStage(run, stage, out, step);
         return;
       }
       switch (assignStage(this.ctx.cfg, stage).kind) {
@@ -1215,10 +1215,11 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  private async completeOfsStage(run: Run, stage: FlatStage, outcome: Dict, stageTry: number): Promise<void> {
+  /** `step` is the Stage's own Step; null for a Scope, which has none and posts no comment. */
+  private async completeOfsStage(run: Run, stage: FlatStage, outcome: Dict, step: Step | null): Promise<void> {
     const kind = assignStage(this.ctx.cfg, stage).kind;
-    if (kind === "triage" && outcome.decision === "needs_info") return this.onTriage(run, stage, outcome);
     if (kind === "implement" && !outcome.ok) return this.onImplement(run, stage, outcome);
+    if (step) await this.postStageComment(run, stage, step);
     if (stage.unconditionalTransition) {
       return this.takeTransition(
         run,
@@ -1234,7 +1235,7 @@ export class Engine<C extends Ctx = Ctx> {
       run,
       driver.role,
       driver.model,
-      await this.nextTry(run, stageTry),
+      await this.nextTry(run, step?.try ?? 0),
       driver.provider,
     );
     if (routing) await this.start(routing);
@@ -1269,12 +1270,46 @@ export class Engine<C extends Ctx = Ctx> {
   ): Promise<void> {
     const kind = assignStage(this.ctx.cfg, stage).kind;
     const judged = kind === "verify" ? await this.recordVerdict(run, outcome) : run;
-    if (kind === "plan") return this.onPlan(run, stage, { ...outcome, route }, reason, outputs);
     const picked = await this.pick(judged, stage, route);
     if (!picked) return;
-    if (kind === "triage" && outcome.decision === "accept") await this.postDeliverable(run, outcome);
+    // The plan is kept with the Transition the Foreman took, so a later Stage reads where the plan led.
+    if (kind === "plan") await this.db.updateRun(run.id, { plan: { ...outcome, route } });
     const feedback = kind === "verify" ? { source: "verifier", verdict: outcome } : undefined;
-    await this.go(judged, stage, picked, reason, { feedback, outputs });
+    await this.go(judged, stage, picked, reason, {
+      feedback,
+      outputs,
+      fields: kind === "plan" ? { feedback: null } : {},
+    });
+  }
+
+  /**
+   * A 0.1 Stage's `comment` names one output of its result, which the core posts on the issue when the Stage's visit ends.
+   * The key holds the visit's state sequence, so a visit posts once however often the completion is read again, and a Stage
+   * entered again posts again. A result without that output posts nothing. The deliverable keeps the core's own template.
+   * A failure that may pass throws, so the next tick posts again; a refusal for good is recorded beside the Stage's Step
+   * (not in its result), where the run's milestones read it, and routing goes on.
+   */
+  private async postStageComment(run: Run, stage: FlatStage, step: Step): Promise<void> {
+    const outcome = step.outcome as Dict;
+    const output = stage.comment;
+    const value = output === undefined ? undefined : namedOutput(outcome, output);
+    if (output === undefined || value === undefined || value === null) return;
+    const text = typeof value === "string" ? value : JSON.stringify(value);
+    const body =
+      output === "deliverable" && outcome.verification !== undefined
+        ? this.ctx.cfg.emit("deliverable", run, { deliverable: text, verification: outcome.verification })
+        : this.ctx.cfg.emit("output-comment", run, { stage: stage.id, output, text });
+    try {
+      await this.comment(run, `${run.id}:comment:${stage.id}:${run.state_seq}`, body);
+      // A replay that delivers what an earlier pass was refused supersedes the refusal.
+      if (step.comment_undelivered) await this.db.recordCommentDelivery(step, null);
+    } catch (error) {
+      if (!(error instanceof CommentRejectedError)) throw error;
+      const reason = this.ctx.redactor.text(error.message);
+      log.warning(`run ${run.id}: the comment on '${output}' of ${stage.id} was refused for good: ${reason}`);
+      // Kept apart from the Worker's result: routing, the Foreman's input and the saved plan do not depend on delivery.
+      await this.db.recordCommentDelivery(step, { output, reason });
+    }
   }
 
   private async postDeliverable(run: Run, outcome: Dict): Promise<void> {
@@ -1307,20 +1342,14 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  private async onPlan(
-    run: Run,
-    stage: FlatStage,
-    out: Dict,
-    reason = "plan ready",
-    outputs = readStageOutputs(out),
-  ): Promise<void> {
+  private async onPlan(run: Run, stage: FlatStage, out: Dict): Promise<void> {
     // The route is checked before the run waits for a person, so an approval always has somewhere to go.
     const picked = await this.pick(run, stage, out.route);
     if (!picked) return;
     await this.db.updateRun(run.id, { plan: out });
     // A terminal route has no stage to approve into, so the run never waits for an approval it could not use.
     if (picked.next.kind === "terminal") {
-      await this.go(run, stage, picked, reason, { outputs });
+      await this.go(run, stage, picked, "plan ready");
     } else if (this.ctx.cfg.planApprovalRisks.includes(out.risk)) {
       await this.comment(
         run,
@@ -1329,7 +1358,7 @@ export class Engine<C extends Ctx = Ctx> {
       );
       await this.move(run, "AWAIT_PLAN_APPROVAL", `${out.risk} risk plan`, null, { waiting_since: now() });
     } else {
-      await this.go(run, stage, picked, reason, { fields: { feedback: null } });
+      await this.go(run, stage, picked, "plan ready", { fields: { feedback: null } });
     }
   }
 

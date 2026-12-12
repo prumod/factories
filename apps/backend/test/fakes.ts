@@ -120,6 +120,9 @@ function sha1(text: string): string {
   return createHash("sha1").update(text).digest("hex");
 }
 
+/** The most characters GitHub accepts in an issue comment. */
+const COMMENT_LIMIT = 65_536;
+
 /** GitHub REST on one repository, in memory. Answers only the routes the factory calls. */
 export class FakeGitHub implements GitHubApi {
   issues = new Map<number, FakeIssue>();
@@ -132,6 +135,8 @@ export class FakeGitHub implements GitHubApi {
     user: { login: string; type?: string };
     author_association?: string;
   }> = [];
+  /** Asked on each POST of a comment: the error GitHub answers with (a 422, a 502), or undefined to accept it. A body over GitHub's limit is always refused with a 422. */
+  commentFailure: (body: string) => GitHubError | undefined = () => undefined;
   /** The time of the next comment `comment()` leaves: tests move it to place a comment before or after a run. */
   commentClock = new Date();
   pulls: Array<Dict> = [];
@@ -359,13 +364,18 @@ export class FakeGitHub implements GitHubApi {
     if ((m = /^\/issues\/(\d+)\/comments$/.exec(rest))) {
       const n = Number(m[1]);
       if (method === "GET") return this.comments.filter((c) => c.issue === n);
+      const refused =
+        opts.json.body.length > COMMENT_LIMIT
+          ? new GitHubError(`${method} ${path}: HTTP 422: {"message":"Body is too long"}`, 422)
+          : this.commentFailure(opts.json.body);
+      if (refused) throw refused;
       const c = {
         id: this.nextId++,
         issue: n,
         body: opts.json.body,
         created_at: new Date().toISOString(),
         html_url: `https://github.example.test/${this.repo}/issues/${n}#c${this.nextId}`,
-        user: { login: "factory-bot" },
+        user: { login: "factory-bot", type: "Bot" },
       };
       this.comments.push(c);
       return c;

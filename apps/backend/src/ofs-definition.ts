@@ -93,6 +93,9 @@ function flatStage(root: string, id: string, raw: Dict, parent: string | null): 
   if (raw.gates !== undefined && raw.stages !== undefined) {
     throw new Error(`blueprint stage '${id}': Gates on a nested Scope are not supported yet`);
   }
+  if (raw.comment !== undefined && raw.stages !== undefined) {
+    throw new Error(`blueprint stage '${id}': a comment on a nested Scope is not supported yet`);
+  }
   const gates = Object.entries<Omit<StageGate, "name">>(raw.gates ?? {}).map(([name, gate]) => {
     if (/^\d+$/.test(name)) throw new Error(`blueprint stage '${id}': Gate name '${name}' is not supported yet`);
     return {
@@ -117,6 +120,7 @@ function flatStage(root: string, id: string, raw: Dict, parent: string | null): 
       inputs: raw.inputs,
       outputs: raw.outputs,
       ...(gates.length > 0 ? { gates } : {}),
+      ...(raw.comment === undefined ? {} : { comment: raw.comment }),
       skills: raw.skills ?? [],
       goalRounds: raw.goal_rounds === true,
       reworkLimit: reworkLimitOf(id, raw),

@@ -53,6 +53,12 @@ export function overlaySchema(name: string, schema: Dict): Dict {
     );
     addKeys(name, "/$defs/blueprintStage/properties", schema.$defs?.blueprintStage?.properties, {
       skills: { $ref: `${legacyFactory}#/$defs/stage/properties/skills` },
+      comment: {
+        type: "string",
+        minLength: 1,
+        description:
+          "The name of one output of the Stage's result (a field of `outputs`, else a top-level field) that the core posts on the issue once per visit.",
+      },
       goal_rounds: { $ref: `${legacyFactory}#/$defs/stage/properties/goal_rounds` },
       rework_limit: { $ref: `${legacyFactory}#/$defs/stage/properties/rework_limit` },
     });
