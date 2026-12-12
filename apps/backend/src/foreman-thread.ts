@@ -84,6 +84,7 @@ export class ForemanThread {
     latest: Step | null,
     workflow: Step | null,
     start: (step: Step) => Promise<void>,
+    canStart: () => Promise<boolean>,
   ): Promise<boolean> {
     if (this.deciding.has(run.id)) return true;
     const restoring = run.wait_snapshot_id && waitReplyOf(run.feedback)?.stage === run.state;
@@ -94,7 +95,7 @@ export class ForemanThread {
     const turns = await this.ctx.db.followUps(run.id);
     if (turns.some((turn) => turn.decision === "applying")) return true;
     const pending = turns.find((turn) => turn.step?.status !== "succeeded" && turn.step?.status !== "failed");
-    if (pending) {
+    if (pending && (await canStart())) {
       const current = latest?.follow_up_id === pending.id && latest.status === "pending" ? latest : null;
       const role = RECORD_ROLE.followup;
       const { model, provider } = assignmentFor(this.ctx.cfg, run.state, role);

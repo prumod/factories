@@ -1003,13 +1003,18 @@ export class Engine<C extends Ctx = Ctx> {
 
   async activeRuns(): Promise<number> {
     const runs = await this.db.openRuns(this.ctx.cfg.name);
-    const active = runs.filter((run) => isAgentState(this.ctx.cfg, run.state)).length;
+    const active = new Set(runs.filter((run) => isAgentState(this.ctx.cfg, run.state)).map((run) => run.id));
     const starting = await Promise.all(
       runs
         .filter((run) => run.state === QUEUED_STATE && this.ctx.cfg.startTransitions(run.automation))
-        .map((run) => this.db.currentStep(run)),
+        .map((run) => this.db.workflowStep(run)),
     );
-    return active + starting.filter((step) => step !== null).length;
+    for (const step of starting) if (step) active.add(step.run_id);
+    if (this.ctx.cfg.blueprint?.format === "0.1") {
+      const running = await this.db.runningSteps(this.ctx.cfg.name);
+      for (const step of running) if (step.follow_up_id) active.add(step.run_id);
+    }
+    return active.size;
   }
 
   async advance(run: Run): Promise<void> {
@@ -1021,7 +1026,12 @@ export class Engine<C extends Ctx = Ctx> {
     const ofs = blueprint?.format === "0.1";
     const latest = ofs ? await this.db.currentStep(run) : undefined;
     const workflow = latest?.follow_up_id ? await this.db.workflowStep(run) : latest;
-    if (ofs && (await this.foreman.advance(run, latest ?? null, workflow ?? null, (step) => this.start(step)))) return;
+    if (ofs && desc.lifecycle !== "Queued") {
+      const canStart = async () =>
+        isAgentState(this.ctx.cfg, state) || (await this.activeRuns()) < this.ctx.cfg.limit("max_concurrent_runs");
+      if (await this.foreman.advance(run, latest ?? null, workflow ?? null, (step) => this.start(step), canStart))
+        return;
+    }
     if (desc.lifecycle === "Resumable" || desc.lifecycle === "PermanentTerminal") return;
     const choosingStart = desc.lifecycle === "Queued" && this.ctx.cfg.startTransitions(run.automation) !== undefined;
     const step = ofs && (choosingStart || isStepState(this.ctx.cfg, state)) ? workflow : undefined;

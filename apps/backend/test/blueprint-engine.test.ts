@@ -1524,6 +1524,7 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
   async function threadForFollowUp() {
     const { db } = await freshDb();
     const world = outside(inlineStages());
+    world.results.followup = () => ({ skill: "followup", reply: "Here is what I found." });
     const eng = factory(db, world);
     const run = await untilState(eng, db, world, "read");
     await cycle(eng);
@@ -1626,6 +1627,64 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     expect(handedBack?.conversation?.followUps[0]?.reply).toBe("The issue has already been handled.");
     expect(received).toMatchObject({ outputs: { finding: "Already handled" } });
     expect(ended?.run.state).toBe("REJECTED");
+  });
+
+  async function anotherFollowUpRun(setup: Awaited<ReturnType<typeof threadForFollowUp>>, number: number) {
+    const { db, run, world } = setup;
+    const queued = await db.createRun(
+      `follow-up-run-${number}`,
+      run.factory,
+      { ...run.ticket, ref: `example/api#${number}` },
+      world.cfg.version,
+      run.automation ?? "",
+    );
+    if (!queued) throw new Error("could not queue another run");
+    return queued;
+  }
+
+  dbTest("a running follow-up uses the factory's run slot until its reply is ready", async () => {
+    const setup = await threadForFollowUp();
+    const { eng, db, world, run } = setup;
+    const terminal = (await eng.cancelRun(run.id, run.state_seq)).run;
+    const queued = await anotherFollowUpRun(setup, 8);
+    await eng.sendFollowUp(run.id, "alice", "Why did this run end?");
+    const turn = world.sb.holdNextTurn("followup");
+    await eng.advance(terminal);
+    await turn.started;
+    try {
+      await eng.advance(queued);
+      const during = await db.getRun(queued.id);
+      expect(during?.state).toBe("RECEIVED");
+    } finally {
+      await turn.finish();
+      await Promise.all(eng.inflight);
+    }
+    await eng.advance(queued);
+    const after = await db.getRun(queued.id);
+    expect(after?.state).toBe("read");
+  });
+
+  dbTest("a follow-up waits for its queued run to start", async () => {
+    const setup = await threadForFollowUp();
+    const { eng, db, world, run } = setup;
+    const queued = await anotherFollowUpRun(setup, 8);
+    await eng.sendFollowUp(queued.id, "alice", "What will you check?");
+    await eng.advance(queued);
+    await Promise.all(eng.inflight);
+    const during = await db.followUps(queued.id);
+
+    expect(during[0]?.step).toBeNull();
+
+    await eng.cancelRun(run.id, run.state_seq);
+    await eng.advance(queued);
+    const admitted = (await db.getRun(queued.id))!;
+    await eng.advance(admitted);
+    await Promise.all(eng.inflight);
+    const after = await db.followUps(queued.id);
+
+    expect(admitted.state).toBe("read");
+    expect(after[0]?.step).toMatchObject({ status: "succeeded", state_seq: admitted.state_seq });
+    expect(world.agentCalls.filter((call) => call.skill === "followup")).toHaveLength(1);
   });
 
   async function proposeFollowUp(
