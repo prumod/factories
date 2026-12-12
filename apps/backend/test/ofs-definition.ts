@@ -26,6 +26,46 @@ export function flatOfs(
   return root;
 }
 
+function withNestedScope(factory: Record<string, any>): void {
+  const { implement, verify } = factory.blueprint.stages;
+  factory.blueprint.start.to = "work";
+  factory.blueprint.stages = {
+    work: {
+      worker: "builder",
+      start: { to: "implement" },
+      outputs: "The final review findings.",
+      stages: {
+        implement: { ...implement, to: "review", displayName: "Implement" },
+        review: {
+          worker: "reviewer",
+          prompt: "Review the implementation.",
+          outputs: "Review findings.",
+          to: [
+            { stage: "implement", when: "Changes remain" },
+            { stage: "end", when: "Ready to verify" },
+          ],
+        },
+      },
+      to: [{ stage: "verify", when: "The nested scope is ready" }],
+    },
+    verify,
+  };
+}
+
+export function nestedOfs(edit: (factory: Record<string, any>) => void = () => undefined, root?: string): string {
+  const directory = flatOfs((factory) => {
+    withNestedScope(factory);
+    edit(factory);
+  }, root);
+  writeOfsFile(directory, "workers/reviewer/worker.md", "---\nworkerRole: review\nmodel: review-model\n---\nReview.\n");
+  writeOfsFile(
+    directory,
+    "workers/builder/worker.md",
+    "---\nworkerRole: implement\nmodel: builder-model\n---\nBuild.\n",
+  );
+  return directory;
+}
+
 function flatFactory() {
   return {
     schemaVersion: "0.1",

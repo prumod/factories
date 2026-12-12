@@ -24,7 +24,7 @@ import type {
 } from "@factory/api";
 import { isTerminalState } from "@factory/api/chat";
 
-import { gateOfWait } from "./blueprint.js";
+import { gateOfWait, isTransitionRole, scopeForStep, scopeWorker } from "./blueprint.js";
 import type { GateView } from "./blueprint.js";
 import type { Config, Harness } from "./config.js";
 import type { Db, Run, RunState, StakeAttachment, Step } from "./db.js";
@@ -92,7 +92,7 @@ const PHASE_KIND: Record<Exclude<RunPhase, "done">, PhaseKind> = { queued: "queu
 /** What the dashboard does to stored text before it leaves the factory, how it names Workers, and what a try's transcript records. */
 interface Disclosure {
   redact: (text: string) => string;
-  workerName: (role: string) => string;
+  workerName: (role: string, state: string) => string;
   /** Whether a step runs in the state: a leaf stage of the factory's blueprint, or a core phase. */
   isStep: (state: string) => boolean;
   /** The blueprint Stage that runs in the state: its label, its parent Stage's ID and whether it is a gate. Null for any other state (a wait, a core phase, a factory this process does not load). */
@@ -144,7 +144,7 @@ function workerLanes(steps: Array<Step>, disclosure: Disclosure): Map<string, Ar
   );
   for (const step of ordered) {
     if (!step.role) continue;
-    const worker = disclosure.workerName(step.role);
+    const worker = disclosure.workerName(step.role, step.state);
     const lanes = byState.get(step.state) ?? new Map<string, WorkerLane>();
     const lane = lanes.get(worker) ?? { worker, models: [], tries: [] };
     if (step.model && !lane.models.includes(step.model)) lane.models.push(step.model);
@@ -590,10 +590,20 @@ export function disclosureOf(
           ? isStepState({ blueprint: factory.definition.blueprint }, stageIdOf(state))
           : looksLikeStepState(state),
       stage: (state) => {
-        const stage = factory.definition.blueprint?.stages.get(stageIdOf(state));
-        return stage ? { label: stage.label, group: stage.parent, gate: stage.kind === "gate" } : null;
+        const blueprint = factory.definition.blueprint;
+        const stage = blueprint?.stages.get(stageIdOf(state));
+        if (!stage) return null;
+        const group =
+          blueprint?.format === "0.1" && stage.parent !== null
+            ? (blueprint.stages.get(stage.parent)?.label ?? stage.parent)
+            : stage.parent;
+        return { label: stage.label, group, gate: stage.kind === "gate" };
       },
-      workerName: (role) => {
+      workerName: (role, state) => {
+        const bp = factory.definition.blueprint;
+        if (bp?.format === "0.1" && isTransitionRole(role)) {
+          return scopeWorker(bp, scopeForStep(bp, state, role)) ?? role;
+        }
         try {
           return factory.definition.workerForRole(role)?.name ?? role;
         } catch {

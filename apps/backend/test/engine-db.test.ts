@@ -344,6 +344,42 @@ describe("the GRADE step", () => {
 });
 
 describe("store", () => {
+  dbTest.each(["DONE", "ESCALATED"])("each Scope keeps its latest snapshot until %s", async (terminal) => {
+    const { db } = await freshDb();
+    const created = (await db.createRun("r", F, makeTicket(), "v", "x"))!;
+    const checkpoints = [
+      { state: "build", scope: "work", snapshot: "work-first" },
+      { state: "audit", scope: "inspect", snapshot: "inspect-first" },
+      { state: "revise", scope: "work", snapshot: "work-latest" },
+      { state: "confirm", scope: "inspect", snapshot: "inspect-latest" },
+    ];
+    for (const { state, scope, snapshot } of checkpoints) {
+      await db.move(created.id, state, "enter Stage", null, {});
+      const run = (await db.getRun(created.id))!;
+      const step = (await db.createStep(run, "stage", null, 1, "claude"))!;
+      await db.claimStep(step.id);
+      await db.completeStep(step.id, {
+        status: "succeeded",
+        finished_at: new Date(),
+        outcome: {},
+        session_scope: scope,
+        session_snapshot_id: snapshot,
+      });
+    }
+    await db.move(created.id, "verify", "leave Scopes", null, {});
+
+    const liveBeforeEnd = (await db.stepsForRun(created.id)).flatMap((step) => step.session_snapshot_id ?? []);
+    const queuedBeforeEnd = await db.pendingSessionSnapshotReleases(F);
+    await db.move(created.id, terminal, "end run", null, {});
+    const liveAfterEnd = (await db.stepsForRun(created.id)).flatMap((step) => step.session_snapshot_id ?? []);
+    const queuedAfterEnd = await db.pendingSessionSnapshotReleases(F);
+
+    expect(liveBeforeEnd).toEqual(["work-latest", "inspect-latest"]);
+    expect(queuedBeforeEnd).toEqual(["inspect-first", "work-first"]);
+    expect(liveAfterEnd).toEqual([]);
+    expect(queuedAfterEnd).toEqual(["inspect-first", "inspect-latest", "work-first", "work-latest"]);
+  });
+
   dbTest("migrate is idempotent and safe to run concurrently under the advisory lock", async () => {
     const { db, url } = await freshDb();
     const others = [new PgDb({ connectionString: url }), new PgDb({ connectionString: url })];

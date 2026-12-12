@@ -54,7 +54,7 @@ import { FACTORY_FOLDER } from "./factory-folder.js";
 import { fakeChatAgent } from "./fake-chat-agent.js";
 import { startGitHubFake } from "./github-fake.js";
 import { ENGINE_DEF, nested, variant } from "../engine-definition.js";
-import { flatOfs } from "../ofs-definition.js";
+import { flatOfs, nestedOfs } from "../ofs-definition.js";
 import { REPO } from "./seed.js";
 
 function need(name: string): string {
@@ -347,36 +347,44 @@ writeFileSync(
 );
 
 const inlineStages = process.env.E2E_INLINE_STAGES === "1";
-if (inlineStages) appendFileSync(secondYaml, "\nchat: true\n");
-const activeDefinition = inlineStages
-  ? flatOfs((factory) => {
+const nestedScopes = process.env.E2E_NESTED_SCOPES === "1";
+if (inlineStages || nestedScopes) appendFileSync(secondYaml, "\nchat: true\n");
+const activeDefinition = nestedScopes
+  ? nestedOfs((factory) => {
       const [owner, name] = REPO.split("/") as [string, string];
       factory.name = FACTORY_NAME;
       factory.repositories = [{ owner, name }];
-      factory.blueprint.start.to = "read";
-      const stages: Record<string, unknown> = factory.blueprint.stages;
-      delete stages.implement;
-      delete stages.verify;
-      stages.read = { worker: "driver", prompt: "Read the issue.", to: "decide" };
-      stages.release = {
-        worker: "driver",
-        prompt: "Assess the release.",
-        gates: { "Release approval": { prompt: "Is the release ready?", outputs: "Approval or feedback" } },
-        to: [
-          { stage: "rejected", when: "The release is declined" },
-          { stage: "end", when: "The release is approved" },
-        ],
-      };
-      stages.decide = {
-        worker: "driver",
-        prompt: "Decide what to do.",
-        to: [
-          { stage: "rejected", when: "out of scope" },
-          { stage: "end", when: "in scope" },
-        ],
-      };
-    }, dir("inline-definition"))
-  : definition;
+      factory.blueprint.stages.work.displayName = "Build loop";
+    }, dir("nested-ofs-definition"))
+  : inlineStages
+    ? flatOfs((factory) => {
+        const [owner, name] = REPO.split("/") as [string, string];
+        factory.name = FACTORY_NAME;
+        factory.repositories = [{ owner, name }];
+        factory.blueprint.start.to = "read";
+        const stages: Record<string, unknown> = factory.blueprint.stages;
+        delete stages.implement;
+        delete stages.verify;
+        stages.read = { worker: "driver", prompt: "Read the issue.", to: "decide" };
+        stages.release = {
+          worker: "driver",
+          prompt: "Assess the release.",
+          gates: { "Release approval": { prompt: "Is the release ready?", outputs: "Approval or feedback" } },
+          to: [
+            { stage: "rejected", when: "The release is declined" },
+            { stage: "end", when: "The release is approved" },
+          ],
+        };
+        stages.decide = {
+          worker: "driver",
+          prompt: "Decide what to do.",
+          to: [
+            { stage: "rejected", when: "out of scope" },
+            { stage: "end", when: "in scope" },
+          ],
+        };
+      }, dir("inline-definition"))
+    : definition;
 const cfg = load(activeDefinition);
 const cfgs: Array<Config> = [cfg, load(secondDefinition)];
 const e2eGit = makeRemote();

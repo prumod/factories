@@ -305,7 +305,13 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
   ): Promise<Run> {
     const fields =
       ctx.cfg.blueprint?.format === "0.1"
-        ? { ...move.fields, rework_counts: {}, rework_start_seq: run.state_seq + 1 }
+        ? {
+            ...(run.feedback?.scopeEntry === true ? { feedback: null } : {}),
+            ...move.fields,
+            rework_counts: {},
+            rework_start_seq: run.state_seq + 1,
+            scope_handoff: null,
+          }
         : move.fields;
     if (revert && run.branch) {
       let moved: boolean;

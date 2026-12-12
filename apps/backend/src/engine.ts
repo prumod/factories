@@ -47,6 +47,9 @@ import {
   gateView,
   gateWaitStates,
   nextOf,
+  isTransitionRole,
+  scopeForStep,
+  SCOPE_START_ROLE,
   RECORD_ROLE,
   selectRoute,
   stageOf,
@@ -73,7 +76,7 @@ import { clock, sandboxStart } from "./sandbox-runner.js";
 import { approvalOf, askingStep, NO_APPROVAL_REQUESTS, requestText, spentSnapshot, waitStateOf } from "./waits.js";
 import type { WaitReply } from "./waits.js";
 import type { EventData, RunEvent } from "./templates.js";
-import { completedStageStep } from "./worker-session.js";
+import { completedStageStep, readStageOutputs } from "./worker-session.js";
 
 export { routeRunActions, RunActionError, type RunActionOutcome, type RunActions };
 
@@ -322,7 +325,7 @@ export class Engine<C extends Ctx = Ctx> {
       !blueprint ||
       (!blueprint.stages.has(step.state) &&
         !(step.state === QUEUED_STATE && step.role === RECORD_ROLE.transition && blueprint.startTransitions)) ||
-      (step.role === RECORD_ROLE.transition && blueprint.format !== "0.1")
+      (isTransitionRole(step.role) && blueprint.format !== "0.1")
     )
       return null;
     return assignmentFor(this.ctx.cfg, step.state, step.role).provider;
@@ -780,7 +783,7 @@ export class Engine<C extends Ctx = Ctx> {
     const stage = this.stage(step?.state ?? (await this.revisionStage(run)));
     const choice = step === null ? run.plan : step.outcome;
     const route = selectRoute(stage, choice?.route);
-    const next = nextOf(this.blueprint, route);
+    const next = nextOf(this.blueprint, route, stage.parent);
     if (next.kind !== "stage")
       throw new Error(`the plan of run ${run.id} routes to ${route.to}, which is no stage to approve into`);
     await this.go(run, stage, { route, next }, reason);
@@ -869,7 +872,19 @@ export class Engine<C extends Ctx = Ctx> {
     // The one write to run_states: its reason is redacted here, whatever text the caller built it from.
     const stored = this.ctx.redactor.text(reason);
     const spent = spentSnapshot(run, state, fields);
-    const applied: RunFields = spent ? { ...fields, wait_snapshot_id: null } : fields;
+    const scope = run.scope_handoff?.stage;
+    const clearHandoff = scope !== undefined && !isResumableState(state) && (run.state === scope || state !== scope);
+    const clearScopeFeedback =
+      run.feedback?.scopeEntry === true &&
+      !isResumableState(state) &&
+      !(isResumableState(run.state) && state === run.resume_state) &&
+      this.ctx.cfg.blueprint?.stages.get(state)?.parent !== run.state;
+    const applied: RunFields = {
+      ...(clearScopeFeedback ? { feedback: null } : {}),
+      ...(clearHandoff ? { scope_handoff: null } : {}),
+      ...fields,
+      ...(spent ? { wait_snapshot_id: null } : {}),
+    };
     if (!(await this.db.move(run.id, state, stored, attempt, applied, run.state_seq, events, rework)))
       throw new RunChangedError(run);
     if (spent) await this.discardSnapshot(spent);
@@ -957,7 +972,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   private async timeoutReason(run: Run, step: Step | null | undefined): Promise<string | null> {
-    if (step?.role === RECORD_ROLE.transition) {
+    if (step && isTransitionRole(step.role)) {
       const limit = this.ctx.cfg.timeoutS(run.state);
       if (
         step.started_at === null ||
@@ -965,7 +980,8 @@ export class Engine<C extends Ctx = Ctx> {
       )
         return null;
       const minutes = Math.floor(limit / 60);
-      return `The Foreman's choice timed out after ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+      const driver = scopeForStep(this.blueprint, step.state, step.role) === null ? "Foreman" : "Scope driver";
+      return `The ${driver}'s choice timed out after ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
     }
     const limit = stateTimeoutS(this.ctx.cfg, run.state);
     if (limit === null) return null;
@@ -1032,17 +1048,27 @@ export class Engine<C extends Ctx = Ctx> {
         await this.enterStage(run, entry, "picked from the queue");
       }
     } else if (isStepState(this.ctx.cfg, state)) {
-      await this.driveStep(run, step);
+      const stage = blueprint?.stages.get(state);
+      if (stage?.scopeStart && step === null) await this.driveScope(run, stage, stage.scopeStart);
+      else await this.driveStep(run, step);
     }
   }
 
-  async driveStep(run: Run, current?: Step | null): Promise<void> {
+  private async driveScope(run: Run, stage: FlatStage, start: NonNullable<FlatStage["scopeStart"]>): Promise<void> {
+    if (run.scope_handoff?.stage === stage.id) {
+      return this.completeOfsStage(run, stage, { outputs: run.scope_handoff.outputs }, 0);
+    }
+    if (start.unconditional) return this.enterStage(run, start.routes[0]!.to, `start of Scope '${stage.id}'`);
+    return this.driveStep(run, null, SCOPE_START_ROLE);
+  }
+
+  async driveStep(run: Run, current?: Step | null, role?: string): Promise<void> {
     let step = current === undefined ? await this.db.currentStep(run) : current;
     if (step?.follow_up_id) step = await this.db.workflowStep(run);
     if (step === null) {
       let created: { role: string | null; model: string | null; provider: Step["provider"] };
       try {
-        created = this.stepRecord(run.state, run.state === QUEUED_STATE ? RECORD_ROLE.transition : undefined);
+        created = this.stepRecord(run.state, run.state === QUEUED_STATE ? RECORD_ROLE.transition : role);
       } catch (error) {
         await this.escalate(run, `${run.state} cannot run: ${errText(error)}`);
         return;
@@ -1060,7 +1086,7 @@ export class Engine<C extends Ctx = Ctx> {
     } else if (st === "interrupted") {
       await this.retry(run, step, false);
     } else if (st === "failed") {
-      const routing = step.role === RECORD_ROLE.transition;
+      const routing = isTransitionRole(step.role);
       if (routing && step.outcome?.retryable === false) {
         await this.escalate(run, py(step.error));
         return;
@@ -1070,7 +1096,7 @@ export class Engine<C extends Ctx = Ctx> {
           s.state_seq === run.state_seq &&
           !s.follow_up_id &&
           s.status === "failed" &&
-          (s.role === RECORD_ROLE.transition) === routing,
+          isTransitionRole(s.role) === routing,
       );
       if (tries.length <= this.ctx.cfg.limit("max_step_retries")) {
         await this.retry(run, step, true);
@@ -1096,7 +1122,7 @@ export class Engine<C extends Ctx = Ctx> {
       return { role: RECORD_ROLE[a.kind], model: a.model, provider: a.provider };
     }
     const a = assignmentFor(this.ctx.cfg, state, role);
-    return { role: RECORD_ROLE[a.kind], model: a.model, provider: a.provider };
+    return { role: role ?? RECORD_ROLE[a.kind], model: a.model, provider: a.provider };
   }
 
   private async nextTry(run: Run, last = 0): Promise<number> {
@@ -1124,9 +1150,9 @@ export class Engine<C extends Ctx = Ctx> {
 
   // ---- outcomes ----
 
-  /** Handle a completed Step. In OFS 0.1, a Stage completion starts the Foreman's routing turn. */
+  /** Handle a completed Step. In OFS 0.1, the enclosing Scope routes after a Stage completes. */
   async onSuccess(run: Run, step: Step): Promise<void> {
-    if (step.role === RECORD_ROLE.transition) {
+    if (isTransitionRole(step.role)) {
       await this.onTransition(run, step);
       return;
     }
@@ -1190,28 +1216,34 @@ export class Engine<C extends Ctx = Ctx> {
       );
     }
     // Both Steps share the Stage's state sequence, so recovering a routing turn keeps the completed Stage.
-    const foreman = this.stepRecord(run.state, RECORD_ROLE.transition);
+    const driver = this.stepRecord(run.state, RECORD_ROLE.transition);
     const routing = await this.db.createStep(
       run,
-      foreman.role,
-      foreman.model,
+      driver.role,
+      driver.model,
       await this.nextTry(run, stageTry),
-      foreman.provider,
+      driver.provider,
     );
     if (routing) await this.start(routing);
   }
 
   private async onTransition(run: Run, step: Step): Promise<void> {
-    const { route, reason } = step.outcome!;
-    if (run.state === QUEUED_STATE) {
-      const routes = this.ctx.cfg.startTransitions(run.automation) ?? [];
-      const start = await this.pick(run, { id: "start", routes: [...routes] }, route);
+    const { route, reason, outputs } = step.outcome!;
+    if (run.state === QUEUED_STATE || step.role === SCOPE_START_ROLE) {
+      const parent = step.role === SCOPE_START_ROLE ? run.state : null;
+      const routes =
+        parent === null ? this.ctx.cfg.startTransitions(run.automation) : this.stage(parent).scopeStart?.routes;
+      const start = await this.pick(run, { id: "start", parent, routes: [...(routes ?? [])] }, route);
       if (start?.next.kind === "stage") await this.enterStage(run, start.next.id, reason);
       return;
     }
     const stage = this.stage(run.state);
-    const outcome = (await completedStageStep(this.db, step)).outcome!;
-    await this.takeTransition(run, stage, outcome, route, reason);
+    const outcome =
+      run.scope_handoff?.stage === stage.id
+        ? { outputs: run.scope_handoff.outputs }
+        : (await completedStageStep(this.db, step)).outcome!;
+    const scopeResult = route === "end" && stage.parent !== null ? outputs : undefined;
+    await this.takeTransition(run, stage, outcome, route, reason, scopeResult);
   }
 
   private async takeTransition(
@@ -1220,15 +1252,16 @@ export class Engine<C extends Ctx = Ctx> {
     outcome: Dict,
     route: string,
     reason: string,
+    outputs = readStageOutputs(outcome),
   ): Promise<void> {
     const kind = assignStage(this.ctx.cfg, stage).kind;
     const judged = kind === "verify" ? await this.recordVerdict(run, outcome) : run;
-    if (kind === "plan") return this.onPlan(run, stage, { ...outcome, route }, reason);
+    if (kind === "plan") return this.onPlan(run, stage, { ...outcome, route }, reason, outputs);
     const picked = await this.pick(judged, stage, route);
     if (!picked) return;
     if (kind === "triage" && outcome.decision === "accept") await this.postDeliverable(run, outcome);
     const feedback = kind === "verify" ? { source: "verifier", verdict: outcome } : undefined;
-    await this.go(judged, stage, picked, reason, feedback ? { feedback } : {});
+    await this.go(judged, stage, picked, reason, { feedback, outputs });
   }
 
   private async postDeliverable(run: Run, outcome: Dict): Promise<void> {
@@ -1261,14 +1294,20 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  private async onPlan(run: Run, stage: FlatStage, out: Dict, reason = "plan ready"): Promise<void> {
+  private async onPlan(
+    run: Run,
+    stage: FlatStage,
+    out: Dict,
+    reason = "plan ready",
+    outputs = readStageOutputs(out),
+  ): Promise<void> {
     // The route is checked before the run waits for a person, so an approval always has somewhere to go.
     const picked = await this.pick(run, stage, out.route);
     if (!picked) return;
     await this.db.updateRun(run.id, { plan: out });
     // A terminal route has no stage to approve into, so the run never waits for an approval it could not use.
     if (picked.next.kind === "terminal") {
-      await this.go(run, stage, picked, reason);
+      await this.go(run, stage, picked, reason, { outputs });
     } else if (this.ctx.cfg.planApprovalRisks.includes(out.risk)) {
       await this.comment(
         run,
@@ -1341,7 +1380,7 @@ export class Engine<C extends Ctx = Ctx> {
   private async terminalPick(stage: FlatStage, chosen: unknown): Promise<Picked | null> {
     const route = chosenRoute(stage, chosen);
     if (route === null) return null;
-    const next = nextOf(this.blueprint, route);
+    const next = nextOf(this.blueprint, route, stage.parent);
     return next.kind === "terminal" && (next.outcome === "escalated" || next.outcome === "rejected")
       ? { route, next }
       : null;
@@ -1351,10 +1390,14 @@ export class Engine<C extends Ctx = Ctx> {
    * The route a Worker chose and where it leads, or null after escalating the run: a route the stage does not declare and a
    * target that is no stage fail closed. Nothing has changed yet when this returns.
    */
-  private async pick(run: Run, stage: Pick<FlatStage, "id" | "routes">, chosen: unknown): Promise<Picked | null> {
+  private async pick(
+    run: Run,
+    stage: Pick<FlatStage, "id" | "routes" | "parent">,
+    chosen: unknown,
+  ): Promise<Picked | null> {
     try {
       const route = selectRoute(stage, chosen);
-      return { route, next: nextOf(this.blueprint, route) };
+      return { route, next: nextOf(this.blueprint, route, stage.parent) };
     } catch (error) {
       await this.escalate(run, errText(error));
       return null;
@@ -1363,8 +1406,8 @@ export class Engine<C extends Ctx = Ctx> {
 
   /**
    * Take the run along a picked route. `reason` is the move's reason; `about` says what the stage found when the route ends
-   * the run. A route into an implement stage after the run has a change is a fix attempt, capped at max_fix_attempts
-   * whichever stage sent the run back; a route to `done` goes through deliver. A route back to a Stage counts
+   * the run. Once the run has a change, routes into implement Stages and returns to previously entered Scopes count
+   * against max_fix_attempts. A route to `done` goes through deliver. A route back to a Stage counts
    * against that Stage's rework_limit, whether a Worker or an operator at a gate chose it.
    */
   private async go(
@@ -1372,14 +1415,18 @@ export class Engine<C extends Ctx = Ctx> {
     stage: FlatStage,
     picked: Picked,
     reason: string,
-    over: { fields?: RunFields; feedback?: Dict; about?: string } = {},
+    over: { fields?: RunFields; feedback?: Dict | undefined; about?: string; outputs?: unknown } = {},
   ): Promise<void> {
     const { route, next } = picked;
     const about = over.about ?? reason;
     if (next.kind === "terminal") {
       if (next.outcome === "rejected") await this.finish(run, "REJECTED", about || route.when, true);
       else if (next.outcome === "escalated") await this.escalate(run, about || route.when);
-      else await this.deliver(run, reason);
+      else if (this.blueprint.format === "0.1" && stage.parent !== null) {
+        await this.move(run, stage.parent, reason, null, {
+          scope_handoff: { stage: stage.parent, outputs: over.outputs ?? null },
+        });
+      } else await this.deliver(run, reason);
       return;
     }
     const target = this.stage(next.id);
@@ -1388,12 +1435,17 @@ export class Engine<C extends Ctx = Ctx> {
       return;
     }
     const kind = assignStage(this.ctx.cfg, target).kind;
-    const sendBack = await this.isRouteBack(run, stage.id, next.id);
-    if (kind === "implement" && run.head_sha && run.head_sha !== run.base_sha) {
+    const { sendBack, previouslyEntered } = await this.routeHistory(run, stage.id, next.id);
+    const fixesChange = kind === "implement" || (target.scopeStart && previouslyEntered);
+    if (fixesChange && run.head_sha && run.head_sha !== run.base_sha) {
       const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
-      await this.fixOrEscalate(run, feedback, `${stage.id} sent the change back to ${next.id}: ${about}`, next.id, {
-        rework: sendBack,
-      });
+      await this.fixOrEscalate(
+        run,
+        target.scopeStart ? { ...feedback, scopeEntry: true } : feedback,
+        `${stage.id} sent the change back to ${next.id}: ${about}`,
+        next.id,
+        { rework: sendBack },
+      );
       return;
     }
     if (
@@ -1406,22 +1458,24 @@ export class Engine<C extends Ctx = Ctx> {
       next.id,
       reason,
       kind === "implement" ? 1 : null,
-      over.fields ?? {},
+      target.scopeStart ? { ...over.fields, feedback: null } : (over.fields ?? {}),
       [],
       sendBack ? next.id : null,
     );
   }
 
-  /** OFS 0.1 counts returns since the run started or the last Rewind or Rerun. v1alpha2 uses declaration order. */
-  private async isRouteBack(run: Run, from: string, to: string): Promise<boolean> {
-    if (this.blueprint.format === "0.1") {
-      if (from === to) return true;
-      const states = await this.db.states(run.id);
-      const startSeq = run.rework_start_seq ?? 1;
-      return states.slice(-(run.state_seq - startSeq + 1)).some(({ state }) => state === to);
+  /** Fix attempts use the whole Scope history. OFS rework counts start over after Rewind or Rerun. */
+  private async routeHistory(run: Run, from: string, to: string) {
+    if (this.blueprint.format !== "0.1") {
+      const order = this.blueprint.order;
+      return { sendBack: order.indexOf(to) <= order.indexOf(from), previouslyEntered: false };
     }
-    const order = this.blueprint.order;
-    return order.indexOf(to) <= order.indexOf(from);
+    const states = await this.db.states(run.id);
+    const lastEntry = states.findLastIndex(({ state }) => state === to) + 1;
+    return {
+      sendBack: from === to || lastEntry >= (run.rework_start_seq ?? 1),
+      previouslyEntered: lastEntry > 0,
+    };
   }
 
   /**
@@ -1520,7 +1574,7 @@ export class Engine<C extends Ctx = Ctx> {
   /** The implement stage a change goes back to: the one the Worker's route names when it names one, else the run's own. */
   private async reworkStage(run: Run, stage: FlatStage, chosen: unknown): Promise<string | undefined> {
     try {
-      const next = nextOf(this.blueprint, selectRoute(stage, chosen));
+      const next = nextOf(this.blueprint, selectRoute(stage, chosen), stage.parent);
       if (next.kind === "stage" && assignStage(this.ctx.cfg, this.stage(next.id)).kind === "implement") return next.id;
     } catch {
       // The Worker's route is no help; the core's own choice below does not depend on it.
@@ -1573,7 +1627,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /**
-   * Send the change back to an implement stage for a fix attempt, or escalate when max_fix_attempts is spent. `to` defaults to
+   * Send the change back to an implement Stage or nested Scope, or escalate when max_fix_attempts is spent. `to` defaults to
    * the run's own implement stage. With `rework`, the send-back also counts against that Stage's rework_limit, checked first.
    */
   async fixOrEscalate(
