@@ -58,3 +58,14 @@ test("an upstream key that collides with an overlay key fails and names it", () 
   expect(result.status).not.toBe(0);
   expect(result.stdout + result.stderr).toContain("worker.schema.json: /properties already defines skills");
 });
+
+test("an upstream Stage that defines comment collides with our overlay and fails", () => {
+  const directory = upstream();
+  const path = join(directory, "factory.schema.json");
+  const schema = JSON.parse(readFileSync(path, "utf8"));
+  schema.$defs.blueprintStage.properties.comment = { type: "string" };
+  writeFileSync(path, JSON.stringify(schema));
+  const result = check(directory);
+  expect(result.status).not.toBe(0);
+  expect(result.stdout + result.stderr).toContain("/$defs/blueprintStage/properties already defines comment");
+});

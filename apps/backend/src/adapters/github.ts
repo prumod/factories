@@ -1,5 +1,5 @@
 /** GitHub REST client and the GitHub IntakeAdapter. */
-import { marker, markerKey } from "./intake.js";
+import { CommentRejectedError, footerKey, marker, markerKey } from "./intake.js";
 import type { IntakeAdapter, RepositoryIdentity, Ticket } from "./intake.js";
 
 import type { TokenSource } from "../github-app.js";
@@ -8,12 +8,62 @@ import type { Logger } from "../log.js";
 
 const API = "https://api.github.com";
 
+/** How far before its first attempt a comment's reconciliation reads: GitHub's clock and ours may differ. */
+const CLOCK_MARGIN_MS = 60_000;
+
+/** The most characters GitHub accepts in an issue comment. */
+const COMMENT_LIMIT = 65_536;
+
+/** The comment `body` and its footer, cut to GitHub's limit with a note saying so; the footer stays last. */
+function boundedComment(body: string, footer: string): string {
+  const whole = `${body}\n\n${footer}`;
+  if (whole.length <= COMMENT_LIMIT) return whole;
+  const note = `\n\n_(The comment was cut: it was ${whole.length} characters, over GitHub's limit of ${COMMENT_LIMIT}.)_`;
+  const kept = body.slice(0, COMMENT_LIMIT - note.length - footer.length - 2);
+  // A cut between the halves of a surrogate pair would leave half a character.
+  return `${kept.replace(/[\uD800-\uDBFF]$/, "")}${note}\n\n${footer}`;
+}
+
+/** The answers to a comment that retrying cannot change. Any other, a 401 or a 403 among them, may pass: the token is read again on each attempt. */
+const REFUSED_FOR_GOOD = new Set([400, 404, 410, 413, 422]);
+
+/** GitHub throttles with a 422 as well as a 403 or a 429; the response's message says so. */
+const THROTTLE = /secondary rate limit|rate limit exceeded|abuse detection/i;
+
+/** The `message` of a GitHub error response, else the whole text: a quoted value in `errors` is not GitHub speaking. */
+function responseMessage(text: string): string {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed === "object" && parsed !== null && "message" in parsed && typeof parsed.message === "string")
+      return parsed.message;
+  } catch {
+    // Not JSON: GitHub's text is the message.
+  }
+  return text;
+}
+
+/** An answer that retrying the same request cannot change: a refusal of the request itself, not of the moment or the credentials. */
+function refusedForGood(error: unknown): error is GitHubError {
+  return (
+    error instanceof GitHubError &&
+    error.status !== undefined &&
+    REFUSED_FOR_GOOD.has(error.status) &&
+    !(error.status === 422 && THROTTLE.test(responseMessage(error.body)))
+  );
+}
+
+/** The reconciliation read of a retried write failed: the write's outcome is unknown, so it says nothing about the write. */
+class LookupFailed extends Error {
+  override name = "LookupFailed";
+}
+
 export class GitHubError extends Error {
   override name = "GitHubError";
-  /** The HTTP status, when the error is an unexpected response. */
+  /** The HTTP status, when the error is an unexpected response; `body` is the whole response text. */
   constructor(
     message: string,
     readonly status?: number,
+    readonly body = "",
   ) {
     super(message);
   }
@@ -24,6 +74,11 @@ export type Params = Record<string, string | number>;
 export interface RequestOptions {
   params?: Params;
   json?: unknown;
+  /**
+   * For a write whose failure can be ambiguous (the server may have applied it before the answer was lost): asked before each
+   * retry, it returns the response of the write when it did land, so the retry does not apply it twice.
+   */
+  landed?: () => Promise<GitHubResponse | undefined>;
 }
 
 /** What the intake needs from GitHub. Tests pass a fake; `GitHub` is the real client. */
@@ -95,10 +150,17 @@ export class GitHub implements GitHubApi {
   async request(method: string, path: string, opts: RequestOptions = {}): Promise<GitHubResponse> {
     let r: GitHubResponse | undefined;
     for (let attempt = 0; attempt < 4; attempt++) {
+      const done = attempt > 0 ? await opts.landed?.() : undefined;
+      if (done) return done;
       try {
         r = await this.#once(method, path, opts);
       } catch (error) {
-        if (attempt === 3) throw new GitHubError(`${method} ${path}: ${error instanceof Error ? error.name : "Error"}`);
+        if (attempt === 3) {
+          // The last attempt may have landed too: look for it before failing, as a retry would.
+          const landed = await opts.landed?.();
+          if (landed) return landed;
+          throw new GitHubError(`${method} ${path}: ${error instanceof Error ? error.name : "Error"}`);
+        }
         await this.#sleep(2 ** attempt * 1000);
         continue;
       }
@@ -113,14 +175,14 @@ export class GitHub implements GitHubApi {
       }
       return r;
     }
-    return r!;
+    return (await opts.landed?.()) ?? r!;
   }
 
   async json(method: string, path: string, opts: RequestOptions & { ok?: ReadonlyArray<number> } = {}): Promise<any> {
     const ok = opts.ok ?? [200, 201];
     const r = await this.request(method, path, opts);
     if (!ok.includes(r.status)) {
-      throw new GitHubError(`${method} ${path}: HTTP ${r.status}: ${head(r.text, 300)}`, r.status);
+      throw new GitHubError(`${method} ${path}: HTTP ${r.status}: ${head(r.text, 300)}`, r.status, r.text);
     }
     return r.text.length > 0 ? JSON.parse(r.text) : null;
   }
@@ -455,7 +517,8 @@ export class GitHubIntake implements IntakeAdapter {
         author: c.user?.login ?? "",
         body: c.body || "",
         created_at: c.created_at,
-        from_factory: markerKey(c.body || "") !== null,
+        // A marker quoted inside a person's comment is not the factory's footer.
+        from_factory: footerKey(c.body) !== null,
         from_bot: c.user?.type === "Bot",
         ...(c.author_association ? { author_association: String(c.author_association) } : {}),
       })),
@@ -606,12 +669,32 @@ export class GitHubIntake implements IntakeAdapter {
 
   async comment(ref: string, key: string, body: string): Promise<string> {
     const [repo, number] = splitRef(ref);
-    for (const c of await this.comments(number)) {
-      if (markerKey(c.body || "") === key) return c.html_url;
-    }
-    const c = await this.gh.json("POST", `/repos/${repo}/issues/${number}/comments`, {
-      json: { body: `${body}\n\n${marker(key)}` },
-    });
+    const path = `/repos/${repo}/issues/${number}/comments`;
+    // Ours: a Bot's comment that ends with the key's footer. A person's comment that quotes or copies the marker is not.
+    const ours = (comments: Array<any>) => comments.find((c) => c.user?.type === "Bot" && footerKey(c.body) === key);
+    const existing = ours(await this.gh.paged(path));
+    if (existing) return existing.html_url;
+    // A comment that landed in this call is newer than the call: its listing reads only what changed since, so a long
+    // thread's page cap does not hide it. The margin covers the difference between this clock and GitHub's.
+    const since = new Date(this.now().getTime() - CLOCK_MARGIN_MS).toISOString();
+    const c = await this.gh
+      .json("POST", path, {
+        json: { body: boundedComment(body, marker(key)) },
+        // A lost answer or a 5xx may hide a comment that landed: the retry looks for it first.
+        landed: async () => {
+          // Every comment changed since: an edit to older comments also moves them into this listing.
+          const listed = await this.gh.paged(path, { since }, Number.POSITIVE_INFINITY).catch((error: unknown) => {
+            throw new LookupFailed("lookup", { cause: error });
+          });
+          const found = ours(listed);
+          return found && { status: 201, text: JSON.stringify(found) };
+        },
+      })
+      .catch((error: unknown) => {
+        // Only the POST's own answer says whether the write is refused: a failed lookup propagates as it was.
+        if (error instanceof LookupFailed) throw error.cause;
+        throw refusedForGood(error) ? new CommentRejectedError(error.message, { cause: error }) : error;
+      });
     return c.html_url;
   }
 }

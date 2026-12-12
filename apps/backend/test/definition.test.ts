@@ -344,6 +344,7 @@ describe("templates", () => {
         "needs-info",
         "operator-answer",
         "operator-retry",
+        "output-comment",
         "plan-approval",
         "pr-body",
         "pr-opened",
