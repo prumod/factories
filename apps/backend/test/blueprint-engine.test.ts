@@ -1237,7 +1237,7 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
   describe("a Stage's comment names an output the core posts on the issue", () => {
     const accepted = (visit: number): Dict => ({ ...TRIAGE, deliverable: `A subtract function, visit ${visit}` });
 
-    dbTest("posts the deliverable once, after the Foreman's Transition is picked", async () => {
+    dbTest("posts the deliverable once when the Stage completes", async () => {
       // state verification
       const o = outside(ruleDefinition({ comment: "deliverable" }));
       foremanReads(o);
@@ -1301,6 +1301,35 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
       expect(posted).toHaveLength(1);
       expect(posted[0]).toContain("Rotate [REDACTED] first");
       expect(posted[0]).toContain("`triage`");
+    });
+
+    dbTest("an implement Stage's named output reaches the Foreman and the issue as the same value", async () => {
+      // state verification
+      const dir = flatOfs((definition: Dict) => {
+        definition.blueprint.stages.implement = {
+          ...definition.blueprint.stages.implement,
+          outputs: "A summary of the change",
+          comment: "summary",
+          to: [{ stage: "verify", when: "The change is ready" }],
+        };
+      });
+      addOfsIntake(dir);
+      const o = outside(dir);
+      const summary = "Added subtract, covered by a unit test";
+      o.results.implement = (call) => ({ ...implementOk(call), outputs: { summary } });
+      const fed: Array<unknown> = [];
+      o.results.transition = (call) => {
+        if (transitionContext(call).stage === "implement") fed.push(transitionContext(call).outputs);
+        return chooseTransition(call);
+      };
+      const { db } = await freshDb();
+      const run = await runToEnd(factory(db, o), db, o);
+      const posted = deliverableComments(o).filter((body) => body.includes("`implement`"));
+
+      expect(run.state).toBe("DONE");
+      expect(fed).toEqual([{ summary }]);
+      expect(posted).toHaveLength(1);
+      expect(posted[0]).toContain(summary);
     });
 
     dbTest("posts nothing when the result holds no such output", async () => {
