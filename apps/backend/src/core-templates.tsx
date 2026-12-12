@@ -35,6 +35,7 @@ export const CORE_TEMPLATE_EVENTS: ReadonlyArray<EventName> = [
   "rejected",
   "pr-body",
   "stage-prompt",
+  "stage-gates-prompt",
   "transition-prompt",
   "goal-round-prompt",
   "wait-reply-prompt",
@@ -296,15 +297,36 @@ export function registerCoreTemplates(on: On): void {
     );
   });
 
+  on("stage-gates-prompt", ({ gates }) => (
+    <>
+      <h2>Stage Gates</h2>
+      <p>
+        Evaluate the conditions below in order as you work. When a condition holds, write
+        <code>{'{"skill":"gate","gate":"GATE_NAME"}'}</code> to the result file using the exact Gate name, then stop
+        your turn. That request replaces the normal Stage result for this turn. The factory resumes you with the
+        person&apos;s reply. The factory opens Gates without a condition after you submit your Stage result.
+      </p>
+      <ul>
+        {gates.map((gate) => (
+          <li>
+            <strong>{gate.name}</strong> {gate.when === undefined ? "(when Stage work is done)" : gate.when}
+            <p>{gate.prompt}</p>
+            <p>Expected reply: {gate.outputs}</p>
+          </li>
+        ))}
+      </ul>
+    </>
+  ));
+
   on("transition-prompt", ({ stage, workerPrompt }) => (
     <>
       {workerPrompt}
       <h2>{stage === null ? "Choose where the run starts" : `Choose the Transition after ${stage}`}</h2>
       <p>
-        Read <code>/workspace/.factory/transition.json</code> for the Stage outputs and the declared Transitions. For a
-        start choice, read <code>/workspace/.factory/ticket.json</code> for the issue. Evaluate the <code>when</code>{" "}
-        conditions in declaration order. Write the target of the first matching Transition as <code>route</code> and
-        explain your choice in <code>reason</code>.
+        Read <code>/workspace/.factory/transition.json</code> for the Stage outputs, any Gate replies by name, and the
+        declared Transitions. For a start choice, read <code>/workspace/.factory/ticket.json</code> for the issue.
+        Evaluate the <code>when</code> conditions in declaration order. Write the target of the first matching
+        Transition as <code>route</code> and explain your choice in <code>reason</code>.
       </p>
       <p>Questions belong inside a Stage. If you need a person to decide, choose a declared escalation Transition.</p>
     </>

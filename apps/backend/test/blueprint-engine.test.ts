@@ -327,6 +327,139 @@ Implement the assigned issue.
   );
 }
 
+describe("declared Gates in a 0.1 Stage", () => {
+  const gate = { prompt: "Do the results meet the release criteria?", outputs: "approve or revise, with feedback" };
+
+  function gatedDefinition(when?: string, additionalGate = false): string {
+    const dir = flatOfs((definition: Dict) => {
+      definition.timeouts_minutes = { AWAIT_GATE: 1 };
+      definition.blueprint.start.to = "decide";
+      definition.blueprint.stages = {
+        decide: {
+          worker: "driver",
+          prompt: "Assess the release.",
+          rework_limit: 1,
+          gates: {
+            release: { ...gate, ...(when === undefined ? {} : { when }) },
+            ...(additionalGate ? { timing: { prompt: "When should the release go out?", outputs: "Timing" } } : {}),
+          },
+          to: [
+            { stage: "decide", when: "The release Gate asks for revision" },
+            { stage: "rejected", when: "The release Gate approves closing this issue" },
+            { stage: "implement", when: "No Gate was necessary" },
+          ],
+        },
+        ...definition.blueprint.stages,
+      };
+    });
+    addOfsIntake(dir);
+    return dir;
+  }
+
+  async function gatedWorld(when?: string, conditionHolds = false, additionalGate = false) {
+    const o = outside(gatedDefinition(when, additionalGate));
+    o.results.triage = (call) =>
+      when && conditionHolds && !call.command.includes("Their reply:")
+        ? { skill: "gate", gate: "release" }
+        : { ...TRIAGE, summary: conditionHolds ? "Risk is high" : "Risk is low" };
+    o.results.transition = (call) => {
+      const reply = transitionContext(call).gates?.release?.reply;
+      return chooseTransition(call, reply?.includes("revise") ? "decide" : reply ? "rejected" : "implement");
+    };
+    const { db } = await freshDb();
+    return { o, db, eng: factory(db, o) };
+  }
+
+  dbTest.each([false, true])("a conditional Gate opens only when its condition holds (%s)", async (holds) => {
+    // state verification
+    const { o, db, eng } = await gatedWorld("Release risk is high", holds);
+    const run = await untilState(eng, db, o, holds ? "AWAIT_GATE" : "implement");
+    expect(o.agentCalls[0]?.command).toContain("Release risk is high");
+    expect((await history(db, run)).includes("AWAIT_GATE")).toBe(holds);
+    expect(run.wait_snapshot_id !== null).toBe(holds);
+    if (holds) expect(o.sb.deleted).toContain(o.agentCalls[0]?.sandbox);
+  });
+
+  dbTest("a reply restores the Stage and drives the Foreman's Transition", async () => {
+    // state verification
+    const { o, db, eng } = await gatedWorld();
+    const waiting = await untilState(eng, db, o, "AWAIT_GATE");
+    await eng.replyRun(waiting.id, waiting.state_seq, "approve and rotate sk-ant-abcdefghijklmnop");
+    const run = await runToEnd(eng, db, o);
+    const resumed = o.agentCalls.filter((call) => call.skill === "triage").at(-1)!;
+    const routed = o.agentCalls.find((call) => call.skill === "transition")!;
+
+    expect(o.sb.restores[0]?.snapshot).toBe(waiting.wait_snapshot_id);
+    expect(replyBlockOf(resumed.command)).toBe("approve and rotate [REDACTED]");
+    expect(transitionContext(routed).gates.release).toMatchObject({
+      reply: "approve and rotate [REDACTED]",
+      outputs: gate.outputs,
+    });
+    expect(await history(db, run)).toEqual(["RECEIVED", "decide", "AWAIT_GATE", "decide", "REJECTED"]);
+  });
+
+  dbTest("successive completion Gates preserve both replies for the Foreman", async () => {
+    // communication verification
+    const { o, db, eng } = await gatedWorld(undefined, false, true);
+    const first = await untilState(eng, db, o, "AWAIT_GATE");
+    await eng.replyRun(first.id, first.state_seq, "approve");
+    const second = await untilState(eng, db, o, "AWAIT_GATE");
+    await eng.replyRun(second.id, second.state_seq, "on Monday");
+    await runToEnd(eng, db, o);
+    const routed = o.agentCalls.find((call) => call.skill === "transition")!;
+
+    expect(transitionContext(routed).gates).toEqual({
+      release: { reply: "approve", outputs: gate.outputs },
+      timing: { reply: "on Monday", outputs: "Timing" },
+    });
+  });
+
+  dbTest("a stale reply and a route choice are refused while a Gate waits", async () => {
+    // result verification
+    const { o, db, eng } = await gatedWorld();
+    const waiting = await untilState(eng, db, o, "AWAIT_GATE");
+    await expect(eng.replyRun(waiting.id, waiting.state_seq - 1, "approve")).rejects.toMatchObject({
+      kind: "wrong_state",
+    });
+    await expect(eng.routeRun(waiting.id, waiting.state_seq, "rejected")).rejects.toMatchObject({
+      kind: "wrong_state",
+    });
+    expect(await db.getRun(waiting.id)).toMatchObject({ state: waiting.state, state_seq: waiting.state_seq });
+  });
+
+  dbTest("a send-back after a reply counts toward the Stage's Rework limit", async () => {
+    // state verification
+    const { o, db, eng } = await gatedWorld();
+    const first = await untilState(eng, db, o, "AWAIT_GATE");
+    await eng.replyRun(first.id, first.state_seq, "revise the criteria");
+    const second = await untilState(eng, db, o, "AWAIT_GATE");
+    expect(await db.reworkCount(first.id, "decide")).toBe(1);
+    await eng.replyRun(second.id, second.state_seq, "revise the criteria again");
+    const run = await runToEnd(eng, db, o);
+
+    expect(run.state).toBe("ESCALATED");
+    expect(await lastReason(db, run)).toContain("rework limit of 1");
+  });
+
+  dbTest("a timed-out Gate escalates and releases its snapshot", async () => {
+    // state verification
+    const { o, db, eng } = await gatedWorld();
+    const waiting = await untilState(eng, db, o, "AWAIT_GATE");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(waiting.state_entered_at.getTime() + 61_000);
+      await eng.advance(waiting);
+    } finally {
+      vi.useRealTimers();
+    }
+    const run = (await db.getRun(waiting.id))!;
+
+    expect(run).toMatchObject({ state: "ESCALATED", wait_snapshot_id: null });
+    expect(await lastReason(db, run)).toContain("Gate release timed out");
+    expect(o.sb.snapshotsDeleted).toContain(waiting.wait_snapshot_id);
+  });
+});
+
 describe("a run walks a flat Open Factory Spec Blueprint", () => {
   dbTest("the Foreman reads review outputs and chooses the next Stage in its own session", async () => {
     const dir = flatOfs((definition: Dict) => {

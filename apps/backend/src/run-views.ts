@@ -32,7 +32,7 @@ import { isStepState, looksLikeStepState, runPhase } from "./engine.js";
 import type { RunPhase } from "./engine.js";
 import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
-import { approvalOf, askingStep, questionOf } from "./waits.js";
+import { approvalOf, askingStep, questionOf, requestText } from "./waits.js";
 import { redactStakeCheck } from "./stakes.js";
 import { readTranscript, toolCalls as transcriptToolCalls, transcriptEnd } from "./transcript.js";
 import type { EventRow } from "./events.js";
@@ -309,6 +309,16 @@ export function runPrompt(
     };
   }
   switch (run.state) {
+    case "AWAIT_GATE": {
+      const asked = askingStep(steps, run.state);
+      return {
+        kind: "gate",
+        stage: asked?.state ?? "",
+        label: redact(asked?.outcome?.gate ?? "Gate"),
+        text: redact(requestText(asked?.outcome)),
+        routes: [],
+      };
+    }
     case "NEEDS_INFO": {
       const asked = steps
         .filter((s) => s.role === "triage" && s.status === "succeeded" && s.outcome?.decision === "needs_info")

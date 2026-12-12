@@ -26,7 +26,7 @@ import * as claude from "./claude.js";
 import { assignmentFor, RECORD_ROLE } from "./blueprint.js";
 import type { StageAssignment } from "./blueprint.js";
 import { DATA_DIR } from "./config.js";
-import type { SandboxSpec, Worker } from "./config.js";
+import type { SandboxSpec, StageGate, Worker } from "./config.js";
 import type {
   Clock,
   CommandResult,
@@ -45,7 +45,8 @@ import { getLogger } from "./log.js";
 import { codepointCompare, isDir } from "./paths.js";
 import { TarWriter } from "./tar.js";
 import { finalResult, readTranscript } from "./transcript.js";
-import { NO_APPROVAL_REQUESTS } from "./waits.js";
+import { NO_APPROVAL_REQUESTS, waitReplyOf } from "./waits.js";
+import type { GateWaitRequest } from "./waits.js";
 import {
   inputsForStage,
   isInline,
@@ -210,7 +211,9 @@ const QuestionWaitSchema = z
 
 export type ApprovalWaitRequest = z.infer<typeof ApprovalWaitSchema>;
 export type QuestionWaitRequest = z.infer<typeof QuestionWaitSchema>;
-export type WaitRequest = ApprovalWaitRequest | QuestionWaitRequest;
+const GateSelectionSchema = z.object({ skill: z.literal("gate"), gate: z.string().min(1) }).strict();
+
+export type WaitRequest = ApprovalWaitRequest | QuestionWaitRequest | GateWaitRequest;
 
 /** What one agent turn in an AgentSandbox produced: a validated stage result, or a wait request whose sandbox was snapshotted and released. */
 export type StepAgentOutcome =
@@ -327,10 +330,10 @@ export interface AgentTurnOptions {
   restartPrompt?: string;
 }
 
-function waitSkillOf(value: unknown): "approval" | "question" | null {
+function waitSkillOf(value: unknown): "approval" | "question" | "gate" | null {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
   const skill = (value as Record<string, unknown>).skill;
-  return skill === "approval" || skill === "question" ? skill : null;
+  return skill === "approval" || skill === "question" || skill === "gate" ? skill : null;
 }
 
 function parseWaitRequest(stageKind: string, skill: "approval" | "question", raw: unknown): WaitRequest {
@@ -946,8 +949,28 @@ export class AgentSandbox {
     return found.exit;
   }
 
+  private availableGates(): Array<StageGate> {
+    if (this.assignment.kind === "transition") return [];
+    const stage = ofsStage(this.ctx, this.step.state);
+    const reply = waitReplyOf(this.run.feedback);
+    const answered = reply?.stage === this.step.state ? (reply.gates ?? {}) : {};
+    return (stage?.gates ?? []).filter(({ name }) => !Object.hasOwn(answered, this.ctx.redactor.text(name)));
+  }
+
   private resultPrompt(prompt: string): string {
-    return claude.prompt(prompt, this.assignment.kind, this.declaresOutputs());
+    const gates = this.availableGates();
+    const instructions = gates.length > 0 ? this.ctx.cfg.emit("stage-gates-prompt", this.run, { gates }) : "";
+    return claude.prompt(`${prompt}\n\n${instructions}`, this.assignment.kind, this.declaresOutputs());
+  }
+
+  private async openGate(gate: StageGate): Promise<Extract<StepAgentOutcome, { kind: "wait" }>> {
+    const wait: GateWaitRequest = { skill: "gate", gate: gate.name, prompt: gate.prompt, outputs: gate.outputs };
+    return { kind: "wait", wait, snapshotId: await this.snapshotAndRelease() };
+  }
+
+  async completionGate(): Promise<Extract<StepAgentOutcome, { kind: "wait" }> | null> {
+    const gate = this.availableGates().find(({ when }) => when === undefined);
+    return gate ? this.openGate(gate) : null;
   }
 
   private declaresOutputs(): boolean {
@@ -1059,6 +1082,14 @@ export class AgentSandbox {
       throw new StepFailure(`${kind}: result file is not JSON: ${(error as Error).message}`);
     }
     const waitSkill = waitSkillOf(result);
+    if (waitSkill === "gate") {
+      const choice = GateSelectionSchema.safeParse(result);
+      const gate = choice.success
+        ? this.availableGates().find(({ name, when }) => name === choice.data.gate && when !== undefined)
+        : undefined;
+      if (!gate) throw new StepFailure(`${kind}: select an unanswered conditional Gate declared on this Stage`);
+      return this.openGate(gate);
+    }
     if (waitSkill === "approval" && this.ctx.cfg.blueprint?.format === "0.1") {
       throw new StepFailure(`${kind}: ${NO_APPROVAL_REQUESTS}`);
     }

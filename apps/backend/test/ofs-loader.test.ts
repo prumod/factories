@@ -148,11 +148,11 @@ test.each<[string, (factory: Dict) => void, RegExp]>([
     /nested Scopes are not supported yet/,
   ],
   [
-    "Gate",
+    "Gate without outputs",
     (definition) => {
-      definition.blueprint.stages.implement.gates = { approval: { prompt: "Approve?", outputs: "Yes." } };
+      definition.blueprint.stages.implement.gates = { approval: { prompt: "Approve?" } };
     },
-    /Gates are not supported yet/,
+    /required property 'outputs'/,
   ],
   ["missing Blueprint", (definition) => delete definition.blueprint, /without a blueprint are not supported yet/],
   [

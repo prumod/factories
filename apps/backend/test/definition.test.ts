@@ -357,6 +357,7 @@ describe("templates", () => {
         "pr-opened",
         "rejected",
         "stage-prompt",
+        "stage-gates-prompt",
         "transition-prompt",
         "goal-round-prompt",
         "wait-reply-prompt",

@@ -4,7 +4,7 @@ import { parse } from "yaml";
 import { CORE_PHASES, FIXED_WAIT_STATES, STAGE_NAME_PATTERN } from "@factory/api/chat";
 
 import { ofsTarget, reworkLimitOf } from "./blueprint.js";
-import type { Automation, Blueprint, BlueprintRoute, Dict, FlatStage, WorkerDefaults } from "./config.js";
+import type { Automation, Blueprint, BlueprintRoute, Dict, FlatStage, StageGate, WorkerDefaults } from "./config.js";
 import { readOfsTriggers } from "./ofs-automation.js";
 import { readNotRunningYet } from "./ofs-measures.js";
 import type { NotRunningYet } from "./ofs-measures.js";
@@ -89,7 +89,12 @@ function checkedPrompt(root: string, stage: string, file: string): string {
 function flatStage(root: string, id: string, raw: Dict): { stage: FlatStage; path?: string } {
   if (!STAGE_NAME_PATTERN.test(id)) throw new Error(`Stage name '${id}' is not supported yet`);
   if (raw.stages) throw new Error(`blueprint stage '${id}': nested Scopes are not supported yet`);
-  if (raw.gates) throw new Error(`blueprint stage '${id}': Gates are not supported yet`);
+  const gates = Object.entries<Omit<StageGate, "name">>(raw.gates ?? {}).map(([name, gate]) => ({
+    name,
+    ...(gate.when === undefined ? {} : { when: gate.when }),
+    prompt: gate.prompt,
+    outputs: gate.outputs,
+  }));
   const path = typeof raw.prompt === "string" ? undefined : checkedPrompt(root, id, raw.prompt.file);
   return {
     ...(path === undefined ? {} : { path }),
@@ -104,6 +109,7 @@ function flatStage(root: string, id: string, raw: Dict): { stage: FlatStage; pat
       description: raw.description ?? undefined,
       inputs: raw.inputs,
       outputs: raw.outputs,
+      ...(gates.length > 0 ? { gates } : {}),
       skills: raw.skills ?? [],
       goalRounds: raw.goal_rounds === true,
       reworkLimit: reworkLimitOf(id, raw),

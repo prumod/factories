@@ -644,6 +644,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   async checkWaiting(run: Run): Promise<void> {
+    if (run.state === "AWAIT_GATE") return;
     const t: Ticket = await this.ctx.intake.get(run.issue_ref);
     const gate = gateOfWait(run.state);
     if (gate !== null) {
@@ -955,8 +956,14 @@ export class Engine<C extends Ctx = Ctx> {
         : await this.runningAgeS(run, limit);
     if (age <= limit) return null;
     const gate = gateOfWait(run.state);
-    const label = gate !== null ? `gate ${gate}` : run.state;
+    const label = gate !== null ? `gate ${gate}` : await this.waitLabel(run);
     return `${label} timed out after ${Math.floor(limit / 60)} minutes`;
+  }
+
+  private async waitLabel(run: Run): Promise<string> {
+    if (run.state !== "AWAIT_GATE") return run.state;
+    const asked = askingStep(await this.db.stepsForRun(run.id), run.state);
+    return asked ? `Gate ${asked.outcome?.gate}` : "Gate";
   }
 
   async activeRuns(): Promise<number> {
@@ -1219,7 +1226,7 @@ export class Engine<C extends Ctx = Ctx> {
     // A terminal route has no stage to approve into, so the run never waits for an approval it could not use.
     if (picked.next.kind === "terminal") {
       await this.go(run, stage, picked, reason);
-    } else if (this.ctx.cfg.planApprovalRisks.includes(out.risk)) {
+    } else if (!stage.gates?.length && this.ctx.cfg.planApprovalRisks.includes(out.risk)) {
       await this.comment(
         run,
         `${run.id}:approval:${run.state_seq}`,
@@ -1607,12 +1614,19 @@ export class Engine<C extends Ctx = Ctx> {
     const asking = askingStep(await this.db.stepsForRun(run.id), run.state);
     if (!asking) throw new Error(`run ${run.id} waits in ${run.state} with no step that asked`);
     const request = this.ctx.redactor.text(requestText(asking.outcome));
+    const text = this.ctx.redactor.text(reply);
+    const prior = asking.outcome?.gates;
+    const gates =
+      run.state === "AWAIT_GATE"
+        ? { ...prior, [asking.outcome!.gate]: { outputs: asking.outcome!.outputs, reply: text } }
+        : prior;
     const feedback: WaitReply = {
       source: "wait",
       wait: run.state,
       stage: asking.state,
       request,
-      reply: this.ctx.redactor.text(reply),
+      reply: text,
+      ...(gates ? { gates } : {}),
     };
     await this.move(run, asking.state, reason, null, { feedback: feedback as unknown as Dict });
     const resumed = await this.db.getRun(run.id);

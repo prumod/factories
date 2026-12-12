@@ -32,6 +32,7 @@ export const NO_APPROVAL_REQUESTS =
 export const WAIT_REQUEST_STATES: Readonly<Record<string, string>> = {
   question: "AWAIT_ANSWER",
   approval: "AWAIT_APPROVAL",
+  gate: "AWAIT_GATE",
 };
 
 /** The wait state a step's outcome asks for, or null when the outcome is a Stage result. */
@@ -70,9 +71,19 @@ export function requestText(outcome: Dict | null | undefined): string {
     const { kind, text } = approvalOf(outcome);
     return kind ? `[${kind}] ${text}` : text;
   }
+  if (outcome?.skill === "gate") return `${outcome.prompt}\n\nExpected reply: ${outcome.outputs}`;
   const { prompt, choices } = questionOf(outcome);
   return choices.length > 0 ? `${prompt}\n\nChoices: ${choices.join("; ")}` : prompt;
 }
+
+export interface GateWaitRequest {
+  skill: "gate";
+  gate: string;
+  prompt: string;
+  outputs: string;
+}
+
+export type GateReplies = Record<string, { outputs: string; reply: string }>;
 
 /** A person's reply to a wait, kept as the resumed Stage's `runs.feedback` until that Stage's step ends. */
 export interface WaitReply {
@@ -85,6 +96,7 @@ export interface WaitReply {
   request: string;
   /** The person's reply (a chosen option, free text, or approval), redacted. */
   reply: string;
+  gates?: GateReplies;
 }
 
 /** The run's feedback when it is a reply to a wait, else null. */
