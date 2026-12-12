@@ -237,8 +237,7 @@ export function nextOf(bp: Blueprint, route: BlueprintRoute, parent: string | nu
 export function ofsTarget(stages: ReadonlyMap<string, FlatStage>, target: string, parent: string | null): Next | null {
   if (target === "end") return { kind: "terminal", outcome: "done" };
   if (stages.get(target)?.parent === parent) return { kind: "stage", id: target };
-  if (parent === null && (target === "escalated" || target === "rejected"))
-    return { kind: "terminal", outcome: target };
+  if (target === "escalated" || target === "rejected") return { kind: "terminal", outcome: target };
   return null;
 }
 

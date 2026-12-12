@@ -501,6 +501,20 @@ test.each<[string, (definition: Dict) => void, RegExp]>([
     /Foreman.*nested Scope/,
   ],
   [
+    "the Foreman staffing a leaf inside a nested Scope",
+    (definition) => {
+      definition.blueprint.stages.work.stages.implement.worker = "driver";
+    },
+    /Foreman.*nested Scope stage 'implement'/,
+  ],
+  [
+    "a timeout on a Scope",
+    (definition) => {
+      definition.timeouts_minutes = { work: 30 };
+    },
+    /timeouts_minutes.*Scope 'work'.*not supported yet/,
+  ],
+  [
     "direct worker containment",
     (definition) => {
       definition.blueprint.stages.work.stages.inner = {

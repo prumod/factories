@@ -669,7 +669,9 @@ export class AgentSandbox {
   }
 
   async loadInputs(ws: Workspace | null, inputs: Record<string, unknown>): Promise<void> {
-    const files = { ...inputs, ...(await inputsForStage(this.ctx, this.step)) };
+    const parent = ofsStage(this.ctx, this.step.state)?.parent;
+    const feedback = parent && this.run.feedback ? { "feedback.json": this.run.feedback } : {};
+    const files = { ...feedback, ...inputs, ...(await inputsForStage(this.ctx, this.step)) };
     const entries = new Map(
       Object.entries(files).map(
         ([name, value]) => [`workspace/.factory/${name}`, Buffer.from(jsonIndent(value))] as const,

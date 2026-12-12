@@ -370,6 +370,8 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
   };
   checkBlueprint(root, blueprint, start, workers);
   for (const state of Object.keys(raw.timeouts_minutes ?? {})) {
+    if (stages.get(state)?.scopeStart)
+      throw new Error(`${path}: timeouts_minutes for Scope '${state}' is not supported yet`);
     if (!stages.has(state) && !coreTimeoutStates.has(state)) {
       throw new Error(`${path}: timeouts_minutes names unknown Stage or core state '${state}'`);
     }

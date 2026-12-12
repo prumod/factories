@@ -1341,7 +1341,7 @@ export class Engine<C extends Ctx = Ctx> {
 
   /**
    * Take the run along a picked route. `reason` is the move's reason; `about` says what the stage found when the route ends
-   * the run. A route into an implement stage after the run has a change is a fix attempt, capped at max_fix_attempts
+   * the run. A route into an implement Stage or nested Scope after the run has a change is a fix attempt, capped at max_fix_attempts
    * whichever stage sent the run back; a route to `done` goes through deliver. A route back to a Stage counts
    * against that Stage's rework_limit, whether a Worker or an operator at a gate chose it.
    */
@@ -1371,7 +1371,7 @@ export class Engine<C extends Ctx = Ctx> {
     }
     const kind = assignStage(this.ctx.cfg, target).kind;
     const sendBack = await this.isRouteBack(run, stage.id, next.id);
-    if (kind === "implement" && run.head_sha && run.head_sha !== run.base_sha) {
+    if ((kind === "implement" || target.scopeStart) && run.head_sha && run.head_sha !== run.base_sha) {
       const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
       await this.fixOrEscalate(run, feedback, `${stage.id} sent the change back to ${next.id}: ${about}`, next.id, {
         rework: sendBack,
@@ -1555,7 +1555,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /**
-   * Send the change back to an implement stage for a fix attempt, or escalate when max_fix_attempts is spent. `to` defaults to
+   * Send the change back to an implement Stage or nested Scope, or escalate when max_fix_attempts is spent. `to` defaults to
    * the run's own implement stage. With `rework`, the send-back also counts against that Stage's rework_limit, checked first.
    */
   async fixOrEscalate(

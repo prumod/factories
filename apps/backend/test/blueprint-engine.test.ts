@@ -383,6 +383,62 @@ dbTest("the nested driver runs two implement–review reworks and hands final ou
   expect(routing.at(-1)?.outputs).toEqual({ review: 3 });
 });
 
+dbTest("a failed verifier sends feedback through a Scope and spends the fix budget", async () => {
+  const directory = nestedOfs((definition) => {
+    definition.max_fix_attempts = 2;
+    const { work, verify } = definition.blueprint.stages;
+    work.rework_limit = 10;
+    verify.to = [
+      { stage: "work", when: "The verdict failed" },
+      { stage: "end", when: "The verdict passed" },
+    ];
+  });
+  addOfsIntake(directory);
+  const feedback: Array<unknown> = [];
+  const { db, run } = await play(directory, (world) => {
+    implementEachRound(world);
+    world.results.stage = () => ({ skill: "stage", summary: "Reviewed" });
+    const implement = world.results.implement!;
+    world.results.implement = (call) => {
+      const file = join(call.root, "workspace/.factory/feedback.json");
+      feedback.push(existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null);
+      return implement(call);
+    };
+    world.results.verify = (call) => verdict(call, { verdict: "fail", summary: "Subtraction fails" });
+    world.results.transition = (call) => {
+      const { stage } = transitionContext(call);
+      return chooseTransition(call, stage === "review" ? "end" : undefined);
+    };
+  });
+
+  expect(feedback).toEqual([
+    null,
+    expect.objectContaining({ source: "verifier", verdict: expect.objectContaining({ verdict: "fail" }) }),
+    expect.objectContaining({ source: "verifier", verdict: expect.objectContaining({ verdict: "fail" }) }),
+  ]);
+  expect(run).toMatchObject({ state: "ESCALATED", fix_attempts: 2 });
+  expect(await lastReason(db, run)).toContain("after 2 fix attempts");
+});
+
+dbTest.each([
+  ["escalated", "ESCALATED"],
+  ["rejected", "REJECTED"],
+])("a Scope driver can end the run with %s", async (route, state) => {
+  const directory = nestedOfs((definition) => {
+    const { review } = definition.blueprint.stages.work.stages;
+    review.to = [
+      { stage: route, when: "Stop here" },
+      { stage: "end", when: "Keep going" },
+    ];
+  });
+  addOfsIntake(directory);
+  const { db, run } = await play(directory, (world) => {
+    world.results.stage = () => ({ skill: "stage", summary: "Reviewed" });
+  });
+
+  expect(await history(db, run)).toEqual(["RECEIVED", "work", "implement", "review", state]);
+});
+
 describe("a run walks a flat Open Factory Spec Blueprint", () => {
   dbTest("the Foreman reads review outputs and chooses the next Stage in its own session", async () => {
     const dir = flatOfs((definition: Dict) => {
