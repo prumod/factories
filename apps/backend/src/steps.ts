@@ -272,12 +272,24 @@ async function doTransition(ctx: StepCtx, run: Run, step: Step, entry?: SandboxE
 }
 
 const FOLLOW_UP_REPO = "/workspace/.foreman-repo-before.tar";
-const FOLLOW_UP_REPO_AFTER = "/workspace/.foreman-repo-after.tar";
 const REPO_ARCHIVE = "tar --sort=name --format=gnu --mtime=@0 -C /workspace";
 
+/**
+ * What the repository holds, without git's own bookkeeping: HEAD, the staged and unstaged changes, and the untracked
+ * files. Raw `.git` bytes would differ after a plain `git status`, which rewrites the index when files get new inodes.
+ */
+const REPO_FINGERPRINT = `(cd /workspace/repo 2>/dev/null && if [ -e .git ]; then
+  git rev-parse HEAD 2>/dev/null || echo no-head
+  git diff --cached --binary
+  git diff --binary
+  git ls-files -o --exclude-standard -z | xargs -0 -r sha256sum --
+else ${REPO_ARCHIVE} -cf - repo; fi) | sha256sum | cut -c1-64`;
+
 async function saveFollowUpRepo(ctx: StepCtx, step: Step, sandbox: AgentSandbox): Promise<string> {
-  const saved = await sandbox.sh(`${REPO_ARCHIVE} -cf ${FOLLOW_UP_REPO} repo && sha256sum ${FOLLOW_UP_REPO}`);
-  const digest = /^[a-f0-9]{64}(?=\s)/.exec(saved.stdout)?.[0];
+  const saved = await sandbox.sh(
+    `set -eu; ${REPO_ARCHIVE} -cf ${FOLLOW_UP_REPO} repo; printf '%s:' "$( ${REPO_FINGERPRINT} )"; sha256sum ${FOLLOW_UP_REPO}`,
+  );
+  const digest = /^[a-f0-9]{64}:[a-f0-9]{64}(?=\s)/.exec(saved.stdout)?.[0];
   if (saved.exitCode !== 0 || !digest) throw new StepFailure("could not save the repository before the follow-up");
   if (!(await ctx.db.updateStep(step.id, { follow_up_repo_digest: digest }))) {
     throw new Superseded(`step ${step.id} is no longer running`);
@@ -286,20 +298,17 @@ async function saveFollowUpRepo(ctx: StepCtx, step: Step, sandbox: AgentSandbox)
 }
 
 async function restoreFollowUpRepo(sandbox: AgentSandbox, digest: string): Promise<boolean> {
+  const [fingerprint, archive] = digest.split(":");
   const restored = await sandbox.sh(`
 set -eu
-rm -f ${FOLLOW_UP_REPO_AFTER}
 discarded=no
-if [ -d /workspace/repo ] && [ ! -L /workspace/repo ]; then
-  ${REPO_ARCHIVE} -cf ${FOLLOW_UP_REPO_AFTER} repo
-fi
-if ! printf '%s  %s\n' ${digest} ${FOLLOW_UP_REPO_AFTER} | sha256sum --status -c -; then
-  printf '%s  %s\n' ${digest} ${FOLLOW_UP_REPO} | sha256sum --status -c -
+if [ "$( ${REPO_FINGERPRINT} )" != "${fingerprint}" ]; then
+  printf '%s  %s\n' ${archive} ${FOLLOW_UP_REPO} | sha256sum --status -c -
   rm -rf /workspace/repo
   tar -xf ${FOLLOW_UP_REPO} -C /workspace
   discarded=yes
 fi
-rm -f ${FOLLOW_UP_REPO} ${FOLLOW_UP_REPO_AFTER}
+rm -f ${FOLLOW_UP_REPO}
 printf '%s' "$discarded"`);
   if (restored.exitCode !== 0) throw new StepFailure("could not restore the repository after the follow-up");
   return restored.stdout === "yes";

@@ -1728,6 +1728,28 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     expect(detail?.milestones).toContainEqual(expect.objectContaining({ kind: "follow_up_discarded" }));
   });
 
+  dbTest("a follow-up that only refreshes git's index discards nothing", async () => {
+    const { eng, world, run, thread, threads } = await threadForFollowUp();
+    world.sb.before.push((sandbox, command) => {
+      if (command !== "mkdir -p /workspace/repo") return;
+      const repo = join(world.sb.roots.get(sandbox)!, "workspace/repo");
+      mkdirSync(repo, { recursive: true });
+      sh(repo, "git init -q && echo original > tracked && git add tracked && git commit -qm original", AUTHOR);
+    });
+    world.results.followup = (call) => {
+      // A restored sandbox gives files new inodes; a Harness then reads the repo's status, which rewrites .git/index.
+      const repo = join(call.root, "workspace/repo");
+      sh(repo, "sleep 1.1 && cp tracked copy && mv copy tracked && git status --porcelain");
+      return { skill: "followup", reply: "Nothing to change." };
+    };
+    await eng.sendFollowUp(run.id, "alice", "Anything to change?");
+    await cycle(eng);
+    const detail = await threads.read(run.factory, thread.id);
+
+    expect(detail?.conversation?.followUps[0]?.reply).toBe("Nothing to change.");
+    expect(detail?.milestones).not.toContainEqual(expect.objectContaining({ kind: "follow_up_discarded" }));
+  });
+
   dbTest("serializes follow-up replies in UTC on a non-UTC database session", async () => {
     const { eng, db, run, thread, threads } = await threadForFollowUp();
     await eng.sendFollowUp(run.id, "alice", "What did you find?");
@@ -1837,6 +1859,29 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     await eng.advance(queued);
     const after = await db.getRun(queued.id);
     expect(after?.state).toBe("read");
+  });
+
+  dbTest("a follow-up on an ended run waits for a free run slot", async () => {
+    const setup = await threadForFollowUp();
+    const { eng, db, world, run } = setup;
+    const ended = (await eng.cancelRun(run.id, run.state_seq)).run;
+    const other = await anotherFollowUpRun(setup, 8);
+    await eng.advance(other);
+    const holding = (await db.getRun(other.id))!;
+    expect(holding.state, "precondition: the other run holds the only slot").toBe("read");
+    await eng.sendFollowUp(run.id, "alice", "Why did this run end?");
+
+    await eng.advance(ended);
+    await Promise.all(eng.inflight);
+    const during = await db.followUps(run.id);
+    await eng.cancelRun(holding.id, holding.state_seq);
+    await eng.advance(ended);
+    await Promise.all(eng.inflight);
+    const after = await db.followUps(run.id);
+
+    expect(during[0]?.step).toBeNull();
+    expect(after[0]?.step).toMatchObject({ status: "succeeded" });
+    expect(world.agentCalls.filter((call) => call.skill === "followup")).toHaveLength(1);
   });
 
   dbTest("a follow-up waits for its queued run to start", async () => {
@@ -2029,11 +2074,11 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
   });
 
   dbTest.each([
-    [{ name: "stop" }, "STOPPED", "read"],
-    [{ name: "rewind", stage: "read" }, "STOPPED", "read"],
-    [{ name: "rerun", stage: "read" }, "read", null],
-    [{ name: "restart" }, "CANCELLED", null],
-  ] as const)("applies an approved $name proposal", async (action, state, resumeState) => {
+    ["stop", { name: "stop" }, "STOPPED", "read"],
+    ["rewind", { name: "rewind", stage: "read" }, "STOPPED", "read"],
+    ["rerun", { name: "rerun", stage: "read" }, "read", null],
+    ["restart", { name: "restart" }, "CANCELLED", null],
+  ] as const)("applies an approved %s proposal", async (_label, action, state, resumeState) => {
     const setup = await threadForFollowUp();
     const { eng, db, run, thread, threads } = setup;
     const proposal = await proposeFollowUp(setup, action);
