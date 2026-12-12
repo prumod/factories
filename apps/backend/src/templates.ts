@@ -59,6 +59,7 @@ export interface StageContext {
   /** The stage's instructions: stages/<id>.md, or the blueprint entry's inline `prompt`. */
   instructions: string;
   inputs?: string | undefined;
+  nested?: boolean;
   outputs?: string | undefined;
   /** The verification the run's triage accepted, when it has one: a command the factory runs, or a criterion the reviewer judges. */
   verification: Verification | null;
@@ -107,7 +108,12 @@ export interface EventData {
    */
   "stage-prompt": { stage: StageContext };
   "stage-gates-prompt": { gates: Array<StageGate> };
-  "transition-prompt": { stage: string | null; workerPrompt: string };
+  "transition-prompt": {
+    stage: string | null;
+    workerPrompt: string;
+    scope?: string | undefined;
+    scopeOutputs?: Array<string>;
+  };
   /** The prompt of a `claude -p --continue` round of a stage with goal-rounds: the verification command still fails. */
   "goal-round-prompt": { stage: StageContext; check: DoneCheck };
   /**

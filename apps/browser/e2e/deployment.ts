@@ -44,6 +44,7 @@ interface StartOptions {
   /** The engine drives the runs the suite seeds, with sandboxes that outlive the server (spec #282). */
   runsDriven?: boolean;
   inlineStages?: boolean;
+  nestedScopes?: boolean;
   holdStage?: string;
 }
 
@@ -112,6 +113,7 @@ export class Deployment {
       factories = true,
       runsDriven = false,
       inlineStages = false,
+      nestedScopes = false,
       holdStage,
     }: StartOptions,
   ): Promise<"ready" | "port taken"> {
@@ -131,6 +133,7 @@ export class Deployment {
         ...(installationFile && { E2E_INSTALLATION_ID: String(INSTALLATION_ID) }),
         ...(!factories && { E2E_NO_FACTORIES: "1" }),
         ...(runsDriven && { E2E_RUNS_DRIVEN: "1" }),
+        ...(nestedScopes && { E2E_NESTED_SCOPES: "1" }),
         ...(inlineStages && { E2E_INLINE_STAGES: "1" }),
         ...(holdStage && { E2E_HOLD_STAGE: holdStage }),
       },

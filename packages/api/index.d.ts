@@ -371,7 +371,7 @@ export interface TimelinePhase {
   state: string;
   /** The Stage's label in the blueprint (its own ID when it declares none); null when the state is no Stage. */
   label: string | null;
-  /** The ID of the Stage's parent Stage (`work` for `work.implement`); null for a top-level Stage and for a state that is no Stage. */
+  /** The immediate Scope's display name or name in 0.1, the parent Stage's ID in v1alpha2, or null outside a nested Stage. */
   group: string | null;
   /** True for a step state (a leaf Stage, GRADE, OPEN_PR): Rewind and Rerun can target it once the run reached it. */
   step: boolean;

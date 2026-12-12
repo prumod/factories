@@ -207,9 +207,11 @@ export function registerCoreTemplates(on: On): void {
               Read outputs from earlier Stages in <code>/workspace/.factory/stage-inputs.json</code>.
             </p>
           </>
-        ) : (
-          ""
-        )}
+        ) : stage.nested ? (
+          <p>
+            Read the Scope inputs in <code>/workspace/.factory/stage-inputs.json</code> if that file is present.
+          </p>
+        ) : null}
         {stage.outputs ? (
           <>
             <h3>Outputs</h3>
@@ -243,6 +245,11 @@ export function registerCoreTemplates(on: On): void {
           <FixAttempt attempt={run.fix_attempts} of={factory.limit("max_fix_attempts")} feedback={run.feedback} />
         ) : (
           ""
+        )}
+        {stage.kind === "stage" && run.feedback?.scopeEntry === true && (
+          <p>
+            Read the send-back feedback in <code>/workspace/.factory/feedback.json</code>.
+          </p>
         )}
         {run.feedback?.source === "gate" && run.feedback.gate === stage.id ? (
           <>
@@ -289,7 +296,7 @@ export function registerCoreTemplates(on: On): void {
         )}
         <StageSkills skills={stage.skills} />
         {factory.blueprint?.format === "0.1" ? (
-          <p>Report the Stage result. The Foreman chooses the Transition.</p>
+          <p>Report the Stage result. The enclosing Scope’s driver chooses the Transition.</p>
         ) : (
           <Routes routes={stage.routes} />
         )}
@@ -341,16 +348,30 @@ export function registerCoreTemplates(on: On): void {
     );
   });
 
-  on("transition-prompt", ({ stage, workerPrompt }) => (
+  on("transition-prompt", ({ stage, workerPrompt, scope, scopeOutputs = [] }) => (
     <>
       {workerPrompt}
-      <h2>{stage === null ? "Choose where the run starts" : `Choose the Transition after ${stage}`}</h2>
+      <h2>{stage === null ? `Choose where ${scope ?? "the run"} starts` : `Choose the Transition after ${stage}`}</h2>
       <p>
         Read <code>/workspace/.factory/transition.json</code> for the Stage outputs, any Gate replies by name, and the
         declared Transitions. For a start choice, read <code>/workspace/.factory/ticket.json</code> for the issue.
         Evaluate the <code>when</code> conditions in declaration order. Write the target of the first matching
         Transition as <code>route</code> and explain your choice in <code>reason</code>.
       </p>
+      {scope !== undefined && (
+        <p>
+          Read the Scope inputs in <code>/workspace/.factory/stage-inputs.json</code> and the send-back feedback in{" "}
+          <code>/workspace/.factory/feedback.json</code> when those files are present.
+        </p>
+      )}
+      {scopeOutputs.length > 0 && (
+        <>
+          <p>
+            If you choose <code>end</code>, write the Scope result in <code>outputs</code>.
+          </p>
+          {scopeOutputs.join("\n\n")}
+        </>
+      )}
       <p>Questions belong inside a Stage. If you need a person to decide, choose a declared escalation Transition.</p>
     </>
   ));

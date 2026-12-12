@@ -1029,7 +1029,10 @@ export class MemDb implements Partial<Db> {
     const snapshots = [...this.steps.values()]
       .filter((step) => step.run_id === id && step.session_snapshot_id)
       .sort((first, second) => second.state_seq - first.state_seq || second.try - first.try);
-    for (const step of snapshots.slice(isTerminalState(state) ? 0 : 1)) {
+    const latest = new Map(snapshots.toReversed().map((step) => [step.session_scope ?? null, step.id]));
+    for (const step of snapshots.filter(
+      (step) => isTerminalState(state) || latest.get(step.session_scope ?? null) !== step.id,
+    )) {
       this.sessionSnapshotReleases.set(step.session_snapshot_id!, id);
       step.session_snapshot_id = null;
     }
