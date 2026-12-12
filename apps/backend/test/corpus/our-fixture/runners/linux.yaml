@@ -1,0 +1,4 @@
+platform:
+  arch: aarch64
+  linux:
+    dockerImage: factory-test:1
