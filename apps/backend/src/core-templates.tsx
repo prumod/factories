@@ -27,6 +27,7 @@ export const CORE_TEMPLATE_EVENTS: ReadonlyArray<EventName> = [
   "deliverable",
   "output-comment",
   "needs-info",
+  "gate-wait",
   "gate",
   "operator-answer",
   "operator-retry",
@@ -87,6 +88,18 @@ export function registerCoreTemplates(on: On): void {
       <p>
         Reply in a comment and the run (<code>{run.id}</code>) continues.
       </p>
+    </>
+  ));
+
+  on("gate-wait", ({ name, prompt, reason, threadUrl }) => (
+    <>
+      <p>
+        The run waits at Gate <strong>{name}</strong> for a reply in its{" "}
+        {threadUrl ? <a href={threadUrl}>Run Thread</a> : "Run Thread on the factory dashboard"}.
+      </p>
+      <p>An Owner or Member of the factory can reply there.</p>
+      {reason && <p>{reason}</p>}
+      <p>{prompt}</p>
     </>
   ));
 

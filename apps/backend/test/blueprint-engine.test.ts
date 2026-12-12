@@ -745,9 +745,10 @@ dbTest("v1alpha2 keeps the original Worker prompt and rejects a Gate request as 
 describe("declared Gates in a 0.1 Stage", () => {
   const gate = { prompt: "Do the results meet the release criteria?", outputs: "approve or revise, with feedback" };
 
-  function gatedDefinition(when?: string, additionalGate = false): string {
+  function gatedDefinition(when?: string, additionalGate = false, notifyGate = false): string {
     const dir = flatOfs((definition: Dict) => {
       definition.timeouts_minutes = { AWAIT_GATE: 1 };
+      if (notifyGate) definition.notify = { adapter: "slack", events: ["AWAIT_GATE"] };
       definition.blueprint.start.to = "decide";
       definition.blueprint.stages = {
         decide: {
@@ -772,8 +773,8 @@ describe("declared Gates in a 0.1 Stage", () => {
     return dir;
   }
 
-  async function gatedWorld(when?: string, conditionHolds = false, additionalGate = false) {
-    const o = outside(gatedDefinition(when, additionalGate));
+  async function gatedWorld(when?: string, conditionHolds = false, additionalGate = false, notifyGate = false) {
+    const o = outside(gatedDefinition(when, additionalGate, notifyGate));
     o.results.triage = (call) => {
       const firstTurn = !call.command.includes("Their reply:");
       const gate_verdicts =
@@ -791,6 +792,80 @@ describe("declared Gates in a 0.1 Stage", () => {
     const { db } = await freshDb();
     return { o, db, eng: factory(db, o) };
   }
+
+  const gateComments = (o: Outside) =>
+    o.gh.comments.filter(({ body }) => body.includes("waits at Gate")).map(({ body }) => body);
+
+  dbTest("a Gate posts its question, the Worker's reason, and the Run Thread URL once", async () => {
+    const { o, db, eng } = await gatedWorld("Release risk is high", true);
+    eng.ctx.publicUrl = "https://factory.example.test/";
+    const waiting = await untilState(eng, db, o, "AWAIT_GATE");
+    const thread = await db.runThreadOfRun(o.cfg.name, waiting.id);
+    const restarted = factory(db, o);
+    await restarted.recover();
+    await cycle(restarted);
+    const posted = gateComments(o);
+
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toContain("release");
+    expect(posted[0]).toContain(gate.prompt);
+    expect(posted[0]).toContain("Risk is high");
+    expect(posted[0]).toContain(
+      `[Run Thread](https://factory.example.test/factories/Flat%20factory/threads/${thread?.id})`,
+    );
+    expect(posted[0]).toContain("Owner or Member");
+  });
+
+  dbTest("a Gate comment without a public URL directs people to the factory dashboard", async () => {
+    const { o, db, eng } = await gatedWorld();
+    await untilState(eng, db, o, "AWAIT_GATE");
+    const posted = gateComments(o);
+
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toContain("Run Thread on the factory dashboard");
+    expect(posted[0]).not.toContain("](");
+  });
+
+  dbTest("replaying a Gate entry after a restart finds the comment the previous pass posted", async () => {
+    const { o, db, eng } = await gatedWorld();
+    await untilState(eng, db, o, "decide");
+    await cycle(eng);
+    const move = vi.spyOn(db, "move").mockRejectedValueOnce(new Error("the Orchestrator stopped before the Move"));
+    await cycle(eng);
+    move.mockRestore();
+    const before = gateComments(o);
+    const restarted = factory(db, o);
+    await restarted.recover();
+    await untilState(restarted, db, o, "AWAIT_GATE");
+    const after = gateComments(o);
+
+    expect(before).toHaveLength(1);
+    expect(after).toEqual(before);
+  });
+
+  dbTest("a permanent GitHub refusal is recorded on the Step and the Gate still waits", async () => {
+    const { o, db, eng } = await gatedWorld();
+    o.gh.commentFailure = (body) =>
+      body.includes("waits at Gate") ? new GitHubError("POST /comments: HTTP 422: Validation Failed", 422) : undefined;
+    const waiting = await untilState(eng, db, o, "AWAIT_GATE");
+    const step = (await db.stepsForRun(waiting.id)).find(({ outcome }) => outcome?.skill === "gate");
+
+    expect(gateComments(o)).toEqual([]);
+    expect(step?.comment_undelivered).toEqual({ output: "release", reason: expect.stringContaining("422") });
+  });
+
+  dbTest("a definition subscribed to AWAIT_GATE sends the Gate wait notice", async () => {
+    const { o, db, eng } = await gatedWorld("Release risk is high", true, false, true);
+    const notify = vi.fn(async () => {});
+    eng.ctx.notifier = { notify };
+    const waiting = await untilState(eng, db, o, "AWAIT_GATE");
+    await cycle(eng);
+    await cycle(eng);
+
+    expect(notify.mock.calls).toEqual([
+      ["AWAIT_GATE", waiting.id, waiting.issue_ref, waiting.ticket.url, expect.stringContaining("release")],
+    ]);
+  });
 
   dbTest.each([false, true])("a conditional Gate opens only when its condition holds (%s)", async (holds) => {
     // state verification
@@ -844,11 +919,14 @@ describe("declared Gates in a 0.1 Stage", () => {
     const second = await untilState(eng, db, o, "AWAIT_GATE");
     const moves = await db.states(second.id);
     const prompt = runPrompt(second, moves, await db.stepsForRun(second.id), (text) => text);
+    const posted = gateComments(o);
     await eng.replyRun(second.id, second.state_seq, "approve");
     const run = await runToEnd(eng, db, o);
     const routed = o.agentCalls.find((call) => call.skill === "transition")!;
 
     expect(second.state_seq).toBeGreaterThan(first.state_seq);
+    expect(posted).toHaveLength(2);
+    expect(posted[1]).toContain("Please approve or request a revision.");
     expect(second.wait_snapshot_id).not.toBe(first.wait_snapshot_id);
     expect(o.sb.snapshotsDeleted).toContain(first.wait_snapshot_id);
     expect(moves.at(-1)?.reason).toContain("Please approve or request a revision.");

@@ -257,6 +257,7 @@
           "items": {
             "enum": [
               "NEEDS_INFO",
+              "AWAIT_GATE",
               "ESCALATED",
               "REJECTED",
               "OPEN_PR"
