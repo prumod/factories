@@ -2,6 +2,7 @@
 name: grade
 description: Grade each unaided stake attachment of a run Again, Hard, Good or Easy from the change and the IMPLEMENT transcript.
 ---
+<!-- Under 0.1, Grading does not install this skill yet. See https://github.com/prumod/factories/issues/397. -->
 
 # Grade
 

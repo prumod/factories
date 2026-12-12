@@ -49,7 +49,7 @@ blueprint:
         - stage: plan
           when: Triage accepted the request and supplied a deliverable and verification.
         - stage: escalated
-          when: Triage still needs information after clarification. State what is missing.
+          when: Triage returned needs_info. State what is missing.
     plan:
       worker: planner
       prompt:
@@ -110,7 +110,6 @@ timeouts_minutes:
   verify: 45
   GRADE: 30
   OPEN_PR: 30
-  AWAIT_GATE: 10080
 
 # Wait for the target repo's checks on the PR head before a run finishes.
 wait_for_ci_checks: true
