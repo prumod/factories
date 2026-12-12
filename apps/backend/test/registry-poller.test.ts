@@ -3,15 +3,17 @@
  * which factories it starts. GitHub is the fake; the host records what it starts and refuses a
  * newcomer by the same rules as cli.ts `clash`.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { setTimeout as sleep } from "node:timers/promises";
+import { describe, expect, test, vi } from "vitest";
 
 import { clash } from "../src/cli.js";
+import type { GitHubApi } from "../src/adapters/github.js";
 import type { GitHubApp } from "../src/github-app.js";
 import { loadFolders } from "../src/config.js";
 import type { Config } from "../src/config.js";
-import { watchDefinitions } from "../src/definition-source.js";
+import { currentFetched, definitionFolder, watchDefinitions } from "../src/definition-source.js";
 import { createRegistryPoller } from "../src/registry-poller.js";
 import type { RegistryHost, StartingFactory } from "../src/registry-poller.js";
 import { FakeGitHub, MemDb, tmp } from "./fakes.js";
@@ -28,7 +30,11 @@ const ACME_TWIN = "acme/twin";
 /** The poller over fake GitHub, with a host that starts what it is given and refuses clashes as cli.ts does. */
 async function setup(
   repos: ReadonlyArray<string> = [ACME_API],
-  { definitionsBranch, realLoad = false }: { definitionsBranch?: string; realLoad?: boolean } = {},
+  {
+    definitionsBranch,
+    realLoad = false,
+    pollSeconds = 60,
+  }: { definitionsBranch?: string; realLoad?: boolean; pollSeconds?: number } = {},
 ) {
   const gh = new FakeGitHub("acme/factory");
   const serve = gh.json.bind(gh);
@@ -53,41 +59,83 @@ async function setup(
   const connection = await db.addCodeHostConnection({ kind: "github", installation_id: 1, account_name: "acme" });
   for (const [id, name] of names) await db.addRegistration({ id, name }, connection.id);
 
-  const running: Array<Config> = [];
-  const starts: Array<StartingFactory> = [];
-  const host: RegistryHost = {
-    load: (from) => {
-      if (realLoad) return loadFolders([{ dir: from.dir, githubFolder: from }])[0]!;
-      const yaml = readFileSync(join(from.dir, "factory.yaml"), "utf8");
-      return { name: yaml.match(/^name: (.*)$/m)![1]!.trim() } as unknown as Config;
-    },
-    refusal: (cfg) => clash(running, cfg),
-    start: async (factory) => {
-      starts.push(factory);
-      running.push(factory.cfg);
-    },
-  };
   const dataDir = tmp("registry-poller-");
-  const poller = createRegistryPoller({
-    db,
-    app: { tokens: () => async () => "ghs_test" } as unknown as GitHubApp,
-    github: () => gh,
-    folder: FACTORY_FOLDER,
-    ...(definitionsBranch === undefined ? {} : { definitionsBranch }),
-    pollSeconds: 60,
-    dataDir,
-    host,
-  });
+  /** A process start over this data volume: a new poller and a host that starts what it is given, as cli.ts does. */
+  const boot = () => {
+    const running: Array<Config> = [];
+    const starts: Array<StartingFactory> = [];
+    const host: RegistryHost = {
+      load: (from) => {
+        if (realLoad) return loadFolders([{ dir: from.dir, githubFolder: from }])[0]!;
+        const yaml = readFileSync(join(from.dir, "factory.yaml"), "utf8");
+        return { name: yaml.match(/^name: (.*)$/m)![1]!.trim() } as unknown as Config;
+      },
+      refusal: (cfg) => clash(running, cfg),
+      start: async (factory) => {
+        starts.push(factory);
+        running.push(factory.cfg);
+      },
+    };
+    const poller = createRegistryPoller({
+      db,
+      app: { tokens: () => async () => "ghs_test" } as unknown as GitHubApp,
+      github: () => gh,
+      folder: FACTORY_FOLDER,
+      ...(definitionsBranch === undefined ? {} : { definitionsBranch }),
+      pollSeconds,
+      dataDir,
+      host,
+    });
+    return { poller, starts };
+  };
+  const first = boot();
   return {
     gh,
     db,
     requests,
     rename: (id: number, name: string) => names.set(id, name),
-    poller,
-    starts,
+    poller: first.poller,
+    starts: first.starts,
+    boot,
+    dataDir,
     push: (repo: string, files: Record<string, string>, branch = "main") => gh.pushDefinitions(repo, branch, files),
     deleteBranch: (repo: string, branch: string) => gh.deleteDefinitionsBranch(repo, branch),
+    branchAt: (repo: string, branch: string, sha: string) => gh.createDefinitionsBranch(repo, branch, sha),
   };
+}
+
+/** The watch of a started factory, as cli.ts runs it: `done` is its result (true: it asks for a restart) once it ends or `stop()` is called. */
+function watching({ source, sha }: StartingFactory, gh: GitHubApi) {
+  const abort = new AbortController();
+  return { done: watchDefinitions(gh, source, sha, () => {}, abort.signal), stop: () => abort.abort() };
+}
+
+const STILL_RUNNING = "still running";
+/** What `done` is after a few watch polls: STILL_RUNNING when the watch has not asked for a restart. */
+const afterPolls = <T>(done: Promise<T>) => Promise.race([done, sleep(150).then(() => STILL_RUNNING)]);
+
+/** The next GitHub request for a path that matches `when` is answered, then held until `release()`: a response that arrives late. */
+function holdNext(gh: GitHubApi, when: RegExp) {
+  const serve = gh.json.bind(gh);
+  let release!: () => void;
+  let reached!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const held = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  let armed = true;
+  gh.json = async (method: string, path: string, opts?: any) => {
+    const answer = await serve(method, path, opts);
+    if (armed && when.test(path)) {
+      armed = false;
+      reached();
+      await gate;
+    }
+    return answer;
+  };
+  return { held, release };
 }
 
 describe("a running factory", () => {
@@ -267,5 +315,105 @@ describe("the definitions branch", () => {
     await poller.sync();
 
     expect(poller.states.get(ACME_API)).toEqual({ status: "unreachable", reason: "GitHub: HTTP 502" });
+  });
+});
+
+describe("a definitions branch switch while the factory runs", () => {
+  const STAGING = "factory-staging";
+  const FAST = { definitionsBranch: STAGING, pollSeconds: 0.01 };
+
+  test.each([
+    ["the branch's head", /\/git\/ref\/heads\/main$/],
+    ["a file of its commit", /\/git\/blobs\//],
+  ])(
+    "a fetch of %s that the registry's switch overtook is dropped: it is not recorded for the new branch",
+    async (_, when) => {
+      const { gh, poller, starts, push } = await setup([ACME_API], FAST);
+      push(ACME_API, validFactoryFolder({ name: "acme-api" }));
+      await poller.sync();
+      const [start] = starts as [StartingFactory];
+      const main = { ...start.source };
+      const pushedToMain = push(ACME_API, validFactoryFolder({ name: "acme-api" }));
+      const hold = holdNext(gh, when);
+      const watch = watching(start, gh);
+      await hold.held;
+
+      const staged = push(ACME_API, validFactoryFolder({ name: "acme-api" }), STAGING);
+      await poller.sync();
+      expect(start.source.branch).toBe(STAGING);
+      hold.release();
+
+      expect(await watch.done).toBe(true);
+      expect(currentFetched({ ...start.source })?.sha).toBe(staged);
+      expect(existsSync(definitionFolder(main, pushedToMain))).toBe(false);
+    },
+  );
+
+  test("a switch to a branch at the running commit records that commit as its last good one, and a restart then falls back to it", async () => {
+    const { gh, poller, starts, push, branchAt, boot } = await setup([ACME_API], FAST);
+    const running = push(ACME_API, validFactoryFolder({ name: "acme-api" }));
+    await poller.sync();
+    const [start] = starts as [StartingFactory];
+    const watch = watching(start, gh);
+
+    branchAt(ACME_API, STAGING, running);
+    await poller.sync();
+    expect(start.source.branch).toBe(STAGING);
+    await vi.waitFor(() => expect(currentFetched({ ...start.source })?.sha).toBe(running));
+    expect(await afterPolls(watch.done)).toBe(STILL_RUNNING);
+
+    push(ACME_API, invalidFactoryFolder(), STAGING);
+    const restarted = boot();
+    await restarted.poller.sync();
+    watch.stop();
+
+    expect(restarted.starts.map((s) => [s.source.branch, s.sha])).toEqual([[STAGING, running]]);
+    expect(restarted.poller.states.get(ACME_API)).toEqual({
+      status: "invalid_configuration",
+      reason: INVALID_FIRST_REASON,
+    });
+  });
+
+  test("a restart follows the branch's creation and its deletion, and stable heads cause none", async () => {
+    const { gh, poller, starts, push, deleteBranch, boot } = await setup([ACME_API], FAST);
+    const onMain = push(ACME_API, validFactoryFolder({ name: "acme-api" }));
+    await poller.sync();
+    const first = watching(starts[0]!, gh);
+    expect(await afterPolls(first.done)).toBe(STILL_RUNNING);
+
+    const onStaging = push(ACME_API, validFactoryFolder({ name: "acme-api" }), STAGING);
+    await poller.sync();
+    expect(await first.done).toBe(true);
+
+    const second = boot();
+    await second.poller.sync();
+    expect(second.starts.map((s) => [s.source.branch, s.sha])).toEqual([[STAGING, onStaging]]);
+    const staging = watching(second.starts[0]!, gh);
+    expect(await afterPolls(staging.done)).toBe(STILL_RUNNING);
+
+    deleteBranch(ACME_API, STAGING);
+    await second.poller.sync();
+    expect(await staging.done).toBe(true);
+
+    const third = boot();
+    await third.poller.sync();
+    expect(third.starts.map((s) => [s.source.branch, s.sha])).toEqual([["main", onMain]]);
+    const main = watching(third.starts[0]!, gh);
+    expect(await afterPolls(main.done)).toBe(STILL_RUNNING);
+    main.stop();
+  });
+
+  test("a branch name with a URL delimiter is looked up encoded, and is not mistaken for the default branch", async () => {
+    const hashed = "factory#staging";
+    const { poller, starts, push, requests } = await setup([ACME_API], { definitionsBranch: hashed });
+    push(ACME_API, validFactoryFolder({ name: "from-main" }));
+    push(ACME_API, validFactoryFolder({ name: "from-hashed" }), hashed);
+    await poller.sync();
+
+    expect(starts.map((s) => [s.cfg.name, s.source.branch])).toEqual([["from-hashed", hashed]]);
+    expect(requests.filter((path) => path.includes("/git/ref/heads/"))).toEqual([
+      `/repos/${ACME_API}/git/ref/heads/factory%23staging`,
+      `/repos/${ACME_API}/git/ref/heads/factory%23staging`,
+    ]);
   });
 });

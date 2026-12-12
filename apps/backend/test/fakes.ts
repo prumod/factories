@@ -201,6 +201,11 @@ export class FakeGitHub implements GitHubApi {
     return sha;
   }
 
+  /** Create `branch` of a definitions repo at the existing commit `sha`. */
+  createDefinitionsBranch(repo: string, branch: string, sha: string): void {
+    this.repos.get(repo)?.branches.set(branch, sha);
+  }
+
   /** Delete `branch` of a definitions repo; its commits stay. */
   deleteDefinitionsBranch(repo: string, branch: string): void {
     this.repos.get(repo)?.branches.delete(branch);
@@ -215,9 +220,11 @@ export class FakeGitHub implements GitHubApi {
     const missing = () => new GitHubError(`${method} ${path}: HTTP 404: {"message":"Not Found"}`, 404);
     let g: RegExpExecArray | null;
     if ((g = /^ref\/heads\/(.+)$/.exec(m[2]!))) {
-      const sha = r.branches.get(g[1]!);
+      // As GitHub reads the URL: a `#` or `?` that is not encoded ends the path, and the segments are decoded.
+      const branch = decodeURIComponent(new URL(g[1]!, "https://github.invalid/").pathname.slice(1));
+      const sha = r.branches.get(branch);
       if (!sha) throw missing();
-      return { ref: `refs/heads/${g[1]}`, object: { sha, type: "commit" } };
+      return { ref: `refs/heads/${branch}`, object: { sha, type: "commit" } };
     }
     if ((g = /^trees\/([0-9a-f]{40})$/.exec(m[2]!))) {
       const tree = r.commits.get(g[1]!);
