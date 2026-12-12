@@ -1,7 +1,8 @@
 ---
 description: Reviews a candidate commit adversarially and reports a verdict for human decisions.
-workerRole: REVIEW
-model: claude-opus-5-5
+workerRole: verify
+harness:
+  model: claude-opus-5-5
 ---
 <!-- Adapted from an example set (MIT License, Copyright (C) 2026 Denver Technologies, Inc.). See LICENSES/example-set.txt. -->
 # Review
