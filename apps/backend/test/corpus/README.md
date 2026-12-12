@@ -44,7 +44,14 @@ held back start to load or meet their next reason: `ofs-corpus.test.ts` fails an
 in the same change. `ofs-corpus-run.test.ts` runs every definition that loads, in an application test.
 
 `ofs-conformance.test.ts` is the other half: one rejected definition, with its exact error, for every MUST in the
-spec's section 5.
+spec's section 5. Three rows are **deferred** (`deferred: "<reason>"`): M8 (secret values never appear in Factory
+files), M11 (every `spawnableBy` name exists) and M12 (`spawnableBy` is absent when a Blueprint exists). Decision 13
+rejects every `secrets` and `spawnableBy` key as not supported yet, and that rejection fires before the rule can be
+exercised: the M8 row fails the same way for a legal secret name, and the M11 and M12 rows fail the same way for a valid
+allowlist. Each deferred row keeps asserting today's named rejection, so the table is complete, but it proves the
+feature ban and not the rule. The test reports the deferred ids (32 of the 35 MUSTs are exercised), and a row becomes
+exercised when the feature is supported and its row gets an input that reaches the rule. The factory adds no validation
+for an unsupported feature.
 
 `our-fixture/` is our own definition with nested Scopes and Gates. It is not from the spec or from Warp: Warp's only
 nested-Scope example also needs a Gate on a Scope and events this factory does not run.

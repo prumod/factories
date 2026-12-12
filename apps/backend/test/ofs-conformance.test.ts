@@ -5,8 +5,10 @@
  * for the definition's folder.
  *
  * Some MUSTs are enforced by the OFS JSON Schemas alone (M19, M22, M24 to M28, ...), some by this loader (M5 to M7, M9 to
- * M18, M20, M23, M29 to M39), and some only by a feature this factory rejects as a whole (M8, M11, M12): their rows show
- * the reason a person gets.
+ * M18, M20, M23, M29 to M39), and some only by a feature this factory rejects as a whole (M8, M11, M12). Those three
+ * rows are `deferred`: decision 13's rejection of `secrets` and `spawnableBy` fires before the rule can be exercised,
+ * so each asserts the rejection a person gets today and proves nothing about the rule. The MUST count below says how
+ * many MUSTs are exercised and how many are deferred.
  */
 import { rmSync } from "node:fs";
 import { join } from "node:path";
@@ -25,7 +27,17 @@ interface Must {
   /** Builds the definition: a valid flat tree (or a nested one) and the change that breaks the MUST. */
   build: () => string;
   error: string;
+  /**
+   * Set when decision 13's rejection of an unsupported feature (`secrets`, `spawnableBy`) fires before the rule can be
+   * exercised: the row still asserts today's named rejection, and says here what it does not prove.
+   */
+  deferred?: string;
 }
+
+const SECRETS_BAN =
+  "this factory rejects every `secrets` key (decision 13), so the rule on secret values is not exercised: the same error follows a legal secret name";
+const SPAWNABLE_BAN =
+  "this factory rejects every `spawnableBy` key (decision 13), so the rule on its names is not exercised: the same error follows a valid allowlist";
 
 const edit = (change: (factory: Dict) => void) => (): string => flatOfs(change);
 
@@ -107,6 +119,7 @@ const MUSTS: ReadonlyArray<Must> = [
     broken: "a token value where a secret name goes",
     build: edit((factory) => (factory.secrets = ["ghp_0123456789abcdefghijklmnopqrstuvwxyz"])),
     error: "<root>/factory.yaml: 'secrets' is not supported yet",
+    deferred: SECRETS_BAN,
   },
   // 5.2 Workers
   {
@@ -136,12 +149,14 @@ const MUSTS: ReadonlyArray<Must> = [
     broken: "spawnableBy names a Worker that does not exist",
     build: withFiles(worker("spawnableBy: [ghost]\n")),
     error: "<root>/workers/builder/worker.md: 'spawnableBy' is not supported yet",
+    deferred: SPAWNABLE_BAN,
   },
   {
     id: "M12: spawnableBy is not declared when factory.yaml has a blueprint",
     broken: "spawnableBy on a Worker of a Blueprint factory",
     build: withFiles(worker("spawnableBy: [driver]\n")),
     error: "<root>/workers/builder/worker.md: 'spawnableBy' is not supported yet",
+    deferred: SPAWNABLE_BAN,
   },
   {
     id: "M13: a named runner has a runners/<runner>.yaml",
@@ -528,7 +543,22 @@ describe("the MUSTs of SPEC.md section 5", () => {
     expect(Array.from({ length: 35 }, (_, index) => index + 5).filter((number) => !numbers.has(number))).toEqual([]);
   });
 
-  test.each(MUSTS.map((must) => [`${must.id} -- ${must.broken}`, must] as const))("%s", (_name, must) => {
+  test("the deferred MUSTs are M8, M11 and M12, and the rest are exercised", () => {
+    const numbersOf = (musts: ReadonlyArray<Must>): Set<number> =>
+      new Set(musts.flatMap(({ id }) => NUMBERED(id) ?? []));
+    const deferred = MUSTS.filter((must) => must.deferred !== undefined);
+    const withoutReason = deferred.flatMap((must) => (must.deferred?.trim() ? [] : [must.id]));
+    // 35 MUSTs (M5 to M39): 32 have a row that exercises the rule, 3 are deferred.
+    expect([...numbersOf(deferred)]).toEqual([8, 11, 12]);
+    expect(numbersOf(MUSTS.filter((must) => must.deferred === undefined)).size).toBe(32);
+    expect(withoutReason).toEqual([]);
+  });
+
+  test.each(
+    MUSTS.map(
+      (must) => [`${must.deferred === undefined ? "" : "(deferred) "}${must.id} -- ${must.broken}`, must] as const,
+    ),
+  )("%s", (_name, must) => {
     const root = must.build();
     const message = messageOf(root);
     const checked = validate(root);
