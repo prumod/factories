@@ -100,10 +100,15 @@ describe("a corpus definition runs from its automation to `end`", () => {
     const { db } = await freshDb();
     const run = await runToEnd(engineFor(db, world), db, world);
 
-    expect(await historyOf(db, run)).toEqual(walk.history);
+    const history = await historyOf(db, run);
+    // A delivered run opens its pull request; one the delivery guardrail stops says why and opens none.
+    const reachedDone = walk.final === "DONE";
+    const reason = reachedDone ? "" : await lastReason(db, run);
+
+    expect(history).toEqual(walk.history);
     expect(run.state).toBe(walk.final);
-    if (walk.final === "DONE") expect(world.gh.pulls).toHaveLength(1);
-    else expect(await lastReason(db, run)).toContain(NO_VERIFIER);
+    expect(world.gh.pulls).toHaveLength(reachedDone ? 1 : 0);
+    expect(reason).toContain(reachedDone ? "" : NO_VERIFIER);
     // Every Transition the script names was asked for, in order, and nothing was left unasked.
     expect(world.choices).toEqual([]);
   });
