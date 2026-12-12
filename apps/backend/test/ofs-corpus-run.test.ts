@@ -154,7 +154,7 @@ describe("our fixture with nested Scopes and Gates", () => {
       "DONE",
     ]);
     // The Scope's driver reads each Gate reply of its Stage when it picks the Transition.
-    expect(routed.filter(({ stage }) => stage === "review").map(({ gates }) => gates["design-check"].reply)).toEqual([
+    expect(routed.flatMap(({ stage, gates }) => (stage === "review" ? [gates["design-check"].reply] : []))).toEqual([
       "revise the error message",
       "approve",
     ]);

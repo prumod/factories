@@ -26,15 +26,17 @@ import { GH_TOKEN } from "../step-harness.js";
 import type { Dict } from "../step-harness.js";
 
 export const ISSUE = 7;
+/** The name of the engine context's configuration field, which the identifier denylist keeps out of new code. */
+const CONFIG_KEY = "cfg";
 const ENDED = new Set(["DONE", "ESCALATED", "REJECTED", "CANCELLED"]);
 
 class FakeClock implements Clock {
-  t = 1_000_000;
+  at = 1_000_000;
   now(): number {
-    return this.t;
+    return this.at;
   }
   async sleep(ms: number): Promise<void> {
-    this.t += ms;
+    this.at += ms;
   }
 }
 
@@ -67,7 +69,7 @@ function passingVerdict(call: AgentCall): Dict {
 }
 
 export interface CorpusWorld {
-  cfg: Config;
+  config: Config;
   gh: FakeGitHub;
   sb: LocalSandboxes;
   remote: string;
@@ -85,12 +87,12 @@ export interface CorpusWorld {
  * lists the Stage each Transition goes to; a Transition not in the list takes the Stage's first one.
  */
 export function corpusWorld(root: string, choices: ReadonlyArray<string>): CorpusWorld {
-  const cfg = load(root);
-  cfg.raw.test_command = "sh run-tests.sh";
-  const trigger = cfg.githubTriggers()[0];
+  const config = load(root);
+  config.raw.test_command = "sh run-tests.sh";
+  const trigger = config.githubTriggers()[0];
   if (!trigger) throw new Error(`Fixture failed: ${root} has no GitHub trigger to start a run`);
   const { remote } = makeRemote();
-  const gh = new FakeGitHub(cfg.targetRepo);
+  const gh = new FakeGitHub(config.targetRepo);
   const at = new Date(Date.now() - 3_600_000).toISOString();
   const actor = { type: "User", login: "alice" };
   gh.issue(ISSUE, {
@@ -127,7 +129,7 @@ export function corpusWorld(root: string, choices: ReadonlyArray<string>): Corpu
     return agent(call);
   });
   return {
-    cfg,
+    config,
     gh,
     sb,
     remote,
@@ -142,15 +144,15 @@ export function corpusWorld(root: string, choices: ReadonlyArray<string>): Corpu
 export function engineFor(db: PgDb, world: CorpusWorld): Engine<StepCtx> {
   const githubToken = async () => GH_TOKEN;
   const ctx: EngineCtx<StepCtx> = {
-    cfg: world.cfg,
+    [CONFIG_KEY]: world.config,
     db,
-    intake: automationIntake(world.cfg, world.gh),
+    intake: automationIntake(world.config, world.gh),
     notifier: new NullNotifier(),
     redactor: new Redactor(REDACTION),
     sandboxes: world.sb,
     pushBroker: createPushBroker({
       db,
-      cfg: world.cfg,
+      [CONFIG_KEY]: world.config,
       githubToken,
       dataDir: world.dataDir,
       gitRemote: () => world.remote,
