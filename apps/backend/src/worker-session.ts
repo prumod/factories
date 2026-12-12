@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
+import { RECORD_ROLE } from "./blueprint.js";
 import type { StageAssignment } from "./blueprint.js";
 import type { StepCtx } from "./ctx.js";
-import type { Run, Step } from "./db.js";
+import type { Db, Run, Step } from "./db.js";
 import { waitStateOf } from "./waits.js";
 
 type Outcome = NonNullable<Step["outcome"]>;
@@ -20,7 +21,9 @@ export function isInline(ctx: StepCtx, assignment: StageAssignment): boolean {
 /** Failed tries and other Workers do not contribute to the Foreman's session. */
 export async function loadPreviousSessionSteps(ctx: StepCtx, step: Step): Promise<Array<Step>> {
   return listStepsBefore(await ctx.db.stepsForRun(step.run_id), step).filter(
-    (prior) => prior.status === "succeeded" && ofsStage(ctx, prior.state)?.worker === ctx.cfg.blueprint?.worker,
+    (prior) =>
+      prior.status === "succeeded" &&
+      (prior.role === RECORD_ROLE.transition || ofsStage(ctx, prior.state)?.worker === ctx.cfg.blueprint?.worker),
   );
 }
 
@@ -30,7 +33,7 @@ export async function readSessionTranscript(steps: ReadonlyArray<Step>): Promise
   return transcripts.map((transcript) => transcript.replace(/\n?$/, "\n")).join("");
 }
 
-function readStageOutputs(outcome: Outcome): unknown {
+export function readStageOutputs(outcome: Outcome): unknown {
   if (outcome.child_run) return outcome.child_run.outputs;
   if (Object.hasOwn(outcome, "outputs")) return outcome.outputs;
   if (outcome.implement && Object.hasOwn(outcome.implement, "outputs")) return outcome.implement.outputs;
@@ -39,7 +42,11 @@ function readStageOutputs(outcome: Outcome): unknown {
 
 function buildStageInputs(instructions: string, steps: ReadonlyArray<Step>) {
   const completed = steps.filter(
-    (prior) => prior.status === "succeeded" && prior.outcome && waitStateOf(prior.outcome) === null,
+    (prior) =>
+      prior.role !== RECORD_ROLE.transition &&
+      prior.status === "succeeded" &&
+      prior.outcome &&
+      waitStateOf(prior.outcome) === null,
   );
   return {
     instructions,
@@ -49,16 +56,31 @@ function buildStageInputs(instructions: string, steps: ReadonlyArray<Step>) {
 
 function listStepsBefore(steps: Array<Step>, step: Step): Array<Step> {
   return steps
-    .filter((prior) => prior.state_seq < step.state_seq)
+    .filter((prior) => prior.state_seq < step.state_seq || (prior.state_seq === step.state_seq && prior.try < step.try))
     .sort((first, second) => first.state_seq - second.state_seq || first.try - second.try);
 }
 
 export async function inputsForStage(ctx: StepCtx, step: Step): Promise<Record<string, unknown>> {
+  if (step.role === RECORD_ROLE.transition) return {};
   const instructions = ofsStage(ctx, step.state)?.inputs;
   if (instructions === undefined) return {};
   return {
     "stage-inputs.json": buildStageInputs(instructions, listStepsBefore(await ctx.db.stepsForRun(step.run_id), step)),
   };
+}
+
+export async function completedStageStep(db: Db, transition: Step): Promise<Step> {
+  const steps = await db.stepsForRun(transition.run_id);
+  const completed = steps.find(
+    (step) =>
+      step.state_seq === transition.state_seq &&
+      step.try < transition.try &&
+      step.role !== RECORD_ROLE.transition &&
+      step.status === "succeeded" &&
+      step.outcome,
+  );
+  if (!completed) throw new Error(`Transition Step ${transition.id} has no completed Stage`);
+  return completed;
 }
 
 /** The dispatched Worker's Step records the child run and the handoff the parent receives. */

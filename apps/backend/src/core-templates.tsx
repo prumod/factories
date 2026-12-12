@@ -35,6 +35,7 @@ export const CORE_TEMPLATE_EVENTS: ReadonlyArray<EventName> = [
   "rejected",
   "pr-body",
   "stage-prompt",
+  "transition-prompt",
   "goal-round-prompt",
   "wait-reply-prompt",
   "restart-prompt",
@@ -286,10 +287,28 @@ export function registerCoreTemplates(on: On): void {
           ""
         )}
         <StageSkills skills={stage.skills} />
-        <Routes routes={stage.routes} />
+        {factory.blueprint?.format === "0.1" ? (
+          <p>Report the Stage result. The Foreman chooses the Transition.</p>
+        ) : (
+          <Routes routes={stage.routes} />
+        )}
       </>
     );
   });
+
+  on("transition-prompt", ({ stage, workerPrompt }) => (
+    <>
+      {workerPrompt}
+      <h2>{stage === null ? "Choose where the run starts" : `Choose the Transition after ${stage}`}</h2>
+      <p>
+        Read <code>/workspace/.factory/transition.json</code> for the Stage outputs and the declared Transitions. For a
+        start choice, read <code>/workspace/.factory/ticket.json</code> for the issue. Evaluate the <code>when</code>{" "}
+        conditions in declaration order. Write the target of the first matching Transition as <code>route</code> and
+        explain your choice in <code>reason</code>.
+      </p>
+      <p>Questions belong inside a Stage. If you need a person to decide, choose a declared escalation Transition.</p>
+    </>
+  ));
 
   on("goal-round-prompt", ({ check }) => (
     <>

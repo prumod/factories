@@ -296,13 +296,17 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     revert: boolean,
     move: { state: string; reason: string; fields: RunFields },
   ): Promise<Run> {
+    const fields =
+      ctx.cfg.blueprint?.format === "0.1"
+        ? { ...move.fields, rework_counts: {}, rework_start_seq: run.state_seq + 1 }
+        : move.fields;
     if (revert && run.branch) {
       let moved: boolean;
       try {
         moved = await ctx.pushBroker.revert(run, {
           step,
           states,
-          move,
+          move: { ...move, fields },
           beforePush: async () => {
             await host.killCurrentSandbox(run);
             await host.postGateOfWait(run, move.state, move.reason);
@@ -316,7 +320,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       }
       if (!moved) throw changedWhileActing(action, run);
       // The Revert's move committed in the push broker's transaction: the snapshot it spends is deleted here, once.
-      const spent = spentSnapshot(run, move.state, move.fields);
+      const spent = spentSnapshot(run, move.state, fields);
       if (spent) await host.discardSnapshot(spent);
       await host.announce(run, move.state, move.reason);
       return loadRun(run.id);
@@ -324,7 +328,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
     // A revert with no branch has nothing to reset, but it still stops the sandbox before the move, as before.
     if (revert) await host.killCurrentSandbox(run);
     await host.postGateOfWait(run, move.state, move.reason);
-    const moved = await moveForOperator(run, action, move.state, move.reason, null, move.fields);
+    const moved = await moveForOperator(run, action, move.state, move.reason, null, fields);
     if (!revert) await host.killCurrentSandbox(run);
     return moved;
   }
@@ -566,11 +570,13 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
         if (spent) await host.discardSnapshot(spent);
         await host.killCurrentSandbox(run);
       }
-      try {
-        await host.enterStage(fresh, ctx.cfg.entryStage(run.automation), "restarted by operator");
-      } catch (error) {
-        // The scheduler may pick up the fresh RECEIVED run on its own tick first. The run has then left RECEIVED, which is what the restart wants.
-        if (!(error instanceof RunChangedError)) throw error;
+      if (!ctx.cfg.startTransitions(fresh.automation)) {
+        try {
+          await host.enterStage(fresh, ctx.cfg.entryStage(run.automation), "restarted by operator");
+        } catch (error) {
+          // The scheduler may already have moved the fresh run out of RECEIVED.
+          if (!(error instanceof RunChangedError)) throw error;
+        }
       }
       return { run: await loadRun(fresh.id) };
     },

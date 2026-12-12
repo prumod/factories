@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS runs (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   revert_pending JSONB,
   wait_snapshot_id TEXT,
-  rework_counts JSONB NOT NULL DEFAULT '{}'::jsonb
+  rework_counts JSONB NOT NULL DEFAULT '{}'::jsonb,
+  rework_start_seq INTEGER
 );
 CREATE TABLE IF NOT EXISTS run_states (
   id BIGSERIAL PRIMARY KEY,
@@ -151,6 +152,7 @@ ALTER TABLE runs ADD COLUMN IF NOT EXISTS revert_pending JSONB;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS wait_snapshot_id TEXT;
 -- How many send-backs each Stage has taken in the run, keyed by Stage id. A move that sends the run back raises its Stage's count in the same transaction.
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS rework_counts JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS rework_start_seq INTEGER;
 -- One row per (factory, stake): where the stake stands in its schedule. A stake whose file is gone keeps its row.
 CREATE TABLE IF NOT EXISTS stake_schedules (
   factory TEXT NOT NULL,
@@ -268,7 +270,15 @@ BEGIN
 END $$;
 `;
 
-export const RUN_JSON: ReadonlyArray<string> = ["ticket", "plan", "verdict", "verdict_history", "feedback", "pr"];
+export const RUN_JSON: ReadonlyArray<string> = [
+  "ticket",
+  "plan",
+  "verdict",
+  "verdict_history",
+  "feedback",
+  "pr",
+  "rework_counts",
+];
 export const STEP_JSON: ReadonlyArray<string> = ["outcome", "models_used", "transcripts", "evidence"];
 const MIGRATE_LOCK = 4242;
 const log = getLogger("factory.db");
@@ -293,6 +303,9 @@ export interface Run {
   arrival_at: Date;
   factory_version: string;
   fix_attempts: number;
+  rework_counts?: Record<string, number>;
+  /** The state sequence of the latest 0.1 Rewind or Rerun. */
+  rework_start_seq?: number | null;
   plan: Dict | null;
   verdict: Dict | null;
   verdict_history: Array<Dict> | null;
@@ -454,7 +467,8 @@ export type StepFields = Partial<Omit<Step, "id" | "run_id" | "reattaches" | "ag
 /** How a claimed step ended: what it produced, or why it failed or was interrupted, and when. */
 export type StepEnd =
   | { status: "succeeded"; outcome: Dict; finished_at: Date; session_snapshot_id?: string }
-  | { status: "failed" | "interrupted"; error: string; finished_at: Date };
+  | { status: "failed"; error: string; finished_at: Date; outcome?: Dict }
+  | { status: "interrupted"; error: string; finished_at: Date };
 
 /** What one save of a chat message writes: the message (null: nothing) and new content for other stored messages. */
 export type ChatMessageMerge = (

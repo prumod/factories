@@ -22,6 +22,7 @@ import type { Run } from "../src/db.js";
 import { Engine, RunActionError } from "../src/engine.js";
 import { runBranch } from "../src/gitops.js";
 import { createPushBroker } from "../src/push-broker.js";
+import { build as buildRunRecord } from "../src/records.js";
 import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
 import { AUTHOR, cannedAgent, FakeGitHub, makeRemote, remoteSha, sh, tmp, writeIn } from "./fakes.js";
@@ -30,6 +31,7 @@ import type { AgentCall } from "./fakes/local-sandboxes.js";
 import { variant, stageOf, nested } from "./engine-definition.js";
 import { flatOfs, writeOfsFile } from "./ofs-definition.js";
 import { write, REDACTION } from "./helpers.js";
+import { awaitRecordedAgent, Mortal } from "./reattach-harness.js";
 import { GH_TOKEN, usePostgres } from "./step-harness.js";
 import type { Dict } from "./step-harness.js";
 
@@ -107,6 +109,14 @@ function verdict(call: AgentCall, over: Dict = {}): Dict {
   };
 }
 
+function transitionContext(call: AgentCall): Dict {
+  return JSON.parse(readFileSync(join(call.root, "workspace/.factory/transition.json"), "utf8"));
+}
+
+function chooseTransition(call: AgentCall, route?: string, reason = "Follow the declared Transition"): Dict {
+  return { skill: "transition", route: route ?? transitionContext(call).routes[0].to, reason };
+}
+
 // ---- the outside world ----
 
 class FakeClock implements Clock {
@@ -156,6 +166,7 @@ function outside(dir: string): Outside {
     plan: () => PLAN,
     implement: implementOk,
     verify: (call) => verdict(call),
+    transition: chooseTransition,
     grade: (call) => grade(call),
   };
   const agent = cannedAgent(results, `token ${GH_TOKEN}`);
@@ -207,7 +218,12 @@ class RecordingThreadSync implements ThreadSyncAdapter {
   }
 }
 
-function factory(db: PgDb, o: Outside, threadSync?: ThreadSyncAdapter): Engine<StepCtx> {
+function factory(
+  db: PgDb,
+  o: Outside,
+  threadSync?: ThreadSyncAdapter,
+  sandboxes: EngineCtx<StepCtx>["sandboxes"] = o.sb,
+): Engine<StepCtx> {
   const githubToken = async () => GH_TOKEN;
   const ctx: EngineCtx<StepCtx> = {
     cfg: o.cfg,
@@ -215,7 +231,7 @@ function factory(db: PgDb, o: Outside, threadSync?: ThreadSyncAdapter): Engine<S
     intake: o.intake,
     notifier: new NullNotifier(),
     redactor: new Redactor(REDACTION),
-    sandboxes: o.sb,
+    sandboxes,
     pushBroker: createPushBroker({ db, cfg: o.cfg, githubToken, dataDir: o.dataDir, gitRemote: () => o.remote }),
     gh: o.gh,
     githubToken,
@@ -312,11 +328,382 @@ Implement the assigned issue.
 }
 
 describe("a run walks a flat Open Factory Spec Blueprint", () => {
+  dbTest("the Foreman reads review outputs and chooses the next Stage in its own session", async () => {
+    const dir = flatOfs((definition: Dict) => {
+      definition.blueprint.start.to = "read";
+      definition.blueprint.stages = {
+        read: { worker: "driver", prompt: "Read the issue.", to: "review" },
+        review: {
+          worker: "reviewer",
+          prompt: "Review the change.",
+          outputs: "Review findings.",
+          to: [
+            { stage: "escalated", when: "A finding needs human judgment" },
+            { stage: "implement", when: "The issue can be addressed" },
+          ],
+        },
+        ...definition.blueprint.stages,
+      };
+    });
+    writeOfsFile(dir, "workers/reviewer/worker.md", "---\nworkerRole: review\nmodel: review-model\n---\nReview.\n");
+    addOfsIntake(dir);
+    let reviewContext: Dict | undefined;
+    const { o, db, run } = await play(dir, (world) => {
+      world.results.triage = () => ({ ...TRIAGE, route: "review" });
+      world.results.stage = () => ({
+        skill: "stage",
+        summary: "Reviewed",
+        route: "escalated",
+        outputs: { finding: "The issue can be addressed" },
+      });
+      world.results.transition = (call) => {
+        const context = transitionContext(call);
+        if (context.stage === "review") reviewContext = context;
+        return chooseTransition(call, context.stage === "review" ? "implement" : undefined);
+      };
+    });
+    const steps = await db.stepsForRun(run.id);
+    const review = steps.find((step) => step.state === "review" && step.outcome?.skill === "stage");
+    const routing = steps.find((step) => step.state === "review" && step.outcome?.skill === "transition");
+    const session = routing?.transcripts?.[0]
+      ? JSON.parse(readFileSync(routing.transcripts[0], "utf8").split("\n")[0]!).session_id
+      : null;
+    const prompt = o.agentCalls.find((call) => call.skill === "transition")?.command;
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "read", "review", "implement", "verify", "OPEN_PR", "DONE"]);
+    expect(session).toBe("session-sb-1");
+    expect(reviewContext).toEqual({
+      stage: "review",
+      outputs: { finding: "The issue can be addressed" },
+      routes: [
+        { to: "escalated", when: "A finding needs human judgment" },
+        { to: "implement", when: "The issue can be addressed" },
+      ],
+    });
+    expect(prompt).toContain("transition.json");
+    expect(review?.outcome).not.toHaveProperty("route");
+    expect(o.agentCalls.find((call) => call.skill === "stage")?.command).not.toContain(
+      "A finding needs human judgment",
+    );
+  });
+
+  dbTest.each([
+    ["missing", "ESCALATED", "route missing is not a route of stage implement"],
+    ["end", "ESCALATED", "no verify-role Stage passed on the head commit"],
+    ["escalated", "ESCALATED", "The Foreman chose to stop here"],
+    ["rejected", "REJECTED", "The Foreman chose to stop here"],
+  ])("handles the Foreman's %s choice after an unverified change", async (route, state, reason) => {
+    const dir = flatOfs((definition: Dict) => {
+      definition.blueprint.stages.implement.to = [
+        { stage: "end", when: "ready" },
+        { stage: "escalated", when: "needs human judgment" },
+        { stage: "rejected", when: "outside the scope" },
+      ];
+    });
+    addOfsIntake(dir);
+    const { o, db, run } = await play(dir, (world) => {
+      world.results.implement = (call) => ({ ...implementOk(call), route: "verify" });
+      world.results.transition = () => ({ skill: "transition", route, reason: "The Foreman chose to stop here" });
+    });
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "implement", state]);
+    expect(await lastReason(db, run)).toContain(reason);
+    expect(o.gh.pulls).toEqual([]);
+  });
+
+  dbTest.each([
+    [undefined, 2],
+    [1, 1],
+  ] as const)("bounds a Foreman loop without a Stage rework_limit (factory setting %s)", async (configured, limit) => {
+    const dir = flatOfs((definition: Dict) => {
+      if (configured !== undefined) definition.max_fix_attempts = configured;
+      definition.blueprint.start.to = "read";
+      definition.blueprint.stages = {
+        read: {
+          worker: "driver",
+          prompt: "Read the issue.",
+          to: [
+            { stage: "read", when: "There is more to read" },
+            { stage: "end", when: "There is nothing left to read" },
+          ],
+        },
+      };
+    });
+    addOfsIntake(dir);
+
+    const { db, run } = await play(dir);
+
+    expect(await history(db, run)).toEqual([
+      "RECEIVED",
+      ...Array.from({ length: limit + 1 }, () => "read"),
+      "ESCALATED",
+    ]);
+    expect(await lastReason(db, run)).toContain(`read reached its rework limit of ${limit}`);
+  });
+
+  dbTest.each(["rewind", "rerun"] as const)(
+    "a %s resets reached Stages and rework counts after escalation",
+    async (action) => {
+      const dir = flatOfs((definition: Dict) => {
+        definition.blueprint.start.to = "read";
+        definition.blueprint.stages = {
+          read: { worker: "driver", prompt: "Read the issue.", to: "review" },
+          review: {
+            worker: "driver",
+            prompt: "Review the issue.",
+            to: [
+              { stage: "read", when: "The issue needs another pass" },
+              { stage: "rejected", when: "The issue is out of scope" },
+              { stage: "end", when: "The issue has been resolved" },
+            ],
+          },
+        };
+      });
+      addOfsIntake(dir);
+      const { o, db, eng, run } = await play(dir);
+      const escalation = await lastReason(db, run);
+      if (action === "rewind") {
+        const { run: stopped } = await eng.rewindRun(run.id, "read", run.state_seq);
+        await eng.continueRun(stopped.id, stopped.state_seq);
+      } else {
+        await eng.rerunRun(run.id, "read", run.state_seq);
+      }
+      let returned = false;
+      o.results.transition = () => {
+        const route = returned ? "rejected" : "read";
+        returned = true;
+        return { skill: "transition", route, reason: "Follow the declared Transition" };
+      };
+      const ended = await runToEnd(eng, db, o);
+
+      expect(escalation).toContain("read reached its rework limit of 2");
+      expect(await history(db, ended)).toEqual([
+        "RECEIVED",
+        "read",
+        "review",
+        "read",
+        "review",
+        "read",
+        "review",
+        "ESCALATED",
+        ...(action === "rewind" ? ["STOPPED"] : []),
+        "read",
+        "review",
+        "read",
+        "review",
+        "REJECTED",
+      ]);
+      expect(await db.reworkCount(run.id, "read")).toBe(1);
+      expect(await db.reworkCount(run.id, "review")).toBe(1);
+    },
+  );
+
+  function conditionalExit(): string {
+    const dir = flatOfs((definition: Dict) => {
+      definition.blueprint.stages.implement.to = [
+        { stage: "verify", when: "The change is ready to verify" },
+        { stage: "escalated", when: "The change needs human judgment" },
+      ];
+    });
+    addOfsIntake(dir);
+    return dir;
+  }
+
+  dbTest("gives the Foreman a full timeout budget after the Stage finishes", async () => {
+    const world = outside(conditionalExit());
+    world.cfg.raw.timeouts_minutes.implement = 1;
+    const { db } = await freshDb();
+    const engine = factory(db, world);
+    const turn = world.sb.holdNextTurn("transition");
+    const sleep = world.clock.sleep.bind(world.clock);
+    world.clock.sleep = async (ms) => {
+      await world.sb.nextTurnEnd();
+      await sleep(ms);
+    };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() - 50_000);
+      const stage = await untilState(engine, db, world, "implement");
+      await cycle(engine);
+      vi.setSystemTime(stage.state_entered_at.getTime() + 55_000);
+      await engine.advance(stage);
+      await turn.started;
+      const choice = (await db.currentStep(stage))!;
+      vi.setSystemTime(choice.started_at!.getTime() + 25_000);
+      await engine.advance(stage);
+      const duringChoice = (await db.getRun(stage.id))!;
+
+      vi.setSystemTime(choice.started_at!.getTime() + 61_000);
+      await engine.advance(duringChoice);
+      const run = (await db.getRun(stage.id))!;
+
+      expect(duringChoice.state).toBe("implement");
+      expect(await history(db, run)).toEqual(["RECEIVED", "implement", "ESCALATED"]);
+      expect(await lastReason(db, run)).toBe("The Foreman's choice timed out after 1 minute");
+    } finally {
+      await turn.finish();
+      await Promise.all(engine.inflight);
+      vi.useRealTimers();
+    }
+  });
+
+  dbTest.each([
+    ["malformed", "result does not match its schema"],
+    ["missing", "no result file"],
+  ])("retries a %s Transition result, then escalates", async (result, reason) => {
+    const { db, run } = await play(conditionalExit(), (world) => {
+      if (result === "missing") {
+        world.sb.before.push((_sandbox, command) =>
+          command.includes("transition.json") ? { exitCode: 0, stdout: "", stderr: "" } : undefined,
+        );
+      } else {
+        world.results.transition = () => ({ skill: "transition", route: "verify" });
+      }
+    });
+    const steps = await db.stepsForRun(run.id);
+    const choices = steps.filter((step) => step.role === "foreman");
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "implement", "ESCALATED"]);
+    expect(choices.map((step) => step.status)).toEqual(["failed", "failed"]);
+    expect(choices.map((step) => step.error)).toEqual([
+      expect.stringContaining(reason),
+      expect.stringContaining(reason),
+    ]);
+    expect(await lastReason(db, run)).toContain(reason);
+  });
+
+  dbTest("a Question during a Foreman choice escalates without retrying", async () => {
+    const { db, run } = await play(conditionalExit(), (world) => {
+      world.results.transition = () => ({
+        skill: "question",
+        prompt: `Is the change ready to verify with ${GH_TOKEN}?`,
+      });
+    });
+    const choices = (await db.stepsForRun(run.id)).filter((step) => step.role === "foreman");
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "implement", "ESCALATED"]);
+    expect(choices).toHaveLength(1);
+    expect(await lastReason(db, run)).toBe(
+      "The Foreman asked a Question during a Transition choice. Is the change ready to verify with [REDACTED]?",
+    );
+  });
+
+  dbTest("a Stage named escalated wins when the Foreman chooses it", async () => {
+    const dir = flatOfs((definition: Dict) => {
+      definition.blueprint.stages.implement.to = [{ stage: "escalated", when: "Needs a closer look" }];
+      definition.blueprint.stages.escalated = { worker: "checker", prompt: "Check the change.", to: "end" };
+    });
+    addOfsIntake(dir);
+    const { db, run } = await play(dir);
+    const entered = (await db.states(run.id)).find(({ state }) => state === "escalated");
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "implement", "escalated", "OPEN_PR", "DONE"]);
+    expect(entered?.reason).toBe("Follow the declared Transition");
+    expect(run.pr).toMatchObject({ done: true });
+  });
+
+  dbTest("an undeclared choice at a conditional start escalates before a Stage runs", async () => {
+    const dir = flatOfs((definition: Dict) => {
+      definition.blueprint.start.to = [{ stage: "implement", when: "The issue needs a change" }];
+    });
+    addOfsIntake(dir);
+    const { o, db, run } = await play(dir, (world) => {
+      world.results.transition = (call) => chooseTransition(call, "missing");
+    });
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "ESCALATED"]);
+    expect(o.agentCalls.map((call) => call.skill)).toEqual(["transition"]);
+    expect(await lastReason(db, run)).toContain("route missing is not a route of stage start");
+  });
+
+  dbTest("a single unconditional Transition moves directly after a Stage finishes", async () => {
+    const dir = flatOfs();
+    addOfsIntake(dir);
+    const { o, db, run } = await play(dir);
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "OPEN_PR", "DONE"]);
+    expect(o.agentCalls.map((call) => call.skill)).toEqual(["implement", "verify"]);
+  });
+
+  dbTest("a single conditional Transition still asks the Foreman and records its Worker", async () => {
+    const dir = flatOfs((definition: Dict) => {
+      definition.blueprint.stages.implement.to = [{ stage: "verify", when: "always" }];
+    });
+    addOfsIntake(dir);
+    const { o, db, run } = await play(dir);
+    const record = await buildRunRecord(run, db, o.cfg);
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "OPEN_PR", "DONE"]);
+    expect(record.agents).toContainEqual(
+      expect.objectContaining({ state: "implement", role: "foreman", agent: "driver" }),
+    );
+  });
+
+  dbTest("approves a 0.1 plan using the Foreman's stored choice independently of Step order", async () => {
+    const dir = flatOfs((definition: Dict) => {
+      definition.blueprint.start.to = "plan";
+      definition.blueprint.stages = {
+        plan: {
+          worker: "planner",
+          prompt: "Plan the change.",
+          to: [
+            { stage: "rejected", when: "The plan is out of scope" },
+            { stage: "implement", when: "The plan is actionable" },
+          ],
+        },
+        ...definition.blueprint.stages,
+      };
+    });
+    writeOfsFile(dir, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nPlan the change.\n");
+    addOfsIntake(dir);
+    const world = outside(dir);
+    // Exercise the current engine approval path until 0.1 definitions can declare Gates.
+    world.cfg.raw.plan_approval = { required_for_risk: ["high"] };
+    world.results.plan = () => ({ ...PLAN, risk: "high", route: "rejected" });
+    world.results.transition = (call) => chooseTransition(call, "implement");
+    const { db } = await freshDb();
+    const engine = factory(db, world);
+    const waiting = await untilState(engine, db, world, "AWAIT_PLAN_APPROVAL");
+    const steps = await db.stepsForRun(waiting.id);
+    const listing = vi.spyOn(db, "stepsForRun").mockResolvedValue(steps.toReversed());
+    try {
+      await engine.approveRun(waiting.id, waiting.state_seq);
+    } finally {
+      listing.mockRestore();
+    }
+
+    expect(waiting.plan?.route).toBe("implement");
+    expect(await history(db, waiting)).toEqual(["RECEIVED", "plan", "AWAIT_PLAN_APPROVAL", "implement"]);
+  });
+
+  dbTest("the Foreman chooses a conditional start before any Stage runs", async () => {
+    const dir = flatOfs((definition: Dict) => {
+      definition.blueprint.start.to = [
+        { stage: "verify", when: "The branch already has a change" },
+        { stage: "implement", when: "The issue still needs a change" },
+      ];
+    });
+    addOfsIntake(dir);
+    const { db, run } = await play(dir, (world) => {
+      world.results.transition = (call) => {
+        const context = transitionContext(call);
+        return chooseTransition(call, context.stage === "start" ? "implement" : undefined);
+      };
+    });
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "OPEN_PR", "DONE"]);
+    expect((await db.stepsForRun(run.id))[0]?.outcome).toMatchObject({ skill: "transition", route: "implement" });
+  });
+
   function inlineStages(): string {
     const dir = flatOfs((definition: Dict) => {
       definition.blueprint.start.to = "read";
       definition.blueprint.stages = {
-        read: { worker: "driver", prompt: "Read the issue.", to: "decide" },
+        read: {
+          worker: "driver",
+          prompt: "Read the issue.",
+          to: [{ stage: "decide", when: "The issue has been read" }],
+        },
         decide: {
           worker: "driver",
           prompt: "Decide what to do.",
@@ -332,6 +719,75 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     return dir;
   }
 
+  dbTest("an Orchestrator restart after the Stage ends preserves the pending Foreman choice", async () => {
+    const world = outside(inlineStages());
+    const { db } = await freshDb();
+    const first = factory(db, world);
+    await untilState(first, db, world, "read");
+    await cycle(first);
+    const callsBeforeRestart = world.agentCalls.map((call) => call.skill);
+
+    const restarted = factory(db, world);
+    await restarted.recover();
+    const run = await runToEnd(restarted, db, world);
+    const choices = (await db.stepsForRun(run.id)).filter((step) => step.role === "foreman" && step.state === "read");
+    const transcript = readFileSync(choices[0]!.transcripts![0]!, "utf8");
+
+    expect(callsBeforeRestart).toEqual(["triage"]);
+    expect(await history(db, run)).toEqual(["RECEIVED", "read", "decide", "REJECTED"]);
+    expect(await lastReason(db, run)).toBe("Follow the declared Transition");
+    expect(choices).toHaveLength(1);
+    expect(transcript).toContain('"session_id":"session-sb-1"');
+  });
+
+  dbTest("an Orchestrator restart re-attaches a running Foreman choice within its own deadline", async () => {
+    const world = outside(inlineStages());
+    world.cfg.raw.timeouts_minutes.read = 1;
+    const { db } = await freshDb();
+    const sandboxes = new Mortal(world.sb);
+    const first = factory(db, world, undefined, sandboxes);
+    const sleep = world.clock.sleep.bind(world.clock);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() - 50_000);
+      const stage = await untilState(first, db, world, "read");
+      await cycle(first);
+      vi.setSystemTime(stage.state_entered_at.getTime() + 55_000);
+      const turn = world.sb.holdNextTurn("transition");
+      world.clock.sleep = () => sandboxes.died;
+      await first.advance(stage);
+      await turn.started;
+      await awaitRecordedAgent(db, stage);
+      const choice = (await db.currentStep(stage))!;
+      sandboxes.die();
+
+      vi.setSystemTime(choice.started_at!.getTime() + 25_000);
+      world.clock.sleep = async (ms) => {
+        await sleep(ms);
+        await turn.finish();
+      };
+      const restarted = factory(db, world);
+      await restarted.recover();
+      const ended = await runToEnd(restarted, db, world);
+      const choices = (await db.stepsForRun(ended.id)).filter(
+        (step) => step.role === "foreman" && step.state === "read",
+      );
+
+      expect(await history(db, ended)).toEqual(["RECEIVED", "read", "decide", "REJECTED"]);
+      expect(choices).toHaveLength(1);
+      expect(choices[0]).toMatchObject({
+        id: choice.id,
+        status: "succeeded",
+        agent_commands: choice.agent_commands,
+        outcome: { skill: "transition", route: "decide" },
+      });
+      expect(choices[0]!.reattaches).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+      world.sb.cleanup();
+    }
+  });
+
   dbTest.each([
     ["the second Foreman Stage resumes the first session in a new sandbox", false],
     ["an inline Stage retries from the saved session when its sandbox is lost", true],
@@ -341,7 +797,7 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     const { o, db, eng, run } = await play(dir, (world) => {
       if (loseSandbox) {
         world.sb.faultHooks.push((request) =>
-          request.sandbox === "sb-2" && request.kind === "status" ? { status: 404 } : undefined,
+          request.sandbox === "sb-3" && request.kind === "status" ? { status: 404 } : undefined,
         );
       }
       world.results.triage = (call) => {
@@ -355,14 +811,15 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
       };
     });
     const steps = await db.stepsForRun(run.id);
-    const transcripts = steps
+    const stageSteps = steps.filter((step) => step.role === "triage");
+    const transcripts = stageSteps
       .filter((step) => step.status === "succeeded")
       .map((step) => JSON.parse(readFileSync(step.transcripts![0]!, "utf8").split("\n")[0]!));
-    const sandboxes = loseSandbox ? ["sb-1", "sb-2", "sb-3"] : ["sb-1", "sb-2"];
+    const sandboxes = loseSandbox ? ["sb-1", "sb-2", "sb-3", "sb-4", "sb-5"] : ["sb-1", "sb-2", "sb-3", "sb-4"];
     await cycle(eng);
 
     expect(await history(db, run)).toEqual(["RECEIVED", "read", "decide", "REJECTED"]);
-    expect(steps.map((step) => step.status)).toEqual(
+    expect(stageSteps.map((step) => step.status)).toEqual(
       loseSandbox ? ["succeeded", "failed", "succeeded"] : ["succeeded", "succeeded"],
     );
     expect(o.agentCalls.map((call) => call.sandbox)).toEqual(sandboxes);
@@ -388,19 +845,24 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     };
     await cycle(engine);
     await cycle(engine);
-    const first = world.sb.snapshots[0]!;
-    await world.sb.deleteSnapshot(first.snapshot);
+    await cycle(engine);
+    const previous = world.sb.snapshots.at(-1)!;
+    await world.sb.deleteSnapshot(previous.snapshot);
+    await cycle(engine);
 
     const run = await runToEnd(engine, db, world);
     const steps = await db.stepsForRun(run.id);
-    const transcript = readFileSync(steps[0]!.transcripts![0]!, "utf8");
+    const transcript = steps
+      .slice(0, 2)
+      .map((step) => readFileSync(step.transcripts![0]!, "utf8"))
+      .join("");
 
     expect(run.state).toBe("REJECTED");
-    expect(steps.map((step) => step.status)).toEqual(["succeeded", "succeeded"]);
+    expect(steps.map((step) => step.status)).toEqual(["succeeded", "succeeded", "succeeded", "succeeded"]);
     expect(recovered).toBe(transcript);
     expect(inputs).toMatchObject({ instructions: "The issue assessment.", stages: { read: { summary: "clear" } } });
-    expect(world.agentCalls[1]?.command).toContain("session-transcript.jsonl");
-    expect(world.agentCalls[1]?.command).not.toContain("--continue");
+    expect(world.agentCalls[2]?.command).toContain("session-transcript.jsonl");
+    expect(world.agentCalls[2]?.command).not.toContain("--continue");
   });
 
   dbTest.each(["cancel", "restart"] as const)("a %s releases the old run's session snapshot", async (action) => {
@@ -431,19 +893,21 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
       ...TRIAGE,
       route: call.command.includes("Read the issue.") ? "decide" : "rejected",
     });
-    for (let tick = 0; tick < 4; tick++) await cycle(engine);
+    for (let tick = 0; tick < 6; tick++) await cycle(engine);
     const run = (await db.runForIssue(`${world.gh.repo}#${ISSUE}`))!;
     const step = (await db.currentStep(run))!;
+    const alreadyReleased = [...world.sb.snapshotsDeleted];
+    const held = world.sb.snapshots
+      .map(({ snapshot }) => snapshot)
+      .filter((snapshot) => !alreadyReleased.includes(snapshot));
     const move = vi.spyOn(db, "move").mockResolvedValueOnce(false);
 
     await expect(engine.onSuccess(run, step)).rejects.toThrow();
     move.mockRestore();
     await engine.releaseSessionSnapshots();
 
-    expect(world.sb.snapshotsDeleted).toEqual([]);
-    expect((await db.stepsForRun(run.id)).map((item) => item.session_snapshot_id)).toEqual(
-      world.sb.snapshots.map(({ snapshot }) => snapshot),
-    );
+    expect(world.sb.snapshotsDeleted).toEqual(alreadyReleased);
+    expect((await db.stepsForRun(run.id)).flatMap((item) => item.session_snapshot_id ?? [])).toEqual(held);
   });
 
   dbTest("a snapshot is discarded when the Step's completion cannot be recorded", async () => {
@@ -504,10 +968,11 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
       };
     });
     const steps = await db.stepsForRun(run.id);
-    const sessions = steps.map(
+    const stageSteps = steps.filter((step) => step.role !== "foreman");
+    const sessions = stageSteps.map(
       (step) => JSON.parse(readFileSync(step.transcripts![0]!, "utf8").split("\n")[0]!).session_id,
     );
-    const child = steps[1]!;
+    const child = stageSteps[1]!;
 
     expect(await history(db, run)).toEqual(["RECEIVED", "read", "investigate", "decide", "REJECTED"]);
     expect(sessions).toEqual(["session-sb-1", "session-sb-2", "session-sb-1"]);
@@ -657,16 +1122,31 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     );
   });
 
-  dbTest("delivers a verified change when the verifier chooses end", async () => {
+  dbTest("delivers a verified change when the Foreman chooses end", async () => {
     const dir = flatOfs();
     addOfsIntake(dir);
     const { o, db, run } = await play(dir, (world) => {
-      world.results.verify = (call) => verdict(call, { route: "end" });
+      world.results.verify = (call) => verdict(call);
     });
     // state verification
     expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "OPEN_PR", "DONE"]);
     expect(run.pr).toMatchObject({ done: true });
     expect(o.gh.pulls).toHaveLength(1);
+  });
+
+  dbTest("escalates at end when a passing verdict belongs to an earlier head", async () => {
+    const dir = flatOfs((definition: Dict) => {
+      definition.blueprint.stages.verify.to = "revise";
+      definition.blueprint.stages.revise = { worker: "builder", prompt: "Revise the change.", to: "end" };
+    });
+    addOfsIntake(dir);
+    const { o, db, run } = await play(dir, implementEachRound);
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "revise", "ESCALATED"]);
+    expect(run.verdict).toMatchObject({ verdict: "pass" });
+    expect(run.verdict?.commit_sha).not.toBe(run.head_sha);
+    expect(await lastReason(db, run)).toContain(`verdict names ${run.verdict?.commit_sha}, head is ${run.head_sha}`);
+    expect(o.gh.pulls).toEqual([]);
   });
 
   dbTest("escalates at end when a review Worker ran without a verify-role Stage", async () => {
@@ -697,6 +1177,10 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
         definition.max_fix_attempts = 1;
         definition.blueprint.stages.implement.to = "review";
         definition.blueprint.stages.review = { worker: "reviewer", prompt: "Review the change.", to: "verify" };
+        definition.blueprint.stages.verify.to = [
+          { stage: "end", when: "The verdict passed" },
+          { stage: "implement", when: "The verdict failed" },
+        ];
       });
       writeOfsFile(dir, "workers/reviewer/worker.md", "---\nworkerRole: review\n---\nRead the change.\n");
       addOfsIntake(dir);
@@ -707,6 +1191,11 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
         world.results.implement = (call) => ({ ...implement(call), route: "review" });
         world.results.stage = () => ({ skill: "stage", summary, route: "verify" });
         world.results.verify = (call) => verdict(call, { verdict: verdictValue, route: "end" });
+        world.results.transition = (call) =>
+          chooseTransition(
+            call,
+            transitionContext(call).stage === "verify" && verdictValue === "fail" ? "implement" : undefined,
+          );
       });
       const review = (await db.stepsForRun(run.id)).find((step) => step.state === "review");
       // state verification
@@ -727,11 +1216,19 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
   dbTest("sends a failed verify verdict back to implement before escalating at the fix limit", async () => {
     const dir = flatOfs((definition: Dict) => {
       definition.max_fix_attempts = 1;
+      definition.blueprint.stages.verify.to = [
+        { stage: "end", when: "The verdict passed" },
+        { stage: "implement", when: "The verdict failed" },
+      ];
     });
     addOfsIntake(dir);
     const { o, db, run } = await play(dir, (world) => {
       implementEachRound(world);
       world.results.verify = (call) => verdict(call, { verdict: "fail", summary: "still wrong", route: "end" });
+      world.results.transition = (call) =>
+        transitionContext(call).stage === "verify"
+          ? chooseTransition(call, "implement", "still wrong")
+          : chooseTransition(call);
     });
     expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "implement", "verify", "ESCALATED"]);
     expect(await lastReason(db, run)).toContain("still wrong (after 1 fix attempts)");

@@ -196,7 +196,7 @@ export function stageOf(bp: Blueprint, id: string): FlatStage {
 }
 
 /** The declared route the Worker chose, by its target. Any other value, or a target the stage does not declare, chooses nothing. */
-export function chosenRoute(stage: FlatStage, chosen: unknown): BlueprintRoute | null {
+export function chosenRoute(stage: Pick<FlatStage, "routes">, chosen: unknown): BlueprintRoute | null {
   if (typeof chosen !== "string") return null;
   return stage.routes.find((r) => r.to === chosen) ?? null;
 }
@@ -206,7 +206,7 @@ export function chosenRoute(stage: FlatStage, chosen: unknown): BlueprintRoute |
  * a route the stage declares: no choice, and any other value, select nothing and throw, so the engine never guesses
  * where a run goes.
  */
-export function selectRoute(stage: FlatStage, chosen: unknown): BlueprintRoute {
+export function selectRoute(stage: Pick<FlatStage, "id" | "routes">, chosen: unknown): BlueprintRoute {
   const declared = stage.routes.map((r) => r.to).join(", ");
   if (stage.routes.length === 0) throw new Error(`stage ${stage.id} declares no route, so the run has nowhere to go`);
   if (chosen === undefined || chosen === null) {
@@ -249,7 +249,7 @@ export type Assignable = Pick<Config, "workers" | "stages" | "skills" | "workerD
  * what happens to the ticket, a `plan` result is a plan, an `implement` result is a committed change, a `verify` result
  * is a verdict, and a `stage` result only reports. `grade` belongs to the core's Grading phase, never to a stage.
  */
-export type ResultKind = "triage" | "plan" | "implement" | "verify" | "grade" | "stage";
+export type ResultKind = "triage" | "plan" | "implement" | "verify" | "grade" | "stage" | "transition";
 
 const ROLE_KIND: Readonly<Record<string, ResultKind>> = {
   foreman: "triage",
@@ -274,6 +274,7 @@ export const RECORD_ROLE: Readonly<Record<ResultKind, string>> = {
   verify: "verifier",
   grade: "grader",
   stage: "worker",
+  transition: "foreman",
 };
 
 /** The Worker, Runner, Skills and settings a stage runs with. `worker` is null for a stage with no Worker (a gate, or one with neither). */
@@ -325,7 +326,14 @@ export const GRADE_STATE = "GRADE";
 export function assignmentFor(
   cfg: Assignable & Pick<Config, "blueprint" | "scorerDefaults">,
   state: string,
+  role?: string | null,
 ): StageAssignment {
+  if (role === RECORD_ROLE.transition) {
+    const name = cfg.blueprint?.format === "0.1" ? cfg.blueprint.worker : undefined;
+    const foreman = name === undefined ? undefined : cfg.workers.get(name);
+    if (!foreman) throw new Error("the Blueprint has no Foreman to pick the Transition");
+    return { ...assignment(cfg, state, foreman, {}), kind: "transition" };
+  }
   if (state === GRADE_STATE) return assignGrader(cfg);
   if (cfg.blueprint === null) throw new Error("the definition declares no blueprint stages");
   return assignStage(cfg, stageOf(cfg.blueprint, state));

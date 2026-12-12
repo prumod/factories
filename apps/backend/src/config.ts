@@ -193,6 +193,7 @@ export interface FlatStage {
   goalRounds: boolean;
   /** The Stage's own rework limit (factory.schema.json, stage); null when it sets none. */
   reworkLimit: number | null;
+  unconditionalTransition?: boolean;
   routes: Array<BlueprintRoute>;
 }
 
@@ -200,6 +201,7 @@ export interface Blueprint {
   format?: "0.1";
   worker?: string;
   entry: string;
+  startTransitions?: Array<BlueprintRoute>;
   stages: Map<string, FlatStage>;
   order: Array<string>;
   approvals: ApprovalRoutes;
@@ -691,6 +693,9 @@ export class Config {
    * `worker`), or null when no worker or several have it: a step names its worker only when the definition makes it unambiguous.
    */
   workerForRole(role: string): Worker | null {
+    if (role === "foreman" && this.blueprint?.format === "0.1") {
+      return this.workers.get(this.blueprint.worker!) ?? null;
+    }
     const roles = RECORD_ROLE_WORKER_ROLES[role];
     if (roles === undefined) return null;
     const found = [...this.workers.values()].filter((w) => roles.includes(w.workerRole));
@@ -705,6 +710,11 @@ export class Config {
     const entry = named ?? bp.entry;
     if (!bp.stages.has(entry)) throw new Error(`entry stage ${entry} is not a leaf stage of the blueprint`);
     return entry;
+  }
+
+  startTransitions(automation: string | null): ReadonlyArray<BlueprintRoute> | undefined {
+    if (automation !== null && this.automations.get(automation)?.entryStage !== undefined) return undefined;
+    return this.blueprint?.startTransitions;
   }
 
   /** The OpenSandbox spec for a Runner using the assigned Worker's policy when present. */
