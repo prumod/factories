@@ -358,6 +358,15 @@ const activeDefinition = inlineStages
       delete stages.implement;
       delete stages.verify;
       stages.read = { worker: "driver", prompt: "Read the issue.", to: "decide" };
+      stages.release = {
+        worker: "driver",
+        prompt: "Assess the release.",
+        gates: { "Release approval": { prompt: "Is the release ready?", outputs: "Approval or feedback" } },
+        to: [
+          { stage: "rejected", when: "The release is declined" },
+          { stage: "end", when: "The release is approved" },
+        ],
+      };
       stages.decide = {
         worker: "driver",
         prompt: "Decide what to do.",
